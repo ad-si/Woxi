@@ -13687,7 +13687,8 @@ mod join_non_list {
     );
   }
 
-  // Four arguments with no option is still one too many, and says so.
+  // A fourth argument that is no option is a malformed option
+  // (wolframscript-verified).
   #[test]
   fn member_q_reports_too_many_arguments() {
     clear_state();
@@ -13695,10 +13696,11 @@ mod join_non_list {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "MemberQ::argb: MemberQ called with 4 arguments; between 1 and 3 \
-         arguments are expected."
+        "MemberQ::nonopt: Options expected (instead of 3) beyond position 3 \
+         in MemberQ[{1, 2}, 1, 2, 3]. An option must be a rule or a list of \
+         rules."
       )),
-      "expected an argb message: {msgs:?}"
+      "expected a nonopt message: {msgs:?}"
     );
   }
 
@@ -27662,4 +27664,279 @@ mod rebuilt_heads_are_evaluated {
       );
     }
   }
+}
+
+mod power_range_semantics {
+  use super::*;
+
+  fn input_form(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn terms() {
+    for (code, expected) in [
+      ("PowerRange[1.5]", "{1}"),
+      ("PowerRange[1, 0.5, 1/2]", "{1, 1/2}"),
+      (
+        "PowerRange[-2., -1000, 3]",
+        "{-2., -6., -18.000000000000004, -54.00000000000001, -162.00000000000009, -486.0000000000004}",
+      ),
+      (
+        "PowerRange[2., 1000, -3]",
+        "{2., -6., 18., -54., 162., -486.}",
+      ),
+      (
+        "PowerRange[1000., 1, 1/10]",
+        "{999.9999999999998, 100.00000000000004, 10.000000000000002, 1.0000000000000004}",
+      ),
+      (
+        "PowerRange[3, 1000, 2.]",
+        "{3.0000000000000004, 6., 12., 24.000000000000004, 47.999999999999986, 95.99999999999999, 192., 384., 768.0000000000001}",
+      ),
+      (
+        "PowerRange[1, 100, 1 + I]",
+        "{1, 1 + I, 2*I, -2 + 2*I, -4, -4 - 4*I, -8*I, 8 - 8*I, 16, 16 + 16*I, 32*I, -32 + 32*I, -64, -64 - 64*I}",
+      ),
+      (
+        "PowerRange[1, 100, -2.]",
+        "{1, -2., 4., -8., 16., -32., 64.}",
+      ),
+      ("PowerRange[1, 10, Pi]", "{1, Pi, Pi^2}"),
+      (
+        "PowerRange[1, 2^70, 2^10]",
+        "{1, 1024, 1048576, 1073741824, 1099511627776, 1125899906842624, 1152921504606846976, 1180591620717411303424}",
+      ),
+      ("PowerRange[2, 100, 0.5]", "{}"),
+      ("PowerRange[a, a^4, a]", "{a, a^2, a^3, a^4}"),
+    ] {
+      assert_eq!(input_form(code), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn messages() {
+    let range = |call: &str| {
+      format!(
+        "PowerRange::range: Range specification in {call} does not have appropriate bounds."
+      )
+    };
+    for (code, message) in [
+      ("PowerRange[I]", range("PowerRange[I]")),
+      ("PowerRange[x]", range("PowerRange[x]")),
+      ("PowerRange[-3]", range("PowerRange[-3]")),
+      ("PowerRange[2, 100, x]", range("PowerRange[2, 100, x]")),
+      (
+        "PowerRange[{1, 2, 3}, 0, 1 + I]",
+        range("PowerRange[{1, 2, 3}, 0, 1 + I]"),
+      ),
+      (
+        "PowerRange[1, 100, -1]",
+        "PowerRange::factor: Factor cannot be -1.".to_string(),
+      ),
+      (
+        "PowerRange[1, 100, 1.]",
+        "PowerRange::factor: Factor cannot be 1..".to_string(),
+      ),
+      (
+        "PowerRange[1, 100, I]",
+        "PowerRange::factor: Factor cannot be I.".to_string(),
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, vec![message], "{code}");
+    }
+  }
+}
+
+mod thread_non_threadable {
+  use super::*;
+
+  // wolframscript-verified: an atom or a non-symbol head leaves the
+  // expression as it is.
+  #[test]
+  fn returns_expression() {
+    assert_eq!(interpret("Thread[Pi, 10^30, 1 + I]").unwrap(), "Pi");
+    assert_eq!(interpret("Thread[x, f, 2]").unwrap(), "x");
+    assert_eq!(interpret("Thread[f[{1, 2}], 2]").unwrap(), "f[{1, 2}]");
+  }
+}
+
+mod argument_checks_2026_12 {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn first_case_level() {
+    let r = interpret_with_stdout("FirstCase[{1, 2}, _, 0, a4]").unwrap();
+    assert_eq!(r.result, "FirstCase[{1, 2}, _, 0, a4]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FirstCase::level: Level specification a4 is not of the form n, {n} or {m, n}."
+      ]
+    );
+    let r = interpret_with_stdout("FirstPosition[{{1}, 2}, 1, 0, {}]").unwrap();
+    assert_eq!(r.result, "FirstPosition[{{1}, 2}, 1, 0, {}]");
+    assert_eq!(r.warnings.len(), 1);
+  }
+
+  #[test]
+  fn replace_part_new_positions() {
+    let r =
+      interpret_with_stdout("ReplacePart[{1, 2}, x, {1}, {1.5}]").unwrap();
+    assert_eq!(r.result, "ReplacePart[{1, 2}, x, {1}, {1.5}]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "ReplacePart::psl: Position specification {1.5} in ReplacePart[{1, 2}, x, {1}, {1.5}] is not a machine-sized integer or a list of machine-sized integers."
+      ]
+    );
+  }
+
+  #[test]
+  fn to_string_format_types() {
+    for form in ["Foo", "FullForm", "TreeForm", "NumberForm", "5"] {
+      let code = format!("ToString[x, {form}]");
+      let r = interpret_with_stdout(&code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "ToString::fmtval: {form} is not a valid format type."
+        )]
+      );
+    }
+    let r = interpret_with_stdout("ToString[x, Foo, PageWidth -> 10]").unwrap();
+    assert_eq!(r.result, "ToString[x, Foo, PageWidth -> 10]");
+    assert_eq!(interpret("ToString[x, PageWidth -> 10]").unwrap(), "x");
+    assert_eq!(interpret("ToString[x^2, TeXForm]").unwrap(), "x^2");
+  }
+
+  #[test]
+  fn factor_integer_exact() {
+    for (code, arg) in [
+      ("FactorInteger[x]", "x"),
+      ("FactorInteger[1.5]", "1.5"),
+      ("FactorInteger[Pi]", "Pi"),
+      ("FactorInteger[1.5, 2]", "1.5"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "FactorInteger::exact: Argument {arg} in {code} is not an exact number."
+        )]
+      );
+    }
+    assert_eq!(
+      interpret("FactorInteger[3/2]").unwrap(),
+      "{{2, -1}, {3, 1}}"
+    );
+    assert_eq!(interpret("FactorInteger[2 + I]").unwrap(), "{{2 + I, 1}}");
+  }
+}
+
+mod subject_kind_messages {
+  use super::*;
+
+  fn check(code: &str, message: &str) {
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, code.replace('"', ""), "{code}");
+    assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn wrong_subject_kinds() {
+    check(
+      "FindRepeat[f[1, 1]]",
+      "FindRepeat::arg1: The first argument f[1, 1] to FindRepeat is expected to be a list, an association or a string.",
+    );
+    check(
+      "SubsetCases[f[1, 2], {_}]",
+      "SubsetCases::list: List expected at position 1 in SubsetCases[f[1, 2], {_}].",
+    );
+    check(
+      "SubsetCount[a1, {_}]",
+      "SubsetCount::list: List expected at position 1 in SubsetCount[a1, {_}].",
+    );
+    check(
+      "TakeLargest[5, 2]",
+      "TakeLargest::invrp: The argument 5 is not a valid Association or a list.",
+    );
+    check(
+      "IntegerName[{1, x}]",
+      "IntegerName::int: Integer expected at position 1 in IntegerName[{1, x}].",
+    );
+    check(
+      "RemoveDiacritics[{\"a\", 1}]",
+      "RemoveDiacritics::arg1: String or list of strings expected in position 1.",
+    );
+    check(
+      "AlphabeticSort[{\"b\", 1}]",
+      "AlphabeticSort::arg1: The first argument is expected to be a list of strings.",
+    );
+    check(
+      "DictionaryWordQ[{\"a\"}]",
+      "DictionaryWordQ::sstr: Argument {a} is not a string.",
+    );
+    check(
+      "WordFrequency[5, \"a\"]",
+      "WordFrequency::arg1: The first argument is expected to be a string or list of strings.",
+    );
+    check(
+      "Transliterate[{1}, \"Greek\"]",
+      "Transliterate::nas: The argument 1 is not a string.",
+    );
+    check(
+      "DivideSides[5, 2]",
+      "DivideSides::eqin: 5 should be an equation or an inequality.",
+    );
+    check(
+      "AddSides[{a, x == 1}, 2]",
+      "AddSides::eqin: a should be an equation or an inequality.",
+    );
+    check(
+      "ApplySides[f, 5]",
+      "ApplySides::eqin: 5 should be an equation or an inequality.",
+    );
+    check(
+      "RandomVariate[3.5]",
+      "RandomVariate::unsdst: The first argument 3.5 is not a valid distribution.",
+    );
+    // The right kinds still work.
+    assert_eq!(interpret("DivideSides[2 x > 1, 2]").unwrap(), "x > 1/2");
+    assert_eq!(interpret("IntegerName[1.5]").unwrap(), "one point five");
+    assert_eq!(interpret("Transliterate[5]").unwrap(), "Transliterate[5]");
+    assert_eq!(interpret("FindRepeat[\"abab\"]").unwrap(), "ab");
+  }
+
+  #[test]
+  fn dictionary_lookup_bad_count_is_silent() {
+    let r = interpret_with_stdout("DictionaryLookup[a1, a2]").unwrap();
+    assert_eq!(r.result, "DictionaryLookup[a1, a2]");
+    assert!(r.warnings.is_empty());
+    assert_eq!(
+      interpret("DictionaryLookup[\"zebra\", All]").unwrap(),
+      "DictionaryLookup[zebra, All]"
+    );
+    assert_eq!(
+      interpret("DictionaryLookup[\"zeb\" ~~ __, 2]").unwrap(),
+      "{zebra, zebras}"
+    );
+  }
+}
+
+#[test]
+fn take_largest_by_operator_form_is_no_subject() {
+  let r = interpret_with_stdout("TakeLargestBy[Abs, 2][{-8, 4, 1}]").unwrap();
+  assert_eq!(r.result, "{-8, 4}");
+  assert!(r.warnings.is_empty());
+  let r = interpret_with_stdout("TakeSmallestBy[Abs, 1][{-8, 4, 1}]").unwrap();
+  assert_eq!(r.result, "{1}");
+  assert!(r.warnings.is_empty());
 }

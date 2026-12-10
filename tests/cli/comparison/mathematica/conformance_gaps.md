@@ -1906,6 +1906,12 @@ WL's own 60-digit values). For a complex result such as
 `N[ExpIntegralE[1, -2], 20]` WL tags each part with its own precision
 (`20.077…`, `19.879…`), Woxi with the requested one.
 
+The same holds for the constants (diff fuzzer, 2026-12-10): `InputForm[N[E,
+16]]` is `2.71828182845904523531974789074538989553`16.` in WL against the
+true `…536028747135266249776` in Woxi, and WL's guard digits even depend on
+the route: `N[Pi, 16]` ends in `…950419732`, `N[Pi, 16] + 0` in `…950288582`.
+Only digits past the stated precision differ.
+
 ### Machine `PolyGamma` and Hurwitz `Zeta` values are not correctly rounded in WL
 
 Woxi rounds machine `PolyGamma` and `Zeta[s, a]`/`HurwitzZeta` from an
@@ -3139,6 +3145,12 @@ coefficients term by term, as WL does for `x^4/(2 x^2 + 1)`,
 `(1 + x^3)/(4 x^2 - 4 x)` or `(1 + x^3)/(3 x^2 + 3)`; the cases above keep
 one common denominator in WL. Neither the LeafCount of the two forms nor
 the pseudo-division scale decides it.
+
+The same choice shows with a `RootSum` remainder (diff fuzzer, 2026-12-10,
+seed 8080123): `Integrate[(x^3 + x)/(2 + x + 2 x^3), x]` is
+`(x + RootSum[…])/2` in WL but `Integrate[(x^3 - 3 x)/(2 + x + 2 x^3), x]`
+is `x/2 - RootSum[…]/2`; WL combines when the `RootSum` keeps a plus sign.
+Woxi writes both term by term.
 
 ### `Integrate` of a product of cosines uses the product-to-sum form
 
@@ -13553,3 +13565,126 @@ LinearRecurrence[{1/2, b}, {Sin[x], y}, 4]   (fourth term)
 
 Neither `Expand`, `Together` nor `Collect` of Woxi's terms reproduces all
 three shapes.
+
+## `FindSequenceFunction` beyond linear, geometric and polynomial terms
+
+Found by an argument sweep (2026-12-10). Woxi recognizes factorials,
+geometric sequences, arithmetic sequences and polynomials confirmed by one
+more term than their degree needs. Wolfram also recognizes linear
+recurrences and known integer sequences, and its polynomial results come in
+shapes whose rule is not apparent:
+
+```text
+FindSequenceFunction[{1, 1, 2, 3, 5, 8}, n]        Wolfram: Fibonacci[n]
+FindSequenceFunction[{2, 3, 5, 7, 11, 13}, n]      Wolfram: Prime[n]
+FindSequenceFunction[{1, 0, 1, 0}, n]              Wolfram: (1 - (-1)^n)/2
+FindSequenceFunction[{1, 2, 4, 7, 11}, n]          Wolfram: (2 - n + n^2)/2
+                                                   Woxi:    1 - n/2 + n^2/2
+FindSequenceFunction[{0, 3, 8, 15, 24}, n]         Wolfram: (-1 + n)*(1 + n)
+FindSequenceFunction[{1, 5, 14, 30, 55, 91}, n]    Wolfram: (n + 3*n^2 + 2*n^3)/6
+FindSequenceFunction[{{1, x}, {y, 2}}]             Wolfram: x + (2 - x)*(-1 + (-2 + y + #1)/(-1 + y)) &
+```
+
+## `FindIntegerNullVector` of complex numbers: which unit multiple
+
+Found by an argument sweep (2026-12-10). For complex input both return a
+Gaussian-integer null vector of the same norm, but Wolfram's choice among
+its four unit multiples (`1`, `I`, `-1`, `-I`) follows no rule visible from
+the output. Woxi turns the first nonzero entry into the first quadrant:
+
+```text
+FindIntegerNullVector[{I, 2}]             Wolfram: {2*I, 1}          Woxi: {2, -I}
+FindIntegerNullVector[{1 + 2 I, 3 - I}]   Wolfram: {-1 - 3*I, -2 + I}  Woxi: {1 + 3*I, 2 - I}
+```
+
+## `Fit` with a complex-valued basis
+
+Found by an argument sweep (2026-12-10). Wolfram fits a basis that is
+complex at the data points by complex least squares; Woxi's design matrix is
+real, so it reports `Fit::fitm` instead:
+
+```text
+Fit[{1, 2, 3}, {1, Log[x - 5]}, x]
+  Wolfram: (5.027502454436016 + 8.97830557062013*I) - (2.857883424307387 - 4.623113472039219*^-15*I)*Log[-5 + x]
+```
+
+## `TrigReduce` of a sum with tangent or secant powers
+
+Found by the diff fuzzer (2026-12-10). For a single product Woxi matches
+Wolfram, but for a sum Wolfram keeps `Sec` powers next to reduced
+numerators in a shape whose rule is not apparent (it combines `x` with
+`Tan[x]^3` over a common denominator, but not `Sin[x]`). Woxi gives one
+fully reduced fraction:
+
+```text
+TrigReduce[x + Tan[x]^3]
+  Wolfram: (3*x*Sec[x]^2 + x*Cos[3*x]*Sec[x]^3 - Sec[x]^3*Sin[3*x] + 3*Sec[x]^2*Tan[x])/4
+  Woxi:    (3*x*Cos[x] + x*Cos[3*x] + 3*Sin[x] - Sin[3*x])/(3*Cos[x] + Cos[3*x])
+TrigReduce[Tan[x]^3 + Sin[x]]
+  Wolfram: (4*Sin[x] - Sec[x]^3*Sin[3*x] + 3*Sec[x]^2*Tan[x])/4
+```
+
+## Factor order of a numeric-constant power against a sum in that constant
+
+Found while decoding the factor-vs-sum order (2026-12-10). A symbolic power
+against a sum whose top term is negated follows Wolfram (`(a - x)*Sqrt[x]`),
+but with a constant base the factor still leads in Woxi:
+
+```text
+Sqrt[Pi] (a - Pi)    Wolfram: (a - Pi)*Sqrt[Pi]    Woxi: Sqrt[Pi]*(a - Pi)
+```
+
+## `PowerRange` with a machine start and an exact factor 10
+
+Found by a differential argument sweep (2026-12-10). Machine terms are
+`Exp[Log[min] + k Log[r]]` in both, but with an exact factor `10` Wolfram's
+`Log` is one ULP below the correctly rounded `2.302585092994046` that
+`Log[10.]` itself returns, so the terms differ in the last digit:
+
+```text
+PowerRange[1.5, 100]    Wolfram: {1.5, 14.999999999999993}    Woxi: {1.5, 15.000000000000007}
+```
+
+With other factors (`PowerRange[2., 1000, 3]`) the terms agree.
+
+## Complex exponents in zero-power messages carry one more digit
+
+Found by a differential argument sweep (2026-12-10). `0^e` for an exact
+numeric exponent shows `N[e, $MachinePrecision]` in its message. For a
+complex value Wolfram prints the imaginary part with one more digit than
+`ToString` of the same number does; Woxi uses the `ToString` text:
+
+```text
+0^(I - Pi)    Wolfram: -3.141592653589793 + 1.0000000000000000 I
+              Woxi:    -3.141592653589793 + 1.000000000000000 I
+```
+
+Real and purely imaginary exponents agree.
+
+## `NSolve` at a working precision: complex roots and precision markers
+
+Found by a differential argument sweep (2026-12-10). `NSolve[eqns, vars, p]`
+numericizes the exact solutions to `p` digits. Two differences remain:
+
+- Complex roots of an irreducible quintic (`NSolve[x^5 - x - 1 == 0, x, 20]`)
+  have no arbitrary-precision `N[Root[…], p]` in Woxi, so all roots come
+  back at machine precision.
+- Wolfram tracks the precision of each part through the radical
+  expression (`x^3 == 2` gives `-0.6299…`19.849 - 1.0911…`20.088 I`;
+  `x == y` on the unit circle gives `…`19.699`); Woxi marks every part
+  with the requested precision.
+
+## `Roots` orders the roots of a factor differently
+
+Found by a differential argument sweep (2026-12-10). Woxi lists `Roots` in
+the order of `Solve`; Wolfram factors first and orders each factor's roots
+its own way:
+
+```text
+Roots[x^3 == 8, x]
+  Wolfram: x == 2 || x == 2*(-1)^(2/3) || x == -2*(-1)^(1/3)
+  Woxi:    x == 2 || x == -2*(-1)^(1/3) || x == 2*(-1)^(2/3)
+Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
+  Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
+  Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
+```

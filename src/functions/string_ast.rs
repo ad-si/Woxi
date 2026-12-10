@@ -5532,6 +5532,33 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   while positional > 1 && option_name(&args[positional - 1]).is_some() {
     positional -= 1;
   }
+  // The format types ToString accepts (found by trying every output,
+  // box and print form in wolframscript; FullForm, TreeForm, NumberForm
+  // and the like are refused).
+  const FORMAT_TYPES: &[&str] = &[
+    "CForm",
+    "FortranForm",
+    "InputForm",
+    "MathMLForm",
+    "OutputForm",
+    "ScriptForm",
+    "StandardForm",
+    "TeXForm",
+    "TextForm",
+    "TraditionalForm",
+  ];
+  if args.len() >= 2
+    && !matches!(&args[1], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  {
+    let valid = matches!(&args[1], Expr::Identifier(f) if FORMAT_TYPES.contains(&f.as_str()));
+    if !valid {
+      crate::emit_message(&format!(
+        "ToString::fmtval: {} is not a valid format type.",
+        expr_to_output(&args[1])
+      ));
+      return Ok(unevaluated("ToString", args));
+    }
+  }
   let encoding = args[positional..].iter().find_map(|a| match a {
     Expr::Rule { replacement, .. }
       if option_name(a).as_deref() == Some("CharacterEncoding") =>
@@ -5616,27 +5643,6 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }))
   .collect();
   let args = &args[..];
-
-  // The optional second argument must be a format symbol (InputForm,
-  // OutputForm, TeXForm, …), never a number. wolframscript rejects e.g.
-  // ToString[255, 2] with ToString::fmtval and returns the call unevaluated,
-  // rather than silently ignoring the bogus format and stringifying the value.
-  if args.len() == 2 {
-    let is_numeric_form = matches!(
-      &args[1],
-      Expr::Integer(_)
-        | Expr::Real(_)
-        | Expr::BigInteger(_)
-        | Expr::BigFloat(_, _)
-    ) || matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational");
-    if is_numeric_form {
-      crate::emit_message(&format!(
-        "ToString::fmtval: {} is not a valid format type.",
-        expr_to_output(&args[1])
-      ));
-      return Ok(unevaluated("ToString", args));
-    }
-  }
 
   // When the requested form is structural InputForm, display-directive
   // wrappers (TableForm, Column, BaseForm, NumberForm, AccountingForm,

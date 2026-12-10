@@ -1903,7 +1903,7 @@ pub fn is_nonempty_square(m: &[Vec<Expr>]) -> bool {
 /// Whether `arg` should trigger a `::matsq` message — a concrete non-matrix
 /// argument (a list, or a numeric value such as 5, Pi, 3/4). Bare symbols and
 /// symbolic expressions (`x`, `a + b`, `f[x]`) stay held with no message.
-fn is_matsq_subject(arg: &Expr) -> bool {
+pub(crate) fn is_matsq_subject(arg: &Expr) -> bool {
   matches!(arg, Expr::List(_))
     || crate::functions::predicate_ast::is_numeric_q(arg)
 }
@@ -2506,10 +2506,12 @@ pub fn permanent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let matsq = || {
-    crate::emit_message(&format!(
-      "Permanent::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    if is_matsq_subject(&args[0]) {
+      crate::emit_message(&format!(
+        "Permanent::matsq: Argument {} at position 1 is not a nonempty square matrix.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
     Ok(unevaluated("Permanent", args))
   };
   // wolframscript gives 0 for the empty list (but matsq for {{}}).
@@ -3516,22 +3518,6 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (_, 3) => (Some(&args[1]), Some(&args[2])),
     _ => return unevaluated(),
   };
-  let placement = match placement_arg {
-    None => CoefficientPlacement::Right,
-    Some(e) => {
-      if let Some(p) = CoefficientPlacement::from_expr(e) {
-        p
-      } else {
-        crate::emit_message(&format!(
-          "CompanionMatrix::plspecc: Specification {} for placement of \
-         coefficients must be Top, Bottom, Left or Right.",
-          render(e)
-        ));
-        return unevaluated();
-      }
-    }
-  };
-
   let coeffs: Vec<Expr> = match variable {
     None => match &args[0] {
       Expr::List(c) => c.to_vec(),
@@ -3539,12 +3525,27 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     Some(var) => {
       let clorpoly = || {
-        crate::emit_message(&format!(
-          "CompanionMatrix::clorpoly: Argument {} is neither a non-empty list \
-           of coefficients nor an explicit polynomial in a given variable.",
-          render(&args[0])
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "CompanionMatrix::clorpoly: Argument ".into(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " is neither a non-empty list of coefficients nor an explicit \
+             polynomial in a given variable."
+              .into(),
+          ),
+        ]));
       };
+      // The zero polynomial holds the call silently (wolframscript-verified;
+      // other constants are reported).
+      if matches!(&args[0], Expr::Integer(0)) {
+        return unevaluated();
+      }
+      if crate::functions::calculus_ast::is_invalid_variable(var) {
+        clorpoly();
+        return unevaluated();
+      }
       let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
         args[0].clone(),
         var.clone(),
@@ -3567,6 +3568,22 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         monic.push(evaluate_expr_to_expr(&div(coeff.clone(), lead.clone()))?);
       }
       monic
+    }
+  };
+
+  let placement = match placement_arg {
+    None => CoefficientPlacement::Right,
+    Some(e) => {
+      if let Some(p) = CoefficientPlacement::from_expr(e) {
+        p
+      } else {
+        crate::emit_message(&format!(
+          "CompanionMatrix::plspecc: Specification {} for placement of \
+         coefficients must be Top, Bottom, Left or Right.",
+          render(e)
+        ));
+        return unevaluated();
+      }
     }
   };
 
@@ -4340,15 +4357,15 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         );
       }
       let evaluated = evaluate_expr_to_expr(&substituted)?;
-      match try_eval_to_f64(&evaluated) {
-        Some(v) => a_matrix[i][j] = v,
-        None => {
-          return Err(InterpreterError::EvaluationError(format!(
-            "Fit: could not evaluate basis function {:?} at x = {:?}",
-            basis[j], x_vals[i]
-          )));
-        }
-      }
+      // A basis function that is no real number at a data point (one in
+      // other symbols than the variables) gives no design matrix.
+      let Some(v) = try_eval_to_f64(&evaluated) else {
+        crate::emit_message(
+          "Fit::fitm: Unable to solve for the fit parameters; the design matrix is nonrectangular, non-numerical or could not be inverted.",
+        );
+        return Ok(unevaluated("Fit", args));
+      };
+      a_matrix[i][j] = v;
     }
   }
 
@@ -6761,6 +6778,10 @@ fn eigen_count_args(
   if !square && is_matsq_subject(&args[0]) {
     return Err(matsq_unevaluated(head, &args));
   }
+  // A symbolic matrix (`m`) holds the call without a word about the rest.
+  if !square {
+    return Err(unevaluated(head, &args));
+  }
   let Some(spec) = eigen_seq_spec(&args[1]) else {
     crate::emit_message(&format!(
       "{head}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, {{m, n}} \
@@ -8812,11 +8833,13 @@ pub fn drazin_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let matrix = match expr_to_matrix(&args[0]) {
     Some(m) if !m.is_empty() && m.len() == m[0].len() => m,
     _ => {
-      crate::emit_message(&format!(
-        "DrazinInverse::matsq: Argument {} at position 1 is not a nonempty \
-         square matrix.",
-        expr_to_string(&args[0])
-      ));
+      if is_matsq_subject(&args[0]) {
+        crate::emit_message(&format!(
+          "DrazinInverse::matsq: Argument {} at position 1 is not a nonempty \
+           square matrix.",
+          expr_to_string(&args[0])
+        ));
+      }
       return Ok(unevaluated());
     }
   };
@@ -10559,8 +10582,43 @@ pub fn find_integer_null_vector_ast(
     return Ok(unevaluated("FindIntegerNullVector", args));
   }
 
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated("FindIntegerNullVector", args));
+  let show = crate::syntax::expr_to_output;
+  let nlist = || {
+    crate::emit_message(&format!(
+      "FindIntegerNullVector::nlist: The first argument {} of FindIntegerNullVector should be a list of at least two numbers.",
+      show(&args[0])
+    ));
+    Ok(unevaluated("FindIntegerNullVector", args))
+  };
+  let items = match &args[0] {
+    Expr::List(items)
+      if items.is_empty()
+        || items.iter().any(|i| matches!(i, Expr::List(_))) =>
+    {
+      crate::emit_message(&format!(
+        "FindIntegerNullVector::vector: Argument {} at position 1 is not a nonempty vector.",
+        show(&args[0])
+      ));
+      return nlist();
+    }
+    Expr::List(items) => items,
+    _ => return nlist(),
+  };
+
+  // Evaluate all elements to complex numbers
+  let points: Vec<(f64, f64)> = match items
+    .iter()
+    .map(|e| {
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(e)
+        .unwrap_or_else(|_| e.clone());
+      try_eval_to_f64(&evaluated).map(|re| (re, 0.0)).or_else(|| {
+        crate::functions::math_ast::try_extract_complex_float(&evaluated)
+      })
+    })
+    .collect::<Option<Vec<(f64, f64)>>>()
+  {
+    Some(points) => points,
+    None => return nlist(),
   };
 
   let n = items.len();
@@ -10568,20 +10626,22 @@ pub fn find_integer_null_vector_ast(
     return Ok(unevaluated("FindIntegerNullVector", args));
   }
 
-  // Evaluate all elements to f64
-  let vals: Vec<f64> = items
-    .iter()
-    .map(|e| {
-      let evaluated = crate::evaluator::evaluate_expr_to_expr(e)
-        .unwrap_or_else(|_| e.clone());
-      try_eval_to_f64(&evaluated)
-    })
-    .collect::<Option<Vec<f64>>>()
-    .ok_or_else(|| {
-      InterpreterError::EvaluationError(
-        "FindIntegerNullVector: all elements must be numeric".into(),
-      )
-    })?;
+  if let Some(bound) = args.get(1) {
+    let real_or_infinity = try_eval_to_f64(bound).is_some()
+      || matches!(bound, Expr::Identifier(s) if s == "Infinity");
+    if !real_or_infinity {
+      crate::emit_message(&format!(
+        "FindIntegerNullVector::nrnum: The second argument {} of FindIntegerNullVector should be a real number or Infinity.",
+        show(bound)
+      ));
+      return Ok(unevaluated("FindIntegerNullVector", args));
+    }
+  }
+
+  if points.iter().any(|&(_, im)| im != 0.0) {
+    return Ok(gaussian_integer_null_vector(&points, args));
+  }
+  let vals: Vec<f64> = points.iter().map(|&(re, _)| re).collect();
 
   // Determine scaling factor based on desired precision
   // Use 10^(precision/2) as scaling factor
@@ -10673,12 +10733,96 @@ pub fn find_integer_null_vector_ast(
   Ok(Expr::List(coeffs.into_iter().map(Expr::Integer).collect()))
 }
 
+/// FindIntegerNullVector of complex numbers: Gaussian integers `c_k = a_k +
+/// i b_k` with `sum c_k z_k = 0`, found by LLL on the lattice whose rows
+/// are `e_j` followed by the real and imaginary part of what `a_k` (or
+/// `b_k`) contributes to the sum, scaled up.
+fn gaussian_integer_null_vector(points: &[(f64, f64)], args: &[Expr]) -> Expr {
+  let n = points.len();
+  let scale = 1e9;
+  let dim = 2 * n + 2;
+  let mut basis: Vec<Vec<i128>> = Vec::with_capacity(2 * n);
+  for (k, &(re, im)) in points.iter().enumerate() {
+    // a_k contributes a_k (re + i im); b_k contributes b_k (-im + i re).
+    for (j, (cr, ci)) in [(re, im), (-im, re)].into_iter().enumerate() {
+      let mut row = vec![0i128; dim];
+      row[2 * k + j] = 1;
+      row[2 * n] = (cr * scale).round() as i128;
+      row[2 * n + 1] = (ci * scale).round() as i128;
+      basis.push(row);
+    }
+  }
+  let reduced = lll_reduce(&mut basis);
+  let max_abs = points
+    .iter()
+    .map(|&(re, im)| re.hypot(im))
+    .fold(0.0f64, f64::max);
+  let relation = reduced
+    .iter()
+    .filter(|row| row[..2 * n].iter().any(|&c| c != 0))
+    .filter_map(|row| {
+      let (mut sr, mut si) = (0.0, 0.0);
+      for (k, &(re, im)) in points.iter().enumerate() {
+        let (a, b) = (row[2 * k] as f64, row[2 * k + 1] as f64);
+        sr += a * re - b * im;
+        si += a * im + b * re;
+      }
+      let norm: f64 = row[..2 * n].iter().map(|&c| (c * c) as f64).sum();
+      (sr.hypot(si) <= max_abs * 1e-6).then_some((norm, row))
+    })
+    .min_by(|x, y| x.0.total_cmp(&y.0));
+  let Some((norm, row)) = relation else {
+    return no_integer_null_vector(args);
+  };
+  if let Some(bound) = args.get(1).and_then(try_eval_to_f64)
+    && norm.sqrt() > bound
+  {
+    return no_integer_null_vector(args);
+  }
+  // Scaled by a unit so that the first nonzero coefficient lies on the
+  // positive real axis or in the first quadrant.
+  let mut coeffs: Vec<(i128, i128)> =
+    (0..n).map(|k| (row[2 * k], row[2 * k + 1])).collect();
+  if let Some(&(a, b)) = coeffs.iter().find(|&&(a, b)| a != 0 || b != 0) {
+    let turns = if a > 0 && b >= 0 {
+      0
+    } else if a <= 0 && b > 0 {
+      3
+    } else if a < 0 && b <= 0 {
+      2
+    } else {
+      1
+    };
+    for _ in 0..turns {
+      // multiply by i: (a + i b) i = -b + i a
+      for c in &mut coeffs {
+        *c = (-c.1, c.0);
+      }
+    }
+  }
+  Expr::List(
+    coeffs
+      .into_iter()
+      .map(|(a, b)| crate::functions::math_ast::build_complex_expr(a, 1, b, 1))
+      .collect::<Vec<_>>()
+      .into(),
+  )
+}
+
 /// The result of FindIntegerNullVector when no relation was found: the call
 /// stays unevaluated with FindIntegerNullVector::rnfu, or with
 /// FindIntegerNullVector::norel when a norm bound d was given.
 fn no_integer_null_vector(args: &[Expr]) -> Expr {
   let xs = crate::syntax::expr_to_string(&args[0]);
   match args.get(1) {
+    // An unbounded search proves nothing when it fails.
+    Some(Expr::Identifier(inf)) if inf == "Infinity" => {
+      crate::emit_message(&format!(
+        "FindIntegerNullVector::rnf: FindIntegerNullVector has not found an \
+         integer null vector for {xs} with norm less than or equal to \
+         Infinity."
+      ));
+    }
     Some(d) => crate::emit_message(&format!(
       "FindIntegerNullVector::norel: There is no integer null vector for {} \
        with norm less than or equal to {}.",
@@ -12850,15 +12994,13 @@ fn linear_model_fit_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         );
       }
       let evaluated = evaluate_expr_to_expr(&subst)?;
-      match try_eval_to_f64(&evaluated) {
-        Some(v) => a_matrix[i][j] = v,
-        None => {
-          return Err(InterpreterError::EvaluationError(format!(
-            "LinearModelFit: could not evaluate basis function {:?} at row {}",
-            basis[j], i
-          )));
-        }
-      }
+      let Some(v) = try_eval_to_f64(&evaluated) else {
+        crate::emit_message(
+          "LinearModelFit::desmat: Unable to construct a numeric design matrix. Nominal variables may need to be specified, or non-numeric entries for numeric variables may need to be replaced.",
+        );
+        return Ok(unevaluated("LinearModelFit", args));
+      };
+      a_matrix[i][j] = v;
     }
   }
 
@@ -15901,11 +16043,13 @@ pub fn principal_components_ast(
     ));
   }
   let not_matrix = || {
-    crate::emit_message(&format!(
-      "PrincipalComponents::matrix: Argument {} at position 1 is not a \
-       nonempty rectangular matrix.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    if is_matsq_subject(&args[0]) {
+      crate::emit_message(&format!(
+        "PrincipalComponents::matrix: Argument {} at position 1 is not a \
+         nonempty rectangular matrix.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
     Ok(unevaluated("PrincipalComponents", args))
   };
   // Rows that are all empty have no components: {}.
@@ -19696,11 +19840,13 @@ fn real_schur(a: &[Vec<f64>]) -> Option<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
 /// exact one, returning `None` in both cases.
 fn machine_square_matrix(head: &str, arg: &Expr) -> Option<Vec<Vec<f64>>> {
   let matsq = || {
-    crate::emit_message(&format!(
-      "{head}::matsq: Argument {} at position 1 is not a nonempty square \
-       matrix.",
-      expr_to_output(arg)
-    ));
+    if is_matsq_subject(arg) {
+      crate::emit_message(&format!(
+        "{head}::matsq: Argument {} at position 1 is not a nonempty square \
+         matrix.",
+        expr_to_output(arg)
+      ));
+    }
     None
   };
   let Expr::List(rows) = arg else {

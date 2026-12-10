@@ -1552,6 +1552,20 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // The tolerance must be a non-negative real number.
+  if let Some(tol) = args.get(1) {
+    let ok = crate::functions::predicate_ast::is_numeric_q(tol)
+      && crate::functions::math_ast::try_eval_to_f64(tol)
+        .is_some_and(|t| t >= 0.0 && t.is_finite());
+    if !ok {
+      crate::emit_message(&format!(
+        "Rationalize::tolnn: Tolerance specification {} must be a \
+         non-negative number.",
+        crate::syntax::expr_to_output(tol)
+      ));
+      return Ok(crate::helpers::unevaluated("Rationalize", args));
+    }
+  }
   // Rationalize leaves exact values (integers, rationals, symbolic
   // constants like Pi, symbolic expressions) alone unless a non-zero
   // tolerance is given. With a tolerance, we numerically evaluate the
@@ -1742,7 +1756,8 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if args.len() == 2 {
     // Rationalize[x, tol]: find rational with smallest denominator within tolerance
-    let tolerance = expr_to_num(&args[1]).unwrap_or(f64::EPSILON);
+    let tolerance = crate::functions::math_ast::try_eval_to_f64(&args[1])
+      .unwrap_or(f64::EPSILON);
     if tolerance == 0.0 {
       return Ok(match rationalize_machine_zero_tolerance(x) {
         Some((n, d)) if d == BigInt::from(1) => bigint_to_expr(n),

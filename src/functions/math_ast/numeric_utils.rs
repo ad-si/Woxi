@@ -981,8 +981,10 @@ pub fn num_to_expr(n: f64) -> Expr {
 pub fn bigint_to_expr(n: BigInt) -> Expr {
   use num_traits::ToPrimitive;
   match n.to_i128() {
-    Some(i) => Expr::Integer(i),
-    None => Expr::BigInteger(n),
+    // i128::MIN stays big: its negation, which printing a sign or taking an
+    // absolute value needs, does not fit.
+    Some(i) if i != i128::MIN => Expr::Integer(i),
+    _ => Expr::BigInteger(n),
   }
 }
 
@@ -991,7 +993,8 @@ pub fn expr_to_i128(e: &Expr) -> Option<i128> {
   use num_traits::ToPrimitive;
   match e {
     Expr::Integer(n) => Some(*n),
-    Expr::BigInteger(n) => n.to_i128(),
+    // i128::MIN is kept big (see bigint_to_expr).
+    Expr::BigInteger(n) => n.to_i128().filter(|&i| i != i128::MIN),
     _ => None,
   }
 }
@@ -2384,7 +2387,10 @@ pub fn expr_contains_head(expr: &Expr, head: &str) -> bool {
       expr_contains_head(func, head)
         || args.iter().any(|a| expr_contains_head(a, head))
     }
-    _ => false,
+    // Rules, comparisons, associations, …: their parts.
+    _ => crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| expr_contains_head(c, head)),
   }
 }
 

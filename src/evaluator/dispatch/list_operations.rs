@@ -4545,10 +4545,10 @@ pub fn dispatch_list_operations(
     }
     // PowerRange[max] is PowerRange[1, max]: the powers of 10 up to max.
     "PowerRange" if args.len() == 1 => {
-      return Some(list_helpers_ast::power_range_ast(&[
-        Expr::Integer(1),
-        args[0].clone(),
-      ]));
+      return Some(list_helpers_ast::power_range_ast(
+        &[Expr::Integer(1), args[0].clone()],
+        args,
+      ));
     }
     // PowerRange[a, b, r] with symbolic values: a, a r, a r^2, … up to the
     // power that equals b exactly (PowerRange[a, a^10, a] is {a, …, a^10}).
@@ -4577,10 +4577,10 @@ pub fn dispatch_list_operations(
           return Some(Ok(Expr::List(terms.into())));
         }
       }
-      return Some(Ok(unevaluated(name, args)));
+      return Some(list_helpers_ast::power_range_ast(args, args));
     }
     "PowerRange" if args.len() == 2 || args.len() == 3 => {
-      return Some(list_helpers_ast::power_range_ast(args));
+      return Some(list_helpers_ast::power_range_ast(args, args));
     }
     "Accumulate" if args.len() == 1 => {
       return Some(
@@ -4840,9 +4840,105 @@ pub fn dispatch_list_operations(
         other => other,
       });
     }
-    "Transpose" if args.len() == 2 => {
-      if let Expr::List(perm) = &args[1] {
+    "Transpose" | "ConjugateTranspose" if args.len() == 2 => {
+      if name == "Transpose"
+        && let Expr::List(perm) = &args[1]
+      {
         return Some(list_helpers_ast::transpose_perm_ast(&args[0], perm));
+      }
+      // An integer k rotates the d levels by (d - k) mod d: for a matrix,
+      // odd k transposes and even k leaves it (wolframscript-verified).
+      if name == "Transpose"
+        && let Expr::Integer(k) = &args[1]
+      {
+        let d = crate::functions::list_helpers_ast::tensor_dims(&args[0]).len()
+          as i128;
+        if d == 0 {
+          return Some(Ok(unevaluated(name, args)));
+        }
+        let r = (d - k).rem_euclid(d);
+        let perm: Vec<Expr> = (0..d)
+          .map(|j| Expr::Integer((j - r).rem_euclid(d) + 1))
+          .collect();
+        return Some(list_helpers_ast::transpose_perm_ast(&args[0], &perm));
+      }
+      // `m <-> n` swaps two levels.
+      if name == "Transpose"
+        && let Expr::FunctionCall {
+          name: h,
+          args: ends,
+        } = &args[1]
+        && h == "TwoWayRule"
+        && ends.len() == 2
+      {
+        let spec_text = || {
+          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+        };
+        let mut levels = [0usize; 2];
+        for (slot, e) in levels.iter_mut().zip(ends.iter()) {
+          match e {
+            Expr::Integer(n) if *n >= 1 => *slot = *n as usize,
+            _ => {
+              crate::emit_message(&format!(
+                "Transpose::perm1: Entry {} in permutation {} is not a \
+                 positive machine integer.",
+                crate::syntax::format_expr(e, crate::syntax::ExprForm::Output),
+                spec_text()
+              ));
+              return Some(Ok(unevaluated(name, args)));
+            }
+          }
+        }
+        let dims = crate::functions::list_helpers_ast::tensor_dims(&args[0]);
+        let d = levels[0].max(levels[1]);
+        if d > dims.len() {
+          let dims_expr = Expr::List(
+            dims
+              .iter()
+              .map(|&n| Expr::Integer(n as i128))
+              .collect::<Vec<_>>()
+              .into(),
+          );
+          crate::emit_message(&format!(
+            "Transpose::tperm2: Permutation implied by {} is longer than the \
+             dimensions {} of the expression.",
+            spec_text(),
+            crate::syntax::format_expr(
+              &dims_expr,
+              crate::syntax::ExprForm::Output
+            )
+          ));
+          return Some(Ok(unevaluated(name, args)));
+        }
+        let perm: Vec<Expr> = (1..=d)
+          .map(|j| {
+            let to = if j == levels[0] {
+              levels[1]
+            } else if j == levels[1] {
+              levels[0]
+            } else {
+              j
+            };
+            Expr::Integer(to as i128)
+          })
+          .collect();
+        return Some(list_helpers_ast::transpose_perm_ast(&args[0], &perm));
+      }
+      // Anything but a permutation, a level or `m <-> n` is no
+      // permutation specification, whatever the first argument.
+      if !matches!(&args[1], Expr::List(_) | Expr::Integer(_))
+        && !matches!(&args[1], Expr::FunctionCall { name: h, .. } if h == "TwoWayRule")
+        && !matches!(&args[1], Expr::Rule { .. })
+      {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "{name}::permspec: Invalid permutation specification found at \
+             position 2 in "
+          )),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
+        return Some(Ok(unevaluated(name, args)));
       }
     }
     // A symmetry generator `{perm, c}` transposes and scales by `c`; a
@@ -5237,6 +5333,25 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::nest_while_list_ast(
         &args[0], &args[1], &args[2], m, max_iter, extra_n,
       ));
+    }
+    // An atom has nothing to thread over, and a head that is no symbol
+    // matches no argument: the expression stays as it is.
+    "Thread"
+      if (2..=3).contains(&args.len())
+        && (!matches!(
+          &args[0],
+          Expr::FunctionCall { .. }
+            | Expr::List(_)
+            | Expr::BinaryOp { .. }
+            | Expr::UnaryOp { .. }
+            | Expr::Comparison { .. }
+            | Expr::CurriedCall { .. }
+            | Expr::Rule { .. }
+            | Expr::RuleDelayed { .. }
+        ) || (args.len() == 2
+          && !matches!(&args[1], Expr::Identifier(_)))) =>
+    {
+      return Some(Ok(args[0].clone()));
     }
     "Thread" if args.len() == 1 => {
       return Some(match list_helpers_ast::thread_ast(&args[0], None) {
@@ -7043,6 +7158,33 @@ pub fn dispatch_list_operations(
       ));
     }
     // ReplacePart[expr, new, pos, npos] — part `pos_k` becomes `new[[npos_k]]`.
+    // The positions taken from the new part must be machine integers, a
+    // list of them, or a list of such lists.
+    "ReplacePart"
+      if args.len() == 4 && {
+        let int =
+          |e: &Expr| matches!(e, Expr::Integer(n) if i64::try_from(*n).is_ok());
+        let ints = |e: &Expr| matches!(e, Expr::List(l) if l.iter().all(int));
+        !(int(&args[3])
+          || ints(&args[3])
+          || matches!(&args[3], Expr::List(l) if l.iter().all(ints)))
+      } =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ReplacePart::psl: Position specification ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[3]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated("ReplacePart", args)),
+        crate::syntax::MessagePiece::Text(
+          " is not a machine-sized integer or a list of machine-sized \
+           integers."
+            .to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated("ReplacePart", args)));
+    }
     "ReplacePart" if args.len() == 4 => {
       return Some(list_helpers_ast::replace_part_indexed_ast(
         &args[0], &args[1], &args[2], &args[3],

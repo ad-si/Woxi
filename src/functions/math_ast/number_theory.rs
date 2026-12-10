@@ -3043,6 +3043,29 @@ pub fn factor_integer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Only an exact number factors (a list threads): `x`, `Pi` and `1.5`
+  // are FactorInteger::exact.
+  if !matches!(&args[0], Expr::List(_)) {
+    let number_q =
+      crate::evaluator::evaluate_function_call_ast("NumberQ", &args[..1])?;
+    let exact = matches!(&number_q, Expr::Identifier(t) if t == "True")
+      && !super::numeric_utils::contains_inexact_real(&args[0]);
+    if !exact {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "FactorInteger::exact: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated("FactorInteger", args)),
+        crate::syntax::MessagePiece::Text(
+          " is not an exact number.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated("FactorInteger", args));
+    }
+  }
+
   // FactorInteger[n, GaussianIntegers -> True/False]: factor over the
   // Gaussian integers. `False` behaves like the ordinary 1-argument form.
   if args.len() == 2

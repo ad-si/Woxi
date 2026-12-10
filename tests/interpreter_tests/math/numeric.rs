@@ -2627,3 +2627,34 @@ mod number_decompose_rounding {
     );
   }
 }
+
+mod rationalize_tolerance {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn rejects_bad_tolerance() {
+    for (code, tol) in [
+      ("Rationalize[1.5, -2.5]", "-2.5"),
+      ("Rationalize[x, -2.5]", "-2.5"),
+      ("Rationalize[1.5, I]", "I"),
+      ("Rationalize[1.5, x]", "x"),
+      ("Rationalize[1.5, Infinity]", "Infinity"),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code);
+      assert_eq!(
+        result.warnings,
+        vec![format!(
+          "Rationalize::tolnn: Tolerance specification {tol} must be a non-negative number."
+        )]
+      );
+    }
+  }
+
+  #[test]
+  fn symbolic_tolerance() {
+    assert_eq!(interpret("Rationalize[1.5, Pi]").unwrap(), "1");
+    assert_eq!(interpret("Rationalize[2.7, Sqrt[2]]").unwrap(), "2");
+  }
+}

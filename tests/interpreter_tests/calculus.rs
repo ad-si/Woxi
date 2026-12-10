@@ -19707,6 +19707,40 @@ mod inverse_fourier_transform {
 mod trig_reduce {
   use super::*;
 
+  // Reciprocal trig factors: numerator and denominator reduce on their own,
+  // and a denominator that is one trig function turns back into its
+  // reciprocal (wolframscript-verified).
+  #[test]
+  fn reciprocal_factors() {
+    for (code, expected) in [
+      ("Sec[x]", "Sec[x]"),
+      ("Sec[x]^2", "2/(1 + Cos[2*x])"),
+      ("Csc[x]^2", "-2/(-1 + Cos[2*x])"),
+      ("Csc[x]^3", "4/(3*Sin[x] - Sin[3*x])"),
+      ("Sec[x]*Csc[x]", "2*Csc[2*x]"),
+      ("Sec[x]^2 Sin[x]", "(2*Sin[x])/(1 + Cos[2*x])"),
+      ("1/Cos[x]^3", "4/(3*Cos[x] + Cos[3*x])"),
+      ("Sec[2 x]^2", "2/(1 + Cos[4*x])"),
+      (
+        "Sin[x]^2/Cos[x]^3",
+        "(-2*(-1 + Cos[2*x]))/(3*Cos[x] + Cos[3*x])",
+      ),
+      ("Sech[x]^2", "2/(1 + Cosh[2*x])"),
+      ("Csch[x] Sech[x]", "2*Csch[2*x]"),
+      ("Sec[x] Sec[y]", "2/(Cos[x - y] + Cos[x + y])"),
+      ("Sec[x]^2 Csc[x]^2", "-8/(-1 + Cos[4*x])"),
+      ("Sec[x]^2/x", "2/(x*(1 + Cos[2*x]))"),
+      ("Sec[x]^2 Cos[y]^2", "(1 + Cos[2*y])/(1 + Cos[2*x])"),
+      ("Cos[y] Sec[x]", "Cos[y]*Sec[x]"),
+    ] {
+      assert_eq!(
+        interpret(&format!("TrigReduce[{code}]")).unwrap(),
+        expected,
+        "{code}"
+      );
+    }
+  }
+
   #[test]
   fn rational_multiples_of_sum_arguments_are_distributed() {
     for (code, expected) in [
@@ -33568,6 +33602,460 @@ mod undefined_function_calculus {
       .unwrap(),
       "{Limit[Derivative[1][f][x], x -> 0], Limit[g[1][x], x -> 0], \
        Derivative[1][f][y], Derivative[1][f][0]}"
+    );
+  }
+}
+
+mod find_search_specification_checks {
+  use super::*;
+
+  fn message_and_unevaluated(code: &str, message: &str) {
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // A rule in second place is the search specification, not an option.
+  #[test]
+  fn rule_as_search_specification() {
+    message_and_unevaluated(
+      "FindMinimum[{1, 2, 3}, Method -> Foo]",
+      "FindMinimum::fdssnv: Search specification Method -> Foo without variables should be a list with 1 to 4 elements.",
+    );
+    message_and_unevaluated(
+      "FindRoot[x - 1, x -> 2]",
+      "FindRoot::fdss: Search specification x -> 2 should be a list with 1 to 5 elements.",
+    );
+  }
+
+  // Without variables the objective is applied to the starting values; a
+  // maximizer applies the negated function, which never takes them.
+  #[test]
+  fn objective_applied_to_starting_values() {
+    for (code, message) in [
+      (
+        "FindMinimum[\"abc\", {1, 2}]",
+        "FindMinimum::nrnum1: The function value abc[1.] is not a real number when the arguments are {1.}.",
+      ),
+      (
+        "FindMinimum[x^2, {1, 2}, {3, 4}]",
+        "FindMinimum::nrnum1: The function value (x^2)[1., 3.] is not a real number when the arguments are {1., 3.}.",
+      ),
+      (
+        "FindArgMax[Sin, {1, 2}]",
+        "FindArgMax::nrnum1: The function value (-Sin)[1.] is not a real number when the arguments are {1.}.",
+      ),
+      (
+        "FindMaxValue[#^2 &, {1, 2}]",
+        "FindMaxValue::nrnum1: The function value (-(#1^2 & ))[1.] is not a real number when the arguments are {1.}.",
+      ),
+    ] {
+      message_and_unevaluated(code, message);
+    }
+  }
+
+  // Constraints must be equations, inequalities or domain statements.
+  #[test]
+  fn symbolic_constraints_are_eqineq() {
+    message_and_unevaluated(
+      "FindMinimum[{x^2, f[x]}, {x, 1}]",
+      "FindMinimum::eqineq: Constraints in {f[x]} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    message_and_unevaluated(
+      "FindArgMax[{x, y}, {1, 2}]",
+      "FindArgMax::eqineq: Constraints in {y} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    assert_eq!(
+      interpret("FindMinimum[{x^2, True}, {x, 1}]").unwrap(),
+      "{0., {x -> 0.}}"
+    );
+  }
+
+  fn check(code: &str, message: &str) {
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.result, code, "{code}");
+    assert_eq!(result.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // Invalid search specifications are messages and the call unevaluated,
+  // not hard errors (wolframscript-verified).
+  #[test]
+  fn minimizer_messages() {
+    check(
+      "FindArgMin[{1, 2, 3}, 2.5]",
+      "FindArgMin::fdssnv: Search specification 2.5 without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindMinValue[x^2, {0}]",
+      "FindMinValue::fdssnv: Search specification 0 without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindMaxValue[{}, {}, {}]",
+      "FindMaxValue::fdssnv: Search specification {} without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindMinimum[{1, 2, 3}, x]",
+      "FindMinimum::eqineq: Constraints in {2, 3} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    check(
+      "FindArgMax[{{1, 2}, {3, 4}}, {{1, 2}}]",
+      "FindArgMax::eqineq: Constraints in {3, 4} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    check(
+      "FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}]",
+      "FindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
+    );
+    check(
+      "FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}]",
+      "FindMinimum::fdin: The form of start specification {2, 3} in FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}] is inconsistent with other start specifications.",
+    );
+    check(
+      "FindMinimum[x^2, {{x, 1}, 2}]",
+      "FindMinimum::ivar: 2 is not a valid variable.",
+    );
+    check(
+      "FindMinimum[x^2, {x, 1, 2, 3, 4, 5}]",
+      "FindMinimum::ivar: 1 is not a valid variable.",
+    );
+    let result =
+      interpret_with_stdout(r#"FindMinimum[x^2, {"x", 1}]"#).unwrap();
+    assert_eq!(result.result, "FindMinimum[x^2, {x, 1}]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindMinimum::srect: Value x in search specification {x, 1} is not a number or array of numbers."
+      ]
+    );
+  }
+
+  #[test]
+  fn find_root_messages() {
+    let result = interpret_with_stdout("FindRoot[{1, 2, 3}, 10^20]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindRoot::fdss: Search specification 100000000000000000000 should be a list with 1 to 5 elements."
+      ]
+    );
+    check(
+      "FindRoot[x^2 - 2, x]",
+      "FindRoot::fdss: Search specification x should be a list with 1 to 5 elements.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {x, 1, 2, 3, 4, 5}]",
+      "FindRoot::fdss: Search specification {x, 1, 2, 3, 4, 5} should be a list with 1 to 5 elements.",
+    );
+    check(
+      "FindRoot[x^2 - 2, x, 1]",
+      "FindRoot::fdssnv: Search specification x without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {x}]",
+      "FindRoot::srect: Value x in search specification {x} is not a number or array of numbers.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {x, a}]",
+      "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {0}]",
+      "FindRoot::nlnum1: The function value {(-2. + x^2)[0.]} is not a list of numbers with dimensions {1} when the arguments are {0.}.",
+    );
+    check(
+      "FindRoot[{{1, 2}, {3, 4}}, {{1, 2}}]",
+      "FindRoot::nlnum1: The function value {{{1., 2.}, {3., 4.}}[1.]} is not a list of numbers with dimensions {1} when the arguments are {1.}.",
+    );
+  }
+
+  // A bare variable or `{x}` starts at 1, also among other specifications,
+  // and `{x, x0, x1, xmin, xmax}` bounds the search.
+  #[test]
+  fn bare_and_five_element_specifications() {
+    assert_eq!(interpret("FindArgMin[x^2, {x}]").unwrap(), "{0.}");
+    assert_eq!(
+      interpret("FindMinimum[x^2 + y^2, x, {y, 2}]").unwrap(),
+      "{0., {x -> 0., y -> 0.}}"
+    );
+    assert_eq!(
+      interpret("FindMinimum[x^2 + y^2, {x}, {y, 2}]").unwrap(),
+      "{0., {x -> 0., y -> 0.}}"
+    );
+    assert_eq!(
+      interpret("FindMinimum[x^2, {x, 1, 2, 3, 4}]").unwrap(),
+      "{9., {x -> 3.}}"
+    );
+  }
+}
+
+mod find_minimum_function_objective {
+  use super::*;
+
+  fn close(code: &str, expected: &[f64]) {
+    let got = interpret(&format!("N[Flatten[{{{code}}} /. Rule[_, v_] :> v]]"))
+      .unwrap();
+    let values: Vec<f64> = got
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|v| v.replace("*^", "e").parse().unwrap())
+      .collect();
+    assert_eq!(values.len(), expected.len(), "{code}: {got}");
+    for (v, e) in values.iter().zip(expected) {
+      assert!((v - e).abs() < 1e-6, "{code}: {got}");
+    }
+  }
+
+  // Specifications without variables search over the function's arguments
+  // and report their values (wolframscript-verified).
+  #[test]
+  fn without_variables() {
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let pi = std::f64::consts::PI;
+    close("FindMinimum[Sin, {1, 2}]", &[-1.0, -half_pi]);
+    close("FindArgMin[Sin, {1, 2}]", &[-half_pi]);
+    close("FindMinValue[Sin, {1, 2}]", &[-1.0]);
+    close("FindMinimum[(# - 1)^2 &, {0, 1, -5, 5}]", &[0.0, 1.0]);
+    close(
+      "FindMinimum[Sin[#1] + Cos[#2] &, {1, 2}, {0, 1}]",
+      &[-2.0, -half_pi, pi],
+    );
+    close(
+      "FindArgMin[Sin[#1] + Cos[#2] &, {{1, 2}, {0, 1}}]",
+      &[-half_pi, pi],
+    );
+    close("FindRoot[Sin, {3, 4}]", &[pi]);
+    close(
+      "FindRoot[{#1 + #2 - 3, #1 - #2 - 1} &, {{0}, {0}}]",
+      &[2.0, 1.0],
+    );
+  }
+
+  // Two starting values in every dimension search each one, not only the
+  // first (the saddle at y = 0 is left for the minimum at y = Pi).
+  #[test]
+  fn two_starting_values_in_every_dimension() {
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let pi = std::f64::consts::PI;
+    close(
+      "FindMinimum[Sin[x] + Cos[y], {x, 1, 2}, {y, 0, 1}]",
+      &[-2.0, -half_pi, pi],
+    );
+    close(
+      "FindMinimum[(x - 1)^2 + (y - 2)^2, {x, 0, 1}, {y, 0, 1}]",
+      &[0.0, 1.0, 2.0],
+    );
+    close(
+      "FindArgMin[Sin[x] + Cos[y], {x, 1, 2}, {y, 0, 1}]",
+      &[-half_pi, pi],
+    );
+  }
+}
+
+mod spec_checks {
+  use super::*;
+
+  fn run(code: &str) -> (String, Vec<String>) {
+    let r = interpret_with_stdout(code).unwrap();
+    (r.result, r.warnings)
+  }
+
+  const DVAR_TAIL: &str = " does not have the form {variable, n}, where n is symbolic or a non-negative integer.";
+
+  // wolframscript-verified.
+  #[test]
+  fn integrate_ilim() {
+    for (code, bad) in [
+      ("Integrate[x, {x, 1}]", "{x, 1}"),
+      ("Integrate[x, {1, 0, 1}]", "{1, 0, 1}"),
+      ("Integrate[x, 1]", "1"),
+      ("Integrate[x, {}]", "{}"),
+      ("Integrate[x, {x, 0, 1}, 2]", "2"),
+      ("Integrate[x, 2, x]", "2"),
+      ("Integrate[x, x + y]", "x + y"),
+      ("Integrate[x, Pi]", "Pi"),
+      ("Integrate[x, {x, 1}, Sin[x]]", "{x, 1}"),
+    ] {
+      let (result, warnings) = run(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "Integrate::ilim: Invalid integration variable or limit(s) in {bad}."
+        )],
+        "{code}"
+      );
+    }
+    assert_eq!(interpret("Integrate[x, x[1]]").unwrap(), "x*x[1]");
+  }
+
+  #[test]
+  fn integrate_along_a_path() {
+    assert_eq!(interpret("Integrate[x, {x, 0, 1, 2}]").unwrap(), "2");
+    assert_eq!(
+      interpret("Integrate[Abs[x], {x, -1, 1, 2}]").unwrap(),
+      "5/2"
+    );
+    assert_eq!(
+      interpret("Integrate[x, {x, a, b, c}]").unwrap(),
+      "-1/2*a^2 + c^2/2"
+    );
+    assert_eq!(
+      interpret("Integrate[f[x], {x, 0, 1, 2}]").unwrap(),
+      "Integrate[f[x], {x, 0, 1, 2}]"
+    );
+  }
+
+  #[test]
+  fn d_specs() {
+    assert_eq!(interpret("D[x^2, {}]").unwrap(), "x^2");
+    assert_eq!(interpret("D[x^2, {x}]").unwrap(), "2*x");
+    for (code, spec) in [
+      ("D[x^2, {x, 2, 3}]", "{x, 2, 3}"),
+      ("D[x^2, {x, 1.5}]", "{x, 1.5}"),
+      ("D[x^2, {x, -1}]", "{x, -1}"),
+      ("D[x^2, {x, I}]", "{x, I}"),
+      ("D[x^2, {x, Pi}]", "{x, Pi}"),
+    ] {
+      let (result, warnings) = run(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "D::dvar: Multiple derivative specifier {spec}{DVAR_TAIL}"
+        )],
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn dt_specs() {
+    assert_eq!(interpret("Dt[x, {y}]").unwrap(), "Dt[x, y]");
+    assert_eq!(interpret("Dt[x^2, {x}]").unwrap(), "2*x");
+    assert_eq!(interpret("Dt[x^2, {}]").unwrap(), "2*x*Dt[x]");
+    let ivar = |v: &str| format!("Dt::ivar: {v} is not a valid variable.");
+    for (code, result, warnings) in [
+      ("Dt[x, 1]", "Dt[x, 1]", vec![ivar("1")]),
+      ("Dt[x^2, Pi]", "Dt[x^2, Pi]", vec![ivar("Pi")]),
+      ("Dt[x^2, {1, 2}]", "Dt[x^2, {1, 2}]", vec![ivar("1")]),
+      ("Dt[x^2, 1, 2]", "Dt[x^2, 1, 2]", vec![ivar("1"), ivar("1")]),
+      ("Dt[x^2, x, 1]", "Dt[2*x, 1]", vec![ivar("1"), ivar("1")]),
+      (
+        "Dt[x^2, {x, 1.5}]",
+        "Dt[x^2, {x, 1.5}]",
+        vec![format!(
+          "D::dvar: Multiple derivative specifier {{x, 1.5}}{DVAR_TAIL}"
+        )],
+      ),
+    ] {
+      let (r, w) = run(code);
+      assert_eq!(r, result, "{code}");
+      assert_eq!(w, warnings, "{code}");
+    }
+  }
+
+  #[test]
+  fn series_sspec() {
+    for (code, spec) in [
+      ("Series[x, 1]", "1"),
+      ("Series[Sin[x], {x, 0}]", "{x, 0}"),
+      ("Series[Sin[x], {}]", "{}"),
+      ("Series[Sin[x], x]", "x"),
+      ("Series[Sin[x], {x, 0, 2}, {y, 0}]", "{y, 0}"),
+    ] {
+      let (result, warnings) = run(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "Series::sspec: {spec} is not a valid expansion point specification."
+        )],
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn surplus_arguments_are_nonopt() {
+    for (code, culprit, pos) in [
+      ("Simplify[x, x > 0, 3]", "3", 2),
+      ("FullSimplify[x, x > 0, 3]", "3", 2),
+      ("Divisors[10, 3]", "3", 1),
+      ("DamerauLevenshteinDistance[\"ab\", \"ba\", 3]", "3", 2),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.warnings.len(), 1, "{code}");
+      assert!(
+        r.warnings[0].contains(&format!(
+          "::nonopt: Options expected (instead of {culprit}) beyond position {pos} in"
+        )),
+        "{code}: {:?}",
+        r.warnings
+      );
+    }
+  }
+}
+
+mod surplus_argument_nonopt_sweep {
+  use super::*;
+
+  // Found by calling every option-taking function with one argument past
+  // its positional count (wolframscript-verified): the surplus argument
+  // is a malformed option.
+  #[test]
+  fn positional_counts() {
+    for (code, culprit, pos) in [
+      ("Factor[a, b]", "b", 1),
+      ("Together[a, b]", "b", 1),
+      ("Det[a, b]", "b", 1),
+      ("PrimeQ[a, b]", "b", 1),
+      ("Map[f, a, b, c]", "c", 3),
+      ("Cases[a, b, c, d, e]", "e", 4),
+      ("Position[a, b, c, d, e]", "e", 4),
+      ("StringReplace[a, b, c, d]", "d", 3),
+      ("StringMatchQ[a, b, c]", "c", 2),
+      ("PolynomialRemainder[a, b, c, d]", "d", 3),
+      ("LinearSolve[a, b, c]", "c", 2),
+      ("Replace[a, b, c, d]", "d", 3),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code, "{code}");
+      assert_eq!(r.warnings.len(), 1, "{code}");
+      assert!(
+        r.warnings[0].contains(&format!(
+          "::nonopt: Options expected (instead of {culprit}) beyond position {pos} in {code}."
+        )),
+        "{code}: {:?}",
+        r.warnings
+      );
+    }
+    // Replace still counts five arguments as too many.
+    let r = interpret_with_stdout("Replace[a, b, c, d, e]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Replace::argb: Replace called with 5 arguments; between 1 and 4 arguments are expected."
+      ]
+    );
+  }
+
+  // `/.`, `//.` and `/;` with surplus arguments still print as operators.
+  #[test]
+  fn surplus_operator_arguments_print_as_sequence() {
+    for (code, expected) in [
+      ("HoldForm[ReplaceAll[a, b, c]]", "a /. Sequence[b, c]"),
+      (
+        "HoldForm[ReplaceRepeated[a, b, c, d]]",
+        "a //. Sequence[b, c, d]",
+      ),
+      ("HoldForm[Condition[a, b, c]]", "a /; Sequence[b, c]"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{code}, OutputForm]")).unwrap(),
+        expected
+      );
+    }
+    assert_eq!(
+      interpret("ToString[HoldForm[ReplaceAll[a, b, c]], InputForm]").unwrap(),
+      "HoldForm[a /. Sequence[b, c]]"
     );
   }
 }

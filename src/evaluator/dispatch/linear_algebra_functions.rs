@@ -921,6 +921,12 @@ pub fn dispatch_linear_algebra_functions(
         && option_rule_value(&args[1], "TargetStructure").is_none() =>
     {
       let call = unevaluated("IdentityMatrix", args);
+      // A symbolic size holds the call silently.
+      if !crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && !matches!(&args[0], Expr::List(_))
+      {
+        return Some(Ok(call));
+      }
       crate::emit_message(&format!(
         "IdentityMatrix::targ: Argument {} at position 2 should be a list or sparse array.",
         expr_to_string(&args[1])
@@ -1605,6 +1611,46 @@ pub fn dispatch_linear_algebra_functions(
         }
       }
     }
+    // A list of ranks gives a list of tensors.
+    "LeviCivitaTensor" if let Expr::List(ranks) = &args[0] => {
+      let tensors: Result<Vec<Expr>, _> = ranks
+        .iter()
+        .map(|rank| {
+          let mut call_args = vec![rank.clone()];
+          call_args.extend(args[1..].iter().cloned());
+          crate::evaluator::evaluate_function_call_ast(
+            "LeviCivitaTensor",
+            &call_args,
+          )
+        })
+        .collect();
+      return Some(tensors.map(|t| Expr::List(t.into())));
+    }
+    // The rank must be a positive integer, the head List or SparseArray.
+    "LeviCivitaTensor"
+      if crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && !matches!(&args[0], Expr::Integer(n) if *n >= 1)
+        && !matches!(&args[0], Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Plus) =>
+    {
+      crate::emit_message(&format!(
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in {}.",
+        crate::syntax::expr_to_output(&unevaluated("LeviCivitaTensor", args))
+      ));
+      return Some(Ok(unevaluated("LeviCivitaTensor", args)));
+    }
+    "LeviCivitaTensor"
+      if args.len() == 2
+        && matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+        && !matches!(&args[1], Expr::Identifier(h)
+          if h == "List" || h == "SparseArray" || h == "SymmetrizedArray") =>
+    {
+      // (sic: Wolfram's message lacks the space after "2")
+      crate::emit_message(&format!(
+        "LeviCivitaTensor::targ: Argument {} at position 2should be a list, sparse array or symmetrized array.",
+        crate::syntax::expr_to_output(&args[1])
+      ));
+      return Some(Ok(unevaluated("LeviCivitaTensor", args)));
+    }
     // A rank past the machine integers: its index Range fails twice and
     // the sparse form stays.
     "LeviCivitaTensor"
@@ -1635,6 +1681,12 @@ pub fn dispatch_linear_algebra_functions(
           args,
         ),
       );
+    }
+    // A symbolic rank stays as written, with its head.
+    "LeviCivitaTensor"
+      if args.len() == 2 && !matches!(&args[0], Expr::Integer(_)) =>
+    {
+      return Some(Ok(unevaluated("LeviCivitaTensor", args)));
     }
     "LeviCivitaTensor" if args.len() == 2 => {
       if matches!(&args[1], Expr::Identifier(h) if h == "List") {
@@ -2061,6 +2113,36 @@ pub fn dispatch_linear_algebra_functions(
     {
       return Some(Ok(binary_dissimilarity_ast(name, &args[0], &args[1])));
     }
+    // The argument must be a nonempty rectangular matrix (symbols
+    // included: `LowerTriangularize[x]` is ::matrix) and the diagonal
+    // offset a machine integer (::intm).
+    "UpperTriangularize" | "LowerTriangularize"
+      if (args.len() == 1 || args.len() == 2)
+        && (!is_triangularize_subject(&args[0])
+          || args.get(1).is_some_and(
+            |k| !matches!(k, Expr::Integer(n) if i64::try_from(*n).is_ok()),
+          )) =>
+    {
+      use crate::syntax::MessagePiece;
+      if is_triangularize_subject(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!(
+            "{name}::intm: Machine-sized integer expected at position 2 in "
+          )),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(".".to_string()),
+        ]));
+      } else {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::matrix: Argument ")),
+          MessagePiece::Expr(&args[0]),
+          MessagePiece::Text(
+            " at position 1 is not a nonempty rectangular matrix.".to_string(),
+          ),
+        ]));
+      }
+      return Some(Ok(unevaluated(name, args)));
+    }
     "UpperTriangularize" if args.len() == 1 || args.len() == 2 => {
       return Some(
         crate::functions::linear_algebra_ast::upper_triangularize_ast(args),
@@ -2268,6 +2350,11 @@ pub fn dispatch_linear_algebra_functions(
         Expr::List(items)
           if !items.is_empty()
             && items.iter().all(|e| !matches!(e, Expr::List(_))));
+      // A symbolic matrix or vector holds the call silently.
+      let concrete = crate::functions::linear_algebra_ast::is_matsq_subject;
+      if !is_vector && (!concrete(&args[0]) || !concrete(&args[1])) {
+        return Some(Ok(unevaluated("MatrixExp", args)));
+      }
       if !is_vector {
         crate::emit_message(&format!(
           "MatrixExp::vector: Argument {} at position 2 is not a nonempty \
@@ -5638,12 +5725,42 @@ fn elementary_rotation(axis: i128, angle: &Expr) -> Expr {
 /// {3, 2, 3} (ZYZ) axis convention. EulerMatrix[{a, b, c}, {n1, n2, n3}]
 /// uses the explicitly given axis sequence.
 fn euler_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::syntax::MessagePiece;
+  let held = || Ok(unevaluated("EulerMatrix", args));
+  let say = |pieces: &[MessagePiece]| {
+    crate::emit_message(&crate::syntax::format_message_pieces(pieces));
+  };
   let angles = match &args[0] {
     Expr::List(items) if items.len() == 3 => items,
-    _ => {
-      return Ok(unevaluated("EulerMatrix", args));
+    other => {
+      say(&[
+        MessagePiece::Text("EulerMatrix::ang: ".to_string()),
+        MessagePiece::Expr(other),
+        MessagePiece::Text(
+          " should be a list of three real-valued quantities.".to_string(),
+        ),
+      ]);
+      return held();
     }
   };
+  // A numeric angle must be real.
+  for angle in angles {
+    if crate::functions::predicate_ast::is_numeric_q(angle)
+      && let Ok(im) = crate::evaluator::evaluate_function_call_ast(
+        "Im",
+        std::slice::from_ref(angle),
+      )
+      && !matches!(im, Expr::Integer(0))
+      && !matches!(im, Expr::Real(v) if v == 0.0)
+    {
+      say(&[
+        MessagePiece::Text("EulerMatrix::real: The angle measure ".to_string()),
+        MessagePiece::Expr(angle),
+        MessagePiece::Text(" should be real-valued.".to_string()),
+      ]);
+      return held();
+    }
+  }
 
   let axes: [i128; 3] = if args.len() == 2 {
     match &args[1] {
@@ -5651,16 +5768,30 @@ fn euler_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let mut out = [3i128; 3];
         for (i, item) in items.iter().enumerate() {
           match item {
-            Expr::Integer(n) => out[i] = *n,
-            _ => {
-              return Ok(unevaluated("EulerMatrix", args));
+            Expr::Integer(n @ 1..=3) => out[i] = *n,
+            other => {
+              say(&[
+                MessagePiece::Text(
+                  "EulerMatrix::bdir: The axis index ".to_string(),
+                ),
+                MessagePiece::Expr(other),
+                MessagePiece::Text(" should be 1, 2 or 3.".to_string()),
+              ]);
+              return held();
             }
           }
         }
         out
       }
-      _ => {
-        return Ok(unevaluated("EulerMatrix", args));
+      other => {
+        say(&[
+          MessagePiece::Text("EulerMatrix::axes: ".to_string()),
+          MessagePiece::Expr(other),
+          MessagePiece::Text(
+            " should be a list of three rotation axis indices.".to_string(),
+          ),
+        ]);
+        return held();
       }
     }
   } else {
@@ -7156,4 +7287,23 @@ fn reflection_zero_direction(head: &str, dir: &Expr) -> bool {
     ));
   }
   zero
+}
+
+/// What Upper/LowerTriangularize accept: a sparse array, or a nonempty list
+/// of equally long rows of non-list entries (`{{}}` included).
+fn is_triangularize_subject(m: &Expr) -> bool {
+  match m {
+    Expr::FunctionCall { name, .. } if name == "SparseArray" => true,
+    Expr::List(rows) if !rows.is_empty() => {
+      let Expr::List(first) = &rows[0] else {
+        return false;
+      };
+      rows.iter().all(|r| {
+        matches!(r, Expr::List(cols)
+          if cols.len() == first.len()
+            && cols.iter().all(|c| !matches!(c, Expr::List(_))))
+      })
+    }
+    _ => false,
+  }
 }

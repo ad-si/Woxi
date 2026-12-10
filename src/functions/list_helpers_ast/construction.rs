@@ -1132,90 +1132,138 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// PowerRange[min, max] generates {min, min*10, min*100, ...} up to max.
-/// PowerRange[min, max, r] uses factor r instead of 10.
-pub fn power_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+/// PowerRange[min, max, r] uses factor r instead of 10. `call_args` are the
+/// arguments as written (`PowerRange[max]` has one), for messages and the
+/// unevaluated call.
+pub fn power_range_ast(
+  args: &[Expr],
+  call_args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let unevaluated_call = || unevaluated("PowerRange", call_args);
+  let range_message = || {
+    crate::emit_message(&format!(
+      "PowerRange::range: Range specification in {} does not have \
+       appropriate bounds.",
+      crate::syntax::format_expr(
+        &unevaluated_call(),
+        crate::syntax::ExprForm::Output
+      )
+    ));
+    Ok(unevaluated_call())
+  };
   if args.len() < 2 || args.len() > 3 {
-    return Ok(unevaluated("PowerRange", args));
+    return Ok(unevaluated_call());
   }
-
-  // Try rational arithmetic
-  let all_rational = args.iter().all(|a| expr_to_rational(a).is_some());
-
-  if all_rational {
-    let (min_n, min_d) = expr_to_rational(&args[0]).unwrap();
-    let (max_n, max_d) = expr_to_rational(&args[1]).unwrap();
-    let (fac_n, fac_d) = if args.len() == 3 {
-      expr_to_rational(&args[2]).unwrap()
+  let (min, max) = (&args[0], &args[1]);
+  let factor = args.get(2).cloned().unwrap_or(Expr::Integer(10));
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let real_value = |e: &Expr| -> Option<f64> {
+    if !is_numeric_q(e) {
+      return None;
+    }
+    let im = eval(call1("Im", e.clone())).ok()?;
+    if !matches!(&im, Expr::Integer(0))
+      && !matches!(&im, Expr::Real(v) if *v == 0.0)
+    {
+      return None;
+    }
+    crate::functions::math_ast::try_eval_to_f64(e)
+  };
+  // The bounds are real numbers of one sign; the factor any number.
+  let (Some(lo), Some(hi)) = (real_value(min), real_value(max)) else {
+    return range_message();
+  };
+  if !is_numeric_q(&factor)
+    || lo == 0.0
+    || hi == 0.0
+    || (lo > 0.0) != (hi > 0.0)
+  {
+    return range_message();
+  }
+  let factor_abs = eval(call1("Abs", factor.clone()))?;
+  let Some(factor_mag) =
+    crate::functions::math_ast::try_eval_to_f64(&factor_abs)
+  else {
+    return range_message();
+  };
+  // A factor of magnitude 0 collapses and one of magnitude 1 never
+  // advances.
+  if factor_mag == 0.0 || factor_mag == 1.0 {
+    crate::emit_message(&format!(
+      "PowerRange::factor: Factor cannot be {}.",
+      crate::syntax::format_expr(&factor, crate::syntax::ExprForm::Output)
+    ));
+    return Ok(unevaluated_call());
+  }
+  let growing = factor_mag > 1.0;
+  let is_machine = |e: &Expr| matches!(e, Expr::Real(_));
+  let any_machine = is_machine(min) || is_machine(max) || is_machine(&factor);
+  let factor_real = real_value(&factor);
+  let mut results = Vec::new();
+  // Terms compare by magnitude with the far bound: a growing range stops
+  // past it, a shrinking one short of it.
+  let past_bound = |mag: f64| {
+    if growing {
+      mag > hi.abs() * (1.0 + 4.0 * f64::EPSILON)
     } else {
-      (10, 1)
-    };
-
-    // Repeatedly multiplying can only stay between the bounds if both have
-    // the same sign and neither is zero.
-    if (min_n == 0) || (max_n == 0) || ((min_n > 0) != (max_n > 0)) {
-      crate::emit_message(&format!(
-        "PowerRange::range: Range specification in {} does not have \
-         appropriate bounds.",
-        crate::syntax::format_expr(
-          &unevaluated("PowerRange", args),
-          crate::syntax::ExprForm::Output
-        )
-      ));
-      return Ok(unevaluated("PowerRange", args));
+      mag < hi.abs() * (1.0 - 4.0 * f64::EPSILON)
     }
-    // A factor of 0 collapses and a factor of 1 never advances.
-    if fac_n == 0 || (fac_n == fac_d) {
-      crate::emit_message(&format!(
-        "PowerRange::factor: Factor cannot be {}.",
-        i32::from(fac_n != 0)
-      ));
-      return Ok(unevaluated("PowerRange", args));
-    }
-
-    // Terms are compared by magnitude, and the direction of travel comes
-    // from the factor: a factor bigger than 1 grows toward the bound and
-    // a smaller one shrinks toward it. Comparing magnitudes is what stops
-    // a negative factor one term early -- `PowerRange[1, 5, -2]` is
-    // `{1, -2, 4}`, not `{1, -2, 4, -8}` -- and what makes a range whose
-    // bounds run against the factor come back empty.
-    let magnitude = |n: i128, d: i128| (n.unsigned_abs(), d.unsigned_abs());
-    let (max_mag_n, max_mag_d) = magnitude(max_n, max_d);
-    let (fac_mag_n, fac_mag_d) = magnitude(fac_n, fac_d);
-    let growing = fac_mag_n > fac_mag_d;
-    let mut results = Vec::new();
-    let (mut cur_n, mut cur_d) = (min_n, min_d);
-    loop {
-      let (cur_mag_n, cur_mag_d) = magnitude(cur_n, cur_d);
-      let (Some(left), Some(right)) = (
-        cur_mag_n.checked_mul(max_mag_d),
-        max_mag_n.checked_mul(cur_mag_d),
-      ) else {
-        break;
-      };
-      if if growing { left > right } else { left < right } {
+  };
+  // A machine maximum alone leaves the terms exact (`PowerRange[1, 0.5,
+  // 1/2]` is `{1, 1/2}`).
+  if (is_machine(min) || is_machine(&factor))
+    && let Some(r) = factor_real.filter(|r| *r > 0.0)
+  {
+    // Machine terms are `Exp[Log[min] + k Log[r]]`, as in Wolfram.
+    let (log_min, log_r) = (lo.abs().ln(), r.ln());
+    for k in 0.. {
+      let mag = (k as f64).mul_add(log_r, log_min).exp();
+      if past_bound(mag) || !mag.is_finite() {
         break;
       }
-      results.push(crate::functions::math_ast::make_rational(cur_n, cur_d));
-
-      // cur *= factor, stopping rather than wrapping if it no longer fits.
-      let (Some(next_n), Some(next_d)) =
-        (cur_n.checked_mul(fac_n), cur_d.checked_mul(fac_d))
-      else {
-        break;
-      };
-      (cur_n, cur_d) = rat_reduce(next_n, next_d);
-
+      results.push(Expr::Real(mag.copysign(lo)));
       if results.len() > MAX_RANGE_LENGTH {
-        return Err(InterpreterError::EvaluationError(
-          "PowerRange: result too large".into(),
-        ));
+        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
       }
     }
-
     return Ok(Expr::List(results.into()));
   }
-
-  Ok(unevaluated("PowerRange", args))
+  // Otherwise min, min r, min r^2, … as exact (or numeric) products.
+  for k in 0i128.. {
+    let term = if k == 0 {
+      min.clone()
+    } else {
+      eval(call(
+        "Times",
+        vec![
+          min.clone(),
+          call("Power", vec![factor.clone(), Expr::Integer(k)]),
+        ],
+      ))?
+    };
+    let past = if any_machine {
+      let mag = eval(call1("Abs", term.clone()))?;
+      match crate::functions::math_ast::try_eval_to_f64(&mag) {
+        Some(m) => past_bound(m) || !m.is_finite(),
+        None => true,
+      }
+    } else {
+      let test = call(
+        if growing { "Greater" } else { "Less" },
+        vec![call1("Abs", term.clone()), call1("Abs", max.clone())],
+      );
+      !matches!(eval(test)?, Expr::Identifier(ref t) if t == "False")
+    };
+    if past {
+      break;
+    }
+    results.push(term);
+    if results.len() > MAX_RANGE_LENGTH {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    }
+  }
+  Ok(Expr::List(results.into()))
 }
 
 /// AST-based ConstantArray: create array filled with constant.

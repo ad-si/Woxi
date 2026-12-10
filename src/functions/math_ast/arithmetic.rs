@@ -1922,12 +1922,30 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `1.41421… + 1.5*I`. A summand that is not a number keeps its exact
     // parts: `2. + Pi x` and `2. + (x-3)^2` stay as they are.
     // The numerified constants fold AFTER the literal terms, one at a
-    // time in input order — Wolfram's machine fold never combines the
+    // time in canonical order — Wolfram's machine fold never combines the
     // symbolic terms first (Plus[0.1, 0.2, Pi, -Pi] →
-    // 0.2999999999999998, Plus[1.*10^16, Pi, -1.*10^16] → 3.14159…).
+    // 0.2999999999999998, Plus[1.*10^16, Pi, -1.*10^16] → 3.14159…), and
+    // it takes them as sorted: `E` before `2 Pi`, `-3 Pi` before `2 Pi`
+    // (Plus[0.1, 2 Pi, E] → 9.101467135638632).
     let contagion = has_real_term || has_inexact_zero_imag;
     let mut numerified_tail: Vec<f64> = Vec::new();
     if contagion {
+      // Complex numbers keep their places; an insertion sort, as the term
+      // order is not strictly transitive on every input, which a library
+      // sort may reject.
+      let slots = numeric_constant_slots(&symbolic_args);
+      for i in 1..slots.len() {
+        let mut j = i;
+        while j > 0
+          && compare_plus_terms(
+            &symbolic_args[slots[j - 1]],
+            &symbolic_args[slots[j]],
+          ) == std::cmp::Ordering::Greater
+        {
+          symbolic_args.swap(slots[j - 1], slots[j]);
+          j -= 1;
+        }
+      }
       let mut remaining_symbolic: Vec<Expr> = Vec::new();
       for arg in symbolic_args.drain(..) {
         if let Some(f) = try_eval_to_f64(&arg) {
@@ -7963,6 +7981,31 @@ fn exprs_equal_canonically(a: &Expr, b: &Expr) -> bool {
 
 /// Check if an expression is a negated form: UnaryOp::Minus(x), Times[-1, x],
 /// Times[negative_integer, x], or BinaryOp::Times with -1.
+/// A product `c*rest` with a negative number `c` and no other numeric or
+/// symbolic coefficient: `-x`, `-2*x^2`, `-x/2`, but not `-b*x`.
+fn negative_numeric_coefficient(e: &Expr) -> bool {
+  let product = match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => return collect_multiplicative_factors_count(operand) == 1,
+    other => other,
+  };
+  let factors = crate::functions::collect_multiplicative_factors(product);
+  let (coeffs, rest): (Vec<_>, Vec<_>) =
+    factors.iter().partition(|f| expr_to_coeff(f).is_some());
+  rest.len() == 1
+    && coeffs.len() == 1
+    && expr_to_coeff(coeffs[0]).is_some_and(|c| c.is_negative())
+}
+
+fn collect_multiplicative_factors_count(e: &Expr) -> usize {
+  crate::functions::collect_multiplicative_factors(e)
+    .iter()
+    .filter(|f| expr_to_coeff(f).is_none())
+    .count()
+}
+
 fn is_negated_form(e: &Expr) -> bool {
   match e {
     Expr::UnaryOp {
@@ -8366,6 +8409,21 @@ fn order_factor_vs_additive(
   if ord < 0 {
     return Ordering::Greater;
   }
+  // A top term with a negative numeric coefficient decides by its own
+  // exponent, whatever the factor's: the sum leads when that is at most 1,
+  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a - x^(4/5))*x^3`,
+  // `(a - Sqrt[x])*x^(1/3)`, but `x^3*(a - x^2)`, `x^(1/4)*(a - x^(5/4))`
+  // (wolframscript-verified). A symbolic coefficient is another factor
+  // (`Sqrt[x]*(a - b*x)`), handled below.
+  if let (Some(_), Some(h)) = (fe, he)
+    && negative_numeric_coefficient(top)
+  {
+    return if h <= 1.0 {
+      Ordering::Greater
+    } else {
+      Ordering::Less
+    };
+  }
   if let (Some(f), Some(h)) = (fe, he)
     && f < h
   {
@@ -8510,6 +8568,22 @@ pub fn order_monomial_vs_sum(
     return None;
   }
   Some(order_factor_vs_additive(factor, &terms))
+}
+
+/// The positions of the numeric constants (`Pi`, `2 E`, `Sqrt[2]`) among
+/// the terms of a machine-precision sum or product: those Wolfram folds in
+/// canonical order. Complex numbers are not among them.
+fn numeric_constant_slots(terms: &[Expr]) -> Vec<usize> {
+  terms
+    .iter()
+    .enumerate()
+    .filter(|(_, t)| {
+      crate::functions::predicate_ast::is_numeric_q(t)
+        && !matches!(t, Expr::FunctionCall { name, .. } if name == "Complex")
+        && try_extract_complex_float(t).is_none_or(|(_, im)| im == 0.0)
+    })
+    .map(|(i, _)| i)
+    .collect()
 }
 
 pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
@@ -13081,9 +13155,17 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // If any Real, try to convert symbolic constants (Pi, E, etc.) to floats.
-  // They fold LAST, one at a time (Times[0.1, Pi, 0.3, -Pi] multiplies
-  // 0.1*0.3 first) — mirroring the numerified-constant tail in Plus.
+  // They fold LAST, one at a time in canonical order (Times[0.1, Pi, 0.3,
+  // -Pi] multiplies 0.1*0.3 first, Times[0.1, Pi, E] takes E before Pi) —
+  // mirroring the numerified-constant tail in Plus.
   if any_real {
+    let slots = numeric_constant_slots(&symbolic_args);
+    let mut constants: Vec<Expr> =
+      slots.iter().map(|&i| symbolic_args[i].clone()).collect();
+    sort_symbolic_factors(&mut constants);
+    for (&i, c) in slots.iter().zip(constants) {
+      symbolic_args[i] = c;
+    }
     let mut numerified_tail: Vec<f64> = Vec::new();
     let mut remaining_symbolic: Vec<Expr> = Vec::new();
     for arg in symbolic_args.drain(..) {
@@ -15397,6 +15479,75 @@ fn bigfloat_imaginary_coefficient(e: &Expr) -> Option<&Expr> {
   }
 }
 
+/// How a zero-base power message shows its exponent: a number as it is,
+/// an exact numeric expression (`I - Pi`) numericized to machine precision
+/// (`-3.141592653589793 + 1.000000000000000 I`).
+fn zero_power_message_exponent(exp: &Expr) -> String {
+  // Anything but numbers and `I` (a constant, a function) makes it exact
+  // numeric rather than a number.
+  fn symbolic(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(n) | Expr::Constant(n) => n != "I",
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        ..
+      } => true,
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "Rational" | "Complex" | "Times" | "Plus"
+        ) =>
+      {
+        true
+      }
+      _ => crate::syntax::expr_children(e).iter().any(|c| symbolic(c)),
+    }
+  }
+  if !symbolic(exp) || super::numeric_utils::contains_inexact_real(exp) {
+    return expr_to_string(exp);
+  }
+  crate::evaluator::evaluate_function_call_ast(
+    "N",
+    &[
+      exp.clone(),
+      Expr::Real(
+        crate::functions::math_ast::numerical::MACHINE_PRECISION_DIGITS,
+      ),
+    ],
+  )
+  .and_then(|n| crate::functions::string_ast::to_string_ast(&[n]))
+  .ok()
+  .and_then(|s| match &s {
+    Expr::String(s) => Some(s.clone()),
+    _ => None,
+  })
+  .unwrap_or_else(|| expr_to_string(exp))
+}
+
+/// The machine coefficient `c` of an imaginary number `c I`.
+fn machine_imaginary_coefficient(e: &Expr) -> Option<f64> {
+  let is_i = |x: &Expr| matches!(x, Expr::Identifier(s) if s == "I");
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Times" && args.len() == 2 && is_i(&args[1]) =>
+    {
+      match &args[0] {
+        Expr::Real(c) => Some(*c),
+        _ => None,
+      }
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } if is_i(right) => match left.as_ref() {
+      Expr::Real(c) => Some(*c),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   // A machine-complex power (`2^m` or `m^2` over a complex matrix) is taken
@@ -15405,6 +15556,17 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     super::fast_machine_complex_binop(BinaryOperator::Power, base, exp)
   {
     return Ok(power);
+  }
+  // A machine imaginary base `c I` is a complex number: to an integer
+  // power it stays complex, `(1.5 I)^2` is `-2.25 + 0.*I` (not the real
+  // `c^n I^n`).
+  if let Expr::Integer(n) = exp
+    && *n != 0
+    && *n != 1
+    && let Some(c) = machine_imaginary_coefficient(base)
+  {
+    let (re, im) = wolfram_powi_complex(0.0, c, *n);
+    return Ok(machine_complex_result(re, im));
   }
   // An arbitrary-precision imaginary base `c I` to an integer power is
   // `c^n I^n`, its precision that of the real power:
@@ -15442,7 +15604,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     if re < 0.0 {
       crate::emit_message(&format_power_infy_2d(
         &expr_to_string(base),
-        &expr_to_string(exp),
+        &zero_power_message_exponent(exp),
       ));
       return Ok(id_expr("ComplexInfinity"));
     }
@@ -15458,6 +15620,47 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     image_arithmetic_rounded(&[base.clone(), exp.clone()], f64::powf, false)
   {
     return Ok(image);
+  }
+  // Zero to a numeric exponent that is no number literal (`Pi`,
+  // `1 - Sqrt[2]`, `Pi I`) decides by the sign of the exponent's real
+  // part, as a number would: 0, ComplexInfinity, or Indeterminate for a
+  // purely imaginary one. The messages show the exponent numericized.
+  if (matches!(base, Expr::Integer(0))
+    || matches!(base, Expr::Real(z) if *z == 0.0))
+    && crate::functions::predicate_ast::is_numeric_q(exp)
+    && !matches!(
+      exp,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    )
+    && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational" || name == "Complex")
+    && let Ok(n_exp) = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(exp),
+    )
+    && let Some((re, im)) = try_extract_complex_float(&n_exp)
+  {
+    let base_str = expr_to_string(base);
+    if re > 0.0 {
+      return Ok(if matches!(base, Expr::Real(_)) {
+        Expr::Real(0.0)
+      } else {
+        Expr::Integer(0)
+      });
+    }
+    if re < 0.0 {
+      crate::emit_message(&format_power_infy_2d(
+        &base_str,
+        &zero_power_message_exponent(exp),
+      ));
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    if im != 0.0 {
+      emit_power_indet("Power", &base_str, &zero_power_message_exponent(exp));
+      return Ok(id_expr("Indeterminate"));
+    }
   }
   // No reciprocal of an arbitrary-precision zero either: the zero rules
   // below, before the arbitrary-precision power (which has no value to

@@ -2949,6 +2949,25 @@ mod null_space {
 mod fit {
   use super::*;
 
+  // A basis in other symbols than the variable has no numeric design
+  // matrix: Fit::fitm and the call unevaluated (was a hard error).
+  #[test]
+  fn non_numeric_basis_emits_fitm() {
+    for code in [
+      "Fit[{1, 2, 3}, x, y]",
+      "Fit[{{1, 2}, {2, 3}}, {1, x, z}, x]",
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code);
+      assert_eq!(
+        result.warnings,
+        vec![
+          "Fit::fitm: Unable to solve for the fit parameters; the design matrix is nonrectangular, non-numerical or could not be inverted."
+        ]
+      );
+    }
+  }
+
   #[test]
   fn linear_fit_implicit_x() {
     assert_eq!(
@@ -5443,6 +5462,23 @@ mod linear_model_fit {
   use super::*;
 
   #[test]
+  fn non_numeric_basis_emits_desmat() {
+    for code in [
+      "LinearModelFit[{1, 2, 3}, x, y]",
+      "LinearModelFit[{{1, 2}, {2, 3}, {3, 5}}, {x, z}, x]",
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code);
+      assert_eq!(
+        result.warnings,
+        vec![
+          "LinearModelFit::desmat: Unable to construct a numeric design matrix. Nominal variables may need to be specified, or non-numeric entries for numeric variables may need to be replaced."
+        ]
+      );
+    }
+  }
+
+  #[test]
   fn normal_returns_fitted_expression() {
     let result = interpret(
       "lm = LinearModelFit[{{0, 1}, {1, 0}, {3, 2}, {5, 4}}, x, x]; Normal[lm]",
@@ -7389,6 +7425,70 @@ mod design_matrix {
 
 mod find_integer_null_vector {
   use super::*;
+
+  // Argument errors are messages, not hard errors (wolframscript-verified).
+  #[test]
+  fn argument_messages() {
+    let nlist = |x: &str| {
+      format!(
+        "FindIntegerNullVector::nlist: The first argument {x} of FindIntegerNullVector should be a list of at least two numbers."
+      )
+    };
+    let vector = |x: &str| {
+      format!(
+        "FindIntegerNullVector::vector: Argument {x} at position 1 is not a nonempty vector."
+      )
+    };
+    let nrnum = |x: &str| {
+      format!(
+        "FindIntegerNullVector::nrnum: The second argument {x} of FindIntegerNullVector should be a real number or Infinity."
+      )
+    };
+    for (code, messages) in [
+      ("FindIntegerNullVector[x]", vec![nlist("x")]),
+      ("FindIntegerNullVector[{x, y}]", vec![nlist("{x, y}")]),
+      ("FindIntegerNullVector[{}]", vec![vector("{}"), nlist("{}")]),
+      (
+        "FindIntegerNullVector[{1, {2, {3}}}]",
+        vec![vector("{1, {2, {3}}}"), nlist("{1, {2, {3}}}")],
+      ),
+      ("FindIntegerNullVector[{1, 2}, I]", vec![nrnum("I")]),
+      ("FindIntegerNullVector[{1, 2}, {3}]", vec![nrnum("{3}")]),
+      (
+        "FindIntegerNullVector[{1, Sqrt[2]}, Infinity]",
+        vec![
+          "FindIntegerNullVector::rnf: FindIntegerNullVector has not found an integer null vector for {1, Sqrt[2]} with norm less than or equal to Infinity."
+            .to_string(),
+        ],
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, messages, "{code}");
+    }
+  }
+
+  // Complex numbers have Gaussian-integer null vectors.
+  #[test]
+  fn gaussian_integer_relations() {
+    assert_eq!(
+      interpret("FindIntegerNullVector[{1, I}]").unwrap(),
+      "{1, I}"
+    );
+    assert_eq!(
+      interpret("FindIntegerNullVector[{2, 1 + I, 3}]").unwrap(),
+      "{1, -1 + I, 0}"
+    );
+    assert_eq!(
+      interpret("FindIntegerNullVector[{1.5, -2, I}]").unwrap(),
+      "{0, 1, -2*I}"
+    );
+    assert_eq!(
+      interpret("v = FindIntegerNullVector[{1 + 2 I, 3 - I}]; {v . {1 + 2 I, 3 - I}, Length[v]}")
+        .unwrap(),
+      "{0, 2}"
+    );
+  }
 
   #[test]
   fn simple_integers() {
@@ -13736,6 +13836,222 @@ mod disguised_zero_pivot {
       interpret("LinearSolve[{{a/(1 - a) + a/(a - 1), 2}, {1, 3}}, {2, 1}]")
         .unwrap(),
       "{-2, 1}"
+    );
+  }
+}
+
+mod levi_civita_tensor_arguments {
+  use super::*;
+
+  // wolframscript-verified argument checks.
+  #[test]
+  fn messages_and_threading() {
+    let intp = |call: &str| {
+      format!(
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in {call}."
+      )
+    };
+    for (code, messages) in [
+      ("LeviCivitaTensor[-1]", vec![intp("LeviCivitaTensor[-1]")]),
+      ("LeviCivitaTensor[2.5]", vec![intp("LeviCivitaTensor[2.5]")]),
+      ("LeviCivitaTensor[1/2]", vec![intp("LeviCivitaTensor[1/2]")]),
+      ("LeviCivitaTensor[0, x]", vec![intp("LeviCivitaTensor[0, x]")]),
+      (
+        "LeviCivitaTensor[3, x]",
+        vec![
+          "LeviCivitaTensor::targ: Argument x at position 2should be a list, sparse array or symmetrized array."
+            .to_string(),
+        ],
+      ),
+      ("LeviCivitaTensor[x]", vec![]),
+      ("LeviCivitaTensor[x, List]", vec![]),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, messages, "{code}");
+    }
+    let result =
+      interpret_with_stdout("LeviCivitaTensor[{2, 0}, List]").unwrap();
+    assert_eq!(
+      result.result,
+      "{{{0, 1}, {-1, 0}}, LeviCivitaTensor[0, List]}"
+    );
+    assert_eq!(result.warnings, vec![intp("LeviCivitaTensor[0, List]")]);
+    assert_eq!(
+      interpret("Attributes[LeviCivitaTensor]").unwrap(),
+      "{Protected, ReadProtected}"
+    );
+  }
+}
+
+mod symbolic_argument_messages {
+  use super::*;
+
+  fn warnings(code: &str) -> (String, Vec<String>) {
+    let r = interpret_with_stdout(code).unwrap();
+    (r.result, r.warnings)
+  }
+
+  // wolframscript-verified: a symbolic matrix or size holds the call
+  // silently; a number gets the message.
+  #[test]
+  fn symbolic_arguments_are_silent() {
+    for code in [
+      "Permanent[a1]",
+      "Eigensystem[a1, a2]",
+      "HilbertMatrix[a1]",
+      "IdentityMatrix[a1, a2]",
+      "IdentityMatrix[{a, 2}]",
+      "MatrixExp[a1, a2]",
+      "MatrixExp[{{1}}, a2]",
+      "PrincipalComponents[a1]",
+      "DrazinInverse[a1]",
+      "HessenbergDecomposition[a1]",
+    ] {
+      let (result, w) = warnings(code);
+      assert_eq!(result, code, "{code}");
+      assert!(w.is_empty(), "{code}: {w:?}");
+    }
+    for (code, message) in [
+      (
+        "Permanent[5]",
+        "Permanent::matsq: Argument 5 at position 1 is not a nonempty square matrix.",
+      ),
+      (
+        "DrazinInverse[5]",
+        "DrazinInverse::matsq: Argument 5 at position 1 is not a nonempty square matrix.",
+      ),
+      (
+        "HilbertMatrix[1.5]",
+        "HilbertMatrix::dims: Dimension specification 1.5 should be a positive machine integer or a pair of positive machine integers.",
+      ),
+    ] {
+      assert_eq!(warnings(code).1, vec![message.to_string()], "{code}");
+    }
+  }
+
+  #[test]
+  fn triangularize_checks() {
+    for (code, message) in [
+      (
+        "LowerTriangularize[x]",
+        "LowerTriangularize::matrix: Argument x at position 1 is not a nonempty rectangular matrix.",
+      ),
+      (
+        "UpperTriangularize[{1, 2}]",
+        "UpperTriangularize::matrix: Argument {1, 2} at position 1 is not a nonempty rectangular matrix.",
+      ),
+      (
+        "LowerTriangularize[{}]",
+        "LowerTriangularize::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+      ),
+      (
+        "LowerTriangularize[{{1}}, 1.5]",
+        "LowerTriangularize::intm: Machine-sized integer expected at position 2 in LowerTriangularize[{{1}}, 1.5].",
+      ),
+    ] {
+      let (result, w) = warnings(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(w, vec![message.to_string()], "{code}");
+    }
+    assert_eq!(interpret("LowerTriangularize[{{}}]").unwrap(), "{{}}");
+  }
+
+  #[test]
+  fn transpose_specs() {
+    assert_eq!(
+      interpret("Transpose[{{1, 2}, {3, 4}}, 1]").unwrap(),
+      "{{1, 3}, {2, 4}}"
+    );
+    assert_eq!(
+      interpret("Transpose[{{1, 2}, {3, 4}}, 2]").unwrap(),
+      "{{1, 2}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret("Dimensions[Transpose[Array[f, {2, 3, 4}], 2]]").unwrap(),
+      "{3, 4, 2}"
+    );
+    assert_eq!(
+      interpret("Transpose[{{1, 2}}, 1 <-> 2]").unwrap(),
+      "{{1}, {2}}"
+    );
+    assert_eq!(
+      interpret(
+        "t = Array[f, {2, 3, 4}]; Transpose[t, 1 <-> 3] == Transpose[t, {3, 2, 1}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    let (result, w) = warnings("Transpose[a1, x]");
+    assert_eq!(result, "Transpose[a1, x]");
+    assert_eq!(
+      w,
+      vec![
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[a1, x]."
+      ]
+    );
+    assert_eq!(
+      warnings("Transpose[{{1, 2}}, 1 <-> 5]").1,
+      vec![
+        "Transpose::tperm2: Permutation implied by 1 <-> 5 is longer than the dimensions {1, 2} of the expression."
+      ]
+    );
+  }
+}
+
+mod euler_and_companion_messages {
+  use super::*;
+
+  fn check(code: &str, message: &str) {
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, code, "{code}");
+    assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn euler_matrix() {
+    check(
+      "EulerMatrix[{a, b}]",
+      "EulerMatrix::ang: {a, b} should be a list of three real-valued quantities.",
+    );
+    check(
+      "EulerMatrix[{a, b, c}, a2]",
+      "EulerMatrix::axes: a2 should be a list of three rotation axis indices.",
+    );
+    check(
+      "EulerMatrix[{1, 2, I}]",
+      "EulerMatrix::real: The angle measure I should be real-valued.",
+    );
+    check(
+      "EulerMatrix[{1, 2, 3}, {1, 2, 4}]",
+      "EulerMatrix::bdir: The axis index 4 should be 1, 2 or 3.",
+    );
+    assert_eq!(
+      interpret("EulerMatrix[{1, 2, x}][[1, 1]]").unwrap(),
+      "Cos[1]*Cos[2]*Cos[x] - Sin[1]*Sin[x]"
+    );
+  }
+
+  #[test]
+  fn companion_matrix() {
+    check(
+      "CompanionMatrix[a1, a2, a3]",
+      "CompanionMatrix::clorpoly: Argument a1 is neither a non-empty list of coefficients nor an explicit polynomial in a given variable.",
+    );
+    check(
+      "CompanionMatrix[Pi, x]",
+      "CompanionMatrix::clorpoly: Argument Pi is neither a non-empty list of coefficients nor an explicit polynomial in a given variable.",
+    );
+    let r = interpret_with_stdout("CompanionMatrix[1 + x^2, 5]").unwrap();
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.warnings[0].contains("CompanionMatrix::clorpoly"));
+    let r = interpret_with_stdout("CompanionMatrix[0, x]").unwrap();
+    assert_eq!(r.result, "CompanionMatrix[0, x]");
+    assert!(r.warnings.is_empty());
+    assert_eq!(
+      interpret("CompanionMatrix[x^2 + 3 x + 2, x, Left]").unwrap(),
+      "{{-3, 1}, {-2, 0}}"
     );
   }
 }

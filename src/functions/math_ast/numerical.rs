@@ -2643,7 +2643,7 @@ pub fn n_eval_arbitrary(
             &input_complex.1,
             &re,
             &im,
-            prec_usize,
+            precision,
             rm,
             &mut cc,
           )
@@ -2653,12 +2653,12 @@ pub fn n_eval_arbitrary(
           &im,
           &prec_re_str,
           &prec_im_str,
-          prec_usize,
+          precision,
           rm,
           &mut cc,
         );
       }
-      return build_complex_bigfloat_result(&re, &im, prec_usize, rm, &mut cc);
+      return build_complex_bigfloat_result(&re, &im, precision, rm, &mut cc);
     }
     // Fall back to partial evaluation: convert numeric sub-expressions
     // to arbitrary precision while leaving symbolic parts as-is
@@ -4185,16 +4185,15 @@ fn elliptic_first_kind_bigfloat(
 fn build_complex_bigfloat_result(
   re: &astro_float::BigFloat,
   im: &astro_float::BigFloat,
-  precision: usize,
+  precision: f64,
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
   if im.is_zero() {
     let re_str = bigfloat_to_string(re, None, rm, cc)?;
-    return Ok(Expr::BigFloat(re_str, precision as f64));
+    return Ok(Expr::BigFloat(re_str, precision));
   }
-  let p = precision as f64;
-  complex_bigfloat_expr(re, im, p, p, rm, cc)
+  complex_bigfloat_expr(re, im, precision, precision, rm, cc)
 }
 
 /// Build a complex result with per-component precision markers.
@@ -4203,11 +4202,11 @@ fn build_complex_result_with_string_precision(
   im: &astro_float::BigFloat,
   prec_re_str: &str,
   prec_im_str: &str,
-  precision: usize,
+  precision: f64,
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<Expr, InterpreterError> {
-  let parse = |s: &str| s.parse::<f64>().unwrap_or(precision as f64);
+  let parse = |s: &str| s.parse::<f64>().unwrap_or(precision);
   complex_bigfloat_expr(re, im, parse(prec_re_str), parse(prec_im_str), rm, cc)
 }
 
@@ -4246,7 +4245,7 @@ fn compute_complex_precision_markers(
   in_im: &astro_float::BigFloat,
   out_re: &astro_float::BigFloat,
   out_im: &astro_float::BigFloat,
-  precision: usize,
+  precision: f64,
   rm: astro_float::RoundingMode,
   cc: &mut astro_float::Consts,
 ) -> Result<(String, String), InterpreterError> {
@@ -4275,7 +4274,7 @@ fn compute_complex_precision_markers(
   let log10_re = out_re.abs().ln(pbits, rm, cc).div(&ln10, pbits, rm);
   let log10_im = out_im.abs().ln(pbits, rm, cc).div(&ln10, pbits, rm);
 
-  let p_bf = BigFloat::from_i32(precision as i32, pbits);
+  let p_bf = BigFloat::from_f64(precision, pbits);
   // accuracy = p + log10(|input|) - log10(|output|)
   let accuracy = p_bf.add(&log10_in, pbits, rm).sub(&log10_out, pbits, rm);
 
@@ -4292,7 +4291,7 @@ fn compute_complex_precision_markers(
   let leading = bigfloat_to_f64_approx(&prec_re_bf)
     .zip(bigfloat_to_f64_approx(&prec_im_bf))
     .map(|(a, b)| a.max(b));
-  if !leading.is_some_and(|l| (l - precision as f64).abs() <= 1.0) {
+  if !leading.is_some_and(|l| (l - precision).abs() <= 1.0) {
     return Err(InterpreterError::EvaluationError(
       "N: precision markers do not apply".into(),
     ));
