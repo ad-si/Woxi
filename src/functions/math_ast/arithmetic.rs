@@ -8744,6 +8744,19 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if plus_call_args(&base_a).is_some() && plus_call_args(&base_b).is_some() {
     return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
   }
+  // A call (or a power of one) against a sum orders by the sum's top
+  // term, whatever bucket either falls in: `Cos[x]*(1 + g[x])` but
+  // `(1 + g[x])*Log[x]`, `Cos[x y]*(y + x Dt[y, x])`.
+  if call_head(a).is_some()
+    && let Some(pargs) = plus_call_args(b)
+  {
+    return order_factor_vs_additive(a, pargs);
+  }
+  if call_head(b).is_some()
+    && let Some(pargs) = plus_call_args(a)
+  {
+    return order_factor_vs_additive(b, pargs).reverse();
+  }
   // A Plus factor takes the max priority of its terms (like Times) so a
   // transcendental sum such as (Cos[x]+Sin[x]) shares the bucket with
   // Sin[x] and gets ordered by the top-term rule below. term_priority
@@ -10256,6 +10269,9 @@ fn combine_like_bases_depth(
       // A machine real too: `2. 2.^x` is `2.^(1 + x)`.
       Expr::Real(_) => true,
       Expr::FunctionCall { .. } => true,
+      // A curried call too: `g[1][x] g[1][x]` is `g[1][x]^2`, and
+      // `f'[x]/(f[x] f'[x])` is `1/f[x]`.
+      Expr::CurriedCall { .. } => true,
       // A rendered picture is a base like any other expression:
       // `g g` is `g^2` for a `Graphics3D` as it is for a `Graphics`.
       Expr::Graphics { .. } => true,

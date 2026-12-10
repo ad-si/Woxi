@@ -18604,3 +18604,37 @@ mod rounding_past_machine_range {
     );
   }
 }
+
+// Curried calls (`g[1][x]`, `f'[x]`) are factors like any call.
+mod curried_call_factors {
+  use super::*;
+
+  #[test]
+  fn equal_curried_factors_merge() {
+    assert_eq!(
+      interpret(
+        "{g[1][x] g[1][x], g[1][x]/g[1][x], g[1][x]^2 g[1][x], \
+          f'[x]/(f[x] f'[x]), g[1][x]/(y g[1][x])}"
+      )
+      .unwrap(),
+      "{g[1][x]^2, 1, g[1][x]^3, f[x]^(-1), y^(-1)}"
+    );
+  }
+
+  // A call against a sum orders by the sum's top term, whatever kind of
+  // function either is.
+  #[test]
+  fn call_against_a_sum_orders_by_its_top_term() {
+    assert_eq!(
+      interpret(
+        "{Cos[x] (1 + g[x]), Log[x] (1 + g[x]), Cos[x] (1 + x), \
+          Sin[x] (Cos[x] + Sin[x]), Cos[x y] (y + x q[y]), \
+          g[x] (1 + f[x]), Gamma[x] (x + y)}"
+      )
+      .unwrap(),
+      "{Cos[x]*(1 + g[x]), (1 + g[x])*Log[x], (1 + x)*Cos[x], \
+       Sin[x]*(Cos[x] + Sin[x]), Cos[x*y]*(y + x*q[y]), \
+       (1 + f[x])*g[x], (x + y)*Gamma[x]}"
+    );
+  }
+}

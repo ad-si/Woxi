@@ -2580,6 +2580,42 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 ## Algebra and calculus
 
+### `Integrate` does not recognize a product-rule total derivative
+
+```sh
+wolframscript -code "Integrate[f'[x] g[x] + f[x] g'[x], x]"   # f[x]*g[x]
+woxi eval "Integrate[f'[x] g[x] + f[x] g'[x], x]"
+# Integrate[g[x]*Derivative[1][f][x] + f[x]*Derivative[1][g][x], x]
+```
+
+Woxi integrates an undefined function's derivative, and `h(u) u'` with
+`u = f[x]`, but a sum is integrated term by term and neither term has a
+primitive of its own.
+
+### Derivatives of `ExpIntegralE` and `EllipticPi` in their first argument
+
+```sh
+wolframscript -code 'D[EllipticPi[n, m], n]'
+# (EllipticE[m] + ((m - n)*EllipticK[m])/n + ((-m + n^2)*EllipticPi[n, m])/n)/(2*(m - n)*(-1 + n))
+woxi eval 'D[EllipticPi[n, m], n]'   # D[EllipticPi[n, m], n]
+wolframscript -code 'D[ExpIntegralE[n, x], n]'
+# x^(-1 + n)*Gamma[1 - n, x]*Log[x] - x^(-1 + n)*(Gamma[1 - n, x]*Log[x] + MeijerG[{{}, {1, 1}}, {{0, 0, 1 - n}, {}}, x])
+woxi eval 'D[ExpIntegralE[n, x], n]'   # D[ExpIntegralE[n, x], n]
+```
+
+### An integral over an empty infinite interval reports `Infinity::indet`
+
+```sh
+wolframscript -code 'Integrate[1, {x, Infinity, Infinity}]'
+# Integrate::idiv: Integral of 1 does not converge on {Infinity, Infinity}.
+woxi eval 'Integrate[1, {x, Infinity, Infinity}]'
+# Infinity::indet: Indeterminate expression -Infinity + Infinity encountered.
+# Integrate::idiv: Integral of 1 does not converge on {Infinity, Infinity}.
+```
+
+Both return the integral unevaluated; Woxi evaluates the antiderivative at
+the bounds before it detects the divergence.
+
 ### Algebraic-number functions of a number with a coefficient past 2^63
 
 The minimal polynomial behind `AlgebraicNumberDenominator`,

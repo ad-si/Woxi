@@ -33428,3 +33428,146 @@ fn rational_coefficient_quotient() {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
   }
 }
+
+// Calculus with undefined functions and their curried derivatives.
+mod undefined_function_calculus {
+  use super::*;
+
+  // Dt applies the chain rule slot by slot, with D's partial derivatives.
+  #[test]
+  fn dt_chain_rule_through_any_function() {
+    assert_eq!(
+      interpret(
+        "{Dt[f[x], x], Dt[f'[x]], Dt[Sin[g[x]], x], Dt[Sin[x y], x], \
+          Dt[f[x, y], x]}"
+      )
+      .unwrap(),
+      "{Derivative[1][f][x], Dt[x]*Derivative[2][f][x], \
+       Cos[g[x]]*Derivative[1][g][x], Cos[x*y]*(y + x*Dt[y, x]), \
+       Dt[y, x]*Derivative[0, 1][f][x, y] + Derivative[1, 0][f][x, y]}"
+    );
+    assert_eq!(
+      interpret("Dt[BesselJ[n, x], x]").unwrap(),
+      "(BesselJ[-1 + n, x] - BesselJ[1 + n, x])/2 + \
+       Dt[n, x]*Derivative[1, 0][BesselJ][n, x]"
+    );
+  }
+
+  // A symbol in the exponent may depend on the variable.
+  #[test]
+  fn dt_of_a_symbolic_power() {
+    assert_eq!(
+      interpret("{Dt[x^n, x], Dt[x^x, x], Dt[2^x, x], Dt[x^2, x]}").unwrap(),
+      "{x^n*(n/x + Dt[n, x]*Log[x]), x^x*(1 + Log[x]), 2^x*Log[2], 2*x}"
+    );
+  }
+
+  // The total differential is the same structural chain rule.
+  #[test]
+  fn total_differential() {
+    assert_eq!(
+      interpret(
+        "{Dt[x^n], Dt[Sin[x y]], Dt[Sqrt[x^2 + y^2]], Dt[(x + y)^2], \
+          Dt[Dt[x]], Dt[x Dt[y]]}"
+      )
+      .unwrap(),
+      "{x^n*((n*Dt[x])/x + Dt[n]*Log[x]), Cos[x*y]*(y*Dt[x] + x*Dt[y]), \
+       (2*x*Dt[x] + 2*y*Dt[y])/(2*Sqrt[x^2 + y^2]), \
+       2*(x + y)*(Dt[x] + Dt[y]), Dt[Dt[x]], Dt[x]*Dt[y] + x*Dt[Dt[y]]}"
+    );
+  }
+
+  // A slot without a known derivative gives Derivative[…][F].
+  #[test]
+  fn derivative_in_an_order_slot() {
+    assert_eq!(
+      interpret(
+        "{D[BesselJ[n, x], n], D[HankelH1[n^2, x], n], \
+          D[PolyLog[n, p, x], p], D[BesselJ[n, x], {n, 2}]}"
+      )
+      .unwrap(),
+      "{Derivative[1, 0][BesselJ][n, x], \
+       2*n*Derivative[1, 0][HankelH1][n^2, x], \
+       Derivative[0, 1, 0][PolyLog][n, p, x], \
+       Derivative[2, 0][BesselJ][n, x]}"
+    );
+    assert_eq!(
+      interpret("D[BesselJ[n, n x], n]").unwrap(),
+      "(x*(BesselJ[-1 + n, n*x] - BesselJ[1 + n, n*x]))/2 + \
+       Derivative[1, 0][BesselJ][n, n*x]"
+    );
+  }
+
+  #[test]
+  fn integrate_a_derivative() {
+    assert_eq!(
+      interpret(
+        "{Integrate[f'[x], x], Integrate[f''[x], x], \
+          Integrate[2 f'[x], x], Integrate[f'[2 x], x], \
+          Integrate[Derivative[2, 1][g][x, y], x], \
+          Integrate[a f'[x] + Sin[x], x]}"
+      )
+      .unwrap(),
+      "{f[x], Derivative[1][f][x], 2*f[x], f[2*x]/2, \
+       Derivative[1, 1][g][x, y], -Cos[x] + a*f[x]}"
+    );
+  }
+
+  #[test]
+  fn integrate_by_substituting_the_function() {
+    assert_eq!(
+      interpret(
+        "{Integrate[f'[x]/f[x], x], Integrate[f'[x] Cos[f[x]], x], \
+          Integrate[f'[x] f[x]^2, x], Integrate[f''[x] f'[x], x], \
+          Integrate[f'[x]/(1 + f[x]^2), x]}"
+      )
+      .unwrap(),
+      "{Log[f[x]], Sin[f[x]], f[x]^3/3, Derivative[1][f][x]^2/2, \
+       ArcTan[f[x]]}"
+    );
+    assert_eq!(
+      interpret("{Integrate[f'[x]^2, x], Integrate[x f'[x], x]}").unwrap(),
+      "{Integrate[Derivative[1][f][x]^2, x], \
+       Integrate[x*Derivative[1][f][x], x]}"
+    );
+  }
+
+  // Nothing says an undefined function is continuous on the interval.
+  #[test]
+  fn definite_integral_of_an_undefined_function_stays() {
+    assert_eq!(
+      interpret("{Integrate[f'[x], {x, 0, 1}], Integrate[f[y] x, {x, 0, 1}]}")
+        .unwrap(),
+      "{Integrate[Derivative[1][f][x], {x, 0, 1}], f[y]/2}"
+    );
+  }
+
+  #[test]
+  fn empty_interval() {
+    assert_eq!(
+      interpret(
+        "{Integrate[f[x], {x, a, a}], Integrate[1/x, {x, 0, 0}], \
+          Integrate[x, {x, Infinity, Infinity}], Integrate[c, {x, a, a}]}"
+      )
+      .unwrap(),
+      "{0, 0, 0, 0}"
+    );
+    assert_eq!(
+      interpret("Quiet[Integrate[-Infinity, {x, 0, 0}]]").unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn limit_of_a_curried_call_stays() {
+    assert_eq!(
+      interpret(
+        "{Limit[f'[x], x -> 0], Limit[g[1][x], x -> 0], \
+          Limit[x f'[y], x -> 1], Residue[f[z]/z^2, {z, 0}]}"
+      )
+      .unwrap(),
+      "{Limit[Derivative[1][f][x], x -> 0], Limit[g[1][x], x -> 0], \
+       Derivative[1][f][y], Derivative[1][f][0]}"
+    );
+  }
+}
