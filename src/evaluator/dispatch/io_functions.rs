@@ -2705,28 +2705,38 @@ pub fn dispatch_io_functions(
       let Some(search) = RecordSearch::parse(&opts) else {
         return Some(Ok(unevaluated("Find", all_args)));
       };
+      let is_stream = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, args }
+          if (name == "InputStream" || name == "OutputStream")
+            && args.len() == 2)
+      };
+      if !matches!(&args[0], Expr::String(_)) && !is_stream(&args[0]) {
+        crate::emit_message(&format!(
+          "Find::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+          expr_to_string(&args[0])
+        ));
+        return Some(Ok(fail_expr()));
+      }
       let search_terms: Vec<String> = match &args[1] {
         Expr::String(s) => vec![s.clone()],
-        Expr::List(items) => {
-          let mut terms = Vec::with_capacity(items.len());
-          for item in items {
-            match item {
-              Expr::String(s) => terms.push(s.clone()),
-              _ => {
-                return Some(Err(InterpreterError::EvaluationError(
-                  "Find: second argument must be a string or a list of strings"
-                    .into(),
-                )));
-              }
-            }
-          }
-          terms
+        Expr::List(items)
+          if !items.is_empty()
+            && items.iter().all(|it| matches!(it, Expr::String(_))) =>
+        {
+          items
+            .iter()
+            .filter_map(|it| match it {
+              Expr::String(s) => Some(s.clone()),
+              _ => None,
+            })
+            .collect()
         }
         _ => {
-          return Some(Err(InterpreterError::EvaluationError(
-            "Find: second argument must be a string or a list of strings"
-              .into(),
-          )));
+          crate::emit_message(&format!(
+            "Find::strs: A string or nonempty list of strings is expected at position 2 in {}.",
+            expr_to_output(&unevaluated("Find", all_args))
+          ));
+          return Some(Ok(fail_expr()));
         }
       };
 
@@ -2735,20 +2745,14 @@ pub fn dispatch_io_functions(
         // A `"!command"` name searches the command's output.
         Expr::String(path) => {
           let body = match command_file_spec(path) {
-            Some(command) => run_command_capture(command).ok_or_else(|| {
-              InterpreterError::EvaluationError(format!(
-                "Find: cannot run {command}"
-              ))
-            }),
-            None => {
-              std::fs::read_to_string(crate::vfs::resolve(path)).map_err(|e| {
-                InterpreterError::EvaluationError(format!("Find: {e}"))
-              })
-            }
+            Some(command) => run_command_capture(command),
+            None => std::fs::read_to_string(crate::vfs::resolve(path)).ok(),
           };
-          match body {
-            Ok(c) => (c, 0usize, None),
-            Err(e) => return Some(Err(e)),
+          if let Some(c) = body {
+            (c, 0usize, None)
+          } else {
+            crate::emit_message(&format!("Find::noopen: Cannot open {path}."));
+            return Some(Ok(fail_expr()));
           }
         }
         Expr::FunctionCall {
@@ -2768,13 +2772,7 @@ pub fn dispatch_io_functions(
             return Some(Ok(fail_expr()));
           }
         }
-        _ => {
-          let arg_str = expr_to_string(&args[0]);
-          crate::emit_message(&format!(
-            "Find::stream: {arg_str} is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
-          ));
-          return Some(Ok(fail_expr()));
-        }
+        _ => unreachable!("Find's first argument was checked above"),
       };
 
       for record in search.read.records(&content, start_pos.min(content.len()))

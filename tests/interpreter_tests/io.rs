@@ -1312,6 +1312,64 @@ mod find_stream {
       result.warnings
     );
   }
+
+  // A list of numbers is no stream either; that is reported before the
+  // search terms are checked.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn list_first_argument_emits_stream_message() {
+    let result = interpret_with_stdout("Find[{1, 2, 3}, x]").unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Find::stream: {1, 2, 3} is not a string")),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  // Non-string search terms emit `Find::strs` and return $Failed, before
+  // the file is opened.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn invalid_search_terms_emit_strs() {
+    for (code, shown) in [
+      (r#"Find["missing-file", 0]"#, "Find[missing-file, 0]"),
+      (r#"Find["missing-file", {}]"#, "Find[missing-file, {}]"),
+      (
+        r#"Find["missing-file", {1, "a"}]"#,
+        "Find[missing-file, {1, a}]",
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "$Failed", "{code}");
+      assert!(
+        result.warnings.iter().any(|w| w == &format!(
+          "Find::strs: A string or nonempty list of strings is expected at position 2 in {shown}."
+        )),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  // A file that cannot be opened emits `Find::noopen` and returns $Failed.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn missing_file_emits_noopen() {
+    let result = interpret_with_stdout(r#"Find["missing-file", "a"]"#).unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w == "Find::noopen: Cannot open missing-file."),
+      "{:?}",
+      result.warnings
+    );
+  }
 }
 
 mod delete_directory {

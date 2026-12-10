@@ -4059,10 +4059,24 @@ fn scaled_sum_vs_symbol_order(
   use std::cmp::Ordering;
   let is_sum =
     |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  // Numeric constants scale a term like a number does (`Pi*y`, `Sqrt[2]*z`
+  // order as `y`, `z`), while a bare constant orders as the symbol it is
+  // named by: `2*(a + b) + Pi` but `Pi + 2*(y + z)`.
   let single = |e: &Expr| -> Option<Expr> {
     let (_, factors) = wl_coeff_and_factors(e);
-    match factors.as_slice() {
-      [f] => Some(f.as_ref().clone()),
+    let symbolic: Vec<&Expr> = factors
+      .iter()
+      .map(std::convert::AsRef::as_ref)
+      .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+      .collect();
+    match (symbolic.as_slice(), factors.as_slice()) {
+      ([f], _) => Some((*f).clone()),
+      ([], [f]) => match f.as_ref() {
+        Expr::Constant(c) | Expr::Identifier(c) => {
+          Some(Expr::Identifier(c.clone()))
+        }
+        _ => None,
+      },
       _ => None,
     }
   };

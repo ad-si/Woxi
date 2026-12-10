@@ -692,6 +692,27 @@ mod arithmetic {
       );
     }
 
+    // Numeric constants scale a term like a number does, and a bare
+    // constant orders as the symbol it is named by (wolframscript-verified).
+    #[test]
+    fn scaled_sum_against_a_constant_or_constant_multiple() {
+      assert_eq!(interpret("Pi - 16 (2x+y)").unwrap(), "Pi - 16*(2*x + y)");
+      assert_eq!(interpret("Pi + 2 (a+b)").unwrap(), "2*(a + b) + Pi");
+      assert_eq!(interpret("E + 2 (D+F)").unwrap(), "E + 2*(D + F)");
+      assert_eq!(interpret("E + (a+b)/2").unwrap(), "(a + b)/2 + E");
+      assert_eq!(interpret("Pi y + (x+y)/2").unwrap(), "Pi*y + (x + y)/2");
+      assert_eq!(interpret("Pi y - 2 (x-y)").unwrap(), "-2*(x - y) + Pi*y");
+      assert_eq!(
+        interpret("Sqrt[2] z + 2 (x+y)").unwrap(),
+        "2*(x + y) + Sqrt[2]*z"
+      );
+      assert_eq!(interpret("Pi*E*y + 2(x+y)").unwrap(), "E*Pi*y + 2*(x + y)");
+      assert_eq!(
+        interpret("76 + (24*x)/Pi - 11520*(2*x + y)").unwrap(),
+        "76 + (24*x)/Pi - 11520*(2*x + y)"
+      );
+    }
+
     // A sum topped by a reciprocal leads a symbolic power of its base.
     #[test]
     fn reciprocal_topped_sum_before_symbolic_power() {
