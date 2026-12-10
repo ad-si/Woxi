@@ -877,6 +877,55 @@ mod interpreter_tests {
     assert!(width(&large) > width(&plain), "{large}");
   }
 
+  /// Regression: a `Pane`'s `BaseStyle` was dropped when the table it
+  /// holds was drawn in a notebook, so its text color and background were
+  /// lost.
+  #[test]
+  fn test_pane_base_style_colors_its_table_in_visual_mode() {
+    for pane in [
+      "Pane[Text[Grid[{{1, 2}, {3, 4}}]], ImageSize -> {200, 100}, \
+       BaseStyle -> {Red, Background -> Yellow}]",
+      "Text[Pane[Grid[{{1, 2}, {3, 4}}], ImageSize -> {200, 100}, \
+       BaseStyle -> {Red, Background -> Yellow}]]",
+      "Pane[Grid[{{1, 2}, {3, 4}}], {200, 100}, \
+       BaseStyle -> {Red, Background -> Yellow}]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(pane)
+        .unwrap()
+        .graphics
+        .expect("the pane must be drawn");
+      assert_eq!(svg.matches("fill=\"rgb(255,0,0)\"").count(), 4, "{svg}");
+      assert!(!svg.contains("fill=\"black\""), "{svg}");
+      // The background fills the whole pane, not just the table.
+      assert!(
+        svg.contains("width=\"200\" height=\"100\" fill=\"rgb(255,255,0)\""),
+        "{svg}"
+      );
+    }
+  }
+
+  /// A `Background` in a sized `Pane`'s `BaseStyle` fills the whole pane
+  /// box.
+  #[test]
+  fn test_pane_base_style_background_fills_the_pane() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Pane[Grid[{{1, 2}}], ImageSize -> {120, 60}, \
+       BaseStyle -> {Background -> Yellow}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains("width=\"120\" height=\"60\" fill=\"rgb(255,255,0)\""),
+      "{svg}"
+    );
+    let plain = interpret(
+      "ExportString[Pane[Grid[{{1, 2}}], ImageSize -> {120, 60}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!plain.contains("rgb(255,255,0)"), "{plain}");
+  }
+
   #[test]
   fn test_percent_in_cli_mode_collapses_to_out_zero() {
     // `interpret` (CLI / wolframscript-equivalent path) must not consume

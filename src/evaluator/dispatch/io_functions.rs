@@ -9155,11 +9155,15 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     {
       // `Pane[content, BaseStyle -> directives]` sets its content in those
       // directives, the way a `Framed` or `Panel` with a `BaseStyle` does.
+      // A `Background` among them fills the whole pane box.
       if name == "Pane"
         && let Some(styled) =
           crate::functions::graphics::frame_base_styled_args(args)
       {
-        return expr_to_svg(&call("Pane", styled));
+        return crate::functions::graphics::with_pane_base_style_background(
+          expr_to_svg(&call("Pane", styled)),
+          &args[1..],
+        );
       }
       let pane_size = pane_fixed_size(args);
       // A grid in a Pane of known width sizes its `ItemSize -> Scaled[f]`
