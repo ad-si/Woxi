@@ -1358,6 +1358,9 @@ fn graph_render(
   // the next parallel edge takes the next `{u -> v, label}` given for it.
   let mut edge_label_uses: std::collections::HashMap<String, usize> =
     std::collections::HashMap::new();
+  // The points the self-loops are drawn along, so a window cut around
+  // the layout (for an `AspectRatio`) keeps them in view.
+  let mut self_loop_pts: Vec<(f64, f64)> = Vec::new();
   for edge_ref in graph.edge_references() {
     let si = edge_ref.source().index();
     let di = edge_ref.target().index();
@@ -1445,6 +1448,7 @@ fn graph_render(
         }
       }
       loop_apex = Some((place((0.0, cy + loop_r)), (away.cos(), away.sin())));
+      self_loop_pts.extend_from_slice(&pts);
       shape_pts = pts.clone();
       default_pts = pts;
     } else {
@@ -2089,8 +2093,11 @@ fn graph_render(
   let mut layout_window = false;
   let shown_range = shown_range.or_else(|| {
     let ratio = layout_aspect?;
-    let corners: Vec<(f64, f64)> =
-      positions.iter().map(|&p| to_caller(p)).collect();
+    let corners: Vec<(f64, f64)> = positions
+      .iter()
+      .chain(&self_loop_pts)
+      .map(|&p| to_caller(p))
+      .collect();
     let span = |f: fn(&(f64, f64)) -> f64| {
       corners
         .iter()
