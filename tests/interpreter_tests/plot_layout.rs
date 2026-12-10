@@ -57,6 +57,27 @@ fn curve_extent(svg: &str) -> (f64, f64) {
 mod image_size {
   use super::*;
 
+  // A one-entry range `{w}` in `ImageSize -> {{w}, {h}}` pins that
+  // dimension like `{w, w}`: the width is used, and the height keeps the
+  // plot's aspect ratio instead of falling back to the default size.
+  #[test]
+  fn one_entry_ranges_pin_the_width() {
+    for plot in ["Plot[x, {x, 0, 1}", "ListPlot[{1, 2, 3}"] {
+      let pinned = svg_size(&svg_of(&format!(
+        "{plot}, ImageSize -> {{{{550}}, {{440}}}}]"
+      )));
+      let ranged = svg_size(&svg_of(&format!(
+        "{plot}, ImageSize -> {{{{550, 550}}, {{440, 440}}}}]"
+      )));
+      assert_eq!(pinned, ranged, "{plot}");
+      assert_eq!(pinned.0, 550.0, "{plot}");
+      let scaled = svg_size(&svg_of(&format!(
+        "{plot}, ImageSize -> 1.1 {{{{500}}, {{400}}}}]"
+      )));
+      assert_eq!(scaled, pinned, "{plot}");
+    }
+  }
+
   // `ImageSize -> {w, h}` fixes the image, but the plotting area keeps its
   // default 1/GoldenRatio shape inside it (WL centers it vertically); it
   // does not stretch to the square.

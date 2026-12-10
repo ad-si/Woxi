@@ -16766,17 +16766,19 @@ pub(crate) fn parse_image_size(
       parse_image_size(&items[0], def_w, def_h)
     }
     // `{{wmin, wmax}, {hmin, hmax}}`: the default size within those
-    // ranges, keeping the aspect ratio where the ranges allow.
+    // ranges, keeping the aspect ratio where the ranges allow. A one-entry
+    // range `{w}` pins that dimension like `{w, w}`, so `{{550}, {440}}`
+    // is a 550-wide picture whose height follows the aspect ratio.
     Expr::List(items)
       if items.len() == 2
         && items
           .iter()
-          .all(|e| matches!(e, Expr::List(r) if r.len() == 2)) =>
+          .all(|e| matches!(e, Expr::List(r) if matches!(r.len(), 1 | 2))) =>
     {
       let range = |e: &Expr| -> Option<(f64, f64)> {
         let Expr::List(r) = e else { return None };
         let lo = crate::functions::math_ast::try_eval_to_f64(&r[0])?;
-        let hi = crate::functions::math_ast::try_eval_to_f64(&r[1])?;
+        let hi = crate::functions::math_ast::try_eval_to_f64(&r[r.len() - 1])?;
         (lo > 0.0 && hi >= lo).then_some((lo, hi))
       };
       let (wr, hr) = (range(&items[0])?, range(&items[1])?);
