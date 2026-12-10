@@ -811,6 +811,39 @@ mod pane_relative_size {
     assert!((50.0..56.0).contains(&h), "{h}");
   }
 
+  /// Regression: a `Scaled[s]` plot nested in the rows and columns of a
+  /// pane's content fell back to the default 360-point width instead of
+  /// taking its fraction of the pane.
+  #[test]
+  fn scaled_plot_nested_in_a_layout_takes_its_fraction_of_the_pane() {
+    let svg = svg_of(
+      "Pane[Style[Column[{\"a\", Row[{ListPlot[{1, 2, 3}, \
+       ImageSize -> Scaled[0.4]]}]}], Blue], {300, 200}]",
+    );
+    assert_eq!(svg_size(&svg), (300.0, 200.0));
+    assert!(svg.contains("width=\"120\""), "{svg}");
+    assert!(!svg.contains("width=\"360"), "{svg}");
+  }
+
+  /// The same in a notebook, where a pane of `Text` content is laid out by
+  /// the text-display pass.
+  #[test]
+  fn scaled_plot_in_pane_of_text_takes_its_fraction_of_the_pane() {
+    let result = woxi::interpret_with_stdout(
+      "Pane[Text@Style[Column[{\"a\", Row[{ListPlot[{1, 2, 3}, \
+       ImageSize -> Scaled[0.4]]}]}], 12, Blue], ImageSize -> {300, 200}]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "-Graphics-");
+    let svg = result.graphics.unwrap();
+    assert!(
+      svg.starts_with("<svg width=\"300\" height=\"200\""),
+      "{svg}"
+    );
+    assert!(svg.contains("width=\"120.0\""), "{svg}");
+    assert!(!svg.contains("width=\"360"), "{svg}");
+  }
+
   #[test]
   fn full_fills_the_pane() {
     let svg =
