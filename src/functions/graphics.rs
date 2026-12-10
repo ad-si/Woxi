@@ -31792,6 +31792,21 @@ fn parse_explicit_box(cs: &[char], pos: usize) -> (Expr, usize) {
       braced.push('}');
       return parse_box_to_expr(&braced);
     }
+    // An inline cell's content is `BoxData[boxes]` or `TextData[text]`:
+    // read what the wrapper holds, which is box code like any argument.
+    if name == "Cell" && index == 0 {
+      let text: String = src.iter().collect();
+      for wrapper in ["BoxData", "TextData"] {
+        if let Some(inner) = text
+          .strip_prefix(wrapper)
+          .and_then(|t| t.strip_prefix('['))
+          .and_then(|t| t.strip_suffix(']'))
+        {
+          let chars: Vec<char> = inner.chars().collect();
+          return call1(wrapper, parse_box_to_expr(trim_char_slice(&chars)));
+        }
+      }
+    }
     if name == "StyleBox" && index > 0 {
       let text: String = src.iter().collect();
       if let Ok(directive) = crate::parse_to_expr(&text) {
@@ -31845,6 +31860,9 @@ fn parse_explicit_box(cs: &[char], pos: usize) -> (Expr, usize) {
             args.pop();
           }
         }
+        if name == "Cell" {
+          return (inline_cell_display(&args), i);
+        }
         return (
           Expr::FunctionCall {
             name,
@@ -31869,6 +31887,9 @@ fn parse_explicit_box(cs: &[char], pos: usize) -> (Expr, usize) {
   if arg_start < cs.len() {
     args.push(parse_arg(args.len(), trim_char_slice(&cs[arg_start..])));
   }
+  if name == "Cell" {
+    return (inline_cell_display(&args), cs.len());
+  }
   (
     Expr::FunctionCall {
       name,
@@ -31876,6 +31897,53 @@ fn parse_explicit_box(cs: &[char], pos: usize) -> (Expr, usize) {
     },
     cs.len(),
   )
+}
+
+/// What an inline `Cell[content, style, opts…]` written in linear syntax
+/// (`"…\!\(\*Cell[\"]\", \"InlineMath\"]\)"`) shows: its content alone, the
+/// style name and options draw nothing. `BoxData[boxes]` shows the boxes;
+/// a plain string or `TextData[…]` is text, drawn upright as written.
+fn inline_cell_display(args: &[Expr]) -> Expr {
+  match args.first() {
+    None => Expr::String(String::new()),
+    Some(Expr::FunctionCall { name, args })
+      if name == "BoxData" && args.len() == 1 =>
+    {
+      args[0].clone()
+    }
+    Some(Expr::FunctionCall { name, args })
+      if name == "TextData" && args.len() == 1 =>
+    {
+      inline_cell_text(&args[0])
+    }
+    Some(other) => inline_cell_text(other),
+  }
+}
+
+/// Text content of an inline cell as boxes: each string becomes a string
+/// literal box (shown without its quotes and never slanted like a
+/// single-letter symbol); a list of pieces is a row of them.
+fn inline_cell_text(content: &Expr) -> Expr {
+  match content {
+    Expr::String(s)
+      if s.is_empty()
+        || (s.len() >= 2 && s.starts_with('"') && s.ends_with('"')) =>
+    {
+      content.clone()
+    }
+    Expr::String(s) => Expr::String(format!("\"{s}\"")),
+    Expr::List(items) => call1(
+      "RowBox",
+      Expr::List(
+        items
+          .iter()
+          .map(inline_cell_text)
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+    ),
+    other => other.clone(),
+  }
 }
 
 /// Detect a nested box call written *without* its own `\*` marker, e.g. the
