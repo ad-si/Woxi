@@ -57913,6 +57913,27 @@ mod find_spanning_tree {
 mod parametric_plot3d {
   use super::*;
 
+  // A surface folded through itself (a sphere whose radius changes sign)
+  // is cut where its sheets cross and where their depth order cycles, all
+  // passes together within three times its facet count. The budget used to
+  // be measured afresh by every pass, so the 50 × 50 grid's 5,000 facets
+  // were cut into 60,000 pieces, each pass ordering millions of overlapping
+  // pairs, and one frame took many seconds to draw.
+  #[test]
+  fn self_crossing_surface_splits_within_its_budget() {
+    let svg = interpret(
+      "ExportString[ParametricPlot3D[Cos[2 Pi (Cos[u] + Sin[u] Sin[v])] \
+       {Sin[u] Cos[v], Sin[u] Sin[v], Cos[u]}, {u, 0, Pi}, {v, 0, 2 Pi}, \
+       Mesh -> None], \"SVG\"]",
+    )
+    .unwrap();
+    let polygons = svg.matches("<polygon").count();
+    assert!(
+      (5000..=15000).contains(&polygons),
+      "expected at most 3 × 5000 pieces, got {polygons}"
+    );
+  }
+
   // The curves one body item expands into share that item's `PlotStyle`
   // entry (and its `Tube`), and an item yielding no curve (`{}`) still uses
   // up its entry. Before, the curves were styled one by one, so the second
