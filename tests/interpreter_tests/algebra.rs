@@ -9402,6 +9402,31 @@ mod rsolve {
 mod full_simplify {
   use super::*;
 
+  // FullSimplify runs Simplify's closing rewrites (integer-base log merging,
+  // Boolean minimization), with or without assumptions, so it is never
+  // weaker than Simplify (issue #3694). All wolframscript-verified.
+  #[test]
+  fn never_weaker_than_simplify() {
+    for (input, expected) in [
+      ("FullSimplify[Log[2] + Log[3] - Log[6]]", "0"),
+      ("FullSimplify[Log[2] + Log[3]]", "Log[6]"),
+      ("FullSimplify[2 Log[2]]", "Log[4]"),
+      ("FullSimplify[Log[10] - Log[5]]", "Log[2]"),
+      ("FullSimplify[x + Log[2] + Log[3] - Log[6]]", "x"),
+      ("FullSimplify[3 Log[2] - Log[8] + y]", "y"),
+      (
+        "FullSimplify[{Log[4] - 2 Log[2], Log[8] - Log[2]}]",
+        "{0, Log[4]}",
+      ),
+      ("FullSimplify[a && a]", "a"),
+      ("FullSimplify[Log[2] + Log[3] - Log[6], x > 0]", "0"),
+      ("Simplify[Log[2] + Log[3] - Log[6], x > 0]", "0"),
+      ("Simplify[{Log[2] + Log[3], a && a}]", "{Log[6], a}"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // Univariate integer polynomials: Factor wins when no more expensive by
   // SimplifyCount, then the remaining polynomials take their cheapest
   // nested Horner form. All wolframscript-verified (differential fuzzer,

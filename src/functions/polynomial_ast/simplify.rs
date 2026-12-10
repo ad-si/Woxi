@@ -5510,8 +5510,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           simplify_piecewise_values(&folded, true)
         } else {
-          let simplified = simplify_expr_with_together(item);
-          try_double_angles(&simplified).unwrap_or(simplified)
+          finishing_passes(simplify_expr_with_together(item))
         }
       })
       .collect();
@@ -5563,22 +5562,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => assumed,
   };
-  // wolframscript's default Simplify merges integer-base logs (whether standalone
-  // like `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
-  // a single Log when that reduces its digit-aware complexity measure.
-  let assumed = try_merge_logs(&assumed).unwrap_or(assumed);
-  let assumed = try_double_angles(&assumed).unwrap_or(assumed);
-  let assumed = try_radical_square_content(&assumed).unwrap_or(assumed);
-  // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
-  // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
-  // a == 1. Only collapses when every operand of a connective is identical,
-  // where the surviving order is unambiguous.
-  let assumed = collapse_duplicate_boolean(&assumed);
-  // A Boolean expression gets minimized when that reduces the leaf count —
-  // the same cost model wolframscript uses: Simplify[a && a] -> a,
-  // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
-  // minimized (DNF) form is larger.
-  let assumed = try_boolean_minimize(&assumed).unwrap_or(assumed);
+  let assumed = finishing_passes(assumed);
   // If simplification exposed a singularity like `0^(-1)` (e.g. after
   // canceling `Sin[x]^2 + Cos[x]^2 − 1`), re-evaluate so it collapses to
   // `ComplexInfinity`. Limited to this pattern to avoid re-canonicalizing
@@ -5587,6 +5571,29 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&assumed).or(Ok(assumed));
   }
   Ok(assumed)
+}
+
+/// The whole-expression rewrites that close every `Simplify` and
+/// `FullSimplify` call (with or without assumptions), so `FullSimplify` is
+/// never weaker than `Simplify`: `FullSimplify[Log[2] + Log[3] - Log[6]]`
+/// is `0` just as `Simplify`'s is.
+fn finishing_passes(expr: Expr) -> Expr {
+  // wolframscript merges integer-base logs (whether standalone like
+  // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
+  // a single Log when that reduces its digit-aware complexity measure.
+  let expr = try_merge_logs(&expr).unwrap_or(expr);
+  let expr = try_double_angles(&expr).unwrap_or(expr);
+  let expr = try_radical_square_content(&expr).unwrap_or(expr);
+  // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
+  // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
+  // a == 1. Only collapses when every operand of a connective is identical,
+  // where the surviving order is unambiguous.
+  let expr = collapse_duplicate_boolean(&expr);
+  // A Boolean expression gets minimized when that reduces the leaf count —
+  // the same cost model wolframscript uses: Simplify[a && a] -> a,
+  // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
+  // minimized (DNF) form is larger.
+  try_boolean_minimize(&expr).unwrap_or(expr)
 }
 
 thread_local! {
@@ -8217,12 +8224,18 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     let results: Vec<Expr> = items
       .iter()
-      .map(|e| apply_active_assumptions(&full_simplify_expr_with_together(e)))
+      .map(|e| {
+        finishing_passes(apply_active_assumptions(
+          &full_simplify_expr_with_together(e),
+        ))
+      })
       .collect();
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
-  Ok(flatten_nested_sum(apply_active_assumptions(&simplified)))
+  Ok(finishing_passes(flatten_nested_sum(
+    apply_active_assumptions(&simplified),
+  )))
 }
 
 /// A result assembled as `Plus[Plus[…], …]` (a polynomial part plus a
@@ -8803,7 +8816,7 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   });
 
-  evaluate_refined(result)
+  finishing_passes(evaluate_refined(result))
 }
 
 /// FullSimplify: more aggressive than Simplify.
