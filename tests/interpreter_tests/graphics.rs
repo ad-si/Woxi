@@ -43863,6 +43863,53 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    // An inline `Cell[content, style, opts…]` embedded in a string with
+    // linear syntax shows only its content: a text string upright as
+    // written, `BoxData[boxes]` as those boxes, `TextData[{…}]` as its
+    // pieces. The head, style name and options used to leak into labels
+    // (`Random[0, 25Cell[], InlineMath]`).
+    #[test]
+    fn a_linear_syntax_inline_cell_shows_its_content() {
+      let label = |code: &str| -> String {
+        let svg = export_svg(&format!(
+          "Graphics[{{}}, PlotLabel -> Row[{{\"x[\", 3, \"{code}\"}}]]"
+        ));
+        let start = svg.find("xml:space=\"preserve\">").unwrap() + 21;
+        let rest = &svg[start..];
+        rest[..rest.find("</text>").unwrap()].to_string()
+      };
+      assert_eq!(
+        label(
+          "\\!\\(\\*Cell[\\\"]\\\", \\\"InlineMath\\\", \
+           ExpressionUUID->\\\"0-a\\\"]\\)"
+        ),
+        "x[3]"
+      );
+      // A one-letter text string stays upright: it is text, not a symbol.
+      assert_eq!(label("a\\!\\(\\*Cell[\\\"q\\\"]\\)b"), "x[3aqb");
+      assert_eq!(
+        label(
+          "\\!\\(\\*Cell[TextData[{\\\"q\\\", \\\" r\\\"}], \\\"Text\\\"]\\)"
+        ),
+        "x[3q r"
+      );
+      let boxed = label(
+        "\\!\\(\\*Cell[BoxData[SubscriptBox[\\\"q\\\", \\\"1\\\"]], \
+         \\\"InlineMath\\\"]\\)",
+      );
+      assert!(
+        !boxed.contains("Cell") && !boxed.contains("BoxData"),
+        "{boxed}"
+      );
+      assert!(
+        boxed.ends_with(
+          "<tspan font-style=\"italic\">q</tspan><tspan \
+           baseline-shift=\"sub\" font-size=\"70%\">1</tspan>"
+        ),
+        "{boxed}"
+      );
+    }
+
     // Such a string is measured by what it displays, not by the markup it is
     // written with — otherwise the grid column holding it comes out several
     // times too wide.
