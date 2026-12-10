@@ -5538,8 +5538,117 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
-  // `PlotLegends` sets a swatch per surface to the right of the picture.
-  let svg = match args[3..].iter().find_map(|o| match o {
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = match plot3d_legend(&args[3..], &bodies) {
+    Some((labels, colors, position)) => {
+      with_plot3d_legend(svg, &labels, &colors, position)
+    }
+    None => svg,
+  };
+
+  Ok(crate::plot3d_result_with_structure(svg, structure))
+}
+
+/// The swatch legend a surface plot's `PlotLegends` option asks for: the
+/// label and swatch color of each surface (in its `PlotStyle`, or else the
+/// default surface color), and where the legend is placed. `bodies` names
+/// the surfaces of an `Automatic` or `"Expressions"` legend; when empty
+/// (the plot is only known by its options, as when `Show` re-renders it),
+/// only explicit labels are shown. `None` without a `PlotLegends` option.
+pub(crate) fn plot3d_legend(
+  options: &[Expr],
+  bodies: &[&Expr],
+) -> Option<(
+  Vec<String>,
+  Vec<(u8, u8, u8)>,
+  crate::functions::plot::LegendPosition,
+)> {
+  let option = |want: &str| {
+    options.iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == want) => {
+        Some(replacement.as_ref())
+      }
+      _ => None,
+    })
+  };
+  let spec = option("PlotLegends")?;
+  let (mut labels, automatic, expressions, position) =
+    crate::functions::plot::parse_plot_legends(spec);
+  // `SwatchLegend[{c1, c2, …}, {l1, l2, …}]` gives the swatch colors.
+  let swatch_colors: Option<Vec<(u8, u8, u8)>> = {
+    let inner = match spec {
+      Expr::FunctionCall { name, args }
+        if name == "Placed" && !args.is_empty() =>
+      {
+        &args[0]
+      }
+      other => other,
+    };
+    match inner {
+      Expr::FunctionCall { name, args }
+        if name == "SwatchLegend"
+          && matches!(args.get(1), Some(Expr::List(_))) =>
+      {
+        match &args[0] {
+          Expr::List(colors) => colors
+            .iter()
+            .map(|c| {
+              crate::functions::graphics::parse_color(c).map(|c| {
+                let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                (q(c.r), q(c.g), q(c.b))
+              })
+            })
+            .collect(),
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  };
+  if !bodies.is_empty() {
+    if expressions || (automatic && labels.is_empty()) {
+      labels = bodies
+        .iter()
+        .map(|b| crate::syntax::expr_to_string(b))
+        .collect();
+    }
+    labels.truncate(bodies.len());
+  }
+  let surfaces = if bodies.is_empty() {
+    labels.len()
+  } else {
+    bodies.len()
+  };
+  let plot_styles: Vec<StyleState3D> = option("PlotStyle")
+    .map_or_default(|e| parse_plot_style_3d(e, surfaces.max(1)));
+  if let Some(colors) = swatch_colors {
+    return Some((labels, colors, position));
+  }
+  let colors = (0..labels.len())
+    .map(|i| {
+      plot_style_for_surface(&plot_styles, i)
+        .and_then(|s| s.color)
+        .unwrap_or_else(|| {
+          let c = crate::functions::lighting3d::theme_surface(i).0;
+          let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+          (q(c[0]), q(c[1]), q(c[2]))
+        })
+    })
+    .collect();
+  Some((labels, colors, position))
+}
+
+/// The entries of a surface plot's legend in symbolic form, for `Show` to
+/// merge the legends of several plots: the labels, their swatch colors and
+/// the `Placed` position (if any). `None` unless `PlotLegends` lists the
+/// labels (possibly in a `SwatchLegend`).
+pub(crate) fn plot3d_legend_entries(
+  options: &[Expr],
+) -> Option<(Vec<Expr>, Vec<Expr>, Option<Expr>)> {
+  let spec = options.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
       replacement,
@@ -5547,31 +5656,62 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(replacement.as_ref())
     }
     _ => None,
-  }) {
-    Some(spec) => {
-      let (mut labels, automatic, expressions, _) =
-        crate::functions::plot::parse_plot_legends(spec);
-      if expressions || (automatic && labels.is_empty()) {
-        labels = bodies
-          .iter()
-          .map(|b| crate::syntax::expr_to_string(b))
-          .collect();
-      }
-      labels.truncate(bodies.len());
-      crate::functions::chart::with_chart_legend(svg, &labels, |i| {
-        plot_style_for_surface(&plot_styles, i)
-          .and_then(|s| s.color)
-          .unwrap_or_else(|| {
-            let c = crate::functions::lighting3d::theme_surface(i).0;
-            let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            (q(c[0]), q(c[1]), q(c[2]))
-          })
-      })
+  })?;
+  let (inner, position) = match spec {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && args.len() == 2 =>
+    {
+      (&args[0], Some(args[1].clone()))
     }
-    None => svg,
+    other => (other, None),
   };
+  let labels = match inner {
+    Expr::List(labels) => labels.to_vec(),
+    Expr::FunctionCall { name, args } if name == "SwatchLegend" => {
+      match args.get(1) {
+        Some(Expr::List(labels)) => labels.to_vec(),
+        _ => return None,
+      }
+    }
+    _ => return None,
+  };
+  let (_, colors, _) = plot3d_legend(options, &[])?;
+  let colors = colors
+    .iter()
+    .take(labels.len())
+    .map(|&(r, g, b)| Expr::FunctionCall {
+      name: "RGBColor".to_string(),
+      args: [r, g, b]
+        .iter()
+        .map(|&c| Expr::Real(f64::from(c) / 255.0))
+        .collect::<Vec<_>>()
+        .into(),
+    })
+    .collect();
+  Some((labels, colors, position))
+}
 
-  Ok(crate::plot3d_result_with_structure(svg, structure))
+/// Set a surface plot's swatch legend (see [`plot3d_legend`]) beside the
+/// picture, or in a row below or above it when it is `Placed` there.
+pub(crate) fn with_plot3d_legend(
+  svg: String,
+  labels: &[String],
+  colors: &[(u8, u8, u8)],
+  position: crate::functions::plot::LegendPosition,
+) -> String {
+  use crate::functions::plot::LegendPosition;
+  let color = |i: usize| colors.get(i).copied().unwrap_or((0, 0, 0));
+  match position {
+    LegendPosition::Bottom | LegendPosition::Top => {
+      crate::functions::chart::with_chart_legend_row_placed(
+        svg,
+        labels,
+        color,
+        position == LegendPosition::Top,
+      )
+    }
+    _ => crate::functions::chart::with_chart_legend(svg, labels, color),
+  }
 }
 
 /// Whether a triangle is filled in its one `color`: it has no corner
@@ -18917,7 +19057,7 @@ fn letterboxed_graphics3d(
       .into(),
     )),
   };
-  let inner = match graphics3d_ast(&inner_args) {
+  let inner = match graphics3d_scene_ast(&inner_args) {
     Ok(inner) => inner,
     Err(e) => return Some(Err(e)),
   };
@@ -18983,12 +19123,29 @@ fn letterboxed_graphics3d(
 }
 
 pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let mut result = graphics3d_scene_ast(args)?;
+  // The symbolic form of a surface plot keeps its `PlotLegends`, so the
+  // plot drawn again (by `Show`, or to fit a `Pane`) keeps its legend.
+  let options = crate::functions::graphics::graphics_option_args(args);
+  if let Some((labels, colors, position)) =
+    plot3d_legend(options.get(1..).unwrap_or_default(), &[])
+    && let Expr::Graphics { svg, .. } = &mut result
+  {
+    crate::remove_captured_graphics(svg);
+    *svg = with_plot3d_legend(std::mem::take(svg), &labels, &colors, position);
+    crate::capture_graphics(svg);
+  }
+  Ok(result)
+}
+
+/// [`graphics3d_ast`] without the legend: the scene alone.
+fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
   if crate::functions::graphics::export_upright_letters() {
     return crate::functions::graphics::with_export_upright_letters(
       false,
-      || graphics3d_ast(args),
+      || graphics3d_scene_ast(args),
     );
   }
   let args = &crate::functions::graphics::graphics_option_args(args)[..];
