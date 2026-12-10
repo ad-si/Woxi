@@ -4,6 +4,7 @@ use crate::functions::math_ast::{try_eval_to_f64, try_eval_to_f64_lenient};
 use crate::functions::plot::{
   PLOT_COLORS, format_tick, parse_image_size, substitute_var,
 };
+use crate::functions::portable_math::PortableMath;
 
 const DEFAULT_SIZE: u32 = 360;
 const GRID_N: usize = 50;
@@ -51,8 +52,8 @@ impl Camera {
   /// direction removed, as Wolfram levels the camera against it. `None` for
   /// a degenerate vertical (parallel to the view direction).
   fn tilted_basis(&self) -> Option<([f64; 3], [f64; 3])> {
-    let (sa, ca) = self.azimuth.sin_cos();
-    let (se, ce) = self.elevation.sin_cos();
+    let (sa, ca) = self.azimuth.p_sin_cos();
+    let (se, ce) = self.elevation.p_sin_cos();
     let d = [ce * ca, ce * sa, se];
     let v = self.vertical;
     let cross = |a: [f64; 3], b: [f64; 3]| {
@@ -75,8 +76,8 @@ impl Camera {
   /// The direction from `p` toward the eye: the view direction for an
   /// orthographic camera, the line to the eye for a perspective one.
   pub(crate) fn toward_viewer(&self, p: Point3D) -> [f64; 3] {
-    let (sa, ca) = self.azimuth.sin_cos();
-    let (se, ce) = self.elevation.sin_cos();
+    let (sa, ca) = self.azimuth.p_sin_cos();
+    let (se, ce) = self.elevation.p_sin_cos();
     let toward = [ce * ca, ce * sa, se];
     match self.perspective {
       Some(eye) => [
@@ -134,8 +135,8 @@ impl Camera {
     let [x, y, z] = view_point;
     let distance = (x * x + y * y + z * z).sqrt();
     Camera {
-      azimuth: y.atan2(x),
-      elevation: z.atan2(x.hypot(y)),
+      azimuth: y.p_atan2(x),
+      elevation: z.p_atan2(x.p_hypot(y)),
       perspective: (!at_infinity && side > 0.0 && side.is_finite()).then_some(
         Perspective {
           center: [0.0; 3],
@@ -151,8 +152,8 @@ impl Camera {
   /// the viewer. The scene placement defaults to a box of side 2 about
   /// the origin, which is what the plots normalize their data into.
   pub(crate) fn view_frame(&self) -> ViewFrame {
-    let (sa, ca) = self.azimuth.sin_cos();
-    let (se, ce) = self.elevation.sin_cos();
+    let (sa, ca) = self.azimuth.p_sin_cos();
+    let (se, ce) = self.elevation.p_sin_cos();
     let toward = [ce * ca, ce * sa, se];
     let (right, up) = if self.vertical != Camera::DEFAULT_VERTICAL
       && let Some(basis) = self.tilted_basis()
@@ -245,7 +246,7 @@ pub(crate) fn widen_across_internal_cuts(
     }
     if let (false, Some(c)) = (outlined, neighbors[i]) {
       // Into the neighbor: the band's ends slide along its other edges.
-      let len = (b.0 - a.0).hypot(b.1 - a.1);
+      let len = (b.0 - a.0).p_hypot(b.1 - a.1);
       let height =
         ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / len;
       if len < 1e-9 || height < 1e-9 {
@@ -257,7 +258,7 @@ pub(crate) fn widen_across_internal_cuts(
       continue;
     }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = dx.hypot(dy);
+    let len = dx.p_hypot(dy);
     if len < 1e-9 {
       continue;
     }
@@ -514,7 +515,7 @@ impl TranslucentLayers {
       return false;
     }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = dx.hypot(dy);
+    let len = dx.p_hypot(dy);
     // Along and across the line, each half a line width long.
     let (ux, uy) = if len > 0.0 {
       (dx / len * HALF_WIDTH_PX, dy / len * HALF_WIDTH_PX)
@@ -1074,7 +1075,7 @@ fn line_draw_bounds(
         for frac in [0.5, 0.85] {
           for step in 0..8 {
             let angle = step as f64 * std::f64::consts::FRAC_PI_4;
-            let (sin, cos) = angle.sin_cos();
+            let (sin, cos) = angle.p_sin_cos();
             let r = radius * frac;
             let off = [
               r * (cos * frame.right[0] + sin * frame.up[0]),
@@ -1423,7 +1424,7 @@ fn coplanar(a: &[Point3D; 3], b: &[Point3D; 3], tolerance: f64) -> bool {
   let (Some(na), Some(nb)) = (normal(a), normal(b)) else {
     return false;
   };
-  v_dot(na, nb).abs() >= NEAR_COPLANAR_MAX_ANGLE.cos()
+  v_dot(na, nb).abs() >= NEAR_COPLANAR_MAX_ANGLE.p_cos()
     && within(a, b, tolerance)
     && within(b, a, tolerance)
 }
@@ -3315,8 +3316,8 @@ fn project_orthographic(p: Point3D, cam: &Camera) -> (f64, f64) {
     return (p.x, p.y * up);
   }
 
-  let (sa, ca) = cam.azimuth.sin_cos();
-  let (se, ce) = cam.elevation.sin_cos();
+  let (sa, ca) = cam.azimuth.p_sin_cos();
+  let (se, ce) = cam.elevation.p_sin_cos();
 
   // Right vector: (-sin(a), cos(a), 0)
   let screen_x = -p.x * sa + p.y * ca;
@@ -3329,8 +3330,8 @@ fn project_orthographic(p: Point3D, cam: &Camera) -> (f64, f64) {
 /// Depth along the camera direction. Positive = further from viewer.
 /// Used for painter's algorithm: draw largest depth first.
 pub(crate) fn depth(p: Point3D, cam: &Camera) -> f64 {
-  let (sa, ca) = cam.azimuth.sin_cos();
-  let (se, ce) = cam.elevation.sin_cos();
+  let (sa, ca) = cam.azimuth.p_sin_cos();
+  let (se, ce) = cam.elevation.p_sin_cos();
   // Negate projection onto camera direction so positive = further
   -(p.x * ce * ca + p.y * ce * sa + p.z * se)
 }
@@ -6044,7 +6045,7 @@ fn generate_svg(
   let (scale, scale_y, p_cx, p_cy) =
     match (view_angle_option(options), camera.perspective) {
       (Some(theta), Some(eye)) => {
-        let span = 2.0 * eye.distance * (theta / 2.0).tan();
+        let span = 2.0 * eye.distance * (theta / 2.0).p_tan();
         if span > 0.0 && span.is_finite() {
           let (bcx, bcy) = project(
             Point3D {
@@ -6111,8 +6112,8 @@ fn generate_svg(
     let corners = bounding_box_corners_with_ratios(box_ratios);
     if marketing_planes {
       // The three rear faces form the theme's gray scene backdrop.
-      let (sa, ca) = camera.azimuth.sin_cos();
-      let (se, _) = camera.elevation.sin_cos();
+      let (sa, ca) = camera.azimuth.p_sin_cos();
+      let (se, _) = camera.elevation.p_sin_cos();
       let faces = [
         if ca > 0.0 { [0, 2, 6, 4] } else { [1, 3, 7, 5] },
         if sa > 0.0 { [0, 1, 5, 4] } else { [2, 3, 7, 6] },
@@ -6170,7 +6171,7 @@ fn generate_svg(
       // across its depth-sorting subdivisions instead of restarting.
       let (pa, pb) = (project(a, camera), project(b, camera));
       let ((ax, ay), (bx, by)) = (to_svg(pa.0, pa.1), to_svg(pb.0, pb.1));
-      let edge_px = (bx - ax).hypot(by - ay);
+      let edge_px = (bx - ax).p_hypot(by - ay);
       for s in 0..EDGE_SUBDIVISIONS {
         let t0 = s as f64 / EDGE_SUBDIVISIONS as f64;
         let t1 = (s + 1) as f64 / EDGE_SUBDIVISIONS as f64;
@@ -6889,7 +6890,7 @@ fn box_axis_tick_directions(
     let scale = screen_scale_at(pt(mid), camera, to_svg, span * 1e-3);
     let (sx0, sy0) = at(a0);
     let (sx1, sy1) = at(a1);
-    let axis_len = (sx1 - sx0).hypot(sy1 - sy0);
+    let axis_len = (sx1 - sx0).p_hypot(sy1 - sy0);
     if !(scale > 0.0 && axis_len > 1e-9) {
       return None;
     }
@@ -6904,7 +6905,7 @@ fn box_axis_tick_directions(
       let (x0, y0) = at(mid);
       let (x1, y1) = at(q);
       let (vx, vy) = ((x1 - x0) / (h * scale), (y1 - y0) / (h * scale));
-      let len = vx.hypot(vy);
+      let len = vx.p_hypot(vy);
       let sin = if len > 0.0 {
         (ax * vy - ay * vx).abs() / len
       } else {
@@ -7195,7 +7196,7 @@ fn draw_axes_on_box_with_ticks(
   // Wolfram puts them then: left of a steep axis, below a flat one.
   let outward_sign = |sx0: f64, sy0: f64, sx1: f64, sy1: f64| -> f64 {
     let (dx, dy) = (sx1 - sx0, sy1 - sy0);
-    let len = dx.hypot(dy);
+    let len = dx.p_hypot(dy);
     if len <= 1e-9 {
       return 1.0;
     }
@@ -7405,7 +7406,7 @@ fn draw_axes_on_box_with_ticks(
         return (x + vx * length, y + vy * length);
       }
       let (dx, dy) = (sx1 - sx0, sy1 - sy0);
-      let len = dx.hypot(dy);
+      let len = dx.p_hypot(dy);
       if len <= 1e-9 {
         return (x, y);
       }
@@ -7419,7 +7420,7 @@ fn draw_axes_on_box_with_ticks(
           crate::functions::plot::minor_tick_step(majors[1] - majors[0]);
         let dx = sx1 - sx0;
         let dy = sy1 - sy0;
-        let len = dx.hypot(dy);
+        let len = dx.p_hypot(dy);
         if step > 0.0 && len > 1.0 {
           let first = (val_min / step).ceil() as i64;
           let last = (val_max / step).floor() as i64;
@@ -10187,7 +10188,7 @@ fn disk_triangle_signed_area(a: [f64; 2], b: [f64; 2], radius: f64) -> f64 {
       return 0.0;
     }
     let angle = (p[0] * q[0] + p[1] * q[1]) / denom;
-    let angle = angle.clamp(-1.0, 1.0).acos();
+    let angle = angle.clamp(-1.0, 1.0).p_acos();
     let signed = if p[0] * q[1] - p[1] * q[0] < 0.0 {
       -angle
     } else {
@@ -11542,7 +11543,7 @@ fn box_back_faces(corners: &[Point3D; 8], camera: &Camera) -> [bool; 6] {
   };
   let box_depth = depth(center(&mut corners.iter()), camera);
   let (a, b) = (corners[0], corners[7]);
-  let size = (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z);
+  let size = (b.x - a.x).p_hypot(b.y - a.y).p_hypot(b.z - a.z);
   std::array::from_fn(|f| {
     let (bit, high) = (1 << (f / 2), f % 2 == 1);
     let face_center = center(
@@ -12282,7 +12283,7 @@ fn perspective_pieces(
   let size = (0..3)
     .map(|k| {
       let (a, b) = (corners[k], corners[(k + 1) % 3]);
-      (a.0 - b.0).hypot(a.1 - b.1)
+      (a.0 - b.0).p_hypot(a.1 - b.1)
     })
     .fold(0.0_f64, f64::max);
   // The affine map of a side of length `L` whose ends differ in depth by
@@ -12500,7 +12501,7 @@ fn grow_triangle(corners: [(f64, f64); 3], by: f64) -> [(f64, f64); 3] {
   );
   corners.map(|(x, y)| {
     let (dx, dy) = (x - cx, y - cy);
-    let len = dx.hypot(dy);
+    let len = dx.p_hypot(dy);
     if len < 1e-9 {
       (x, y)
     } else {
@@ -12524,7 +12525,7 @@ pub(crate) fn rotation_matrix(
     return None;
   }
   let (ux, uy, uz) = (w[0] / len, w[1] / len, w[2] / len);
-  let (s, c) = angle.sin_cos();
+  let (s, c) = angle.p_sin_cos();
   let ic = 1.0 - c;
   Some([
     [
@@ -12594,7 +12595,7 @@ impl Affine3 {
     let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
       - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
       + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    det.abs().cbrt()
+    det.abs().p_cbrt()
   }
 
   /// Does the linear part stretch every direction by the same factor?
@@ -15345,9 +15346,9 @@ fn tessellate_sphere_cap(
 
       let p = |theta: f64, phi: f64| -> Point3D {
         let (a, b, c) = (
-          theta.sin() * phi.cos(),
-          theta.sin() * phi.sin(),
-          theta.cos(),
+          theta.p_sin() * phi.p_cos(),
+          theta.p_sin() * phi.p_sin(),
+          theta.p_cos(),
         );
         Point3D {
           x: center.x + radius * (a * e1[0] + b * e2[0] + c * w[0]),
@@ -15410,7 +15411,7 @@ fn sphere_cap_in_box(
   if !(one_minus_cos > 0.0 && one_minus_cos < 1.0) {
     return None;
   }
-  let theta_max = 2.0 * (one_minus_cos / 2.0).sqrt().asin();
+  let theta_max = 2.0 * (one_minus_cos / 2.0).sqrt().p_asin();
   Some(tessellate_sphere_cap(
     center,
     radius,
@@ -15435,9 +15436,9 @@ fn tessellate_torus(
   let pi = std::f64::consts::PI;
   let p = |u: f64, v: f64| -> Point3D {
     Point3D {
-      x: center.x + (ring + tube * v.cos()) * u.cos(),
-      y: center.y + (ring + tube * v.cos()) * u.sin(),
-      z: center.z + tube * v.sin(),
+      x: center.x + (ring + tube * v.p_cos()) * u.p_cos(),
+      y: center.y + (ring + tube * v.p_cos()) * u.p_sin(),
+      z: center.z + tube * v.p_sin(),
     }
   };
   let mut tris = Vec::new();
@@ -16251,7 +16252,7 @@ fn is_convex_polygon3d(points: &[Point3D]) -> bool {
       + (u[2] * v[0] - u[0] * v[2]) * normal[1]
       + (u[0] * v[1] - u[1] * v[0]) * normal[2];
     let along = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    total_turn += (turn / scale).atan2(along);
+    total_turn += (turn / scale).p_atan2(along);
     // Scaled by the polygon's own size so the tolerance means the same
     // thing whatever the coordinates are.
     let this = if turn > 1e-9 * scale {
@@ -17110,7 +17111,7 @@ fn tessellate_capsule(
   let half_pi = std::f64::consts::FRAC_PI_2;
   for k in 0..=HALF_LAT {
     let t = half_pi * k as f64 / HALF_LAT as f64;
-    rings.push((c1, -radius * t.cos(), radius * t.sin()));
+    rings.push((c1, -radius * t.p_cos(), radius * t.p_sin()));
   }
   // The side is shaded smoothly along its length, so its facets only need
   // to stay short enough for the depth sort.
@@ -17121,11 +17122,11 @@ fn tessellate_capsule(
   }
   for k in 0..=HALF_LAT {
     let t = half_pi * k as f64 / HALF_LAT as f64;
-    rings.push((c2, radius * t.sin(), radius * t.cos()));
+    rings.push((c2, radius * t.p_sin(), radius * t.p_cos()));
   }
   let point = |ring: &([f64; 3], f64, f64), j: usize| {
     let phi = std::f64::consts::TAU * j as f64 / LON as f64;
-    let (s, c) = phi.sin_cos();
+    let (s, c) = phi.p_sin_cos();
     let p = v_add(
       v_add(ring.0, v_scale(a, ring.1)),
       v_scale(v_add(v_scale(u, c), v_scale(w, s)), ring.2),
@@ -17790,7 +17791,7 @@ fn tessellate_cylinder(
   // its midline) keeps that: a tessellated surface lying on the cylinder
   // (a `ParametricPlot3D` band of the same radius) is drawn beneath it, as
   // in Wolfram, instead of covering it wherever its own facets are finer.
-  let ring_radius = radius / (pi / n as f64).cos();
+  let ring_radius = radius / (pi / n as f64).p_cos();
   let ring_at = |t: f64| -> Vec<Point3D> {
     let center = Point3D {
       x: p1.x + dx * t,
@@ -17800,7 +17801,7 @@ fn tessellate_cylinder(
     (0..n)
       .map(|i| {
         let a = 2.0 * pi * i as f64 / n as f64;
-        let (c, s) = (a.cos(), a.sin());
+        let (c, s) = (a.p_cos(), a.p_sin());
         Point3D {
           x: center.x + ring_radius * (c * perpx + s * binx),
           y: center.y + ring_radius * (c * perpy + s * biny),
@@ -18106,7 +18107,7 @@ fn tessellate_tube(
     let c = cross(first, last);
     let sin = c.0 * t0.0 + c.1 * t0.1 + c.2 * t0.2;
     let cos = first.0 * last.0 + first.1 * last.1 + first.2 * last.2;
-    sin.atan2(cos)
+    sin.p_atan2(cos)
   } else {
     0.0
   };
@@ -18122,7 +18123,7 @@ fn tessellate_tube(
       .map(|k| {
         let a =
           2.0 * std::f64::consts::PI * k as f64 / tube_sides as f64 + phase;
-        let (c, s) = (a.cos() * radius, a.sin() * radius);
+        let (c, s) = (a.p_cos() * radius, a.p_sin() * radius);
         Point3D {
           x: center.x + c * normal.0 + s * binormal.0,
           y: center.y + c * normal.1 + s * binormal.1,
@@ -18241,7 +18242,7 @@ fn tessellate_tube(
       (1..=cap_rings)
         .map(|j| {
           let theta = std::f64::consts::FRAC_PI_2 * j as f64 / cap_rings as f64;
-          let (s, c) = theta.sin_cos();
+          let (s, c) = theta.p_sin_cos();
           let s = if flat_caps { 0.0 } else { s };
           ring
             .iter()
@@ -18342,10 +18343,10 @@ fn tessellate_cone(
   for i in 0..n {
     let a1 = 2.0 * pi * i as f64 / n as f64;
     let a2 = 2.0 * pi * (i + 1) as f64 / n as f64;
-    let c1 = a1.cos();
-    let s1 = a1.sin();
-    let c2 = a2.cos();
-    let s2 = a2.sin();
+    let c1 = a1.p_cos();
+    let s1 = a1.p_sin();
+    let c2 = a2.p_cos();
+    let s2 = a2.p_sin();
 
     let b1 = Point3D {
       x: base.x + radius * (c1 * perpx + s1 * binx),
@@ -18448,7 +18449,8 @@ fn whole_scene_view_angle(
   let cos_off_axis =
     (axis[0] * to_center[0] + axis[1] * to_center[1] + axis[2] * to_center[2])
       / (axis_len * distance);
-  let half = cos_off_axis.clamp(-1.0, 1.0).acos() + (radius / distance).asin();
+  let half =
+    cos_off_axis.clamp(-1.0, 1.0).p_acos() + (radius / distance).p_asin();
   (half > 0.0 && half < std::f64::consts::FRAC_PI_2).then_some(2.0 * half)
 }
 
@@ -19441,8 +19443,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           explicit_view_point = true;
           if let Some(vp) = view_point {
             axis_view_point = vp.iter().filter(|c| **c == 0.0).count() == 2;
-            camera.azimuth = vp[1].atan2(vp[0]);
-            camera.elevation = vp[2].atan2(vp[0].hypot(vp[1]));
+            camera.azimuth = vp[1].p_atan2(vp[0]);
+            camera.elevation = vp[2].p_atan2(vp[0].p_hypot(vp[1]));
             view_distance =
               (vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2]).sqrt();
           }
@@ -20050,8 +20052,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if orthographic {
       let direction =
         [eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]];
-      camera.azimuth = direction[1].atan2(direction[0]);
-      camera.elevation = direction[2].atan2(direction[0].hypot(direction[1]));
+      camera.azimuth = direction[1].p_atan2(direction[0]);
+      camera.elevation =
+        direction[2].p_atan2(direction[0].p_hypot(direction[1]));
     } else {
       let bounds = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
       let vertical = scaled_view_vertical(camera.vertical, &bounds);
@@ -21354,7 +21357,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (p_cx, p_cy) = look_at(c);
   }
   if let Some(theta) = view_angle {
-    let span = 2.0 * view_distance * (theta / 2.0).tan() * view_box_side;
+    let span = 2.0 * view_distance * (theta / 2.0).p_tan() * view_box_side;
     if span > 0.0 && span.is_finite() {
       scale = svg_width.min(svg_height) as f64 / span;
       // The view centers on the middle of the displayed box, not on
@@ -21428,7 +21431,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // field of view alone sets the scale, with the view axis at the center.
   if perspective {
     let theta = view_angle.unwrap_or(35.0_f64.to_radians());
-    scale = svg_width.min(svg_height) as f64 / (2.0 * (theta / 2.0).tan());
+    scale = svg_width.min(svg_height) as f64 / (2.0 * (theta / 2.0).p_tan());
     p_cx = 0.0;
     p_cy = 0.0;
   }
@@ -21501,7 +21504,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let back_faces = box_back_faces(&box_corners, &camera);
   let behind_content = {
     let (a, b) = (box_corners[0], box_corners[7]);
-    2.0 * (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z)
+    2.0 * (b.x - a.x).p_hypot(b.y - a.y).p_hypot(b.z - a.z)
   };
   if show_box {
     let edge_style = box_edge_style(&args[1..], &axis_color);
@@ -21540,7 +21543,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // continuously across the depth-sorting subdivisions below.
       let (pa, pb) = (project(a, &camera), project(b, &camera));
       let ((ax, ay), (bx, by)) = (to_svg(pa.0, pa.1), to_svg(pb.0, pb.1));
-      let edge_px = (bx - ax).hypot(by - ay);
+      let edge_px = (bx - ax).p_hypot(by - ay);
       for s in 0..EDGE_SUBDIVISIONS {
         let t0 = s as f64 / EDGE_SUBDIVISIONS as f64;
         let t1 = (s + 1) as f64 / EDGE_SUBDIVISIONS as f64;
@@ -21844,7 +21847,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let len3 = v_len([tip.x - back.x, tip.y - back.y, tip.z - back.z]);
         let head_len = len3 * screen_scale_at(tip, &camera, &to_svg, len3);
         let (dx, dy) = (ex1 - ex0, ey1 - ey0);
-        let d = dx.hypot(dy);
+        let d = dx.p_hypot(dy);
         // An arrow pointing straight at the viewer has no direction on
         // screen; its head is still drawn, pointing up.
         let dir = if d > 1e-9 {
@@ -24774,7 +24777,7 @@ fn parse_revolution_axis(spec: &Expr) -> Option<[f64; 3]> {
 
 /// Rotate `p` by `theta` about the unit vector `k` (Rodrigues' formula).
 fn rotate_about_axis(p: [f64; 3], k: [f64; 3], theta: f64) -> [f64; 3] {
-  let (s, c) = theta.sin_cos();
+  let (s, c) = theta.p_sin_cos();
   let dot = k[0] * p[0] + k[1] * p[1] + k[2] * p[2];
   let cross = [
     k[1] * p[2] - k[2] * p[1],
@@ -25015,8 +25018,8 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let axis_distance = |p: &Point3D| -> f64 {
     let along = p.x * axis[0] + p.y * axis[1] + p.z * axis[2];
     (p.x - along * axis[0])
-      .hypot(p.y - along * axis[1])
-      .hypot(p.z - along * axis[2])
+      .p_hypot(p.y - along * axis[1])
+      .p_hypot(p.z - along * axis[2])
   };
   let (mut dist_min, mut dist_max) = (f64::INFINITY, f64::NEG_INFINITY);
   let (mut global_x_min, mut global_x_max) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -29800,9 +29803,9 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return None;
       }
       let p = Point3D {
-        x: r * theta.sin() * phi.cos(),
-        y: r * theta.sin() * phi.sin(),
-        z: r * theta.cos(),
+        x: r * theta.p_sin() * phi.p_cos(),
+        y: r * theta.p_sin() * phi.p_sin(),
+        z: r * theta.p_cos(),
       };
       (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some((p, r))
     };
@@ -34525,7 +34528,7 @@ mod height_field_order_tests {
       Point3D {
         x,
         y,
-        z: 0.4 * (j as f64 / 10.0 + i as f64).sin(),
+        z: 0.4 * (j as f64 / 10.0 + i as f64).p_sin(),
       }
     };
     let order = HeightFieldOrder::new(camera);
@@ -35018,7 +35021,7 @@ mod edge_crossing_tests {
   /// whichever of its ends they name first.
   #[test]
   fn shared_edges_share_their_vertex() {
-    let f = |p: Point3D| Some((3.0 * p.x).sin() * (p.y + 0.5) - 0.2 * p.z);
+    let f = |p: Point3D| Some((3.0 * p.x).p_sin() * (p.y + 0.5) - 0.2 * p.z);
     let crossings = EdgeCrossings::new(&f);
     let verts = [
       point(0.0, 0.0, 0.0),
@@ -36163,8 +36166,8 @@ mod cylinder_sides_tests {
     );
     for (radius, sides) in [(1.0, CYLINDER_SIDES), (0.3, MIN_CYLINDER_SIDES)] {
       let tris = tessellate_cylinder(&p1, &p2, radius, 4, sides);
-      let r = |p: &Point3D| p.x.hypot(p.y);
-      let corner = radius / (std::f64::consts::PI / sides as f64).cos();
+      let r = |p: &Point3D| p.x.p_hypot(p.y);
+      let corner = radius / (std::f64::consts::PI / sides as f64).p_cos();
       for (a, b, c) in &tris {
         for p in [a, b, c] {
           let d = r(p);
@@ -36201,8 +36204,12 @@ mod surface_patch_tests {
     let at = |i: usize, j: usize| {
       let t = std::f64::consts::TAU * i as f64 / nt as f64;
       let p = std::f64::consts::PI * j as f64 / np as f64;
-      let r = 1.0 + 0.2 * (4.0 * t).sin() * (2.0 * p).sin();
-      [r * t.sin() * p.cos(), r * t.sin() * p.sin(), r * t.cos()]
+      let r = 1.0 + 0.2 * (4.0 * t).p_sin() * (2.0 * p).p_sin();
+      [
+        r * t.p_sin() * p.p_cos(),
+        r * t.p_sin() * p.p_sin(),
+        r * t.p_cos(),
+      ]
     };
     let index = |i: usize, j: usize| i * (np + 1) + j + 1;
     let mut points = Vec::new();
@@ -36333,8 +36340,8 @@ mod tube_tessellation_tests {
       .map(|i| {
         let t = i as f64 * 0.2;
         Point3D {
-          x: t.cos(),
-          y: t.sin(),
+          x: t.p_cos(),
+          y: t.p_sin(),
           z: t / 4.0,
         }
       })
@@ -36421,8 +36428,8 @@ mod tube_tessellation_tests {
       let mut out: Vec<f64> = tris
         .iter()
         .flat_map(|&(u, v, w)| [u, v, w])
-        .filter(|q| q.x.hypot(q.y) > 0.1)
-        .map(|q| q.y.atan2(q.x).rem_euclid(std::f64::consts::TAU))
+        .filter(|q| q.x.p_hypot(q.y) > 0.1)
+        .map(|q| q.y.p_atan2(q.x).rem_euclid(std::f64::consts::TAU))
         .collect();
       out.sort_by(f64::total_cmp);
       out.dedup_by(|x, y| (*x - *y).abs() < 1e-9);

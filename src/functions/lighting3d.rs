@@ -26,6 +26,7 @@
 
 use crate::functions::graphics::parse_color;
 use crate::functions::math_ast::try_eval_to_f64;
+use crate::functions::portable_math::PortableMath;
 use crate::syntax::Expr;
 
 pub(crate) type Rgb = [f64; 3];
@@ -586,7 +587,7 @@ pub(crate) fn shade(
         l[1] + frame.toward[1],
         l[2] + frame.toward[2],
       ])?;
-      Some((s, dot(n, h).max(0.0).powf(e)))
+      Some((s, dot(n, h).max(0.0).p_powf(e)))
     });
     for k in 0..3 {
       let mut v = c[k] * cos;
@@ -651,11 +652,11 @@ pub(crate) fn shade(
         };
         let cos_off = -dot(l, axis);
         let d = sub(src, position);
-        if cos_off >= half_angle.cos()
+        if cos_off >= half_angle.p_cos()
           && let Some(k) =
             attenuate(attenuation, frame.distance_in_units_of(*at, d))
         {
-          add(&mut out, *color, k * cos_off.max(0.0).powf(*exponent), l);
+          add(&mut out, *color, k * cos_off.max(0.0).p_powf(*exponent), l);
         }
       }
     }
@@ -784,7 +785,7 @@ mod tests {
     };
     let c = shade(
       &m,
-      [0.4f64.sin(), 0.0, 0.4f64.cos()],
+      [0.4f64.p_sin(), 0.0, 0.4f64.p_cos()],
       [0.0; 3],
       &l,
       &frontal(),

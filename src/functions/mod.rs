@@ -130,6 +130,7 @@ pub mod polygon_holes;
 pub mod polyhedron_data;
 pub mod polyhedron_operations;
 pub mod polynomial_ast;
+pub mod portable_math;
 pub mod predicate_ast;
 pub mod protein_data;
 pub mod quantile_plot;
