@@ -5784,13 +5784,16 @@ fn try_double_angles(expr: &Expr) -> Option<Expr> {
 /// between different angles cancel: `Sin[2 x] - 2 Sin[x] Cos[x]` → `0`,
 /// `Sin[2 x]/Sin[x]` → `2 Cos[x]`. The caller keeps the candidate only when
 /// it is simpler. Expansions that would grow too large (an angle multiple
-/// past 12, or more than 8 expandable functions) are not tried.
+/// past 12, more than 8 expandable functions, or an expanded form of more
+/// than 1000 leaves, such as a cube of `Tan[x + y]` times other factors)
+/// are not tried: simplifying them costs far more than they can save.
 fn trig_expand_candidate(
   expr: &Expr,
   simplifier: &dyn Fn(&Expr) -> Expr,
 ) -> Option<Expr> {
   const MAX_MULTIPLE: i128 = 12;
   const MAX_EXPANDABLE: usize = 8;
+  const MAX_EXPANDED_LEAVES: usize = 1000;
   // Counts the expandable trig calls; `None` when one is too large.
   fn expandable(e: &Expr) -> Option<usize> {
     let own = match e {
@@ -5853,6 +5856,9 @@ fn trig_expand_candidate(
   let expanded =
     crate::functions::math_ast::trig_expand_ast(std::slice::from_ref(expr))
       .ok()?;
+  if leaf_count(&expanded) > MAX_EXPANDED_LEAVES {
+    return None;
+  }
   let simplified = simplifier(&expanded);
   Some(try_double_angles(&simplified).unwrap_or(simplified))
 }
