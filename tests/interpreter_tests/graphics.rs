@@ -67721,8 +67721,7 @@ mod manipulate {
     apply_manipulate_button_action(bindings, action)
       .into_iter()
       .find(|(n, _)| n == name)
-      .map(|(_, v)| v)
-      .unwrap_or_else(|| panic!("{name} not reported back"))
+      .map_or_else(|| panic!("{name} not reported back"), |(_, v)| v)
   }
 
   /// `PopupMenu[Dynamic[var, f], …]` drawn as a display element keeps the
