@@ -96464,10 +96464,15 @@ fn vector_overscript_label_stretches_an_arrow_over_its_base() {
   for code in [
     "Graphics[{Circle[], Text[Overscript[v + w, \"\\[RightVector]\"], {0, 0}]}]",
     "Graphics[{Circle[], Text[Overscript[AB, \"\\[RightArrow]\"], {0, 0}]}]",
+    // `\[Rule]` over a letter reads as the same vector arrow.
+    "Graphics[{Circle[], Text[Overscript[E, \"\\[Rule]\"], {0, 0}]}]",
+    "Graphics[{Circle[], Text[Style[Overscript[Style[\"E\", Italic], \
+     \"\\[Rule]\"], 14], {0, 0}]}]",
   ] {
     let svg = export_svg(code);
     assert!(!svg.contains('\u{20D7}'), "no combining arrow: {svg}");
     assert!(!svg.contains('\u{21C0}'), "no harpoon glyph: {svg}");
+    assert!(!svg.contains('\u{2192}'), "no arrow glyph: {svg}");
     assert!(
       svg.contains("<path d=\"M 0.00 "),
       "the arrow is drawn as a stroked path: {svg}"
