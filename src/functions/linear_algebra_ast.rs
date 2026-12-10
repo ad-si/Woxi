@@ -3518,22 +3518,6 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (_, 3) => (Some(&args[1]), Some(&args[2])),
     _ => return unevaluated(),
   };
-  let placement = match placement_arg {
-    None => CoefficientPlacement::Right,
-    Some(e) => {
-      if let Some(p) = CoefficientPlacement::from_expr(e) {
-        p
-      } else {
-        crate::emit_message(&format!(
-          "CompanionMatrix::plspecc: Specification {} for placement of \
-         coefficients must be Top, Bottom, Left or Right.",
-          render(e)
-        ));
-        return unevaluated();
-      }
-    }
-  };
-
   let coeffs: Vec<Expr> = match variable {
     None => match &args[0] {
       Expr::List(c) => c.to_vec(),
@@ -3541,12 +3525,27 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     Some(var) => {
       let clorpoly = || {
-        crate::emit_message(&format!(
-          "CompanionMatrix::clorpoly: Argument {} is neither a non-empty list \
-           of coefficients nor an explicit polynomial in a given variable.",
-          render(&args[0])
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "CompanionMatrix::clorpoly: Argument ".into(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " is neither a non-empty list of coefficients nor an explicit \
+             polynomial in a given variable."
+              .into(),
+          ),
+        ]));
       };
+      // The zero polynomial holds the call silently (wolframscript-verified;
+      // other constants are reported).
+      if matches!(&args[0], Expr::Integer(0)) {
+        return unevaluated();
+      }
+      if crate::functions::calculus_ast::is_invalid_variable(var) {
+        clorpoly();
+        return unevaluated();
+      }
       let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
         args[0].clone(),
         var.clone(),
@@ -3569,6 +3568,22 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         monic.push(evaluate_expr_to_expr(&div(coeff.clone(), lead.clone()))?);
       }
       monic
+    }
+  };
+
+  let placement = match placement_arg {
+    None => CoefficientPlacement::Right,
+    Some(e) => {
+      if let Some(p) = CoefficientPlacement::from_expr(e) {
+        p
+      } else {
+        crate::emit_message(&format!(
+          "CompanionMatrix::plspecc: Specification {} for placement of \
+         coefficients must be Top, Bottom, Left or Right.",
+          render(e)
+        ));
+        return unevaluated();
+      }
     }
   };
 

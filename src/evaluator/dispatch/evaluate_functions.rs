@@ -2464,6 +2464,9 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
     return result;
   }
+  if let Some(result) = arg_count::check_argument_kind(name, args) {
+    return result;
+  }
   if let Some(result) = arg_count::check_symbol_argument(name, args) {
     return result;
   }

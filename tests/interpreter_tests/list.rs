@@ -27839,3 +27839,104 @@ mod argument_checks_2026_12 {
     assert_eq!(interpret("FactorInteger[2 + I]").unwrap(), "{{2 + I, 1}}");
   }
 }
+
+mod subject_kind_messages {
+  use super::*;
+
+  fn check(code: &str, message: &str) {
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, code.replace('"', ""), "{code}");
+    assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn wrong_subject_kinds() {
+    check(
+      "FindRepeat[f[1, 1]]",
+      "FindRepeat::arg1: The first argument f[1, 1] to FindRepeat is expected to be a list, an association or a string.",
+    );
+    check(
+      "SubsetCases[f[1, 2], {_}]",
+      "SubsetCases::list: List expected at position 1 in SubsetCases[f[1, 2], {_}].",
+    );
+    check(
+      "SubsetCount[a1, {_}]",
+      "SubsetCount::list: List expected at position 1 in SubsetCount[a1, {_}].",
+    );
+    check(
+      "TakeLargest[5, 2]",
+      "TakeLargest::invrp: The argument 5 is not a valid Association or a list.",
+    );
+    check(
+      "IntegerName[{1, x}]",
+      "IntegerName::int: Integer expected at position 1 in IntegerName[{1, x}].",
+    );
+    check(
+      "RemoveDiacritics[{\"a\", 1}]",
+      "RemoveDiacritics::arg1: String or list of strings expected in position 1.",
+    );
+    check(
+      "AlphabeticSort[{\"b\", 1}]",
+      "AlphabeticSort::arg1: The first argument is expected to be a list of strings.",
+    );
+    check(
+      "DictionaryWordQ[{\"a\"}]",
+      "DictionaryWordQ::sstr: Argument {a} is not a string.",
+    );
+    check(
+      "WordFrequency[5, \"a\"]",
+      "WordFrequency::arg1: The first argument is expected to be a string or list of strings.",
+    );
+    check(
+      "Transliterate[{1}, \"Greek\"]",
+      "Transliterate::nas: The argument 1 is not a string.",
+    );
+    check(
+      "DivideSides[5, 2]",
+      "DivideSides::eqin: 5 should be an equation or an inequality.",
+    );
+    check(
+      "AddSides[{a, x == 1}, 2]",
+      "AddSides::eqin: a should be an equation or an inequality.",
+    );
+    check(
+      "ApplySides[f, 5]",
+      "ApplySides::eqin: 5 should be an equation or an inequality.",
+    );
+    check(
+      "RandomVariate[3.5]",
+      "RandomVariate::unsdst: The first argument 3.5 is not a valid distribution.",
+    );
+    // The right kinds still work.
+    assert_eq!(interpret("DivideSides[2 x > 1, 2]").unwrap(), "x > 1/2");
+    assert_eq!(interpret("IntegerName[1.5]").unwrap(), "one point five");
+    assert_eq!(interpret("Transliterate[5]").unwrap(), "Transliterate[5]");
+    assert_eq!(interpret("FindRepeat[\"abab\"]").unwrap(), "ab");
+  }
+
+  #[test]
+  fn dictionary_lookup_bad_count_is_silent() {
+    let r = interpret_with_stdout("DictionaryLookup[a1, a2]").unwrap();
+    assert_eq!(r.result, "DictionaryLookup[a1, a2]");
+    assert!(r.warnings.is_empty());
+    assert_eq!(
+      interpret("DictionaryLookup[\"zebra\", All]").unwrap(),
+      "DictionaryLookup[zebra, All]"
+    );
+    assert_eq!(
+      interpret("DictionaryLookup[\"zeb\" ~~ __, 2]").unwrap(),
+      "{zebra, zebras}"
+    );
+  }
+}
+
+#[test]
+fn take_largest_by_operator_form_is_no_subject() {
+  let r = interpret_with_stdout("TakeLargestBy[Abs, 2][{-8, 4, 1}]").unwrap();
+  assert_eq!(r.result, "{-8, 4}");
+  assert!(r.warnings.is_empty());
+  let r = interpret_with_stdout("TakeSmallestBy[Abs, 1][{-8, 4, 1}]").unwrap();
+  assert_eq!(r.result, "{1}");
+  assert!(r.warnings.is_empty());
+}

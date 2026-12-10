@@ -340,6 +340,16 @@ pub fn dispatch_string_functions(
     "DigitQ" if args.len() == 1 => {
       return Some(crate::functions::string_ast::digit_q_ast(args));
     }
+    // A count that is no non-negative integer holds the call silently,
+    // before the pattern is looked at.
+    "DictionaryLookup"
+      if args.get(1).is_some_and(|n| {
+        !matches!(n, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          && !matches!(n, Expr::Integer(k) if *k >= 0)
+      }) =>
+    {
+      return Some(Ok(unevaluated("DictionaryLookup", args)));
+    }
     "DictionaryLookup" => {
       return Some(crate::functions::string_ast::dictionary_lookup_ast(args));
     }

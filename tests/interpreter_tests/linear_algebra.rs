@@ -13998,3 +13998,60 @@ mod symbolic_argument_messages {
     );
   }
 }
+
+mod euler_and_companion_messages {
+  use super::*;
+
+  fn check(code: &str, message: &str) {
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, code, "{code}");
+    assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn euler_matrix() {
+    check(
+      "EulerMatrix[{a, b}]",
+      "EulerMatrix::ang: {a, b} should be a list of three real-valued quantities.",
+    );
+    check(
+      "EulerMatrix[{a, b, c}, a2]",
+      "EulerMatrix::axes: a2 should be a list of three rotation axis indices.",
+    );
+    check(
+      "EulerMatrix[{1, 2, I}]",
+      "EulerMatrix::real: The angle measure I should be real-valued.",
+    );
+    check(
+      "EulerMatrix[{1, 2, 3}, {1, 2, 4}]",
+      "EulerMatrix::bdir: The axis index 4 should be 1, 2 or 3.",
+    );
+    assert_eq!(
+      interpret("EulerMatrix[{1, 2, x}][[1, 1]]").unwrap(),
+      "Cos[1]*Cos[2]*Cos[x] - Sin[1]*Sin[x]"
+    );
+  }
+
+  #[test]
+  fn companion_matrix() {
+    check(
+      "CompanionMatrix[a1, a2, a3]",
+      "CompanionMatrix::clorpoly: Argument a1 is neither a non-empty list of coefficients nor an explicit polynomial in a given variable.",
+    );
+    check(
+      "CompanionMatrix[Pi, x]",
+      "CompanionMatrix::clorpoly: Argument Pi is neither a non-empty list of coefficients nor an explicit polynomial in a given variable.",
+    );
+    let r = interpret_with_stdout("CompanionMatrix[1 + x^2, 5]").unwrap();
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.warnings[0].contains("CompanionMatrix::clorpoly"));
+    let r = interpret_with_stdout("CompanionMatrix[0, x]").unwrap();
+    assert_eq!(r.result, "CompanionMatrix[0, x]");
+    assert!(r.warnings.is_empty());
+    assert_eq!(
+      interpret("CompanionMatrix[x^2 + 3 x + 2, x, Left]").unwrap(),
+      "{{-3, 1}, {-2, 0}}"
+    );
+  }
+}

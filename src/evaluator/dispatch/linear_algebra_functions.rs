@@ -5725,12 +5725,42 @@ fn elementary_rotation(axis: i128, angle: &Expr) -> Expr {
 /// {3, 2, 3} (ZYZ) axis convention. EulerMatrix[{a, b, c}, {n1, n2, n3}]
 /// uses the explicitly given axis sequence.
 fn euler_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::syntax::MessagePiece;
+  let held = || Ok(unevaluated("EulerMatrix", args));
+  let say = |pieces: &[MessagePiece]| {
+    crate::emit_message(&crate::syntax::format_message_pieces(pieces));
+  };
   let angles = match &args[0] {
     Expr::List(items) if items.len() == 3 => items,
-    _ => {
-      return Ok(unevaluated("EulerMatrix", args));
+    other => {
+      say(&[
+        MessagePiece::Text("EulerMatrix::ang: ".to_string()),
+        MessagePiece::Expr(other),
+        MessagePiece::Text(
+          " should be a list of three real-valued quantities.".to_string(),
+        ),
+      ]);
+      return held();
     }
   };
+  // A numeric angle must be real.
+  for angle in angles {
+    if crate::functions::predicate_ast::is_numeric_q(angle)
+      && let Ok(im) = crate::evaluator::evaluate_function_call_ast(
+        "Im",
+        std::slice::from_ref(angle),
+      )
+      && !matches!(im, Expr::Integer(0))
+      && !matches!(im, Expr::Real(v) if v == 0.0)
+    {
+      say(&[
+        MessagePiece::Text("EulerMatrix::real: The angle measure ".to_string()),
+        MessagePiece::Expr(angle),
+        MessagePiece::Text(" should be real-valued.".to_string()),
+      ]);
+      return held();
+    }
+  }
 
   let axes: [i128; 3] = if args.len() == 2 {
     match &args[1] {
@@ -5738,16 +5768,30 @@ fn euler_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let mut out = [3i128; 3];
         for (i, item) in items.iter().enumerate() {
           match item {
-            Expr::Integer(n) => out[i] = *n,
-            _ => {
-              return Ok(unevaluated("EulerMatrix", args));
+            Expr::Integer(n @ 1..=3) => out[i] = *n,
+            other => {
+              say(&[
+                MessagePiece::Text(
+                  "EulerMatrix::bdir: The axis index ".to_string(),
+                ),
+                MessagePiece::Expr(other),
+                MessagePiece::Text(" should be 1, 2 or 3.".to_string()),
+              ]);
+              return held();
             }
           }
         }
         out
       }
-      _ => {
-        return Ok(unevaluated("EulerMatrix", args));
+      other => {
+        say(&[
+          MessagePiece::Text("EulerMatrix::axes: ".to_string()),
+          MessagePiece::Expr(other),
+          MessagePiece::Text(
+            " should be a list of three rotation axis indices.".to_string(),
+          ),
+        ]);
+        return held();
       }
     }
   } else {

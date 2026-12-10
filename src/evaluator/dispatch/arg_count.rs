@@ -1512,7 +1512,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ExpGammaDistribution" => Some((3, 3)),
     "LogGammaDistribution" => Some((3, 3)),
     "BetaPrimeDistribution" => Some((2, 4)),
-    "JulianDate" => Some((0, 1)),
+    "JulianDate" => Some((0, 2)),
     "NoncentralChiSquareDistribution" => Some((2, 2)),
     "NoncentralStudentTDistribution" => Some((2, 2)),
     "MarcumQ" => Some((3, 4)),
@@ -2505,4 +2505,188 @@ pub fn stays_unevaluated_past_machine_ints(name: &str, args: &[Expr]) -> bool {
     }
     _ => false,
   }
+}
+
+/// Functions whose subject argument must be of one kind, and the message
+/// each gives for any other (wolframscript-verified, symbols included:
+/// `TakeLargest[x, 2]` is ::invrp).
+pub fn check_argument_kind(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::syntax::MessagePiece;
+  let is_string = |e: &Expr| matches!(e, Expr::String(_));
+  let is_list = |e: &Expr| matches!(e, Expr::List(_));
+  let strings =
+    |e: &Expr| matches!(e, Expr::List(l) if l.iter().all(is_string));
+  let real_number = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let is_relation = |e: &Expr| {
+    matches!(e, Expr::Comparison { .. })
+      || matches!(e, Expr::FunctionCall { name, .. } if matches!(
+        name.as_str(),
+        "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater"
+          | "GreaterEqual" | "Inequality"
+      ))
+  };
+  let call = || unevaluated(name, args);
+  // The offending argument, if any.
+  let bad: Option<Expr> = match name {
+    "FindRepeat" | "FindTransientRepeat" if !args.is_empty() => {
+      let a = &args[0];
+      let ok = is_list(a) || is_string(a) || matches!(a, Expr::Association(_));
+      (!ok).then(|| a.clone())
+    }
+    "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace"
+      if args.len() >= 2 =>
+    {
+      (!is_list(&args[0])).then(|| args[0].clone())
+    }
+    // `TakeLargestBy[f, n]` is the operator form, not a subject.
+    "TakeLargest" | "TakeSmallest" if args.len() >= 2 => {
+      let a = &args[0];
+      let ok = is_list(a) || matches!(a, Expr::Association(_));
+      (!ok).then(|| a.clone())
+    }
+    "TakeLargestBy" | "TakeSmallestBy" if args.len() >= 3 => {
+      let a = &args[0];
+      let ok = is_list(a) || matches!(a, Expr::Association(_));
+      (!ok).then(|| a.clone())
+    }
+    "IntegerName" if !args.is_empty() => {
+      let a = &args[0];
+      let ok = real_number(a)
+        || matches!(a, Expr::List(l) if l.iter().all(real_number));
+      (!ok).then(|| a.clone())
+    }
+    "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {
+      let a = &args[0];
+      (!(is_string(a) || strings(a))).then(|| a.clone())
+    }
+    "AlphabeticSort" if !args.is_empty() => {
+      (!strings(&args[0])).then(|| args[0].clone())
+    }
+    "DictionaryWordQ" if !args.is_empty() => {
+      (!is_string(&args[0])).then(|| args[0].clone())
+    }
+    "Transliterate" if args.len() == 2 => match &args[0] {
+      Expr::String(_) => None,
+      Expr::List(items) => items.iter().find(|e| !is_string(e)).cloned(),
+      other => Some(other.clone()),
+    },
+    // An equation, an inequality, or a list of them (each checked).
+    "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
+    | "ApplySides"
+      if args.len() == 2 =>
+    {
+      let pos = if name == "ApplySides" { 2 } else { 1 };
+      let a = &args[pos - 1];
+
+      match a {
+        Expr::List(items) => items.iter().find(|e| !is_relation(e)).cloned(),
+        e if is_relation(e) => None,
+        e => Some(e.clone()),
+      }
+    }
+    // An atom is no distribution.
+    "RandomVariate" if !args.is_empty() => {
+      let a = &args[0];
+      let atom = matches!(
+        a,
+        Expr::Identifier(_)
+          | Expr::Constant(_)
+          | Expr::String(_)
+          | Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+      );
+      atom.then(|| a.clone())
+    }
+    _ => return None,
+  };
+  let bad = bad?;
+  let held = call();
+  let message: Vec<MessagePiece> = match name {
+    "FindRepeat" | "FindTransientRepeat" => vec![
+      MessagePiece::Text(format!("{name}::arg1: The first argument ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(format!(
+        " to {name} is expected to be a list, an association or a string."
+      )),
+    ],
+    "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace" => {
+      vec![
+        MessagePiece::Text(format!(
+          "{name}::list: List expected at position 1 in "
+        )),
+        MessagePiece::Expr(&held),
+        MessagePiece::Text(".".to_string()),
+      ]
+    }
+    "TakeLargest" | "TakeSmallest" | "TakeLargestBy" | "TakeSmallestBy" => {
+      vec![
+        MessagePiece::Text(format!("{name}::invrp: The argument ")),
+        MessagePiece::Expr(&bad),
+        MessagePiece::Text(
+          " is not a valid Association or a list.".to_string(),
+        ),
+      ]
+    }
+    "IntegerName" => vec![
+      MessagePiece::Text(
+        "IntegerName::int: Integer expected at position 1 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "RemoveDiacritics" => vec![MessagePiece::Text(
+      "RemoveDiacritics::arg1: String or list of strings expected in \
+       position 1."
+        .to_string(),
+    )],
+    "WordFrequency" => vec![MessagePiece::Text(
+      "WordFrequency::arg1: The first argument is expected to be a string \
+       or list of strings."
+        .to_string(),
+    )],
+    "AlphabeticSort" => vec![MessagePiece::Text(
+      "AlphabeticSort::arg1: The first argument is expected to be a list of \
+       strings."
+        .to_string(),
+    )],
+    "DictionaryWordQ" => vec![
+      MessagePiece::Text("DictionaryWordQ::sstr: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a string.".to_string()),
+    ],
+    "Transliterate" => vec![
+      MessagePiece::Text("Transliterate::nas: The argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a string.".to_string()),
+    ],
+    "RandomVariate" => vec![
+      MessagePiece::Text(
+        "RandomVariate::unsdst: The first argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid distribution.".to_string()),
+    ],
+    _ => vec![
+      MessagePiece::Text(format!("{name}::eqin: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be an equation or an inequality.".to_string(),
+      ),
+    ],
+  };
+  crate::emit_message(&crate::syntax::format_message_pieces(&message));
+  Some(Ok(held))
 }
