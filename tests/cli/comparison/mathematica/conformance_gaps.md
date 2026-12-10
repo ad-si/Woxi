@@ -3146,6 +3146,12 @@ coefficients term by term, as WL does for `x^4/(2 x^2 + 1)`,
 one common denominator in WL. Neither the LeafCount of the two forms nor
 the pseudo-division scale decides it.
 
+The same choice shows with a `RootSum` remainder (diff fuzzer, 2026-12-10,
+seed 8080123): `Integrate[(x^3 + x)/(2 + x + 2 x^3), x]` is
+`(x + RootSum[…])/2` in WL but `Integrate[(x^3 - 3 x)/(2 + x + 2 x^3), x]`
+is `x/2 - RootSum[…]/2`; WL combines when the `RootSum` keeps a plus sign.
+Woxi writes both term by term.
+
 ### `Integrate` of a product of cosines uses the product-to-sum form
 
 ```sh
