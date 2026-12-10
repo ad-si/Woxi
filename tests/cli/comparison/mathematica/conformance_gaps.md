@@ -1295,6 +1295,20 @@ implemented and stay unevaluated.
 WorkingPrecision -> 30]` gives 30-digit numbers in wolframscript; Woxi
 answers with machine numbers (located to about 8 digits).
 
+### `NMinimize::nnum` probes a different point
+
+```sh
+wolframscript -code 'NMinimize[(x-1)^2 + y^2 + a, {x, y}]'
+# NMinimize::nnum: The function value 0.520265 + a is not a number at {x, y} = {0.918621, 0.716689}.
+# (three times, then General::stop)
+woxi eval 'NMinimize[(x-1)^2 + y^2 + a, {x, y}]'
+# NMinimize::nnum: The function value 0.5 + a is not a number at {x, y} = {0.5, 0.5}.
+```
+
+wolframscript reports the first point of its seeded random search (the same
+point for every objective), three times; Woxi probes the center `0.5` once.
+Both leave the call unevaluated.
+
 ### Arbitrary-precision complex numbers print every working digit
 
 `N[(1 + I)/3, 20]` is right but shows 58 digits per part,

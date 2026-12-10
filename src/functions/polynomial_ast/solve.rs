@@ -18594,9 +18594,11 @@ fn minimize_ast_inner(
     .iter()
     .any(|e| matches!(e, Expr::FunctionCall { .. }));
 
-  // Fresh names for FunctionCall vars: __ilp_0, __ilp_1, ...
-  let fresh_names: Vec<String> =
-    (0..var_exprs.len()).map(|i| format!("__ilp_{i}")).collect();
+  // Fresh names for FunctionCall vars: __ilp_0, __ilp_1, ...; a plain
+  // variable keeps its own name (`{x, y[1]}` is solved over
+  // `{x, __ilp_1}`), since only the indexed ones are renamed in the
+  // objective.
+  let fresh_names = solver_variable_names(&var_exprs);
 
   // Rename FunctionCall vars in an expression
   let rename_forward = |mut e: Expr| -> Expr {
@@ -25295,9 +25297,13 @@ pub fn nminimize_ast(
       let probe: Vec<Expr> = vars.iter().map(|_| Expr::Real(0.5)).collect();
       let mut value = objective;
       for (v, p) in vars.iter().zip(&probe) {
-        if let Expr::Identifier(name) = v {
-          value = crate::syntax::substitute_variable(&value, name, p);
-        }
+        value = match v {
+          Expr::Identifier(name) => {
+            crate::syntax::substitute_variable(&value, name, p)
+          }
+          // An indexed variable (`y[1]`) is replaced as a whole.
+          _ => substitute_expr(&value, v, p),
+        };
       }
       if maximize {
         value = negate_expr(&value);
@@ -25372,8 +25378,7 @@ fn nminimize_ast_checked(
       .iter()
       .any(|e| matches!(e, Expr::FunctionCall { .. }))
   {
-    let fresh_names: Vec<String> =
-      (0..var_exprs.len()).map(|i| format!("__ilp_{i}")).collect();
+    let fresh_names = solver_variable_names(&var_exprs);
     // One pass for all the variables: renaming them one at a time walks the
     // whole problem once per variable, which is quadratic for an integer
     // program over thousands of `x[i, j]`.
@@ -25393,11 +25398,25 @@ fn nminimize_ast_checked(
       .iter()
       .map(String::as_str)
       .zip(var_exprs.iter())
+      .filter(|(_, orig)| matches!(orig, Expr::FunctionCall { .. }))
       .collect();
     return Ok(crate::syntax::substitute_variables(&result, &bindings));
   }
 
   nminimize_ast_impl(positional, maximize, step_monitor)
+}
+
+/// The names the optimizers solve for: an indexed variable (`y[1]`) gets
+/// the fresh symbol `__ilp_i` for its position, a plain one keeps its name.
+fn solver_variable_names(var_exprs: &[Expr]) -> Vec<String> {
+  var_exprs
+    .iter()
+    .enumerate()
+    .map(|(i, e)| match e {
+      Expr::Identifier(name) => name.clone(),
+      _ => format!("__ilp_{i}"),
+    })
+    .collect()
 }
 
 /// Rewrite a linear, single-free-variable inequality/equality like

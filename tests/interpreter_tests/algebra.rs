@@ -29811,3 +29811,70 @@ mod solve_underdetermined_factored {
     );
   }
 }
+
+// A variable list mixing a plain and an indexed variable (`{x, y[1]}`) was
+// renamed to fresh names in every position but in the objective only for
+// the indexed ones, so the solver never saw `x`.
+mod optimize_mixed_plain_and_indexed_variables {
+  use super::*;
+
+  #[test]
+  fn numeric() {
+    for (code, expected) in [
+      (
+        "NMinimize[(x - 1)^2 + y[1]^2, {x, y[1]}]",
+        "{0., {x -> 1., y[1] -> 0.}}",
+      ),
+      (
+        "NMaximize[-(x - 1)^2 - y[1]^2, {x, y[1]}]",
+        "{0., {x -> 1., y[1] -> 0.}}",
+      ),
+      (
+        "NMinimize[(y[1] - 1)^2 + x^2, {y[1], x}]",
+        "{0., {y[1] -> 1., x -> 0.}}",
+      ),
+      (
+        "NMinimize[(x - 1)^2 + y[1]^2 + z^2, {x, y[1], z}]",
+        "{0., {x -> 1., y[1] -> 0., z -> 0.}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn exact() {
+    for (code, expected) in [
+      (
+        "Minimize[(x - 1)^2 + y[1]^2, {x, y[1]}]",
+        "{0, {x -> 1, y[1] -> 0}}",
+      ),
+      (
+        "Maximize[-(x - 1)^2 - y[1]^2, {x, y[1]}]",
+        "{0, {x -> 1, y[1] -> 0}}",
+      ),
+      (
+        "Minimize[{(x - 1)^2 + y[1]^2, x + y[1] >= 3}, {x, y[1]}]",
+        "{2, {x -> 2, y[1] -> 1}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn nnum_message_substitutes_indexed_variables() {
+    clear_state();
+    let result =
+      interpret_with_stdout("NMinimize[(x - 1)^2 + y[1]^2 + a, {x, y[1]}]")
+        .unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "NMinimize::nnum: The function value 0.5 + a is not a number at \
+         {x, y[1]} = {0.5, 0.5}."
+          .to_string()
+      ]
+    );
+  }
+}
