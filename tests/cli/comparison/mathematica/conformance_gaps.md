@@ -13633,3 +13633,16 @@ but with a constant base the factor still leads in Woxi:
 ```text
 Sqrt[Pi] (a - Pi)    Wolfram: (a - Pi)*Sqrt[Pi]    Woxi: Sqrt[Pi]*(a - Pi)
 ```
+
+## `PowerRange` with a machine start and an exact factor 10
+
+Found by a differential argument sweep (2026-12-10). Machine terms are
+`Exp[Log[min] + k Log[r]]` in both, but with an exact factor `10` Wolfram's
+`Log` is one ULP below the correctly rounded `2.302585092994046` that
+`Log[10.]` itself returns, so the terms differ in the last digit:
+
+```text
+PowerRange[1.5, 100]    Wolfram: {1.5, 14.999999999999993}    Woxi: {1.5, 15.000000000000007}
+```
+
+With other factors (`PowerRange[2., 1000, 3]`) the terms agree.

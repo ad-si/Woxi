@@ -15479,6 +15479,30 @@ fn bigfloat_imaginary_coefficient(e: &Expr) -> Option<&Expr> {
   }
 }
 
+/// The machine coefficient `c` of an imaginary number `c I`.
+fn machine_imaginary_coefficient(e: &Expr) -> Option<f64> {
+  let is_i = |x: &Expr| matches!(x, Expr::Identifier(s) if s == "I");
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Times" && args.len() == 2 && is_i(&args[1]) =>
+    {
+      match &args[0] {
+        Expr::Real(c) => Some(*c),
+        _ => None,
+      }
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } if is_i(right) => match left.as_ref() {
+      Expr::Real(c) => Some(*c),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   // A machine-complex power (`2^m` or `m^2` over a complex matrix) is taken
@@ -15487,6 +15511,17 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     super::fast_machine_complex_binop(BinaryOperator::Power, base, exp)
   {
     return Ok(power);
+  }
+  // A machine imaginary base `c I` is a complex number: to an integer
+  // power it stays complex, `(1.5 I)^2` is `-2.25 + 0.*I` (not the real
+  // `c^n I^n`).
+  if let Expr::Integer(n) = exp
+    && *n != 0
+    && *n != 1
+    && let Some(c) = machine_imaginary_coefficient(base)
+  {
+    let (re, im) = wolfram_powi_complex(0.0, c, *n);
+    return Ok(machine_complex_result(re, im));
   }
   // An arbitrary-precision imaginary base `c I` to an integer power is
   // `c^n I^n`, its precision that of the real power:

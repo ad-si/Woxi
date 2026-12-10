@@ -4545,10 +4545,10 @@ pub fn dispatch_list_operations(
     }
     // PowerRange[max] is PowerRange[1, max]: the powers of 10 up to max.
     "PowerRange" if args.len() == 1 => {
-      return Some(list_helpers_ast::power_range_ast(&[
-        Expr::Integer(1),
-        args[0].clone(),
-      ]));
+      return Some(list_helpers_ast::power_range_ast(
+        &[Expr::Integer(1), args[0].clone()],
+        args,
+      ));
     }
     // PowerRange[a, b, r] with symbolic values: a, a r, a r^2, … up to the
     // power that equals b exactly (PowerRange[a, a^10, a] is {a, …, a^10}).
@@ -4577,10 +4577,10 @@ pub fn dispatch_list_operations(
           return Some(Ok(Expr::List(terms.into())));
         }
       }
-      return Some(Ok(unevaluated(name, args)));
+      return Some(list_helpers_ast::power_range_ast(args, args));
     }
     "PowerRange" if args.len() == 2 || args.len() == 3 => {
-      return Some(list_helpers_ast::power_range_ast(args));
+      return Some(list_helpers_ast::power_range_ast(args, args));
     }
     "Accumulate" if args.len() == 1 => {
       return Some(

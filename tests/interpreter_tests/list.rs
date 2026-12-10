@@ -27663,3 +27663,88 @@ mod rebuilt_heads_are_evaluated {
     }
   }
 }
+
+mod power_range_semantics {
+  use super::*;
+
+  fn input_form(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn terms() {
+    for (code, expected) in [
+      ("PowerRange[1.5]", "{1}"),
+      ("PowerRange[1, 0.5, 1/2]", "{1, 1/2}"),
+      (
+        "PowerRange[-2., -1000, 3]",
+        "{-2., -6., -18.000000000000004, -54.00000000000001, -162.00000000000009, -486.0000000000004}",
+      ),
+      (
+        "PowerRange[2., 1000, -3]",
+        "{2., -6., 18., -54., 162., -486.}",
+      ),
+      (
+        "PowerRange[1000., 1, 1/10]",
+        "{999.9999999999998, 100.00000000000004, 10.000000000000002, 1.0000000000000004}",
+      ),
+      (
+        "PowerRange[3, 1000, 2.]",
+        "{3.0000000000000004, 6., 12., 24.000000000000004, 47.999999999999986, 95.99999999999999, 192., 384., 768.0000000000001}",
+      ),
+      (
+        "PowerRange[1, 100, 1 + I]",
+        "{1, 1 + I, 2*I, -2 + 2*I, -4, -4 - 4*I, -8*I, 8 - 8*I, 16, 16 + 16*I, 32*I, -32 + 32*I, -64, -64 - 64*I}",
+      ),
+      (
+        "PowerRange[1, 100, -2.]",
+        "{1, -2., 4., -8., 16., -32., 64.}",
+      ),
+      ("PowerRange[1, 10, Pi]", "{1, Pi, Pi^2}"),
+      (
+        "PowerRange[1, 2^70, 2^10]",
+        "{1, 1024, 1048576, 1073741824, 1099511627776, 1125899906842624, 1152921504606846976, 1180591620717411303424}",
+      ),
+      ("PowerRange[2, 100, 0.5]", "{}"),
+      ("PowerRange[a, a^4, a]", "{a, a^2, a^3, a^4}"),
+    ] {
+      assert_eq!(input_form(code), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn messages() {
+    let range = |call: &str| {
+      format!(
+        "PowerRange::range: Range specification in {call} does not have appropriate bounds."
+      )
+    };
+    for (code, message) in [
+      ("PowerRange[I]", range("PowerRange[I]")),
+      ("PowerRange[x]", range("PowerRange[x]")),
+      ("PowerRange[-3]", range("PowerRange[-3]")),
+      ("PowerRange[2, 100, x]", range("PowerRange[2, 100, x]")),
+      (
+        "PowerRange[{1, 2, 3}, 0, 1 + I]",
+        range("PowerRange[{1, 2, 3}, 0, 1 + I]"),
+      ),
+      (
+        "PowerRange[1, 100, -1]",
+        "PowerRange::factor: Factor cannot be -1.".to_string(),
+      ),
+      (
+        "PowerRange[1, 100, 1.]",
+        "PowerRange::factor: Factor cannot be 1..".to_string(),
+      ),
+      (
+        "PowerRange[1, 100, I]",
+        "PowerRange::factor: Factor cannot be I.".to_string(),
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, vec![message], "{code}");
+    }
+  }
+}

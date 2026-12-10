@@ -18844,3 +18844,38 @@ mod curried_call_factors {
     );
   }
 }
+
+mod i128_min_and_machine_imaginary_powers {
+  use super::*;
+
+  // -2^127 is i128::MIN; printing its sign negated it and overflowed.
+  #[test]
+  fn minimum_integer_prints() {
+    assert_eq!(
+      interpret("3 - 2^127 I").unwrap(),
+      "3 - 170141183460469231731687303715884105728*I"
+    );
+    assert_eq!(
+      interpret("(1 + I)^255").unwrap(),
+      "170141183460469231731687303715884105728 - 170141183460469231731687303715884105728*I"
+    );
+  }
+
+  // A machine imaginary number is complex: its integer powers keep a
+  // `0.` part (wolframscript-verified).
+  #[test]
+  fn machine_imaginary_powers_stay_complex() {
+    for (code, expected) in [
+      ("(1.5 I)^2", "-2.25 + 0.*I"),
+      ("(1.5 I)^3", "0. - 3.375*I"),
+      ("2 (1.5 I)^2", "-4.5 + 0.*I"),
+      ("(1.5 I)^-2", "-0.4444444444444444 + 0.*I"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        expected,
+        "{code}"
+      );
+    }
+  }
+}

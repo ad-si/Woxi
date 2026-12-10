@@ -3418,7 +3418,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       let order = inner_pairs[1].as_str().len();
       let (positive_value, negative) = match value {
         Expr::Real(f) if f < 0.0 => (Expr::Real(-f), true),
-        Expr::Integer(n) if n < 0 => (Expr::Integer(-n), true),
+        Expr::Integer(n) if n < 0 => (negated_integer(n), true),
         Expr::Constant(ref s) if s.starts_with('-') => {
           (Expr::Constant(s[1..].to_string()), true)
         }
@@ -4316,7 +4316,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       let inner = pair.into_inner().next().unwrap();
       let val = pair_to_expr(inner);
       match val {
-        Expr::Integer(n) => Expr::Integer(-n),
+        Expr::Integer(n) => negated_integer(n),
         Expr::Real(r) => Expr::Real(-r),
         other => minus2(Expr::Integer(0), other),
       }
@@ -9144,7 +9144,7 @@ fn negate_leading_negative_in_times(expr: &Expr) -> Option<Expr> {
         if *n == -1 {
           Some(right.as_ref().clone())
         } else {
-          Some(times2(Expr::Integer(-n), *right.clone()))
+          Some(times2(negated_integer(n), *right.clone()))
         }
       }
       Expr::BigInteger(n) if n.sign() == Sign::Minus => {
@@ -9178,7 +9178,7 @@ fn negate_leading_negative_in_times(expr: &Expr) -> Option<Expr> {
               times(rest)
             })
           } else {
-            let mut new_args = vec![Expr::Integer(-n)];
+            let mut new_args = vec![negated_integer(n)];
             new_args.extend_from_slice(&args[1..]);
             Some(if new_args.len() == 1 {
               new_args[0].clone()
@@ -9738,13 +9738,13 @@ fn denominator_form(expr: &Expr) -> Expr {
       ])
       .expect("negating an exact complex exponent succeeds")
     }
-    Expr::Integer(n) => Expr::Integer(-n),
+    Expr::Integer(n) => negated_integer(n),
     Expr::Real(r) => Expr::Real(-r),
     Expr::FunctionCall { name: rn, args: ra }
       if rn == "Rational" && ra.len() == 2 =>
     {
       if let Expr::Integer(n) = &ra[0] {
-        call("Rational", vec![Expr::Integer(-n), ra[1].clone()])
+        call("Rational", vec![negated_integer(n), ra[1].clone()])
       } else {
         unreachable!()
       }
@@ -9768,7 +9768,7 @@ fn denominator_form(expr: &Expr) -> Expr {
         && matches!(&ta[0], Expr::Integer(n) if *n < 0) =>
     {
       if let Expr::Integer(n) = &ta[0] {
-        let pos_coeff = Expr::Integer(-n);
+        let pos_coeff = negated_integer(n);
         if matches!(pos_coeff, Expr::Integer(1)) {
           // Times[-1, a, b, ...] → Times[a, b, ...]
           if ta.len() == 2 {
@@ -9801,7 +9801,7 @@ fn denominator_form(expr: &Expr) -> Expr {
       let negated_rational = if let Expr::FunctionCall { args: ra, .. } = &ta[0]
       {
         if let Expr::Integer(n) = &ra[0] {
-          call("Rational", vec![Expr::Integer(-n), ra[1].clone()])
+          call("Rational", vec![negated_integer(n), ra[1].clone()])
         } else {
           unreachable!()
         }
@@ -13429,7 +13429,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                   if *n == -1 {
                     None // drop the -1 entirely
                   } else {
-                    Some(Expr::Integer(-n))
+                    Some(negated_integer(n))
                   }
                 }
                 Expr::BigInteger(n) => Some(Expr::BigInteger(-n)),
@@ -13446,7 +13446,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                     } else {
                       Some(call(
                         "Rational",
-                        vec![Expr::Integer(-n), args[1].clone()],
+                        vec![negated_integer(n), args[1].clone()],
                       ))
                     }
                   } else {
@@ -13500,7 +13500,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                 Expr::Integer(n) if *n < 0 => Some(if *n == -1 {
                   None // coefficient of -1 means just negate
                 } else {
-                  Some(Expr::Integer(-n))
+                  Some(negated_integer(n))
                 }),
                 Expr::BigInteger(n) if n.sign() == Sign::Minus => {
                   Some(Some(Expr::BigInteger(-n)))
@@ -13566,7 +13566,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           } else if let Expr::Integer(n) = arg {
             if *n < 0 {
               result.push_str(" - ");
-              result.push_str(&fmt(&Expr::Integer(-n)));
+              result.push_str(&fmt(&negated_integer(n)));
             } else {
               result.push_str(" + ");
               result.push_str(&fmt(arg));
@@ -14094,7 +14094,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // (held, or inside a held argument such as If's) keeps that shape.
       if matches!(op, BinaryOperator::Plus)
         && let Some(magnitude) = match right.as_ref() {
-          Expr::Integer(n) if *n < 0 => Some(Expr::Integer(-n)),
+          Expr::Integer(n) if *n < 0 => Some(negated_integer(n)),
           Expr::Real(r) if *r < 0.0 => Some(Expr::Real(-r)),
           Expr::BinaryOp {
             op: BinaryOperator::Divide,
@@ -14158,7 +14158,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         } = right.as_ref()
         {
           let abs_num = match dnum.as_ref() {
-            Expr::Integer(n) if *n < 0 => Some(Expr::Integer(-n)),
+            Expr::Integer(n) if *n < 0 => Some(negated_integer(n)),
             Expr::Real(r) if *r < 0.0 => Some(Expr::Real(-r)),
             _ => None,
           };
@@ -16212,7 +16212,7 @@ fn negate_neg_numeric_coeff(e: &Expr) -> Option<Expr> {
     {
       match &args[0] {
         Expr::Integer(n) if *n < 0 => {
-          Some(call("Rational", vec![Expr::Integer(-n), args[1].clone()]))
+          Some(call("Rational", vec![negated_integer(n), args[1].clone()]))
         }
         // A numerator past i128 is a BigInteger: `-(10^40/3)`.
         Expr::BigInteger(n) if n.sign() == Sign::Minus => Some(call(
@@ -16234,7 +16234,7 @@ fn negate_neg_numeric_coeff(e: &Expr) -> Option<Expr> {
 fn neg_times_coeff(e: &Expr) -> Option<Option<Expr>> {
   match e {
     Expr::Integer(-1) => Some(None),
-    Expr::Integer(n) if *n < 0 => Some(Some(Expr::Integer(-n))),
+    Expr::Integer(n) if *n < 0 => Some(Some(negated_integer(n))),
     _ => negate_neg_numeric_coeff(e).map(Some),
   }
 }
@@ -17582,7 +17582,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         } else if let Expr::Integer(n) = arg {
           if *n < 0 {
             result.push_str(" - ");
-            result.push_str(&expr_to_input_form(&Expr::Integer(-n)));
+            result.push_str(&expr_to_input_form(&negated_integer(n)));
           } else {
             result.push_str(" + ");
             result.push_str(&expr_to_input_form(arg));
@@ -20659,7 +20659,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         && *n < 0
       {
         let frac = TextBox::fraction(
-          &expr_to_textbox(&Expr::Integer(-n)),
+          &expr_to_textbox(&negated_integer(n)),
           &expr_to_textbox(&args[1]),
         );
         return TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&frac)]);
@@ -20951,7 +20951,7 @@ fn negate_negative_rational(e: &Expr) -> Option<Expr> {
 /// `-n` for a negative Integer or BigInteger `n`.
 fn negated_negative_integer(e: &Expr) -> Option<Expr> {
   match e {
-    Expr::Integer(n) if *n < 0 => Some(Expr::Integer(-n)),
+    Expr::Integer(n) if *n < 0 => Some(negated_integer(n)),
     Expr::BigInteger(n) if n.sign() == Sign::Minus => {
       Some(Expr::BigInteger(-n))
     }
@@ -21022,7 +21022,7 @@ fn extract_sign_for_plus(expr: &Expr) -> (&'static str, Expr) {
       op: UnaryOperator::Minus,
       operand,
     } => (" - ", *operand.clone()),
-    Expr::Integer(n) if *n < 0 => (" - ", Expr::Integer(-n)),
+    Expr::Integer(n) if *n < 0 => (" - ", negated_integer(n)),
     _ if negate_negative_float(expr).is_some() => {
       (" - ", negate_negative_float(expr).unwrap())
     }
@@ -21084,7 +21084,7 @@ fn extract_sign_for_plus(expr: &Expr) -> (&'static str, Expr) {
       right,
     } if matches!(left.as_ref(), Expr::Integer(n) if *n < 0) => {
       if let Expr::Integer(n) = left.as_ref() {
-        (" - ", times2(Expr::Integer(-n), *right.clone()))
+        (" - ", times2(negated_integer(n), *right.clone()))
       } else {
         (" + ", expr.clone())
       }
@@ -21134,7 +21134,7 @@ fn extract_sign_for_plus(expr: &Expr) -> (&'static str, Expr) {
             (" - ", times(new_args))
           }
         } else {
-          let mut new_args = vec![Expr::Integer(-n)];
+          let mut new_args = vec![negated_integer(n)];
           new_args.extend_from_slice(&args[1..]);
           (" - ", times(new_args))
         }
@@ -21190,7 +21190,7 @@ fn negative_power_parts(e: &Expr) -> Option<(Expr, Expr)> {
     _ => return None,
   };
   match exp {
-    Expr::Integer(n) if *n < 0 => Some((base.clone(), Expr::Integer(-n))),
+    Expr::Integer(n) if *n < 0 => Some((base.clone(), negated_integer(n))),
     Expr::FunctionCall { name, args }
       if name == "Rational"
         && args.len() == 2
@@ -21199,7 +21199,7 @@ fn negative_power_parts(e: &Expr) -> Option<(Expr, Expr)> {
       if let Expr::Integer(n) = &args[0] {
         Some((
           base.clone(),
-          call("Rational", vec![Expr::Integer(-n), args[1].clone()]),
+          call("Rational", vec![negated_integer(n), args[1].clone()]),
         ))
       } else {
         None
@@ -22737,5 +22737,15 @@ fn is_colon_pattern_operand(e: &Expr) -> bool {
       ) || is_named_pattern(e)
     }
     _ => false,
+  }
+}
+
+/// `-n` as an expression; the negation of `i128::MIN` does not fit, so it
+/// becomes a big integer.
+pub(crate) fn negated_integer(n: impl std::borrow::Borrow<i128>) -> Expr {
+  let n = *n.borrow();
+  match n.checked_neg() {
+    Some(m) => Expr::Integer(m),
+    None => Expr::BigInteger(-num_bigint::BigInt::from(n)),
   }
 }
