@@ -208,6 +208,106 @@ mod column_visual_mode {
     }
   }
 
+  // Regression: a number wider than a fixed-width `Column` by itself ran
+  // past the column's edge on one line; the front end breaks it between
+  // its digits, ending every broken line in a hyphen.
+  #[test]
+  fn fixed_width_column_breaks_a_long_number() {
+    clear_state();
+    for column in [
+      "Column[{Row[{\"x = \", N[1/7, 200]}]}, ItemSize -> 20]",
+      "Text[Column[{Row[{\"x = \", N[1/7, 200], \" end\"}]}, ItemSize -> 20]]",
+    ] {
+      let svg = export_svg(column);
+      assert!(svg.starts_with("<svg width=\"280\""), "{column}: {svg}");
+      let lines = svg_texts(&svg);
+      let digits: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with(['0', '1', '2', '4', '5', '7', '8']))
+        .collect();
+      assert!(digits.len() >= 3, "{column}: {svg}");
+      // Every line but the last ends in a hyphen, and the digits read back
+      // as the number.
+      let (last, broken) = digits.split_last().unwrap();
+      assert!(broken.iter().all(|l| l.ends_with('-')), "{svg}");
+      assert!(!last.ends_with('-'), "{svg}");
+      let joined: String = digits
+        .iter()
+        .map(|l| l.trim_end_matches('-').trim_end_matches(" end"))
+        .collect();
+      assert!(joined.starts_with("0.142857142857"), "{joined}");
+      assert_eq!(joined.len(), 202, "{joined}");
+    }
+  }
+
+  // Regression: a long integer, and a word too long for a line, ran past
+  // the edge of a fixed-width `Column`. The integer breaks between its
+  // digits (keeping its digit groups) with a hyphen ending each broken
+  // line; the word breaks between its letters with no mark.
+  #[test]
+  fn fixed_width_column_breaks_a_long_integer_and_word() {
+    clear_state();
+    let svg =
+      export_svg("Text[Column[{Row[{\"n = \", 10^80}]}, ItemSize -> 15]]");
+    assert!(svg.starts_with("<svg width=\"210\""), "{svg}");
+    let lines = svg_texts(&svg);
+    let digits: Vec<&String> =
+      lines.iter().filter(|l| l.starts_with(['0', '1'])).collect();
+    assert!(digits.len() >= 2, "{svg}");
+    let (last, broken) = digits.split_last().unwrap();
+    assert!(broken.iter().all(|l| l.ends_with('-')), "{svg}");
+    assert!(!last.ends_with('-'), "{svg}");
+    let joined: String = digits.iter().map(|l| l.as_str()).collect();
+    assert_eq!(
+      joined
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>(),
+      format!("1{}", "0".repeat(80))
+    );
+    // A digit group's gap is not drawn at either side of a break.
+    assert!(
+      digits
+        .iter()
+        .all(|l| !l.starts_with('\u{2009}') && !l.contains("\u{2009}-")),
+      "{svg}"
+    );
+
+    let word = "x".repeat(120);
+    let svg = export_svg(&format!(
+      "Text[Column[{{Row[{{\"w = \", \"{word}\"}}]}}, ItemSize -> 15]]"
+    ));
+    assert!(svg.starts_with("<svg width=\"210\""), "{svg}");
+    let lines = svg_texts(&svg);
+    let pieces: Vec<&String> =
+      lines.iter().filter(|l| l.starts_with('x')).collect();
+    assert!(pieces.len() >= 2, "{svg}");
+    assert_eq!(pieces.iter().map(|l| l.as_str()).collect::<String>(), word);
+  }
+
+  // Regression: a `Column` nested in a fixed-width `Column` drew its rows
+  // on one line each, however wide; its rows flow in the outer width too.
+  #[test]
+  fn column_nested_in_fixed_width_column_wraps_its_rows() {
+    clear_state();
+    let svg = export_svg(
+      "Text[Column[{\"title\", Column[Table[Row[{k, \" = \", 10^60 k}], \
+       {k, 1, 3}]]}, ItemSize -> 15]]",
+    );
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|t| t.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    assert!(width < 230.0, "{svg}");
+    let lines = svg_texts(&svg);
+    assert!(
+      lines.iter().filter(|l| l.ends_with('-')).count() >= 3,
+      "{svg}"
+    );
+  }
+
   // Regression: a `Row` of styled text items (no picture among them) in a
   // fixed-width `Grid` column ran far past the column's edge on one line;
   // the front end breaks it onto further lines at the column width, and
