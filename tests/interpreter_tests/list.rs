@@ -27919,7 +27919,7 @@ mod subject_kind_messages {
   fn dictionary_lookup_bad_count_is_silent() {
     let r = interpret_with_stdout("DictionaryLookup[a1, a2]").unwrap();
     assert_eq!(r.result, "DictionaryLookup[a1, a2]");
-    assert!(r.warnings.is_empty());
+    assert_eq!(r.warnings, Vec::<String>::new());
     assert_eq!(
       interpret("DictionaryLookup[\"zebra\", All]").unwrap(),
       "DictionaryLookup[zebra, All]"
@@ -27935,8 +27935,8 @@ mod subject_kind_messages {
 fn take_largest_by_operator_form_is_no_subject() {
   let r = interpret_with_stdout("TakeLargestBy[Abs, 2][{-8, 4, 1}]").unwrap();
   assert_eq!(r.result, "{-8, 4}");
-  assert!(r.warnings.is_empty());
+  assert_eq!(r.warnings, Vec::<String>::new());
   let r = interpret_with_stdout("TakeSmallestBy[Abs, 1][{-8, 4, 1}]").unwrap();
   assert_eq!(r.result, "{1}");
-  assert!(r.warnings.is_empty());
+  assert_eq!(r.warnings, Vec::<String>::new());
 }
