@@ -980,12 +980,9 @@ fn curve_region_function(opt_args: &[Expr]) -> Option<Expr> {
     let (_, value) = crate::functions::graphics::option_name_value(opt)?;
     Some(value.into_owned())
   })?;
-  if matches!(&value, Expr::Function { body }
-    if matches!(body.as_ref(), Expr::Identifier(t) if t == "True"))
-  {
-    return None;
-  }
-  Some(evaluate_expr_to_expr(&value).unwrap_or(value))
+  crate::functions::field_plot::region_function_option(
+    evaluate_expr_to_expr(&value).unwrap_or(value),
+  )
 }
 
 /// How a curve plot calls its `RegionFunction`: `f[x, y, t]` for a
@@ -2163,10 +2160,13 @@ fn parametric_region_layer(
 ) -> Result<Expr, InterpreterError> {
   let (uvar, u_min, u_max) = parse_iterator(u_spec, "ParametricPlot")?;
   let (vvar, v_min, v_max) = parse_iterator(v_spec, "ParametricPlot")?;
-  let region_function = opt_args.iter().find_map(|opt| {
-    let (name, value) = crate::functions::graphics::option_name_value(opt)?;
-    (name == "RegionFunction").then(|| value.into_owned())
-  });
+  let region_function = opt_args
+    .iter()
+    .find_map(|opt| {
+      let (name, value) = crate::functions::graphics::option_name_value(opt)?;
+      (name == "RegionFunction").then(|| value.into_owned())
+    })
+    .and_then(crate::functions::field_plot::region_function_option);
 
   // An explicit `PlotPoints` sets the grid; the option's plot default is a
   // curve-sample count, so it cannot be used as the grid size directly.

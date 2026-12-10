@@ -96695,3 +96695,107 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+/// `Opacity[a]` in the `Style` of a `Column` fades every line of it — the
+/// plain strings as well as the typeset formulas — as it fades a lone
+/// styled string.
+#[test]
+fn styled_column_opacity_fades_its_text_lines() {
+  let svg = export_svg("Style[Column[{\"abc\", \"def\"}], Opacity[0.3]]");
+  assert_eq!(svg.matches("opacity=\"0.3\"").count(), 2, "{svg}");
+  // With a named style the lines keep its color and are faded too.
+  let svg = export_svg(
+    "Style[Column[{\"abc\", TraditionalForm[HoldForm[x^2 == y]]}, Center], \
+     \"Subsection\", Opacity[0.25]]",
+  );
+  assert_eq!(svg.matches("opacity=\"0.25\"").count(), 2, "{svg}");
+  // A cell of its own: the opacity of the cell's `Style`.
+  let svg = export_svg("Grid[{{Style[\"a\", Opacity[0.5]], \"b\"}}]");
+  assert_eq!(svg.matches("opacity=\"0.5\"").count(), 1, "{svg}");
+}
+
+/// `Style[Grid[…], Opacity[a]]` fades the whole table (its frame as well
+/// as its cells) once, not each cell again.
+#[test]
+fn styled_grid_opacity_fades_the_whole_grid_once() {
+  let svg = export_svg(
+    "Style[Grid[{{\"a\", TraditionalForm[x^2/y]}, {Column[{\"q\", \"r\"}], \
+     \"s\"}}, Frame -> All], Opacity[0.3]]",
+  );
+  assert_eq!(svg.matches("opacity=\"0.3\"").count(), 1, "{svg}");
+  assert!(svg.contains("<g opacity=\"0.3\">"), "{svg}");
+}
+
+/// A list given as `RegionFunction` (`RegionFunction -> {}`) names no
+/// function: the plot ignores it and draws the whole surface or curve.
+#[test]
+fn list_region_function_is_ignored() {
+  for (plot, opts) in [
+    (
+      "ParametricPlot3D[{Cos[t], Sin[t], z}, {t, 0, 2 Pi}, {z, -2, 2}",
+      "Mesh -> None, PlotPoints -> 10, MaxRecursion -> 0",
+    ),
+    (
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}",
+      "Mesh -> None, PlotPoints -> 10, MaxRecursion -> 0",
+    ),
+    ("Plot[x^2, {x, 0, 1}", "PlotPoints -> 10"),
+    (
+      "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}",
+      "PlotPoints -> 10",
+    ),
+  ] {
+    let plain = export_svg(&format!("{plot}, {opts}]"));
+    let listed =
+      export_svg(&format!("{plot}, RegionFunction -> {{}}, {opts}]"));
+    assert_eq!(plain, listed, "{plot}");
+  }
+  // The surface taken out of the plot keeps its polygons.
+  assert_eq!(
+    interpret(
+      "FreeQ[First[ParametricPlot3D[{Cos[t], Sin[t], z}, {t, 0, 2 Pi}, \
+       {z, -2, 2}, RegionFunction -> {}, Mesh -> None, PlotPoints -> 10, \
+       MaxRecursion -> 0]], Polygon]"
+    )
+    .unwrap(),
+    "False"
+  );
+}
+
+/// The differentials of an iterated integral close it from the inside
+/// out: `Integrate[f, {t, …}, {z, …}]` is `∫∫ f ⅆz ⅆt`.
+#[test]
+fn traditional_form_integral_differentials_innermost_first() {
+  let boxes = interpret(
+    "ToString[ToBoxes[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
+     {z, 0, 2}]]]]]",
+  )
+  .unwrap();
+  assert!(boxes.contains("\u{2146}, z, \u{2146}, t"), "{boxes}");
+  let svg = interpret(
+    "ExportString[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
+     {z, 0, 2}]]], \"SVG\"]",
+  )
+  .unwrap();
+  let z = svg.find(">z</text>").expect("z drawn");
+  let t = svg.find(">t</text>").expect("t drawn");
+  assert!(z < t, "{svg}");
+}
+
+/// Two numbers multiplied side by side show the front end's small `×`
+/// between them, so `HoldForm[12*4]` does not read as `124`; a number
+/// next to a symbol keeps the plain gap.
+#[test]
+fn adjacent_numbers_show_automatic_multiplication_symbol() {
+  let svg =
+    interpret("ExportString[TraditionalForm[HoldForm[(12 4) x]], \"SVG\"]")
+      .unwrap();
+  assert_eq!(svg.matches('\u{00D7}').count(), 1, "{svg}");
+  let svg =
+    interpret("ExportString[TraditionalForm[HoldForm[2.5*3]], \"SVG\"]")
+      .unwrap();
+  assert_eq!(svg.matches('\u{00D7}').count(), 1, "{svg}");
+  let svg =
+    interpret("ExportString[TraditionalForm[HoldForm[3 x]], \"SVG\"]").unwrap();
+  assert!(!svg.contains('\u{00D7}'), "{svg}");
+}

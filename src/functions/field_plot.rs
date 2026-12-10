@@ -1036,7 +1036,7 @@ fn parse_density_contour_options(
           };
         }
         "RegionFunction" => {
-          region_function = Some(replacement.clone());
+          region_function = region_function_option(replacement.clone());
         }
         "ContourLabels" => {
           // `Automatic` (the default) only shows a contour's value as a
@@ -1110,6 +1110,22 @@ fn parse_density_contour_options(
     clipping,
     range_padding: FIELD_RANGE_PADDING,
     unpadded_axes: (false, false),
+  }
+}
+
+/// The `RegionFunction` a plot restricts its samples by, given the
+/// option's value — `None` when the value leaves every point in:
+/// `None`, `Automatic`, the default `True &`, or a list (`{}`), which
+/// names no function and so is ignored, as Wolfram draws the whole
+/// surface for it.
+pub(crate) fn region_function_option(value: Expr) -> Option<Expr> {
+  match &value {
+    Expr::Identifier(n) if n == "None" || n == "Automatic" => None,
+    Expr::List(_) => None,
+    Expr::Function { body } if matches!(body.as_ref(), Expr::Identifier(t) if t == "True") => {
+      None
+    }
+    _ => Some(value),
   }
 }
 

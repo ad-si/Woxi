@@ -8621,9 +8621,11 @@ fn tf_big_operator(glyph: &str, args: &[Expr]) -> Expr {
 }
 
 /// Render `Integrate[body, {x, a, b}, …]` with ∫ operators and ⅆx factors.
+/// The differentials close the integrals from the inside out:
+/// `Integrate[f, {x, …}, {y, …}]` is `∫∫ f ⅆy ⅆx`.
 fn tf_integrate(args: &[Expr]) -> Expr {
   let mut ops: Vec<Expr> = Vec::new();
-  let mut diffs: Vec<Expr> = Vec::new();
+  let mut diffs: Vec<Vec<Expr>> = Vec::new();
   for spec in &args[1..] {
     match spec {
       // An integral over a region, `{x, y} ∈ Ω`, carries the region under
@@ -8641,18 +8643,15 @@ fn tf_integrate(args: &[Expr]) -> Expr {
           "SubsuperscriptBox",
           vec![tf_string("\u{222B}"), tf(&parts[1]), tf(&parts[2])],
         ));
-        diffs.push(tf_string("\u{2146}")); // ⅆ
-        diffs.push(tf(&parts[0]));
+        diffs.push(vec![tf_string("\u{2146}"), tf(&parts[0])]);
       }
       Expr::List(parts) if parts.len() == 1 => {
         ops.push(tf_string("\u{222B}"));
-        diffs.push(tf_string("\u{2146}"));
-        diffs.push(tf(&parts[0]));
+        diffs.push(vec![tf_string("\u{2146}"), tf(&parts[0])]);
       }
       other => {
         ops.push(tf_string("\u{222B}"));
-        diffs.push(tf_string("\u{2146}"));
-        diffs.push(tf(other));
+        diffs.push(vec![tf_string("\u{2146}"), tf(other)]);
       }
     }
   }
@@ -8671,9 +8670,13 @@ fn tf_integrate(args: &[Expr]) -> Expr {
   } else {
     items.push(tf(&args[0]));
   }
-  if !diffs.is_empty() {
-    items.push(tf_thin_space());
-    items.extend(diffs);
+  // Woxi's own drawing sets the differentials apart (`ⅆz ⅆθ`); Wolfram's
+  // boxes run them on.
+  for (k, diff) in diffs.into_iter().rev().enumerate() {
+    if k == 0 || !TF_BOX_TEXT.get() {
+      items.push(tf_thin_space());
+    }
+    items.extend(diff);
   }
   tf_row(items)
 }
