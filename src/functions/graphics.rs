@@ -4414,10 +4414,10 @@ fn collect_primitives(
             // `Text[Row[{Column[…], Column[…]}]]` sets its stacked items
             // side by side — a table of labels next to a column of values —
             // so it is laid out as a picture in the text face and inset,
-            // not flattened into lines that run the columns together.
-            Expr::FunctionCall { name, args: rargs }
-              if name == "Row" && row_holds_stacked_item(rargs) =>
-            {
+            // not flattened into lines that run the columns together. A
+            // `Column` with such a row among its lines (a heading row of
+            // two lists over a paragraph) is laid out the same way.
+            content if holds_side_by_side_stack(content) => {
               match text_row_layout_inset(args, errors) {
                 Some(inner) => prims.extend(inner),
                 None => parse_text(args, style, prims),
@@ -10489,6 +10489,22 @@ fn row_holds_stacked_item(row_args: &[Expr]) -> bool {
     }
     _ => false,
   })
+}
+
+/// Whether `expr` (under style wrappers) is a `Row` that sets stacked
+/// items side by side (see `row_holds_stacked_item`), or a `Column` with
+/// such a row among its lines, at any depth.
+fn holds_side_by_side_stack(expr: &Expr) -> bool {
+  match peel_style_wrapper(expr) {
+    Expr::FunctionCall { name, args } if name == "Row" => {
+      row_holds_stacked_item(args)
+    }
+    Expr::FunctionCall { name, args } if name == "Column" => {
+      matches!(args.first(), Some(Expr::List(items))
+        if items.iter().any(holds_side_by_side_stack))
+    }
+    _ => false,
+  }
 }
 
 /// `Text[row, pos, offset]` for a row laid out as a picture: the row is

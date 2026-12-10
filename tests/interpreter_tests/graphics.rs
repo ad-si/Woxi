@@ -7506,6 +7506,35 @@ mod graphics {
     }
 
     #[test]
+    fn text_column_holding_row_of_columns_sets_them_side_by_side() {
+      // Regression: a `Column` whose first line is a `Row` of two
+      // `Column`s (two lists side by side over a paragraph) was flattened
+      // into lines of text, running the lists' lines together (`bc`) and
+      // stacking the second list under the first.
+      let svg = export_svg(
+        "Graphics[Text[Style[Column[{Row[{Column[{Style[\"head\", Bold], \
+         \"a\", \"b\"}, Center], Spacer[20], Column[{\"c\", \"d\"}]}], \
+         \"paragraph\"}, Left], 17]]]",
+      );
+      for label in [">head<", ">a<", ">b<", ">c<", ">d<", ">paragraph<"] {
+        assert!(svg.contains(label), "missing {label}: {svg}");
+      }
+      assert!(!svg.contains(">bc<"), "{svg}");
+      // The heading keeps its weight and the requested size.
+      let head = &svg[svg[..svg.find(">head<").unwrap()].rfind("<text").unwrap()
+        ..svg.find(">head<").unwrap()];
+      assert!(head.contains("font-weight=\"bold\""), "{head}");
+      assert!(head.contains("font-size=\"17\""), "{head}");
+      // The second list starts to the right of the first, on its top line.
+      let origin_x = |label: &str| -> f64 {
+        let at = svg.find(label).unwrap();
+        let tag = &svg[svg[..at].rfind("<svg x=\"").unwrap()..at];
+        tag[8..tag[8..].find('"').unwrap() + 8].parse().unwrap()
+      };
+      assert!(origin_x(">c<") > origin_x(">a<"), "{svg}");
+    }
+
+    #[test]
     fn text_face_column_lines_take_text_line_pitch() {
       // The lines of a `Column` in the text face of a `Text[…]` display
       // are about 1.28 font sizes apart (12 pt labels stack 15.36 pt
@@ -96694,4 +96723,29 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   );
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
+}
+
+/// A `PlotLabel` `Row` with one part set larger than the rest (a 25 pt
+/// legend dash in a 17 pt row) keeps the row's size when it fits the
+/// picture: only the large part is measured at its own size, not the whole
+/// line.
+#[test]
+fn plot_label_with_one_large_part_is_not_shrunk() {
+  let font_size = |label: &str| -> String {
+    let svg = export_svg(&format!(
+      "Plot[x, {{x, 0, 1}}, PlotLabel -> {label}, ImageSize -> {{600, 400}}]"
+    ));
+    let at = svg.find("competitive").unwrap();
+    let text = &svg[svg[..at].rfind("<text").unwrap()..at];
+    let size = text.find("font-size=\"").unwrap() + 11;
+    text[size..size + text[size..].find('"').unwrap()].to_string()
+  };
+  let plain = font_size(
+    "Style[Row[{\"- competitive uncompetitive noncompetitive\"}], 17]",
+  );
+  let dashed = font_size(
+    "Style[Row[{Style[\"-\", 25, Bold, Blue], \
+     \" competitive uncompetitive noncompetitive\"}], 17]",
+  );
+  assert_eq!(plain, dashed);
 }
