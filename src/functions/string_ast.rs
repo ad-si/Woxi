@@ -10097,9 +10097,11 @@ fn split_inline_boxes_with(
           is_box: false,
         });
       }
+      // The segment's own top level is a group too: text after its box
+      // (`\!\(\*SuperscriptBox[…] - 1\)`) belongs in the same row.
       segments.push(InlineBoxSegment {
         text: strip_box_markup(
-          &rowify_mixed_groups(&chars[i + 3..end]),
+          &group_items_as_row(&rowify_mixed_groups(&chars[i + 2..end])),
           keep_punct_quotes,
         ),
         is_box: true,
@@ -10147,9 +10149,18 @@ fn rowify_mixed_groups(chars: &[char]) -> Vec<char> {
 /// The content of one `\(…\)` group, wrapped in `RowBox[{…}]` when it holds
 /// more than one item (see [`rowify_mixed_groups`]).
 fn group_items_as_row(inner: &[char]) -> Vec<char> {
-  fn flush_text(text: &mut String, items: &mut Vec<String>) {
-    let t = text.trim();
-    if !t.is_empty() {
+  // A text run keeps the spacing written around it next to a box
+  // (`\(\*SuperscriptBox[…] + 4\)` reads `x² + 4`, the way `\(x - 1\)`
+  // keeps its own), and loses only the padding at the group's two edges.
+  fn flush_text(text: &mut String, items: &mut Vec<String>, at_end: bool) {
+    let mut t = text.as_str();
+    if items.is_empty() {
+      t = t.trim_start();
+    }
+    if at_end {
+      t = t.trim_end();
+    }
+    if !t.trim().is_empty() {
       items.push(format!("\"{t}\""));
     }
     text.clear();
@@ -10159,7 +10170,7 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
   let mut i = 0;
   while i < inner.len() {
     if inner[i] == BOX_SEP {
-      flush_text(&mut text, &mut items);
+      flush_text(&mut text, &mut items, false);
       // A box item runs through its head and the bracket pair that closes it.
       let start = i + 1;
       let mut j = start;
@@ -10187,7 +10198,7 @@ fn group_items_as_row(inner: &[char]) -> Vec<char> {
       i += 1;
     }
   }
-  flush_text(&mut text, &mut items);
+  flush_text(&mut text, &mut items, true);
   if items.len() < 2 {
     return inner.to_vec();
   }
@@ -10224,6 +10235,22 @@ fn is_spaced_plain_text(chars: &[char]) -> bool {
     && text.chars().any(char::is_alphanumeric)
     && text.chars().all(|c| {
       c.is_alphanumeric() || c.is_whitespace() || "'.,:;!?-".contains(c)
+    })
+}
+
+/// Whether a text atom is an infix operator set off by spaces from what
+/// sits beside it (` + 4`, ` = `, `- 1 `): padding at an edge and an
+/// operator sign, with nothing but digits, letters and spaces besides.
+fn is_padded_operator_text(chars: &[char]) -> bool {
+  let padded = chars.first().is_some_and(|c| *c == ' ')
+    || chars.last().is_some_and(|c| *c == ' ');
+  padded
+    && chars.iter().any(|c| "+-=<>*/×·±−≤≥≠".contains(*c))
+    && chars.iter().all(|c| {
+      c.is_alphanumeric()
+        || *c == ' '
+        || *c == '.'
+        || "+-=<>*/×·±−≤≥≠".contains(*c)
     })
 }
 
@@ -10326,7 +10353,10 @@ fn strip_box_markup(chars: &[char], keep_punct_quotes: bool) -> String {
       // `\()\)` group above: bare, its brackets and commas would be read as
       // the surrounding box source's own structure. A quoted blank (`" "`
       // in `RowBox[{"a", " ", "x"}]`, the gap of a typeset product) keeps
-      // its quotes for the same reason as the `\(\ \)` group above.
+      // its quotes for the same reason as the `\(\ \)` group above. So does
+      // an operator set off by spaces next to a box (` + 4` after the
+      // `SuperscriptBox` in `\(\*SuperscriptBox[…] + 4\)`): bare, the
+      // padding would be lost and `+ 4` read as the number `+4`.
       '"'
         if keep_punct_quotes
           && !in_box_text
@@ -10335,7 +10365,8 @@ fn strip_box_markup(chars: &[char], keep_punct_quotes: bool) -> String {
           && (chars[i + 1..i + 1 + len]
             .iter()
             .all(|c| "()[]{},".contains(*c))
-            || chars[i + 1..i + 1 + len].iter().all(|&c| c == ' ')) =>
+            || chars[i + 1..i + 1 + len].iter().all(|&c| c == ' ')
+            || is_padded_operator_text(&chars[i + 1..i + 1 + len])) =>
       {
         out.extend(&chars[i..i + len + 2]);
         i += len + 2;
