@@ -1605,6 +1605,46 @@ pub fn dispatch_linear_algebra_functions(
         }
       }
     }
+    // A list of ranks gives a list of tensors.
+    "LeviCivitaTensor" if let Expr::List(ranks) = &args[0] => {
+      let tensors: Result<Vec<Expr>, _> = ranks
+        .iter()
+        .map(|rank| {
+          let mut call_args = vec![rank.clone()];
+          call_args.extend(args[1..].iter().cloned());
+          crate::evaluator::evaluate_function_call_ast(
+            "LeviCivitaTensor",
+            &call_args,
+          )
+        })
+        .collect();
+      return Some(tensors.map(|t| Expr::List(t.into())));
+    }
+    // The rank must be a positive integer, the head List or SparseArray.
+    "LeviCivitaTensor"
+      if crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && !matches!(&args[0], Expr::Integer(n) if *n >= 1)
+        && !matches!(&args[0], Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Plus) =>
+    {
+      crate::emit_message(&format!(
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in {}.",
+        crate::syntax::expr_to_output(&unevaluated("LeviCivitaTensor", args))
+      ));
+      return Some(Ok(unevaluated("LeviCivitaTensor", args)));
+    }
+    "LeviCivitaTensor"
+      if args.len() == 2
+        && matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+        && !matches!(&args[1], Expr::Identifier(h)
+          if h == "List" || h == "SparseArray" || h == "SymmetrizedArray") =>
+    {
+      // (sic: Wolfram's message lacks the space after "2")
+      crate::emit_message(&format!(
+        "LeviCivitaTensor::targ: Argument {} at position 2should be a list, sparse array or symmetrized array.",
+        crate::syntax::expr_to_output(&args[1])
+      ));
+      return Some(Ok(unevaluated("LeviCivitaTensor", args)));
+    }
     // A rank past the machine integers: its index Range fails twice and
     // the sparse form stays.
     "LeviCivitaTensor"
@@ -1635,6 +1675,12 @@ pub fn dispatch_linear_algebra_functions(
           args,
         ),
       );
+    }
+    // A symbolic rank stays as written, with its head.
+    "LeviCivitaTensor"
+      if args.len() == 2 && !matches!(&args[0], Expr::Integer(_)) =>
+    {
+      return Some(Ok(unevaluated("LeviCivitaTensor", args)));
     }
     "LeviCivitaTensor" if args.len() == 2 => {
       if matches!(&args[1], Expr::Identifier(h) if h == "List") {

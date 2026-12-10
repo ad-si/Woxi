@@ -13839,3 +13839,47 @@ mod disguised_zero_pivot {
     );
   }
 }
+
+mod levi_civita_tensor_arguments {
+  use super::*;
+
+  // wolframscript-verified argument checks.
+  #[test]
+  fn messages_and_threading() {
+    let intp = |call: &str| {
+      format!(
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in {call}."
+      )
+    };
+    for (code, messages) in [
+      ("LeviCivitaTensor[-1]", vec![intp("LeviCivitaTensor[-1]")]),
+      ("LeviCivitaTensor[2.5]", vec![intp("LeviCivitaTensor[2.5]")]),
+      ("LeviCivitaTensor[1/2]", vec![intp("LeviCivitaTensor[1/2]")]),
+      ("LeviCivitaTensor[0, x]", vec![intp("LeviCivitaTensor[0, x]")]),
+      (
+        "LeviCivitaTensor[3, x]",
+        vec![
+          "LeviCivitaTensor::targ: Argument x at position 2should be a list, sparse array or symmetrized array."
+            .to_string(),
+        ],
+      ),
+      ("LeviCivitaTensor[x]", vec![]),
+      ("LeviCivitaTensor[x, List]", vec![]),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, messages, "{code}");
+    }
+    let result =
+      interpret_with_stdout("LeviCivitaTensor[{2, 0}, List]").unwrap();
+    assert_eq!(
+      result.result,
+      "{{{0, 1}, {-1, 0}}, LeviCivitaTensor[0, List]}"
+    );
+    assert_eq!(result.warnings, vec![intp("LeviCivitaTensor[0, List]")]);
+    assert_eq!(
+      interpret("Attributes[LeviCivitaTensor]").unwrap(),
+      "{Protected, ReadProtected}"
+    );
+  }
+}
