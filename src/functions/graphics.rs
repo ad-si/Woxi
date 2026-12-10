@@ -80447,9 +80447,7 @@ fn dynamic_setter_code(dynamic: Option<&Expr>) -> Option<String> {
   if name != "Dynamic" || args.len() < 2 {
     return None;
   }
-  let is_default = |f: &Expr| {
-    matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None")
-  };
+  let is_default = |f: &Expr| matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None");
   let functions: Vec<&Expr> = match &args[1] {
     Expr::List(fs) if (2..=3).contains(&fs.len()) => {
       fs.iter().filter(|f| !is_default(f)).collect()
@@ -80464,10 +80462,7 @@ fn dynamic_setter_code(dynamic: Option<&Expr>) -> Option<String> {
     fs => Some(format!(
       "({}) &",
       fs.iter()
-        .map(|f| format!(
-          "({})[#1, #2]",
-          crate::syntax::expr_to_source_form(f)
-        ))
+        .map(|f| format!("({})[#1, #2]", crate::syntax::expr_to_source_form(f)))
         .collect::<Vec<_>>()
         .join("; ")
     )),

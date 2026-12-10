@@ -67793,7 +67793,8 @@ mod manipulate {
     assert_eq!(*width, Some(4.0));
     assert!(*enabled);
     let commit = |typed: &str| {
-      let code = input_field_commit_code(kind, target, setter.as_deref(), typed);
+      let code =
+        input_field_commit_code(kind, target, setter.as_deref(), typed);
       binding_after(&bindings, &code, "n")
     };
     assert_eq!(commit("4"), "4");

@@ -21318,7 +21318,8 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
         | DisplayNode::Spacer { .. }
         | DisplayNode::Text { .. }
         | DisplayNode::Static { .. }
-        | DisplayNode::ClickPane { .. } => {}
+        | DisplayNode::ClickPane { .. }
+        | DisplayNode::InputField { .. } => {}
       }
     }
     let mut out = Vec::new();
@@ -21326,6 +21327,42 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       walk(t, &mut out);
     }
     out
+  }
+
+  /// An `InputField[Dynamic[n, f], Number]` display element is a text box:
+  /// typing changes only the shown text, and submitting it runs the setter
+  /// against the widget's bindings, then rebuilds the field from `n`.
+  #[test]
+  fn manipulate_display_input_field_edits_then_commits() {
+    use woxi::functions::graphics::{DisplayNode, input_field_commit_code};
+    let code = "Manipulate[n^2, {{n, 2}, None}, \
+      InputField[Dynamic[n, (If[IntegerQ[#], n = Clip[#, {1, 9}]]) &], \
+      Number, FieldSize -> 3]]";
+    let expr = woxi::interpret_to_expr(code).expect("must parse");
+    let mut state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Manipulate must build a widget");
+    let field =
+      |state: &manipulate::ManipulateState| match &state.display_trees[0] {
+        DisplayNode::InputField {
+          target,
+          setter,
+          kind,
+          text,
+          ..
+        } => (target.clone(), setter.clone(), kind.clone(), text.clone()),
+        other => panic!("expected an InputField, got {other:?}"),
+      };
+    assert_eq!(field(&state).3, "2");
+    state.edit_display_input_field("n", "12".to_string());
+    let (target, setter, kind, text) = field(&state);
+    assert_eq!(text, "12", "typing shows the draft text");
+    state.apply_button_action(&input_field_commit_code(
+      &kind,
+      &target,
+      setter.as_deref(),
+      &text,
+    ));
+    assert_eq!(field(&state).3, "9", "the setter clipped the entry");
   }
 
   /// Collect every `Popup` in a display tree, in reading order.
@@ -21363,7 +21400,8 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
         | DisplayNode::Spacer { .. }
         | DisplayNode::Text { .. }
         | DisplayNode::Static { .. }
-        | DisplayNode::ClickPane { .. } => {}
+        | DisplayNode::ClickPane { .. }
+        | DisplayNode::InputField { .. } => {}
       }
     }
     let mut out = Vec::new();
