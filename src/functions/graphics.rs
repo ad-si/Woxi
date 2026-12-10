@@ -57835,13 +57835,76 @@ pub(crate) fn size_plot_to_pane(
   width: f64,
   height: f64,
 ) -> Option<Expr> {
+  if let Some(fitted) = fit_auto_sized_picture_to_box(content, width, height) {
+    return Some(fitted);
+  }
+  if let Some(sized) = size_relative_plot(content, width, height, true) {
+    return Some(sized);
+  }
+  size_nested_scaled_plots(content, width, height)
+}
+
+/// The layout wrappers a `Pane` sees through when it sizes the
+/// `ImageSize -> Scaled[s]` plots set inside it.
+const SCALED_PLOT_LAYOUT_HEADS: [&str; 7] = [
+  "Style", "Text", "Column", "Row", "Framed", "Panel", "Labeled",
+];
+
+/// The plots with `ImageSize -> Scaled[s]` set somewhere inside the layout
+/// wrappers (`Style`, `Text`, `Column`, `Row`, …) of a `Pane[…, {width,
+/// height}]`'s content, redrawn at that fraction of the pane's size — a
+/// scaled size is measured against the enclosing box, however deep the
+/// plot sits in its rows and columns. `None` when no such plot is found.
+pub(crate) fn size_nested_scaled_plots(
+  content: &Expr,
+  width: f64,
+  height: f64,
+) -> Option<Expr> {
+  match content {
+    Expr::Graphics { .. } => size_relative_plot(content, width, height, false),
+    Expr::List(items) => {
+      let mut changed = false;
+      let new_items: Vec<Expr> = items
+        .iter()
+        .map(|item| match size_nested_scaled_plots(item, width, height) {
+          Some(sized) => {
+            changed = true;
+            sized
+          }
+          None => item.clone(),
+        })
+        .collect();
+      changed.then(|| Expr::List(new_items.into()))
+    }
+    Expr::FunctionCall { name, args }
+      if SCALED_PLOT_LAYOUT_HEADS.contains(&name.as_str())
+        && !args.is_empty() =>
+    {
+      let first = size_nested_scaled_plots(&args[0], width, height)?;
+      let mut new_args = args.to_vec();
+      new_args[0] = first;
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args.into(),
+      })
+    }
+    _ => None,
+  }
+}
+
+/// A plot whose `ImageSize` is relative to its container (`Scaled[s]`,
+/// `Scaled[{sx, sy}]`, and with `allow_full` also `Full`), redrawn for a
+/// `width` × `height` box.
+fn size_relative_plot(
+  content: &Expr,
+  width: f64,
+  height: f64,
+  allow_full: bool,
+) -> Option<Expr> {
   let rule = |name: &str, value: Expr| Expr::Rule {
     pattern: Box::new(Expr::Identifier(name.to_string())),
     replacement: Box::new(value),
   };
-  if let Some(fitted) = fit_auto_sized_picture_to_box(content, width, height) {
-    return Some(fitted);
-  }
   let Expr::Graphics {
     source: Some(source),
     ..
@@ -57860,7 +57923,7 @@ pub(crate) fn size_plot_to_pane(
   })?;
   let mut options = Vec::new();
   match size {
-    Expr::Identifier(n) if n == "Full" => {
+    Expr::Identifier(n) if n == "Full" && allow_full => {
       options.push(rule(
         "ImageSize",
         Expr::List(vec![Expr::Real(width), Expr::Real(height)].into()),

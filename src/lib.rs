@@ -4487,7 +4487,14 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
           evaluator::dispatch::io_functions::expr_to_svg(&expr),
         );
       }
-      match render_grid_if_needed(args[0].clone()) {
+      // A plot in the text layout sized `ImageSize -> Scaled[s]` takes
+      // that fraction of the pane's box.
+      let content = pane_fixed_size(&expr)
+        .and_then(|(w, h, _, _)| {
+          functions::graphics::size_nested_scaled_plots(&args[0], w, h)
+        })
+        .unwrap_or_else(|| args[0].clone());
+      match render_grid_if_needed(content) {
         // The table is drawn inside the frame or the gray box around it.
         graphics @ syntax::Expr::Graphics { .. } if name == "Framed" => {
           keep_frame_boxes(&[args[1..].to_vec()], graphics)
