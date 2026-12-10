@@ -44952,6 +44952,49 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // `Disk[]` and `Disk[center]` stand for a unit radius (and `Disk[]` for
+    // the origin as center), so a `Scale` around them in a plot's `Epilog`
+    // stretches that implicit radius like an explicit one.
+    #[test]
+    fn plot_epilog_scale_stretches_the_implicit_unit_radius() {
+      let plot = |epilog: &str| {
+        export_svg(&format!(
+          "Plot[x, {{x, 0, 4}}, PlotRange -> {{{{0, 4}}, {{0, 4}}}}, \
+           AspectRatio -> 1, Epilog -> {epilog}]"
+        ))
+      };
+      let base = first_ellipse_radii(&plot("Disk[{2, 2}, {1, 0.5}]"));
+      for epilog in [
+        "Translate[Scale[Disk[], {1, 0.5}, {0, 0}], {2, 2}]",
+        "Scale[Disk[{2, 2}], {1, 0.5}, {2, 2}]",
+        "Translate[Scale[Circle[], {1, 0.5}, {0, 0}], {2, 2}]",
+      ] {
+        let scaled = first_ellipse_radii(&plot(epilog));
+        assert!(
+          (scaled.0 - base.0).abs() < 0.5 && (scaled.1 - base.1).abs() < 0.5,
+          "{epilog}: {base:?} vs {scaled:?}"
+        );
+      }
+    }
+
+    // A `LocatorPane` over a plot whose axes have very different extents
+    // draws an `Appearance -> Graphics[Disk[], ImageSize -> n]` marker as a
+    // round dot `n` pixels across, not flattened along the longer axis.
+    #[test]
+    fn locator_pane_appearance_disk_stays_round_over_a_tall_plot() {
+      clear_state();
+      let svg = export_svg(
+        "LocatorPane[{{30, 300}}, Plot[10 x, {x, 0, 90}, \
+           PlotRange -> {{15, 80}, {10, 1500}}, ImageSize -> {400, 400}], \
+           Appearance -> Graphics[{Blue, Disk[]}, ImageSize -> 10]]",
+      );
+      let (rx, ry) = first_ellipse_radii(&svg);
+      assert!(
+        rx > 0.0 && (rx - ry).abs() / rx < 0.2,
+        "marker must be round: rx {rx}, ry {ry}"
+      );
+    }
+
     // A pane whose body is a call of a user-defined function returning a
     // plot (`LocatorPane[pt, picture[a]]`, or a symbol holding one) has no
     // graphics call in sight to take the markers; they are drawn over the

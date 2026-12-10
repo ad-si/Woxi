@@ -853,9 +853,19 @@ fn affine_map_points(expr: &Expr, m: [[f64; 2]; 2], v: (f64, f64)) -> Expr {
       // `Circle`/`Disk[center, r, …]`: only the center is a point. The
       // radius — a number or an `{rx, ry}` pair, which would otherwise pass
       // for a point — is a length, so it is scaled but never shifted, and
-      // an angle range after it is left alone.
-      if (name == "Circle" || name == "Disk") && args.len() >= 2 {
+      // an angle range after it is left alone. `Disk[]`/`Disk[center]`
+      // stand for the unit circle `Disk[{0, 0}, 1]`/`Disk[center, 1]`, so
+      // their implicit center and radius are transformed the same way.
+      if name == "Circle" || name == "Disk" {
         let mut new_args: Vec<Expr> = args.to_vec();
+        if new_args.is_empty() {
+          new_args
+            .push(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()));
+        }
+        if new_args.len() == 1 {
+          new_args.push(Expr::Integer(1));
+        }
+        let args = new_args.clone();
         new_args[0] = affine_map_points(&args[0], m, v);
         // The length each unit axis vector is stretched to (exact for a
         // scaling, rotation or reflection of the circle).
