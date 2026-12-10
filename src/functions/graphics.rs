@@ -17331,9 +17331,9 @@ fn render_axes(
   label_fill: Option<Color>,
   tick_font: f64,
   label_font: f64,
-  // The ` font-weight` / ` font-style` attributes `LabelStyle` sets on the
-  // tick labels and the axes labels.
-  weight: &str,
+  // The ` font-family`, ` font-weight` and ` font-style` attributes the
+  // `BaseStyle` / `LabelStyle` set on the tick labels and the axes labels.
+  face: &str,
 ) {
   let t = theme();
   let axis_stroke = t.axis_stroke;
@@ -17443,7 +17443,7 @@ fn render_axes(
         continue;
       }
       svg.push_str(&format!(
-        "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"middle\">{label}</text>\n",
+        "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\"{face} text-anchor=\"middle\">{label}</text>\n",
         axis_y_px + TICK_LABEL_GAP + ascent(tick_font),
       ));
     }
@@ -17520,7 +17520,7 @@ fn render_axes(
         continue;
       }
       svg.push_str(&format!(
-        "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"end\">{label}</text>\n",
+        "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\"{face} text-anchor=\"end\">{label}</text>\n",
         axis_x_px - TICK_LABEL_GAP,
         y + center_to_baseline(tick_font),
       ));
@@ -17551,7 +17551,7 @@ fn render_axes(
         let lines = text_label_lines(x_label);
         let pitch = line_pitch(label_font);
         svg.push_str(&format!(
-          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"start\">{}</text>\n",
+          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"start\">{}</text>\n",
           axis_y_px + center_to_baseline(label_font)
             - (lines.len() - 1) as f64 * pitch / 2.0,
           crate::functions::plot::join_label_lines(&lines, x, pitch),
@@ -17570,7 +17570,7 @@ fn render_axes(
         let lines = text_label_lines(y_label);
         let pitch = line_pitch(label_font);
         svg.push_str(&format!(
-          "<text x=\"{axis_x_px:.2}\" y=\"{:.2}\" fill=\"{y_label_fill}\" font-size=\"{label_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"middle\">{}</text>\n",
+          "<text x=\"{axis_x_px:.2}\" y=\"{:.2}\" fill=\"{y_label_fill}\" font-size=\"{label_font}\"{face} text-anchor=\"middle\">{}</text>\n",
           -AXES_LABEL_GAP_Y
             - descent(label_font)
             - (lines.len() - 1) as f64 * pitch,
@@ -17870,6 +17870,12 @@ impl GraphicsLabelFont {
       .family
       .as_deref()
       .map_or_else(|| "sans-serif".to_string(), svg_escape)
+  }
+
+  /// The `font-family`, `font-weight` and `font-style` attributes the
+  /// styles set on tick and axes labels, each with a leading space.
+  fn face_attrs(&self) -> String {
+    format!(" font-family=\"{}\"{}", self.family_attr(), self.attrs())
   }
 
   /// The `font-weight` / `font-style` attributes, each with a leading space.
@@ -18213,6 +18219,9 @@ fn render_frame(
   ticks_style: Option<AxisLineStyle>,
   label_fill: Option<Color>,
   tick_font: f64,
+  // The ` font-family`, ` font-weight` and ` font-style` attributes the
+  // `BaseStyle` / `LabelStyle` set on the tick labels.
+  face: &str,
 ) {
   let t = theme();
   // `FrameStyle` paints each edge; `FrameTicksStyle` (else the edge's own
@@ -18377,6 +18386,7 @@ fn render_frame(
           label,
           tick_label_fill,
           tick_font,
+          face,
         ));
       }
     }
@@ -18452,6 +18462,7 @@ fn render_frame(
           label,
           tick_label_fill,
           tick_font,
+          face,
         ));
       }
     }
@@ -18468,9 +18479,10 @@ fn frame_tick_label(
   label: &str,
   fill: &str,
   font: f64,
+  face: &str,
 ) -> String {
   let open = format!(
-    "<text x=\"{x:.2}\" y=\"{y:.2}\" fill=\"{fill}\" font-size=\"{font}\" font-family=\"sans-serif\" text-anchor=\"{anchor}\">"
+    "<text x=\"{x:.2}\" y=\"{y:.2}\" fill=\"{fill}\" font-size=\"{font}\"{face} text-anchor=\"{anchor}\">"
   );
   if !label.contains('\n') {
     return format!("{open}{label}</text>\n");
@@ -23962,7 +23974,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     label_color,
     tick_font,
     axes_label_font,
-    &label_font.attrs(),
+    &label_font.face_attrs(),
   );
 
   if frame {
@@ -23980,6 +23992,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|spec| AxisLineStyle::from_directive(spec, &bb, svg_w)),
       label_color,
       tick_font,
+      &label_font.face_attrs(),
     );
   }
 
@@ -27730,7 +27743,9 @@ fn is_inert_graphics_data(expr: &Expr) -> bool {
     | Expr::BigInteger(_)
     | Expr::Real(_)
     | Expr::BigFloat(..)
-    | Expr::String(_) => true,
+    | Expr::String(_)
+    // A mathematical constant (`Pi` in a `Rotate` angle, `E`, …).
+    | Expr::Constant(_) => true,
     Expr::Identifier(name) => {
       is_builtin_symbol(name)
         || crate::ENV.with(|e| e.borrow().contains_key(name.as_str()))
