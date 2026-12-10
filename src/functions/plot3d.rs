@@ -19899,6 +19899,15 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Cylinder-scene statistics for adaptive tessellation.
   let cylinder_scene = CylinderScene::of(&prims, None);
 
+  // A polygon whose vertices all coincide has neither area nor outline
+  // (e.g. an arrow drawn at zero length): Wolfram draws nothing for it.
+  // It still counted towards the scene's extent above.
+  prims.retain(|p| {
+    !matches!(p, Primitive3D::Polygon3D { points, .. }
+    if points.windows(2).all(|w| {
+      (w[0].x, w[0].y, w[0].z) == (w[1].x, w[1].y, w[1].z)
+    }))
+  });
   drop_covered_duplicate_polygons(&mut prims);
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
