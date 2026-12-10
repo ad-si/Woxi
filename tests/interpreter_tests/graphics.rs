@@ -41923,6 +41923,45 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_framed_and_tooltip_frame_tick_labels() {
+      // A `Framed` tick label is drawn as its box (with its `Background`)
+      // rather than as the `Framed[…]` expression, and a `Tooltip` label
+      // shows only its visible part, on every edge.
+      let svg = export_svg(
+        r#"ArrayPlot[{{1, 0}, {0, 1}},
+          FrameTicks -> {{{1, Tooltip[Framed[7, Background -> Red], "tip a"]},
+              {2, Framed["wide label", Background -> Blue]}},
+            {{1, Tooltip["visible", "tip b"]},
+              {2, Style[Framed[9, Background -> Green], 20]}}}]"#,
+      );
+      for raw in ["Framed", "Tooltip", "tip a", "tip b", "Background"] {
+        assert!(!svg.contains(raw), "raw {raw} in tick labels: {svg}");
+      }
+      for shown in [">7<", ">wide label<", ">visible<", ">9<"] {
+        assert!(svg.contains(shown), "missing {shown}: {svg}");
+      }
+      for fill in ["rgb(255,0,0)", "rgb(0,0,255)", "rgb(0,255,0)"] {
+        assert!(svg.contains(fill), "missing background {fill}: {svg}");
+      }
+      // The boxed row label is wider than a short text label, so it widens
+      // the margin left of the grid.
+      let short = export_svg(
+        r#"ArrayPlot[{{1, 0}, {0, 1}},
+          FrameTicks -> {{{1, Framed[7]}, {2, Framed[8]}}, None}]"#,
+      );
+      let width = |svg: &str| -> f64 {
+        let w = svg.split("width=\"").nth(1).unwrap();
+        w[..w.find('"').unwrap()].parse().unwrap()
+      };
+      let long = export_svg(
+        r#"ArrayPlot[{{1, 0}, {0, 1}},
+          FrameTicks -> {{{1, Framed[7]}, {2, Framed["a much wider label"]}},
+            None}]"#,
+      );
+      assert!(width(&long) > width(&short) + 50.0, "{long}");
+    }
+
+    #[test]
     fn array_plot_flat_frame_ticks_put_row_ticks_on_the_left() {
       // `FrameTicks -> {rowTicks, columnTicks}`: the first tick list labels
       // the rows on the left edge, the second the columns on the bottom.

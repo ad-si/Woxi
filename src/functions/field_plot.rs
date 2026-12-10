@@ -11716,6 +11716,7 @@ fn array_plot_ast_inset(
             text: i.to_string(),
             label: Expr::Integer(i as i128),
             style: TickStyle::default(),
+            framed: None,
           })
           .collect()
       };
@@ -12197,6 +12198,8 @@ struct FrameTickLabel {
   text: String,
   label: Expr,
   style: TickStyle,
+  /// A `Framed[…]` label (behind any `Tooltip`/`Style`), drawn as its box.
+  framed: Option<Expr>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -12250,6 +12253,19 @@ fn parse_tick_style(value: &Expr, base: TickStyle) -> TickStyle {
   style
 }
 
+/// The visible part of a `Tooltip[label, tip]` tick label: a static
+/// picture shows `label` and cannot pop up the tip.
+fn peel_tooltip(e: &Expr) -> &Expr {
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      peel_tooltip(&args[0])
+    }
+    other => other,
+  }
+}
+
 /// The explicit ticks of one frame edge: a list of `{pos, label, …}`.
 /// `None` / `Automatic` / a bare list of positions draw no custom labels.
 fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
@@ -12266,26 +12282,40 @@ fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
         return None;
       }
       let pos = try_eval_to_f64(&parts[0])?;
-      let (label, style) = match &parts[1] {
+      let (label, style) = match peel_tooltip(&parts[1]) {
         Expr::FunctionCall { name, args }
           if name == "Style" && !args.is_empty() =>
         {
           let style = args[1..]
             .iter()
             .fold(TickStyle::default(), |st, a| parse_tick_style(a, st));
-          (&args[0], style)
+          (peel_tooltip(&args[0]), style)
         }
         other => (other, TickStyle::default()),
       };
-      let text = match label {
+      // A `Framed` label drawn without its box (`FrameStyle -> None`)
+      // reads as its content.
+      let shown = match label {
+        Expr::FunctionCall { name, args }
+          if name == "Framed" && !args.is_empty() =>
+        {
+          &args[0]
+        }
+        other => other,
+      };
+      let text = match shown {
         Expr::String(s) => s.clone(),
         other => crate::syntax::expr_to_output(other),
       };
+      let framed = matches!(label, Expr::FunctionCall { name, args }
+        if name == "Framed" && !args.is_empty())
+      .then(|| label.clone());
       Some(FrameTickLabel {
         pos,
         text,
         label: parts[1].clone(),
         style,
+        framed,
       })
     })
     .collect()
@@ -12380,6 +12410,7 @@ fn automatic_array_ticks(
         Expr::Real(v)
       },
       style: TickStyle::default(),
+      framed: None,
     });
     k += 1.0;
   }
@@ -12457,39 +12488,87 @@ fn frame_ticked_svg(
   let size_of = |t: &FrameTickLabel| {
     t.style.size.or(default_style.size).unwrap_or(DEFAULT_SIZE)
   };
-  let text_w =
-    |t: &FrameTickLabel| 0.55 * size_of(t) * t.text.chars().count() as f64;
-  let side = |edge: &[FrameTickLabel], horizontal: bool| -> f64 {
-    edge
-      .iter()
-      .map(|t| {
-        if horizontal {
-          text_w(t)
-        } else {
-          size_of(t) * 1.2
-        }
-      })
-      .fold(0.0, f64::max)
-      + if edge.is_empty() { 0.0 } else { GAP }
-  };
-  let (ml, mr) = (side(&ticks.left, true), side(&ticks.right, true));
-  let (mt, mb) = (side(&ticks.top, false), side(&ticks.bottom, false));
-  let (w, h) = (width as f64, height as f64);
-  let (total_w, total_h) = ((w + ml + mr).ceil(), (h + mt + mb).ceil());
   // Wolfram draws these frame tick labels in `GrayLevel[0.25]`.
   let fill_default = if crate::is_dark_mode() {
     crate::functions::graphics::theme().text_primary
   } else {
     "rgb(64,64,64)"
   };
-  let label = |t: &FrameTickLabel, x: f64, y: f64, anchor: &str| {
-    let fill = t
-      .style
-      .color
-      .or(default_style.color)
-      .map_or(fill_default.to_string(), |(r, g, b)| {
-        format!("rgb({r},{g},{b})")
-      });
+  let color_of = |t: &FrameTickLabel| t.style.color.or(default_style.color);
+  let fill_of = |t: &FrameTickLabel| {
+    color_of(t).map_or(fill_default.to_string(), |(r, g, b)| {
+      format!("rgb({r},{g},{b})")
+    })
+  };
+  // A `Framed` label is drawn as its box (frame, background, content) in
+  // the label's font size and color.
+  let picture_of = |t: &FrameTickLabel| -> Option<(String, f64, f64)> {
+    let framed = t.framed.as_ref()?;
+    let color = match color_of(t) {
+      Some((r, g, b)) => GfxColor::new(
+        f64::from(r) / 255.0,
+        f64::from(g) / 255.0,
+        f64::from(b) / 255.0,
+      ),
+      None if crate::is_dark_mode() => {
+        crate::functions::graphics::parse_hex_color(fill_default)
+          .unwrap_or(GfxColor::new(0.88, 0.88, 0.88))
+      }
+      None => GfxColor::new(0.25, 0.25, 0.25),
+    };
+    crate::functions::graphics::framed_tick_label_picture(
+      framed,
+      size_of(t),
+      color,
+    )
+  };
+  let pictures: Vec<Vec<Option<(String, f64, f64)>>> = all
+    .iter()
+    .map(|edge| edge.iter().map(picture_of).collect())
+    .collect();
+  let text_w =
+    |t: &FrameTickLabel| 0.55 * size_of(t) * t.text.chars().count() as f64;
+  let side = |edge_index: usize, horizontal: bool| -> f64 {
+    let edge = all[edge_index];
+    edge
+      .iter()
+      .zip(&pictures[edge_index])
+      .map(|(t, pic)| match (pic, horizontal) {
+        (Some((_, w, _)), true) => *w,
+        (Some((_, _, h)), false) => *h,
+        (None, true) => text_w(t),
+        (None, false) => size_of(t) * 1.2,
+      })
+      .fold(0.0, f64::max)
+      + if edge.is_empty() { 0.0 } else { GAP }
+  };
+  let (ml, mr) = (side(0, true), side(1, true));
+  let (mt, mb) = (side(3, false), side(2, false));
+  let (w, h) = (width as f64, height as f64);
+  let (total_w, total_h) = ((w + ml + mr).ceil(), (h + mt + mb).ceil());
+  // `(ax, ay)` is the point of the label — fractions of its width and
+  // height from its top left — that goes to `(x, y)`.
+  let label = |t: &FrameTickLabel,
+               pic: &Option<(String, f64, f64)>,
+               x: f64,
+               y: f64,
+               (ax, ay): (f64, f64)| {
+    if let Some((svg, pw, ph)) = pic {
+      return format!(
+        "<g transform=\"translate({:.1},{:.1})\" \
+         font-family=\"sans-serif\">{svg}</g>\n",
+        x - ax * pw,
+        y - ay * ph
+      );
+    }
+    let anchor = if ax == 0.0 {
+      "start"
+    } else if ax == 1.0 {
+      "end"
+    } else {
+      "middle"
+    };
+    let fill = fill_of(t);
     format!(
       "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
        dominant-baseline=\"central\" font-family=\"sans-serif\" \
@@ -12532,27 +12611,29 @@ fn frame_ticked_svg(
     let x = x_of(t.pos);
     out.push_str(&mark(x, mt, x, mt - MARK));
   }
-  for t in &ticks.left {
-    out.push_str(&label(t, ml - GAP, y_of(t.pos), "end"));
+  for (t, pic) in ticks.left.iter().zip(&pictures[0]) {
+    out.push_str(&label(t, pic, ml - GAP, y_of(t.pos), (1.0, 0.5)));
   }
-  for t in &ticks.right {
-    out.push_str(&label(t, ml + w + GAP, y_of(t.pos), "start"));
+  for (t, pic) in ticks.right.iter().zip(&pictures[1]) {
+    out.push_str(&label(t, pic, ml + w + GAP, y_of(t.pos), (0.0, 0.5)));
   }
-  for t in &ticks.bottom {
-    out.push_str(&label(
-      t,
-      x_of(t.pos),
-      mt + h + GAP + size_of(t) * 0.6,
-      "middle",
-    ));
+  // A text label is centered half a line below (above) the frame's gap; a
+  // picture hangs from (stands on) the gap.
+  for (t, pic) in ticks.bottom.iter().zip(&pictures[2]) {
+    let (y, ay) = if pic.is_some() {
+      (mt + h + GAP, 0.0)
+    } else {
+      (mt + h + GAP + size_of(t) * 0.6, 0.5)
+    };
+    out.push_str(&label(t, pic, x_of(t.pos), y, (0.5, ay)));
   }
-  for t in &ticks.top {
-    out.push_str(&label(
-      t,
-      x_of(t.pos),
-      mt - GAP - size_of(t) * 0.6,
-      "middle",
-    ));
+  for (t, pic) in ticks.top.iter().zip(&pictures[3]) {
+    let (y, ay) = if pic.is_some() {
+      (mt - GAP, 1.0)
+    } else {
+      (mt - GAP - size_of(t) * 0.6, 0.5)
+    };
+    out.push_str(&label(t, pic, x_of(t.pos), y, (0.5, ay)));
   }
   out.push_str("</svg>\n");
   (out, total_w as u32, total_h as u32)
