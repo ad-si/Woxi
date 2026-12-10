@@ -12377,8 +12377,15 @@ fn emit_affine_textured_triangle(
     - (s[2].0 - s[0].0) * (s[1].1 - s[0].1);
   if det.abs() < 1e-9 {
     // The corners share one line of the image (a sliver of a tessellated
-    // surface, or a facet at a pole): there is no image area to map, so
-    // the facet takes the color of the image where it sits.
+    // surface, or a `TextureCoordinateFunction` giving `u = v`): there is
+    // no image area to map, but the image still varies along that line,
+    // so the facet is filled by a gradient sampling it.
+    if emit_line_textured_triangle(svg, tex, &s, corners, opacity) {
+      return true;
+    }
+    // The corners share one point of the image (a facet at a pole), or
+    // the facet is a sliver on screen: it takes the color of the image
+    // where it sits.
     let (su, sv) = s
       .iter()
       .fold((0.0, 0.0), |(a, b), &(u, v)| (a + u / 3.0, b + v / 3.0));
@@ -12493,6 +12500,153 @@ fn emit_affine_textured_triangle(
 }
 
 /// The triangle `corners` with every edge pushed `by` pixels outward.
+/// Most color stops a facet whose texture coordinates lie on one line of
+/// the image samples along that line.
+const LINE_TEXTURE_MAX_STOPS: usize = 256;
+
+/// The texture coordinate along the image line of a facet whose texture
+/// coordinates `s` (in image pixels) are collinear, as a linear function
+/// of the screen: `(p0, p1, from, to)` where `p0` and `p1` are the screen
+/// points at which it reaches the image points `from` and `to`, the ends
+/// of the facet's segment of the image. `None` when the coordinates share
+/// one point, or the facet is a sliver on screen.
+fn line_texture_gradient(
+  s: &[(f64, f64)],
+  corners: [(f64, f64); 3],
+) -> Option<((f64, f64), (f64, f64), (f64, f64), (f64, f64))> {
+  // The two coordinates furthest apart span the segment.
+  let (mut a, mut b, mut longest) = (0, 0, 0.0);
+  for i in 0..3 {
+    for j in i + 1..3 {
+      let d = (s[i].0 - s[j].0).hypot(s[i].1 - s[j].1);
+      if d > longest {
+        (a, b, longest) = (i, j, d);
+      }
+    }
+  }
+  if longest < 1e-9 {
+    return None;
+  }
+  let dir = (s[b].0 - s[a].0, s[b].1 - s[a].1);
+  let len2 = dir.0 * dir.0 + dir.1 * dir.1;
+  let t =
+    |k: usize| ((s[k].0 - s[a].0) * dir.0 + (s[k].1 - s[a].1) * dir.1) / len2;
+  let ts = [t(0), t(1), t(2)];
+  // The affine screen function `t(x, y) = α x + β y + γ` through the
+  // corners; its gradient `(α, β)` points along the image line.
+  let (x0, y0) = corners[0];
+  let (x1, y1) = (corners[1].0 - x0, corners[1].1 - y0);
+  let (x2, y2) = (corners[2].0 - x0, corners[2].1 - y0);
+  let area = x1 * y2 - x2 * y1;
+  if area.abs() < 1e-9 {
+    return None;
+  }
+  let (t1, t2) = (ts[1] - ts[0], ts[2] - ts[0]);
+  let alpha = (t1 * y2 - t2 * y1) / area;
+  let beta = (t2 * x1 - t1 * x2) / area;
+  let g2 = alpha * alpha + beta * beta;
+  if !(g2.is_finite() && g2 > 0.0) {
+    return None;
+  }
+  // The screen point of `t = 0`, stepping from corner 0 along the
+  // gradient, and the one a unit of `t` further.
+  let p0 = (x0 - ts[0] * alpha / g2, y0 - ts[0] * beta / g2);
+  let p1 = (p0.0 + alpha / g2, p0.1 + beta / g2);
+  Some((p0, p1, s[a], s[b]))
+}
+
+/// Emit a triangle whose texture coordinates `s` (in image pixels) lie on
+/// one line of the image: the image is sampled along the facet's segment
+/// of that line and spread across the facet as a linear gradient, so a
+/// surface textured by a one-parameter coordinate (`{#4, #4} &`) still
+/// shows every stripe of the image at its exact place. Returns `false`
+/// (emitting nothing) when the coordinates share one point.
+fn emit_line_textured_triangle(
+  svg: &mut String,
+  tex: &TriangleTexture,
+  s: &[(f64, f64)],
+  corners: [(f64, f64); 3],
+  opacity: f64,
+) -> bool {
+  let Some((p0, p1, from, to)) = line_texture_gradient(s, corners) else {
+    return false;
+  };
+  let (w, h) = (tex.image.width(), tex.image.height());
+  let length = (to.0 - from.0).hypot(to.1 - from.1);
+  // A stop for every image pixel the segment crosses.
+  let steps = (length.ceil() as usize).clamp(1, LINE_TEXTURE_MAX_STOPS - 1);
+  let lit = |c: u8, shade: u8| (c as u16 * shade as u16 / 255) as u8;
+  let sample = |k: usize| {
+    let f = k as f64 / steps as f64;
+    let (x, y) = (from.0 + f * (to.0 - from.0), from.1 + f * (to.1 - from.1));
+    let px = (x.rem_euclid(w as f64) as u32).min(w - 1);
+    let py = (y.rem_euclid(h as f64) as u32).min(h - 1);
+    let [r, g, b] = tex.image.get_pixel(px, py).0;
+    (
+      f,
+      (
+        lit(r, tex.shade.0),
+        lit(g, tex.shade.1),
+        lit(b, tex.shade.2),
+      ),
+    )
+  };
+  let stops: Vec<(f64, (u8, u8, u8))> = (0..=steps).map(sample).collect();
+  // An opaque facet overlaps its neighbors a little so no anti-aliasing
+  // seam traces the tessellation (as in `emit_affine_textured_triangle`).
+  let drawn = if opacity < 1.0 {
+    corners
+  } else {
+    grow_triangle(corners, 0.5)
+  };
+  let opacity_attr = if opacity < 1.0 {
+    format!(" opacity=\"{opacity}\"")
+  } else {
+    String::new()
+  };
+  if stops.iter().all(|(_, c)| *c == stops[0].1) {
+    let (r, g, b) = stops[0].1;
+    svg.push_str(&format!(
+      "<polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" fill=\"rgb({r},{g},{b})\"{opacity_attr}/>\n",
+      drawn[0].0, drawn[0].1, drawn[1].0, drawn[1].1, drawn[2].0, drawn[2].1
+    ));
+    return true;
+  }
+  let id = format!("texl{}", svg.len());
+  svg.push_str(&format!(
+    "<defs><linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\">",
+    p0.0, p0.1, p1.0, p1.1
+  ));
+  // Each sampled pixel holds its color over its own stretch of the line:
+  // a pair of stops at every change of color.
+  let mut prev: Option<(u8, u8, u8)> = None;
+  for (k, &(f, c)) in stops.iter().enumerate() {
+    if prev != Some(c) {
+      let at = if k == 0 {
+        0.0
+      } else {
+        (f - 0.5 / steps as f64).max(0.0)
+      };
+      if let Some((r, g, b)) = prev {
+        svg.push_str(&format!(
+          "<stop offset=\"{at:.4}\" stop-color=\"rgb({r},{g},{b})\"/>"
+        ));
+      }
+      let (r, g, b) = c;
+      svg.push_str(&format!(
+        "<stop offset=\"{at:.4}\" stop-color=\"rgb({r},{g},{b})\"/>"
+      ));
+      prev = Some(c);
+    }
+  }
+  svg.push_str("</linearGradient></defs>\n");
+  svg.push_str(&format!(
+    "<polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" fill=\"url(#{id})\"{opacity_attr}/>\n",
+    drawn[0].0, drawn[0].1, drawn[1].0, drawn[1].1, drawn[2].0, drawn[2].1
+  ));
+  true
+}
+
 fn grow_triangle(corners: [(f64, f64); 3], by: f64) -> [(f64, f64); 3] {
   let (cx, cy) = (
     (corners[0].0 + corners[1].0 + corners[2].0) / 3.0,
@@ -34715,6 +34869,78 @@ mod perspective_texture_tests {
       .map(|(_, uv)| *uv)
       .expect("a piece corner at the middle of the first side");
     assert!((u - 1.0 / 3.0).abs() < 1e-12 && v.abs() < 1e-12, "{u} {v}");
+  }
+
+  /// A 4×4 image whose rows are black, white, black, white from the top.
+  fn striped_texture(uv: [(f64, f64); 3]) -> TriangleTexture {
+    let image = image::RgbImage::from_fn(4, 4, |_, y| {
+      if y % 2 == 0 {
+        image::Rgb([0, 0, 0])
+      } else {
+        image::Rgb([255, 255, 255])
+      }
+    });
+    TriangleTexture {
+      image: std::sync::Arc::new(image),
+      uv,
+      shade: (255, 255, 255),
+      perspective: [1.0; 3],
+    }
+  }
+
+  // Texture coordinates on the diagonal `u = v` (as `{#4, #4} &` gives):
+  // the image line runs from the first corner's coordinate to the last's,
+  // and on screen `t` grows from the first corner to the far side.
+  #[test]
+  fn collinear_texture_coordinates_vary_across_the_screen() {
+    let s = [(0.0, 4.0), (2.0, 2.0), (4.0, 0.0)];
+    let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)];
+    let (p0, p1, from, to) =
+      line_texture_gradient(&s, corners).expect("a gradient");
+    assert_eq!((from, to), ((0.0, 4.0), (4.0, 0.0)));
+    // t = 0 at corner 0, ½ at corner 1, 1 at corner 2: the gradient
+    // vector is the projection of corner 2 on the direction of t.
+    let t_at = |p: (f64, f64)| {
+      let g = (p1.0 - p0.0, p1.1 - p0.1);
+      ((p.0 - p0.0) * g.0 + (p.1 - p0.1) * g.1) / (g.0 * g.0 + g.1 * g.1)
+    };
+    for (corner, t) in corners.iter().zip([0.0, 0.5, 1.0]) {
+      assert!((t_at(*corner) - t).abs() < 1e-9, "{corner:?}");
+    }
+  }
+
+  #[test]
+  fn coincident_texture_coordinates_have_no_gradient() {
+    let s = [(1.0, 1.0); 3];
+    assert!(line_texture_gradient(&s, CORNERS).is_none());
+  }
+
+  // A facet textured along a line of a striped image shows the stripes
+  // as a gradient instead of one flat color.
+  #[test]
+  fn facet_with_collinear_texture_coordinates_shows_the_stripes() {
+    let tex = striped_texture([(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)]);
+    let mut svg = String::new();
+    let mut ids = Vec::new();
+    assert!(emit_affine_textured_triangle(
+      &mut svg, &tex, CORNERS, 1.0, &mut ids
+    ));
+    assert!(svg.contains("<linearGradient"), "{svg}");
+    assert!(svg.contains("rgb(0,0,0)") && svg.contains("rgb(255,255,255)"));
+    assert!(svg.contains("fill=\"url(#texl"), "{svg}");
+  }
+
+  // A facet at a pole (one texture point) keeps the image color there.
+  #[test]
+  fn facet_with_one_texture_point_is_filled_flat() {
+    let tex = striped_texture([(0.5, 0.6); 3]);
+    let mut svg = String::new();
+    let mut ids = Vec::new();
+    assert!(emit_affine_textured_triangle(
+      &mut svg, &tex, CORNERS, 1.0, &mut ids
+    ));
+    assert!(!svg.contains("<linearGradient"), "{svg}");
+    assert!(svg.contains("fill=\"rgb("), "{svg}");
   }
 }
 
