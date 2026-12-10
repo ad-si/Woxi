@@ -2884,6 +2884,64 @@ mod differentiate_nonconstants {
 mod derivative_prime_notation {
   use super::*;
 
+  // `f'` is the curried `Derivative[1][f]`, not a flattened call (#3778).
+  #[test]
+  fn prime_is_a_curried_derivative() {
+    assert_eq!(
+      interpret(
+        "{ToString[FullForm[f'[x]]], Head[f'[x]], Head[f'], Length[f'[x]], \
+          f'[x][[0]], ToString[FullForm[f''']]}"
+      )
+      .unwrap(),
+      "{Derivative[1][f][x], Derivative[1][f], Derivative[1], 1, \
+       Derivative[1][f], Derivative[3][f]}"
+    );
+    assert_eq!(
+      interpret(
+        "{ToString[f'[x], OutputForm], ToString[c + f''[y], OutputForm], \
+          ToString[f', OutputForm]}"
+      )
+      .unwrap(),
+      "{f'[x], c + f''[y], f'}"
+    );
+  }
+
+  // Code that reads a derivative takes the curried spelling `D` returns.
+  #[test]
+  fn curried_derivatives_reach_solvers_and_transforms() {
+    assert_eq!(
+      interpret(
+        "{Collect[a f'[x] + b f'[x] + c, f'[x]], \
+          LaplaceTransform[D[x[t], {t, 2}] + x[t], t, s]}"
+      )
+      .unwrap(),
+      "{c + (a + b)*Derivative[1][f][x], LaplaceTransform[x[t], t, s] + \
+       s^2*LaplaceTransform[x[t], t, s] - s*x[0] - Derivative[1][x][0]}"
+    );
+    assert_eq!(
+      interpret(
+        "{Solve[12 + 2 g[1][0] == 0], \
+          NSolve[12. + 2. Derivative[2][f][0] == 0], Solve[Sin[1][x] == 2]}"
+      )
+      .unwrap(),
+      "{{{g[1][0] -> -6}}, {{Derivative[2][f][0] -> -6.}}, \
+       {{Sin[1][x] -> 2}}}"
+    );
+  }
+
+  // N and SetAccuracy reach the head of a curried call.
+  #[test]
+  fn numericizing_a_curried_call() {
+    assert_eq!(
+      interpret(
+        "{N[g[1/2][1/3]], SetAccuracy[g[2][x], 5], N[h[1/4][1/2], 10]}"
+      )
+      .unwrap(),
+      "{g[0.5][0.3333333333333333], g[2.`5.301029995663981][x], \
+       h[0.25`10.][0.5`10.]}"
+    );
+  }
+
   // A head that depends on the variable contributes the derivative of the
   // head applied to the same arguments.
   #[test]

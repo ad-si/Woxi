@@ -2198,6 +2198,24 @@ pub fn apply_curried_call(
   if let Some(result) = try_apply_curry(func, args) {
     return result;
   }
+  // An unevaluated `Derivative[n][f]` is held curried; applied to
+  // arguments it is the flattened operator `Derivative[n, f]` again, which
+  // every derivative rule below is written for.
+  if let Expr::CurriedCall {
+    func: derivative,
+    args: targets,
+  } = func
+    && let Expr::FunctionCall {
+      name: d_name,
+      args: orders,
+    } = derivative.as_ref()
+    && d_name == "Derivative"
+    && orders.len() == 1
+    && targets.len() == 1
+  {
+    let flat = call("Derivative", vec![orders[0].clone(), targets[0].clone()]);
+    return apply_curried_call(&flat, args);
+  }
   // `Derivative[k][BSplineFunction[…]][t]`: the k-th derivative curve.
   if let Expr::CurriedCall {
     func: derivative,

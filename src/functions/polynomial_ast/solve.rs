@@ -3104,12 +3104,9 @@ fn collect_solve_var_exprs(expr: &Expr, out: &mut Vec<Expr>) {
     {
       push(expr.clone(), out);
     }
-    Expr::CurriedCall { func, .. }
-      if matches!(func.as_ref(), Expr::CurriedCall { func: inner, .. }
-        if matches!(inner.as_ref(), Expr::FunctionCall { name, .. } if name == "Derivative")) =>
-    {
-      push(expr.clone(), out);
-    }
+    // So is a curried call, whatever its head: `Derivative[2][f][0]`,
+    // `g[1][0]`, even `Sin[1][x]`.
+    Expr::CurriedCall { .. } => push(expr.clone(), out),
     Expr::Comparison { operands, .. } => {
       for e in operands {
         collect_solve_var_exprs(e, out);
@@ -3605,17 +3602,19 @@ pub(crate) fn with_generalized_variables(
     Expr::List(items) => items.to_vec(),
     other => vec![other.clone()],
   };
-  if !targets
-    .iter()
-    .any(|t| matches!(t, Expr::FunctionCall { .. }))
-  {
+  // A call unknown is `a[1]`, or a curried one such as `f''[0]`
+  // (`Derivative[2][f][0]`).
+  let is_call = |t: &Expr| {
+    matches!(t, Expr::FunctionCall { .. } | Expr::CurriedCall { .. })
+  };
+  if !targets.iter().any(is_call) {
     return None;
   }
   let ctx = format!("{}{}", expr_to_string(&args[0]), expr_to_string(&args[1]));
   let mut subs: Vec<(Expr, Expr)> = Vec::new();
   let mut fresh_targets: Vec<Expr> = Vec::new();
   for (i, t) in targets.iter().enumerate() {
-    if matches!(t, Expr::FunctionCall { .. }) {
+    if is_call(t) {
       let mut k = i;
       let mut name = format!("WoxiSolveVar{k}");
       while ctx.contains(&name) {

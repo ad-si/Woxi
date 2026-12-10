@@ -588,6 +588,17 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
         Err(_) => Ok(expr.clone()),
       }
     }
+    // N reaches the head of a curried call as well as its arguments:
+    // `N[f[1/2][1/3]]` is `f[0.5][0.333333]`. The head keeps its own
+    // attributes (`Derivative[3][f][1/2]` holds the order 3).
+    // Evaluated again, so a rule for the numeric point applies
+    // (`N[q''[2]]` for `q[x_?NumericQ] := …` differentiates numerically).
+    Expr::CurriedCall { func, args } => {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(n_eval(func)?),
+        args: args.iter().map(n_eval).collect::<Result<_, _>>()?,
+      })
+    }
     _ => {
       if let Some(v) = try_eval_to_f64(expr) {
         Ok(Expr::Real(v))
@@ -2220,6 +2231,14 @@ fn set_accuracy_walk(
       op: *op,
       operand: Box::new(set_accuracy_walk(operand, accuracy, rm, cc)?),
     }),
+    // The head of a curried call is walked as well as its arguments.
+    Expr::CurriedCall { func, args } => Ok(Expr::CurriedCall {
+      func: Box::new(set_accuracy_walk(func, accuracy, rm, cc)?),
+      args: args
+        .iter()
+        .map(|a| set_accuracy_walk(a, accuracy, rm, cc))
+        .collect::<Result<_, _>>()?,
+    }),
     // Symbolic real constants (Pi, E, …) numericize like SetPrecision; bare
     // symbols pass through unchanged.
     Expr::Constant(_) | Expr::Identifier(_) => {
@@ -2702,6 +2721,18 @@ fn n_eval_arbitrary_partial(
       Ok(Expr::UnaryOp {
         op: *op,
         operand: Box::new(inner),
+      })
+    }
+    // The head of a curried call is numericized as well as its arguments.
+    Expr::CurriedCall { func, args } => {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(n_eval_arbitrary_partial(
+          func, precision, bits, rm, cc,
+        )?),
+        args: args
+          .iter()
+          .map(|a| n_eval_arbitrary_partial(a, precision, bits, rm, cc))
+          .collect::<Result<_, _>>()?,
       })
     }
     Expr::Rule {

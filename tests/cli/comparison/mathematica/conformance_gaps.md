@@ -898,6 +898,57 @@ In WL the machine `Complex` is one atom, printed with its `0.` real part and
 bracketed among the other summands. Woxi stores it as `re + im*I` terms of
 the surrounding `Plus`, so there is no atom to bracket. Values agree.
 
+### A held `1 + I` cannot be told from the complex atom
+
+```sh
+wolframscript -code 'ToString[FullForm[HoldComplete[1 + I]]]'
+# HoldComplete[Plus[1, I]]
+woxi eval 'ToString[FullForm[HoldComplete[1 + I]]]'
+# HoldComplete[Complex[1, 1]]
+wolframscript -code 'Head[Unevaluated[1 + I]]'          # Plus
+woxi eval 'Head[Unevaluated[1 + I]]'                    # Complex
+wolframscript -code '1 + I /. Plus[a_, b_] :> {a, b}'   # 1 + I
+woxi eval '1 + I /. Plus[a_, b_] :> {a, b}'             # {1, I}
+```
+
+Woxi has no complex atom: an evaluated `1 + I` is the tree `Plus[1, I]`,
+the same as the unevaluated sum. The printers therefore show every such
+tree as `Complex[…]`, and patterns see into the evaluated number. Fixing
+this needs an `Expr` variant for exact and machine complex numbers.
+
+### Held nested sums: `Order`, and `Flat` matching of a nested pattern
+
+```sh
+wolframscript -code 'Order[Hold[(a + b) + c], Hold[a + b + c]]'   # -1
+woxi eval 'Order[Hold[(a + b) + c], Hold[a + b + c]]'             # 0
+wolframscript -code 'MatchQ[Hold[Plus[a, b, c]], Hold[Plus[Plus[x_, b], c]]]'
+# False
+woxi eval 'MatchQ[Hold[Plus[a, b, c]], Hold[Plus[Plus[x_, b], c]]]'
+# True
+```
+
+`SameQ` keeps a held `(a + b) + c` apart from `a + b + c`, but the
+canonical ordering still compares their flattened forms. A pattern with a
+nested `Plus`/`Times` does not match a flat held sum in WL; that is
+specific to the arithmetic heads (a user `Flat` head does match).
+
+### A held compound expression in a compound expression loses its brackets
+
+```sh
+wolframscript -code 'ToString[Hold[(a; b); c]]'   # Hold[(a; b); c]
+woxi eval 'ToString[Hold[(a; b); c]]'             # Hold[a; b; c]
+```
+
+### The accuracy of an exact integer set with `SetAccuracy` is one digit short
+
+```sh
+wolframscript -code 'SetAccuracy[3, 5]'   # 3.`5.4771212547196635
+woxi eval 'SetAccuracy[3, 5]'             # 3.`5.477121254719663
+```
+
+The precision `5 + Log10[3]` is printed with 16 instead of 17 significant
+digits.
+
 ### Mixed sharing/non-sharing numerators over a shared denominator
 
 `(5 + x)/(3 + x) + b/(3 + x)^2` — WL puts the `b` term first, Woxi keeps the

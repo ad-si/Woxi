@@ -330,9 +330,41 @@ pub fn same_q_pair(a: &Expr, b: &Expr) -> bool {
   if let Some(same) = same_plain_data(a, b) {
     return same;
   }
+  // A held operator whose spelling hides its nesting is decided by its
+  // structure (see `has_hidden_nesting`).
+  if has_hidden_nesting(a) || has_hidden_nesting(b) {
+    return same_with_tolerant_reals(a, b);
+  }
   let identity =
     |e: &Expr| expr_to_string(e) + &crate::syntax::graphics_identity_suffix(e);
   identity(a) == identity(b) || same_with_tolerant_reals(a, b)
+}
+
+/// Whether `expr` holds a held operator chain with an operand that is a
+/// call of the same head: `(a + b) + c`, which the parser keeps as the
+/// operator node `+` over `Plus[a, b]` and `c`, while `a + b + c` is a
+/// chain of `+` nodes. Out of their held context both spell `a + b + c`,
+/// so a comparison of spellings cannot tell `Plus[Plus[a, b], c]` from
+/// `Plus[a, b, c]`.
+fn has_hidden_nesting(expr: &Expr) -> bool {
+  if let Expr::BinaryOp { op, left, right } = expr {
+    let head = match op {
+      crate::syntax::BinaryOperator::Plus => "Plus",
+      crate::syntax::BinaryOperator::Times => "Times",
+      crate::syntax::BinaryOperator::And => "And",
+      crate::syntax::BinaryOperator::Or => "Or",
+      crate::syntax::BinaryOperator::StringJoin => "StringJoin",
+      _ => "",
+    };
+    let same_head =
+      |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == head);
+    if !head.is_empty() && (same_head(left) || same_head(right)) {
+      return true;
+    }
+  }
+  crate::syntax::expr_children(expr)
+    .iter()
+    .any(|c| has_hidden_nesting(c))
 }
 
 /// SameQ decided without printing for plain data: machine integers, machine
@@ -417,6 +449,29 @@ pub fn same_with_tolerant_reals(a: &Expr, b: &Expr) -> bool {
           replacement: r2,
         },
       ) => go(p1, p2, depth + 1) && go(r1, r2, depth + 1),
+      // A held operator node prints alike whether it stands for a nested
+      // call or a flat one: `(a + b) + c` is `Plus[Plus[a, b], c]`, while
+      // the parser's chain for `a + b + c` is `Plus[a, b, c]`. Out of its
+      // held context neither spelling shows the difference, so those
+      // compare by their FullForm head and arguments.
+      (Expr::BinaryOp { .. } | Expr::UnaryOp { .. }, _)
+      | (_, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }) => {
+        use crate::functions::expr_form::{ExprForm, decompose_expr};
+        match (decompose_expr(a), decompose_expr(b)) {
+          (
+            ExprForm::Composite {
+              head: h1,
+              children: c1,
+            },
+            ExprForm::Composite {
+              head: h2,
+              children: c2,
+            },
+          ) => h1 == h2 && all(&c1, &c2),
+          (ExprForm::Atom(x), ExprForm::Atom(y)) => x == y,
+          _ => false,
+        }
+      }
       // Anything else (and a mix of forms) is the same exactly when it is
       // spelled the same.
       _ => expr_to_string(a) == expr_to_string(b),
@@ -696,7 +751,7 @@ pub fn all_components_equal(a: &Expr, b: &Expr) -> bool {
       if let (Some(va), Some(vb)) = (try_eval_to_f64(a), try_eval_to_f64(b)) {
         leaves_numerically_equal(a, b, va, vb)
       } else {
-        expr_to_string(a) == expr_to_string(b)
+        same_q_pair(a, b)
       }
     }
   }
@@ -1040,8 +1095,13 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       continue;
     }
+    // Held operators whose spelling hides their nesting compare by
+    // structure (see `has_hidden_nesting`).
     let val_str = identity(arg);
-    if val_str != first_str {
+    if val_str != first_str
+      || ((has_hidden_nesting(&args[0]) || has_hidden_nesting(arg))
+        && !same_with_tolerant_reals(&args[0], arg))
+    {
       all_identical = false;
       break;
     }

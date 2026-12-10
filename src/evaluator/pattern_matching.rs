@@ -386,6 +386,34 @@ fn is_delayed_entry(key: &Expr, value: &Expr) -> bool {
 }
 
 /// Check if a pattern Expr contains any Expr::Pattern nodes (named blanks like n_).
+/// Whether `expr` holds anything that makes it a pattern rather than a
+/// literal: a pattern object `contains_pattern` recognizes, or one of the
+/// pattern heads that can stand among literal arguments.
+fn has_pattern_construct(expr: &Expr) -> bool {
+  if contains_pattern(expr) {
+    return true;
+  }
+  if let Expr::FunctionCall { name, .. } = expr
+    && matches!(
+      name.as_str(),
+      "PatternSequence"
+        | "OrderlessPatternSequence"
+        | "Verbatim"
+        | "HoldPattern"
+        | "KeyValuePattern"
+        | "Condition"
+        | "Longest"
+        | "Shortest"
+        | "Pattern"
+    )
+  {
+    return true;
+  }
+  crate::syntax::expr_children(expr)
+    .iter()
+    .any(|c| has_pattern_construct(c))
+}
+
 pub fn contains_pattern(expr: &Expr) -> bool {
   match expr {
     Expr::Pattern { .. }
@@ -5735,6 +5763,9 @@ fn canonical_arithmetic_form(expr: &Expr) -> Option<Expr> {
     Expr::BinaryOp {
       op: BinaryOperator::Minus | BinaryOperator::Divide,
       ..
+    } | Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      ..
     }
   ) {
     return None;
@@ -5748,8 +5779,10 @@ fn match_pattern_impl(
   expr: &Expr,
   pattern: &Expr,
 ) -> Option<Vec<(String, Expr)>> {
-  // `a - b` is `Plus[a, Times[-1, b]]` and `a / b` is `Times[a, Power[b, -1]]`
-  // — the operators are notation, not heads of their own. Evaluation rewrites
+  // `a - b` is `Plus[a, Times[-1, b]]`, `a / b` is `Times[a, Power[b, -1]]`
+  // and `-a` is `Times[-1, a]` — the operators are notation, not heads of
+  // their own (`!a` composes back into the operator node, so it is left
+  // to the operator arms below). Evaluation rewrites
   // them, but a held expression keeps the operator node, so without this
   // `MatchQ[Hold[q - x^2], Hold[u_ + v_]]` would be False (and a rule base
   // read out of `DownValues` would stop matching subtractions).
@@ -6416,6 +6449,22 @@ fn match_pattern_impl(
           // would always be False.
           return try_one_identity_match(expr, pat_name, pat_args);
         }
+        // A pattern without pattern objects matches only an identical
+        // expression (exactly: machine reals one ulp apart differ, unlike
+        // for SameQ), whatever the head's attributes: `MatchQ[Hold[a + b],
+        // Hold[b + a]]` is False although Plus is Orderless, and
+        // `MatchQ[Hold[a && b && c], Hold[(a && b) && c]]` although And is
+        // Flat.
+        if (crate::evaluator::listable::is_builtin_orderless(pat_name)
+          || crate::func_attrs_contains(pat_name, Attributes::Orderless)
+          || crate::func_attrs_contains(pat_name, Attributes::Flat)
+          || matches!(pat_name.as_str(), "Plus" | "Times" | "And" | "Or"))
+          && !has_pattern_construct(pattern)
+        {
+          use crate::functions::expr_form::full_form_text;
+          return (full_form_text(expr) == full_form_text(pattern))
+            .then(Vec::new);
+        }
         // Check if any pattern arg is a sequence pattern (or an
         // OptionsPattern slot, which acts like one — it consumes any
         // remaining Rule arguments).
@@ -6603,6 +6652,23 @@ fn match_pattern_impl(
         return Some(b);
       }
       match_pattern(expr, alt_right)
+    }
+    // A held chain of a Flat operator is one call, `a + b + c` being
+    // `Plus[a, b, c]`, while a parenthesized operand stays a call of its
+    // own: `(a + b) + c` is `Plus[Plus[a, b], c]`. Matched operand by
+    // operand, the two would be the same, and `x_ + y_` would bind `x` to
+    // the chain's first part (`a + b`) rather than its first operand.
+    // Spelled as the call, the pattern matches like an evaluated one; an
+    // operator-node expression is turned into its call above.
+    Expr::BinaryOp { op: pat_op, .. }
+      if matches!(
+        binary_op_to_func_name(*pat_op),
+        "Plus" | "Times" | "And" | "Or"
+      ) =>
+    {
+      let mut operands = Vec::new();
+      collect_flat_binary_operands(pattern, *pat_op, &mut operands);
+      match_pattern(expr, &call(binary_op_to_func_name(*pat_op), operands))
     }
     Expr::BinaryOp {
       op: pat_op,
