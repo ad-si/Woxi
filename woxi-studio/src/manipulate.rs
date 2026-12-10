@@ -11785,6 +11785,22 @@ mod tests {
     );
   }
 
+  /// A choice whose fraction has an inline power followed by more terms
+  /// (`\(\*SuperscriptBox[\(t\), \(2\)] + 9\)`) keeps the spacing written
+  /// around the operator, as the plain numerator (`\(t - 2\)`) does,
+  /// instead of reading `t²+ 9`.
+  #[test]
+  fn choice_label_keeps_spacing_after_an_inline_power() {
+    let code = r#"Manipulate[f, {{f, "a", "curve"}, {"a", "\!\(\*FractionBox[\(t - 2\), \(\*SuperscriptBox[\(t\), \(2\)] + 9\)]\)", "\!\(\*SuperscriptBox[\(t\), \(3\)] - 1\)"}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let dump = format!("{:?}", state.controls);
+    assert!(
+      dump.contains(r#"value_labels: ["a", "(t - 2)/(t² + 9)", "t³ - 1"]"#),
+      "{dump}"
+    );
+  }
+
   /// A caption can apply a compound head to an argument —
   /// `TraditionalForm[Subscript[f, a][x]]` — which must typeset as the head's
   /// script followed by `(x)`, not leak the raw `Subscript[f, a][x]` source.
