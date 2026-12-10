@@ -9039,6 +9039,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               .then(|| {
                 crate::functions::graphics::grid_wrapped_to_pane_width(
                   &args[0],
+                  w,
                   natural - w,
                 )
               })
@@ -9118,6 +9119,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             .then(|| {
               crate::functions::graphics::grid_wrapped_to_pane_width(
                 &args[0],
+                w,
                 natural - w,
               )
             })

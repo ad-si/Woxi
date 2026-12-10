@@ -4239,7 +4239,7 @@ fn keep_fixed_pane_box(
       && let overflow = functions::graphics::parse_svg_wh(svg).0 - w
       && overflow > 0.5
       && let Some(narrower) =
-        functions::graphics::grid_wrapped_to_pane_width(source, overflow)
+        functions::graphics::grid_wrapped_to_pane_width(source, w, overflow)
     {
       remove_captured_graphics(svg);
       return render_grid_if_needed(narrower);
@@ -4256,7 +4256,7 @@ fn keep_fixed_pane_box(
   if overflow > 0.5
     && shrink == functions::graphics::PaneOverflow::Clip
     && let Some(narrower) =
-      functions::graphics::grid_wrapped_to_pane_width(source, overflow)
+      functions::graphics::grid_wrapped_to_pane_width(source, w, overflow)
   {
     remove_captured_graphics(svg);
     return render_grid_if_needed(narrower);
@@ -6283,7 +6283,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
       let overflow = measured_width(&expr) - w;
       (overflow > 0.5)
         .then(|| {
-          functions::graphics::grid_wrapped_to_pane_width(&expr, overflow)
+          functions::graphics::grid_wrapped_to_pane_width(&expr, w, overflow)
         })
         .flatten()
     })

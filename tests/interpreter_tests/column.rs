@@ -184,6 +184,112 @@ mod column_visual_mode {
     }
   }
 
+  /// The `y` of every `<text>` in `svg`, in order.
+  fn svg_text_ys(svg: &str) -> Vec<f64> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .filter_map(|t| {
+        let start = t.find(" y=\"")? + 4;
+        t[start..].split('"').next()?.parse().ok()
+      })
+      .collect()
+  }
+
+  // Regression: a number too long for a fixed-width column ran past its
+  // edge as one line and was clipped. It breaks across lines like the
+  // front end does, each broken piece ending in a hyphen.
+  #[test]
+  fn fixed_width_column_breaks_a_long_number() {
+    clear_state();
+    for number in ["ToString[Factorial[150]]", "IntegerString[150!]"] {
+      let svg = export_svg(&format!(
+        "Text[Style[Column[{{\"n! =\", {number}}}, ItemSize -> 20], 20]]"
+      ));
+      let lines = svg_texts(&svg);
+      assert!(lines.len() > 3, "{number}: {svg}");
+      let digits = lines[1..].iter().map(|l| l.trim()).collect::<Vec<_>>();
+      for piece in &digits[..digits.len() - 1] {
+        assert!(piece.ends_with('-'), "{number}: {digits:?}");
+        assert!(piece.len() > 20, "{number}: {digits:?}");
+      }
+      assert_eq!(
+        digits.concat().replace('-', ""),
+        interpret("ToString[Factorial[150]]").unwrap(),
+        "{number}"
+      );
+    }
+  }
+
+  // Regression: a number typeset as inline box code (`ToString[n,
+  // TraditionalForm]`) was kept on one line, however long; it shows as
+  // its digits, so it breaks like them.
+  #[test]
+  fn fixed_width_column_breaks_a_traditional_form_number() {
+    clear_state();
+    let svg = export_svg(
+      "Text[Style[Column[{ToString[Factorial[n], TraditionalForm], \
+       ToString[2^300, TraditionalForm]}, ItemSize -> 20], 20]]",
+    );
+    let lines = svg_texts(&svg);
+    assert!(lines.len() > 2, "{svg}");
+    assert!(lines[1].ends_with('-'), "{lines:?}");
+    assert_eq!(
+      lines[1..].concat().replace('-', ""),
+      interpret("ToString[2^300]").unwrap()
+    );
+    // A short number and words are left as they are.
+    let short = svg_texts(&export_svg(
+      "Text[Style[Column[{ToString[12345, TraditionalForm], \"a b\"}, \
+       ItemSize -> 20], 20]]",
+    ));
+    assert_eq!(short.len(), 2, "{short:?}");
+  }
+
+  // Regression: a fixed-width column wider than the `Pane` holding it
+  // broke its text at the column's width, so the pane cut every line off
+  // at its edge. The text breaks at the pane's width instead.
+  #[test]
+  fn fixed_width_column_in_narrower_pane_breaks_at_the_pane() {
+    clear_state();
+    let svg = export_svg(
+      "Pane[Text[Style[Column[{\"x =\", ToString[3^400]}, ItemSize -> 28], \
+       20]], {300, 400}]",
+    );
+    assert!(svg.starts_with("<svg width=\"300\""), "{svg}");
+    let lines = svg_texts(&svg);
+    assert!(lines.len() > 3, "{svg}");
+    for line in &lines[1..] {
+      // A digit is at least 0.55 em wide, so 27 of them fill 300 points.
+      assert!(line.trim().len() <= 28, "{lines:?}");
+    }
+    assert_eq!(
+      lines[1..].concat().replace('-', ""),
+      interpret("ToString[3^400]").unwrap()
+    );
+  }
+
+  // Regression: the lines of a text item broken onto several lines were
+  // drawn a font size apart while its row was sized at the text line
+  // pitch, so the more lines, the further the block sank below the item
+  // above it.
+  #[test]
+  fn wrapped_text_item_lines_stack_at_the_row_pitch() {
+    clear_state();
+    for n in [2, 12] {
+      let svg = export_svg(&format!(
+        "Text[Style[Column[{{\"a =\", StringRiffle[Table[\"word word word \
+         word word word\", {n}]]}}, ItemSize -> 20], 20]]"
+      ));
+      let ys = svg_text_ys(&svg);
+      assert!(ys.len() > 2, "{svg}");
+      let pitch = ys[2] - ys[1];
+      assert!((pitch - 25.6).abs() < 0.2, "{ys:?}");
+      // The first item sits a line above the first wrapped line.
+      assert!((ys[1] - ys[0] - pitch).abs() < 0.2, "{n}: {ys:?}");
+    }
+  }
+
   // Regression: a `Row` mixing text with a typeset item, in a fixed-width
   // `Column`, was drawn as one line far wider than the column; it breaks
   // between its items and between the words of its strings.

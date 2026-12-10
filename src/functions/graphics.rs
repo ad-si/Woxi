@@ -7021,6 +7021,45 @@ fn plain_text_item(item: &Expr) -> Option<String> {
   }
 }
 
+/// The text a string shows when its inline linear-syntax boxes
+/// (`\!\(\*FormBox["123", TraditionalForm]\)`, as `ToString[123,
+/// TraditionalForm]` gives) typeset only numbers: the digits (with any
+/// sign or decimal point) stand in for each box. `None` when the string
+/// holds no such box or one typesets anything else.
+fn inline_typeset_number_text(text: &str) -> Option<String> {
+  if !text.contains(crate::functions::string_ast::BOX_START) {
+    return None;
+  }
+  let mut out = String::new();
+  for seg in crate::functions::string_ast::split_inline_boxes(text) {
+    if !seg.is_box {
+      out.push_str(&seg.text);
+      continue;
+    }
+    let mut body = seg.text.trim();
+    if let Some(inner) = body
+      .strip_prefix("FormBox[")
+      .and_then(|b| b.strip_suffix(']'))
+    {
+      let (content, form) = inner.rsplit_once(',')?;
+      if !form.trim().chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+      }
+      body = content.trim();
+    }
+    let body = body.trim_matches('"');
+    let is_number = body.chars().any(|c| c.is_ascii_digit())
+      && body
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '.' || c == '-');
+    if !is_number {
+      return None;
+    }
+    out.push_str(body);
+  }
+  Some(out)
+}
+
 /// Break `text` into lines of at most `width` characters at word
 /// boundaries (a longer word keeps its own line); existing line breaks stay.
 fn wrap_text_to_width(text: &str, width: usize) -> String {
@@ -7029,11 +7068,25 @@ fn wrap_text_to_width(text: &str, width: usize) -> String {
 
 /// Break `text` into lines no longer than `width` at word boundaries (a
 /// longer word keeps its own line), `measure` giving a string's length in
-/// the unit of `width`; existing line breaks stay.
+/// the unit of `width`; existing line breaks stay. A run of digits too long
+/// for a line of its own is broken across lines, each broken piece ending
+/// in a hyphen, as the front end breaks a long number.
 fn wrap_text_to_measure(
   text: &str,
   width: f64,
   measure: impl Fn(&str) -> f64,
+) -> String {
+  wrap_text_to_measures(text, width, &measure, &measure)
+}
+
+/// [`wrap_text_to_measure`], a run of digits broken into pieces that fit
+/// `width` by `digit_measure` (the text face draws digits wider than the
+/// metrics the lines are laid out in, so a piece must fit as drawn).
+fn wrap_text_to_measures(
+  text: &str,
+  width: f64,
+  measure: &impl Fn(&str) -> f64,
+  digit_measure: &impl Fn(&str) -> f64,
 ) -> String {
   text
     .split('\n')
@@ -7053,7 +7106,12 @@ fn wrap_text_to_measure(
         if started {
           current.push(' ');
         }
-        current.push_str(word);
+        // A digit run broken into pieces starts on a line of its own (the
+        // check above already ended the line before it).
+        let mut pieces = break_digit_run(word, width, digit_measure);
+        let last = pieces.pop().unwrap_or_default();
+        lines.extend(pieces);
+        current.push_str(&last);
         started = true;
       }
       lines.push(current);
@@ -7061,6 +7119,46 @@ fn wrap_text_to_measure(
     })
     .collect::<Vec<_>>()
     .join("\n")
+}
+
+/// `word` as the pieces it is set in: a run of digits wider than `width`
+/// (`measure` giving a string's length in its unit) is cut into pieces as
+/// long as fit, each but the last ending in a hyphen; any other word, or a
+/// run that fits, is one piece.
+fn break_digit_run(
+  word: &str,
+  width: f64,
+  measure: &impl Fn(&str) -> f64,
+) -> Vec<String> {
+  let is_digit_run =
+    word.chars().count() > 1 && word.chars().all(|c| c.is_ascii_digit());
+  if !is_digit_run || measure(word) <= width {
+    return vec![word.to_string()];
+  }
+  let digits: Vec<char> = word.chars().collect();
+  let mut pieces = Vec::new();
+  let mut start = 0;
+  while start < digits.len() {
+    let rest: String = digits[start..].iter().collect();
+    if measure(&rest) <= width {
+      pieces.push(rest);
+      break;
+    }
+    // The most digits that fit with the hyphen after them (at least one,
+    // so a line narrower than a digit still advances).
+    let mut end = start + 1;
+    while end < digits.len() {
+      let candidate: String = digits[start..=end].iter().collect();
+      if measure(&format!("{candidate}-")) > width {
+        break;
+      }
+      end += 1;
+    }
+    let piece: String = digits[start..end].iter().collect();
+    pieces.push(format!("{piece}-"));
+    start = end;
+  }
+  pieces
 }
 
 /// The width in printer's points `Pane[content, width]` (or `Pane[content,
@@ -7119,41 +7217,32 @@ fn row_image_width_points(row_args: &[Expr]) -> Option<f64> {
 /// at `font_size` points, measuring each word with the glyph widths of the
 /// label font (a longer word keeps its own line); existing line breaks stay.
 fn wrap_text_to_points(text: &str, width: f64, font_size: f64) -> String {
-  let em = |s: &str| -> f64 {
-    s.chars()
-      .map(crate::functions::plot_padding::char_width_em)
-      .sum::<f64>()
-      * font_size
-  };
-  let space = em(" ");
-  text
-    .split('\n')
-    .map(|line| {
-      let mut lines: Vec<String> = Vec::new();
-      let mut current = String::new();
-      let mut current_w = 0.0;
-      // As in `wrap_text_to_measure`: leading and repeated spaces are kept.
-      let mut started = false;
-      for word in line.split(' ') {
-        let word_w = em(word);
-        if !current.is_empty() && current_w + space + word_w > width {
-          lines.push(std::mem::take(&mut current));
-          current_w = 0.0;
-          started = false;
-        }
-        if started {
-          current.push(' ');
-          current_w += space;
-        }
-        current.push_str(word);
-        current_w += word_w;
-        started = true;
-      }
-      lines.push(current);
-      lines.join("\n")
-    })
-    .collect::<Vec<_>>()
-    .join("\n")
+  wrap_text_to_measures(
+    text,
+    width,
+    &|s: &str| proportional_text_width(s, font_size),
+    &|s: &str| drawn_text_width(s, font_size),
+  )
+}
+
+/// The width in points of `s` set at `size` points in the label font's
+/// metrics, which lay out the lines of text as the front end does.
+fn proportional_text_width(s: &str, size: f64) -> f64 {
+  s.chars()
+    .map(crate::functions::plot_padding::char_width_em)
+    .sum::<f64>()
+    * size
+}
+
+/// The width in points `s` takes when drawn at `size` points: the wider of
+/// the label font's metrics and the face the SVG text is drawn in.
+fn drawn_text_width(s: &str, size: f64) -> f64 {
+  let drawn = s
+    .chars()
+    .map(crate::functions::plot_padding::atkinson_width_em)
+    .sum::<f64>()
+    * size;
+  proportional_text_width(s, size).max(drawn)
 }
 
 /// The table in a `Pane` (under `Text`/`Style`/`Item` wrappers, in either
@@ -7161,13 +7250,50 @@ fn wrap_text_to_points(text: &str, width: f64, font_size: f64) -> String {
 /// its widest text column broken onto further lines to take that much less
 /// room, the way the front end wraps a table to the width of its pane. A
 /// string breaks at its spaces, as does a `Row` of text atoms, which
-/// becomes a `Column` of shorter rows. `None` when the content is no
-/// `Grid`, the grid fixes its own `ItemSize`, or no cell can give way.
+/// becomes a `Column` of shorter rows. A `Column` whose `ItemSize` fixes
+/// its width is narrowed to the pane's `width` instead. `None` when the
+/// content is no such `Grid` or `Column`, or no cell can give way.
 pub(crate) fn grid_wrapped_to_pane_width(
   source: &Expr,
+  width: f64,
   overflow: f64,
 ) -> Option<Expr> {
-  grid_wrapped_to_pane_width_in(source, overflow, false)
+  grid_wrapped_to_pane_width_in(source, width, overflow, false)
+}
+
+/// A `Column` whose `ItemSize -> w` makes it `overflow` points wider than
+/// the `width` of its pane, with `w` narrowed in proportion so the column
+/// fits the pane and its text breaks onto further lines at the pane's edge
+/// (the ems of `w` are those of the column's font, whatever its size).
+/// `None` without a numeric `ItemSize` width.
+fn column_narrowed_to_width(
+  args: &[Expr],
+  width: f64,
+  overflow: f64,
+) -> Option<Expr> {
+  let (pos, item_size) =
+    args.iter().enumerate().skip(1).find_map(|(i, a)| {
+      option_kv(a)
+        .filter(|(k, _)| *k == "ItemSize")
+        .map(|(_, v)| (i, v))
+    })?;
+  let (w_expr, h_expr) = item_size_dims(item_size);
+  let w = item_size_entry_at(Some(w_expr), 0, 1)?;
+  let drawn = width + overflow;
+  if w <= 0.0 || drawn <= 0.0 {
+    return None;
+  }
+  let height = h_expr
+    .cloned()
+    .unwrap_or_else(|| Expr::Identifier("Automatic".to_string()));
+  let mut new_args = args.to_vec();
+  new_args[pos] = Expr::Rule {
+    pattern: Box::new(Expr::Identifier("ItemSize".to_string())),
+    replacement: Box::new(Expr::List(
+      vec![Expr::Real(w * width / drawn), height].into(),
+    )),
+  };
+  Some(call("Column", new_args))
 }
 
 /// [`grid_wrapped_to_pane_width`], `in_text` once a `Text[…]` wrapper was
@@ -7176,6 +7302,7 @@ pub(crate) fn grid_wrapped_to_pane_width(
 /// font, so the overflow is taken off the widest cell in that measure.
 fn grid_wrapped_to_pane_width_in(
   source: &Expr,
+  width: f64,
   overflow: f64,
   in_text: bool,
 ) -> Option<Expr> {
@@ -7187,12 +7314,16 @@ fn grid_wrapped_to_pane_width_in(
   {
     let inner = grid_wrapped_to_pane_width_in(
       &args[0],
+      width,
       overflow,
       in_text || name == "Text",
     )?;
     let mut rebuilt = vec![inner];
     rebuilt.extend(args[1..].iter().cloned());
     return Some(call(name, rebuilt));
+  }
+  if name == "Column" {
+    return column_narrowed_to_width(args, width, overflow);
   }
   let Some(Expr::List(rows)) = args.first() else {
     return None;
@@ -53242,7 +53373,11 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
     .zip(&sizes)
     .map(|(item, &size)| {
       let (inner, layers) = column_item_layers(item);
-      match plain_text_item(inner) {
+      // A number typeset as inline linear syntax (`ToString[n,
+      // TraditionalForm]`) shows as its digits, so it breaks like them.
+      let plain = plain_text_item(inner)
+        .map(|text| inline_typeset_number_text(&text).unwrap_or(text));
+      match plain {
         // Inline linear syntax (`\!\(…\)`) is a typeset formula: its
         // markup is far longer than what is shown, and breaking it at a
         // space would split the box structure, so it is left whole.
@@ -53255,18 +53390,17 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
         // glyph, and the re-flowed text keeps its wrappers so it is drawn
         // in that face.
         Some(text) if column_item_proportional(&layers) => {
-          let px = |s: &str| {
-            s.chars()
-              .map(crate::functions::plot_padding::char_width_em)
-              .sum::<f64>()
-              * size
-          };
-          if text.split('\n').all(|line| px(line) <= max_px) {
+          let px = |s: &str| proportional_text_width(s, size);
+          let drawn = |s: &str| drawn_text_width(s, size);
+          if text
+            .split('\n')
+            .all(|line| px(line) <= max_px && drawn(line) <= max_px)
+          {
             return item.clone();
           }
           changed = true;
           rewrap_column_item(
-            str_expr(&wrap_text_to_measure(&text, max_px, px)),
+            str_expr(&wrap_text_to_measures(&text, max_px, &px, &drawn)),
             &layers,
           )
         }
@@ -54140,8 +54274,15 @@ fn column_layout_svg(
             svg_escape(href)
           ));
         }
+        // The lines stack at the pitch the row's height was measured with:
+        // the text line pitch in the proportional text face.
+        let pitch = if proportional {
+          fs * TEXT_FACE_LINE_PITCH
+        } else {
+          fs
+        };
         for (k, line) in lines.iter().enumerate() {
-          let line_y = cy + (k as f64 - (lines.len() - 1) as f64 / 2.0) * fs;
+          let line_y = cy + (k as f64 - (lines.len() - 1) as f64 / 2.0) * pitch;
           svg.push_str(&format!(
             "<text x=\"{text_x:.1}\" y=\"{line_y:.1}\" font-family=\"{ff}\" font-size=\"{fs}\" font-weight=\"{fw}\" font-style=\"{fst}\"{deco} fill=\"{fill}\"{hidden_attr} text-anchor=\"{alignment}\" dominant-baseline=\"central\"{preserve}>{content}</text>\n",
             ff = svg_escape(ff),
