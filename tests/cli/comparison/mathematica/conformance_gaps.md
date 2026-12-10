@@ -13553,3 +13553,22 @@ LinearRecurrence[{1/2, b}, {Sin[x], y}, 4]   (fourth term)
 
 Neither `Expand`, `Together` nor `Collect` of Woxi's terms reproduces all
 three shapes.
+
+## `FindSequenceFunction` beyond linear, geometric and polynomial terms
+
+Found by an argument sweep (2026-12-10). Woxi recognizes factorials,
+geometric sequences, arithmetic sequences and polynomials confirmed by one
+more term than their degree needs. Wolfram also recognizes linear
+recurrences and known integer sequences, and its polynomial results come in
+shapes whose rule is not apparent:
+
+```text
+FindSequenceFunction[{1, 1, 2, 3, 5, 8}, n]        Wolfram: Fibonacci[n]
+FindSequenceFunction[{2, 3, 5, 7, 11, 13}, n]      Wolfram: Prime[n]
+FindSequenceFunction[{1, 0, 1, 0}, n]              Wolfram: (1 - (-1)^n)/2
+FindSequenceFunction[{1, 2, 4, 7, 11}, n]          Wolfram: (2 - n + n^2)/2
+                                                   Woxi:    1 - n/2 + n^2/2
+FindSequenceFunction[{0, 3, 8, 15, 24}, n]         Wolfram: (-1 + n)*(1 + n)
+FindSequenceFunction[{1, 5, 14, 30, 55, 91}, n]    Wolfram: (n + 3*n^2 + 2*n^3)/6
+FindSequenceFunction[{{1, x}, {y, 2}}]             Wolfram: x + (2 - x)*(-1 + (-2 + y + #1)/(-1 + y)) &
+```

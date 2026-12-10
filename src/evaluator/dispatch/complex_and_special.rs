@@ -1995,6 +1995,16 @@ pub fn dispatch_complex_and_special(
     // formula over a temporary variable and rewrite it to a `#1`-slot
     // function so it composes with Map etc.
     "FindSequenceFunction" if args.len() == 1 => {
+      if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&format!(
+          "FindSequenceFunction::list: List expected at position 1 in {}.",
+          crate::syntax::expr_to_output(&unevaluated(
+            "FindSequenceFunction",
+            args
+          ))
+        ));
+        return Some(Ok(unevaluated("FindSequenceFunction", args)));
+      }
       let formula =
         match find_sequence_function(&args[0], &id_expr("\u{f3a7}fsfvar")) {
           Ok(f) => f,
@@ -17320,47 +17330,115 @@ fn find_sequence_function(
   data_expr: &Expr,
   var_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  let unevaluated_call = || {
+    call(
+      "FindSequenceFunction",
+      vec![data_expr.clone(), var_expr.clone()],
+    )
+  };
   let items = match data_expr {
     Expr::List(items) if items.len() >= 2 => items,
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "FindSequenceFunction: first argument must be a list with at least 2 elements".into(),
+    Expr::List(_) => return Ok(unevaluated_call()),
+    other => {
+      crate::emit_message(&format!(
+        "FindSequenceFunction::list: List expected at position 1 in {}.",
+        crate::syntax::expr_to_output(&call(
+          "FindSequenceFunction",
+          vec![other.clone(), var_expr.clone()],
+        ))
       ));
+      return Ok(unevaluated_call());
     }
   };
 
+  // A value in place of the variable gives the term there.
   let var_name = match var_expr {
     Expr::Identifier(name) => name.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "FindSequenceFunction: second argument must be a variable".into(),
-      ));
+    value => {
+      let var = "\u{f3a7}fsfterm";
+      let formula = find_sequence_function(data_expr, &id_expr(var))?;
+      if matches!(&formula, Expr::FunctionCall { name, .. }
+        if name == "FindSequenceFunction")
+      {
+        return Ok(unevaluated_call());
+      }
+      return crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&formula, var, value),
+      );
     }
   };
+  let var = Expr::Identifier(var_name.clone());
+
+  // Two terms, whatever they are, and three in arithmetic progression are
+  // continued linearly, in the form `a1 + d (n - 1)`.
+  let linear = |first: &Expr, step: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Plus",
+      vec![
+        first.clone(),
+        call(
+          "Times",
+          vec![step, call("Plus", vec![Expr::Integer(-1), var.clone()])],
+        ),
+      ],
+    ))
+  };
+  if items.len() == 2 && !items.iter().any(|i| matches!(i, Expr::List(_))) {
+    let step = call(
+      "Plus",
+      vec![
+        items[1].clone(),
+        call("Times", vec![Expr::Integer(-1), items[0].clone()]),
+      ],
+    );
+    return linear(&items[0], step);
+  }
 
   // Convert items to rational numbers (as i128 numerator/denominator pairs)
-  let vals: Vec<(i128, i128)> = items
+  let Some(vals) = items
     .iter()
     .map(expr_to_rational)
-    .collect::<Option<Vec<_>>>()
-    .ok_or_else(|| {
-      InterpreterError::EvaluationError(
-        "FindSequenceFunction: could not convert all elements to numbers"
-          .into(),
-      )
-    })?;
+    .collect::<Option<Vec<(i128, i128)>>>()
+  else {
+    return Ok(unevaluated_call());
+  };
 
-  let _n = vals.len();
-  let var = Expr::Identifier(var_name.clone());
+  if vals.len() == 3 {
+    let d = rat_sub(vals[1], vals[0]);
+    if rat_sub(vals[2], vals[1]) == d {
+      return linear(&items[0], rational_to_expr(d.0, d.1));
+    }
+  }
 
   // Try factorial: a(n) = n!
   if try_factorial(&vals) {
     return Ok(call1("Factorial", var));
   }
 
-  // Try exponential: a(n) = base^n
-  if let Some(base) = try_exponential(&vals) {
-    return Ok(pow(rational_to_expr(base.0, base.1), var));
+  // A geometric sequence continues as `a1 r^(n - 1)`; from four terms on,
+  // a negative ratio's sign is split off as `(-1)^n`.
+  if let Some(ratio) = try_exponential(&vals) {
+    let n_minus_1 = call("Plus", vec![Expr::Integer(-1), var.clone()]);
+    let term = if ratio.0 < 0 && vals.len() >= 4 {
+      call(
+        "Times",
+        vec![
+          Expr::Integer(-1),
+          items[0].clone(),
+          pow(Expr::Integer(-1), var),
+          pow(rational_to_expr(-ratio.0, ratio.1), n_minus_1),
+        ],
+      )
+    } else {
+      call(
+        "Times",
+        vec![
+          items[0].clone(),
+          pow(rational_to_expr(ratio.0, ratio.1), n_minus_1),
+        ],
+      )
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&term);
   }
 
   // Try polynomial via finite differences
@@ -17369,10 +17447,7 @@ fn find_sequence_function(
   }
 
   // If nothing works, return unevaluated
-  Ok(call(
-    "FindSequenceFunction",
-    vec![data_expr.clone(), var_expr.clone()],
-  ))
+  Ok(unevaluated_call())
 }
 
 /// Convert a rational (n, d) back to an Expr.
@@ -17541,8 +17616,7 @@ fn try_factorial(vals: &[(i128, i128)]) -> bool {
   true
 }
 
-/// Check if the sequence is base^n (starting from n=1).
-/// Returns the base if successful.
+/// The common ratio of a geometric sequence (other than 1), if it is one.
 fn try_exponential(vals: &[(i128, i128)]) -> Option<(i128, i128)> {
   if vals.len() < 2 {
     return None;
@@ -17560,9 +17634,7 @@ fn try_exponential(vals: &[(i128, i128)]) -> Option<(i128, i128)> {
       return None;
     }
   }
-  // vals[0] = base^1 = base, vals[1] = base^2, so base = vals[0]
-  // But we need to verify vals[0] == ratio (since a(1) = base^1 = base)
-  if vals[0] == ratio { Some(ratio) } else { None }
+  Some(ratio)
 }
 
 /// Try to fit a polynomial using finite differences method.
@@ -17591,6 +17663,12 @@ fn try_polynomial(vals: &[(i128, i128)], var_name: &str) -> Option<Expr> {
   let mut degree = diffs.len() - 1;
   while degree > 0 && diffs[degree] == (0, 1) {
     degree -= 1;
+  }
+  // A polynomial is only believed when one more term confirms it: three
+  // terms do not make a quadratic (`{1, 4, 9}`), nor four alternating ones
+  // a cubic.
+  if degree + 2 > n {
+    return None;
   }
 
   // Verify: all differences of order > degree should be zero

@@ -18968,6 +18968,78 @@ mod find_instance {
 mod find_sequence_function {
   use super::*;
 
+  // wolframscript-verified forms of short and geometric sequences.
+  #[test]
+  fn linear_and_geometric_forms() {
+    for (data, expected) in [
+      ("{3, 1}", "3 - 2*(-1 + n)"),
+      ("{2, 4, 6}", "2 + 2*(-1 + n)"),
+      ("{1/2, 3/2, 5/2}", "-1/2 + n"),
+      ("{5, 5, 5}", "5"),
+      ("{3, 1, -1, -3}", "5 - 2*n"),
+      ("{x, y}", "x + (-1 + n)*(-x + y)"),
+      ("{1, 2, 4, 8}", "2^(-1 + n)"),
+      ("{2, 6, 18, 54}", "2*3^(-1 + n)"),
+      ("{1, 3, 9}", "3^(-1 + n)"),
+      ("{2, -6, 18}", "2*(-3)^(-1 + n)"),
+      ("{1, -2, 4, -8}", "-((-1)^n*2^(-1 + n))"),
+      ("{3, -3, 3, -3}", "-3*(-1)^n"),
+      ("{-2, 4, -8, 16}", "(-2)^n"),
+    ] {
+      assert_eq!(
+        interpret(&format!("FindSequenceFunction[{data}, n]")).unwrap(),
+        expected,
+        "{data}"
+      );
+    }
+    assert_eq!(
+      interpret("FindSequenceFunction[{1, 3}]").unwrap(),
+      "1 + 2*(-1 + #1) & "
+    );
+  }
+
+  // Too few terms for the polynomial, or terms that are not exact numbers:
+  // the call stays unevaluated.
+  #[test]
+  fn unfound_sequences_stay_unevaluated() {
+    for code in [
+      "FindSequenceFunction[{1, 4, 9}, n]",
+      "FindSequenceFunction[{x, y, z}]",
+      "FindSequenceFunction[{1.5, 2.5, 3.5}]",
+      "FindSequenceFunction[{1}]",
+      "FindSequenceFunction[{}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), code);
+    }
+  }
+
+  // A value for the variable gives the term there; anything but a list of
+  // terms is FindSequenceFunction::list.
+  #[test]
+  fn value_argument_and_non_list_data() {
+    assert_eq!(
+      interpret("FindSequenceFunction[{1, 2, 3}, 10^20]").unwrap(),
+      "100000000000000000000"
+    );
+    assert_eq!(
+      interpret("FindSequenceFunction[{x, y}, 3]").unwrap(),
+      "x + 2*(-x + y)"
+    );
+    for (code, shown) in [
+      ("FindSequenceFunction[x, y]", "FindSequenceFunction[x, y]"),
+      ("FindSequenceFunction[1/2]", "FindSequenceFunction[1/2]"),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, shown);
+      assert_eq!(
+        result.warnings,
+        vec![format!(
+          "FindSequenceFunction::list: List expected at position 1 in {shown}."
+        )]
+      );
+    }
+  }
+
   #[test]
   fn linear_sequence() {
     assert_eq!(
