@@ -54699,6 +54699,23 @@ pub(crate) fn base_style_pushed_args(
 /// no `BaseStyle`.
 pub(crate) fn frame_base_styled_args(args: &[Expr]) -> Option<Vec<Expr>> {
   let (content, opts) = args.split_first()?;
+  let (directives, rest) = split_base_style(opts)?;
+  let content = if directives.is_empty() {
+    content.clone()
+  } else {
+    let mut styled = vec![content.clone()];
+    styled.extend(directives);
+    call("Style", styled)
+  };
+  Some(std::iter::once(content).chain(rest).collect())
+}
+
+/// The directives of the `BaseStyle -> directives` option among `opts`
+/// (a single directive or a list of them) and the other options. `None`
+/// when there is no `BaseStyle`.
+pub(crate) fn split_base_style(
+  opts: &[Expr],
+) -> Option<(Vec<Expr>, Vec<Expr>)> {
   let base = opts
     .iter()
     .filter_map(option_kv)
@@ -54708,23 +54725,25 @@ pub(crate) fn frame_base_styled_args(args: &[Expr]) -> Option<Vec<Expr>> {
     Expr::List(items) => items.to_vec(),
     single => vec![single.clone()],
   };
-  let content = if directives.is_empty() {
-    content.clone()
-  } else {
-    let mut styled = vec![content.clone()];
-    styled.extend(directives);
-    call("Style", styled)
-  };
-  Some(
-    std::iter::once(content)
-      .chain(
-        opts
-          .iter()
-          .filter(|a| !matches!(option_kv(a), Some(("BaseStyle", _))))
-          .cloned(),
-      )
-      .collect(),
-  )
+  let rest = opts
+    .iter()
+    .filter(|a| !matches!(option_kv(a), Some(("BaseStyle", _))))
+    .cloned()
+    .collect();
+  Some((directives, rest))
+}
+
+/// The picture `svg` of a `Pane[content, opts…]` drawn over the
+/// `Background` its `BaseStyle` sets: the color fills the whole pane box
+/// (all of a fixed `ImageSize`), not just the area of the content in it.
+pub(crate) fn with_pane_base_style_background(
+  svg: String,
+  opts: &[Expr],
+) -> String {
+  match split_base_style(opts) {
+    Some((directives, _)) => with_grid_background(svg, &directives),
+    None => svg,
+  }
 }
 
 /// Where an explicit `Alignment -> h | {h, v}` option among `opts` places
@@ -57669,9 +57688,10 @@ pub(crate) fn fit_grid_to_pane_width(
   changed.then_some(current)
 }
 
-/// Paint a `Grid`'s uniform `Background -> color` behind an already
-/// composed picture. The picture compositor lays out the cells but has no
-/// notion of the grid's own background.
+/// Paint the `Background -> color` among `options` (a `Grid`'s uniform
+/// background, or one a `BaseStyle` sets) behind an already composed
+/// picture. The picture compositor lays out the cells but has no notion of
+/// the grid's own background.
 pub(crate) fn with_grid_background(svg: String, options: &[Expr]) -> String {
   let color = options.iter().find_map(|o| match o {
     Expr::Rule {
