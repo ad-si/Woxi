@@ -14596,7 +14596,19 @@ fn collect_3d_primitives_styled(
             {
               let radii = control_radii(inner);
               match bspline_curve_samples(inner, radii.as_deref()) {
-                Some((pts, rs)) => (Some(pts), rs),
+                Some((pts, rs)) => (Some(vec![pts]), rs),
+                None => (None, None),
+              }
+            }
+            // `Tube[BezierCurve[…], r]` likewise follows the composite
+            // Bezier curve, a radius per control point riding along as one
+            // more coordinate of the same Bezier basis.
+            Expr::FunctionCall { name, args: inner }
+              if name == "BezierCurve" && !inner.is_empty() =>
+            {
+              let radii = control_radii(inner);
+              match bezier_curve_samples(inner, radii.as_deref()) {
+                Some((curves, rs)) => (Some(curves), rs),
                 None => (None, None),
               }
             }
@@ -14613,7 +14625,7 @@ fn collect_3d_primitives_styled(
           let curve = evaluate_expr_to_expr(&curve).unwrap_or(curve);
           let from_spline = spline.is_some();
           let curves: Vec<Vec<Point3D>> = match spline {
-            Some(pts) => vec![pts],
+            Some(curves) => curves,
             None => match parse_point3d_list(&curve) {
               Some(pts) => vec![pts],
               None => match &curve {
@@ -14730,11 +14742,12 @@ fn collect_3d_primitives_styled(
                   TubeCaps::Round
                 }
               };
+              let run = &pts[from..=to];
               let tris = tessellate_tube(
-                &pts[from..=to],
+                run,
                 &radii[from..=to],
                 (end_cap(from), end_cap(to)),
-                detail,
+                straight_tube_detail(detail, run, &radii[from..=to]),
               );
               if let Some(colors) = &colors {
                 for (color, band) in
@@ -15408,6 +15421,56 @@ fn bspline_curve_samples(
     .collect();
   let rs = radii.map(|_| sampled.iter().map(|p| p[3]).collect());
   Some((pts, rs))
+}
+
+/// The polylines a `BezierCurve[curve | {curve1, …}, opts…]` stands for
+/// (composite Bezier curves of the `SplineDegree` the options give, cubic
+/// by default), with one scalar per control point (a `Tube`'s radii)
+/// carried through the same Bezier basis as a fourth coordinate. The
+/// scalars only apply to a single curve with exactly one per control
+/// point; otherwise they are dropped. `None` when no curve has at least
+/// two 3-D points.
+fn bezier_curve_samples(
+  args: &[Expr],
+  radii: Option<&[f64]>,
+) -> Option<(Vec<Vec<Point3D>>, Option<Vec<f64>>)> {
+  let pts_expr =
+    evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+  let lists = crate::functions::graphics::bezier_curve_lists(
+    &pts_expr,
+    parse_point3d_list,
+  );
+  let lists: Vec<Vec<Point3D>> =
+    lists.into_iter().filter(|pts| pts.len() >= 2).collect();
+  if lists.is_empty() {
+    return None;
+  }
+  let radii = radii.filter(|rs| lists.len() == 1 && rs.len() == lists[0].len());
+  let mut sampled_radii = None;
+  let curves = lists
+    .iter()
+    .map(|control| {
+      let degree = crate::functions::graphics::spline_degree_from_args(
+        &args[1..],
+        control.len(),
+      );
+      let coords: Vec<[f64; 4]> = control
+        .iter()
+        .enumerate()
+        .map(|(i, p)| [p.x, p.y, p.z, radii.map_or(0.0, |rs| rs[i])])
+        .collect();
+      let sampled =
+        crate::functions::graphics::sample_composite_bezier_n(&coords, degree);
+      if radii.is_some() {
+        sampled_radii = Some(sampled.iter().map(|p| p[3]).collect());
+      }
+      sampled
+        .into_iter()
+        .map(|[x, y, z, _]| Point3D { x, y, z })
+        .collect()
+    })
+    .collect();
+  Some((curves, sampled_radii))
 }
 
 /// Tessellate a B-spline surface from its control-point grid by sampling
@@ -17471,6 +17534,50 @@ fn tube_detail(tube_count: usize) -> TubeDetail {
   }
 }
 
+/// The tessellation of one run of a `Tube` with points `run` and radii
+/// `radii`. A straight run of constant radius is a cylinder, so in full
+/// detail it is cut into as many facets as a lone `Cylinder`
+/// (`CYLINDER_SIDES`). Both
+/// seed their facet frames from the axis alike, so a straight tube and a
+/// coaxial cylinder then share their facet angles and nest without poking
+/// through each other. Regression: a 24-facet open tube of radius 0.2
+/// sheathing a 48-facet cylinder of radius 0.199 (a glass holding its water)
+/// had its facets' middles at `0.2 cos(7.5°) ≈ 0.198`, inside the
+/// cylinder, which showed through the glass in stripes.
+fn straight_tube_detail(
+  detail: TubeDetail,
+  run: &[Point3D],
+  radii: &[f64],
+) -> TubeDetail {
+  if detail.sides >= CYLINDER_SIDES
+    || detail.rings < MAX_SIDE_SUBDIVISIONS
+    || radii.windows(2).any(|w| w[0] != w[1])
+  {
+    return detail;
+  }
+  let dir = |a: &Point3D, b: &Point3D| [b.x - a.x, b.y - a.y, b.z - a.z];
+  let Some(first) = run
+    .windows(2)
+    .map(|w| dir(&w[0], &w[1]))
+    .find(|d| v_len(*d) > 0.0)
+  else {
+    return detail;
+  };
+  let straight = run.windows(2).all(|w| {
+    let d = dir(&w[0], &w[1]);
+    v_dot(first, d) >= 0.0
+      && v_len(v_cross(first, d)) <= 1e-9 * v_len(first) * v_len(d)
+  });
+  if straight {
+    TubeDetail {
+      sides: CYLINDER_SIDES,
+      ..detail
+    }
+  } else {
+    detail
+  }
+}
+
 /// Tessellate a cylinder along its axis, flat disks closing both ends: a
 /// `Cylinder` is a solid region, so `CapForm` (which styles the ends of
 /// lines and tubes) never opens it. A flat cylinder (its two ends nearly coincident) is how a Demonstration
@@ -17796,11 +17903,14 @@ fn tessellate_tube(
     .collect();
 
   // Seed a normal perpendicular to the first tangent, then transport it.
+  // The seed is the one `tessellate_cylinder` uses, so a straight tube's
+  // facets line up with those of a coaxial `Cylinder` (see
+  // `straight_tube_detail`).
   let t0 = tangents[0];
   let seed = if t0.2.abs() < 0.9 {
     (0.0, 0.0, 1.0)
   } else {
-    (1.0, 0.0, 0.0)
+    (0.0, 1.0, 0.0)
   };
   let mut normal = unit(cross(t0, seed)).unwrap_or((1.0, 0.0, 0.0));
   // Carry the normal from one vertex tangent to the next by the rotation
@@ -36049,5 +36159,76 @@ mod tube_tessellation_tests {
         }
       }
     }
+  }
+  /// A straight tube of constant radius is faceted like a `Cylinder` on the
+  /// same axis: the same number of facets at the same angles, so a cylinder
+  /// just inside the tube stays inside its facets. Regression: a 24-facet
+  /// tube of radius 0.2 around a 48-facet cylinder of radius 0.199 had its
+  /// facet middles inside the cylinder, which showed through in stripes.
+  #[test]
+  fn straight_tube_shares_its_facets_with_a_coaxial_cylinder() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    // The angles around the z axis of the rim vertices (not the centers of
+    // a cylinder's end disks).
+    let angles = |tris: &[(Point3D, Point3D, Point3D)]| {
+      let mut out: Vec<f64> = tris
+        .iter()
+        .flat_map(|&(u, v, w)| [u, v, w])
+        .filter(|q| q.x.hypot(q.y) > 0.1)
+        .map(|q| q.y.atan2(q.x).rem_euclid(std::f64::consts::TAU))
+        .collect();
+      out.sort_by(f64::total_cmp);
+      out.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+      out
+    };
+    for axis in [p(0., 0., 1.), p(0.3, 0.2, 1.)] {
+      // Seen down the axis: rotate it onto z so the angles can be compared.
+      let len = (axis.x * axis.x + axis.y * axis.y + axis.z * axis.z).sqrt();
+      let run = [p(0., 0., 0.), axis];
+      let radii = [0.2, 0.2];
+      let detail = straight_tube_detail(tube_detail(1), &run, &radii);
+      assert_eq!(detail.sides, CYLINDER_SIDES);
+      let tube =
+        tessellate_tube(&run, &radii, (TubeCaps::Open, TubeCaps::Open), detail);
+      let cylinder =
+        tessellate_cylinder(&run[0], &run[1], 0.199, 4, CYLINDER_SIDES);
+      // Express both in a frame whose z axis is the tube's axis.
+      let w = [axis.x / len, axis.y / len, axis.z / len];
+      let u = {
+        let c = v_cross(w, [0.0, 0.0, 1.0]);
+        let c = if v_len(c) < 1e-9 { [1.0, 0.0, 0.0] } else { c };
+        let l = v_len(c);
+        [c[0] / l, c[1] / l, c[2] / l]
+      };
+      let v = v_cross(w, u);
+      let local = |tris: Vec<(Point3D, Point3D, Point3D)>| {
+        let f = |q: Point3D| {
+          let r = [q.x, q.y, q.z];
+          p(v_dot(r, u), v_dot(r, v), v_dot(r, w))
+        };
+        tris
+          .into_iter()
+          .map(|(a, b, c)| (f(a), f(b), f(c)))
+          .collect::<Vec<_>>()
+      };
+      let tube_angles = angles(&local(tube));
+      let cylinder_angles = angles(&local(cylinder));
+      assert_eq!(tube_angles.len(), CYLINDER_SIDES);
+      assert_eq!(tube_angles.len(), cylinder_angles.len());
+      for (a, b) in tube_angles.iter().zip(&cylinder_angles) {
+        assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+      }
+    }
+    // A bent run, or one whose radius changes, keeps the tube's own detail.
+    let bent = [p(0., 0., 0.), p(0., 0., 1.), p(1., 0., 1.)];
+    assert_eq!(
+      straight_tube_detail(tube_detail(1), &bent, &[0.2; 3]).sides,
+      24
+    );
+    let flared = [p(0., 0., 0.), p(0., 0., 1.)];
+    assert_eq!(
+      straight_tube_detail(tube_detail(1), &flared, &[0.2, 0.1]).sides,
+      24
+    );
   }
 }

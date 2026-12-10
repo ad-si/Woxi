@@ -15246,6 +15246,40 @@ mod plot3d {
       );
     }
 
+    // Regression: `Tube[BezierCurve[…], r]` drew nothing. A tube runs along
+    // the Bezier curve; one between two control points is a straight tube.
+    #[test]
+    fn graphics3d_tube_along_bezier_curve() {
+      assert_eq!(
+        export_svg(
+          "Graphics3D[Tube[BezierCurve[{{0, 0, 0}, {0, 0, 2}}], 0.2]]"
+        ),
+        export_svg("Graphics3D[Tube[{{0, 0, 0}, {0, 0, 2}}, 0.2]]")
+      );
+      let curved = export_svg(
+        "Graphics3D[Tube[BezierCurve[{{0, 0, 0}, {1, 0, 1}, {2, 0, 0}, \
+        {3, 0, 1}}], 0.1]]",
+      );
+      assert!(curved.contains("<polygon"));
+    }
+
+    // A radius per Bezier control point is carried through the curve's own
+    // (cubic, by default) basis: radii {0.001, 0.4, 0.4, 0.001} swell the
+    // tube to (0.001 + 3 0.4 + 3 0.4 + 0.001) / 8 ≈ 0.3 at its middle, not
+    // the full 0.4 a straight-line interpolation between them would reach.
+    #[test]
+    fn graphics3d_tube_bezier_radii_follow_the_bezier_basis() {
+      let tube = front_width(
+        "Tube[BezierCurve[{{0, 0, 0}, {0, 0, 2/3}, {0, 0, 4/3}, {0, 0, 2}}], \
+        {0.001, 0.4, 0.4, 0.001}]",
+      );
+      let expected =
+        front_width("Cylinder[{{0, 0, 0.9}, {0, 0, 1.1}}, 0.30025]");
+      let full = front_width("Cylinder[{{0, 0, 0.9}, {0, 0, 1.1}}, 0.4]");
+      assert!((tube - expected).abs() < 1.5, "{tube} vs {expected}");
+      assert!(full - tube > 10.0, "{tube} vs {full}");
+    }
+
     // Regression: a radius list on `Cylinder`/`Cone` fell back to radius 1.
     // Each axis of a collection takes its own radius from the list.
     #[test]
