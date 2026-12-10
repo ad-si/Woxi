@@ -4265,6 +4265,60 @@ mod graphics {
       ));
     }
 
+    /// A zero-length dash is a one-pixel dot, but a zero-length gap is no
+    /// gap at all: complementary patterns overlaid on one line
+    /// (`{a, b, 0, 0}` and `{0, a, b, 0}`) join into a two-colored line
+    /// rather than leaving a blank pixel at each zero gap.
+    #[test]
+    fn dashing_zero_gap_stays_zero() {
+      let svg = export_svg(
+        "Graphics[{Dashing[{0.05, 0.05, 0, 0}], Line[{{0, 0}, {1, 0}}], \
+         Dashing[{0, 0.05, 0.05, 0}], Line[{{0, 1}, {1, 1}}]}, \
+         ImageSize -> 400]",
+      );
+      assert!(
+        svg.contains("stroke-dasharray=\"20.0,20.0,1.0,0.0\""),
+        "{svg}"
+      );
+      assert!(
+        svg.contains("stroke-dasharray=\"1.0,20.0,20.0,0.0\""),
+        "{svg}"
+      );
+    }
+
+    /// SVG repeats an odd-length dash array, swapping dash and gap roles,
+    /// so a list holding a zero is written out twice to keep each zero
+    /// dash a dot and each zero gap empty.
+    #[test]
+    fn dashing_odd_length_with_zero_keeps_roles() {
+      let svg = export_svg(
+        "Graphics[{Dashing[{0, 0.05, 0}], Line[{{0, 0}, {1, 0}}]}, \
+         ImageSize -> 400]",
+      );
+      assert!(
+        svg.contains("stroke-dasharray=\"1.0,20.0,1.0,0.0,20.0,0.0\""),
+        "{svg}"
+      );
+      // Without a zero, the roles do not matter and the list stays as is.
+      let plain = export_svg(
+        "Graphics[{Dashing[{0.05}], Line[{{0, 0}, {1, 0}}]}, ImageSize -> 400]",
+      );
+      assert!(plain.contains("stroke-dasharray=\"20.0\""), "{plain}");
+    }
+
+    /// `Graphics3D` lines follow the same zero-dash/zero-gap rule.
+    #[test]
+    fn graphics3d_dashing_zero_gap_stays_zero() {
+      let svg = export_svg(
+        "Graphics3D[{Dashing[{0.05, 0.05, 0, 0}], \
+         Line[{{-5,0,0},{5,0,0}}]}, Boxed -> False]",
+      );
+      assert!(
+        svg.contains("stroke-dasharray=\"18.0,18.0,1.0,0.0\""),
+        "{svg}"
+      );
+    }
+
     #[test]
     fn dot_dashed_shorthand() {
       insta::assert_snapshot!(export_svg(

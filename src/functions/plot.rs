@@ -17793,12 +17793,16 @@ where
           // a fraction of the plot width (see `dash_len`).
           let scale = RESOLUTION_SCALE as f64;
           let width = chart.plotting_area().dim_in_pixel().0 as f64;
-          let len = |d: f64| dash_len(d, width, scale).round().max(1.0) as u32;
+          // A zero dash is a one-pixel dot, a zero gap no gap at all (see
+          // `graphics::dash_array_px`).
+          let len = |d: f64, min: f64| {
+            dash_len(d, width, scale).round().max(min) as u32
+          };
           chart.draw_series(std::iter::once(
             plotters::element::DashedPathElement::new(
               stem,
-              len(dash),
-              len(gap),
+              len(dash, 1.0),
+              len(gap, 0.0),
               style,
             ),
           ))
