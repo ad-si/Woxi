@@ -4146,7 +4146,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           mesh_shading = evaluate_expr_to_expr(replacement).ok();
         }
         Expr::Identifier(name) if name == "RegionFunction" => {
-          region_function = Some((**replacement).clone());
+          region_function =
+            crate::functions::field_plot::region_function_option(
+              (**replacement).clone(),
+            );
         }
         Expr::Identifier(name) if name == "Filling" => {
           filling = match replacement.as_ref() {
@@ -27592,10 +27595,10 @@ fn contour3d_render(
           }
         }
         Expr::Identifier(name) if name == "RegionFunction" => {
-          region_function = match replacement.as_ref() {
-            Expr::Identifier(n) if n == "Automatic" || n == "None" => None,
-            other => Some(other.clone()),
-          };
+          region_function =
+            crate::functions::field_plot::region_function_option(
+              replacement.as_ref().clone(),
+            );
         }
         Expr::Identifier(name) if name == "BoundaryStyle" => {
           let value = evaluate_expr_to_expr(replacement)
@@ -29730,7 +29733,7 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
         Expr::Identifier(name) if name == "RegionFunction" => {
-          region_fn = Some(
+          region_fn = crate::functions::field_plot::region_function_option(
             evaluate_expr_to_expr(replacement)
               .unwrap_or_else(|_| replacement.as_ref().clone()),
           );
@@ -31168,7 +31171,7 @@ fn parametric_plot3d_curve_ast(
       && name == "RegionFunction"
     {
       // A plot option, applied to the samples below rather than forwarded.
-      region_fn = Some(
+      region_fn = crate::functions::field_plot::region_function_option(
         evaluate_expr_to_expr(replacement)
           .unwrap_or_else(|_| replacement.as_ref().clone()),
       );
@@ -33059,7 +33062,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           boundary_style = parse_surface_boundary_style(replacement);
         }
         Expr::Identifier(name) if name == "RegionFunction" => {
-          region_fn = Some(
+          region_fn = crate::functions::field_plot::region_function_option(
             evaluate_expr_to_expr(replacement)
               .unwrap_or_else(|_| replacement.as_ref().clone()),
           );

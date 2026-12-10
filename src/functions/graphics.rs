@@ -26197,6 +26197,37 @@ fn stack_box_lines_centered(lines: &[BoxLayout]) -> BoxLayout {
   }
 }
 
+/// Whether a box is the string of a plain number literal (`"12"`, `"2.5"`).
+fn is_number_token(item: &Expr) -> bool {
+  matches!(item, Expr::String(s)
+    if s.chars().any(|c| c.is_ascii_digit())
+      && s.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// The small gray `×` the front end shows between two numbers multiplied
+/// side by side (its `AutoMultiplicationSymbol`).
+fn auto_multiplication_symbol(font_size: f64) -> BoxLayout {
+  let symbol = Expr::FunctionCall {
+    name: "StyleBox".to_string(),
+    args: vec![
+      Expr::String("\u{00D7}".to_string()),
+      Expr::Rule {
+        pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+        replacement: Box::new(Expr::Real(font_size * 0.7)),
+      },
+      Expr::Rule {
+        pattern: Box::new(Expr::Identifier("FontColor".to_string())),
+        replacement: Box::new(Expr::FunctionCall {
+          name: "GrayLevel".to_string(),
+          args: vec![Expr::Real(0.6)].into(),
+        }),
+      },
+    ]
+    .into(),
+  };
+  layout_box(&symbol, font_size)
+}
+
 pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
   if let Some(plain_box) = script_template_box(expr) {
     return layout_box(&plain_box, font_size);
@@ -26358,6 +26389,18 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
         let mut children: Vec<BoxLayout> =
           items.iter().map(|e| layout_box(e, font_size)).collect();
+        // The front end's automatic multiplication symbol: a product of two
+        // numbers written side by side (`RowBox[{"12", " ", "4"}]`, as
+        // `HoldForm[12*4]` boxes) shows a small gray `×` between them, so it
+        // does not read as the single number `124`.
+        for i in 1..items.len().saturating_sub(1) {
+          if matches!(&items[i], Expr::String(s) if s == " " || s == "\u{2009}")
+            && is_number_token(&items[i - 1])
+            && is_number_token(&items[i + 1])
+          {
+            children[i] = auto_multiplication_symbol(font_size);
+          }
+        }
 
         // Stretchy delimiters: a matching pair of delimiters in the row grows
         // to enclose the content between them — the brackets of a matrix or
@@ -39371,7 +39414,7 @@ pub fn grid_ast_styled(
   style: &GridStyle,
 ) -> Result<Expr, InterpreterError> {
   let svg = grid_svg_styled_internal(args, &[], false, style)?;
-  Ok(crate::graphics_result(svg))
+  Ok(crate::graphics_result(faded_grid_svg(svg, style)))
 }
 
 /// Render a grid enclosed with large parentheses (for MatrixForm).
@@ -39385,7 +39428,15 @@ pub fn grid_ast_styled_with_parens(
   style: &GridStyle,
 ) -> Result<Expr, InterpreterError> {
   let svg = grid_svg_styled_internal(args, &[], true, style)?;
-  Ok(crate::graphics_result(svg))
+  Ok(crate::graphics_result(faded_grid_svg(svg, style)))
+}
+
+/// A styled grid's drawing faded to the `Opacity[a]` of its style.
+fn faded_grid_svg(svg: String, style: &GridStyle) -> String {
+  match style.opacity.filter(|a| *a < 1.0) {
+    Some(a) => fade_svg_content(&svg, a).unwrap_or(svg),
+    None => svg,
+  }
 }
 
 /// Render a grid and return the raw SVG string.
@@ -39530,6 +39581,8 @@ pub struct GridStyle {
   /// The font family a `FontFamily -> "…"` directive asks for.
   pub font_family: Option<String>,
   pub(crate) color: Option<Color>,
+  /// The opacity an `Opacity[a]` directive fades the whole grid to.
+  pub opacity: Option<f64>,
   /// Whether a named style set in a proportional text face (`"Label"`)
   /// styles the grid, so its cells are measured in that face like those of
   /// a `Text[…]` display rather than at the fixed advance of output text.
@@ -39958,6 +40011,8 @@ pub(crate) struct CellTextStyle<'a> {
   /// The font family a `FontFamily -> "…"` directive asks for.
   pub font_family: Option<String>,
   pub color: Option<Color>,
+  /// The opacity an `Opacity[a]` directive fades the text to.
+  pub opacity: Option<f64>,
   /// Set by an `Invisible[…]` wrapper: the cell is laid out but not painted.
   pub hidden: bool,
   /// `Underlined`, `Struckthrough`, `FontVariations` decorations.
@@ -39990,6 +40045,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
     let mut fst = "normal";
     let mut ff: Option<String> = None;
     let mut color: Option<Color> = None;
+    let mut opacity: Option<f64> = None;
     let mut decoration = TextDecoration::default();
     let mut background: Option<Color> = None;
     // A named style ("Label", "Section", …) is the base the explicit
@@ -40073,6 +40129,13 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
             _ => {}
           }
         }
+        // `Opacity[a]` fades the text; `Opacity[a, color]` also colors it.
+        d if style_directive_opacity(d).is_some() => {
+          opacity = style_directive_opacity(d);
+          if let Some(c) = style_directive_opacity_color(d) {
+            color = Some(c);
+          }
+        }
         _ => {
           if let Some(c) = parse_color(directive) {
             color = Some(c);
@@ -40087,6 +40150,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
       font_style: fst,
       font_family: ff,
       color,
+      opacity,
       hidden: invisible,
       decoration,
       background,
@@ -40112,6 +40176,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
         },
         font_family: inner.font_family.or(outer.font_family),
         color: inner.color.or(outer.color),
+        opacity: inner.opacity.or(outer.opacity),
         hidden: inner.hidden || outer.hidden,
         decoration: inner.decoration.or(outer.decoration),
         background: inner.background.or(outer.background),
@@ -40126,6 +40191,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
     font_style: "normal",
     font_family: None,
     color: None,
+    opacity: None,
     hidden: false,
     decoration: TextDecoration::default(),
     background: None,
@@ -40187,6 +40253,12 @@ pub fn parse_grid_style(directives: &[Expr]) -> GridStyle {
             }
             _ => {}
           }
+        }
+      }
+      d if style_directive_opacity(d).is_some() => {
+        gs.opacity = style_directive_opacity(d);
+        if let Some(c) = style_directive_opacity_color(d) {
+          gs.color = Some(c);
         }
       }
       _ => {
@@ -40825,14 +40897,55 @@ fn restyle_innermost(outer: &Expr, inner: &Expr, replacement: &Expr) -> Expr {
 /// The same SVG with everything inside its root element made transparent,
 /// so it keeps its footprint but paints nothing (`Invisible[graphic]`).
 pub(crate) fn hide_svg_content(svg: &str) -> Option<String> {
+  fade_svg_content(svg, 0.0)
+}
+
+/// The same SVG with everything inside its root element drawn at
+/// `opacity` (`Style[Grid[…], Opacity[a]]` fades the whole table, its
+/// frame and dividers as well as its text).
+pub(crate) fn fade_svg_content(svg: &str, opacity: f64) -> Option<String> {
   let open_end = svg.find('>')? + 1;
   let close = svg.rfind("</svg>")?;
   Some(format!(
-    "{}<g opacity=\"0\">{}</g>{}",
+    "{}<g opacity=\"{opacity}\">{}</g>{}",
     &svg[..open_end],
     &svg[open_end..close],
     &svg[close..]
   ))
+}
+
+/// The ` opacity="a"` attribute of a text faded by `Opacity[a]` (nothing
+/// when fully opaque).
+fn text_opacity_attr(opacity: Option<f64>) -> String {
+  opacity
+    .filter(|a| *a < 1.0)
+    .map_or_else(String::new, |a| format!(" opacity=\"{a}\""))
+}
+
+/// The opacity an `Opacity[a]` (or `Opacity[a, color]`) style directive
+/// sets, clamped to `0..=1`; `None` for any other directive.
+fn style_directive_opacity(directive: &Expr) -> Option<f64> {
+  match directive {
+    Expr::FunctionCall { name, args }
+      if name == "Opacity" && !args.is_empty() =>
+    {
+      expr_to_f64(&args[0]).map(|a| a.clamp(0.0, 1.0))
+    }
+    _ => None,
+  }
+}
+
+/// The color an `Opacity[a, color]` style directive sets along with the
+/// opacity.
+fn style_directive_opacity_color(directive: &Expr) -> Option<Color> {
+  match directive {
+    Expr::FunctionCall { name, args }
+      if name == "Opacity" && args.len() >= 2 =>
+    {
+      parse_color(&args[1])
+    }
+    _ => None,
+  }
 }
 
 /// A grid cell holding a quotient — `TableForm[{{1/2, a/b}}]` — typeset
@@ -42055,6 +42168,7 @@ fn grid_base_style(opts: &[Expr], outer: &GridStyle) -> GridStyle {
       gs.font_size = base.font_size.or(gs.font_size);
       gs.font_family = base.font_family.or(gs.font_family);
       gs.color = base.color.or(gs.color);
+      gs.opacity = base.opacity.or(gs.opacity);
       gs.text_face |= base.text_face;
     }
   }
@@ -45164,6 +45278,7 @@ fn grid_svg_styled_internal_reporting(
           font_style: cell_fst,
           font_family: cell_ff,
           color: cell_color,
+          opacity: cell_opacity,
           hidden: cell_hidden,
           decoration: cell_decoration,
           background: cell_background,
@@ -45358,9 +45473,9 @@ fn grid_svg_styled_internal_reporting(
           ff = svg_escape(ff),
           deco_attr = cell_decoration.svg_attrs(),
           hidden_attr = if cell_hidden {
-            " fill-opacity=\"0\""
+            " fill-opacity=\"0\"".to_string()
           } else {
-            ""
+            text_opacity_attr(cell_opacity)
           },
         );
         if let Some(href) = link_href {
@@ -54582,7 +54697,11 @@ fn column_layout_svg(
             },
             // Spans inside the run carry their own `Style` colors; the
             // opacity (inherited by them) is what keeps those unpainted too.
-            hidden_attr = if style.hidden { " fill-opacity=\"0\"" } else { "" },
+            hidden_attr = if style.hidden {
+              " fill-opacity=\"0\"".to_string()
+            } else {
+              text_opacity_attr(style.opacity)
+            },
             content = style.decoration.markup(line),
           ));
         }

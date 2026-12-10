@@ -8620,10 +8620,19 @@ fn tf_big_operator(glyph: &str, args: &[Expr]) -> Expr {
   tf_row(items)
 }
 
+/// The differential `d` of an integral or total derivative: the
+/// `\[DifferentialD]` character in the boxes, drawn (as Wolfram's
+/// TraditionalForm shows it) as a plain letter d.
+fn tf_differential_d() -> &'static str {
+  if TF_BOX_TEXT.get() { "\u{2146}" } else { "d" }
+}
+
 /// Render `Integrate[body, {x, a, b}, …]` with ∫ operators and ⅆx factors.
+/// The differentials close the integrals from the inside out:
+/// `Integrate[f, {x, …}, {y, …}]` is `∫∫ f ⅆy ⅆx`.
 fn tf_integrate(args: &[Expr]) -> Expr {
   let mut ops: Vec<Expr> = Vec::new();
-  let mut diffs: Vec<Expr> = Vec::new();
+  let mut diffs: Vec<Vec<Expr>> = Vec::new();
   for spec in &args[1..] {
     match spec {
       // An integral over a region, `{x, y} ∈ Ω`, carries the region under
@@ -8641,18 +8650,15 @@ fn tf_integrate(args: &[Expr]) -> Expr {
           "SubsuperscriptBox",
           vec![tf_string("\u{222B}"), tf(&parts[1]), tf(&parts[2])],
         ));
-        diffs.push(tf_string("\u{2146}")); // ⅆ
-        diffs.push(tf(&parts[0]));
+        diffs.push(vec![tf_string(tf_differential_d()), tf(&parts[0])]);
       }
       Expr::List(parts) if parts.len() == 1 => {
         ops.push(tf_string("\u{222B}"));
-        diffs.push(tf_string("\u{2146}"));
-        diffs.push(tf(&parts[0]));
+        diffs.push(vec![tf_string(tf_differential_d()), tf(&parts[0])]);
       }
       other => {
         ops.push(tf_string("\u{222B}"));
-        diffs.push(tf_string("\u{2146}"));
-        diffs.push(tf(other));
+        diffs.push(vec![tf_string(tf_differential_d()), tf(other)]);
       }
     }
   }
@@ -8671,9 +8677,13 @@ fn tf_integrate(args: &[Expr]) -> Expr {
   } else {
     items.push(tf(&args[0]));
   }
-  if !diffs.is_empty() {
-    items.push(tf_thin_space());
-    items.extend(diffs);
+  // Woxi's own drawing sets the differentials apart (`ⅆz ⅆθ`); Wolfram's
+  // boxes run them on.
+  for (k, diff) in diffs.into_iter().rev().enumerate() {
+    if k == 0 || !TF_BOX_TEXT.get() {
+      items.push(tf_thin_space());
+    }
+    items.extend(diff);
   }
   tf_row(items)
 }
@@ -10088,7 +10098,7 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     "Product" if args.len() >= 2 => tf_big_operator("\u{220F}", args), // ∏
     "Integrate" if args.len() >= 2 => tf_integrate(args),
     "D" if args.len() >= 2 => tf_derivative("D", "\u{2202}", args), // ∂
-    "Dt" if args.len() >= 2 => tf_derivative("Dt", "\u{2146}", args), // ⅆ
+    "Dt" if args.len() >= 2 => tf_derivative("Dt", tf_differential_d(), args),
     "Abs" if args.len() == 1 => {
       tf_row(vec![tf_string("|"), tf(&args[0]), tf_string("|")])
     }
@@ -10169,7 +10179,7 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     }
     // `ⅆx`, the differential an integrand is written with.
     "DifferentialD" if args.len() == 1 => {
-      tf_row(vec![tf_string("\u{2146}"), tf(&args[0])])
+      tf_row(vec![tf_string(tf_differential_d()), tf(&args[0])])
     }
     "Surd" if args.len() == 2 => {
       tf_box("RadicalBox", vec![tf(&args[0]), tf(&args[1])])

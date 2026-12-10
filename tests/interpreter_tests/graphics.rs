@@ -75076,11 +75076,12 @@ fn manipulate_module_which_affine_prolog_checkbox_and_traditional_plot_label() {
   );
   assert!(
     with_label.contains("\u{222b}")
-      && with_label.contains("<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\">d</tspan>"),
+      && with_label.contains("<tspan font-style=\"italic\">d</tspan><tspan font-style=\"italic\">x</tspan>")
+      && !with_label.contains('\u{2146}'),
     "PlotLabel should typeset the held integral (\u{222b} \u{2026} dx, the \
-     differential as a double-struck plain \"d\" rather than the raw U+2146 \
-     glyph most fonts have no glyph for), not raw TraditionalForm/HoldForm \
-     source: {with_label}"
+     differential as the plain letter d TraditionalForm shows rather than \
+     the raw U+2146 glyph most fonts have no glyph for), not raw \
+     TraditionalForm/HoldForm source: {with_label}"
   );
 
   let without_label = render("1.2", "False");
@@ -96694,4 +96695,123 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   );
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
+}
+
+/// `Opacity[a]` in the `Style` of a `Column` fades every line of it — the
+/// plain strings as well as the typeset formulas — as it fades a lone
+/// styled string.
+#[test]
+fn styled_column_opacity_fades_its_text_lines() {
+  let svg = export_svg("Style[Column[{\"abc\", \"def\"}], Opacity[0.3]]");
+  assert_eq!(svg.matches("opacity=\"0.3\"").count(), 2, "{svg}");
+  // With a named style the lines keep its color and are faded too.
+  let svg = export_svg(
+    "Style[Column[{\"abc\", TraditionalForm[HoldForm[x^2 == y]]}, Center], \
+     \"Subsection\", Opacity[0.25]]",
+  );
+  assert_eq!(svg.matches("opacity=\"0.25\"").count(), 2, "{svg}");
+  // A cell of its own: the opacity of the cell's `Style`.
+  let svg = export_svg("Grid[{{Style[\"a\", Opacity[0.5]], \"b\"}}]");
+  assert_eq!(svg.matches("opacity=\"0.5\"").count(), 1, "{svg}");
+}
+
+/// `Style[Grid[…], Opacity[a]]` fades the whole table (its frame as well
+/// as its cells) once, not each cell again.
+#[test]
+fn styled_grid_opacity_fades_the_whole_grid_once() {
+  let svg = export_svg(
+    "Style[Grid[{{\"a\", TraditionalForm[x^2/y]}, {Column[{\"q\", \"r\"}], \
+     \"s\"}}, Frame -> All], Opacity[0.3]]",
+  );
+  assert_eq!(svg.matches("opacity=\"0.3\"").count(), 1, "{svg}");
+  assert!(svg.contains("<g opacity=\"0.3\">"), "{svg}");
+}
+
+/// A list given as `RegionFunction` (`RegionFunction -> {}`) names no
+/// function: the plot ignores it and draws the whole surface or curve.
+#[test]
+fn list_region_function_is_ignored() {
+  for (plot, opts) in [
+    (
+      "ParametricPlot3D[{Cos[t], Sin[t], z}, {t, 0, 2 Pi}, {z, -2, 2}",
+      "Mesh -> None, PlotPoints -> 10, MaxRecursion -> 0",
+    ),
+    (
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}",
+      "Mesh -> None, PlotPoints -> 10, MaxRecursion -> 0",
+    ),
+    ("Plot[x^2, {x, 0, 1}", "PlotPoints -> 10"),
+    (
+      "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}",
+      "PlotPoints -> 10",
+    ),
+  ] {
+    let plain = export_svg(&format!("{plot}, {opts}]"));
+    let listed =
+      export_svg(&format!("{plot}, RegionFunction -> {{}}, {opts}]"));
+    assert_eq!(plain, listed, "{plot}");
+  }
+  // The surface taken out of the plot keeps its polygons.
+  assert_eq!(
+    interpret(
+      "FreeQ[First[ParametricPlot3D[{Cos[t], Sin[t], z}, {t, 0, 2 Pi}, \
+       {z, -2, 2}, RegionFunction -> {}, Mesh -> None, PlotPoints -> 10, \
+       MaxRecursion -> 0]], Polygon]"
+    )
+    .unwrap(),
+    "False"
+  );
+}
+
+/// The differentials of an iterated integral close it from the inside
+/// out — `Integrate[f, {t, …}, {z, …}]` is `∫∫ f ⅆz ⅆt` — and are drawn
+/// as a plain letter d, set apart from each other.
+#[test]
+fn traditional_form_integral_differentials_innermost_first() {
+  let boxes = interpret(
+    "ToString[ToBoxes[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
+     {z, 0, 2}]]]]]",
+  )
+  .unwrap();
+  assert!(boxes.contains("\u{2146}, z, \u{2146}, t"), "{boxes}");
+  let svg = interpret(
+    "ExportString[TraditionalForm[HoldForm[Integrate[r, {t, 0, 1}, \
+     {z, 0, 2}]]], \"SVG\"]",
+  )
+  .unwrap();
+  assert!(!svg.contains('\u{2146}'), "{svg}");
+  let texts: Vec<&str> = svg
+    .split("</text>")
+    .filter_map(|t| t.rsplit('>').next())
+    .filter(|t| !t.trim().is_empty())
+    .collect();
+  let at = |s: &str| texts.iter().position(|t| *t == s);
+  let (z, t) = (at("z").unwrap(), at("t").unwrap());
+  assert!(z < t, "{texts:?}");
+  assert_eq!(texts[z - 1], "d", "{texts:?}");
+  assert_eq!(texts[t - 1], "d", "{texts:?}");
+  // A space sets the second differential apart from the first.
+  assert_eq!(texts.iter().filter(|t| **t == "d").count(), 2, "{texts:?}");
+  let gap = svg.find(">z</text>").unwrap();
+  let after_z = &svg[gap..];
+  let next_d = after_z.find(">d</text>").unwrap();
+  assert!(after_z[..next_d].contains('\u{2009}'), "{svg}");
+}
+
+/// Two numbers multiplied side by side show the front end's small `×`
+/// between them, so `HoldForm[12*4]` does not read as `124`; a number
+/// next to a symbol keeps the plain gap.
+#[test]
+fn adjacent_numbers_show_automatic_multiplication_symbol() {
+  let svg =
+    interpret("ExportString[TraditionalForm[HoldForm[(12 4) x]], \"SVG\"]")
+      .unwrap();
+  assert_eq!(svg.matches('\u{00D7}').count(), 1, "{svg}");
+  let svg =
+    interpret("ExportString[TraditionalForm[HoldForm[2.5*3]], \"SVG\"]")
+      .unwrap();
+  assert_eq!(svg.matches('\u{00D7}').count(), 1, "{svg}");
+  let svg =
+    interpret("ExportString[TraditionalForm[HoldForm[3 x]], \"SVG\"]").unwrap();
+  assert!(!svg.contains('\u{00D7}'), "{svg}");
 }

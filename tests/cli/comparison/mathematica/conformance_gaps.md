@@ -13553,3 +13553,14 @@ LinearRecurrence[{1/2, b}, {Sin[x], y}, 4]   (fourth term)
 
 Neither `Expand`, `Together` nor `Collect` of Woxi's terms reproduces all
 three shapes.
+
+## Grouping of a TraditionalForm `FormBox` read back as input
+
+An input cell can hold typeset TraditionalForm (`HoldForm[FormBox[…,
+TraditionalForm]]`) with explicit `×` signs, such as
+`RowBox[{"12", "\[Times]", "4", "\[Times]", " ", ∫…}]` or the factor
+`RowBox[{"r", " ", RowBox[{"sin", " ", "θ"}]}]`. The front end reads these
+back with the written grouping kept as nested products (its stored output
+shows `HoldForm[(12 4) Integrate[…]]` and `r (sin θ)`), so they are drawn
+`(12×4) ∫…` and `r (sin θ)`. Woxi flattens them into one product,
+`12*4*Integrate[…]`, and draws `12×4 ∫…` without the parentheses.
