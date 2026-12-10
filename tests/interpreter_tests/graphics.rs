@@ -90792,6 +90792,44 @@ mod magnify_display {
     assert_eq!(svg_width(&svg), 80.0, "{svg}");
   }
 
+  /// `Magnify[layout, s]` shows the drawn layout `s` times its size. A
+  /// Manipulate body that magnified a `Grid` of a caption over a graphic
+  /// used to print the `Magnify[Grid[…], s]` call as text in Woxi Studio.
+  #[test]
+  fn a_magnified_grid_is_drawn_scaled() {
+    let grid = "Grid[{{Text[\"caption\"]}, \
+      {Graphics[Disk[], ImageSize -> 100]}}, Alignment -> Center]";
+    let plain = interpret_with_stdout(grid).unwrap();
+    let plain_svg = plain.graphics.expect("the grid should be drawn");
+    let r = interpret_with_stdout(&format!("Magnify[{grid}, 2]")).unwrap();
+    assert_eq!(r.result, "-Graphics-");
+    let svg = r.graphics.expect("Magnify[grid, s] should be drawn");
+    assert!(!svg.contains("Magnify"), "{svg}");
+    assert_eq!(svg_width(&svg), 2.0 * svg_width(&plain_svg), "{svg}");
+  }
+
+  /// Likewise for a `Column`, at its own size when no factor is given.
+  #[test]
+  fn a_magnified_column_is_drawn() {
+    let plain = interpret_with_stdout("Column[{1, 22, 333}]").unwrap();
+    let plain_svg = plain.graphics.expect("the column should be drawn");
+    let r =
+      interpret_with_stdout("Magnify[Column[{1, 22, 333}], 1.5]").unwrap();
+    let svg = r.graphics.expect("Magnify[column, s] should be drawn");
+    assert_eq!(svg_width(&svg), 1.5 * svg_width(&plain_svg), "{svg}");
+    let r = interpret_with_stdout("Magnify[Column[{1, 22, 333}]]").unwrap();
+    let svg = r.graphics.expect("Magnify[column] should be drawn");
+    assert_eq!(svg_width(&svg), svg_width(&plain_svg), "{svg}");
+  }
+
+  /// Content that is not drawn as a picture keeps the text echo.
+  #[test]
+  fn a_magnified_expression_stays_text() {
+    let r = interpret_with_stdout("Magnify[x + y, 2]").unwrap();
+    assert!(r.graphics.is_none());
+    assert_eq!(r.result, "Magnify[x + y, 2]");
+  }
+
   /// A magnified picture in a fixed-size `Pane` fills the pane's box,
   /// centered at its magnified size.
   #[test]

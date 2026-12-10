@@ -6228,6 +6228,12 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
       &directives,
     ));
   }
+  // `Magnify[layout, s]` shows the drawn layout (a `Grid`, `Column`, …)
+  // `s` times its size. Pictures, images and sounds have passes of their
+  // own; a content that no pass draws keeps the `Magnify` text echo.
+  if let Some(magnified) = render_magnified_layout(expr) {
+    return magnified;
+  }
   // `StyleForm` is displayed exactly as `Style`. A result that no pass
   // draws keeps its own spelling, since it is then printed as text.
   if let Some(styled) = functions::graphics::style_forms_as_style(expr) {
@@ -6250,6 +6256,50 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
   } else {
     render_visual_display_pipeline_impl(expr)
   }
+}
+
+/// Draw `Magnify[content]` / `Magnify[content, s]` whose `content` is a
+/// layout the display pipeline draws as a picture, scaled by `s` (1 when
+/// omitted). `None` for anything else — a magnified graphic, image or
+/// sound is drawn by its own pass, and content that does not draw as a
+/// picture is left for the text echo.
+fn render_magnified_layout(expr: &syntax::Expr) -> Option<syntax::Expr> {
+  let syntax::Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "Magnify" || args.is_empty() || args.len() > 2 {
+    return None;
+  }
+  if matches!(
+    &args[0],
+    syntax::Expr::Graphics { .. } | syntax::Expr::Image { .. }
+  ) || matches!(&args[0], syntax::Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Sound" | "Audio"))
+  {
+    return None;
+  }
+  let factor = match args.get(1) {
+    Some(s) => functions::math_ast::try_eval_to_f64(s)
+      .filter(|f| f.is_finite() && *f > 0.0)?,
+    None => 1.0,
+  };
+  // Whatever the content's passes capture is replaced by the scaled
+  // picture (or, when it does not draw, by the outer passes' own result).
+  let captured = captured_graphics_count();
+  let rendered = render_visual_display_pipeline(&args[0]);
+  truncate_captured_graphics(captured);
+  let syntax::Expr::Graphics { svg, .. } = &rendered else {
+    return None;
+  };
+  let (w, h) = functions::graphics::parse_svg_wh(svg);
+  if w <= 0.0 || h <= 0.0 {
+    return Some(graphics_result(svg.clone()));
+  }
+  Some(graphics_result(functions::graphics::resize_svg_root(
+    svg,
+    w * factor,
+    h * factor,
+  )))
 }
 
 /// Whether `expr` is `Text[content]`, possibly inside display wrappers
