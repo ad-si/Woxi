@@ -4959,6 +4959,6 @@ mod julian_date_variants {
     }
     let r = interpret_with_stdout("JulianDate[{2020, 1, 1}, a2]").unwrap();
     assert_eq!(r.result, "JulianDate[{2020, 1, 1}, a2]");
-    assert!(r.warnings.is_empty());
+    assert_eq!(r.warnings, [] as [String; 0]);
   }
 }

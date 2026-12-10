@@ -14048,7 +14048,7 @@ mod euler_and_companion_messages {
     assert!(r.warnings[0].contains("CompanionMatrix::clorpoly"));
     let r = interpret_with_stdout("CompanionMatrix[0, x]").unwrap();
     assert_eq!(r.result, "CompanionMatrix[0, x]");
-    assert!(r.warnings.is_empty());
+    assert_eq!(r.warnings, [] as [String; 0]);
     assert_eq!(
       interpret("CompanionMatrix[x^2 + 3 x + 2, x, Left]").unwrap(),
       "{{-3, 1}, {-2, 0}}"
