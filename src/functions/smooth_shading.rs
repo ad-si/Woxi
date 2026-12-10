@@ -368,9 +368,11 @@ const FOLD_REACH: usize = 4;
 /// The side the surface shows the eye near each triangle (`1.0`: the side
 /// its face normals point to). A fold is an edge shared by two triangles
 /// turned opposite ways to the eye; the one in front (the other's far
-/// corner lies behind its plane) shows its side there, and so do the
+/// corner lies behind its plane) shows its side there, if nothing else of
+/// the surface hides the fold from the eye, and so do the
 /// triangles within [`FOLD_REACH`] rings of it (the nearest fold wins).
-/// Away from every fold it is the front. `faces` are the unit face normals
+/// Away from every fold, and everywhere on a surface whose folds show its
+/// front more often than its back, it is the front. `faces` are the unit face normals
 /// and `toward(i)` points from triangle `i` at the viewer.
 fn shown_sides_at_folds(
   tris: &[[Point3D; 3]],
@@ -401,6 +403,10 @@ fn shown_sides_at_folds(
   // Triangles by edge, with the corner opposite it.
   let mut by_edge: HashMap<_, Vec<(usize, usize)>> = HashMap::new();
   for (i, t) in tris.iter().enumerate() {
+    // A degenerate triangle (a pole of a sampled sphere) has no side.
+    if normalize(cross(sub(t[1], t[0]), sub(t[2], t[0]))).is_none() {
+      continue;
+    }
     for e in 0..3 {
       let (a, b) = (key(t[e]), key(t[(e + 1) % 3]));
       if a != b {
@@ -417,8 +423,9 @@ fn shown_sides_at_folds(
   };
   let tolerance = 1e-9 * extent;
   let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); n];
-  // The folds each triangle lies on vote for the side shown there.
-  let mut votes = vec![0i64; n];
+  // Each fold: its two triangles, the one in front, and the middle of the
+  // edge they share.
+  let mut folds: Vec<(usize, usize, usize, Point3D)> = Vec::new();
   for sharing in by_edge.values() {
     for (x, &(i, oi)) in sharing.iter().enumerate() {
       for &(j, oj) in &sharing[x + 1..] {
@@ -434,11 +441,45 @@ fn shown_sides_at_folds(
         } else {
           continue;
         };
-        let vote = if facing[front] > 0.0 { 1 } else { -1 };
-        votes[i] += vote;
-        votes[j] += vote;
+        let (a, b) = (tris[i][(oi + 1) % 3], tris[i][(oi + 2) % 3]);
+        let middle = Point3D {
+          x: f64::midpoint(a.x, b.x),
+          y: f64::midpoint(a.y, b.y),
+          z: f64::midpoint(a.z, b.z),
+        };
+        folds.push((i, j, front, middle));
       }
     }
+  }
+  // Only the folds the eye sees vote: the trough of a wavy sheet seen from
+  // the side also puts its underside in front, but behind the crest
+  // before it. Checking every fold against every triangle is bounded by
+  // checking an even sample of the folds.
+  let stride = (folds.len() * n / FOLD_VISIBILITY_BUDGET).max(1);
+  let mut votes = vec![0i64; n];
+  for &(i, j, front, middle) in folds.iter().step_by(stride) {
+    let ray = toward(front);
+    let origin = Point3D {
+      x: middle.x + ray[0] * 1e-6 * extent,
+      y: middle.y + ray[1] * 1e-6 * extent,
+      z: middle.z + ray[2] * 1e-6 * extent,
+    };
+    let hidden = tris
+      .iter()
+      .enumerate()
+      .any(|(k, t)| k != i && k != j && ray_hits_triangle(origin, ray, t));
+    if hidden {
+      continue;
+    }
+    let vote = if facing[front] > 0.0 { 1 } else { -1 };
+    votes[i] += vote;
+    votes[j] += vote;
+  }
+  // A surface that shows its front at most of its folds (a bumpy sphere,
+  // whose creases behind its bumps put a facet turned away in front) is
+  // lit as showing its front everywhere.
+  if votes.iter().sum::<i64>() >= 0 {
+    return vec![1.0; n];
   }
   // Spread the folds' sides ring by ring.
   let mut shown: Vec<Option<f64>> = votes
@@ -460,6 +501,36 @@ fn shown_sides_at_folds(
     frontier = next;
   }
   shown.into_iter().map(|s| s.unwrap_or(1.0)).collect()
+}
+
+/// Most fold-against-triangle visibility checks [`shown_sides_at_folds`]
+/// makes for one surface.
+const FOLD_VISIBILITY_BUDGET: usize = 20_000_000;
+
+/// Whether the ray from `origin` along `direction` passes through triangle
+/// `t` (Möller–Trumbore), ahead of its origin.
+fn ray_hits_triangle(
+  origin: Point3D,
+  direction: Vec3,
+  t: &[Point3D; 3],
+) -> bool {
+  let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+  let h = cross(direction, e2);
+  let det = dot(e1, h);
+  if det.abs() < 1e-300 {
+    return false;
+  }
+  let s = sub(origin, t[0]);
+  let u = dot(s, h) / det;
+  if !(0.0..=1.0).contains(&u) {
+    return false;
+  }
+  let q = cross(s, e1);
+  let v = dot(direction, q) / det;
+  if v < 0.0 || u + v > 1.0 {
+    return false;
+  }
+  dot(e2, q) / det > 0.0
 }
 
 /// Whether the triangles make a closed surface wound inward: every face

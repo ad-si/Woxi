@@ -57982,7 +57982,7 @@ mod parametric_plot3d {
           "cf = Compile[{{{{x, _Real}}, {{y, _Real}}}}, {{x, y, x y}}]; \
            g[{{a_, b_}}] := cf[a, b]; s = {{{{Cos[u], Sin[v]}}}}; \
            gr = ParametricPlot3D[{body}, {{u, 0, 2.}}, {{v, 0, 2.}}, \
-           PlotPoints -> 3, Mesh -> None]; \
+           PlotPoints -> 3, MaxRecursion -> 0, Mesh -> None]; \
            {{Count[gr, _Polygon, Infinity] > 0, Round[MinMax /@ \
            Transpose[First[Cases[gr, GraphicsComplex[p_, ___] :> p, \
            Infinity]]], 0.01]}}"
@@ -79438,7 +79438,7 @@ mod surface_vertex_colors {
       "p = ParametricPlot3D[{Cos[t] Sin[q], Sin[t] Sin[q], -Cos[q]}, \
        {t, 0, 2 Pi}, {q, 0, Pi}, Mesh -> None, \
        ColorFunction -> (RGBColor[#4/7, #5/4, 0.3] &), \
-       ColorFunctionScaling -> False, PlotPoints -> 4]; \
+       ColorFunctionScaling -> False, PlotPoints -> 4, MaxRecursion -> 0]; \
        Take[p[[1, 2]], {3, 4}]",
     )
     .unwrap();
@@ -79455,7 +79455,7 @@ mod surface_vertex_colors {
     let r = interpret(
       "p = ParametricPlot3D[{3 Cos[t], 3 Sin[t], u}, {t, 0, 2 Pi}, {u, 5, 9}, \
        ColorFunction -> (RGBColor[#4, #5, #3] &), PlotPoints -> 3, \
-       Mesh -> None]; Cases[p[[1, 2]], RGBColor[r_, g_, b_] /; 0 <= r <= 1 && 0 <= g <= 1 \
+       MaxRecursion -> 0, Mesh -> None]; Cases[p[[1, 2]], RGBColor[r_, g_, b_] /; 0 <= r <= 1 && 0 <= g <= 1 \
        && 0 <= b <= 1, Infinity] // Length",
     )
     .unwrap();
