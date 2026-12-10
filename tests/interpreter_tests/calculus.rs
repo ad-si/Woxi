@@ -19226,6 +19226,53 @@ mod trig_expand {
     }
   }
 
+  /// A lone monomial of one plain angle keeps its polynomial form; two or
+  /// more trig terms, mixed angles or an angle variable outside the trig
+  /// functions trigger the TrigReduce pass.
+  #[test]
+  fn single_angle_monomials_are_kept() {
+    for (code, expected) in [
+      ("TrigExpand[Sin[x]^2 Cos[x]]", "Cos[x]*Sin[x]^2"),
+      ("TrigExpand[Sin[x]^2 Cos[x]^3]", "Cos[x]^3*Sin[x]^2"),
+      ("TrigExpand[a Sin[x]^2 Cos[x]]", "a*Cos[x]*Sin[x]^2"),
+      ("TrigExpand[Sin[x]^2 Cos[x]/y]", "(Cos[x]*Sin[x]^2)/y"),
+      ("TrigExpand[Sin[x]^2 Cos[x] + y]", "y + Cos[x]*Sin[x]^2"),
+      ("TrigExpand[Sin[x]^2/Cos[x]]", "Sin[x]*Tan[x]"),
+      ("TrigExpand[Sin[x]^2 Cos[x] f[x]]", "Cos[x]*f[x]*Sin[x]^2"),
+      ("TrigExpand[E^x Sin[x]^2]", "E^x*Sin[x]^2"),
+      (
+        "TrigExpand[f[Sin[x]^3 + Cos[x]^2]]",
+        "f[Cos[x]^2 + Sin[x]^3]",
+      ),
+      (
+        "TrigExpand[1/(Sin[x]^3 + Cos[x]^2)]",
+        "(Cos[x]^2 + Sin[x]^3)^(-1)",
+      ),
+      (
+        "TrigExpand[Sin[x]^2 Cos[x]/(1 + Tan[x])]",
+        "(Cos[x]*Sin[x]^2)/(1 + Tan[x])",
+      ),
+      (
+        "TrigExpand[Sin[x]^2 Cos[x] x]",
+        "(x*Cos[x])/4 - (x*Cos[x]^3)/4 + (3*x*Cos[x]*Sin[x]^2)/4",
+      ),
+      (
+        "TrigExpand[Sin[x]^2 Cos[x] Sin[y]]",
+        "(Cos[x]*Sin[y])/4 - (Cos[x]^3*Sin[y])/4 + (3*Cos[x]*Sin[x]^2*Sin[y])/4",
+      ),
+      (
+        "TrigExpand[y Sin[x]^2 + z Cos[x]]",
+        "y/2 + z*Cos[x] - (y*Cos[x]^2)/2 + (y*Sin[x]^2)/2",
+      ),
+      (
+        "TrigExpand[Sin[x]^2 Sinh[x]]",
+        "Sinh[x]/2 - (Cos[x]^2*Sinh[x])/2 + (Sin[x]^2*Sinh[x])/2",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
   #[test]
   fn integer_multiples_of_products() {
     for (code, expected) in [

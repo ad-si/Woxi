@@ -5541,6 +5541,12 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       simplified = alt;
     }
   }
+  if let Some(alt) =
+    trig_expand_candidate(&args[0], &simplify_expr_with_together)
+    && wl_simplify_count(&alt) < wl_simplify_count(&simplified)
+  {
+    simplified = alt;
+  }
   let assumed = apply_active_assumptions(&simplified);
   // Retry with the opaque parts abstracted, and keep it only when it comes
   // back genuinely simpler than both the direct attempt and the input —
@@ -5770,6 +5776,85 @@ fn try_double_angles(expr: &Expr) -> Option<Expr> {
   }
   let candidate = crate::evaluator::evaluate_expr_to_expr(&folded).ok()?;
   (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
+}
+
+/// Simplify's trig-expansion transformation: when `expr` holds a
+/// trigonometric or hyperbolic function of a sum or an integer multiple,
+/// `TrigExpand` it and simplify the result with `simplifier`, so identities
+/// between different angles cancel: `Sin[2 x] - 2 Sin[x] Cos[x]` → `0`,
+/// `Sin[2 x]/Sin[x]` → `2 Cos[x]`. The caller keeps the candidate only when
+/// it is simpler. Expansions that would grow too large (an angle multiple
+/// past 12, or more than 8 expandable functions) are not tried.
+fn trig_expand_candidate(
+  expr: &Expr,
+  simplifier: &dyn Fn(&Expr) -> Expr,
+) -> Option<Expr> {
+  const MAX_MULTIPLE: i128 = 12;
+  const MAX_EXPANDABLE: usize = 8;
+  // Counts the expandable trig calls; `None` when one is too large.
+  fn expandable(e: &Expr) -> Option<usize> {
+    let own = match e {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1
+          && matches!(
+            name.as_str(),
+            "Sin"
+              | "Cos"
+              | "Tan"
+              | "Cot"
+              | "Sec"
+              | "Csc"
+              | "Sinh"
+              | "Cosh"
+              | "Tanh"
+              | "Coth"
+              | "Sech"
+              | "Csch"
+          ) =>
+      {
+        let arg = &args[0];
+        let terms = match arg {
+          Expr::FunctionCall { name, args } if name == "Plus" => args.len(),
+          _ => 1,
+        };
+        let multiple: i128 = collect_times_factors(arg)
+          .iter()
+          .filter_map(|f| match f {
+            Expr::Integer(n) => Some(n.abs()),
+            Expr::BigInteger(_) => Some(i128::MAX),
+            _ => None,
+          })
+          .product();
+        let has_symbolic = !matches!(
+          arg,
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        );
+        if !has_symbolic || (terms < 2 && multiple < 2) {
+          0
+        } else if multiple > MAX_MULTIPLE || terms > MAX_MULTIPLE as usize {
+          return None;
+        } else {
+          1
+        }
+      }
+      _ => 0,
+    };
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .try_fold(own, |acc, child| Some(acc + expandable(child)?))
+  }
+  let count = expandable(expr)?;
+  if count == 0 || count > MAX_EXPANDABLE {
+    return None;
+  }
+  let expanded =
+    crate::functions::math_ast::trig_expand_ast(std::slice::from_ref(expr))
+      .ok()?;
+  let simplified = simplifier(&expanded);
+  Some(try_double_angles(&simplified).unwrap_or(simplified))
 }
 
 /// Flatten a nested And/Or chain into its leaf operands.
@@ -8206,8 +8291,12 @@ fn full_simplify_expr_with_together(expr: &Expr) -> Expr {
 
   let best = simplify_call_arguments(&best, &full_simplify_expr_with_together);
   // FullSimplify tries at least everything Simplify does, including the
-  // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]`.
-  try_double_angles(&best).unwrap_or(best)
+  // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]` and the trig expansion.
+  let best = try_double_angles(&best).unwrap_or(best);
+  match trig_expand_candidate(expr, &full_simplify_expr_with_together) {
+    Some(alt) if wl_simplify_count(&alt) < wl_simplify_count(&best) => alt,
+    _ => best,
+  }
 }
 
 /// Simplify and FullSimplify reach inside function calls: every compound

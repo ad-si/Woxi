@@ -29576,3 +29576,52 @@ mod factor_square_free_product_order {
     }
   }
 }
+
+/// Simplify and FullSimplify try TrigExpand as one of their
+/// transformations, so identities between multiple or summed angles and
+/// their plain-angle forms cancel (issue #3693). The expanded form is kept
+/// only when it is strictly simpler.
+mod simplify_trig_expansion {
+  use super::*;
+
+  #[test]
+  fn multiple_and_sum_angle_identities_cancel() {
+    for (code, expected) in [
+      ("Simplify[Sin[2x] - 2 Sin[x] Cos[x]]", "0"),
+      ("FullSimplify[Sin[2x] - 2 Sin[x] Cos[x]]", "0"),
+      ("Simplify[Cos[2x] - (1 - 2 Sin[x]^2)]", "0"),
+      ("FullSimplify[Cos[2x] - (1 - 2 Sin[x]^2)]", "0"),
+      ("Simplify[Sin[x+y] - Sin[x] Cos[y] - Cos[x] Sin[y]]", "0"),
+      (
+        "FullSimplify[Sin[x+y] - Sin[x] Cos[y] - Cos[x] Sin[y]]",
+        "0",
+      ),
+      ("Simplify[Cos[3x] - 4 Cos[x]^3 + 3 Cos[x]]", "0"),
+      ("Simplify[Cos[4x] - 8 Cos[x]^4 + 8 Cos[x]^2 - 1]", "0"),
+      ("Simplify[Sinh[2x] - 2 Sinh[x] Cosh[x]]", "0"),
+      ("Simplify[Cosh[2x] - Cosh[x]^2 - Sinh[x]^2]", "0"),
+      ("Simplify[a Sin[2x] - 2 a Sin[x] Cos[x] + b]", "b"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn expanded_form_kept_only_when_simpler() {
+    for (code, expected) in [
+      ("Simplify[Sin[2x]/(Sin[x] Cos[x])]", "2"),
+      ("Simplify[Sin[2x]/Sin[x]]", "2*Cos[x]"),
+      ("FullSimplify[Sin[2x]/Sin[x]]", "2*Cos[x]"),
+      ("Simplify[Sin[2x] - Sin[x] Cos[x]]", "Cos[x]*Sin[x]"),
+      ("Simplify[Cos[x+y] + Cos[x-y]]", "2*Cos[x]*Cos[y]"),
+      // Ties and larger expansions keep the input.
+      ("Simplify[Sin[a+b] Sin[a-b]]", "Sin[a - b]*Sin[a + b]"),
+      ("Simplify[Sin[2x] + Cos[x]^2]", "Cos[x]^2 + Sin[2*x]"),
+      ("Simplify[Sin[2x] Cos[x]]", "Cos[x]*Sin[2*x]"),
+      ("Simplify[Sin[x+y]]", "Sin[x + y]"),
+      ("Simplify[Tan[x+y]]", "Tan[x + y]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
