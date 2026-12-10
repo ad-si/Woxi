@@ -6070,6 +6070,62 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_treeplot_left_and_right_turn_the_top_drawing() {
+    // Hung from the left, the drawing is the `Top` one turned a quarter
+    // turn counterclockwise: the first child ends up at the bottom. Hung
+    // from the right (turned clockwise) it ends up on top.
+    let vertex_ys = |pos: &str| -> Vec<f64> {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[TreePlot[{{r -> a, r -> b, r -> c}}, {pos}], \"SVG\"]"
+      ))
+      .unwrap();
+      svg
+        .split("<ellipse")
+        .skip(1)
+        .map(|e| {
+          let cy = e.split("cy=\"").nth(1).unwrap();
+          cy[..cy.find('"').unwrap()].parse().unwrap()
+        })
+        .collect()
+    };
+    // Vertices in order r, a, b, c; SVG y grows downwards.
+    let left = vertex_ys("Left");
+    assert!(left[1] > left[2] && left[2] > left[3], "{left:?}");
+    let right = vertex_ys("Right");
+    assert!(right[1] < right[2] && right[2] < right[3], "{right:?}");
+  }
+
+  #[test]
+  fn test_treeplot_vertex_rendering_insets_are_not_cut_off() {
+    // Wide framed labels drawn by a `VertexRenderingFunction` stick out
+    // past the layout; the picture pads for them instead of clipping them
+    // at its edges, also under an explicit `AspectRatio`.
+    clear_state();
+    let svg = interpret(
+      "ExportString[TreePlot[{1 -> 10, 1 -> 11, 10 -> 100, 10 -> 101}, Left, \
+       VertexRenderingFunction -> (Inset[Framed[StringJoin[\"vertex label \", \
+       ToString[#2]], Background -> White], #1] &), AspectRatio -> 1], \"SVG\"]",
+    )
+    .unwrap();
+    let attr = |s: &str, key: &str| -> f64 {
+      let v = s.split(&format!(" {key}=\"")).nth(1).unwrap();
+      v[..v.find('"').unwrap()].parse().unwrap()
+    };
+    let width = attr(&svg, "width");
+    let height = attr(&svg, "height");
+    let insets: Vec<&str> = svg.split("<svg x=").skip(1).collect();
+    assert_eq!(insets.len(), 5, "{svg}");
+    for inset in insets {
+      let tag = format!(" x={}", &inset[..inset.find('>').unwrap()]);
+      let (x, y) = (attr(&tag, "x"), attr(&tag, "y"));
+      let (w, h) = (attr(&tag, "width"), attr(&tag, "height"));
+      assert!(x >= 0.0 && x + w <= width, "{tag} in width {width}");
+      assert!(y >= 0.0 && y + h <= height, "{tag} in height {height}");
+    }
+  }
+
+  #[test]
   fn test_treeplot_without_single_source_roots_at_graph_center() {
     // A recombining lattice has several sources, so `TreePlot` hangs it
     // from the graph center (taking the edges as undirected) and layers

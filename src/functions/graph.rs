@@ -2092,6 +2092,13 @@ fn graph_render(
   // distorted.
   let mut layout_window = false;
   let shown_range = shown_range.or_else(|| {
+    // Vertices a `VertexRenderingFunction` draws (framed labels, insets)
+    // have a size only known in points, so the window is left automatic:
+    // the picture then keeps its `AspectRatio` and pads the image for
+    // whatever sticks out past the layout instead of cutting it off.
+    if matches!(vertex_render, Some(VertexRender::Func(_))) {
+      return None;
+    }
     let ratio = layout_aspect?;
     let corners: Vec<(f64, f64)> = positions
       .iter()
@@ -2882,6 +2889,10 @@ pub(crate) fn layer_direction(expr: &Expr) -> Option<LayerDirection> {
 
 /// Map `(along, depth)` coordinates — `along` across a layer, `depth`
 /// growing away from the roots — onto the plane for a layer direction.
+///
+/// `Left` and `Right` turn the `Top` drawing a quarter turn: roots on the
+/// left (turned counterclockwise) put the first vertex of a layer at the
+/// bottom, roots on the right (turned clockwise) put it at the top.
 pub(crate) fn orient_layers(
   along: f64,
   depth: f64,
@@ -2890,7 +2901,7 @@ pub(crate) fn orient_layers(
   let (x, y) = match dir {
     LayerDirection::Top => (along, -depth),
     LayerDirection::Bottom => (along, depth),
-    LayerDirection::Left => (depth, -along),
+    LayerDirection::Left => (depth, along),
     LayerDirection::Right => (-depth, -along),
   };
   (snap_coord(x), snap_coord(y))

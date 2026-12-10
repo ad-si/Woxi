@@ -1037,7 +1037,15 @@ pub fn tree_object_ast(args: &[Expr]) -> Option<Expr> {
   const LEVEL_STEP: f64 = 1.2;
   let pts: Vec<(f64, f64)> = tidy_tree(&children, 0)
     .into_iter()
-    .map(|(along, depth)| orient_layers(along, depth * LEVEL_STEP, dir))
+    .map(|(along, depth)| {
+      // Hung from the left, the expression's first argument stays on top.
+      let along = if matches!(dir, LayerDirection::Left) {
+        -along
+      } else {
+        along
+      };
+      orient_layers(along, depth * LEVEL_STEP, dir)
+    })
     .collect();
 
   let green = || {
