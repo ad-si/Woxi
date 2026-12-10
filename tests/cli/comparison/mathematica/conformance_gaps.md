@@ -7005,6 +7005,15 @@ came from is not recorded, and it contradicts the polyhedron snapshots, whose
 boxes are nearly the same shape. Woxi now draws the disks at about 75 %. This
 needs checking with wolframscript.
 
+An explicit `ViewAngle -> All` leaves a 10 % margin around the sphere
+(`AUTO_PADDED_SPHERE_SPAN`, as for sphere-framed surface plots). Four
+snapshots of a Demonstration's `Manipulate` of sphere lattices
+(`SphericalRegion -> True`, `ViewAngle -> All`, `ImageSize -> {300, 300}`)
+are drawn 0.90–0.915× as large as the bare contents-sphere framing, and now
+match it to within 1 %. Whether the margin comes from `ViewAngle -> All`
+itself, or whether the polyhedron snapshots above are the exception, has not
+been checked with wolframscript.
+
 A flat scene is still off. A twisted band of radius 3 around the z-axis has
 a 6 × 6 × 2 bounding box. Drawn at `ImageSize -> {450, 400}` with the
 default `ViewPoint`, it was about 1.36× *larger* in four Wolfram snapshots

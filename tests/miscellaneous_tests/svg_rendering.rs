@@ -3802,6 +3802,40 @@ mod tests {
     }
 
     #[test]
+    fn spherical_region_with_view_angle_all_keeps_the_automatic_margin() {
+      // `ViewAngle -> All` takes in the whole framing sphere and leaves the
+      // automatic image margin around it: a lattice of balls is drawn
+      // 1 / 1.1 as large as under the bare sphere framing, whatever the
+      // lattice's extent. An explicit `ImagePadding` fills the padded region
+      // without the margin.
+      for n in [1, 3] {
+        let scene = |opts: &str| {
+          format!(
+            "Graphics3D[Sphere[Tuples[Range[-{n}, {n}], 3], 0.4], \
+             Boxed -> False, SphericalRegion -> True, {opts}\
+             ImageSize -> {{300, 300}}]"
+          )
+        };
+        let bare = ink_extent(&svg_of(&scene("")));
+        let all = ink_extent(&svg_of(&scene("ViewAngle -> All, ")));
+        for (b, a) in [(bare.0, all.0), (bare.1, all.1)] {
+          let ratio = a / b;
+          assert!(
+            (ratio - 1.0 / 1.1).abs() < 0.02,
+            "n = {n}: expected a 1/1.1 shrink, got {ratio} ({bare:?} vs {all:?})"
+          );
+        }
+        let padded =
+          ink_extent(&svg_of(&scene("ViewAngle -> All, ImagePadding -> 10, ")));
+        let padded_bare = ink_extent(&svg_of(&scene("ImagePadding -> 10, ")));
+        assert!(
+          (padded.0 - padded_bare.0).abs() < 2.0,
+          "n = {n}: {padded:?} vs {padded_bare:?}"
+        );
+      }
+    }
+
+    #[test]
     fn spherical_region_sphere_encloses_the_contents_not_the_box_corners() {
       // Two disks a distance apart: the contents' own enclosing sphere
       // (radius √2 around the box center) is smaller than the one through
