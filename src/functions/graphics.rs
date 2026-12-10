@@ -148,6 +148,16 @@ impl Color {
     }
   }
 
+  /// Same as [`Self::opacity_attr`] but only for the fill, so a stroked
+  /// shape filled with a translucent `Background` keeps an opaque border.
+  fn fill_opacity_attr(&self) -> String {
+    if self.a < 1.0 {
+      format!(" fill-opacity=\"{}\"", self.a)
+    } else {
+      String::new()
+    }
+  }
+
   /// Same as [`Self::opacity_attr`] but for an SVG gradient `<stop>`,
   /// which takes `stop-opacity` rather than `opacity`.
   fn stop_opacity_attr(&self) -> String {
@@ -738,6 +748,19 @@ pub(crate) fn parse_drop_shadowing(args: &[Expr]) -> Option<DropShadow> {
     radius: radius.unwrap_or(2.0),
     color: color.unwrap_or(BLACK.with_alpha(1.0 / 3.0)),
   })
+}
+
+/// Parse a `Background` color: a plain color, or `Opacity[a, color]`, a
+/// translucent one (`Framed[…, Background -> Opacity[0.4, LightGreen]]`).
+pub(crate) fn parse_background_color(expr: &Expr) -> Option<Color> {
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Opacity"
+    && args.len() == 2
+  {
+    let a = expr_to_f64(&args[0])?;
+    return parse_color(&args[1]).map(|c| c.with_alpha(a.clamp(0.0, 1.0)));
+  }
+  parse_color(expr)
 }
 
 /// Parse a shadow color spec: a plain color, or `Opacity[a]` /
@@ -11747,7 +11770,7 @@ fn frame_typeset_picture(
   let w = (picture_w + left + right).ceil().max(1.0);
   let h = (picture_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
-    Some(bg) => (bg.to_svg_rgb(), bg.opacity_attr()),
+    Some(bg) => (bg.to_svg_rgb(), bg.fill_opacity_attr()),
     None => ("none".to_string(), String::new()),
   };
   let mut svg = format!(
@@ -12002,7 +12025,7 @@ fn framed_label_picture(
   let w = (content_w + left + right).ceil().max(1.0);
   let h = (content_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
-    Some(bg) => (bg.to_svg_rgb(), bg.opacity_attr()),
+    Some(bg) => (bg.to_svg_rgb(), bg.fill_opacity_attr()),
     None => ("none".to_string(), String::new()),
   };
   let mut svg = format!(
@@ -12516,9 +12539,10 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         picture,
         label_frame(opts, default_color).map(|f| f.color),
         option_value(opts, "Background")
-          .and_then(parse_color)
+          .and_then(parse_background_color)
           .or_else(|| {
-            option_value(&args[1..], "Background").and_then(parse_color)
+            option_value(&args[1..], "Background")
+              .and_then(parse_background_color)
           })
           .or(local_style.text_background),
         opts,
@@ -12613,8 +12637,9 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     explicit_direction.or_else(|| rotation.map(|a| (a.cos(), a.sin())));
   // `Background -> color`, written either as a trailing option of the
   // `Text` or as a directive of the `Style` it wraps.
-  let background_of =
-    |opts: &[Expr]| option_value(opts, "Background").and_then(parse_color);
+  let background_of = |opts: &[Expr]| {
+    option_value(opts, "Background").and_then(parse_background_color)
+  };
   // A `Style` the label is written inside — around the `Text` or around its
   // content — leaves its background in the style state, which is how
   // `Style[Text[…], Background -> White]` keeps a distance label legible over
@@ -56048,9 +56073,10 @@ fn framed_box_to_svg(
     .iter()
     .filter_map(option_kv)
     .find(|(k, _)| *k == "Background")
-    .and_then(|(_, v)| parse_color(v))
-    .or(default_background.filter(|_| !frameless))
-    .map(Color::to_svg_rgb);
+    .and_then(|(_, v)| parse_background_color(v))
+    .or(default_background.filter(|_| !frameless));
+  let bg_opacity = bg_fill.map_or_default(|c| c.fill_opacity_attr());
+  let bg_fill = bg_fill.map(Color::to_svg_rgb);
   let rect_fill = bg_fill.as_deref().unwrap_or("none");
   // `FrameStyle -> None` draws the box without a border; any other style
   // sets the border's color and thickness.
@@ -56383,8 +56409,13 @@ fn framed_box_to_svg(
       .any(|&margin| margin < stroke_width);
   let half = stroke_width / 2.0;
   let rect = |fill: &str, border: &str| {
+    let opacity = if fill == "none" {
+      ""
+    } else {
+      bg_opacity.as_str()
+    };
     format!(
-      "<rect x=\"{half:.1}\" y=\"{half:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rounding:.1}\" fill=\"{fill}\" {border}/>",
+      "<rect x=\"{half:.1}\" y=\"{half:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rounding:.1}\" fill=\"{fill}\"{opacity} {border}/>",
       rw = total_w - stroke_width,
       rh = total_h - stroke_width,
     )
