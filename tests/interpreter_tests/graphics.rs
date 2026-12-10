@@ -16230,6 +16230,30 @@ mod plot3d {
       assert!(polygons < 200_000, "too many polygons: {polygons}");
     }
 
+    /// The rods of a lattice cross inside each other. The part of each rod
+    /// inside another opaque `Cylinder` is cut away along that cylinder's
+    /// faces, so the rods meet along their intersections. They used to pass
+    /// through each other, and cutting their facets apart for the depth sort
+    /// ran into the scene's split budget (60,000 triangles): the uncut
+    /// facets showed through the rods in front of them as ragged patches.
+    #[test]
+    fn crossing_cylinders_are_cut_where_they_enter_each_other() {
+      for edges in ["EdgeForm[], ", ""] {
+        let svg = export_svg(&format!(
+          "Graphics3D[{{{edges}\
+           Table[Cylinder[{{{{1, y, z}}, {{5, y, z}}}}, 0.1], {{y, 6}}, {{z, 7}}], \
+           Table[Cylinder[{{{{x, 1, z}}, {{x, 6, z}}}}, 0.1], {{x, 5}}, {{z, 7}}], \
+           Table[Cylinder[{{{{x, y, 1}}, {{x, y, 7}}}}, 0.1], {{x, 5}}, {{y, 6}}]}}, \
+           Boxed -> False, ViewPoint -> {{1, 2, 6}}]"
+        ));
+        let polygons = svg.matches("<polygon").count();
+        assert!(
+          (10_000..45_000).contains(&polygons),
+          "{edges}: {polygons} polygons"
+        );
+      }
+    }
+
     /// An explicit `PlotRange` frames the picture by itself: a primitive
     /// reaching far beyond it (a long axis cylinder) is cut off rather than
     /// shrinking the rest of the scene to a speck.
