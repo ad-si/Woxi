@@ -2673,10 +2673,8 @@ mod double_struck_cell_width {
       ));
       assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
     }
-    for (wide, plain) in [(r#""∠ABC""#, r#""xABC""#)] {
-      let w = svg_width(&format!("Style[TableForm[{{{{{wide}}}}}], 18]"));
-      let p = svg_width(&format!("Style[TableForm[{{{{{plain}}}}}], 18]"));
-      assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
-    }
+    let w = svg_width(r#"Style[TableForm[{{"∠ABC"}}], 18]"#);
+    let p = svg_width(r#"Style[TableForm[{{"xABC"}}], 18]"#);
+    assert!(w > p, "∠ABC: {w} must be wider than xABC: {p}");
   }
 }
