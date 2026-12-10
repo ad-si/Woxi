@@ -20029,6 +20029,31 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let explicitly_framed = !distant_pinned_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
+  // A `Manipulate` frame's boxed scene with an automatic range, seen from
+  // the default camera, is sphere-framed whatever its size, so the box
+  // keeps one size as the contents change: Wolfram's snapshots of a
+  // Demonstration's boxed, half-transparent unit `Sphere[]` with a
+  // cylinder, cone or cuboid inside it, `Axes -> True` and
+  // `ImageSize -> 300` (no height), draw the box about 248 px wide and off
+  // center, as the sphere through the box corners gives (249 px), where the
+  // outline fit fills the 300 px. The unboxed scenes above keep the
+  // outline fit without a pinned height.
+  let boxed_frame_scene = manipulate_frame
+    && show_box
+    && plot_range.is_none()
+    && partial_range.is_none()
+    && !explicit_view_point
+    && view_vector.is_none()
+    && view_angle.is_none()
+    && !full_width
+    && !aspect_full;
+  // Unlike the scenes below it stays sphere-framed as a cell of a layout
+  // (the snapshots show it in a `Row`), so it is not recorded for
+  // `outline_fitted_cell_svg`.
+  let boxed_frame_scene = boxed_frame_scene
+    && !spherical_region
+    && !spherical_region_off
+    && aspect_ratio.is_none();
   let automatic_sphere = !spherical_region
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()
@@ -20037,7 +20062,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && aspect_ratio.is_none()
     && (manipulate_frame
       || (!show_box && !full_width && !aspect_full && view_angle.is_none()));
-  let spherical_region = spherical_region || automatic_sphere;
+  let spherical_region =
+    spherical_region || automatic_sphere || boxed_frame_scene;
   if let Some((eye, target)) = view_vector {
     let target = target.unwrap_or_else(|| {
       let b = primitives_bounds(&prims);
@@ -21157,6 +21183,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (see `spherical_region_span`); the resulting span replaces the fitted
   // scale below.
   let mut sphere_span: Option<f64> = None;
+  // The projected box's vertical reach before the sphere widens it (see
+  // `boxed_frame_scene` below).
+  let outline_py = (py_min, py_max);
   if spherical_region && !perspective {
     let center = Point3D {
       x: f64::midpoint(x3_min, x3_max),
@@ -21180,12 +21209,19 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // explicit `PlotRangePadding`) keeps the sphere around its box. The
     // contents sphere is widened by 2 %, which fits those snapshots best
     // (unwidened it draws them 2.3 % too large).
-    let contents_radius = (plot_range.is_none() && range_padding.is_none())
-      .then(|| {
-        CONTENTS_SPHERE_PADDING
-          * contents_sphere_radius(&triangle_vertices, &prims, center)
-      })
-      .filter(|r| *r > 0.0 && r.is_finite());
+    // A visible box is part of the picture, so a boxed scene keeps the
+    // sphere through the box corners: Wolfram's snapshot of a
+    // Demonstration's boxed unit `Sphere[]` with a `Cylinder` inside it,
+    // `Axes -> True` and `ImageSize -> 300` in a `Manipulate` draws the box
+    // 0.83 of the picture's width, as the box sphere gives (the contents
+    // sphere would leave the outline fit, 1.0).
+    let contents_radius =
+      (plot_range.is_none() && range_padding.is_none() && !show_box)
+        .then(|| {
+          CONTENTS_SPHERE_PADDING
+            * contents_sphere_radius(&triangle_vertices, &prims, center)
+        })
+        .filter(|r| *r > 0.0 && r.is_finite());
     let radius = contents_radius.map_or(box_radius, |r| r.min(box_radius));
     if radius > 0.0 && radius.is_finite() {
       let span = spherical_region_span(
@@ -21391,6 +21427,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     p_cy = bcy;
     if let Some(c) = view_center {
       (p_cx, p_cy) = look_at(c);
+    }
+    // A `Manipulate` frame's boxed scene given no height takes its width
+    // from the sphere but is only as tall as the projected box needs, with
+    // the box centered vertically: in the snapshots described at
+    // `boxed_frame_scene` the box sits midway between the top and bottom
+    // of a `Column` it is aligned with, though the sphere centers it
+    // horizontally off the middle.
+    if boxed_frame_scene && !explicit_height {
+      let reach = (outline_py.1 - outline_py.0) * scale;
+      if reach > 0.0 && reach.is_finite() {
+        svg_height = (reach + 2.0).ceil() as u32;
+        cy = svg_height as f64 / 2.0;
+        p_cy = f64::midpoint(outline_py.0, outline_py.1);
+      }
     }
     // The sphere fills the picture, but the axes' tick and axis labels
     // still have to fit inside it, as they do in Wolfram's automatic

@@ -89954,6 +89954,85 @@ fn manipulate_frame_keeps_outline_fit_for_unpinned_3d_scene() {
   }
 }
 
+/// Regression: a `Manipulate` frame's boxed `Graphics3D` with an automatic
+/// range, seen from the default camera and given only a width, filled the
+/// width with its box outline. Wolfram's snapshots of a Demonstration's
+/// boxed unit sphere with a cylinder, cone or cuboid inside it at
+/// `ImageSize -> 300` draw the box about 248 px wide (0.83 of the width, as
+/// the sphere through the box corners gives) and only as tall as the box
+/// needs, with the box centered vertically. Outside a frame, and with
+/// `SphericalRegion -> False`, the outline fit stays.
+#[test]
+fn manipulate_frame_sphere_frames_boxed_unpinned_3d_scene() {
+  fn size(svg: &str) -> (f64, f64) {
+    let attr = |name: &str| -> f64 {
+      let key = format!("{name}=\"");
+      let start = svg.find(&key).unwrap() + key.len();
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end].parse().unwrap()
+    };
+    (attr("width"), attr("height"))
+  }
+  // The horizontal and vertical reach of the box edges.
+  fn box_extent(svg: &str) -> (f64, f64, f64, f64) {
+    let mut ext = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for line in svg.split("<line").skip(1) {
+      if !line.contains("rgb(102,102,102)") {
+        continue;
+      }
+      let num = |key: &str| -> f64 {
+        let key = format!(" {key}=\"");
+        let start = line.find(&key).unwrap() + key.len();
+        let end = start + line[start..].find('"').unwrap();
+        line[start..end].parse().unwrap()
+      };
+      for (x, y) in [(num("x1"), num("y1")), (num("x2"), num("y2"))] {
+        ext = (ext.0.min(x), ext.1.max(x), ext.2.min(y), ext.3.max(y));
+      }
+    }
+    ext
+  }
+  for (contents, width) in [
+    ("{Opacity[0.4], Sphere[]}, Axes -> True", 300.0),
+    ("Cuboid[{0, 0, 0}, {2, 1, 1}]", 250.0),
+    ("Cone[{{0, 0, -1}, {0, 0, 2}}, 1]", 360.0),
+  ] {
+    let scene = |opts: &str| {
+      format!("Graphics3D[{contents}, ImageSize -> {width}{opts}]")
+    };
+    let outline = export_svg(&scene(""));
+    assert_eq!(
+      woxi::with_manipulate_frame(|| export_svg(&scene(
+        ", SphericalRegion -> False"
+      ))),
+      outline,
+      "{contents}"
+    );
+    let framed = woxi::with_manipulate_frame(|| export_svg(&scene("")));
+    let (w, h) = size(&framed);
+    let (_, outline_h) = size(&outline);
+    assert_eq!(w, width, "{contents}");
+    assert!(h < outline_h, "{contents}: {h} vs {outline_h}");
+    if !contents.contains("Axes") {
+      let (x0, x1, y0, y1) = box_extent(&framed);
+      // Horizontally the scale is the sphere framing's.
+      let (sx0, sx1, ..) =
+        box_extent(&export_svg(&scene(", SphericalRegion -> True")));
+      assert!(
+        ((x1 - x0) - (sx1 - sx0)).abs() < 0.5,
+        "{contents}: {} vs {}",
+        x1 - x0,
+        sx1 - sx0
+      );
+      // Vertically the box fills the picture, centered.
+      assert!(
+        (0.0..2.5).contains(&y0) && h - y1 < 2.5,
+        "{contents}: {y0} {y1} {h}"
+      );
+    }
+  }
+}
+
 /// Regression: a `Manipulate` frame's unboxed `Graphics3D` with a pinned
 /// `PlotRange` and a close `ViewPoint` but no `ImageSize` height was framed
 /// by the sphere around its box, which seen from one box side away spans

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A boxed `Graphics3D` with an automatic range inside a `Manipulate`,
+    seen from the default camera, is framed by the sphere around its box,
+    so the box keeps one size as the contents change, as in Wolfram. Given
+    only a width, the picture is as tall as the box needs. It used to fill
+    the width with the box outline, drawing it about 1.2× too large.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
