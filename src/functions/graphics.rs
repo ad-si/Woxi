@@ -11976,6 +11976,42 @@ fn label_box_rect(
 /// plot range to fit, which an ordinary inset does not.
 const TEXT_LABEL_PICTURE_MARK: &str = "data-text-label=\"1\"";
 
+/// The picture of a framed tick label, `Framed[content, opts…]`, set at
+/// `font_size` in `color` (the frame also takes `color` unless its
+/// `FrameStyle` says otherwise, and `Background` fills it), with its width
+/// and height. `None` for a label that is not framed.
+pub(crate) fn framed_tick_label_picture(
+  label: &Expr,
+  font_size: f64,
+  color: Color,
+) -> Option<(String, f64, f64)> {
+  let Expr::FunctionCall { name, args } = label else {
+    return None;
+  };
+  if name != "Framed" || args.is_empty() {
+    return None;
+  }
+  let opts = splice_option_lists(args).split_off(1);
+  let style = StyleState {
+    font_size,
+    color,
+    color_set: true,
+    ..Default::default()
+  };
+  let frame = label_frame(&opts, color)?;
+  let background = option_value(&opts, "Background").and_then(parse_color);
+  let content = &args[0];
+  Some(framed_label_picture(
+    content,
+    &graphics_text_content(content),
+    &style,
+    Some(frame.color),
+    background,
+    &opts,
+    (None, None),
+  ))
+}
+
 /// The picture of a `Text[Framed[content, opts…], …]` label: its lines (or,
 /// for a `Grid`, its cells in columns, honoring `SpanFromLeft` merges and
 /// `ItemSize` widths) set in the label's font, framed in `frame_color` with
