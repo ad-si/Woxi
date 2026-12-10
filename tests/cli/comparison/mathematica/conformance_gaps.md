@@ -1906,6 +1906,12 @@ WL's own 60-digit values). For a complex result such as
 `N[ExpIntegralE[1, -2], 20]` WL tags each part with its own precision
 (`20.077…`, `19.879…`), Woxi with the requested one.
 
+The same holds for the constants (diff fuzzer, 2026-12-10): `InputForm[N[E,
+16]]` is `2.71828182845904523531974789074538989553`16.` in WL against the
+true `…536028747135266249776` in Woxi, and WL's guard digits even depend on
+the route: `N[Pi, 16]` ends in `…950419732`, `N[Pi, 16] + 0` in `…950288582`.
+Only digits past the stated precision differ.
+
 ### Machine `PolyGamma` and Hurwitz `Zeta` values are not correctly rounded in WL
 
 Woxi rounds machine `PolyGamma` and `Zeta[s, a]`/`HurwitzZeta` from an
