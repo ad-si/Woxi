@@ -12412,3 +12412,78 @@ mod svg_default_font_family {
     assert_eq!(span_families(svg), vec![vec!["monospace".to_string()]]);
   }
 }
+
+/// usvg merges the glyphs of each later `<tspan>` run into the shaping of
+/// the whole text chunk, and mismatches the glyphs of a base character plus
+/// a combining mark there: the run's following glyphs are dropped or the
+/// layout panics. Such runs are unwrapped before rasterizing.
+#[cfg(not(target_arch = "wasm32"))]
+mod combining_marks_in_text_runs {
+  use std::borrow::Cow;
+  use woxi::functions::image_ast::{
+    rasterize_svg, unwrap_spans_before_combining_marks,
+  };
+
+  fn svg(body: &str) -> String {
+    format!(
+      "<svg width=\"200\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\">{body}</svg>"
+    )
+  }
+
+  #[test]
+  fn later_runs_up_to_the_last_mark_are_unwrapped() {
+    let input = svg(
+      "<text x=\"5\" y=\"20\">\u{2220}(<tspan font-style=\"italic\">p\u{20D7}</tspan>, \
+       <tspan font-style=\"italic\">E\u{20D7}</tspan>)<tspan baseline-shift=\"super\">2</tspan></text>",
+    );
+    let out = unwrap_spans_before_combining_marks(&input);
+    assert_eq!(
+      out,
+      svg(
+        "<text x=\"5\" y=\"20\">\u{2220}(p\u{20D7}, E\u{20D7})<tspan baseline-shift=\"super\">2</tspan></text>"
+      )
+    );
+  }
+
+  #[test]
+  fn nested_runs_are_unwrapped_with_their_end_tags() {
+    let input = svg(
+      "<text x=\"5\" y=\"20\">a<tspan fill=\"red\">b<tspan font-style=\"italic\">x&#x302;</tspan></tspan>c</text>",
+    );
+    let out = unwrap_spans_before_combining_marks(&input);
+    assert_eq!(out, svg("<text x=\"5\" y=\"20\">abx&#x302;c</text>"));
+  }
+
+  #[test]
+  fn marks_in_the_first_run_of_a_chunk_are_left_alone() {
+    for body in [
+      // No styled run at all.
+      "<text x=\"5\" y=\"20\">(p\u{20D7})</text>",
+      // The mark is in the run the chunk starts with.
+      "<text x=\"5\" y=\"20\"><tspan font-style=\"italic\">p\u{20D7}</tspan>, b</text>",
+      // A positioned line starts a chunk of its own.
+      "<text x=\"5\" y=\"20\">a<tspan x=\"5\" dy=\"12\">p\u{20D7}</tspan></text>",
+      // Marks outside any `<text>` element.
+      "<title>p\u{20D7}</title><text x=\"5\" y=\"20\">a<tspan>b</tspan></text>",
+    ] {
+      let input = svg(body);
+      assert!(
+        matches!(
+          unwrap_spans_before_combining_marks(&input),
+          Cow::Borrowed(_)
+        ),
+        "{body}"
+      );
+    }
+  }
+
+  #[test]
+  fn text_with_marks_in_later_runs_rasterizes() {
+    for run in ["p\u{20D7}", "x\u{0302}", "a\u{0305}b"] {
+      let input = svg(&format!(
+        "<text x=\"5\" y=\"20\" font-size=\"12\">\u{2220}(<tspan font-style=\"italic\">{run}</tspan>)</text>"
+      ));
+      assert!(rasterize_svg(&input, 72.0).is_ok(), "{run}");
+    }
+  }
+}

@@ -11162,7 +11162,7 @@ fn svg_to_pdf_bytes(svg_str: &str) -> Result<Vec<u8>, InterpreterError> {
   fontdb.load_system_fonts();
   crate::functions::image_ast::load_embedded_fonts(&mut fontdb);
   let svg_str =
-    &crate::functions::image_ast::synthesize_oblique_text(svg_str, &fontdb);
+    &crate::functions::image_ast::prepare_svg_text_for_usvg(svg_str, &fontdb);
 
   let opt =
     crate::functions::image_ast::svg_render_options(StdArc::new(fontdb));

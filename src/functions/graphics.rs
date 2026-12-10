@@ -34691,9 +34691,13 @@ fn is_plain_hat_accent(script: &Expr) -> bool {
 }
 
 /// Whether `script` is a string drawn as a vector arrow over its base: a
-/// right arrow `→` or the harpoon `⇀` of `\[RightVector]` (v⃗).
+/// right arrow `→` (also typed as `\[Rule]`) or the harpoon `⇀` of
+/// `\[RightVector]` (v⃗).
 fn is_plain_vector_accent(script: &Expr) -> bool {
-  matches!(plain_accent_text(script), Some("\u{2192}" | "\u{21C0}"))
+  matches!(
+    plain_accent_text(script),
+    Some("\u{2192}" | "\u{F522}" | "\u{21C0}")
+  )
 }
 
 fn combining_accent(accent: &str, over: bool) -> Option<(char, bool)> {
@@ -34708,7 +34712,7 @@ fn combining_accent(accent: &str, over: bool) -> Option<(char, bool)> {
     ("...", true) => ('\u{20DB}', false),
     ("^" | "\u{02C6}", true) => ('\u{0302}', false),
     ("~" | "\u{02DC}", true) => ('\u{0303}', false),
-    ("\u{2192}" | "\u{21C0}", true) => ('\u{20D7}', false),
+    ("\u{2192}" | "\u{F522}" | "\u{21C0}", true) => ('\u{20D7}', false),
     _ => return None,
   })
 }

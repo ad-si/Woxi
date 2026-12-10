@@ -1242,7 +1242,8 @@ pub fn tooltip_regions_of(svg: &str) -> Vec<TooltipRegion> {
     Arc::new(db)
   });
   let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
-  let Ok(tree) = usvg::Tree::from_str(svg, &opts) else {
+  let svg = woxi::functions::image_ast::prepare_svg_text_for_usvg(svg, fontdb);
+  let Ok(tree) = usvg::Tree::from_str(&svg, &opts) else {
     return Vec::new();
   };
   fn walk(group: &usvg::Group, out: &mut Vec<TooltipRegion>) {

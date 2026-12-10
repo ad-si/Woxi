@@ -14520,6 +14520,220 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
 #[cfg(not(target_arch = "wasm32"))]
 const SYNTHETIC_OBLIQUE_DEGREES: f64 = 14.0;
 
+/// Rewrite the text of `svg` so usvg lays it out the way a browser does.
+/// Call this on every SVG before it is parsed for rasterization or PDF
+/// export: it applies [`unwrap_spans_before_combining_marks`] and then
+/// [`synthesize_oblique_text`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_svg_text_for_usvg<'a>(
+  svg: &'a str,
+  fontdb: &resvg::usvg::fontdb::Database,
+) -> std::borrow::Cow<'a, str> {
+  use std::borrow::Cow;
+  match unwrap_spans_before_combining_marks(svg) {
+    Cow::Borrowed(s) => synthesize_oblique_text(s, fontdb),
+    Cow::Owned(s) => {
+      Cow::Owned(synthesize_oblique_text(&s, fontdb).into_owned())
+    }
+  }
+}
+
+/// Keep every combining mark of a `<text>` element in the first styled run
+/// of its text chunk.
+///
+/// usvg shapes a text chunk (the characters between two absolute `x`/`y`
+/// positions) as a whole, then overwrites the glyphs of each later run
+/// (each `<tspan>` boundary starts one) with that run's shaping. A base
+/// character and its combining marks form one cluster of several glyphs
+/// that all carry the base's byte index, and the overwrite matches the mark
+/// glyph to the base glyph and deletes the glyphs after it. So a vector
+/// arrow `p⃗` or hat `x̂` set in a later run (`∠(<tspan>p⃗</tspan>, …)`)
+/// drops the following characters or panics the layout outright.
+///
+/// The elements opened from the start of such a chunk up to its last
+/// combining mark are unwrapped (their tags removed, their text kept), so
+/// the marks fall in the chunk's first run. That run then takes the
+/// enclosing element's style; elements after the last mark keep theirs.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn unwrap_spans_before_combining_marks(
+  svg: &str,
+) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  use unicode_normalization::char::is_combining_mark;
+
+  enum Token {
+    /// Start tag: byte range, whether it sets an absolute `x`/`y`.
+    Open(std::ops::Range<usize>, bool),
+    /// End tag: byte range.
+    Close(std::ops::Range<usize>),
+    /// Character data: whether it holds a combining mark.
+    Text(bool),
+  }
+
+  fn decode_has_mark(text: &str) -> bool {
+    if text.chars().any(is_combining_mark) {
+      return true;
+    }
+    // Numeric character references (`&#x20D7;`, `&#8407;`).
+    text.split("&#").skip(1).any(|rest| {
+      let Some(end) = rest.find(';') else {
+        return false;
+      };
+      let code = &rest[..end];
+      let value = match code.strip_prefix(['x', 'X']) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => code.parse().ok(),
+      };
+      value
+        .and_then(char::from_u32)
+        .is_some_and(is_combining_mark)
+    })
+  }
+
+  fn sets_position(tag: &str) -> bool {
+    tag
+      .split(|c: char| c.is_whitespace())
+      .skip(1)
+      .any(|attr| attr.starts_with("x=") || attr.starts_with("y="))
+  }
+
+  if !svg.chars().any(is_combining_mark) && !svg.contains("&#") {
+    return Cow::Borrowed(svg);
+  }
+
+  // Byte ranges of the tags to remove.
+  let mut removals: Vec<std::ops::Range<usize>> = Vec::new();
+  let mut search = 0;
+  while let Some(found) = svg[search..].find("<text") {
+    let start = search + found;
+    let after_name = start + "<text".len();
+    search = after_name;
+    // `<textPath>` and friends are not `<text>` elements.
+    if !svg[after_name..].starts_with(|c: char| c.is_whitespace() || c == '>') {
+      continue;
+    }
+    let Some(open_end) = svg[start..].find('>').map(|i| start + i + 1) else {
+      break;
+    };
+    if svg[..open_end].ends_with("/>") {
+      continue;
+    }
+    let Some(close) = svg[open_end..].find("</text>").map(|i| open_end + i)
+    else {
+      break;
+    };
+    search = close;
+    let inner = &svg[open_end..close];
+    if inner.contains("<textPath") || inner.contains("<!") {
+      continue;
+    }
+
+    // Tokenize the element's content.
+    let mut tokens = Vec::new();
+    let mut pos = 0;
+    while pos < inner.len() {
+      if inner[pos..].starts_with('<') {
+        let Some(end) = inner[pos..].find('>').map(|i| pos + i + 1) else {
+          break;
+        };
+        let tag = &inner[pos..end];
+        let range = open_end + pos..open_end + end;
+        if tag.starts_with("</") {
+          tokens.push(Token::Close(range));
+        } else if !tag.ends_with("/>") && !tag.starts_with("<?") {
+          tokens.push(Token::Open(range, sets_position(tag)));
+        }
+        pos = end;
+      } else {
+        let end = inner[pos..].find('<').map_or(inner.len(), |i| pos + i);
+        tokens.push(Token::Text(decode_has_mark(&inner[pos..end])));
+        pos = end;
+      }
+    }
+
+    // Pair each start tag with its end tag.
+    let mut partner = vec![None; tokens.len()];
+    let mut stack = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+      match token {
+        Token::Open(..) => stack.push(i),
+        Token::Close(_) => {
+          if let Some(open) = stack.pop() {
+            partner[open] = Some(i);
+            partner[i] = Some(open);
+          }
+        }
+        Token::Text(_) => {}
+      }
+    }
+
+    // Walk the chunks: find, per chunk, the last combining mark that lies
+    // past the chunk's first run, and unwrap the elements opened before it.
+    let mut unwrap = vec![false; tokens.len()];
+    let mut chunk_start = 0;
+    let mut text_seen = false;
+    let mut boundary_after_text = false;
+    let mut last_bad: Option<usize> = None;
+    let flush =
+      |chunk_start: usize, last_bad: Option<usize>, unwrap: &mut [bool]| {
+        let Some(last) = last_bad else { return };
+        for i in chunk_start..last {
+          if matches!(tokens[i], Token::Open(..))
+            && let Some(close) = partner[i]
+          {
+            unwrap[i] = true;
+            unwrap[close] = true;
+          }
+        }
+      };
+    for (i, token) in tokens.iter().enumerate() {
+      match token {
+        Token::Open(_, true) => {
+          flush(chunk_start, last_bad.take(), &mut unwrap);
+          // The positioned element itself starts the new chunk and stays.
+          chunk_start = i + 1;
+          text_seen = false;
+          boundary_after_text = false;
+        }
+        Token::Open(..) | Token::Close(_) => {
+          boundary_after_text |= text_seen;
+        }
+        Token::Text(has_mark) => {
+          if *has_mark && boundary_after_text {
+            last_bad = Some(i);
+          }
+          text_seen = true;
+        }
+      }
+    }
+    flush(chunk_start, last_bad, &mut unwrap);
+
+    for (i, token) in tokens.iter().enumerate() {
+      if unwrap[i] {
+        match token {
+          Token::Open(range, _) | Token::Close(range) => {
+            removals.push(range.clone());
+          }
+          Token::Text(_) => {}
+        }
+      }
+    }
+  }
+
+  if removals.is_empty() {
+    return Cow::Borrowed(svg);
+  }
+  removals.sort_by_key(|r| r.start);
+  let mut out = String::with_capacity(svg.len());
+  let mut pos = 0;
+  for range in removals {
+    out.push_str(&svg[pos..range.start]);
+    pos = range.end;
+  }
+  out.push_str(&svg[pos..]);
+  Cow::Owned(out)
+}
+
 /// Slant the `<text>` elements of `svg` that are set entirely in italics
 /// but whose font family has no italic (or oblique) face in `fontdb`.
 ///
@@ -14533,8 +14747,8 @@ const SYNTHETIC_OBLIQUE_DEGREES: f64 = 14.0;
 /// the anchor where it was and leans the glyphs like an oblique face.
 ///
 /// Text that mixes italic and upright runs is left as is: SVG cannot
-/// transform a `<tspan>` on its own. Call this on every SVG before it is
-/// parsed for rasterization or PDF export.
+/// transform a `<tspan>` on its own. [`prepare_svg_text_for_usvg`] applies
+/// this to every SVG before it is parsed for rasterization or PDF export.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn synthesize_oblique_text<'a>(
   svg: &'a str,
@@ -15496,7 +15710,7 @@ fn rasterize_svg_with(
   fontdb.load_system_fonts();
   load_embedded_fonts(&mut fontdb);
 
-  let svg_str = &synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &prepare_svg_text_for_usvg(svg_str, &fontdb);
 
   // Parse SVG
   let opt = svg_render_options(StdArc::new(fontdb));
@@ -15678,7 +15892,7 @@ fn rasterize_mask_svg(
   let mut fontdb = resvg::usvg::fontdb::Database::new();
   fontdb.load_system_fonts();
   load_embedded_fonts(&mut fontdb);
-  let svg_str = &synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &prepare_svg_text_for_usvg(svg_str, &fontdb);
   let opt = svg_render_options(StdArc::new(fontdb));
 
   let tree = resvg::usvg::Tree::from_str(svg_str, &opt).map_err(|e| {

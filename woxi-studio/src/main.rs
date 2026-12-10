@@ -7483,7 +7483,7 @@ fn rasterize_svg(
 ) -> Option<(iced::widget::image::Handle, u32, u32)> {
   let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
   let svg_str =
-    &woxi::functions::image_ast::synthesize_oblique_text(svg_str, fontdb);
+    &woxi::functions::image_ast::prepare_svg_text_for_usvg(svg_str, fontdb);
   let svg_str = &woxi::functions::image_ast::widen_hairline_strokes(
     svg_str,
     scale_factor as f64,
@@ -9486,7 +9486,7 @@ fn encode_svg_as_png(
   let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
   let scale: f32 = 2.0;
   let svg_str =
-    &woxi::functions::image_ast::synthesize_oblique_text(svg_str, fontdb);
+    &woxi::functions::image_ast::prepare_svg_text_for_usvg(svg_str, fontdb);
   let svg_str =
     &woxi::functions::image_ast::widen_hairline_strokes(svg_str, scale as f64);
   let tree = resvg::usvg::Tree::from_str(svg_str, &opts).ok()?;
@@ -9511,7 +9511,7 @@ fn encode_svg_as_pdf(svg_str: &str) -> Result<Vec<u8>, ()> {
   fontdb.load_system_fonts();
   woxi::functions::image_ast::load_embedded_fonts(&mut fontdb);
   let svg_str =
-    &woxi::functions::image_ast::synthesize_oblique_text(svg_str, &fontdb);
+    &woxi::functions::image_ast::prepare_svg_text_for_usvg(svg_str, &fontdb);
 
   let opt =
     woxi::functions::image_ast::svg_render_options(std::sync::Arc::new(fontdb));
@@ -9882,8 +9882,10 @@ fn document_pdf(cells: &[PdfCell]) -> Result<Vec<u8>, ()> {
     r#"<svg xmlns="http://www.w3.org/2000/svg" width="{PDF_PAGE_WIDTH}" height="{height}" viewBox="0 0 {PDF_PAGE_WIDTH} {height}">{elements}</svg>"#,
   );
   let opt = woxi::functions::image_ast::svg_render_options(pdf_fontdb());
-  let svg_doc =
-    woxi::functions::image_ast::synthesize_oblique_text(&svg_doc, &opt.fontdb);
+  let svg_doc = woxi::functions::image_ast::prepare_svg_text_for_usvg(
+    &svg_doc,
+    &opt.fontdb,
+  );
   let tree = svg2pdf::usvg::Tree::from_str(&svg_doc, &opt).map_err(|_| ())?;
   svg2pdf::to_pdf(
     &tree,
@@ -9924,7 +9926,7 @@ fn slides_pdf(slides: &[Vec<PdfCell>]) -> Result<Vec<u8>, ()> {
   for cells in slides {
     let page = slide_page_svg(cells);
     let page =
-      woxi::functions::image_ast::synthesize_oblique_text(&page, &opt.fontdb);
+      woxi::functions::image_ast::prepare_svg_text_for_usvg(&page, &opt.fontdb);
     let tree = svg2pdf::usvg::Tree::from_str(&page, &opt).map_err(|_| ())?;
     let (chunk, svg_id) =
       svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
