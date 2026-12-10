@@ -13517,3 +13517,22 @@ Integrate[(1 + x^2 + x^3)/(2 - 3 x), x]
 
 The expanded form has LeafCount 33 and the combined form 27 in both
 cases. Woxi always combines.
+
+## LinearRecurrence with a symbolic kernel: shape of the terms
+
+Found by an argument sweep (2026-12-10). The values agree, but Wolfram
+returns each term in a partly expanded, partly factored form whose rule is
+not apparent, while Woxi nests the previous terms:
+
+```text
+LinearRecurrence[{a, b}, {x, y}, 4]
+  Wolfram: {x, y, b*x + a*y, a*b*x + a^2*y + b*y}
+  Woxi:    {x, y, b*x + a*y, b*y + a*(b*x + a*y)}
+LinearRecurrence[{a, 1 + b}, {x, y}, 5]   (fifth term)
+  Wolfram: (1 + b)*(1 + a^2 + b)*x + a*(2 + a^2 + 2*b)*y
+LinearRecurrence[{1/2, b}, {Sin[x], y}, 4]   (fourth term)
+  Wolfram: (y + 4*b*y + 2*b*Sin[x])/4
+```
+
+Neither `Expand`, `Together` nor `Collect` of Woxi's terms reproduces all
+three shapes.

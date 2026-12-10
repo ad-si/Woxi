@@ -5962,12 +5962,39 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // The kernel holds scalars, or square matrices that act (by `Dot`) on
+  // initial values whose first dimension matches; it must not be longer
+  // than the initial values. Anything else is LinearRecurrence::invd.
+  let Some(matrix_kernel) = linear_recurrence_kernel_kind(&kernel, &init)
+  else {
+    crate::emit_message(&format!(
+      "LinearRecurrence::invd: The arguments {} and {} in {} have incompatible dimensions.",
+      expr_to_output(&args[0]),
+      expr_to_output(&args[1]),
+      expr_to_output(&unevaluated("LinearRecurrence", args))
+    ));
+    return Ok(unevaluated("LinearRecurrence", args));
+  };
+  let apply = |coeff: &Expr, value: &Expr| {
+    if matrix_kernel {
+      Expr::FunctionCall {
+        name: "Dot".to_string(),
+        args: vec![coeff.clone(), value.clone()].into(),
+      }
+    } else {
+      times2(coeff.clone(), value.clone())
+    }
+  };
+
   // Parse the third argument: n, {n}, or {nmin, nmax}
   let (total_n, range) = match &args[2] {
     Expr::Integer(n) if *n >= 0 => (*n as usize, None),
     Expr::List(items) if items.len() == 1 => {
       if let Some(n) = expr_to_i128(&items[0]) {
         if n < 1 {
+          if matrix_kernel {
+            return Ok(unevaluated("LinearRecurrence", args));
+          }
           return linear_recurrence_backward(&kernel[..], &init[..], n, n).map(
             |r| r.unwrap_or_else(|| unevaluated("LinearRecurrence", args)),
           );
@@ -5983,6 +6010,9 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && nmin <= nmax
       {
         if nmin < 1 {
+          if matrix_kernel {
+            return Ok(unevaluated("LinearRecurrence", args));
+          }
           return linear_recurrence_backward(
             &kernel[..],
             &init[..],
@@ -6008,7 +6038,7 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut next = Expr::Integer(0);
     for (i, coeff) in kernel.iter().enumerate() {
       let idx = seq.len() - 1 - i;
-      let term = times2(coeff.clone(), seq[idx].clone());
+      let term = apply(coeff, &seq[idx]);
       next = plus2(next, term);
     }
     // Evaluate the expression to simplify
@@ -6026,6 +6056,38 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// the initial values solve the recurrence for its oldest term,
 /// a[n - k] = (a[n] - Σ_{i<k} ker[i] a[n - i]) / ker[k], which needs a
 /// nonzero last kernel entry.
+/// Whether a LinearRecurrence kernel is made of square matrices (`Some(true)`)
+/// or of scalars (`Some(false)`); `None` when it does not fit the initial
+/// values — an empty kernel, fewer initial values than kernel entries, a
+/// vector entry, or matrices whose size differs from the initial values'.
+fn linear_recurrence_kernel_kind(
+  kernel: &[Expr],
+  init: &[Expr],
+) -> Option<bool> {
+  if kernel.is_empty() || init.len() < kernel.len() {
+    return None;
+  }
+  let square_size = |e: &Expr| -> Option<usize> {
+    let Expr::List(rows) = e else { return None };
+    let n = rows.len();
+    (n > 0
+      && rows.iter().all(|r| {
+        matches!(r, Expr::List(cols) if cols.len() == n
+          && cols.iter().all(|c| !matches!(c, Expr::List(_))))
+      }))
+    .then_some(n)
+  };
+  if kernel.iter().all(|k| !matches!(k, Expr::List(_))) {
+    return Some(false);
+  }
+  let n = square_size(&kernel[0])?;
+  let fits = kernel.iter().all(|k| square_size(k) == Some(n))
+    && init
+      .iter()
+      .all(|v| matches!(v, Expr::List(items) if items.len() == n));
+  fits.then_some(true)
+}
+
 fn linear_recurrence_backward(
   kernel: &[Expr],
   init: &[Expr],

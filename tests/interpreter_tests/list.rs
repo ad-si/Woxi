@@ -10285,6 +10285,79 @@ mod median_extended {
 mod linear_recurrence {
   use super::*;
 
+  // Fewer initial values than kernel entries, an empty kernel, or kernel
+  // entries that do not fit the initial values: LinearRecurrence::invd and
+  // the call unevaluated (this used to panic on a subtraction overflow).
+  #[test]
+  fn incompatible_dimensions_emit_invd() {
+    for (code, k, i) in [
+      ("LinearRecurrence[{1, 1}, {1}, {2, 3}]", "{1, 1}", "{1}"),
+      ("LinearRecurrence[{1, 1}, {}, 3]", "{1, 1}", "{}"),
+      ("LinearRecurrence[{1, 1}, {1}, 1]", "{1, 1}", "{1}"),
+      ("LinearRecurrence[{}, {1}, 3]", "{}", "{1}"),
+      ("LinearRecurrence[{{1, 2}}, {3}, 3]", "{{1, 2}}", "{3}"),
+      (
+        "LinearRecurrence[{{1, 2}, {3, 4}}, {1}, {2, 3}]",
+        "{{1, 2}, {3, 4}}",
+        "{1}",
+      ),
+      (
+        "LinearRecurrence[{{{1, 1}, {1, 0}}}, {{1, 0, 0}}, 4]",
+        "{{{1, 1}, {1, 0}}}",
+        "{{1, 0, 0}}",
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(
+        result.warnings,
+        vec![format!(
+          "LinearRecurrence::invd: The arguments {k} and {i} in {code} have incompatible dimensions."
+        )],
+        "{code}"
+      );
+    }
+  }
+
+  // More initial values than kernel entries are all kept.
+  #[test]
+  fn extra_initial_values() {
+    assert_eq!(
+      interpret("LinearRecurrence[{1, 1}, {1, 2, 3}, 5]").unwrap(),
+      "{1, 2, 3, 5, 8}"
+    );
+    assert_eq!(
+      interpret("LinearRecurrence[{2, 3}, {1, 1, 1}, {2, 4}]").unwrap(),
+      "{1, 1, 5}"
+    );
+  }
+
+  // Matrix kernel entries act on vector or matrix values by Dot.
+  #[test]
+  fn matrix_kernel() {
+    assert_eq!(
+      interpret("LinearRecurrence[{{{1, 1}, {1, 0}}}, {{1, 0}}, 4]").unwrap(),
+      "{{1, 0}, {1, 1}, {2, 1}, {3, 2}}"
+    );
+    assert_eq!(
+      interpret(
+        "LinearRecurrence[{{{1, 1}, {1, 0}}, {{0, 1}, {1, 0}}}, {{1, 0}, {0, 1}}, 4]"
+      )
+      .unwrap(),
+      "{{1, 0}, {0, 1}, {1, 1}, {3, 1}}"
+    );
+    assert_eq!(
+      interpret("LinearRecurrence[{{{1, 1}, {1, 0}}}, {{{1, 0}, {0, 1}}}, 3]")
+        .unwrap(),
+      "{{{1, 0}, {0, 1}}, {{1, 1}, {1, 0}}, {{2, 1}, {1, 1}}}"
+    );
+    // A scalar kernel scales vector values.
+    assert_eq!(
+      interpret("LinearRecurrence[{1, x}, {{1, 0}, {0, 1}}, 4]").unwrap(),
+      "{{1, 0}, {0, 1}, {x, 1}, {x, 1 + x}}"
+    );
+  }
+
   #[test]
   fn fibonacci_sequence() {
     assert_eq!(

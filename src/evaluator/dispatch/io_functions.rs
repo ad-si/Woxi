@@ -1084,6 +1084,57 @@ pub(crate) fn close_socket_streams(uuid: &str) {
   });
 }
 
+/// Open `filename` for reading as a new registered input stream and return
+/// its id; `None` when it cannot be opened. A `"!command"` name opens a pipe
+/// from an external command instead of a file: the command runs through the
+/// shell and the stream reads its standard output.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_read_stream(filename: &str) -> Option<usize> {
+  let kind = if let Some(command) = command_file_spec(filename) {
+    let state = spawn_command_stream(command).ok()?;
+    StreamKind::Command(std::rc::Rc::new(RefCell::new(state)))
+  } else {
+    if !crate::vfs::exists(filename) {
+      return None;
+    }
+    // The stream is bound to the file the name resolves to now, so a later
+    // `SetDirectory` cannot redirect reads from it.
+    StreamKind::File(stream_file_path(filename))
+  };
+  Some(register_stream(filename.to_string(), kind))
+}
+
+/// The open input stream a function reading from a file *name* uses, as
+/// wolframscript's `Read["file"]` does: the one already open on that name,
+/// or a new one, which stays open so the next read continues after this one.
+#[cfg(not(target_arch = "wasm32"))]
+fn implicit_input_stream(filename: &str) -> Option<usize> {
+  let open = STREAM_REGISTRY.with(|reg| {
+    reg
+      .borrow()
+      .values()
+      .filter(|s| {
+        s.name == filename
+          && matches!(s.kind, StreamKind::File(_) | StreamKind::Command(_))
+      })
+      .map(|s| s.id)
+      .min()
+  });
+  open.or_else(|| open_read_stream(filename))
+}
+
+/// The id of the open stream named `name`, for `Close["name"]`.
+fn open_stream_named(name: &str) -> Option<usize> {
+  STREAM_REGISTRY.with(|reg| {
+    reg
+      .borrow()
+      .values()
+      .filter(|s| s.name == name)
+      .map(|s| s.id)
+      .min()
+  })
+}
+
 /// Close a stream by ID, returning the stream name and kind if it was open
 fn close_stream(id: usize) -> Option<(String, StreamKind)> {
   STREAM_REGISTRY
@@ -2713,7 +2764,7 @@ pub fn dispatch_io_functions(
       if !matches!(&args[0], Expr::String(_)) && !is_stream(&args[0]) {
         crate::emit_message(&format!(
           "Find::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-          expr_to_string(&args[0])
+          expr_to_output(&args[0])
         ));
         return Some(Ok(fail_expr()));
       }
@@ -3289,29 +3340,12 @@ pub fn dispatch_io_functions(
           return Some(Ok(unevaluated("OpenRead", args)));
         }
       };
-      // `"!command"` opens a pipe from an external command instead of a
-      // file: the command runs through the shell and the stream reads its
-      // standard output.
-      let kind = if let Some(command) = command_file_spec(&filename) {
-        let Ok(state) = spawn_command_stream(command) else {
-          crate::emit_message_to_stdout(&format!(
-            "OpenRead::noopen: Cannot open {filename}."
-          ));
-          return Some(Ok(fail_expr()));
-        };
-        StreamKind::Command(std::rc::Rc::new(RefCell::new(state)))
-      } else {
-        if !crate::vfs::exists(&filename) {
-          crate::emit_message_to_stdout(&format!(
-            "OpenRead::noopen: Cannot open {filename}."
-          ));
-          return Some(Ok(fail_expr()));
-        }
-        // The stream is bound to the file the name resolves to now, so a
-        // later `SetDirectory` cannot redirect reads from it.
-        StreamKind::File(stream_file_path(&filename))
+      let Some(id) = open_read_stream(&filename) else {
+        crate::emit_message_to_stdout(&format!(
+          "OpenRead::noopen: Cannot open {filename}."
+        ));
+        return Some(Ok(fail_expr()));
       };
-      let id = register_stream(filename.clone(), kind);
       return Some(Ok(call(
         "InputStream",
         vec![Expr::String(filename), Expr::Integer(id as i128)],
@@ -3493,19 +3527,42 @@ pub fn dispatch_io_functions(
       if !(1..=2).contains(&args.len()) {
         return Some(Ok(unevaluated("BinaryRead", all_args)));
       }
-      let Some(path) = io_stream_path(&args[0]) else {
+      if let Some(failure) =
+        check_binary_read_args("BinaryRead", &args[0], args.get(1))
+      {
+        return Some(Ok(
+          failure.unwrap_or_else(|| unevaluated("BinaryRead", all_args)),
+        ));
+      }
+      // A file name reads through the stream open on it, opened on first
+      // use, so consecutive reads continue where the last one stopped.
+      let source = match &args[0] {
+        Expr::String(path) => {
+          if let Some(id) = implicit_input_stream(path) {
+            call(
+              "InputStream",
+              vec![Expr::String(path.clone()), Expr::Integer(id as i128)],
+            )
+          } else {
+            crate::emit_message(&format!(
+              "BinaryRead::noopen: Cannot open {path}."
+            ));
+            return Some(Ok(fail_expr()));
+          }
+        }
+        other => other.clone(),
+      };
+      let Some(path) = io_stream_path(&source) else {
         return Some(Ok(unevaluated("BinaryRead", all_args)));
       };
       // The stream id lets consecutive reads advance the position; an
       // id-less stream always reads from offset 0.
-      let stream_id = io_stream_id(&args[0]);
-      let bytes = match io_binary_bytes(&args[0], &path) {
-        Ok(b) => b,
-        Err(e) => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "BinaryRead: cannot read {path}: {e}"
-          ))));
-        }
+      let stream_id = io_stream_id(&source);
+      let Ok(bytes) = io_binary_bytes(&source, &path) else {
+        crate::emit_message(&format!(
+          "BinaryRead::noopen: Cannot open {path}."
+        ));
+        return Some(Ok(fail_expr()));
       };
       let start_pos = stream_id.and_then(get_stream_position).unwrap_or(0);
       let form = if args.len() == 2 {
@@ -3561,6 +3618,13 @@ pub fn dispatch_io_functions(
       if !(1..=3).contains(&args.len()) {
         return Some(Ok(unevaluated("BinaryReadList", all_args)));
       }
+      if let Some(failure) =
+        check_binary_read_args("BinaryReadList", &args[0], args.get(1))
+      {
+        return Some(Ok(
+          failure.unwrap_or_else(|| unevaluated("BinaryReadList", all_args)),
+        ));
+      }
       let path = match &args[0] {
         Expr::String(s) => s.clone(),
         _ => match io_stream_path(&args[0]) {
@@ -3570,32 +3634,65 @@ pub fn dispatch_io_functions(
           }
         },
       };
-      let ty = match args.get(1) {
-        None => "Byte".to_string(),
-        Some(Expr::String(s)) => s.clone(),
+      // One record is one object of each type of the format, in turn.
+      let types: Vec<String> = match args.get(1) {
+        None => vec!["Byte".to_string()],
+        Some(Expr::String(s)) => vec![s.clone()],
+        Some(Expr::List(items)) => items
+          .iter()
+          .filter_map(|t| match t {
+            Expr::String(s) => Some(s.clone()),
+            _ => None,
+          })
+          .collect(),
         Some(_) => return Some(Ok(unevaluated("BinaryReadList", all_args))),
       };
-      let Some(size) = binary_type_size(&ty) else {
-        return Some(Ok(unevaluated("BinaryReadList", all_args)));
+      let sizes: Vec<usize> =
+        types.iter().filter_map(|t| binary_type_size(t)).collect();
+      let size: usize = sizes.iter().sum();
+      let Ok(bytes) = io_binary_bytes(&args[0], &path) else {
+        crate::emit_message(&format!(
+          "BinaryReadList::noopen: Cannot open {path}."
+        ));
+        return Some(Ok(fail_expr()));
       };
       // BinaryReadList[src, type, n] reads at most n objects.
       let limit = match args.get(2) {
         None => usize::MAX,
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
-        Some(_) => return Some(Ok(unevaluated("BinaryReadList", all_args))),
-      };
-      let bytes = match io_binary_bytes(&args[0], &path) {
-        Ok(b) => b,
-        Err(e) => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "BinaryReadList: cannot read {path}: {e}"
-          ))));
+        Some(Expr::Identifier(inf)) if inf == "Infinity" => usize::MAX,
+        Some(_) => {
+          crate::emit_message(&format!(
+            "BinaryReadList::innf: Non-negative integer or Infinity expected at position 3 in {}.",
+            expr_to_output(&unevaluated("BinaryReadList", all_args))
+          ));
+          return Some(Ok(fail_expr()));
         }
       };
+      if size == 0 {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      let is_list = matches!(args.get(1), Some(Expr::List(_)));
       let out: Option<Vec<Expr>> = bytes
         .chunks_exact(size)
         .take(limit)
-        .map(|chunk| decode_binary(chunk, &ty, big_endian))
+        .map(|chunk| {
+          let mut offset = 0;
+          let mut values = Vec::with_capacity(types.len());
+          for (ty, sz) in types.iter().zip(&sizes) {
+            values.push(decode_binary(
+              &chunk[offset..offset + sz],
+              ty,
+              big_endian,
+            )?);
+            offset += sz;
+          }
+          Some(if is_list {
+            Expr::List(values.into())
+          } else {
+            values.pop()?
+          })
+        })
         .collect();
       return Some(Ok(match out {
         Some(out) => Expr::List(out.into()),
@@ -3726,6 +3823,13 @@ pub fn dispatch_io_functions(
           }
         }
         Expr::String(s) => {
+          if let Some(id) = open_stream_named(s) {
+            let stream = call(
+              "InputStream",
+              vec![Expr::String(s.clone()), Expr::Integer(id as i128)],
+            );
+            return dispatch_io_functions("Close", &[stream]);
+          }
           crate::emit_message(&format!("{s} is not open."));
           return Some(Ok(unevaluated("Close", args)));
         }
@@ -3959,6 +4063,21 @@ pub fn dispatch_io_functions(
         return Some(Ok(unevaluated("Read", all_args)));
       };
       let stream = &args[0];
+      let is_stream = matches!(stream, Expr::FunctionCall { name, args }
+        if (name == "InputStream" || name == "OutputStream")
+          && args.len() == 2);
+      if !is_stream && !matches!(stream, Expr::String(_)) {
+        crate::emit_message(&format!(
+          "Read::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+          expr_to_output(stream)
+        ));
+        return Some(Ok(unevaluated("Read", all_args)));
+      }
+      if let Some(format) = args.get(1)
+        && crate::functions::string_ast::report_read_format("Read", format)
+      {
+        return Some(Ok(unevaluated("Read", all_args)));
+      }
       let stream_id = match stream {
         Expr::FunctionCall {
           name: stream_head,
@@ -3973,6 +4092,15 @@ pub fn dispatch_io_functions(
             None
           }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Expr::String(path) => {
+          if let Some(id) = implicit_input_stream(path) {
+            Some(id)
+          } else {
+            crate::emit_message(&format!("Read::noopen: Cannot open {path}."));
+            return Some(Ok(fail_expr()));
+          }
+        }
         _ => None,
       };
 
@@ -3982,10 +4110,11 @@ pub fn dispatch_io_functions(
         let remaining = &content[position.min(content.len())..];
 
         // Determine the read type
-        let read_type = if args.len() == 2 {
-          &args[1]
-        } else {
-          &id_expr("Expression")
+        let read_type = &match args.get(1) {
+          Some(format) => {
+            crate::functions::string_ast::normalize_read_format(format)
+          }
+          None => id_expr("Expression"),
         };
 
         take_read_failure();
@@ -4834,6 +4963,27 @@ fn read_single_type_with(
   read_type: &Expr,
   opts: &crate::functions::string_ast::TextReadOptions,
 ) -> (Expr, usize) {
+  // `Hold[type]` reads a `type` and wraps it in Hold; an expression read
+  // that way is not evaluated.
+  if let Expr::FunctionCall { name, args } = read_type
+    && name == "Hold"
+    && args.len() == 1
+  {
+    if remaining.is_empty() {
+      return (id_expr("EndOfFile"), 0);
+    }
+    let (value, advance) = match &args[0] {
+      Expr::Identifier(t) if t == "Expression" => {
+        read_expression(remaining, false)
+      }
+      inner => read_single_type_with(remaining, inner, opts),
+    };
+    let wrapped = match &value {
+      Expr::Identifier(s) if s == "EndOfFile" || s == "$Failed" => value,
+      _ => call1("Hold", value),
+    };
+    return (wrapped, advance);
+  }
   let type_name = match read_type {
     Expr::Identifier(s) => s.as_str(),
     _ => "Expression",
@@ -4932,7 +5082,7 @@ fn read_single_type_with(
     // One raw byte, whatever text it is part of.
     "Byte" => (Expr::Integer(i128::from(remaining.as_bytes()[0])), 1),
     // "Expression", and any unrecognized type, reads a whole expression.
-    _ => read_expression(remaining),
+    _ => read_expression(remaining, true),
   }
 }
 
@@ -5024,7 +5174,9 @@ pub(crate) fn stream_description(id: usize) -> String {
 /// the next line break outside brackets and strings. A line of nothing
 /// but blanks or comments reads as `Null`; one that does not parse is
 /// `$Failed`.
-fn read_expression(remaining: &str) -> (Expr, usize) {
+/// Reads one expression; `evaluate` false leaves it as parsed (for
+/// `Hold[Expression]`).
+fn read_expression(remaining: &str, evaluate: bool) -> (Expr, usize) {
   let bytes = remaining.as_bytes();
   let start = bytes
     .iter()
@@ -5070,6 +5222,9 @@ fn read_expression(remaining: &str) -> (Expr, usize) {
   // output form is not its input form — a quoted `"x"` came back as the
   // symbol `x`, since a string prints bare.
   if let Ok(parsed) = crate::syntax::string_to_expr(line) {
+    if !evaluate {
+      return (parsed, advance);
+    }
     match crate::evaluator::evaluate_expr_to_expr(&parsed) {
       Ok(expr) => (expr, advance),
       Err(_) => (fail_expr(), advance),
@@ -5411,6 +5566,43 @@ fn byte_ordering_option(opts: &[(String, Expr)]) -> Option<bool> {
 
 /// The number of bytes of an object of a binary type.
 #[cfg(not(target_arch = "wasm32"))]
+/// The argument checks `BinaryRead` and `BinaryReadList` share, in
+/// wolframscript's order: the source must be a file name or a stream
+/// (`::stream`, the call unevaluated: `Some(None)`), and the format a binary
+/// type or a list of them (`::format`, `$Failed`: `Some(Some($Failed))`).
+#[cfg(not(target_arch = "wasm32"))]
+fn check_binary_read_args(
+  caller: &str,
+  source: &Expr,
+  format: Option<&Expr>,
+) -> Option<Option<Expr>> {
+  let is_stream = matches!(source, Expr::FunctionCall { name, args }
+    if (name == "InputStream" || name == "OutputStream") && args.len() == 2);
+  if !is_stream && !matches!(source, Expr::String(_)) {
+    crate::emit_message(&format!(
+      "{caller}::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      expr_to_output(source)
+    ));
+    return Some(None);
+  }
+  let known =
+    |t: &Expr| matches!(t, Expr::String(s) if binary_type_size(s).is_some());
+  let bad = match format {
+    None => None,
+    Some(Expr::List(items)) => items.iter().find(|t| !known(t)),
+    Some(t) if known(t) => None,
+    Some(t) => Some(t),
+  };
+  if let Some(bad) = bad {
+    crate::emit_message(&format!(
+      "{caller}::format: {} is not a recognized binary format.",
+      expr_to_output(bad)
+    ));
+    return Some(Some(fail_expr()));
+  }
+  None
+}
+
 fn binary_type_size(ty: &str) -> Option<usize> {
   Some(match ty {
     "Byte" | "Character8" | "Integer8" | "UnsignedInteger8" => 1,
