@@ -7703,6 +7703,38 @@ mod tests {
     );
   }
 
+  /// A body showing a large integer as `ToString[…, TraditionalForm]` in a
+  /// fixed-width `Column` wider than its `Pane` breaks the digits into
+  /// hyphenated lines that fit the pane, rather than one line the pane
+  /// cuts off.
+  #[test]
+  fn long_traditional_form_number_breaks_inside_its_pane() {
+    let code = r#"Manipulate[
+      Pane[Text[Style[Column[{
+        ToString[g[k], TraditionalForm] <> " =",
+        ToString[g[m], TraditionalForm]}, ItemSize -> 30], 18]],
+        {400, 300}, Alignment -> {Left, Center}],
+      {{m, 120}, 1, 200, 1},
+      {{g, Factorial}, {Factorial, Fibonacci}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.check_render().unwrap().graphics.unwrap();
+    let lines: Vec<&str> = svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| &chunk[i + 1..]))
+      .filter(|t| t.trim().chars().any(|c| c.is_ascii_digit()))
+      .collect();
+    assert!(lines.len() > 3, "{svg}");
+    assert!(lines[0].ends_with('-'), "{lines:?}");
+    // 400 points hold at most 40 digits at 18 points (0.556 em each); the
+    // 540-point column alone would take 54.
+    assert!(lines.iter().all(|l| l.trim().len() <= 41), "{lines:?}");
+    let digits: String = lines.concat().replace('-', "");
+    assert_eq!(digits, woxi::interpret("ToString[120!]").unwrap());
+  }
+
   /// A `Pane[Module[…, Text@Style[TraditionalForm[lhs == rhs], …]], size]`
   /// body driven by a 2D slider draws the typeset identity, not the raw
   /// `TraditionalForm[…]` call as text, and follows the slider.

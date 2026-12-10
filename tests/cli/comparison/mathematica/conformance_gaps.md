@@ -76,6 +76,20 @@ upright. `Graphics[Text[TraditionalForm[x^2]]]` (an expression, not a box
 string) is italic as in Wolfram. Exported on its own (not inside graphics),
 the same math is upright in both.
 
+### A long number in a fixed-width column breaks a few digits later
+
+A published Demonstration snapshot shows a long integer string in
+`Pane[Text[Style[Column[{…}, ItemSize -> 28], 20]], {500, 410}]` broken
+into lines of 41 digits plus a hyphen, a width of about 466 points: less than
+both the pane (500) and the column at 28 ems of 20 points (560). Woxi breaks
+the digits at the pane's width, measured by the wider of the Arial metrics
+and the drawn face, which gives about 42 digits per line. The 466 points match
+28 widths of an Arial `M` (0.833 em), but the column's own width in Woxi (and
+the tests that pin it) take an em as the font size, so this waits for a
+wolframscript check. The single letters of `ToString[f[n], TraditionalForm]`
+in the same snapshot (`Cₙ`) are italic, while Woxi sets them upright, as
+noted for inline box code above.
+
 ### A typeset sum in a graphics label is drawn without operator spacing
 
 `ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
