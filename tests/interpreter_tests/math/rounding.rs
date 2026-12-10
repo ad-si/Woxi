@@ -27,6 +27,22 @@ mod integer_part {
   fn negative_rational() {
     assert_eq!(interpret("IntegerPart[-7/3]").unwrap(), "-2");
   }
+
+  // Regression: a rational whose numerator or denominator exceeds i128
+  // stayed unevaluated; it truncates toward zero like any other rational.
+  #[test]
+  fn big_rational() {
+    assert_eq!(
+      interpret("IntegerPart[10^40/109]").unwrap(),
+      "91743119266055045871559633027522935779"
+    );
+    assert_eq!(
+      interpret("IntegerPart[-10^40/109]").unwrap(),
+      "-91743119266055045871559633027522935779"
+    );
+    assert_eq!(interpret("IntegerPart[10^40/(3*10^40 + 1)]").unwrap(), "0");
+    assert_eq!(interpret("IntegerPart[(10^40 + 1)/10^39]").unwrap(), "10");
+  }
 }
 
 mod fractional_part {
@@ -105,6 +121,17 @@ mod fractional_part {
     assert_eq!(
       interpret("FractionalPart[Pi^20]").unwrap(),
       "-8769956796 + Pi^20"
+    );
+  }
+
+  // Regression: a rational beyond i128 stayed unevaluated.
+  #[test]
+  fn big_rational() {
+    assert_eq!(interpret("FractionalPart[10^40/109]").unwrap(), "89/109");
+    assert_eq!(interpret("FractionalPart[-10^40/109]").unwrap(), "-89/109");
+    assert_eq!(
+      interpret("FractionalPart[(10^40 + 1)/10^39]").unwrap(),
+      "1/1000000000000000000000000000000000000000"
     );
   }
 }

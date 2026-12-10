@@ -7053,7 +7053,22 @@ fn wrap_text_to_measure(
         if started {
           current.push(' ');
         }
-        current.push_str(word);
+        // A word too wide for a line of its own is broken between its
+        // characters, as the front end does; the rest starts a new line.
+        let mut word: Vec<char> = word.chars().collect();
+        while !started
+          && word.len() > 1
+          && measure(&word.iter().collect::<String>()) > width
+        {
+          let mut n = 1;
+          while n + 1 < word.len()
+            && measure(&word[..=n].iter().collect::<String>()) <= width
+          {
+            n += 1;
+          }
+          lines.push(word.drain(..n).collect());
+        }
+        current.extend(word);
         started = true;
       }
       lines.push(current);
@@ -42803,9 +42818,55 @@ fn break_row_items_into_lines(
   if width_of(items)? <= max_w {
     return Some(vec![call1("Row", Expr::List(line_items(items).into()))]);
   }
+  let mut items: Vec<Expr> = items.to_vec();
   let mut lines: Vec<Expr> = Vec::new();
   let mut start = 0;
   while start < items.len() {
+    // A piece wider than a whole line by itself is broken between its
+    // characters, as the front end flows a long number or word in a
+    // fixed-width column: each full line of a number ends in a hyphen, and
+    // the rest continues on the next line, where the following items may
+    // join it.
+    if split_words
+      && let Some((text, mark)) = breakable_piece_text(&items[start])
+      && width_of(&items[start..=start]).is_some_and(|w| w > max_w)
+    {
+      let mut rest: Vec<char> = text.chars().collect();
+      let fits = |s: &str| width_of(&[str_expr(s)]).is_some_and(|w| w <= max_w);
+      // A digit-group gap at a break is neither drawn at the end of a line
+      // nor at the start of the next.
+      let gap = |c: &char| *c == '\u{2009}';
+      while rest.len() > 1 && !fits(&rest.iter().collect::<String>()) {
+        let head = |n: usize| -> String {
+          let mut h: String = rest[..n].iter().collect();
+          h.truncate(h.trim_end_matches('\u{2009}').len());
+          h + mark
+        };
+        // The longest head that still fits with its mark (at least one
+        // character, so every line advances).
+        let (mut lo, mut hi) = (1, rest.len() - 1);
+        while lo < hi {
+          let mid = (lo + hi).div_ceil(2);
+          if fits(&head(mid)) {
+            lo = mid;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        // The line is already broken at the column's width: an (empty)
+        // separator keeps the column it is stacked in from measuring and
+        // breaking it again as plain text.
+        lines.push(call(
+          "Row",
+          vec![Expr::List(vec![str_expr(&head(lo))].into()), str_expr("")],
+        ));
+        rest.drain(..lo);
+        while rest.first().is_some_and(gap) {
+          rest.remove(0);
+        }
+      }
+      items[start] = str_expr(&rest.iter().collect::<String>());
+    }
     // Nor do the spaces it breaks at start the next line.
     if split_words && start > 0 {
       while start < items.len()
@@ -42836,6 +42897,41 @@ fn break_row_items_into_lines(
     start = end;
   }
   Some(lines)
+}
+
+/// The text a piece of a row is drawn as, when the piece may be broken
+/// between its characters, with the mark that ends each broken line: an
+/// integer (its digit groups set apart by thin spaces) or an approximate
+/// real drawn as one plain run of digits (no `*10^` exponent) ends in a
+/// hyphen, a word of a string in nothing. `None` for any other piece.
+fn breakable_piece_text(item: &Expr) -> Option<(String, &'static str)> {
+  let number = match item {
+    Expr::Integer(n) => group_digits_str(&n.to_string()),
+    Expr::BigInteger(n) => group_digits_str(&n.to_string()),
+    Expr::Real(f) => {
+      let parts = machine_real_display_parts(*f);
+      parts.exponent.is_none().then_some(parts.mantissa)?
+    }
+    Expr::BigFloat(digits, prec) => {
+      let parts = bigfloat_display_parts(digits, *prec);
+      parts.exponent.is_none().then_some(parts.mantissa)?
+    }
+    // A word (with the spaces after it) of a string; inline linear syntax
+    // is a typeset formula and stays whole.
+    Expr::String(text)
+      if !text.contains(crate::functions::string_ast::BOX_START)
+        && text.trim().chars().count() > 1 =>
+    {
+      return Some((text.clone(), ""));
+    }
+    _ => return None,
+  };
+  let digits = number.strip_prefix('-').unwrap_or(&number);
+  (digits.chars().count() > 1
+    && digits
+      .chars()
+      .all(|c| c.is_ascii_digit() || c == '.' || c == '\u{2009}'))
+  .then_some((number, "-"))
 }
 
 /// The lines of a broken row stacked in a `Column` under the wrappers
@@ -53351,7 +53447,13 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
             changed = true;
             wrapped
           }
-          None => item.clone(),
+          None => match wrap_nested_column(inner, width * em / size, &layers) {
+            Some(wrapped) => {
+              changed = true;
+              wrapped
+            }
+            None => item.clone(),
+          },
         },
       }
     })
@@ -53374,6 +53476,74 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
     };
   }
   Some(new_args)
+}
+
+/// A `Column` nested (under the wrappers `layers`) as an item of a
+/// fixed-width column, with no `ItemSize` of its own, flows its items in
+/// the width it is given: `width` ems of its own font, which its items are
+/// broken to as the outer column's are. `None` when it is no such column
+/// or every item already fits.
+fn wrap_nested_column(
+  inner: &Expr,
+  width: f64,
+  layers: &[(&str, &[Expr])],
+) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = inner else {
+    return None;
+  };
+  if name != "Column"
+    || !matches!(args.first(), Some(Expr::List(_)))
+    || args[1..]
+      .iter()
+      .filter_map(option_kv)
+      .any(|(k, _)| k == "ItemSize")
+  {
+    return None;
+  }
+  // The nested column's items are set in the font of the wrappers around
+  // it, so they carry those wrappers while they are measured.
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  let styled: Vec<Expr> = items
+    .iter()
+    .map(|item| rewrap_column_item(item.clone(), layers))
+    .collect();
+  let probe = [
+    Expr::List(styled.clone().into()),
+    Expr::Rule {
+      pattern: Box::new(Expr::Identifier("ItemSize".to_string())),
+      replacement: Box::new(Expr::Real(width)),
+    },
+  ];
+  let wrapped = wrap_fixed_width_column_text(&probe)?;
+  let Some(Expr::List(broken)) = wrapped.first() else {
+    return None;
+  };
+  // Only the items that were broken change; the others keep their own
+  // form (without the wrappers the whole column already carries).
+  let mut changed = false;
+  let new_items: Vec<Expr> = broken
+    .iter()
+    .zip(&styled)
+    .zip(items.iter())
+    .map(|((new, probe_item), old)| {
+      if crate::syntax::expr_to_string(new)
+        == crate::syntax::expr_to_string(probe_item)
+      {
+        old.clone()
+      } else {
+        changed = true;
+        new.clone()
+      }
+    })
+    .collect();
+  if !changed {
+    return None;
+  }
+  let mut new_args = args.to_vec();
+  new_args[0] = Expr::List(new_items.into());
+  Some(rewrap_column_item(call("Column", new_args), layers))
 }
 
 /// The SVG `text-anchor` a `TextAlignment -> Left | Center | Right` option

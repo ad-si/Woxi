@@ -11684,10 +11684,10 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - `TableForm` of stacked fractions (`TableForm[Table[1/(i + j), …]]`) draws
   the fractions at full size; wolframscript shrinks them (SVG 141×164 vs
   123×94).
-- `ItemSize` text wrapping breaks only at spaces (a long word keeps its
-  line), using two characters per em; wolframscript also breaks inside a
-  word ("cont"/"ent") and aligns the cells of a row on their first
-  baseline. Row heights from `ItemSize -> {…, {h…}}` are approximate.
+- `ItemSize` text wrapping breaks at spaces using two characters per em,
+  and inside a word only when the word is wider than a whole line (as
+  wolframscript does, "cont"/"ent"), so its break points can differ;
+  wolframscript also aligns the cells of a row on their first baseline. Row heights from `ItemSize -> {…, {h…}}` are approximate.
 - `FontWeight -> "Thin"`/`"Black"` are written to the SVG
   (`font-weight="100"`/`"900"`), but the embedded Atkinson house font has
   only regular and bold weights (plus their italics), so they draw regular.
