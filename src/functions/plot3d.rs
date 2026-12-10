@@ -21188,10 +21188,24 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .filter(|r| *r > 0.0 && r.is_finite());
     let radius = contents_radius.map_or(box_radius, |r| r.min(box_radius));
     if radius > 0.0 && radius.is_finite() {
-      let span = spherical_region_span(
-        radius,
-        camera.perspective.as_ref().map(|p| p.distance),
-      );
+      // `ViewAngle -> All` opens the camera to take in the whole sphere and
+      // then leaves the automatic image margin around it, as a
+      // sphere-framed surface plot does (see `AUTO_PADDED_SPHERE_SPAN`):
+      // four snapshots of a Demonstration's `Manipulate` of sphere lattices
+      // (`SphericalRegion -> True`, `ViewAngle -> All`,
+      // `ImageSize -> {300, 300}`), whose contents reach 0.89–0.97 of their
+      // box spheres, all draw them 0.90–0.915× as large as the bare circle
+      // fit. An explicit `ImagePadding` fills the padded region instead.
+      let margin = if view_angle_all && image_padding.is_none() {
+        AUTO_PADDED_SPHERE_SPAN
+      } else {
+        1.0
+      };
+      let span = margin
+        * spherical_region_span(
+          radius,
+          camera.perspective.as_ref().map(|p| p.distance),
+        );
       sphere_span = Some(span);
       let (pcx, pcy) = project(center, &camera);
       px_min = px_min.min(pcx - span / 2.0);
