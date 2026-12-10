@@ -67818,6 +67818,162 @@ mod manipulate {
 
   // ── PopupMenu[…] inside a display element (dynamically many dropdowns) ──
 
+  /// The single display element of `code` built at its initial bindings,
+  /// with those bindings.
+  fn first_display(code: &str) -> (DisplayNode, Vec<(String, String)>) {
+    use woxi::functions::graphics::build_manipulate_display;
+    let expr = interpret_to_expr(code).unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("manipulate spec");
+    assert_eq!(spec.displays.len(), 1, "one trailing display element");
+    let bindings = manipulate_initial_bindings(&spec);
+    let tree = woxi::with_scoped_globals(&bindings, || {
+      build_manipulate_display(&spec.displays[0], &bindings)
+    });
+    (tree, bindings)
+  }
+
+  /// The value `name` holds after running `action` against `bindings`.
+  fn binding_after(
+    bindings: &[(String, String)],
+    action: &str,
+    name: &str,
+  ) -> String {
+    use woxi::functions::graphics::apply_manipulate_button_action;
+    apply_manipulate_button_action(bindings, action)
+      .into_iter()
+      .find(|(n, _)| n == name)
+      .map_or_else(|| panic!("{name} not reported back"), |(_, v)| v)
+  }
+
+  /// `PopupMenu[Dynamic[var, f], …]` drawn as a display element keeps the
+  /// setter `f`: choosing a value runs `f[value, var]`, which here also
+  /// resets a second variable, rather than only assigning `var`.
+  #[test]
+  fn display_popup_menu_runs_its_dynamic_setter() {
+    use woxi::functions::graphics::dynamic_write_back_code;
+    let (tree, bindings) = first_display(
+      "Manipulate[{shape, step}, {{shape, \"a\"}, None}, \
+       {{step, 3}, None}, \
+       PopupMenu[Dynamic[shape, (shape = #; step = 1) &], {\"a\", \"b\"}]]",
+    );
+    let DisplayNode::Popup { target, setter, .. } = &tree else {
+      panic!("expected a Popup, got {tree:?}");
+    };
+    assert_eq!(target, "shape");
+    let setter = setter.as_deref().expect("the Dynamic's setter");
+    let action = dynamic_write_back_code(target, Some(setter), "\"b\"");
+    assert_eq!(binding_after(&bindings, &action, "shape"), "\"b\"");
+    assert_eq!(binding_after(&bindings, &action, "step"), "1");
+  }
+
+  /// Without a setter (or with `Automatic`), a choice is a plain assignment.
+  #[test]
+  fn dynamic_write_back_without_setter_assigns() {
+    use woxi::functions::graphics::dynamic_write_back_code;
+    assert_eq!(dynamic_write_back_code("x[[2]]", None, "5"), "x[[2]] = 5");
+    let (tree, _) = first_display(
+      "Manipulate[s, {{s, 1}, None}, \
+       PopupMenu[Dynamic[s, Automatic], {1, 2}]]",
+    );
+    let DisplayNode::Popup { setter, .. } = &tree else {
+      panic!("expected a Popup, got {tree:?}");
+    };
+    assert_eq!(*setter, None);
+  }
+
+  /// `InputField[Dynamic[n, f], Number, FieldSize -> 4]` in a display is a
+  /// live text box (not its source text) showing `n`'s value; submitting
+  /// text runs the setter with the number read from it, and text that is
+  /// not a number leaves `n` alone.
+  #[test]
+  fn display_number_input_field_writes_through_its_setter() {
+    use woxi::functions::graphics::input_field_commit_code;
+    let (tree, bindings) = first_display(
+      "Manipulate[n, {{n, 2}, None}, \
+       Row[{InputField[Dynamic[n, (If[IntegerQ[#], n = Clip[#, {1, 5}]]) &], \
+       Number, FieldSize -> 4], \" / 5\"}]]",
+    );
+    let DisplayNode::Row(children) = &tree else {
+      panic!("expected a Row, got {tree:?}");
+    };
+    let DisplayNode::InputField {
+      target,
+      setter,
+      kind,
+      text,
+      width,
+      enabled,
+    } = &children[0]
+    else {
+      panic!("expected an InputField, got {:?}", children[0]);
+    };
+    assert_eq!(target, "n");
+    assert_eq!(kind, "Number");
+    assert_eq!(text, "2");
+    assert_eq!(*width, Some(4.0));
+    assert!(*enabled);
+    let commit = |typed: &str| {
+      let code =
+        input_field_commit_code(kind, target, setter.as_deref(), typed);
+      binding_after(&bindings, &code, "n")
+    };
+    assert_eq!(commit("4"), "4");
+    assert_eq!(commit("17"), "5", "the setter clips the entry");
+    assert_eq!(commit("2.5"), "2", "the setter rejects a non-integer");
+    assert_eq!(commit("abc"), "2", "a Number field ignores non-numbers");
+    assert_eq!(commit(""), "2");
+  }
+
+  /// A `String` field stores the typed text verbatim (quotes and
+  /// backslashes included); an `Expression` field (the default type)
+  /// stores the parsed expression.
+  #[test]
+  fn display_string_and_expression_input_fields() {
+    use woxi::functions::graphics::input_field_commit_code;
+    let (tree, bindings) = first_display(
+      "Manipulate[{s, e}, {{s, \"hi\"}, None}, {{e, 1}, None}, \
+       Column[{InputField[Dynamic[s], String], InputField[Dynamic[e]]}]]",
+    );
+    let DisplayNode::Column(children) = &tree else {
+      panic!("expected a Column, got {tree:?}");
+    };
+    let fields: Vec<(String, String, String)> = children
+      .iter()
+      .map(|c| match c {
+        DisplayNode::InputField {
+          target, kind, text, ..
+        } => (target.clone(), kind.clone(), text.clone()),
+        other => panic!("expected an InputField, got {other:?}"),
+      })
+      .collect();
+    assert_eq!(
+      fields,
+      vec![
+        ("s".to_string(), "String".to_string(), "hi".to_string()),
+        ("e".to_string(), "Expression".to_string(), "1".to_string()),
+      ]
+    );
+    let typed = r#"say "a\b""#;
+    let code = input_field_commit_code("String", "s", None, typed);
+    assert_eq!(binding_after(&bindings, &code, "s"), r#""say \"a\\b\"""#);
+    let code = input_field_commit_code("Expression", "e", None, "x^2 + 1");
+    assert_eq!(binding_after(&bindings, &code, "e"), "1 + x^2");
+  }
+
+  /// The Playground receives the field (and a popup's setter) as JSON.
+  #[test]
+  fn display_input_field_json() {
+    use woxi::functions::graphics::render_manipulate_display;
+    let json = render_manipulate_display(
+      "InputField[Dynamic[k, (k = Round[#]) &], Number, FieldSize -> 3]",
+      &[("k".to_string(), "7".to_string())],
+    );
+    assert_eq!(
+      json,
+      r#"{"kind":"inputfield","target":"k","setter":"(k = Round[#1]) & ","type":"Number","text":"7","width":3,"enabled":true}"#
+    );
+  }
+
   /// A Demonstrations idiom: one `PopupMenu` per slot of a shared list
   /// variable, generated by mapping a pure function over `Range[count]`
   /// (not `Table` with a named iterator — `Dynamic` is `HoldFirst`, and

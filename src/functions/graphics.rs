@@ -77413,6 +77413,14 @@ fn parse_json_string(bytes: &[u8], start: usize) -> Option<(String, usize)> {
 /// JSON-escape a string. Shared with the wasm output builder but kept
 /// private here so `ManipulateSpec` can be serialized without pulling in
 /// an extra dependency.
+/// A JSON string value, or `null` for `None`.
+fn json_optional_string(s: Option<&str>) -> String {
+  s.map_or_else(
+    || "null".to_string(),
+    |s| format!("\"{}\"", json_escape_manipulate(s)),
+  )
+}
+
 fn json_escape_manipulate(s: &str) -> String {
   let mut out = String::with_capacity(s.len() + 16);
   for ch in s.chars() {
@@ -78138,10 +78146,30 @@ pub enum DisplayNode {
   /// when absent): a Demonstration idiom disables one embedded PopupMenu
   /// until another one is set correctly (e.g. asking for the slope only
   /// once the intercept guess matches).
+  ///
+  /// `setter` is the InputForm of the function `f` of a
+  /// `Dynamic[lval, f]`: choosing a value then runs `f[value, lval]` in
+  /// place of the plain assignment (see [`dynamic_write_back_code`]), so
+  /// e.g. a shape menu that also resets a step counter does both.
   Popup {
     target: String,
     current: String,
     choices: Vec<(String, String)>,
+    enabled: bool,
+    setter: Option<String>,
+  },
+  /// An `InputField[Dynamic[lval], type, …]` drawn as a display element: a
+  /// one-line text box showing `text` (initially the value `lval` holds).
+  /// Submitting it parses the typed text as `kind` (`"Number"`, `"String"`
+  /// or `"Expression"`) and writes the value back into `lval` (or through
+  /// the `Dynamic[lval, f]` `setter`); text that is not a value of that
+  /// kind leaves `lval` alone. `width` is the `FieldSize` in characters.
+  InputField {
+    target: String,
+    setter: Option<String>,
+    kind: String,
+    text: String,
+    width: Option<f64>,
     enabled: bool,
   },
   /// A `Manipulator[Dynamic[lval], {min, max, step}]` (or `Slider`) drawn as
@@ -78956,6 +78984,14 @@ fn display_expr_to_node(
         Some(node) => node,
         None => static_leaf_node(expr, bindings),
       },
+      // `InputField[Dynamic[lval], Number|String|Expression, …]`: a text
+      // box whose submitted entry is written back into `lval`.
+      "InputField" if !args.is_empty() => {
+        match input_field_node(args, bindings) {
+          Some(node) => node,
+          None => static_leaf_node(expr, bindings),
+        }
+      }
       // `ActionMenu[label, {"item" :> action, …}]`: a menu button that
       // runs a distinct held action per item, rather than writing back a
       // value like `PopupMenu` — the Demonstrations "choose a motif" idiom.
@@ -80551,7 +80587,145 @@ fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
     current,
     choices: values.into_iter().zip(labels).collect(),
     enabled,
+    setter: dynamic_setter_code(args.first()),
   })
+}
+
+/// The InputForm of the setter function `f` of a `Dynamic[lval, f]`
+/// control argument. `None` for a bare `Dynamic[lval]` or a setter of
+/// `None`/`Automatic`, which both mean the plain assignment `lval = value`.
+/// A `{fstart, f, fend}` (or `{f, fend}`) list keeps the stages that are
+/// functions, all run with the new value in turn, as one function.
+fn dynamic_setter_code(dynamic: Option<&Expr>) -> Option<String> {
+  let Some(Expr::FunctionCall { name, args }) = dynamic else {
+    return None;
+  };
+  if name != "Dynamic" || args.len() < 2 {
+    return None;
+  }
+  let is_default = |f: &Expr| matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None");
+  let functions: Vec<&Expr> = match &args[1] {
+    Expr::List(fs) if (2..=3).contains(&fs.len()) => {
+      fs.iter().filter(|f| !is_default(f)).collect()
+    }
+    Expr::List(_) => return None,
+    f if is_default(f) => Vec::new(),
+    f => vec![f],
+  };
+  match functions.as_slice() {
+    [] => None,
+    [f] => Some(crate::syntax::expr_to_source_form(f)),
+    fs => Some(format!(
+      "({}) &",
+      fs.iter()
+        .map(|f| format!("({})[#1, #2]", crate::syntax::expr_to_source_form(f)))
+        .collect::<Vec<_>>()
+        .join("; ")
+    )),
+  }
+}
+
+/// The code that stores `value` (InputForm) through a `Dynamic[target, f]`:
+/// the plain assignment `target = value` without a setter, otherwise
+/// `f[value, target]` with `target` held, as the front end calls it.
+pub fn dynamic_write_back_code(
+  target: &str,
+  setter: Option<&str>,
+  value: &str,
+) -> String {
+  match setter {
+    None => format!("{target} = {value}"),
+    Some(f) => format!("({f})[{value}, Unevaluated[{target}]]"),
+  }
+}
+
+/// `InputField[Dynamic[lval], type, opts…]` as a display text box. `type`
+/// is `Number`, `String` or `Expression` (the default); any other type is
+/// not drawn as a field.
+fn input_field_node(
+  args: &[Expr],
+  bindings: &[(String, String)],
+) -> Option<DisplayNode> {
+  let lval = match args.first() {
+    Some(Expr::FunctionCall { name, args: dargs })
+      if name == "Dynamic" && !dargs.is_empty() =>
+    {
+      &dargs[0]
+    }
+    _ => return None,
+  };
+  let (kind, options) = match args.get(1) {
+    Some(Expr::Identifier(k))
+      if matches!(k.as_str(), "Number" | "String" | "Expression") =>
+    {
+      (k.clone(), &args[2..])
+    }
+    Some(Expr::Rule { .. } | Expr::RuleDelayed { .. }) | None => {
+      ("Expression".to_string(), &args[1..])
+    }
+    Some(_) => return None,
+  };
+  let target = crate::syntax::expr_to_source_form(lval);
+  let value = if bindings.is_empty() {
+    crate::evaluator::evaluate_expr_to_expr(lval).ok()
+  } else {
+    eval_display_in_scope(lval, bindings)
+  };
+  // An unset variable (still its own symbol) shows an empty field.
+  let text = match value {
+    Some(ref v) if crate::syntax::expr_to_source_form(v) == target => {
+      String::new()
+    }
+    Some(Expr::String(ref s)) if kind == "String" => s.clone(),
+    Some(v) => crate::syntax::expr_to_source_form(&v),
+    None => String::new(),
+  };
+  let width = options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FieldSize") => {
+      match replacement.as_ref() {
+        Expr::List(dims) => dims.first().and_then(expr_to_f64),
+        other => expr_to_f64(other),
+      }
+    }
+    _ => None,
+  });
+  Some(DisplayNode::InputField {
+    target,
+    setter: dynamic_setter_code(args.first()),
+    kind,
+    text,
+    width,
+    enabled: display_option_enabled(options),
+  })
+}
+
+/// The code an `InputField` display element runs when `text` is submitted:
+/// the typed text read as a value of the field's `kind` and stored through
+/// [`dynamic_write_back_code`]. A `Number` field ignores text that does not
+/// read as a number, and an `Expression` field text that does not parse.
+pub fn input_field_commit_code(
+  kind: &str,
+  target: &str,
+  setter: Option<&str>,
+  text: &str,
+) -> String {
+  let literal =
+    crate::syntax::expr_to_source_form(&Expr::String(text.to_string()));
+  if kind == "String" {
+    return dynamic_write_back_code(target, setter, &literal);
+  }
+  let accept = if kind == "Number" {
+    "NumberQ[woxiInputValue$]"
+  } else {
+    "woxiInputValue$ =!= $Failed"
+  };
+  format!(
+    "With[{{woxiInputValue$ = Quiet[ToExpression[{literal}]]}}, If[{accept}, {}]]",
+    dynamic_write_back_code(target, setter, "woxiInputValue$")
+  )
 }
 
 /// Fill in each checkbox's `checked` flag from the batched probe results, in
@@ -80597,7 +80771,8 @@ fn assign_checkbox_state(
     | DisplayNode::Static { .. }
     | DisplayNode::ClickPane { .. }
     | DisplayNode::Slider { .. }
-    | DisplayNode::Popup { .. } => {}
+    | DisplayNode::Popup { .. }
+    | DisplayNode::InputField { .. } => {}
   }
 }
 
@@ -81161,6 +81336,7 @@ fn display_node_to_json(node: &DisplayNode) -> String {
       current,
       choices,
       enabled,
+      setter,
     } => {
       let choices_json: Vec<String> = choices
         .iter()
@@ -81173,13 +81349,29 @@ fn display_node_to_json(node: &DisplayNode) -> String {
         })
         .collect();
       format!(
-        r#"{{"kind":"popup","target":"{}","current":"{}","choices":[{}],"enabled":{}}}"#,
+        r#"{{"kind":"popup","target":"{}","current":"{}","choices":[{}],"enabled":{},"setter":{}}}"#,
         json_escape_manipulate(target),
         json_escape_manipulate(current),
         choices_json.join(","),
         enabled,
+        json_optional_string(setter.as_deref()),
       )
     }
+    DisplayNode::InputField {
+      target,
+      setter,
+      kind,
+      text,
+      width,
+      enabled,
+    } => format!(
+      r#"{{"kind":"inputfield","target":"{}","setter":{},"type":"{}","text":"{}","width":{},"enabled":{enabled}}}"#,
+      json_escape_manipulate(target),
+      json_optional_string(setter.as_deref()),
+      json_escape_manipulate(kind),
+      json_escape_manipulate(text),
+      width.map_or_else(|| "null".to_string(), |w| w.to_string()),
+    ),
     DisplayNode::Slider {
       target,
       min,
