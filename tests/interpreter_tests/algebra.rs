@@ -9172,6 +9172,41 @@ mod reduce_infinite_bounds {
   }
 }
 
+// Linear conditions over `Reals` came back as the conjunction given, not
+// in cylindrical form: `x > 1 && x == 3` stayed as written, `x != 1` too.
+mod reduce_linear_reals_cylindrical {
+  use super::*;
+
+  #[test]
+  fn equation_absorbs_compatible_bound() {
+    assert_eq!(
+      interpret("Reduce[x > 1 && x == 3, x, Reals]").unwrap(),
+      "x == 3"
+    );
+  }
+
+  #[test]
+  fn excluded_points_split_the_line() {
+    assert_eq!(
+      interpret(
+        "{Reduce[x != 1, x, Reals], Reduce[x != 1 && x != 2, x, Reals], \
+         Reduce[x > 0 && x != 1, x, Reals]}"
+      )
+      .unwrap(),
+      "{x < 1 || x > 1, x < 1 || Inequality[1, Less, x, Less, 2] || x > 2, \
+       Inequality[0, Less, x, Less, 1] || x > 1}"
+    );
+  }
+
+  #[test]
+  fn bounds_follow_variable_order() {
+    assert_eq!(
+      interpret("Reduce[x + y > 1 && x < 2, {x, y}, Reals]").unwrap(),
+      "x < 2 && y > 1 - x"
+    );
+  }
+}
+
 // `Backsubstitution -> True` and equations between lists (`{a, b} == 0`)
 // used to leave Reduce unevaluated.
 mod reduce_backsubstitution_and_list_equations {

@@ -41,6 +41,17 @@ pub(super) fn try_linear_rational_reduce(args: &[Expr]) -> Option<Expr> {
   }
   let result =
     woxi_reduce::rational_qe::eliminate_quantifiers(request.formula)?;
+  // Over the reals the answer is cylindrical, as Wolfram writes it: a
+  // conjunction collapses to the value or interval it allows (`x > 1 &&
+  // x == 3` is `x == 3`) and an excluded point splits the line (`x != 1` is
+  // `x < 1 || x > 1`).
+  if request.domain == ReduceDomain::Reals
+    && let Some(cells) =
+      woxi_reduce::cad::cylindrical_cells(&result, &request.targets)
+  {
+    let cells = emit::cylindrical_cells_expr(&cells, &request.targets);
+    return crate::evaluator::evaluate_expr_to_expr(&cells).ok();
+  }
   let expression = emit::formula_expr_for_targets(&result, &request.targets);
   if request.domain != ReduceDomain::Rationals
     || matches!(result, Formula::False)
