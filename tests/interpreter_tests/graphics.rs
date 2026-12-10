@@ -93716,6 +93716,64 @@ mod graphics3d_review_ticks_heads_framing {
     let (_, boxed) = widths(", Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 1}}]");
     assert!(boxed < 0.8 * alone, "{boxed} vs {alone}");
   }
+
+  /// Fitted to its contents, a `Line` is framed by its own bounding box
+  /// rather than by the points it runs through: a small ball with three
+  /// spokes running out of it (in the xy plane, none reaching a corner of
+  /// their bounding box) at `ImageSize -> {450, 450}` is drawn where the
+  /// spokes' bounding box corners would put it, the spokes' ends well
+  /// inside the frame, as Wolfram draws an orbit plunging radially out of
+  /// a `Ball`, instead of being blown up until the spokes touch the edges.
+  #[test]
+  fn unboxed_line_is_framed_by_its_bounding_box() {
+    clear_state();
+    let spokes = "Line[{{1, 0, 0}, {0, 0, 0}, {-0.5, 0.5, 0}, {0, 0, 0}, \
+                  {0, -1, 0}}]";
+    // The horizontal and vertical extent of the spokes in the picture.
+    let extent = |extra: &str| -> [f64; 4] {
+      let svg = export_svg(&format!(
+        "Graphics3D[{{Ball[{{0, 0, 0}}, 0.03], {spokes}{extra}}}, \
+         Boxed -> False, ImageSize -> {{450, 450}}]"
+      ));
+      let points: Vec<(f64, f64)> = svg
+        .split("<polyline points=\"")
+        .skip(1)
+        .flat_map(|p| {
+          p.split('"')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .filter_map(|xy| {
+              let (x, y) = xy.split_once(',')?;
+              Some((x.parse().ok()?, y.parse().ok()?))
+            })
+            .collect::<Vec<(f64, f64)>>()
+        })
+        .collect();
+      assert!(!points.is_empty(), "no spokes drawn: {svg}");
+      let fold = |f: fn(&(f64, f64)) -> f64, lo: bool| {
+        points.iter().map(f).fold(
+          if lo { f64::INFINITY } else { f64::NEG_INFINITY },
+          if lo { f64::min } else { f64::max },
+        )
+      };
+      [
+        fold(|p| p.0, true),
+        fold(|p| p.0, false),
+        fold(|p| p.1, true),
+        fold(|p| p.1, false),
+      ]
+    };
+    let alone = extent("");
+    // Invisible points at the spokes' bounding box corners frame the
+    // picture the same way.
+    let cornered =
+      extent(", Opacity[0], Point[Tuples[{{-0.5, 1}, {-1, 0.5}, {0}}]]");
+    for (a, c) in alone.iter().zip(&cornered) {
+      assert!((a - c).abs() <= 4.0, "{alone:?} vs {cornered:?}");
+    }
+    assert!(alone[0] > 50.0 && alone[1] < 430.0, "{alone:?}");
+  }
   /// A perspective eye sees past the rim of a sphere off to one side of
   /// the picture. That band faces the eye, so it is lit as the sphere's
   /// front: the rim of the origin sphere toward the picture's center (its
