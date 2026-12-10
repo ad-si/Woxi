@@ -85738,6 +85738,29 @@ mod field_plot_conformance {
     assert!(height(&svg) > height(&one_line) + 20.0, "{svg}");
   }
 
+  /// A product of styled pieces (`Style[a, Red] Style[b, Blue]`) as a frame
+  /// label sets its factors side by side, each keeping its own styling,
+  /// in a `Graphics` frame (where it used to vanish) as in a `Plot`.
+  #[test]
+  fn styled_product_frame_label_keeps_each_factor_style() {
+    for head in ["Graphics[{}", "Plot[x, {x, 0, 1}"] {
+      for label in [
+        "Style[\"p\", Red, 16] Style[\"q\", Blue, 16]",
+        "\"p\" Style[\"q\", Blue, 16]",
+      ] {
+        let svg = export_svg(&format!(
+          "{head}, Frame -> True, FrameLabel -> {{{{None, None}}, {{None, {label}}}}}]"
+        ));
+        assert!(
+          svg.contains("fill=\"rgb(0,0,255)\""),
+          "{head} {label}: {svg}"
+        );
+        assert!(svg.contains(">q</tspan>"), "{head} {label}: {svg}");
+        assert!(svg.contains(">p"), "{head} {label}: {svg}");
+      }
+    }
+  }
+
   #[test]
   fn density_plot_mesh_is_translucent_black() {
     let svg = export_svg(
