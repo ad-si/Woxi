@@ -13572,3 +13572,26 @@ FindSequenceFunction[{0, 3, 8, 15, 24}, n]         Wolfram: (-1 + n)*(1 + n)
 FindSequenceFunction[{1, 5, 14, 30, 55, 91}, n]    Wolfram: (n + 3*n^2 + 2*n^3)/6
 FindSequenceFunction[{{1, x}, {y, 2}}]             Wolfram: x + (2 - x)*(-1 + (-2 + y + #1)/(-1 + y)) &
 ```
+
+## `FindIntegerNullVector` of complex numbers: which unit multiple
+
+Found by an argument sweep (2026-12-10). For complex input both return a
+Gaussian-integer null vector of the same norm, but Wolfram's choice among
+its four unit multiples (`1`, `I`, `-1`, `-I`) follows no rule visible from
+the output. Woxi turns the first nonzero entry into the first quadrant:
+
+```text
+FindIntegerNullVector[{I, 2}]             Wolfram: {2*I, 1}          Woxi: {2, -I}
+FindIntegerNullVector[{1 + 2 I, 3 - I}]   Wolfram: {-1 - 3*I, -2 + I}  Woxi: {1 + 3*I, 2 - I}
+```
+
+## `Fit` with a complex-valued basis
+
+Found by an argument sweep (2026-12-10). Wolfram fits a basis that is
+complex at the data points by complex least squares; Woxi's design matrix is
+real, so it reports `Fit::fitm` instead:
+
+```text
+Fit[{1, 2, 3}, {1, Log[x - 5]}, x]
+  Wolfram: (5.027502454436016 + 8.97830557062013*I) - (2.857883424307387 - 4.623113472039219*^-15*I)*Log[-5 + x]
+```

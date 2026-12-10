@@ -2949,6 +2949,25 @@ mod null_space {
 mod fit {
   use super::*;
 
+  // A basis in other symbols than the variable has no numeric design
+  // matrix: Fit::fitm and the call unevaluated (was a hard error).
+  #[test]
+  fn non_numeric_basis_emits_fitm() {
+    for code in [
+      "Fit[{1, 2, 3}, x, y]",
+      "Fit[{{1, 2}, {2, 3}}, {1, x, z}, x]",
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code);
+      assert_eq!(
+        result.warnings,
+        vec![
+          "Fit::fitm: Unable to solve for the fit parameters; the design matrix is nonrectangular, non-numerical or could not be inverted."
+        ]
+      );
+    }
+  }
+
   #[test]
   fn linear_fit_implicit_x() {
     assert_eq!(
@@ -5443,6 +5462,23 @@ mod linear_model_fit {
   use super::*;
 
   #[test]
+  fn non_numeric_basis_emits_desmat() {
+    for code in [
+      "LinearModelFit[{1, 2, 3}, x, y]",
+      "LinearModelFit[{{1, 2}, {2, 3}, {3, 5}}, {x, z}, x]",
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code);
+      assert_eq!(
+        result.warnings,
+        vec![
+          "LinearModelFit::desmat: Unable to construct a numeric design matrix. Nominal variables may need to be specified, or non-numeric entries for numeric variables may need to be replaced."
+        ]
+      );
+    }
+  }
+
+  #[test]
   fn normal_returns_fitted_expression() {
     let result = interpret(
       "lm = LinearModelFit[{{0, 1}, {1, 0}, {3, 2}, {5, 4}}, x, x]; Normal[lm]",
@@ -7389,6 +7425,70 @@ mod design_matrix {
 
 mod find_integer_null_vector {
   use super::*;
+
+  // Argument errors are messages, not hard errors (wolframscript-verified).
+  #[test]
+  fn argument_messages() {
+    let nlist = |x: &str| {
+      format!(
+        "FindIntegerNullVector::nlist: The first argument {x} of FindIntegerNullVector should be a list of at least two numbers."
+      )
+    };
+    let vector = |x: &str| {
+      format!(
+        "FindIntegerNullVector::vector: Argument {x} at position 1 is not a nonempty vector."
+      )
+    };
+    let nrnum = |x: &str| {
+      format!(
+        "FindIntegerNullVector::nrnum: The second argument {x} of FindIntegerNullVector should be a real number or Infinity."
+      )
+    };
+    for (code, messages) in [
+      ("FindIntegerNullVector[x]", vec![nlist("x")]),
+      ("FindIntegerNullVector[{x, y}]", vec![nlist("{x, y}")]),
+      ("FindIntegerNullVector[{}]", vec![vector("{}"), nlist("{}")]),
+      (
+        "FindIntegerNullVector[{1, {2, {3}}}]",
+        vec![vector("{1, {2, {3}}}"), nlist("{1, {2, {3}}}")],
+      ),
+      ("FindIntegerNullVector[{1, 2}, I]", vec![nrnum("I")]),
+      ("FindIntegerNullVector[{1, 2}, {3}]", vec![nrnum("{3}")]),
+      (
+        "FindIntegerNullVector[{1, Sqrt[2]}, Infinity]",
+        vec![
+          "FindIntegerNullVector::rnf: FindIntegerNullVector has not found an integer null vector for {1, Sqrt[2]} with norm less than or equal to Infinity."
+            .to_string(),
+        ],
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, messages, "{code}");
+    }
+  }
+
+  // Complex numbers have Gaussian-integer null vectors.
+  #[test]
+  fn gaussian_integer_relations() {
+    assert_eq!(
+      interpret("FindIntegerNullVector[{1, I}]").unwrap(),
+      "{1, I}"
+    );
+    assert_eq!(
+      interpret("FindIntegerNullVector[{2, 1 + I, 3}]").unwrap(),
+      "{1, -1 + I, 0}"
+    );
+    assert_eq!(
+      interpret("FindIntegerNullVector[{1.5, -2, I}]").unwrap(),
+      "{0, 1, -2*I}"
+    );
+    assert_eq!(
+      interpret("v = FindIntegerNullVector[{1 + 2 I, 3 - I}]; {v . {1 + 2 I, 3 - I}, Length[v]}")
+        .unwrap(),
+      "{0, 2}"
+    );
+  }
 
   #[test]
   fn simple_integers() {
