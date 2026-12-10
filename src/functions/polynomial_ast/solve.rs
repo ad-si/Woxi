@@ -23763,10 +23763,12 @@ fn find_minimum_inner(
       2 | 3 => {
         Some(find_root_eval_number(&pair[1]).map(|x0| (name.clone(), x0, None)))
       }
-      4 => Some((|| {
+      // `{x, x0, xmin, xmax}`, or `{x, x0, x1, xmin, xmax}` with a second
+      // starting value.
+      4 | 5 => Some((|| {
         let x0 = find_root_eval_number(&pair[1])?;
-        let xmin = find_root_eval_number(&pair[2])?;
-        let xmax = find_root_eval_number(&pair[3])?;
+        let xmin = find_root_eval_number(&pair[pair.len() - 2])?;
+        let xmax = find_root_eval_number(&pair[pair.len() - 1])?;
         Ok((name.clone(), x0, Some((xmin.min(xmax), xmin.max(xmax)))))
       })()),
       _ => None,
@@ -23866,8 +23868,9 @@ fn find_minimum_inner(
         })
         .collect()
     }
-    // Single variable: {x, x0}, {x, x0, x1} or {x, x0, xmin, xmax}
-    Expr::List(items) if (2..=4).contains(&items.len()) => {
+    // Single variable: {x, x0}, {x, x0, x1}, {x, x0, xmin, xmax} or
+    // {x, x0, x1, xmin, xmax}
+    Expr::List(items) if (2..=5).contains(&items.len()) => {
       match parse_bounded_var_spec(items) {
         Some(spec) => vec![spec?],
         None => {

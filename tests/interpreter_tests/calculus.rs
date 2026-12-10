@@ -33571,3 +33571,122 @@ mod undefined_function_calculus {
     );
   }
 }
+
+mod find_search_specification_checks {
+  use super::*;
+
+  fn check(code: &str, message: &str) {
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.result, code, "{code}");
+    assert_eq!(result.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // Invalid search specifications are messages and the call unevaluated,
+  // not hard errors (wolframscript-verified).
+  #[test]
+  fn minimizer_messages() {
+    check(
+      "FindArgMin[{1, 2, 3}, 2.5]",
+      "FindArgMin::fdssnv: Search specification 2.5 without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindMinValue[x^2, {0}]",
+      "FindMinValue::fdssnv: Search specification 0 without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindMaxValue[{}, {}, {}]",
+      "FindMaxValue::fdssnv: Search specification {} without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindMinimum[{1, 2, 3}, x]",
+      "FindMinimum::eqineq: Constraints in {2, 3} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    check(
+      "FindArgMax[{{1, 2}, {3, 4}}, {{1, 2}}]",
+      "FindArgMax::eqineq: Constraints in {3, 4} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    check(
+      "FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}]",
+      "FindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
+    );
+    check(
+      "FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}]",
+      "FindMinimum::fdin: The form of start specification {2, 3} in FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}] is inconsistent with other start specifications.",
+    );
+    check(
+      "FindMinimum[x^2, {{x, 1}, 2}]",
+      "FindMinimum::ivar: 2 is not a valid variable.",
+    );
+    check(
+      "FindMinimum[x^2, {x, 1, 2, 3, 4, 5}]",
+      "FindMinimum::ivar: 1 is not a valid variable.",
+    );
+    let result =
+      interpret_with_stdout(r#"FindMinimum[x^2, {"x", 1}]"#).unwrap();
+    assert_eq!(result.result, "FindMinimum[x^2, {x, 1}]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindMinimum::srect: Value x in search specification {x, 1} is not a number or array of numbers."
+      ]
+    );
+  }
+
+  #[test]
+  fn find_root_messages() {
+    let result = interpret_with_stdout("FindRoot[{1, 2, 3}, 10^20]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindRoot::fdss: Search specification 100000000000000000000 should be a list with 1 to 5 elements."
+      ]
+    );
+    check(
+      "FindRoot[x^2 - 2, x]",
+      "FindRoot::fdss: Search specification x should be a list with 1 to 5 elements.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {x, 1, 2, 3, 4, 5}]",
+      "FindRoot::fdss: Search specification {x, 1, 2, 3, 4, 5} should be a list with 1 to 5 elements.",
+    );
+    check(
+      "FindRoot[x^2 - 2, x, 1]",
+      "FindRoot::fdssnv: Search specification x without variables should be a list with 1 to 4 elements.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {x}]",
+      "FindRoot::srect: Value x in search specification {x} is not a number or array of numbers.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {x, a}]",
+      "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+    );
+    check(
+      "FindRoot[x^2 - 2, {0}]",
+      "FindRoot::nlnum1: The function value {(-2. + x^2)[0.]} is not a list of numbers with dimensions {1} when the arguments are {0.}.",
+    );
+    check(
+      "FindRoot[{{1, 2}, {3, 4}}, {{1, 2}}]",
+      "FindRoot::nlnum1: The function value {{{1., 2.}, {3., 4.}}[1.]} is not a list of numbers with dimensions {1} when the arguments are {1.}.",
+    );
+  }
+
+  // A bare variable or `{x}` starts at 1, also among other specifications,
+  // and `{x, x0, x1, xmin, xmax}` bounds the search.
+  #[test]
+  fn bare_and_five_element_specifications() {
+    assert_eq!(interpret("FindArgMin[x^2, {x}]").unwrap(), "{0.}");
+    assert_eq!(
+      interpret("FindMinimum[x^2 + y^2, x, {y, 2}]").unwrap(),
+      "{0., {x -> 0., y -> 0.}}"
+    );
+    assert_eq!(
+      interpret("FindMinimum[x^2 + y^2, {x}, {y, 2}]").unwrap(),
+      "{0., {x -> 0., y -> 0.}}"
+    );
+    assert_eq!(
+      interpret("FindMinimum[x^2, {x, 1, 2, 3, 4}]").unwrap(),
+      "{9., {x -> 3.}}"
+    );
+  }
+}

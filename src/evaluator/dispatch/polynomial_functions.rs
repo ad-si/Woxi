@@ -22,6 +22,308 @@ fn strip_default_domain<'a>(
   std::borrow::Cow::Borrowed(args)
 }
 
+/// The specifications of a minimizer call with each bare variable `x` or
+/// `{x}` written out as `{x, 1}`, when there is one to rewrite: as one of
+/// several specification arguments, or as the only one given as `{x}`.
+fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
+  let (positional, options) = split_trailing_options(args);
+  let specs = &positional[1..];
+  let start = |v: &Expr| Expr::List(vec![v.clone(), Expr::Integer(1)].into());
+  let symbol = |e: &Expr| matches!(e, Expr::Identifier(_));
+  let rewritten: Vec<Expr> = match specs {
+    [Expr::List(items)] if items.len() == 1 && symbol(&items[0]) => {
+      vec![start(&items[0])]
+    }
+    [_] | [] => return None,
+    many => {
+      let bare = |e: &Expr| {
+        symbol(e)
+          || matches!(e, Expr::List(items) if items.len() == 1 && symbol(&items[0]))
+      };
+      if !many.iter().any(bare)
+        || !many.iter().all(|e| bare(e) || matches!(e, Expr::List(_)))
+      {
+        return None;
+      }
+      many
+        .iter()
+        .map(|e| match e {
+          Expr::List(items) if items.len() == 1 => start(&items[0]),
+          Expr::List(_) => e.clone(),
+          other => start(other),
+        })
+        .collect()
+    }
+  };
+  let mut out = vec![positional[0].clone()];
+  out.extend(rewritten);
+  out.extend(args[positional.len()..].iter().cloned());
+  let _ = options;
+  Some(out)
+}
+
+/// The checks wolframscript makes of the search specification of `FindRoot`
+/// and of the `FindMinimum` family (`FindMaximum`, `FindMinValue`,
+/// `FindMaxValue`, `FindArgMin`, `FindArgMax`) before it searches, as the
+/// message to give (the call then stays unevaluated). In its order:
+///
+/// - `::fdss`/`::fdssnv`: a specification that is no list (other than a
+///   variable, for the minimizers), an empty list, a one-element list of a
+///   non-variable, or (FindRoot) a list longer than five;
+/// - `::fdin`: several specifications that start differently — one starting
+///   value against two (`{x, 1}` and `{y, 2, 3}`; `{1}` and `{2, 3}` without
+///   variables);
+/// - `::eqineq`: a `{f, cons…}` problem with constraints that are numbers or
+///   strings;
+/// - `::ivar`: a variable list that holds a non-variable (`{x, 1, 2, 3, 4, 5}`
+///   is a list of six variables).
+///
+/// A specification without variables (`FindRoot[f, {x0}]`) applies `f` as a
+/// function; when `f` is no function, FindRoot gives `::nlnum1`.
+fn find_search_spec_message(name: &str, args: &[Expr]) -> Option<String> {
+  let root = name == "FindRoot";
+  let (positional, _) = split_trailing_options(args);
+  if positional.len() < 2 {
+    return None;
+  }
+  let call = || expr_to_output(&unevaluated(name, args));
+  let show = |e: &Expr| expr_to_output(e);
+  let fdss = |e: &Expr| {
+    format!(
+      "{name}::fdss: Search specification {} should be a list with 1 to 5 elements.",
+      show(e)
+    )
+  };
+  let fdssnv = |e: &Expr| {
+    format!(
+      "{name}::fdssnv: Search specification {} without variables should be a list with 1 to 4 elements.",
+      show(e)
+    )
+  };
+  let is_var = |e: &Expr| match e {
+    Expr::Identifier(s) => !matches!(
+      s.as_str(),
+      "Infinity" | "ComplexInfinity" | "Indeterminate" | "True" | "False"
+    ),
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "Rational" | "Complex" | "DirectedInfinity"
+      ) =>
+    {
+      false
+    }
+    // Indexed variables such as `x[1]` and `T[0][t]`.
+    Expr::FunctionCall { .. } | Expr::CurriedCall { .. } => {
+      !crate::functions::predicate_ast::is_numeric_q(e)
+    }
+    _ => false,
+  };
+  // FindRoot holds its arguments; a specification that is no list is
+  // reported evaluated (`10^20` as `100000000000000000000`). Lists are left
+  // alone, as their variables are localized.
+  let evaluated_specs: Vec<Expr> = positional[1..]
+    .iter()
+    .map(|spec| match spec {
+      Expr::List(_) => spec.clone(),
+      other if root => crate::evaluator::evaluate_expr_to_expr(other)
+        .unwrap_or_else(|_| other.clone()),
+      other => other.clone(),
+    })
+    .collect();
+  let specs = &evaluated_specs[..];
+  if let [spec] = specs {
+    match spec {
+      Expr::List(items) if items.is_empty() => {
+        return Some(if root { fdss(spec) } else { fdssnv(spec) });
+      }
+      Expr::List(items) => {
+        if root && items.len() > 5 && !matches!(items[0], Expr::List(_)) {
+          return Some(fdss(spec));
+        }
+        if items.iter().all(|i| matches!(i, Expr::List(_))) {
+          if let Some(empty) = items
+            .iter()
+            .find(|i| matches!(i, Expr::List(l) if l.is_empty()))
+          {
+            return Some(if root { fdss(empty) } else { fdssnv(empty) });
+          }
+        } else if !root && items.len() == 1 && !is_var(&items[0]) {
+          return Some(fdssnv(&items[0]));
+        }
+      }
+      other if is_var(other) => {
+        if root {
+          return Some(fdss(other));
+        }
+      }
+      other => return Some(if root { fdss(other) } else { fdssnv(other) }),
+    }
+  } else {
+    for spec in specs {
+      match spec {
+        Expr::List(items) if items.is_empty() => {
+          return Some(if root { fdss(spec) } else { fdssnv(spec) });
+        }
+        Expr::List(_) => {}
+        other if is_var(other) && !root => {}
+        other => return Some(fdssnv(other)),
+      }
+    }
+    // One starting value or two: `{x, x0, x1}` and `{x, x0, x1, xmin,
+    // xmax}`, or without a variable `{x0, x1}`/`{x0, x1, xmin, xmax}`.
+    let two_starts = |spec: &Expr| match spec {
+      Expr::List(items) if is_var(&items[0]) => {
+        items.len() == 3 || items.len() == 5
+      }
+      Expr::List(items) => items.len() == 2 || items.len() == 4,
+      _ => false,
+    };
+    let first = two_starts(&specs[0]);
+    if let Some(odd) = specs.iter().find(|s| two_starts(s) != first) {
+      return Some(format!(
+        "{name}::fdin: The form of start specification {} in {} is inconsistent with other start specifications.",
+        show(odd),
+        call()
+      ));
+    }
+  }
+  if !root
+    && let Expr::List(problem) = &positional[0]
+    && problem.len() >= 2
+  {
+    fn flatten(e: &Expr, out: &mut Vec<Expr>) {
+      match e {
+        Expr::List(items) => items.iter().for_each(|i| flatten(i, out)),
+        other => out.push(other.clone()),
+      }
+    }
+    let mut constraints = Vec::new();
+    problem[1..]
+      .iter()
+      .for_each(|c| flatten(c, &mut constraints));
+    let not_a_constraint = |c: &Expr| {
+      matches!(
+        c,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+          | Expr::String(_)
+      ) || matches!(c, Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex")
+    };
+    if constraints.iter().any(not_a_constraint) {
+      return Some(format!(
+        "{name}::eqineq: Constraints in {} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+        show(&Expr::List(constraints.into()))
+      ));
+    }
+  }
+  // `::srect`: a starting value that is no number. A specification whose
+  // first element is no variable has none (`{x0, x1}`); FindRoot also reads
+  // `{e}` that way.
+  if let [Expr::List(items)] = specs
+    && !items.is_empty()
+    && !items.iter().any(|i| matches!(i, Expr::List(_)))
+  {
+    let no_variable = !is_var(&items[0]) || (root && items.len() == 1);
+    let starts = if no_variable { &items[..] } else { &items[1..] };
+    // FindRoot holds its arguments, so a starting value may still be a
+    // computation (`N[x0]`).
+    let numeric = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        || crate::evaluator::evaluate_expr_to_expr(e)
+          .is_ok_and(|v| crate::functions::predicate_ast::is_numeric_q(&v))
+    };
+    let checked = no_variable || root;
+    if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
+      return Some(format!(
+        "{name}::srect: Value {} in search specification {} is not a number or array of numbers.",
+        show(bad),
+        show(&specs[0])
+      ));
+    }
+  }
+  // FindRoot without variables applies its first argument to the starting
+  // values, which only a function can take.
+  if root {
+    let first_start = |spec: &Expr| match spec {
+      Expr::List(items) if !items.is_empty() && !is_var(&items[0]) => {
+        Some(items[0].clone())
+      }
+      _ => None,
+    };
+    let starts: Option<Vec<Expr>> = match specs {
+      [Expr::List(items)]
+        if !items.is_empty()
+          && items.iter().all(|i| matches!(i, Expr::List(_))) =>
+      {
+        items.iter().map(first_start).collect()
+      }
+      [spec] => first_start(spec).map(|s| vec![s]),
+      many => many.iter().map(first_start).collect(),
+    };
+    if let Some(starts) = starts {
+      let n = |e: &Expr| {
+        crate::evaluator::evaluate_function_call_ast(
+          "N",
+          std::slice::from_ref(e),
+        )
+        .unwrap_or_else(|_| e.clone())
+      };
+      let f = n(&positional[0]);
+      let values: Vec<Expr> = starts.iter().map(n).collect();
+      let applied = Expr::CurriedCall {
+        func: Box::new(f),
+        args: values.clone(),
+      };
+      let numeric = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          || matches!(e, Expr::List(items)
+            if items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+      };
+      let value =
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&applied));
+      if !value.as_ref().is_ok_and(numeric) {
+        let shown_values: Vec<String> = values.iter().map(show).collect();
+        return Some(format!(
+          "FindRoot::nlnum1: The function value {{{}}} is not a list of numbers with dimensions {{{}}} when the arguments are {{{}}}.",
+          show(&applied),
+          values.len(),
+          shown_values.join(", ")
+        ));
+      }
+    }
+  }
+  if !root && let [Expr::List(items)] = specs {
+    let ivar =
+      |e: &Expr| format!("{name}::ivar: {} is not a valid variable.", show(e));
+    if items.iter().any(|i| matches!(i, Expr::List(_))) {
+      for item in items {
+        match item {
+          Expr::List(sub) if !sub.is_empty() && !is_var(&sub[0]) => {
+            if is_var(&items[0])
+              || matches!(&items[0], Expr::List(f) if !f.is_empty() && is_var(&f[0]))
+            {
+              return Some(ivar(&sub[0]));
+            }
+          }
+          Expr::List(_) => {}
+          other if !is_var(other) => return Some(ivar(other)),
+          _ => {}
+        }
+      }
+    } else if items.len() > 5
+      && is_var(&items[0])
+      && let Some(bad) = items.iter().find(|i| !is_var(i))
+    {
+      return Some(ivar(bad));
+    }
+  }
+  None
+}
+
 pub fn dispatch_polynomial_functions(
   name: &str,
   args: &[Expr],
@@ -619,6 +921,14 @@ pub fn dispatch_polynomial_functions(
     "FindInstance" if args.len() >= 2 && args.len() <= 4 => {
       return Some(crate::functions::polynomial_ast::find_instance_ast(args));
     }
+    "FindRoot" | "FindMinimum" | "FindMaximum" | "FindMinValue"
+    | "FindMaxValue" | "FindArgMin" | "FindArgMax"
+      if args.len() >= 2
+        && let Some(message) = find_search_spec_message(name, args) =>
+    {
+      crate::emit_message(&message);
+      return Some(Ok(unevaluated(name, args)));
+    }
     "FindRoot" if args.len() >= 2 => {
       // Catch "cannot evaluate numerically" errors and return unevaluated
       // with a FindRoot::nlnum warning (matches wolframscript).
@@ -638,6 +948,19 @@ pub fn dispatch_polynomial_functions(
         }
         other => return Some(other),
       }
+    }
+    // A bare variable, or one alone in a list, starts at 1: in a list of
+    // separate specifications (`FindMinimum[f, x, {y, 2}]`) and as the only
+    // one (`FindArgMin[f, {x}]`).
+    "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
+    | "FindArgMin" | "FindArgMax"
+      if args.len() >= 2
+        && let Some(normalized) = normalize_bare_minimizer_specs(args) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &normalized,
+      ));
     }
     "FindMinimum" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::find_minimum_ast(
