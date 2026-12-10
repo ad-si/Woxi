@@ -2993,15 +2993,151 @@ const TENS: [&str; 10] = [
   "ninety",
 ];
 
-const SCALES: [&str; 7] = [
-  "",
+/// The short-scale names of 10^(3 k), k = 1..=101, spelled as
+/// wolframscript spells them (`tresexagintillion`, `novoctogintillion`, …).
+const SCALES: [&str; 101] = [
   "thousand",
   "million",
   "billion",
   "trillion",
   "quadrillion",
   "quintillion",
+  "sextillion",
+  "septillion",
+  "octillion",
+  "nonillion",
+  "decillion",
+  "undecillion",
+  "duodecillion",
+  "tredecillion",
+  "quattuordecillion",
+  "quindecillion",
+  "sexdecillion",
+  "septendecillion",
+  "octodecillion",
+  "novemdecillion",
+  "vigintillion",
+  "unvigintillion",
+  "duovigintillion",
+  "trevigintillion",
+  "quattuorvigintillion",
+  "quinvigintillion",
+  "sexvigintillion",
+  "septenvigintillion",
+  "octovigintillion",
+  "novemvigintillion",
+  "trigintillion",
+  "untrigintillion",
+  "duotrigintillion",
+  "trestrigintillion",
+  "quattuortrigintillion",
+  "quintrigintillion",
+  "sextrigintillion",
+  "septrigintillion",
+  "octotrigintillion",
+  "novemtrigintillion",
+  "quadragintillion",
+  "unquadragintillion",
+  "duoquadragintillion",
+  "tresquadragintillion",
+  "quattuorquadragintillion",
+  "quinquadragintillion",
+  "sexquadragintillion",
+  "septenquadragintillion",
+  "octoquadragintillion",
+  "novemquadragintillion",
+  "quinquagintillion",
+  "unquinquagintillion",
+  "duoquinquagintillion",
+  "tresquinquagintillion",
+  "quattuorquinquagintillion",
+  "quinquinquagintillion",
+  "sexquinquagintillion",
+  "septenquinquagintillion",
+  "octoquinquagintillion",
+  "novemquinquagintillion",
+  "sexagintillion",
+  "unsexagintillion",
+  "duosexagintillion",
+  "tresexagintillion",
+  "quattuorsexagintillion",
+  "quinsexagintillion",
+  "sesexagintillion",
+  "septensexagintillion",
+  "octosexagintillion",
+  "novemsexagintillion",
+  "septuagintillion",
+  "unseptuagintillion",
+  "duoseptuagintillion",
+  "treseptuagintillion",
+  "quattuorseptuagintillion",
+  "quinseptuagintillion",
+  "seseptuagintillion",
+  "septenseptuagintillion",
+  "octoseptuagintillion",
+  "novemseptuagintillion",
+  "octogintillion",
+  "unoctogintillion",
+  "duooctogintillion",
+  "tresoctogintillion",
+  "quattuoroctogintillion",
+  "quintoctogintillion",
+  "sexoctogintillion",
+  "septenoctogintillion",
+  "octoctogintillion",
+  "novoctogintillion",
+  "nonagintillion",
+  "unonagintillion",
+  "duononagintillion",
+  "trenonagintillion",
+  "quattuornonagintillion",
+  "quinonagintillion",
+  "senonagintillion",
+  "septenonagintillion",
+  "octononagintillion",
+  "novenonagintillion",
+  "centillion",
 ];
+
+/// The name of the scale 10^(3 k) for k >= 1. Past the centillion
+/// wolframscript writes powers of a billion, led by a thousand or a million:
+/// 10^306 is "billion" 34 times, 10^309 "thousand" and then those.
+fn scale_name(k: usize) -> String {
+  if k <= SCALES.len() {
+    return SCALES[k - 1].to_string();
+  }
+  let lead = match k % 3 {
+    1 => Some("thousand"),
+    2 => Some("million"),
+    _ => None,
+  };
+  let billions = vec!["billion"; k / 3].join(" ");
+  match lead {
+    Some(l) => format!("{l} {billions}"),
+    None => billions,
+  }
+}
+
+/// The nonzero three-digit groups of |n|, highest first, with the power of
+/// a thousand each stands at.
+fn thousand_groups(n: &num_bigint::BigInt) -> Vec<(u64, usize)> {
+  let digits = n.magnitude().to_string();
+  let bytes = digits.as_bytes();
+  let mut groups = Vec::new();
+  let mut end = bytes.len();
+  let mut k = 0;
+  while end > 0 {
+    let start = end.saturating_sub(3);
+    let group: u64 = digits[start..end].parse().unwrap_or(0);
+    if group > 0 {
+      groups.push((group, k));
+    }
+    end = start;
+    k += 1;
+  }
+  groups.reverse();
+  groups
+}
 
 /// Spell out a number 0..=999 in English words.
 /// Uses U+2010 HYPHEN for compound numbers like "twenty‐one".
@@ -3073,61 +3209,38 @@ fn ordinalize_word(w: &str) -> String {
 
 /// The cardinal English name of an integer, or None when it can't be named
 /// (e.g. magnitude beyond the known scale words).
-fn integer_name_cardinal(n: i128) -> Option<String> {
-  let negative = n < 0;
-  let abs_n = n.unsigned_abs();
-
-  if abs_n == 0 {
-    return Some("zero".to_string());
+fn integer_name_cardinal(n: &num_bigint::BigInt) -> String {
+  use num_traits::Zero;
+  if n.is_zero() {
+    return "zero".to_string();
   }
-
-  // For numbers 1..=999, spell out entirely in words
-  if abs_n <= 999 {
-    let word = spell_below_1000(abs_n as u64);
-    return Some(if negative {
-      format!("negative {word}")
-    } else {
-      word
-    });
-  }
-
-  // For numbers >= 1000, break into groups of 3 digits.
-  // Higher groups use digit representation, the lowest group (< 1000) uses words.
-  let mut groups: Vec<(u64, usize)> = Vec::new(); // (group_value, scale_index)
-  let mut remaining = abs_n as u64;
-  let mut scale_idx = 0;
-  while remaining > 0 {
-    let group = remaining % 1000;
-    if group > 0 {
-      groups.push((group, scale_idx));
-    }
-    remaining /= 1000;
-    scale_idx += 1;
-  }
-  groups.reverse();
-
-  let mut parts = Vec::new();
-  for &(group, sidx) in &groups {
-    if sidx == 0 {
-      // Lowest group: use digits (for numbers >= 1000)
-      parts.push(format!("{group}"));
-    } else {
-      // Higher groups: use digits + scale word
-      let scale = if sidx < SCALES.len() {
-        SCALES[sidx]
-      } else {
-        return None;
-      };
-      parts.push(format!("{group} {scale}"));
-    }
-  }
-
-  let result = parts.join(" ");
-  Some(if negative {
+  let groups = thousand_groups(n);
+  // Below a thousand the number is spelled; above it the groups are digits
+  // with their scale words.
+  let result = if groups.len() == 1 && groups[0].1 == 0 {
+    spell_below_1000(groups[0].0)
+  } else if groups[0].1 > SCALES.len() && groups.len() > 1 {
+    // Past the centillion wolframscript names only the leading group and
+    // elides the rest.
+    format!("{} {} …", groups[0].0, scale_name(groups[0].1))
+  } else {
+    groups
+      .iter()
+      .map(|&(g, k)| {
+        if k == 0 {
+          g.to_string()
+        } else {
+          format!("{g} {}", scale_name(k))
+        }
+      })
+      .collect::<Vec<_>>()
+      .join(" ")
+  };
+  if n.sign() == num_bigint::Sign::Minus {
     format!("negative {result}")
   } else {
     result
-  })
+  }
 }
 
 /// The fully-spelled-out "Words" form of an integer name. Unlike the default
@@ -3136,47 +3249,127 @@ fn integer_name_cardinal(n: i128) -> Option<String> {
 /// the non-zero groups with ", ":
 /// `IntegerName[1234567, "Words"]` =
 ///   "one million, two hundred thirty‐four thousand, five hundred sixty‐seven".
-fn integer_name_words(n: i128) -> Option<String> {
-  let negative = n < 0;
-  let abs_n = n.unsigned_abs();
-  if abs_n == 0 {
-    return Some("zero".to_string());
+fn integer_name_words(n: &num_bigint::BigInt) -> String {
+  use num_traits::Zero;
+  if n.is_zero() {
+    return "zero".to_string();
   }
-
-  // Break into groups of three digits, low to high.
-  let mut groups: Vec<(u64, usize)> = Vec::new();
-  let mut remaining = abs_n;
-  let mut scale_idx = 0;
-  while remaining > 0 {
-    let group = (remaining % 1000) as u64;
-    if group > 0 {
-      groups.push((group, scale_idx));
-    }
-    remaining /= 1000;
-    scale_idx += 1;
-  }
-  groups.reverse();
-
-  let mut parts = Vec::with_capacity(groups.len());
-  for &(group, sidx) in &groups {
-    let words = spell_below_1000(group);
-    if sidx == 0 {
-      parts.push(words);
-    } else {
-      let scale = if sidx < SCALES.len() {
-        SCALES[sidx]
-      } else {
-        return None;
-      };
-      parts.push(format!("{words} {scale}"));
-    }
-  }
-
-  let result = parts.join(", ");
-  Some(if negative {
+  let result = spelled_groups(n).join(", ");
+  if n.sign() == num_bigint::Sign::Minus {
     format!("negative {result}")
   } else {
     result
+  }
+}
+
+/// Each nonzero group of |n| in words with its scale word.
+fn spelled_groups(n: &num_bigint::BigInt) -> Vec<String> {
+  thousand_groups(n)
+    .into_iter()
+    .map(|(g, k)| {
+      let words = spell_below_1000(g);
+      if k == 0 {
+        words
+      } else {
+        format!("{words} {}", scale_name(k))
+      }
+    })
+    .collect()
+}
+
+/// The ordinal name of n: every group spelled, separated by spaces, with
+/// "minus" for a negative n. wolframscript names ordinals only up to 2^53.
+fn integer_name_ordinal(n: &num_bigint::BigInt) -> Option<String> {
+  use num_traits::Zero;
+  if n.magnitude() > &(num_bigint::BigUint::from(1u64) << 53) {
+    return None;
+  }
+  let cardinal = if n.is_zero() {
+    "zero".to_string()
+  } else {
+    spelled_groups(n).join(" ")
+  };
+  let ordinal = cardinal_to_ordinal(&cardinal);
+  Some(if n.sign() == num_bigint::Sign::Minus {
+    format!("minus {ordinal}")
+  } else {
+    ordinal
+  })
+}
+
+/// The name of a non-integer real: its integer part, then "point" and each
+/// decimal digit, to at most 20 places (wolframscript-verified; an
+/// integer-valued real is named as its integer).
+fn real_number_name(x: f64) -> Option<String> {
+  if !x.is_finite() || x.abs() >= 1e16 {
+    return None;
+  }
+  let digits_of = |d: u8| -> &'static str { ONES[(d - b'0') as usize] };
+  let zero_name = |d: u8| if d == b'0' { "zero" } else { digits_of(d) };
+  // The shortest round-trip decimal digits, in positional notation.
+  let text = format!("{}", x.abs());
+  let (int_part, frac_part) = match text.split_once('.') {
+    Some((i, f)) => (i.to_string(), f.to_string()),
+    None => (text.clone(), String::new()),
+  };
+  // Round to 20 places, half up, carrying into the integer part.
+  let mut int_digits: Vec<u8> = int_part.bytes().collect();
+  let mut frac: Vec<u8> = frac_part.bytes().collect();
+  if frac.len() > 20 {
+    let round_up = frac[20] >= b'5';
+    frac.truncate(20);
+    if round_up {
+      let mut i = frac.len();
+      let mut carry = true;
+      while carry && i > 0 {
+        i -= 1;
+        if frac[i] == b'9' {
+          frac[i] = b'0';
+        } else {
+          frac[i] += 1;
+          carry = false;
+        }
+      }
+      if carry {
+        let mut j = int_digits.len();
+        while carry && j > 0 {
+          j -= 1;
+          if int_digits[j] == b'9' {
+            int_digits[j] = b'0';
+          } else {
+            int_digits[j] += 1;
+            carry = false;
+          }
+        }
+        if carry {
+          int_digits.insert(0, b'1');
+        }
+      }
+    }
+  }
+  let integer: num_bigint::BigInt =
+    String::from_utf8(int_digits).ok()?.parse().ok()?;
+  let mut name = if integer == num_bigint::BigInt::from(0) {
+    "zero".to_string()
+  } else {
+    spelled_groups(&integer).join(" ")
+  };
+  name = name.replace('\u{2010}', "-");
+  if x.fract() != 0.0 {
+    while frac.last() == Some(&b'0') {
+      frac.pop();
+    }
+    let places: Vec<&str> = if frac.is_empty() {
+      vec!["zero"]
+    } else {
+      frac.iter().map(|&d| zero_name(d)).collect()
+    };
+    name = format!("{name} point {}", places.join(" "));
+  }
+  Some(if x < 0.0 {
+    format!("minus {name}")
+  } else {
+    name
   })
 }
 
@@ -3443,13 +3636,45 @@ pub fn integer_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results?.into()));
   }
 
-  let Some(n) = expr_to_i128(&args[0]) else {
-    return unevaluated();
+  let outrange = |shown: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "IntegerName::outrange: Number ".into(),
+      ),
+      crate::syntax::MessagePiece::Expr(shown),
+      crate::syntax::MessagePiece::Text(
+        " is too large for the algorithms available for English.".into(),
+      ),
+    ]));
   };
+  // A real or a rational is named through its machine value, digit by digit
+  // after the point.
+  let plain_english = match args.get(1) {
+    None => true,
+    Some(Expr::String(s)) => matches!(s.as_str(), "English" | "Words"),
+    _ => false,
+  };
+  let non_integer = matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational");
+  if non_integer && plain_english {
+    let Some(x) = crate::functions::math_ast::try_eval_to_f64(&args[0]) else {
+      return unevaluated();
+    };
+    return if let Some(name) = real_number_name(x) {
+      Ok(Expr::String(name))
+    } else {
+      outrange(&args[0]);
+      unevaluated()
+    };
+  }
 
-  let Some(cardinal) = integer_name_cardinal(n) else {
-    return unevaluated();
+  let big: num_bigint::BigInt = match &args[0] {
+    Expr::Integer(n) => (*n).into(),
+    Expr::BigInteger(n) => n.clone(),
+    _ => return unevaluated(),
   };
+  let n = i128::try_from(&big).unwrap_or(i128::MAX);
+  let cardinal = integer_name_cardinal(&big);
 
   // The qualifier may be a plain string ("Ordinal"/"Words") or a list such as
   // {"English", "Ordinal"} / {"Ordinal"} / {"English", "Words"}. Collect the
@@ -3493,9 +3718,9 @@ pub fn integer_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(Expr::String(s))
       } else {
         // wolframscript spells German only below 10^18; larger values warn.
-        if n.unsigned_abs() >= 1_000_000_000_000_000_000 {
+        if big.magnitude() >= &num_bigint::BigUint::from(10u64.pow(18)) {
           crate::emit_message(&format!(
-            "IntegerName::outrange: Number {n} is too large for the \
+            "IntegerName::outrange: Number {big} is too large for the \
              algorithms available for German."
           ));
         }
@@ -3503,10 +3728,15 @@ pub fn integer_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
     }
     if want_ordinal {
-      return Ok(Expr::String(cardinal_to_ordinal(&cardinal)));
+      return if let Some(ordinal) = integer_name_ordinal(&big) {
+        Ok(Expr::String(ordinal))
+      } else {
+        outrange(&args[0]);
+        unevaluated()
+      };
     }
-    if want_words && let Some(words) = integer_name_words(n) {
-      return Ok(Expr::String(words));
+    if want_words {
+      return Ok(Expr::String(integer_name_words(&big)));
     }
   }
   Ok(Expr::String(cardinal))

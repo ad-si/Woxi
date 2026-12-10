@@ -5684,6 +5684,30 @@ mod expand_threading {
   // (differential fuzzer, seeds 1783515124284605000 and
   // 1783520505113402110).
   #[test]
+  fn machine_constants_fold_in_canonical_order() {
+    // wolframscript-verified: the numerified constants are taken as sorted
+    // (E before Pi, -3 Pi before 2 Pi, Sqrt[3] before E), whatever the
+    // input order.
+    for (code, expected) in [
+      ("Plus[0.1, 2 Pi, E]", "9.101467135638632"),
+      ("Plus[0.1, E, 2 Pi]", "9.101467135638632"),
+      ("Plus[0.1, 5 Pi, 9 E]", "40.272499724080376"),
+      ("Plus[0.1, Pi, -3 Sqrt[2]]", "-1.001048033529493"),
+      ("Plus[0.1, 0.2, 2 Pi, -3 Pi]", "-2.8415926535897924"),
+      ("Plus[-396.5, 89 Pi, 1325/46 Pi]", "-26.406726308628492"),
+      ("Times[0.1, Pi, E]", "0.8539734222673567"),
+      ("Times[0.1, Pi, Sqrt[2]]", "0.4442882938158367"),
+      ("Times[0.1, E, Sqrt[3]]", "0.47082022361822934"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        expected,
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
   fn plus_machine_fold_order() {
     // Balanced tree: 22-59 and 34+14.6 combine first, so the integers do
     // not coalesce to an exact -3 (which would give exactly 11.6).
@@ -13582,6 +13606,30 @@ mod negative_half_times_sum_display {
 mod times_factor_vs_sum_ordering {
   use super::*;
 
+  // A top term with a negative numeric coefficient and the factor's base:
+  // the sum leads when that term's exponent is at most 1, whatever the
+  // factor's exponent (wolframscript-verified, diff fuzzer seed 50505).
+  #[test]
+  fn negated_top_term_decides_by_its_exponent() {
+    for (code, expected) in [
+      ("Sqrt[y] (x - 2 y)", "(x - 2*y)*Sqrt[y]"),
+      ("Sqrt[x] (a - x)", "(a - x)*Sqrt[x]"),
+      ("Sqrt[x] (a - x/2)", "(a - x/2)*Sqrt[x]"),
+      ("Sqrt[x] (a + b - x)", "(a + b - x)*Sqrt[x]"),
+      ("x^(1/3) (a - Sqrt[x])", "(a - Sqrt[x])*x^(1/3)"),
+      ("x^3 (a - x^(4/5))", "(a - x^(4/5))*x^3"),
+      ("Sqrt[f[x]] (a - f[x])", "(a - f[x])*Sqrt[f[x]]"),
+      ("x^3 (a - x^2)", "x^3*(a - x^2)"),
+      ("x^(5/2) (a - x^2)", "x^(5/2)*(a - x^2)"),
+      ("x^4 (a - x^3)", "x^4*(a - x^3)"),
+      ("x^(1/4) (a - x^(5/4))", "x^(1/4)*(a - x^(5/4))"),
+      ("Sqrt[x] (a - b x)", "Sqrt[x]*(a - b*x)"),
+      ("38 Sqrt[y] (x - y)", "38*(x - y)*Sqrt[y]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
   // Rational radicals split their primes by exponent; a negative base no
   // longer recurses (stack overflow on (-4/5)^(1/3); differential fuzzer,
   // seed 20261011; wolframscript-verified).
@@ -18793,6 +18841,106 @@ mod curried_call_factors {
       "{Cos[x]*(1 + g[x]), (1 + g[x])*Log[x], (1 + x)*Cos[x], \
        Sin[x]*(Cos[x] + Sin[x]), Cos[x*y]*(y + x*q[y]), \
        (1 + f[x])*g[x], (x + y)*Gamma[x]}"
+    );
+  }
+}
+
+mod i128_min_and_machine_imaginary_powers {
+  use super::*;
+
+  // -2^127 is i128::MIN; printing its sign negated it and overflowed.
+  #[test]
+  fn minimum_integer_prints() {
+    assert_eq!(
+      interpret("3 - 2^127 I").unwrap(),
+      "3 - 170141183460469231731687303715884105728*I"
+    );
+    assert_eq!(
+      interpret("(1 + I)^255").unwrap(),
+      "170141183460469231731687303715884105728 - 170141183460469231731687303715884105728*I"
+    );
+  }
+
+  // A machine imaginary number is complex: its integer powers keep a
+  // `0.` part (wolframscript-verified).
+  #[test]
+  fn machine_imaginary_powers_stay_complex() {
+    for (code, expected) in [
+      ("(1.5 I)^2", "-2.25 + 0.*I"),
+      ("(1.5 I)^3", "0. - 3.375*I"),
+      ("2 (1.5 I)^2", "-4.5 + 0.*I"),
+      ("(1.5 I)^-2", "-0.4444444444444444 + 0.*I"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        expected,
+        "{code}"
+      );
+    }
+  }
+}
+
+mod zero_to_numeric_powers {
+  use super::*;
+
+  // wolframscript-verified: the sign of the exponent's real part decides,
+  // and the messages show the exponent at machine precision.
+  #[test]
+  fn values() {
+    for (code, expected) in [
+      ("0^Pi", "0"),
+      ("Power[0, E]", "0"),
+      ("0.^Pi", "0."),
+      ("0^(Sqrt[2] - 1)", "0"),
+      ("0^-Pi", "ComplexInfinity"),
+      ("0^(I - Pi)", "ComplexInfinity"),
+      ("0^(I + Pi)", "0"),
+      ("0^(Pi I)", "Indeterminate"),
+      ("0^x", "0^x"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn messages() {
+    let result = interpret_with_stdout("0^(1 - Sqrt[2])").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "                                  -0.4142135623730950\n\
+         Power::infy: Infinite expression 0                    encountered."
+      ]
+    );
+    let result = interpret_with_stdout("0^(Pi I)").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "                                        3.141592653589793 I\n\
+         Power::indet: Indeterminate expression 0                    encountered."
+      ]
+    );
+  }
+
+  // `I - Pi` is Plus[I, Times[-1, Pi]]: its real part is -Pi, not 1.
+  #[test]
+  fn complex_parts_of_a_sum_led_by_i() {
+    assert_eq!(
+      interpret("Sort[{I - Pi, 1, I + 2}]").unwrap(),
+      "{1, 2 + I, I - Pi}"
+    );
+  }
+
+  #[test]
+  fn complex_n_keeps_fractional_precision() {
+    assert_eq!(
+      interpret("Precision[N[Sqrt[2] + I, $MachinePrecision]]").unwrap(),
+      "15.954589770191003"
+    );
+    assert_eq!(interpret("Precision[N[I + 1/3, 30.5]]").unwrap(), "30.5");
+    assert_eq!(
+      interpret("ToString[N[I - Pi, $MachinePrecision]]").unwrap(),
+      "-3.141592653589793 + 1.000000000000000 I"
     );
   }
 }

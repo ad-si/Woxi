@@ -4893,3 +4893,72 @@ mod date_difference_unit_lists {
     );
   }
 }
+
+mod julian_date_variants {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn variants() {
+    for (variant, value) in [
+      ("Modified", "58849."),
+      ("Reduced", "58849.5"),
+      ("Truncated", "18849."),
+      ("Dublin", "43829.5"),
+      ("CNES", "25567."),
+      ("CCSDS", "22645."),
+    ] {
+      assert_eq!(
+        interpret(&format!("JulianDate[\"{variant}\", {{2020, 1, 1}}]"))
+          .unwrap(),
+        value,
+        "{variant}"
+      );
+    }
+    assert_eq!(
+      interpret("JulianDate[\"Julian\", {2020, 1, 1}]").unwrap(),
+      "JulianDate[Julian, {2020, 1, 1}]"
+    );
+    assert_eq!(
+      interpret("ToString[JulianDate[5], InputForm]").unwrap(),
+      "2.4150205000578705*^6"
+    );
+    assert_eq!(interpret("Head[JulianDate[\"Modified\"]]").unwrap(), "Real");
+    assert_eq!(
+      interpret("ToString[FromJulianDate[\"CNES\", 10], InputForm]").unwrap(),
+      "DateObject[{1950, 1, 11, 0, 0, 0}, \"Instant\", \"Gregorian\", 0.]"
+    );
+  }
+
+  #[test]
+  fn messages() {
+    for (code, message) in [
+      (
+        "JulianDate[a1]",
+        "JulianDate::arg: Argument a1 cannot be interpreted as a date or time input.",
+      ),
+      (
+        "JulianDate[\"notadate\"]",
+        "JulianDate::jdtp: Argument notadate is not a recognized Julian date variant.",
+      ),
+      (
+        "JulianDate[\"Modified\", a2]",
+        "JulianDate::arg: Argument a2 cannot be interpreted as a date or time input.",
+      ),
+      (
+        "FromJulianDate[a1, a2]",
+        "FromJulianDate::jdtp: Argument a1 is not a recognized Julian date variant.",
+      ),
+      (
+        "FromJulianDate[\"Julian\", 10]",
+        "FromJulianDate::jdtp: Argument Julian is not a recognized Julian date variant.",
+      ),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+    }
+    let r = interpret_with_stdout("JulianDate[{2020, 1, 1}, a2]").unwrap();
+    assert_eq!(r.result, "JulianDate[{2020, 1, 1}, a2]");
+    assert!(r.warnings.is_empty());
+  }
+}

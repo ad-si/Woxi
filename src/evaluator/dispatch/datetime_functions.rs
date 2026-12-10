@@ -744,7 +744,7 @@ pub fn dispatch_datetime_functions(
         return Some(Ok(unevaluated("FromAbsoluteTime", args)));
       }
     }
-    "JulianDate" if args.len() <= 1 => {
+    "JulianDate" if args.len() <= 2 => {
       return Some(crate::functions::datetime_ast::julian_date_ast(args));
     }
     _ => {}

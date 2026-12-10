@@ -4171,6 +4171,56 @@ pub fn date_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// time-zone adjustment, matching wolframscript.
 pub fn julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("JulianDate", args);
+  let say_arg = |e: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("JulianDate::arg: Argument ".into()),
+      crate::syntax::MessagePiece::Expr(e),
+      crate::syntax::MessagePiece::Text(
+        " cannot be interpreted as a date or time input.".into(),
+      ),
+    ]));
+  };
+
+  // JulianDate["variant", date]: the Julian date less the variant's epoch;
+  // an unknown variant holds the call silently.
+  if let [Expr::String(variant), date] = args {
+    let Some(offset) = julian_variant_offset(variant) else {
+      return Ok(unevaluated(args));
+    };
+    let jd = julian_date_ast(std::slice::from_ref(date))?;
+    return Ok(match jd {
+      Expr::Real(v) => Expr::Real(v - offset),
+      _ => unevaluated(args),
+    });
+  }
+  if let [Expr::String(text)] = args {
+    // A bare variant is the current instant in it.
+    if let Some(offset) = julian_variant_offset(text) {
+      return Ok(match julian_date_ast(&[])? {
+        Expr::Real(v) => Expr::Real(v - offset),
+        _ => unevaluated(args),
+      });
+    }
+    let list = crate::evaluator::evaluate_function_call_ast(
+      "DateList",
+      std::slice::from_ref(&args[0]),
+    )?;
+    if matches!(list, Expr::List(_)) {
+      return julian_date_ast(&[list]);
+    }
+    crate::emit_message(&format!(
+      "JulianDate::jdtp: Argument {text} is not a recognized Julian date \
+       variant."
+    ));
+    return Ok(unevaluated(args));
+  }
+  // A number is an absolute time: seconds since 1900-01-01 00:00 UT.
+  if let [t] = args
+    && matches!(t, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_))
+    && let Some(secs) = crate::functions::math_ast::try_eval_to_f64(t)
+  {
+    return Ok(Expr::Real(2415020.5 + secs / 86400.0));
+  }
 
   if args.is_empty() {
     use web_time::{SystemTime, UNIX_EPOCH};
@@ -4195,7 +4245,10 @@ pub fn julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let items = match &args[0] {
     Expr::List(items) if !items.is_empty() && items.len() <= 6 => items,
-    _ => return Ok(unevaluated(args)),
+    other => {
+      say_arg(other);
+      return Ok(unevaluated(args));
+    }
   };
   let mut parts: Vec<f64> = Vec::with_capacity(6);
   for item in items {
@@ -4210,7 +4263,10 @@ pub fn julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           _ => return Ok(unevaluated(&[Expr::List(items.clone())])),
         }
       }
-      _ => return Ok(unevaluated(&[Expr::List(items.clone())])),
+      _ => {
+        say_arg(&args[0]);
+        return Ok(unevaluated(&[Expr::List(items.clone())]));
+      }
     }
   }
   while parts.len() < 3 {
@@ -5127,14 +5183,22 @@ pub fn from_julian_date_general_ast(
   let (pos, opts) = crate::evaluator::dispatch::split_trailing_options(args);
   let (offset, jd) = match pos {
     [jd] => (Expr::Integer(0), jd),
-    [Expr::String(t), jd] => match t.as_str() {
-      "Julian" => (Expr::Integer(0), jd),
-      "Modified" => (
-        call("Rational", vec![Expr::Integer(4800001), Expr::Integer(2)]),
-        jd,
-      ),
-      "Reduced" => (Expr::Integer(2400000), jd),
-      _ => return unevaluated(),
+    [variant, jd] => match variant {
+      Expr::String(t) if julian_variant_offset(t).is_some() => {
+        (julian_variant_epoch(t), jd)
+      }
+      other => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "FromJulianDate::jdtp: Argument ".into(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " is not a recognized Julian date variant.".into(),
+          ),
+        ]));
+        return unevaluated();
+      }
     },
     _ => return unevaluated(),
   };
@@ -5170,6 +5234,34 @@ pub fn from_julian_date_general_ast(
       unevaluated()
     }
     _ => Ok(result.clone()),
+  }
+}
+
+/// The Julian date at which a Julian date variant counts zero
+/// (wolframscript-verified; "Julian" itself is no variant).
+fn julian_variant_epoch(variant: &str) -> Expr {
+  let half =
+    |n: i128| call("Rational", vec![Expr::Integer(n), Expr::Integer(2)]);
+  match variant {
+    "Modified" => half(4800001),
+    "Reduced" => Expr::Integer(2400000),
+    "Truncated" => half(4880001),
+    "Dublin" => Expr::Integer(2415020),
+    "CNES" => half(4866565),
+    "CCSDS" => half(4872409),
+    _ => Expr::Integer(0),
+  }
+}
+
+fn julian_variant_offset(variant: &str) -> Option<f64> {
+  match variant {
+    "Modified" => Some(2400000.5),
+    "Reduced" => Some(2400000.0),
+    "Truncated" => Some(2440000.5),
+    "Dublin" => Some(2415020.0),
+    "CNES" => Some(2433282.5),
+    "CCSDS" => Some(2436204.5),
+    _ => None,
   }
 }
 

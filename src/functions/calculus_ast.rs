@@ -97,6 +97,30 @@ fn nintegrate_budget_return(n: u64) {
 }
 
 /// D[expr, var] or D[expr, {var, n}] or D[expr, x, y, ...] - Symbolic differentiation
+/// The order of a `{x, n}` derivative spec: a non-negative integer, or a
+/// symbolic (not numeric) expression.
+pub(crate) fn valid_derivative_order(n: &Expr) -> bool {
+  match n {
+    Expr::Integer(k) => *k >= 0,
+    Expr::BigInteger(k) => k.sign() != num_bigint::Sign::Minus,
+    _ => !crate::functions::predicate_ast::is_numeric_q(n),
+  }
+}
+
+/// D::dvar for a malformed `{x, n}` derivative spec (also raised by Dt).
+pub(crate) fn emit_derivative_spec_message(spec: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text("D::dvar: Multiple derivative specifier ".to_string()),
+    MessagePiece::Expr(spec),
+    MessagePiece::Text(
+      " does not have the form {variable, n}, where n is symbolic or a \
+       non-negative integer."
+        .to_string(),
+    ),
+  ]));
+}
+
 pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -197,6 +221,22 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(bad) = spec_vars.into_iter().find(|v| is_invalid_variable(v)) {
     emit_invalid_variable("D", bad);
     return Ok(unevaluated("D", args));
+  }
+  // `{}` differentiates nothing, `{x}` is `x`, and `{x, n}` needs an order
+  // that is a non-negative integer or symbolic (D::dvar).
+  if let Expr::List(spec) = &args[1] {
+    match spec.as_slice() {
+      [] => return Ok(args[0].clone()),
+      [v] if !matches!(v, Expr::List(_)) => {
+        return d_ast(&[args[0].clone(), v.clone()]);
+      }
+      [_] => {}
+      [_, n] if valid_derivative_order(n) => {}
+      _ => {
+        emit_derivative_spec_message(&args[1]);
+        return Ok(unevaluated("D", args));
+      }
+    }
   }
 
   // Thread over lists in the first argument: D[{f1, f2, ...}, var] -> {D[f1, var], D[f2, var], ...}
@@ -822,11 +862,117 @@ fn finite_bound_value(
   crate::evaluator::evaluate_expr_to_expr(&sub)
 }
 
+/// An integration spec no variable can be read from: a number, string or
+/// numeric expression (`Pi`, `Sin[2]`), an arithmetic combination (`2 x`,
+/// `x + y`, `x^2`), a list of fewer than three elements (`{x, 1}`), or a
+/// range whose variable is itself one of these or a list.
+fn invalid_integration_spec(spec: &Expr) -> bool {
+  fn bad_variable(v: &Expr) -> bool {
+    match v {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+      | Expr::Constant(_) => true,
+      Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+      Expr::FunctionCall { name, .. }
+        if matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational" | "Complex"
+        ) =>
+      {
+        true
+      }
+      Expr::FunctionCall { .. } | Expr::Identifier(_) => {
+        crate::functions::predicate_ast::is_numeric_q(v)
+      }
+      _ => false,
+    }
+  }
+  match spec {
+    Expr::List(items) if items.len() < 3 => true,
+    Expr::List(items) => {
+      matches!(&items[0], Expr::List(_)) || bad_variable(&items[0])
+    }
+    _ => bad_variable(spec),
+  }
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
       "Integrate expects at least 2 arguments".into(),
     ));
+  }
+
+  // Every spec is checked before anything is integrated: the first that
+  // is no variable or `{x, a, b, …}` range is reported (Integrate::ilim)
+  // and the call stays.
+  if let Some(bad) = args[1..]
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .find(|a| invalid_integration_spec(a))
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "Integrate::ilim: Invalid integration variable or limit(s) in "
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
+    return Ok(unevaluated("Integrate", args));
+  }
+
+  // An indexed variable (`x[1]`) is integrated as a fresh symbol put in
+  // its place, and put back afterwards.
+  let spec_var = |spec: &Expr| match spec {
+    Expr::List(items) => items.first().cloned(),
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => None,
+    other => Some(other.clone()),
+  };
+  let indexed: Vec<Expr> = args[1..]
+    .iter()
+    .filter_map(spec_var)
+    .filter(|v| matches!(v, Expr::FunctionCall { .. }))
+    .collect();
+  if !indexed.is_empty() {
+    let fresh: Vec<Expr> = (0..indexed.len())
+      .map(|i| Expr::Identifier(format!("Integrate`indexed${i}")))
+      .collect();
+    let forward = Expr::List(
+      indexed
+        .iter()
+        .zip(&fresh)
+        .map(|(v, f)| crate::helpers::rule_expr(v.clone(), f.clone()))
+        .collect::<Vec<_>>()
+        .into(),
+    );
+    let substituted =
+      crate::evaluator::pattern_matching::apply_replace_all_ast(
+        &call("Integrate", args.to_vec()),
+        &forward,
+      )?;
+    let result = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
+    if crate::functions::math_ast::numeric_utils::expr_contains_head(
+      &result,
+      "Integrate",
+    ) {
+      return Ok(unevaluated("Integrate", args));
+    }
+    let back = Expr::List(
+      fresh
+        .iter()
+        .zip(&indexed)
+        .map(|(f, v)| crate::helpers::rule_expr(f.clone(), v.clone()))
+        .collect::<Vec<_>>()
+        .into(),
+    );
+    let restored = crate::evaluator::pattern_matching::apply_replace_all_ast(
+      &result, &back,
+    )?;
+    return crate::evaluator::evaluate_expr_to_expr(&restored);
   }
 
   // A list integrand integrates element-wise (`Integrate[{f, g}, x]` is
@@ -889,6 +1035,33 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let inner = call("Integrate", inner_args);
     let inner_result = crate::evaluator::evaluate_expr_to_expr(&inner)?;
     return integrate_ast(&[inner_result, args[1].clone()]);
+  }
+
+  // A path `{x, a, b, c, …}` integrates segment by segment: from a to b,
+  // then b to c, …; any segment left unevaluated keeps the whole call.
+  if let Expr::List(items) = &args[1]
+    && items.len() > 3
+  {
+    let mut segments = Vec::with_capacity(items.len() - 2);
+    for pair in items[1..].windows(2) {
+      let segment = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![
+          args[0].clone(),
+          Expr::List(
+            vec![items[0].clone(), pair[0].clone(), pair[1].clone()].into(),
+          ),
+        ],
+      ))?;
+      if crate::functions::math_ast::numeric_utils::expr_contains_head(
+        &segment,
+        "Integrate",
+      ) {
+        return Ok(unevaluated("Integrate", args));
+      }
+      segments.push(segment);
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&call("Plus", segments));
   }
 
   // Check if the second argument is {var, lo, hi} (definite integral)
@@ -20748,6 +20921,22 @@ fn empty_series_at_valuation(
 }
 
 pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Every spec is `{x, x0, n}` or `x -> x0`; the first that is neither is
+  // reported (Series::sspec) and the call stays.
+  if let Some(bad) = args.iter().skip(1).find(|spec| {
+    !matches!(spec, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+      && !matches!(spec, Expr::List(items) if items.len() == 3)
+  }) {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text("Series::sspec: ".to_string()),
+      MessagePiece::Expr(bad),
+      MessagePiece::Text(
+        " is not a valid expansion point specification.".to_string(),
+      ),
+    ]));
+    return Ok(unevaluated("Series", args));
+  }
   // A number or an arithmetic combination is no expansion variable
   // (`Series[f, {q x, 0, 4}]`): Series::ivar, and the call stays as it is.
   // wolframscript evaluates the call twice before giving up, so the message
@@ -27117,6 +27306,61 @@ pub fn dt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       operands,
       operators: operators.clone(),
     });
+  }
+
+  // The specs are checked first: `{}` is the total differential, `{x}` is
+  // `x`; a spec that is no variable (Dt::ivar) or no `{x, n}` (D::dvar)
+  // stops the chain there, the specs before it applied. Wolfram reports
+  // the bad spec a second time when there are several.
+  let mut specs = args[1..].to_vec();
+  let mut rewritten = false;
+  for (k, spec) in args[1..].iter().enumerate() {
+    let problem = match spec {
+      Expr::List(items) => match items.as_slice() {
+        [] => {
+          rewritten = true;
+          None
+        }
+        [v] if is_invalid_variable(v) => Some(Err(v.clone())),
+        [v] => {
+          specs[k] = v.clone();
+          rewritten = true;
+          None
+        }
+        [v, _] if is_invalid_variable(v) => Some(Err(v.clone())),
+        [_, n] if valid_derivative_order(n) => None,
+        _ => Some(Ok(spec.clone())),
+      },
+      v if is_invalid_variable(v) => Some(Err(v.clone())),
+      _ => None,
+    };
+    let Some(problem) = problem else { continue };
+    for _ in 0..if args.len() > 2 { 2 } else { 1 } {
+      match &problem {
+        Err(var) => emit_invalid_variable("Dt", var),
+        Ok(spec) => emit_derivative_spec_message(spec),
+      }
+    }
+    if k == 0 {
+      return Ok(unevaluated("Dt", args));
+    }
+    let mut applied = vec![args[0].clone()];
+    applied.extend_from_slice(&specs[..k]);
+    let mut rest = vec![dt_ast(&applied)?];
+    rest.extend_from_slice(&args[k + 1..]);
+    return Ok(unevaluated("Dt", &rest));
+  }
+  if rewritten {
+    // `{}` specs are total differentials; `{x}` specs were unwrapped.
+    let mut result = args[0].clone();
+    for spec in specs {
+      result = if matches!(&spec, Expr::List(l) if l.is_empty()) {
+        dt_total_differential_ast(&[result])?
+      } else {
+        dt_ast(&[result, spec])?
+      };
+    }
+    return Ok(result);
   }
 
   // Dt[expr, x1, x2, …] — differentiate against each spec in turn.

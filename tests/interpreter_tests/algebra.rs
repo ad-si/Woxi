@@ -12702,11 +12702,35 @@ mod nsolve {
   // domain; it must not be mistaken for one.
   #[test]
   fn precision_third_argument() {
-    for spec in ["MachinePrecision", "20"] {
+    assert_eq!(
+      interpret("NSolve[x^2 - 2 == 0, x, MachinePrecision]").unwrap(),
+      interpret("NSolve[x^2 - 2 == 0, x]").unwrap()
+    );
+    // wolframscript-verified: a number is the working precision, also
+    // without variables, after a domain, or as the option.
+    for code in [
+      "NSolve[x^2 == 2, x, 20]",
+      "NSolve[x^2 == 2, 20]",
+      "NSolve[x^2 == 2, x, WorkingPrecision -> 20]",
+    ] {
       assert_eq!(
-        interpret(&format!("NSolve[x^2 - 2 == 0, x, {spec}]")).unwrap(),
-        interpret("NSolve[x^2 - 2 == 0, x]").unwrap()
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        "{{x -> -1.41421356237309504880168872420969807857`20.}, \
+         {x -> 1.41421356237309504880168872420969807857`20.}}",
+        "{code}"
       );
+    }
+    assert_eq!(
+      interpret("ToString[NSolve[x^2 == 2, x, 2.5], InputForm]").unwrap(),
+      "{{x -> -1.4142135623730950488`2.5}, {x -> 1.4142135623730950488`2.5}}"
+    );
+    // The solutions keep the order of the machine-precision ones.
+    assert_eq!(
+      interpret("Sign[x /. NSolve[{x^2 + y^2 == 1, x == y}, {x, y}, 20]]")
+        .unwrap(),
+      "{1, -1}"
+    );
+    for spec in ["MachinePrecision", "20"] {
       // The complex roots survive — a precision is not a `Reals` domain.
       assert_eq!(
         interpret(&format!("Length[NSolve[x^2 + 1 == 0, x, {spec}]]")).unwrap(),
@@ -18967,6 +18991,78 @@ mod find_instance {
 
 mod find_sequence_function {
   use super::*;
+
+  // wolframscript-verified forms of short and geometric sequences.
+  #[test]
+  fn linear_and_geometric_forms() {
+    for (data, expected) in [
+      ("{3, 1}", "3 - 2*(-1 + n)"),
+      ("{2, 4, 6}", "2 + 2*(-1 + n)"),
+      ("{1/2, 3/2, 5/2}", "-1/2 + n"),
+      ("{5, 5, 5}", "5"),
+      ("{3, 1, -1, -3}", "5 - 2*n"),
+      ("{x, y}", "x + (-1 + n)*(-x + y)"),
+      ("{1, 2, 4, 8}", "2^(-1 + n)"),
+      ("{2, 6, 18, 54}", "2*3^(-1 + n)"),
+      ("{1, 3, 9}", "3^(-1 + n)"),
+      ("{2, -6, 18}", "2*(-3)^(-1 + n)"),
+      ("{1, -2, 4, -8}", "-((-1)^n*2^(-1 + n))"),
+      ("{3, -3, 3, -3}", "-3*(-1)^n"),
+      ("{-2, 4, -8, 16}", "(-2)^n"),
+    ] {
+      assert_eq!(
+        interpret(&format!("FindSequenceFunction[{data}, n]")).unwrap(),
+        expected,
+        "{data}"
+      );
+    }
+    assert_eq!(
+      interpret("FindSequenceFunction[{1, 3}]").unwrap(),
+      "1 + 2*(-1 + #1) & "
+    );
+  }
+
+  // Too few terms for the polynomial, or terms that are not exact numbers:
+  // the call stays unevaluated.
+  #[test]
+  fn unfound_sequences_stay_unevaluated() {
+    for code in [
+      "FindSequenceFunction[{1, 4, 9}, n]",
+      "FindSequenceFunction[{x, y, z}]",
+      "FindSequenceFunction[{1.5, 2.5, 3.5}]",
+      "FindSequenceFunction[{1}]",
+      "FindSequenceFunction[{}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), code);
+    }
+  }
+
+  // A value for the variable gives the term there; anything but a list of
+  // terms is FindSequenceFunction::list.
+  #[test]
+  fn value_argument_and_non_list_data() {
+    assert_eq!(
+      interpret("FindSequenceFunction[{1, 2, 3}, 10^20]").unwrap(),
+      "100000000000000000000"
+    );
+    assert_eq!(
+      interpret("FindSequenceFunction[{x, y}, 3]").unwrap(),
+      "x + 2*(-x + y)"
+    );
+    for (code, shown) in [
+      ("FindSequenceFunction[x, y]", "FindSequenceFunction[x, y]"),
+      ("FindSequenceFunction[1/2]", "FindSequenceFunction[1/2]"),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, shown);
+      assert_eq!(
+        result.warnings,
+        vec![format!(
+          "FindSequenceFunction::list: List expected at position 1 in {shown}."
+        )]
+      );
+    }
+  }
 
   #[test]
   fn linear_sequence() {
@@ -30079,6 +30175,72 @@ mod minimize_shape_basis {
     assert_eq!(
       interpret("Minimize[(x^2 - 2)^2 + (y - x)^2, {x, y}]").unwrap(),
       "{0, {x -> -Sqrt[2], y -> -Sqrt[2]}}"
+    );
+  }
+}
+
+mod exponent_head {
+  use super::*;
+
+  // wolframscript-verified: the third argument is applied to the exponents.
+  #[test]
+  fn applies_head() {
+    assert_eq!(interpret("Exponent[x^2 + x, x, h]").unwrap(), "h[1, 2]");
+    assert_eq!(interpret("Exponent[x^-2 + x, x, Plus]").unwrap(), "-1");
+    assert_eq!(
+      interpret("Exponent[{x^2, x^3}, x, h]").unwrap(),
+      "{h[2], h[3]}"
+    );
+    assert_eq!(interpret("Exponent[0, x, h]").unwrap(), "h[]");
+    assert_eq!(interpret("Exponent[0, x, List]").unwrap(), "{}");
+  }
+}
+
+mod roots_and_solve_values_messages {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn roots_needs_an_equation() {
+    for (code, shown) in [
+      ("Roots[x, x]", "x"),
+      ("Roots[x == 1 && y == 2, x]", "x == 1 && y == 2"),
+      ("Roots[{x == 1}, x]", "{x == 1}"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!("Roots::eqn: {shown} is not an equation.")]
+      );
+    }
+    let r = interpret_with_stdout("Roots[x^2 == 1, 2]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec!["General::ivar: 2 is not a valid variable."]
+    );
+    assert_eq!(
+      interpret("Roots[x == 1 || x == 2, x]").unwrap(),
+      "x == 1 || x == 2"
+    );
+  }
+
+  #[test]
+  fn solve_values_messages_carry_its_name() {
+    let r = interpret_with_stdout("SolveValues[x, y]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "SolveValues::naqs: x is not a quantified system of equations and inequalities."
+      ]
+    );
+    let r = interpret_with_stdout("SolveValues[x == 1, x, Foo]").unwrap();
+    assert_eq!(r.result, "{1}");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "SolveValues::bdomv: Warning: Foo is not a valid domain specification. Assuming it is a variable to eliminate."
+      ]
     );
   }
 }

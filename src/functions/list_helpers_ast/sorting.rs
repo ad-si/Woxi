@@ -83,19 +83,16 @@ pub fn expr_to_complex_parts(e: &Expr) -> Option<(f64, f64)> {
       }
       None
     }
-    // FunctionCall Plus[re, Times[im, I]]
-    Expr::FunctionCall { name, args } if name == "Plus" && args.len() == 2 => {
-      if let Some(re) = try_eval_to_f64(&args[0])
-        && let Some((_, im)) = expr_to_complex_parts(&args[1])
-      {
-        return Some((re, im));
-      }
-      if let Some(re) = try_eval_to_f64(&args[1])
-        && let Some((_, im)) = expr_to_complex_parts(&args[0])
-      {
-        return Some((0.0 + im, re)); // im is imaginary coefficient
-      }
-      None
+    // Plus[…]: the parts of the terms add up, in either order (`I - Pi` is
+    // Plus[I, Times[-1, Pi]]).
+    Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
+      args.iter().try_fold((0.0, 0.0), |(re, im), term| {
+        let (r, i) = match try_eval_to_f64(term) {
+          Some(r) => (r, 0.0),
+          None => expr_to_complex_parts(term)?,
+        };
+        Some((re + r, im + i))
+      })
     }
     // FunctionCall Times[…, I, …] — one I among real factors, of which
     // there may be more than one: `-I Sqrt[3]` is Times[-1, I, Sqrt[3]].
