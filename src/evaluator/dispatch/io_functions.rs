@@ -7608,8 +7608,9 @@ fn evaluated_wrapper_svg(expr: &Expr) -> Option<String> {
     // `Dynamic[expr]` displays the value `expr` has now — a front end
     // shows the content, never the wrapper. (Script-mode *text* output
     // keeps the wrapper, matching wolframscript; this is the picture path,
-    // which is what a notebook shows.)
-    "Dynamic" if args.len() == 1 => {
+    // which is what a notebook shows.) Its options (`TrackedSymbols`,
+    // `UpdateInterval`, …) only say when the front end refreshes it.
+    "Dynamic" if !args.is_empty() => {
       let value = crate::evaluator::evaluate_expr_to_expr(&args[0]).ok()?;
       Some(expr_to_svg(&unquoted_display_string(&value)))
     }

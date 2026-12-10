@@ -15519,6 +15519,39 @@ mod repeated_option_tests {
     assert!(!state.wants_tick(), "a halted simulation needs no timer");
   }
 
+  /// A hidden 1×1 `Pane` holding `Dynamic[data = …, TrackedSymbols :> …]`
+  /// fills a `DynamicModule` variable that the next `Dynamic` of the row
+  /// draws. The `TrackedSymbols` option kept the pane's content from
+  /// running, so the variable stayed `Null` and the drawing failed.
+  #[test]
+  fn dynamic_with_options_in_hidden_pane_fills_its_variable() {
+    let code = r#"Manipulate[
+      DynamicModule[{data},
+        Row[{
+          Pane[Dynamic[data = Range[k], TrackedSymbols :> {k}],
+            ImageSize -> {1, 1}],
+          Dynamic[Total[data]]}]],
+      {{k, 3}, 1, 10, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let data = |state: &ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "data")
+        .map(|(_, v)| v.clone())
+    };
+    assert_eq!(state.error, None);
+    assert_eq!(data(&state).as_deref(), Some("{1, 2, 3}"));
+    assert!(state.current_svg().is_some_and(|svg| svg.contains(">6<")));
+
+    assert!(state.slide_continuous(0, 4.0));
+    state.reevaluate();
+    assert_eq!(data(&state).as_deref(), Some("{1, 2, 3, 4}"));
+    assert!(state.current_svg().is_some_and(|svg| svg.contains(">10<")));
+  }
+
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook (a flocking simulation
   /// whose body steps a hidden list of agents and draws it while a
