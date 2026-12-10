@@ -2763,6 +2763,8 @@ pub fn sharpen_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   drawn where the intensity changes over a distance of `r` pixels.
 /// - `"MotionBlur"` (radius `r`, default 5; angle `θ` in degrees, default
 ///   0): averages along a line of length `2r + 1` in direction `θ`.
+/// - `"Comics"` (thresholds `{t1, t2}`): black-and-white rendering with
+///   an ordered dither between the thresholds (see `comics_effect`).
 ///
 /// Other effects are not implemented and return the call unevaluated.
 pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -2815,6 +2817,10 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     4 => 3,
     n => n,
   };
+
+  if effect == "Comics" {
+    return Ok(comics_effect(args, params, *width, *height, ch, data));
+  }
 
   let new_data: Vec<f64> = match effect.as_str() {
     "SaltPepperNoise" => {
@@ -3019,6 +3025,76 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     data: Arc::new(new_data),
     image_type: *image_type,
   }))
+}
+
+/// `ImageEffect[img, {"Comics", {t1, t2}}]`: a black-and-white "comic"
+/// rendering. Pixels whose luminance lies below `t1` turn black, those
+/// above `t2` turn white, and the band in between is dithered with an
+/// ordered 4×4 Bayer pattern so the density of black dots follows the
+/// darkness of the original. The result is a single-channel `"Bit"` image.
+/// A bare `"Comics"` uses the thresholds `{1/3, 2/3}`; a single number
+/// `t` uses `{t, 1 - t}` ordered. Invalid thresholds leave the call
+/// unevaluated. Wolfram's exact dither pattern is undecoded (see
+/// `conformance_gaps.md`).
+fn comics_effect(
+  args: &[Expr],
+  params: &[Expr],
+  width: u32,
+  height: u32,
+  ch: usize,
+  data: &[f64],
+) -> Expr {
+  let num = crate::functions::math_ast::try_eval_to_f64;
+  let thresholds = match params {
+    [] => Some((1.0 / 3.0, 2.0 / 3.0)),
+    [Expr::List(pair)] if pair.len() == 2 => num(&pair[0]).zip(num(&pair[1])),
+    [single] => num(single).map(|t| (t.min(1.0 - t), t.max(1.0 - t))),
+    _ => None,
+  };
+  let Some((t1, t2)) =
+    thresholds.filter(|(a, b)| a.is_finite() && b.is_finite() && a <= b)
+  else {
+    return unevaluated("ImageEffect", args);
+  };
+
+  const BAYER: [[f64; 4]; 4] = [
+    [0.0, 8.0, 2.0, 10.0],
+    [12.0, 4.0, 14.0, 6.0],
+    [3.0, 11.0, 1.0, 9.0],
+    [15.0, 7.0, 13.0, 5.0],
+  ];
+  let (w, h) = (width as usize, height as usize);
+  let mut out = Vec::with_capacity(w * h);
+  for y in 0..h {
+    for x in 0..w {
+      let base = (y * w + x) * ch;
+      let lum = if ch >= 3 {
+        0.299 * data[base] + 0.587 * data[base + 1] + 0.114 * data[base + 2]
+      } else {
+        data[base]
+      };
+      let white = if lum < t1 {
+        false
+      } else if lum > t2 {
+        true
+      } else if t2 > t1 {
+        let level = (lum - t1) / (t2 - t1);
+        level > (BAYER[y % 4][x % 4] + 0.5) / 16.0
+      } else {
+        true
+      };
+      out.push(if white { 1.0 } else { 0.0 });
+    }
+  }
+  Expr::Image {
+    color_space: None,
+    display_size: None,
+    width,
+    height,
+    channels: 1,
+    data: Arc::new(out),
+    image_type: ImageType::Bit,
+  }
 }
 
 /// Resolve the radius specification shared by `Blur`, `Sharpen` and

@@ -7890,12 +7890,16 @@ picture resembles but does not match Wolfram's; `ColorFunction` and
 `Boxed -> True` are ignored. The CLI still prints the `Image3D[…]`
 expression.
 
-### `ImageEffect[img, {"Comics", {t1, t2}}]` and `ListDeconvolve` are unimplemented
+### `ImageEffect[img, {"Comics", {t1, t2}}]` dither pattern and `ListDeconvolve`
 
 Both are undecoded: "Comics" is a two-threshold binarization whose middle
 band is dithered by a position-dependent pattern that also depends on the
-image size; `ListDeconvolve`'s `"DampedLS"` damping does not match a plain
-Tikhonov solve with either cyclic or zero padding.
+image size. Woxi turns luminance below `t1` black and above `t2` white,
+like Wolfram, but dithers the middle band with a 4×4 Bayer matrix, so the
+individual pixels there differ (the bare-`"Comics"` default thresholds
+`{1/3, 2/3}` are also unverified). `ListDeconvolve` is unimplemented: its
+`"DampedLS"` damping does not match a plain Tikhonov solve with either
+cyclic or zero padding.
 
 ### `HistogramTransform` equalizes on the bands, not on a spline
 

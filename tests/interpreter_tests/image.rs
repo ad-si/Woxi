@@ -10142,6 +10142,60 @@ mod demonstration_image_filters {
   }
 
   #[test]
+  fn image_effect_comics_thresholds_and_dithers() {
+    clear_state();
+    // Below t1 is black, above t2 white, and the result is a bit image.
+    assert_eq!(
+      interpret(
+        "ImageData[ImageEffect[Image[{{0.1, 0.9}, {0.2, 0.95}}], \
+         {\"Comics\", {0.3, 0.7}}]]"
+      )
+      .unwrap(),
+      "{{0, 1}, {0, 1}}"
+    );
+    assert_eq!(
+      interpret(
+        "ImageType[ImageEffect[Image[{{0.1, 0.9}}], {\"Comics\", {0.3, 0.7}}]]"
+      )
+      .unwrap(),
+      "Bit"
+    );
+    // Color images are reduced to one channel by luminance.
+    assert_eq!(
+      interpret(
+        "ImageDimensions[ImageEffect[Image[Table[{1, 1, 0}, {3}, {5}]], \
+         {\"Comics\", {0.25, 0.75}}]] -> ImageChannels[ImageEffect[\
+         Image[Table[{1, 1, 0}, {3}, {5}]], {\"Comics\", {0.25, 0.75}}]]"
+      )
+      .unwrap(),
+      "{5, 3} -> 1"
+    );
+    // In the middle band the share of white pixels grows with the
+    // brightness, so ImageValuePositions finds fewer black dots.
+    assert_eq!(
+      interpret(
+        "Table[Length[ImageValuePositions[ImageEffect[\
+         Image[ConstantArray[v, {8, 8}]], {\"Comics\", {0.2, 0.8}}], 0]], \
+         {v, {0.1, 0.35, 0.5, 0.65, 0.9}}]"
+      )
+      .unwrap(),
+      "{64, 48, 32, 16, 0}"
+    );
+    // A bare "Comics" uses default thresholds.
+    assert_eq!(
+      interpret("ImageData[ImageEffect[Image[{{0., 1.}}], \"Comics\"]]")
+        .unwrap(),
+      "{{0, 1}}"
+    );
+    // Reversed thresholds leave the call unevaluated.
+    assert_eq!(
+      interpret("Head[ImageEffect[Image[{{0.5}}], {\"Comics\", {0.8, 0.2}}]]")
+        .unwrap(),
+      "ImageEffect"
+    );
+  }
+
+  #[test]
   fn image_effect_oil_painting_flattens_to_dominant_color() {
     clear_state();
     // A uniform image has nothing to smear.
