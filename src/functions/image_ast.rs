@@ -3760,6 +3760,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     color_function_scaling: true,
     aspect_ratio: None,
     aspect_full: false,
+    plot_range_clipping: false,
     fixed_height: false,
     image_size_given: false,
   }
