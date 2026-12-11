@@ -16731,6 +16731,66 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`x$$ = 1}, \"…\"]"], "Output"]
     assert_eq!(manipulate_label_char_count(ctrl), 8);
   }
 
+  /// `Appearance -> "Labeled"` on a bare `{True, False}` domain (as an
+  /// options block shared by every control row tends to give it) leaves
+  /// the automatic Checkbox in place: Wolfram draws these as checkboxes,
+  /// not as a two-step labeled slider. A domain that is not boolean still
+  /// becomes a stepping slider under that appearance.
+  #[test]
+  fn labeled_appearance_keeps_boolean_domain_a_checkbox() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{run, show, k}, \
+       {{run, False, \"run\"}, {True, False}, Appearance -> \"Labeled\"}, \
+       {{show, True, \"show\"}, {False, True}, Appearance -> \"Labeled\", \
+       ImageSize -> Tiny}, \
+       {{k, 2, \"k\"}, {1, 2, 3}, Appearance -> \"Labeled\"}]",
+    )
+    .expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the controls should build a ManipulateState");
+    let discrete = |i: usize| match &state.controls[i] {
+      manipulate::ControlState::Discrete {
+        values,
+        value_labels,
+        current_index,
+        slider,
+        checkbox,
+        popup,
+        setter_bar,
+        overflow,
+        ..
+      } => (
+        values.clone(),
+        value_labels.clone(),
+        *current_index,
+        *slider,
+        *checkbox,
+        *popup || *setter_bar,
+        overflow.is_some(),
+      ),
+      other => panic!("expected a discrete control, got {other:?}"),
+    };
+    for (i, checked) in [(0, false), (1, true)] {
+      let (values, labels, idx, slider, forced, other_type, overflow) =
+        discrete(i);
+      assert!(!slider, "a {{True, False}} domain must not become a slider");
+      let (mark, _) = discrete_checkbox_state(
+        &values, &labels, idx, forced, other_type, overflow,
+      )
+      .expect("a boolean domain renders as a checkbox");
+      assert_eq!(
+        mark,
+        if checked {
+          CheckboxMark::Checked
+        } else {
+          CheckboxMark::Unchecked
+        }
+      );
+    }
+    let (_, _, _, slider, ..) = discrete(2);
+    assert!(slider, "a non-boolean list under \"Labeled\" is a slider");
+  }
+
   #[test]
   fn demonstration_labeled_sliders_drive_multi_series_line_plot() {
     let nb_src = r##"Notebook[{
