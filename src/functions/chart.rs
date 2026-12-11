@@ -5888,7 +5888,10 @@ fn paired_value_step(span: f64) -> f64 {
   if !(span.is_finite() && span > 0.0) {
     return 1.0;
   }
-  let mut mag = 10_f64.powf((span / 6.0).log10().floor());
+  // A subnormal span underflows the power of ten to 0, which never grows.
+  let mut mag = 10_f64
+    .powf((span / 6.0).log10().floor())
+    .max(f64::MIN_POSITIVE);
   loop {
     for m in [1.0, 2.0, 5.0] {
       if span / (m * mag) < 6.0 * (1.0 - 1e-12) {

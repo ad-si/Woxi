@@ -8,6 +8,114 @@ use crate::functions::math_ast::rat_reduce;
 /// machine-sized integer in the family's range, or `None` when the size is
 /// acceptable or symbolic (a symbolic size stays unevaluated silently).
 fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
+  // The leading positional arguments that must be positive machine
+  // integers (`::intpm`), checked in order.
+  let positional = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  let positive_at: &[usize] = match name {
+    "KaryTree" | "CompleteKaryTree" if positional == 2 => &[0, 1],
+    "KaryTree" | "CompleteKaryTree" => &[0],
+    "KnightTourGraph" | "TuranGraph" | "HararyGraph" | "PetersenGraph"
+      if positional == 2 =>
+    {
+      &[0, 1]
+    }
+    "CirculantGraph" if positional == 2 => &[0],
+    _ => &[],
+  };
+  let call_str = || {
+    crate::syntax::format_expr(
+      &unevaluated(name, args),
+      crate::syntax::ExprForm::Output,
+    )
+  };
+  if name == "PetersenGraph" && positional == 1 {
+    return Some(format!(
+      "PetersenGraph::inv: The argument {} in {} is not a valid 0 or 2 \
+       arguments.",
+      expr_to_string(&args[0]),
+      call_str()
+    ));
+  }
+  // Anything but a symbol (left for later) or a positive machine integer.
+  for &i in positive_at {
+    let a = &args[i];
+    let ok = matches!(a, Expr::Identifier(_))
+      || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+    if !ok {
+      return Some(format!(
+        "{name}::intpm: Positive machine-sized integer expected at position \
+         {} in {}.",
+        i + 1,
+        call_str()
+      ));
+    }
+  }
+  // DeBruijnGraph[m, n]: anything but a symbol or a positive machine
+  // integer is `intpm` (a list or a string included), and a third
+  // argument other than an option is no valid parameter.
+  if name == "DeBruijnGraph" && (2..=3).contains(&positional) {
+    let output =
+      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    let call_str = || output(&unevaluated(name, args));
+    for (i, a) in args[..2].iter().enumerate() {
+      let ok = matches!(a, Expr::Identifier(_))
+        || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+      if !ok {
+        return Some(format!(
+          "DeBruijnGraph::intpm: Positive machine-sized integer expected at \
+           position {} in {}.",
+          i + 1,
+          call_str()
+        ));
+      }
+    }
+    if positional == 3 {
+      return Some(format!(
+        "DeBruijnGraph::inv: The argument {} in {} is not a valid parameter.",
+        output(&args[2]),
+        call_str()
+      ));
+    }
+  }
+  // CirculantGraph[n, j] jumps: a machine integer or a list of them.
+  if name == "CirculantGraph" && positional == 2 {
+    let machine =
+      |e: &Expr| matches!(e, Expr::Integer(n) if i64::try_from(*n).is_ok());
+    let jumps_ok = match &args[1] {
+      Expr::List(items) => items.iter().all(machine),
+      e => machine(e),
+    };
+    if !jumps_ok {
+      return Some(format!(
+        "CirculantGraph::inv: The argument {} in {} is not a valid parameter.",
+        expr_to_string(&args[1]),
+        call_str()
+      ));
+    }
+  }
+  // TorusGraph[{n1, n2, …}]: a list of positive integers, checked before
+  // the argument count.
+  if name == "TorusGraph"
+    && let Some(first) = args.first()
+    && !matches!(first, Expr::List(items) if !items.is_empty()
+      && items.iter().all(|e| matches!(e, Expr::Integer(n) if *n >= 1)))
+  {
+    return Some(format!(
+      "TorusGraph::vrposint: The value {} at position 1 in {} is expected \
+       to be a list of positive integers.",
+      expr_to_string(first),
+      call_str()
+    ));
+  }
+  if name == "TorusGraph" && positional > 1 {
+    return Some(format!(
+      "TorusGraph::argx: TorusGraph called with {positional} arguments; 1 \
+       argument is expected."
+    ));
+  }
   enum Rule {
     /// `::intpm` — a positive machine integer.
     Positive,
@@ -38,7 +146,6 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigFloat(..)
     )
   };
-  let call_str = || expr_to_string(&unevaluated(name, args));
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
@@ -325,6 +432,10 @@ pub(crate) fn evaluate_function_call_ast(
   if let Some(tag) = crate::termination_in_flight() {
     return Err(InterpreterError::Terminated(tag));
   }
+  // An enclosing TimeConstrained limit that ran out aborts here too: loops
+  // such as `FixedPoint[f, 1]` build calls without passing through
+  // `evaluate_expr_to_expr`.
+  crate::evaluator::resource_limits::check_limits()?;
 
   // Track recursion depth to prevent stack overflow from mutually-recursive
   // rules (e.g. ArcSec ↔ ArcCos cycles through built-in + user rules).
@@ -2454,13 +2565,55 @@ fn evaluate_function_call_ast_inner(
     return Ok(Expr::Identifier("Indeterminate".to_string()));
   }
 
+  // A few graph functions check their graph before their argument count;
+  // a symbol there waits silently.
+  if GRAPH_BEFORE_COUNT.contains(&name) {
+    if matches!(args.first(), Some(Expr::Identifier(_))) {
+      return Ok(unevaluated(name, args));
+    }
+    if let Some(unevaluated) = graph_argument_message(name, args) {
+      return Ok(unevaluated);
+    }
+  }
+  // The values a few functions take without arguments: the empty product
+  // (`UnitStep[]`, `TensorProduct[]`), the gcd of nothing, no upvalues, the
+  // default wavelet.
+  if args.is_empty() {
+    match name {
+      "UnitStep" | "TensorProduct" => return Ok(Expr::Integer(1)),
+      "ExtendedGCD" => {
+        return Ok(Expr::List(
+          vec![Expr::Integer(0), Expr::List(vec![].into())].into(),
+        ));
+      }
+      "UpValues" => return Ok(Expr::List(vec![].into())),
+      "DaubechiesWavelet" => {
+        return Ok(Expr::FunctionCall {
+          name: "DaubechiesWavelet".into(),
+          args: vec![Expr::Integer(2)].into(),
+        });
+      }
+      _ => {}
+    }
+  }
   // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
+    return result;
+  }
+  if let Some(result) =
+    super::unknown_options::check_unknown_options(name, args)
+  {
     return result;
   }
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
   }
+  if !GRAPH_BEFORE_COUNT.contains(&name)
+    && let Some(unevaluated) = graph_argument_message(name, args)
+  {
+    return Ok(unevaluated);
+  }
+
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
     return result;
   }
@@ -4113,6 +4266,17 @@ fn evaluate_function_call_ast_inner(
 
   // PermutationList[Cycles[{cycle1, cycle2, ...}]] — convert cycle notation to list form
   if name == "PermutationList" && (args.len() == 1 || args.len() == 2) {
+    // A length must be a non-negative machine integer.
+    if let Some(len) = args.get(1)
+      && !matches!(len, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 0))
+    {
+      crate::emit_message(&format!(
+        "PermutationList::intnm: Non-negative machine-sized integer expected \
+         at position 2 in {}.",
+        expr_to_string(&unevaluated(name, args))
+      ));
+      return Ok(unevaluated(name, args));
+    }
     if let Expr::FunctionCall {
       name: cname,
       args: cargs,
@@ -5238,9 +5402,21 @@ fn evaluate_function_call_ast_inner(
     && let Expr::Integer(m) = &args[0]
     && let Expr::Integer(n) = &args[1]
   {
+    // m^n vertices, each with m edges.
+    let Some(num_vertices) = u32::try_from(*n)
+      .ok()
+      .and_then(|n| u128::try_from(*m).ok()?.checked_pow(n))
+    else {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    };
+    crate::evaluator::reserve_memory(
+      num_vertices
+        .saturating_mul(*m as u128 + 1)
+        .saturating_mul(64),
+    )?;
     let m = *m as usize;
     let n = *n as usize;
-    let num_vertices = m.pow(n as u32);
+    let num_vertices = num_vertices as usize;
     let vertices: Vec<Expr> = (1..=num_vertices)
       .map(|i| Expr::Integer(i as i128))
       .collect();
@@ -5442,17 +5618,47 @@ fn evaluate_function_call_ast_inner(
 
   // CantorMesh[n]    → 1D Cantor set MeshRegion (Lines)
   // CantorMesh[n, d] → d-dimensional Cantor set MeshRegion
-  if name == "CantorMesh"
-    && (args.len() == 1 || args.len() == 2)
-    && let Some(n) = crate::functions::math_ast::try_eval_to_f64(&args[0])
-  {
-    let n = n as usize;
-    let d = if args.len() == 2 {
-      crate::functions::math_ast::try_eval_to_f64(&args[1]).unwrap_or(1.0)
-        as usize
-    } else {
-      1
+  if name == "CantorMesh" && (args.len() == 1 || args.len() == 2) {
+    use crate::syntax::MessagePiece;
+    // The step is a non-negative machine integer, the dimension 1, 2 or 3.
+    let n = match &args[0] {
+      Expr::Integer(n) if (0..=i64::MAX as i128).contains(n) => *n as u64,
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "CantorMesh::intnm: Non-negative machine-sized integer expected \
+             at position 1 in "
+              .into(),
+          ),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(".".into()),
+        ]));
+        return Ok(unevaluated(name, args));
+      }
     };
+    let d = match args.get(1) {
+      None => 1,
+      Some(Expr::Integer(d)) if (1..=3).contains(d) => *d as usize,
+      Some(_) => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "CantorMesh::intp: Dimension 1, 2 or 3 expected at position 2 in "
+              .into(),
+          ),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(".".into()),
+        ]));
+        return Ok(unevaluated(name, args));
+      }
+    };
+    // 2^n intervals on each axis, each cell of the product kept.
+    let cells = 2u128.checked_pow(n.min(127) as u32).unwrap_or(u128::MAX);
+    crate::evaluator::reserve_memory(
+      cells
+        .saturating_pow(d as u32)
+        .saturating_mul(16 * d as u128),
+    )?;
+    let n = n as usize;
 
     // 1D Cantor intervals at step n.
     let mut segments: Vec<(f64, f64)> = vec![(0.0, 1.0)];
@@ -5496,64 +5702,111 @@ fn evaluate_function_call_ast_inner(
       ));
     }
 
-    if d == 2 {
-      // 1D vertex coordinates: endpoints of all intervals, sorted dedup.
-      let mut coords: Vec<f64> = Vec::with_capacity(segments.len() * 2);
-      for (a, b) in &segments {
-        coords.push(*a);
-        coords.push(*b);
-      }
-      // segments are non-overlapping and given in order, but adjacent
-      // ones don't share endpoints — dedupe to be safe.
-      coords.sort_by(|x, y| x.partial_cmp(y).unwrap());
-      coords.dedup_by(|x, y| (*x - *y).abs() < 1e-15);
-      let nc = coords.len();
-
-      // Vertex list: Cartesian product with x outer, y inner.
-      let mut vertices: Vec<Expr> = Vec::with_capacity(nc * nc);
-      for &x in &coords {
-        for &y in &coords {
-          vertices.push(Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()));
-        }
-      }
-      // 1-based vertex position for grid cell (i_x, i_y).
-      let pos = |ix: usize, iy: usize| -> i128 { (ix * nc + iy + 1) as i128 };
-
-      // Find each segment's lo/hi index in the coords list.
-      let seg_indices: Vec<(usize, usize)> = segments
-        .iter()
-        .map(|(a, b)| {
-          let lo = coords.iter().position(|c| (*c - *a).abs() < 1e-15).unwrap();
-          let hi = coords.iter().position(|c| (*c - *b).abs() < 1e-15).unwrap();
-          (lo, hi)
-        })
+    // d = 2, 3: the vertices are the grid of all interval endpoints (the
+    // first axis outermost), the cells the products of the intervals in the
+    // same order: quadrilaterals and hexahedra, corners counterclockwise
+    // from the lower-left (and below before above).
+    let mut coords: Vec<f64> = Vec::with_capacity(segments.len() * 2);
+    for (a, b) in &segments {
+      coords.push(*a);
+      coords.push(*b);
+    }
+    // The intervals are disjoint and in order, so their endpoints are
+    // already distinct and sorted.
+    let nc = coords.len();
+    let real = |v: &[usize]| {
+      Expr::List(v.iter().map(|&i| Expr::Real(coords[i])).collect())
+    };
+    // 1-based position of a grid vertex.
+    let pos = |ix: &[usize]| -> Expr {
+      Expr::Integer(ix.iter().fold(0usize, |acc, &i| acc * nc + i) as i128 + 1)
+    };
+    let seg_indices: Vec<(usize, usize)> =
+      (0..segments.len()).map(|i| (2 * i, 2 * i + 1)).collect();
+    let (vertices, cells, head): (Vec<Expr>, Vec<Expr>, &str) = if d == 2 {
+      let vertices = (0..nc)
+        .flat_map(|x| (0..nc).map(move |y| [x, y]))
+        .map(|v| real(&v))
         .collect();
-
-      // Polygons in cell order (i_x outer, i_y inner).
-      let mut polygons: Vec<Expr> = Vec::with_capacity(segments.len().pow(2));
-      for &(x_lo, x_hi) in &seg_indices {
-        for &(y_lo, y_hi) in &seg_indices {
-          polygons.push(Expr::List(
+      let mut cells = Vec::with_capacity(seg_indices.len().pow(2));
+      for &(x0, x1) in &seg_indices {
+        for &(y0, y1) in &seg_indices {
+          cells.push(Expr::List(
             vec![
-              Expr::Integer(pos(x_lo, y_lo)),
-              Expr::Integer(pos(x_hi, y_lo)),
-              Expr::Integer(pos(x_hi, y_hi)),
-              Expr::Integer(pos(x_lo, y_hi)),
+              pos(&[x0, y0]),
+              pos(&[x1, y0]),
+              pos(&[x1, y1]),
+              pos(&[x0, y1]),
             ]
             .into(),
           ));
         }
       }
+      (vertices, cells, "Polygon")
+    } else {
+      let vertices = (0..nc)
+        .flat_map(|x| {
+          (0..nc).flat_map(move |y| (0..nc).map(move |z| [x, y, z]))
+        })
+        .map(|v| real(&v))
+        .collect();
+      let mut cells = Vec::with_capacity(seg_indices.len().pow(3));
+      for &(x0, x1) in &seg_indices {
+        for &(y0, y1) in &seg_indices {
+          for &(z0, z1) in &seg_indices {
+            cells.push(Expr::List(
+              vec![
+                pos(&[x0, y0, z0]),
+                pos(&[x1, y0, z0]),
+                pos(&[x1, y1, z0]),
+                pos(&[x0, y1, z0]),
+                pos(&[x0, y0, z1]),
+                pos(&[x1, y0, z1]),
+                pos(&[x1, y1, z1]),
+                pos(&[x0, y1, z1]),
+              ]
+              .into(),
+            ));
+          }
+        }
+      }
+      (vertices, cells, "Hexahedron")
+    };
+    return Ok(call(
+      "MeshRegion",
+      vec![
+        Expr::List(vertices.into()),
+        Expr::List(vec![call1(head, Expr::List(cells.into()))].into()),
+      ],
+    ));
+  }
 
-      return Ok(call(
-        "MeshRegion",
-        vec![
-          Expr::List(vertices.into()),
-          Expr::List(
-            vec![call1("Polygon", Expr::List(polygons.into()))].into(),
-          ),
-        ],
+  // ArrayMesh takes a rectangular array (`inv` otherwise); one without a
+  // nonzero cell is the empty region of its depth.
+  if name == "ArrayMesh" && args.len() == 1 {
+    let is_array = matches!(
+      evaluate_expr_to_expr(&call1("ArrayQ", args[0].clone()))?,
+      Expr::Identifier(ref t) if t == "True"
+    );
+    if !is_array {
+      crate::emit_message(&format!(
+        "ArrayMesh::inv: The argument {} in {} is not a valid array.",
+        expr_to_string(&args[0]),
+        expr_to_string(&unevaluated(name, args))
       ));
+      return Ok(unevaluated(name, args));
+    }
+    fn any_nonzero(e: &Expr) -> bool {
+      match e {
+        Expr::List(items) => items.iter().any(any_nonzero),
+        Expr::Integer(0) => false,
+        Expr::Real(x) => *x != 0.0,
+        _ => true,
+      }
+    }
+    if !any_nonzero(&args[0]) {
+      let depth = evaluate_expr_to_expr(&call1("ArrayDepth", args[0].clone()))?;
+      return Ok(call1("EmptyRegion", depth));
     }
   }
 
@@ -7952,6 +8205,10 @@ fn evaluate_function_call_ast_inner(
         rules.push(rule_expr(from, to));
       }
       return Ok(Expr::List(rules.into()));
+    }
+    // A symbol waits silently for a graph.
+    if matches!(&args[0], Expr::Identifier(_)) {
+      return Ok(unevaluated("EdgeRules", args));
     }
     crate::emit_message(&format!(
       "EdgeRules::graph: A graph object is expected at position 1 in EdgeRules[{}].",
@@ -12533,21 +12790,6 @@ fn evaluate_function_call_ast_inner(
     && let Expr::List(items) = &args[0]
   {
     let n = items.len();
-    let (window, divisor) = match &args[1] {
-      Expr::Integer(r) if *r >= 1 => {
-        // Equivalent to weights {1, 1, ..., 1} of length r.
-        (vec![Expr::Integer(1); *r as usize], Expr::Integer(*r))
-      }
-      Expr::List(weights) if !weights.is_empty() => {
-        let sum = evaluate_expr_to_expr(&plus(
-          weights.iter().cloned().collect::<Vec<_>>(),
-        ))?;
-        (weights.iter().cloned().collect::<Vec<_>>(), sum)
-      }
-      _ => {
-        return Ok(unevaluated(name, args));
-      }
-    };
     // The data must be a vector or a matrix: rows of one length, or no
     // rows at all.
     let row_lengths: Vec<Option<usize>> = items
@@ -12568,13 +12810,39 @@ fn evaluate_function_call_ast_inner(
       ));
       return Ok(unevaluated(name, args));
     }
-    let r = window.len();
-    if r > n {
+    // The window is a size 1 ≤ r ≤ n or a nonempty weight vector no
+    // longer than the data.
+    let window_ok = match &args[1] {
+      Expr::Integer(r) => *r >= 1 && *r <= n as i128,
+      Expr::List(weights) => !weights.is_empty() && weights.len() <= n,
+      _ => false,
+    };
+    if !window_ok {
       crate::emit_message(&format!(
-        "MovingAverage::arg2: The second argument {r} must be a positive integer less than or equal to the length {n} of the first argument, or a vector of length less than or equal to the length of the first argument."
+        "MovingAverage::arg2: The second argument {} must be a positive \
+         integer less than or equal to the length {n} of the first argument, \
+         or a vector of length less than or equal to the length of the first \
+         argument.",
+        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
       ));
       return Ok(unevaluated(name, args));
     }
+    let (window, divisor) = match &args[1] {
+      Expr::Integer(r) if *r >= 1 => {
+        // Equivalent to weights {1, 1, ..., 1} of length r.
+        (vec![Expr::Integer(1); *r as usize], Expr::Integer(*r))
+      }
+      Expr::List(weights) if !weights.is_empty() => {
+        let sum = evaluate_expr_to_expr(&plus(
+          weights.iter().cloned().collect::<Vec<_>>(),
+        ))?;
+        (weights.iter().cloned().collect::<Vec<_>>(), sum)
+      }
+      _ => {
+        return Ok(unevaluated(name, args));
+      }
+    };
+    let r = window.len();
     // Machine-real data with a plain window size: each window's sum is
     // folded directly in f64 (in Plus's order), skipping the per-window
     // Times/Plus expressions.
@@ -13249,14 +13517,49 @@ fn evaluate_function_call_ast_inner(
 
   if name == "CirclePoints" && (1..=3).contains(&args.len()) {
     let unevaluated = || Ok(unevaluated("CirclePoints", args));
+    // Wolfram spaces the points with `Range[Pi/n - Pi/2, 3 Pi/2 - Pi/n,
+    // 2 Pi/n]`; a count past the machine integers is that Range's verdict:
+    // `Range::range` (and the call stays) for an exact n, no points for a
+    // machine real one.
+    let huge = match args.last() {
+      Some(Expr::Integer(n)) => *n >= 1 && i64::try_from(*n).is_err(),
+      Some(Expr::BigInteger(n)) => n.sign() == num_bigint::Sign::Plus,
+      Some(Expr::Real(r)) => *r >= i64::MAX as f64,
+      _ => false,
+    };
+    if huge {
+      let n = args.last().unwrap().clone();
+      let pi = || id_expr("Pi");
+      let range = evaluate_expr_to_expr(&call(
+        "Range",
+        vec![
+          minus2(div2(pi(), n.clone()), div2(pi(), Expr::Integer(2))),
+          minus2(
+            div2(times2(Expr::Integer(3), pi()), Expr::Integer(2)),
+            div2(pi(), n.clone()),
+          ),
+          div2(times2(Expr::Integer(2), pi()), n),
+        ],
+      ))?;
+      return match range {
+        Expr::List(_) => Ok(Expr::List(Vec::new().into())),
+        _ => unevaluated(),
+      };
+    }
     // n is always the last argument: a positive number. A fractional n
     // still spaces the points 2 Pi/n apart, Floor[n] of them; a real n asks
     // for the machine-precision points.
     let (count, n_expr, numeric) = match args.last() {
       Some(Expr::Integer(n)) if *n >= 1 => {
+        crate::evaluator::reserve_memory(
+          n.unsigned_abs() * 2 * std::mem::size_of::<Expr>() as u128,
+        )?;
         (*n as usize, Expr::Integer(*n), false)
       }
       Some(Expr::Real(r)) if *r > 0.0 && r.is_finite() => {
+        crate::evaluator::reserve_memory(
+          (r.floor() * 2.0 * std::mem::size_of::<Expr>() as f64) as u128,
+        )?;
         (r.floor() as usize, Expr::Real(*r), true)
       }
       Some(
@@ -17607,8 +17910,10 @@ fn multicolumn_grid(args: &[Expr]) -> Option<Expr> {
     return None;
   }
   let len = items.len();
+  // A count beyond the machine integers is left alone (wolframscript's
+  // internal `PadRight`/`Partition` calls fail on it).
   let positive = |e: &Expr| match e {
-    Expr::Integer(n) if *n >= 1 => Some(*n as usize),
+    Expr::Integer(n) if (1..=i64::MAX as i128).contains(n) => Some(*n as usize),
     _ => None,
   };
   let auto = |e: &Expr| matches!(e, Expr::Identifier(a) if a == "Automatic");
@@ -17630,6 +17935,13 @@ fn multicolumn_grid(args: &[Expr]) -> Option<Expr> {
       (len.div_ceil(cols).max(1), cols)
     }
   };
+  // Each of the rows × cols cells is an expression.
+  crate::evaluator::reserve_memory(
+    (rows as u128)
+      .saturating_mul(cols as u128)
+      .saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )
+  .ok()?;
   let horizontal = opts.iter().any(|o| {
     matches!(o, Expr::Rule { pattern, replacement }
       if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Appearance")
@@ -18283,5 +18595,133 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
       )
     }
     _ => Ok(None),
+  }
+}
+
+/// Graph functions that check their graph before their argument count.
+const GRAPH_BEFORE_COUNT: &[&str] = &[
+  "EdgeConnectivity",
+  "EdgeContract",
+  "MeanClusteringCoefficient",
+  "VertexConnectivity",
+  "VertexContract",
+];
+
+/// The graph functions that report anything but a graph (or a list of
+/// edges) as their first argument with `::graph`.
+const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "AdjacencyList",
+  "AdjacencyMatrix",
+  "BetweennessCentrality",
+  "ChromaticPolynomial",
+  "ClosenessCentrality",
+  "ConnectedComponents",
+  "ConnectedGraphComponents",
+  "DegreeCentrality",
+  "EccentricityCentrality",
+  "EdgeAdd",
+  "EdgeBetweennessCentrality",
+  "EdgeConnectivity",
+  "EdgeContract",
+  "EdgeCount",
+  "EdgeDelete",
+  "EdgeList",
+  "EdgeRules",
+  "EdgeTags",
+  "EigenvectorCentrality",
+  "FindIndependentEdgeSet",
+  "FindIndependentVertexSet",
+  "FindMinimumCostFlow",
+  "GlobalClusteringCoefficient",
+  "GraphComplement",
+  "GraphDisjointUnion",
+  "GraphDistance",
+  "GraphDistanceMatrix",
+  "GraphEmbedding",
+  "GraphHub",
+  "GraphPower",
+  "GraphReciprocity",
+  "IncidenceList",
+  "IncidenceMatrix",
+  "IndexGraph",
+  "KatzCentrality",
+  "KirchhoffMatrix",
+  "LocalClusteringCoefficient",
+  "MeanClusteringCoefficient",
+  "MeanDegreeConnectivity",
+  "PageRankCentrality",
+  "RadialityCentrality",
+  "TopologicalSort",
+  "TuttePolynomial",
+  "VertexAdd",
+  "VertexConnectivity",
+  "VertexContract",
+  "VertexCount",
+  "VertexDegree",
+  "VertexDelete",
+  "VertexEccentricity",
+  "VertexInDegree",
+  "VertexIndex",
+  "VertexList",
+  "VertexOutDegree",
+  "VertexReplace",
+  "WeaklyConnectedComponents",
+  "WeightedAdjacencyMatrix",
+];
+
+/// The graph functions of `GRAPH_MESSAGE_FUNCTIONS` that also report a
+/// symbol in place of their graph.
+const SYMBOL_GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "ConnectedGraphComponents",
+  "GraphComplement",
+  "GraphDisjointUnion",
+  "GraphPower",
+  "KirchhoffMatrix",
+  "PageRankCentrality",
+];
+
+/// Anything but a graph where a graph belongs is `::graph` (a symbol only
+/// for a few functions; the others wait for it to be defined), as in
+/// wolframscript. A list is a graph when all of it are edges.
+fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
+  if GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+    && let Some(first) = args.first()
+    && !is_graph_argument(first)
+    // FindMinimumCostFlow also takes a cost matrix.
+    && !(name == "FindMinimumCostFlow"
+      && matches!(first, Expr::List(rows)
+        if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
+    && (!matches!(first, Expr::Identifier(_))
+      || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
+  {
+    crate::emit_message(&format!(
+      "{name}::graph: A graph object is expected at position 1 in {}.",
+      crate::syntax::format_expr(
+        &unevaluated(name, args),
+        crate::syntax::ExprForm::Output
+      )
+    ));
+    return Some(unevaluated(name, args));
+  }
+  None
+}
+
+/// A graph, or a list of edges (rules, edge heads or vertex pairs) that
+/// stands for one.
+fn is_graph_argument(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, .. } => name == "Graph",
+    Expr::List(items) => items.iter().all(|i| match i {
+      Expr::Rule { .. } => true,
+      Expr::List(pair) => pair.len() == 2,
+      Expr::FunctionCall { name, args } => {
+        matches!(
+          name.as_str(),
+          "DirectedEdge" | "UndirectedEdge" | "TwoWayRule" | "Rule"
+        ) && (2..=3).contains(&args.len())
+      }
+      _ => false,
+    }),
+    _ => false,
   }
 }

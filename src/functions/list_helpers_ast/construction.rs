@@ -125,6 +125,28 @@ pub fn table_iterators_invalid(name: &str, iters: &[Expr]) -> Option<String> {
   table_iterator_failure(name, iters).map(|(msg, _)| msg)
 }
 
+/// How often a loop reports its failing iterator at position `idx` (of
+/// `iters`), or `None` when the loop never reaches it because an earlier
+/// iterator runs no values (`Table[x, {x, 0}, {y}]` is `{}`). An inner
+/// iterator with bad bounds fails on each attempt (four reports, the last as
+/// General::stop); the first, and a nonlist iterator, once.
+pub fn iterator_failure_reports(
+  iters: &[Expr],
+  idx: usize,
+  message: &str,
+) -> Option<usize> {
+  if idx == 0 {
+    return Some(1);
+  }
+  if iters[..idx]
+    .iter()
+    .any(|it| numeric_iterator_count(it).is_some_and(|c| c < 1.0))
+  {
+    return None;
+  }
+  Some(if message.contains("::iterb:") { 4 } else { 1 })
+}
+
 /// Like [`table_iterators_invalid`], with the position of the offending
 /// iterator in `iters`.
 pub fn table_iterator_failure(
@@ -295,6 +317,23 @@ fn table_iterator_failure_message(
         let second = eval_bound(&items[1]);
         if matches!(second, Expr::List(_)) {
           continue;
+        }
+        // `Do` may run towards an infinite bound, but never from or towards
+        // -Infinity, nor from Infinity to anything finite.
+        if allow_infinite {
+          let value = |e: &Expr| {
+            crate::functions::math_ast::try_eval_to_f64_with_infinity(
+              &eval_bound(e),
+            )
+          };
+          let bounds = &items[1..items.len().min(3)];
+          if bounds.iter().any(|b| value(b) == Some(f64::NEG_INFINITY))
+            || (items.len() >= 3
+              && value(&items[1]) == Some(f64::INFINITY)
+              && value(&items[2]) != Some(f64::INFINITY))
+          {
+            return iterb(iter);
+          }
         }
         // The variable of this iterator is in scope only for later ones, so
         // check the bounds against the earlier variables (all but the last).
@@ -829,6 +868,8 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bound past the machine integers, or more elements than a machine
   // integer counts, is no range; fewer that still cannot fit in memory
   // fail like any other allocation.
+  // (A rational step such as `1/10^30` may have non-machine parts; only
+  // its count matters.)
   if args.iter().any(|a| match a {
     Expr::Integer(n) => i64::try_from(*n).is_err(),
     Expr::BigInteger(_) => true,
@@ -846,7 +887,13 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     let count = ((max - min) / step).floor() + 1.0;
     if step != 0.0 && count.is_finite() && count > 0.0 {
-      if count > i64::MAX as f64 {
+      // (`i64::MAX as f64` rounds up to 2^63, itself too many.)
+      if count >= i64::MAX as f64 {
+        // With bounds and a machine real among them, the count itself
+        // overflows machine arithmetic and the range is empty.
+        if args.len() >= 2 && args.iter().any(|a| matches!(a, Expr::Real(_))) {
+          return Ok(Expr::List(Vec::new().into()));
+        }
         return Ok(range_bounds_failure(args));
       }
       crate::evaluator::reserve_memory(
@@ -877,51 +924,56 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(range_bounds_failure(args));
     }
 
-    let mut results = Vec::new();
-    // Current value as (numerator, denominator)
-    let mut cur_n = min_n;
-    let mut cur_d = min_d;
-    let step_positive = (step_n > 0) == (step_d > 0);
-
-    loop {
-      // Compare cur vs max: cur_n/cur_d vs max_n/max_d
-      // cur_n * max_d vs max_n * cur_d (careful with sign of denominators)
-      let lhs = cur_n * max_d;
-      let rhs = max_n * cur_d;
-      let denom_sign = (cur_d > 0) == (max_d > 0);
-
-      if step_positive {
-        // For positive step: stop when cur > max
-        if denom_sign && lhs > rhs {
-          break;
-        }
-        if !denom_sign && lhs < rhs {
-          break;
-        }
-      } else {
-        // For negative step: stop when cur < max
-        if denom_sign && lhs < rhs {
-          break;
-        }
-        if !denom_sign && lhs > rhs {
-          break;
-        }
-      }
-
-      results.push(crate::functions::math_ast::make_rational(cur_n, cur_d));
-
-      // cur += step: cur_n/cur_d + step_n/step_d = (cur_n*step_d + step_n*cur_d) / (cur_d*step_d)
-      cur_n = cur_n * step_d + step_n * cur_d;
-      cur_d *= step_d;
-
-      // Simplify to avoid overflow
-      (cur_n, cur_d) = rat_reduce(cur_n, cur_d);
-
-      if results.len() > MAX_RANGE_LENGTH {
-        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
-      }
+    // Exact arithmetic over big integers: the element count is
+    // floor((max - min) / step) + 1, the k-th element min + k step.
+    use num_bigint::BigInt;
+    let big = |n: i128| BigInt::from(n);
+    let (min_n, min_d) = (big(min_n), big(min_d));
+    let (step_n, step_d) = (big(step_n), big(step_d));
+    // (max - min) / step = num / den
+    let num = (big(max_n) * &min_d - &min_n * big(max_d)) * &step_d;
+    let den = big(max_d) * &min_d * &step_n;
+    let (num, den) = if den < BigInt::from(0) {
+      (-num, -den)
+    } else {
+      (num, den)
+    };
+    // Floor division (`/` truncates toward zero; den > 0).
+    let quotient = &num / &den;
+    let quotient = if &quotient * &den > num {
+      quotient - 1
+    } else {
+      quotient
+    };
+    let count = quotient + 1;
+    if count <= BigInt::from(0) {
+      return Ok(Expr::List(Vec::new().into()));
+    }
+    // More elements than a machine integer counts is no range.
+    let Ok(count) = i64::try_from(&count) else {
+      return Ok(range_bounds_failure(args));
+    };
+    let count = count as u64;
+    crate::evaluator::reserve_memory(
+      (count as u128).saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
+    if count > MAX_RANGE_LENGTH as u64 {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    }
+    // min + k step = (min_n step_d + k step_n min_d) / (min_d step_d)
+    let base = &min_n * &step_d;
+    let inc = &step_n * &min_d;
+    let denominator = &min_d * &step_d;
+    let mut results = Vec::with_capacity(count as usize);
+    let mut numerator = base;
+    for k in 0..count {
+      results.push(crate::functions::math_ast::make_rational_expr(
+        &numerator,
+        &denominator,
+      ));
+      numerator += &inc;
       // A long range can exceed a MemoryConstrained budget on its way.
-      if results.len() % 4096 == 0 {
+      if k % 4096 == 4095 {
         crate::evaluator::check_limits()?;
       }
     }

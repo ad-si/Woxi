@@ -250,7 +250,7 @@ fn string_subject_kind(name: &str, argc: usize) -> Option<StringSubject> {
   Some(match name {
     "StringCases" | "StringCount" | "StringDelete" | "StringPadLeft"
     | "StringPadRight" | "StringPart" | "StringPosition"
-    | "StringReplaceList"
+    | "StringReplaceList" | "StringReplace" | "StringSplit"
       if argc >= 2 =>
     {
       Threaded
@@ -15725,7 +15725,16 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   match &evaluated {
-    Expr::String(s) => decompress_to_expr(s),
+    Expr::String(s) => match decompress_to_expr(s) {
+      Err(e) if is_corrupt_compressed(&e) => {
+        crate::emit_message(&format!(
+          "CompressedData::corrupt: Compressed data \"{s}\" is corrupt and \
+           does not represent an expression."
+        ));
+        Ok(unevaluated("CompressedData", args))
+      }
+      other => other,
+    },
     _ => Ok(call1("CompressedData", evaluated)),
   }
 }

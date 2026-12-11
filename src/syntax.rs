@@ -10438,10 +10438,14 @@ fn prints_as_negation(e: &Expr) -> bool {
 /// [`printed_infix_precedence`] on wolframscript's own scale, which tells
 /// `<->` (125) apart from `/;` (130) — the coarse scale puts both at 13.
 fn wl_infix_precedence(e: &Expr) -> Option<u16> {
-  if matches!(e, Expr::FunctionCall { name, args }
-    if name == "TwoWayRule" && args.len() == 2)
+  if let Expr::FunctionCall { name, args } = e
+    && args.len() >= 2
   {
-    return Some(125);
+    match name.as_str() {
+      "TwoWayRule" => return Some(125),
+      "DirectedEdge" | "UndirectedEdge" => return Some(295),
+      _ => {}
+    }
   }
   printed_infix_precedence(e).map(|p| u16::from(p) * 10)
 }
@@ -11748,33 +11752,41 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Rule" && args.len() == 2 {
         return format!("{} -> {}", fmt(&args[0]), fmt(&args[1]));
       }
-      if name == "TwoWayRule" && args.len() == 2 {
-        // An operand binding as loose or looser is bracketed — `<->` is not
-        // Flat and groups to the right: `(a -> b) <-> c`, `(a <-> b) <-> c`,
-        // but `a <-> b <-> c` for a right-nested one.
-        let operand = |e: &Expr, right: bool| {
-          let text = fmt(e);
-          let looser = wl_infix_precedence(e)
-            .is_some_and(|p| if right { p < 125 } else { p <= 125 });
-          if looser && !prints_as_call(&text) {
-            format!("({text})")
-          } else {
-            text
-          }
-        };
-        return format!(
-          "{} <-> {}",
-          operand(&args[0], false),
-          operand(&args[1], true)
-        );
-      }
-      // Graph edges render as infix with their Wolfram private-use glyphs,
-      // matching `wolframscript -code` (which prints U+F3D5/U+F3D4 directly).
-      if name == "DirectedEdge" && args.len() == 2 {
-        return format!("{} \u{F3D5} {}", fmt(&args[0]), fmt(&args[1]));
-      }
-      if name == "UndirectedEdge" && args.len() == 2 {
-        return format!("{} \u{F3D4} {}", fmt(&args[0]), fmt(&args[1]));
+      // `<->` and the graph edges print infix between any number (two or
+      // more) of operands; one binding as loose or looser is bracketed. They
+      // group to the right: `(a -> b) <-> c`, `(a <-> b) <-> c`, but
+      // `a <-> b <-> c` for a right-nested one. The edges use their Wolfram
+      // private-use glyphs, as `wolframscript -code` prints them, and a
+      // `TwoWayRule` of more than two operands prints with its glyph U+F120.
+      if let Some((precedence, glyph)) = match name.as_str() {
+        "TwoWayRule" if args.len() == 2 => Some((125, "<->")),
+        "TwoWayRule" => Some((125, "\u{F120}")),
+        "DirectedEdge" => Some((295, "\u{F3D5}")),
+        "UndirectedEdge" => Some((295, "\u{F3D4}")),
+        _ => None,
+      } && args.len() >= 2
+      {
+        let last = args.len() - 1;
+        let operands: Vec<String> = args
+          .iter()
+          .enumerate()
+          .map(|(i, e)| {
+            let text = fmt(e);
+            let looser = wl_infix_precedence(e).is_some_and(|p| {
+              if i == last {
+                p < precedence
+              } else {
+                p <= precedence
+              }
+            });
+            if looser && !prints_as_call(&text) {
+              format!("({text})")
+            } else {
+              text
+            }
+          })
+          .collect();
+        return operands.join(&format!(" {glyph} "));
       }
       if name == "RuleDelayed" && args.len() == 2 {
         // Parenthesize RHS if it's an assignment (Set/SetDelayed/Up*), so
@@ -12261,6 +12273,22 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           .collect();
         return parts.join(" \u{F3DA} ");
       }
+      // TensorWedge[a, b, ...] displays with U+F3DB and binds looser than
+      // TensorProduct: (a ⊗ b) ⋀ c, but a ⋀ b ⊗ c.
+      if name == "TensorWedge" && args.len() >= 2 {
+        let parts: Vec<String> = args
+          .iter()
+          .map(|a| {
+            let s = fmt(a);
+            if tensor_wedge_operand_needs_parens(a) {
+              format!("({s})")
+            } else {
+              s
+            }
+          })
+          .collect();
+        return parts.join(" \u{F3DB} ");
+      }
       if name == "PermutationProduct" && args.len() >= 2 {
         return permutation_product_text(args, &fmt);
       }
@@ -12462,7 +12490,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Out"
         && args.len() == 1
         && let Expr::Integer(n) = &args[0]
-        && *n < 0
+        // Up to ten (`Out[-11]` stays a call, as in wolframscript).
+        && (-10..0).contains(n)
       {
         let count = (-*n) as usize;
         return "%".repeat(count);
@@ -16667,6 +16696,22 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         .collect::<Vec<_>>()
         .join(" \u{F3DA} ")
     }
+    Expr::FunctionCall { name, args }
+      if name == "TensorWedge" && args.len() >= 2 =>
+    {
+      args
+        .iter()
+        .map(|a| {
+          let s = expr_to_input_form(a);
+          if tensor_wedge_operand_needs_parens(a) {
+            format!("({s})")
+          } else {
+            s
+          }
+        })
+        .collect::<Vec<_>>()
+        .join(" \u{F3DB} ")
+    }
     // PermutationProduct[a, b, …] prints infix with U+F3DE in every form,
     // FullForm included, as wolframscript does.
     Expr::FunctionCall { name, args }
@@ -16809,7 +16854,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "Out"
         && args.len() == 1
-        && matches!(&args[0], Expr::Integer(n) if *n < 0) =>
+        && matches!(&args[0], Expr::Integer(n) if (-10..0).contains(n)) =>
     {
       if let Expr::Integer(n) = &args[0] {
         let count = (-*n) as usize;
@@ -22807,4 +22852,12 @@ pub(crate) fn negated_integer(n: impl std::borrow::Borrow<i128>) -> Expr {
     Some(m) => Expr::Integer(m),
     None => Expr::BigInteger(-num_bigint::BigInt::from(n)),
   }
+}
+
+/// Whether an operand of an infix `TensorWedge` is parenthesized: whatever a
+/// `TensorProduct` operand would be, and a product itself.
+fn tensor_wedge_operand_needs_parens(a: &Expr) -> bool {
+  ring_operand_needs_parens(a)
+    || matches!(a, Expr::FunctionCall { name, args }
+      if args.len() >= 2 && name == "TensorProduct")
 }

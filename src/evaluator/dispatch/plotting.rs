@@ -62,6 +62,143 @@ fn lpn_for_non_list(
   }
 }
 
+/// The options of `ListPlot` and `ListLinePlot` (`Options[ListPlot]` in
+/// Wolfram).
+const LIST_PLOT_OPTIONS: &[&str] = &[
+  "AlignmentPoint",
+  "AspectRatio",
+  "Axes",
+  "AxesLabel",
+  "AxesOrigin",
+  "AxesStyle",
+  "Background",
+  "BaselinePosition",
+  "BaseStyle",
+  "ClippingStyle",
+  "ColorFunction",
+  "ColorFunctionScaling",
+  "ColorOutput",
+  "ContentSelectable",
+  "CoordinatesToolOptions",
+  "DataRange",
+  "DisplayFunction",
+  "Epilog",
+  "Filling",
+  "FillingStyle",
+  "FormatType",
+  "Frame",
+  "FrameLabel",
+  "FrameStyle",
+  "FrameTicks",
+  "FrameTicksStyle",
+  "GridLines",
+  "GridLinesStyle",
+  "ImageMargins",
+  "ImagePadding",
+  "ImageSize",
+  "ImageSizeRaw",
+  "InterpolationOrder",
+  "IntervalMarkers",
+  "IntervalMarkersStyle",
+  "Joined",
+  "LabelingFunction",
+  "LabelingSize",
+  "LabelingTarget",
+  "LabelStyle",
+  "MaxPlotPoints",
+  "Mesh",
+  "MeshFunctions",
+  "MeshShading",
+  "MeshStyle",
+  "Method",
+  "MultiaxisArrangement",
+  "PerformanceGoal",
+  "PlotFit",
+  "PlotFitElements",
+  "PlotHighlighting",
+  "PlotInteractivity",
+  "PlotLabel",
+  "PlotLabels",
+  "PlotLayout",
+  "PlotLegends",
+  "PlotMarkers",
+  "PlotRange",
+  "PlotRangeClipping",
+  "PlotRangePadding",
+  "PlotRegion",
+  "PlotStyle",
+  "PlotTheme",
+  "PreserveImageOptions",
+  "Prolog",
+  "RotateLabel",
+  "ScalingFunctions",
+  "TargetUnits",
+  "Ticks",
+  "TicksStyle",
+];
+
+/// `ListPlot`/`ListLinePlot` given an option where the data belongs, or an
+/// option they do not have. A sole option is data that is no list (`lpn`,
+/// naming the option), or `optx` with the whole rule for an unknown one;
+/// after the data, an unknown option is `optx`. The call stays unevaluated.
+fn list_plot_option_misuse(name: &str, args: &[Expr]) -> Option<Expr> {
+  let option_name = |e: &Expr| match e {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(s) | Expr::String(s) => Some(s.clone()),
+        _ => None,
+      }
+    }
+    _ => None,
+  };
+  let known = |n: &str| LIST_PLOT_OPTIONS.contains(&n);
+  use crate::syntax::MessagePiece;
+  let optx = |shown: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::optx: Unknown option ")),
+      MessagePiece::Expr(shown),
+      MessagePiece::Text(" in ".into()),
+      MessagePiece::Expr(&unevaluated(name, args)),
+      MessagePiece::Text(".".into()),
+    ]));
+  };
+  if let [only] = args
+    && let Expr::Rule { pattern, .. } = only
+    && let Expr::Identifier(option) = pattern.as_ref()
+  {
+    if known(option) {
+      emit_lpn(name, pattern);
+    } else {
+      optx(only);
+    }
+    return Some(unevaluated(name, args));
+  }
+  if args.len() < 2 {
+    return None;
+  }
+  // Only a trailing run of options (rules and lists of rules) is read.
+  let mut rules = Vec::new();
+  for a in &args[1..] {
+    match a {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => rules.push(a),
+      Expr::List(items)
+        if !items.is_empty()
+          && items.iter().all(|i| {
+            matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          }) =>
+      {
+        rules.extend(items.iter());
+      }
+      _ => return None,
+    }
+  }
+  let unknown = rules
+    .iter()
+    .find_map(|r| option_name(r).filter(|n| !known(n)))?;
+  optx(&Expr::Identifier(unknown));
+  Some(unevaluated(name, args))
+}
+
 /// `General::prng` for a `PlotRange` that names no range — a limit that is
 /// neither a number nor `All`, `Full` or `Automatic`
 /// (`PlotRange -> {0, 1.01 max}` with `max` unset). The plot is then drawn
@@ -206,6 +343,89 @@ fn invalid_dataset(
   }
 }
 
+/// The value of a range's variable that is a number or a string, which
+/// cannot be one. A symbol is the variable even when it has a value (plots
+/// hold it).
+fn non_variable_value(var: &Expr) -> Option<Expr> {
+  if matches!(var, Expr::Identifier(_)) {
+    return None;
+  }
+  let value = crate::evaluator::evaluate_expr_to_expr(var).ok()?;
+  (matches!(
+    value,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) || matches!(&value, Expr::FunctionCall { name, .. }
+      if name == "Rational" || name == "Complex"))
+  .then_some(value)
+}
+
+/// The variables of `SliceDensityPlot3D` / `SliceContourPlot3D` after the
+/// function and the surfaces: `vars ∈ region` or three `{x, xmin, xmax}`.
+/// Anything else is `invlvar` (repeated for a limit that is no number, as
+/// on each attempt), a number in a variable's place `itraw`; the call stays
+/// unevaluated.
+fn slice_plot_bad_variables(name: &str, args: &[Expr]) -> Option<Expr> {
+  let positional: Vec<&Expr> = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .collect();
+  if positional.len() < 2 || positional.len() > 5 {
+    return None;
+  }
+  if let Some(Expr::FunctionCall { name: head, .. }) = positional.get(2)
+    && head == "Element"
+  {
+    return None;
+  }
+  let invlvar = format!(
+    "{name}::invlvar: A sequence of variables of the form {{x, xmin, xmax}} \
+     or vars ∈ region is expected beyond position 2."
+  );
+  let iterators: Option<Vec<&[Expr]>> =
+    positional.get(2..5).and_then(|specs| {
+      specs
+        .iter()
+        .map(|s| match s {
+          Expr::List(items) if items.len() == 3 => Some(&items[..]),
+          _ => None,
+        })
+        .collect()
+    });
+  let Some(iterators) = iterators else {
+    crate::emit_message(&invlvar);
+    return Some(unevaluated(name, args));
+  };
+  if let Some(raw) = iterators.iter().map(|it| &it[0]).find(|v| {
+    matches!(v, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+  }) {
+    crate::emit_message(&format!(
+      "{name}::itraw: Raw object {} cannot be used as an iterator.",
+      expr_to_string(raw)
+    ));
+    return Some(unevaluated(name, args));
+  }
+  let numeric = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(e).is_ok_and(|v| {
+      crate::functions::math_ast::try_eval_to_f64(&v)
+        .is_some_and(f64::is_finite)
+    })
+  };
+  if iterators
+    .iter()
+    .any(|it| !numeric(&it[1]) || !numeric(&it[2]))
+  {
+    for _ in 0..3 {
+      crate::emit_message(&invlvar);
+    }
+    return Some(unevaluated(name, args));
+  }
+  None
+}
+
 /// A plot range limit that is not a number (`Plot[f, {x, a, 1}]` with `a`
 /// unset) is `head::plln` with the call left unevaluated, as in
 /// wolframscript, not an aborted evaluation.
@@ -217,6 +437,42 @@ pub fn non_numeric_limit_is_plln(
   let Err(InterpreterError::EvaluationError(msg)) = &result else {
     return result;
   };
+  // A logarithmic x axis over a range with no positive value: the limit
+  // is the logarithm of the first end, reported for the internal iterator
+  // the plot samples in on each of four attempts (the last as
+  // General::stop).
+  if msg.contains("outside the domain of the x scaling")
+    && let Some(Expr::List(items)) = args.get(1)
+    && items.len() >= 3
+  {
+    let low = crate::evaluator::evaluate_expr_to_expr(&items[1])
+      .and_then(|m| crate::evaluator::evaluate_function_call_ast("Log", &[m]));
+    if let Ok(log) = low {
+      let var = crate::evaluator::evaluate_function_call_ast(
+        "Unique",
+        &[Expr::Identifier("pvar".into())],
+      )
+      .map_or_else(
+        |_| "Charting`Private`pvar".into(),
+        |v| format!("Charting`Private`{}", expr_to_string(&v)),
+      );
+      let spec = Expr::List(
+        vec![Expr::Identifier(var), log.clone(), log.clone()].into(),
+      );
+      use crate::syntax::MessagePiece;
+      let message = crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(format!("{name}::plln: Limiting value ")),
+        MessagePiece::Expr(&log),
+        MessagePiece::Text(" in ".into()),
+        MessagePiece::Expr(&spec),
+        MessagePiece::Text(" is not a machine-sized real number.".into()),
+      ]);
+      for _ in 0..4 {
+        crate::emit_message(&message);
+      }
+      return Ok(unevaluated(name, args));
+    }
+  }
   let limit_error = msg.contains("cannot evaluate")
     && ["xmin", "xmax", "iterator min", "iterator max"]
       .iter()
@@ -630,7 +886,9 @@ fn bar_legend_ticks_left(position: &Expr, row: bool) -> bool {
 /// nested) after the first argument spliced in as separate options, or
 /// `None` when there is none. A plot's `OptionsPattern[]` accepts its
 /// options grouped in lists, as in `ListPlot[data, {PlotStyle -> Red}]`.
-fn with_spliced_option_lists(args: &[Expr]) -> Option<Vec<Expr>> {
+/// A function plot's first range comes before any options: a list of rules
+/// there is a malformed range, not options (`skip` is 2 then).
+fn with_spliced_option_lists(args: &[Expr], skip: usize) -> Option<Vec<Expr>> {
   fn is_option_list(e: &Expr) -> bool {
     match e {
       Expr::List(items) => {
@@ -649,11 +907,11 @@ fn with_spliced_option_lists(args: &[Expr]) -> Option<Vec<Expr>> {
       other => out.push(other.clone()),
     }
   }
-  if !args.iter().skip(1).any(is_option_list) {
+  if !args.iter().skip(skip).any(is_option_list) {
     return None;
   }
-  let mut out = vec![args[0].clone()];
-  for arg in &args[1..] {
+  let mut out = args[..skip].to_vec();
+  for arg in &args[skip..] {
     if is_option_list(arg) {
       splice(arg, &mut out);
     } else {
@@ -734,11 +992,34 @@ pub fn dispatch_plotting(
   {
     return Some(result);
   }
+  if matches!(name, "ListPlot" | "ListLinePlot")
+    && let Some(unevaluated) = list_plot_option_misuse(name, args)
+  {
+    return Some(Ok(unevaluated));
+  }
   if (name.ends_with("Plot") || name.ends_with("Plot3D"))
     && args.len() >= 2
-    && let Some(spliced) = with_spliced_option_lists(args)
+    && let Some(spliced) = with_spliced_option_lists(
+      args,
+      if PLLD_HEADS.contains(&name) { 2 } else { 1 },
+    )
   {
-    return dispatch_plotting(name, &spliced);
+    // A call that stays unevaluated keeps its option lists as written.
+    let result = dispatch_plotting(name, &spliced)?;
+    return Some(match result {
+      Ok(Expr::FunctionCall {
+        name: ref head,
+        args: ref kept,
+      }) if head == name
+        && kept.len() == spliced.len()
+        && kept.iter().zip(&spliced).all(|(a, b)| {
+          crate::evaluator::pattern_matching::expr_equal(a, b)
+        }) =>
+      {
+        Ok(unevaluated(name, args))
+      }
+      other => other,
+    });
   }
   if PLLD_HEADS.contains(&name)
     && args.len() >= 2
@@ -869,32 +1150,68 @@ pub fn dispatch_plotting(
     }
     return Some(Ok(call(name, args.to_vec())));
   }
+  // A number or a string in place of a range's variable makes the plots
+  // that localize their variables report it (`novar`, whose text asks for a
+  // second item that the message never gets) and fail.
+  let localizing = matches!(
+    name,
+    "Plot3D"
+      | "ContourPlot"
+      | "DensityPlot"
+      | "RegionPlot"
+      | "VectorPlot"
+      | "StreamPlot"
+      | "VectorDensityPlot"
+      | "StreamDensityPlot"
+      | "LineIntegralConvolutionPlot"
+      | "RevolutionPlot3D"
+      | "SphericalPlot3D"
+      | "LogPlot"
+      | "LogLinearPlot"
+      | "LogLogPlot"
+      | "PolarPlot"
+  ) || (matches!(name, "ParametricPlot" | "ParametricPlot3D")
+    && matches!(args.get(2), Some(Expr::List(_))));
+  if localizing
+    && let Some(var) = args
+      .iter()
+      .skip(1)
+      .take(2)
+      .filter_map(|range| match range {
+        Expr::List(range) if range.len() == 3 => Some(&range[0]),
+        _ => None,
+      })
+      .find_map(non_variable_value)
+  {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(
+      "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The \
+       operator `2` requires a subscript with a variable specification.\" out \
+       of range; 1 items available.",
+    );
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text("Internal`LocalizedBlock::novar: ".into()),
+      MessagePiece::Expr(&var),
+      MessagePiece::Text(
+        " cannot be interpreted. The operator `2` requires a subscript \
+         with a variable specification."
+          .into(),
+      ),
+    ]));
+    return Some(Ok(fail_expr()));
+  }
   // A one-range plot whose variable is a number or a string gives up:
   // `$Failed` for the real plots, unevaluated for the complex ones.
   if matches!(
     name,
     "Plot"
-      | "LogPlot"
-      | "LogLinearPlot"
-      | "LogLogPlot"
-      | "PolarPlot"
       | "ParametricPlot"
+      | "ParametricPlot3D"
       | "ComplexPlot"
       | "ComplexPlot3D"
   ) && let Some(Expr::List(range)) = args.get(1)
     && range.len() == 3
-    // A symbol is the variable even when it has a value (plots hold it).
-    && !matches!(&range[0], Expr::Identifier(_))
-    && let Ok(var) = crate::evaluator::evaluate_expr_to_expr(&range[0])
-    && (matches!(
-      var,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(..)
-        | Expr::String(_)
-    ) || matches!(&var, Expr::FunctionCall { name, .. }
-        if name == "Rational" || name == "Complex"))
+    && non_variable_value(&range[0]).is_some()
   {
     return Some(Ok(if name.starts_with("Complex") {
       call(name, args.to_vec())
@@ -1355,9 +1672,14 @@ pub fn dispatch_plotting(
         quiet_plot(|| crate::functions::list_plot::list_plot_ast(args)),
       ))
     }
-    "DiscretePlot" if args.len() >= 2 => Some(quiet_plot(|| {
-      crate::functions::list_plot::discrete_plot_ast(args)
-    })),
+    "DiscretePlot" if args.len() >= 2 => Some(
+      match crate::functions::list_plot::discrete_plot_bad_iterator(args) {
+        Some(unevaluated) => Ok(unevaluated),
+        None => {
+          quiet_plot(|| crate::functions::list_plot::discrete_plot_ast(args))
+        }
+      },
+    ),
     "DiscretePlot3D" if args.len() >= 3 => Some(
       match crate::functions::plot3d::discrete_plot3d_bad_iterator(args) {
         Some(unevaluated) => Ok(unevaluated),
@@ -1399,9 +1721,12 @@ pub fn dispatch_plotting(
         })),
       }
     }
-    "ListFitPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::list_plot::list_fit_plot_ast(args)
-    })),
+    "ListFitPlot" if !args.is_empty() => {
+      crate::functions::list_plot::list_fit_plot_method_message(args);
+      Some(quiet_plot(|| {
+        crate::functions::list_plot::list_fit_plot_ast(args)
+      }))
+    }
     "QuantilePlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::quantile_plot_ast(args)
     })),
@@ -1623,6 +1948,55 @@ pub fn dispatch_plotting(
             && matches!(&items[0], Expr::Identifier(_))
         ) =>
     {
+      // Limits must be machine complex numbers (`plln`) spanning a box with
+      // distinct corners (`plld`); `{z, r}` names its half-width.
+      if let Expr::List(items) = &args[1] {
+        let spec =
+          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output);
+        let parts = |e: &Expr| {
+          crate::evaluator::evaluate_function_call_ast(
+            "N",
+            std::slice::from_ref(e),
+          )
+          .ok()
+          .and_then(|v| {
+            crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+          })
+          .filter(|(re, im)| re.is_finite() && im.is_finite())
+        };
+        let plld = |shown: &Expr| {
+          crate::emit_message(&format!(
+            "ComplexRegionPlot::plld: Corners for {} in {spec} must have \
+             distinct machine-precision real and imaginary parts.",
+            crate::syntax::format_expr(shown, crate::syntax::ExprForm::Output)
+          ));
+          Some(Ok(unevaluated(name, args)))
+        };
+        if items.len() == 3 {
+          let mut corners = Vec::new();
+          for limit in &items[1..] {
+            if let Some(c) = parts(limit) {
+              corners.push(c);
+            } else {
+              crate::emit_message(&format!(
+                "ComplexRegionPlot::plln: Limiting value {} in {spec} is \
+                 not a machine-sized complex number.",
+                crate::syntax::format_expr(
+                  limit,
+                  crate::syntax::ExprForm::Output
+                )
+              ));
+              return Some(Ok(unevaluated(name, args)));
+            }
+          }
+          if corners[0].0 == corners[1].0 || corners[0].1 == corners[1].1 {
+            return plld(&items[0]);
+          }
+        } else if parts(&items[1]).is_none_or(|(re, im)| re == 0.0 && im == 0.0)
+        {
+          return plld(&items[1]);
+        }
+      }
       let (zvar, z_lo, z_hi) = match &args[1] {
         Expr::List(items) => match &items[0] {
           Expr::Identifier(name) => {
@@ -1733,6 +2107,11 @@ pub fn dispatch_plotting(
       crate::functions::volume_plots::density_plot3d_ast(args)
         .map(|_| unevaluated(name, args))
         .into()
+    }
+    "SliceDensityPlot3D" | "SliceContourPlot3D"
+      if let Some(unevaluated) = slice_plot_bad_variables(name, args) =>
+    {
+      Some(Ok(unevaluated))
     }
     "DensityPlot3D" | "SliceDensityPlot3D" | "SliceContourPlot3D"
       if args.len() >= 4 =>
