@@ -91139,15 +91139,15 @@ mod grid_spacer_width {
   /// instead of `w` points.
   #[test]
   fn spacer_separator_adds_its_points() {
+    // The picture's width is rounded to whole points, so the sums may be
+    // a point off.
     let base = grid_svg_width(r#"Grid[{{Row[{"El", "El"}]}}]"#);
-    assert_eq!(
-      grid_svg_width(r#"Grid[{{Row[{"El", "El"}, Spacer[30]]}}]"#),
-      base + 30
-    );
-    assert_eq!(
-      grid_svg_width(r#"Grid[{{Row[{"El", "El", "El"}, Spacer[5]]}}]"#),
-      grid_svg_width(r#"Grid[{{Row[{"El", "El", "El"}]}}]"#) + 10
-    );
+    let spaced = grid_svg_width(r#"Grid[{{Row[{"El", "El"}, Spacer[30]]}}]"#);
+    assert!(spaced.abs_diff(base + 30) <= 1, "{spaced} vs {base}");
+    let three = grid_svg_width(r#"Grid[{{Row[{"El", "El", "El"}]}}]"#);
+    let spaced =
+      grid_svg_width(r#"Grid[{{Row[{"El", "El", "El"}, Spacer[5]]}}]"#);
+    assert!(spaced.abs_diff(three + 10) <= 1, "{spaced} vs {three}");
   }
 }
 

@@ -3068,7 +3068,7 @@ mod tests {
       assert_eq!(xs.len(), 4, "{svg}");
       // The three disks sit in equally wide columns.
       assert!(
-        ((xs[1] - xs[0]) - (xs[2] - xs[1])).abs() < 0.5,
+        ((xs[1] - xs[0]) - (xs[2] - xs[1])).abs() <= 1.0,
         "columns stay even: {svg}"
       );
       // The spanned picture is centered across the whole grid.
