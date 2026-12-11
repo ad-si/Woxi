@@ -16426,10 +16426,38 @@ pub fn color_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn color_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 {
-    return Err(InterpreterError::EvaluationError(
-      "ColorDistance expects at least 2 arguments".into(),
-    ));
+  // `ColorDistance[c]` stays as it is; no arguments is `argrx`, and a
+  // surplus argument that is no option `nonopt`.
+  match args.len() {
+    0 => {
+      crate::emit_message(
+        "ColorDistance::argrx: ColorDistance called with 0 arguments; 2 \
+         arguments are expected.",
+      );
+      return Ok(unevaluated("ColorDistance", args));
+    }
+    1 => return Ok(unevaluated("ColorDistance", args)),
+    _ => {}
+  }
+  if let Some(culprit) = args[2..]
+    .iter()
+    .rev()
+    .find(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
+    use crate::syntax::MessagePiece;
+    let held = unevaluated("ColorDistance", args);
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "ColorDistance::nonopt: Options expected (instead of ".to_string(),
+      ),
+      MessagePiece::Expr(culprit),
+      MessagePiece::Text(") beyond position 2 in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
+    ]));
+    return Ok(held);
   }
 
   // Extract optional `DistanceFunction -> spec` from the trailing args.
@@ -16449,6 +16477,52 @@ pub fn color_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       distance_fn = Some(ra[1].clone());
     }
+  }
+
+  // Each side is a color or a list of them, and two lists match in length;
+  // anything else is `invarg`, as in wolframscript.
+  let side_ok = |e: &Expr| match e {
+    Expr::List(items) => items.iter().all(|c| color_to_lab(c).is_some()),
+    other => color_to_lab(other).is_some(),
+  };
+  let lengths_match = match (&args[0], &args[1]) {
+    (Expr::List(a), Expr::List(b)) => a.len() == b.len(),
+    _ => true,
+  };
+  if !side_ok(&args[0]) || !side_ok(&args[1]) || !lengths_match {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text("ColorDistance::invarg: ".to_string()),
+      MessagePiece::Expr(&args[0]),
+      MessagePiece::Text(" and ".to_string()),
+      MessagePiece::Expr(&args[1]),
+      MessagePiece::Text(
+        " should be two valid color directives, images or lists of objects \
+         with the same dimensions."
+          .to_string(),
+      ),
+    ]));
+    return Ok(unevaluated("ColorDistance", args));
+  }
+  // A list against one color measures each of its colors.
+  match (&args[0], &args[1]) {
+    (Expr::List(items), single) | (single, Expr::List(items))
+      if !matches!(single, Expr::List(_)) =>
+    {
+      let list_first = matches!(&args[0], Expr::List(_));
+      let mut results = Vec::with_capacity(items.len());
+      for c in items {
+        let mut sub_args = if list_first {
+          vec![c.clone(), single.clone()]
+        } else {
+          vec![single.clone(), c.clone()]
+        };
+        sub_args.extend(args[2..].iter().cloned());
+        results.push(color_distance_ast(&sub_args)?);
+      }
+      return Ok(Expr::List(results.into()));
+    }
+    _ => {}
   }
 
   // Broadcast: when both color arguments are equal-length lists,

@@ -10405,6 +10405,8 @@ fn is_loose_assignment(e: &Expr) -> bool {
           | "TimesBy"
           | "DivideBy"
       ) && args.len() == 2)
+        || (matches!(name.as_str(), "TagSet" | "TagSetDelayed")
+          && args.len() == 3)
         || (name == "CompoundExpression" && args.len() >= 2)
     }
     _ => false,
@@ -10518,6 +10520,7 @@ fn printed_infix_precedence(e: &Expr) -> Option<u8> {
       {
         Some(6)
       }
+      "TagSet" | "TagSetDelayed" if args.len() == 3 => Some(6),
       // Heads that also print infix once evaluated (`a && b` keeps the head
       // `And` but still renders with the operator).
       "Or" if args.len() >= 2 => Some(16),
@@ -11814,6 +11817,22 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         return format!(
           "{} := {}",
           assignment_lhs(&args[0], fmt(&args[0])),
+          rhs
+        );
+      }
+      if matches!(name.as_str(), "TagSet" | "TagSetDelayed") && args.len() == 3
+      {
+        let rhs = fmt(&args[2]);
+        let rhs = if assignment_rhs_needs_parens(&args[2]) {
+          format!("({rhs})")
+        } else {
+          rhs
+        };
+        let op = if name == "TagSet" { "=" } else { ":=" };
+        return format!(
+          "{} /: {} {op} {}",
+          assignment_lhs(&args[0], fmt(&args[0])),
+          assignment_lhs(&args[1], fmt(&args[1])),
           rhs
         );
       }
@@ -16810,6 +16829,24 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       format!(
         "{} := {}",
         assignment_lhs(&args[0], expr_to_input_form(&args[0])),
+        rhs
+      )
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "TagSet" | "TagSetDelayed")
+        && args.len() == 3 =>
+    {
+      let rhs = expr_to_input_form(&args[2]);
+      let rhs = if assignment_rhs_needs_parens(&args[2]) {
+        format!("({rhs})")
+      } else {
+        rhs
+      };
+      let op = if name == "TagSet" { "=" } else { ":=" };
+      format!(
+        "{} /: {} {op} {}",
+        assignment_lhs(&args[0], expr_to_input_form(&args[0])),
+        assignment_lhs(&args[1], expr_to_input_form(&args[1])),
         rhs
       )
     }

@@ -30639,6 +30639,23 @@ fn discrete_body_style(body: &Expr) -> (Expr, Option<Expr>) {
 /// the other (`DiscretePlot3D::iterb`). The unevaluated call when a bound
 /// is not a number.
 pub fn discrete_plot3d_bad_iterator(args: &[Expr]) -> Option<Expr> {
+  // A list too long for an iterator is reported at every sample, until
+  // `General::stop` silences it.
+  for (i, spec) in args[1..3].iter().enumerate() {
+    if let Expr::List(items) = spec
+      && items.len() > 4
+    {
+      for _ in 0..4 {
+        crate::emit_message(&format!(
+          "DiscretePlot3D::itform: Argument {} at position {} does not have \
+           the correct form for an iterator.",
+          crate::syntax::expr_to_output(spec),
+          i + 2
+        ));
+      }
+      return Some(unevaluated("DiscretePlot3D", args));
+    }
+  }
   for spec in &args[1..3] {
     if let Expr::List(items) = spec
       && items.len() > 1

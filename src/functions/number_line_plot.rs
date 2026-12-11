@@ -52,6 +52,45 @@ enum NumberLineData {
 
 /// NumberLinePlot[data] or NumberLinePlot[pred, {x, xmin, xmax}]
 pub fn number_line_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::syntax::MessagePiece;
+  let positional: Vec<&Expr> = args
+    .iter()
+    .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .collect();
+  // wolframscript counts the surplus beyond position 3, although only two
+  // positions are arguments.
+  if positional.len() > 2 {
+    let held = crate::functions::unevaluated("NumberLinePlot", args);
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "NumberLinePlot::nonopt: Options expected (instead of ".to_string(),
+      ),
+      MessagePiece::Expr(positional[positional.len() - 1]),
+      MessagePiece::Text(") beyond position 3 in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
+    ]));
+    return Ok(held);
+  }
+  // The second argument names the variable: a symbol or `{x, min, max}`.
+  if let [first, var] = positional[..]
+    && !matches!(var, Expr::Identifier(_))
+    && !matches!(var, Expr::List(spec) if spec.len() >= 3
+      && matches!(spec[0], Expr::Identifier(_)))
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "NumberLinePlot::invlvar: Valid variable specification expected \
+         beyond position 1 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(first),
+      MessagePiece::Text(".".to_string()),
+    ]));
+    return Ok(crate::functions::unevaluated("NumberLinePlot", args));
+  }
   let mut svg_width = DEFAULT_NLP_WIDTH;
   let mut full_width = false;
 
@@ -251,9 +290,8 @@ fn parse_number_line_args(
     return Ok(vec![NumberLineData::Points(points)]);
   }
 
-  Err(InterpreterError::EvaluationError(
-    "NumberLinePlot: unsupported argument format".into(),
-  ))
+  // Anything else is one value that is no number: nothing to draw.
+  Ok(vec![NumberLineData::Points(vec![])])
 }
 
 /// Convert interval spans from `is_interval()` into `Span` structs.
