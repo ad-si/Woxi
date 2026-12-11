@@ -9240,6 +9240,40 @@ mod graphics {
       assert_ne!(outline(&narrow), outline(&narrow_plain), "{narrow}");
     }
 
+    // The open end of a half-open `PlotRange` grows to hold a label hanging
+    // past it, as a fully automatic range does, while the pinned end stays
+    // put. Woxi used to treat a half-open axis as wholly explicit, so a
+    // vertex label set above the top of `{-0.2, Automatic}` was cut off.
+    #[test]
+    fn half_open_range_grows_its_open_end_for_labels() {
+      let code = |range: &str| {
+        format!(
+          "Graphics[{{Line[{{{{0, 0}}, {{1, 0}}, {{0, 1}}, {{0, 0}}}}], \
+           Text[Style[\"top\", 18], {{0, 1}}, {{0, -1.5}}], \
+           Text[Style[\"bottom\", 18], {{1, 0}}, {{0, 1.5}}]}}, \
+           PlotRange -> {range}, ImageSize -> {{300, 300}}]"
+        )
+      };
+      let label_y = |svg: &str, label: &str| -> f64 {
+        let end = svg.find(&format!(">{label}")).expect(label);
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let start = tag.find(" y=\"").unwrap() + 4;
+        let len = tag[start..].find('"').unwrap();
+        tag[start..start + len].parse().unwrap()
+      };
+      // An 18 pt label is about 11 px from its center to its edge.
+      // `{-0.2, Automatic}`: the open top grows to hold the label above it.
+      let open_top = export_svg(&code("{{-0.2, 1.2}, {-0.2, Automatic}}"));
+      assert!(label_y(&open_top, "top") > 11.0, "{open_top}");
+      // `{Automatic, 1.2}`: the open bottom grows for the label below it.
+      let open_bottom = export_svg(&code("{{-0.2, 1.2}, {Automatic, 1.2}}"));
+      assert!(label_y(&open_bottom, "bottom") < 289.0, "{open_bottom}");
+      // A wholly explicit range grows for neither label.
+      let closed = export_svg(&code("{{0, 1}, {0, 1}}"));
+      assert!(label_y(&closed, "top") < 11.0, "{closed}");
+      assert!(label_y(&closed, "bottom") > 289.0, "{closed}");
+    }
+
     // `PlotRangePadding` was silently ignored (it wasn't parsed at all), so
     // an explicit `PlotRange` always rendered with zero padding around it —
     // found via a Demonstration's logo-shaped `Graphics` that relied on
