@@ -44641,6 +44641,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         off.contains("<circle") && !off.contains("woxi-sld-"),
         "{off}"
       );
+      // An `Enabled` conditional without a matching branch gives `Null`,
+      // which disables the slider just like `False`.
+      let unmatched = export_svg(
+        "(w = 4; Row[{Slider[Dynamic[w], {2, 10}, \
+         Enabled -> If[w == 1, True]]}])",
+      );
+      assert!(!unmatched.contains("woxi-sld-"), "{unmatched}");
+      let matched = export_svg(
+        "(w = 4; Row[{Slider[Dynamic[w], {2, 10}, \
+         Enabled -> If[w == 4, True]]}])",
+      );
+      assert!(matched.contains("woxi-sld-"), "{matched}");
       let symbolic = export_svg("Row[{Slider[Dynamic[w], {lo, hi}]}]");
       assert!(symbolic.contains("Slider["), "{symbolic}");
       assert!(!symbolic.contains("woxi-sld-"), "{symbolic}");
@@ -66282,6 +66294,48 @@ mod manipulate {
       &[("YinYang".to_string(), "False".to_string())],
     );
     assert_eq!(states, vec![false, true, true, true]);
+  }
+
+  /// `Enabled -> If[mode == 2, True]` has no else branch, so for any other
+  /// mode the condition evaluates to `Null` — which the frontend treats as
+  /// "not enabled" (the slider is greyed out), not as enabled.
+  #[test]
+  fn spec_enabled_condition_null_disables() {
+    let expr = interpret_to_expr(
+      "Manipulate[{mode, x, y}, \
+       {{mode, 1, \"\"}, {1 -> \"one\", 2 -> \"two\", 3 -> \"three\"}}, \
+       {x, 0, 1}, \
+       {y, 0, 1, Enabled -> If[mode == 2, True]}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let conditions: Vec<Option<String>> = spec
+      .controls
+      .iter()
+      .map(|c| {
+        spec
+          .control_enabled
+          .iter()
+          .find(|(n, _)| n == c.name())
+          .map(|(_, cond)| cond.clone())
+      })
+      .collect();
+    let states = |mode: &str| {
+      manipulate_enabled_states(
+        &conditions,
+        &[("mode".to_string(), mode.to_string())],
+      )
+    };
+    assert_eq!(states("1"), vec![true, true, false]);
+    assert_eq!(states("2"), vec![true, true, true]);
+    assert_eq!(states("3"), vec![true, true, false]);
+  }
+
+  /// A symbolic (undecided) `Enabled` value keeps the control usable.
+  #[test]
+  fn spec_enabled_condition_symbolic_stays_enabled() {
+    let conditions = vec![Some("undecidedEnabledFlag".to_string())];
+    assert_eq!(manipulate_enabled_states(&conditions, &[]), vec![true]);
   }
 
   #[test]
