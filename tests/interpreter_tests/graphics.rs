@@ -96737,3 +96737,24 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+/// A `Row` drawn by a graphic's `Text` spaces an operator separator the
+/// way any typeset `Row` does (`a = 1`, `x -> 2`), also when the row sits
+/// in a `Column` or holds a multi-line string, while a punctuation
+/// separator stays tight (`a,1`, `a|1`).
+#[test]
+fn graphics_text_row_spaces_operator_separators() {
+  let svg = export_svg("Graphics[Text[Row[{\"ab\", 1}, \"=\"]]]");
+  assert!(svg.contains(">ab = 1<"), "{svg}");
+  let svg = export_svg("Graphics[Text[Row[{x, 2}, \"\\[Rule]\"]]]");
+  assert!(svg.contains(" \u{2192} 2<"), "{svg}");
+  let svg = export_svg(
+    "Graphics[Text[Style[Column[{Row[{\"speed of\\nthe cart\", \
+     1.5 \"m/s\"}, \"=\"]}], 14], {0, 0}]]",
+  );
+  assert!(svg.contains(">the cart = 1.5 m/s<"), "{svg}");
+  let svg = export_svg("Graphics[Text[Row[{\"ab\", 1}, \",\"]]]");
+  assert!(svg.contains(">ab,1<"), "{svg}");
+  let svg = export_svg("Graphics[Text[Row[{\"ab\", 1}, \"|\"]]]");
+  assert!(svg.contains(">ab|1<"), "{svg}");
+}

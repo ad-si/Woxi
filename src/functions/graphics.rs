@@ -8199,8 +8199,10 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
           parts.join(&spacer_gap_text(sep).unwrap_or_default())
         }
         // A rule in separator position is an option (`BaseStyle -> 20`).
+        // An operator separator (`"="`, `"->"`) gets the spacing it has
+        // between typeset operands (`a = 1`), as in any other `Row`.
         Some(sep) if !crate::syntax::is_rule_expr(sep) => {
-          parts.join(&graphics_text_content(sep))
+          parts.join(&graphics_text_content(&spaced_row_separator(sep)))
         }
         _ => parts.concat(),
       }
