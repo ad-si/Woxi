@@ -1439,7 +1439,7 @@ pub fn dispatch_image_functions(
     "ColorReplace" if (2..=3).contains(&args.len()) => {
       return Some(crate::functions::image_ast::color_replace_ast(args));
     }
-    "ColorDistance" if args.len() >= 2 => {
+    "ColorDistance" => {
       return Some(crate::functions::image_ast::color_distance_ast(args));
     }
     // ColorData[]: list of available data categories.
