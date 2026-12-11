@@ -22795,6 +22795,20 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // larger share of the range again: iterate until the range settles (the
   // loop stops as soon as nothing grows), since labels overhanging both
   // sides need more than a couple of rounds to fit.
+  //
+  // Which ends of each axis may grow: both of a fully automatic axis, and
+  // the open end of a half-open one (`PlotRange -> {-0.2, Automatic}` keeps
+  // a label hanging over the top whole, as Wolfram does).
+  let free_ends = |range: Option<(f64, f64)>,
+                   half_open: Option<HalfOpenBounds>| {
+    match (range, half_open) {
+      (None, _) => (true, true),
+      (Some(_), Some((lo, hi))) => (lo.is_none(), hi.is_none()),
+      (Some(_), None) => (false, false),
+    }
+  };
+  let free_x = free_ends(plot_range_x, half_open_range[0]);
+  let free_y = free_ends(plot_range_y, half_open_range[1]);
   for _ in 0..24 {
     let kx = plot_w / bb.width();
     let ky = if explicit_height {
@@ -22852,12 +22866,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // measure the custom heads at this scale.
           for head in placed.iter().skip(1) {
             let bounds = primitive_bbox(head);
-            if plot_range_x.is_none() {
+            if free_x.0 {
               grown.x_min = grown.x_min.min(bounds.x_min - 1.0 / kx);
+            }
+            if free_x.1 {
               grown.x_max = grown.x_max.max(bounds.x_max + 1.0 / kx);
             }
-            if plot_range_y.is_none() {
+            if free_y.0 {
               grown.y_min = grown.y_min.min(bounds.y_min - 1.0 / ky);
+            }
+            if free_y.1 {
               grown.y_max = grown.y_max.max(bounds.y_max + 1.0 / ky);
             }
           }
@@ -22893,12 +22911,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             let px = -ux * len * along - uy * len * across;
             let py = -uy * len * along + ux * len * across;
             let (x, y) = (tip.0 + px / kx, tip.1 + py / ky);
-            if plot_range_x.is_none() {
+            if free_x.0 {
               grown.x_min = grown.x_min.min(x);
+            }
+            if free_x.1 {
               grown.x_max = grown.x_max.max(x);
             }
-            if plot_range_y.is_none() {
+            if free_y.0 {
               grown.y_min = grown.y_min.min(y);
+            }
+            if free_y.1 {
               grown.y_max = grown.y_max.max(y);
             }
           }
@@ -22915,12 +22937,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if !(x.is_finite() && y.is_finite()) {
             continue;
           }
-          if plot_range_x.is_none() {
+          if free_x.0 {
             grown.x_min = grown.x_min.min(x - r / kx);
+          }
+          if free_x.1 {
             grown.x_max = grown.x_max.max(x + r / kx);
           }
-          if plot_range_y.is_none() {
+          if free_y.0 {
             grown.y_min = grown.y_min.min(y - r / ky);
+          }
+          if free_y.1 {
             grown.y_max = grown.y_max.max(y + r / ky);
           }
         }
@@ -22945,12 +22971,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if !(x.is_finite() && y.is_finite()) {
           continue;
         }
-        if plot_range_x.is_none() {
+        if free_x.0 {
           grown.x_min = grown.x_min.min(x - r / kx);
+        }
+        if free_x.1 {
           grown.x_max = grown.x_max.max(x + r / kx);
         }
-        if plot_range_y.is_none() {
+        if free_y.0 {
           grown.y_min = grown.y_min.min(y - r / ky);
+        }
+        if free_y.1 {
           grown.y_max = grown.y_max.max(y + r / ky);
         }
       }
@@ -22971,12 +23001,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if extent.is_empty() {
         continue;
       }
-      if plot_range_x.is_none() {
+      if free_x.0 {
         grown.x_min = grown.x_min.min(extent.x_min - r / kx);
+      }
+      if free_x.1 {
         grown.x_max = grown.x_max.max(extent.x_max + r / kx);
       }
-      if plot_range_y.is_none() {
+      if free_y.0 {
         grown.y_min = grown.y_min.min(extent.y_min - r / ky);
+      }
+      if free_y.1 {
         grown.y_max = grown.y_max.max(extent.y_max + r / ky);
       }
     }
@@ -23001,13 +23035,21 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let (half_w, half_h) = (w / 2.0 / kx, h / 2.0 / ky);
       let (room_x, room_y) = (slack_x / kx, slack_y / ky);
-      if plot_range_x.is_none() && *w < svg_width as f64 {
-        grown.x_min = grown.x_min.min(x - half_w + room_x + pad_left / kx);
-        grown.x_max = grown.x_max.max(x + half_w - room_x - pad_right / kx);
+      if *w < svg_width as f64 {
+        if free_x.0 {
+          grown.x_min = grown.x_min.min(x - half_w + room_x + pad_left / kx);
+        }
+        if free_x.1 {
+          grown.x_max = grown.x_max.max(x + half_w - room_x - pad_right / kx);
+        }
       }
-      if plot_range_y.is_none() && *h < svg_height as f64 {
-        grown.y_min = grown.y_min.min(y - half_h + room_y + pad_bottom / ky);
-        grown.y_max = grown.y_max.max(y + half_h - room_y - pad_top / ky);
+      if *h < svg_height as f64 {
+        if free_y.0 {
+          grown.y_min = grown.y_min.min(y - half_h + room_y + pad_bottom / ky);
+        }
+        if free_y.1 {
+          grown.y_max = grown.y_max.max(y + half_h - room_y - pad_top / ky);
+        }
       }
     }
     for prim in &primitives {
@@ -23051,16 +23093,21 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // primitive onto one point. Such a label overflows instead.
       let (half_w, half_h) = (text_w / 2.0 / kx, text_h / 2.0 / ky);
       let (room_x, room_y) = (slack_x / kx, slack_y / ky);
-      if plot_range_x.is_none()
-        && text_overflow.is_none()
-        && text_w < svg_width as f64
-      {
-        grown.x_min = grown.x_min.min(cx - half_w + room_x + pad_left / kx);
-        grown.x_max = grown.x_max.max(cx + half_w - room_x - pad_right / kx);
+      if text_overflow.is_none() && text_w < svg_width as f64 {
+        if free_x.0 {
+          grown.x_min = grown.x_min.min(cx - half_w + room_x + pad_left / kx);
+        }
+        if free_x.1 {
+          grown.x_max = grown.x_max.max(cx + half_w - room_x - pad_right / kx);
+        }
       }
-      if plot_range_y.is_none() && text_h < svg_height as f64 {
-        grown.y_min = grown.y_min.min(cy - half_h + room_y + pad_bottom / ky);
-        grown.y_max = grown.y_max.max(cy + half_h - room_y - pad_top / ky);
+      if text_h < svg_height as f64 {
+        if free_y.0 {
+          grown.y_min = grown.y_min.min(cy - half_h + room_y + pad_bottom / ky);
+        }
+        if free_y.1 {
+          grown.y_max = grown.y_max.max(cy + half_h - room_y - pad_top / ky);
+        }
       }
     }
     // An inset drawn at its own pixel size (`Inset[g, pos]` with no `size`)
@@ -23088,13 +23135,21 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let (half_w, half_h) =
         ((w / 2.0 + inset_margin) / kx, (h / 2.0 + inset_margin) / ky);
       let (room_x, room_y) = (slack_x / kx, slack_y / ky);
-      if plot_range_x.is_none() && *w < svg_width as f64 {
-        grown.x_min = grown.x_min.min(x - half_w + room_x);
-        grown.x_max = grown.x_max.max(x + half_w - room_x);
+      if *w < svg_width as f64 {
+        if free_x.0 {
+          grown.x_min = grown.x_min.min(x - half_w + room_x);
+        }
+        if free_x.1 {
+          grown.x_max = grown.x_max.max(x + half_w - room_x);
+        }
       }
-      if plot_range_y.is_none() && *h < svg_height as f64 {
-        grown.y_min = grown.y_min.min(y - half_h + room_y);
-        grown.y_max = grown.y_max.max(y + half_h - room_y);
+      if *h < svg_height as f64 {
+        if free_y.0 {
+          grown.y_min = grown.y_min.min(y - half_h + room_y);
+        }
+        if free_y.1 {
+          grown.y_max = grown.y_max.max(y + half_h - room_y);
+        }
       }
     }
     if grown == bb {
