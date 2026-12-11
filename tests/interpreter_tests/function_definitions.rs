@@ -1309,6 +1309,41 @@ mod compile {
     );
   }
 
+  // Woxi's `CompiledFunction[specs, body]` is a value, not a call missing
+  // six of Wolfram's eight byte-code arguments: re-evaluating it (as the
+  // right-hand side of an assignment does) must not report `argrx`.
+  #[test]
+  fn compiled_function_value_reports_no_arg_count() {
+    for code in [
+      "cf = Compile[{{p, _Real, 1}}, p[[1]] + p[[2]]]; x = cf[{1., 2.}]; x",
+      "cf = Compile[{{p, _Real, 1}}, p[[1]] + p[[2]]]; x = {cf[{1., 2.}]}; First[x]",
+      "cf = Compile[{x}, 3. x, RuntimeAttributes -> {Listable}]; y = cf[1.]; y",
+    ] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, "3.", "{code}");
+      assert!(
+        r.warnings.is_empty(),
+        "unexpected messages for {code}: {:?}",
+        r.warnings
+      );
+    }
+  }
+
+  #[test]
+  fn compiled_function_wrong_count_still_reported() {
+    clear_state();
+    let r = woxi::interpret_with_stdout("CompiledFunction[1, 2]").unwrap();
+    assert_eq!(r.result, "CompiledFunction[1, 2]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "CompiledFunction::argrx: CompiledFunction called with 2 arguments; 8 arguments are expected."
+          .to_string()
+      ]
+    );
+  }
+
   // `CompiledFunction` holds its arguments, so merely looking at one does
   // not evaluate the stored body against its symbolic parameters.
   #[test]
