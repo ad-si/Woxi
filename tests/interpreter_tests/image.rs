@@ -8100,6 +8100,29 @@ mod component_measurements {
     );
   }
 
+  // "Centroid": the mean pixel center in the standard image coordinate
+  // system (pixel {i, j} is centered at {j - 1/2, height - i + 1/2}).
+  #[test]
+  fn centroid() {
+    assert_eq!(
+      interpret(
+        "ComponentMeasurements[{{1,1,0,0},{1,1,0,2},{0,0,0,2},{3,0,0,2}}, \"Centroid\"]"
+      )
+      .unwrap(),
+      "{1 -> {1., 3.}, 2 -> {3.5, 1.5}, 3 -> {0.5, 0.5}}"
+    );
+    // Images are measured through their morphological components, and a
+    // property list gives a tuple per component.
+    assert_eq!(
+      interpret(
+        "ComponentMeasurements[Image[{{0,0,0,0,0},{0,1,1,0,0},{0,1,1,0,1}}], \
+         {\"Centroid\", \"Count\"}][[All, 2, 1]]"
+      )
+      .unwrap(),
+      "{{2., 1.}, {4.5, 0.5}}"
+    );
+  }
+
   // Each distinct nonzero value is a component; "Count" gives the pixel count
   // per label as a label -> count rule list.
   #[test]

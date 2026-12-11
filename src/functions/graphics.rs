@@ -38318,10 +38318,23 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // An Image shown together with other graphics is a picture whose
       // coordinates are its pixel grid: it fills `{0, w} × {0, h}`, so
       // primitives in pixel coordinates land on top of it.
-      Expr::Image { width, height, .. } => {
+      Expr::Image {
+        width,
+        height,
+        display_size,
+        ..
+      } => {
         graphic_count += 1;
         first_graphic_is_plot.get_or_insert(false);
         let (w, h) = (*width as f64, *height as f64);
+        // A leading image's own `ImageSize` is an option of the combined
+        // picture, like any other first graphic's options.
+        if graphic_count == 1
+          && let Some((dw, _)) = display_size
+        {
+          inherited_options
+            .push(rule_expr(id_expr("ImageSize"), Expr::Integer(*dw as i128)));
+        }
         layers.push(Layer::Prims(merged_primitives.len()));
         merged_primitives.push(call(
           "Inset",
