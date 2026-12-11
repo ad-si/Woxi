@@ -499,6 +499,22 @@ fn complex_root_modulus(expr: &Expr) -> Option<f64> {
   root_complex_parts(expr).map(|(re, im)| re.hypot(im))
 }
 
+/// The machine complex value `(re, im)` of a NumericQ expression, found by
+/// evaluating it under `N`. `None` for a non-numeric expression or one `N`
+/// cannot reduce to a number.
+fn numeric_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
+  if !crate::functions::predicate_ast::is_numeric_q(expr) {
+    return None;
+  }
+  let value = crate::evaluator::evaluate_function_call_ast(
+    "N",
+    std::slice::from_ref(expr),
+  )
+  .ok()?;
+  let (re, im) = try_extract_complex_float(&value)?;
+  (re.is_finite() && im.is_finite()).then_some((re, im))
+}
+
 /// The machine value of a numeric expression, or None.
 ///
 /// Exact numbers beyond the machine range (the radicals of huge integers a
@@ -808,7 +824,25 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       }
       "Abs" if args.len() == 1 => try_eval_to_f64_machine(&args[0])
         .map(f64::abs)
-        .or_else(|| complex_root_modulus(&args[0])),
+        .or_else(|| complex_root_modulus(&args[0]))
+        .or_else(|| {
+          numeric_complex_parts(&args[0]).map(|(re, im)| re.hypot(im))
+        }),
+      // `Re`/`Im`/`Arg` of any other numeric quantity — one that is complex
+      // on its way through, such as `ExpIntegralEi[ZetaZero[1] Log[39]]` —
+      // are real numbers (NumericQ), so e.g. `Point[ReIm[...]]` has numeric
+      // coordinates just as it does after `N`.
+      "Re" | "Im" | "Arg" if args.len() == 1 => {
+        let (re, im) = match try_eval_to_f64_machine(&args[0]) {
+          Some(v) => (v, 0.0),
+          None => numeric_complex_parts(&args[0])?,
+        };
+        Some(match name.as_str() {
+          "Re" => re,
+          "Im" => im,
+          _ => im.atan2(re),
+        })
+      }
       "Exp" if args.len() == 1 => {
         try_eval_to_f64_machine(&args[0]).map(f64::exp)
       }
