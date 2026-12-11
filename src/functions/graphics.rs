@@ -4373,6 +4373,12 @@ fn collect_primitives(
           }
         }
         "Text" if !args.is_empty() => {
+          // `Text[Button[l, act], pos]` is the pressable button
+          // `Button[Text[l, pos], act]` (likewise a `Tooltip` label).
+          if let Some(hoisted) = hoist_text_label_wrapper(args) {
+            collect_primitives(&hoisted, style, prims, errors);
+            return;
+          }
           // A `Dynamic[x]` inside the label (`Row[{"n = ", Dynamic[n]}]`)
           // shows the current value of `x`, not the held call.
           let released;
@@ -7601,6 +7607,44 @@ pub(crate) fn is_typeset_grid_item(expr: &Expr) -> bool {
       if matches!(name.as_str(), "MatrixForm" | "TableForm")
         && matches!(args.first(), Some(Expr::List(_)))
   )
+}
+
+/// `Text[Button[l, action, …], pos, …]`, `Text[Tooltip[l, tip], pos, …]`
+/// and `Text[Mouseover[l, over], pos, …]` set the label `l` at the anchor,
+/// and the wrapper's interaction belongs to that drawn label. Rewrite such
+/// a `Text` with the wrapper moved outside — `Button[Text[l, pos, …],
+/// action, …]` — so the wrapper's own primitive draws it (pressable, with
+/// its tip on hover) instead of the label printing as `Button[…]`. A
+/// button's label is set in the button face's black, whatever color the
+/// graphic's directives give its text. `None` for any other `Text`.
+pub(crate) fn hoist_text_label_wrapper(text_args: &[Expr]) -> Option<Expr> {
+  use crate::helpers::call;
+  let Some(Expr::FunctionCall { name, args }) = text_args.first() else {
+    return None;
+  };
+  let label = args.first()?;
+  let text = {
+    let mut inner = text_args.to_vec();
+    inner[0] = label.clone();
+    call("Text", inner)
+  };
+  let mut wrapper_args = args.to_vec();
+  match name.as_str() {
+    "Button" => {
+      wrapper_args[0] = call(
+        "Style",
+        vec![text, call("GrayLevel", vec![Expr::Integer(0)])],
+      );
+      Some(call("Button", wrapper_args))
+    }
+    "Tooltip" => {
+      wrapper_args[0] = text;
+      Some(call("Tooltip", wrapper_args))
+    }
+    // The hover appearance shows only while the pointer is over the label.
+    "Mouseover" => Some(text),
+    _ => None,
+  }
 }
 
 /// A `Button[label, action, …]`, which is drawn as its button.
@@ -72974,8 +73018,12 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       // reads "initial condition".
       "Graphics" | "Graphics3D" | "Image" | "Image3D" | "Graphics3DBox"
       | "GraphicsBox" | "RasterBox" => vec![],
+      // `Mouseover[label, over]` shows `label` until the pointer is over
+      // it (a month setter's "Jan" for "January"); `StatusArea[label, text]`
+      // shows `label` as it is.
       "Text" | "Item" | "DisplayForm" | "TraditionalForm" | "Tooltip"
-      | "Framed" | "Dynamic" | "HoldForm" | "Defer" | "Pane" | "Panel" => args
+      | "Mouseover" | "StatusArea" | "Framed" | "Dynamic" | "HoldForm"
+      | "Defer" | "Pane" | "Panel" => args
         .first()
         .map_or_default(|a| manipulate_label_runs(a, italic)),
       // `Labeled[content, label, …]` draws its label alongside the content
@@ -86374,6 +86422,29 @@ mod manipulate_traditional_form_choice_svg_tests {
         assert_eq!(value_label_runs[0][0].color, Some((0.0, 0.0, 1.0)));
         assert_eq!(value_label_runs[1][0].color, Some((0.0, 0.0, 1.0)));
         assert_eq!(value_label_runs[0][0].background, None);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  /// A setter whose choices are `value -> Mouseover[label, over]` shows
+  /// `label` (the hover text replaces it only under the pointer), not the
+  /// `Mouseover[…]` call.
+  #[test]
+  fn mouseover_choice_labels_show_their_first_argument() {
+    let control = discrete_control(
+      "Manipulate[k, {{k, 2, \"\"}, \
+       {1 -> Mouseover[\"Lo\", \"Lowest\"], 2 -> Mouseover[\"Hi\", \"Highest\"]}, \
+       ControlType -> SetterBar}]",
+    );
+    match &control {
+      ManipulateControl::Discrete {
+        values,
+        value_labels,
+        ..
+      } => {
+        assert_eq!(values, &["1", "2"]);
+        assert_eq!(value_labels, &["Lo", "Hi"]);
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }

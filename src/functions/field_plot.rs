@@ -11325,6 +11325,12 @@ fn array_plot_ast_inset(
   // rows), fitted inside the `ImageSize` box — an explicit `{w, h}` is a
   // bounding box, not the picture's own size.
   let aspect = aspect_ratio.unwrap_or(total_rows / total_cols);
+  // The length of a cell's side in graphics coordinates. A pixel-constrained
+  // array is laid out in pixels: each cell spans its `k` pixels, so an
+  // `Epilog` (or a pointer read through `MousePosition["Graphics"]`) puts
+  // the center of the cell at 1-indexed (row, col) at
+  // `({col, n_rows - row + 1} - 1/2) k`.
+  let mut cell_unit = 1.0;
   let (svg_width, svg_height) = if let Some(per_cell) = pixel_constrained {
     let (cols, rows) = (n_cols as u32, n_rows as u32);
     let k = per_cell.unwrap_or_else(|| {
@@ -11332,6 +11338,7 @@ fn array_plot_ast_inset(
         .min(svg_height / rows.max(1))
         .max(1)
     });
+    cell_unit = f64::from(k);
     (cols.saturating_mul(k).max(1), rows.saturating_mul(k).max(1))
   } else {
     let (w, h) = (svg_width as f64, svg_height as f64);
@@ -11659,10 +11666,10 @@ fn array_plot_ast_inset(
       y0: 0.0,
       w: render_width as f64,
       h: render_height as f64,
-      x_min: -pad_l,
-      x_max: n_cols as f64 + pad_r,
-      y_min: -pad_b,
-      y_max: n_rows as f64 + pad_t,
+      x_min: -pad_l * cell_unit,
+      x_max: (n_cols as f64 + pad_r) * cell_unit,
+      y_min: -pad_b * cell_unit,
+      y_max: (n_rows as f64 + pad_t) * cell_unit,
       scale: RESOLUTION_SCALE as f64,
       image_w: render_width as f64,
     };
@@ -11678,10 +11685,16 @@ fn array_plot_ast_inset(
   // coordinates (`MousePosition["Graphics"]` in an `EventHandler`): record
   // the drawing area with the coordinates at its edges, where a cell at
   // 1-indexed (row, col) spans `{col - 1, col} x {n_rows - row,
-  // n_rows - row + 1}`, as for the `Epilog` above.
+  // n_rows - row + 1}` (times the cell's side in pixels when the array is
+  // pixel-constrained), as for the `Epilog` above.
   if let Some(pos) = buf.rfind("</svg>") {
     let marker = crate::functions::graphics::plot_frame_marker_for_range(
-      (-pad_l, -pad_b, n_cols as f64 + pad_r, n_rows as f64 + pad_t),
+      (
+        -pad_l * cell_unit,
+        -pad_b * cell_unit,
+        (n_cols as f64 + pad_r) * cell_unit,
+        (n_rows as f64 + pad_t) * cell_unit,
+      ),
       (0.0, 0.0, render_width as f64, render_height as f64),
     );
     buf.insert_str(pos, &marker);
