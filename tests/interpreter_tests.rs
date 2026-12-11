@@ -6679,6 +6679,38 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn traditional_boxes_of_infix_operator_heads() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[CenterDot[a, b], TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{a, \u{00B7}, b}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[CenterDot[a + b, c], TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{RowBox[{(, RowBox[{a, +, b}], )}], \u{00B7}, c}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[CircleTimes[a, b, c], TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{a, \u{2297}, b, \u{2297}, c}], TraditionalForm]"
+    );
+    for (head, glyph) in [
+      ("CircleDot", "\u{2299}"),
+      ("CirclePlus", "\u{2295}"),
+      ("CircleMinus", "\u{2296}"),
+      ("Wedge", "\u{22C0}"),
+      ("Vee", "\u{22C1}"),
+      ("SmallCircle", "\u{2218}"),
+      ("Diamond", "\u{22C4}"),
+      ("Star", "\u{22C6}"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToBoxes[{head}[a, b], TraditionalForm]")).unwrap(),
+        format!("FormBox[RowBox[{{a, {glyph}, b}}], TraditionalForm]")
+      );
+    }
+  }
+
+  #[test]
   fn test_invisible_traditional_boxes_hide_contents() {
     clear_state();
     assert_eq!(

@@ -807,6 +807,7 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } => Some(vec![left.as_ref(), right.as_ref()]),
     _ => None,
   };
+  let mut combined_polynomial: Option<Expr> = None;
   if let Some(terms) = plus_terms
     && terms.iter().any(|t| {
       let (_, d) = super::together::extract_num_den(t);
@@ -824,11 +825,16 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         factored_den,
       ));
     }
+    // The denominators cancelled completely (`1/(x-1) - 1/(x+1) +
+    // 2/(1-x^2)` is 0): what is left is a polynomial, so factor that
+    // rather than the original sum of fractions.
+    combined_polynomial = Some(num);
   }
+  let input = combined_polynomial.as_ref().unwrap_or(&args[0]);
 
   // First expand to canonical form. The native factorers below do not
   // poll resource limits, so an exhausted `TimeConstrained` aborts here.
-  let expanded = expand_and_combine(&args[0]);
+  let expanded = expand_and_combine(input);
   crate::evaluator::check_limits()?;
 
   // If expansion produced Laurent terms — negative powers of a variable, e.g.

@@ -9231,6 +9231,17 @@ fn tf_infix_glyph(head: &str) -> Option<&'static str> {
     "PlusMinus" => "\u{00B1}",
     "MinusPlus" => "\u{2213}",
     "Congruent" => "\u{2261}",
+    // Operators the grammar reads individually: `a · b`, `a ⊗ b`, …
+    "CenterDot" => "\u{00B7}",
+    "CircleTimes" => "\u{2297}",
+    "CircleDot" => "\u{2299}",
+    "CirclePlus" => "\u{2295}",
+    "CircleMinus" => "\u{2296}",
+    "Wedge" => "\u{22C0}",
+    "Vee" => "\u{22C1}",
+    "SmallCircle" => "\u{2218}",
+    "Diamond" => "\u{22C4}",
+    "Star" => "\u{22C6}",
     // An operator-only head (`RightArrow`, `Equilibrium`, `CupCap`, …) is
     // written with its own character: `a → b`.
     _ => return crate::syntax::inert_infix_char(head),

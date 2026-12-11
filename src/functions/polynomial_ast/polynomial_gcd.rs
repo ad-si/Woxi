@@ -26,6 +26,15 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Rational functions: the gcd of the numerators over the lcm of the
+  // denominators, as for rational numbers (`PolynomialGCD[x/2, x/3]` is
+  // `x/6`): `PolynomialGCD[x^2/(x + 1), x/(x - 1)]` is `x/((-1 + x) (1 + x))`.
+  if modulus.is_none()
+    && let Some(result) = gcd_of_rational_functions(&polys)?
+  {
+    return Ok(result);
+  }
+
   // A radical coefficient (`Sqrt[5]`) is a generator of its own, as in
   // Wolfram without `Extension`: the gcd is taken with it as a variable,
   // which also keeps the Euclidean steps from swelling with nested
@@ -107,6 +116,48 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
+/// `PolynomialGCD` of arguments of which at least one has a denominator
+/// with a variable in it; `None` when every argument is a polynomial.
+fn gcd_of_rational_functions(
+  polys: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  if polys.iter().all(|poly| {
+    let (_, den) = super::together::extract_num_den(poly);
+    crate::functions::predicate_ast::is_numeric_q(&den)
+  }) {
+    return Ok(None);
+  }
+  // Each argument over a single denominator, so the numerators and
+  // denominators are polynomials.
+  let mut nums = Vec::with_capacity(polys.len());
+  let mut dens = Vec::with_capacity(polys.len());
+  for poly in polys {
+    let combined = super::together::together_expr(poly);
+    crate::evaluator::check_limits()?;
+    let (num, den) = super::together::extract_num_den(&combined);
+    nums.push(num);
+    dens.push(den);
+  }
+  let gcd = polynomial_gcd_ast(&nums)?;
+  let lcm = if dens.len() == 1 {
+    dens.pop().expect("one denominator")
+  } else {
+    super::gf_factor::polynomial_lcm_ast(&dens)?
+  };
+  crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+    name: "Times".to_string(),
+    args: vec![
+      gcd,
+      Expr::FunctionCall {
+        name: "Power".to_string(),
+        args: vec![lcm, Expr::Integer(-1)].into(),
+      },
+    ]
+    .into(),
+  })
+  .map(Some)
 }
 
 /// Extract `Modulus -> n` (n > 1) from an option argument, in either the
