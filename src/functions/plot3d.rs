@@ -32212,6 +32212,115 @@ fn part_of(body: &Expr, index: i128) -> Expr {
 }
 
 /// Evaluate a parametric triple {fx(u,v), fy(u,v), fz(u,v)} at given u, v values.
+/// Largest ratio of a grid cell edge's sagitta (how far the surface at the
+/// edge's midpoint lies from the chord's midpoint) to its chord that a
+/// refined grid leaves: about the bend of 20 samples per full turn of a
+/// circle, the density of the automatic grid.
+const PARAMETRIC_MAX_BEND: f64 = 0.04;
+
+/// The largest bend (sagitta over chord, see [`PARAMETRIC_MAX_BEND`]) of
+/// the cell edges along `u` and along `v` of a `cells_u` × `cells_v` grid
+/// over the parameter domain. `sample` gives the point of every surface at
+/// `(u, v)`; `v_bounds` the `v` interval at `u`. Edges too short to bend
+/// visibly (a pole where the surface pinches to a point) are skipped.
+fn grid_bends(
+  sample: &dyn Fn(f64, f64) -> Vec<Option<(f64, f64, f64)>>,
+  (u_min, u_max): (f64, f64),
+  v_bounds: &dyn Fn(f64) -> (f64, f64),
+  (cells_u, cells_v): (usize, usize),
+) -> (f64, f64) {
+  type P = Option<(f64, f64, f64)>;
+  let u_at = |i: f64| u_min + i * (u_max - u_min) / cells_u as f64;
+  // The samples at the half-integer grid position `(i/2, j/2)`.
+  let at = |hi: usize, hj: usize| -> Vec<P> {
+    let u = u_at(hi as f64 / 2.0);
+    let (lo, up) = v_bounds(u);
+    if !(lo.is_finite() && up.is_finite()) {
+      return Vec::new();
+    }
+    sample(u, lo + (hj as f64 / 2.0) * (up - lo) / cells_v as f64)
+  };
+  let nodes: Vec<Vec<Vec<P>>> = (0..=cells_u)
+    .map(|i| (0..=cells_v).map(|j| at(2 * i, 2 * j)).collect())
+    .collect();
+  let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+  for p in nodes.iter().flatten().flatten().flatten() {
+    for (k, c) in [p.0, p.1, p.2].into_iter().enumerate() {
+      lo[k] = lo[k].min(c);
+      hi[k] = hi[k].max(c);
+    }
+  }
+  let diagonal = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
+  if !diagonal.is_finite() || diagonal <= 0.0 {
+    return (0.0, 0.0);
+  }
+  let bend = |a: &[P], m: &[P], b: &[P]| -> f64 {
+    let mut worst = 0.0_f64;
+    for ((a, m), b) in a.iter().zip(m).zip(b) {
+      let (Some(a), Some(m), Some(b)) = (a, m, b) else {
+        continue;
+      };
+      let chord =
+        ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2) + (b.2 - a.2).powi(2))
+          .sqrt();
+      if chord < 1e-3 * diagonal {
+        continue;
+      }
+      let (cx, cy, cz) = (
+        f64::midpoint(a.0, b.0),
+        f64::midpoint(a.1, b.1),
+        f64::midpoint(a.2, b.2),
+      );
+      let sagitta =
+        ((m.0 - cx).powi(2) + (m.1 - cy).powi(2) + (m.2 - cz).powi(2)).sqrt();
+      worst = worst.max(sagitta / chord);
+    }
+    worst
+  };
+  let mut bend_u = 0.0_f64;
+  let mut bend_v = 0.0_f64;
+  for i in 0..=cells_u {
+    for j in 0..=cells_v {
+      if i < cells_u {
+        let mid = at(2 * i + 1, 2 * j);
+        bend_u = bend_u.max(bend(&nodes[i][j], &mid, &nodes[i + 1][j]));
+      }
+      if j < cells_v {
+        let mid = at(2 * i, 2 * j + 1);
+        bend_v = bend_v.max(bend(&nodes[i][j], &mid, &nodes[i][j + 1]));
+      }
+    }
+  }
+  (bend_u, bend_v)
+}
+
+/// The grid `cells` doubled in each direction whose cell edges still bend
+/// by more than [`PARAMETRIC_MAX_BEND`], until none does or the direction
+/// reaches its `cap` (see [`grid_bends`] for the arguments).
+fn bend_refined_cells(
+  sample: &dyn Fn(f64, f64) -> Vec<Option<(f64, f64, f64)>>,
+  u_range: (f64, f64),
+  v_bounds: &dyn Fn(f64) -> (f64, f64),
+  (mut cells_u, mut cells_v): (usize, usize),
+  (cap_u, cap_v): (usize, usize),
+) -> (usize, usize) {
+  loop {
+    let (bend_u, bend_v) =
+      grid_bends(sample, u_range, v_bounds, (cells_u, cells_v));
+    let refine_u = bend_u > PARAMETRIC_MAX_BEND && cells_u < cap_u;
+    let refine_v = bend_v > PARAMETRIC_MAX_BEND && cells_v < cap_v;
+    if !refine_u && !refine_v {
+      return (cells_u, cells_v);
+    }
+    if refine_u {
+      cells_u = (cells_u * 2).min(cap_u);
+    }
+    if refine_v {
+      cells_v = (cells_v * 2).min(cap_v);
+    }
+  }
+}
+
 fn evaluate_parametric_at_uv(
   fx: &crate::functions::plot::PlotBody2,
   fy: &crate::functions::plot::PlotBody2,
@@ -33280,32 +33389,72 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (None, None) => auto,
     }
   };
-  let grid_u = recursion_grid(plot_points, auto_grid(u_max - u_min));
-  let u_step = (u_max - u_min) / grid_u as f64;
+  let auto_u = auto_grid(u_max - u_min);
+  let mut grid_u = recursion_grid(plot_points, auto_u);
   // The `v` range may depend on `u` (`{v, 0, h - Sin[u]}`), so each grid
   // column `i` gets its own `(lo, hi)`; a column whose bounds do not
   // evaluate to numbers stays empty.
-  let v_ranges: Vec<(f64, f64)> = (0..=grid_u)
-    .map(|i| {
-      let uval = u_min + i as f64 * u_step;
-      let bound = |e: &Expr| {
-        let sub = substitute_var(e, &uvar, &Expr::Real(uval));
-        evaluate_expr_to_expr(&sub)
-          .ok()
-          .and_then(|r| try_eval_to_f64(&r))
-          .unwrap_or(f64::NAN)
-      };
-      (bound(&v_lo_expr), bound(&v_hi_expr))
-    })
-    .collect();
-  let grid_v = recursion_grid(plot_points_v.or(plot_points), {
+  let v_bounds_at = |uval: f64| {
+    let bound = |e: &Expr| {
+      let sub = substitute_var(e, &uvar, &Expr::Real(uval));
+      evaluate_expr_to_expr(&sub)
+        .ok()
+        .and_then(|r| try_eval_to_f64(&r))
+        .unwrap_or(f64::NAN)
+    };
+    (bound(&v_lo_expr), bound(&v_hi_expr))
+  };
+  let v_ranges_for = |grid_u: usize| -> Vec<(f64, f64)> {
+    let u_step = (u_max - u_min) / grid_u as f64;
+    (0..=grid_u)
+      .map(|i| v_bounds_at(u_min + i as f64 * u_step))
+      .collect()
+  };
+  let mut v_ranges = v_ranges_for(grid_u);
+  let auto_v = {
     let span = v_ranges
       .iter()
       .filter(|(lo, hi)| lo.is_finite() && hi.is_finite())
       .map(|(lo, hi)| hi - lo)
       .fold(0.0_f64, f64::max);
     auto_grid(span)
-  });
+  };
+  let mut grid_v = recursion_grid(plot_points_v.or(plot_points), auto_v);
+  // An explicit `PlotPoints` is only the initial grid: with the default
+  // `MaxRecursion`, Wolfram's sampler keeps subdividing the cells that
+  // still bend, so a surface swept several times around (a helicoid over
+  // a long span) does not come out as a few coarse facets folding over
+  // each other. Woxi refines uniformly, in each direction that still
+  // bends, up to the automatic grid.
+  if plot_points.is_some() && max_recursion.is_none() {
+    let bodies: Vec<_> = surfaces
+      .iter()
+      .map(|s| {
+        (
+          crate::functions::plot::PlotBody2::new(&s.fx, &uvar, &vvar),
+          crate::functions::plot::PlotBody2::new(&s.fy, &uvar, &vvar),
+          crate::functions::plot::PlotBody2::new(&s.fz, &uvar, &vvar),
+        )
+      })
+      .collect();
+    let refined = bend_refined_cells(
+      &|u, v| {
+        bodies
+          .iter()
+          .map(|(fx, fy, fz)| evaluate_parametric_at_uv(fx, fy, fz, u, v))
+          .collect()
+      },
+      (u_min, u_max),
+      &v_bounds_at,
+      (grid_u, grid_v),
+      (auto_u.max(grid_u), auto_v.max(grid_v)),
+    );
+    if refined.0 != grid_u {
+      v_ranges = v_ranges_for(refined.0);
+    }
+    (grid_u, grid_v) = refined;
+  }
+  let u_step = (u_max - u_min) / grid_u as f64;
   let v_step_at = |i: usize| (v_ranges[i].1 - v_ranges[i].0) / grid_v as f64;
   let (v_min, v_max) = v_ranges
     .iter()
