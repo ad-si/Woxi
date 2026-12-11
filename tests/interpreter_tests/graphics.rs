@@ -56660,6 +56660,32 @@ mod contour_plot_3d {
     );
   }
 
+  // The plot frames the whole box it was drawn over, so its graphics
+  // records that box as `PlotRange` (with the automatic padding): a `Show`
+  // of a surface filling only part of the box used to re-frame the scene
+  // to the surface alone, drawing it far larger than the plot does.
+  #[test]
+  fn show_keeps_the_box_of_the_variable_ranges() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ContourPlot3D[x^3 + y^2 + z^2 == 0, {x, -1, 1}, {y, -2, 1}, \
+         {z, -1, 3}, Boxed -> False, Axes -> False, Mesh -> None]; \
+         ext[s_] := With[{p = Partition[ToExpression /@ StringCases[ \
+           StringJoin[StringCases[s, \"points=\\\"\" ~~ \
+             q : Except[\"\\\"\"] .. ~~ \"\\\"\" :> q <> \" \"]], \
+           NumberString], 2]}, \
+           Round[{MinMax[p[[All, 1]]], MinMax[p[[All, 2]]]}]]; \
+         {Options[g, {PlotRange, PlotRangePadding}], \
+          ext[ExportString[Show[g], \"SVG\"]] == \
+            ext[ExportString[g, \"SVG\"]]}"
+      )
+      .unwrap(),
+      "{{PlotRange -> {{-1., 1.}, {-2., 1.}, {-1., 3.}}, \
+       PlotRangePadding -> Scaled[0.02]}, True}"
+    );
+  }
+
   // The `ColorFunction` colors stay with the primitives, so `Show` draws
   // the surface in them, and the option itself is not passed on.
   #[test]
