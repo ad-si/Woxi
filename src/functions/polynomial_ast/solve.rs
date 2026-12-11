@@ -1572,6 +1572,9 @@ fn sort_nsolve_solutions(expr: Expr) -> Expr {
     }
     None
   };
+  if let Some(ordered) = order_two_point_system(&items_vec) {
+    return Expr::List(ordered.into());
+  }
   if !items_vec.is_empty() && items_vec.iter().all(|it| multi_key(it).is_some())
   {
     items_vec.sort_by(|a, b| {
@@ -1583,6 +1586,80 @@ fn sort_nsolve_solutions(expr: Expr) -> Expr {
     });
   }
   Expr::List(items_vec.into())
+}
+
+/// Two real solutions of a multi-variable system, ordered the way
+/// wolframscript's eigenvalue-based polynomial-system solver lists them.
+/// The system is eliminated to a monic quadratic `v^2 + b v + c` in the
+/// canonically last unknown `v`, whose roots are the eigenvalues of its
+/// companion matrix `{{0, -c}, {1, -b}}`; the standard 2×2 real Schur step
+/// lists them as
+/// - the nonzero root first when `c == 0` (the matrix is triangular and
+///   its diagonal is swapped), so a circle through the origin meeting
+///   another one there lists the other intersection first;
+/// - otherwise the larger root first when `b >= 0` (the roots sum to
+///   zero or less) and the smaller one first when `b < 0`.
+///
+/// This matches `{x, y, ss}` systems in both directions (`x == 1 + ss &&
+/// y == 2 ss && x^2 + y^2 == 3.` lists the larger `y` first, while one
+/// whose `y` roots sum to a positive number lists the smaller first).
+/// Solutions sharing that unknown's value (a pinned `y == c`) are left to
+/// the general rules.
+fn order_two_point_system(items: &[Expr]) -> Option<Vec<Expr>> {
+  let [first, second] = items else {
+    return None;
+  };
+  let (Expr::List(rules_a), Expr::List(rules_b)) = (first, second) else {
+    return None;
+  };
+  if rules_a.len() < 2 || rules_a.len() != rules_b.len() {
+    return None;
+  }
+  let var_of = |r: &Expr| match r {
+    Expr::Rule { pattern, .. } => Some(pattern.as_ref().clone()),
+    _ => None,
+  };
+  let last_var = rules_a
+    .iter()
+    .map(var_of)
+    .collect::<Option<Vec<_>>>()?
+    .into_iter()
+    .filter(|v| matches!(v, Expr::Identifier(_)))
+    .max_by(crate::functions::list_helpers_ast::sorting::canonical_cmp)?;
+  let value_at = |rules: &[Expr]| -> Option<f64> {
+    rules.iter().find_map(|r| match r {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if crate::evaluator::pattern_matching::expr_equal(
+        pattern, &last_var,
+      ) =>
+      {
+        match replacement.as_ref() {
+          Expr::Real(v) => Some(*v),
+          Expr::Integer(n) => Some(*n as f64),
+          _ => None,
+        }
+      }
+      _ => None,
+    })
+  };
+  let (r1, r2) = (value_at(rules_a)?, value_at(rules_b)?);
+  if r1 == r2 || !r1.is_finite() || !r2.is_finite() {
+    return None;
+  }
+  let first_is_a = if r1 == 0.0 || r2 == 0.0 {
+    r2 == 0.0
+  } else if r1 + r2 <= 0.0 {
+    r1 > r2
+  } else {
+    r1 < r2
+  };
+  Some(if first_is_a {
+    vec![first.clone(), second.clone()]
+  } else {
+    vec![second.clone(), first.clone()]
+  })
 }
 
 /// The radicals `base^(1/q)` that `expr` is built from — one for every
