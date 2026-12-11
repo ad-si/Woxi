@@ -81903,6 +81903,50 @@ mod generalized_bar_chart {
     );
   }
 
+  /// TraditionalForm writes the step functions `UnitStep` and
+  /// `HeavisideTheta` as `θ(…)` and `DiracDelta` as `δ(…)`, for any
+  /// arguments and inside larger expressions.
+  #[test]
+  fn traditional_form_step_and_delta_functions_use_greek_letters() {
+    for (code, letter) in [
+      ("UnitStep[x]", "\u{03B8}"),
+      ("HeavisideTheta[x]", "\u{03B8}"),
+      ("DiracDelta[x]", "\u{03B4}"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToBoxes[TraditionalForm[{code}]]")).unwrap(),
+        format!(
+          "TagBox[FormBox[RowBox[{{{letter}, (, x, )}}], TraditionalForm], \
+           TraditionalForm, Editable -> True]"
+        )
+      );
+    }
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[UnitStep[x, y]]]").unwrap(),
+      "TagBox[FormBox[RowBox[{\u{03B8}, (, RowBox[{x, ,, y}], )}], \
+       TraditionalForm], TraditionalForm, Editable -> True]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[t UnitStep[t]]]").unwrap(),
+      "TagBox[FormBox[RowBox[{t,  , RowBox[{\u{03B8}, (, t, )}]}], \
+       TraditionalForm], TraditionalForm, Editable -> True]"
+    );
+  }
+
+  /// A Greek letter applied in round brackets inside TraditionalForm boxes
+  /// stays a call of that letter: `θ(t)` is `θ[t]`, not a step function.
+  #[test]
+  fn traditional_form_theta_applied_reads_back_as_theta() {
+    assert_eq!(
+      interpret(
+        "ToExpression[\"\\!\\(\\*FormBox[RowBox[{\\\"\u{03B8}\\\", \
+         \\\"(\\\", \\\"t\\\", \\\")\\\"}], TraditionalForm]\\)\"]"
+      )
+      .unwrap(),
+      "\u{03B8}[t]"
+    );
+  }
+
   /// A plot label holding `TraditionalForm[PrimePi[n]]` shows `π(n)`,
   /// not the head name with square brackets.
   #[test]

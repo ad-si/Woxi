@@ -483,7 +483,10 @@ Woxi: `RowBox[{"(", GridBox[{{n}, {k}}], ")"}]`), the hypergeometric family
 `SubscriptBox["", p]`/`SubscriptBox["F", q]` row with `;`-separated
 parameters, and `F̃` with a combining tilde for the regularized ones) and `Grad`/`Div`/`Curl`/`Laplacian` with a coordinate list (WL:
 `TemplateBox[{f, {x, y}}, "Grad", SyntaxForm -> Del]`, Woxi: a
-`SubscriptBox["∇", {x, y}]` row). The pictures agree.
+`SubscriptBox["∇", {x, y}]` row), and the step and delta functions (WL:
+`TemplateBox[{x}, "HeavisideThetaSeq"]` and `{x}, "DiracDeltaSeq"`, and
+`UnitStep[x]` is drawn as `θ(x)` too, Woxi: the rows `θ(x)` and `δ(x)`).
+The pictures agree.
 
 ### TraditionalForm of a held product cannot see the source's parentheses
 

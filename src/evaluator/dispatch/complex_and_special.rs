@@ -6595,11 +6595,22 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("AiryBi", "Bi"),
 ];
 
+/// Functions TraditionalForm writes under a Greek letter through a FrontEnd
+/// template (`TemplateBox[{x}, "HeavisideThetaSeq"]` shows as θ(x)). Unlike
+/// [`TF_FUNCTION_NAMES`], these letters do not read back as the function:
+/// `θ(t)` typed in a notebook is a function `θ` of `t`, not a step.
+const TF_TEMPLATE_FUNCTION_NAMES: &[(&str, &str)] = &[
+  ("HeavisideTheta", "\u{03B8}"), // θ
+  ("UnitStep", "\u{03B8}"),       // θ
+  ("DiracDelta", "\u{03B4}"),     // δ
+];
+
 /// TraditionalForm display name for a well-known function (lowercase roman),
 /// or `None` if the head should be shown verbatim.
 pub(crate) fn tf_known_func(name: &str) -> Option<&'static str> {
   TF_FUNCTION_NAMES
     .iter()
+    .chain(TF_TEMPLATE_FUNCTION_NAMES)
     .find(|(function, _)| *function == name)
     .map(|(_, display)| *display)
 }
