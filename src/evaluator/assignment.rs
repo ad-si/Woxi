@@ -4082,6 +4082,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
           } else {
             crate::epoch::current_epoch()
           },
+          &rhs_value,
         );
       }
     } else {
@@ -4549,6 +4550,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
             } else {
               crate::epoch::current_epoch()
             },
+            &rhs_value,
           );
         }
         return Ok(rhs_value);

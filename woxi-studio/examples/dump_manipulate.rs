@@ -366,22 +366,22 @@ fn main() {
         // Like the widget's own re-evaluation, the Initialization is not
         // run again: it already ran once (with the control names it uses as
         // pattern variables left unbound) when the state was built.
+        // Laid out in the `ContentSize` area (or at the width of the text
+        // pane it is) with the bindings still in place, as the Studio does:
+        // re-flowing re-evaluates the output, whose `Dynamic[…]`s read them.
         let render = woxi::with_scoped_globals(&bindings, || {
-          woxi::interpret_with_stdout(&state.display_code(&state.body))
-        });
-        // Lay the output out in the `ContentSize` area (or at the width of
-        // the text pane it is), as the Studio does.
-        let render = render.map(|res| {
-          manipulate::text_pane_width(&res)
-            .or(state.content_width)
-            .and_then(|w| manipulate::flow_to_content_width(&res, w))
-            .unwrap_or(res)
-        });
-        let render = render.map(|res| {
-          state
-            .content_height
-            .and_then(|h| manipulate::fit_to_content_height(&res, h))
-            .unwrap_or(res)
+          woxi::interpret_with_stdout(&state.display_code(&state.body)).map(
+            |res| {
+              let res = manipulate::text_pane_width(&res)
+                .or(state.content_width)
+                .and_then(|w| manipulate::flow_to_content_width(&res, w))
+                .unwrap_or(res);
+              state
+                .content_height
+                .and_then(|h| manipulate::fit_to_content_height(&res, h))
+                .unwrap_or(res)
+            },
+          )
         });
         if let Ok(res) = render
           && let Some(svg) = res.graphics
