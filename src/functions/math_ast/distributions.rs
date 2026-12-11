@@ -4489,6 +4489,45 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let dist_spec = &args[1];
   let unevaluated = || Ok(unevaluated("Expectation", args));
 
+  // E[f | cond] = E[f Boole[cond]] / P[cond].
+  if let Expr::FunctionCall { name, args: cargs } = expr
+    && name == "Conditioned"
+    && cargs.len() == 2
+  {
+    let weighted = eval(&call(
+      "Expectation",
+      vec![
+        times2(cargs[0].clone(), call1("Boole", cargs[1].clone())),
+        dist_spec.clone(),
+      ],
+    ))?;
+    let probability = eval(&call(
+      "Probability",
+      vec![cargs[1].clone(), dist_spec.clone()],
+    ))?;
+    if expr_contains_head(&weighted, "Expectation")
+      || expr_contains_head(&probability, "Probability")
+    {
+      return unevaluated();
+    }
+    return eval(&div2(weighted, probability));
+  }
+
+  // Independent random variables, each with its own distribution: the
+  // expectation over one after another.
+  if let Expr::List(specs) = dist_spec
+    && !specs.is_empty()
+  {
+    let mut result = expr.clone();
+    for spec in specs {
+      result = eval(&call("Expectation", vec![result, spec.clone()]))?;
+      if expr_contains_head(&result, "Expectation") {
+        return unevaluated();
+      }
+    }
+    return Ok(result);
+  }
+
   // Parse Distributed[vars, dist] — vars may be a single Identifier or a List
   // (for multivariate distributions such as ProbabilityDistribution[..., {x,…}, {y,…}]).
   let (vars, dist) = match dist_spec {
@@ -4697,6 +4736,16 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let prob = call("Probability", vec![bargs[0].clone(), dist_spec.clone()]);
     return crate::evaluator::evaluate_expr_to_expr(&prob);
+  }
+
+  // An indicator or piecewise integrand: integrate (or sum) it against the
+  // density exactly, rather than by quadrature.
+  if (expr_contains_head(expr, "Boole")
+    || expr_contains_head(expr, "Piecewise"))
+    && let Some(result) =
+      indicator_expectation(expr, &var_name, dist, dist_name, dargs)
+  {
+    return Ok(result);
   }
 
   // Try exact symbolic integration E[g(x)] = ∫ g(x) f(x) dx over the support
@@ -5090,6 +5139,25 @@ fn n_probability_by_integration(
 
 /// Numerical wrapper for `Expectation` — returns `N[Expectation[…]]`.
 pub fn n_expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The second argument names the random variables and their
+  // distributions: anything else is invalid input.
+  fn distributed(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => !items.is_empty() && items.iter().all(distributed),
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Distributed" if args.len() == 2 => matches!(&args[1],
+          Expr::FunctionCall { name, .. }
+            if name.ends_with("Distribution") || name.ends_with("Process")),
+        "Conditioned" => args.len() == 2 && distributed(&args[1]),
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+  if args.len() == 2 && !distributed(&args[1]) {
+    crate::emit_message("NExpectation::input: Invalid input.");
+    return Ok(unevaluated("NExpectation", args));
+  }
   let exp = expectation_ast(args)?;
   if matches!(&exp, Expr::FunctionCall { name, .. } if name == "Expectation") {
     return Ok(unevaluated("NExpectation", args));
@@ -20053,4 +20121,165 @@ fn fisher_z_mean_variance(dargs: &[Expr]) -> Option<(Expr, Expr)> {
     raw2,
   );
   Some((eval(&mean).ok()?, eval(&var).ok()?))
+}
+
+/// E[g(x)] for an integrand built from `Boole` or `Piecewise`: the sum of
+/// `g PDF` over the support of a discrete distribution, or its integral over
+/// the real line for a continuous one; `None` if that does not evaluate.
+fn indicator_expectation(
+  expr: &Expr,
+  var: &str,
+  dist: &Expr,
+  dist_name: &str,
+  dargs: &[Expr],
+) -> Option<Expr> {
+  let x = id_expr(var);
+  let density = eval(&call("PDF", vec![dist.clone(), x.clone()])).ok()?;
+  if expr_contains_head(&density, "PDF") {
+    return None;
+  }
+  if let Some((lo, _)) = discrete_support(dist_name, dargs)
+    && let Some(result) = discrete_indicator_expectation(expr, var, dist, lo)
+  {
+    return Some(result);
+  }
+  let summand = times2(expr.clone(), density);
+  let result = if let Some((lo, hi)) = discrete_support(dist_name, dargs) {
+    let hi = hi.map_or(id_expr("Infinity"), int);
+    eval(&call(
+      "Sum",
+      vec![summand, Expr::List(vec![x, int(lo), hi].into())],
+    ))
+    .ok()?
+  } else if CONTINUOUS_DISTRIBUTIONS.contains(&dist_name) {
+    eval(&call(
+      "Integrate",
+      vec![
+        summand,
+        Expr::List(
+          vec![x, neg(id_expr("Infinity")), id_expr("Infinity")].into(),
+        ),
+      ],
+    ))
+    .ok()?
+  } else {
+    return None;
+  };
+  if expr_contains_head(&result, "Integrate")
+    || expr_contains_head(&result, "Sum")
+  {
+    return None;
+  }
+  Some(result)
+}
+
+/// Univariate distributions with a density on the real line.
+const CONTINUOUS_DISTRIBUTIONS: &[&str] = &[
+  "ArcSinDistribution",
+  "BetaDistribution",
+  "CauchyDistribution",
+  "ChiDistribution",
+  "ChiSquareDistribution",
+  "ErlangDistribution",
+  "ExponentialDistribution",
+  "ExtremeValueDistribution",
+  "FRatioDistribution",
+  "FrechetDistribution",
+  "GammaDistribution",
+  "GumbelDistribution",
+  "HalfNormalDistribution",
+  "InverseGammaDistribution",
+  "InverseGaussianDistribution",
+  "LaplaceDistribution",
+  "LevyDistribution",
+  "LogNormalDistribution",
+  "LogisticDistribution",
+  "MaxwellDistribution",
+  "NakagamiDistribution",
+  "NormalDistribution",
+  "ParetoDistribution",
+  "RayleighDistribution",
+  "StudentTDistribution",
+  "TriangularDistribution",
+  "UniformDistribution",
+  "WeibullDistribution",
+];
+
+/// E[g Boole[c]] over a discrete distribution whose support starts at `lo`,
+/// when `c` compares the variable with constants: past its last cut the
+/// condition no longer changes, so only finitely many support points differ
+/// from E[g] (or, if the condition fails there, contribute at all).
+fn discrete_indicator_expectation(
+  expr: &Expr,
+  var: &str,
+  dist: &Expr,
+  lo: i128,
+) -> Option<Expr> {
+  let factors: Vec<Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let is_indicator = |f: &Expr| {
+    matches!(f, Expr::FunctionCall { name, args }
+      if name == "Boole" && args.len() == 1)
+  };
+  let (indicators, rest): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(is_indicator);
+  let [Expr::FunctionCall { args: cond, .. }] = indicators.as_slice() else {
+    return None;
+  };
+  let cond = &cond[0];
+  let mut cuts = Vec::new();
+  if !crate::functions::calculus_ast::piecewise_condition_cuts(
+    cond, var, &mut cuts,
+  ) {
+    return None;
+  }
+  let mut last = lo;
+  for c in &cuts {
+    let v = crate::functions::math_ast::try_eval_to_f64(c)?;
+    if !v.is_finite() {
+      return None;
+    }
+    last = last.max(v.ceil() as i128 + 1);
+  }
+  let g = match rest.len() {
+    0 => int(1),
+    1 => rest[0].clone(),
+    _ => times(rest),
+  };
+  let holds_at = |k: i128| -> Option<bool> {
+    match &eval(&crate::syntax::substitute_variable(cond, var, &int(k))).ok()? {
+      Expr::Identifier(t) if t == "True" => Some(true),
+      Expr::Identifier(f) if f == "False" => Some(false),
+      _ => None,
+    }
+  };
+  let tail_holds = holds_at(last + 1)?;
+  // The support points up to `last` where the condition differs from the
+  // tail, weighted by g and the mass there.
+  let mut terms: Vec<Expr> = Vec::new();
+  for k in lo..=last {
+    if holds_at(k)? != tail_holds {
+      let point =
+        |e: &Expr| crate::syntax::substitute_variable(e, var, &int(k));
+      let mass = call("PDF", vec![dist.clone(), int(k)]);
+      terms.push(times2(point(&g), mass));
+    }
+  }
+  let finite = eval(&call("Plus", terms)).ok()?;
+  let result = if tail_holds {
+    let whole = eval(&call(
+      "Expectation",
+      vec![g, call("Distributed", vec![id_expr(var), dist.clone()])],
+    ))
+    .ok()?;
+    if expr_contains_head(&whole, "Expectation") {
+      return None;
+    }
+    eval(&minus2(whole, finite)).ok()?
+  } else {
+    finite
+  };
+  eval(&call1("Together", result)).ok()
 }

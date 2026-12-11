@@ -2416,7 +2416,20 @@ pub fn wigner_d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if args.len() == 2 {
-    // WignerD[{j, m1, m2}, theta]
+    // WignerD[{j, m1, m2}, theta]: an exact angle gives the closed form.
+    if !crate::functions::math_ast::numeric_utils::contains_inexact_real(
+      &args[0],
+    ) && !crate::functions::math_ast::numeric_utils::contains_inexact_real(
+      &args[1],
+    ) {
+      let zero = Expr::Integer(0);
+      if let Some(result) =
+        wigner_d_symbolic(j_val, m1_val, m2_val, &zero, &args[1], &zero)
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&result);
+      }
+      return Ok(unevaluated("WignerD", args));
+    }
     let Some(theta) = try_eval_to_f64(&args[1]) else {
       // Check if at least one is Real
       if !matches!(&args[1], Expr::Real(_)) {
@@ -2489,8 +2502,9 @@ fn wigner_d_symbolic(
   if (j2 - m1_2) % 2 != 0 || (j2 - m2_2) % 2 != 0 {
     return None;
   }
+  // |m| > j has no element: wolframscript leaves the call unevaluated.
   if m1_2.abs() > j2 || m2_2.abs() > j2 {
-    return Some(Expr::Integer(0));
+    return None;
   }
   let d = wigner_d_small_symbolic(j2, m1_2, m2_2, theta);
   // Build E^(I*m1*phi) * E^(I*m2*psi).
@@ -2513,99 +2527,73 @@ fn wigner_d_symbolic(
   Some(times(vec![e1, d, e2]))
 }
 
-/// Symbolic small d-matrix d^j_{m1,m2}(theta). `j2 = 2j`, `m1_2 = 2*m1`,
-/// `m2_2 = 2*m2` (so all integers).
+/// Symbolic small d-matrix d^j_{m1,m2}(theta) in the Jacobi form
+/// wolframscript gives: `±Sqrt[Binomial[2j-k, k+a]/Binomial[k+b, b]]
+/// Sin[theta/2]^a Cos[theta/2]^b JacobiP[k, a, b, Cos[theta]]`, with
+/// `k` the least of j ± m1, j ± m2, `a = |m1 - m2|` and `b = 2j - 2k - a`.
+/// `j2 = 2j`, `m1_2 = 2*m1` and `m2_2 = 2*m2` are integers.
 fn wigner_d_small_symbolic(
   j2: i64,
   m1_2: i64,
   m2_2: i64,
   theta: &Expr,
 ) -> Expr {
-  let jpm1 = i64::midpoint(j2, m1_2);
-  let jmm1 = (j2 - m1_2) / 2;
-  let jpm2 = i64::midpoint(j2, m2_2);
-  let jmm2 = (j2 - m2_2) / 2;
-  let m1mm2 = (m1_2 - m2_2) / 2;
-
-  let s_min = 0i64.max(m1mm2);
-  let s_max = jpm1.min(jmm2);
-  if s_min > s_max {
-    return Expr::Integer(0);
+  let k = [j2 + m1_2, j2 - m1_2, j2 + m2_2, j2 - m2_2]
+    .into_iter()
+    .min()
+    .unwrap_or(0)
+    / 2;
+  let a = (m1_2 - m2_2).abs() / 2;
+  let b = j2 - 2 * k - a;
+  fn binomial(n: i64, r: i64) -> i128 {
+    (0..r).fold(1i128, |acc, i| acc * (n - i) as i128 / (i + 1) as i128)
   }
+  let num = binomial(j2 - k, k + a);
+  let den = binomial(k + b, b);
+  // The sign follows the convention of the numeric element: compare the
+  // unsigned form with it at a generic angle.
+  let jacobi_at = |x: f64| -> f64 {
+    (0..=k)
+      .map(|s| {
+        binomial(k + a, k - s) as f64
+          * binomial(k + b, s) as f64
+          * ((x - 1.0) / 2.0).powi(s as i32)
+          * f64::midpoint(x, 1.0).powi((k - s) as i32)
+      })
+      .sum()
+  };
+  let t = 1.1f64;
+  let unsigned = (num as f64 / den as f64).sqrt()
+    * (t / 2.0).sin().powi(a as i32)
+    * (t / 2.0).cos().powi(b as i32)
+    * jacobi_at(t.cos());
+  let reference =
+    wigner_d_small(j2 as f64 / 2.0, m1_2 as f64 / 2.0, m2_2 as f64 / 2.0, t);
+  let sign = if unsigned * reference < 0.0 { -1 } else { 1 };
 
-  // Helper: factorial as i128.
-  fn fact(n: i64) -> i128 {
-    let mut r: i128 = 1;
-    for k in 2..=n {
-      r *= k as i128;
-    }
-    r
-  }
-  // Prefactor: Sqrt[(j+m1)!(j-m1)!(j+m2)!(j-m2)!].
-  let pref_under = fact(jpm1) * fact(jmm1) * fact(jpm2) * fact(jmm2);
-  let prefactor = call1("Sqrt", Expr::Integer(pref_under));
-
-  // Build half-angle expressions Cos[theta/2], Sin[theta/2].
   let half_theta = times(vec![
     call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
     theta.clone(),
   ]);
-  let cos_ht = call1("Cos", half_theta.clone());
-  let sin_ht = call1("Sin", half_theta);
-
-  // Build the sum.
-  let mut terms: Vec<Expr> = Vec::new();
-  for s in s_min..=s_max {
-    let cos_exp = j2 + m1_2 - m2_2; // (2j+m1-m2-2s) but in 2x form
-    let cos_pow = (2 * j2 + 2 * m1_2 - 2 * m2_2 - 4 * s) / 2; // not quite
-    // Actually exponents are integers when j ± m_i are integers:
-    //   cos_power = 2j + m1 - m2 - 2s = j2 + m1_2/1 - m2_2/1 - 2s
-    //   Wait, 2j + m1 - m2 = j2 + m1_2/2*... no.
-    // Re-derive: cos_power = 2j + m1 - m2 - 2s. With m_i = m_i_2 / 2,
-    //   cos_power = j2 + (m1_2 - m2_2)/2 - 2s = j2 + m1mm2 - 2s.
-    let _ = (cos_exp, cos_pow); // unused, recompute below
-    let cos_power = j2 + m1mm2 - 2 * s;
-    // sin_power = m2 - m1 + 2s = -m1mm2 + 2s.
-    let sin_power = -m1mm2 + 2 * s;
-    if cos_power < 0 || sin_power < 0 {
-      // Should not happen for valid s in range.
-      continue;
-    }
-    let sign_exp = m1mm2 + s;
-    let sign: i128 = if sign_exp.rem_euclid(2) == 0 { 1 } else { -1 };
-    let denom = fact(jpm1 - s) * fact(s) * fact(s - m1mm2) * fact(jmm2 - s);
-
-    let cos_term = if cos_power == 0 {
-      Expr::Integer(1)
-    } else if cos_power == 1 {
-      cos_ht.clone()
-    } else {
-      pow(cos_ht.clone(), Expr::Integer(cos_power as i128))
-    };
-    let sin_term = if sin_power == 0 {
-      Expr::Integer(1)
-    } else if sin_power == 1 {
-      sin_ht.clone()
-    } else {
-      pow(sin_ht.clone(), Expr::Integer(sin_power as i128))
-    };
-    // coefficient = sign / denom (Rational).
-    let coeff = if denom == 1 {
-      Expr::Integer(sign)
-    } else {
-      call("Rational", vec![Expr::Integer(sign), Expr::Integer(denom)])
-    };
-    terms.push(times(vec![coeff, cos_term, sin_term]));
-  }
-
-  let sum = if terms.is_empty() {
-    Expr::Integer(0)
-  } else if terms.len() == 1 {
-    terms.into_iter().next().unwrap()
-  } else {
-    plus(terms)
-  };
-  times(vec![prefactor, sum])
+  let power = |base: Expr, e: i64| pow(base, Expr::Integer(e as i128));
+  times(vec![
+    Expr::Integer(sign),
+    call1(
+      "Sqrt",
+      call("Rational", vec![Expr::Integer(num), Expr::Integer(den)]),
+    ),
+    power(call1("Sin", half_theta.clone()), a),
+    power(call1("Cos", half_theta), b),
+    call(
+      "JacobiP",
+      vec![
+        Expr::Integer(k as i128),
+        Expr::Integer(a as i128),
+        Expr::Integer(b as i128),
+        call1("Cos", theta.clone()),
+      ],
+    ),
+  ])
 }
 
 /// Compute the Wigner (small) d-matrix element d^j_{m1,m2}(theta).
