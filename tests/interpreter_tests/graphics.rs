@@ -12073,6 +12073,33 @@ mod plot3d {
       }
     }
 
+    // A `ParametricPlot3D` surface ignored `AxesLabel` and always drew an
+    // unlabeled box. A styled label keeps its style, and a lone label
+    // names the x axis.
+    #[test]
+    fn parametric_plot3d_surface_draws_axes_labels() {
+      let svg = export_svg(
+        "ParametricPlot3D[{r Cos[t], r Sin[t], r^2 Sin[2 t]}, {r, 0, 1}, \
+         {t, 0, 2 Pi}, AxesLabel -> {Style[\"x\", Italic], \"depth\", \"U\"}]",
+      );
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">x</tspan></text>"),
+        "expected an italic x axis label: {svg}"
+      );
+      for label in ["depth", "U"] {
+        assert!(
+          svg.contains(&format!(">{label}</text>")),
+          "expected the {label:?} axis label in the SVG: {svg}"
+        );
+      }
+
+      let svg = export_svg(
+        "ParametricPlot3D[{u, v, u v}, {u, 0, 1}, {v, 0, 1}, \
+         AxesLabel -> \"first\"]",
+      );
+      assert!(svg.contains(">first</text>"), "{svg}");
+    }
+
     // A label with a newline is stacked as one line per tspan; it used to
     // be written into a single `<text>` with the raw newline, which SVG
     // collapses into a space.

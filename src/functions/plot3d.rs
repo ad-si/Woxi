@@ -32990,6 +32990,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // the arguments arrive rescaled to 0..1 like `ColorFunction`'s.
   let mut texture_fn: Option<Expr> = None;
   let mut texture_scaling = true;
+  let mut axes_labels: [Option<String>; 3] = [None, None, None];
 
   for opt in &args[3..] {
     if let Expr::Rule {
@@ -33205,6 +33206,11 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Expr::Identifier(s) if s == "True" => show_axes = true,
             _ => {}
           }
+        }
+        // The coordinate axes have no plot variable to stand for, so
+        // `Automatic` names none of them, as in `Graphics3D`.
+        Expr::Identifier(name) if name == "AxesLabel" => {
+          axes_labels = parse_axes_labels(replacement, None);
         }
         _ => {}
       }
@@ -34497,7 +34503,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     mesh_mode,
     show_axes,
     box_ratios,
-    &[None, None, None],
+    &axes_labels,
     !image_height_is_explicit(args),
     args,
   )?;
