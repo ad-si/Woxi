@@ -139,6 +139,10 @@ pub enum ControlState {
     /// multi-way selector's `1 -> Style["top", Blue]`) rendered here instead
     /// of only in `value_labels`' plain text.
     value_label_runs: Vec<Vec<LabelRun>>,
+    /// The hover text of each choice whose label is a `Tooltip[label,
+    /// tip]`, parallel to `values` (see
+    /// `ManipulateControl::Discrete::value_tooltips`).
+    value_tooltips: Vec<Option<String>>,
     current_index: usize,
     /// The true current value's InputForm, kept only while it matches none
     /// of `values` (mirrors `ManipulateControl::Discrete::initial_overflow`
@@ -877,6 +881,7 @@ type ResolvedChoices = (
     Vec<String>,
     Vec<Option<String>>,
     Vec<Vec<LabelRun>>,
+    Vec<Option<String>>,
   ),
 );
 
@@ -5178,12 +5183,15 @@ impl ManipulateState {
   /// what Wolfram shows when the current level falls off the end.
   fn apply_dynamic_values(&mut self, resolved: &[ResolvedChoices]) -> bool {
     let mut selection_moved = false;
-    for (name, (new_values, new_labels, new_svgs, new_runs)) in resolved {
+    for (name, (new_values, new_labels, new_svgs, new_runs, new_tooltips)) in
+      resolved
+    {
       let Some(ControlState::Discrete {
         values,
         value_labels,
         value_label_svgs,
         value_label_runs,
+        value_tooltips,
         current_index,
         ..
       }) = self.controls.iter_mut().find(
@@ -5204,6 +5212,7 @@ impl ManipulateState {
       if values == new_values
         && value_labels == new_labels
         && *value_label_runs == *new_runs
+        && value_tooltips == new_tooltips
         && value_label_svgs
           .iter()
           .map(|h| h.as_ref().map(svg::Handle::id))
@@ -5216,6 +5225,7 @@ impl ManipulateState {
       value_labels.clone_from(new_labels);
       *value_label_svgs = new_handles;
       value_label_runs.clone_from(new_runs);
+      value_tooltips.clone_from(new_tooltips);
       let kept = selected.and_then(|v| values.iter().position(|nv| *nv == v));
       *current_index = kept.unwrap_or_else(|| values.len().saturating_sub(1));
       selection_moved |= kept.is_none();
@@ -5354,6 +5364,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         value_labels,
         value_label_svgs,
         value_label_runs,
+        value_tooltips,
         initial_index,
         initial_overflow,
         popup,
@@ -5375,6 +5386,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
           .map(|s| s.as_ref().map(|svg| text_svg_handle(svg)))
           .collect(),
         value_label_runs: value_label_runs.clone(),
+        value_tooltips: value_tooltips.clone(),
         current_index: *initial_index,
         overflow: initial_overflow.clone(),
         popup: *popup,
