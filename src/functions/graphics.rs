@@ -60846,6 +60846,12 @@ pub struct ManipulateSpec {
   /// the line, with the row's other controls beside it rather than below.
   /// The first control of each such column does not appear here.
   pub column_stacked_controls: Vec<String>,
+  /// Controls that a `Grid` row of the panel places after cells holding
+  /// nothing (`{SpanFromAbove, Control[…]}`), with the number of such
+  /// leading cells: the control is drawn in that column of the grid, below
+  /// the controls the rows above hold there, instead of at the start of its
+  /// line. Only the first control of such a row is listed.
+  pub grid_column_offsets: Vec<(String, usize)>,
   /// The controls of each framed group of the control panel, in panel
   /// order: a `Column[{Control[…], …}, Frame -> True]` (or a `Grid` with
   /// that option, or a `Framed[…]` layout) draws one box around the
@@ -62387,6 +62393,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // Names of the controls stacked below another control by a
   // `Column[{Control[…], Control[…]}]` item of such a row.
   let mut column_stacked_controls: Vec<String> = Vec::new();
+  // Controls a `Grid` row places after leading empty cells, with the
+  // number of such cells (see `collect_grid_column_offsets`).
+  let mut grid_column_offsets: Vec<(String, usize)> = Vec::new();
   // Sides given to whole layout arguments by `Item[layout, ControlPlacement
   // -> side]` (see `item_layout_placement`), as `(control name, side)`.
   let mut item_placements: Vec<(String, ControlPlacement)> = Vec::new();
@@ -62480,6 +62489,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       &mut row_joined_controls,
       &mut column_stacked_controls,
     );
+    collect_grid_column_offsets(spec, &place_map, &mut grid_column_offsets);
     if let Some(items) = named_control_group_items(spec) {
       arg_items.extend(items);
       continue;
@@ -64197,6 +64207,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements,
     row_joined_controls,
     column_stacked_controls,
+    grid_column_offsets,
     framed_control_groups,
     dynamic_locator_defaults,
     locator_point_parts,
@@ -67547,6 +67558,87 @@ fn collect_row_joined_controls(
     // `PaneSelector[{1 -> Row[{…}], …}, sel]`: the pane is the rule's value.
     Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. } => {
       collect_row_joined_controls(replacement, place_map, out, stacked);
+    }
+    _ => {}
+  }
+}
+
+/// Record, for each `Grid` row of controls that starts with cells holding
+/// nothing (a `SpanFromAbove`/`SpanFromBoth` continuation of the cell above,
+/// or a blank string), the variable of the row's first control and the
+/// number of such leading cells: the control sits in that column of the
+/// grid rather than at the start of its panel line (see
+/// `ManipulateSpec::grid_column_offsets`). `place_map` resolves a
+/// `Place[n]` cell to the controls of layout slot `n`.
+fn collect_grid_column_offsets(
+  spec: &Expr,
+  place_map: &[Vec<String>],
+  out: &mut Vec<(String, usize)>,
+) {
+  match spec {
+    Expr::FunctionCall { name, args } if name == "Grid" => {
+      let Some(Expr::List(rows)) = args.first() else {
+        return;
+      };
+      if !contains_control_call(spec) {
+        return;
+      }
+      for row in rows {
+        let Expr::List(cells) = row else {
+          collect_grid_column_offsets(row, place_map, out);
+          continue;
+        };
+        let is_empty_cell = |cell: &Expr| {
+          is_span_from_above(cell)
+            || matches!(cell, Expr::String(s) if s.trim().is_empty())
+        };
+        let offset = cells.iter().take_while(|c| is_empty_cell(c)).count();
+        let first = cells.get(offset).map(|cell| match cell {
+          Expr::FunctionCall { name, args: inner }
+            if name == "Item" && !inner.is_empty() =>
+          {
+            &inner[0]
+          }
+          _ => cell,
+        });
+        let var = match first {
+          Some(Expr::FunctionCall { name, args: c })
+            if name == "Control" && !c.is_empty() =>
+          {
+            control_spec_variable(&c[0])
+          }
+          Some(Expr::FunctionCall { name, args: p }) if is_place_head(name) => {
+            match p.as_slice() {
+              [Expr::Integer(n)] if *n >= 1 => place_map
+                .get(*n as usize - 1)
+                .and_then(|vars| vars.first().cloned()),
+              _ => None,
+            }
+          }
+          _ => None,
+        };
+        if offset > 0
+          && let Some(var) = var
+        {
+          out.push((var, offset));
+        }
+        for cell in cells {
+          collect_grid_column_offsets(cell, place_map, out);
+        }
+      }
+    }
+    Expr::FunctionCall { args, .. } => {
+      for a in args {
+        collect_grid_column_offsets(a, place_map, out);
+      }
+    }
+    Expr::List(items) => {
+      for a in items {
+        collect_grid_column_offsets(a, place_map, out);
+      }
+    }
+    Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. } => {
+      collect_grid_column_offsets(replacement, place_map, out);
     }
     _ => {}
   }
@@ -70942,6 +71034,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    grid_column_offsets: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     locator_point_parts: Vec::new(),
@@ -71043,6 +71136,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    grid_column_offsets: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     locator_point_parts: Vec::new(),
@@ -71155,6 +71249,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    grid_column_offsets: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     locator_point_parts: Vec::new(),
@@ -71499,6 +71594,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    grid_column_offsets: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     locator_point_parts: Vec::new(),
@@ -71581,6 +71677,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    grid_column_offsets: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     locator_point_parts: Vec::new(),
@@ -71672,6 +71769,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    grid_column_offsets: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     locator_point_parts: Vec::new(),
@@ -86612,6 +86710,46 @@ mod manipulate_button_enabled_tests {
     .expect("parse");
     let spec = extract_manipulate_spec(&plain).expect("extract spec");
     assert_eq!(spec.row_joined_controls, Vec::<String>::new());
+  }
+
+  /// A `Grid` row of controls that starts with empty cells (a
+  /// `SpanFromAbove` continuation of the cell above, or a blank string)
+  /// records its first control's column, through `Place[n]` slots too.
+  /// Rows starting with a control, and empty cells outside a grid of
+  /// controls, record nothing.
+  #[test]
+  fn grid_row_after_empty_cells_records_its_column() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, c, d, e}, \
+       Grid[{{Control[{a, 0, 1}], Control[{b, 0, 1}], Control[{c, 0, 1}]}, \
+       {SpanFromAbove, Control[{d, 0, 1}]}, \
+       {\"\", SpanFromAbove, Control[{e, 0, 1}]}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert_eq!(
+      spec.grid_column_offsets,
+      vec![("d".to_string(), 1), ("e".to_string(), 2)]
+    );
+
+    let placed = crate::parse_to_expr(
+      "Manipulate[{p, q, r}, \
+       {{p, 0}, 0, 1, ControlPlacement -> 1}, \
+       {{q, 0}, 0, 1, ControlPlacement -> 2}, \
+       {{r, 0}, 0, 1, ControlPlacement -> 3}, \
+       Grid[{{Place[1], Place[2]}, {SpanFromAbove, Place[3]}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&placed).expect("extract spec");
+    assert_eq!(spec.grid_column_offsets, vec![("r".to_string(), 1)]);
+
+    let plain = crate::parse_to_expr(
+      "Manipulate[{a, b}, Grid[{{Control[{a, 0, 1}]}, \
+       {Control[{b, 0, 1}], SpanFromAbove}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&plain).expect("extract spec");
+    assert_eq!(spec.grid_column_offsets, Vec::<(String, usize)>::new());
   }
 
   /// A `Column[{Control[…], …}]` item of a `Row` is one block of the line:

@@ -244,6 +244,10 @@ fn main() {
         if state.joins_previous_control(i) {
           println!("    joins the previous control's line");
         }
+        let offset = state.grid_column_offset(i);
+        if offset > 0 {
+          println!("    in grid column {} of its line", offset + 1);
+        }
         // Only a control placed apart from the rest of the panel says so.
         let side = state.placement_of(i);
         if side != state.control_placement {

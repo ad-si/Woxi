@@ -2040,6 +2040,9 @@ pub struct ManipulateState {
   /// one item of a panel line (see
   /// `ManipulateSpec::column_stacked_controls`).
   column_stacked_controls: Vec<String>,
+  /// Controls a `Grid` row places after leading empty cells, with the
+  /// number of such cells (see `ManipulateSpec::grid_column_offsets`).
+  grid_column_offsets: Vec<(String, usize)>,
   /// The controls of each framed group of the panel (see
   /// `ManipulateSpec::framed_control_groups`).
   framed_control_groups: Vec<Vec<String>>,
@@ -2478,6 +2481,82 @@ impl ManipulateState {
       .position(|group| group.iter().any(|n| n == name))
   }
 
+  /// The number of empty `Grid` cells (a `SpanFromAbove` continuation of
+  /// the cell above) before the control at `ctrl_idx` on its panel line, so
+  /// that it is drawn in its own column of the grid, under the controls the
+  /// lines above hold there (see `ManipulateSpec::grid_column_offsets`).
+  /// Zero for a control that does not start a line of the panel.
+  pub fn grid_column_offset(&self, ctrl_idx: usize) -> usize {
+    if self.joins_previous_control(ctrl_idx)
+      || self.stacks_under_previous_control(ctrl_idx)
+    {
+      return 0;
+    }
+    let Some(name) = self.controls.get(ctrl_idx).map(|c| c.name()) else {
+      return 0;
+    };
+    if name.is_empty() {
+      return 0;
+    }
+    self
+      .grid_column_offsets
+      .iter()
+      .find(|(n, _)| n == name)
+      .map_or(0, |(_, offset)| *offset)
+  }
+
+  /// The lines of the control panel, each as its items, each item as the
+  /// indices of the controls stacked in it (see
+  /// [`Self::joins_previous_control`] and
+  /// [`Self::stacks_under_previous_control`]).
+  fn panel_lines(&self) -> Vec<Vec<Vec<usize>>> {
+    let mut lines: Vec<Vec<Vec<usize>>> = Vec::new();
+    for idx in 0..self.controls.len() {
+      match lines.last_mut() {
+        Some(line) if self.stacks_under_previous_control(idx) => {
+          line.last_mut().expect("a line holds an item").push(idx);
+        }
+        Some(line) if self.joins_previous_control(idx) => line.push(vec![idx]),
+        _ => lines.push(vec![vec![idx]]),
+      }
+    }
+    lines
+  }
+
+  /// For a control placed in a later column of a `Grid` row (see
+  /// [`Self::grid_column_offset`]), the controls that the nearest line
+  /// above with that many columns holds in each of the skipped columns, in
+  /// order, so the panel can leave room as wide as each of them. A skipped
+  /// column no such line fills is `None`.
+  pub fn grid_column_pad_controls(
+    &self,
+    ctrl_idx: usize,
+  ) -> Vec<Option<usize>> {
+    let offset = self.grid_column_offset(ctrl_idx);
+    if offset == 0 {
+      return Vec::new();
+    }
+    let lines = self.panel_lines();
+    let above = lines
+      .iter()
+      .take_while(|line| line[0][0] != ctrl_idx)
+      .filter(|line| {
+        let first = line[0][0];
+        line.len() + self.grid_column_offset(first) > offset
+      })
+      .last();
+    (0..offset)
+      .map(|column| {
+        let line = above?;
+        let shift = self.grid_column_offset(line[0][0]);
+        column
+          .checked_sub(shift)
+          .and_then(|pos| line.get(pos))
+          .map(|item| item[0])
+      })
+      .collect()
+  }
+
   /// The label width, in characters, of each control that shares a line of
   /// the panel with others (see [`Self::joins_previous_control`]), parallel
   /// to `controls`; `None` for a control on a line of its own, whose label
@@ -2494,36 +2573,33 @@ impl ManipulateState {
     label_chars: impl Fn(&ControlState) -> usize,
   ) -> Vec<Option<usize>> {
     // Each line as its items, each item as the controls stacked in it.
-    let mut lines: Vec<Vec<Vec<usize>>> = Vec::new();
-    for idx in 0..self.controls.len() {
-      match lines.last_mut() {
-        Some(line) if self.stacks_under_previous_control(idx) => {
-          line.last_mut().expect("a line holds an item").push(idx);
-        }
-        Some(line) if self.joins_previous_control(idx) => line.push(vec![idx]),
-        _ => lines.push(vec![vec![idx]]),
-      }
-    }
+    let lines = self.panel_lines();
+    // A line's columns count the empty `Grid` cells it starts with (see
+    // `grid_column_offset`), so its controls share the labels of the
+    // columns they are drawn in.
+    let shift = |line: &Vec<Vec<usize>>| self.grid_column_offset(line[0][0]);
     // The widest label per (items on the line, position on the line).
     let mut widest: std::collections::HashMap<(usize, usize), usize> =
       std::collections::HashMap::new();
-    let shared = lines.iter().filter(|line| line.len() > 1);
+    let shared = lines.iter().filter(|line| line.len() + shift(line) > 1);
     for line in shared.clone() {
+      let (columns, first) = (line.len() + shift(line), shift(line));
       for (position, item) in line.iter().enumerate() {
         let chars = item
           .iter()
           .map(|idx| label_chars(&self.controls[*idx]))
           .max()
           .unwrap_or(0);
-        let slot = widest.entry((line.len(), position)).or_insert(0);
+        let slot = widest.entry((columns, first + position)).or_insert(0);
         *slot = (*slot).max(chars);
       }
     }
     let mut out = vec![None; self.controls.len()];
     for line in shared {
+      let (columns, first) = (line.len() + shift(line), shift(line));
       for (position, item) in line.iter().enumerate() {
         for idx in item {
-          out[*idx] = widest.get(&(line.len(), position)).copied();
+          out[*idx] = widest.get(&(columns, first + position)).copied();
         }
       }
     }
@@ -2697,6 +2773,7 @@ impl ManipulateState {
       content_height: spec.content_height,
       row_joined_controls: spec.row_joined_controls,
       column_stacked_controls: spec.column_stacked_controls,
+      grid_column_offsets: spec.grid_column_offsets,
       framed_control_groups: spec.framed_control_groups,
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
@@ -12456,6 +12533,52 @@ mod tests {
     let shown = format!("{:?}", state.display_trees);
     assert!(shown.contains("text: \"4\""), "{shown}");
     assert!(shown.contains("text: \"1\""), "{shown}");
+  }
+
+  /// A control a `Grid` row places after a `SpanFromAbove` cell is drawn
+  /// in the grid's second column: it starts a line of its own, but skips
+  /// the first column (leaving room as wide as the control above it there)
+  /// and shares its label width with the second column's controls.
+  /// Regression: it was drawn at the start of its line, under the first
+  /// column.
+  #[test]
+  fn grid_control_after_span_from_above_sits_in_its_column() {
+    let code = r#"Manipulate[
+      Plot[a Sin[b x + c], {x, 0, 10}],
+      Grid[{
+        {Control[{{a, 1, "amplitude"}, 0, 2, ImageSize -> Small}],
+         Control[{{b, 1, "frequency"}, 0, 3, ImageSize -> Small}]},
+        {SpanFromAbove,
+         Control[{{c, 0, "phase shift of the wave"}, 0, 3,
+           ImageSize -> Small}]}}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let names: Vec<&str> = state.controls.iter().map(|c| c.name()).collect();
+    assert_eq!(names, vec!["a", "b", "c"]);
+    let joins: Vec<bool> =
+      (0..3).map(|i| state.joins_previous_control(i)).collect();
+    assert_eq!(joins, vec![false, true, false]);
+    let offsets: Vec<usize> =
+      (0..3).map(|i| state.grid_column_offset(i)).collect();
+    assert_eq!(offsets, vec![0, 0, 1]);
+    assert_eq!(state.grid_column_pad_controls(2), vec![Some(0)]);
+    assert_eq!(
+      state.grid_column_pad_controls(1),
+      Vec::<Option<usize>>::new()
+    );
+    // `b` and `c` share the second column, so its widest label.
+    let label_chars = state.shared_line_label_chars(|c| match c {
+      ControlState::Continuous { label, .. } => label.chars().count(),
+      _ => 0,
+    });
+    let widest = "phase shift of the wave".chars().count();
+    assert_eq!(
+      label_chars,
+      vec![Some("amplitude".len()), Some(widest), Some(widest)]
+    );
   }
 
   /// A button written after a slider in one `Row[{Control[…], Spacer[…],
