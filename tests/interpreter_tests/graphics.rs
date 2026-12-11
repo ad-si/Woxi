@@ -18173,6 +18173,59 @@ mod plot3d {
       assert!(two_points.contains("<polygon"));
     }
 
+    /// The horizontal span `(min, max)` the `<polygon>`s of a picture cover.
+    fn polygon_x_span(svg: &str) -> (f64, f64) {
+      let (mut x0, mut x1) = (f64::MAX, f64::MIN);
+      for tag in svg.split("<polygon points=\"").skip(1) {
+        let points = tag.split('"').next().unwrap();
+        for pair in points.split_whitespace() {
+          let x: f64 = pair.split_once(',').unwrap().0.parse().unwrap();
+          x0 = x0.min(x);
+          x1 = x1.max(x);
+        }
+      }
+      (x0, x1)
+    }
+
+    // Under `SphericalRegion -> True`, the automatic `ViewAngle` of a
+    // `ViewVector` camera opens up to `2 ArcTan[r/d]` for the sphere of
+    // radius `r` around the `PlotRange` box, `d` from the eye — even when
+    // the eye sits inside that sphere — so a small object in a large box
+    // stays small instead of filling the picture as a 35° view would.
+    #[test]
+    fn graphics3d_view_vector_spherical_region_widens_view_angle() {
+      let width = |opts: &str| {
+        let (x0, x1) = polygon_x_span(&export_svg(&format!(
+          "Graphics3D[Sphere[{{0, 0, 0}}, 1], \
+           PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{-10, 10}}}}, \
+           ViewVector -> {{6, 6, 6}}, Boxed -> False, ImageSize -> 300{opts}]"
+        )));
+        x1 - x0
+      };
+      // tan(θ/2) = √300/√108; the sphere spans 2/√108 of the tangent
+      // plane, so about 17 px of the 300 px picture.
+      let framed = width(", SphericalRegion -> True");
+      assert!((framed - 17.3).abs() < 2.0, "framed={framed}");
+      // An explicit `ViewAngle` still sets the field of view itself.
+      let fixed = width(", SphericalRegion -> True, ViewAngle -> 35 Degree");
+      assert!((fixed - 91.7).abs() < 4.0, "fixed={fixed}");
+    }
+
+    // A `ViewVector` camera given only its position looks at the middle
+    // of the `PlotRange` box (the default `ViewCenter`), not at the middle
+    // of the contents, so contents off the box's center are drawn off the
+    // picture's center.
+    #[test]
+    fn graphics3d_view_vector_looks_at_plot_range_center() {
+      let (x0, x1) = polygon_x_span(&export_svg(
+        "Graphics3D[Sphere[{5, 0, 0}, 1], \
+         PlotRange -> {{-10, 10}, {-10, 10}, {-10, 10}}, \
+         ViewVector -> {0, -30, 0}, Boxed -> False, ImageSize -> 300]",
+      ));
+      let middle = f64::midpoint(x0, x1);
+      assert!(middle > 170.0, "middle={middle}");
+    }
+
     // `AspectRatio` sets the height of a Graphics3D picture relative to
     // its width.
     #[test]

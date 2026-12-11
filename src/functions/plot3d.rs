@@ -18427,6 +18427,31 @@ fn scaled_view_vertical(
   scaled
 }
 
+/// The field of view the automatic `ViewAngle` gives a `ViewVector` camera
+/// at `eye` under `SphericalRegion`: the default 35°, opened up as far as
+/// needed for the sphere around the box `bounds`, as seen at the box's
+/// center, to fill the picture. That is `2 ArcTan[r/d]` for a sphere of
+/// radius `r` whose center is `d` from the eye, which also covers an eye
+/// inside the sphere. Wolfram's snapshot of a Demonstration's small
+/// quadrotor in a 50 × 50 × 50 `PlotRange` seen from `ViewVector ->
+/// {15, 17, 15}` draws it about a fifth as wide as the picture, as this
+/// 116° angle does (the 35° one would make it fill the picture).
+fn sphere_framing_view_angle(
+  eye: [f64; 3],
+  bounds: &[(f64, f64); 3],
+) -> Option<f64> {
+  let default = 35.0_f64.to_radians();
+  let radius = v_len(bounds.map(|(lo, hi)| (hi - lo).abs() / 2.0));
+  let center = bounds.map(|(lo, hi)| f64::midpoint(lo, hi));
+  let distance =
+    v_len([eye[0] - center[0], eye[1] - center[1], eye[2] - center[2]]);
+  if !radius.is_finite() || !distance.is_finite() || distance < 1e-12 {
+    return None;
+  }
+  let angle = 2.0 * (radius / distance).atan();
+  (angle > default).then_some(angle)
+}
+
 /// The field of view `ViewAngle -> All` gives a camera at `eye` looking at
 /// `target`: the narrowest cone around the view axis that holds the sphere
 /// around the box `bounds`. A box the camera is too close to, or inside
@@ -20039,8 +20064,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || (!show_box && !full_width && !aspect_full && view_angle.is_none()));
   let spherical_region = spherical_region || automatic_sphere;
   if let Some((eye, target)) = view_vector {
+    // Without a target the camera looks at the middle of the box: the
+    // pinned `PlotRange`, else the contents.
     let target = target.unwrap_or_else(|| {
-      let b = primitives_bounds(&prims);
+      let b = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
       [
         f64::midpoint(b[0].0, b[0].1),
         f64::midpoint(b[1].0, b[1].1),
@@ -20057,6 +20084,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let vertical = scaled_view_vertical(camera.vertical, &bounds);
       if view_angle_all {
         view_angle = whole_scene_view_angle(eye, target, &bounds);
+      } else if view_angle.is_none() && spherical_region {
+        view_angle = sphere_framing_view_angle(eye, &bounds);
       }
       perspective_warp(&mut prims, eye, target, vertical);
       // The warped scene is framed by what it shows.
