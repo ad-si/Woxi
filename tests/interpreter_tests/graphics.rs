@@ -6793,6 +6793,37 @@ mod graphics {
       }
     }
 
+    /// A `TabView` sizes its panes itself, so an automatically sized plot
+    /// in its pane is drawn at its full size even when the `TabView` sits
+    /// in a `Grid` or `Column` (it used to be halved like a bare grid item).
+    #[test]
+    fn tabview_pane_graphics_keep_full_size_in_a_layout() {
+      let width = |code: &str| -> f64 {
+        let svg = export_svg(code);
+        svg
+          .split("width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap()
+      };
+      let tabs = "TabView[{\"a\" -> Plot[t, {t, 0, 1}], \
+                  \"b\" -> Plot[t^2, {t, 0, 1}]}]";
+      // A bare grid item is drawn at half size …
+      assert_eq!(width("Grid[{{Plot[t, {t, 0, 1}]}}]"), 180.0);
+      // … but a pane's plot keeps its 360 points.
+      for code in [
+        format!("Grid[{{{{{tabs}}}}}]"),
+        format!("Column[{{{tabs}}}]"),
+        format!(
+          "Grid[{{{{Graphics[Disk[], ImageSize -> 100], \"x\"}}, \
+           {{{tabs}, SpanFromLeft}}}}]"
+        ),
+      ] {
+        assert!(width(&code) >= 360.0, "{code}: {}", width(&code));
+      }
+    }
+
     /// A number in scientific notation inside a label sets its exponent as a
     /// superscript digit on one line, not stacked on a second text line.
     #[test]
@@ -37462,6 +37493,72 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // An automatic size keeps the 20-point bands.
       let len = bar_length("");
       assert!((len - 222.6).abs() < 2.0, "automatic: {len}");
+    }
+
+    /// `LegendLayout -> "ReversedRow"` lays the bar flat with the high
+    /// values on the left, and `"ReversedColumn"` stands it upright with
+    /// the high values at the bottom (both used to be ignored, drawing an
+    /// upright bar running low to high).
+    #[test]
+    fn bar_legend_reversed_layouts() {
+      let attr = |tag: &str, name: &str| -> f64 {
+        tag
+          .split(&format!(" {name}=\""))
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap()
+      };
+      let tick_tag = |svg: &str, label: &str| -> String {
+        let at = svg.find(&format!(">{label}<")).expect(label);
+        svg[svg[..at].rfind("<text").unwrap()..at].to_string()
+      };
+      let legend = |layout: &str| {
+        export_svg(&format!(
+          "BarLegend[{{\"TemperatureMap\", {{0, 100}}}}, \
+           LegendLayout -> \"{layout}\"]"
+        ))
+      };
+
+      let row = legend("Row");
+      let reversed_row = legend("ReversedRow");
+      for svg in [&row, &reversed_row] {
+        // Flat: the tick labels share a line.
+        let (lo, hi) = (tick_tag(svg, "0"), tick_tag(svg, "100"));
+        assert_eq!(attr(&lo, "y"), attr(&hi, "y"), "{svg}");
+      }
+      let x = |svg: &str, label: &str| attr(&tick_tag(svg, label), "x");
+      assert!(x(&row, "0") < x(&row, "100"), "{row}");
+      assert!(
+        x(&reversed_row, "100") < x(&reversed_row, "0"),
+        "{reversed_row}"
+      );
+      assert!(reversed_row.contains("x1=\"1\" y1=\"0\" x2=\"0\" y2=\"0\""));
+
+      let column = legend("Column");
+      let reversed_column = legend("ReversedColumn");
+      let y = |svg: &str, label: &str| attr(&tick_tag(svg, label), "y");
+      // SVG's y grows downward: a normal column has 100 on top.
+      assert!(y(&column, "100") < y(&column, "0"), "{column}");
+      assert!(
+        y(&reversed_column, "0") < y(&reversed_column, "100"),
+        "{reversed_column}"
+      );
+      assert_eq!(
+        x(&reversed_column, "0"),
+        x(&reversed_column, "100"),
+        "{reversed_column}"
+      );
+
+      // A discrete bar puts its first band at the right end.
+      let svg = export_svg(
+        "BarLegend[{{Red, Blue}, {0, 2}}, {1}, LegendLayout -> \"ReversedRow\"]",
+      );
+      let rect_x = |fill: &str| {
+        let at = svg.find(&format!("fill=\"{fill}\"")).expect(fill);
+        attr(&svg[svg[..at].rfind("<rect").unwrap()..at], "x")
+      };
+      assert!(rect_x("rgb(0,0,255)") < rect_x("rgb(255,0,0)"), "{svg}");
     }
 
     /// `PlotRange -> {zmin, zmax}` stretches the colors over exactly that

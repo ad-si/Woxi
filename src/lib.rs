@@ -1855,6 +1855,7 @@ pub(crate) fn tabview_drawn_layout(
     })
     .collect();
   let (_, _, content) = functions::graphics::tabview_pane_parts(&items[index]);
+  let content = tabview_full_size_pane(content);
   let tab_row = call(
     "Text",
     vec![call(
@@ -1880,6 +1881,35 @@ pub(crate) fn tabview_drawn_layout(
       Expr::Integer(0),
     ],
   ))
+}
+
+/// The content of a `TabView` pane as the pane shows it. A `TabView`
+/// sizes its panes itself, like a fixed-size `Pane`, so an automatically
+/// sized picture in one is drawn at its own size rather than at the
+/// reduced size of the layout (`Grid`, `Column`, …) the `TabView` sits in:
+/// the picture is set in a `Pane` of its full size.
+pub(crate) fn tabview_full_size_pane(content: &syntax::Expr) -> syntax::Expr {
+  if !evaluator::lays_out_a_graphic(content) {
+    return content.clone();
+  }
+  let svg =
+    functions::container_layout::with_image_size_multiplier(1.0, || {
+      evaluator::expr_to_svg(content)
+    });
+  match functions::graphics::svg_natural_size(&svg) {
+    Some((w, h)) if w > 0.0 && h > 0.0 => syntax::Expr::FunctionCall {
+      name: "Pane".to_string(),
+      args: vec![
+        content.clone(),
+        syntax::Expr::List(
+          vec![syntax::Expr::Real(w.ceil()), syntax::Expr::Real(h.ceil())]
+            .into(),
+        ),
+      ]
+      .into(),
+    },
+    _ => content.clone(),
+  }
 }
 
 /// Find the pane `TabView[{…}, sel]`'s selector currently names: `sel`
