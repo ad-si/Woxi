@@ -26044,6 +26044,38 @@ mod machine_real_iterators {
     );
   }
 
+  // A fused min + k*step that cancels to within its rounding error is
+  // zero: the product 100*0.01 is a hair over 1, yet {x, -1, 0, 0.01} ends
+  // at 0. (so Sqrt[-x] stays real), in Table, Do, Sum and Range alike, for
+  // ascending and descending steps and for zero crossings mid-range.
+  #[test]
+  fn values_cancelling_to_zero_are_zero() {
+    assert_eq!(
+      interpret(
+        "InputForm[{Last[Table[x, {x, -1, 0, 0.01}]], \
+         Last[Reap[Do[Sow[x], {x, -1, 0, 0.01}]][[2, 1]]], \
+         Last[Table[x, {x, -1.2, 0, 0.01}]], \
+         Last[Table[x, {x, 1, 0, -0.01}]], \
+         Table[x, {x, -1, 1, 0.1}][[10 ;; 12]], \
+         Range[-1, 1, 0.1][[10 ;; 12]], \
+         Table[x, {x, -10, 10, 0.2}][[51]], \
+         Sum[Boole[x == 0 && x === 0.], {x, -1, 0, 0.01}]}]"
+      )
+      .unwrap(),
+      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 0., \
+       0.10000000000000006}, {-0.09999999999999995, 0., \
+       0.10000000000000006}, 0., 1}]"
+    );
+    assert_eq!(
+      interpret(
+        "Select[Table[{x, Sqrt[-2 x]}, {x, -1, 0, 0.01}], \
+         !FreeQ[#, Complex] &]"
+      )
+      .unwrap(),
+      "{}"
+    );
+  }
+
   // Definitions for machine-real arguments match SameQ arguments, which may
   // differ in their last bits; a later one replaces an earlier one.
   #[test]

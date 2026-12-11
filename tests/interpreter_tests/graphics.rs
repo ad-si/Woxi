@@ -84593,9 +84593,10 @@ mod plot_range_clipping_and_exclusions {
          ClippingStyle -> Red, Axes -> False]]",
     );
     assert!(svg.contains("#FF0000"));
-    // The joined data is drawn right across the jump at 0: one piece of
-    // curve on each side of the clipped stretches plus the crossing.
-    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 3, "{svg}");
+    // The 51st sample is x = 0. exactly (as in Wolfram, not a rounding
+    // residue like 5.55*^-16), so Sin[x]/x^2 is Indeterminate there and the
+    // joined line breaks: one piece of curve on each side of the pole.
+    assert_eq!(svg.matches("stroke=\"#3D99CC\"").count(), 2, "{svg}");
   }
 
   #[test]
