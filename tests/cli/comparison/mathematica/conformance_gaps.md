@@ -641,19 +641,15 @@ sort after the symbols, powers and products, by head name, then from the
 last factor of a product by that call's arguments, its exponent and the
 remaining factors. What is left are the entries below.
 
-### A symbol sorts before `I*(sum)` and before `1/(E^x*(1 + E^x))` in `Plus`
+### A symbol sorts before `1/(E^x*(1 + E^x))` in `Plus`
 
 ```sh
-wolframscript -code 'x + I*(a + b)'                # I*(a + b) + x
-woxi eval 'x + I*(a + b)'                          # x + I*(a + b)
 wolframscript -code 'x + 1/(E^x*(1 + E^x))'        # 1/(E^x*(1 + E^x)) + x
 woxi eval 'x + 1/(E^x*(1 + E^x))'                  # x + 1/(E^x*(1 + E^x))
 ```
 
 Found by the differential fuzzer (2026-11-12) through `TrigToExp[x + Tan[x]]`,
-which prints its `x` first. `2*(a + b) + x`, `I/(a*b) + x` and
-`1/((a + b)*E^x) + x` conform. `Sort[{x, I*(a + b)}]` agrees with
-wolframscript, so only the `Plus` comparator is off for the first form;
+which prints its `x` first. `I/(a*b) + x` and `1/((a + b)*E^x) + x` conform;
 `Sort[{x, 1/(E^x*(1 + E^x))}]` diverges as well.
 
 ### `Sort` puts a symbol before a sum, and a call before its curried form
