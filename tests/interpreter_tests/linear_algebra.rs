@@ -2684,14 +2684,15 @@ mod eigenvalues {
   #[test]
   fn symmetric_machine_matrix_has_real_eigenvalues() {
     // The cycle graph C_12 ⊗ C_12 has eigenvalues 2 Cos[2 Pi a/12] +
-    // 2 Cos[2 Pi b/12], most of them repeated.
+    // 2 Cos[2 Pi b/12], most of them repeated. It is bipartite, so 4 and -4
+    // tie in magnitude and either may come first.
     let m = "Module[{c = Table[If[Mod[i - j, 12] == 1 || Mod[j - i, 12] == 1, \
              1., 0.], {i, 12}, {j, 12}]}, KroneckerProduct[c, \
              IdentityMatrix[12]] + KroneckerProduct[IdentityMatrix[12], c]]";
     assert_eq!(
       interpret(&format!(
         "Module[{{ev = Eigenvalues[{m}]}}, {{Length[ev], Count[ev, _Real], \
-         Abs[First[ev] - 4] < 10^-13, \
+         Abs[Abs[First[ev]] - 4] < 10^-13, \
          Max[Abs[Sort[ev] - Sort[N[Flatten[Table[2 Cos[2 Pi a/12] + \
          2 Cos[2 Pi b/12], {{a, 12}}, {{b, 12}}]]]]]] < 10^-12}}]"
       ))
