@@ -6541,4 +6541,40 @@ mod text3d_face_and_frame {
     assert!(!svg.contains("<svg x="), "{svg}");
     assert!(svg.contains("abc"), "{svg}");
   }
+
+  fn text3d_element(style: &str) -> Option<String> {
+    clear_state();
+    let svg = interpret(&format!(
+      "ExportString[Graphics3D[{{Sphere[], Text[Style[\"label\", 10, \
+       {style}], {{0, 0, 0}}]}}], \"SVG\"]"
+    ))
+    .unwrap();
+    let end = svg.find(">label</text>")?;
+    let start = svg[..end].rfind("<text")?;
+    Some(svg[start..end].to_string())
+  }
+
+  /// `Style[s, Transparent]` hides a `Graphics3D` label, as it does a 2D
+  /// `Text`, instead of drawing it in the default black.
+  #[test]
+  fn text3d_transparent_style_hides_the_label() {
+    assert_eq!(text3d_element("Transparent"), None);
+    assert_eq!(text3d_element("Opacity[0]"), None);
+  }
+
+  /// An `Opacity` among a label's `Style` directives, or the alpha of its
+  /// color, fades the `Graphics3D` label.
+  #[test]
+  fn text3d_style_opacity_fades_the_label() {
+    let faded = text3d_element("Opacity[0.3]").unwrap();
+    assert!(faded.contains("opacity=\"0.3\""), "{faded}");
+    let faded = text3d_element("Red, Opacity[0.5]").unwrap();
+    assert!(faded.contains("fill=\"rgb(255,0,0)\""), "{faded}");
+    assert!(faded.contains("opacity=\"0.5\""), "{faded}");
+    let faded = text3d_element("RGBColor[0, 0, 1, 0.25]").unwrap();
+    assert!(faded.contains("fill=\"rgb(0,0,255)\""), "{faded}");
+    assert!(faded.contains("opacity=\"0.25\""), "{faded}");
+    let opaque = text3d_element("Red").unwrap();
+    assert!(!opaque.contains("opacity="), "{opaque}");
+  }
 }

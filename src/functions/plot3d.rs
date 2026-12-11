@@ -13659,6 +13659,29 @@ fn label_font_family(expr: &Expr) -> Option<String> {
   family
 }
 
+/// The opacity an `Opacity[a]` among the `Style` (and `Framed`) wrappers
+/// of a label sets it at: the innermost one wins, as it is nearest the
+/// text. `None` when no wrapper names one.
+fn label_style_opacity(expr: &Expr) -> Option<f64> {
+  let mut opacity = None;
+  let mut current = expr;
+  while let Expr::FunctionCall { name, args } = current
+    && matches!(name.as_str(), "Style" | "Framed")
+    && !args.is_empty()
+  {
+    if name == "Style"
+      && let Some(a) = args[1..]
+        .iter()
+        .rev()
+        .find_map(crate::functions::graphics::text_opacity_directive)
+    {
+      opacity = Some(a);
+    }
+    current = &args[0];
+  }
+  opacity
+}
+
 /// Whether a label is a `Grid` (possibly under `Style`) that draws a
 /// frame (`Frame -> True`, `All`, …): its rules cannot be set as lines of
 /// text, so it is laid out as a picture, as a 2D `Text[Grid[…]]` is.
@@ -13775,12 +13798,19 @@ fn push_text3d_label(
   if let Some(family) = label_font_family(label_expr) {
     text_style.font_family = Some(family);
   }
+  // `Style[…, Opacity[a]]` sets the label's opacity, as it does a 2D
+  // `Text`'s; a translucent color (`Transparent`, an `RGBColor` with an
+  // alpha) fades it further, so `Style[s, Transparent]` hides the label.
+  if let Some(a) = label_style_opacity(label_expr) {
+    text_style.opacity = a;
+  }
   if let Some(c) = color {
     text_style.color = Some((
       (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
       (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
       (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
     ));
+    text_style.opacity *= c.a.clamp(0.0, 1.0);
   }
   // A label whose inline box notation hangs limits on a large operator
   // (an integral with its bounds) is laid out as boxes, the way the 2D
