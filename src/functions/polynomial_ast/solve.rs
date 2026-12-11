@@ -1530,8 +1530,20 @@ fn filter_real_nsolve_solutions(expr: Expr) -> Expr {
 /// `NSolve[y == c && (x - a)^2 + (y - b)^2 == r^2, {x, y}]` puts the larger
 /// intersection point first. (Ground truth: the kernel-saved definitions in
 /// Demonstration notebooks, where `sol[[2]]` selects the smaller root.) Sort
-/// those descending by the first variable's value.
+/// those by the first variable's value, largest magnitude first: the
+/// eigenvalue routine standardizes a 2x2 block with the root farther from
+/// zero first (`dlanv2` puts the root on the side of the roots' sum first),
+/// so two negative intersections list the more negative one first, and
+/// a tie in magnitude lists the positive value first.
 fn sort_nsolve_solutions(expr: Expr) -> Expr {
+  sort_nsolve_solutions_with(expr, true)
+}
+
+/// [`sort_nsolve_solutions`], with `by_magnitude == false` ordering a
+/// multi-variable system plainly descending by the first variable's value
+/// (the fallback of a system in radicals, whose radical unknowns are
+/// nonnegative and lead the elimination).
+fn sort_nsolve_solutions_with(expr: Expr, by_magnitude: bool) -> Expr {
   let Expr::List(ref items) = expr else {
     return expr;
   };
@@ -1562,7 +1574,7 @@ fn sort_nsolve_solutions(expr: Expr) -> Expr {
     return Expr::List(items_vec.into());
   }
   // Multi-variable system: every solution is a list of two or more numeric
-  // rules → descending by the first rule's value.
+  // rules → descending by the magnitude of the first rule's value.
   let multi_key = |item: &Expr| -> Option<(f64, f64)> {
     if let Expr::List(rules) = item
       && rules.len() >= 2
@@ -1577,8 +1589,15 @@ fn sort_nsolve_solutions(expr: Expr) -> Expr {
     items_vec.sort_by(|a, b| {
       let (ar, ai) = multi_key(a).unwrap();
       let (br, bi) = multi_key(b).unwrap();
-      br.partial_cmp(&ar)
-        .unwrap_or(std::cmp::Ordering::Equal)
+      let magnitude = if by_magnitude {
+        br.abs()
+          .partial_cmp(&ar.abs())
+          .unwrap_or(std::cmp::Ordering::Equal)
+      } else {
+        std::cmp::Ordering::Equal
+      };
+      magnitude
+        .then(br.partial_cmp(&ar).unwrap_or(std::cmp::Ordering::Equal))
         .then(bi.partial_cmp(&ai).unwrap_or(std::cmp::Ordering::Equal))
     });
   }
@@ -1709,7 +1728,7 @@ fn sort_radical_system_solutions(eqns: &Expr, solutions: Expr) -> Expr {
     radical_sort_keys(&radicals, &solutions)
   };
   let Some(mut keyed) = keyed else {
-    return sort_nsolve_solutions(solutions);
+    return sort_nsolve_solutions_with(solutions, radicals.is_empty());
   };
   let scale = 1.0
     + keyed

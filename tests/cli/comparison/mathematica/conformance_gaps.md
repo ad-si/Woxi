@@ -1474,6 +1474,15 @@ ascending in some samples and descending in others (`NSolve[x == 1 + ss && y
 consistent key. Code that picks a solution by position (`… [[2]]`) can see a
 different root.
 
+Woxi lists the solutions of a general polynomial system by the first
+unknown's value, the one farther from zero first (positive first on a tie).
+That is the order of a 2x2 eigenvalue block (LAPACK's `dlanv2` puts the root
+on the side of the roots' sum first), and it matches the larger-first
+intersections of earlier Demonstrations as well as the stored snapshots of a
+Demonstration whose line meets a circle at two points left of the origin,
+where `[[1]]` is the more negative one. The `{x, y, ss}` system in the code
+block above still differs.
+
 One case is handled: when equations pin every unknown but one to an exact
 number (`circle && y == 0` for `{x, y}`), Woxi lists the solutions ascending
 by the free unknown, like the roots of one polynomial. A pin to a machine
