@@ -96742,3 +96742,96 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+/// Regression: an elongated unboxed `Graphics3D` around an automatic range,
+/// seen from an explicit `ViewPoint` only a little farther away than the
+/// default camera (`{-1, -2, 3}`, 3.74 box sides away), fits the outline of
+/// its box to a picture of fixed size, also inside a `Manipulate` frame:
+/// Wolfram's snapshots of a Demonstration's telescope along x in a
+/// 5.75 × 1.5 × 1.5 box at `ImageSize -> {600, 400}` draw it about 555 px
+/// wide, as the outline fit does. Woxi framed it by the sphere around the
+/// box (about 370 px wide). A compact box (side ratio up to 3) seen from
+/// there stays sphere-framed, as in Wolfram's snapshots of the thicker
+/// telescope.
+#[test]
+fn elongated_unboxed_scene_from_a_near_explicit_view_point_fits_its_outline() {
+  let svg = |radius: &str, extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Graphics3D[{{Cylinder[{{{{0, 0, 0}}, {{6, 0, 0}}}}, \
+       {radius}], Cylinder[{{{{-1, 0, 0}}, {{0, 0, 0}}}}, 0.3]}}, \
+       Boxed -> False, ViewPoint -> {{-1, -2, 3}}, \
+       ImageSize -> {{600, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  for framed in [false, true] {
+    let draw = |radius: &str, extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(radius, extra))
+      } else {
+        svg(radius, extra)
+      }
+    };
+    // A 7 × 1.6 × 1.6 box: outline-fitted.
+    assert_eq!(
+      draw("0.8", ""),
+      draw("0.8", ", SphericalRegion -> False"),
+      "framed: {framed}"
+    );
+    assert_ne!(
+      draw("0.8", ""),
+      draw("0.8", ", SphericalRegion -> True"),
+      "framed: {framed}"
+    );
+    // A 7 × 3 × 3 box: sphere-framed.
+    assert_eq!(
+      draw("1.5", ""),
+      draw("1.5", ", SphericalRegion -> True"),
+      "framed: {framed}"
+    );
+  }
+}
+
+/// Regression: the `Epilog` of a sphere-framed `Graphics3D` lives in the
+/// centered square the sphere is fitted into, whose side is the picture's
+/// shorter one, rather than in the whole wide picture: Wolfram's snapshots
+/// of a Demonstration's sphere-framed scene at `ImageSize -> {600, 400}`
+/// center an image inset at `{0.124, 0.71}` about 150 px from the left
+/// edge (100 + 0.124 × 400). A picture fitted to its box outline keeps the
+/// unit square stretched over the whole picture.
+#[test]
+fn sphere_framed_3d_epilog_lives_in_the_centered_square() {
+  let disk = |extra: &str| {
+    let svg = woxi::interpret(&format!(
+      "ExportString[Graphics3D[Sphere[], Boxed -> False, \
+       ImageSize -> {{600, 400}}{extra}, \
+       Epilog -> {{Red, Disk[{{0.25, 0.75}}, 0.05]}}], \"SVG\"]"
+    ))
+    .unwrap();
+    let start = svg.rfind("<ellipse ").expect(&svg);
+    let tag = &svg[start..start + svg[start..].find("/>").unwrap()];
+    let attr = |name: &str| -> f64 {
+      let key = format!(" {name}=\"");
+      let i = tag.find(&key).expect(tag) + key.len();
+      tag[i..i + tag[i..].find('"').unwrap()].parse().unwrap()
+    };
+    (attr("cx"), attr("cy"), attr("rx"), attr("ry"))
+  };
+  for extra in ["", ", SphericalRegion -> True"] {
+    let (cx, cy, rx, ry) = disk(extra);
+    assert!((cx - 200.0).abs() < 1.0, "{extra}: cx = {cx}");
+    assert!((cy - 100.0).abs() < 1.0, "{extra}: cy = {cy}");
+    // A unit of the square is as wide as it is tall.
+    assert!(
+      (rx - ry).abs() < 0.5 && (rx - 20.0).abs() < 1.0,
+      "{rx} {ry}"
+    );
+  }
+  let (cx, cy, rx, ry) = disk(", SphericalRegion -> False");
+  assert!((cx - 150.0).abs() < 1.0, "cx = {cx}");
+  assert!((cy - 100.0).abs() < 1.0, "cy = {cy}");
+  assert!(
+    (rx - 30.0).abs() < 1.0 && (ry - 20.0).abs() < 1.0,
+    "{rx} {ry}"
+  );
+}

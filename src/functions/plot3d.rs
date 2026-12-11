@@ -18989,11 +18989,15 @@ const PINNED_BOX_MAX_SIDE_RATIO: f64 = 3.5;
 /// Distance of an explicit `ViewPoint` from the box center, in units of
 /// the box's longest side, from which an elongated unboxed scene keeps the
 /// outline fit in a picture of fixed size (see its use in `graphics3d_ast`):
-/// twice the default camera's distance (`{1.3, -2.4, 2}`, 3.38 away), from
-/// where the view is nearly a parallel projection. Wolfram's snapshots put
-/// the limit between that default distance (sphere-framed) and a
-/// `ViewPoint -> {2, -10, 2}` (10.4 away, outline-fitted).
-const DISTANT_VIEW_POINT: f64 = 6.77;
+/// any camera farther away than the default one (`{1.3, -2.4, 2}`, 3.38
+/// away). Wolfram's snapshots put the limit between that default distance
+/// (sphere-framed) and a `ViewPoint -> {-1, -2, 3}` (3.74 away): a
+/// Demonstration's unboxed telescope along x in a 5.75 × 1.5 × 1.5 box at
+/// `ImageSize -> {600, 400}` inside a `Manipulate` is drawn about 555 px
+/// wide, as the outline fit does (sphere framing would span 370), as is a
+/// row of cylinders seen from `ViewPoint -> {2, -10, 2}` (10.4 away). The
+/// limit sits halfway between the two closer distances.
+const DISTANT_VIEW_POINT: f64 = 3.56;
 
 /// Distance of an explicit `ViewPoint` from the box center, in units of
 /// the box's longest side, from which an unboxed scene pinned by an
@@ -22551,7 +22555,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `args[1..]` are the options; `args[0]` is the content, which may itself
   // be a `Rule` (`Graphics3D[a -> b]` draws nothing but is legal) and must
   // not be read as one.
-  let svg = with_plot_label(svg, &args[1..], svg_width, svg_height);
+  let svg = with_plot_label_framed(
+    svg,
+    &args[1..],
+    svg_width,
+    svg_height,
+    spherical_region,
+  );
   let result = crate::graphics3d_result_with_structure(svg, structure);
   if automatic_sphere && let Expr::Graphics { svg, .. } = &result {
     AUTOMATIC_SPHERE_FRAMED.with_borrow_mut(|keys| {
@@ -22632,12 +22642,37 @@ pub fn outline_fitted_cell_svg(expr: &Expr) -> Option<String> {
 /// coordinates, `{0, 0}` the lower-left corner and `{1, 1}` the upper-right,
 /// so each is rendered as a 2-D `Graphics` over that unit square and nested
 /// into the picture as an `<svg>` of the same size.
+///
+/// A `sphere_framed` picture (one framed by the sphere around its box, see
+/// the framing rules in `graphics3d_scene_ast`) instead maps the unit square
+/// onto the centered square the sphere is fitted into, whose side is the
+/// picture's shorter one: Wolfram's snapshots of a Demonstration's
+/// sphere-framed `Graphics3D` at `ImageSize -> {600, 400}` with an `Epilog`
+/// image inset at `{0.124, 0.71}` center it about 150 px from the left
+/// edge (100 + 0.124 × 400), not 74 px (0.124 × 600), whatever the scene.
 fn with_prolog_epilog(
   svg: String,
   opts: &[Expr],
   width: u32,
   height: u32,
+  sphere_framed: bool,
 ) -> String {
+  // The plot range spanned by the whole picture: the unit square widened
+  // by the margins beside the sphere's square, so the layer still covers
+  // (and may draw on) the whole picture.
+  let span = |own: u32| -> Expr {
+    let side = if sphere_framed {
+      width.min(height)
+    } else {
+      own
+    };
+    let margin = f64::from(own - side) / 2.0 / f64::from(side);
+    if margin > 0.0 {
+      Expr::List(vec![Expr::Real(-margin), Expr::Real(1.0 + margin)].into())
+    } else {
+      Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into())
+    }
+  };
   let layer = |name: &str| -> Option<String> {
     let content = opts.iter().find_map(|opt| match opt {
       Expr::Rule {
@@ -22648,17 +22683,20 @@ fn with_prolog_epilog(
       }
       _ => None,
     })?;
-    let unit = Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into());
     let rule = |k: &str, v: Expr| Expr::Rule {
       pattern: Box::new(Expr::Identifier(k.to_string())),
       replacement: Box::new(v),
     };
     let overlay = crate::functions::graphics::graphics_ast(&[
       content,
-      rule("PlotRange", Expr::List(vec![unit.clone(), unit].into())),
+      rule(
+        "PlotRange",
+        Expr::List(vec![span(width), span(height)].into()),
+      ),
       rule("PlotRangePadding", Expr::Identifier("None".to_string())),
-      // The unit square is stretched over the whole picture, however wide:
-      // `{1, 1}` is its upper-right corner, not that of a centered square.
+      // The range is stretched over the whole picture, however wide: unless
+      // the picture is sphere-framed, `{1, 1}` is its upper-right corner,
+      // not that of a centered square.
       rule("AspectRatio", Expr::Identifier("Full".to_string())),
       rule(
         "ImageSize",
@@ -22985,11 +23023,25 @@ fn with_plot_label(
   width: u32,
   height: u32,
 ) -> String {
+  with_plot_label_framed(svg, opts, width, height, false)
+}
+
+/// [`with_plot_label`] for a picture that may be `sphere_framed`, which
+/// places its `Prolog` / `Epilog` layers on the sphere's square (see
+/// [`with_prolog_epilog`]).
+fn with_plot_label_framed(
+  svg: String,
+  opts: &[Expr],
+  width: u32,
+  height: u32,
+  sphere_framed: bool,
+) -> String {
   // The renderer may have fitted the picture's size to its contents, so
   // the size it wrote wins over the requested one.
   let (layer_width, layer_height) =
     svg_header_size(&svg).unwrap_or((width, height));
-  let svg = with_prolog_epilog(svg, opts, layer_width, layer_height);
+  let svg =
+    with_prolog_epilog(svg, opts, layer_width, layer_height, sphere_framed);
   let svg = with_background_option(svg, opts);
   let Some(styled) = plot_label_styled(opts) else {
     return svg;

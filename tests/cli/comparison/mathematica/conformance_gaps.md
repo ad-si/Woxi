@@ -61,6 +61,18 @@ isosurface without the dark rim wolframscript shows at the box walls. An
 explicit `BoundaryStyle -> style` is kept as `Line` primitives and survives
 `Show`.
 
+### `Epilog` placement in an outline-fitted wide 3D picture
+
+In a sphere-framed `Graphics3D` the `Epilog`'s scaled coordinates span the
+centered square of the picture's shorter side, which Woxi follows. In a
+picture fitted to its box outline Woxi stretches them over the whole
+picture, but Wolfram's placement there depends on the scene: snapshots of a
+Demonstration's unboxed telescope (`ViewPoint -> {-1, -2, 3}`,
+`ImageSize -> {600, 400}`) with an image inset at `{0.124, 0.71}` center it
+about 141 px from the left edge for a 5.75 × 1.5 × 1.5 box and about 169 px
+for a 5.75 × 1 × 1 one, where Woxi puts it at 74 px. The rule behind these
+positions is not recovered yet.
+
 ### The minimum script size is only honored in a graphics `Text`
 
 The front end never sets a sub- or superscript below 9 points
