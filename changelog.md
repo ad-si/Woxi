@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Manipulate` control whose domain is a single color
+    (`{{c, Blue, ""}, Blue}` or `{c, Red}`) is a color slider, as in
+    Wolfram, instead of being dropped.
+    A color control's handle follows a value set from code or restored
+    from a saved notebook to that color's hue.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell

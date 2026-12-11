@@ -858,8 +858,13 @@ impl ControlState {
           *y_max = y_max.max(b);
         }
       }
-      ControlState::Color { current, .. } => {
+      ControlState::Color {
+        current, position, ..
+      } => {
         *current = woxi::syntax::expr_to_input_form(&expr);
+        // The handle follows the new color's hue, as it does when the
+        // control is first built.
+        *position = woxi::functions::graphics::manipulate_color_hue(current);
       }
       ControlState::Button { .. }
       | ControlState::Heading { .. }
