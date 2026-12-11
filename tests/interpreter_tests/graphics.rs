@@ -94272,6 +94272,42 @@ fn plot_label_box_string_literal_stays_upright() {
   }
 }
 
+/// A plain `Graphics` sets its axis, frame and tick labels in
+/// `TraditionalForm` like a plot does: the one-letter symbols of the box
+/// code a label string embeds are italic, its plain text upright.
+/// Regression: they were upright, so a plot `Show`n with a `Graphics` lost
+/// the italics its own labels had.
+#[test]
+fn graphics_label_box_code_sets_single_letters_italic() {
+  let italic = "<tspan font-style=\"italic\">V</tspan>\
+     <tspan baseline-shift=\"sub\" font-size=\"70%\">\
+     <tspan font-style=\"italic\">I</tspan></tspan> /mL";
+  let label = r#""\!\(\*SubscriptBox[\(V\), \(I\)]\) /mL""#;
+  for code in [
+    format!(
+      "Graphics[Line[{{{{0, 0}}, {{1, 1}}}}], Axes -> True, AxesLabel -> {{{label}, None}}]"
+    ),
+    format!(
+      "Graphics[Line[{{{{0, 0}}, {{1, 1}}}}], Frame -> True, FrameLabel -> {{{label}, None}}]"
+    ),
+    format!(
+      "Graphics[Line[{{{{0, 0}}, {{1, 1}}}}], Axes -> True, Ticks -> {{{{{{0.5, {label}}}}}, None}}]"
+    ),
+    format!(
+      "Show[ListLinePlot[{{{{0, 0}}, {{1, 1}}}}, AxesLabel -> {{{label}, None}}], Graphics[Point[{{0, 0}}]]]"
+    ),
+  ] {
+    let svg = export_svg(&code);
+    assert!(svg.contains(italic), "{code}: {svg}");
+  }
+  // A label without box code stays upright text.
+  let svg = export_svg(
+    "Graphics[Line[{{0, 0}, {1, 1}}], Axes -> True, AxesLabel -> {\"V /mL\", None}]",
+  );
+  assert!(svg.contains(">V /mL<"), "{svg}");
+  assert!(!svg.contains("italic"), "{svg}");
+}
+
 mod discrete_plot_extent_style {
   use super::*;
 

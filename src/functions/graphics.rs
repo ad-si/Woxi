@@ -17078,7 +17078,7 @@ fn parse_tick_spec(expr: &Expr) -> TickSpec {
             } else {
               tick_fraction_label(&pair[1])
                 .or_else(|| traditional_tick_label(&pair[1]))
-                .unwrap_or_else(|| expr_to_svg_markup(&pair[1]))
+                .unwrap_or_else(|| graphics_label_markup(&pair[1]))
             };
             Some((expr_to_f64(&pair[0])?, Some(label)))
           }
@@ -22436,7 +22436,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             let markup = |edge: usize, text: &str| {
               fl.pictures[edge]
                 .clone()
-                .unwrap_or_else(|| box_string_to_svg(text))
+                .unwrap_or_else(|| traditional_box_string_to_svg(text))
             };
             frame_label = Some((
               markup(0, &fl.bottom),
@@ -52304,8 +52304,21 @@ pub(crate) fn axes_label_markup(expr: &Expr) -> String {
     if contains_visible_style(expr) {
       return expr_to_svg_markup(&traditionalize_styled_label(expr));
     }
-    expr_to_svg_markup(expr)
+    graphics_label_markup(expr)
   })
+}
+
+/// The markup of a graphic's axis or tick label. A graphic's `FormatType`
+/// is `TraditionalForm`, so the one-letter symbols of the box code a string
+/// label embeds (`"\!\(\*SubscriptBox[\(V\), \(I\)]\) /mL"`) are set in
+/// italics, while its plain text stays upright — the same as on a plot.
+fn graphics_label_markup(expr: &Expr) -> String {
+  match expr {
+    Expr::String(s) if inline_box_string_to_box_expr(s).is_some() => {
+      traditional_box_string_to_svg(s)
+    }
+    _ => expr_to_svg_markup(expr),
+  }
 }
 
 /// An axes label holding a stacked fraction — inline `\!\(\*FractionBox[…]\)`
