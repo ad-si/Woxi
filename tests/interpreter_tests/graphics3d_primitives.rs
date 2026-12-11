@@ -4341,6 +4341,73 @@ mod charts_3d {
   fn pie_chart_3d_wall_is_smooth() {
     assert!(svg("PieChart3D[{3, 5, 2, 4}]").contains("<linearGradient"));
   }
+
+  /// The `(x, y)` of the `<text>` whose content is `label`.
+  fn label_at(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg
+      .find(&format!(">{label}</text>"))
+      .unwrap_or_else(|| panic!("no label {label} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let attr = |name: &str| -> f64 {
+      let i = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[i..].split('"').next().unwrap().parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  // `Style[label, color, size]` chart labels keep their color and size.
+  #[test]
+  fn pie_chart_3d_styled_labels() {
+    let s = svg(
+      "PieChart3D[{1, 2}, ChartLabels -> \
+       {Style[\"a\", White, 14], Style[\"b\", Red]}]",
+    );
+    assert!(s.contains("font-size=\"14\" fill=\"rgb(255,255,255)\">a<"));
+    assert!(s.contains("font-size=\"12\" fill=\"rgb(255,0,0)\">b<"));
+  }
+
+  // `SectorOrigin -> {θ, r0}` leaves a hole of radius `r0` (in ring
+  // widths), so a slice's label moves out from the center to the middle
+  // of the remaining ring, and its inner wall adds faces.
+  #[test]
+  fn pie_chart_3d_sector_origin_hole() {
+    let plain = svg("PieChart3D[{1, 1}, ChartLabels -> {\"a\", \"b\"}]");
+    let ring = svg(
+      "PieChart3D[{1, 1}, ChartLabels -> {\"a\", \"b\"}, \
+       SectorOrigin -> {Automatic, 1}]",
+    );
+    // "a" spans the back half, "b" the front half of the pie.
+    let (_, plain_a) = label_at(&plain, "a");
+    let (_, plain_b) = label_at(&plain, "b");
+    let (_, ring_a) = label_at(&ring, "a");
+    let (_, ring_b) = label_at(&ring, "b");
+    assert!(ring_a < plain_a, "{ring_a} {plain_a}");
+    assert!(ring_b > plain_b, "{ring_b} {plain_b}");
+    assert!(
+      ring.matches("<polygon").count() > plain.matches("<polygon").count()
+    );
+  }
+
+  // The default runs clockwise from nine o'clock; a sector origin of
+  // `{0, "Counterclockwise"}` starts at three o'clock instead.
+  #[test]
+  fn pie_chart_3d_sector_origin_angle() {
+    let labels = "ChartLabels -> {\"a\", \"b\"}";
+    let default = svg(&format!("PieChart3D[{{1, 3}}, {labels}]"));
+    let (a_x, a_y) = label_at(&default, "a");
+    let (b_x, b_y) = label_at(&default, "b");
+    // The small slice "a" is in the upper left quadrant.
+    assert!(a_x < b_x && a_y < b_y);
+    let ccw = svg(&format!(
+      "PieChart3D[{{1, 3}}, {labels}, \
+       SectorOrigin -> {{0, \"Counterclockwise\"}}]"
+    ));
+    let (a_x, a_y) = label_at(&ccw, "a");
+    let (b_x, b_y) = label_at(&ccw, "b");
+    // …and now in the upper right one.
+    assert!(a_x > b_x && a_y < b_y);
+  }
 }
 
 mod scattered_list_plot3d {
