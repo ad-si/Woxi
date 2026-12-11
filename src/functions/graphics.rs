@@ -75393,6 +75393,12 @@ fn parse_manipulate_control(
     Some([lo, hi]) => vec![lo, hi],
     None => bounds,
   };
+  // `{{u, Blue, ""}, Blue}` (or `{u, Red}`): a lone color in place of the
+  // domain is Wolfram's color-control form — it draws a `ColorSlider`.
+  let control_type = control_type.or_else(|| match bounds.as_slice() {
+    [only] if parse_color(only).is_some() => Some("ColorSlider".to_string()),
+    _ => None,
+  });
 
   // A `ListPicker` over a choice list is restated as the bar it behaves
   // like (see `restate_list_picker`).
@@ -75762,10 +75768,19 @@ fn parse_manipulate_control(
   // color exactly (see `ManipulateControl::Color::initial`); there is no
   // numeric domain to fall back on the way a range spec gives a slider one.
   if matches!(control_type.as_deref(), Some("ColorSlider" | "ColorSetter")) {
-    let initial = explicit_initial.as_ref().map_or_else(
-      || DEFAULT_COLOR_CONTROL_INITIAL.to_string(),
-      manipulate_value_to_input_form,
-    );
+    // Without an explicit initial value, a lone color domain (`{u, Red}`)
+    // is the starting color.
+    let color_domain = match bounds.as_slice() {
+      [only] if parse_color(only).is_some() => Some((*only).clone()),
+      _ => None,
+    };
+    let initial = explicit_initial
+      .as_ref()
+      .or(color_domain.as_ref())
+      .map_or_else(
+        || DEFAULT_COLOR_CONTROL_INITIAL.to_string(),
+        manipulate_value_to_input_form,
+      );
     return Some(ParsedControl::Visible {
       control: ManipulateControl::Color {
         name,

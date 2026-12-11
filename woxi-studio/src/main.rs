@@ -13286,6 +13286,68 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     }
   }
 
+  /// A lone color in place of the domain, with no `ControlType`
+  /// (`{{c, Blue, ""}, Blue}` or `{c, Red}`), is Wolfram's color-control
+  /// form: it must build a `Color` control, starting at the explicit
+  /// initial color or else at the domain color itself.
+  /// Regression: such specs built no control at all.
+  #[test]
+  fn lone_color_domain_builds_a_color_control() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{a, b, c}, {{a, Blue, ""}, Blue}, {b, Red}, {{c, Yellow, "inner"}, RGBColor[1, 1, 0]}]"#,
+    )
+    .expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("lone-color controls should build a ManipulateState");
+    let controls: Vec<(String, String, String)> = state
+      .controls
+      .iter()
+      .map(|c| match c {
+        manipulate::ControlState::Color {
+          name,
+          label,
+          current,
+          ..
+        } => (name.clone(), label.clone(), current.clone()),
+        other => panic!("expected a Color control, got {other:?}"),
+      })
+      .collect();
+    assert_eq!(
+      controls,
+      [
+        ("a".into(), "".into(), "RGBColor[0, 0, 1]".into()),
+        ("b".into(), "b".into(), "RGBColor[1, 0, 0]".into()),
+        ("c".into(), "inner".into(), "RGBColor[1, 1, 0]".into()),
+      ]
+    );
+    assert!(state.error.is_none(), "{:?}", state.error);
+  }
+
+  /// A color restored from a notebook's saved state moves the control's
+  /// handle to that color's hue, not the hue of the spec's initial color.
+  /// Regression: a saved green kept the handle at the initial red.
+  #[test]
+  fn restored_color_moves_the_handle_to_its_hue() {
+    let expr =
+      woxi::interpret_to_expr(r#"Manipulate[c, {{c, Red, "c"}, ColorSlider}]"#)
+        .expect("Manipulate should parse and hold");
+    let mut state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("a ColorSlider control should build a ManipulateState");
+    state.apply_saved_variables(&[(
+      "c".to_string(),
+      "RGBColor[0, 0, 1]".to_string(),
+    )]);
+    match &state.controls[0] {
+      manipulate::ControlState::Color {
+        current, position, ..
+      } => {
+        assert_eq!(current, "RGBColor[0, 0, 1]");
+        assert!((position - 2.0 / 3.0).abs() < 1e-9, "handle at {position}");
+      }
+      other => panic!("expected a Color control, got {other:?}"),
+    }
+  }
+
   /// A color control's handle starts at the hue of its initial color, so
   /// the handle of a green `ColorSetter` sits a third of the way along the
   /// rainbow bar rather than at its red start, while the bound variable
