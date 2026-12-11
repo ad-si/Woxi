@@ -9574,6 +9574,64 @@ mod graph_data {
       "GraphData[{Barbell, 2}, EdgeCount]"
     );
   }
+
+  // The automorphism group's order, counted from the edges for every
+  // entity Woxi knows (named, parametrized and tabulated alike).
+  #[test]
+  fn automorphism_count() {
+    assert_eq!(
+      interpret(
+        "GraphData[#, \"AutomorphismCount\"] & /@ {\"PetersenGraph\", \
+         \"CubicalGraph\", \"DodecahedralGraph\", \"IcosahedralGraph\", \
+         \"UtilityGraph\", \"SingletonGraph\"}"
+      )
+      .unwrap(),
+      "{120, 48, 120, 120, 72, 1}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[#, \"AutomorphismCount\"] & /@ {{\"Complete\", 6}, \
+         {\"Cycle\", 7}, {\"Path\", 5}, {\"Star\", 5}, {\"Wheel\", 6}, \
+         {\"CompleteBipartite\", {2, 3}}, {\"CompleteBipartite\", {3, 3}}, \
+         {\"Prism\", 5}, {\"Barbell\", 3}, {\"Barbell\", 4}, \
+         {\"Circulant\", {8, {1, 2, 4}}}, {\"Heptahedral\", 6}}"
+      )
+      .unwrap(),
+      "{720, 14, 2, 24, 10, 12, 72, 20, 8, 72, 16, 2}"
+    );
+  }
+
+  // Counting walks a stabilizer chain instead of listing the group, so a
+  // group of hundreds of millions of elements is answered at once.
+  #[test]
+  fn automorphism_count_large_group() {
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 13}, \"AutomorphismCount\"]")
+        .unwrap(),
+      "6227020800"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 13}, \"AutomorphismCount\"] == 13!")
+        .unwrap(),
+      "True"
+    );
+  }
+
+  // The drawing of the graph with every vertex tagged by its index.
+  #[test]
+  fn labeled_image() {
+    assert_eq!(
+      interpret("Head[GraphData[\"CubicalGraph\", \"LabeledImage\"]]").unwrap(),
+      "Graphics"
+    );
+    let svg = interpret(
+      "ExportString[GraphData[{\"Cycle\", 5}, \"LabeledImage\"], \"SVG\"]",
+    )
+    .unwrap();
+    for k in 1..=5 {
+      assert!(svg.contains(&format!(">{k}<")), "label {k} missing");
+    }
+  }
 }
 
 mod graph_utilities_package {

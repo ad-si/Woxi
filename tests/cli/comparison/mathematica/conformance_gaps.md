@@ -8294,6 +8294,15 @@ The "Is This Graph Planar?" Demonstration also cycles through `{"Cone", …}`,
 whose vertex labeling and embeddings are not known here, so those examples
 still answer `notent`.
 
+The "Graph Automorphisms" Demonstration pages through 356 atlas entities;
+the 54 Woxi bundles answer `"AutomorphismCount"` exactly as the
+Demonstration's own permutation lists (it is counted from the edges, so any
+labeling gives the same order), but the rest — including its default
+`"AGraph"` and the `{"Fan", …}`, `{"Lollipop", …}`, `{"Tadpole", …}`,
+`{"Polyiamond", …}`, `{"Tree", …}` families — answer `notent`.
+`"LabeledImage"` is Woxi's `GraphPlot` of the graph with `VertexLabels ->
+"Name"`, not wolframscript's curated drawing.
+
 Classes and indexed entities are not bundled either: `GraphData["Connected",
 ;; 5]` (the first entries of a class), `GraphData[{6, 125}, "Graph",
 "Labeled"]` (the 125th 6-vertex graph) and the `"SpanningTrees"` property all

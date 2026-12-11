@@ -1057,6 +1057,25 @@ fn graph_property(
       None => eval_on_graph(spec, "GraphEmbedding"),
     }),
     "Image" => Some(eval_on_graph(spec, "GraphPlot")),
+    // The drawing with every vertex tagged by its index.
+    "LabeledImage" => Some(crate::evaluator::evaluate_expr_to_expr(&call(
+      "GraphPlot",
+      vec![
+        graph_expr(spec),
+        Expr::Rule {
+          pattern: Box::new(Expr::Identifier("VertexLabels".into())),
+          replacement: Box::new(str_expr("Name")),
+        },
+      ],
+    ))),
+    "AutomorphismCount" => {
+      let (n, edges) = vertices_and_edges(spec);
+      Some(Ok(
+        crate::functions::math_ast::numeric_utils::bigint_to_expr(
+          automorphism_count(n, &edges),
+        ),
+      ))
+    }
     "Image3D" => Some(eval_on_graph(spec, "GraphPlot3D")),
     "DegreeSequence" => {
       Some(eval_on_graph(spec, "VertexDegree").and_then(|d| {
@@ -1183,4 +1202,120 @@ pub fn graph_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => unevaluated_call(),
   }
+}
+
+/// The order of a simple graph's automorphism group, found by walking a
+/// stabilizer chain: for each vertex in turn, the size of its orbit under
+/// the automorphisms that fix every earlier vertex, multiplied together
+/// (the orbit–stabilizer theorem). Each orbit member is confirmed by
+/// searching for one automorphism that realizes it, so no group is ever
+/// enumerated and highly symmetric graphs stay cheap.
+pub fn automorphism_count(n: usize, edges: &[(usize, usize)]) -> BigInt {
+  let mut adj = vec![vec![false; n]; n];
+  for &(a, b) in edges {
+    adj[a - 1][b - 1] = true;
+    adj[b - 1][a - 1] = true;
+  }
+  let colors = refined_colors(&adj);
+  let mut fixed: Vec<usize> = Vec::new();
+  let mut order = BigInt::from(1);
+  for v in 0..n {
+    let orbit = (0..n)
+      .filter(|&w| colors[w] == colors[v])
+      .filter(|&w| {
+        let mut map = vec![None; n];
+        for &f in &fixed {
+          map[f] = Some(f);
+        }
+        let mut used = vec![false; n];
+        for &f in &fixed {
+          used[f] = true;
+        }
+        // A fixed vertex is already its own image, and `v` must keep its
+        // adjacencies to the fixed ones.
+        if used[w] || fixed.iter().any(|&f| adj[v][f] != adj[w][f]) {
+          return false;
+        }
+        map[v] = Some(w);
+        used[w] = true;
+        extend_automorphism(&adj, &colors, &mut map, &mut used)
+      })
+      .count();
+    order *= orbit;
+    fixed.push(v);
+  }
+  order
+}
+
+/// Color refinement (1-dimensional Weisfeiler–Leman): start from the
+/// degrees and split classes by the multiset of neighbor colors until
+/// stable. Automorphisms preserve the resulting colors, so they prune
+/// the search without excluding any automorphism.
+fn refined_colors(adj: &[Vec<bool>]) -> Vec<usize> {
+  let n = adj.len();
+  let mut colors: Vec<usize> = adj
+    .iter()
+    .map(|row| row.iter().filter(|&&e| e).count())
+    .collect();
+  loop {
+    let signatures: Vec<(usize, Vec<usize>)> = (0..n)
+      .map(|v| {
+        let mut around: Vec<usize> =
+          (0..n).filter(|&u| adj[v][u]).map(|u| colors[u]).collect();
+        around.sort_unstable();
+        (colors[v], around)
+      })
+      .collect();
+    let mut distinct = signatures.clone();
+    distinct.sort();
+    distinct.dedup();
+    let next: Vec<usize> = signatures
+      .iter()
+      .map(|s| distinct.binary_search(s).unwrap())
+      .collect();
+    let count = |c: &[usize]| {
+      let mut c = c.to_vec();
+      c.sort_unstable();
+      c.dedup();
+      c.len()
+    };
+    if count(&next) == count(&colors) {
+      return next;
+    }
+    colors = next;
+  }
+}
+
+/// Complete a partial vertex map to an automorphism by backtracking,
+/// returning whether one exists.
+fn extend_automorphism(
+  adj: &[Vec<bool>],
+  colors: &[usize],
+  map: &mut Vec<Option<usize>>,
+  used: &mut Vec<bool>,
+) -> bool {
+  let n = adj.len();
+  let Some(u) = (0..n).find(|&u| map[u].is_none()) else {
+    return true;
+  };
+  for w in 0..n {
+    if used[w] || colors[w] != colors[u] {
+      continue;
+    }
+    let consistent = (0..n).all(|x| match map[x] {
+      Some(y) => adj[u][x] == adj[w][y],
+      None => true,
+    });
+    if !consistent {
+      continue;
+    }
+    map[u] = Some(w);
+    used[w] = true;
+    if extend_automorphism(adj, colors, map, used) {
+      return true;
+    }
+    map[u] = None;
+    used[w] = false;
+  }
+  false
 }
