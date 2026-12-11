@@ -7872,9 +7872,13 @@ fn is_null_row_item(item: &Expr) -> bool {
 /// Whether a factor of a product in a graphics label is set as text: a
 /// string (`"m"`) or a number form (`NumberForm[x, 2]`). Such a product is
 /// typeset in TraditionalForm's order of factors, the number first.
+/// A machine real shown in scientific notation (`1.2*^-12`) is one too:
+/// it sets as `1.2×10⁻¹²` on the line, so a product carrying it
+/// (`1.2*^-12 pF`) must not fall back to the stacked two-line OutputForm.
 fn is_text_label_factor(factor: &Expr) -> bool {
   match factor {
     Expr::String(_) => true,
+    Expr::Real(_) => is_scientific_machine_real(factor),
     Expr::FunctionCall { name, args } => {
       !args.is_empty()
         && matches!(
@@ -7888,6 +7892,12 @@ fn is_text_label_factor(factor: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether `expr` is a machine real a notebook shows in scientific
+/// notation (`1.2*^-12` reads `1.2×10⁻¹²`).
+fn is_scientific_machine_real(expr: &Expr) -> bool {
+  matches!(expr, Expr::Real(f) if machine_real_display_parts(*f).exponent.is_some())
 }
 
 pub(crate) fn graphics_text_content(expr: &Expr) -> String {
@@ -8199,8 +8209,10 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
           parts.join(&spacer_gap_text(sep).unwrap_or_default())
         }
         // A rule in separator position is an option (`BaseStyle -> 20`).
+        // An operator separator (`"="`) is spaced like the operator, the
+        // same text the label runs spell (see `spaced_row_separator`).
         Some(sep) if !crate::syntax::is_rule_expr(sep) => {
-          parts.join(&graphics_text_content(sep))
+          parts.join(&graphics_text_content(&spaced_row_separator(sep)))
         }
         _ => parts.concat(),
       }
@@ -17309,6 +17321,20 @@ impl AxisLineStyle {
   }
 }
 
+/// The data-space glyph map `M` of a label as it acts on screen vectors
+/// (x·kx, −y·ky): `diag(kx, −ky)·M·diag(1/kx, −1/ky)`, as rows
+/// `[[a, c], [b, d]]` (SVG's `matrix(a b c d 0 0)`).
+fn glyph_screen_matrix(
+  m: &[[f64; 2]; 2],
+  bb: &BBox,
+  svg_w: f64,
+  svg_h: f64,
+) -> [[f64; 2]; 2] {
+  let kx = svg_w / bb.width();
+  let ky = svg_h / bb.height();
+  [[m[0][0], -m[0][1] * kx / ky], [-m[1][0] * ky / kx, m[1][1]]]
+}
+
 /// From the vertical center of a line of text at `size` points to its
 /// baseline.
 fn center_to_baseline(size: f64) -> f64 {
@@ -19335,6 +19361,12 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
     ..Default::default()
   };
   match boxes {
+    // A number token in scientific input notation (`2.5\`*^7`, as the
+    // boxes of a large or small machine real spell it) is set the way the
+    // front end shows the number, `2.5×10⁷`, not as its input spelling.
+    Expr::String(s) if let Some(text) = scientific_number_token_text(s) => {
+      Some(vec![plain(&text)])
+    }
     Expr::String(s) => {
       let s = strip_precision_marker(s);
       let unquoted =
@@ -21002,10 +21034,21 @@ fn render_primitive_smoothing_as_given(
           anchor_y + offset.1 * box_h / 2.0,
         )
       } else {
-        (
-          anchor_x - edge_shift * ux + offset.1 * text_h / 2.0 * vx,
-          anchor_y - edge_shift * uy + offset.1 * text_h / 2.0 * vy,
-        )
+        let dx = -edge_shift * ux + offset.1 * text_h / 2.0 * vx;
+        let dy = -edge_shift * uy + offset.1 * text_h / 2.0 * vy;
+        // A label whose glyphs a map turns (one in a custom arrowhead runs
+        // along the arrow) has its box turned with it about the anchor, so
+        // the offset moves it along the box's own axes: `{Center, Top}` in
+        // a head on a vertical arrow sets the label beside the shaft, not
+        // further along it.
+        let (dx, dy) = match glyph_map {
+          Some(m) if !has_direction => {
+            let [[a, c], [b, d]] = glyph_screen_matrix(m, bb, svg_w, svg_h);
+            (a * dx + c * dy, b * dx + d * dy)
+          }
+          _ => (dx, dy),
+        };
+        (anchor_x + dx, anchor_y + dy)
       };
       let rotate_attr = if has_direction {
         format!(
@@ -21013,18 +21056,10 @@ fn render_primitive_smoothing_as_given(
           angle.to_degrees()
         )
       } else if let Some(m) = glyph_map {
-        // The data-space map `M` acts on screen vectors (x·kx, −y·ky) as
-        // `diag(kx, −ky)·M·diag(1/kx, −1/ky)`, applied about the anchor.
-        let kx = svg_w / bb.width();
-        let ky = svg_h / bb.height();
+        let [[a, c], [b, d]] = glyph_screen_matrix(m, bb, svg_w, svg_h);
         format!(
-          " transform=\"translate({sx:.2} {sy:.2}) matrix({:.5} {:.5} {:.5} {:.5} 0 0) translate({:.2} {:.2})\"",
-          m[0][0],
-          -m[1][0] * ky / kx,
-          -m[0][1] * kx / ky,
-          m[1][1],
-          -sx,
-          -sy
+          " transform=\"translate({sx:.2} {sy:.2}) matrix({a:.5} {b:.5} {c:.5} {d:.5} 0 0) translate({:.2} {:.2})\"",
+          -sx, -sy
         )
       } else {
         String::new()
@@ -31186,6 +31221,24 @@ fn is_typeset_box_head(name: &str) -> bool {
 /// marker — `ToBoxes[1.5]` is the box string ``"1.5`"``. The marker is
 /// notation, not a glyph: the FrontEnd never draws it, so strip it before
 /// the number reaches a picture.
+/// The display text (`2.5×10⁷`) of a number token written in scientific
+/// input notation (`2.5\`*^7`, `-1.*^-12`); `None` for any other string.
+fn scientific_number_token_text(s: &str) -> Option<String> {
+  let (mantissa, exponent) = s.split_once("*^")?;
+  // The mantissa may carry a precision mark (`2.5\``, `2.5\`20.`).
+  let mantissa = mantissa.split_once('`').map_or(mantissa, |(m, _)| m);
+  let digits = mantissa.strip_prefix('-').unwrap_or(mantissa);
+  let exp_digits = exponent.strip_prefix('-').unwrap_or(exponent);
+  let is_mantissa = !digits.is_empty()
+    && digits.chars().any(|c| c.is_ascii_digit())
+    && digits.chars().all(|c| c.is_ascii_digit() || c == '.');
+  let is_exponent =
+    !exp_digits.is_empty() && exp_digits.chars().all(|c| c.is_ascii_digit());
+  (is_mantissa && is_exponent).then(|| {
+    format!("{mantissa}×10{}", to_unicode_script_digits(exponent, true))
+  })
+}
+
 fn strip_precision_marker(s: &str) -> &str {
   match s.strip_suffix('`') {
     Some(head)
@@ -72993,6 +73046,18 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       // to typeset — see `contains_presentation_head`.
       "Times" if contains_presentation_head(expr) => {
         product_label_runs(args, italic)
+      }
+      // A product carrying a machine real shown in scientific notation
+      // (`1.2*^-12 pF`) is set on one line as `1.2×10⁻¹² pF`, exactly the
+      // text a graphics label draws for it — not the `1.2*^-12*pF` input
+      // spelling, which would also stop a styled neighbor in a `Row` from
+      // lining up with the drawn text.
+      "Times" if args.iter().any(is_scientific_machine_real) => {
+        vec![LabelRun {
+          text: graphics_text_content(expr),
+          italic,
+          ..Default::default()
+        }]
       }
       "Plus" if contains_presentation_head(expr) => {
         joined_label_runs(args, " + ", false, italic)
