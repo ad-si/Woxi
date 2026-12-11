@@ -7890,6 +7890,12 @@ Found comparing `Export[…, "SVG"]` of both engines:
   cell's width to itself), where Woxi shrinks it to the plot's width.
   (Measured off a stored front-end rendering of the notebook, not
   re-verified against wolframscript.)
+- A `Grid`'s vertical `Spacings -> {w, v}` adds `0.8 v` em to every row
+  (a framed 14 pt row with `v = 2` is 38.8 pt tall, a 16 pt one 41 pt),
+  but a `Grid` without `Spacings` adds nothing in Woxi, so the two do not
+  meet at Wolfram's default `v`. (Measured off a stored front-end
+  rendering of a `Text@Grid` table, not re-verified against
+  wolframscript.)
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps

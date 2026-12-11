@@ -2225,6 +2225,61 @@ mod text_display_face {
     assert_eq!(nested, nested_string);
   }
 
+  /// A `Text@Grid` cell holding a `PaddedForm` (or another `NumberForm`
+  /// sibling) sets as the text it formats to, in the text face: it is
+  /// exactly as wide as that text written as a string, not at the
+  /// monospace advance.
+  #[test]
+  fn text_grid_padded_form_cells_use_proportional_widths() {
+    clear_state();
+    let width_of = |code: &str| {
+      svg_width(&interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap())
+    };
+    for (form, string) in [
+      ("PaddedForm[0.908, {3, 3}]", "\" 0.908\""),
+      (
+        "Style[PaddedForm[12.5, {4, 2}], 12]",
+        "Style[\" 12.50\", 12]",
+      ),
+      ("AccountingForm[-42]", "\"(42)\""),
+      ("EngineeringForm[12.5]", "\"12.5\""),
+    ] {
+      let plain = width_of(&format!("Grid[{{{{{form}, \"a\"}}}}]"));
+      let text = width_of(&format!("Text@Grid[{{{{{form}, \"a\"}}}}]"));
+      let as_string = width_of(&format!("Text@Grid[{{{{{string}, \"a\"}}}}]"));
+      assert_eq!(text, as_string, "{form}");
+      assert!(text < plain, "{form}: {plain} vs {text}");
+    }
+  }
+
+  /// A vertical `Spacings -> {w, v}` unit of a `Grid` adds 0.8 em to each
+  /// row: a framed row of 14 pt text with `Spacings -> {1, 2}` is 38.4 pt
+  /// tall, about the 38.8 pt the front end draws it.
+  #[test]
+  fn grid_vertical_spacings_add_eight_tenths_of_an_em_per_unit() {
+    clear_state();
+    let height_of = |code: &str| {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let key = " height=\"";
+      let start = svg.find(key).unwrap() + key.len();
+      svg[start..start + svg[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    let grid = |v: &str| {
+      height_of(&format!(
+        "Grid[{{{{\"a\", \"b\"}}, {{\"c\", \"d\"}}, {{\"e\", \"f\"}}}}, \
+         Frame -> All, Spacings -> {{1, {v}}}]"
+      ))
+    };
+    let (h0, h1, h2) = (grid("0"), grid("1"), grid("2"));
+    // Three rows, each 0.8 em (11.2 pt) taller per unit.
+    assert!((h1 - h0 - 3.0 * 11.2).abs() <= 1.0, "{h0} {h1}");
+    assert!((h2 - h0 - 6.0 * 11.2).abs() <= 1.0, "{h0} {h2}");
+    // A row of the `Spacings -> {1, 2}` grid.
+    assert!((h2 / 3.0 - 38.8).abs() <= 1.0, "{h2}");
+  }
+
   /// Displayed in a notebook (a Manipulate body), `Text[TableForm[…]]` —
   /// also inside a fixed-size `Pane` — sets its table in the text face as
   /// its export does, instead of losing the face with the `Text` wrapper
