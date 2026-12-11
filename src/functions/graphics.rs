@@ -33024,6 +33024,15 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       }
       other => other,
     };
+    // `{{Left, Center, Left}}` gives only the horizontal part, itself a
+    // per-column list, and `{{{Left, Right}}, v}` cycles its columns:
+    // either way the innermost list names the column alignments.
+    let mut h = h;
+    while let Expr::List(items) = h
+      && let [inner @ Expr::List(_)] = items.as_slice()
+    {
+      h = inner;
+    }
     let names: Vec<&str> = match h {
       Expr::Identifier(n) => vec![n.as_str()],
       Expr::List(items) => items

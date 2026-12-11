@@ -7859,7 +7859,21 @@ fn clamp_restored_values_to_live_ranges(
   else {
     return;
   };
-  for control in state.controls.iter_mut().filter(|c| out_of_range(c)) {
+  // A range that follows another variable (`0` to `Dynamic[period]` with
+  // `period` set by the body) is still the stale one the spec was parsed
+  // with: it is re-resolved when the body runs, and Wolfram never pulls a
+  // variable into a slider's range, so the saved value stays as it is.
+  let dynamic: Vec<bool> = state
+    .controls
+    .iter()
+    .map(|c| state.has_dynamic_bounds(c.name()))
+    .collect();
+  for (control, _) in state
+    .controls
+    .iter_mut()
+    .zip(dynamic)
+    .filter(|(c, dynamic)| !dynamic && out_of_range(c))
+  {
     let Some(manipulate::ControlState::Continuous {
       min: s_min,
       max: s_max,
@@ -37803,6 +37817,44 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
       render.warnings
     );
     assert_eq!(render.result, "50");
+  }
+
+  /// A slider whose upper bound is `Dynamic[period]` of a hidden variable
+  /// the body recomputes starts out with the stale range `0..1` the spec
+  /// was parsed with. That is no diverged range: the bound is re-resolved
+  /// once the body has run, so the saved `t = 10` must not be clamped to
+  /// the stale end `1`. Regression: the first frame was drawn for `t == 1`.
+  #[test]
+  fn stored_dump_keeps_saved_value_of_a_dynamically_bounded_slider() {
+    let code = r#"Manipulate[
+      (period = 2 Pi*c; t),
+      {{c, 2}, 1, 10},
+      {{t, 10}, 0, Dynamic[period], 0.01},
+      {{period, 1}, ControlType -> None}
+    ]"#;
+    let dump = "DynamicModuleBox[{}, DynamicBox[Manipulate`ManipulateBoxes[\n\
+      1, StandardForm, \n\
+      \"Variables\" :> {$CellContext`c$$ = 2, $CellContext`t$$ = 10, \
+        $CellContext`period$$ = 12.566370614359172}, \n\
+      \"Body\" :> ($CellContext`period$$ = 2 Pi $CellContext`c$$; \
+        $CellContext`t$$), \n\
+      \"Specifications\" :> {{{$CellContext`c$$, 2}, 1, 10}, \
+        {{$CellContext`t$$, 10}, 0, Dynamic[$CellContext`period$$], 0.01}, \
+        {{$CellContext`period$$, 12.566370614359172}, \
+        ControlType -> None}}, \n\
+      \"Options\" :> {}],\n\
+      DynamicModuleValues:>{}]]";
+    let state =
+      instantiate_stored_manipulate(code, dump).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let t = state.controls.iter().find_map(|c| match c {
+      manipulate::ControlState::Continuous {
+        name, current, max, ..
+      } if name == "t" => Some((*current, *max)),
+      _ => None,
+    });
+    assert_eq!(t, Some((10.0, 4.0 * std::f64::consts::PI)));
+    assert_eq!(state.check_render().expect("render").result, "10");
   }
 
   /// The clamp only applies when the range itself diverged: with the same
