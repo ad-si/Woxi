@@ -2220,6 +2220,28 @@ local errors of ~1e-11 grow until `Σ x_i` is 1.02 at the end, so a
 trajectory that reaches a binary edge turns back off it at the end. WL's
 stays on the edge.
 
+### NDSolve covers a whole arc-length continuation domain WL stops short of
+
+```sh
+# A ternary liquid-liquid binodal traced by arc length s: six phase-split
+# constraints (two NRTL equilibrium compositions, lever rule, feed X2[s])
+# plus Σ (y_i'[s])^2 == 1 over {s, -20000, 10000}
+# wolframscript: the InterpolatingFunction domain ends where the two phases
+#                have nearly merged at the plait points, around s ≈ -1000
+#                and s ≈ 700 (the default MaxSteps -> 10000 is used up)
+# woxi:          integrates the whole {-20000., 10000.} in a few hundred
+#                adaptive steps
+```
+
+Woxi agrees with WL along the binodal (the tie lines at |s| ≤ 1 match to
+three digits), but as `s` grows the phases only approach the plait point
+asymptotically, so it is the step count that ends WL's integration, and
+Woxi's adaptive DAE steps grow much faster than WL's IDA steps there. A
+`ParametricPlot` from the domain's start to its end then samples the
+interesting stretch near `s == 0` 20 times more coarsely than WL does, and
+the end points sit a little past WL's plait-point estimates (0.179 against
+0.180 in a mole fraction).
+
 ### `NDSolveValue` of an expression other than the unknowns
 
 ```sh
