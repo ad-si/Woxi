@@ -19009,6 +19009,42 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
   }
 
   #[test]
+  fn row_wrapped_stacked_traditional_form_labels_render_as_typeset_svg() {
+    // Regression: a RadioButtonBar choice label padding a TraditionalForm
+    // formula in a `Row` (`Row[{TraditionalForm[1/k], "  "}]`) was set as
+    // flat text, so the fraction read `k⁻¹` instead of a stacked 1 over k.
+    // A formula that does not stack (`k`, `k^2`) stays text.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[w, \
+       {{w, 2, \"pick\"}, \
+        {1 -> Row[{TraditionalForm[k], \"  \"}], \
+         2 -> Row[{TraditionalForm[1/k], \"  \"}], \
+         3 -> Row[{TraditionalForm[Sqrt[k + 1]], \"  \"}], \
+         4 -> Row[{TraditionalForm[k^2], \"  \"}]}, \
+        ControlType -> RadioButtonBar}]",
+    )
+    .unwrap();
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Row-labeled RadioButtonBar must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    match &state.controls[0] {
+      manipulate::ControlState::Discrete {
+        values,
+        value_label_svgs,
+        radio,
+        ..
+      } => {
+        assert!(*radio);
+        assert_eq!(values, &["1", "2", "3", "4"]);
+        let icons: Vec<bool> =
+          value_label_svgs.iter().map(Option::is_some).collect();
+        assert_eq!(icons, [false, true, true, false], "{value_label_svgs:?}");
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  #[test]
   fn parametric_curves_manipulate_lays_out_its_plots() {
     // End-to-end regression for "Parametric Curves in 2D": four plots are
     // `Inset` into one picture, and the `t` slider is bounded by symbols

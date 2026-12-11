@@ -22348,10 +22348,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             other => {
               // Set in `TraditionalForm`, so a lone lowercase Greek letter
               // in its text is italic.
-              let lines = with_label_greek_italics(|| {
-                expr_to_svg_markup_lines(
-                  &crate::functions::chart::traditional_plot_label(other),
-                )
+              let lines = with_box_inline_limits(|| {
+                with_label_greek_italics(|| {
+                  expr_to_svg_markup_lines(
+                    &crate::functions::chart::traditional_plot_label(other),
+                  )
+                })
               });
               if lines.iter().any(|l| !l.is_empty()) {
                 if lines.len() > 1 {
@@ -32534,6 +32536,25 @@ pub(crate) fn fit_title_font(lines: &[String], base: f64, width: f64) -> f64 {
 pub(crate) fn plot_label_picture_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
+  // A plot label is set inline, as Wolfram's `LimitsPositioning ->
+  // Automatic` sets text in a graphic: `∑`, `∏` and `lim` carry their
+  // limits as scripts beside the sign rather than stacked under and over.
+  with_box_inline_limits(|| plot_label_picture_svg_inline(expr))
+}
+
+/// Run `f` with [`BOX_INLINE_LIMITS`] set, restoring it after.
+pub(crate) fn with_box_inline_limits<R>(f: impl FnOnce() -> R) -> R {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      BOX_INLINE_LIMITS.set(self.0);
+    }
+  }
+  let _restore = Restore(BOX_INLINE_LIMITS.replace(true));
+  f()
+}
+
+fn plot_label_picture_svg_inline(expr: &Expr) -> Option<(String, f64, f64)> {
   // A `Text[…]` label is running text: like a `Text` shown on its own, its
   // math is set one script level down (an inline fraction at the reduced
   // size of a nested one) and its single letters stay upright.
@@ -53096,10 +53117,7 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       {
         // An item of a layout is set inline, so its large operators and
         // limits carry their limits as scripts.
-        let previous = BOX_INLINE_LIMITS.replace(true);
-        let svg = form_box_svg(&args[0]);
-        BOX_INLINE_LIMITS.set(previous);
-        return svg;
+        return with_box_inline_limits(|| form_box_svg(&args[0]));
       }
       // A styled layout keeps its layout, and its style: `Style[Row[{…}],
       // Bold, 20]` sets every item of the row, since a `Style` is inherited
@@ -76836,6 +76854,34 @@ fn contains_stacked_box(boxes: &Expr) -> bool {
   }
 }
 
+/// Whether `expr` holds a `TraditionalForm[…]` whose typesetting stacks
+/// (a fraction, a radical, an over/under script), so a text rendering of
+/// the label would flatten it.
+fn holds_stacked_traditional_form(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "TraditionalForm" && args.len() == 1 =>
+    {
+      contains_stacked_box(
+        &crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
+          &args[0],
+        ),
+      )
+    }
+    // Held code and dynamic content are not typeset formulas.
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Hold" | "HoldForm" | "Dynamic") =>
+    {
+      false
+    }
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(holds_stacked_traditional_form)
+    }
+    Expr::List(items) => items.iter().any(holds_stacked_traditional_form),
+    _ => false,
+  }
+}
+
 /// Heads that arrange or annotate *text*, so a label built from them is
 /// rendered by `manipulate_label_runs` rather than as a graphical icon.
 fn is_text_layout_head(name: &str) -> bool {
@@ -77178,10 +77224,17 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // 90 Degree], "Right"}, Center]`): the button shows the picture with
     // its words, and reducing it to text would spell the picture out as
     // `Rotate[-Graphics-, …]`.
+    //
+    // Nor one setting a `TraditionalForm` formula that stacks (`Row[{
+    // TraditionalForm[1/n], "  "}]`): the FrontEnd shows the stacked
+    // fraction or radical, as it does for a bare `TraditionalForm` choice,
+    // where text would flatten it to `n⁻¹`.
     Expr::FunctionCall { name, .. } if is_text_layout_head(name) => {
       if label_typesets_matrix(label) {
         Some(crate::evaluator::expr_to_svg(label))
           .filter(|svg| svg.starts_with("<svg"))
+      } else if holds_stacked_traditional_form(label) {
+        form_box_svg(label)
       } else if flatten_label_runs(&manipulate_label_runs(label, false))
         .trim()
         .is_empty()
