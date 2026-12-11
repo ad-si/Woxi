@@ -2217,6 +2217,28 @@ mod simplify {
 mod factor {
   use super::*;
 
+  // A sum of fractions whose denominators cancel completely when put over
+  // a common denominator factors as the polynomial that is left, not as
+  // the original sum.
+  #[test]
+  fn sum_of_fractions_with_cancelling_denominators() {
+    assert_eq!(
+      interpret("Factor[1/(x - 1) - 1/(x + 1) + 2/(1 - x^2)]").unwrap(),
+      "0"
+    );
+    assert_eq!(interpret("Factor[1/(x - 1) + 1/(1 - x)]").unwrap(), "0");
+    assert_eq!(
+      interpret("Factor[1/(x - 1) - 1/(x + 1) + 2/(1 - x^2) + x^2 - 1]")
+        .unwrap(),
+      "(-1 + x)*(1 + x)"
+    );
+    assert_eq!(interpret("Factor[a/(a - b) + b/(b - a)]").unwrap(), "1");
+    assert_eq!(
+      interpret("Factor[x/(x + y) + y/(x + y) + x y - 1]").unwrap(),
+      "x*y"
+    );
+  }
+
   // A univariate polynomial with machine-number coefficients factors
   // numerically: the leading coefficient times monic linear factors for
   // the real roots and monic quadratics for complex-conjugate pairs, every
@@ -3136,6 +3158,28 @@ mod factor_list {
 
 mod cancel {
   use super::*;
+
+  // A Cancel result is evaluated, so the products in it are flat; a
+  // later Cancel of an expression built from it keeps its value (the
+  // rational factor nested in `Times[-1, Times[-1/432, …]]` was lost).
+  #[test]
+  fn result_feeds_a_later_cancel_unchanged_in_value() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "t = Cancel[(9/a + 3/(a (a^2 - 1)) - a/(a^2 - 1))/12]; \
+         s = q t (3 - a^2)/(a^2 - 1)/36 + q^3 t/(54 (a^2 - 1)); \
+         Together[Cancel[s/p] - s/p]"
+      )
+      .unwrap(),
+      "0"
+    );
+    assert_eq!(
+      interpret("StringFreeQ[ToString[FullForm[t]], \"Times[-1, Times[\"]")
+        .unwrap(),
+      "True"
+    );
+  }
 
   #[test]
   fn expanded_numerator_powers_are_not_newly_factored() {
@@ -14596,6 +14640,28 @@ mod polynomial_lcm {
 
   // Coprime inputs have GCD 1 and an unscaled LCM; rational contents
   // combine (differential fuzzer, seed 20261011; wolframscript-verified).
+  // Rational functions: the gcd of the numerators over the lcm of the
+  // denominators, the rule the rational-content case above follows.
+  #[test]
+  fn rational_functions() {
+    assert_eq!(
+      interpret(
+        "PolynomialGCD[(x - 1) (x - 2)/((x - 3) (x - 4)), \
+         (x - 1) (x - 5)/((x - 3) (x - 6))]"
+      )
+      .unwrap(),
+      "(-1 + x)/((-6 + x)*(-4 + x)*(-3 + x))"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[x^2/(x + 1), x/(x - 1)]").unwrap(),
+      "x/((-1 + x)*(1 + x))"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[(x^2 - 1)/(x + 2), (x - 1)/(x + 3)]").unwrap(),
+      "(-1 + x)/((2 + x)*(3 + x))"
+    );
+  }
+
   #[test]
   fn coprime_and_rational_content() {
     assert_eq!(interpret("PolynomialGCD[x^2, 1 - 4x^2]").unwrap(), "1");

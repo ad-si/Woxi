@@ -76,9 +76,14 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     base
   };
-  Ok(super::together::distribute_unit_negative_numerator(
-    &super::together::hoist_result_denominator_content(&base),
-  ))
+  // Evaluated like any result, so no product nested in a product
+  // (`Times[-1, Times[a, Power[b, -1]]]`) is left behind for a later
+  // Cancel or Expand to misread.
+  crate::evaluator::evaluate_expr_to_expr(
+    &super::together::distribute_unit_negative_numerator(
+      &super::together::hoist_result_denominator_content(&base),
+    ),
+  )
 }
 
 /// The base of `Power[base, n]` with an integer exponent n ≥ 2 (either
