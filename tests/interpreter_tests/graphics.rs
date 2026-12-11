@@ -75930,7 +75930,11 @@ mod grid_text_in_graphics {
     for (item, digits, base) in [
       ("BaseForm[255, 16]", "ff", "16"),
       ("BaseForm[N[Pi, 15], 7]", "3.06636514320361341", "7"),
-      ("BaseForm[N[E, 20], 2]", "10.1011011111100001010100010110001010001010111011010010101001101011", "2"),
+      (
+        "BaseForm[N[E, 20], 2]",
+        "10.1011011111100001010100010110001010001010111011010010101001101011",
+        "2",
+      ),
     ] {
       let svg = interpret(&format!(
         "ExportString[Graphics[Point[{{0, 0}}], \
