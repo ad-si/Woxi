@@ -2294,8 +2294,13 @@ pub(crate) fn nice_step(range: f64, target_labels: usize) -> f64 {
 /// than 8 intervals, as the WL 15 front end picks them for `Ticks ->
 /// Automatic` (`AbsoluteOptions[g, Ticks]` shows them; independent of the
 /// image size). So 0..7.5 steps by 1, 0..8 by 2 and 0..16 by 5.
+///
+/// The comparison is exact in machine arithmetic, as in Wolfram: a range
+/// written with decimals such as `{0.8, 1.2}` spans `0.39999999999999997`,
+/// whose 0.05 step makes a hair under 8 intervals, so Wolfram labels it
+/// every 0.05, while `{-2, 2}` spans exactly 8 halves and steps by 1.
 pub(crate) fn axis_tick_step(range: f64) -> f64 {
-  tick_step_below(range, 8.0)
+  tick_step_under(range, 8.0)
 }
 
 /// An automatic axis range `(min, max)` whose end stops a rounding error
@@ -2315,27 +2320,40 @@ pub(crate) fn reach_edge_tick(
   }
   let step = axis_tick_step(span);
   let tol = span * 1e-6;
+  // A gap of a few ulps is the rounding of `k * step` itself (24 × 0.05 is
+  // 1.2000000000000002), not a range falling short of the tick: such an
+  // end already reaches its tick, and stretching it would widen the span
+  // past the tick step it was picked for.
+  let noise = span * 1e-12;
   let snap = |v: f64, outward: f64| {
     let tick = (v / step).round() * step;
     let gap = (tick - v) * outward;
-    if gap > 0.0 && gap < tol { tick } else { v }
+    if gap > noise && gap < tol { tick } else { v }
   };
   (snap(min, -1.0), snap(max, 1.0))
 }
 
 /// The smallest of 1, 2 and 5 × 10^k that cuts `range` into fewer than
 /// `max_intervals` intervals — the step rule shared by 2D axes (fewer than
-/// 8) and 3D box axes (fewer than 5).
+/// 8) and 3D box axes (fewer than 5). A span within a rounding error of
+/// `max_intervals` steps counts as reaching it, so a sampled 3D axis that
+/// ends a hair short of its edge keeps the coarser step.
 pub(crate) fn tick_step_below(range: f64, max_intervals: f64) -> f64 {
+  tick_step_under(range, max_intervals * (1.0 - 1e-12))
+}
+
+/// The smallest of 1, 2 and 5 × 10^k that cuts `range` into fewer than
+/// `limit` intervals, compared exactly in machine arithmetic.
+fn tick_step_under(range: f64, limit: f64) -> f64 {
   let range = range.abs();
   if !(range.is_finite() && range > 0.0) {
     return 1.0;
   }
-  let mut mag = 10_f64.powf((range / max_intervals).log10().floor());
+  let mut mag = 10_f64.powf((range / limit).log10().floor());
   loop {
     for m in [1.0, 2.0, 5.0] {
       let step = m * mag;
-      if range / step < max_intervals * (1.0 - 1e-12) {
+      if range / step < limit {
         return step;
       }
     }

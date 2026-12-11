@@ -2889,3 +2889,54 @@ mod redrawn_plot_axes_crossing {
     );
   }
 }
+
+/// The automatic tick step compares the machine span with the step exactly,
+/// as Wolfram does: a decimal range such as `{0.8, 1.2}` spans
+/// `0.39999999999999997`, a hair under eight 0.05 steps, so it is labeled
+/// every 0.05, while `{-2, 2}` spans exactly eight halves and steps by 1.
+mod decimal_range_tick_step {
+  use super::*;
+
+  fn labels(code: &str) -> Vec<String> {
+    let svg = svg_of(code);
+    svg
+      .split("<text ")
+      .skip(1)
+      .map(|t| {
+        let start = t.find('>').unwrap() + 1;
+        let end = start + t[start..].find("</text>").unwrap();
+        t[start..end].trim().to_string()
+      })
+      .filter(|l| !l.is_empty())
+      .collect()
+  }
+
+  #[test]
+  fn decimal_range_just_under_eight_steps_takes_the_finer_step() {
+    assert_eq!(
+      labels(
+        "ListPlot[{{0.9, 0.1}, {1.1, -0.1}}, \
+         PlotRange -> {{0.8, 1.2}, {-0.4, 0.4}}]"
+      ),
+      [
+        "0.85", "0.90", "0.95", "1.00", "1.05", "1.10", "1.15", "1.20", "-0.4",
+        "-0.2", "0.0", "0.2", "0.4"
+      ]
+    );
+    assert_eq!(
+      labels("Plot[x - 1, {x, 0, 2}, PlotRange -> {{0.8, 1.2}, {-0.4, 0.4}}]"),
+      [
+        "0.85", "0.90", "0.95", "1.00", "1.05", "1.10", "1.15", "1.20", "-0.4",
+        "-0.2", "0.0", "0.2", "0.4"
+      ]
+    );
+  }
+
+  #[test]
+  fn exactly_eight_steps_take_the_coarser_step() {
+    assert_eq!(
+      labels("ListPlot[{{0, 0}}, PlotRange -> {{-2, 2}, {-0.4, 0.4}}]"),
+      ["-2", "-1", "1", "2", "-0.4", "-0.2", "0.2", "0.4"]
+    );
+  }
+}
