@@ -1229,6 +1229,142 @@ mod solids {
     assert_eq!(polygon_count(&plain), polygon_count(&with_dynamic));
     assert!(fills(&with_dynamic).len() >= 3, "{with_dynamic}");
   }
+
+  /// A `Cylinder` or `Cone` of radius zero has no area: Wolfram draws
+  /// nothing for it, also where the plot range cuts it, while it still
+  /// counts toward the automatic plot range. Regression: its facets were
+  /// stroked as a hairline along its axis (the last disk of a stack whose
+  /// radii `Sin[i Pi/n]` reach `Sin[Pi] = 0`).
+  #[test]
+  fn zero_radius_cylinder_and_cone_draw_nothing() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {0, 3.3}}";
+    let alone = svg(&format!("Graphics3D[Sphere[{{0, 0, 2}}], {range}]"));
+    for solid in [
+      "Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0]",
+      "Cylinder[{{0, 0, 2.9}, {0, 0, 3.4}}, {0.}]",
+      "Cone[{{1, 0, 0}, {1, 0, 1}}, 0]",
+    ] {
+      let s = svg(&format!(
+        "Graphics3D[{{{solid}, Sphere[{{0, 0, 2}}]}}, {range}]"
+      ));
+      assert_eq!(s, alone, "{solid}");
+    }
+    // The empty solid still widens the automatic plot range.
+    let tall =
+      svg("Graphics3D[{Cylinder[{{0, 0, 0}, {0, 0, 5}}, 0], Sphere[]}]");
+    let ball = svg("Graphics3D[Sphere[]]");
+    assert_ne!(
+      tall.lines().next().unwrap(),
+      ball.lines().next().unwrap(),
+      "{tall}"
+    );
+  }
+}
+
+/// A `Line` is drawn with a depth offset toward the viewer, like the
+/// Wolfram front end draws it: a curve lying a little inside a solid (a
+/// profile curve through the stack of disks approximating its solid of
+/// revolution) stays on top of it, while one deep inside stays hidden.
+mod line_depth_offset {
+  use super::*;
+
+  /// How many of the red line pieces of `s` a face painted after them
+  /// covers at its midpoint, and how many pieces there are.
+  fn red_pieces_covered(s: &str) -> (usize, usize) {
+    let number = |text: &str| text.parse::<f64>().expect("number");
+    let attr = |line: &str, name: &str| {
+      line
+        .split(&format!(" {name}=\""))
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .map(str::to_string)
+    };
+    let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+      let mut odd = false;
+      for (i, &(x1, y1)) in poly.iter().enumerate() {
+        let (x2, y2) = poly[(i + 1) % poly.len()];
+        if (y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    let points = |text: &str| -> Vec<(f64, f64)> {
+      text
+        .split_whitespace()
+        .map(|p| {
+          let (x, y) = p.split_once(',').expect("point");
+          (number(x), number(y))
+        })
+        .collect()
+    };
+    // The midpoints of the red pieces drawn so far, and which are covered.
+    let mut pieces: Vec<((f64, f64), bool)> = Vec::new();
+    for line in s.lines() {
+      let red = line.contains("stroke=\"rgb(255,0,0)\"");
+      if red && line.starts_with("<line") {
+        let [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"]
+          .map(|name| number(&attr(line, name).expect("coordinate")));
+        pieces.push(((f64::midpoint(x1, x2), f64::midpoint(y1, y2)), false));
+      } else if red && line.starts_with("<polyline") {
+        let pts = points(&attr(line, "points").expect("points"));
+        for w in pts.windows(2) {
+          let mid =
+            (f64::midpoint(w[0].0, w[1].0), f64::midpoint(w[0].1, w[1].1));
+          pieces.push((mid, false));
+        }
+      } else if line.starts_with("<polygon") {
+        let poly = points(&attr(line, "points").expect("points"));
+        for (mid, covered) in &mut pieces {
+          *covered |= inside(&poly, *mid);
+        }
+      }
+    }
+    (pieces.iter().filter(|(_, c)| *c).count(), pieces.len())
+  }
+
+  fn line_in_cylinder(radius: &str) -> String {
+    svg(&format!(
+      "Graphics3D[{{Red, Line[{{{{0, {radius}, 0.2}}, {{0, {radius}, 0.8}}}}], \
+       White, Cylinder[{{{{0, 0, 0}}, {{0, 0, 1}}}}, 1]}}, \
+       ViewPoint -> {{0.5, 3, 1}}, Boxed -> False]"
+    ))
+  }
+
+  /// Regression: a line two hundredths inside the cylinder was painted
+  /// over by the facets in front of it.
+  #[test]
+  fn line_just_inside_a_cylinder_stays_visible() {
+    let s = line_in_cylinder("0.98");
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, 0, "{s}");
+  }
+
+  #[test]
+  fn line_deep_inside_a_cylinder_stays_hidden() {
+    let s = line_in_cylinder("0.5");
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
+
+  /// A profile curve along the edge of its surface of revolution, cut
+  /// through by a disk it dips into, is drawn over both.
+  #[test]
+  fn profile_curve_through_a_disk_stays_visible() {
+    let s = svg(
+      "Graphics3D[{RevolutionPlot3D[{0, Sin[x], x}, {x, 0, Pi}, \
+       {y, 0, 1}, Mesh -> None][[1]], \
+       Red, Line[Table[{0, Sin[x], x}, {x, 0, Pi, Pi/90}]], \
+       White, Cylinder[{{0, 0, 1.4}, {0, 0, 1.75}}, 1]}, \
+       ViewPoint -> {2, 4, 2}, PlotRange -> {{-2, 2}, {-2, 2}, {0, 3.3}}, \
+       Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, 0, "{s}");
+  }
 }
 
 mod vertex_colors {
