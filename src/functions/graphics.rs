@@ -63501,8 +63501,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         // A custom control function drawing `LocatorPane[Dynamic[var],
         // picture, …]` shows that picture in the panel; the points on it
         // are the control's own, so it follows them like any live display.
-        if matches!(c, ManipulateControl::Locator { .. })
-          && let Expr::List(items) = &spec
+        // A pane over a single `{x, y}` point (a dial whose hand follows
+        // the point) is a 2D slider and shows its picture the same way.
+        if matches!(
+          c,
+          ManipulateControl::Locator { .. }
+            | ManipulateControl::Slider2D { .. }
+        ) && let Expr::List(items) = &spec
           && let Some(pane) = custom_locator_pane_options(items)
           && pane.len() >= 2
         {
