@@ -1798,7 +1798,11 @@ fn position_property_date(spec: &[Expr]) -> Option<f64> {
 /// convention this Demonstration-era code relies on: an integer
 /// `1`–`9` names the nth major solar-system body counting outward from
 /// the Sun (Mercury … Pluto), and `{"Position", date}` gives its
-/// heliocentric ecliptic position in metres at that date.
+/// heliocentric ecliptic position in metres at that date. Stars are
+/// named as in the star table above; `AstronomicalData["NakedEyeStar"]`
+/// lists them brightest first and `AstronomicalData[star, property]`
+/// gives "RightAscension" (hours), "Declination" (degrees),
+/// "ApparentMagnitude", "HipparcosNumber" or "Name".
 pub fn astronomical_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match args {
     [Expr::Integer(n)] if (1..=9).contains(n) => Ok(Expr::String(
@@ -1806,6 +1810,24 @@ pub fn astronomical_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     )),
     [Expr::String(name)] if planet_by_name(name).is_some() => {
       Ok(Expr::String(name.clone()))
+    }
+    [Expr::String(class)] if class == "NakedEyeStar" => Ok(Expr::List(
+      star_catalog()
+        .stars
+        .iter()
+        .filter(|s| s.vmag <= NAKED_EYE_LIMIT)
+        .map(|s| Expr::String(s.canonical_name()))
+        .collect::<Vec<_>>()
+        .into(),
+    )),
+    [Expr::String(name)] if star_by_name(name).is_some() => {
+      Ok(Expr::String(star_by_name(name).unwrap().canonical_name()))
+    }
+    [Expr::String(name), Expr::String(property)] => {
+      match star_by_name(name).and_then(|star| star.property(property)) {
+        Some(value) => Ok(value),
+        None => Ok(unevaluated("AstronomicalData", args)),
+      }
     }
     [Expr::String(name), Expr::List(spec)] => {
       let Some(planet) = planet_by_name(name) else {
@@ -1821,6 +1843,116 @@ pub fn astronomical_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => Ok(unevaluated("AstronomicalData", args)),
   }
+}
+
+// ─── Stars ───────────────────────────────────────────────────────────
+//
+// The star table (crates/woxi-data/resources/star_data.tsv.gz, built by
+// scripts/gen_star_data.py) holds every Hipparcos star brighter than
+// V = 6.5 plus all fainter named ones, brightest first, with J2000.0
+// positions. A star is addressed by its proper name ("Deneb"), its
+// Bayer or Flamsteed designation in Mathematica's spelling
+// ("Iota1Cygni", "61Cygni") or its Hipparcos number ("HIP46733").
+
+/// The faintest apparent magnitude counted as a naked-eye star.
+const NAKED_EYE_LIMIT: f64 = 6.5;
+
+struct Star {
+  hip: u32,
+  ra_hours: f64,
+  dec_deg: f64,
+  vmag: f64,
+  names: Vec<&'static str>,
+}
+
+impl Star {
+  /// The proper name, else the Bayer or Flamsteed designation, else the
+  /// Hipparcos designation.
+  fn canonical_name(&self) -> String {
+    match self.names.first() {
+      Some(name) => (*name).to_string(),
+      None => format!("HIP{}", self.hip),
+    }
+  }
+
+  /// A classic (pre-Entity) property value: plain numbers in the
+  /// catalog's units — right ascension in decimal hours, declination in
+  /// degrees.
+  fn property(&self, property: &str) -> Option<Expr> {
+    match property {
+      "Name" => Some(Expr::String(self.canonical_name())),
+      "RightAscension" => Some(Expr::Real(self.ra_hours)),
+      "Declination" => Some(Expr::Real(self.dec_deg)),
+      "ApparentMagnitude" => Some(Expr::Real(self.vmag)),
+      "HipparcosNumber" => Some(Expr::Integer(self.hip as i128)),
+      _ => None,
+    }
+  }
+}
+
+struct StarCatalog {
+  stars: Vec<Star>,
+  by_name: std::collections::HashMap<&'static str, usize>,
+  by_hip: std::collections::HashMap<u32, usize>,
+}
+
+fn star_catalog() -> &'static StarCatalog {
+  static CATALOG: std::sync::LazyLock<StarCatalog> =
+    std::sync::LazyLock::new(|| {
+      use flate2::read::GzDecoder;
+      use std::io::Read;
+      let mut text = String::new();
+      GzDecoder::new(woxi_data::STAR_DATA_TSV_GZ)
+        .read_to_string(&mut text)
+        .expect("star_data.tsv.gz is valid gzip");
+      let text: &'static str = Box::leak(text.into_boxed_str());
+      let stars: Vec<Star> = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .filter_map(|line| {
+          let f: Vec<&'static str> = line.split('\t').collect();
+          let [hip, ra, dec, vmag, names] = f.as_slice() else {
+            return None;
+          };
+          Some(Star {
+            hip: hip.parse().ok()?,
+            ra_hours: ra.parse().ok()?,
+            dec_deg: dec.parse().ok()?,
+            vmag: vmag.parse().ok()?,
+            names: names.split(',').filter(|n| !n.is_empty()).collect(),
+          })
+        })
+        .collect();
+      let mut by_name = std::collections::HashMap::new();
+      let mut by_hip = std::collections::HashMap::new();
+      for (i, star) in stars.iter().enumerate() {
+        by_hip.insert(star.hip, i);
+        for name in &star.names {
+          // Rows are sorted brightest first, so a designation shared by
+          // two catalog entries resolves to the brighter one.
+          by_name.entry(*name).or_insert(i);
+        }
+      }
+      StarCatalog {
+        stars,
+        by_name,
+        by_hip,
+      }
+    });
+  &CATALOG
+}
+
+fn star_by_name(name: &str) -> Option<&'static Star> {
+  let catalog = star_catalog();
+  let index = match name.strip_prefix("HIP") {
+    Some(digits)
+      if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) =>
+    {
+      *catalog.by_hip.get(&digits.parse().ok()?)?
+    }
+    _ => *catalog.by_name.get(name)?,
+  };
+  catalog.stars.get(index)
 }
 
 /// Mean orbital elements of the minor planets the Entity knowledge base
