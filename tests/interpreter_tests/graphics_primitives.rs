@@ -61,6 +61,25 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn re_im_of_complex_valued_special_functions_are_numeric_coordinates() {
+    // `Re`/`Im` of an exact expression whose value is complex (here through
+    // `ExpIntegralEi` of a Riemann zeta zero, or `Gamma` off the real axis)
+    // are real numbers, so the points are drawn rather than flagged.
+    for coords in [
+      "{Re[ExpIntegralEi[ZetaZero[1] Log[39]]], \
+       Im[ExpIntegralEi[ZetaZero[1] Log[39]]]}",
+      "{Re[ExpIntegralEi[ZetaZero[-2] Log[5]]], \
+       Im[ExpIntegralEi[ZetaZero[-2] Log[5]]]}",
+      "{Re[Gamma[1/2 + I]], Im[Gamma[1/2 + I]]}",
+      "{Abs[Gamma[1/2 + I]], Arg[Gamma[1/2 + I]]}",
+    ] {
+      let svg = svg_of(&format!("Graphics[{{Red, Point[{{{coords}}}]}}]"));
+      assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+      assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+    }
+  }
+
+  #[test]
   fn scaled_coordinates_resolve_against_the_plot_range() {
     let svg = svg_of(
       "Graphics[{Rectangle[{0, 0}, {10, 5}], Red, \
