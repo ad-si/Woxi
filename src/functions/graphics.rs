@@ -3872,7 +3872,7 @@ fn style_directives_in_application_order(directives: &[Expr]) -> Vec<&Expr> {
 
 /// The opacity an `Opacity[a]` text style directive sets, clamped to
 /// `0..=1`; `None` for any other directive (or a symbolic `a`).
-fn text_opacity_directive(d: &Expr) -> Option<f64> {
+pub(crate) fn text_opacity_directive(d: &Expr) -> Option<f64> {
   match d {
     Expr::FunctionCall { name, args }
       if name == "Opacity" && !args.is_empty() =>
