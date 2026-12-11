@@ -4486,22 +4486,75 @@ pub fn audio_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Supported models: "Linear" (default), "Quadratic", "Cubic", "Quartic",
 /// "Quintic", "Exponential", "Kernel" (Gaussian kernel smoothing), or an
 /// explicit list of basis functions in `x`.
+/// `ListFitPlot::unfit` for a `PlotFit` method that is no known one.
+pub fn list_fit_plot_method_message(args: &[Expr]) {
+  let Some(method) = args.iter().skip(1).find_map(|e| match e {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotFit") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  }) else {
+    return;
+  };
+  let known = match method {
+    Expr::Identifier(a) => a == "Automatic",
+    Expr::String(s) => matches!(
+      s.as_str(),
+      "Linear"
+        | "Quadratic"
+        | "Cubic"
+        | "Quartic"
+        | "Quintic"
+        | "Exponential"
+        | "Kernel"
+    ),
+    Expr::List(_) => true,
+    _ => false,
+  };
+  if !known {
+    crate::emit_message(&format!(
+      "ListFitPlot::unfit: Fitting method {} is not supported. Using an \
+       automatic fit instead.",
+      crate::syntax::format_expr(method, crate::syntax::ExprForm::Output)
+    ));
+  }
+}
+
 pub fn list_fit_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_option = |e: &Expr| {
     matches!(e, Expr::Rule { .. })
       || matches!(e, Expr::FunctionCall { name, .. }
         if name == "Rule" || name == "RuleDelayed")
   };
-  let model = args.get(1).filter(|e| !is_option(e));
+  // The fit comes from the `PlotFit` option (the other options go to the
+  // plot of the points).
+  let is_plot_fit = |e: &Expr| {
+    matches!(e, Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotFit"))
+  };
+  let model = args.iter().skip(1).find_map(|e| match e {
+    Expr::Rule { replacement, .. } if is_plot_fit(e) => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
   let opts: Vec<String> = args
     .iter()
-    .skip(if model.is_some() { 2 } else { 1 })
+    .skip(1)
+    .filter(|e| is_option(e) && !is_plot_fit(e))
     .map(expr_to_string)
     .collect();
   let opts = if opts.is_empty() {
     String::new()
   } else {
     format!(", {}", opts.join(", "))
+  };
+  let model = match model {
+    Some(Expr::Identifier(a)) if a == "Automatic" => None,
+    other => other,
   };
 
   let poly = |n: usize| {
@@ -4535,8 +4588,11 @@ pub fn list_fit_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     )),
     Some(_) => None,
   };
-  let Some(fit) = fit else {
-    return Ok(unevaluated("ListFitPlot", args));
+  // An unknown method falls back to the automatic (linear) fit
+  // (`list_fit_plot_method_message` reports it).
+  let fit = match fit {
+    Some(fit) => fit,
+    None => poly(1).unwrap_or_default(),
   };
 
   // `data -> {lbl1, …}` fits `data`; the labels go to the plotted points.

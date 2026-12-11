@@ -2245,4 +2245,136 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn argument_counts_from_wolframscript() {
+    check(
+      "GeoPosition[{1,2}, x, y, Method->Foo]",
+      "GeoPosition[{1, 2}, x, y, Method -> Foo]",
+      &[
+        "GeoPosition::argt: GeoPosition called with 4 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "DaubechiesWavelet[x, Foo->1]",
+      "DaubechiesWavelet[x, Foo -> 1]",
+      &[
+        "DaubechiesWavelet::argx: DaubechiesWavelet called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "FormulaLookup[{1,2}, x, y]",
+      "FormulaLookup[{1, 2}, x, y]",
+      &[
+        "FormulaLookup::argt: FormulaLookup called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NDEigenvalues[x, Foo->1]",
+      "NDEigenvalues[x, Foo -> 1]",
+      &[
+        "NDEigenvalues::argb: NDEigenvalues called with 2 arguments; between 4 and 7 arguments are expected.",
+      ],
+    );
+    check(
+      "PartialCorrelationFunction[1, 2, Foo->1]",
+      "PartialCorrelationFunction[1, 2, Foo -> 1]",
+      &[
+        "PartialCorrelationFunction::argrx: PartialCorrelationFunction called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Dispatch[a, b, c]",
+      "Dispatch[a, b, c]",
+      &[
+        "Dispatch::argt: Dispatch called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Catch[{1,2}, x, y, z]",
+      "Catch[{1, 2}, x, y, z]",
+      &[
+        "Catch::argb: Catch called with 4 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "GraphQ[x, Foo->1]",
+      "GraphQ[x, Foo -> 1]",
+      &[
+        "GraphQ::argx: GraphQ called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "RuleDelayed[Foo->1]",
+      "RuleDelayed[Foo -> 1]",
+      &[
+        "RuleDelayed::argr: RuleDelayed called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NArgMax[Foo->1]",
+      "NArgMax[Foo -> 1]",
+      &[
+        "NArgMax::argtu: NArgMax called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "FourierSinCoefficient[Foo->1]",
+      "FourierSinCoefficient[Foo -> 1]",
+      &[
+        "FourierSinCoefficient::argmu: FourierSinCoefficient called with 1 argument; 3 or more arguments are expected.",
+      ],
+    );
+    check(
+      "AiryAiZero[]",
+      "AiryAiZero[]",
+      &[
+        "AiryAiZero::argt: AiryAiZero called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ConstantArray[1, 2, 3, 4]",
+      "ConstantArray[1, 2, 3, 4]",
+      &[
+        "ConstantArray::argt: ConstantArray called with 4 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "PrimeNu[a, b, c]",
+      "PrimeNu[a, b, c]",
+      &[
+        "PrimeNu::argt: PrimeNu called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ListConvolve[{1},{1},1,1,1,1,1,1]",
+      "ListConvolve[{1}, {1}, 1, 1, 1, 1, 1, 1]",
+      &[
+        "ListConvolve::nonopt: Options expected (instead of 1) beyond position 7 in ListConvolve[{1}, {1}, 1, 1, 1, 1, 1, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "{UnitStep[], TensorProduct[], ExtendedGCD[], UpValues[], DaubechiesWavelet[], AASTriangle[]}",
+      "{1, 1, {0, {}}, {}, DaubechiesWavelet[2], AASTriangle[]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn list_fit_plot_fit_option() {
+    check(
+      "ListFitPlot[{1, 2, 3}, PlotFit -> \"Bogus\"]",
+      "-Graphics-",
+      &[
+        "ListFitPlot::unfit: Fitting method Bogus is not supported. Using an automatic fit instead.",
+      ],
+    );
+    check(
+      "ListFitPlot[{1, 2, 3}, \"Quadratic\"]",
+      "ListFitPlot[{1, 2, 3}, Quadratic]",
+      &[
+        "ListFitPlot::nonopt: Options expected (instead of Quadratic) beyond position 1 in ListFitPlot[{1, 2, 3}, Quadratic]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
 }

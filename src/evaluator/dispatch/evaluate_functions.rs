@@ -2571,6 +2571,27 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated);
     }
   }
+  // The values a few functions take without arguments: the empty product
+  // (`UnitStep[]`, `TensorProduct[]`), the gcd of nothing, no upvalues, the
+  // default wavelet.
+  if args.is_empty() {
+    match name {
+      "UnitStep" | "TensorProduct" => return Ok(Expr::Integer(1)),
+      "ExtendedGCD" => {
+        return Ok(Expr::List(
+          vec![Expr::Integer(0), Expr::List(vec![].into())].into(),
+        ));
+      }
+      "UpValues" => return Ok(Expr::List(vec![].into())),
+      "DaubechiesWavelet" => {
+        return Ok(Expr::FunctionCall {
+          name: "DaubechiesWavelet".into(),
+          args: vec![Expr::Integer(2)].into(),
+        });
+      }
+      _ => {}
+    }
+  }
   // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;

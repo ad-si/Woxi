@@ -1721,9 +1721,12 @@ pub fn dispatch_plotting(
         })),
       }
     }
-    "ListFitPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::list_plot::list_fit_plot_ast(args)
-    })),
+    "ListFitPlot" if !args.is_empty() => {
+      crate::functions::list_plot::list_fit_plot_method_message(args);
+      Some(quiet_plot(|| {
+        crate::functions::list_plot::list_fit_plot_ast(args)
+      }))
+    }
     "QuantilePlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::quantile_plot_ast(args)
     })),
