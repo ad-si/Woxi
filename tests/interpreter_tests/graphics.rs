@@ -5290,6 +5290,36 @@ mod graphics {
       );
     }
 
+    /// A `PlotLabel` that is a plain string whose inline box code stacks
+    /// (a fraction, a radical) is typeset as a picture for `Graphics` and
+    /// for plots alike, the way `Text` sets the same string, instead of
+    /// flattening the fraction to `num/den` in one line of text.
+    #[test]
+    fn plot_label_string_with_stacked_inline_boxes_is_typeset() {
+      let label = "\"y=\\!\\(TraditionalForm\\`\\*FractionBox[\\(1\\), \
+                   \\(a\\\\\\ \\*SqrtBox[\\(2\\\\\\ b\\)]\\)]\\)\"";
+      for plot in [
+        "Graphics[Circle[]".to_string(),
+        "Plot[x, {x, 0, 1}".to_string(),
+        "ListPlot[{1, 2, 3}".to_string(),
+      ] {
+        let code = format!("{plot}, PlotLabel -> {label}]");
+        let svg = export_svg(&code);
+        // The parts are set as their own runs, not one flattened line.
+        assert!(!svg.contains("1/("), "{code}: {svg}");
+        assert!(
+          svg.contains("xml:space=\"preserve\">y=</text>"),
+          "{code}: {svg}"
+        );
+        assert!(
+          svg.contains("xml:space=\"preserve\">1</text>"),
+          "{code}: {svg}"
+        );
+        // The radical is drawn as a picture, not a `√` glyph.
+        assert!(!svg.contains("√"), "{code}: {svg}");
+      }
+    }
+
     /// A `Tooltip[content, tip]` item of a plot label row shows its
     /// content — the tip only appears on hover — whether the content is a
     /// string, a styled item or a row of its own.
@@ -42865,10 +42895,17 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(
         r#"Plot[x, {x, 0, 1}, PlotLabel -> StringJoin[ToString[TraditionalForm["\!\(\*SubscriptBox[\(f\), \(x\)]\)"/"\!\(\*SubscriptBox[\(f\), \(y\)]\)"]], " = 1/4"]]"#,
       );
-      assert!(
-        svg.contains("<tspan"),
-        "expected subscript tspans in the label: {svg}"
-      );
+      // The quotient stacks, each subscript set smaller than its base.
+      assert!(svg.contains("<line"), "expected a fraction bar: {svg}");
+      for sub in ["x", "y"] {
+        assert!(
+          svg.contains(&format!(
+            "font-size=\"8.4\" stroke=\"none\" font-style=\"italic\" \
+             xml:space=\"preserve\">{sub}</text>"
+          )),
+          "expected the subscript {sub}: {svg}"
+        );
+      }
       assert!(
         !svg.contains("SubscriptBox") && !svg.contains("\\!"),
         "the box-notation source leaked into the rendered label: {svg}"

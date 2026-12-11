@@ -32560,7 +32560,8 @@ fn is_text_wrapped_label(expr: &Expr) -> bool {
 }
 
 fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
-  plot_label_graphic_svg(expr)
+  plot_label_inline_box_string_svg(expr)
+    .or_else(|| plot_label_graphic_svg(expr))
     .or_else(|| plot_label_legend_svg(expr))
     .or_else(|| plot_label_layout_svg(expr))
     .or_else(|| plot_label_grid_svg(expr))
@@ -32569,6 +32570,28 @@ fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
     .or_else(|| plot_label_column_row_svg(expr))
     .or_else(|| plot_label_inline_picture_svg(expr))
     .or_else(|| plot_label_formula_column_svg(expr))
+}
+
+/// A `PlotLabel` string whose inline box notation stacks material
+/// (`"f = \!\(\*FractionBox[\(1\), \(2\)]\)"`, a radical, an over- or
+/// underscript), typeset as a picture in the title's text face and size
+/// the way Wolfram draws it, like the same string in a `Text` primitive,
+/// instead of flattening the fraction to `1/2` in a line of text.
+pub(crate) fn plot_label_inline_box_string_svg(
+  expr: &Expr,
+) -> Option<(String, f64, f64)> {
+  let Expr::String(s) = expr else {
+    return None;
+  };
+  if !has_stacked_inline_box(s) {
+    return None;
+  }
+  stacked_label_picture(
+    expr,
+    crate::functions::plot_padding::TITLE_FONT,
+    "sans-serif",
+    "currentColor",
+  )
 }
 
 /// A `PlotLabel` running text around inline pictures — a `Row` that leads
