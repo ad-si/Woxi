@@ -3634,6 +3634,7 @@ pub fn dispatch_list_operations(
     | "Combinatorica`InduceSubgraph"
     | "Combinatorica`ListGraphs"
     | "Combinatorica`CodeToLabeledTree"
+    | "Combinatorica`RandomTree"
     | "Combinatorica`RadialEmbedding"
     | "Combinatorica`ConnectedQ"
     | "Combinatorica`Vertices"

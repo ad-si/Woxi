@@ -330,6 +330,23 @@ fn generated_style_name(name: &str) -> bool {
   })
 }
 
+/// The symbol a bare built-in name reads as when a context ahead of
+/// `System`` on `$ContextPath` has a symbol of that name: the package's
+/// symbol shadows the built-in. `Combinatorica`RandomTree`, once it exists
+/// with the package on the path, is what a bare `RandomTree` names — and
+/// how it prints, so code printed and read back keeps calling it.
+fn package_shadow(name: &str) -> Option<String> {
+  if name.contains('`') {
+    return None;
+  }
+  crate::current_context_path()
+    .into_iter()
+    .take_while(|context| context != "System`")
+    .filter(|context| context != "Global`")
+    .map(|context| key_for(&context, name))
+    .find(|key| SYMBOL_TABLE.with(|t| t.borrow().contains(key)))
+}
+
 pub fn resolve(name: &str) -> String {
   // A name like `$22` or `x$7` read in (the objects a notebook's saved
   // definitions restore) exists from now on, so `Unique` and `Module` never
@@ -365,7 +382,7 @@ pub fn resolve(name: &str) -> String {
     };
   }
   if !is_user_symbol(name) {
-    return name.to_string();
+    return package_shadow(name).unwrap_or_else(|| name.to_string());
   }
   // A name that starts with a backtick is relative to the current context;
   // one that already carries a context is absolute.
@@ -398,8 +415,11 @@ pub fn resolve(name: &str) -> String {
 /// print a symbol under its visible short name, so anything that looks state
 /// up from a rendered name has to map it back first.
 pub fn resolve_existing(name: &str) -> String {
-  if !contexts_active() || !is_user_symbol(name) {
+  if !contexts_active() {
     return name.to_string();
+  }
+  if !is_user_symbol(name) {
+    return package_shadow(name).unwrap_or_else(|| name.to_string());
   }
   if name.contains('`') {
     return key_for_full_name(&expand_alias(name));

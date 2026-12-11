@@ -1138,6 +1138,35 @@ fn code_to_labeled_tree(args: &[Expr]) -> Option<Expr> {
   Some(circular_graph(code.len() as i128 + 2, edges, false))
 }
 
+/// `RandomTree[n]`: the labeled tree of a uniformly random Prüfer code
+/// (each of its `n - 2` entries drawn from `1, …, n`), radially embedded
+/// around vertex 1. `RandomTree[1]` is the lone vertex at the origin.
+fn random_tree(args: &[Expr]) -> Option<Expr> {
+  let [Expr::Integer(n)] = args else {
+    return None;
+  };
+  let n = *n;
+  if !(1..=100_000).contains(&n) {
+    return None;
+  }
+  if n == 1 {
+    let origin = Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into());
+    return Some(crate::helpers::call(
+      GRAPH,
+      vec![
+        Expr::List(vec![].into()),
+        Expr::List(vec![Expr::List(vec![origin].into())].into()),
+      ],
+    ));
+  }
+  let code: Vec<i128> = crate::with_rng(|rng| {
+    use rand::RngExt;
+    (0..n - 2).map(|_| rng.random_range(1..=n)).collect()
+  });
+  let edges = code_to_labeled_tree_edges(&code)?;
+  radial_embedding(&[circular_graph(n, edges, false), Expr::Integer(1)])
+}
+
 fn radial_embedding(args: &[Expr]) -> Option<Expr> {
   let (graph, center) = match args {
     [g] => (g, 0),
@@ -1295,6 +1324,9 @@ fn evaluate(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   if name == "Combinatorica`RadialEmbedding" {
     return radial_embedding(args);
+  }
+  if name == "Combinatorica`RandomTree" {
+    return random_tree(args);
   }
 
   if name == "Combinatorica`ShowGraph" {

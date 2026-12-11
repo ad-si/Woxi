@@ -9792,6 +9792,16 @@ traversal/shortest path, and the `Level`/`Edge` flags of
 order, face order and orientation of `PolyhedronData[{"Prism", n}, …]` are a
 guess; `"InsphereRadius"`/`"Midradius"` report `Missing["NotApplicable"]`.
 
+`Combinatorica`RandomTree[n]` follows the package's definition: a uniformly
+random Prüfer code of length `n - 2` turned into a labeled tree and radially
+embedded around vertex 1 (`RandomTree[1]` is the lone vertex at `{0, 0}`).
+Its random draws cannot match wolframscript's for a given `SeedRandom`, and
+whether the 14.x kernel defines the package's symbol at all (`RandomTree` has
+been a System symbol since 12.3) has not been checked. Once the qualified
+symbol exists, a bare `RandomTree` read with the package on `$ContextPath`
+names it, as for any package symbol shadowing a built-in; Woxi prints no
+`RandomTree::shdw` when it is created.
+
 The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` are
 wolframscript's own exact forms (verified). Its `"Name"`, `"StandardName"` and other non-geometric properties are
 those of the plain `"Dodecahedron"`, and orientations of other solids are not
