@@ -51490,7 +51490,8 @@ pub(crate) fn traditionalize_layout_items(expr: &Expr) -> Expr {
       expr.clone()
     }
     // A number shown in a number-display form reads the same in every
-    // notation; the form alone decides its digits, signs and exponent.
+    // notation; the form alone decides its digits, signs and exponent (a
+    // `BaseForm` its digits in that base, with the base subscripted).
     Expr::FunctionCall { name, args }
       if matches!(
         name.as_str(),
@@ -51500,9 +51501,15 @@ pub(crate) fn traditionalize_layout_items(expr: &Expr) -> Expr {
           | "AccountingForm"
           | "PaddedForm"
           | "DecimalForm"
+          | "BaseForm"
       ) && matches!(
         args.first(),
-        Some(Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+        Some(
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        )
       ) =>
     {
       expr.clone()
