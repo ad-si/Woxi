@@ -77901,6 +77901,20 @@ mod static_dynamic_controls {
     assert!(svg.contains("<ellipse"), "overlay is drawn: {svg}");
   }
 
+  /// A leading image's `ImageSize` sizes the combined picture, as the first
+  /// graphic's options do in `Show`.
+  #[test]
+  fn show_of_sized_image_and_graphics_keeps_the_image_size() {
+    let code = "Show[Image[Table[0.5, {20}, {30}], ImageSize -> 400], \
+                Graphics[{Red, Circle[{5, 5}, 3]}]]";
+    assert_eq!(
+      interpret(&format!("Options[{code}, ImageSize]")).unwrap(),
+      "{ImageSize -> 400}"
+    );
+    let svg = export_svg(code);
+    assert!(svg.contains("width=\"400\""), "400 wide: {svg}");
+  }
+
   /// `Inset[Text[…], pos]` places the text like `Text[…, pos]`; the inner
   /// `Text` head must not be printed as literal source.
   #[test]

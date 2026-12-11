@@ -11590,7 +11590,9 @@ pub fn delete_small_components_ast(
 /// component of a label matrix (each distinct nonzero value is a component).
 /// Returns a list of `label -> value` rules sorted by label. Supported
 /// properties: "Count" (pixel count), "Area" (count as a real), and "Label"
-/// (the label itself), and "LabelCount" (the number of components); a list of properties yields a tuple per component.
+/// (the label itself), "LabelCount" (the number of components) and
+/// "Centroid" (the mean pixel center in image coordinates, for matrices);
+/// a list of properties yields a tuple per component.
 pub fn component_measurements_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -11640,7 +11642,23 @@ pub fn component_measurements_ast(
   if !leaves(&args[0], rank, &mut cells) {
     return unevaluated();
   }
-  for c in cells {
+  // Sums of the pixel-center coordinates per label (matrices only), in the
+  // standard image coordinate system: column `j` (0-based) is centered at
+  // x = j + 1/2 and row `i` (top row first) at y = height - i - 1/2.
+  let mut coord_sums: std::collections::BTreeMap<i128, (f64, f64)> =
+    std::collections::BTreeMap::new();
+  let (height, width) = match rows.first() {
+    Some(Expr::List(r))
+      if rank == 2
+        && rows
+          .iter()
+          .all(|row| matches!(row, Expr::List(x) if x.len() == r.len())) =>
+    {
+      (rows.len(), r.len())
+    }
+    _ => (0, 0),
+  };
+  for (idx, c) in cells.into_iter().enumerate() {
     let Some(v) = crate::functions::math_ast::try_eval_to_f64(c) else {
       return unevaluated();
     };
@@ -11651,6 +11669,12 @@ pub fn component_measurements_ast(
       return unevaluated(); // non-integer labels are not supported
     }
     *counts.entry(v as i128).or_insert(0) += 1;
+    if width > 0 {
+      let (i, j) = (idx / width, idx % width);
+      let sum = coord_sums.entry(v as i128).or_insert((0.0, 0.0));
+      sum.0 += j as f64 + 0.5;
+      sum.1 += height as f64 - i as f64 - 0.5;
+    }
   }
 
   // Which properties to report (a single property or a list of them).
@@ -11681,6 +11705,11 @@ pub fn component_measurements_ast(
         Some(Expr::Real((count as f64 / std::f64::consts::PI).sqrt()))
       }
       "Label" => Some(Expr::Integer(label)),
+      // The mean of the component's pixel centers.
+      "Centroid" => coord_sums.get(&label).map(|&(sx, sy)| {
+        let n = count as f64;
+        Expr::List(vec![Expr::Real(sx / n), Expr::Real(sy / n)].into())
+      }),
       _ => None,
     }
   };
