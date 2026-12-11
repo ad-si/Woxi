@@ -60250,6 +60250,10 @@ pub enum ManipulateControl {
     /// than being flattened into `value_labels`' plain text. Empty for a
     /// choice whose label rendered as an icon into `value_label_svgs`.
     value_label_runs: Vec<Vec<LabelRun>>,
+    /// The hover text of each choice whose rule label is wrapped in
+    /// `Tooltip[label, tip]` (`1 -> Tooltip["string", "a fixed-fixed
+    /// string"]`), parallel to `values`. `None` for a choice without one.
+    value_tooltips: Vec<Option<String>>,
     initial_index: usize,
     /// The initial value's InputForm, kept only when it is *not* one of
     /// `values` — e.g. a shared variable with several disjoint SetterBar
@@ -70209,7 +70213,29 @@ type DiscreteChoiceColumns = (
   Vec<String>,
   Vec<Option<String>>,
   Vec<Vec<LabelRun>>,
+  Vec<Option<String>>,
 );
+
+/// The hover text a choice label wrapped in `Tooltip[label, tip]` shows,
+/// or `None` for a label without a tooltip. A `Style[…]` around the
+/// `Tooltip` is looked through; a non-string tip is shown as its plain
+/// text, as the label runs flatten it.
+fn choice_label_tooltip(label: &Expr) -> Option<String> {
+  let Expr::FunctionCall { name, args } = label else {
+    return None;
+  };
+  match name.as_str() {
+    "Tooltip" if args.len() >= 2 => {
+      let tip = match &args[1] {
+        Expr::String(s) => s.clone(),
+        other => flatten_label_runs(&discrete_choice_label_runs(other)),
+      };
+      (!tip.trim().is_empty()).then_some(tip)
+    }
+    "Style" if !args.is_empty() => choice_label_tooltip(&args[0]),
+    _ => None,
+  }
+}
 
 /// Evaluate a choice label that refers to a user symbol. Returns `None` when
 /// the label has no free symbol to resolve, or evaluating it fails or leaves
@@ -70246,6 +70272,7 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
   let mut labels = Vec::with_capacity(items.len());
   let mut svgs = Vec::with_capacity(items.len());
   let mut label_runs = Vec::with_capacity(items.len());
+  let mut tooltips = Vec::with_capacity(items.len());
   for item in items {
     // A bare `Delimiter` inside a choice list (e.g. a `PopupMenu`'s options
     // grouped into sections) draws a separator line between the choices
@@ -70295,6 +70322,7 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       labels.push(flatten_label_runs(&runs));
       label_runs.push(runs);
       svgs.push(svg);
+      tooltips.push(choice_label_tooltip(label));
     } else if let Some(color) = crate::functions::graphics::parse_color(item) {
       // A plain color choice (no Rule label) renders as a swatch icon —
       // the ColorSetter idiom — rather than its `RGBColor[…]` InputForm.
@@ -70303,6 +70331,7 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       labels.push(flatten_label_runs(&runs));
       label_runs.push(runs);
       svgs.push(Some(color_swatch_svg(&color)));
+      tooltips.push(None);
     } else {
       // An entity is listed under its display name, as its icon shows it.
       let entity_name = crate::functions::entity_ast::entity_label(item)
@@ -70322,9 +70351,10 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       } else {
         None
       });
+      tooltips.push(None);
     }
   }
-  (values, labels, svgs, label_runs)
+  (values, labels, svgs, label_runs, tooltips)
 }
 
 /// Re-resolve a discrete control's choice-list code against the
@@ -70994,6 +71024,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let control = ManipulateControl::Discrete {
     name: var.clone(),
     value_label_svgs: vec![None; n],
+    value_tooltips: vec![None; n],
     value_label_runs: values
       .iter()
       .map(|v| {
@@ -75699,8 +75730,13 @@ fn parse_manipulate_control(
       None
     };
     if let Some(value_items) = value_items {
-      let (values, value_labels, value_label_svgs, value_label_runs) =
-        discrete_choice_columns(&value_items);
+      let (
+        values,
+        value_labels,
+        value_label_svgs,
+        value_label_runs,
+        value_tooltips,
+      ) = discrete_choice_columns(&value_items);
       if values.is_empty() {
         return None;
       }
@@ -75782,6 +75818,7 @@ fn parse_manipulate_control(
           value_labels,
           value_label_svgs,
           value_label_runs,
+          value_tooltips,
           initial_index,
           initial_overflow,
           label,
@@ -77973,6 +78010,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         value_labels,
         value_label_svgs,
         value_label_runs,
+        value_tooltips: _,
         initial_index,
         initial_overflow: _,
         label,
@@ -81040,7 +81078,7 @@ fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
   if items.is_empty() {
     return None;
   }
-  let (values, labels, _svgs, _label_runs) = discrete_choice_columns(items);
+  let (values, labels, ..) = discrete_choice_columns(items);
   // The value currently held at `lval`, to preselect its choice.
   let current = crate::evaluator::evaluate_expr_to_expr(lval).map_or_else(
     |_| target.clone(),
@@ -85789,6 +85827,39 @@ mod manipulate_traditional_form_choice_svg_tests {
     }
   }
 
+  /// A rule label wrapped in `Tooltip[label, tip]` shows the label on its
+  /// choice and keeps the tip as that choice's hover text; choices without
+  /// one (or with only a `Style`d label) carry none.
+  #[test]
+  fn tooltip_rule_labels_keep_their_hover_text() {
+    let control = discrete_control(
+      "Manipulate[k, {{k, 1, \"kind\"}, \
+       {1 -> Tooltip[\"first\", \"the first choice\"], \
+        2 -> Style[Tooltip[\"second\", Row[{\"choice \", 2}]], Red], \
+        3 -> \"third\", 4 -> Style[\"fourth\", Bold]}, \
+       ControlType -> RadioButtonBar}]",
+    );
+    match &control {
+      ManipulateControl::Discrete {
+        value_labels,
+        value_tooltips,
+        ..
+      } => {
+        assert_eq!(value_labels, &["first", "second", "third", "fourth"]);
+        assert_eq!(
+          value_tooltips,
+          &[
+            Some("the first choice".to_string()),
+            Some("choice 2".to_string()),
+            None,
+            None
+          ]
+        );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A plain (non-`TraditionalForm`) rule label still flattens to text, not
   /// an icon — the new branch must not swallow every discrete choice.
   #[test]
@@ -85934,7 +86005,7 @@ mod manipulate_traditional_form_choice_svg_tests {
     // The list is re-resolved as the matrix changes.
     assert_eq!(spec.dynamic_values.len(), 1, "{:?}", spec.dynamic_values);
     crate::interpret("matrixChoiceLabelM = {{1, 2}, {0, 0}}").unwrap();
-    let (_, labels, svgs, _) =
+    let (_, labels, svgs, ..) =
       manipulate_eval_values_code(&spec.dynamic_values[0].1)
         .expect("re-resolved choices");
     assert!(

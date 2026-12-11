@@ -4471,6 +4471,27 @@ fn manipulate_label_widget<'a>(
     .into()
 }
 
+/// A setter or radio choice whose label is a `Tooltip[label, tip]` shows
+/// its tip while the pointer rests on it, as Wolfram's does; a choice
+/// without one is returned unchanged.
+fn with_choice_tooltip<'a>(
+  item: Element<'a, Message>,
+  tip: Option<&Option<String>>,
+) -> Element<'a, Message> {
+  match tip.and_then(Option::as_ref) {
+    Some(tip) => tooltip(
+      item,
+      container(text(tip.clone()).size(12))
+        .max_width(TOOLTIP_MAX_WIDTH)
+        .padding(6)
+        .style(container::bordered_box),
+      tooltip::Position::Bottom,
+    )
+    .into(),
+    None => item,
+  }
+}
+
 /// A picture caption, drawn at its own size in the shared label column.
 fn manipulate_label_icon<'a>(
   icon: &manipulate::LabelIcon,
@@ -5325,6 +5346,7 @@ fn render_manipulate_widget<'a>(
         value_labels,
         value_label_svgs,
         value_label_runs,
+        value_tooltips,
         current_index,
         overflow,
         popup,
@@ -5496,7 +5518,7 @@ fn render_manipulate_widget<'a>(
               .align_y(Center)
               .into(),
             };
-            items.push(item);
+            items.push(with_choice_tooltip(item, value_tooltips.get(i)));
           }
           if let Some(grid) = bar_grid {
             // `Appearance -> "Horizontal" -> {rows, columns}`: one line of
@@ -5620,7 +5642,8 @@ fn render_manipulate_widget<'a>(
                 cell_idx, ctrl_idx, i,
               ));
             }
-            buttons.push(btn.into());
+            buttons
+              .push(with_choice_tooltip(btn.into(), value_tooltips.get(i)));
           }
           // `Appearance -> "Vertical"` stacks the segments in a column
           // instead of Wolfram's default horizontal bar.
@@ -10864,6 +10887,43 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       value_label_runs[1].iter().any(|r| r.color.is_some()),
       "Style[…, Brown] must survive into the built control"
     );
+  }
+
+  /// A choice labeled `Tooltip[label, tip]` shows the label on its radio
+  /// dot or setter button and keeps the tip for hovering. Regression: the
+  /// tip was dropped, so only the bare label was ever shown.
+  #[test]
+  fn manipulate_discrete_control_keeps_choice_tooltips() {
+    for control_type in ["RadioButtonBar", "SetterBar"] {
+      let expr = woxi::interpret_to_expr(
+        &r#"Manipulate[s, {{s, 2, "shape"}, {1 -> Tooltip["disk", "a filled circle"], 2 -> "square"}, ControlType -> TYPE}]"#
+          .replace("TYPE", control_type),
+      )
+      .expect("parse Manipulate expr");
+      let state =
+        manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+      let (labels, tips) = state
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          manipulate::ControlState::Discrete {
+            value_labels,
+            value_tooltips,
+            ..
+          } => Some((value_labels.clone(), value_tooltips.clone())),
+          _ => None,
+        })
+        .expect("a Discrete control");
+      assert_eq!(labels, ["disk", "square"], "{control_type}");
+      assert_eq!(
+        tips,
+        [Some("a filled circle".to_string()), None],
+        "{control_type}"
+      );
+      // The view builds with the tooltip in place.
+      let _: Element<'_, Message> =
+        with_choice_tooltip(text(labels[0].clone()).into(), tips.first());
+    }
   }
 
   /// A control's `BaseStyle -> {FontSize -> n}` reaches the built
