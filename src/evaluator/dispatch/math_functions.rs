@@ -1963,7 +1963,9 @@ pub fn dispatch_math_functions(
     // not over their invariants or half-periods.
     "WeierstrassP" | "WeierstrassPPrime" | "WeierstrassZeta"
     | "WeierstrassSigma"
-      if args.len() == 2 && matches!(args[0], Expr::List(_)) =>
+      if args.len() == 2
+        && matches!(args[0], Expr::List(_))
+        && matches!(args[1], Expr::List(_)) =>
     {
       let Expr::List(items) = &args[0] else {
         unreachable!()

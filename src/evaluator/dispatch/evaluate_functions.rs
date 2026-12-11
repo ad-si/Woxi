@@ -1534,8 +1534,6 @@ fn evaluate_function_call_ast_inner(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  use crate::functions::list_helpers_ast;
-
   // Throw[value] / Throw[value, tag] reached with evaluated arguments (as
   // `Throw /@ {a, b}` applies it) throws just like the written call.
   if name == "Throw" && (1..=2).contains(&args.len()) {
@@ -2300,21 +2298,7 @@ fn evaluate_function_call_ast_inner(
       || crate::func_attrs_contains(name, Attributes::Orderless));
   let args_after_sort;
   let args = if has_orderless {
-    let mut sorted_args = args.to_vec();
-    crate::functions::list_helpers_ast::stable_sort_by(
-      &mut sorted_args,
-      |a, b| {
-        let ord = list_helpers_ast::compare_exprs(a, b);
-        if ord > 0 {
-          std::cmp::Ordering::Less
-        } else if ord < 0 {
-          std::cmp::Ordering::Greater
-        } else {
-          std::cmp::Ordering::Equal
-        }
-      },
-    );
-    args_after_sort = sorted_args;
+    args_after_sort = orderless_sorted(args);
     &args_after_sort[..]
   } else {
     args
@@ -18868,7 +18852,7 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
   let pair = |e: &Expr| matches!(e, Expr::List(items) if items.len() == 2);
   match (name, args) {
     ("Clip", [_, bounds, rest @ ..]) if rest.len() <= 1 => {
-      if !pair(bounds) && !symbol(bounds) {
+      if !pair(bounds) {
         return Some(format!(
           "Clip::rtwo: The argument {} at position 2 is expected to be a list \
            of a lower clip bound and an upper clip bound.",
@@ -18877,7 +18861,6 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       }
       if let [values] = rest
         && !pair(values)
-        && !symbol(values)
       {
         return Some(format!(
           "Clip::vtwo: The argument {} at position 3 is expected to be a list \
@@ -18898,10 +18881,19 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         call_text()
       ))
     }
-    ("SparseArray", [data, ..]) if is_atomic_arg(data) => Some(format!(
-      "SparseArray::list: List expected at position 1 in {}.",
-      call_text()
-    )),
+    ("SparseArray", [data, ..])
+      if !matches!(
+        data,
+        Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+      ) && !matches!(data, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "QuantityArray" | "Rule")) =>
+    {
+      Some(format!(
+        "SparseArray::list: List expected at position 1 in {}.",
+        call_text()
+      ))
+    }
     ("FindPermutation", [_] | [_, _]) => {
       let position = args.iter().position(is_atomic_arg)?;
       Some(format!(
@@ -18931,7 +18923,7 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("MinLimit" | "MaxLimit", [_, spec, ..])
-      if is_atomic_arg(spec) && !symbol(spec) =>
+      if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
     {
       Some(format!(
         "{name}::lim: Limit specification {} is not of the form x -> x0.",
@@ -18950,7 +18942,163 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       | "MinDetect",
       [first, ..],
     ) => image_argument_message(name, first),
-    ("ArrayFlatten", [Expr::List(_), rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) => {
+    ("FourierDCT" | "FourierDST", [_, kind])
+      if !matches!(kind, Expr::Integer(1..=4))
+        && !matches!(kind, Expr::String(t)
+          if matches!(t.as_str(), "I" | "II" | "III" | "IV")) =>
+    {
+      let transform = if name == "FourierDCT" {
+        "cosine"
+      } else {
+        "sine"
+      };
+      Some(format!(
+        "{name}::fttype: The discrete {transform} transform type {} should \
+         be 1, 2, 3 or 4.",
+        shown(kind)
+      ))
+    }
+    ("GaborMatrix", [radius, rest @ ..]) if rest.len() <= 2 => {
+      let real = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      };
+      match radius {
+        Expr::List(items) if items.len() > 2 => Some(format!(
+          "GaborMatrix::arg1: The first argument {} should be a single \
+           non-complex radius, or a list of one or two items.",
+          shown(radius)
+        )),
+        Expr::List(_) => None,
+        r if !real(r) => Some(format!(
+          "GaborMatrix::bdrad: The radius specification {} must be a \
+           non-complex number or a nonempty list of non-complex numbers.",
+          shown(r)
+        )),
+        _ => None,
+      }
+      .or_else(|| match rest.first() {
+        Some(k) if !matches!(k, Expr::List(_)) && !real(k) => Some(format!(
+          "GaborMatrix::badk: The direction {} should be a vector of real \
+             numbers whose length is the rank of the desired GaborMatrix.",
+          shown(k)
+        )),
+        _ => None,
+      })
+    }
+    ("HighlightImage", [image, ..])
+      if !matches!(image, Expr::Image { .. })
+        && !matches!(image, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Image3D")) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "HighlightImage::imginv: Expecting an image or graphics instead of ",
+        image,
+        ".",
+      ))
+    }
+    ("NRoots", [_, var, ..])
+      if !matches!(var, Expr::Identifier(_) | Expr::FunctionCall { .. }) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "General::ivar: ",
+        var,
+        " is not a valid variable.",
+      ))
+    }
+    ("OutputResponse", [system, ..]) => {
+      let model = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "TransferFunctionModel" | "StateSpaceModel"
+            | "AffineStateSpaceModel" | "NonlinearStateSpaceModel"
+            | "SystemModel"))
+      };
+      let culprit = match system {
+        Expr::List(items) => items.iter().find(|e| !model(e))?,
+        other if !model(other) => other,
+        _ => return None,
+      };
+      Some(crate::syntax::format_message_with_expr(
+        "OutputResponse::invsys: ",
+        culprit,
+        " is not a valid TransferFunctionModel, StateSpaceModel, \
+         AffineStateSpaceModel or NonlinearStateSpaceModel.",
+      ))
+    }
+    ("ShiftRegisterSequence", [spec, ..]) => match spec {
+      Expr::Integer(n) if *n > 1 => None,
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_) => Some(crate::syntax::format_message_with_expr(
+        "ShiftRegisterSequence::rlpec: ",
+        spec,
+        " is expected to be a polynomial; an integer n > 1; a pair \
+         {n, taps}; or a triple {n, taps, f}.",
+      )),
+      Expr::Identifier(_) => Some(crate::syntax::format_message_with_expr(
+        "ShiftRegisterSequence::nupi: ",
+        spec,
+        " is not a univariate polynomial function with integer coefficients \
+         of degree greater than 1.",
+      )),
+      _ => None,
+    },
+    ("SmoothDensityHistogram", [_, bandwidth, ..])
+      if match bandwidth {
+        Expr::Identifier(n) => n != "Automatic",
+        Expr::Integer(_) | Expr::Real(_) | Expr::BigFloat(..) => {
+          crate::functions::math_ast::try_eval_to_f64(bandwidth)
+            .is_some_and(|b| b <= 0.0)
+        }
+        _ => false,
+      } =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "SmoothDensityHistogram::bwspc: The bandwidth specification ",
+        bandwidth,
+        " cannot be used as a fixed bandwidth or in an automatic bandwidth \
+         selection method.",
+      ))
+    }
+    (
+      "BandstopFilter" | "BandpassFilter" | "LowpassFilter" | "HighpassFilter",
+      [data, _, ..],
+    ) if !matches!(data, Expr::List(_) | Expr::Image { .. })
+      && !matches!(data, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Audio" | "Sound" | "Image3D" | "Video")) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::data: Expecting an image, a sound, audio or a nonempty \
+           array instead of "
+        ),
+        data,
+        ".",
+      ))
+    }
+    // Three arguments are no form of BoundingRegion: a first argument that
+    // is not a list of points is what wolframscript reports.
+    ("BoundingRegion", [region, _, _, ..])
+      if !matches!(region, Expr::List(_)) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "BoundingRegion::regl: The argument ",
+        region,
+        " should be a region or a list of points.",
+      ))
+    }
+    ("FindDistributionParameters", [_, distribution, ..])
+      if !matches!(distribution, Expr::FunctionCall { .. }) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "FindDistributionParameters::ntdist: The value ",
+        distribution,
+        " is not a recognized distribution.",
+      ))
+    }
+    ("ArrayFlatten", [_, rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) => {
       Some(format!(
         "ArrayFlatten::intnm: Non-negative machine-sized integer expected at \
          position 2 in {}.",
@@ -19012,4 +19160,23 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
   Some(crate::syntax::format_message_with_expr(
     &prefix, first, suffix,
   ))
+}
+
+/// The arguments of an `Orderless` head in canonical order.
+pub(crate) fn orderless_sorted(args: &[Expr]) -> Vec<Expr> {
+  let mut sorted_args = args.to_vec();
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut sorted_args,
+    |a, b| {
+      let ord = crate::functions::list_helpers_ast::compare_exprs(a, b);
+      if ord > 0 {
+        std::cmp::Ordering::Less
+      } else if ord < 0 {
+        std::cmp::Ordering::Greater
+      } else {
+        std::cmp::Ordering::Equal
+      }
+    },
+  );
+  sorted_args
 }

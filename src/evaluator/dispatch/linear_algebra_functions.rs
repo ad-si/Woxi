@@ -1916,17 +1916,25 @@ pub fn dispatch_linear_algebra_functions(
     }
     // ConjugateTranspose[a, perm] is Conjugate[Transpose[a, perm]].
     "ConjugateTranspose" if args.len() == 2 => {
-      return Some(
-        match crate::evaluator::evaluate_function_call_ast("Transpose", args) {
-          Ok(Expr::FunctionCall { ref name, .. }) if name == "Transpose" => {
-            Ok(unevaluated("ConjugateTranspose", args))
-          }
-          Ok(t) => {
-            crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
-          }
-          Err(e) => Err(e),
-        },
-      );
+      let transposed = match &args[1] {
+        Expr::List(perm) => {
+          crate::functions::list_helpers_ast::transpose_perm_as(
+            "ConjugateTranspose",
+            &args[0],
+            perm,
+          )
+        }
+        _ => crate::evaluator::evaluate_function_call_ast("Transpose", args),
+      };
+      return Some(match transposed {
+        Ok(Expr::FunctionCall { ref name, .. }) if name == "Transpose" => {
+          Ok(unevaluated("ConjugateTranspose", args))
+        }
+        Ok(t) => {
+          crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
+        }
+        Err(e) => Err(e),
+      });
     }
     // Fit[{m, v}] — the least-squares coefficients for design matrix m and
     // response vector v.

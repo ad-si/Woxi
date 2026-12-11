@@ -3596,4 +3596,282 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn argument_messages_from_value_sample_four() {
+    check(
+      "FourierDCT[{1, 2, 3}, {1, 2}]",
+      "FourierDCT[{1, 2, 3}, {1, 2}]",
+      &[
+        "FourierDCT::fttype: The discrete cosine transform type {1, 2} should be 1, 2, 3 or 4.",
+      ],
+    );
+    check(
+      "FourierDCT[{1, 2, 3}, 5]",
+      "FourierDCT[{1, 2, 3}, 5]",
+      &[
+        "FourierDCT::fttype: The discrete cosine transform type 5 should be 1, 2, 3 or 4.",
+      ],
+    );
+    check(
+      "FourierDST[{1, 2, 3}, 0]",
+      "FourierDST[{1, 2, 3}, 0]",
+      &[
+        "FourierDST::fttype: The discrete sine transform type 0 should be 1, 2, 3 or 4.",
+      ],
+    );
+    check(
+      "FourierDCT[{1, 2}, \"V\"]",
+      "FourierDCT[{1, 2}, V]",
+      &[
+        "FourierDCT::fttype: The discrete cosine transform type V should be 1, 2, 3 or 4.",
+      ],
+    );
+    check(
+      "GaborMatrix[{1, 2, 3}, {1, 2}]",
+      "GaborMatrix[{1, 2, 3}, {1, 2}]",
+      &[
+        "GaborMatrix::arg1: The first argument {1, 2, 3} should be a single non-complex radius, or a list of one or two items.",
+      ],
+    );
+    check(
+      "GaborMatrix[x, {1, 2}]",
+      "GaborMatrix[x, {1, 2}]",
+      &[
+        "GaborMatrix::bdrad: The radius specification x must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+    check(
+      "GaborMatrix[{1, 2}, x]",
+      "GaborMatrix[{1, 2}, x]",
+      &[
+        "GaborMatrix::badk: The direction x should be a vector of real numbers whose length is the rank of the desired GaborMatrix.",
+      ],
+    );
+    check(
+      "HighlightImage[{x, y}, x]",
+      "HighlightImage[{x, y}, x]",
+      &[
+        "HighlightImage::imginv: Expecting an image or graphics instead of {x, y}.",
+      ],
+    );
+    check(
+      "NRoots[x^2 - 1, 1]",
+      "NRoots[-1 + x^2, 1]",
+      &["General::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "NRoots[x^2 - 1, \"x\"]",
+      "NRoots[-1 + x^2, x]",
+      &["General::ivar: x is not a valid variable."],
+    );
+    check(
+      "OutputResponse[{a, b}, {c, d}]",
+      "OutputResponse[{a, b}, {c, d}]",
+      &[
+        "OutputResponse::invsys: a is not a valid TransferFunctionModel, StateSpaceModel, AffineStateSpaceModel or NonlinearStateSpaceModel.",
+      ],
+    );
+    check(
+      "OutputResponse[1, t]",
+      "OutputResponse[1, t]",
+      &[
+        "OutputResponse::invsys: 1 is not a valid TransferFunctionModel, StateSpaceModel, AffineStateSpaceModel or NonlinearStateSpaceModel.",
+      ],
+    );
+    check(
+      "ShiftRegisterSequence[2.5, 3]",
+      "ShiftRegisterSequence[2.5, 3]",
+      &[
+        "ShiftRegisterSequence::rlpec: 2.5 is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.",
+      ],
+    );
+    check(
+      "ShiftRegisterSequence[1, 3]",
+      "ShiftRegisterSequence[1, 3]",
+      &[
+        "ShiftRegisterSequence::rlpec: 1 is expected to be a polynomial; an integer n > 1; a pair {n, taps}; or a triple {n, taps, f}.",
+      ],
+    );
+    check(
+      "ShiftRegisterSequence[x, 3]",
+      "ShiftRegisterSequence[x, 3]",
+      &[
+        "ShiftRegisterSequence::nupi: x is not a univariate polynomial function with integer coefficients of degree greater than 1.",
+      ],
+    );
+    check(
+      "SmoothDensityHistogram[Sin[x], x]",
+      "SmoothDensityHistogram[Sin[x], x]",
+      &[
+        "SmoothDensityHistogram::bwspc: The bandwidth specification x cannot be used as a fixed bandwidth or in an automatic bandwidth selection method.",
+      ],
+    );
+    check(
+      "SmoothDensityHistogram[{{1, 2}, {3, 4}}, -1]",
+      "SmoothDensityHistogram[{{1, 2}, {3, 4}}, -1]",
+      &[
+        "SmoothDensityHistogram::bwspc: The bandwidth specification -1 cannot be used as a fixed bandwidth or in an automatic bandwidth selection method.",
+      ],
+    );
+    check(
+      "BandstopFilter[1, -1]",
+      "BandstopFilter[1, -1]",
+      &[
+        "BandstopFilter::data: Expecting an image, a sound, audio or a nonempty array instead of 1.",
+      ],
+    );
+    check(
+      "LowpassFilter[x, 1]",
+      "LowpassFilter[x, 1]",
+      &[
+        "LowpassFilter::data: Expecting an image, a sound, audio or a nonempty array instead of x.",
+      ],
+    );
+    check(
+      "BoundingRegion[f[x], x, 2]",
+      "BoundingRegion[f[x], x, 2]",
+      &[
+        "BoundingRegion::regl: The argument f[x] should be a region or a list of points.",
+      ],
+    );
+    check(
+      "BoundingRegion[{1, 2}]",
+      "BoundingRegion[{1, 2}]",
+      &[
+        "BoundingRegion::regl: The argument {1, 2} should be a region or a list of points.",
+      ],
+    );
+    check(
+      "FindDistributionParameters[{1, 2}, x]",
+      "FindDistributionParameters[{1, 2}, x]",
+      &[
+        "FindDistributionParameters::ntdist: The value x is not a recognized distribution.",
+      ],
+    );
+    check(
+      "Clip[E, Pi]",
+      "Clip[E, Pi]",
+      &[
+        "Clip::rtwo: The argument Pi at position 2 is expected to be a list of a lower clip bound and an upper clip bound.",
+      ],
+    );
+    check(
+      "Clip[x, y]",
+      "Clip[x, y]",
+      &[
+        "Clip::rtwo: The argument y at position 2 is expected to be a list of a lower clip bound and an upper clip bound.",
+      ],
+    );
+    check(
+      "MinLimit[Sin[x], x]",
+      "MinLimit[Sin[x], x]",
+      &["MinLimit::lim: Limit specification x is not of the form x -> x0."],
+    );
+    check(
+      "MinLimit[Sin[x], x == 0]",
+      "MinLimit[Sin[x], x == 0]",
+      &[
+        "MinLimit::lim: Limit specification x == 0 is not of the form x -> x0.",
+      ],
+    );
+    check(
+      "SparseArray[Sin[x], x]",
+      "SparseArray[Sin[x], x]",
+      &[
+        "SparseArray::list: List expected at position 1 in SparseArray[Sin[x], x].",
+      ],
+    );
+    check(
+      "SparseArray[<|1 -> 2|>]",
+      "SparseArray[<|1 -> 2|>]",
+      &[
+        "SparseArray::list: List expected at position 1 in SparseArray[<|1 -> 2|>].",
+      ],
+    );
+    check(
+      "ArrayFlatten[E, Pi]",
+      "ArrayFlatten[E, Pi]",
+      &[
+        "ArrayFlatten::intnm: Non-negative machine-sized integer expected at position 2 in ArrayFlatten[E, Pi].",
+      ],
+    );
+    check(
+      "WeierstrassSigma[{x, y}, x]",
+      "WeierstrassSigma[{x, y}, x]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn transpose_permutation_checks() {
+    check(
+      "ConjugateTranspose[{a, b}, {c, d}]",
+      "ConjugateTranspose[{a, b}, {c, d}]",
+      &[
+        "ConjugateTranspose::tperm: Permutation {c, d} is longer than the dimensions {2} of the expression.",
+      ],
+    );
+    check(
+      "ConjugateTranspose[{{a}}, {c}]",
+      "ConjugateTranspose[{{a}}, {c}]",
+      &[
+        "ConjugateTranspose::perm1: Entry c in permutation {c} is not a positive machine integer.",
+      ],
+    );
+    check(
+      "ConjugateTranspose[{{a, b}}, {2, 2}]",
+      "ConjugateTranspose[{{a, b}}, {2, 2}]",
+      &[
+        "ConjugateTranspose::newdims: Level rearrangement {2, 2} does not specify destination for level 1.",
+      ],
+    );
+    check(
+      "Transpose[{a, b}, {0, x}]",
+      "Transpose[{a, b}, {0, x}]",
+      &[
+        "Transpose::tperm: Permutation {0, x} is longer than the dimensions {2} of the expression.",
+      ],
+    );
+    check("Transpose[{a, b}, {1, 2}]", "{a, b}", &[]);
+  }
+
+  #[test]
+  fn orderless_heads_sort_after_failed_threading() {
+    check(
+      "UnitStep[{1, 2, 3}, {1, 2}]",
+      "UnitStep[{1, 2}, {1, 2, 3}]",
+      &[
+        "Thread::tdlen: Objects of unequal length in UnitStep[{1, 2, 3}, {1, 2}] cannot be combined.",
+      ],
+    );
+    check(
+      "SetAttributes[g, {Listable, Orderless}]; g[{3, 4, 5}, {1, 2}]",
+      "g[{1, 2}, {3, 4, 5}]",
+      &[
+        "Thread::tdlen: Objects of unequal length in g[{3, 4, 5}, {1, 2}] cannot be combined.",
+      ],
+    );
+  }
+
+  #[test]
+  fn operator_heads_bracket_looser_operands() {
+    check("LeftUpDownVector[1, -1]", "1 ⥑ (-1)", &[]);
+    check("UpArrow[1/2, x]", "(1/2) ↑ x", &[]);
+    check("InputForm[UpArrow[1, -1]]", "1 ↑ (-1)", &[]);
+    check("CirclePlus[a + b, c]", "(a + b) ⊕ c", &[]);
+    check("CircleMinus[CircleMinus[a, b], c]", "a ⊖ b ⊖ c", &[]);
+    check("CircleMinus[a, CircleMinus[b, c]]", "a ⊖ (b ⊖ c)", &[]);
+    check("LeftArrow[LeftArrow[a, b], c]", "(a ← b) ← c", &[]);
+    check("LeftArrow[a == b, c]", "a == b ← c", &[]);
+    check("LeftArrow[a -> b, c]", "(a -> b) ← c", &[]);
+    check("Star[a + b, c d]", "(a + b) ⋆ c*d", &[]);
+    check("CircleDot[a, CircleDot[b, c]]", "a ⊙ (b ⊙ c)", &[]);
+    check("Wedge[a + b, c]", "(a + b) ⋀ c", &[]);
+    check("CircleTimes[a b, c]", "(a*b) ⊗ c", &[]);
+    check("RightTee[RightTee[a, b], c]", "(a ⊢ b) ⊢ c", &[]);
+    check("LeftTee[a, LeftTee[b, c]]", "a ⊣ (b ⊣ c)", &[]);
+    check("Therefore[Therefore[a, b], c]", "(a ∴ b) ∴ c", &[]);
+    check("InputForm[Star[a + b, c]]", "(a + b) ⋆ c", &[]);
+  }
 }
