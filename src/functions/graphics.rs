@@ -65241,6 +65241,21 @@ fn collect_body_locator_pane_vars(
                 _ => None,
               })
               .collect(),
+            // `LocatorPane[Dynamic[pts[[Range[k]]]], graphic]` drags a
+            // part of the list `pts` (see
+            // `collect_locator_pane_part_specs`): the list itself is the
+            // dragged variable.
+            Some(Expr::Part { expr: base, index })
+              if !matches!(
+                index.as_ref(),
+                Expr::Integer(_) | Expr::Identifier(_) | Expr::Part { .. }
+              ) =>
+            {
+              match base.as_ref() {
+                Expr::Identifier(var) => vec![var],
+                _ => Vec::new(),
+              }
+            }
             _ => Vec::new(),
           };
           for var in vars {
