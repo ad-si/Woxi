@@ -6740,8 +6740,9 @@ fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
 /// The automatic `AxesEdge` of each axis of the box `lo`..`hi`: among the
 /// four edges parallel to the axis, the silhouette edges (one adjacent
 /// face turned toward the viewer, the other away) are the exposed ones,
-/// and the axis goes on the one nearest the viewer. `None` when the view
-/// leaves no such edge (looking straight at a face).
+/// and the axis goes on the one nearest the viewer. A view along one
+/// coordinate plane of the box takes Wolfram's default edges instead;
+/// `None` when the view leaves no exposed edge (looking straight at a face).
 fn automatic_axes_edges(
   camera: &Camera,
   lo: [f64; 3],
@@ -6770,6 +6771,23 @@ fn automatic_axes_edges(
   // the eye, as Wolfram draws it. The other horizontal axis keeps the
   // nearest edge (the upper-left one of a cube).
   let toward = camera.toward_viewer(pt(center));
+  // A view along a coordinate plane of the box (e.g. a `ViewPoint` whose
+  // z component is 0) sees one pair of faces edge-on, so which edges are
+  // exposed is undecided. Wolfram then keeps the default edges of the
+  // default view: x along y low, z low; y along x low, z high; z along
+  // x low, y low (pinned down by a Demonstration's snapshots of a
+  // `ViewPoint -> {-0.9, -1.1, 0}` scene, whose z axis sits on the front
+  // vertical edge and whose y axis runs along the top).
+  let toward_len = toward.iter().map(|t| t * t).sum::<f64>().sqrt();
+  // A view straight at a face (two components 0) keeps the corner-based
+  // fallback of the caller.
+  let edge_on = toward
+    .iter()
+    .filter(|t| t.abs() <= 1e-9 * toward_len)
+    .count();
+  if toward_len > 0.0 && edge_on == 1 {
+    return [Some([-1.0, -1.0]), Some([-1.0, 1.0]), Some([-1.0, -1.0])];
+  }
   let from_above = toward[2] > 1e-9;
   let front_axis = usize::from(toward[0].abs() > toward[1].abs());
   let mut out: AxesEdges = [None, None, None];
