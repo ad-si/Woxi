@@ -44713,6 +44713,17 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
 
       // A tooltip without a label, or with an empty one, marks nothing.
+      // A script or accent label reads as the front end typesets it
+      // (`x̄₁`, `s²`), not as its `Subscript[…]` input form.
+      let svg = export_svg(
+        "Graphics[{Tooltip[Line[{{0, 0}, {0, 1}}],          Subscript[Overscript[Style[x, Italic], \"_\"], 1]],          Tooltip[Point[{1, 1}], Superscript[s, 2]],          Tooltip[Point[{2, 1}], OverBar[y]]}]",
+      );
+      assert_eq!(
+        labels(&svg),
+        ["x\u{304}\u{2081}", "s\u{b2}", "y\u{304}"],
+        "{svg}"
+      );
+
       for plain in [
         "Graphics[Tooltip[Disk[]]]",
         "Graphics[Tooltip[Disk[], \"\"]]",

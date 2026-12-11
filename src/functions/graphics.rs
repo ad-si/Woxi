@@ -48513,6 +48513,19 @@ pub fn tooltip_label_text(label: &Expr) -> String {
             tooltip_label_text,
           )
         }
+        // The front end typesets a script or accent label (`Subscript[
+        // Overscript[x, "_"], 1]`) as `x̄₁`, the text a control label gets,
+        // not as its `Subscript[…]` input form.
+        "Subscript" | "Superscript" | "Subsuperscript" | "Overscript"
+        | "Underscript" | "OverBar" | "OverHat" | "OverDot" | "OverTilde"
+        | "OverVector" => {
+          let text = flatten_label_runs(&manipulate_label_runs(label, false));
+          if text.is_empty() {
+            crate::syntax::expr_to_output(label)
+          } else {
+            text
+          }
+        }
         _ => crate::syntax::expr_to_output(label),
       }
     }
