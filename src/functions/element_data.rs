@@ -32,6 +32,373 @@ static ATOMIC_WEIGHT_PRECISIONS: &[f64] = &[
   3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, // 111-118
 ];
 
+/// Specific heats (J/(kg K)), fusion heats (kJ/mol) and vaporization heats
+/// (kJ/mol) for Z=1..118, as tabulated by the Wolfram element data
+/// (`None` where no value is available). Kept as strings so the number of
+/// significant digits gives the precision of the returned quantity.
+static SPECIFIC_HEATS: [Option<&str>; 118] = [
+  Some("14300"),
+  Some("5193.1"),
+  Some("3570"),
+  Some("1820"),
+  Some("1030"),
+  Some("710"),
+  Some("1040"),
+  Some("919"),
+  Some("824"),
+  Some("1030"), // 1-10
+  Some("1230"),
+  Some("1020"),
+  Some("904"),
+  Some("710"),
+  Some("769.7"),
+  Some("705"),
+  Some("478.2"),
+  Some("520.33"),
+  Some("757"),
+  Some("631"), // 11-20
+  Some("567"),
+  Some("520"),
+  Some("489"),
+  Some("448"),
+  Some("479"),
+  Some("449"),
+  Some("421"),
+  Some("445"),
+  Some("384.4"),
+  Some("388"), // 21-30
+  Some("371"),
+  Some("321.4"),
+  Some("328"),
+  Some("321.2"),
+  Some("947.3"),
+  Some("248.05"),
+  Some("364"),
+  Some("300"),
+  Some("298"),
+  Some("278"), // 31-40
+  Some("265"),
+  Some("251"),
+  Some("63"),
+  Some("238"),
+  Some("240"),
+  Some("240"),
+  Some("235"),
+  Some("230"),
+  Some("233"),
+  Some("217"), // 41-50
+  Some("207"),
+  Some("201"),
+  Some("429"),
+  Some("158.32"),
+  Some("242"),
+  Some("205"),
+  Some("195"),
+  Some("192"),
+  Some("193"),
+  Some("190"), // 51-60
+  None,
+  Some("196"),
+  Some("182"),
+  Some("240"),
+  Some("182"),
+  Some("167"),
+  Some("165"),
+  Some("168"),
+  Some("160"),
+  Some("154"), // 61-70
+  Some("154"),
+  Some("144"),
+  Some("140"),
+  Some("132"),
+  Some("137"),
+  Some("130"),
+  Some("131"),
+  Some("133"),
+  Some("129.1"),
+  Some("139.5"), // 71-80
+  Some("129"),
+  Some("127"),
+  Some("122"),
+  None,
+  None,
+  Some("93.65"),
+  None,
+  Some("92"),
+  Some("120"),
+  Some("118"), // 81-90
+  Some("99.1"),
+  Some("116"),
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 91-100
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 101-110
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 111-118
+];
+
+static FUSION_HEATS: [Option<&str>; 118] = [
+  Some("0.558"),
+  Some("0.02"),
+  Some("3"),
+  Some("7.95"),
+  Some("50"),
+  Some("105"),
+  Some("0.36"),
+  Some("0.222"),
+  Some("0.26"),
+  Some("0.34"), // 1-10
+  Some("2.6"),
+  Some("8.7"),
+  Some("10.7"),
+  Some("50.2"),
+  Some("0.64"),
+  Some("1.73"),
+  Some("3.2"),
+  Some("1.18"),
+  Some("2.33"),
+  Some("8.54"), // 11-20
+  Some("16"),
+  Some("18.7"),
+  Some("22.8"),
+  Some("20.5"),
+  Some("13.2"),
+  Some("13.8"),
+  Some("16.2"),
+  Some("17.2"),
+  Some("13.1"),
+  Some("7.35"), // 21-30
+  Some("5.59"),
+  Some("31.8"),
+  Some("27.7"),
+  Some("5.4"),
+  Some("5.8"),
+  Some("1.64"),
+  Some("2.19"),
+  Some("8"),
+  Some("11.4"),
+  Some("21"), // 31-40
+  Some("26.8"),
+  Some("36"),
+  Some("23"),
+  Some("25.7"),
+  Some("21.7"),
+  Some("16.7"),
+  Some("11.3"),
+  Some("6.3"),
+  Some("3.26"),
+  Some("7"), // 41-50
+  Some("19.7"),
+  Some("17.5"),
+  Some("7.76"),
+  Some("2.3"),
+  Some("2.09"),
+  Some("8"),
+  Some("6.3"),
+  Some("5.5"),
+  Some("6.9"),
+  Some("7.1"), // 51-60
+  Some("7.7"),
+  Some("8.5"),
+  Some("9.3"),
+  Some("10"),
+  Some("10.8"),
+  Some("11.1"),
+  Some("17"),
+  Some("19.9"),
+  Some("16.8"),
+  Some("7.7"), // 61-70
+  Some("22"),
+  Some("25.5"),
+  Some("36"),
+  Some("35"),
+  Some("33"),
+  Some("31"),
+  Some("26"),
+  Some("20"),
+  Some("12.5"),
+  Some("2.29"), // 71-80
+  Some("4.2"),
+  Some("4.77"),
+  Some("10.9"),
+  Some("13"),
+  Some("6"),
+  Some("3"),
+  Some("2"),
+  Some("8"),
+  Some("14"),
+  Some("16"), // 81-90
+  Some("15"),
+  Some("14"),
+  Some("10"),
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 91-100
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 101-110
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 111-118
+];
+
+static VAPORIZATION_HEATS: [Option<&str>; 118] = [
+  Some("0.452"),
+  Some("0.083"),
+  Some("147"),
+  Some("297"),
+  Some("507"),
+  Some("715"),
+  Some("2.79"),
+  Some("3.41"),
+  Some("3.27"),
+  Some("1.75"), // 1-10
+  Some("97.7"),
+  Some("128"),
+  Some("293"),
+  Some("359"),
+  Some("12.4"),
+  Some("9.8"),
+  Some("10.2"),
+  Some("6.5"),
+  Some("76.9"),
+  Some("155"), // 11-20
+  Some("318"),
+  Some("425"),
+  Some("453"),
+  Some("339"),
+  Some("220"),
+  Some("347"),
+  Some("375"),
+  Some("378"),
+  Some("300"),
+  Some("119"), // 21-30
+  Some("256"),
+  Some("334"),
+  Some("32.4"),
+  Some("26"),
+  Some("14.8"),
+  Some("9.02"),
+  Some("71"),
+  Some("137"),
+  Some("380"),
+  Some("580"), // 31-40
+  Some("690"),
+  Some("600"),
+  Some("550"),
+  Some("580"),
+  Some("495"),
+  Some("380"),
+  Some("255"),
+  Some("100"),
+  Some("230"),
+  Some("290"), // 41-50
+  Some("67"),
+  Some("48"),
+  Some("20.9"),
+  Some("12.64"),
+  Some("64"),
+  Some("140"),
+  Some("400"),
+  Some("350"),
+  Some("330"),
+  Some("285"), // 51-60
+  Some("290"),
+  Some("175"),
+  Some("175"),
+  Some("305"),
+  Some("295"),
+  Some("280"),
+  Some("265"),
+  Some("285"),
+  Some("250"),
+  Some("160"), // 61-70
+  Some("415"),
+  Some("630"),
+  Some("736"),
+  Some("800"),
+  Some("705"),
+  Some("630"),
+  Some("560"),
+  Some("490"),
+  Some("330"),
+  Some("59.2"), // 71-80
+  Some("165"),
+  Some("178"),
+  Some("160"),
+  Some("100"),
+  Some("40"),
+  Some("17"),
+  Some("64"),
+  Some("125"),
+  Some("400"),
+  Some("530"), // 81-90
+  Some("470"),
+  Some("420"),
+  Some("335"),
+  Some("325"),
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 91-100
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 101-110
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None,
+  None, // 111-118
+];
+
 pub(crate) fn make_quantity(magnitude: Expr, unit: &str) -> Expr {
   call("Quantity", vec![magnitude, str_expr(unit)])
 }
@@ -2450,8 +2817,7 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     // Properties we recognize by name but don't yet have tabulated data for —
     // mirror Mathematica's behavior of returning Missing[NotAvailable] so
     // callers can distinguish "unknown datum" from "unrecognized property".
-    "SpecificHeat"
-    | "BrinellHardness"
+    "BrinellHardness"
     | "BulkModulus"
     | "CovalentRadius"
     | "CrustAbundance"
@@ -2459,7 +2825,6 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     | "DiscoveryYear"
     | "ElectronAffinity"
     | "ElectronShellConfiguration"
-    | "FusionHeat"
     | "LiquidDensity"
     | "MohsHardness"
     | "PoissonRatio"
@@ -2467,7 +2832,6 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     | "ShearModulus"
     | "ThermalConductivity"
     | "VanDerWaalsRadius"
-    | "VaporizationHeat"
     | "VickersHardness"
     | "YoungModulus"
     // Same "recognized but not tabulated" treatment, for properties kept out
@@ -2487,6 +2851,24 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     | "ThermalExpansion"
     | "UniverseAbundance"
     | "Valence" => missing_not_available(),
+    "SpecificHeat" => tabulated_quantity(
+      &SPECIFIC_HEATS,
+      elem,
+      call(
+        "Times",
+        vec![
+          str_expr("Joules"),
+          call("Power", vec![str_expr("Kelvins"), Expr::Integer(-1)]),
+          call("Power", vec![str_expr("Kilograms"), Expr::Integer(-1)]),
+        ],
+      ),
+    ),
+    "FusionHeat" => {
+      tabulated_quantity(&FUSION_HEATS, elem, kilojoules_per_mole())
+    }
+    "VaporizationHeat" => {
+      tabulated_quantity(&VAPORIZATION_HEATS, elem, kilojoules_per_mole())
+    }
     "IonizationEnergies" => ionization_energies_for(elem.atomic_number),
     // Answers directly (e.g. from the Wolfram Demonstration
     // "BindingEnergiesOfIsotopes", which calls it) but is deliberately left
@@ -2501,6 +2883,44 @@ fn get_property(elem: &Element, property: &str) -> Expr {
     ),
     _ => missing_not_found(),
   }
+}
+
+/// `Quantity[value, unit]` from one of the per-element string tables, with
+/// the value's significant digits as its precision, or
+/// `Missing["NotAvailable"]` when the element has no tabulated value.
+fn tabulated_quantity(
+  table: &[Option<&str>; 118],
+  elem: &Element,
+  unit: Expr,
+) -> Expr {
+  match table[(elem.atomic_number - 1) as usize] {
+    Some(value) => {
+      let digits = value
+        .chars()
+        .filter(char::is_ascii_digit)
+        .skip_while(|&c| c == '0')
+        .count()
+        .max(1);
+      let text = if value.contains('.') {
+        value.to_string()
+      } else {
+        format!("{value}.")
+      };
+      call("Quantity", vec![Expr::BigFloat(text, digits as f64), unit])
+    }
+    None => missing_not_available(),
+  }
+}
+
+/// The unit `"Kilojoules"/"Moles"`.
+fn kilojoules_per_mole() -> Expr {
+  call(
+    "Times",
+    vec![
+      str_expr("Kilojoules"),
+      call("Power", vec![str_expr("Moles"), Expr::Integer(-1)]),
+    ],
+  )
 }
 
 /// Tabulated ionization energies for the elements where Wolframscript's
