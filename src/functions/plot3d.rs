@@ -783,6 +783,13 @@ fn face_grids_style(opts: &[Expr]) -> (String, f64) {
 /// (as fractions of its length) away from the ends of the line it was cut
 /// from: samples before `lo` or after `hi` lie so close to an end of that
 /// line that a face there only touches it (see `line_draw_bounds`).
+///
+/// `lifts[k]`, when given, is how far (along the line of sight) a face
+/// must lie in front of piece `k` before it hides it. The Wolfram front
+/// end draws `Line` primitives with such a depth offset toward the
+/// viewer, so a curve running along a surface, or dipping just under it
+/// (a profile curve through the stack of disks approximating its solid
+/// of revolution), stays drawn on top of it.
 fn line_draw_slots(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -790,8 +797,9 @@ fn line_draw_slots(
   dots: &[Option<f64>],
   camera: &Camera,
   end_zones: Option<&[[f64; 2]]>,
+  lifts: Option<&[f64]>,
 ) -> Vec<usize> {
-  line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, 0.0)
+  line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, lifts, 0.0)
     .into_iter()
     .map(|(slot, _)| slot)
     .collect()
@@ -819,14 +827,24 @@ fn outline_draw_slots(
   camera: &Camera,
   halo: f64,
 ) -> Vec<(usize, usize)> {
-  line_draw_bounds(verts, tris, segs, &[], camera, Some(owners), None, halo)
-    .into_iter()
-    .zip(owners)
-    .map(|((slot, first_front), &owner)| {
-      let slot = slot.min(first_front).max(owner + 1);
-      (slot, first_front.max(slot))
-    })
-    .collect()
+  line_draw_bounds(
+    verts,
+    tris,
+    segs,
+    &[],
+    camera,
+    Some(owners),
+    None,
+    None,
+    halo,
+  )
+  .into_iter()
+  .zip(owners)
+  .map(|((slot, first_front), &owner)| {
+    let slot = slot.min(first_front).max(owner + 1);
+    (slot, first_front.max(slot))
+  })
+  .collect()
 }
 
 /// Which outline edges of the faces `verts` (edge `e` of face `k` at
@@ -947,6 +965,14 @@ fn join_outline_pieces(
 /// band it is widened by plus half the hairline it is stroked with.
 const OUTLINE_HALO_PX: f64 = 0.75;
 
+/// The depth offset toward the viewer that `Line` primitives of a
+/// `Graphics3D` are drawn with, as a fraction of the diagonal of the
+/// plot box (see `line_draw_slots`). A profile curve through a stack of
+/// disks approximating its solid of revolution is drawn whole by the
+/// Wolfram front end wherever it lies less than about this far inside the
+/// disks, and hidden where it lies deeper.
+const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
 /// front of it. That first face is only looked for when `owners` gives
@@ -960,6 +986,7 @@ fn line_draw_bounds(
   camera: &Camera,
   owners: Option<&[usize]>,
   end_zones: Option<&[[f64; 2]]>,
+  lifts: Option<&[f64]>,
   halo: f64,
 ) -> Vec<(usize, usize)> {
   if tris.is_empty() || verts.len() != tris.len() {
@@ -1052,6 +1079,7 @@ fn line_draw_bounds(
       let mut center_front = usize::MAX;
       const SAMPLES: [f64; 5] = [0.02, 0.25, 0.5, 0.75, 0.98];
       let [zone_lo, zone_hi] = end_zones.map_or([0.0, 1.0], |z| z[n]);
+      let lift = lifts.map_or(0.0, |l| l[n]);
       let mut samples: Vec<(Point3D, bool, bool)> = SAMPLES
         .into_iter()
         .enumerate()
@@ -1123,8 +1151,13 @@ fn line_draw_bounds(
             })
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
-          // Whether the face lies clearly in front of the sample.
-          let in_front = d < -in_front_tolerance(size, scene_extent);
+          // Whether the face lies clearly in front of the sample: past the
+          // tolerance of a curved surface's facets and, for a lifted line,
+          // by more than its lift along the line of sight (the distance
+          // `d` off the face's (unit-normal) plane, divided by the cosine
+          // between that normal and the line of sight).
+          let in_front = d < -in_front_tolerance(size, scene_extent)
+            && (lift <= 0.0 || d * v_len(view) < -lift * v_dot(n, view).abs());
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
           // `widen_across_internal_cuts`) that would nibble at the edge's
@@ -6275,7 +6308,7 @@ fn generate_svg(
   let mesh_slots = worlds.map(|worlds| {
     let endpoints: Vec<_> =
       sorted_mesh.iter().map(|line| line.endpoints).collect();
-    line_draw_slots(worlds, triangles, &endpoints, &[], camera, None)
+    line_draw_slots(worlds, triangles, &endpoints, &[], camera, None, None)
   });
   let mut ordered_slots: Vec<_> = sorted_mesh.drain(..).enumerate().collect();
   ordered_slots.sort_by(|(a, x), (b, y)| match &mesh_slots {
@@ -17749,7 +17782,11 @@ fn tessellate_cylinder(
   let dy = p2.y - p1.y;
   let dz = p2.z - p1.z;
   let len = (dx * dx + dy * dy + dz * dz).sqrt();
-  if len < 1e-15 {
+  // A solid of radius zero (a stack of disks of radii `Sin[i Pi/n]`
+  // reaching `Sin[Pi] = 0` at the last one) has no area: Wolfram draws
+  // nothing for it, where its facets would be stroked as a hairline
+  // along its axis.
+  if len < 1e-15 || radius == 0.0 {
     return vec![];
   }
   let ax = dx / len;
@@ -18306,7 +18343,11 @@ fn tessellate_cone(
   let dy = tip.y - base.y;
   let dz = tip.z - base.z;
   let len = (dx * dx + dy * dy + dz * dz).sqrt();
-  if len < 1e-15 {
+  // A solid of radius zero (a stack of disks of radii `Sin[i Pi/n]`
+  // reaching `Sin[Pi] = 0` at the last one) has no area: Wolfram draws
+  // nothing for it, where its facets would be stroked as a hairline
+  // along its axis.
+  if len < 1e-15 || radius == 0.0 {
     return vec![];
   }
   let ax = dx / len;
@@ -21484,6 +21525,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// The part of the piece away from the ends of the segment it was cut
     /// from (see `line_draw_slots`); `[0, 1]` for a whole edge.
     end_zone: [f64; 2],
+    /// How far a face must lie in front of the piece, along the line of
+    /// sight, to hide it (see `line_draw_slots`): the Wolfram front end's
+    /// depth offset for `Line` primitives. Zero for box edges and dots.
+    lift: f64,
   }
 
   // Build depth-sorted segments: the bounding-box edges plus all Line
@@ -21562,6 +21607,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           piece_of: None,
           arrow_head: false,
           end_zone: [0.0, 1.0],
+          lift: 0.0,
         });
       }
     }
@@ -21601,6 +21647,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           piece_of: None,
           arrow_head: false,
           end_zone: [0.0, 1.0],
+          lift: 0.0,
         });
       }
     }
@@ -21617,6 +21664,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // toward the viewer by a fraction of the scene size: a face's own
     // outline stays visible while lines behind other faces are hidden.
     let bias = depth_quantum;
+    // The Wolfram front end draws lines with a depth offset toward the
+    // viewer of about this fraction of the scene: a curve dipping a
+    // little under the surfaces around it (by up to about a hundredth of
+    // the box diagonal) is still drawn over them.
+    let line_lift = depth_quantum * 1e3 * LINE_DEPTH_OFFSET;
     const LINE_SUBDIVISIONS: usize = 8;
     // The on-screen length (px) a segment's pieces are cut to (shorter
     // segments are not cut), and the most pieces one segment is cut into.
@@ -21681,6 +21733,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             piece_of: None,
             arrow_head: true,
             end_zone: [0.0, 1.0],
+            lift: line_lift,
           });
         }
       }
@@ -21737,6 +21790,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 (LINE_END_REACH - t0) / (t1 - t0),
                 (1.0 - LINE_END_REACH - t0) / (t1 - t0),
               ],
+              lift: line_lift,
             });
             piece_index += 1;
           }
@@ -21766,6 +21820,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           piece_of: None,
           arrow_head: false,
           end_zone: [0.0, 1.0],
+          lift: 0.0,
         });
       }
     }
@@ -21978,6 +22033,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .collect::<Vec<_>>(),
       &camera,
       Some(&sorted_edges.iter().map(|e| e.end_zone).collect::<Vec<_>>()),
+      Some(&sorted_edges.iter().map(|e| e.lift).collect::<Vec<_>>()),
     );
     let mut by_slot: Vec<usize> = (0..sorted_edges.len()).collect();
     by_slot.sort_by_key(|&k| edge_slots[k]);
