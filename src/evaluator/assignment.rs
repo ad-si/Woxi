@@ -6952,9 +6952,10 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
   let tag_name = if let Expr::Identifier(s) = tag {
     s.clone()
   } else {
-    crate::emit_message(
-      "TagUnset::sym: Argument 1 at position 1 is expected to be a symbol.",
-    );
+    crate::emit_message(&format!(
+      "TagUnset::sym: Argument {} at position 1 is expected to be a symbol.",
+      crate::syntax::format_expr(tag, crate::syntax::ExprForm::Output)
+    ));
     return Ok(crate::helpers::unevaluated(
       "TagUnset",
       &[tag.clone(), lhs.clone()],

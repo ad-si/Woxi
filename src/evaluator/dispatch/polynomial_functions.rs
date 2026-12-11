@@ -22,6 +22,44 @@ fn strip_default_domain<'a>(
   std::borrow::Cow::Borrowed(args)
 }
 
+/// Runs an optimizer quietly and reports the messages it raised that `keep`
+/// selects under `head` in place of `Maximize`/`Minimize`.
+struct RenamedOptimizerMessages<'a, F: Fn(&str) -> bool> {
+  head: &'a str,
+  keep: F,
+}
+
+fn optimizer_messages_as<F: Fn(&str) -> bool>(
+  head: &str,
+  keep: F,
+) -> RenamedOptimizerMessages<'_, F> {
+  RenamedOptimizerMessages { head, keep }
+}
+
+impl<F: Fn(&str) -> bool> RenamedOptimizerMessages<'_, F> {
+  fn run<T>(&self, f: impl FnOnce() -> T) -> T {
+    let before = crate::snapshot_warnings();
+    let seen = before.messages().len();
+    crate::push_quiet();
+    let result = f();
+    // Read before leaving the quiet block, which drops them.
+    let raised = crate::snapshot_warnings().messages()[seen..].to_vec();
+    crate::pop_quiet();
+    crate::restore_warnings(before);
+    for message in raised.iter().filter(|m| (self.keep)(m)) {
+      let renamed = ["Maximize::", "Minimize::"]
+        .iter()
+        .find(|from| message.contains(*from))
+        .map_or_else(
+          || message.clone(),
+          |from| message.replacen(from, &format!("{}::", self.head), 1),
+        );
+      crate::emit_message(&renamed);
+    }
+    result
+  }
+}
+
 /// The specifications of a minimizer call with each bare variable `x` or
 /// `{x}` written out as `{x, 1}`, when there is one to rewrite: as one of
 /// several specification arguments, or as the only one given as `{x}`.
@@ -1285,9 +1323,10 @@ pub fn dispatch_polynomial_functions(
     "MinValue" | "MaxValue" if args.len() == 2 || args.len() == 3 => {
       let maximize = name == "MaxValue";
       let opt_name = if maximize { "Maximize" } else { "Minimize" };
-      let snapshot = crate::snapshot_warnings();
-      crate::push_quiet();
-      let optimized = if args.len() == 2
+      // Of the optimizer's messages only a bad variable is reported
+      // (`MaxValue::ivar`).
+      let renamed = optimizer_messages_as(name, |m| m.contains("::ivar:"));
+      let optimized = renamed.run(|| if args.len() == 2
         && matches!(&args[0], Expr::List(items) if items.len() == 2)
         && matches!(
           &args[1],
@@ -1303,9 +1342,7 @@ pub fn dispatch_polynomial_functions(
         }
       } else {
         crate::functions::polynomial_ast::minimize_ast(args, maximize)
-      };
-      crate::pop_quiet();
-      crate::restore_warnings(snapshot);
+      });
       match optimized {
         Ok(Expr::List(ref result)) if result.len() == 2 => {
           return Some(Ok(result[0].clone()));
@@ -1330,6 +1367,8 @@ pub fn dispatch_polynomial_functions(
     // yield a list `{a1, a2, ...}`.
     "ArgMax" | "ArgMin" if args.len() == 2 || args.len() == 3 => {
       let maximize = name == "ArgMax";
+      // The optimizer's messages are the call's own (`ArgMax::natt`).
+      let renamed = optimizer_messages_as(name, |_| true);
       // Determine how many variables were requested, so we know whether to
       // return a scalar (single variable) or a list (multiple variables).
       let single_var = matches!(&args[1], Expr::Identifier(_));
@@ -1337,7 +1376,7 @@ pub fn dispatch_polynomial_functions(
       // constrained `{f, cons}, {v1, v2}` form, the same closed-form
       // disk/linear path that Maximize uses is tried first.
       let opt_name = if maximize { "Maximize" } else { "Minimize" };
-      let optimized = if args.len() == 2
+      let optimized = renamed.run(|| if args.len() == 2
         && matches!(&args[0], Expr::List(items) if items.len() == 2)
         && matches!(
           &args[1],
@@ -1353,7 +1392,7 @@ pub fn dispatch_polynomial_functions(
         }
       } else {
         crate::functions::polynomial_ast::minimize_ast(args, maximize)
-      };
+      });
       match optimized {
         Ok(Expr::List(ref result)) if result.len() == 2 => {
           if let Expr::List(rules) = &result[1] {

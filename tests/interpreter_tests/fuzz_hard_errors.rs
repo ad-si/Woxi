@@ -1801,4 +1801,216 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn argument_counts_of_assorted_functions() {
+    check(
+      "Factorial2[1, 2]",
+      "Factorial2[1, 2]",
+      &[
+        "Factorial2::argx: Factorial2 called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "StirlingS2[1, 2, 3]",
+      "StirlingS2[1, 2, 3]",
+      &[
+        "StirlingS2::argrx: StirlingS2 called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Darker[a, b, c]",
+      "Darker[a, b, c]",
+      &[
+        "Darker::argt: Darker called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "CirclePoints[1, 2, 3, 4]",
+      "CirclePoints[1, 2, 3, 4]",
+      &[
+        "CirclePoints::argb: CirclePoints called with 4 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "OrderDistribution[a, b, c]",
+      "OrderDistribution[a, b, c]",
+      &[
+        "OrderDistribution::argrx: OrderDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "MessageName[a]",
+      "MessageName[a]",
+      &[
+        "MessageName::argtu: MessageName called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn edges_print_infix_with_any_operand_count() {
+    check(
+      "{DirectedEdge[a|b,c], DirectedEdge[a:>b,c], DirectedEdge[DirectedEdge[a,b],c], DirectedEdge[a, DirectedEdge[b,c]], TwoWayRule[a, b->c, d]}",
+      "{(a | b) \u{f3d5} c, (a :> b) \u{f3d5} c, (a \u{f3d5} b) \u{f3d5} c, a \u{f3d5} b \u{f3d5} c, a \u{f120} (b -> c) \u{f120} d}",
+      &[],
+    );
+    check(
+      "{DirectedEdge[a+b,c,d], UndirectedEdge[a->b,c,d], DirectedEdge[a==b, c], f[DirectedEdge[a,b]]}",
+      "{a + b \u{f3d5} c \u{f3d5} d, (a -> b) \u{f3d4} c \u{f3d4} d, (a == b) \u{f3d5} c, f[a \u{f3d5} b]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn day_count_and_date_difference() {
+    check(
+      "{DayCount[{2020,1,1}, {2019,1,1}], DayCount[{2020,1,1}, 86400.*5], DayCount[0, 86400*5], DateDifference[0, 86400*5+1], DateDifference[0, 3]}",
+      "{365, 43824, 5, Quantity[432001/86400, Days], Quantity[1/28800, Days]}",
+      &[],
+    );
+    check(
+      "{DayCount[{2020,1,1},{2020,1,4,12,0,0}], DayCount[{2020,1,1},{2020,1,4,13,0,0}], DayCount[{2020,1,1},{2020,1,5,12,0,0}], DayCount[{2020,1,1,23,0,0},{2020,1,2,1,0,0}]}",
+      "{4, 4, 4, 0}",
+      &[],
+    );
+    check(
+      "DayCount[{1,2,3}, Foo->1]",
+      "DayCount[{1, 2, 3}, Foo -> 1]",
+      &[
+        "DayCount::date: Expression Foo -> 1 cannot be interpreted as a date specification.",
+      ],
+    );
+    check(
+      "DateDifference[{2020,1,1}, Foo->1]",
+      "DateDifference[{2020, 1, 1}, Foo -> 1]",
+      &[
+        "DateDifference::optx: Unknown option Foo in DateDifference[{2020, 1, 1}, Foo -> 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn minimize_not_attained_at_poles_and_infinity() {
+    check(
+      "Minimize[1/x, x]",
+      "{-Infinity, {x -> 0}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[x/(x^2-1), x]",
+      "{-Infinity, {x -> -1}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[x + 1/x, x]",
+      "{-Infinity, {x -> 0}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[1/(x^2-2), x]",
+      "{-Infinity, {x -> -Sqrt[2]}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[1/(x^2+1), x]",
+      "{0, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[Exp[x], x]",
+      "{0, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[1/x^2, x]",
+      "{0, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[(x^2+2)/(x^2+1), x]",
+      "{1, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+  }
+
+  #[test]
+  fn optimizer_messages_under_the_calling_head() {
+    check(
+      "ArgMin[1/x, x]",
+      "0",
+      &[
+        "ArgMin::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "ArgMax[x, {x, 2}]",
+      "ArgMax[x, {x, 2}]",
+      &["ArgMax::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "MaxValue[x, {x, 2}]",
+      "MaxValue[x, {x, 2}]",
+      &["MaxValue::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "ArgMax[{x, x<1}, x]",
+      "1",
+      &[
+        "ArgMax::wksol: Warning: there is no maximum in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.",
+      ],
+    );
+  }
+
+  #[test]
+  fn tag_unset_names_the_tag() {
+    check(
+      "TagUnset[f[1], x]",
+      "TagUnset[f[1], x]",
+      &[
+        "TagUnset::sym: Argument f[1] at position 1 is expected to be a symbol.",
+      ],
+    );
+  }
+
+  #[test]
+  fn string_subject_checked_before_pattern() {
+    check(
+      "StringReplace[x, Foo->1]",
+      "StringReplace[x, Foo -> 1]",
+      &[
+        "StringReplace::strse: A string or list of strings is expected at position 1 in StringReplace[x, Foo -> 1].",
+      ],
+    );
+    check(
+      "StringSplit[x, f[y]]",
+      "StringSplit[x, f[y]]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[x, f[y]].",
+      ],
+    );
+    check(
+      "StringSplit[{\"a b\", x}]",
+      "StringSplit[{a b, x}]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[{a b, x}].",
+      ],
+    );
+  }
 }

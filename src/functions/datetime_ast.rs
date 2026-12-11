@@ -2270,6 +2270,7 @@ fn add_months_clamped(y: i64, m: i64, d: i64, k: i64) -> (i64, i64, i64) {
 /// Numbers, strings and lists are left to the normal date extractors.
 fn is_uninterpretable_date_spec(e: &Expr) -> bool {
   match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
     // A date list names at least its year.
     Expr::List(items) => items.is_empty(),
     Expr::Identifier(name) => {
@@ -2325,6 +2326,32 @@ pub fn date_spec_error(
 }
 
 pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // An option DateDifference does not have (after the first date).
+  if let Some(unknown) = args.iter().skip(1).find_map(|a| match a {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(n) | Expr::String(n)
+          if !matches!(
+            n.as_str(),
+            "CalendarType" | "DayCountConvention" | "Method"
+          ) =>
+        {
+          Some(n.clone())
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }) {
+    crate::emit_message(&format!(
+      "DateDifference::optx: Unknown option {unknown} in {}.",
+      crate::syntax::format_expr(
+        &unevaluated("DateDifference", args),
+        crate::syntax::ExprForm::Output
+      )
+    ));
+    return Ok(unevaluated("DateDifference", args));
+  }
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated("DateDifference", args));
   }
@@ -2353,8 +2380,32 @@ pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated);
   }
 
-  let date1 = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
-  let date2 = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
+  // A number is an absolute time: seconds since the start of 1900.
+  let as_date = |e: Expr| -> Expr {
+    let seconds = match &e {
+      Expr::Integer(n) if n.unsigned_abs() <= 1 << 53 => *n as f64,
+      Expr::Real(f) if f.is_finite() => *f,
+      _ => return e,
+    };
+    let (y, mo, d, h, mi, sec) = absolute_seconds_to_date(seconds);
+    let sec = match &e {
+      Expr::Integer(_) => Expr::Integer(sec.round() as i128),
+      _ => Expr::Real(sec),
+    };
+    Expr::List(
+      vec![
+        Expr::Integer(y as i128),
+        Expr::Integer(mo as i128),
+        Expr::Integer(d as i128),
+        Expr::Integer(h as i128),
+        Expr::Integer(mi as i128),
+        sec,
+      ]
+      .into(),
+    )
+  };
+  let date1 = as_date(crate::evaluator::evaluate_expr_to_expr(&args[0])?);
+  let date2 = as_date(crate::evaluator::evaluate_expr_to_expr(&args[1])?);
 
   let Some(c1) = extract_date_components(&date1) else {
     return Ok(unevaluated("DateDifference", args));

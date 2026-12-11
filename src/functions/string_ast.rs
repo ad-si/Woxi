@@ -250,7 +250,7 @@ fn string_subject_kind(name: &str, argc: usize) -> Option<StringSubject> {
   Some(match name {
     "StringCases" | "StringCount" | "StringDelete" | "StringPadLeft"
     | "StringPadRight" | "StringPart" | "StringPosition"
-    | "StringReplaceList"
+    | "StringReplaceList" | "StringReplace" | "StringSplit"
       if argc >= 2 =>
     {
       Threaded
