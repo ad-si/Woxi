@@ -573,7 +573,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "First" => Some((1, 2)),
     "FirstCase" => Some((1, 4)),
     // FirstPosition[pattern] is the operator form.
-    "FirstPosition" => Some((1, usize::MAX)),
+    "FirstPosition" => Some((1, 4)),
     "Fit" => Some((1, 4)),
     "FixedPoint" => Some((2, usize::MAX)),
     "FixedPointList" => Some((2, usize::MAX)),
@@ -649,7 +649,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FunctionDomain" => Some((2, 3)),
     "Gamma" => Some((1, 3)),
     "GraphDistance" => Some((2, 3)),
-    "GraphDistanceMatrix" => Some((1, 1)),
+    "GraphDistanceMatrix" => Some((1, 2)),
     "GammaDistribution" => Some((2, 4)),
     "GammaRegularized" => Some((2, 3)),
     "Gather" => Some((1, 2)),
@@ -910,6 +910,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Likelihood" => Some((2, 2)),
     "LinearModelFit" => Some((1, 3)),
     "LinearProgramming" => Some((3, 5)),
+    "DualLinearProgramming" => Some((3, 5)),
     "LinearOptimization" => Some((2, 4)),
     "LinearRecurrence" => Some((3, 3)),
     "LineGraph" => Some((1, 1)),
@@ -1546,8 +1547,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "TransitiveClosureGraph" => Some((1, 1)),
     "TransitiveReductionGraph" => Some((1, 1)),
     "BipartiteGraphQ" => Some((1, 1)),
-    "GlobalClusteringCoefficient" => Some((1, 1)),
-    "MeanDegreeConnectivity" => Some((1, 1)),
+    "GlobalClusteringCoefficient" => Some((1, 2)),
+    "MeanDegreeConnectivity" => Some((1, 2)),
     "GraphAssortativity" => Some((1, 2)),
     "GraphDensity" => Some((1, 1)),
     "MeanClusteringCoefficient" => Some((1, 1)),
@@ -1555,7 +1556,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CompleteGraphQ" => Some((1, 2)),
     "AdjacencyList" => Some((1, 3)),
     "EdgeIndex" => Some((2, 2)),
-    "IncidenceList" => Some((2, 2)),
+    "IncidenceList" => Some((2, 3)),
     "EmptyGraphQ" => Some((1, 1)),
     "HamiltonianGraphQ" => Some((1, 1)),
     "HermiteDecomposition" => Some((1, 1)),
@@ -1571,7 +1572,62 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "VertexInComponent" => Some((2, 3)),
     "VertexOutComponent" => Some((2, 3)),
     "WeightedAdjacencyGraph" => Some((1, usize::MAX)),
-    "FindMinimumCostFlow" => Some((2, 4)),
+    "FindMinimumCostFlow" => Some((2, 5)),
+    // The graph functions, as wolframscript counts their arguments.
+    "AcyclicGraphQ" => Some((1, 1)),
+    "AdjacencyMatrix" => Some((1, 1)),
+    "BetweennessCentrality" => Some((1, 1)),
+    "ChromaticPolynomial" => Some((1, 2)),
+    "ClosenessCentrality" => Some((1, 1)),
+    "ConnectedComponents" => Some((1, 2)),
+    "ConnectedGraphComponents" => Some((1, 2)),
+    "ConnectedGraphQ" => Some((1, 1)),
+    "DegreeCentrality" => Some((1, 2)),
+    "DirectedGraphQ" => Some((1, 1)),
+    "EdgeAdd" => Some((2, usize::MAX)),
+    "EccentricityCentrality" => Some((1, 1)),
+    "EdgeBetweennessCentrality" => Some((1, 1)),
+    "EdgeContract" => Some((2, 2)),
+    "EdgeCount" => Some((1, 2)),
+    "EdgeDelete" => Some((2, usize::MAX)),
+    "EdgeList" => Some((1, 2)),
+    "EdgeQ" => Some((2, 2)),
+    "EdgeTags" => Some((1, 2)),
+    "EigenvectorCentrality" => Some((1, 2)),
+    "EulerianGraphQ" => Some((1, 1)),
+    "FindMaximumFlow" => Some((3, 4)),
+    "FindSpanningTree" => Some((1, 1)),
+    "GraphComplement" => Some((1, 1)),
+    "GraphDisjointUnion" => Some((1, usize::MAX)),
+    "GraphEmbedding" => Some((1, 3)),
+    "GraphPower" => Some((1, 2)),
+    "GraphReciprocity" => Some((1, 1)),
+    "IncidenceMatrix" => Some((1, 1)),
+    "IndexGraph" => Some((1, 2)),
+    "KatzCentrality" => Some((2, 3)),
+    "KirchhoffMatrix" => Some((1, 1)),
+    "LocalClusteringCoefficient" => Some((1, 3)),
+    "GraphHub" => Some((1, 2)),
+    "MixedGraphQ" => Some((1, 1)),
+    "MultigraphQ" => Some((1, 1)),
+    "PageRankCentrality" => Some((1, 3)),
+    "RadialityCentrality" => Some((1, 2)),
+    "TopologicalSort" => Some((1, 1)),
+    "TreeGraphQ" => Some((1, 1)),
+    "TuttePolynomial" => Some((1, 2)),
+    "UndirectedGraphQ" => Some((1, 1)),
+    "VertexAdd" => Some((2, usize::MAX)),
+    "VertexContract" => Some((2, 2)),
+    "VertexCount" => Some((1, 2)),
+    "VertexDegree" => Some((1, 2)),
+    "VertexDelete" => Some((2, usize::MAX)),
+    "VertexIndex" => Some((2, 2)),
+    "VertexList" => Some((1, 2)),
+    "VertexReplace" => Some((2, usize::MAX)),
+    "WeaklyConnectedComponents" => Some((1, 2)),
+    "WeaklyConnectedGraphQ" => Some((1, 1)),
+    "WeightedAdjacencyMatrix" => Some((1, 2)),
+    "WeightedGraphQ" => Some((1, 1)),
     "NearestNeighborGraph" => Some((1, 3)),
     "NeighborhoodGraph" => Some((2, 3)),
     "ZTest" => Some((1, 4)),
@@ -1790,6 +1846,22 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
     .collect()
 });
 
+/// Functions without options that still read a surplus argument as a
+/// malformed option (`nonopt`), as wolframscript does.
+const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "BetweennessCentrality",
+  "ClosenessCentrality",
+  "EccentricityCentrality",
+  "EdgeBetweennessCentrality",
+  "TopologicalSort",
+];
+
+/// Whether trailing rules of a call to `name` are read as options.
+fn reads_options(name: &str) -> bool {
+  FUNCTIONS_WITH_OPTIONS.contains(name)
+    || NONOPT_WITHOUT_OPTIONS.contains(&name)
+}
+
 /// Functions that take options yet answer a surplus argument with their
 /// argument-count message (`argt`, `argx`, …) rather than `nonopt`
 /// (found by calling every option-taking function in the table above with
@@ -1798,6 +1870,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "ArcLength",
   "Area",
   "ComplexExpand",
+  "GraphComplement",
   "DayRange",
   "DiskMatrix",
   "Eliminate",
@@ -1872,6 +1945,7 @@ fn is_option_arg(e: &Expr) -> bool {
 fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   match name {
     "Area" => Some(&[1, 3, 4]),
+    "EdgeConnectivity" | "VertexConnectivity" => Some(&[1, 3]),
     "Volume" => Some(&[1, 4, 5]),
     "BellY" => Some(&[1, 3]),
     _ => None,
@@ -1924,16 +1998,14 @@ pub fn check_arg_count(
   // A function that takes options counts only the arguments before its
   // trailing options, as wolframscript does: `Fit[data, f, x,
   // WorkingPrecision -> 20]` has three arguments.
-  let n = if FUNCTIONS_WITH_OPTIONS.contains(name)
-    && FUNCTION_PLOTS.contains(&name)
-  {
+  let n = if reads_options(name) && FUNCTION_PLOTS.contains(&name) {
     args.len()
       - args[1.min(args.len())..]
         .iter()
         .rev()
         .take_while(|a| is_option_arg(a))
         .count()
-  } else if FUNCTIONS_WITH_OPTIONS.contains(name) {
+  } else if reads_options(name) {
     let trailing = args.iter().rev().take_while(|a| is_option_arg(a)).count();
     // A rule may also be a positional argument (`ReplaceAll`-style or a
     // data rule), so only discount options beyond what the minimum needs.
@@ -1959,7 +2031,7 @@ pub fn check_arg_count(
   // that is not one — `Total[{1}, 1, 2]` is `Total::nonopt`, not
   // `Total::argt`. A few functions check their count first instead.
   if n > max
-    && FUNCTIONS_WITH_OPTIONS.contains(name)
+    && reads_options(name)
     && (!COUNT_BEFORE_OPTIONS.contains(&name) || (name == "Replace" && n == 4))
     && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
   {
@@ -2141,7 +2213,7 @@ pub fn check_atomic_subject(
 ) -> Option<Result<Expr, InterpreterError>> {
   let pos = match (name, args.len()) {
     ("Select", 2 | 3) | ("Append" | "Prepend", 2) | ("Split", 1 | 2) => 1,
-    ("CountDistinct", 1) | ("CountDistinctBy", 2) => 1,
+    ("CountDistinct", 1 | 2) | ("CountDistinctBy", 2) => 1,
     ("SelectFirst", 2 | 3) => 1,
     ("Fold" | "FoldList", 2) => 2,
     ("Fold" | "FoldList", 3) => 3,

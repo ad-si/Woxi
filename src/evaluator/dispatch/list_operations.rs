@@ -7320,6 +7320,39 @@ pub fn dispatch_list_operations(
     "PositionIndex" if args.len() == 1 => {
       return Some(Ok(position_index_ast(&args[0])));
     }
+    // The kernel and the list must be lists of the same tensor rank
+    // (`ListConvolve::kldims`).
+    "ListConvolve" | "ListCorrelate"
+      if args.len() >= 2
+        && {
+          let array_like = |a: &Expr| {
+            matches!(a, Expr::FunctionCall { name, .. }
+            if name == "SparseArray" || name == "NumericArray")
+          };
+          let rank = |a: &Expr| {
+            evaluate_expr_to_expr(&call1("ArrayDepth", a.clone())).ok()
+          };
+          !array_like(&args[0])
+          && !array_like(&args[1])
+          && (!matches!(&args[0], Expr::List(_))
+            || !matches!(&args[1], Expr::List(_))
+            || rank(&args[0]).is_none_or(|r| {
+              !matches!((r, rank(&args[1])), (Expr::Integer(a), Some(Expr::Integer(b))) if a == b)
+            }))
+        } =>
+    {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(format!("{name}::kldims: The kernel ")),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(" and list ".into()),
+        MessagePiece::Expr(&args[1]),
+        MessagePiece::Text(
+          " are not both nonempty lists with the same tensor rank.".into(),
+        ),
+      ]));
+      return Some(Ok(unevaluated(name, args)));
+    }
     // A SparseArray or NumericArray kernel or list (`m/Total[m, 2]` of a
     // SparseArray stays sparse) is convolved as the list it stands for.
     "ListConvolve" | "ListCorrelate"

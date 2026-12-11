@@ -2013,4 +2013,236 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn chop_tolerance_must_be_non_negative() {
+    check(
+      "Chop[x, -1]",
+      "Chop[x, -1]",
+      &[
+        "Chop::tolnn: Tolerance specification -1 must be a non-negative number.",
+      ],
+    );
+    check(
+      "Chop[1.5, a]",
+      "Chop[1.5, a]",
+      &[
+        "Chop::tolnn: Tolerance specification a must be a non-negative number.",
+      ],
+    );
+    check(
+      "Chop[x, Foo->1]",
+      "Chop[x, Foo -> 1]",
+      &[
+        "Chop::tolnn: Tolerance specification Foo -> 1 must be a non-negative number.",
+      ],
+    );
+    check(
+      "{Chop[1.*^-20, Infinity], Chop[0.1, 2.], Chop[1.5, 1/2], Chop[x, 0]}",
+      "{0, 0, 1.5, x}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn first_position_argument_count() {
+    check(
+      "FirstPosition[{1}, 1, x, 1, 2]",
+      "FirstPosition[{1}, 1, x, 1, 2]",
+      &[
+        "FirstPosition::nonopt: Options expected (instead of 2) beyond position 4 in FirstPosition[{1}, 1, x, 1, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check("FirstPosition[{1}, 1, x, 1, Heads->False]", "{1}", &[]);
+    check(
+      "DualLinearProgramming[x, y]",
+      "DualLinearProgramming[x, y]",
+      &[
+        "DualLinearProgramming::argb: DualLinearProgramming called with 2 arguments; between 3 and 5 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn subsequences_length_specifications() {
+    check(
+      "{Subsequences[{1,2,3}, {1,3,2}], Subsequences[{1,2,3}, {3,1,-1}], Subsequences[{1,2,3}, All], Subsequences[{1,2,3}, {2, Infinity}]}",
+      "{{{1}, {2}, {3}, {1, 2, 3}}, {{1, 2, 3}, {1, 2}, {2, 3}, {1}, {2}, {3}}, {{}, {1}, {2}, {3}, {1, 2}, {2, 3}, {1, 2, 3}}, {{1, 2}, {2, 3}, {1, 2, 3}}}",
+      &[],
+    );
+    check(
+      "{Subsequences[{1,2,3,4,5}, {10^20, 1, -2}], Subsequences[{1,2,3,4}, {7, 0, -3}], Subsequences[{1,2,3}, 10^30], Subsequences[f[1,2], 1]}",
+      "{{{1, 2, 3, 4}, {2, 3, 4, 5}, {1, 2}, {2, 3}, {3, 4}, {4, 5}}, {{1, 2, 3, 4}, {1}, {2}, {3}, {4}}, {{}, {1}, {2}, {3}, {1, 2}, {2, 3}, {1, 2, 3}}, {f[], f[1], f[2]}}",
+      &[],
+    );
+    check(
+      "Subsequences[{1,2,3}, {-1}]",
+      "Subsequences[{1, 2, 3}, {-1}]",
+      &[
+        "Subsequences::nninfseq: Position 2 of Subsequences[{1, 2, 3}, {-1}] must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
+      ],
+    );
+    check(
+      "Subsequences[{1,2,3}, -1]",
+      "Subsequences[{1, 2, 3}, -1]",
+      &[
+        "Subsequences::nninfseq: Position 2 of Subsequences[{1, 2, 3}, -1] must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
+      ],
+    );
+    check(
+      "Subsequences[x, 1]",
+      "Subsequences[x, 1]",
+      &[
+        "Subsequences::normal: Nonatomic expression expected at position 1 in Subsequences[x, 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn graph_family_sizes_reject_non_symbols() {
+    check(
+      "KaryTree[{1,2,3}, Foo->1]",
+      "KaryTree[{1, 2, 3}, Foo -> 1]",
+      &[
+        "KaryTree::intpm: Positive machine-sized integer expected at position 1 in KaryTree[{1, 2, 3}, Foo -> 1].",
+      ],
+    );
+    check(
+      "TuranGraph[\"x\", 2]",
+      "TuranGraph[x, 2]",
+      &[
+        "TuranGraph::intpm: Positive machine-sized integer expected at position 1 in TuranGraph[x, 2].",
+      ],
+    );
+    check(
+      "HararyGraph[2, {3}]",
+      "HararyGraph[2, {3}]",
+      &[
+        "HararyGraph::intpm: Positive machine-sized integer expected at position 2 in HararyGraph[2, {3}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn count_distinct_of_an_atom() {
+    check(
+      "CountDistinct[x, {Foo->1, Bar->2}]",
+      "CountDistinct[x, {Foo -> 1, Bar -> 2}]",
+      &[
+        "CountDistinct::normal: Nonatomic expression expected at position 1 in CountDistinct[x, {Foo -> 1, Bar -> 2}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn filter_rules_needs_rules() {
+    check(
+      "FilterRules[x, {Foo->1, Bar->2}]",
+      "FilterRules[x, {Foo -> 1, Bar -> 2}]",
+      &["FilterRules::rep: x is not a valid replacement rule."],
+    );
+    check(
+      "FilterRules[{a->1, x}, a]",
+      "FilterRules[{a -> 1, x}, a]",
+      &["FilterRules::rep: x is not a valid replacement rule."],
+    );
+    check("FilterRules[a->1, a]", "{a -> 1}", &[]);
+  }
+
+  #[test]
+  fn graph_functions_need_a_graph() {
+    check(
+      "VertexDelete[{1,2}, x]",
+      "VertexDelete[{1, 2}, x]",
+      &[
+        "VertexDelete::graph: A graph object is expected at position 1 in VertexDelete[{1, 2}, x].",
+      ],
+    );
+    check(
+      "VertexCount[{1 -> 2, 3}]",
+      "VertexCount[{1 -> 2, 3}]",
+      &[
+        "VertexCount::graph: A graph object is expected at position 1 in VertexCount[{1 -> 2, 3}].",
+      ],
+    );
+    check(
+      "{VertexCount[{{1,2},{2,3}}], EdgeCount[{1<->2}], VertexList[{1->2}, 1], EdgeRules[x], GraphHub[x], EdgeContract[x]}",
+      "{3, 1, {1}, EdgeRules[x], GraphHub[x], EdgeContract[x]}",
+      &[],
+    );
+    check(
+      "GraphComplement[x]",
+      "GraphComplement[x]",
+      &[
+        "GraphComplement::graph: A graph object is expected at position 1 in GraphComplement[x].",
+      ],
+    );
+    check(
+      "BetweennessCentrality[{1,2}, 1]",
+      "BetweennessCentrality[{1, 2}, 1]",
+      &[
+        "BetweennessCentrality::nonopt: Options expected (instead of 1) beyond position 1 in BetweennessCentrality[{1, 2}, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "GraphComplement[{1,2}, 1]",
+      "GraphComplement[{1, 2}, 1]",
+      &[
+        "GraphComplement::argx: GraphComplement called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "EdgeConnectivity[{1,2}, 1]",
+      "EdgeConnectivity[{1, 2}, 1]",
+      &[
+        "EdgeConnectivity::graph: A graph object is expected at position 1 in EdgeConnectivity[{1, 2}, 1].",
+      ],
+    );
+    check(
+      "VertexContract[{1,2}]",
+      "VertexContract[{1, 2}]",
+      &[
+        "VertexContract::graph: A graph object is expected at position 1 in VertexContract[{1, 2}].",
+      ],
+    );
+    check(
+      "EdgeAdd[{1,2}]",
+      "EdgeAdd[{1, 2}]",
+      &[
+        "EdgeAdd::argmu: EdgeAdd called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "GlobalClusteringCoefficient[{1,2}, 1]",
+      "GlobalClusteringCoefficient[{1, 2}, 1]",
+      &[
+        "GlobalClusteringCoefficient::graph: A graph object is expected at position 1 in GlobalClusteringCoefficient[{1, 2}, 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn list_convolve_kernel_and_list_ranks() {
+    check(
+      "ListConvolve[{1,2}, x]",
+      "ListConvolve[{1, 2}, x]",
+      &[
+        "ListConvolve::kldims: The kernel {1, 2} and list x are not both nonempty lists with the same tensor rank.",
+      ],
+    );
+    check(
+      "ListConvolve[{{1}}, {1,2}]",
+      "ListConvolve[{{1}}, {1, 2}]",
+      &[
+        "ListConvolve::kldims: The kernel {{1}} and list {1, 2} are not both nonempty lists with the same tensor rank.",
+      ],
+    );
+    check(
+      "ListCorrelate[{1,2}, \"s\"]",
+      "ListCorrelate[{1, 2}, s]",
+      &[
+        "ListCorrelate::kldims: The kernel {1, 2} and list s are not both nonempty lists with the same tensor rank.",
+      ],
+    );
+  }
 }

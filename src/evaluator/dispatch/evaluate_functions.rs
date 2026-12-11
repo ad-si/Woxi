@@ -25,7 +25,12 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     "CirculantGraph" if positional == 2 => &[0],
     _ => &[],
   };
-  let call_str = || expr_to_string(&unevaluated(name, args));
+  let call_str = || {
+    crate::syntax::format_expr(
+      &unevaluated(name, args),
+      crate::syntax::ExprForm::Output,
+    )
+  };
   if name == "PetersenGraph" && positional == 1 {
     return Some(format!(
       "PetersenGraph::inv: The argument {} in {} is not a valid 0 or 2 \
@@ -34,18 +39,12 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       call_str()
     ));
   }
+  // Anything but a symbol (left for later) or a positive machine integer.
   for &i in positive_at {
     let a = &args[i];
-    let numeric = matches!(
-      a,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(..)
-    );
-    let ok =
-      matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
-    if numeric && !ok {
+    let ok = matches!(a, Expr::Identifier(_))
+      || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+    if !ok {
       return Some(format!(
         "{name}::intpm: Positive machine-sized integer expected at position \
          {} in {}.",
@@ -2562,6 +2561,16 @@ fn evaluate_function_call_ast_inner(
     return Ok(Expr::Identifier("Indeterminate".to_string()));
   }
 
+  // A few graph functions check their graph before their argument count;
+  // a symbol there waits silently.
+  if GRAPH_BEFORE_COUNT.contains(&name) {
+    if matches!(args.first(), Some(Expr::Identifier(_))) {
+      return Ok(unevaluated(name, args));
+    }
+    if let Some(unevaluated) = graph_argument_message(name, args) {
+      return Ok(unevaluated);
+    }
+  }
   // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;
@@ -2569,6 +2578,12 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
   }
+  if !GRAPH_BEFORE_COUNT.contains(&name)
+    && let Some(unevaluated) = graph_argument_message(name, args)
+  {
+    return Ok(unevaluated);
+  }
+
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
     return result;
   }
@@ -8160,6 +8175,10 @@ fn evaluate_function_call_ast_inner(
         rules.push(rule_expr(from, to));
       }
       return Ok(Expr::List(rules.into()));
+    }
+    // A symbol waits silently for a graph.
+    if matches!(&args[0], Expr::Identifier(_)) {
+      return Ok(unevaluated("EdgeRules", args));
     }
     crate::emit_message(&format!(
       "EdgeRules::graph: A graph object is expected at position 1 in EdgeRules[{}].",
@@ -18546,5 +18565,133 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
       )
     }
     _ => Ok(None),
+  }
+}
+
+/// Graph functions that check their graph before their argument count.
+const GRAPH_BEFORE_COUNT: &[&str] = &[
+  "EdgeConnectivity",
+  "EdgeContract",
+  "MeanClusteringCoefficient",
+  "VertexConnectivity",
+  "VertexContract",
+];
+
+/// The graph functions that report anything but a graph (or a list of
+/// edges) as their first argument with `::graph`.
+const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "AdjacencyList",
+  "AdjacencyMatrix",
+  "BetweennessCentrality",
+  "ChromaticPolynomial",
+  "ClosenessCentrality",
+  "ConnectedComponents",
+  "ConnectedGraphComponents",
+  "DegreeCentrality",
+  "EccentricityCentrality",
+  "EdgeAdd",
+  "EdgeBetweennessCentrality",
+  "EdgeConnectivity",
+  "EdgeContract",
+  "EdgeCount",
+  "EdgeDelete",
+  "EdgeList",
+  "EdgeRules",
+  "EdgeTags",
+  "EigenvectorCentrality",
+  "FindIndependentEdgeSet",
+  "FindIndependentVertexSet",
+  "FindMinimumCostFlow",
+  "GlobalClusteringCoefficient",
+  "GraphComplement",
+  "GraphDisjointUnion",
+  "GraphDistance",
+  "GraphDistanceMatrix",
+  "GraphEmbedding",
+  "GraphHub",
+  "GraphPower",
+  "GraphReciprocity",
+  "IncidenceList",
+  "IncidenceMatrix",
+  "IndexGraph",
+  "KatzCentrality",
+  "KirchhoffMatrix",
+  "LocalClusteringCoefficient",
+  "MeanClusteringCoefficient",
+  "MeanDegreeConnectivity",
+  "PageRankCentrality",
+  "RadialityCentrality",
+  "TopologicalSort",
+  "TuttePolynomial",
+  "VertexAdd",
+  "VertexConnectivity",
+  "VertexContract",
+  "VertexCount",
+  "VertexDegree",
+  "VertexDelete",
+  "VertexEccentricity",
+  "VertexInDegree",
+  "VertexIndex",
+  "VertexList",
+  "VertexOutDegree",
+  "VertexReplace",
+  "WeaklyConnectedComponents",
+  "WeightedAdjacencyMatrix",
+];
+
+/// The graph functions of `GRAPH_MESSAGE_FUNCTIONS` that also report a
+/// symbol in place of their graph.
+const SYMBOL_GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "ConnectedGraphComponents",
+  "GraphComplement",
+  "GraphDisjointUnion",
+  "GraphPower",
+  "KirchhoffMatrix",
+  "PageRankCentrality",
+];
+
+/// Anything but a graph where a graph belongs is `::graph` (a symbol only
+/// for a few functions; the others wait for it to be defined), as in
+/// wolframscript. A list is a graph when all of it are edges.
+fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
+  if GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+    && let Some(first) = args.first()
+    && !is_graph_argument(first)
+    // FindMinimumCostFlow also takes a cost matrix.
+    && !(name == "FindMinimumCostFlow"
+      && matches!(first, Expr::List(rows)
+        if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
+    && (!matches!(first, Expr::Identifier(_))
+      || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
+  {
+    crate::emit_message(&format!(
+      "{name}::graph: A graph object is expected at position 1 in {}.",
+      crate::syntax::format_expr(
+        &unevaluated(name, args),
+        crate::syntax::ExprForm::Output
+      )
+    ));
+    return Some(unevaluated(name, args));
+  }
+  None
+}
+
+/// A graph, or a list of edges (rules, edge heads or vertex pairs) that
+/// stands for one.
+fn is_graph_argument(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, .. } => name == "Graph",
+    Expr::List(items) => items.iter().all(|i| match i {
+      Expr::Rule { .. } => true,
+      Expr::List(pair) => pair.len() == 2,
+      Expr::FunctionCall { name, args } => {
+        matches!(
+          name.as_str(),
+          "DirectedEdge" | "UndirectedEdge" | "TwoWayRule" | "Rule"
+        ) && (2..=3).contains(&args.len())
+      }
+      _ => false,
+    }),
+    _ => false,
   }
 }

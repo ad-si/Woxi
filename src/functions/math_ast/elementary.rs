@@ -3862,9 +3862,21 @@ pub fn chop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let tolerance = if args.len() == 2 {
+    let is_infinity = |e: &Expr| {
+      matches!(e, Expr::Identifier(i) if i == "Infinity")
+        || matches!(e, Expr::FunctionCall { name, args }
+          if name == "DirectedInfinity" && matches!(args.as_slice(), [Expr::Integer(1)]))
+    };
     match try_eval_to_f64(&args[1]) {
-      Some(t) => t,
-      None => {
+      Some(t) if t >= 0.0 => t,
+      _ if is_infinity(&args[1]) => f64::INFINITY,
+      // Anything but a non-negative number (or Infinity) is no tolerance.
+      _ => {
+        crate::emit_message(&format!(
+          "Chop::tolnn: Tolerance specification {} must be a non-negative \
+           number.",
+          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+        ));
         return Ok(unevaluated("Chop", args));
       }
     }
