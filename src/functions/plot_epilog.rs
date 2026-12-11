@@ -1232,6 +1232,15 @@ fn render_item(
         ));
       }
       "Text" if !args.is_empty() => {
+        // `Text[Button[l, act], pos]` is the pressable button
+        // `Button[Text[l, pos], act]` (likewise a `Tooltip` label), as in
+        // `Graphics`.
+        if let Some(hoisted) =
+          crate::functions::graphics::hoist_text_label_wrapper(args)
+        {
+          render_item(&hoisted, style, area, out);
+          return;
+        }
         // A `Dynamic[x]` inside the label (`Row[{"n = ", Dynamic[n]}]`)
         // shows the current value of `x`, as in `Graphics`.
         let released;
@@ -1770,6 +1779,23 @@ fn render_item(
       "Tooltip" if !args.is_empty() => {
         render_item(&args[0], style, area, out);
       }
+      // `Button[prim, action, …]` draws `prim` and is pressable: as in
+      // `Graphics`, its held action is recorded on a group around the
+      // drawing, where a live widget finds it. The action is never
+      // evaluated while drawing.
+      "Button" if !args.is_empty() => match args.get(1) {
+        Some(action) => {
+          let action = crate::syntax::expr_to_source_form(action);
+          out.push_str(&format!(
+            "<g id=\"{}{}\">\n",
+            crate::functions::graphics::BUTTON_HIT_ID_PREFIX,
+            crate::functions::graphics::hex_encode(&action)
+          ));
+          render_item(&args[0], &mut style.clone(), area, out);
+          out.push_str("</g>\n");
+        }
+        None => render_item(&args[0], &mut style.clone(), area, out),
+      },
       // An unrecognized head may be a user-defined helper (e.g. a
       // Demonstration's own `spring[t, b, s]`/`coil[th]` drawing a custom
       // shape via `Translate`/`Scale`/`Line`, defined through

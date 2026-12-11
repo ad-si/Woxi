@@ -40979,6 +40979,94 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// The `x`/`y` attributes of every `<text>` element in `svg`.
+    fn text_positions(svg: &str) -> Vec<(f64, f64)> {
+      svg
+        .split("<text ")
+        .skip(1)
+        .map(|t| {
+          let attr = |name: &str| -> f64 {
+            let key = format!("{name}=\"");
+            let start = t.find(&key).unwrap() + key.len();
+            let end = start + t[start..].find('"').unwrap();
+            t[start..end].parse().unwrap()
+          };
+          (attr("x"), attr("y"))
+        })
+        .collect()
+    }
+
+    #[test]
+    fn array_plot_pixel_constrained_epilog_uses_pixel_coordinates() {
+      // A pixel-constrained array is laid out in pixels: with `k` pixels per
+      // cell, the cell at 1-indexed (row, col) of an n-row array spans
+      // `{col - 1, col} k` by `{n - row, n - row + 1} k`, so an `Epilog`
+      // label at `({col, n - row + 1} - 1/2) k` sits on that cell's center.
+      for k in [6, 10] {
+        let svg = export_svg(&format!(
+          "ArrayPlot[{{{{0, 1, 0}}, {{1, 0, 1}}}}, PixelConstrained -> {k}, \
+           Frame -> False, Epilog -> {{Text[\"a\", {{1/2, 3/2}} {k}], \
+           Text[\"b\", {{5/2, 1/2}} {k}]}}]"
+        ));
+        let positions = text_positions(&svg);
+        assert_eq!(positions.len(), 2, "{svg}");
+        // Render units are 10x pixels; cells are 10 k render units wide.
+        let cell = 10.0 * f64::from(k);
+        let (ax, ay) = positions[0];
+        let (bx, by) = positions[1];
+        assert!((ay - cell / 2.0).abs() < 1.0, "a is in the top row: {ay}");
+        assert!(
+          (by - 1.5 * cell).abs() < 1.0,
+          "b is in the bottom row: {by}"
+        );
+        assert!(ax < cell && ax > 0.0, "a is in the first column: {ax}");
+        assert!(
+          bx > 2.0 * cell && bx < 3.0 * cell,
+          "b is in the last column: {bx}"
+        );
+      }
+    }
+
+    #[test]
+    fn epilog_text_draws_the_label_of_a_button_or_tooltip() {
+      // Regression: `Text[Button[label, action], pos]` printed
+      // `Button[label, …]`, and `Text[Tooltip[label, tip], pos]` lost its
+      // label, in a plot's `Epilog`. The label is drawn, a button's in black
+      // and pressable, a tooltip's with its tip on hover.
+      let svg = export_svg(
+        "ArrayPlot[{{0, 1}, {1, 0}}, Epilog -> {Hue[1/3], \
+         Text[Button[Style[\"go\", 20], x = 1, Appearance -> None], {1/2, 3/2}], \
+         Text[Tooltip[\"tip me\", Column[{1, 2}]], {3/2, 1/2}]}]",
+      );
+      assert!(!svg.contains("Button["), "{svg}");
+      assert!(svg.contains(">go</text>"), "{svg}");
+      assert!(svg.contains(">tip me</text>"), "{svg}");
+      assert!(svg.contains("<g id=\"woxi-btn-"), "the button is pressable");
+      let go = &svg[..svg.find(">go</text>").unwrap()];
+      let go_tag = &go[go.rfind("<text").unwrap()..];
+      assert!(go_tag.contains("fill=\"rgb(0,0,0)\""), "{go_tag}");
+      let tip = &svg[..svg.find(">tip me</text>").unwrap()];
+      let tip_tag = &tip[tip.rfind("<text").unwrap()..];
+      assert!(tip_tag.contains("fill=\"rgb(0,255,0)\""), "{tip_tag}");
+    }
+
+    #[test]
+    fn graphics_text_draws_the_label_of_a_button() {
+      // `Text[Button[label, action], pos]` in `Graphics` is the pressable
+      // button `Button[Text[label, pos], action]`, not the text
+      // `Button[label, …]`.
+      let svg = export_svg(
+        "Graphics[{Red, Text[Button[Tooltip[\"go\", \"run it\"], x = 1], \
+         {0, 0}], Text[Mouseover[\"over\", \"hovered\"], {1, 1}]}]",
+      );
+      assert!(!svg.contains("Button["), "{svg}");
+      assert!(!svg.contains("hovered"), "{svg}");
+      assert!(svg.contains(">go</text>"), "{svg}");
+      assert!(svg.contains(">over</text>"), "{svg}");
+      assert!(svg.contains("<g id=\"woxi-btn-"), "the button is pressable");
+      assert!(svg.contains("<g id=\"woxi-tip-"), "the tip shows on hover");
+    }
+
     #[test]
     fn array_plot_embeds_a_large_grid_as_one_image() {
       // Regression: every cell of a large grid became its own `<rect>`, so
