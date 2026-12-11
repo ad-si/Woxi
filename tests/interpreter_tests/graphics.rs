@@ -60516,6 +60516,37 @@ mod manipulate {
     );
   }
 
+  // The flat `FrameLabel -> {bottom, left, top}` form of a Manipulate
+  // labels those edges of the content area, like the two- and four-entry
+  // flat forms; the three-entry form used to drop every caption.
+  #[test]
+  fn flat_frame_label_of_any_length_labels_edges() {
+    let body_of = |labels: &str| {
+      let code = format!(
+        "Manipulate[Graphics[Disk[{{0, 0}}, r]], {{r, 1, 2}}, \
+         FrameLabel -> {labels}]"
+      );
+      extract_manipulate_spec(&interpret_to_expr(&code).unwrap())
+        .expect("captioned Manipulate")
+        .body_code
+    };
+    let three = body_of(r#"{"", "", Style["caption", Red]}"#);
+    assert!(
+      three.contains(r#"{Style["caption", Red]}, {Top}"#),
+      "{three}"
+    );
+    let two = body_of(r#"{"south", "west"}"#);
+    assert!(
+      two.contains(r#"{"south", "west"}, {Bottom, Left}"#),
+      "{two}"
+    );
+    let four = body_of(r#"{None, "west", "north", "east"}"#);
+    assert!(
+      four.contains(r#"{"west", "north", "east"}, {Left, Top, Right}"#),
+      "{four}"
+    );
+  }
+
   // A Manipulate whose trailing arguments are all options shows its body
   // with no controls; it used to fall back to an unrendered Manipulate.
   #[test]
@@ -96741,4 +96772,30 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   );
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
+}
+
+// A styled `Row` holding a fraction is typeset as one 2-D formula in a
+// grid cell or a `Labeled` caption; its style wrappers used to be dropped,
+// so `Style[Row[{…, 1/2}], Red, 18]` came out black.
+#[test]
+fn styled_row_with_fraction_keeps_its_color_in_a_cell() {
+  for src in [
+    r#"ExportString[Grid[{{Style[Row[{"q", 1/2}], Red, 18]}}], "SVG"]"#,
+    r#"ExportString[Grid[{{Text[Style[Row[{"q", 1/2}], Blue]]}}], "SVG"]"#,
+  ] {
+    let svg = interpret(src).unwrap();
+    let color = if src.contains("Red") {
+      "rgb(255,0,0)"
+    } else {
+      "rgb(0,0,255)"
+    };
+    assert!(svg.contains(&format!("fill=\"{color}\"")), "{src}: {svg}");
+  }
+  let svg = woxi::interpret_with_stdout(
+    r#"Labeled[Pane[Graphics[Disk[]]], {Text[Style[Row[{"q", 1/2}], Red, 18]]}, {Top}]"#,
+  )
+  .unwrap()
+  .graphics
+  .expect("a captioned picture");
+  assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
 }
