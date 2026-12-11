@@ -6542,3 +6542,169 @@ mod text3d_face_and_frame {
     assert!(svg.contains("abc"), "{svg}");
   }
 }
+
+/// An explicit camera given by `ViewMatrix -> {t, p}`: the transformation
+/// `t` and then the projection `p` carry the scene to the screen, and the
+/// picture is fitted to where the corners of its box land.
+mod view_matrix {
+  use super::*;
+
+  /// The `(x, y)` points of each `<polygon>` of an SVG.
+  fn polygons(svg: &str) -> Vec<Vec<(f64, f64)>> {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .map(|tag| {
+        tag
+          .split('"')
+          .next()
+          .unwrap()
+          .split_whitespace()
+          .map(|pair| {
+            let (x, y) = pair.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect()
+      })
+      .collect()
+  }
+
+  /// The width and height of what a list of points covers.
+  fn extent(points: &[(f64, f64)]) -> (f64, f64) {
+    let xs = points.iter().map(|p| p.0);
+    let ys = points.iter().map(|p| p.1);
+    (
+      xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min),
+      ys.clone().fold(f64::MIN, f64::max) - ys.fold(f64::MAX, f64::min),
+    )
+  }
+
+  const FLAT: &str = "Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 2, 0}}]";
+  /// A perspective projection looking down -z, with its near plane at
+  /// distance 1 and its far plane at 16 (what `glFrustum` builds).
+  const FRUSTUM: &str =
+    "{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, -17/15, -32/15}, {0, 0, -1, 0}}";
+
+  /// With identity matrices the x and y coordinates are the screen ones:
+  /// the triangle is seen straight on, twice as tall as it is wide, with
+  /// its right angle at the bottom right.
+  #[test]
+  fn identity_matrices_show_x_and_y_on_screen() {
+    let svg = svg(&format!(
+      "Graphics3D[{FLAT}, ViewMatrix -> {{IdentityMatrix[4], \
+       IdentityMatrix[4]}}, Boxed -> False]"
+    ));
+    let polys = polygons(&svg);
+    assert_eq!(polys.len(), 1, "{svg}");
+    let (w, h) = extent(&polys[0]);
+    assert!((h / w - 2.0).abs() < 0.02, "{w} x {h}: {svg}");
+    // SVG's y runs down, so the bottom right corner has the largest x and y.
+    let (x_max, y_max) = polys[0]
+      .iter()
+      .fold((f64::MIN, f64::MIN), |(a, b), (x, y)| {
+        (a.max(*x), b.max(*y))
+      });
+    assert!(polys[0].contains(&(x_max, y_max)), "{svg}");
+  }
+
+  /// The transformation is applied before the projection: a quarter turn
+  /// about z lays the tall triangle on its side.
+  #[test]
+  fn transformation_turns_the_scene() {
+    let svg = svg(&format!(
+      "Graphics3D[{FLAT}, ViewMatrix -> {{TransformationMatrix[\
+       RotationTransform[Pi/2, {{0, 0, 1}}]], IdentityMatrix[4]}}, \
+       Boxed -> False]"
+    ));
+    let polys = polygons(&svg);
+    assert_eq!(polys.len(), 1, "{svg}");
+    let (w, h) = extent(&polys[0]);
+    assert!((w / h - 2.0).abs() < 0.02, "{w} x {h}: {svg}");
+  }
+
+  /// An explicit `ViewMatrix` overrides the other view options.
+  #[test]
+  fn other_view_options_are_ignored() {
+    let plain = svg(&format!(
+      "Graphics3D[{FLAT}, ViewMatrix -> {{IdentityMatrix[4], \
+       IdentityMatrix[4]}}, Boxed -> False]"
+    ));
+    let with_options = svg(&format!(
+      "Graphics3D[{FLAT}, ViewMatrix -> {{IdentityMatrix[4], \
+       IdentityMatrix[4]}}, Boxed -> False, ViewPoint -> {{3, 1, 2}}, \
+       ViewCenter -> {{2.5, 5, 1.5}}, ViewVertical -> {{1, 0, 0}}, \
+       ViewAngle -> 10 Degree]"
+    ));
+    assert_eq!(polygons(&plain), polygons(&with_options));
+  }
+
+  /// Under a perspective projection a square twice as far away is drawn
+  /// half as large, and the nearer one is drawn over it.
+  #[test]
+  fn perspective_projection_shrinks_distant_faces() {
+    let svg = svg(&format!(
+      "Graphics3D[{{Polygon[{{{{-1, -1, -2}}, {{1, -1, -2}}, {{1, 1, -2}}, \
+       {{-1, 1, -2}}}}], Polygon[{{{{-1, -1, -4}}, {{1, -1, -4}}, \
+       {{1, 1, -4}}, {{-1, 1, -4}}}}]}}, ViewMatrix -> {{IdentityMatrix[4], \
+       {FRUSTUM}}}, Boxed -> False]"
+    ));
+    let sizes: Vec<f64> = polygons(&svg).iter().map(|p| extent(p).0).collect();
+    let (small, large) = (
+      sizes.iter().copied().fold(f64::MAX, f64::min),
+      sizes.iter().copied().fold(f64::MIN, f64::max),
+    );
+    assert!((large / small - 2.0).abs() < 0.02, "{sizes:?}: {svg}");
+    // The far square is painted first.
+    let first = extent(&polygons(&svg)[0]).0;
+    assert!((first - small).abs() < 1.0, "{sizes:?}: {svg}");
+  }
+
+  /// A face reaching behind the camera keeps the part in front of its near
+  /// plane rather than vanishing.
+  #[test]
+  fn face_through_the_camera_is_cut_at_the_near_plane() {
+    let svg = svg(&format!(
+      "Graphics3D[{{Polygon[{{{{-1, -1, -5}}, {{1, -1, -5}}, {{1, -1, 3}}, \
+       {{-1, -1, 3}}}}], Polygon[{{{{-1, 1, -3}}, {{1, 1, -3}}, \
+       {{1, 2, -3}}}}]}}, ViewMatrix -> {{IdentityMatrix[4], {FRUSTUM}}}, \
+       Boxed -> False]"
+    ));
+    let polys = polygons(&svg);
+    assert!(polys.len() >= 2, "{svg}");
+    for poly in &polys {
+      for (x, y) in poly {
+        assert!(x.is_finite() && y.is_finite(), "{svg}");
+      }
+    }
+  }
+
+  /// The box is drawn through the matrices too: its edges stay straight
+  /// lines between the projected corners, so the picture keeps them in.
+  #[test]
+  fn box_is_drawn_through_the_matrices() {
+    let svg = svg(&format!(
+      "Graphics3D[{{Polygon[{{{{-1, -1, -2}}, {{1, -1, -2}}, {{1, 1, -2}}, \
+       {{-1, 1, -2}}}}], Polygon[{{{{-1, -1, -4}}, {{1, -1, -4}}, \
+       {{1, 1, -4}}, {{-1, 1, -4}}}}]}}, ViewMatrix -> {{IdentityMatrix[4], \
+       {FRUSTUM}}}]"
+    ));
+    assert!(svg.contains("<line"), "{svg}");
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|s| s.split('"').next())
+      .and_then(|s| s.parse().ok())
+      .unwrap();
+    for part in svg.split("<line ").skip(1) {
+      for key in ["x1=\"", "x2=\""] {
+        let x: f64 = part
+          .split(key)
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap();
+        assert!((-1.0..=width + 1.0).contains(&x), "{svg}");
+      }
+    }
+  }
+}
