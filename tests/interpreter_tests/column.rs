@@ -2520,6 +2520,43 @@ mod typeset_row_items_in_text_face {
     }
   }
 
+  /// Regression: `TraditionalForm[Column[{Row[…], …}]]` pushes the form
+  /// onto each row item (`Row[{"x: ", TraditionalForm[12]}]`). Such a row
+  /// is still one line of text, so the column stacks it at the pitch of the
+  /// bare rows instead of setting each row 6 pt apart like a picture (which
+  /// pushed the last lines of a long column out of its `Pane`).
+  #[test]
+  fn rows_of_form_wrapped_items_stack_like_bare_rows() {
+    clear_state();
+    for form in ["TraditionalForm", "StandardForm"] {
+      for wrap in ["", "Text@"] {
+        let wrapped = interpret(&format!(
+          r#"ExportString[{wrap}Column[{{Row[{{Style["Sum: ", 12, Bold], {form}[Style[{{3, 4, 5}}, Bold]]}}], Row[{{"Check: ", Style[Row[{{{form}[Superscript[3, 2]], " + ", {form}[Superscript[4, 2]]}}], Bold]}}], Row[{{"Area: ", {form}[6]}}]}}], "SVG"]"#
+        ))
+        .unwrap();
+        let bare = interpret(&format!(
+          r#"ExportString[{wrap}Column[{{Row[{{Style["Sum: ", 12, Bold], Style[{{3, 4, 5}}, Bold]}}], Row[{{"Check: ", Style[Row[{{Superscript[3, 2], " + ", Superscript[4, 2]}}], Bold]}}], Row[{{"Area: ", 6}}]}}], "SVG"]"#
+        ))
+        .unwrap();
+        assert_eq!(
+          root_height(&wrapped),
+          root_height(&bare),
+          "{form} {wrap}: {wrapped}"
+        );
+      }
+    }
+    // A whole column under `TraditionalForm` stacks the same way.
+    let pushed = interpret(
+      r#"ExportString[Text[TraditionalForm[Column[{Row[{"Area: ", 6}], Row[{"Side: ", 3}], Row[{"Base: ", 4}]}]]], "SVG"]"#,
+    )
+    .unwrap();
+    let bare = interpret(
+      r#"ExportString[Text[Column[{Row[{"Area: ", 6}], Row[{"Side: ", 3}], Row[{"Base: ", 4}]}]], "SVG"]"#,
+    )
+    .unwrap();
+    assert_eq!(root_height(&pushed), root_height(&bare), "{pushed}");
+  }
+
   /// The x positions of the `<text>` elements holding exactly `label`,
   /// with the offsets of the nested `<svg>` boxes they sit in added up.
   fn text_left_edges(svg: &str, label: &str) -> Vec<f64> {
