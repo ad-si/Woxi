@@ -20698,6 +20698,22 @@ fn render_primitive_smoothing_as_given(
         .iter()
         .map(|&(x, y)| (coord_x(x, bb, svg_w), coord_y(y, bb, svg_h)))
         .collect();
+      // An arrow whose points all coincide has no direction for a head,
+      // and Wolfram draws it as a round dot one stroke width across (the
+      // shaft's caps alone), the way an animated arrow looks at the
+      // moment it starts or ends.
+      if let Some(dot) = degenerate_line_dot(
+        &screen,
+        sw,
+        style.cap_form.or(Some(LineCapKind::Round)),
+      ) {
+        out.push_str(&format!(
+          "{dot} fill=\"{}\"{}/>\n",
+          color.to_svg_rgb(),
+          color.opacity_attr(),
+        ));
+        return;
+      }
       let seg_len: Vec<f64> = screen
         .windows(2)
         .map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt())
