@@ -67565,24 +67565,46 @@ fn strip_empty_string_factor(e: &Expr) -> &Expr {
   }
 }
 
-/// The factors of an implicit product (`a b c` → `[a, b, c]`) in source
-/// order, or the expression itself when it is not a product.
+/// The factors of an implicit product (`a b c` → `[a, b, c]`), or the
+/// expression itself when it is not a product. The factors come in the
+/// canonical order `Times` puts them in: Wolfram evaluates the product
+/// before laying out the control panel, so `Dynamic[Button["b", …]]
+/// Dynamic[Button["a", …]]` shows the "a" button first.
 fn split_implicit_product(e: &Expr) -> Vec<Expr> {
-  match e {
-    Expr::BinaryOp {
-      op: crate::syntax::BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      let mut out = split_implicit_product(left);
-      out.extend(split_implicit_product(right));
-      out
+  fn collect(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Times,
+        left,
+        right,
+      } => {
+        collect(left, out);
+        collect(right, out);
+      }
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        args.iter().for_each(|a| collect(a, out));
+      }
+      _ => out.push(e.clone()),
     }
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      args.iter().flat_map(split_implicit_product).collect()
-    }
-    _ => vec![e.clone()],
   }
+  let mut out = Vec::new();
+  collect(e, &mut out);
+  // An empty string (`Row[{…}] ""`, a trailing blank the front end writes)
+  // takes no room, so it keeps its source slot; only the visible factors
+  // are reordered among themselves.
+  let is_blank = |x: &Expr| matches!(x, Expr::String(s) if s.is_empty());
+  let slots: Vec<usize> =
+    (0..out.len()).filter(|&i| !is_blank(&out[i])).collect();
+  let mut visible: Vec<Expr> = slots.iter().map(|&i| out[i].clone()).collect();
+  visible.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::compare_exprs(a, b)
+      .cmp(&0)
+      .reverse()
+  });
+  for (slot, factor) in slots.into_iter().zip(visible) {
+    out[slot] = factor;
+  }
+  out
 }
 
 /// The `(label, action)` of a button sharing a panel line with the item

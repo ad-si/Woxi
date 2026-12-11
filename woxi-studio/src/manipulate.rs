@@ -7441,6 +7441,34 @@ mod tests {
     assert!(state.displays[0].contains("Switch"), "{:?}", state.displays);
   }
 
+  /// Two buttons written one after another with no comma between them
+  /// (`Row[{Dynamic[Button["zeta", …]] Dynamic[Button["alpha", …]]}]`)
+  /// form an implicit product. Wolfram evaluates that `Times` before laying
+  /// out the controls, so the buttons appear in canonical order ("alpha"
+  /// before "zeta"), not in source order.
+  /// Regression: the panel kept the source order of the factors.
+  #[test]
+  fn implicit_product_of_buttons_lists_factors_in_canonical_order() {
+    let code = r#"Manipulate[
+      Plot[a x, {x, 0, 1}],
+      Grid[{{
+        Control[{{a, 1, "slope"}, 0, 2}],
+        Row[{Dynamic[Button["zeta", Print[a]]] Dynamic[Button["alpha", Print[a]]]}]
+      }}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let alpha = state.displays.iter().position(|d| d.contains("\"alpha\""));
+    let zeta = state.displays.iter().position(|d| d.contains("\"zeta\""));
+    assert!(
+      matches!((alpha, zeta), (Some(a), Some(z)) if a < z),
+      "the \"alpha\" button must come before \"zeta\", got {:?}",
+      state.displays
+    );
+  }
+
   /// A key-number Manipulate: a `Pane` around a `Grid` with `SpanFromLeft`,
   /// a `Setter` control whose choices are a `Dynamic[…]` list of numbers
   /// computed from a helper function defined in `Initialization`, a note
