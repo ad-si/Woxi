@@ -31994,6 +31994,13 @@ fn parametric_curves_from_list(e: &Expr) -> Option<Vec<(Expr, Expr, Expr)>> {
     .then(|| vec![(sub[0].clone(), sub[1].clone(), sub[2].clone())])
 }
 
+/// Parameter values at which `resolve_one_parametric_item_to_curves` probes
+/// an opaque body for its shape, the first one generic and the rest spread
+/// over a few periods of the usual `{0, 2 Pi}` and `{-Pi, Pi}` domains.
+const PARAMETRIC_SHAPE_PROBES: [f64; 10] = [
+  0.37, 0.05, -0.29, 1.13, -1.31, 2.29, -2.53, 3.41, 4.57, 5.71,
+];
+
 /// Resolve one item of a `ParametricPlot3D` curve list into zero, one, or
 /// several `{fx, fy, fz}` triples (see `parametric_curves_from_list`),
 /// evaluating a held expression (with `shadow_vars` cleared) when it is not
@@ -32019,17 +32026,36 @@ fn resolve_one_parametric_item_to_curves(
   // A body that only takes shape for numbers — a compiled function, which
   // stays unevaluated on free plot variables — is probed at a sample point:
   // one numeric 3-vector is one curve, a list of them that many, read off
-  // with `Part` so each still varies with the plot variables.
-  let mut probe = item.clone();
-  for (i, var) in shadow_vars.iter().enumerate() {
-    probe = substitute_var(&probe, var, &Expr::Real(0.37 + 0.24 * i as f64));
-  }
-  let value = evaluate_expr_to_expr(&probe).ok()?;
+  // with `Part` so each still varies with the plot variables. A body that
+  // is real on only part of the domain (an intersection curve under a
+  // `Sqrt` that turns negative) is probed at further points until one
+  // gives real coordinates.
   let is_point = |e: &Expr| {
     matches!(e, Expr::List(c) if c.len() == 3
       && c.iter().all(|x| try_eval_to_f64(x).is_some()))
   };
-  match &value {
+  let shaped = |e: &Expr| match e {
+    Expr::List(sub) => {
+      sub.is_empty() || is_point(e) || sub.iter().all(is_point)
+    }
+    _ => false,
+  };
+  let mut value = None;
+  for base in PARAMETRIC_SHAPE_PROBES {
+    let mut probe = item.clone();
+    for (i, var) in shadow_vars.iter().enumerate() {
+      probe = substitute_var(&probe, var, &Expr::Real(base + 0.24 * i as f64));
+    }
+    let Ok(v) = evaluate_expr_to_expr(&probe) else {
+      continue;
+    };
+    let done = shaped(&v);
+    value = Some(v);
+    if done {
+      break;
+    }
+  }
+  match &value? {
     Expr::List(sub) if sub.is_empty() => Some(vec![]),
     v if is_point(v) => {
       Some(vec![(part_of(item, 1), part_of(item, 2), part_of(item, 3))])
@@ -32202,6 +32228,16 @@ fn resolve_parametric_triples_raw(
         // never reaches them; the symbolic pass has spelled them out, so
         // read the parts off that instead.
         point => {
+          // A body that only at numeric parameters becomes a list of
+          // points (a compiled function returning `{{x1, y1, z1}, {x2, y2,
+          // z2}}`) draws that many curves. They come from one function, so
+          // they share its style, as one group.
+          if let Some(curves) =
+            resolve_one_parametric_item_to_curves(other, shadow_vars)
+            && curves.len() != 1
+          {
+            return Ok((curves.into_iter().map(|c| (0, c)).collect(), 1));
+          }
           let mentions = |e: &Expr| {
             shadow_vars
               .iter()
@@ -32831,6 +32867,79 @@ fn parameter_domain_edges(
   let along_v =
     (0..nv).flat_map(move |j| [((0, j), (0, j + 1)), ((nu, j), (nu, j + 1))]);
   along_u.chain(along_v)
+}
+
+/// Which pairs of opposite sides of a parametric surface's sampling grid
+/// `sg` (`(nu + 1) × (nv + 1)` samples) meet in space, sample for sample:
+/// `[u, v]`, `u` for the sides of constant first parameter. Such a pair is
+/// a seam where the surface closes up (a full turn around a cone or a
+/// torus), not an edge, so Wolfram draws no outline along it.
+fn closed_parameter_sides(
+  sg: &[Vec<Option<(f64, f64, f64)>>],
+  nu: usize,
+  nv: usize,
+) -> [bool; 2] {
+  let same = |a: (f64, f64, f64), b: (f64, f64, f64)| {
+    let scale = [a.0, a.1, a.2, b.0, b.1, b.2]
+      .iter()
+      .fold(1.0_f64, |m, v| m.max(v.abs()));
+    (a.0 - b.0)
+      .abs()
+      .max((a.1 - b.1).abs())
+      .max((a.2 - b.2).abs())
+      <= 1e-9 * scale
+  };
+  let at = |i: usize, j: usize| {
+    sg.get(i).and_then(|row| row.get(j)).copied().flatten()
+  };
+  // Sides join up where every pair of samples that both exist (outside a
+  // `RegionFunction` hole) coincides, and at least two pairs do.
+  let joined = |pairs: Vec<(Option<_>, Option<_>)>| {
+    let both: Vec<_> = pairs
+      .into_iter()
+      .filter_map(|(a, b)| Some((a?, b?)))
+      .collect();
+    both.len() >= 2 && both.iter().all(|&(a, b)| same(a, b))
+  };
+  [
+    joined((0..=nv).map(|j| (at(0, j), at(nu, j))).collect()),
+    joined((0..=nu).map(|i| (at(i, 0), at(i, nv))).collect()),
+  ]
+}
+
+/// The sides of a parametric surface's sampling grid `sg` that are its
+/// boundary: [`parameter_domain_edges`] without the seams that
+/// [`closed_parameter_sides`] finds.
+fn surface_boundary_edges(
+  sg: &[Vec<Option<(f64, f64, f64)>>],
+  nu: usize,
+  nv: usize,
+) -> impl Iterator<Item = ((usize, usize), (usize, usize))> {
+  let [u_closed, v_closed] = closed_parameter_sides(sg, nu, nv);
+  parameter_domain_edges(nu, nv).filter(move |&((i0, j0), (i1, j1))| {
+    let u_side = i0 == i1 && (i0 == 0 || i0 == nu);
+    let v_side = j0 == j1 && (j0 == 0 || j0 == nv);
+    !(u_side && u_closed || v_side && v_closed)
+  })
+}
+
+/// `levels` without the edge levels (`0` and `1`) of a direction in which
+/// the surface `sg` closes up (see [`closed_parameter_sides`]): the mesh
+/// draws a surface's edges, and a seam is none.
+fn mesh_levels_without_seams(
+  levels: &ParameterMeshLevels,
+  sg: &[Vec<Option<(f64, f64, f64)>>],
+  nu: usize,
+  nv: usize,
+) -> ParameterMeshLevels {
+  let closed = closed_parameter_sides(sg, nu, nv);
+  std::array::from_fn(|axis| {
+    levels[axis]
+      .iter()
+      .copied()
+      .filter(|&(a, b)| !(closed[axis] && (a == 0.0 || a == b)))
+      .collect()
+  })
 }
 
 /// The key a sample of a parameter grid is looked up by: its normalized
@@ -33811,12 +33920,27 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           && surface_color_fn.is_none()
           && surface_color_scheme.is_none();
         if !mesh_shaded {
-          content.extend(surface_style_directives(
-            surface_idx,
-            plot_style_for_surface(&plot_styles, surface_idx),
-            surface_color_fn.is_some() || surface_color_scheme.is_some(),
-            &scene,
-          ));
+          let style = plot_style_for_surface(&plot_styles, surface_idx);
+          let colored = surface_color_fn.is_some() || surface_color_scheme.is_some();
+          let mut directives =
+            surface_style_directives(surface_idx, style, colored, &scene);
+          // A `PlotStyle` color with no lights of its own, in a plot with no
+          // `Lighting` option, is lit by whatever lights the enclosing
+          // graphics has: `Show[ParametricPlot3D[…, PlotStyle -> c],
+          // Lighting -> "Neutral"]` shades the surface in neutral light (a
+          // Demonstration snapshot shows `Lighter[Brown, .5]` in exactly
+          // those proportions). Standalone, that is the default lights
+          // anyway.
+          let relightable = !colored
+            && scene.lighting.is_none()
+            && style.is_some_and(|s| s.color.is_some() && s.lighting.is_none());
+          if relightable {
+            directives.retain(|d| {
+              !matches!(d, Expr::Rule { pattern, .. }
+                if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Lighting"))
+            });
+          }
+          content.extend(directives);
         } else if let Some(lighting) = scene.lighting.as_ref() {
           content.push(crate::helpers::rule_expr(
             Expr::Identifier("Lighting".into()),
@@ -33972,8 +34096,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           push_polygon(polygon, cell_face(i, j, piece.shade));
         }
         if let Some((style_expr, _)) = &boundary_style {
-          let mut segments: Vec<Expr> = parameter_domain_edges(grid_u, grid_v)
-            .filter_map(|((i0, j0), (i1, j1))| {
+          let mut segments: Vec<Expr> =
+            surface_boundary_edges(sg, grid_u, grid_v)
+              .filter_map(|((i0, j0), (i1, j1))| {
               Some(indices(&[index_of[i0][j0]?, index_of[i1][j1]?]))
             })
             .collect();
@@ -34037,7 +34162,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let polylines = parameter_grid_mesh_polylines_split(
             grid_u,
             grid_v,
-            &mesh_levels,
+            &mesh_levels_without_seams(&mesh_levels, sg, grid_u, grid_v),
             &at,
             &interpolate,
             &|i, j| exclusion_side_or_zero(sides, i, j),
@@ -34444,7 +34569,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       mesh_lines.extend(parameter_grid_mesh_lines_split(
         grid_u,
         grid_v,
-        &mesh_levels,
+        &mesh_levels_without_seams(&mesh_levels, sg, grid_u, grid_v),
         &|i, j| sg[i][j].map(normalize),
         &|i, j| exclusion_side_or_zero(sides, i, j),
         &segment,
@@ -34461,7 +34586,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     };
     for (sg, cuts) in all_surface_points.iter().zip(&all_region_cuts) {
-      let domain_edges = parameter_domain_edges(grid_u, grid_v)
+      let domain_edges = surface_boundary_edges(sg, grid_u, grid_v)
         .filter_map(|((i0, j0), (i1, j1))| Some([sg[i0][j0]?, sg[i1][j1]?]));
       // The edge along which a `RegionFunction` cut the surface too.
       for [a, b] in domain_edges.chain(cuts.iter().copied()) {

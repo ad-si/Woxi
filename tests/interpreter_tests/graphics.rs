@@ -96737,3 +96737,123 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+/// `ParametricPlot3D` surfaces and curves that only take shape at numeric
+/// parameters, seams where a surface closes up, and lighting under `Show`.
+mod parametric_plot3d_shapes_seams_and_lighting {
+  use super::*;
+
+  fn line_dimensions(code: &str) -> String {
+    interpret(&format!(
+      "Dimensions /@ Cases[{code}, Line[x_] :> x, Infinity]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn compiled_function_returning_two_curves_draws_both() {
+    // Regression: a body that is a list of curves only once the parameter
+    // is a number (a compiled function, unevaluated on a symbolic `t`) was
+    // read as one `{x, y, z}` triple and drew nothing.
+    assert_eq!(
+      line_dimensions(
+        "ParametricPlot3D[Compile[{{t, _Real}, {r, _Real}}, \
+         {{r Cos[t], r Sin[t], 1.}, {r Cos[t], r Sin[t], -1.}}][t, 2.], \
+         {t, 0, 2 Pi}]"
+      ),
+      "{{201, 3}, {201, 3}}"
+    );
+    assert_eq!(
+      line_dimensions(
+        "f[t_?NumericQ] := {{Cos[t], Sin[t], 0}, {Cos[t], Sin[t], 1}, \
+         {Cos[t], 0, Sin[t]}}; ParametricPlot3D[f[t], {t, 0, 1}]"
+      ),
+      "{{201, 3}, {201, 3}, {201, 3}}"
+    );
+  }
+
+  #[test]
+  fn curves_of_one_function_share_its_style() {
+    let styles = interpret(
+      "g[t_?NumericQ] := {{Cos[t], Sin[t], 0}, {Cos[t], Sin[t], 1}}; \
+       p = ParametricPlot3D[g[t], {t, 0, 1}]; \
+       Length[Union[Cases[p, _Directive, Infinity]]]",
+    )
+    .unwrap();
+    assert_eq!(styles, "1");
+  }
+
+  #[test]
+  fn curve_real_on_part_of_its_domain_is_probed_where_it_is_real() {
+    // Regression: the shape probe landed where the `Sqrt` is imaginary
+    // and gave up, so the curves were lost.
+    let dims = line_dimensions(
+      "Quiet[ParametricPlot3D[Compile[{{t, _Real}}, \
+       {{Cos[t], Sin[t], Sqrt[Cos[t] - 0.95]}, \
+       {Cos[t], Sin[t], -Sqrt[Cos[t] - 0.95]}}][t], {t, -Pi, Pi}]]",
+    );
+    assert!(dims.starts_with("{{"), "{dims}");
+    assert_eq!(dims.matches(", 3}").count(), 2, "{dims}");
+    let zs = interpret(
+      "Quiet[Max[Abs[Cases[ParametricPlot3D[Compile[{{t, _Real}}, \
+       {{Cos[t], Sin[t], Sqrt[Cos[t] - 0.95]}}][t], {t, -Pi, Pi}], \
+       Line[x_] :> x[[All, 3]], Infinity]]] < 0.3]",
+    )
+    .unwrap();
+    assert_eq!(zs, "True");
+  }
+
+  #[test]
+  fn seam_of_a_closed_surface_is_not_outlined() {
+    // Regression: the `t = 0` and `t = 2 Pi` sides of a cone met in a
+    // line drawn from apex to base. Only the base circle and the
+    // (collapsed) apex remain as edges.
+    let lines = interpret(
+      "p = ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, \
+       {t, 0, 2 Pi}, {v, 0, 1}, Mesh -> {0, 0}, PlotPoints -> 10]; \
+       Length /@ Cases[p, Line[l_] :> l, Infinity]",
+    )
+    .unwrap();
+    assert_eq!(lines, "{2}");
+    // An open half cylinder keeps all four sides.
+    let lines = interpret(
+      "p = ParametricPlot3D[{Cos[t], Sin[t], v}, {t, 0, Pi}, {v, 0, 1}, \
+       Mesh -> {0, 0}, PlotPoints -> 5]; \
+       Length /@ Cases[p, Line[l_] :> l, Infinity]",
+    )
+    .unwrap();
+    assert_eq!(lines, "{4}");
+    // A torus closes up both ways: no outline at all.
+    let svg = export_svg(
+      "ParametricPlot3D[{(2 + Cos[v]) Cos[u], (2 + Cos[v]) Sin[u], \
+       Sin[v]}, {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> {0, 0}, \
+       PlotPoints -> 8]",
+    );
+    assert!(!svg.contains("stroke=\"rgb(0,0,0)\""), "{svg}");
+  }
+
+  #[test]
+  fn plot_style_color_is_relit_by_the_lighting_of_show() {
+    // `Show[…, Lighting -> "Neutral"]` shades a `PlotStyle` color in
+    // white light: (0.8, 0.7, 0.6) keeps its proportions.
+    let plot = "ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, \
+                {t, 0, 2 Pi}, {v, 0, 1}, Mesh -> None, \
+                PlotStyle -> FaceForm[{Lighter[Brown, .5]}]]";
+    let neutral = export_svg(&format!(
+      "Show[{plot}, Lighting -> \"Neutral\", Axes -> False]"
+    ));
+    assert!(neutral.contains("fill=\"rgb(255,238,204)\""), "{neutral}");
+    // Without an outer `Lighting`, the default lights tint it as before.
+    let standalone = export_svg(plot);
+    assert!(!standalone.contains("fill=\"rgb(255,238,204)\""));
+    assert!(standalone.contains("fill=\"rgb(82,36,34)\""));
+    // The plot's own `Lighting` option still wins inside `Show`.
+    let own = export_svg(&format!(
+      "Show[ParametricPlot3D[{{(1 - v) Cos[t], (1 - v) Sin[t], v}}, \
+       {{t, 0, 2 Pi}}, {{v, 0, 1}}, Mesh -> None, \
+       PlotStyle -> Lighter[Brown, .5], \
+       Lighting -> {{{{\"Ambient\", Red}}}}], Lighting -> \"Neutral\"]"
+    ));
+    assert!(!own.contains("fill=\"rgb(255,238,204)\""));
+  }
+}
