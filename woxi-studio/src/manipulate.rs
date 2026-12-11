@@ -14767,6 +14767,33 @@ mod mapped_layout_tests {
     assert_eq!(state.controls[idx].current_code(), "{-1., 2.}");
   }
 
+  /// A point written with exact non-integer coordinates (`{Pi, Pi/2}`)
+  /// binds exactly, as Wolfram does, until it is dragged: a body doing
+  /// exact algebra on it (`Simplify` of a tangent line) stays symbolic
+  /// instead of collapsing to decimals.
+  #[test]
+  fn locator_pane_point_with_exact_constants_binds_exactly_until_dragged() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[q],
+        Graphics[{Point[q], Text[Simplify[q[[2]] (u - q[[1]]) == q[[1]] (v - q[[2]])], {0, 0}]},
+          PlotRange -> 4]],
+      {{q, {Pi, Pi/2}}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "q")
+      .expect("q control");
+    assert_eq!(state.controls[idx].current_code(), "{Pi, Pi/2}");
+    state.slider2d_change(idx, 0, 1.0);
+    assert_eq!(
+      state.controls[idx].current_code(),
+      "{1., 1.5707963267948966}"
+    );
+  }
+
   /// A control function drawing `LocatorPane[Dynamic[pts], picture]` shows
   /// its picture in the panel, on the control's own side of the output, and
   /// the picture follows the points as they move.

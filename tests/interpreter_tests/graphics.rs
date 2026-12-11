@@ -96742,3 +96742,23 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+/// A number-display form only formats approximate numbers, so a label's
+/// `PaddedForm[Pi/2, {3, 2}]` (what a readout of an untouched exact control
+/// holds) is set as the stacked fraction `π/2`, not as the literal
+/// `PaddedForm[…]` call nor as a multi-line text layout.
+#[test]
+fn text_label_padded_form_of_exact_number_typesets_the_number() {
+  for label in [
+    "Row[{\"at (\", PaddedForm[Pi/2, {3, 2}], \")\"}]",
+    "Row[{\"at (\", Dynamic[PaddedForm[Pi/2, {3, 2}]], \")\"}]",
+    "Style[Row[{\"at \", NumberForm[2 Pi/3, 3]}], 14, Green]",
+  ] {
+    let svg = export_svg(&format!("Graphics[Text[{label}, {{0, 0}}]]"));
+    assert!(!svg.contains("PaddedForm"), "{label}: {svg}");
+    assert!(!svg.contains("NumberForm"), "{label}: {svg}");
+    assert!(svg.contains('π'), "{label}: {svg}");
+    // One fraction bar, no `--` line of a 2D text layout.
+    assert_eq!(svg.matches("<line").count(), 1, "{label}: {svg}");
+  }
+}
