@@ -8612,6 +8612,54 @@ mod solve_inexact_nonlinear_system_exactly {
     let messages = woxi::get_captured_messages_raw();
     assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
   }
+
+  /// Eliminating `r` from three circles with collinear centers leaves
+  /// equations in `x` alone that contradict each other. With machine
+  /// coefficients the system has no solution either, instead of roots of
+  /// rounding noise around 10^16.
+  #[test]
+  fn inconsistent_system_after_elimination_has_no_solution() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Solve[{x^2 + y^2 == (0.3 + r)^2, (x - 1)^2 + y^2 == (0.3 + r)^2, \
+         (x - 2)^2 + y^2 == (0.3 + r)^2}, {x, y, r}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[{x^2 + y^2 == (0.7 + r)^2, (x - 3)^2 + y^2 == (0.7 + r)^2, \
+         (x - 5)^2 + y^2 == (0.7 + r)^2}, {x, y, r}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[{x + y == 1.5, x - y == 0.5, x^2 + y^2 + z^2 == 1.25, \
+         2.1 x - 0.3 == y}, {x, y, z}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+  }
+
+  /// The same circles with a different radius on the last one do touch.
+  #[test]
+  fn consistent_collinear_circle_system_keeps_its_solutions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Length[Quiet[Solve[{x^2 + y^2 == (0.7 + r)^2, \
+         (x - 3)^2 + y^2 == (0.7 + r)^2, (x - 5)^2 + y^2 == (1.2 + r)^2}, \
+         {x, y, r}]]]"
+      )
+      .unwrap(),
+      "2"
+    );
+  }
 }
 
 mod solve_ratnz_only_for_polynomial_systems {
