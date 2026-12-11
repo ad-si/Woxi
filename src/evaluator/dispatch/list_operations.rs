@@ -1067,6 +1067,13 @@ fn tree_node(e: &Expr) -> Option<(&Expr, Vec<&Expr>)> {
 /// None for atoms (which become leaves). `Rational`/`Complex` are atoms even
 /// though they have a FunctionCall head.
 fn expr_tree_decompose(e: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  // The infinities are DirectedInfinity expressions.
+  if let crate::functions::expr_form::ExprForm::Composite { head, children } =
+    crate::functions::expr_form::decompose_expr(e)
+    && head == "DirectedInfinity"
+  {
+    return Some((Expr::Identifier(head), children));
+  }
   match e {
     Expr::FunctionCall { name, .. }
       if name == "Rational" || name == "Complex" =>
@@ -1933,6 +1940,34 @@ pub fn dispatch_list_operations(
       ));
     }
   }
+  // An atom other than a symbol where a list or association belongs is
+  // lsa, each one reported.
+  if matches!(
+    name,
+    "ContainsAll"
+      | "ContainsAny"
+      | "ContainsNone"
+      | "ContainsOnly"
+      | "ContainsExactly"
+  ) && (args.len() == 2 || args.len() == 3)
+  {
+    let bad: Vec<&Expr> = args[..2]
+      .iter()
+      .filter(|a| {
+        list_helpers_ast::sorting::is_atomic_arg(a)
+          && !matches!(a, Expr::Identifier(n) | Expr::Constant(n) if n != "I")
+      })
+      .collect();
+    if !bad.is_empty() {
+      for a in bad {
+        crate::emit_message(&format!(
+          "{name}::lsa: List or association expected instead of {}.",
+          crate::syntax::format_expr(a, crate::syntax::ExprForm::Output)
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
+    }
+  }
   // The set-membership predicates compare associations by their VALUES as sets
   // (like SubsetQ/DisjointQ), and either argument may be a list or association.
   // Convert association operands to their value lists and retry.
@@ -2193,37 +2228,6 @@ pub fn dispatch_list_operations(
     }
     "SelectFirst" if args.len() >= 2 && args.len() <= 3 => {
       return Some(with_held_default(args, list_helpers_ast::select_first_ast));
-    }
-    "DuplicateFreeQ" if args.len() == 1 => {
-      if let Expr::List(items) = &args[0] {
-        let mut seen = std::collections::HashSet::new();
-        for item in items {
-          let s = expr_to_string(item);
-          if !seen.insert(s) {
-            return Some(Ok(bool_expr(false)));
-          }
-        }
-        return Some(Ok(bool_expr(true)));
-      }
-    }
-    // DuplicateFreeQ[list, test] — True iff no two elements are equivalent
-    // under `test`, i.e. test[e_i, e_j] is never True for any pair i < j.
-    "DuplicateFreeQ" if args.len() == 2 => {
-      if let Expr::List(items) = &args[0] {
-        let test = &args[1];
-        for i in 0..items.len() {
-          for j in (i + 1)..items.len() {
-            let res =
-              crate::functions::list_helpers_ast::apply_func_to_two_args(
-                test, &items[i], &items[j],
-              );
-            if matches!(res, Ok(Expr::Identifier(ref s)) if s == "True") {
-              return Some(Ok(bool_expr(false)));
-            }
-          }
-        }
-        return Some(Ok(bool_expr(true)));
-      }
     }
     // TakeList[list, seqs1, seqs2, ...] — split at level 1 by seqs1, then
     // split every group at level 2 by seqs2, ...: result[[i, j, …]] is the
@@ -2841,7 +2845,7 @@ pub fn dispatch_list_operations(
     "Complement" => {
       return Some(list_helpers_ast::complement_ast(args));
     }
-    "SymmetricDifference" if args.len() >= 2 => {
+    "SymmetricDifference" if !args.is_empty() => {
       return Some(list_helpers_ast::symmetric_difference_ast(args));
     }
     "UniqueElements" if args.len() == 1 || args.len() == 2 => {
@@ -7923,9 +7927,11 @@ pub fn dispatch_list_operations(
     "SequenceSplit" if args.len() == 2 || args.len() == 3 => {
       if !matches!(&args[0], Expr::List(_)) {
         crate::emit_message(&format!(
-          "SequenceSplit::list: List expected at position 1 in SequenceSplit[{}, {}].",
-          expr_to_string(&args[0]),
-          expr_to_string(&args[1])
+          "SequenceSplit::list: List expected at position 1 in {}.",
+          crate::syntax::format_expr(
+            &unevaluated("SequenceSplit", args),
+            crate::syntax::ExprForm::Output
+          )
         ));
         return Some(Ok(unevaluated("SequenceSplit", args)));
       }

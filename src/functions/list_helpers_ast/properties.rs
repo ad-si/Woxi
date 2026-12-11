@@ -88,7 +88,20 @@ pub fn array_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("ArrayComponents", args));
 
   // Argument 1 must be a list.
-  if args.is_empty() || !matches!(&args[0], Expr::List(_)) {
+  if args.is_empty() {
+    return unevaluated();
+  }
+  let shown = || {
+    crate::syntax::format_expr(
+      &Expr::List(args.to_vec().into()),
+      crate::syntax::ExprForm::Output,
+    )
+  };
+  if !matches!(&args[0], Expr::List(_)) {
+    crate::emit_message(&format!(
+      "ArrayComponents::list: List expected at position 1 in {}.",
+      shown()
+    ));
     return unevaluated();
   }
 
@@ -96,7 +109,20 @@ pub fn array_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let target_level: i128 = if args.len() >= 2 {
     match expr_to_i128(&args[1]) {
       Some(n) if n >= 1 => n,
-      _ => return unevaluated(),
+      _ if matches!(&args[1], Expr::Identifier(n) if n == "Infinity")
+        || matches!(&args[1], Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity") =>
+      {
+        i128::MAX
+      }
+      _ => {
+        crate::emit_message(&format!(
+          "ArrayComponents::intp: Positive integer expected at position 2 \
+           in {}.",
+          shown()
+        ));
+        return unevaluated();
+      }
     }
   } else {
     i128::MAX
