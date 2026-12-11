@@ -10417,6 +10417,30 @@ mod rasterize_any_expression {
 
   // A drawing fitted into a wider ImageSize box keeps its aspect ratio
   // and is centered: the disk's left and right edges stay white.
+  // A `Graphics3D` scene is rasterized as the 3D picture it draws; it used
+  // to go through the 2D renderer, which left a blank white raster.
+  #[test]
+  fn rasterized_graphics3d_draws_the_scene() {
+    assert_eq!(
+      interpret(
+        "r = Rasterize[Graphics3D[{RGBColor[0, 0.3, 1], \
+         Cylinder[{{0, 0, 0}, {0, 0, 5}}, 4]}, Boxed -> False, \
+         ViewPoint -> Front, Lighting -> {{\"Ambient\", White}}]]; \
+         {ImageData[r, \"Byte\"][[1, 1]], ImageData[r, \"Byte\"][[180, 180]]}"
+      )
+      .unwrap(),
+      "{{255, 255, 255}, {0, 77, 255}}"
+    );
+    assert_eq!(
+      interpret(
+        "ImageDimensions[Rasterize[Graphics3D[Sphere[]], \
+         ImageSize -> {105, 250}]]"
+      )
+      .unwrap(),
+      "{105, 250}"
+    );
+  }
+
   #[test]
   fn image_size_box_fits_the_drawing_without_stretching() {
     assert_eq!(
