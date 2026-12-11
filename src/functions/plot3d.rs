@@ -2818,6 +2818,13 @@ fn parameter_grid_mesh_lines(
 type ParameterMeshLevels = [Vec<(f64, f64)>; 2];
 
 /// `n[axis]` evenly spaced mesh lines in each direction, plus the edges.
+/// `Mesh -> Full`: a line through every point of the initial sampling
+/// grid, so `PlotPoints -> {pu, pv}` (15 per direction by default) gives
+/// `pu - 2` and `pv - 2` lines between the two edges of each direction.
+fn full_mesh_counts(plot_points: [Option<usize>; 2]) -> [usize; 2] {
+  plot_points.map(|p| p.unwrap_or(15).saturating_sub(2))
+}
+
 fn even_mesh_levels(n: [usize; 2]) -> ParameterMeshLevels {
   n.map(|n| (0..=n + 1).map(|m| (m as f64, (n + 1) as f64)).collect())
 }
@@ -4057,6 +4064,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Mesh -> n` (or `{n1, n2}`, or explicit levels), drawn as contours of
   // the `MeshFunctions` (default `{#1 &, #2 &}`: lines of constant x / y).
   let mut mesh_levels: Option<Vec<MeshLevels>> = None;
+  let mut mesh_full = false;
+  // Only read for `Mesh -> Full`, whose lines follow the initial grid.
+  let mut plot_points: [Option<usize>; 2] = [None, None];
   let mut mesh_functions: Option<Vec<Expr>> = None;
   let mut mesh_style: Option<StyleState3D> = None;
   let mut mesh_style_expr: Option<Expr> = None;
@@ -4098,6 +4108,20 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "PlotStyle" => {
           plot_style_expr = Some(replacement.as_ref());
         }
+        Expr::Identifier(name) if name == "PlotPoints" => {
+          let count = |e: &Expr| match e {
+            Expr::Integer(n) if *n >= 2 => Some(*n as usize),
+            _ => None,
+          };
+          plot_points = match &evaluate_expr_to_expr(replacement) {
+            Ok(Expr::List(items)) => {
+              let u = items.first().and_then(count);
+              [u, items.get(1).and_then(count).or(u)]
+            }
+            Ok(e) => [count(e); 2],
+            Err(_) => [None, None],
+          };
+        }
         Expr::Identifier(name) if name == "ImageSize" => {
           if let Some((w, h, fw)) =
             parse_image_size(replacement, DEFAULT_SIZE, DEFAULT_SIZE)
@@ -4113,6 +4137,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               mesh_mode = MeshMode::None;
             }
             Expr::Identifier(n) if n == "All" => mesh_mode = MeshMode::All,
+            Expr::Identifier(n) if n == "Full" => mesh_full = true,
             other => mesh_levels = parse_mesh_levels(other),
           }
         }
@@ -4277,6 +4302,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => Camera::default(),
   };
   let mut scene = Scene::new(&camera, &args[3..]);
+  if mesh_full {
+    mesh_levels = Some(
+      full_mesh_counts(plot_points)
+        .into_iter()
+        .map(MeshLevels::Count)
+        .collect(),
+    );
+  }
   // The sampling grid. With `Mesh -> n` lines of constant x / y and a
   // `MeshShading`, the cells are aligned with the mesh so each one lies in
   // a single shaded patch.
@@ -32919,6 +32952,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Mesh -> {nu, nv}` gives each direction its own count.
   let mut mesh_count: Option<[usize; 2]> = None;
   let mut mesh_counts_per_direction: Option<[usize; 2]> = None;
+  let mut mesh_full = false;
   // `Mesh -> {spec_u, spec_v}` with explicit parameter values for at least
   // one direction.
   let mut mesh_direction_specs: Option<Vec<MeshLevels>> = None;
@@ -33102,6 +33136,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               mesh_mode = MeshMode::None;
             }
             Expr::Identifier(n) if n == "All" => mesh_mode = MeshMode::All,
+            Expr::Identifier(n) if n == "Full" => mesh_full = true,
             Expr::Integer(n) if *n >= 0 => {
               mesh_count = Some([*n as usize, *n as usize]);
             }
@@ -33215,6 +33250,12 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !mesh_shading.is_empty();
   if mesh_function.is_none() && mesh_counts_per_direction.is_some() {
     mesh_count = mesh_counts_per_direction;
+  }
+  if mesh_full {
+    mesh_count = Some(full_mesh_counts([
+      plot_points,
+      plot_points_v.or(plot_points),
+    ]));
   }
   // The levels of the default (parameter-line) mesh. Explicit values of a
   // parameter whose range depends on the other one are not supported, so
