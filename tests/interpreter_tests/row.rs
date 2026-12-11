@@ -450,11 +450,12 @@ mod row_visual_mode {
     assert!(lines[2].0 > 1.0, "last line still flush left: {svg}");
   }
 
-  /// Inside a `Text[…]` display the lines a `\n` breaks a row into are
-  /// prose, set flush left like a text cell's, so a line that follows a
-  /// break starts under the first one rather than centered below it.
+  /// In a `Column` the lines a `\n` breaks a row item into follow the
+  /// column's `Alignment`, which aligns the text of its items: flush left
+  /// by default, so a line after a break starts under the first one.
+  /// Regression: they were always centered on the block.
   #[test]
-  fn text_row_newline_lines_are_flush_left() {
+  fn column_aligns_row_newline_lines() {
     clear_state();
     let line_xs = |code: &str| -> Vec<f64> {
       let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
@@ -466,14 +467,14 @@ mod row_visual_mode {
         })
         .collect()
     };
-    let text = line_xs(
-      "Text@Row[{\"long first line here\\nshort = \", 1.5, \"\\nx = \", 2.5}]",
-    );
-    assert_eq!(text, vec![0.0, 0.0, 0.0]);
-    // A bare row keeps centering its short lines.
-    let bare = line_xs(
-      "Row[{\"long first line here\\nshort = \", 1.5, \"\\nx = \", 2.5}]",
-    );
+    let row =
+      "Text@Row[{\"long first line here\\nshort = \", 1.5, \"\\nx = \", 2.5}]";
+    let left = line_xs(&format!("Column[{{{row}}}]"));
+    assert_eq!(left[left.len() - 3..], [0.0, 0.0, 0.0], "{left:?}");
+    let centered = line_xs(&format!("Column[{{{row}}}, Center]"));
+    assert!(centered[centered.len() - 1] > 1.0, "{centered:?}");
+    // On its own the row keeps centering its short lines.
+    let bare = line_xs(row);
     assert!(bare[2] > 1.0, "{bare:?}");
   }
 

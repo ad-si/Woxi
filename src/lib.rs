@@ -6696,6 +6696,13 @@ fn styled_content(expr: &syntax::Expr) -> &syntax::Expr {
 pub(crate) fn column_svg_with_rendered_items(
   args: &[syntax::Expr],
 ) -> Option<String> {
+  // The column's alignment aligns the text of the items it pre-renders.
+  functions::graphics::with_column_text_alignment(args, || {
+    column_svg_with_aligned_items(args)
+  })
+}
+
+fn column_svg_with_aligned_items(args: &[syntax::Expr]) -> Option<String> {
   // A `BaseStyle` reaches every item, nested layouts too, so it is pushed
   // onto the items before they are pre-rendered.
   if let Some(styled) =

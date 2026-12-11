@@ -53345,7 +53345,35 @@ fn hyperlink_parts(expr: &Expr) -> Option<(&Expr, Option<&str>)> {
 }
 
 pub fn column_to_svg(args: &[Expr]) -> Option<String> {
-  column_to_svg_with_text_items(args, None)
+  with_column_text_alignment(args, || {
+    column_to_svg_with_text_items(args, None)
+  })
+}
+
+thread_local! {
+  /// The horizontal alignment of the `Column` whose items are being laid
+  /// out, if any. A column's `Alignment` also aligns the text of its items:
+  /// the lines a `\n` breaks a `Row` item into follow it.
+  static COLUMN_TEXT_ALIGNMENT: std::cell::Cell<Option<ColumnAlignment>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` (which lays out the items of `Column[args]`) with the column's
+/// alignment as the text alignment of those items.
+pub(crate) fn with_column_text_alignment<T>(
+  args: &[Expr],
+  f: impl FnOnce() -> T,
+) -> T {
+  struct Restore(Option<ColumnAlignment>);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      COLUMN_TEXT_ALIGNMENT.with(|t| t.set(self.0));
+    }
+  }
+  let alignment = column_alignment(args).unwrap_or(ColumnAlignment::Left);
+  let _restore =
+    Restore(COLUMN_TEXT_ALIGNMENT.with(|t| t.replace(Some(alignment))));
+  f()
 }
 
 /// The already-laid-out `items` stacked one right on the next, with no gap
@@ -55715,14 +55743,16 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     // its short lines rather than hanging them flush left. A row given an
     // explicit `ImageSize` keeps its lines flush left in that fixed box
     // and never reaches here (it has more than one argument).
-    // Inside a `Text[…]` display the lines are prose, set flush left like
-    // a text cell's (`Text@Row[{"…. \nNext line …", …}]`).
+    // In a `Column` the lines follow the column's `Alignment`, which sets
+    // the text alignment of its items too: flush left by default
+    // (`Column[{Text@Row[{"…. \nNext line …", …}]}]`).
     // A `TextAlignment` the items' style carries places the lines
     // instead, and a `LineSpacing` sets the pitch they follow at.
-    let default_align = if TEXT_DISPLAY_GRID.with(std::cell::Cell::get) {
-      "Left"
-    } else {
-      "Center"
+    let default_align = match COLUMN_TEXT_ALIGNMENT.with(std::cell::Cell::get)
+    {
+      Some(ColumnAlignment::Left) => "Left",
+      Some(ColumnAlignment::Right) => "Right",
+      _ => "Center",
     };
     let align = flow_items.iter().find_map(text_alignment_anchor).map_or(
       default_align,
