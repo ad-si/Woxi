@@ -908,8 +908,37 @@ pub fn dispatch_polynomial_functions(
         && (args.iter().skip(2).any(|a| matches!(a, Expr::Rule { pattern, .. }
             if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "WorkingPrecision")))
           || matches!(args.get(2), Some(Expr::Identifier(d))
-            if !solve_domain_name(d))) =>
+            if !solve_domain_name(d))
+          || args.get(2).is_some_and(crate::functions::predicate_ast::is_numeric_q)) =>
     {
+      // A number is no domain and no variable to eliminate either: after
+      // bdomv, the first number among the variables is ivar.
+      if let Some(d) = args.get(2)
+        && crate::functions::predicate_ast::is_numeric_q(d)
+      {
+        let head = crate::functions::polynomial_ast::solve::solver_head();
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::bdomv: Warning: "),
+          d,
+          " is not a valid domain specification. Assuming it is a variable to eliminate.",
+        ));
+        let vars: Vec<&Expr> = match &args[1] {
+          Expr::List(items) => items.iter().collect(),
+          v => vec![v],
+        };
+        if let Some(bad) = vars
+          .into_iter()
+          .chain(std::iter::once(d))
+          .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
+        {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{head}::ivar: "),
+            bad,
+            " is not a valid variable.",
+          ));
+        }
+        return Some(Ok(unevaluated("Solve", args)));
+      }
       let mut positional: Vec<Expr> = Vec::new();
       let mut precision: Option<Expr> = None;
       for (i, a) in args.iter().enumerate() {
@@ -969,6 +998,33 @@ pub fn dispatch_polynomial_functions(
       });
     }
     "Solve" if !args.is_empty() && args.len() <= 3 => {
+      // A system with something other than an equation, inequality or
+      // logical combination of them is naqs.
+      // (After the variables are checked.)
+      let numeric_variable = args.get(1).is_some_and(|vars| match vars {
+        Expr::List(items) => {
+          items.iter().any(crate::functions::predicate_ast::is_numeric_q)
+        }
+        v => crate::functions::predicate_ast::is_numeric_q(v),
+      });
+      if !numeric_variable && !is_logical_system(&args[0]) {
+        let shown = match &args[0] {
+          Expr::List(items) => Expr::FunctionCall {
+            name: "And".into(),
+            args: items.clone(),
+          },
+          other => other.clone(),
+        };
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{}::naqs: ",
+            crate::functions::polynomial_ast::solve::solver_head()
+          ),
+          &shown,
+          " is not a quantified system of equations and inequalities.",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       // 1-arg Solve[eqns] auto-detects the variables.
       return Some(crate::functions::polynomial_ast::solve_ast(args));
     }
@@ -3248,4 +3304,32 @@ fn nsolve_at_precision(
     ordered.push(pool[i].take().unwrap().1);
   }
   Ok(Expr::List(ordered.into()))
+}
+
+/// An equation, inequality, domain statement or truth value, or a logical
+/// combination (or list) of them: what `Solve` takes as its system.
+fn is_logical_system(e: &Expr) -> bool {
+  match e {
+    Expr::Comparison { .. } => true,
+    Expr::Identifier(t) => t == "True" || t == "False",
+    Expr::List(items) => items.iter().all(is_logical_system),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+      left,
+      right,
+    } => is_logical_system(left) && is_logical_system(right),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Not,
+      operand,
+    } => is_logical_system(operand),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Equal" | "Unequal" | "Less" | "Greater" | "LessEqual"
+      | "GreaterEqual" | "Inequality" | "Element" | "NotElement" | "ForAll"
+      | "Exists" => true,
+      "And" | "Or" | "Not" | "Xor" | "Nand" | "Nor" | "Implies"
+      | "Equivalent" => args.iter().all(is_logical_system),
+      _ => false,
+    },
+    _ => false,
+  }
 }

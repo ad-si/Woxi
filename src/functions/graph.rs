@@ -5919,20 +5919,33 @@ pub(crate) fn unique_source_vertex(graph: &Expr) -> Option<Expr> {
 /// indices of each edge in list order; the returned values follow that order.
 pub fn edge_betweenness_centrality(
   n: usize,
-  edge_pairs: &[(usize, usize)],
+  edge_pairs: &[(usize, usize, bool)],
 ) -> Vec<f64> {
+  betweenness(n, edge_pairs).1
+}
+
+/// Brandes' betweenness over the edges `(i, j, directed)`: for every vertex
+/// and every edge, the number of shortest paths between other vertex pairs
+/// through it (a directed edge is followed from `i` to `j` only). The
+/// vertex values of a graph without directed edges count each path from
+/// both ends, so they are halved.
+pub fn betweenness(
+  n: usize,
+  edge_pairs: &[(usize, usize, bool)],
+) -> (Vec<f64>, Vec<f64>) {
   use std::collections::{HashMap, VecDeque};
   let m = edge_pairs.len();
   let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
   let mut edge_idx: HashMap<(usize, usize), usize> = HashMap::new();
-  for (k, &(i, j)) in edge_pairs.iter().enumerate() {
+  for (k, &(i, j, directed)) in edge_pairs.iter().enumerate() {
     adj[i].push(j);
-    if i != j {
+    edge_idx.entry((i, j)).or_insert(k);
+    if !directed && i != j {
       adj[j].push(i);
+      edge_idx.entry((j, i)).or_insert(k);
     }
-    let key = if i <= j { (i, j) } else { (j, i) };
-    edge_idx.entry(key).or_insert(k);
   }
+  let mut vb = vec![0.0_f64; n];
   let mut eb = vec![0.0_f64; m];
   for s in 0..n {
     let mut dist = vec![-1i64; n];
@@ -5960,15 +5973,22 @@ pub fn edge_betweenness_centrality(
     while let Some(w) = stack.pop() {
       for &v in &pred[w] {
         let c = (sigma[v] / sigma[w]) * (1.0 + delta[w]);
-        let key = if v <= w { (v, w) } else { (w, v) };
-        if let Some(&k) = edge_idx.get(&key) {
+        if let Some(&k) = edge_idx.get(&(v, w)) {
           eb[k] += c;
         }
         delta[v] += c;
       }
+      if w != s {
+        vb[w] += delta[w];
+      }
     }
   }
-  eb
+  if !edge_pairs.iter().any(|&(_, _, directed)| directed) {
+    for b in &mut vb {
+      *b /= 2.0;
+    }
+  }
+  (vb, eb)
 }
 
 /// Solve the dense linear system `m x = b` by Gaussian elimination with partial
@@ -9799,9 +9819,39 @@ fn weighted_adjacency_graph_core(
   args: &[Expr],
   unevaluated: impl Fn(&[Expr]) -> Expr,
 ) -> Expr {
+  let is_matrix = |e: &Expr| {
+    matches!(e, Expr::List(rows)
+      if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_))))
+  };
+  let matsq = |position: usize| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WeightedAdjacencyGraph::matsq: Argument ",
+      &args[position - 1],
+      &format!(" at position {position} is not a nonempty square matrix."),
+    ));
+    unevaluated(args)
+  };
   let (vertices, matrix) = match args {
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
+    // A matrix followed by anything else is not this function's form.
+    [m, _] if is_matrix(m) => return unevaluated(args),
+    [_, m] if !matches!(m, Expr::List(_)) => return matsq(2),
+    [_, _] => {
+      // The vertex list is checked by a call that also names the default
+      // weight of a missing edge, then by the call as given.
+      let mut with_default = args.to_vec();
+      with_default.push(Expr::Identifier("Infinity".to_string()));
+      for call in [unevaluated(&with_default), unevaluated(args)] {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "WeightedAdjacencyGraph::list: List expected at position 1 in ",
+          &call,
+          ".",
+        ));
+      }
+      return unevaluated(args);
+    }
+    [_] => return matsq(1),
     _ => return unevaluated(args),
   };
   let n = matrix.len();
@@ -11238,6 +11288,55 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated());
   }
+  // A matrix that is no list is reported before the vertices.
+  let is_matrix = |e: &Expr| {
+    matches!(e, Expr::List(rows)
+      if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_))))
+  };
+  if let [_, m, ..] = args
+    && !is_matrix(m)
+    && !matches!(m, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "KirchhoffGraph::matsq: Argument ",
+      m,
+      " at position 2 is not a nonempty square matrix.",
+    ));
+    return Ok(unevaluated());
+  }
+  // Vertices that are no list: wolframscript deduplicates them first and
+  // then rejects them.
+  if let [v, m @ Expr::List(_), ..] = args
+    && !matches!(v, Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteDuplicates::normal: Nonatomic expression expected at position 1 in ",
+      &call1("DeleteDuplicates", v.clone()),
+      ".",
+    ));
+    let mut deduplicated = args.to_vec();
+    deduplicated[0] = call1("DeleteDuplicates", v.clone());
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "KirchhoffGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(m),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&crate::helpers::unevaluated(
+        "KirchhoffGraph",
+        &deduplicated,
+      )),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid Kirchhoff matrix.".to_string(),
+      ),
+    ]));
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "KirchhoffGraph::list: List expected at position 1 in ",
+      &unevaluated(),
+      ".",
+    ));
+    return Ok(unevaluated());
+  }
   // Optional leading vertex-name list, then the matrix, then options.
   let (names, matrix_expr, matrix_pos, extra) = match args {
     [Expr::List(v), m @ Expr::List(rows), rest @ ..]
@@ -11262,7 +11361,7 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::emit_message(&format!(
       "KirchhoffGraph::inv: The argument {} in {} is not a valid Kirchhoff matrix.",
       expr_to_output(matrix_expr),
-      expr_to_string(&call1("KirchhoffGraph", matrix_expr.clone()))
+      expr_to_string(&unevaluated())
     ));
     Ok(unevaluated())
   };
@@ -11526,26 +11625,22 @@ pub fn neighborhood_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let vkeys: Vec<String> = vertices.iter().map(expr_to_string).collect();
   let n = vkeys.len();
   let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+  // (tail, head, directed); a directed edge joins neighbors either way.
+  let mut links: Vec<(usize, usize, bool)> = Vec::new();
   for e in edge_exprs {
-    if let Expr::FunctionCall {
-      name: ename,
-      args: eargs,
-    } = e
-      && ename == "UndirectedEdge"
-      && eargs.len() == 2
-    {
-      let a = vkeys.iter().position(|k| *k == expr_to_string(&eargs[0]));
-      let b = vkeys.iter().position(|k| *k == expr_to_string(&eargs[1]));
-      match (a, b) {
-        (Some(a), Some(b)) if a != b => {
-          adj[a].push(b);
-          adj[b].push(a);
-        }
-        (Some(_), Some(_)) => {}
-        _ => return Ok(unevaluated()),
-      }
-    } else {
+    let Some((u, v, directed)) = edge_endpoints(e) else {
       return Ok(unevaluated());
+    };
+    let a = vkeys.iter().position(|k| *k == expr_to_string(&u));
+    let b = vkeys.iter().position(|k| *k == expr_to_string(&v));
+    match (a, b) {
+      (Some(a), Some(b)) if a != b => {
+        adj[a].push(b);
+        adj[b].push(a);
+        links.push((a, b, directed));
+      }
+      (Some(_), Some(_)) => {}
+      _ => return Ok(unevaluated()),
     }
   }
   for nb in &mut adj {
@@ -11598,41 +11693,76 @@ pub fn neighborhood_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     order.extend(rest);
   }
 
-  // Edges: per-center incident edges first, then the rest sorted
-  let mut emitted: std::collections::BTreeSet<(usize, usize)> =
+  // Edges: per-center incident edges first (by the other end), then the
+  // rest sorted. An undirected edge is written from the center (or its
+  // lower end); a directed one keeps its direction.
+  let mut emitted: std::collections::BTreeSet<(usize, usize, bool)> =
     std::collections::BTreeSet::new();
   let mut edges: Vec<Expr> = Vec::new();
-  let mk_edge = |a: usize, b: usize| {
-    call(
-      "UndirectedEdge",
-      vec![vertices[a].clone(), vertices[b].clone()],
-    )
+  let mut emit = |a: usize, b: usize, directed: bool, edges: &mut Vec<Expr>| {
+    let key = if directed {
+      (a, b, true)
+    } else {
+      (a.min(b), a.max(b), false)
+    };
+    if emitted.insert(key) {
+      let head = if directed {
+        "DirectedEdge"
+      } else {
+        "UndirectedEdge"
+      };
+      edges.push(call(head, vec![vertices[a].clone(), vertices[b].clone()]));
+    }
   };
-  for &c in &centers {
-    for &w in &adj[c] {
-      if kept[w] {
-        let key = (c.min(w), c.max(w));
-        if emitted.insert(key) {
-          edges.push(mk_edge(c, w));
+  // In a graph with directed edges, wolframscript goes through the kept
+  // vertices in the graph's own order instead of the centers.
+  let directed_graph = links.iter().any(|&(_, _, directed)| directed);
+  let walk: Vec<usize> = if directed_graph {
+    (0..n).filter(|&v| kept[v]).collect()
+  } else {
+    centers.clone()
+  };
+  for &c in &walk {
+    let mut incident: Vec<(usize, usize, usize, bool)> = links
+      .iter()
+      .filter_map(|&(a, b, directed)| {
+        let other = if a == c {
+          b
+        } else if b == c {
+          a
+        } else {
+          return None;
+        };
+        if !kept[other] {
+          return None;
         }
-      }
+        Some(if directed {
+          (other, a, b, true)
+        } else {
+          (other, c, other, false)
+        })
+      })
+      .collect();
+    incident.sort_by_key(|&(other, ..)| other);
+    for (_, a, b, directed) in incident {
+      emit(a, b, directed, &mut edges);
     }
   }
-  let mut rest_pairs: Vec<(usize, usize)> = Vec::new();
-  for u in 0..n {
-    if !kept[u] {
-      continue;
-    }
-    for &w in &adj[u] {
-      if u < w && kept[w] && !emitted.contains(&(u, w)) {
-        rest_pairs.push((u, w));
+  let mut rest: Vec<(usize, usize, usize, usize, bool)> = links
+    .iter()
+    .filter(|&&(a, b, _)| kept[a] && kept[b])
+    .map(|&(a, b, directed)| {
+      let (lo, hi) = (a.min(b), a.max(b));
+      if directed {
+        (lo, hi, a, b, true)
+      } else {
+        (lo, hi, lo, hi, false)
       }
-    }
-  }
-  rest_pairs.sort_unstable();
-  rest_pairs.dedup();
-  for (a, b) in rest_pairs {
-    edges.push(mk_edge(a, b));
+    })
+    .collect();
+  rest.sort_unstable();
+  for (_, _, a, b, directed) in rest {
+    emit(a, b, directed, &mut edges);
   }
 
   Ok(call(

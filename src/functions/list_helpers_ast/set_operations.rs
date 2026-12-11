@@ -977,7 +977,12 @@ pub fn commonest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       }
-      _ => {
+      other => {
+        crate::emit_message(&format!(
+          "Commonest::arg2: The second argument {} is expected to be a \
+           non-negative integer.",
+          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+        ));
         return Ok(unevaluated("Commonest", args));
       }
     }
@@ -1046,10 +1051,27 @@ pub fn commonest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn unique_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("UniqueElements", args);
 
-  // The sole subject is a list of lists.
+  // The sole subject is a list of lists; an atom in its place, or among
+  // its elements, is notnorm.
+  let notnorm = |atom: &Expr| {
+    crate::emit_message(&format!(
+      "UniqueElements::notnorm: Argument {} must be a nonatomic expression.",
+      crate::syntax::format_expr(atom, crate::syntax::ExprForm::Output)
+    ));
+    Ok(unevaluated())
+  };
   let Expr::List(lists) = &args[0] else {
+    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0]) {
+      return notnorm(&args[0]);
+    }
     return Ok(unevaluated());
   };
+  if let Some(atom) = lists
+    .iter()
+    .find(|l| crate::functions::list_helpers_ast::sorting::is_atomic_arg(l))
+  {
+    return notnorm(atom);
+  }
   let test = args.get(1);
 
   // Extract the elements and preserved head of each inner list. The inner
@@ -1151,6 +1173,19 @@ pub fn symmetric_difference_ast(
 
   if lists.is_empty() {
     return Ok(Expr::List(vec![].into()));
+  }
+  // Every argument (but a trailing option) must be an expression with
+  // elements.
+  if let Some(atom) = lists.iter().find(|l| {
+    !matches!(l, Expr::Rule { .. })
+      && crate::functions::list_helpers_ast::sorting::is_atomic_arg(l)
+  }) {
+    crate::emit_message(&format!(
+      "SymmetricDifference::notnorm: Argument {} must be a nonatomic \
+       expression.",
+      crate::syntax::format_expr(atom, crate::syntax::ExprForm::Output)
+    ));
+    return Ok(unevaluated("SymmetricDifference", lists));
   }
 
   // Expressions with one common head other than List: work on their

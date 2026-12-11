@@ -464,6 +464,21 @@ pub fn thread_listable(
             MessagePiece::Expr(&call),
             MessagePiece::Text(" cannot be combined.".into()),
           ]));
+          // An Orderless head still sorts the arguments it keeps.
+          if is_builtin_orderless(name)
+            || crate::func_attrs_contains(
+              name,
+              crate::evaluator::attributes::Attributes::Orderless,
+            )
+          {
+            return Ok(Some(Expr::FunctionCall {
+              name: name.to_string(),
+              args: crate::evaluator::dispatch::evaluate_functions::orderless_sorted(
+                args,
+              )
+              .into(),
+            }));
+          }
           return Ok(Some(call));
         }
         _ => {}

@@ -17,6 +17,9 @@ fn eval(e: &Expr) -> Result<Expr, InterpreterError> {
 
 /// The numeric value of an angle argument, when it has one.
 fn angle_value(e: &Expr) -> Option<f64> {
+  if matches!(e, Expr::List(_)) {
+    return None;
+  }
   let v = try_eval_to_f64(e)?;
   v.is_finite().then_some(v)
 }
@@ -24,6 +27,9 @@ fn angle_value(e: &Expr) -> Option<f64> {
 /// A numeric side must be positive; a non-numeric side passes through
 /// (wolframscript computes `SASTriangle[x, Pi/2, 4]` symbolically).
 fn side_ok(e: &Expr) -> bool {
+  if matches!(e, Expr::List(_)) {
+    return false;
+  }
   match try_eval_to_f64(e) {
     Some(v) => v.is_finite() && v > 0.0,
     None => true,
@@ -140,9 +146,10 @@ fn emit_asm(head: &str, a1: &Expr, a2: &Expr) {
 }
 
 /// A symbolic (non-numeric) angle expression that can still plausibly
-/// denote a scalar angle — strings and lists echo unevaluated instead.
+/// denote a scalar angle: anything but a list (a string stands for itself,
+/// as a symbol does).
 fn symbolic_angle_ok(e: &Expr) -> bool {
-  !matches!(e, Expr::String(_) | Expr::List(_))
+  !matches!(e, Expr::List(_))
 }
 
 /// Vertices {{0,0}, {c,0}, {cx,cy}} as an evaluated Triangle expression.
@@ -172,28 +179,45 @@ fn two_angle_triangle(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated(head, args));
-  // Numeric angles must be positive with a sum below Pi; symbolic angles
-  // evaluate symbolically (wolframscript computes `AASTriangle[a, Pi/3, 1]`
-  // via its trig canonicalization).
+  // Numeric angles must lie strictly between 0 and Pi with a sum below Pi;
+  // symbolic angles evaluate symbolically (wolframscript computes
+  // `AASTriangle[a, Pi/3, 1]` via its trig canonicalization).
   let (va, vb) = (angle_value(alpha), angle_value(beta));
-  if va.is_some_and(|v| v <= 0.0)
-    || vb.is_some_and(|v| v <= 0.0)
-    || (va.is_none() && !symbolic_angle_ok(alpha))
-    || (vb.is_none() && !symbolic_angle_ok(beta))
-    || !side_ok(side)
+  let angle_ok = |e: &Expr, v: Option<f64>| match v {
+    // An angle of Pi or more is only caught by the sum (asm): with a
+    // symbolic partner wolframscript computes the closed form anyway.
+    Some(v) => v > 0.0,
+    None => symbolic_angle_ok(e),
+  };
+  // Each bad argument is reported in the order written: npa for an angle,
+  // nps for the side.
+  let mut bad = false;
+  for arg in args {
+    // AASTriangle's side, last, is reported as an angle too.
+    let (tag, what, ok) = if std::ptr::eq(arg, side) && side_is_included {
+      ("nps", "The triangle side", side_ok(side))
+    } else if std::ptr::eq(arg, side) {
+      ("npa", "The angle", side_ok(side))
+    } else {
+      let v = if std::ptr::eq(arg, alpha) { va } else { vb };
+      ("npa", "The angle", angle_ok(arg, v))
+    };
+    if !ok {
+      bad = true;
+      let bound = if tag == "nps" { "" } else { " less than Pi" };
+      crate::emit_message(&format!(
+        "{head}::{tag}: {what} {} should be a positive number{bound}.",
+        expr_to_output(arg)
+      ));
+    }
+  }
+  if let (Some(va), Some(vb)) = (va, vb)
+    && va + vb >= std::f64::consts::PI
   {
+    emit_asm(head, alpha, beta);
     return unevaluated();
   }
-  if let (Some(va), Some(vb)) = (va, vb) {
-    if va + vb >= std::f64::consts::PI {
-      emit_asm(head, alpha, beta);
-      return unevaluated();
-    }
-  } else if va.is_none() && vb.is_none() {
-    // Fully symbolic angles are fine (wolframscript emits the general
-    // Csc/Cot closed form), but a numeric angle of Pi or more with a
-    // symbolic partner can never make a valid triangle.
-  } else if va.or(vb).is_some_and(|v| v >= std::f64::consts::PI) {
+  if bad {
     return unevaluated();
   }
   // γ = Pi - α - β; law of sines for the remaining sides, written with the
@@ -239,6 +263,69 @@ fn two_angle_triangle(
 }
 
 /// AASTriangle[α, β, a] — angles α, β and the side a opposite α.
+/// SSSTriangle[a, b, c]: A at the origin, B at `(c, 0)`, and C at
+/// `((b² + c² − a²)/(2c), 2·Area/c)` with Heron's area. A side that is not
+/// positive is reported (nps), and so is each side that is not less than
+/// the sum of the other two (tri, checked from the last side back).
+pub fn sss_triangle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() != 3 {
+    return Ok(unevaluated("SSSTriangle", args));
+  }
+  let (a, b, c) = (&args[0], &args[1], &args[2]);
+  let mut bad = false;
+  for side in args {
+    if !side_ok(side) {
+      bad = true;
+      crate::emit_message(&format!(
+        "SSSTriangle::nps: The triangle side {} should be a positive number.",
+        expr_to_output(side)
+      ));
+    }
+  }
+  let values: Vec<Option<f64>> = args
+    .iter()
+    .map(|e| {
+      if matches!(e, Expr::List(_)) {
+        None
+      } else {
+        try_eval_to_f64(e).filter(|v| v.is_finite())
+      }
+    })
+    .collect();
+  if let [Some(va), Some(vb), Some(vc)] = values[..] {
+    for (side, v, p, vp, q, vq) in [
+      (c, vc, a, va, b, vb),
+      (b, vb, c, vc, a, va),
+      (a, va, b, vb, c, vc),
+    ] {
+      if v >= vp + vq {
+        bad = true;
+        crate::emit_message(&format!(
+          "SSSTriangle::tri: The triangle side {} should be less than the \
+           sum of sides {} and {}.",
+          expr_to_output(side),
+          expr_to_output(p),
+          expr_to_output(q)
+        ));
+      }
+    }
+  }
+  if bad {
+    return Ok(unevaluated("SSSTriangle", args));
+  }
+  let sq = |e: &Expr| pow(e.clone(), Expr::Integer(2));
+  let inv_2c = pow(times(vec![Expr::Integer(2), c.clone()]), Expr::Integer(-1));
+  let cx = times(vec![plus(vec![neg(sq(a)), sq(b), sq(c)]), inv_2c.clone()]);
+  let heron = times(vec![
+    plus(vec![a.clone(), b.clone(), neg(c.clone())]),
+    plus(vec![a.clone(), neg(b.clone()), c.clone()]),
+    plus(vec![neg(a.clone()), b.clone(), c.clone()]),
+    plus(vec![a.clone(), b.clone(), c.clone()]),
+  ]);
+  let cy = times(vec![call1("Sqrt", heron), inv_2c]);
+  triangle(c, &cx, &cy)
+}
+
 pub fn aas_triangle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("AASTriangle", args));
