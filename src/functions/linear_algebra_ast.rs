@@ -11362,10 +11362,17 @@ fn fit_parameter_bounds(
 /// Finds parameter values that minimize the sum of squared residuals.
 /// Returns {param1 -> val1, param2 -> val2, ...}.
 pub fn find_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The arity table checks the count.
   if args.len() < 4 {
-    return Err(InterpreterError::EvaluationError(
-      "FindFit expects at least 4 arguments: data, model, params, var".into(),
+    return Ok(unevaluated("FindFit", args));
+  }
+  if !matches!(args[0], Expr::List(_)) {
+    crate::emit_message(&format!(
+      "FindFit::fitd: The first argument {} in FindFit is not a list or a \
+       rectangular array.",
+      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
     ));
+    return Ok(unevaluated("FindFit", args));
   }
   let (model, constraints) = split_fit_model_spec(&args[1]);
   // `NormFunction -> f` replaces the sum of squares by `f` of the residual
@@ -13911,6 +13918,10 @@ pub fn nonlinear_model_fit_ast(
   // No data points: nothing to fit, the call stays as it is
   // (wolframscript-verified).
   if matches!(data, Expr::List(items) if items.is_empty()) {
+    return uneval();
+  }
+  // Data that is no list leaves it unevaluated too, without a message.
+  if !matches!(data, Expr::List(_)) {
     return uneval();
   }
   // A constrained model is written `{model, cons…}`; the fitted function

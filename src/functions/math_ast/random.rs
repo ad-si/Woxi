@@ -71,6 +71,34 @@ pub fn random_integer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return random_variate_ast(args);
   }
 
+  // `{}` is the default range {0, 1}; any other range that is not one or
+  // two integers is reported and leaves the call unevaluated.
+  let normalized;
+  let args = match args.first() {
+    Some(Expr::List(items)) if items.is_empty() => {
+      let mut a = args.to_vec();
+      a[0] = Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into());
+      normalized = a;
+      &normalized[..]
+    }
+    _ => args,
+  };
+  if let Some(spec) = args.first() {
+    let is_int = |e: &Expr| matches!(e, Expr::Integer(_) | Expr::BigInteger(_));
+    let valid = match spec {
+      Expr::List(items) => items.len() <= 2 && items.iter().all(is_int),
+      other => is_int(other),
+    };
+    if !valid {
+      emit_range_message(
+        "RandomInteger",
+        spec,
+        "discrete uniform distribution range are not integers",
+      );
+      return Ok(unevaluated("RandomInteger", args));
+    }
+  }
+
   if let Some(result) = random_big_integer(args) {
     return result;
   }
@@ -574,11 +602,66 @@ fn distribution_vector_draw(dist: &Expr, n: i128) -> Option<Expr> {
 /// RandomComplex[] or RandomComplex[max] or RandomComplex[{min, max}]
 /// or RandomComplex[range, dims]. Real and imaginary parts are drawn
 /// uniformly from the specified rectangle.
+/// `head::parb` for a range list of more than two bounds, else
+/// `head::unifr` with the reason `what`.
+fn emit_range_message(head: &str, spec: &Expr, what: &str) {
+  let shown = crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output);
+  if matches!(spec, Expr::List(items) if items.len() > 2) {
+    crate::emit_message(&format!(
+      "{head}::parb: {shown} should have between 0 and 2 parameters."
+    ));
+  } else {
+    crate::emit_message(&format!(
+      "{head}::unifr: The endpoints specified by {shown} for the endpoints \
+       of the {what}."
+    ));
+  }
+}
+
 pub fn random_complex_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &*integral_dims(args);
   use rand::RngExt;
   // Options (WorkingPrecision) follow the range and dimensions.
-  let (args, working_precision) = split_random_options(args);
+  let original = args;
+  let (mut args, working_precision) = split_random_options(args);
+  let original_spec = args.first().cloned();
+  // `{}` is the default range {0, 1 + I} and `{zmax}` is `{0, zmax}`; any
+  // other range that is not one or two complex numbers is reported.
+  if let Some(Expr::List(items)) = args.first() {
+    match items.len() {
+      0 => {
+        args[0] = Expr::List(
+          vec![
+            Expr::Integer(0),
+            call("Complex", vec![Expr::Integer(1), Expr::Integer(1)]),
+          ]
+          .into(),
+        );
+      }
+      1 => {
+        args[0] = Expr::List(vec![Expr::Integer(0), items[0].clone()].into());
+      }
+      _ => {}
+    }
+  }
+  if let Some(spec) = args.first() {
+    let is_complex = |e: &Expr| {
+      crate::functions::list_helpers_ast::expr_to_complex_parts(e).is_some()
+        || crate::functions::math_ast::try_eval_to_f64(e).is_some()
+    };
+    let valid = match spec {
+      Expr::List(items) => items.len() == 2 && items.iter().all(is_complex),
+      other => is_complex(other),
+    };
+    if !valid {
+      emit_range_message(
+        "RandomComplex",
+        original_spec.as_ref().unwrap_or(spec),
+        "uniform distribution range are not complex valued",
+      );
+      return Ok(unevaluated("RandomComplex", original));
+    }
+  }
   let args = args.as_slice();
   if let Some(p) = working_precision
     .as_ref()
@@ -1163,27 +1246,94 @@ pub fn random_time_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// optionally followed by a range argument. This is the legacy wrapper
 /// around RandomReal / RandomInteger / RandomComplex.
 pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::syntax::{ExprForm, format_expr};
   // Random[] → RandomReal[]
   if args.is_empty() {
     return random_real_ast(&[]);
   }
+  let held = || unevaluated("Random", args);
 
-  // The first argument is the type; the rest (optional) is the range.
+  // The first argument is the type, the second the range and the third
+  // the precision of a real or complex number.
   let kind = match &args[0] {
-    Expr::Identifier(s) => s.as_str(),
-    _ => {
-      // Random[foo] where foo isn't a type symbol — treat foo as a max arg
-      // to RandomReal for compatibility.
-      return random_real_ast(args);
+    Expr::Identifier(s)
+      if matches!(s.as_str(), "Real" | "Integer" | "Complex") =>
+    {
+      s.as_str()
+    }
+    other => {
+      crate::emit_message(&format!(
+        "Random::randt: Type specification {} in {} should be Real, \
+         Integer or Complex.",
+        format_expr(other, ExprForm::Output),
+        format_expr(&held(), ExprForm::Output)
+      ));
+      return Ok(held());
     }
   };
-  let rest: Vec<Expr> = args.iter().skip(1).cloned().collect();
-
-  match kind {
-    "Real" => random_real_ast(&rest),
-    "Integer" => random_integer_ast(&rest),
-    "Complex" => random_complex_ast(&rest),
-    _ => Ok(unevaluated("Random", args)),
+  // A range must be a number or a pair of numbers.
+  if let Some(range) = args.get(1) {
+    let number = |e: &Expr| {
+      crate::functions::list_helpers_ast::expr_to_complex_parts(e).is_some()
+        || try_eval_to_f64(e).is_some()
+    };
+    let valid = match range {
+      Expr::List(items) => items.len() == 2 && items.iter().all(number),
+      other => number(other),
+    };
+    if !valid {
+      crate::emit_message(&format!(
+        "Random::randn: Range specification {} in {} is not a valid number \
+         or pair of numbers.",
+        format_expr(range, ExprForm::Output),
+        format_expr(&held(), ExprForm::Output)
+      ));
+      return Ok(held());
+    }
+  }
+  let range: Vec<Expr> = args.get(1).cloned().into_iter().collect();
+  match (kind, args.get(2)) {
+    ("Real", None) => random_real_ast(&range),
+    ("Integer", None) => random_integer_ast(&range),
+    (_, None) => random_complex_ast(&range),
+    // An integer has no precision.
+    ("Integer", Some(_)) => Ok(held()),
+    (_, Some(precision)) => {
+      if try_eval_to_f64(precision).is_none() {
+        crate::emit_message(&format!(
+          "Random::precbd: Requested precision {} is not a machine-sized real \
+           number between $MinPrecision and $MaxPrecision.",
+          format_expr(precision, ExprForm::Output)
+        ));
+        return Ok(held());
+      }
+      // Without a range the default one applies.
+      let range = args.get(1).cloned().unwrap_or_else(|| {
+        if kind == "Real" {
+          Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into())
+        } else {
+          Expr::List(
+            vec![
+              Expr::Integer(0),
+              call("Complex", vec![Expr::Integer(1), Expr::Integer(1)]),
+            ]
+            .into(),
+          )
+        }
+      });
+      let opts = [
+        range,
+        crate::functions::rule_expr(
+          id_expr("WorkingPrecision"),
+          precision.clone(),
+        ),
+      ];
+      if kind == "Real" {
+        random_real_ast(&opts)
+      } else {
+        random_complex_ast(&opts)
+      }
+    }
   }
 }
 

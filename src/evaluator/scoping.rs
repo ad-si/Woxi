@@ -277,11 +277,10 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// AST-based Block implementation - dynamic scoping (like Module but without unique symbols).
 /// Block[{x = 1, y}, body] - variables are localized but use their original names.
 pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(format!(
-      "Block expects 2 arguments; {} given",
-      args.len()
-    )));
+  if let Some(result) =
+    crate::evaluator::dispatch::arg_count::check_arg_count("Block", args)
+  {
+    return result;
   }
 
   let vars_expr = &args[0];
@@ -990,11 +989,10 @@ fn collect_alternatives(expr: &Expr) -> Vec<Expr> {
 /// AST-based Assuming: Assuming[assum, body]
 /// Evaluates body with $Assumptions set to assum.
 pub fn assuming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(format!(
-      "Assuming expects 2 arguments; {} given",
-      args.len()
-    )));
+  if let Some(result) =
+    crate::evaluator::dispatch::arg_count::check_arg_count("Assuming", args)
+  {
+    return result;
   }
 
   let assumption = evaluate_expr_to_expr(&args[0])?;
