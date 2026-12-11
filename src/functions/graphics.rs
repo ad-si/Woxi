@@ -76097,6 +76097,49 @@ fn parse_manipulate_control(
     }
     return parse_manipulate_control(&Expr::List(restated.into()), siblings);
   }
+  // A choice widget — `SetterBar[Dynamic[v, setter], {4, 5, 6}]&`,
+  // `PopupMenu[Dynamic[v], Range[3]]&`, … — likewise picks one of the
+  // values the plain `{{v, init, label}, choices, ControlType -> head}`
+  // spec offers, so restate it that way; the builder's setter runs as the
+  // restated control's `TrackingFunction`.
+  if let Some(Expr::FunctionCall {
+    name: built_name,
+    args: built_args,
+  }) = built_widget
+    && matches!(
+      built_name.as_str(),
+      "SetterBar"
+        | "RadioButtonBar"
+        | "PopupMenu"
+        | "TogglerBar"
+        | "CheckboxBar"
+    )
+    && built_args.len() >= 2
+    && matches!(
+      &built_args[0],
+      Expr::FunctionCall { name: d, args: da }
+        if d == "Dynamic"
+          && matches!(da.as_slice(), [Expr::Identifier(v), ..] if *v == name)
+          && da.len() <= 2
+    )
+    && !matches!(&built_args[1], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  {
+    let mut restated = vec![items[0].clone(), built_args[1].clone()];
+    restated.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("ControlType".to_string())),
+      replacement: Box::new(Expr::Identifier(built_name.clone())),
+    });
+    restated.extend(built_args[2..].iter().cloned());
+    if let Some(code) = &tracking
+      && let Ok(f) = crate::syntax::string_to_expr(code)
+    {
+      restated.push(Expr::Rule {
+        pattern: Box::new(Expr::Identifier("TrackingFunction".to_string())),
+        replacement: Box::new(f),
+      });
+    }
+    return parse_manipulate_control(&Expr::List(restated.into()), siblings);
+  }
   if let Some(Expr::FunctionCall {
     name: built_name,
     args: built_args,

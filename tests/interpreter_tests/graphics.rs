@@ -82249,6 +82249,27 @@ mod graphics3d_inset_scene {
     );
     assert!(svg.contains("<polygon"), "{svg}");
   }
+
+  /// The inner scene is drawn as its own picture — at its own size, with
+  /// its own camera — centered on the anchor point, not merged into the
+  /// outer scene. Regression: its primitives were drawn with the outer
+  /// camera, so the scene came out at the wrong size.
+  #[test]
+  fn inner_scene_is_an_inset_picture_of_its_own_size() {
+    let svg = export_svg(
+      "Graphics3D[{Text[Graphics3D[{Sphere[{0, 0, 1}, 0.8]}, Boxed -> False, \
+       ImageSize -> {120, 90}], Scaled[{1/2, 1/2, 1/2}]]}, \
+       PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}, Boxed -> False, \
+       ImageSize -> 300]",
+    );
+    let nested = svg
+      .match_indices("<svg ")
+      .nth(1)
+      .map(|(i, _)| &svg[i..])
+      .expect("the inner scene is a nested picture");
+    assert!(nested.contains("width=\"120\" height=\"90\""), "{svg}");
+    assert!(nested.contains("<polygon"), "{svg}");
+  }
 }
 
 mod smooth_histogram {

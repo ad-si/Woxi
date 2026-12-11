@@ -1862,6 +1862,31 @@ mod filter_rules {
       "{}"
     );
   }
+
+  /// `Except[keys]` keeps the rules whose names are not among `keys`.
+  /// Regression: `Except[{name}]` kept every rule.
+  #[test]
+  fn except_key_list() {
+    assert_eq!(
+      interpret("FilterRules[{x -> 1, y -> 2, z :> 3}, Except[{x, z}]]")
+        .unwrap(),
+      "{y -> 2}"
+    );
+  }
+
+  #[test]
+  fn except_single_key_and_pattern() {
+    assert_eq!(
+      interpret(
+        "{FilterRules[{x -> 1, y -> 2}, Except[x]], \
+         FilterRules[{x -> 1, y -> 2}, Except[x | y]], \
+         FilterRules[{x -> 1, \"y\" -> 2}, Except[{\"x\", y}]], \
+         FilterRules[{x -> 1, y -> 2}, Except[{x -> 0}]]}"
+      )
+      .unwrap(),
+      "{{y -> 2}, {}, {}, {y -> 2}}"
+    );
+  }
 }
 
 mod exists {

@@ -13816,22 +13816,29 @@ fn push_text3d_label(
   });
 }
 
-/// The primitives of a `Graphics3D` used as the content of a `Text`/`Inset`
-/// in another 3D scene, whether it is still the held call or the evaluated
-/// picture remembering its source.
-fn inset_graphics3d_content(expr: &Expr) -> Option<&Expr> {
-  let call = match expr {
-    Expr::Graphics {
-      is_3d: true,
-      structure: Some(structure),
-      ..
-    } => structure.as_ref(),
-    other => other,
-  };
-  match call {
-    Expr::FunctionCall { name, args } if name == "Graphics3D" => args.first(),
-    _ => None,
+/// Whether `expr` is a `Graphics3D` used as the content of a `Text`/`Inset`
+/// in another 3D scene, either still the held call or the evaluated picture.
+fn is_inset_graphics3d(expr: &Expr) -> bool {
+  match expr {
+    Expr::Graphics { is_3d, .. } => *is_3d,
+    Expr::FunctionCall { name, .. } => name == "Graphics3D",
+    _ => false,
   }
+}
+
+/// The picture of a `Graphics3D` used as the content of a `Text`/`Inset` in
+/// another 3D scene, rendered on its own, with its natural width and height.
+fn inset_graphics3d_picture(expr: &Expr) -> Option<(String, f64, f64)> {
+  let picture = match expr {
+    Expr::Graphics { .. } => expr.clone(),
+    other => evaluate_expr_to_expr(other).ok()?,
+  };
+  let svg = crate::evaluator::expr_to_svg(&picture);
+  if !svg.starts_with("<svg") {
+    return None;
+  }
+  let dims = crate::functions::graphics::parse_svg_dimensions(&svg)?;
+  Some((svg, dims.nat_w, dims.nat_h))
 }
 
 /// The picture of a 2D `Graphics` used as the content of an `Inset` in a
@@ -14468,16 +14475,33 @@ fn collect_3d_primitives_styled(
         // labels a point of the scene. The label is typeset by the same
         // helper the 2D pictures and plot labels use, so `Subscript[N, B]`
         // reads the same wherever it is written.
-        // `Text[Graphics3D[…], Scaled[{½, ½, ½}]]` is the front end's way of
-        // overlaying a second scene (with its own camera options) on the
-        // first. The inner scene's primitives share the outer coordinates,
-        // so they are drawn as part of this scene.
+        // `Text[Graphics3D[…], Scaled[{½, ½, ½}]]` overlays a second scene
+        // on the first. Like any other inset picture it is drawn at its own
+        // size, with its own camera, lighting and padding, centered on the
+        // point it is anchored at — not merged into the outer scene.
         "Text" | "Inset"
-          if args.len() >= 2
-            && inset_graphics3d_content(&args[0]).is_some() =>
+          if args.len() >= 2 && is_inset_graphics3d(&args[0]) =>
         {
-          if let Some(content) = inset_graphics3d_content(&args[0]) {
-            collect_3d_primitives(content, style, prims);
+          if let Some(pos) = parse_point3d(&args[1])
+            && let Some(picture) = inset_graphics3d_picture(&args[0])
+          {
+            let offset = args
+              .get(2)
+              .filter(|_| name == "Text")
+              .and_then(parse_text3d_offset)
+              .unwrap_or((0.0, 0.0));
+            prims.push(Primitive3D::Text3D {
+              label: String::new(),
+              pos,
+              offset,
+              font_size: 12.0,
+              width_chars: 0,
+              picture: Some(picture),
+              bold: false,
+              italic: false,
+              panel: TextPanel3D::default(),
+              style: style.clone(),
+            });
           }
         }
         // A list of points as the position (`Text[expr, {p1, p2, …}]`)
