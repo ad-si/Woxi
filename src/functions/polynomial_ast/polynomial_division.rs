@@ -7,7 +7,7 @@ use crate::evaluator::expr_equal;
 /// call, whose options may come as rules or lists of rules. Any other
 /// option is `head::optx`, and the call (`Err`) stays unevaluated, as does
 /// one with other than three positional arguments.
-fn split_modulus(
+pub(crate) fn split_modulus(
   head: &str,
   args: &[Expr],
 ) -> Result<(Vec<Expr>, Option<i128>), Expr> {

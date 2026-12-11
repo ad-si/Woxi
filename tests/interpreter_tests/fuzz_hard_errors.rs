@@ -1722,4 +1722,83 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn polynomial_extended_gcd_options() {
+    check(
+      "PolynomialExtendedGCD[{1,2}, x, y, Method->Foo]",
+      "PolynomialExtendedGCD[{1, 2}, x, y, Method -> Foo]",
+      &[
+        "PolynomialExtendedGCD::method: The value of the option Method -> Foo should be Automatic, GroebnerBasis, Subresultants or \"Euclidean\".",
+      ],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Modulus->3]",
+      "{1 + x, {0, 1}}",
+      &[],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Method->\"Euclidean\"]",
+      "{1 + x, {0, 1}}",
+      &[],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Method->{Foo}]",
+      "PolynomialExtendedGCD[-1 + x^2, 1 + x, x, Method -> {Foo}]",
+      &[
+        "PolynomialExtendedGCD::method: The value of the option Method -> {Foo} should be Automatic, GroebnerBasis, Subresultants or \"Euclidean\".",
+      ],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Foo->1]",
+      "PolynomialExtendedGCD[-1 + x^2, 1 + x, x, Foo -> 1]",
+      &[
+        "                                                                               2\nPolynomialExtendedGCD::optx: Unknown option Foo in PolynomialExtendedGCD[-1 + x , 1 + x, x, Foo -> 1].",
+      ],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, {Method->Subresultants, Modulus->3}]",
+      "{1 + x, {0, 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn plot3d_family_argument_counts() {
+    check(
+      "DiscretePlot3D[x, {Foo->1, Bar->2}]",
+      "DiscretePlot3D[x, {Foo -> 1, Bar -> 2}]",
+      &[
+        "DiscretePlot3D::argr: DiscretePlot3D called with 1 argument; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "DiscretePlot3D[x, {y}]",
+      "DiscretePlot3D[x, {y}]",
+      &[
+        "DiscretePlot3D::argrx: DiscretePlot3D called with 2 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[x, Foo->1]",
+      "RevolutionPlot3D[x, Foo -> 1]",
+      &[
+        "RevolutionPlot3D::argtu: RevolutionPlot3D called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[{1,2,3}, Foo->1]",
+      "RevolutionPlot3D[{1, 2, 3}, Foo -> 1]",
+      &[
+        "RevolutionPlot3D::argtu: RevolutionPlot3D called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[x, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "RevolutionPlot3D[x, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      &[
+        "RevolutionPlot3D::nonopt: Options expected (instead of {z, 0, 1}) beyond position 3 in RevolutionPlot3D[x, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
 }
