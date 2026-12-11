@@ -1809,8 +1809,9 @@ pub(crate) fn expr_to_label(e: &Expr) -> Option<String> {
     // The bare symbol `None` always means "no label" for a label option
     // (`AxesLabel`, `FrameLabel`, `ChartLabels`, `PlotLegends`, …) — never
     // the literal text "None". A quoted `"None"` still goes through the
-    // `Expr::String` arm above and prints as-is.
-    Expr::Identifier(s) if s == "None" => None,
+    // `Expr::String` arm above and prints as-is. `Null` displays as nothing,
+    // so it labels nothing either (`FrameLabel -> {{Null, Null}, {x, y}}`).
+    Expr::Identifier(s) if s == "None" || s == "Null" => None,
     // A built-in constant symbol (`Infinity`) is set as its glyph (`∞`), the
     // same way the `Expr::Constant` arm below does.
     Expr::Identifier(s) => Some(
