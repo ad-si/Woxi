@@ -7585,6 +7585,8 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ),
         dy: 12.0,
         text: label.text.clone(),
+        color: label.color,
+        font_size: label.font_size,
       });
     }
     for (bi, &v) in group.iter().enumerate() {
@@ -7907,15 +7909,21 @@ pub fn pie_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let z_bot = -half_thickness;
 
   let n_rings = rows.len();
-  // Split `max_radius` between `n_rings` equal-width rings and
-  // `n_rings - 1` inter-ring gaps (normalized world units).
+  // `SectorOrigin -> {θ, r0}`: the slices start at angle `θ` (clockwise
+  // or counterclockwise) and leave a hole of radius `r0` in the middle,
+  // measured in units of the width of one ring (as in `PieChart`).
+  let (sector_origin, clockwise, hole) = parse_sector_origin(args);
+  let hole_radius = max_radius * hole / (hole + n_rings as f64);
+  // Split the rest of `max_radius` between `n_rings` equal-width rings
+  // and `n_rings - 1` inter-ring gaps (normalized world units).
   let ring_gap = if n_rings > 1 {
     0.015_f64.min(max_radius / n_rings as f64 * 0.25)
   } else {
     0.0
   };
-  let ring_width = (max_radius - (n_rings.saturating_sub(1)) as f64 * ring_gap)
-    / n_rings as f64;
+  let ring_width =
+    (max_radius - hole_radius - (n_rings.saturating_sub(1)) as f64 * ring_gap)
+      / n_rings as f64;
 
   // Wolfram's `ViewPoint -> {0, -2.4, 2}`.
   let camera = crate::functions::plot3d::Camera {
@@ -7947,7 +7955,7 @@ pub fn pie_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if total <= 0.0 {
       continue;
     }
-    let r_in = ring_idx as f64 * (ring_width + ring_gap);
+    let r_in = hole_radius + ring_idx as f64 * (ring_width + ring_gap);
     let r_out = r_in + ring_width;
 
     // Single-ring input sorts slices smallest-to-largest, matching the
@@ -7956,7 +7964,8 @@ pub fn pie_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // The slices go round in data order, as Wolfram draws them.
     let order: Vec<usize> = (0..row.len()).collect();
 
-    let mut start_angle = std::f64::consts::PI;
+    // The angle swept so far from the sector origin.
+    let mut start_angle = 0.0;
     // Restart the color cycle at each ring so every row uses the same
     // palette — the rings themselves carry the "dataset" distinction.
     for (slot_color_idx, &i) in order.iter().enumerate() {
@@ -7966,6 +7975,13 @@ pub fn pie_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         continue;
       }
       let end_angle = start_angle + sweep;
+      // The slice's world angles, going clockwise (by default, from nine
+      // o'clock) or counterclockwise from the sector origin.
+      let (world_start, world_end) = if clockwise {
+        (sector_origin - end_angle, sector_origin - start_angle)
+      } else {
+        (sector_origin + start_angle, sector_origin + end_angle)
+      };
 
       let base_color = slice_color(slot_color_idx);
       if ring_idx == 0 {
@@ -7977,22 +7993,21 @@ pub fn pie_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           labels.push(sector_label_3d(
             f64::midpoint(r_in, r_out),
-            std::f64::consts::TAU - f64::midpoint(start_angle, end_angle),
+            f64::midpoint(world_start, world_end),
             z_top,
-            &label.text,
+            label,
             &camera,
           ));
         }
       }
 
-      // Wolfram goes clockwise from nine o'clock.
       build_cylindrical_sector(
         r_in,
         r_out,
         z_bot,
         z_top,
-        std::f64::consts::TAU - end_angle,
-        std::f64::consts::TAU - start_angle,
+        world_start,
+        world_end,
         base_color,
         &camera,
         SEG_PER_TURN,
@@ -8032,7 +8047,7 @@ fn sector_label_3d(
   r: f64,
   angle: f64,
   z: f64,
-  text: &str,
+  label: &ChartLabel,
   camera: &crate::functions::plot3d::Camera,
 ) -> Label3D {
   Label3D {
@@ -8045,7 +8060,9 @@ fn sector_label_3d(
       camera,
     ),
     dy: 0.0,
-    text: text.to_string(),
+    text: label.text.clone(),
+    color: label.color,
+    font_size: label.font_size,
   }
 }
 
@@ -8142,9 +8159,14 @@ fn render_3d_triangles(
   let (_, _, _, label_fill, _) = crate::functions::plot::plot_theme();
   for label in labels {
     let (x, y) = to_svg(label.at.0, label.at.1);
+    let fill = label.color.map_or_else(
+      || label_fill.to_string(),
+      super::graphics::Color::to_svg_rgb,
+    );
+    let size = label.font_size.unwrap_or(12.0);
     svg.push_str(&format!(
       "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"central\" \
-       font-family=\"sans-serif\" font-size=\"12\" fill=\"{label_fill}\">{}</text>\n",
+       font-family=\"sans-serif\" font-size=\"{size}\" fill=\"{fill}\">{}</text>\n",
       y + label.dy,
       crate::functions::graphics::box_string_to_svg(&label.text)
     ));
@@ -8155,11 +8177,15 @@ fn render_3d_triangles(
 }
 
 /// A chart label of a 3-D chart: its text centered on the projected anchor
-/// point `at`, shifted down by `dy` pixels.
+/// point `at`, shifted down by `dy` pixels, in the color and size a
+/// `Style[label, color, size]` wrapper gives it (the theme's label color
+/// and 12pt otherwise).
 struct Label3D {
   at: (f64, f64),
   dy: f64,
   text: String,
+  color: Option<crate::functions::graphics::Color>,
+  font_size: Option<f64>,
 }
 
 /// Add a `ChartLegends` / `PlotLegends` column of swatches (entry `i`
@@ -9084,7 +9110,7 @@ pub fn sector_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             f64::midpoint(r_in, r_out),
             f64::midpoint(start_angle, end_angle),
             z_top,
-            &label.text,
+            label,
             &camera,
           ));
         }

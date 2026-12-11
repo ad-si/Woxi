@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `PieChart3D` honors `SectorOrigin`: `{θ, r0}` starts the slices at
+    angle `θ` (clockwise or counterclockwise) and leaves a hole of radius
+    `r0` in the middle, turning the pie into a ring. Its chart labels keep
+    the color and size of a `Style[label, color, size]` wrapper instead of
+    always being drawn in the default gray at 12pt.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
