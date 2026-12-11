@@ -3932,6 +3932,10 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return unevaluated();
     }
   };
+  // A symbol or number in place of the distribution has no CDF to read.
+  if !matches!(dist, Expr::List(_)) && !names_distribution(dist) {
+    return unevaluated();
+  }
 
   // Empirical (data-list) distribution:
   //   Probability[event, x \[Distributed] {d1, …, dn}]
@@ -5137,27 +5141,76 @@ fn n_probability_by_integration(
   })
 }
 
-/// Numerical wrapper for `Expectation` — returns `N[Expectation[…]]`.
-pub fn n_expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+/// Whether `d`, the right side of `x \[Distributed] d`, names a
+/// distribution or a random process (rather than a symbol or a number,
+/// which leave the call unevaluated).
+fn names_distribution(d: &Expr) -> bool {
+  matches!(d, Expr::FunctionCall { name, .. }
+    if name.ends_with("Distribution") || name.ends_with("Process"))
+}
+
+/// The argument checks `Probability`, `Expectation`, `NProbability` and
+/// `NExpectation` share: an argument after the second that is no option is
+/// `nonopt` (and for `NExpectation` also `input`), and a second argument
+/// that is no specification of random variables is `input`. Returns the
+/// call to leave unevaluated, or `None` when the arguments are well formed.
+pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let held = unevaluated(head, args);
+  let is_option = |e: &Expr| match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::List(items) => items
+      .iter()
+      .all(|i| matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. })),
+    _ => false,
+  };
+  let input = || crate::emit_message(&format!("{head}::input: Invalid input."));
+  if let Some(culprit) = args[2..].iter().find(|a| !is_option(a)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T(format!("{head}::nonopt: Options expected (instead of ")),
+      E(culprit),
+      T(") beyond position 2 in ".into()),
+      E(&held),
+      T(". An option must be a rule or a list of rules.".into()),
+    ]));
+    if head == "NExpectation" {
+      input();
+    }
+    return Some(held);
+  }
   // The second argument names the random variables and their
-  // distributions: anything else is invalid input.
-  fn distributed(e: &Expr) -> bool {
+  // distributions, possibly conditioned or joined with `&&`. The numeric
+  // forms need an actual distribution (NProbability also takes a data
+  // list).
+  fn spec(e: &Expr, head: &str) -> bool {
     match e {
-      Expr::List(items) => !items.is_empty() && items.iter().all(distributed),
+      Expr::List(items) => {
+        !items.is_empty() && items.iter().all(|i| spec(i, head))
+      }
       Expr::FunctionCall { name, args } => match name.as_str() {
-        "Distributed" if args.len() == 2 => matches!(&args[1],
-          Expr::FunctionCall { name, .. }
-            if name.ends_with("Distribution") || name.ends_with("Process")),
-        "Conditioned" => args.len() == 2 && distributed(&args[1]),
+        "Distributed" if args.len() == 2 => match head {
+          "NProbability" => {
+            names_distribution(&args[1]) || matches!(&args[1], Expr::List(_))
+          }
+          "NExpectation" => names_distribution(&args[1]),
+          _ => true,
+        },
+        "Conditioned" => args.len() == 2 && spec(&args[1], head),
+        "And" => args.iter().all(|a| spec(a, head)),
         _ => false,
       },
       _ => false,
     }
   }
-  if args.len() == 2 && !distributed(&args[1]) {
-    crate::emit_message("NExpectation::input: Invalid input.");
-    return Ok(unevaluated("NExpectation", args));
+  if !spec(&args[1], head) {
+    input();
+    return Some(held);
   }
+  None
+}
+
+/// Numerical wrapper for `Expectation` — returns `N[Expectation[…]]`.
+pub fn n_expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let exp = expectation_ast(args)?;
   if matches!(&exp, Expr::FunctionCall { name, .. } if name == "Expectation") {
     return Ok(unevaluated("NExpectation", args));
@@ -7227,10 +7280,14 @@ fn expectation_numerical(
 
     // Evaluate f(x)
     let fx_sub = substitute_var(expr, var, &x_expr);
-    let fx_val = evaluate_expr_to_expr(&fx_sub)
+    // An integrand with no numeric value at a point (`f[x]`, `x > 1`)
+    // has no expectation to compute.
+    let Some(fx_val) = evaluate_expr_to_expr(&fx_sub)
       .ok()
       .and_then(|e| try_eval_to_f64(&e))
-      .unwrap_or(0.0);
+    else {
+      return unevaluated_result();
+    };
 
     // Evaluate pdf(x)
     let pdf_val = pdf_ast(&[dist_expr.clone(), x_expr])

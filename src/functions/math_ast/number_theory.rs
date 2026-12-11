@@ -824,7 +824,13 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("Factorial", args));
       }
     };
-    gamma_ast(&[n_plus_1])
+    // A value Gamma has no closed form for keeps the factorial:
+    // `(1/3)!` stays, while `(1/2)!` is `Sqrt[Pi]/2`.
+    let value = gamma_ast(&[n_plus_1])?;
+    if matches!(&value, Expr::FunctionCall { name, .. } if name == "Gamma") {
+      return Ok(unevaluated("Factorial", args));
+    }
+    Ok(value)
   }
 }
 

@@ -866,8 +866,14 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
         // The entry is the `sym::tag` message name itself, held — parsing it
         // keeps it the very expression `sym::tag` writes, so releasing the
         // hold yields the message text as it does in wolframscript.
-        .filter_map(|name| crate::syntax::string_to_expr(name).ok())
-        .map(|message_name| call1("HoldForm", message_name))
+        .filter_map(|name| {
+          match name.strip_prefix(crate::MESSAGE_LIST_RAW_ENTRY) {
+            Some(raw) => crate::syntax::string_to_expr(raw).ok(),
+            None => crate::syntax::string_to_expr(name)
+              .ok()
+              .map(|message_name| call1("HoldForm", message_name)),
+          }
+        })
         .collect::<Vec<_>>()
         .into(),
     )),

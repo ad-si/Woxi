@@ -7580,6 +7580,17 @@ pub fn inert_infix_char(name: &str) -> Option<&'static str> {
   visible.then_some(row.0)
 }
 
+/// Heads that 2D OutputForm (`ToString`, messages) writes infix with their
+/// private-use operator character while a printed result and InputForm keep
+/// the call: `Distributed[x, d]` is `x \[Distributed] d` in a message.
+fn output_only_infix_char(name: &str) -> Option<&'static str> {
+  match name {
+    "Distributed" => Some("\u{F3D2}"),
+    "Conditioned" => Some("\u{F3D3}"),
+    _ => None,
+  }
+}
+
 /// Operator-only heads the grammar spells out on their own rather than
 /// through [`GENERIC_INFIX_OPERATORS`]: their character and how a chain of
 /// them groups.
@@ -15570,7 +15581,9 @@ pub fn operator_display_precedence(e: &Expr) -> Option<f64> {
     }
     // An operator-only head prints infix with its own precedence.
     Expr::FunctionCall { name, args }
-      if args.len() >= 2 && inert_infix_char(name).is_some() =>
+      if args.len() >= 2
+        && (inert_infix_char(name).is_some()
+          || output_only_infix_char(name).is_some()) =>
     {
       tabulated_precedence(name)
     }
@@ -20647,6 +20660,26 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
       paren_if(rhs, binds_looser_than_rule(rhs)),
     )
   };
+  // `Distributed` and `Conditioned` are typeset with their operator
+  // character, though a printed result keeps them as calls.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && let Some(op) = output_only_infix_char(name)
+  {
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      let bracket =
+        crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|p| bracketed_display_operand(a, p as i64));
+      parts.push(paren_if(a, bracket));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
   match expr {
     Expr::Comparison {
       operands,

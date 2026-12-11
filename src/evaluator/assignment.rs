@@ -4000,6 +4000,15 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       return Ok(rhs_value);
     }
 
+    // `$MessageList` (once unprotected) takes the list as its contents, and
+    // the messages issued afterwards are appended to it.
+    if var_name == "$MessageList"
+      && let Expr::List(items) = &rhs_value
+    {
+      crate::set_message_list_entries(items);
+      return Ok(rhs_value);
+    }
+
     // Check if RHS is an association
     if let Expr::Association(items) = &rhs_value {
       let pairs: Vec<(String, Expr)> = items

@@ -4021,4 +4021,147 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn odd_even_functions_flip_a_negative_leading_sum() {
+    check("Erf[x^2 - 1]", "-Erf[1 - x^2]", &[]);
+    check("ArcSin[b - a]", "-ArcSin[a - b]", &[]);
+    check("ArcTanh[x^2 - 1]", "-ArcTanh[1 - x^2]", &[]);
+    check("Round[b - a]", "-Round[a - b]", &[]);
+    check("Sinc[x^2 - 1]", "Sinc[1 - x^2]", &[]);
+    check("Haversine[b - a]", "Haversine[a - b]", &[]);
+    check("JacobiSN[x^2 - 1, m]", "-JacobiSN[1 - x^2, m]", &[]);
+    check("JacobiCN[b - a, m]", "JacobiCN[a - b, m]", &[]);
+    check(
+      "NevilleThetaN[x^2 - 1, x]",
+      "NevilleThetaN[1 - x^2, x]",
+      &[],
+    );
+    check("NevilleThetaS[b - a, m]", "-NevilleThetaS[a - b, m]", &[]);
+    check("EllipticF[x^2 - 1, m]", "-EllipticF[1 - x^2, m]", &[]);
+    check("BesselJ[1, x^2 - 1]", "-BesselJ[1, 1 - x^2]", &[]);
+    check("BesselI[2, b - a]", "BesselI[2, a - b]", &[]);
+    check("StruveH[1, -x]", "StruveH[1, x]", &[]);
+    check("StruveH[0, b - a]", "-StruveH[0, a - b]", &[]);
+    check("StruveL[2, -x]", "-StruveL[2, x]", &[]);
+    check("Erf[-1 + Sqrt[2]]", "-Erf[1 - Sqrt[2]]", &[]);
+    check("Erf[a - b]", "Erf[a - b]", &[]);
+  }
+
+  #[test]
+  fn factorial_of_a_rational_without_closed_form_stays() {
+    check("Factorial[-7/3]", "(-7/3)!", &[]);
+    check(
+      "Factorial[{1/3, 1/2, -3/2}]",
+      "{(1/3)!, Sqrt[Pi]/2, -2*Sqrt[Pi]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn probability_family_argument_checks() {
+    check(
+      "Probability[x > 1, x]",
+      "Probability[x > 1, x]",
+      &["Probability::input: Invalid input."],
+    );
+    check(
+      "Probability[x > 1, {1, 2}]",
+      "Probability[x > 1, {1, 2}]",
+      &["Probability::input: Invalid input."],
+    );
+    check(
+      "Probability[x > 1, x \\[Distributed] y]",
+      "Probability[x > 1, Distributed[x, y]]",
+      &[],
+    );
+    check(
+      "Probability[x > 1, x \\[Distributed] NormalDistribution[], 3]",
+      "Probability[x > 1, Distributed[x, NormalDistribution[0, 1]], 3]",
+      &[
+        "Probability::nonopt: Options expected (instead of 3) beyond position 2 in Probability[x > 1, x \u{f3d2} NormalDistribution[0, 1], 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Probability[x > 1, x \\[Distributed] NormalDistribution[], 3, 4]",
+      "Probability[x > 1, Distributed[x, NormalDistribution[0, 1]], 3, 4]",
+      &[
+        "Probability::nonopt: Options expected (instead of 3) beyond position 2 in Probability[x > 1, x \u{f3d2} NormalDistribution[0, 1], 3, 4]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Expectation[x, x \\[Distributed] NormalDistribution[], 3]",
+      "Expectation[x, Distributed[x, NormalDistribution[0, 1]], 3]",
+      &[
+        "Expectation::nonopt: Options expected (instead of 3) beyond position 2 in Expectation[x, x \u{f3d2} NormalDistribution[0, 1], 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "NProbability[x > 1, x \\[Distributed] 5]",
+      "NProbability[x > 1, Distributed[x, 5]]",
+      &["NProbability::input: Invalid input."],
+    );
+    check(
+      "NProbability[x > 1, x \\[Distributed] {1, 2, 3}]",
+      "0.6666666666666666",
+      &[],
+    );
+    check(
+      "NExpectation[x, x \\[Distributed] NormalDistribution[], 3]",
+      "NExpectation[x, Distributed[x, NormalDistribution[0, 1]], 3]",
+      &[
+        "NExpectation::nonopt: Options expected (instead of 3) beyond position 2 in NExpectation[x, x \u{f3d2} NormalDistribution[0, 1], 3]. An option must be a rule or a list of rules.",
+        "NExpectation::input: Invalid input.",
+      ],
+    );
+    check(
+      "Expectation[f[x], x \\[Distributed] NormalDistribution[]]",
+      "Expectation[f[x], Distributed[x, NormalDistribution[0, 1]]]",
+      &[],
+    );
+    check(
+      "Expectation[x > 1, x \\[Distributed] NormalDistribution[]]",
+      "Expectation[x > 1, Distributed[x, NormalDistribution[0, 1]]]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn distributed_and_conditioned_typeset_infix() {
+    check(
+      "ToCharacterCode[ToString[Distributed[x + 1, y]]]",
+      "{49, 32, 43, 32, 120, 32, 62418, 32, 121}",
+      &[],
+    );
+    check(
+      "ToCharacterCode[ToString[Distributed[Conditioned[a, b], c]]]",
+      "{40, 97, 32, 62419, 32, 98, 41, 32, 62418, 32, 99}",
+      &[],
+    );
+    check(
+      "ToString[Distributed[x, y], InputForm]",
+      "Distributed[x, y]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn message_list_assignment_keeps_recording() {
+    check(
+      "Unprotect[$MessageList]; 1/0; $MessageList = {HoldForm[Foo::bar], 7}; 1/0; $MessageList",
+      "{HoldForm[MessageName[Foo, bar]], 7, HoldForm[MessageName[Power, infy]]}",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    check(
+      "Unprotect[$MessageList]; $MessageList = {HoldForm[Power::infy], HoldForm[Power::infy]}; 1/0; $MessageList",
+      "{HoldForm[MessageName[Power, infy]], HoldForm[MessageName[Power, infy]], HoldForm[MessageName[Power, infy]], HoldForm[MessageName[General, stop]]}",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "General::stop: Further output of Power::infy will be suppressed during this calculation.",
+      ],
+    );
+  }
 }
