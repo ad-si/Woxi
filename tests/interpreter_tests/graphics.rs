@@ -39908,10 +39908,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `ColorFunction` (the older name of
+    /// `VectorColorFunction`) was ignored, so the arrows kept the default
+    /// gradient. The arrows are lit solids, so the color is read off the
+    /// primitives rather than the shaded SVG.
     #[test]
     fn vector_plot3d_color_function() {
-      // The arrows are lit solids, so the color is read off the
-      // primitives rather than the shaded SVG.
       assert_eq!(
         interpret(
           "Union[Cases[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
@@ -39919,8 +39921,48 @@ ParametricPlot[f[t], {t, 0, 1}]]",
            _RGBColor, Infinity]]"
         )
         .unwrap(),
-        "{RGBColor[0.24, 0.6, 0.8]}"
+        "{RGBColor[0, 0, 1]}"
       );
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, y, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, ColorFunction -> (Hue[#5] &)], \
+           _Hue, Infinity]]"
+        )
+        .unwrap(),
+        "{Hue[0.], Hue[1.]}"
+      );
+    }
+
+    /// `VectorColorFunction` wins over `ColorFunction`, in either order.
+    #[test]
+    fn vector_plot3d_vector_color_function_over_color_function() {
+      for opts in [
+        "ColorFunction -> (Red &), VectorColorFunction -> (Green &)",
+        "VectorColorFunction -> (Green &), ColorFunction -> (Red &)",
+      ] {
+        assert_eq!(
+          interpret(&format!(
+            "Union[Cases[VectorPlot3D[{{1, 0, 0}}, {{x, -1, 1}}, \
+             {{y, -1, 1}}, {{z, -1, 1}}, VectorPoints -> 2, {opts}], \
+             _RGBColor, Infinity]]"
+          ))
+          .unwrap(),
+          "{RGBColor[0, 1, 0]}",
+          "{opts}"
+        );
+      }
+    }
+
+    /// `ColorFunction` also colors the line arrows a `VectorScale` gives.
+    #[test]
+    fn vector_plot3d_color_function_with_vector_scale() {
+      let svg = export_svg(
+        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         VectorPoints -> 2, VectorScale -> 0.2, \
+         ColorFunction -> Function[Blue]]",
+      );
+      assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
     }
 
     /// Regression: `VectorColorFunction` got only the scaled magnitude, so
