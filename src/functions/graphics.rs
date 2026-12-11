@@ -8973,16 +8973,15 @@ fn button_plate_svg_lines(
 const BUTTON_PRESSED_FILL: &str = "#EDEDED";
 
 /// Whether a `Button[label, action, opts…]` can be pressed: always, unless
-/// its `Enabled` option evaluates to `False`. The option value is held with
+/// its `Enabled` option evaluates to `False` or `Null` (see
+/// [`enabled_result_disables`]). The option value is held with
 /// the rest of the button, and a `Dynamic[…]` anywhere in it stands for its
 /// current value (`Enabled -> Dynamic[s != ""] && ready`).
 fn button_is_enabled(button_args: &[Expr]) -> bool {
   !button_args.iter().skip(2).any(|o| {
     matches!(option_kv(o), Some(("Enabled", value))
-    if matches!(
-      evaluate_expr_to_expr(&release_dynamics(value)),
-      Ok(Expr::Identifier(ref v)) if v == "False"
-    ))
+    if evaluate_expr_to_expr(&release_dynamics(value))
+      .is_ok_and(|r| enabled_result_disables(&r)))
   })
 }
 
@@ -9218,7 +9217,7 @@ pub(crate) fn checkbox_bar_choices(
           matches!(v, Expr::String(s) | Expr::Identifier(s) if s == "Vertical");
       }
       "Enabled" => {
-        enabled = !matches!(v, Expr::Identifier(s) if s == "False");
+        enabled = !enabled_result_disables(v);
       }
       _ => {}
     }
@@ -9264,9 +9263,10 @@ pub(crate) fn checkbox_cell_svg(args: &[Expr]) -> String {
       args.get(1..).unwrap_or_default(),
     ),
   };
-  let enabled = !opts.iter().filter_map(option_kv).any(|(k, v)| {
-    k == "Enabled" && matches!(v, Expr::Identifier(s) if s == "False")
-  });
+  let enabled = !opts
+    .iter()
+    .filter_map(option_kv)
+    .any(|(k, v)| k == "Enabled" && enabled_result_disables(v));
   let source = |e: &Expr| crate::syntax::expr_to_source_form(e);
   let current = args.first().map(dynamic_current_value);
   let checked = current.is_some_and(|c| source(&c) == source(&on));
@@ -77571,14 +77571,24 @@ pub fn shield_control_rebinding_rules(
 /// should be interactive. The condition is a boolean expression in the
 /// Manipulate variables; it is evaluated against whatever bindings are
 /// currently installed as globals (the caller wraps this in
-/// [`crate::with_scoped_globals`]). The control is disabled only when the
-/// condition evaluates to the literal `False`; a symbolic or errored result
-/// fails open (enabled) so a control never becomes permanently stuck.
+/// [`crate::with_scoped_globals`]). The control is disabled when the
+/// condition evaluates to `False`, or to `Null` (what an `If`, `Which` or
+/// `Switch` without a matching branch gives, as in
+/// `Enabled -> If[mode == 2, True]`, which the frontend greys out for every
+/// other mode); a symbolic or errored result fails open (enabled) so a
+/// control never becomes permanently stuck.
 pub fn manipulate_condition_enabled(condition: &str) -> bool {
   match crate::interpret(condition) {
-    Ok(result) => result.trim() != "False",
+    // `interpret` reports the `Null` symbol as its "\0" sentinel.
+    Ok(result) => !matches!(result.trim(), "False" | "\0"),
     Err(_) => true,
   }
+}
+
+/// Whether an evaluated `Enabled` value turns its control off: `False`, or
+/// `Null` (a conditional with no branch taken).
+pub(crate) fn enabled_result_disables(result: &Expr) -> bool {
+  matches!(result, Expr::Identifier(s) if s == "False" || s == "Null")
 }
 
 /// Evaluate each condition against the given bindings and return one flag per
@@ -80979,15 +80989,13 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 
 /// Whether a display element's trailing options leave it enabled: its
 /// `Enabled -> cond` is evaluated against the live bindings, and anything but
-/// a `False` result (including a failed evaluation, or no option at all)
-/// keeps it enabled, matching `manipulate_condition_enabled`'s lenient
+/// a `False` or `Null` result (including a failed evaluation, or no option at
+/// all) keeps it enabled, matching `manipulate_condition_enabled`'s lenient
 /// default for top-level controls.
 pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
-    !matches!(
-      crate::evaluator::evaluate_expr_to_expr(cond),
-      Ok(Expr::Identifier(ref s)) if s == "False"
-    )
+    !crate::evaluator::evaluate_expr_to_expr(cond)
+      .is_ok_and(|r| enabled_result_disables(&r))
   })
 }
 
@@ -81112,12 +81120,7 @@ fn slider_node(
     .filter(|v| v.is_finite())
     .unwrap_or(min)
     .clamp(min.min(max), max.max(min));
-  let enabled = extract_enabled_condition(&args[2..]).is_none_or(|cond| {
-    !matches!(
-      crate::evaluator::evaluate_expr_to_expr(cond),
-      Ok(Expr::Identifier(ref s)) if s == "False"
-    )
-  });
+  let enabled = display_option_enabled(&args[2..]);
   Some(DisplayNode::Slider {
     target,
     min,
