@@ -16001,6 +16001,52 @@ mod styled_body_popup_tests {
       other => panic!("expected the promoted popup, got {other:?}"),
     }
   }
+
+  /// Pick lists inside an operator form of the body — here a grid row
+  /// written as `"\n" {…}`, which is a `Times` — are promoted to live
+  /// controls too, and the body compares the picks against its answer.
+  ///
+  /// Regression: the body walkers only looked inside calls, lists and
+  /// compound expressions, so these menus stayed static plates that could
+  /// never be picked.
+  #[test]
+  fn body_popups_inside_an_operator_form_are_promoted() {
+    let code = r#"Manipulate[
+      Grid[{
+        "\n" {Row[{PopupMenu[Dynamic[p], {"?", -1, 0, 1, 2}], "t + ",
+          PopupMenu[Dynamic[q], {"?", - 1, 0, + 1, + 2}]}]},
+        {If[p === k[[1]] && q === k[[2]], "match", "no match"]}}],
+      {{k, {2, -1}, ""}, Button["new", k = {1, 1}] &},
+      {{p, "?"}, ControlType -> None},
+      {{q, "?"}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    assert_eq!(state.error, None);
+    let position = |s: &ManipulateState, name: &str| {
+      s.controls.iter().position(|c| c.name() == name)
+    };
+    for name in ["p", "q"] {
+      let Some(idx) = position(&state, name) else {
+        panic!("{name} was not promoted: {:?}", state.controls);
+      };
+      match &state.controls[idx] {
+        ControlState::Discrete { value_labels, .. } => assert_eq!(
+          value_labels,
+          &["?", "-1", "0", "1", "2"].map(String::from).to_vec()
+        ),
+        other => panic!("expected a pick list for {name}, got {other:?}"),
+      }
+    }
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains("PopupMenu"), "menu printed as source: {svg}");
+    assert!(svg.contains(">no match</text>"), "{svg}");
+    let (p, q) = (position(&state, "p"), position(&state, "q"));
+    assert!(state.select_discrete(p.unwrap(), "2"));
+    assert!(state.select_discrete(q.unwrap(), "-1"));
+    state.reevaluate();
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(svg.contains(">match</text>"), "{svg}");
+  }
 }
 
 #[cfg(test)]

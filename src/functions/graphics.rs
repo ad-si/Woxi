@@ -65946,11 +65946,6 @@ fn collect_body_popup_menus(expr: &Expr) -> Vec<BodyPopupMenu> {
           walk(a, scopes, found);
         }
       }
-      Expr::List(items) => {
-        for it in items {
-          walk(it, scopes, found);
-        }
-      }
       Expr::CompoundExpr(items) => {
         for i in 0..items.len() {
           scopes.push(PopupScope::Prefix(&items[..i]));
@@ -65958,7 +65953,13 @@ fn collect_body_popup_menus(expr: &Expr) -> Vec<BodyPopupMenu> {
           scopes.pop();
         }
       }
-      _ => {}
+      // Lists and operator forms (`"\n" {…}`, `a <> b`, `f @ x`, …) hold
+      // pick lists as plainly as calls do.
+      other => {
+        for child in crate::syntax::expr_children(other) {
+          walk(child, scopes, found);
+        }
+      }
     }
   }
   let mut found = Vec::new();
@@ -66454,27 +66455,11 @@ fn strip_body_popup_menus(expr: &Expr, promoted: &[String]) -> Expr {
       }
       call(name.as_str(), new_args)
     }
-    Expr::FunctionCall { name, args } => call(
-      name.as_str(),
-      args
-        .iter()
-        .map(|a| strip_body_popup_menus(a, promoted))
-        .collect(),
-    ),
-    Expr::List(items) => Expr::List(
-      items
-        .iter()
-        .map(|it| strip_body_popup_menus(it, promoted))
-        .collect::<Vec<_>>()
-        .into(),
-    ),
-    Expr::CompoundExpr(items) => Expr::CompoundExpr(
-      items
-        .iter()
-        .map(|it| strip_body_popup_menus(it, promoted))
-        .collect(),
-    ),
-    other => other.clone(),
+    // Every other node, operator forms included (a popup inside
+    // `"\n" {…}` sits in a `Times`).
+    other => crate::syntax::map_children(other, &|child| {
+      strip_body_popup_menus(child, promoted)
+    }),
   }
 }
 
@@ -66485,9 +66470,7 @@ fn contains_popup_menu(expr: &Expr) -> bool {
       (name == "PopupMenu" && args.len() >= 2)
         || args.iter().any(contains_popup_menu)
     }
-    Expr::List(items) => items.iter().any(contains_popup_menu),
-    Expr::CompoundExpr(items) => items.iter().any(contains_popup_menu),
-    _ => false,
+    other => crate::syntax::any_child(other, contains_popup_menu),
   }
 }
 
