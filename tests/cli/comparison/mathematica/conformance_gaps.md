@@ -7259,6 +7259,16 @@ bottom front edge, the x axis on the upper-left one and the z axis on the
 left silhouette edge. The edges may thus not follow the view the way Woxi
 assumes, but one more viewpoint doesn't settle the rule either.
 
+A fourth Demonstration's snapshots, of a `ParametricPlot3D` with
+`BoxRatios -> {1, 1, 1}`, `ViewPoint -> {10, -5, 5}` (looking mostly along
+the x axis), `AxesLabel` set and `ImageSize -> {450, 450}`, again use those
+same three edges: the x axis at y low, z low, the y axis on the top edge at
+x low (the back one from there) and the z axis on the vertical edge at
+x low, y low (the left one on screen). Woxi puts the y axis on the bottom
+front edge at x high and the z axis on the right vertical edge at
+x high, y high, the edges nearest the eye. Every explicitly sized
+snapshot so far, from four different views, uses these edges.
+
 ### Direction of 3D tick marks
 
 Wolfram draws a 3D tick mark in the scene along one of the two other
