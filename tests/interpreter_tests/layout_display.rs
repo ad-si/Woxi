@@ -1243,12 +1243,13 @@ mod layout_display {
   /// Regression: a graphic wider than the column a fixed `ItemSize` sets
   /// was drawn at its full size, hanging past both sides of the column and
   /// cropped by the grid (a plot legend lost its end tick labels). The front
-  /// end shrinks the graphic to the column's width, keeping its shape.
+  /// end shrinks an automatically sized graphic to the column's width,
+  /// keeping its shape.
   #[test]
   fn grid_item_size_shrinks_a_wider_graphic_to_fit() {
     let svg = svg_of(
-      "Grid[{{Graphics[Disk[], ImageSize -> 300]}, \
-       {Graphics[Rectangle[{0, 0}, {4, 1}], ImageSize -> 400]}, \
+      "Grid[{{Graphics[Disk[]]}, \
+       {Graphics[Rectangle[{0, 0}, {4, 1}]]}, \
        {Graphics[Circle[], ImageSize -> 50]}}, ItemSize -> {{10, 3}, Automatic}]",
     );
     let attr = |tag: &str, name: &str| -> f64 {
@@ -1289,6 +1290,71 @@ mod layout_display {
     assert!((h2 / w2 - natural_ratio(tags[2])).abs() < 0.01, "{cells:?}");
     // A graphic narrower than the column keeps its own size.
     assert!((cells[2].1 - 50.0).abs() < 0.5, "{cells:?}");
+  }
+
+  /// Regression: a graphic with its own width (`ImageSize -> Medium`, a
+  /// number or `{w}`) in a narrower fixed `ItemSize` column was shrunk to
+  /// the column. The front end keeps its size and widens the column, so a
+  /// `Medium` plot beside a side panel stays 360 points wide.
+  #[test]
+  fn grid_item_size_keeps_an_explicitly_sized_graphic() {
+    for size in ["Medium", "360", "{360}"] {
+      let svg = svg_of(&format!(
+        "Grid[{{{{ArrayPlot[{{{{0, 1}}, {{1, 0}}}}, ImageSize -> {size}], \
+         Graphics[Disk[], ImageSize -> 200]}}}}, \
+         ItemSize -> {{{{30, 10}}, Automatic}}]"
+      ));
+      let widths: Vec<f64> = svg
+        .match_indices("<svg x=")
+        .map(|(i, _)| {
+          let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+          let j = tag.find(" width=\"").unwrap() + 8;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        })
+        .collect();
+      assert_eq!(widths.len(), 2, "{size}: {svg}");
+      assert!((widths[0] - 360.0).abs() < 0.5, "{size}: {widths:?}");
+      assert!((widths[1] - 200.0).abs() < 0.5, "{size}: {widths:?}");
+      // The columns grow to hold them, so the pictures do not overlap.
+      let outer = &svg[..svg.find('>').unwrap()];
+      let j = outer.find(" width=\"").unwrap() + 8;
+      let outer_w: f64 =
+        outer[j..j + outer[j..].find('"').unwrap()].parse().unwrap();
+      assert!(outer_w >= 560.0, "{size}: {outer_w}");
+    }
+  }
+
+  /// Regression: a nested `Grid` (a side panel of captions and small
+  /// pictures) wider than its fixed `ItemSize` column was scaled down,
+  /// shrinking its text. The front end never scales typeset layouts: the
+  /// column grows to hold the panel at its own size.
+  #[test]
+  fn grid_item_size_keeps_a_nested_layout_unscaled() {
+    let svg = svg_of(
+      "Grid[{{Graphics[Disk[], ImageSize -> 50], \
+       Grid[{{\"a long caption for the panel\"}, \
+       {Graphics[Disk[], ImageSize -> 20] -> Graphics[Circle[], ImageSize -> 20]}}]}}, \
+       ItemSize -> {{5, 3}, Automatic}]",
+    );
+    // Every nested picture is drawn 1:1: its viewBox matches its size.
+    for (i, _) in svg.match_indices("<svg x=") {
+      let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+      let attr = |name: &str| -> String {
+        let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[j..j + tag[j..].find('"').unwrap()].to_string()
+      };
+      if !tag.contains("viewBox=\"0 0 ") {
+        continue;
+      }
+      let vb: Vec<f64> = attr("viewBox")
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+      let w: f64 = attr("width").parse().unwrap();
+      if vb[2] > 100.0 {
+        assert!((w - vb[2]).abs() < 0.5, "{tag}\n{svg}");
+      }
+    }
   }
 
   /// A flat `ItemSize -> {w, h, …}` with more than two entries still reads

@@ -41890,6 +41890,47 @@ fn item_style_entry_directives(entry: &Expr, out: &mut Vec<Expr>) {
   }
 }
 
+/// Whether a `Grid` item is a picture that the front end shrinks to a
+/// narrower fixed `ItemSize` column: a graphic (possibly `Legended`) whose
+/// size is automatic. A graphic that sets its own width and typeset
+/// layouts keep their size.
+fn fits_itself_to_column(cell: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = cell
+    && name == "Legended"
+    && !args.is_empty()
+  {
+    return fits_itself_to_column(&args[0]);
+  }
+  graphics_options(cell).is_some_and(|options| !has_fixed_image_width(&options))
+}
+
+/// Whether a graphic's options set its width with `ImageSize -> w`, a
+/// named size (`Tiny` … `Large`) or `{w}`, so that it keeps that width
+/// inside a narrower `Grid` column instead of being shrunk to fit it. A
+/// `{w, h}` pair is left out: Woxi's plots carry their default size in
+/// that form, and an automatically sized picture fits itself to its
+/// container.
+fn has_fixed_image_width(options: &[Expr]) -> bool {
+  options.iter().any(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+      match replacement.as_ref() {
+        Expr::Integer(_) | Expr::Real(_) => true,
+        Expr::Identifier(n) => {
+          matches!(n.as_str(), "Tiny" | "Small" | "Medium" | "Large")
+        }
+        Expr::List(items) => {
+          items.len() == 1 && expr_to_f64(&items[0]).is_some()
+        }
+        _ => false,
+      }
+    }
+    _ => false,
+  })
+}
+
 /// Split an `ItemSize` value into its width and height specs. A list of
 /// two or more entries is read as `{w, h, …}` (entries past the height
 /// are ignored, as Wolfram does), so `{6, 1, 1}` fixes every column at 6
@@ -44552,7 +44593,10 @@ fn grid_svg_styled_internal_reporting(
   }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the
   // column's width, keeping its shape, as the front end resizes graphics to
-  // fit their container rather than cropping them.
+  // fit their container rather than cropping them. A graphic given its own
+  // width (`ImageSize -> 300`, `Medium`, …) and typeset layouts (a nested
+  // `Grid`, a `Column` of rules, …) keep their size instead and widen the
+  // column (see `rigid_widths`), as in the front end.
   let fixed_content_w: Vec<Option<f64>> = (0..num_cols)
     .map(|j| {
       item_size_at(&item_size_w, j, num_cols).map(|w| w * item_em * font_size)
@@ -44562,7 +44606,12 @@ fn grid_svg_styled_internal_reporting(
     |row: &[Expr], j: usize, cell: &Expr| -> Option<(String, f64, f64)> {
       let (svg, w, h) = grid_cell_graphic(cell)?;
       match fixed_content_w.get(j).copied().flatten() {
-        Some(avail) if span_width(row, j) == 1 && avail > 0.0 && w > avail => {
+        Some(avail)
+          if span_width(row, j) == 1
+            && avail > 0.0
+            && w > avail
+            && fits_itself_to_column(cell) =>
+        {
           Some((svg, avail, h * avail / w))
         }
         _ => Some((svg, w, h)),
