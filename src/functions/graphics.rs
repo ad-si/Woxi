@@ -62990,8 +62990,16 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     // annotation rows between controls (Wolfram's `ThisIsNotAControl`),
     // keeping their position among the control rows.
     match spec {
+      // Delimiters are the dividers between the panel's rows, so a
+      // `Delimiter` straight after another one (with no row between them)
+      // falls on the same divider and draws a single line.
       Expr::Identifier(s) if s == "Delimiter" => {
-        controls.push(ManipulateControl::Divider);
+        let follows_divider =
+          matches!(controls.last(), Some(ManipulateControl::Divider))
+            && !panel_displays.iter().any(|&(_, at)| at == controls.len());
+        if !follows_divider {
+          controls.push(ManipulateControl::Divider);
+        }
         continue;
       }
       Expr::String(_) => {
@@ -87624,6 +87632,50 @@ mod manipulate_display_grid_layout_tests {
     ));
     assert_eq!(spec.displays.len(), 2);
     assert_eq!(spec.panel_displays, vec![(0, 0), (1, 1)]);
+  }
+
+  /// Adjacent `Delimiter`s (also when only hidden controls lie between
+  /// them) are one divider of the panel and draw a single line; a panel row
+  /// between them keeps both.
+  #[test]
+  fn adjacent_delimiters_draw_one_divider() {
+    let kinds = |code: &str| -> Vec<&'static str> {
+      let expr = crate::parse_to_expr(code).expect("parse");
+      let spec = extract_manipulate_spec(&expr).expect("extract spec");
+      spec
+        .controls
+        .iter()
+        .map(|c| match c {
+          ManipulateControl::Divider => "divider",
+          _ => "control",
+        })
+        .collect()
+    };
+    assert_eq!(
+      kinds(
+        "Manipulate[a + b, {a, 0, 1}, Delimiter, Delimiter, {b, 0, 1}, \
+         Delimiter, {{h, 0}, ControlType -> None}, Delimiter]"
+      ),
+      vec!["control", "divider", "control", "divider"]
+    );
+    assert_eq!(
+      kinds(
+        "Manipulate[a, {a, 0, 1}, Delimiter, Delimiter, Delimiter, \
+         Delimiter]"
+      ),
+      vec!["control", "divider"]
+    );
+    let expr = crate::parse_to_expr(
+      r#"Manipulate[a, {a, 0, 1}, Delimiter,
+        Row[{"value ", Dynamic[a]}], Delimiter]"#,
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert!(matches!(
+      spec.controls.as_slice(),
+      [_, ManipulateControl::Divider, ManipulateControl::Divider]
+    ));
+    assert_eq!(spec.panel_displays, vec![(0, 2)]);
   }
 }
 
