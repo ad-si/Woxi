@@ -6961,6 +6961,72 @@ fn box_axis_tick_directions(
   })
 }
 
+/// The three axes crossing at the `AxesOrigin` `at` (a `None` coordinate
+/// stays at the box's low end), each as its two end points in scene
+/// coordinates with its data range, running the full extent of the box
+/// `corners` spanning the data `ranges`.
+fn axes_crossing_at(
+  corners: &[Point3D; 8],
+  ranges: [(f64, f64); 3],
+  at: &[Option<f64>; 3],
+) -> [(Point3D, Point3D, (f64, f64), bool); 3] {
+  let (box_x_lo, box_x_hi) = (corners[0].x, corners[7].x);
+  let (box_y_lo, box_y_hi) = (corners[0].y, corners[7].y);
+  let (box_z_lo, box_z_hi) = (corners[0].z, corners[7].z);
+  let [x_range, y_range, z_range] = ranges;
+  // Data value -> normalized box coordinate along one axis.
+  let norm =
+    |v: Option<f64>, (lo, hi): (f64, f64), (b0, b1): (f64, f64)| match v {
+      Some(v) if (hi - lo).abs() > 1e-15 => {
+        b0 + ((v - lo) / (hi - lo)).clamp(0.0, 1.0) * (b1 - b0)
+      }
+      _ => b0,
+    };
+  let cross = Point3D {
+    x: norm(at[0], x_range, (box_x_lo, box_x_hi)),
+    y: norm(at[1], y_range, (box_y_lo, box_y_hi)),
+    z: norm(at[2], z_range, (box_z_lo, box_z_hi)),
+  };
+  [
+    (
+      Point3D {
+        x: box_x_lo,
+        ..cross
+      },
+      Point3D {
+        x: box_x_hi,
+        ..cross
+      },
+      x_range,
+      false,
+    ),
+    (
+      Point3D {
+        y: box_y_lo,
+        ..cross
+      },
+      Point3D {
+        y: box_y_hi,
+        ..cross
+      },
+      y_range,
+      false,
+    ),
+    (
+      Point3D {
+        z: box_z_lo,
+        ..cross
+      },
+      Point3D {
+        z: box_z_hi,
+        ..cross
+      },
+      z_range,
+      false,
+    ),
+  ]
+}
+
 /// `draw_axes_on_box` with per-axis explicit tick positions (`Ticks`).
 #[allow(clippy::too_many_arguments)]
 fn draw_axes_on_box_with_ticks(
@@ -7070,59 +7136,7 @@ fn draw_axes_on_box_with_ticks(
   // (inside the box, when one is drawn), each running the full extent of
   // its range, instead of along the edges of the box.
   let axes: [(Point3D, Point3D, (f64, f64), bool); 3] = match crossing {
-    Some(at) => {
-      // Data value -> normalized box coordinate along one axis.
-      let norm =
-        |v: Option<f64>, (lo, hi): (f64, f64), (b0, b1): (f64, f64)| match v {
-          Some(v) if (hi - lo).abs() > 1e-15 => {
-            b0 + ((v - lo) / (hi - lo)).clamp(0.0, 1.0) * (b1 - b0)
-          }
-          _ => b0,
-        };
-      let cross = Point3D {
-        x: norm(at[0], x_range, (box_x_lo, box_x_hi)),
-        y: norm(at[1], y_range, (box_y_lo, box_y_hi)),
-        z: norm(at[2], z_range, (box_z_lo, box_z_hi)),
-      };
-      [
-        (
-          Point3D {
-            x: box_x_lo,
-            ..cross
-          },
-          Point3D {
-            x: box_x_hi,
-            ..cross
-          },
-          x_range,
-          false,
-        ),
-        (
-          Point3D {
-            y: box_y_lo,
-            ..cross
-          },
-          Point3D {
-            y: box_y_hi,
-            ..cross
-          },
-          y_range,
-          false,
-        ),
-        (
-          Point3D {
-            z: box_z_lo,
-            ..cross
-          },
-          Point3D {
-            z: box_z_hi,
-            ..cross
-          },
-          z_range,
-          false,
-        ),
-      ]
-    }
+    Some(at) => axes_crossing_at(corners, [x_range, y_range, z_range], at),
     None => axes,
   };
   // `AxesEdge` names the box edge of an axis: the sides (-1 low, 1 high)
@@ -7274,9 +7288,11 @@ fn draw_axes_on_box_with_ticks(
     let (sx1, sy1) = to_svg(project(end, camera).0, project(end, camera).1);
 
     // Axis line
-    svg.push_str(&format!(
+    if !look.lines_in_scene {
+      svg.push_str(&format!(
             "<line x1=\"{sx0:.1}\" y1=\"{sy0:.1}\" x2=\"{sx1:.1}\" y2=\"{sy1:.1}\" stroke=\"{axis_color}\" stroke-width=\"1\"{axis_opacity}/>\n"
         ));
+    }
     extent.add(sx0, sy0);
     extent.add(sx1, sy1);
 
@@ -7577,6 +7593,9 @@ pub(crate) struct AxesLook {
   /// overridden by `TicksStyle` (`TicksStyle -> Plain` keeps them upright
   /// under `BaseStyle -> Italic`).
   pub tick_faces: [(bool, bool); 3],
+  /// The axis lines are drawn among the scene's other lines (depth-sorted
+  /// against its surfaces), so only their ticks and labels are drawn here.
+  pub lines_in_scene: bool,
 }
 
 impl Default for AxesLook {
@@ -7591,6 +7610,7 @@ impl Default for AxesLook {
       axis_sizes: [None, None, None],
       label_faces: [(false, false); 3],
       tick_faces: [(false, false); 3],
+      lines_in_scene: false,
     }
   }
 }
@@ -21353,10 +21373,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     (p_cx, p_cy) = look_at(c);
   }
+  // An explicit `AspectRatio` stretches that square view to the picture's
+  // shape, so the scale across is the width over the span and the scale
+  // down is the height over it (a Demonstration's snapshot at
+  // `ImageSize -> 500, AspectRatio -> 0.78` draws the scene 500/390 as
+  // wide as tall).
+  let mut view_scale_y: Option<f64> = None;
   if let Some(theta) = view_angle {
     let span = 2.0 * view_distance * (theta / 2.0).tan() * view_box_side;
     if span > 0.0 && span.is_finite() {
       scale = svg_width.min(svg_height) as f64 / span;
+      if aspect_ratio.is_some() && !perspective {
+        scale = svg_width as f64 / span;
+        view_scale_y = Some(svg_height as f64 / span);
+      }
       // The view centers on the middle of the displayed box, not on
       // whatever part of it the contents happen to occupy.
       let (bcx, bcy) = project(
@@ -21448,7 +21478,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_height = (i64::from(svg_height) + pad_h).max(1) as u32;
   }
 
-  let scale_y = if stretch { stretch_scale_y } else { scale };
+  let scale_y = if stretch {
+    stretch_scale_y
+  } else {
+    view_scale_y.unwrap_or(scale)
+  };
   let to_svg = |px: f64, py: f64| -> (f64, f64) {
     (cx + (px - p_cx) * scale, cy - (py - p_cy) * scale_y)
   };
@@ -21457,6 +21491,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let axis_color = format!("rgb({},{},{})", axis_rgb.0, axis_rgb.1, axis_rgb.2);
   let default_prim_color = crate::functions::graphics::theme().text_primary;
 
+  // Axes crossing at an `AxesOrigin` are lines of the scene.
+  let axes_in_scene = show_axes && axes_origin.is_some();
   // A depth-sorted line segment interleaved with the surface triangles
   // (painter's algorithm) so lines behind a surface are hidden by it.
   struct SceneEdge {
@@ -21744,6 +21780,52 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    // Axes crossing at an `AxesOrigin` run through the scene, so they are
+    // depth-sorted with its lines: a surface in front of an axis hides
+    // it, while an axis lying on a face (an axis in the plane of a wall)
+    // stays visible like any line drawn on it. Their ticks and labels go
+    // on top of the scene (see below).
+    if axes_in_scene && let Some(at) = axes_origin.as_ref() {
+      let ranges = [
+        (x3_min / axis_scale[0], x3_max / axis_scale[0]),
+        (y3_min / axis_scale[1], y3_max / axis_scale[1]),
+        (z3_min / axis_scale[2], z3_max / axis_scale[2]),
+      ];
+      for (k, (a, b, _, _)) in axes_crossing_at(&box_corners, ranges, at)
+        .into_iter()
+        .enumerate()
+      {
+        if !axes_look.shown[k] {
+          continue;
+        }
+        polyline_id += 1;
+        let color = axes_look.axis_colors[k]
+          .clone()
+          .unwrap_or_else(|| axis_color.clone());
+        let lerp = |t: f64| Point3D {
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          z: a.z + (b.z - a.z) * t,
+        };
+        for s in 0..EDGE_SUBDIVISIONS {
+          let t0 = s as f64 / EDGE_SUBDIVISIONS as f64;
+          let t1 = (s + 1) as f64 / EDGE_SUBDIVISIONS as f64;
+          sorted_edges.push(SceneEdge {
+            endpoints: [lerp(t0), lerp(t1)],
+            depth: depth(lerp(f64::midpoint(t0, t1)), &camera) - bias,
+            color: color.clone(),
+            width: 1.0,
+            opacity: axes_look.axis_opacities[k],
+            dashing: None,
+            dash_offset: 0.0,
+            dot_radius: None,
+            piece_of: Some((polyline_id, s)),
+            arrow_head: false,
+            end_zone: [0.0, 1.0],
+          });
+        }
+      }
+    }
     for prim in &prims {
       let Primitive3D::Point3DPrim { points, style } = prim else {
         continue;
@@ -21807,7 +21889,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Unboxed charts may place an axis through the projected columns. Paint
   // those axes before the solids so bars occlude them, including their ticks.
-  if show_axes && !show_box {
+  if show_axes && !show_box && !axes_in_scene {
     draw_axes_on_box_with_ticks(
       &mut svg,
       &camera,
@@ -22526,8 +22608,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
   }
 
-  // Axes (with their ticks and labels) go on top of the scene.
-  if show_axes && show_box {
+  // Axes (with their ticks and labels) go on top of the scene. The lines
+  // of axes crossing at an `AxesOrigin` were drawn within it.
+  if show_axes && (show_box || axes_in_scene) {
+    axes_look.lines_in_scene = axes_in_scene;
     // The ticks report coordinates as they were given, so a box reshaped
     // by `BoxRatios` still reads off the data's own values.
     draw_axes_on_box_with_ticks(
