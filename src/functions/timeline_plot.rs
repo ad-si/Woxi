@@ -248,22 +248,40 @@ fn timeline_ticks(x_min: f64, x_max: f64) -> (Vec<(f64, String)>, Vec<f64>) {
   let (y1, ..) = absolute_seconds_to_date(x_max);
   if months > 36.0 {
     // Years, a step of 1, 2, 5, 10, … apart.
-    let span = (y1 - y0 + 1) as f64;
-    let step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
-      .into_iter()
-      .find(|s| span / *s as f64 <= 5.0)
-      .unwrap_or(1000);
+    // A step of 1, 2 or 5 times a power of ten: only the majors are
+    // walked, so a span of astronomically many years stays cheap.
+    let span = (y1 as f64 - y0 as f64 + 1.0).max(1.0);
+    let mut step: i64 = 1;
+    'search: for decade in 0..18 {
+      for unit in [1, 2, 5] {
+        step = unit * 10_i64.pow(decade);
+        if span / step as f64 <= 5.0 {
+          break 'search;
+        }
+      }
+    }
     let mut majors = Vec::new();
     let mut minors = Vec::new();
-    for y in y0..=y1 + 1 {
+    let in_range = |y: i64| {
       let t = date_to_absolute_seconds(y, 1, 1, 0, 0, 0.0);
-      if t < x_min || t > x_max {
-        continue;
-      }
-      if y.rem_euclid(step) == 0 {
+      (t >= x_min && t <= x_max).then_some(t)
+    };
+    let mut y = y0.div_euclid(step).saturating_mul(step);
+    while y <= y1.saturating_add(1) {
+      if let Some(t) = in_range(y) {
         majors.push((t, y.to_string()));
-      } else if step <= 10 {
-        minors.push(t);
+      }
+      // The years between two majors are minor ticks on short spans.
+      if step <= 10 {
+        for minor in y.saturating_add(1)..y.saturating_add(step) {
+          if let Some(t) = in_range(minor) {
+            minors.push(t);
+          }
+        }
+      }
+      match y.checked_add(step) {
+        Some(next) => y = next,
+        None => break,
       }
     }
     return (majors, minors);

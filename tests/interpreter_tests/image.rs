@@ -9906,14 +9906,11 @@ mod demonstration_image_filters {
       .unwrap(),
       "{{{10, 0, 0}}}"
     );
-    // The two-color spelling means the same thing.
+    // Two colors as separate arguments are no valid spelling (nonopt).
     assert_eq!(
-      interpret(
-        "ImageData[ColorBalance[Image[{{{0., 1., 0.}}}], Green, Red]] == \
-         ImageData[ColorBalance[Image[{{{0., 1., 0.}}}], Green -> Red]]"
-      )
-      .unwrap(),
-      "True"
+      interpret("Head[ColorBalance[Image[{{{0., 1., 0.}}}], Green, Red]]")
+        .unwrap(),
+      "ColorBalance"
     );
   }
 

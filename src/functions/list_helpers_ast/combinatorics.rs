@@ -830,63 +830,119 @@ pub fn subsequences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Subsequences expects 1 or 2 arguments".into(),
     ));
   }
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated("Subsequences", args));
+  // The subsequences of `f[a, b, ...]` keep the head `f`.
+  let (items, head): (&[Expr], Option<&str>) = match &args[0] {
+    Expr::List(items) => (items, None),
+    Expr::FunctionCall { name, args } => (args, Some(name.as_str())),
+    // An atom has no subsequences.
+    _ => {
+      crate::emit_message(&format!(
+        "Subsequences::normal: Nonatomic expression expected at position 1 \
+         in {}.",
+        crate::syntax::format_expr(
+          &unevaluated("Subsequences", args),
+          crate::syntax::ExprForm::Output
+        )
+      ));
+      return Ok(unevaluated("Subsequences", args));
+    }
+  };
+  let wrap = |parts: Vec<Expr>| match head {
+    Some(h) => Expr::FunctionCall {
+      name: h.to_string(),
+      args: parts.into(),
+    },
+    None => Expr::List(parts.into()),
   };
 
   let n = items.len();
 
-  // Determine min and max lengths
-  let (min_len, max_len) = if args.len() == 2 {
-    match &args[1] {
-      Expr::List(spec) => {
-        if spec.len() == 1 {
-          // {n} - exactly length n
-          if let Expr::Integer(k) = &spec[0] {
-            let k = *k as usize;
-            (k, k)
-          } else {
-            return Ok(unevaluated("Subsequences", args));
-          }
-        } else if spec.len() == 2 {
-          // {nmin, nmax}
-          if let (Expr::Integer(lo), Expr::Integer(hi)) = (&spec[0], &spec[1]) {
-            (*lo as usize, *hi as usize)
-          } else {
-            return Ok(unevaluated("Subsequences", args));
-          }
-        } else {
-          return Ok(unevaluated("Subsequences", args));
-        }
-      }
-      Expr::Integer(_) | Expr::BigInteger(_) => {
-        // Subsequences[list, n] gives lengths 0 through n, not exactly n.
-        let k = expr_to_i128(&args[1]).unwrap_or(0) as usize;
-        (0, k)
-      }
-      _ => {
-        return Ok(unevaluated("Subsequences", args));
-      }
+  // The lengths: `All`/`Infinity` (every one), `nmax` (0 through nmax),
+  // `{n}`, `{nmin, nmax}` or `{nmin, nmax, dn}`, where nmax may be Infinity
+  // and dn is a nonzero step (descending for a negative one). Lengths beyond
+  // the list are dropped.
+  let is_infinity = |e: &Expr| {
+    matches!(e, Expr::Identifier(i) if i == "Infinity")
+      || matches!(e, Expr::FunctionCall { name, args }
+        if name == "DirectedInfinity" && matches!(args.as_slice(), [Expr::Integer(1)]))
+  };
+  let count = |e: &Expr| match e {
+    Expr::Integer(k) if *k >= 0 => Some(*k),
+    Expr::BigInteger(_) if expr_to_i128(e).is_none() => Some(i128::MAX),
+    _ => None,
+  };
+  let upper = |e: &Expr| {
+    if is_infinity(e) {
+      Some(i128::MAX)
+    } else {
+      count(e)
     }
+  };
+  let spec = match args.get(1) {
+    None => Some((0, i128::MAX, 1)),
+    Some(Expr::Identifier(all)) if all == "All" => Some((0, i128::MAX, 1)),
+    Some(e) if is_infinity(e) => Some((0, i128::MAX, 1)),
+    Some(e @ (Expr::Integer(_) | Expr::BigInteger(_))) => {
+      count(e).map(|k| (0, k, 1))
+    }
+    Some(Expr::List(spec)) => match spec.as_slice() {
+      [k] => count(k).map(|k| (k, k, 1)),
+      [lo, hi] => count(lo).zip(upper(hi)).map(|(lo, hi)| (lo, hi, 1)),
+      [lo, hi, Expr::Integer(step)] if *step != 0 => {
+        count(lo).zip(upper(hi)).map(|(lo, hi)| (lo, hi, *step))
+      }
+      _ => None,
+    },
+    Some(_) => None,
+  };
+  let Some((min_len, max_len, step)) = spec else {
+    crate::emit_message(&format!(
+      "Subsequences::nninfseq: Position 2 of {} must be All, Infinity, nmax, \
+       {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a \
+       non-negative integer, nmax is a non-negative integer or Infinity, and \
+       dn is a nonzero integer.",
+      crate::syntax::format_expr(
+        &unevaluated("Subsequences", args),
+        crate::syntax::ExprForm::Output
+      )
+    ));
+    return Ok(unevaluated("Subsequences", args));
+  };
+  let lengths: Vec<usize> = if step > 0 {
+    let last = max_len.min(n as i128);
+    (min_len..=last)
+      .step_by(step.min(usize::MAX as i128) as usize)
+      .map(|len| len as usize)
+      .collect()
   } else {
-    (0, n)
+    // Descending from nmin to nmax, from the first step within the list.
+    let down = step.unsigned_abs() as i128;
+    let excess = (min_len - n as i128).max(0);
+    let skip = excess / down + i128::from(excess % down != 0);
+    let mut lengths = Vec::new();
+    let mut len = min_len - skip.saturating_mul(down);
+    while len >= max_len && len >= 0 {
+      lengths.push(len as usize);
+      len -= down;
+    }
+    lengths
   };
 
   // n - len + 1 subsequences of each length, each a list of len entries.
   let bytes =
-    (min_len..=max_len.min(n)).fold(0u128, |acc, len| {
+    lengths.iter().fold(0u128, |acc, &len| {
       acc.saturating_add(((n - len + 1) as u128).saturating_mul(
         (len as u128 + 1) * std::mem::size_of::<Expr>() as u128,
       ))
     });
   crate::evaluator::reserve_memory(bytes)?;
   let mut result = Vec::new();
-  for len in min_len..=max_len.min(n) {
+  for len in lengths {
     if len == 0 {
-      result.push(Expr::List(vec![].into()));
+      result.push(wrap(vec![]));
     } else {
       for start in 0..=(n - len) {
-        result.push(Expr::List(items[start..start + len].to_vec().into()));
+        result.push(wrap(items[start..start + len].to_vec()));
       }
     }
   }

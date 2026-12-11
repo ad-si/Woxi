@@ -708,4 +708,1814 @@ mod fuzz_hard_errors {
       &["EntityRegister::invstore: 1 is not a valid entity store."],
     );
   }
+
+  #[test]
+  fn up_set_delayed_atomic_lhs() {
+    check(
+      "UpSetDelayed[Null, 1]",
+      "Null ^:= 1",
+      &[
+        "UpSetDelayed::normal: Nonatomic expression expected at position 1 \
+         in Null ^:= 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn random_real_rule_lists_in_argument_positions() {
+    clear_state();
+    assert!(interpret("RandomReal[1, 2, {a -> 1}, {b -> 1}]").is_ok());
+  }
+
+  /// A list of rules where a function plot's first range belongs is a
+  /// malformed range, not a group of options.
+  #[test]
+  fn rule_list_as_first_plot_range() {
+    check(
+      "ParametricPlot3D[-1, {a -> 1, b -> 2}, \"\"]",
+      "ParametricPlot3D[-1, {a -> 1, b -> 2}, ]",
+      &[
+        "ParametricPlot3D::pllim: Range specification {a -> 1, b -> 2} is \
+         not of the form {x, xmin, xmax}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn read_string_with_only_options() {
+    check(
+      "ReadString[WorkingPrecision -> 20]",
+      "ReadString[WorkingPrecision -> 20]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn compressed_data_corrupt() {
+    check(
+      "CompressedData[\"abc\"]",
+      "CompressedData[abc]",
+      &[
+        "CompressedData::corrupt: Compressed data \"abc\" is corrupt and \
+         does not represent an expression.",
+      ],
+    );
+  }
+
+  /// Far from the epoch a day is below the resolution of a machine real;
+  /// the date ticks used to loop forever there.
+  #[test]
+  fn timeline_plot_far_from_the_epoch() {
+    check("TimelinePlot[1.*^50]", "-Graphics-", &[]);
+    check("TimelinePlot[1.*^300]", "-Graphics-", &[]);
+    check("TimelinePlot[{1.*^20, 2.*^20}]", "-Graphics-", &[]);
+  }
+
+  #[test]
+  fn complex_region_plot_corners() {
+    check(
+      "ComplexRegionPlot[2, {x, y}]",
+      "ComplexRegionPlot[2, {x, y}]",
+      &[
+        "ComplexRegionPlot::plld: Corners for y in {x, y} must have distinct \
+         machine-precision real and imaginary parts.",
+      ],
+    );
+    check(
+      "ComplexRegionPlot[2, {z, -1, y}]",
+      "ComplexRegionPlot[2, {z, -1, y}]",
+      &[
+        "ComplexRegionPlot::plln: Limiting value y in {z, -1, y} is not a \
+         machine-sized complex number.",
+      ],
+    );
+    check(
+      "ComplexRegionPlot[2, {z, 1, 1}]",
+      "ComplexRegionPlot[2, {z, 1, 1}]",
+      &[
+        "ComplexRegionPlot::plld: Corners for z in {z, 1, 1} must have \
+         distinct machine-precision real and imaginary parts.",
+      ],
+    );
+    check("ComplexRegionPlot[Abs[z] < 1, {z, 1}]", "-Graphics-", &[]);
+  }
+
+  #[test]
+  fn parametric_plot3d_rule_is_no_range() {
+    check(
+      "ParametricPlot3D[#^2 &, x -> 1]",
+      "ParametricPlot3D[#1^2 & , x -> 1]",
+      &[
+        "ParametricPlot3D::argtu: ParametricPlot3D called with 1 argument; 2 \
+         or 3 arguments are expected.",
+      ],
+    );
+  }
+
+  /// A subnormal plot range made the tick-step search loop forever: its
+  /// power of ten underflowed to 0.
+  #[test]
+  fn subnormal_plot_range() {
+    check("ListPlot[{5.*^-324}]", "-Graphics-", &[]);
+    check("ComplexListPlot[{5.*^-324}]", "-Graphics-", &[]);
+    check("BarChart[{5.*^-324}]", "-Graphics-", &[]);
+    check("PairedBarChart[{5.*^-324}, {1.*^-323}]", "-Graphics-", &[]);
+  }
+
+  #[test]
+  fn minors_orders_out_of_range() {
+    check("Minors[{{1, 2}, {3, 4}}, 3]", "{}", &[]);
+    check("Minors[{{1, 2}}, 2]", "{}", &[]);
+    check("Minors[{{}}, 2]", "{}", &[]);
+    check("Minors[{{1, 2}, {3, 4}}, -1]", "{}", &[]);
+    check("Minors[{{1, 2}, {3, 4}}, 0]", "{{1}}", &[]);
+    check("Minors[{{1, 2}, {3, 4}}, 0, f]", "{{1}}", &[]);
+    check("Minors[{{}}, 0]", "{{1}}", &[]);
+    check("Minors[x]", "Minors[x]", &[]);
+  }
+
+  #[test]
+  fn minors_of_a_non_matrix() {
+    for (arg, shown) in [
+      ("{}", "{}"),
+      ("{1, 2}", "{1, 2}"),
+      ("{{1}, {2, 3}}", "{{1}, {2, 3}}"),
+      ("{{{1}}}", "{{{1}}}"),
+    ] {
+      check(
+        &format!("Minors[{arg}]"),
+        &format!("Minors[{shown}]"),
+        &[&format!(
+          "Minors::matrix: Argument {shown} at position 1 is not a nonempty \
+           rectangular matrix."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn interpolation_of_empty_points() {
+    for (head, data) in [
+      ("ListInterpolation", "{}"),
+      ("ListInterpolation", "{{}}"),
+      ("ListInterpolation", "{{}, {}}"),
+      ("ListInterpolation", "{{{}}}"),
+      ("Interpolation", "{{}}"),
+    ] {
+      check(
+        &format!("{head}[{data}]"),
+        &format!("{head}[{data}]"),
+        &[&format!(
+          "{head}::innd: First argument in {data} does not contain a list of \
+           data and coordinates."
+        )],
+      );
+    }
+    for (head, data) in [
+      ("ListInterpolation", "{{1}, {}}"),
+      ("ListInterpolation", "{1, {}, 3}"),
+      ("Interpolation", "{{1, 2}, {}}"),
+      ("Interpolation", "{{}, {1, 2}}"),
+    ] {
+      check(
+        &format!("{head}[{data}]"),
+        &format!("{head}[{data}]"),
+        &[&format!(
+          "{head}::inauto: The function value at each grid point must be \
+           specified. It cannot be omitted or given as \"Automatic\"."
+        )],
+      );
+    }
+  }
+
+  /// A symbolic value in a ListInterpolation of values was read as a
+  /// two-column grid.
+  #[test]
+  fn list_interpolation_symbolic_values() {
+    check(
+      "ListInterpolation[{1, x}][1.25]",
+      "0.75*(1 - x) + x",
+      &[
+        "ListInterpolation::inhr: Requested order is too high; order has been \
+         reduced to {1}.",
+      ],
+    );
+    check(
+      "ListInterpolation[{1, x}, {{0, 1}}][0.25]",
+      "0.75*(1 - x) + x",
+      &[
+        "ListInterpolation::inhr: Requested order is too high; order has been \
+         reduced to {1}.",
+      ],
+    );
+  }
+
+  /// `{}` dimensions draw a single number.
+  #[test]
+  fn random_with_empty_dimensions() {
+    for code in [
+      "IntegerQ[RandomInteger[{1, 2}, {}]]",
+      "IntegerQ[RandomInteger[{}, {}]]",
+      "Head[RandomReal[{1, 2}, {}]] === Real",
+      "NumericQ[RandomComplex[{1, 2}, {}]]",
+    ] {
+      check(code, "True", &[]);
+    }
+  }
+
+  #[test]
+  fn seed_random_options() {
+    check(
+      "SeedRandom[1, {}]; a = RandomInteger[100]; SeedRandom[1]; \
+       a == RandomInteger[100]",
+      "True",
+      &[],
+    );
+    check(
+      "SeedRandom[x, {}]",
+      "SeedRandom[x, {}]",
+      &[
+        "SeedRandom::seed: Argument x in SeedRandom[x, {}] should be an \
+         integer, string or valid RandomGeneratorState expression.",
+      ],
+    );
+    check(
+      "SeedRandom[1, a -> 1]",
+      "SeedRandom[1, a -> 1]",
+      &["SeedRandom::optx: Unknown option a in SeedRandom[1, a -> 1]."],
+    );
+    check(
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      &[
+        "SeedRandom::optx: Unknown option a in SeedRandom[{a -> 1}, \
+         {b -> 2}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn block_random_without_arguments() {
+    check(
+      "BlockRandom[]",
+      "BlockRandom[]",
+      &[
+        "BlockRandom::argx: BlockRandom called with 0 arguments; 1 argument \
+         is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn angle_path_mixed_steps() {
+    for steps in [
+      "{{}}",
+      "{{}, {}}",
+      "{{1, 2}, {3}}",
+      "{1, {2, 3}}",
+      "{{1, 2}, 3}",
+    ] {
+      check(
+        &format!("AnglePath[{steps}]"),
+        &format!("AnglePath[{steps}]"),
+        &[&format!(
+          "AnglePath::steps: Invalid steps specification {steps}."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn graph_family_sizes() {
+    for (code, message) in [
+      (
+        "KaryTree[-1]",
+        "KaryTree::intpm: Positive machine-sized integer expected at \
+         position 1 in KaryTree[-1].",
+      ),
+      (
+        "KaryTree[2, 100000000000000000000]",
+        "KaryTree::intpm: Positive machine-sized integer expected at \
+         position 2 in KaryTree[2, 100000000000000000000].",
+      ),
+      (
+        "CompleteKaryTree[100000000000000000000]",
+        "CompleteKaryTree::intpm: Positive machine-sized integer expected at \
+         position 1 in CompleteKaryTree[100000000000000000000].",
+      ),
+      (
+        "KnightTourGraph[1, -1]",
+        "KnightTourGraph::intpm: Positive machine-sized integer expected at \
+         position 2 in KnightTourGraph[1, -1].",
+      ),
+      (
+        "TuranGraph[0, 0]",
+        "TuranGraph::intpm: Positive machine-sized integer expected at \
+         position 1 in TuranGraph[0, 0].",
+      ),
+      (
+        "PetersenGraph[5, 0]",
+        "PetersenGraph::intpm: Positive machine-sized integer expected at \
+         position 2 in PetersenGraph[5, 0].",
+      ),
+      (
+        "PetersenGraph[-1]",
+        "PetersenGraph::inv: The argument -1 in PetersenGraph[-1] is not a \
+         valid 0 or 2 arguments.",
+      ),
+      (
+        "CirculantGraph[5, 2.5]",
+        "CirculantGraph::inv: The argument 2.5 in CirculantGraph[5, 2.5] is \
+         not a valid parameter.",
+      ),
+      (
+        "CirculantGraph[5]",
+        "CirculantGraph::argr: CirculantGraph called with 1 argument; 2 \
+         arguments are expected.",
+      ),
+      (
+        "TorusGraph[{2, -1}]",
+        "TorusGraph::vrposint: The value {2, -1} at position 1 in \
+         TorusGraph[{2, -1}] is expected to be a list of positive integers.",
+      ),
+      (
+        "TorusGraph[{2, 3}, 4]",
+        "TorusGraph::argx: TorusGraph called with 2 arguments; 1 argument is \
+         expected.",
+      ),
+      (
+        "GridGraph[0, 0]",
+        "GridGraph::nonopt: Options expected (instead of 0) beyond position 1 \
+         in GridGraph[0, 0]. An option must be a rule or a list of rules.",
+      ),
+      (
+        "DeBruijnGraph[2]",
+        "DeBruijnGraph::argtu: DeBruijnGraph called with 1 argument; 2 or 3 \
+         arguments are expected.",
+      ),
+    ] {
+      check(code, code, &[message]);
+    }
+    check("PetersenGraph[5, 7]", "Graph[<10>, <15>]", &[]);
+    check("CirculantGraph[5, 7]", "Graph[<5>, <5>]", &[]);
+  }
+
+  /// `Out[-k]` shows as `%`×k only up to ten; beyond, it stays a call
+  /// (a huge k used to allocate k percent signs).
+  #[test]
+  fn out_shorthand_up_to_ten() {
+    check(
+      "HoldForm[{Out[-10], Out[-11]}]",
+      "HoldForm[{%%%%%%%%%%, Out[-11]}]",
+      &[],
+    );
+    check(
+      "Out[-10^20]",
+      "Out[-100000000000000000000]",
+      &[
+        "Out::intm: Machine-sized integer expected at position 1 in \
+         Out[-100000000000000000000].",
+      ],
+    );
+  }
+
+  #[test]
+  fn permutation_list_length() {
+    check(
+      "PermutationList[{1, 2, 3}, 10^20]",
+      "PermutationList[{1, 2, 3}, 100000000000000000000]",
+      &[
+        "PermutationList::intnm: Non-negative machine-sized integer expected \
+         at position 2 in PermutationList[{1, 2, 3}, \
+         100000000000000000000].",
+      ],
+    );
+    check("PermutationList[Cycles[{{1, 2}}], 4]", "{2, 1, 3, 4}", &[]);
+  }
+
+  #[test]
+  fn moving_average_window() {
+    for (spec, shown) in [
+      ("10^20", "100000000000000000000"),
+      ("0", "0"),
+      ("x", "x"),
+      ("{1, 2, 3, 4}", "{1, 2, 3, 4}"),
+    ] {
+      check(
+        &format!("MovingAverage[{{1, 2, 3}}, {spec}]"),
+        &format!("MovingAverage[{{1, 2, 3}}, {shown}]"),
+        &[&format!(
+          "MovingAverage::arg2: The second argument {shown} must be a \
+           positive integer less than or equal to the length 3 of the first \
+           argument, or a vector of length less than or equal to the length \
+           of the first argument."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn factorial2_of_a_non_machine_integer() {
+    check("Factorial2[10^20]", "100000000000000000000!!", &[]);
+  }
+
+  #[test]
+  fn range_counts_and_exact_rational_steps() {
+    check(
+      "Range[1, 10^20, 1.5]",
+      "Range[1, 100000000000000000000, 1.5]",
+      &[
+        "Range::range: Range specification in Range[1, 100000000000000000000, 1.5] does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "Range[1/10^30, 1]",
+      "{1/1000000000000000000000000000000}",
+      &[],
+    );
+    check("Length[Range[0, 1/10^30, 1/10^31]]", "11", &[]);
+    check(
+      "Range[0, 1, 1/2^63]",
+      "Range[0, 1, 1/9223372036854775808]",
+      &[
+        "                                                          1\nRange::range: Range specification in Range[0, 1, -------------------] does not have appropriate bounds.\n                                                 9223372036854775808",
+      ],
+    );
+    check("Range[1, -3, -3/2]", "{1, -1/2, -2}", &[]);
+  }
+
+  #[test]
+  fn circle_points_huge_count() {
+    check("CirclePoints[1.*^19]", "{}", &[]);
+  }
+
+  #[test]
+  fn find_integer_null_vector_of_huge_integers() {
+    check("FindIntegerNullVector[{3*10^35, 10^35}]", "{1, -3}", &[]);
+  }
+
+  #[test]
+  fn tensor_wedge_dimensions_and_form() {
+    check(
+      "TensorWedge[{1, 2}, {1, 2, 3}, {1}]",
+      "{1, 2} \u{f3db} {1, 2, 3} \u{f3db} {1}",
+      &[
+        "TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions {2, 3, 1}, respectively.",
+      ],
+    );
+    check(
+      "TensorWedge[{{1, 2}}, {{1, 2}, {3, 4}}]",
+      "{{1, 2}} \u{f3db} {{1, 2}, {3, 4}}",
+      &[
+        "TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions {1, 2, 2, 2}, respectively.",
+      ],
+    );
+    check(
+      "TensorWedge[{}, {1}]",
+      "{} \u{f3db} {1}",
+      &[
+        "TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions {{0}, {1}}, respectively.",
+      ],
+    );
+    check("ToString[TensorWedge[a, b]]", "a \u{f3db} b", &[]);
+    check(
+      "ToString[TensorWedge[a + b, c], InputForm]",
+      "(a + b) \u{f3db} c",
+      &[],
+    );
+  }
+
+  #[test]
+  fn array_mesh_invalid_and_empty() {
+    check(
+      "ArrayMesh[{1, {2}}]",
+      "ArrayMesh[{1, {2}}]",
+      &[
+        "ArrayMesh::inv: The argument {1, {2}} in ArrayMesh[{1, {2}}] is not a valid array.",
+      ],
+    );
+    check("ArrayMesh[{{0, 0}, {0, 0}}]", "EmptyRegion[2]", &[]);
+  }
+
+  #[test]
+  fn do_infinite_bounds() {
+    check(
+      "Do[x, {x, -Infinity, 0}]",
+      "Do[x, {x, -Infinity, 0}]",
+      &[
+        "Do::iterb: Iterator {x, -Infinity, 0} does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "Do[x, {x, Infinity, 0}]",
+      "Do[x, {x, Infinity, 0}]",
+      &[
+        "Do::iterb: Iterator {x, Infinity, 0} does not have appropriate bounds.",
+      ],
+    );
+  }
+
+  #[test]
+  fn parallel_loops_fall_back_on_bad_iterators() {
+    check(
+      "ParallelDo[x, {x, a, b}]",
+      "Do[x, {x, a, b}]",
+      &[
+        "ParallelDo::iterb: Iterator {x, a, b} does not have appropriate bounds.",
+        "ParallelDo::nopar1: ParallelDo[x, {x, a, b}] cannot be parallelized; proceeding with sequential evaluation.",
+        "Do::iterb: Iterator {x, a, b} does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "ParallelTable[x, {x, 0, Infinity}]",
+      "Table[x, {x, 0, Infinity}]",
+      &[
+        "ParallelTable::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "ParallelTable::nopar1: ParallelTable[x, {x, 0, Infinity}] cannot be parallelized; proceeding with sequential evaluation.",
+        "Table::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "ParallelTable[x, {I}]",
+      "Table[x, {I}]",
+      &[
+        "ParallelTable::nopar1: ParallelTable[x, {I}] cannot be parallelized; proceeding with sequential evaluation.",
+        "Table::iterb: Iterator {I} does not have appropriate bounds.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_optimum_start_values() {
+    check(
+      "FindMinimum[x^2, {x, 1, a}]",
+      "FindMinimum[x^2, {x, 1, a}]",
+      &[
+        "FindMinimum::srect: Value a in search specification {x, 1, a} is not a number or array of numbers.",
+        "FindMinimum::srect: Value a in search specification {x, 1, a} is not a number or array of numbers.",
+        "FindMinimum::srect: Value a in search specification {x, 1, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindMinimum::srect will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMaximum[-x^2, {x, -Infinity, 0}]",
+      "FindMaximum[-x^2, {x, -Infinity, 0}]",
+      &[
+        "FindMaximum::srect: Value -Infinity in search specification {x, -Infinity, 0} is not a number or array of numbers.",
+        "FindMaximum::srect: Value -Infinity in search specification {x, -Infinity, 0} is not a number or array of numbers.",
+        "FindMaximum::srect: Value -Infinity in search specification {x, -Infinity, 0} is not a number or array of numbers.",
+        "General::stop: Further output of FindMaximum::srect will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMinimum[x^2, {{x, -Infinity}}]",
+      "FindMinimum[x^2, {{x, -Infinity}}]",
+      &[
+        "FindMinimum::srect: Value -Infinity in search specification {x, -Infinity} is not a number or array of numbers.",
+        "FindMinimum::srect: Value -Infinity in search specification {x, -Infinity} is not a number or array of numbers.",
+        "FindMinimum::srect: Value -Infinity in search specification {x, -Infinity} is not a number or array of numbers.",
+        "General::stop: Further output of FindMinimum::srect will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMinimum[x^2, {x, 1 + I}]",
+      "FindMinimum[x^2, {x, 1 + I}]",
+      &[
+        "FindMinimum::fmns: Starting value {1. + 1. I} contains numbers that are not real.",
+        "FindMinimum::fmns: Starting value {1. + 1. I} contains numbers that are not real.",
+        "FindMinimum::fmns: Starting value {1. + 1. I} contains numbers that are not real.",
+        "General::stop: Further output of FindMinimum::fmns will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindRoot[x, {x, a}]",
+      "FindRoot[x, {x, a}]",
+      &[
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ],
+    );
+    check("FindMinimum[x^2, {x, a}]", "{0., {x -> 0., a -> 1.}}", &[]);
+  }
+
+  #[test]
+  fn discrete_plot_bad_iterators() {
+    check(
+      "DiscretePlot[x, {x, 0, Infinity}]",
+      "DiscretePlot[x, {x, 0, Infinity}]",
+      &[
+        "DiscretePlot::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "General::stop: Further output of DiscretePlot::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "DiscretePlot[x, {x, 3, 0}]",
+      "DiscretePlot[x, {x, 3, 0}]",
+      &[
+        "DiscretePlot::eitr: The iterator {x, 3, 0} should correspond to a nonempty set of numbers.",
+        "DiscretePlot::eitr: The iterator {x, 3, 0} should correspond to a nonempty set of numbers.",
+        "DiscretePlot::eitr: The iterator {x, 3, 0} should correspond to a nonempty set of numbers.",
+        "General::stop: Further output of DiscretePlot::eitr will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "DiscretePlot[x, {x, 0, 3, 0}]",
+      "DiscretePlot[x, {x, 0, 3, 0}]",
+      &[
+        "DiscretePlot::iterb: Iterator {x, 0, 3, 0} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, 3, 0} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, 3, 0} does not have appropriate bounds.",
+        "General::stop: Further output of DiscretePlot::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check("Head[DiscretePlot[x, {x, 3, 0, -1}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn log_plot_reversed_range() {
+    check("Head[LogLogPlot[x, {x, 1, 0}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn slice_plots_variable_specification() {
+    check(
+      "SliceContourPlot3D[1, 2, 3, 4, 5]",
+      "SliceContourPlot3D[1, 2, 3, 4, 5]",
+      &[
+        "SliceContourPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+      ],
+    );
+    check(
+      "SliceDensityPlot3D[x, \"XStackedPlanes\", {1, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "SliceDensityPlot3D[x, XStackedPlanes, {1, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      &[
+        "SliceDensityPlot3D::itraw: Raw object 1 cannot be used as an iterator.",
+      ],
+    );
+    check(
+      "SliceDensityPlot3D[x, \"XStackedPlanes\", {x, 0, 1}, {y, 0, 1}, {z, 0, a}]",
+      "SliceDensityPlot3D[x, XStackedPlanes, {x, 0, 1}, {y, 0, 1}, {z, 0, a}]",
+      &[
+        "SliceDensityPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+        "SliceDensityPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+        "SliceDensityPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+        "General::stop: Further output of SliceDensityPlot3D::invlvar will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "SliceContourPlot3D[x]",
+      "SliceContourPlot3D[x]",
+      &[
+        "SliceContourPlot3D::argbu: SliceContourPlot3D called with 1 argument; between 2 and 5 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn complex_plot_argument_counts() {
+    check(
+      "ComplexContourPlot[z, {z, 0, 1 + I}, {y, 0, 1}]",
+      "ComplexContourPlot[z, {z, 0, 1 + I}, {y, 0, 1}]",
+      &[
+        "ComplexContourPlot::nonopt: Options expected (instead of {y, 0, 1}) beyond position 2 in ComplexContourPlot[z, {z, 0, 1 + I}, {y, 0, 1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "ComplexListPlot[{1}, 3]",
+      "ComplexListPlot[{1}, 3]",
+      &[
+        "ComplexListPlot::nonopt: Options expected (instead of 3) beyond position 1 in ComplexListPlot[{1}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "ComplexRegionPlot[z > 0, {z, 0, 1 + I}, 3]",
+      "ComplexRegionPlot[z > 0, {z, 0, 1 + I}, 3]",
+      &[
+        "ComplexRegionPlot::nonopt: Options expected (instead of 3) beyond position 2 in ComplexRegionPlot[z > 0, {z, 0, 1 + I}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn plot_variable_that_is_a_number() {
+    check(
+      "RegionPlot[x > 0, {x, 0, 1}, {2.5, 0, 1}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: 2.5 cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+    check(
+      "LogPlot[f, {1, 2, 3}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: 1 cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+    check(
+      "PolarPlot[f, {\"a\", 2, 3}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: a cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+    check("ParametricPlot3D[{t, t, t}, {\"a\", 0, 1}]", "$Failed", &[]);
+    check(
+      "ParametricPlot[{x, y}, {x, 0, 1}, {\"s\", 0, 1}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: s cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn cantor_mesh_arguments_and_3d() {
+    check(
+      "CantorMesh[-1]",
+      "CantorMesh[-1]",
+      &[
+        "CantorMesh::intnm: Non-negative machine-sized integer expected at position 1 in CantorMesh[-1].",
+      ],
+    );
+    check(
+      "CantorMesh[2, 4]",
+      "CantorMesh[2, 4]",
+      &[
+        "CantorMesh::intp: Dimension 1, 2 or 3 expected at position 2 in CantorMesh[2, 4].",
+      ],
+    );
+    // The 3D mesh is the grid of interval ends and one hexahedron per
+    // cell, in Wolfram's order.
+    check(
+      "StringTake[ToString[CantorMesh[1, 3], InputForm], -120]",
+      "4, 50, 54, 38}, {35, 51, 55, 39, 36, 52, 56, 40}, {41, 57, 61, 45, 42, 58, 62, 46}, {43, 59, 63, 47, 44, 60, 64, 48}}]}]",
+      &[],
+    );
+    check(
+      "StringTake[ToString[CantorMesh[1, 3], InputForm], 46]",
+      "MeshRegion[{{0., 0., 0.}, {0., 0., 0.333333333",
+      &[],
+    );
+  }
+
+  #[test]
+  fn multicolumn_huge_count() {
+    check(
+      "Multicolumn[{1, 2, 3}, 10^20]",
+      "Multicolumn[{1, 2, 3}, 100000000000000000000]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn inner_iterator_fails_on_each_attempt() {
+    check("Table[x, {x, 0}, {y}]", "{}", &[]);
+    check(
+      "Table[x, {x, 1}, {y}]",
+      "Table[x, {x, 1}, {y}]",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check("Table[x, {x, 2}, {y, 0}, {z}]", "{{}, {}}", &[]);
+    check(
+      "Table[x, {x, 2}, {y, x}, {z}]",
+      "Table[x, {x, 2}, {y, x}, {z}]",
+      &[
+        "Table::iterb: Iterator {z} does not have appropriate bounds.",
+        "Table::iterb: Iterator {z} does not have appropriate bounds.",
+        "Table::iterb: Iterator {z} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Do[x, {x, 1, 3}, {y, 2}, {z, I}]",
+      "Do[x, {x, 1, 3}, {y, 2}, {z, I}]",
+      &[
+        "Do::iterb: Iterator {z, I} does not have appropriate bounds.",
+        "Do::iterb: Iterator {z, I} does not have appropriate bounds.",
+        "Do::iterb: Iterator {z, I} does not have appropriate bounds.",
+        "General::stop: Further output of Do::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Do[x, {x,1,3}, f[y]]",
+      "Do[x, {x, 1, 3}, f[y]]",
+      &[
+        "Do::nliter: Nonlist iterator f[y] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    check("Do[x, {x, 0}, {y}]", "\0", &[]);
+    check(
+      "Table[x, {x,1,2}, {y, 1, a}]",
+      "Table[x, {x, 1, 2}, {y, 1, a}]",
+      &[
+        "Table::iterb: Iterator {y, 1, a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y, 1, a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y, 1, a} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Do[x, {x,1,3}, {y, x, a}]",
+      "Do[x, {x, 1, 3}, {y, x, a}]",
+      &[
+        "Do::iterb: Iterator {y, x, a} does not have appropriate bounds.",
+        "Do::iterb: Iterator {y, x, a} does not have appropriate bounds.",
+        "Do::iterb: Iterator {y, x, a} does not have appropriate bounds.",
+        "General::stop: Further output of Do::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Table[x, {y}]",
+      "Table[x, {y}]",
+      &["Table::iterb: Iterator {y} does not have appropriate bounds."],
+    );
+  }
+
+  #[test]
+  fn parallel_loops_with_a_failing_inner_iterator() {
+    check("ParallelTable[x, {x, 0}, {y}]", "{}", &[]);
+    check(
+      "ParallelSum[x, {x, 1, 3}, {y}]",
+      "$Failed",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "ParallelDo[x, {x,1,3}, {y}]",
+      "$Failed",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "ParallelTable[x, {x,1,3}, f[y]]",
+      "$Failed",
+      &[
+        "Table::nliter: Nonlist iterator f[y] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "ParallelDo[x, {x,1,3}, f[y]]",
+      "$Failed",
+      &[
+        "Table::nliter: Nonlist iterator f[y] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "ParallelProduct[x, {x, 1, 3}, {y}]",
+      "$Failed",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check("ParallelSum[x*y, {x,1,3},{y,1,2}]", "18", &[]);
+  }
+
+  #[test]
+  fn de_bruijn_graph_arguments() {
+    check(
+      "DeBruijnGraph[{{1,2},{3}}, 2]",
+      "DeBruijnGraph[{{1, 2}, {3}}, 2]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 1 in DeBruijnGraph[{{1, 2}, {3}}, 2].",
+      ],
+    );
+    check(
+      "DeBruijnGraph[-1, 2]",
+      "DeBruijnGraph[-1, 2]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 1 in DeBruijnGraph[-1, 2].",
+      ],
+    );
+    check(
+      "DeBruijnGraph[2, 0]",
+      "DeBruijnGraph[2, 0]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 2 in DeBruijnGraph[2, 0].",
+      ],
+    );
+    check(
+      "DeBruijnGraph[\"x\", 2]",
+      "DeBruijnGraph[x, 2]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 1 in DeBruijnGraph[x, 2].",
+      ],
+    );
+    check("DeBruijnGraph[2, a]", "DeBruijnGraph[2, a]", &[]);
+    check(
+      "DeBruijnGraph[2, 2, \"Vertex\"]",
+      "DeBruijnGraph[2, 2, Vertex]",
+      &[
+        "DeBruijnGraph::inv: The argument Vertex in DeBruijnGraph[2, 2, Vertex] is not a valid parameter.",
+      ],
+    );
+  }
+
+  #[test]
+  fn list_plot_misplaced_and_unknown_options() {
+    check(
+      "ListPlot[Joined->True]",
+      "ListPlot[Joined -> True]",
+      &["ListPlot::lpn: Joined is not a list of numbers or pairs of numbers."],
+    );
+    check(
+      "ListLinePlot[PlotRange->All]",
+      "ListLinePlot[PlotRange -> All]",
+      &[
+        "ListLinePlot::lpn: PlotRange is not a list of numbers or pairs of numbers.",
+      ],
+    );
+    check(
+      "ListPlot[WorkingPrecision->20]",
+      "ListPlot[WorkingPrecision -> 20]",
+      &[
+        "ListPlot::optx: Unknown option WorkingPrecision -> 20 in ListPlot[WorkingPrecision -> 20].",
+      ],
+    );
+    check(
+      "ListPlot[{1,2}, WorkingPrecision->20]",
+      "ListPlot[{1, 2}, WorkingPrecision -> 20]",
+      &[
+        "ListPlot::optx: Unknown option WorkingPrecision in ListPlot[{1, 2}, WorkingPrecision -> 20].",
+      ],
+    );
+    check(
+      "ListPlot[{1,2}, {Foo->1}]",
+      "ListPlot[{1, 2}, {Foo -> 1}]",
+      &["ListPlot::optx: Unknown option Foo in ListPlot[{1, 2}, {Foo -> 1}]."],
+    );
+    check(
+      "ListLinePlot[{1,2}, \"Foo\"->1]",
+      "ListLinePlot[{1, 2}, Foo -> 1]",
+      &[
+        "ListLinePlot::optx: Unknown option Foo in ListLinePlot[{1, 2}, Foo -> 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn polynomial_division_options() {
+    check(
+      "PolynomialRemainder[x^2, x+1, x, Foo->1]",
+      "PolynomialRemainder[x^2, 1 + x, x, Foo -> 1]",
+      &[
+        "                                                                      2\nPolynomialRemainder::optx: Unknown option Foo in PolynomialRemainder[x , 1 + x, x, Foo -> 1].",
+      ],
+    );
+    check(
+      "PolynomialQuotient[x^2, x+1, x, {Modulus->3}]",
+      "2 + x",
+      &[],
+    );
+    check(
+      "PolynomialQuotientRemainder[g, -1, a, {a->1,b->2}]",
+      "PolynomialQuotientRemainder[g, -1, a, {a -> 1, b -> 2}]",
+      &[
+        "PolynomialQuotientRemainder::optx: Unknown option a in PolynomialQuotientRemainder[g, -1, a, {a -> 1, b -> 2}].",
+      ],
+    );
+    check(
+      "PolynomialQuotientRemainder[x^2+1, x+1, x, Modulus->2]",
+      "{1 + x, 0}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn interpolation_argument_counts() {
+    check(
+      "ListInterpolation[{1,2,3}, 2, 3]",
+      "ListInterpolation[{1, 2, 3}, 2, 3]",
+      &[
+        "ListInterpolation::nonopt: Options expected (instead of 3) beyond position 2 in ListInterpolation[{1, 2, 3}, 2, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Interpolation[]",
+      "Interpolation[]",
+      &[
+        "Interpolation::argt: Interpolation called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn polynomial_extended_gcd_options() {
+    check(
+      "PolynomialExtendedGCD[{1,2}, x, y, Method->Foo]",
+      "PolynomialExtendedGCD[{1, 2}, x, y, Method -> Foo]",
+      &[
+        "PolynomialExtendedGCD::method: The value of the option Method -> Foo should be Automatic, GroebnerBasis, Subresultants or \"Euclidean\".",
+      ],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Modulus->3]",
+      "{1 + x, {0, 1}}",
+      &[],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Method->\"Euclidean\"]",
+      "{1 + x, {0, 1}}",
+      &[],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Method->{Foo}]",
+      "PolynomialExtendedGCD[-1 + x^2, 1 + x, x, Method -> {Foo}]",
+      &[
+        "PolynomialExtendedGCD::method: The value of the option Method -> {Foo} should be Automatic, GroebnerBasis, Subresultants or \"Euclidean\".",
+      ],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, Foo->1]",
+      "PolynomialExtendedGCD[-1 + x^2, 1 + x, x, Foo -> 1]",
+      &[
+        "                                                                               2\nPolynomialExtendedGCD::optx: Unknown option Foo in PolynomialExtendedGCD[-1 + x , 1 + x, x, Foo -> 1].",
+      ],
+    );
+    check(
+      "PolynomialExtendedGCD[x^2-1, x+1, x, {Method->Subresultants, Modulus->3}]",
+      "{1 + x, {0, 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn plot3d_family_argument_counts() {
+    check(
+      "DiscretePlot3D[x, {Foo->1, Bar->2}]",
+      "DiscretePlot3D[x, {Foo -> 1, Bar -> 2}]",
+      &[
+        "DiscretePlot3D::argr: DiscretePlot3D called with 1 argument; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "DiscretePlot3D[x, {y}]",
+      "DiscretePlot3D[x, {y}]",
+      &[
+        "DiscretePlot3D::argrx: DiscretePlot3D called with 2 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[x, Foo->1]",
+      "RevolutionPlot3D[x, Foo -> 1]",
+      &[
+        "RevolutionPlot3D::argtu: RevolutionPlot3D called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[{1,2,3}, Foo->1]",
+      "RevolutionPlot3D[{1, 2, 3}, Foo -> 1]",
+      &[
+        "RevolutionPlot3D::argtu: RevolutionPlot3D called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[x, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "RevolutionPlot3D[x, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      &[
+        "RevolutionPlot3D::nonopt: Options expected (instead of {z, 0, 1}) beyond position 3 in RevolutionPlot3D[x, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_counts_of_assorted_functions() {
+    check(
+      "Factorial2[1, 2]",
+      "Factorial2[1, 2]",
+      &[
+        "Factorial2::argx: Factorial2 called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "StirlingS2[1, 2, 3]",
+      "StirlingS2[1, 2, 3]",
+      &[
+        "StirlingS2::argrx: StirlingS2 called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Darker[a, b, c]",
+      "Darker[a, b, c]",
+      &[
+        "Darker::argt: Darker called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "CirclePoints[1, 2, 3, 4]",
+      "CirclePoints[1, 2, 3, 4]",
+      &[
+        "CirclePoints::argb: CirclePoints called with 4 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "OrderDistribution[a, b, c]",
+      "OrderDistribution[a, b, c]",
+      &[
+        "OrderDistribution::argrx: OrderDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "MessageName[a]",
+      "MessageName[a]",
+      &[
+        "MessageName::argtu: MessageName called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn edges_print_infix_with_any_operand_count() {
+    check(
+      "{DirectedEdge[a|b,c], DirectedEdge[a:>b,c], DirectedEdge[DirectedEdge[a,b],c], DirectedEdge[a, DirectedEdge[b,c]], TwoWayRule[a, b->c, d]}",
+      "{(a | b) \u{f3d5} c, (a :> b) \u{f3d5} c, (a \u{f3d5} b) \u{f3d5} c, a \u{f3d5} b \u{f3d5} c, a \u{f120} (b -> c) \u{f120} d}",
+      &[],
+    );
+    check(
+      "{DirectedEdge[a+b,c,d], UndirectedEdge[a->b,c,d], DirectedEdge[a==b, c], f[DirectedEdge[a,b]]}",
+      "{a + b \u{f3d5} c \u{f3d5} d, (a -> b) \u{f3d4} c \u{f3d4} d, (a == b) \u{f3d5} c, f[a \u{f3d5} b]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn day_count_and_date_difference() {
+    check(
+      "{DayCount[{2020,1,1}, {2019,1,1}], DayCount[{2020,1,1}, 86400.*5], DayCount[0, 86400*5], DateDifference[0, 86400*5+1], DateDifference[0, 3]}",
+      "{365, 43824, 5, Quantity[432001/86400, Days], Quantity[1/28800, Days]}",
+      &[],
+    );
+    check(
+      "{DayCount[{2020,1,1},{2020,1,4,12,0,0}], DayCount[{2020,1,1},{2020,1,4,13,0,0}], DayCount[{2020,1,1},{2020,1,5,12,0,0}], DayCount[{2020,1,1,23,0,0},{2020,1,2,1,0,0}]}",
+      "{4, 4, 4, 0}",
+      &[],
+    );
+    check(
+      "DayCount[{1,2,3}, Foo->1]",
+      "DayCount[{1, 2, 3}, Foo -> 1]",
+      &[
+        "DayCount::date: Expression Foo -> 1 cannot be interpreted as a date specification.",
+      ],
+    );
+    check(
+      "DateDifference[{2020,1,1}, Foo->1]",
+      "DateDifference[{2020, 1, 1}, Foo -> 1]",
+      &[
+        "DateDifference::optx: Unknown option Foo in DateDifference[{2020, 1, 1}, Foo -> 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn minimize_not_attained_at_poles_and_infinity() {
+    check(
+      "Minimize[1/x, x]",
+      "{-Infinity, {x -> 0}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[x/(x^2-1), x]",
+      "{-Infinity, {x -> -1}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[x + 1/x, x]",
+      "{-Infinity, {x -> 0}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[1/(x^2-2), x]",
+      "{-Infinity, {x -> -Sqrt[2]}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[1/(x^2+1), x]",
+      "{0, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[Exp[x], x]",
+      "{0, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[1/x^2, x]",
+      "{0, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "Minimize[(x^2+2)/(x^2+1), x]",
+      "{1, {x -> -Infinity}}",
+      &[
+        "Minimize::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+  }
+
+  #[test]
+  fn optimizer_messages_under_the_calling_head() {
+    check(
+      "ArgMin[1/x, x]",
+      "0",
+      &[
+        "ArgMin::natt: The minimum is not attained at any point satisfying the given constraints.",
+      ],
+    );
+    check(
+      "ArgMax[x, {x, 2}]",
+      "ArgMax[x, {x, 2}]",
+      &["ArgMax::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "MaxValue[x, {x, 2}]",
+      "MaxValue[x, {x, 2}]",
+      &["MaxValue::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "ArgMax[{x, x<1}, x]",
+      "1",
+      &[
+        "ArgMax::wksol: Warning: there is no maximum in the region in which the objective function is defined and the constraints are satisfied; a result on the boundary will be returned.",
+      ],
+    );
+  }
+
+  #[test]
+  fn tag_unset_names_the_tag() {
+    check(
+      "TagUnset[f[1], x]",
+      "TagUnset[f[1], x]",
+      &[
+        "TagUnset::sym: Argument f[1] at position 1 is expected to be a symbol.",
+      ],
+    );
+  }
+
+  #[test]
+  fn string_subject_checked_before_pattern() {
+    check(
+      "StringReplace[x, Foo->1]",
+      "StringReplace[x, Foo -> 1]",
+      &[
+        "StringReplace::strse: A string or list of strings is expected at position 1 in StringReplace[x, Foo -> 1].",
+      ],
+    );
+    check(
+      "StringSplit[x, f[y]]",
+      "StringSplit[x, f[y]]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[x, f[y]].",
+      ],
+    );
+    check(
+      "StringSplit[{\"a b\", x}]",
+      "StringSplit[{a b, x}]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[{a b, x}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn chop_tolerance_must_be_non_negative() {
+    check(
+      "Chop[x, -1]",
+      "Chop[x, -1]",
+      &[
+        "Chop::tolnn: Tolerance specification -1 must be a non-negative number.",
+      ],
+    );
+    check(
+      "Chop[1.5, a]",
+      "Chop[1.5, a]",
+      &[
+        "Chop::tolnn: Tolerance specification a must be a non-negative number.",
+      ],
+    );
+    check(
+      "Chop[x, Foo->1]",
+      "Chop[x, Foo -> 1]",
+      &[
+        "Chop::tolnn: Tolerance specification Foo -> 1 must be a non-negative number.",
+      ],
+    );
+    check(
+      "{Chop[1.*^-20, Infinity], Chop[0.1, 2.], Chop[1.5, 1/2], Chop[x, 0]}",
+      "{0, 0, 1.5, x}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn first_position_argument_count() {
+    check(
+      "FirstPosition[{1}, 1, x, 1, 2]",
+      "FirstPosition[{1}, 1, x, 1, 2]",
+      &[
+        "FirstPosition::nonopt: Options expected (instead of 2) beyond position 4 in FirstPosition[{1}, 1, x, 1, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check("FirstPosition[{1}, 1, x, 1, Heads->False]", "{1}", &[]);
+    check(
+      "DualLinearProgramming[x, y]",
+      "DualLinearProgramming[x, y]",
+      &[
+        "DualLinearProgramming::argb: DualLinearProgramming called with 2 arguments; between 3 and 5 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn subsequences_length_specifications() {
+    check(
+      "{Subsequences[{1,2,3}, {1,3,2}], Subsequences[{1,2,3}, {3,1,-1}], Subsequences[{1,2,3}, All], Subsequences[{1,2,3}, {2, Infinity}]}",
+      "{{{1}, {2}, {3}, {1, 2, 3}}, {{1, 2, 3}, {1, 2}, {2, 3}, {1}, {2}, {3}}, {{}, {1}, {2}, {3}, {1, 2}, {2, 3}, {1, 2, 3}}, {{1, 2}, {2, 3}, {1, 2, 3}}}",
+      &[],
+    );
+    check(
+      "{Subsequences[{1,2,3,4,5}, {10^20, 1, -2}], Subsequences[{1,2,3,4}, {7, 0, -3}], Subsequences[{1,2,3}, 10^30], Subsequences[f[1,2], 1]}",
+      "{{{1, 2, 3, 4}, {2, 3, 4, 5}, {1, 2}, {2, 3}, {3, 4}, {4, 5}}, {{1, 2, 3, 4}, {1}, {2}, {3}, {4}}, {{}, {1}, {2}, {3}, {1, 2}, {2, 3}, {1, 2, 3}}, {f[], f[1], f[2]}}",
+      &[],
+    );
+    check(
+      "Subsequences[{1,2,3}, {-1}]",
+      "Subsequences[{1, 2, 3}, {-1}]",
+      &[
+        "Subsequences::nninfseq: Position 2 of Subsequences[{1, 2, 3}, {-1}] must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
+      ],
+    );
+    check(
+      "Subsequences[{1,2,3}, -1]",
+      "Subsequences[{1, 2, 3}, -1]",
+      &[
+        "Subsequences::nninfseq: Position 2 of Subsequences[{1, 2, 3}, -1] must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
+      ],
+    );
+    check(
+      "Subsequences[x, 1]",
+      "Subsequences[x, 1]",
+      &[
+        "Subsequences::normal: Nonatomic expression expected at position 1 in Subsequences[x, 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn graph_family_sizes_reject_non_symbols() {
+    check(
+      "KaryTree[{1,2,3}, Foo->1]",
+      "KaryTree[{1, 2, 3}, Foo -> 1]",
+      &[
+        "KaryTree::intpm: Positive machine-sized integer expected at position 1 in KaryTree[{1, 2, 3}, Foo -> 1].",
+      ],
+    );
+    check(
+      "TuranGraph[\"x\", 2]",
+      "TuranGraph[x, 2]",
+      &[
+        "TuranGraph::intpm: Positive machine-sized integer expected at position 1 in TuranGraph[x, 2].",
+      ],
+    );
+    check(
+      "HararyGraph[2, {3}]",
+      "HararyGraph[2, {3}]",
+      &[
+        "HararyGraph::intpm: Positive machine-sized integer expected at position 2 in HararyGraph[2, {3}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn count_distinct_of_an_atom() {
+    check(
+      "CountDistinct[x, {Foo->1, Bar->2}]",
+      "CountDistinct[x, {Foo -> 1, Bar -> 2}]",
+      &[
+        "CountDistinct::normal: Nonatomic expression expected at position 1 in CountDistinct[x, {Foo -> 1, Bar -> 2}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn filter_rules_needs_rules() {
+    check(
+      "FilterRules[x, {Foo->1, Bar->2}]",
+      "FilterRules[x, {Foo -> 1, Bar -> 2}]",
+      &["FilterRules::rep: x is not a valid replacement rule."],
+    );
+    check(
+      "FilterRules[{a->1, x}, a]",
+      "FilterRules[{a -> 1, x}, a]",
+      &["FilterRules::rep: x is not a valid replacement rule."],
+    );
+    check("FilterRules[a->1, a]", "{a -> 1}", &[]);
+  }
+
+  #[test]
+  fn graph_functions_need_a_graph() {
+    check(
+      "VertexDelete[{1,2}, x]",
+      "VertexDelete[{1, 2}, x]",
+      &[
+        "VertexDelete::graph: A graph object is expected at position 1 in VertexDelete[{1, 2}, x].",
+      ],
+    );
+    check(
+      "VertexCount[{1 -> 2, 3}]",
+      "VertexCount[{1 -> 2, 3}]",
+      &[
+        "VertexCount::graph: A graph object is expected at position 1 in VertexCount[{1 -> 2, 3}].",
+      ],
+    );
+    check(
+      "{VertexCount[{{1,2},{2,3}}], EdgeCount[{1<->2}], VertexList[{1->2}, 1], EdgeRules[x], GraphHub[x], EdgeContract[x]}",
+      "{3, 1, {1}, EdgeRules[x], GraphHub[x], EdgeContract[x]}",
+      &[],
+    );
+    check(
+      "GraphComplement[x]",
+      "GraphComplement[x]",
+      &[
+        "GraphComplement::graph: A graph object is expected at position 1 in GraphComplement[x].",
+      ],
+    );
+    check(
+      "BetweennessCentrality[{1,2}, 1]",
+      "BetweennessCentrality[{1, 2}, 1]",
+      &[
+        "BetweennessCentrality::nonopt: Options expected (instead of 1) beyond position 1 in BetweennessCentrality[{1, 2}, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "GraphComplement[{1,2}, 1]",
+      "GraphComplement[{1, 2}, 1]",
+      &[
+        "GraphComplement::argx: GraphComplement called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "EdgeConnectivity[{1,2}, 1]",
+      "EdgeConnectivity[{1, 2}, 1]",
+      &[
+        "EdgeConnectivity::graph: A graph object is expected at position 1 in EdgeConnectivity[{1, 2}, 1].",
+      ],
+    );
+    check(
+      "VertexContract[{1,2}]",
+      "VertexContract[{1, 2}]",
+      &[
+        "VertexContract::graph: A graph object is expected at position 1 in VertexContract[{1, 2}].",
+      ],
+    );
+    check(
+      "EdgeAdd[{1,2}]",
+      "EdgeAdd[{1, 2}]",
+      &[
+        "EdgeAdd::argmu: EdgeAdd called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "GlobalClusteringCoefficient[{1,2}, 1]",
+      "GlobalClusteringCoefficient[{1, 2}, 1]",
+      &[
+        "GlobalClusteringCoefficient::graph: A graph object is expected at position 1 in GlobalClusteringCoefficient[{1, 2}, 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn list_convolve_kernel_and_list_ranks() {
+    check(
+      "ListConvolve[{1,2}, x]",
+      "ListConvolve[{1, 2}, x]",
+      &[
+        "ListConvolve::kldims: The kernel {1, 2} and list x are not both nonempty lists with the same tensor rank.",
+      ],
+    );
+    check(
+      "ListConvolve[{{1}}, {1,2}]",
+      "ListConvolve[{{1}}, {1, 2}]",
+      &[
+        "ListConvolve::kldims: The kernel {{1}} and list {1, 2} are not both nonempty lists with the same tensor rank.",
+      ],
+    );
+    check(
+      "ListCorrelate[{1,2}, \"s\"]",
+      "ListCorrelate[{1, 2}, s]",
+      &[
+        "ListCorrelate::kldims: The kernel {1, 2} and list s are not both nonempty lists with the same tensor rank.",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_counts_from_wolframscript() {
+    check(
+      "GeoPosition[{1,2}, x, y, Method->Foo]",
+      "GeoPosition[{1, 2}, x, y, Method -> Foo]",
+      &[
+        "GeoPosition::argt: GeoPosition called with 4 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "DaubechiesWavelet[x, Foo->1]",
+      "DaubechiesWavelet[x, Foo -> 1]",
+      &[
+        "DaubechiesWavelet::argx: DaubechiesWavelet called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "FormulaLookup[{1,2}, x, y]",
+      "FormulaLookup[{1, 2}, x, y]",
+      &[
+        "FormulaLookup::argt: FormulaLookup called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NDEigenvalues[x, Foo->1]",
+      "NDEigenvalues[x, Foo -> 1]",
+      &[
+        "NDEigenvalues::argb: NDEigenvalues called with 2 arguments; between 4 and 7 arguments are expected.",
+      ],
+    );
+    check(
+      "PartialCorrelationFunction[1, 2, Foo->1]",
+      "PartialCorrelationFunction[1, 2, Foo -> 1]",
+      &[
+        "PartialCorrelationFunction::argrx: PartialCorrelationFunction called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Dispatch[a, b, c]",
+      "Dispatch[a, b, c]",
+      &[
+        "Dispatch::argt: Dispatch called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Catch[{1,2}, x, y, z]",
+      "Catch[{1, 2}, x, y, z]",
+      &[
+        "Catch::argb: Catch called with 4 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "GraphQ[x, Foo->1]",
+      "GraphQ[x, Foo -> 1]",
+      &[
+        "GraphQ::argx: GraphQ called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "RuleDelayed[Foo->1]",
+      "RuleDelayed[Foo -> 1]",
+      &[
+        "RuleDelayed::argr: RuleDelayed called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NArgMax[Foo->1]",
+      "NArgMax[Foo -> 1]",
+      &[
+        "NArgMax::argtu: NArgMax called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "FourierSinCoefficient[Foo->1]",
+      "FourierSinCoefficient[Foo -> 1]",
+      &[
+        "FourierSinCoefficient::argmu: FourierSinCoefficient called with 1 argument; 3 or more arguments are expected.",
+      ],
+    );
+    check(
+      "AiryAiZero[]",
+      "AiryAiZero[]",
+      &[
+        "AiryAiZero::argt: AiryAiZero called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ConstantArray[1, 2, 3, 4]",
+      "ConstantArray[1, 2, 3, 4]",
+      &[
+        "ConstantArray::argt: ConstantArray called with 4 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "PrimeNu[a, b, c]",
+      "PrimeNu[a, b, c]",
+      &[
+        "PrimeNu::argt: PrimeNu called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ListConvolve[{1},{1},1,1,1,1,1,1]",
+      "ListConvolve[{1}, {1}, 1, 1, 1, 1, 1, 1]",
+      &[
+        "ListConvolve::nonopt: Options expected (instead of 1) beyond position 7 in ListConvolve[{1}, {1}, 1, 1, 1, 1, 1, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "{UnitStep[], TensorProduct[], ExtendedGCD[], UpValues[], DaubechiesWavelet[], AASTriangle[]}",
+      "{1, 1, {0, {}}, {}, DaubechiesWavelet[2], AASTriangle[]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn list_fit_plot_fit_option() {
+    check(
+      "ListFitPlot[{1, 2, 3}, PlotFit -> \"Bogus\"]",
+      "-Graphics-",
+      &[
+        "ListFitPlot::unfit: Fitting method Bogus is not supported. Using an automatic fit instead.",
+      ],
+    );
+    check(
+      "ListFitPlot[{1, 2, 3}, \"Quadratic\"]",
+      "ListFitPlot[{1, 2, 3}, Quadratic]",
+      &[
+        "ListFitPlot::nonopt: Options expected (instead of Quadratic) beyond position 1 in ListFitPlot[{1, 2, 3}, Quadratic]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn quiet_message_specifications() {
+    check(
+      "Quiet[x, Foo->1]",
+      "Quiet[x, Foo -> 1]",
+      &[
+        "Quiet::anmlist: Argument 2 of Quiet[x, Foo -> 1] should be All, None, a message name or a list of message names.",
+      ],
+    );
+    check(
+      "Quiet[1/0, \"foo\"]",
+      "Quiet[1/0, foo]",
+      &[
+        "Quiet::mgre: Message group foo was not resolved to a list of messages of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Quiet[1/0, {x, Power::infy}]",
+      "Quiet[1/0, {x, MessageName[Power, infy]}]",
+      &[
+        "Message::name: Message name x is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Quiet[1/0, Power::infy, x]",
+      "Quiet[1/0, MessageName[Power, infy], x]",
+      &[
+        "Quiet::anmlist: Argument 3 of Quiet[1/0, MessageName[Power, infy], x] should be All, None, a message name or a list of message names.",
+      ],
+    );
+    check("Quiet[1/0, \"Packing\"]", "ComplexInfinity", &[]);
+    check("Quiet[1/0, {Power::infy}, All]", "ComplexInfinity", &[]);
+  }
+
+  #[test]
+  fn silent_argument_counts() {
+    check("HalfLine[1, 2, Foo->1]", "HalfLine[1, 2, Foo -> 1]", &[]);
+    check(
+      "JoinAcross[{1,2,3}, Foo->1]",
+      "JoinAcross[{1, 2, 3}, Foo -> 1]",
+      &[],
+    );
+    check("BitGet[x]", "BitGet[x]", &[]);
+    check(
+      "RegularExpression[1, 2, Foo->1]",
+      "RegularExpression[1, 2, Foo -> 1]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn unknown_options_from_wolframscript() {
+    check(
+      "Total[{1,2,3}, Foo->1]",
+      "Total[{1, 2, 3}, Foo -> 1]",
+      &["Total::optx: Unknown option Foo in Total[{1, 2, 3}, Foo -> 1]."],
+    );
+    check(
+      "Histogram[{1,2,3}, Foo->1]",
+      "Histogram[{1, 2, 3}, Foo -> 1]",
+      &[
+        "Histogram::optx: Unknown option Foo -> 1 in Histogram[{1, 2, 3}, Foo -> 1].",
+      ],
+    );
+    check(
+      "Solve[x == 1, x, Foo -> 1]",
+      "Solve[x == 1, x, Foo -> 1]",
+      &["Solve::optx: Unknown option Foo in Solve[x == 1, x, Foo -> 1]."],
+    );
+    check(
+      "Norm[{1,2,3}, Foo->1]",
+      "Norm[{1, 2, 3}, Foo -> 1]",
+      &["Norm::optx: Unknown option Foo in Norm[{1, 2, 3}, Foo -> 1]."],
+    );
+    check(
+      "Simplify[x, {Foo -> 1, Assumptions -> x > 0}]",
+      "Simplify[x, {Foo -> 1, Assumptions -> x > 0}]",
+      &[
+        "Simplify::optx: Unknown option Foo in Simplify[x, {Foo -> 1, Assumptions -> x > 0}].",
+      ],
+    );
+    check(
+      "StringMatchQ[\"a\", \"a\", Foo :> 1]",
+      "StringMatchQ[a, a, Foo :> 1]",
+      &[
+        "StringMatchQ::optx: Unknown option Foo in StringMatchQ[a, a, Foo :> 1].",
+      ],
+    );
+    check(
+      "Total[{1, 2}, Method -> \"CompensatedSummation\"]",
+      "3",
+      &[],
+    );
+    check(
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      &[
+        "SeedRandom::optx: Unknown option a in SeedRandom[{a -> 1}, {b -> 2}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn split_by_message_call() {
+    check(
+      "SplitBy[x, Foo->1]",
+      "SplitBy[x, Foo -> 1]",
+      &[
+        "Split::normal: Nonatomic expression expected at position 1 in Split[x, (Foo -> 1)[#1] === (Foo -> 1)[#2] & ].",
+      ],
+    );
+  }
+
+  #[test]
+  fn unknown_options_of_listable_functions() {
+    check(
+      "PrimeQ[{1,2,3,4}, Foo->1]",
+      "{PrimeQ[1, Foo -> 1], PrimeQ[2, Foo -> 1], PrimeQ[3, Foo -> 1], PrimeQ[4, Foo -> 1]}",
+      &[
+        "PrimeQ::optx: Unknown option Foo in PrimeQ[1, Foo -> 1].",
+        "PrimeQ::optx: Unknown option Foo in PrimeQ[2, Foo -> 1].",
+        "PrimeQ::optx: Unknown option Foo in PrimeQ[3, Foo -> 1].",
+        "General::stop: Further output of PrimeQ::optx will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "PolynomialGCD[x, x^2, Foo->1]",
+      "PolynomialGCD[x, x^2, Foo -> 1]",
+      &[
+        "                                                             2\nPolynomialGCD::optx: Unknown option Foo in PolynomialGCD[x, x , Foo -> 1].",
+      ],
+    );
+    check(
+      "Factor[x^2-1, Foo->1]",
+      "Factor[-1 + x^2, Foo -> 1]",
+      &[
+        "                                                 2\nFactor::optx: Unknown option Foo in Factor[-1 + x , Foo -> 1].",
+      ],
+    );
+  }
 }

@@ -218,6 +218,75 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Parse the message-off specification for Quiet.
 /// Returns None for All (suppress everything), Some(vec) for specific messages.
 /// Each message is a (symbol, tag) pair like ("Power", "infy").
+/// The message groups of `$MessageGroups`.
+const MESSAGE_GROUPS: &[&str] = &[
+  "Compiler",
+  "CompilerWarnings",
+  "Graphics",
+  "Obsolete",
+  "Packing",
+  "Spelling",
+  "Symbolics",
+];
+
+/// Checks the message specifications of `Quiet[expr, moff, mon]`, issuing
+/// the message wolframscript gives for the first bad one: `anmlist` for
+/// something that is no specification at all, `mgre` for a string that
+/// names no message group, `Message::name` for a list element that is no
+/// message name.
+fn quiet_specs_valid(args: &[Expr]) -> bool {
+  let is_name = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "MessageName" && (2..=3).contains(&args.len()))
+  };
+  let group = |s: &str| {
+    if MESSAGE_GROUPS.contains(&s) {
+      return true;
+    }
+    crate::emit_message(&format!(
+      "Quiet::mgre: Message group {s} was not resolved to a list of \
+       messages of the form symbol::name or symbol::name::language."
+    ));
+    false
+  };
+  for (i, spec) in args.iter().enumerate().skip(1) {
+    let ok = match spec {
+      Expr::Identifier(s) if s == "All" || s == "None" => true,
+      e if is_name(e) => true,
+      Expr::String(s) => group(s),
+      Expr::List(items) => items.iter().all(|item| match item {
+        e if is_name(e) => true,
+        Expr::String(s) => group(s),
+        other => {
+          crate::emit_message(&format!(
+            "Message::name: Message name {} is not of the form \
+             symbol::name or symbol::name::language.",
+            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+          ));
+          false
+        }
+      }),
+      _ => {
+        let call = Expr::FunctionCall {
+          name: "Quiet".into(),
+          args: args.to_vec().into(),
+        };
+        crate::emit_message(&format!(
+          "Quiet::anmlist: Argument {} of {} should be All, None, a message \
+           name or a list of message names.",
+          i + 1,
+          crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+        ));
+        false
+      }
+    };
+    if !ok {
+      return false;
+    }
+  }
+  true
+}
+
 fn parse_quiet_spec(spec: &Expr) -> Option<Vec<(String, String)>> {
   match spec {
     Expr::Identifier(s) if s == "All" => None,
@@ -274,6 +343,12 @@ fn parse_message_name(expr: &Expr) -> Option<(String, String)> {
 /// Quiet[expr, None] — suppress nothing
 /// Quiet[expr, moff, mon] — suppress moff, enable mon
 pub fn quiet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if !quiet_specs_valid(args) {
+    return Ok(Expr::FunctionCall {
+      name: "Quiet".into(),
+      args: args.to_vec().into(),
+    });
+  }
   // Parse the message specification
   let suppress_spec = if args.len() == 1 {
     // Quiet[expr] — suppress all
