@@ -21463,6 +21463,13 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               "Plot: cannot evaluate xmax to a number".into(),
             )
           })?;
+      // A reversed range such as `{x, 1, 0}` plots the same domain as
+      // `{x, 0, 1}`; sampling and refinement assume ascending bounds.
+      let (raw_min, raw_max) = if raw_min > raw_max {
+        (raw_max, raw_min)
+      } else {
+        (raw_min, raw_max)
+      };
       let (x_min, x_max, transform) =
         compactify_plot_range(&var, raw_min, raw_max)?;
       for name in &automatic_labels {
