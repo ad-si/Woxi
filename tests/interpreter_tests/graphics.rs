@@ -11237,6 +11237,59 @@ mod plot3d {
     }
   }
 
+  /// The facets of a translucent surface reach across every edge they
+  /// share with a neighbor in the same layer, including the edges between
+  /// two of the surface's separate quads, so no anti-aliasing seam traces
+  /// the sampling grid. Regression: only the diagonal inside each quad was
+  /// covered, and the grid showed as light lines across the surface.
+  #[test]
+  fn translucent_surface_quads_overlap_their_neighbors() {
+    for plot in [
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotStyle -> Opacity[0.5], \
+       Mesh -> None]",
+      "ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], Cos[v]}, \
+       {u, 0, Pi}, {v, 0, Pi/2}, PlotStyle -> Opacity[0.7], Mesh -> False]",
+    ] {
+      let svg = export_svg(plot);
+      let mut in_layer = false;
+      let mut layer_edges: Vec<std::collections::HashMap<String, usize>> =
+        Vec::new();
+      for l in svg.lines() {
+        if l.starts_with("<g opacity=") {
+          in_layer = true;
+          layer_edges.push(Default::default());
+        } else if l == "</g>" {
+          in_layer = false;
+        } else if in_layer && l.starts_with("<polygon points=\"") {
+          let pts: Vec<&str> = l["<polygon points=\"".len()..]
+            .split('"')
+            .next()
+            .unwrap()
+            .split(' ')
+            .collect();
+          for k in 0..pts.len() {
+            let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+            let key = if a <= b {
+              format!("{a} {b}")
+            } else {
+              format!("{b} {a}")
+            };
+            *layer_edges.last_mut().unwrap().entry(key).or_default() += 1;
+          }
+        }
+      }
+      assert!(!layer_edges.is_empty(), "{plot}");
+      let facets: usize = layer_edges.iter().map(|e| e.len()).sum();
+      // Two facets meeting edge to edge without overlapping leave a seam.
+      let shared: usize = layer_edges
+        .iter()
+        .map(|e| e.values().filter(|&&n| n > 1).count())
+        .sum();
+      assert!(facets > 100, "{plot}");
+      assert!(shared * 10 < facets, "{plot}: {shared} of {facets}");
+    }
+  }
+
   /// `ColorFunction -> Function[{x, y, z}, Directive[Opacity[o], color]]`
   /// colors and thins out the surface, both when drawn on its own and when
   /// `Show` re-renders it from its symbolic form.

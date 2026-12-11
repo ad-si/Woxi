@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- The quads of a translucent `Plot3D` or `ParametricPlot3D` surface
+    (`PlotStyle -> Opacity[…]`) overlap their neighbors a little, so no
+    light seams trace the sampling grid across the surface. Only the
+    diagonal inside each quad used to be covered.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
