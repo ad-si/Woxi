@@ -1246,6 +1246,10 @@ pub fn dispatch_plotting(
               Expr::List(_) | Expr::Association(_) | Expr::Rule { .. }
             ) && crate::functions::timeseries_ast::temporal_paths(&stripped)
               .is_none()
+              && crate::functions::list_plot::interpolating_function_points(
+                &stripped,
+              )
+              .is_none()
           } =>
         {
           emit_lpn("ListLinePlot", &evaluated);

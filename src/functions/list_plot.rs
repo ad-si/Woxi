@@ -484,6 +484,46 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
   entries.iter().any(is_point_list) && entries.iter().any(is_bare_atom)
 }
 
+/// The data points `{{x1, y1}, {x2, y2}, …}` of a one-dimensional,
+/// scalar-valued `InterpolatingFunction`: its grid paired with its values
+/// on the grid, which is what wolframscript's list plots draw for one
+/// (`ListLinePlot[Interpolation[data]]`). Other expressions, and
+/// interpolations over several variables or with vector values, give
+/// `None`.
+pub fn interpolating_function_points(e: &Expr) -> Option<Expr> {
+  if !matches!(e, Expr::FunctionCall { name, .. } if name == "InterpolatingFunction")
+  {
+    return None;
+  }
+  let property = |prop: &str| {
+    evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(e.clone()),
+      args: vec![Expr::String(prop.to_string())],
+    })
+    .ok()
+  };
+  let (grid, values) = (property("Grid")?, property("ValuesOnGrid")?);
+  let (Expr::List(grid), Expr::List(values)) = (&grid, &values) else {
+    return None;
+  };
+  if grid.len() != values.len() || grid.is_empty() {
+    return None;
+  }
+  let points = grid
+    .iter()
+    .zip(values.iter())
+    .map(|(x, y)| match x {
+      Expr::List(coords)
+        if coords.len() == 1 && !matches!(y, Expr::List(_)) =>
+      {
+        Some(Expr::List(vec![coords[0].clone(), y.clone()].into()))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(Expr::List(points.into()))
+}
+
 /// Strip display wrappers from a single list entry (a scalar, an `{x, y}`
 /// pair, or a nested series), recursing into inner lists so that
 /// `{1, Style[2, Red], 3}` keeps its numbers. `Callout` is kept as a
@@ -491,6 +531,9 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
 /// same as `Callout[datum, label]`.
 fn canonicalize_element(e: &Expr) -> Expr {
   let e = strip_plot_data_display_wrapper(e);
+  if let Some(points) = interpolating_function_points(&e) {
+    return points;
+  }
   match &e {
     Expr::Rule {
       pattern,
@@ -544,6 +587,9 @@ pub(crate) fn weighted_data_values(args: &[Expr]) -> Expr {
 fn canonicalize_plot_data(expr: &Expr, keys_label_points: bool) -> Expr {
   let e = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
   let e = strip_plot_data_display_wrapper(&e);
+  if let Some(points) = interpolating_function_points(&e) {
+    return points;
+  }
   match &e {
     Expr::Association(pairs) => association_to_data(pairs, keys_label_points),
     Expr::List(items) => {
