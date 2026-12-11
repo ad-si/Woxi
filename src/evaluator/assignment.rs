@@ -6606,13 +6606,21 @@ pub fn tag_set_delayed_ast(
   // the rule replaces the short-form one instead of sitting beside it.
   let lhs = &crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
     .into_owned();
-  let tag_name = match tag {
-    Expr::Identifier(s) => s.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "TagSetDelayed: first argument must be a symbol".into(),
-      ));
-    }
+  let tag_name = if let Expr::Identifier(s) = tag {
+    s.clone()
+  } else {
+    let head = if evaluate_rhs {
+      "TagSet"
+    } else {
+      "TagSetDelayed"
+    };
+    crate::emit_message(&format!(
+      "{head}::sym: Argument 1 at position 1 is expected to be a symbol."
+    ));
+    return Ok(crate::helpers::unevaluated(
+      head,
+      &[tag.clone(), lhs.clone(), body.clone()],
+    ));
   };
 
   let body = if evaluate_rhs {
@@ -6941,13 +6949,16 @@ pub fn tag_set_delayed_ast(
 /// TagUnset[tag, lhs] — removes an upvalue definition for tag.
 /// g /: f[g[x_]] =. removes the upvalue stored for g under f.
 pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
-  let tag_name = match tag {
-    Expr::Identifier(s) => s.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "TagUnset: first argument must be a symbol".into(),
-      ));
-    }
+  let tag_name = if let Expr::Identifier(s) = tag {
+    s.clone()
+  } else {
+    crate::emit_message(
+      "TagUnset::sym: Argument 1 at position 1 is expected to be a symbol.",
+    );
+    return Ok(crate::helpers::unevaluated(
+      "TagUnset",
+      &[tag.clone(), lhs.clone()],
+    ));
   };
 
   let outer_func = match lhs {

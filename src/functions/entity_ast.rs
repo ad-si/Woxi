@@ -274,6 +274,15 @@ fn parse_entity_type_data(data: &Expr) -> Option<EntityTypeData> {
 
 /// EntityRegister[store] — register an entity store.
 /// Returns a list of type names that were registered.
+/// `EntityRegister::invstore`, leaving the call unevaluated.
+fn invalid_store(args: &[Expr]) -> Expr {
+  crate::emit_message(&format!(
+    "EntityRegister::invstore: {} is not a valid entity store.",
+    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  ));
+  unevaluated("EntityRegister", args)
+}
+
 pub fn entity_register_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("EntityRegister", args));
@@ -303,24 +312,17 @@ pub fn entity_register_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           match types_assoc {
             Some(Expr::Association(type_pairs)) => type_pairs.clone(),
             _ => {
-              return Err(InterpreterError::EvaluationError(
-                "EntityRegister::invstore: not a valid entity store."
-                  .to_string(),
-              ));
+              return Ok(invalid_store(args));
             }
           }
         }
         _ => {
-          return Err(InterpreterError::EvaluationError(
-            "EntityRegister::invstore: not a valid entity store.".to_string(),
-          ));
+          return Ok(invalid_store(args));
         }
       }
     }
     _ => {
-      return Err(InterpreterError::EvaluationError(
-        "EntityRegister::invstore: not a valid entity store.".to_string(),
-      ));
+      return Ok(invalid_store(args));
     }
   };
 

@@ -13157,9 +13157,12 @@ mod plot3d {
 
       #[test]
       fn invalid_iterator() {
-        assert!(
+        // wolframscript gives up silently, leaving its internal call.
+        assert_eq!(
           interpret("RegionPlot3D[x^2 < 1, {x, -1, 1}, {y, -1, 1}, 5]")
-            .is_err()
+            .unwrap(),
+          "System`SampledPlotsDump`iRegionPlot3D[x^2 < 1, {x, -1, 1}, \
+           {y, -1, 1}, 5]"
         );
       }
     }
@@ -14588,7 +14591,20 @@ mod plot3d {
 
       #[test]
       fn invalid_iterator() {
-        assert!(interpret("RevolutionPlot3D[t^2, 5]").is_err());
+        // wolframscript reports `pllim` and leaves its internal call.
+        let r =
+          woxi::interpret_with_stdout("RevolutionPlot3D[t^2, 5]").unwrap();
+        assert_eq!(
+          r.result,
+          "Graphics`RevolutionPlot3DDump`revolutionPlot3D[t^2, 5]"
+        );
+        assert_eq!(
+          r.warnings,
+          vec![
+            "RevolutionPlot3D::pllim: Range specification 5 is not of the \
+             form {x, xmin, xmax}."
+          ]
+        );
       }
     }
 
@@ -14952,14 +14968,29 @@ mod plot3d {
         );
       }
 
+      // Nothing to draw is an empty picture, as in wolframscript.
       #[test]
       fn empty_list() {
-        assert!(interpret("ListPointPlot3D[{}]").is_err());
+        assert_eq!(interpret("ListPointPlot3D[{}]").unwrap(), "-Graphics3D-");
+        assert_eq!(
+          interpret("ListPointPlot3D[{{1, 2, x}}]").unwrap(),
+          "-Graphics3D-"
+        );
       }
 
       #[test]
       fn invalid_data() {
-        assert!(interpret("ListPointPlot3D[{\"a\", \"b\"}]").is_err());
+        let r = woxi::interpret_with_stdout("ListPointPlot3D[{1, 2}]").unwrap();
+        assert_eq!(r.result, "ListPointPlot3D[{1, 2}]");
+        assert_eq!(
+          r.warnings,
+          vec![
+            "ListPointPlot3D::ldata: {1, 2} is not a valid dataset or list of \
+             datasets."
+          ]
+        );
+        let r = woxi::interpret_with_stdout("ListPointPlot3D[x, 1]").unwrap();
+        assert_eq!(r.result, "ListPointPlot3D[x, 1]");
       }
     }
   }
@@ -15054,14 +15085,25 @@ mod plot3d {
         );
       }
 
+      // Nothing to draw is an empty picture, as in wolframscript.
       #[test]
       fn empty_list() {
-        assert!(interpret("ListLinePlot3D[{}]").is_err());
+        assert_eq!(interpret("ListLinePlot3D[{}]").unwrap(), "-Graphics3D-");
+        assert_eq!(interpret("ListLinePlot3D[{{}}]").unwrap(), "-Graphics3D-");
       }
 
       #[test]
       fn invalid_data() {
-        assert!(interpret("ListLinePlot3D[{\"a\", \"b\"}]").is_err());
+        let r = woxi::interpret_with_stdout("ListLinePlot3D[{\"a\", \"b\"}]")
+          .unwrap();
+        assert_eq!(r.result, "ListLinePlot3D[{a, b}]");
+        assert_eq!(
+          r.warnings,
+          vec![
+            "ListLinePlot3D::ldata: {a, b} is not a valid dataset or list of \
+             datasets."
+          ]
+        );
       }
     }
   }
