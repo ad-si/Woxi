@@ -18092,10 +18092,11 @@ fn graphics_decorations(
       let text = |s: &String| {
         (!s.is_empty()).then(|| {
           // A `"a\nb"` label stands one line taller per break.
-          axes_label_picture_size(s).map_or(
-            block_height(text_label_lines(s).len(), label_font),
-            |(_, h)| h,
-          )
+          // A `Style[label, size]` label stands at its own size.
+          let size = crate::functions::plot_padding::markup_font_size(s)
+            .unwrap_or(label_font);
+          axes_label_picture_size(s)
+            .map_or(block_height(text_label_lines(s).len(), size), |(_, h)| h)
         })
       };
       d.frame_labels = [text(b), text(l), text(t), text(r)];
@@ -23992,7 +23993,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let flf = frame_label_font;
     let fl_attrs = label_font.attrs();
     let fl_family = label_font.family_attr();
-    let pitch = line_pitch(flf);
+    // A `Style[label, size]` caption is placed by its own size, as its
+    // room was reserved by `graphics_decorations`.
+    let size_of = |label: &str| {
+      crate::functions::plot_padding::markup_font_size(label).unwrap_or(flf)
+    };
+    let pitch_of = |label: &str| line_pitch(size_of(label));
     let room =
       |edge: usize| decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
     // A stacked-fraction caption is a picture, centered on its edge at
@@ -24010,9 +24016,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let x = svg_w / 2.0;
       svg.push_str(&format!(
         "<text x=\"{x:.1}\" y=\"{:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\">{}</text>\n",
-        svg_h + room(0) + ascent(flf),
+        svg_h + room(0) + ascent(size_of(bottom)),
         frame_label_fills[0],
-        crate::functions::plot::join_label_lines(&text_label_lines(bottom), x, pitch),
+        crate::functions::plot::join_label_lines(&text_label_lines(bottom), x, pitch_of(bottom)),
       ));
     }
     // An upright (`RotateLabel -> False`) side caption: its lines centered
@@ -24020,15 +24026,19 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let upright_width = |label: &str| {
       text_label_lines(label)
         .iter()
-        .map(|line| crate::functions::plot_padding::text_width(line, flf))
+        .map(|line| {
+          crate::functions::plot_padding::text_width(line, size_of(label))
+        })
         .fold(0.0, f64::max)
     };
     let upright = |label: &str, x: f64, fill: &str| {
       let lines = text_label_lines(label);
-      let y = svg_h / 2.0 - block_height(lines.len(), flf) / 2.0 + ascent(flf);
+      let size = size_of(label);
+      let y =
+        svg_h / 2.0 - block_height(lines.len(), size) / 2.0 + ascent(size);
       format!(
         "<text x=\"{x:.1}\" y=\"{y:.1}\" fill=\"{fill}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\">{}</text>\n",
-        crate::functions::plot::join_label_lines(&lines, x, pitch),
+        crate::functions::plot::join_label_lines(&lines, x, pitch_of(label)),
       )
     };
     // How far a side caption's picture reaches away from its edge.
@@ -24057,12 +24067,13 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Rotated counterclockwise the glyphs rise to the left of the
       // baseline.
       let lines = text_label_lines(left);
-      let lx = -(room(1) + block_height(lines.len(), flf)) + ascent(flf);
+      let size = size_of(left);
+      let lx = -(room(1) + block_height(lines.len(), size)) + ascent(size);
       let ly = svg_h / 2.0;
       svg.push_str(&format!(
         "<text x=\"{lx:.1}\" y=\"{ly:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\" transform=\"rotate(-90,{lx:.1},{ly:.1})\">{}</text>\n",
         frame_label_fills[1],
-        crate::functions::plot::join_label_lines(&lines, lx, pitch),
+        crate::functions::plot::join_label_lines(&lines, lx, pitch_of(left)),
       ));
     }
     if let Some(h) = picture_h(top) {
@@ -24078,9 +24089,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let x = svg_w / 2.0;
       svg.push_str(&format!(
         "<text x=\"{x:.1}\" y=\"{:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\">{}</text>\n",
-        -room(2) - descent(flf) - (lines.len() - 1) as f64 * pitch,
+        -room(2)
+          - descent(size_of(top))
+          - (lines.len() - 1) as f64 * pitch_of(top),
         frame_label_fills[2],
-        crate::functions::plot::join_label_lines(&lines, x, pitch),
+        crate::functions::plot::join_label_lines(&lines, x, pitch_of(top)),
       ));
     }
     if let Some(h) = picture_h(right) {
@@ -24099,12 +24112,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
     } else if !right.is_empty() {
       // Reading upwards like the left one.
-      let rx = svg_w + room(3) + ascent(flf);
+      let rx = svg_w + room(3) + ascent(size_of(right));
       let ry = svg_h / 2.0;
       svg.push_str(&format!(
         "<text x=\"{rx:.1}\" y=\"{ry:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\" transform=\"rotate(-90,{rx:.1},{ry:.1})\">{}</text>\n",
         frame_label_fills[3],
-        crate::functions::plot::join_label_lines(&text_label_lines(right), rx, pitch),
+        crate::functions::plot::join_label_lines(&text_label_lines(right), rx, pitch_of(right)),
       ));
     }
   }
@@ -30655,9 +30668,8 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
     Expr::String(s) if s.contains(crate::functions::string_ast::BOX_START) => {
       split_outside_boxes(s, '\n')
         .into_iter()
-        .map(box_string_visible_len)
-        .max()
-        .unwrap_or(0) as f64
+        .map(box_string_display_width)
+        .fold(0.0, f64::max)
     }
     // `ToString[1/3, FormatType -> TraditionalForm]` returns a stacked
     // "1\n-\n3" — the string reads as several display lines, not one
@@ -35100,6 +35112,23 @@ pub fn box_string_visible_len(s: &str) -> usize {
   parse_box_units(&cs)
     .iter()
     .map(|u| box_expr_to_plain(u).chars().count())
+    .sum()
+}
+
+/// Display width, in character units, of a box-notation string such as
+/// `\!\(\*SubsuperscriptBox[\(\[Integral]\), \(a\), \(b\)]\)`: each box
+/// is measured as it is typeset, so a script counts at its reduced size and
+/// the stacked sub- and superscript of a `SubsuperscriptBox` share their
+/// room, rather than every visible character taking a full advance.
+pub fn box_string_display_width(s: &str) -> f64 {
+  if s.starts_with(STYLED_LABEL_MARKER) {
+    return box_string_visible_len(s) as f64;
+  }
+  let norm = normalize_box_markers(s);
+  let cs: Vec<char> = norm.chars().collect();
+  parse_box_units(&cs)
+    .iter()
+    .map(estimate_box_display_width)
     .sum()
 }
 
@@ -42507,7 +42536,7 @@ fn text_display_cell_width(
       .iter()
       .map(|(markup, bold)| {
         let layout =
-          crate::functions::plot_padding::text_width(markup, font_size);
+          crate::functions::plot_padding::sized_text_width(markup, font_size);
         let (_, drawn) = crate::functions::plot_padding::exported_text_extent(
           markup, font_size,
         );
@@ -42561,7 +42590,7 @@ fn proportional_family_cell_width(
       .iter()
       .map(|(markup, bold)| {
         let width =
-          crate::functions::plot_padding::text_width(markup, font_size)
+          crate::functions::plot_padding::sized_text_width(markup, font_size)
             * proportional_family_scale(&family);
         if *bold {
           width * crate::functions::plot_padding::BOLD_WIDTH_SCALE
@@ -42574,10 +42603,11 @@ fn proportional_family_cell_width(
 }
 
 /// The one-line runs of plain text (each run's markup and whether it is
-/// bold) a grid cell of a `Text[…]` display sets: a string or a number,
-/// possibly under `Style`/`NumberForm`, or a `Row` of such items (with an
-/// optional plain separator between them), e.g. `Row[{"  ", Style[1,
-/// Bold], ": 12-34"}]`. `None` when the cell holds anything else, such as
+/// bold) a grid cell of a `Text[…]` display sets: a string, a symbol or a
+/// number, possibly under `Style`/`NumberForm`, a `Subscript` or
+/// `Superscript` of such items, or a `Row` of them (with an optional plain
+/// separator between them), e.g. `Row[{"  ", Style[1, Bold], ": 12-34"}]`
+/// or `Row[{Subscript[Style["E", Italic], λ], "(λ)"}]`. `None` when the cell holds anything else, such as
 /// a nested layout, several lines, or a `Row` item at its own font size.
 fn text_cell_runs(
   cell: &Expr,
@@ -42586,7 +42616,10 @@ fn text_cell_runs(
 ) -> Option<()> {
   match cell {
     Expr::String(s) if s.contains('\n') || s.contains("\\!") => None,
-    Expr::String(_) | Expr::Integer(_) | Expr::Real(_) => {
+    Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Integer(_)
+    | Expr::Real(_) => {
       let markup = expr_to_svg_markup(cell);
       if markup.contains('<') || markup.contains('\n') {
         return None;
@@ -42616,6 +42649,20 @@ fn text_cell_runs(
     {
       let bold = bold || extract_cell_style(cell).font_weight == "bold";
       text_cell_runs(&args[0], bold, runs)
+    }
+    // A subscript or superscript sets its base at the cell's size and the
+    // script after it at 70% of that, `E` then a small `λ` in `E_λ`.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Subscript" | "Superscript")
+        && args.len() == 2 =>
+    {
+      text_cell_runs(&args[0], bold, runs)?;
+      let mut script = Vec::new();
+      text_cell_runs(&args[1], bold, &mut script)?;
+      runs.extend(script.into_iter().map(|(markup, b)| {
+        (format!("<tspan font-size=\"70%\">{markup}</tspan>"), b)
+      }));
+      Some(())
     }
     Expr::FunctionCall { name, args }
       if name == "Row" && matches!(args.len(), 1 | 2) =>

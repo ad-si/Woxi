@@ -96742,3 +96742,82 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+mod text_grid_script_widths {
+  use super::*;
+
+  /// The width of the grid picture placed inside the graphic.
+  fn grid_width(cell: &str) -> f64 {
+    clear_state();
+    let svg = interpret(&format!(
+      "ExportString[Graphics[Text[Grid[{{{{{cell}}}}}, Frame -> True, \
+       BaseStyle -> {{16}}], {{0, 0}}]], \"SVG\"]"
+    ))
+    .unwrap();
+    let inner = &svg[svg.find("<svg x=").expect("grid picture")..];
+    let attr = &inner[inner.find("width=\"").unwrap() + 7..];
+    attr[..attr.find('"').unwrap()].parse().unwrap()
+  }
+
+  /// Regression: a box-notation string cell was measured one full advance
+  /// per visible character, so the stacked scripts of an integral sign
+  /// left its column far wider than the formula.
+  #[test]
+  fn box_string_scripts_count_at_script_size() {
+    let boxed =
+      grid_width(r#""\!\(\*SubsuperscriptBox[\(∫\), \(a\), \(b\)]\)""#);
+    let plain = grid_width(r#""∫ab""#);
+    let bare = grid_width(r#""∫""#);
+    assert!(boxed < plain, "{boxed} vs {plain}");
+    assert!(boxed > bare, "{boxed} vs {bare}");
+  }
+
+  /// Regression: a `Row` cell holding a `Subscript` fell back to a generic
+  /// per-character estimate, leaving a wide blank before right-aligned
+  /// text. Its script is measured at its reduced size, whether it is a
+  /// string or a symbol.
+  #[test]
+  fn row_with_subscript_is_measured_as_set() {
+    let string_script = grid_width(
+      r#"Row[{Subscript[Style["E", Italic], "λ"], "(λ,", Style["T", Italic], ") dλ ="}]"#,
+    );
+    let symbol_script = grid_width(
+      r#"Row[{Subscript[Style["E", Italic], λ], "(λ,", Style["T", Italic], ") dλ ="}]"#,
+    );
+    let full_size = grid_width(r#"Row[{"E", "λ", "(λ,", "T", ") dλ ="}]"#);
+    assert_eq!(string_script, symbol_script);
+    assert!(string_script < full_size, "{string_script} vs {full_size}");
+  }
+
+  #[test]
+  fn superscript_cell_is_between_base_and_full_size_text() {
+    let sup = grid_width(r#"Superscript["m", "3"]"#);
+    assert!(sup > grid_width(r#""m""#));
+    assert!(sup < grid_width(r#""m3""#));
+  }
+
+  /// Regression: combining a plot with other graphics placed a
+  /// `Style[label, 16]` left frame label by the default label size, so its
+  /// glyphs ran past the left edge of the image.
+  #[test]
+  fn sized_left_frame_label_of_combined_graphics_stays_in_view() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[x, {x, 0, 1}, Frame -> True, \
+       FrameLabel -> {\"x\", Style[\"Ey\", 16]}], \
+       Graphics[Point[{0.5, 0.5}]]], \"SVG\"]",
+    )
+    .unwrap();
+    let shift = &svg[svg.find("translate(").unwrap() + 10..];
+    let shift: f64 = shift[..shift.find(',').unwrap()].parse().unwrap();
+    let rotated = svg
+      .split("<text ")
+      .find(|t| t.contains("rotate(-90"))
+      .expect("rotated label");
+    let x = &rotated[rotated.find("x=\"").unwrap() + 3..];
+    let x: f64 = x[..x.find('"').unwrap()].parse().unwrap();
+    // Turned a quarter counterclockwise, the glyphs rise left of the
+    // baseline by about three quarters of the 16 pt size.
+    assert!(shift + x - 0.75 * 16.0 >= 0.0, "{shift} {x}");
+  }
+}
