@@ -18896,7 +18896,13 @@ pub fn collect_identifier_names<S: std::hash::BuildHasher>(
       collect_identifier_names(e, out);
       collect_identifier_names(index, out);
     }
-    _ => {}
+    // Every other node (a curried call such as `(t + #1 &)[#1]`, an
+    // association, `/.`, `/@`, …) names the symbols of its children.
+    other => {
+      for child in expr_children(other) {
+        collect_identifier_names(child, out);
+      }
+    }
   }
 }
 
