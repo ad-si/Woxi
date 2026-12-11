@@ -987,6 +987,80 @@ mod layout_display {
     }
   }
 
+  /// The x positions of the vertical lines of an SVG, sorted.
+  fn vertical_line_xs(svg: &str) -> Vec<f64> {
+    let mut xs: Vec<f64> = svg
+      .match_indices("<line ")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("x1") == attr("x2")).then(|| attr("x1"))
+      })
+      .collect();
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    xs.dedup();
+    xs
+  }
+
+  /// Regression: a grid's columns carried 12 pt of padding at 14 pt, about
+  /// twice the 0.4 em the front end leaves, so a ruled table of text came
+  /// out a fifth wider than in Wolfram. A front-end snapshot of a 14 pt
+  /// `Dividers -> All` table measures its "degrees" column at about 57 pt
+  /// from divider to divider (50.7 pt of text).
+  #[test]
+  fn grid_default_column_padding_is_0_4_em() {
+    let svg = svg_of("Text[Grid[{{\"degrees\", \"x\"}}, Dividers -> All]]");
+    let xs = vertical_line_xs(&svg);
+    assert_eq!(xs.len(), 3, "{svg}");
+    assert!((xs[1] - xs[0] - 56.3).abs() < 1.0, "{xs:?}\n{svg}");
+    // At 28 pt the text and its padding both double.
+    let big =
+      svg_of("Text[Style[Grid[{{\"degrees\", \"x\"}}, Dividers -> All], 28]]");
+    let big_xs = vertical_line_xs(&big);
+    assert!(
+      (big_xs[1] - big_xs[0] - 2.0 * (xs[1] - xs[0])).abs() < 2.0,
+      "{big_xs:?} vs {xs:?}"
+    );
+  }
+
+  /// Two ruled four-column tables side by side at 14 pt fit a 450 pt
+  /// `Pane`, which centers them as its `Alignment` asks, rather than
+  /// overflowing it and cutting off the right-hand table.
+  #[test]
+  fn side_by_side_tables_fit_a_centering_pane() {
+    let table = |a: &str, b: &str| {
+      format!(
+        "Grid[{{{{\"{a}\", \"{b}\", \"{a}\", \"{b}\"}}, \
+         {{\"PQR\", 12.34, \"STU\", 56.78}}, \
+         {{\"VWX\", 9.01, \"YZA\", 23.45}}}}, Dividers -> All]"
+      )
+    };
+    let svg = svg_of(&format!(
+      "Pane[Style[Text[Grid[{{{{{}, {}}}}}]], 14], ImageSize -> {{450, 100}}, \
+       Alignment -> {{Center, Center}}]",
+      table("angle", "degrees"),
+      table("segment", "length")
+    ));
+    let start = svg.find("translate(").expect("placed content") + 10;
+    let x: f64 = svg[start..start + svg[start..].find(' ').unwrap()]
+      .parse()
+      .unwrap();
+    assert!(x > 10.0, "content must be centered, not clipped: {svg}");
+  }
+
+  /// A width alone fixes the box of a `Pane` holding pictures: it is that
+  /// wide however narrow its content.
+  #[test]
+  fn width_only_pane_reserves_its_width_around_pictures() {
+    let svg = svg_of(
+      "Pane[Grid[{{Graphics[Disk[], ImageSize -> 50]}}, Dividers -> All], 100]",
+    );
+    assert!(svg.starts_with("<svg width=\"100\""), "{svg}");
+  }
+
   /// Regression: `ItemSize` units are the advance of an `M` in the grid's
   /// face, so a grid set in Times (whose `M` is 0.889 em against the
   /// default face's 0.775) gets proportionally wider fixed columns.
@@ -3341,7 +3415,7 @@ mod color_swatch_items {
     // A small offset packs the table tighter than the default spacing.
     let (wd, _) = grid("");
     let (wt, _) = grid(", Spacings -> {Offset[0.4], Offset[0.4]}");
-    assert!(wt < wd - 10.0, "{wt} vs {wd}");
+    assert!(wt < wd - 8.0, "{wt} vs {wd}");
   }
 
   /// `Spacings -> Scaled[f]` gaps are a fraction of the enclosing width, so

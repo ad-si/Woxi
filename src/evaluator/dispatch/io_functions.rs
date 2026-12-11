@@ -9379,6 +9379,23 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             _ => inner_svg,
           }
         }
+        // A width alone also fixes the box of a layout holding pictures:
+        // the pane is `w` wide (cutting off what runs past it) and as tall
+        // as its content, however narrow the content is.
+        ("Pane", None) => match pane_width_only(args) {
+          Some(w) if w > 0.0 && inner_svg.starts_with("<svg") => {
+            let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
+            crate::functions::graphics::clip_svg_to_pane_box(
+              &inner_svg,
+              w,
+              h,
+              pane_alignment(&args[1..]),
+              false,
+              pane_overflow(&args[1..]),
+            )
+          }
+          _ => inner_svg,
+        },
         _ => inner_svg,
       }
     }
