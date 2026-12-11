@@ -599,7 +599,18 @@ pub fn collinear_points_ast(
   if args.len() != 1 {
     return None;
   }
-  let pts = extract_nd_points(&args[0])?;
+  // Anything but a symbol that is no nonempty list of points is pts.
+  let Some(pts) = extract_nd_points(&args[0]) else {
+    if !matches!(&args[0], Expr::Identifier(_))
+      && !matches!(&args[0], Expr::List(items) if items.is_empty())
+    {
+      crate::emit_message(&format!(
+        "CollinearPoints::pts: {} should be a nonempty list of points.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
+    return Some(Ok(unevaluated("CollinearPoints", args)));
+  };
   let n = pts.len();
   // Zero, one, or two points are always collinear.
   if n <= 2 {

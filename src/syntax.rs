@@ -7566,12 +7566,78 @@ pub fn inert_infix_char(name: &str) -> Option<&'static str> {
   ) {
     return None;
   }
+  // Operators the grammar spells out on their own rather than through the
+  // generated table.
+  let spelled = spelled_infix_operator(name).map(|(op, _)| op);
+  if spelled.is_some() {
+    return spelled;
+  }
   let row = GENERIC_INFIX_OPERATORS.iter().find(|row| row.2 == name)?;
   let visible = row.0.chars().all(|c| {
     let c = c as u32;
     !(0xE000..=0xF8FF).contains(&c) && !(0x2060..=0x206F).contains(&c)
   });
   visible.then_some(row.0)
+}
+
+/// Operator-only heads the grammar spells out on their own rather than
+/// through [`GENERIC_INFIX_OPERATORS`]: their character and how a chain of
+/// them groups.
+fn spelled_infix_operator(name: &str) -> Option<(&'static str, InfixGrouping)> {
+  use InfixGrouping::{Flat, Left, Right};
+  Some(match name {
+    "CenterDot" => ("\u{00B7}", Flat),
+    "CircleDot" => ("\u{2299}", Flat),
+    "CircleTimes" => ("\u{2297}", Flat),
+    "CirclePlus" => ("\u{2295}", Flat),
+    "CircleMinus" => ("\u{2296}", Left),
+    "Wedge" => ("\u{22C0}", Flat),
+    "Vee" => ("\u{22C1}", Flat),
+    "Star" => ("\u{22C6}", Flat),
+    "Diamond" => ("\u{22C4}", Flat),
+    "Backslash" => ("\u{2216}", Flat),
+    "SmallCircle" => ("\u{2218}", Flat),
+    "TildeTilde" => ("\u{2248}", Flat),
+    "Congruent" => ("\u{2261}", Flat),
+    "RightTee" => ("\u{22A2}", Right),
+    "DoubleRightTee" => ("\u{22A8}", Right),
+    "LeftTee" => ("\u{22A3}", Left),
+    "DoubleLeftTee" => ("\u{2AE4}", Left),
+    _ => return None,
+  })
+}
+
+/// An operand of an operator-only head's infix form, bracketed when it
+/// binds no tighter than the operator: `(a + b) ⊕ c`, `1 ↑ (-1)`, but
+/// `a == b ← c`.
+fn inert_infix_operand(
+  head: &str,
+  operand: &Expr,
+  position: usize,
+  count: usize,
+  text: String,
+) -> String {
+  // A left-grouped operator chains its first operand and a right-grouped
+  // one its last: `a ⊖ b ⊖ c` is `CircleMinus[CircleMinus[a, b], c]`.
+  let grouping = match spelled_infix_operator(head) {
+    Some((_, grouping)) => grouping,
+    None => GENERIC_INFIX_OPERATORS
+      .iter()
+      .find(|row| row.2 == head)
+      .map_or(InfixGrouping::None, |row| row.4),
+  };
+  let same_head =
+    matches!(operand, Expr::FunctionCall { name, .. } if name == head);
+  let chained = same_head
+    && ((grouping == InfixGrouping::Left && position == 0)
+      || (grouping == InfixGrouping::Right && position + 1 == count));
+  match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
+  {
+    Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
+      format!("({text})")
+    }
+    _ => text,
+  }
 }
 
 /// Infix operators written with a named character and read as `Head[a, b]`,
@@ -11624,31 +11690,6 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return parts.join(" \u{2323} ");
       }
-      // Special case: Congruent[a, b, ...] displays as a ≡ b ≡ ...
-      if name == "Congruent" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2261} ");
-      }
-      // Special case: RightTee[a, b, ...] displays as a ⊢ b ⊢ ...
-      if name == "RightTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22A2} ");
-      }
-      // Special case: DoubleRightTee[a, b, ...] displays as a ⊨ b ⊨ ...
-      if name == "DoubleRightTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22A8} ");
-      }
-      // Special case: LeftTee[a, b, ...] displays as a ⊣ b ⊣ ...
-      if name == "LeftTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22A3} ");
-      }
-      // Special case: DoubleLeftTee[a, b, ...] displays as a ⫤ b ⫤ ...
-      if name == "DoubleLeftTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2AE4} ");
-      }
       // Special case: Style[expr, directives...] — OutputForm unwraps to
       // just the content expression (matching wolframscript's default
       // display). InputForm keeps Style[...] verbatim.
@@ -11660,7 +11701,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if args.len() >= 2
         && let Some(op) = inert_infix_char(name)
       {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
+        let parts: Vec<String> = args
+          .iter()
+          .enumerate()
+          .map(|(i, a)| inert_infix_operand(name, a, i, args.len(), fmt(a)))
+          .collect();
         return parts.join(&format!(" {op} "));
       }
       // Blank[] → _, Blank[h] → _h
@@ -12292,108 +12337,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "PermutationProduct" && args.len() >= 2 {
         return permutation_product_text(args, &fmt);
       }
-      // CenterDot[a, b, ...] displays as a · b · ...
-      if name == "CenterDot" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{00B7} ");
-      }
-      // CircleDot[a, b, ...] displays as a ⊙ b ⊙ ...
-      // A nested CircleDot argument is parenthesized, matching
-      // wolframscript: CircleDot[a, CircleDot[b, c]] -> a ⊙ (b ⊙ c)
-      if name == "CircleDot" && args.len() >= 2 {
-        let parts: Vec<String> = args
-          .iter()
-          .map(|a| {
-            let s = fmt(a);
-            if matches!(
-              a,
-              Expr::FunctionCall { name: n, args: ia }
-                if n == "CircleDot" && ia.len() >= 2
-            ) {
-              format!("({s})")
-            } else {
-              s
-            }
-          })
-          .collect();
-        return parts.join(" \u{2299} ");
-      }
-      // Wedge[a, b, ...] displays as a ∧ b ∧ ...
-      if name == "Wedge" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22C0} ");
-      }
-      // Star[a, b, ...] displays as a ⋆ b ⋆ ... (Precedence 390: a sum
-      // operand is parenthesized, a product operand is not)
-      if name == "Star" && args.len() >= 2 {
-        let parts: Vec<String> = args
-          .iter()
-          .map(|a| {
-            let s = fmt(a);
-            if star_operand_needs_parens(a) {
-              format!("({s})")
-            } else {
-              s
-            }
-          })
-          .collect();
-        return parts.join(" \u{22C6} ");
-      }
-      // Diamond[a, b, ...] displays as a ⋄ b ⋄ ...
-      if name == "Diamond" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22C4} ");
-      }
-      // Backslash[a, b, ...] displays as a ∖ b ∖ ...
-      if name == "Backslash" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2216} ");
-      }
-      // SmallCircle[a, b, ...] displays as a ∘ b ∘ ...
-      if name == "SmallCircle" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2218} ");
-      }
-      // Vee[a, b, ...] displays as a ⋁ b ⋁ ...
-      if name == "Vee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22C1} ");
-      }
-      // Tilde[a, b, ...] displays as a ∼ b ∼ ...
-      if name == "Tilde" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{223C} ");
-      }
-      // TildeTilde[a, b, ...] displays as a ≈ b ≈ ...
-      if name == "TildeTilde" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2248} ");
-      }
       // Del[f] displays as ∇f
       if name == "Del" && args.len() == 1 {
         return format!("\u{2207}{}", fmt(&args[0]));
-      }
-      // CirclePlus[a, b, ...] displays as a ⊕ b ⊕ ...
-      if name == "CirclePlus" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2295} ");
-      }
-      // CircleMinus[a, b, ...] displays as a ⊖ b ⊖ ...
-      if name == "CircleMinus" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2296} ");
-      }
-      // Subset[a, b] displays as a ⊂ b
-      if name == "Subset" && args.len() == 2 {
-        return format!("{} \u{2282} {}", fmt(&args[0]), fmt(&args[1]));
-      }
-      // LeftArrow[a, b] displays as a ← b
-      if name == "LeftArrow" && args.len() == 2 {
-        return format!("{} \u{2190} {}", fmt(&args[0]), fmt(&args[1]));
-      }
-      // DotEqual[a, b] displays as a ≐ b
-      if name == "DotEqual" && args.len() == 2 {
-        return format!("{} \u{2250} {}", fmt(&args[0]), fmt(&args[1]));
       }
       // AngleBracket[a, b, ...] displays as 〈a, b, ...〉, and the bracketing
       // bars between their \[LeftBracketingBar]-style private-use glyphs.
@@ -15622,6 +15568,18 @@ pub fn operator_display_precedence(e: &Expr) -> Option<f64> {
     {
       tabulated_precedence(name)
     }
+    // An operator-only head prints infix with its own precedence.
+    Expr::FunctionCall { name, args }
+      if args.len() >= 2 && inert_infix_char(name).is_some() =>
+    {
+      tabulated_precedence(name)
+    }
+    // Every comparison operator binds at 290.
+    Expr::Comparison { operators, .. }
+      if operators.windows(2).all(|w| w[0] == w[1]) =>
+    {
+      Some(290.0)
+    }
     // A nested display wrapper binds with the precedence it was given; one
     // without (`a ~g~ b ~f~ c`) is never bracketed.
     Expr::FunctionCall { name, args }
@@ -17214,40 +17172,16 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       parts.join(" \u{2323} ")
     }
     Expr::FunctionCall { name, args }
-      if name == "Congruent" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2261} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "RightTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22A2} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "DoubleRightTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22A8} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "LeftTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22A3} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "DoubleLeftTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2AE4} ")
-    }
-    Expr::FunctionCall { name, args }
       if args.len() >= 2 && inert_infix_char(name).is_some() =>
     {
       let op = inert_infix_char(name).unwrap_or_default();
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
+      let parts: Vec<String> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+          inert_infix_operand(name, a, i, args.len(), expr_to_input_form(a))
+        })
+        .collect();
       parts.join(&format!(" {op} "))
     }
     Expr::FunctionCall { name, args } if name == "PlusMinus" => {
@@ -17270,129 +17204,8 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         "MinusPlus[]".to_string()
       }
     }
-    Expr::FunctionCall { name, args }
-      if name == "CircleTimes" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2297} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CenterDot" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{00B7} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CircleDot" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args
-        .iter()
-        .map(|a| {
-          let s = expr_to_input_form(a);
-          if matches!(
-            a,
-            Expr::FunctionCall { name: n, args: ia }
-              if n == "CircleDot" && ia.len() >= 2
-          ) {
-            format!("({s})")
-          } else {
-            s
-          }
-        })
-        .collect();
-      parts.join(" \u{2299} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Wedge" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22C0} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Star" && args.len() >= 2 => {
-      let parts: Vec<String> = args
-        .iter()
-        .map(|a| {
-          let s = expr_to_input_form(a);
-          if star_operand_needs_parens(a) {
-            format!("({s})")
-          } else {
-            s
-          }
-        })
-        .collect();
-      parts.join(" \u{22C6} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Diamond" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22C4} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Backslash" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2216} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "SmallCircle" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2218} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Vee" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22C1} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Tilde" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{223C} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "TildeTilde" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2248} ")
-    }
     Expr::FunctionCall { name, args } if name == "Del" && args.len() == 1 => {
       format!("\u{2207}{}", expr_to_input_form(&args[0]))
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CirclePlus" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2295} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CircleMinus" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2296} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Subset" && args.len() == 2 =>
-    {
-      format!(
-        "{} \u{2282} {}",
-        expr_to_input_form(&args[0]),
-        expr_to_input_form(&args[1])
-      )
-    }
-    Expr::FunctionCall { name, args }
-      if name == "LeftArrow" && args.len() == 2 =>
-    {
-      format!(
-        "{} \u{2190} {}",
-        expr_to_input_form(&args[0]),
-        expr_to_input_form(&args[1])
-      )
-    }
-    Expr::FunctionCall { name, args }
-      if name == "DotEqual" && args.len() == 2 =>
-    {
-      format!(
-        "{} \u{2250} {}",
-        expr_to_input_form(&args[0]),
-        expr_to_input_form(&args[1])
-      )
     }
     Expr::FunctionCall { name, args }
       if bracket_display_glyphs(name).is_some() && !args.is_empty() =>
@@ -21514,27 +21327,6 @@ fn is_infix_display_call(e: &Expr) -> bool {
     ))
     // The prefix `±a` binds looser than `^` as well: `(±a)^2`.
     || (args.len() == 1 && matches!(name.as_str(), "PlusMinus" | "MinusPlus")))
-}
-
-/// An operand of `Star` (Precedence 390) that binds looser than it — a sum,
-/// a comparison, a rule, a logical combination — and so is parenthesized:
-/// `x ⋆ (a + b)` but `x ⋆ a*b`.
-fn star_operand_needs_parens(e: &Expr) -> bool {
-  match e {
-    Expr::BinaryOp { op, .. } => matches!(
-      op,
-      BinaryOperator::Plus
-        | BinaryOperator::Minus
-        | BinaryOperator::And
-        | BinaryOperator::Or
-        | BinaryOperator::StringJoin
-        | BinaryOperator::Alternatives
-    ),
-    Expr::Comparison { .. } => true,
-    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
-    Expr::FunctionCall { name, args } => args.len() >= 2 && name == "Plus",
-    _ => false,
-  }
 }
 
 /// Wrap a box in parentheses on the baseline row.

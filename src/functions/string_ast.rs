@@ -12522,7 +12522,9 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     return match &args[0] {
       Expr::Integer(n) => Ok(from_index(*n)),
-      Expr::List(items) => {
+      Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+      {
         let results: Vec<Expr> = items
           .iter()
           .map(|item| match item {
@@ -12552,17 +12554,35 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   match &args[0] {
     Expr::Integer(n) => Ok(letter_from_int(*n)),
-    Expr::List(items) => {
-      let results: Result<Vec<Expr>, InterpreterError> = items
-        .iter()
-        .map(|item| match item {
-          Expr::Integer(n) => Ok(letter_from_int(*n)),
-          _ => Ok(call1("FromLetterNumber", item.clone())),
-        })
-        .collect();
-      Ok(Expr::List(results?.into()))
+    Expr::List(items)
+      if items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+    {
+      Ok(Expr::List(
+        items
+          .iter()
+          .map(|item| match item {
+            Expr::Integer(n) => letter_from_int(*n),
+            _ => unreachable!(),
+          })
+          .collect::<Vec<_>>()
+          .into(),
+      ))
     }
-    _ => Ok(unevaluated("FromLetterNumber", args)),
+    // Anything else is reported (twice, as Wolfram does) and the call is
+    // left with its default alphabet filled in.
+    other => {
+      let message = format!(
+        "FromLetterNumber::nlst: The argument {} is not an integer or a list \
+         of integers.",
+        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      );
+      crate::emit_message(&message);
+      crate::emit_message(&message);
+      Ok(unevaluated(
+        "FromLetterNumber",
+        &[other.clone(), Expr::String("English".into())],
+      ))
+    }
   }
 }
 
@@ -15735,7 +15755,14 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       other => other,
     },
-    _ => Ok(call1("CompressedData", evaluated)),
+    other => {
+      crate::emit_message(&format!(
+        "CompressedData::string: String expected at position 1 in \
+         CompressedData[{}].",
+        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      ));
+      Ok(call1("CompressedData", evaluated))
+    }
   }
 }
 

@@ -975,6 +975,30 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&restored);
   }
 
+  // A `Boole[cond]` factor whose condition involves an integration variable
+  // is the indicator `Piecewise[{{1, cond}}, 0]`, not a constant.
+  let vars: Vec<String> = args[1..]
+    .iter()
+    .filter_map(spec_var)
+    .filter_map(|v| match &v {
+      Expr::Identifier(n) => Some(n.clone()),
+      _ => None,
+    })
+    .collect();
+  if let Some(rewritten) = boole_as_piecewise(&args[0], &vars) {
+    let mut sub = args.to_vec();
+    sub[0] = rewritten;
+    let result =
+      crate::evaluator::evaluate_expr_to_expr(&call("Integrate", sub))?;
+    if crate::functions::math_ast::numeric_utils::expr_contains_head(
+      &result,
+      "Integrate",
+    ) {
+      return Ok(unevaluated("Integrate", args));
+    }
+    return Ok(result);
+  }
+
   // A list integrand integrates element-wise (`Integrate[{f, g}, x]` is
   // `{Integrate[f, x], Integrate[g, x]}`), at every nesting depth.
   if let Expr::List(items) = &args[0] {
@@ -12659,6 +12683,11 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
           let Expr::List(pieces) = &args[0] else {
             return None;
           };
+          // Conditions that cut the axis at constant breakpoints give the
+          // continuous antiderivative wolframscript returns.
+          if let Some(result) = continuous_piecewise_antiderivative(args, var) {
+            return Some(result);
+          }
           let mut new_pieces: Vec<Expr> = Vec::with_capacity(pieces.len());
           for item in pieces {
             if let Expr::List(pair) = item
@@ -18139,11 +18168,22 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if probes_operations {
     crate::push_quiet();
   }
-  let result = limit_strategies(args);
+  // A probe that raises a symbolic base to an infinite power is no answer.
+  let result = crate::with_messages_dropped(&["Infinity::indet"], || {
+    limit_strategies(args)
+  });
   if probes_operations {
     crate::pop_quiet();
   }
   let result = result?;
+  // An infinity left inside a symbolic expression (`E^(a*-Infinity)`), or an
+  // Indeterminate that only stands for unknown parameters, is no limit.
+  if let Some(Expr::Rule { pattern, .. }) = args.get(1)
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && limit_result_unresolved(&result, &args[0], var)
+  {
+    return Ok(unevaluated("Limit", args));
+  }
   // Several strategies recurse on a *rewritten* expression — a L'Hôpital
   // derivative ratio, an asymptotic expansion of HarmonicNumber or Gamma, a
   // reciprocal-trig rewrite — and hand back whatever the recursion returned.
@@ -30692,4 +30732,342 @@ mod antiderivative_check_tests {
     // An unknown function cannot be evaluated numerically.
     assert!(!contradicted("f[x]", "g[x]"));
   }
+}
+
+/// `expr` with each `Boole[cond]` whose condition mentions one of `vars`
+/// written as `Piecewise[{{1, cond}}, 0]`; `None` when there is none.
+fn boole_as_piecewise(expr: &Expr, vars: &[String]) -> Option<Expr> {
+  fn walk(e: &Expr, vars: &[String], changed: &mut bool) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Boole"
+          && args.len() == 1
+          && vars.iter().any(|v| contains_var(&args[0], v)) =>
+      {
+        *changed = true;
+        call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), args[0].clone()].into())]
+                .into(),
+            ),
+            Expr::Integer(0),
+          ],
+        )
+      }
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(|a| walk(a, vars, changed)).collect(),
+      },
+      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+        op: *op,
+        left: Box::new(walk(left, vars, changed)),
+        right: Box::new(walk(right, vars, changed)),
+      },
+      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(walk(operand, vars, changed)),
+      },
+      other => other.clone(),
+    }
+  }
+  let mut changed = false;
+  let rewritten = walk(expr, vars, &mut changed);
+  changed.then_some(rewritten)
+}
+
+/// The breakpoints at which `cond`, a comparison (or conjunction of
+/// comparisons) of `var` with constants, can change its truth; `None` for
+/// any other condition.
+pub(crate) fn piecewise_condition_cuts(
+  cond: &Expr,
+  var: &str,
+  out: &mut Vec<Expr>,
+) -> bool {
+  let is_var = |e: &Expr| matches!(e, Expr::Identifier(n) if n == var);
+  let constant = |e: &Expr| {
+    !contains_var(e, var) && crate::functions::predicate_ast::is_numeric_q(e)
+  };
+  match cond {
+    Expr::Comparison { operands, .. } => {
+      if !operands.iter().any(is_var)
+        || !operands.iter().all(|o| is_var(o) || constant(o))
+      {
+        return false;
+      }
+      out.extend(operands.iter().filter(|o| !is_var(o)).cloned());
+      true
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+      ) && args.len() >= 2 =>
+    {
+      if !args.iter().any(is_var)
+        || !args.iter().all(|o| is_var(o) || constant(o))
+      {
+        return false;
+      }
+      out.extend(args.iter().filter(|o| !is_var(o)).cloned());
+      true
+    }
+    Expr::FunctionCall { name, args } if name == "Inequality" => {
+      let operands: Vec<&Expr> = args.iter().step_by(2).collect();
+      if !operands.iter().any(|o| is_var(o))
+        || !operands.iter().all(|o| is_var(o) || constant(o))
+      {
+        return false;
+      }
+      out.extend(operands.into_iter().filter(|o| !is_var(o)).cloned());
+      true
+    }
+    Expr::FunctionCall { name, args } if name == "And" || name == "Or" => {
+      args.iter().all(|a| piecewise_condition_cuts(a, var, out))
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+      left,
+      right,
+    } => {
+      piecewise_condition_cuts(left, var, out)
+        && piecewise_condition_cuts(right, var, out)
+    }
+    _ => false,
+  }
+}
+
+/// ∫ Piecewise[{{f1, c1}, …}, f0] dx when the conditions cut the real axis
+/// at constant breakpoints b1 < … < bk: on each stretch the antiderivative
+/// of the piece that holds there, shifted to meet the one before it, as
+/// `Piecewise[{{F0, x <= b1}, {F1, b1 < x <= b2}, …}, Fk]`.
+fn continuous_piecewise_antiderivative(
+  args: &[Expr],
+  var: &str,
+) -> Option<Expr> {
+  use crate::evaluator::evaluate_expr_to_expr;
+  let Expr::List(pieces) = &args[0] else {
+    return None;
+  };
+  let default = args.get(1).cloned().unwrap_or(Expr::Integer(0));
+  let mut pairs: Vec<(&Expr, &Expr)> = Vec::with_capacity(pieces.len());
+  let mut cuts: Vec<Expr> = Vec::new();
+  for item in pieces {
+    let Expr::List(pair) = item else { return None };
+    let [value, cond] = pair.as_slice() else {
+      return None;
+    };
+    if !piecewise_condition_cuts(cond, var, &mut cuts) {
+      return None;
+    }
+    pairs.push((value, cond));
+  }
+  // Breakpoints in increasing order, each once.
+  let mut points: Vec<(f64, Expr)> = Vec::with_capacity(cuts.len());
+  for c in cuts {
+    let value = crate::functions::math_ast::try_eval_to_f64(&c)?;
+    if !value.is_finite() {
+      return None;
+    }
+    if !points.iter().any(|(v, _)| *v == value) {
+      points.push((value, c));
+    }
+  }
+  if points.is_empty() {
+    return None;
+  }
+  points.sort_by(|a, b| a.0.total_cmp(&b.0));
+  let breaks: Vec<Expr> = points.into_iter().map(|(_, e)| e).collect();
+  let at = |e: &Expr, x: &Expr| {
+    evaluate_expr_to_expr(&crate::syntax::substitute_variable(e, var, x)).ok()
+  };
+  // The piece that holds strictly inside each stretch.
+  let mut samples: Vec<Expr> = Vec::with_capacity(breaks.len() + 1);
+  samples.push(
+    evaluate_expr_to_expr(&plus2(breaks[0].clone(), Expr::Integer(-1))).ok()?,
+  );
+  for w in breaks.windows(2) {
+    samples.push(
+      evaluate_expr_to_expr(&times(vec![
+        Expr::FunctionCall {
+          name: "Rational".into(),
+          args: vec![Expr::Integer(1), Expr::Integer(2)].into(),
+        },
+        plus2(w[0].clone(), w[1].clone()),
+      ]))
+      .ok()?,
+    );
+  }
+  samples.push(
+    evaluate_expr_to_expr(&plus2(
+      breaks[breaks.len() - 1].clone(),
+      Expr::Integer(1),
+    ))
+    .ok()?,
+  );
+  let mut integrands: Vec<&Expr> = Vec::with_capacity(samples.len());
+  'stretch: for sample in &samples {
+    for (value, cond) in &pairs {
+      match &at(cond, sample)? {
+        Expr::Identifier(t) if t == "True" => {
+          integrands.push(value);
+          continue 'stretch;
+        }
+        Expr::Identifier(f) if f == "False" => {}
+        _ => return None,
+      }
+    }
+    integrands.push(&default);
+  }
+  // Antiderivatives, each shifted to meet the previous at their breakpoint.
+  let mut pieces_out: Vec<Expr> = Vec::with_capacity(integrands.len());
+  let mut previous: Option<Expr> = None;
+  for (i, f) in integrands.iter().enumerate() {
+    let raw = simplify(integrate(f, var)?);
+    let shifted = match &previous {
+      None => raw,
+      Some(prev) => {
+        let b = &breaks[i - 1];
+        let gap = evaluate_expr_to_expr(&plus2(
+          at(prev, b)?,
+          times(vec![Expr::Integer(-1), at(&raw, b)?]),
+        ))
+        .ok()?;
+        if !crate::functions::predicate_ast::is_numeric_q(&gap) {
+          return None;
+        }
+        evaluate_expr_to_expr(&plus2(gap, raw)).ok()?
+      }
+    };
+    previous = Some(shifted.clone());
+    pieces_out.push(shifted);
+  }
+  let x = Expr::Identifier(var.to_string());
+  let mut rows: Vec<Expr> = Vec::with_capacity(breaks.len());
+  for (i, b) in breaks.iter().enumerate() {
+    let cond = if i == 0 {
+      Expr::Comparison {
+        operands: vec![x.clone(), b.clone()],
+        operators: vec![crate::syntax::ComparisonOp::LessEqual],
+      }
+    } else {
+      Expr::FunctionCall {
+        name: "Inequality".into(),
+        args: vec![
+          breaks[i - 1].clone(),
+          Expr::Identifier("Less".into()),
+          x.clone(),
+          Expr::Identifier("LessEqual".into()),
+          b.clone(),
+        ]
+        .into(),
+      }
+    };
+    rows.push(Expr::List(vec![pieces_out[i].clone(), cond].into()));
+  }
+  Some(call(
+    "Piecewise",
+    vec![
+      Expr::List(rows.into()),
+      pieces_out[pieces_out.len() - 1].clone(),
+    ],
+  ))
+}
+
+/// Whether a limit strategy's `result` for `f` as `var` moves is no answer:
+/// `Indeterminate` while `f` has parameters besides `var`, or an infinity
+/// that is part of a larger symbolic expression.
+fn limit_result_unresolved(result: &Expr, f: &Expr, var: &str) -> bool {
+  fn parameter(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::Identifier(n) => {
+        !matches!(
+          n.as_str(),
+          "I" | "Infinity" | "ComplexInfinity" | "E" | "Pi" | "True" | "False"
+        ) && n != var
+      }
+      Expr::FunctionCall { args, .. } => args.iter().any(|a| parameter(a, var)),
+      Expr::BinaryOp { left, right, .. } => {
+        parameter(left, var) || parameter(right, var)
+      }
+      Expr::UnaryOp { operand, .. } => parameter(operand, var),
+      Expr::List(items) => items.iter().any(|a| parameter(a, var)),
+      _ => false,
+    }
+  }
+  // A power whose exponent moves with `var` over a base with a parameter:
+  // its limit depends on the size of the parameter.
+  fn parametric_power(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (contains_var(&args[1], var) && parameter(&args[0], var))
+          || args.iter().any(|a| parametric_power(a, var))
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        (contains_var(right, var) && parameter(left, var))
+          || parametric_power(left, var)
+          || parametric_power(right, var)
+      }
+      Expr::FunctionCall { args, .. } => {
+        args.iter().any(|a| parametric_power(a, var))
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        parametric_power(left, var) || parametric_power(right, var)
+      }
+      Expr::UnaryOp { operand, .. } => parametric_power(operand, var),
+      _ => false,
+    }
+  }
+  let has_parameters = || parametric_power(f, var);
+  if matches!(result, Expr::Identifier(s) if s == "Indeterminate") {
+    return has_parameters();
+  }
+  fn infinite(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(s) | Expr::Constant(s) => {
+        s == "Infinity" || s == "ComplexInfinity"
+      }
+      Expr::FunctionCall { name, .. } if name == "DirectedInfinity" => true,
+      Expr::FunctionCall { args, .. } => args.iter().any(infinite),
+      Expr::BinaryOp { left, right, .. } => infinite(left) || infinite(right),
+      Expr::UnaryOp { operand, .. } => infinite(operand),
+      Expr::List(items) => items.iter().any(infinite),
+      _ => false,
+    }
+  }
+  // A bare (possibly signed or scaled-by-a-number) infinity is an answer.
+  let bare = match result {
+    Expr::Identifier(_) | Expr::Constant(_) => true,
+    Expr::FunctionCall { name, args } if name == "DirectedInfinity" => args
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().all(|a| {
+        crate::functions::predicate_ast::is_numeric_q(a)
+          || !infinite(a)
+          || matches!(a, Expr::Identifier(_) | Expr::Constant(_))
+      })
+    }
+    Expr::UnaryOp { operand, .. } => {
+      matches!(operand.as_ref(), Expr::Identifier(_) | Expr::Constant(_))
+    }
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "ConditionalExpression" | "Interval" | "Limit"
+      ) =>
+    {
+      true
+    }
+    Expr::List(_) => true,
+    _ => false,
+  };
+  !bare && infinite(result)
 }

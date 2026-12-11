@@ -384,8 +384,25 @@ fn blend_positioned(items: &[Expr], t: &Expr, list: &Expr) -> Option<Expr> {
 /// names.
 pub fn to_color(args: &[Expr]) -> Option<Expr> {
   let [color, target] = args else { return None };
-  let Expr::Identifier(head) = target else {
+  // The color is checked before the color space.
+  let Some(c) = parse_color(color) else {
+    crate::emit_message(&format!(
+      "ToColor::tocol: First argument {} in ToColor should be a valid color \
+       directive.",
+      crate::syntax::format_expr(color, crate::syntax::ExprForm::Output)
+    ));
     return None;
+  };
+  let colconv = || {
+    crate::emit_message(&format!(
+      "ToColor::colconv: {} should be one of RGBColor, Hue, CMYKColor or \
+       GrayLevel.",
+      crate::syntax::format_expr(target, crate::syntax::ExprForm::Output)
+    ));
+    None
+  };
+  let Expr::Identifier(head) = target else {
+    return colconv();
   };
   let space = match head.as_str() {
     "RGBColor" => "RGB",
@@ -396,23 +413,7 @@ pub fn to_color(args: &[Expr]) -> Option<Expr> {
     "LABColor" => "LAB",
     "LCHColor" => "LCH",
     "LUVColor" => "LUV",
-    _ => {
-      crate::emit_message(&format!(
-        "ToColor::colconv: {head} should be one of RGBColor, Hue, CMYKColor \
-         or GrayLevel."
-      ));
-      return None;
-    }
-  };
-  let Some(c) = parse_color(color) else {
-    if is_number(color) || matches!(color, Expr::String(_)) {
-      crate::emit_message(&format!(
-        "ToColor::tocol: First argument {} in ToColor should be a valid \
-         color directive.",
-        crate::syntax::expr_to_string(color)
-      ));
-    }
-    return None;
+    _ => return colconv(),
   };
   if c.head == *head {
     return Some(color.clone());

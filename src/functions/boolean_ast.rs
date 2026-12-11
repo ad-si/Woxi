@@ -5227,6 +5227,38 @@ pub fn satisfiability_instances_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("SatisfiabilityInstances", args);
+  // SatisfiabilityInstances[f]: f is a pure Boolean function, solved over
+  // as many variables as it takes.
+  if let [f] = args {
+    let arity = match f {
+      Expr::Function { body } => {
+        crate::evaluator::function_application::max_slot_index(body)
+      }
+      Expr::NamedFunction { params, .. } => params.len(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SatisfiabilityInstances::bfun: ",
+          f,
+          " is not a Boolean-valued pure function.",
+        ));
+        return Ok(unevaluated());
+      }
+    };
+    let vars: Vec<Expr> = (1..=arity)
+      .map(|k| Expr::Identifier(format!("SatisfiabilityInstances`v{k}")))
+      .collect();
+    let body = evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(f.clone()),
+      args: vars.clone(),
+    })?;
+    let result =
+      satisfiability_instances_ast(&[body, Expr::List(vars.into())])?;
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "SatisfiabilityInstances")
+    {
+      return Ok(unevaluated());
+    }
+    return Ok(result);
+  }
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated());
   }

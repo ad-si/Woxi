@@ -1088,6 +1088,16 @@ pub fn transpose_perm_ast(
   list: &Expr,
   perm: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  transpose_perm_as("Transpose", list, perm)
+}
+
+/// [`transpose_perm_ast`] reporting its messages under `head`
+/// (`ConjugateTranspose` checks the permutation the same way).
+pub fn transpose_perm_as(
+  head: &str,
+  list: &Expr,
+  perm: &[Expr],
+) -> Result<Expr, InterpreterError> {
   let dims = tensor_dims(list);
   let rank = dims.len();
   let k = perm.len();
@@ -1105,6 +1115,29 @@ pub fn transpose_perm_ast(
     return unevaluated();
   }
 
+  // A permutation longer than the tensor rank is invalid (tperm), unless it
+  // is the identity, which WL accepts with trailing levels; this is checked
+  // before its entries are.
+  let identity = perm
+    .iter()
+    .enumerate()
+    .all(|(idx, p)| matches!(p, Expr::Integer(n) if *n == idx as i128 + 1));
+  if k > rank && !identity {
+    let dims_list = Expr::List(
+      dims
+        .iter()
+        .map(|&d| Expr::Integer(d as i128))
+        .collect::<Vec<_>>()
+        .into(),
+    );
+    crate::emit_message(&format!(
+      "{head}::tperm: Permutation {} is longer than the dimensions {} of the expression.",
+      perm_str,
+      expr_to_string(&dims_list)
+    ));
+    return unevaluated();
+  }
+
   // perm[s] gives the result level that input level s is moved to. Entries must
   // be positive machine integers (perm1) within 1..=k (perm2): at most k
   // distinct result levels can come from k input levels.
@@ -1114,7 +1147,7 @@ pub fn transpose_perm_ast(
       Expr::Integer(n) if *n >= 1 => sigma.push(*n as usize),
       _ => {
         crate::emit_message(&format!(
-          "Transpose::perm1: Entry {} in permutation {} is not a positive machine integer.",
+          "{head}::perm1: Entry {} in permutation {} is not a positive machine integer.",
           expr_to_string(p),
           perm_str
         ));
@@ -1125,7 +1158,7 @@ pub fn transpose_perm_ast(
   for &s in &sigma {
     if s > k {
       crate::emit_message(&format!(
-        "Transpose::perm2: Entry {s} in {perm_str} is out of bounds for a permutation of length {k}."
+        "{head}::perm2: Entry {s} in {perm_str} is out of bounds for a permutation of length {k}."
       ));
       return unevaluated();
     }
@@ -1137,23 +1170,6 @@ pub fn transpose_perm_ast(
     return Ok(list.clone());
   }
 
-  // A non-identity permutation longer than the tensor rank is invalid (tperm).
-  if k > rank {
-    let dims_list = Expr::List(
-      dims
-        .iter()
-        .map(|&d| Expr::Integer(d as i128))
-        .collect::<Vec<_>>()
-        .into(),
-    );
-    crate::emit_message(&format!(
-      "Transpose::tperm: Permutation {} is longer than the dimensions {} of the expression.",
-      perm_str,
-      expr_to_string(&dims_list)
-    ));
-    return unevaluated();
-  }
-
   // The first k input levels target result levels 1..=m; every level in that
   // range must be a destination, otherwise the rearrangement is ambiguous
   // (newdims). m >= 1 because the empty/identity cases returned above.
@@ -1161,7 +1177,7 @@ pub fn transpose_perm_ast(
   for r in 1..=m {
     if !sigma.contains(&r) {
       crate::emit_message(&format!(
-        "Transpose::newdims: Level rearrangement {perm_str} does not specify destination for level {r}."
+        "{head}::newdims: Level rearrangement {perm_str} does not specify destination for level {r}."
       ));
       return unevaluated();
     }
@@ -1187,7 +1203,7 @@ pub fn transpose_perm_ast(
           None => d = Some(dim),
           Some(prev) if prev != dim => {
             crate::emit_message(&format!(
-              "Transpose::diagnl: Level rearrangement {perm_str} would require collapsing dimensions of unequal lengths."
+              "{head}::diagnl: Level rearrangement {perm_str} would require collapsing dimensions of unequal lengths."
             ));
             return unevaluated();
           }
