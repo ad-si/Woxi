@@ -18452,6 +18452,162 @@ fn whole_scene_view_angle(
   (half > 0.0 && half < std::f64::consts::FRAC_PI_2).then_some(2.0 * half)
 }
 
+/// The matrix `ViewMatrix -> {t, p}` asks for: the projection `p` applied
+/// after the transformation `t`, both 4 × 4 matrices acting on homogeneous
+/// coordinates `{x, y, z, 1}`. `None` for anything else (`Automatic`).
+fn parse_view_matrix(expr: &Expr) -> Option<[[f64; 4]; 4]> {
+  let value = evaluate_expr_to_expr(strip_dynamic(expr)).ok()?;
+  let matrix = |e: &Expr| -> Option<[[f64; 4]; 4]> {
+    let Expr::List(rows) = e else { return None };
+    if rows.len() != 4 {
+      return None;
+    }
+    let mut m = [[0.0; 4]; 4];
+    for (row, item) in m.iter_mut().zip(rows.iter()) {
+      let Expr::List(entries) = item else {
+        return None;
+      };
+      if entries.len() != 4 {
+        return None;
+      }
+      for (slot, entry) in row.iter_mut().zip(entries.iter()) {
+        *slot = try_eval_to_f64(entry).filter(|v| v.is_finite())?;
+      }
+    }
+    Some(m)
+  };
+  let Expr::List(pair) = &value else {
+    return None;
+  };
+  if pair.len() != 2 {
+    return None;
+  }
+  let (t, p) = (matrix(&pair[0])?, matrix(&pair[1])?);
+  let mut m = [[0.0; 4]; 4];
+  for (i, row) in m.iter_mut().enumerate() {
+    for (j, slot) in row.iter_mut().enumerate() {
+      *slot = (0..4).map(|k| p[i][k] * t[k][j]).sum();
+    }
+  }
+  Some(m)
+}
+
+/// A point carried through a `ViewMatrix`: its screen position `(x, y)`
+/// after the perspective divide, with `x` and `y` running from -1 to 1
+/// across the view volume, and its depth `z`. `None` for a point on or
+/// behind the camera's plane.
+fn view_matrix_point(m: &[[f64; 4]; 4], p: &Point3D) -> Option<[f64; 3]> {
+  let h = |row: &[f64; 4]| row[0] * p.x + row[1] * p.y + row[2] * p.z + row[3];
+  let w = h(&m[3]);
+  if !w.is_finite() || w <= 1e-9 {
+    return None;
+  }
+  Some([h(&m[0]) / w, h(&m[1]) / w, h(&m[2]) / w])
+}
+
+/// Moves the contents into the screen space of the camera an explicit
+/// `ViewMatrix` describes. The screen position after the perspective divide
+/// becomes x and z, as in `perspective_warp`, and the depth y. The depth is
+/// stretched to have the scale of lengths across the view around the middle
+/// of `bounds`, so what is ordered or lit by its depth is not flattened
+/// against the picture plane. What lies behind the camera is dropped.
+/// Returns the warped corners of `bounds` (in the order of `box_corners`,
+/// the bits of the index picking the high x, y and z side), which frame the
+/// picture, or `None` when the box reaches behind the camera.
+fn view_matrix_warp(
+  prims: &mut Vec<Primitive3D>,
+  m: &[[f64; 4]; 4],
+  bounds: &[(f64, f64); 3],
+) -> Option<[Point3D; 8]> {
+  let corners: Option<Vec<[f64; 3]>> = (0..8)
+    .map(|i| {
+      let pick = |axis: usize| {
+        let (lo, hi) = bounds[axis];
+        if i & (1 << axis) == 0 { lo } else { hi }
+      };
+      view_matrix_point(
+        m,
+        &Point3D {
+          x: pick(0),
+          y: pick(1),
+          z: pick(2),
+        },
+      )
+    })
+    .collect();
+
+  // Lengths across the view and along it near the middle of the box.
+  let center = bounds.map(|(lo, hi)| f64::midpoint(lo, hi));
+  let size = bounds
+    .iter()
+    .map(|(lo, hi)| hi - lo)
+    .fold(0.0, f64::max)
+    .max(1e-9);
+  let step = size * 1e-4;
+  let at = |offset: [f64; 3]| {
+    view_matrix_point(
+      m,
+      &Point3D {
+        x: center[0] + offset[0],
+        y: center[1] + offset[1],
+        z: center[2] + offset[2],
+      },
+    )
+  };
+  let mut depth_scale = 1.0;
+  if let Some(mid) = at([0.0; 3]) {
+    let (mut across, mut along) = (0.0_f64, 0.0_f64);
+    for axis in 0..3 {
+      let mut offset = [0.0; 3];
+      offset[axis] = step;
+      if let Some(q) = at(offset) {
+        across = across.max((q[0] - mid[0]).hypot(q[1] - mid[1]));
+        along = along.max((q[2] - mid[2]).abs());
+      }
+    }
+    if across > 0.0 && along > 0.0 && (across / along).is_finite() {
+      depth_scale = across / along;
+    }
+  }
+
+  let to_scene = |q: [f64; 3]| Point3D {
+    x: q[0],
+    y: q[2] * depth_scale,
+    z: q[1],
+  };
+  let corners = corners
+    .map(|c| -> [Point3D; 8] { std::array::from_fn(|i| to_scene(c[i])) });
+
+  let warp = |p: &Point3D| view_matrix_point(m, p).map(to_scene);
+  // A sphere keeps the size the view gives lengths at its center.
+  let sphere_radius = |c: &Point3D, radius: f64| {
+    let Some(mid) = view_matrix_point(m, c) else {
+      return radius;
+    };
+    let mut scale = 0.0_f64;
+    for axis in 0..3 {
+      let mut q = *c;
+      match axis {
+        0 => q.x += radius,
+        1 => q.y += radius,
+        _ => q.z += radius,
+      }
+      if let Some(r) = view_matrix_point(m, &q) {
+        scale = scale.max((r[0] - mid[0]).hypot(r[1] - mid[1]));
+      }
+    }
+    if scale > 0.0 { scale } else { radius }
+  };
+  // The near plane of the view volume, `z = -w` after the projection.
+  let front = |p: &Point3D| {
+    let h =
+      |row: &[f64; 4]| row[0] * p.x + row[1] * p.y + row[2] * p.z + row[3];
+    h(&m[2]) + h(&m[3])
+  };
+  warp_primitives(prims, &warp, &front, &sphere_radius);
+  corners
+}
+
 /// Moves the contents into the screen space of a perspective camera at
 /// `eye` looking at `target`: a point at camera-space `(x, y, z)` (`z`
 /// the distance along the view axis) becomes `(x/z, -D/z, y/z)`, `D` being
@@ -18506,10 +18662,102 @@ fn perspective_warp(
       z: dot(d, up) / z,
     })
   };
-  let warp_all = |pts: &[Point3D]| -> Option<Vec<Point3D>> {
-    pts.iter().map(&warp).collect()
-  };
   let dist = |p: &Point3D| dot([p.x - eye[0], p.y - eye[1], p.z - eye[2]], fwd);
+  warp_primitives(
+    prims,
+    &warp,
+    &|p| dist(p) - 2.0 * NEAR,
+    &|center, radius| radius / dist(center),
+  );
+}
+
+/// Moves every primitive through `warp`, a projective map of the scene
+/// into the screen space of a camera (`None` for a point behind it), so the
+/// orthographic pipeline can draw the result. Faces and lines are first cut
+/// off where the affine `front` turns negative (the camera's near plane),
+/// so one reaching behind the camera keeps the part in front of it. A
+/// sphere stays round, its radius scaled by `sphere_radius(center,
+/// radius)`; round solids are warped as the facets they are drawn with.
+fn warp_primitives(
+  prims: &mut Vec<Primitive3D>,
+  warp: &dyn Fn(&Point3D) -> Option<Point3D>,
+  front: &dyn Fn(&Point3D) -> f64,
+  sphere_radius: &dyn Fn(&Point3D, f64) -> f64,
+) {
+  let warp_all = |pts: &[Point3D]| -> Option<Vec<Point3D>> {
+    pts.iter().map(warp).collect()
+  };
+  // Where the segment from `a` to `b` crosses the near plane.
+  let crossing = |a: &Point3D, b: &Point3D, fa: f64, fb: f64| {
+    let t = fa / (fa - fb);
+    Point3D {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      z: a.z + (b.z - a.z) * t,
+    }
+  };
+  // The part of a closed polygon in front of the near plane, warped; `None`
+  // once too little of it is left to have an area.
+  let warp_ring = |pts: &[Point3D]| -> Option<Vec<Point3D>> {
+    let sides: Vec<f64> = pts.iter().map(front).collect();
+    if sides.iter().all(|f| *f >= 0.0) {
+      return warp_all(pts);
+    }
+    let mut kept = Vec::with_capacity(pts.len() + 2);
+    for i in 0..pts.len() {
+      let j = (i + 1) % pts.len();
+      let (fa, fb) = (sides[i], sides[j]);
+      if fa >= 0.0 {
+        kept.push(pts[i]);
+      }
+      if (fa >= 0.0) != (fb >= 0.0) {
+        kept.push(crossing(&pts[i], &pts[j], fa, fb));
+      }
+    }
+    if kept.len() < 3 {
+      return None;
+    }
+    warp_all(&kept)
+  };
+  // The pieces of a polyline in front of the near plane, warped.
+  let warp_line = |pts: &[Point3D]| -> Vec<Vec<Point3D>> {
+    let mut pieces: Vec<Vec<Point3D>> = Vec::new();
+    let mut piece: Vec<Point3D> = Vec::new();
+    for (i, p) in pts.iter().enumerate() {
+      let fp = front(p);
+      if i > 0 {
+        let q = &pts[i - 1];
+        let fq = front(q);
+        if (fq >= 0.0) != (fp >= 0.0) {
+          piece.push(crossing(q, p, fq, fp));
+          if fp < 0.0 {
+            pieces.push(std::mem::take(&mut piece));
+          }
+        }
+      }
+      if fp >= 0.0 {
+        piece.push(*p);
+      }
+    }
+    pieces.push(piece);
+    pieces
+      .iter()
+      .filter(|piece| piece.len() >= 2)
+      .filter_map(|piece| warp_all(piece))
+      .collect()
+  };
+  // Triangles cut at the near plane and warped, a cut one as a fan.
+  let warp_tris = |tris: &[(Point3D, Point3D, Point3D)]| {
+    let mut out = Vec::with_capacity(tris.len());
+    for (a, b, c) in tris {
+      if let Some(ring) = warp_ring(&[*a, *b, *c]) {
+        for k in 1..ring.len() - 1 {
+          out.push((ring[0], ring[k], ring[k + 1]));
+        }
+      }
+    }
+    out
+  };
 
   let old = std::mem::take(prims);
   let cylinder_scene = CylinderScene::of(&old, None);
@@ -18524,7 +18772,7 @@ fn perspective_warp(
         if let Some(c) = warp(&center) {
           prims.push(Primitive3D::Sphere {
             center: c,
-            radius: radius / dist(&center),
+            radius: sphere_radius(&center, radius),
             scaled,
             style,
           });
@@ -18549,7 +18797,7 @@ fn perspective_warp(
           [1, 3, 7, 5],
         ] {
           let pts: Vec<Point3D> = face.iter().map(|&i| corner(i)).collect();
-          if let Some(points) = warp_all(&pts) {
+          if let Some(points) = warp_ring(&pts) {
             prims.push(Primitive3D::Polygon3D {
               points,
               holes: Vec::new(),
@@ -18563,9 +18811,9 @@ fn perspective_warp(
         holes,
         style,
       } => {
-        let warped_holes: Option<Vec<Vec<Point3D>>> =
-          holes.iter().map(|h| warp_all(h)).collect();
-        if let (Some(points), Some(holes)) = (warp_all(&points), warped_holes) {
+        let holes: Vec<Vec<Point3D>> =
+          holes.iter().filter_map(|h| warp_ring(h)).collect();
+        if let Some(points) = warp_ring(&points) {
           prims.push(Primitive3D::Polygon3D {
             points,
             holes,
@@ -18575,13 +18823,13 @@ fn perspective_warp(
       }
       Primitive3D::Line3D { segments, style } => {
         let segments: Vec<Vec<Point3D>> =
-          segments.iter().filter_map(|s| warp_all(s)).collect();
+          segments.iter().flat_map(|s| warp_line(s)).collect();
         if !segments.is_empty() {
           prims.push(Primitive3D::Line3D { segments, style });
         }
       }
       Primitive3D::Point3DPrim { points, style } => {
-        let points: Vec<Point3D> = points.iter().filter_map(&warp).collect();
+        let points: Vec<Point3D> = points.iter().filter_map(warp).collect();
         if !points.is_empty() {
           prims.push(Primitive3D::Point3DPrim { points, style });
         }
@@ -18626,10 +18874,7 @@ fn perspective_warp(
           }
         }
         let rims = clipped_rim_lines(&prim, &tris, &around, budget);
-        let tris: Vec<(Point3D, Point3D, Point3D)> = tris
-          .iter()
-          .filter_map(|(a, b, c)| Some((warp(a)?, warp(b)?, warp(c)?)))
-          .collect();
+        let tris = warp_tris(&tris);
         if !tris.is_empty() {
           prims.push(Primitive3D::Surface3D {
             tris,
@@ -18641,7 +18886,7 @@ fn perspective_warp(
         }
         if let Some(Primitive3D::Line3D { segments, style }) = rims {
           let segments: Vec<Vec<Point3D>> =
-            segments.iter().filter_map(|s| warp_all(s)).collect();
+            segments.iter().flat_map(|s| warp_line(s)).collect();
           if !segments.is_empty() {
             prims.push(Primitive3D::Line3D { segments, style });
           }
@@ -18681,10 +18926,7 @@ fn perspective_warp(
         outlined,
         group,
       } => {
-        let tris: Vec<(Point3D, Point3D, Point3D)> = tris
-          .iter()
-          .filter_map(|(a, b, c)| Some((warp(a)?, warp(b)?, warp(c)?)))
-          .collect();
+        let tris = warp_tris(&tris);
         if !tris.is_empty() {
           prims.push(Primitive3D::Surface3D {
             tris,
@@ -19324,6 +19566,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // placed at an absolute position of the scene. The target is the middle
   // of the contents when only the position is given.
   let mut view_vector: Option<([f64; 3], Option<[f64; 3]>)> = None;
+  // `ViewMatrix -> {t, p}`: an explicit camera given as a transformation
+  // and a projection matrix, stored as their product `p . t`. It overrides
+  // every other view option.
+  let mut view_matrix: Option<[[f64; 4]; 4]> = None;
   let mut view_distance = {
     let d = Camera::DEFAULT_VIEW_POINT;
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
@@ -19459,6 +19705,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             view_vector = Some((eye, Some(target)));
           }
         }
+        "ViewMatrix" => view_matrix = parse_view_matrix(replacement),
         // `ViewVertical -> {x, y, z}`: which way is up on screen.
         "ViewVertical" => {
           if let Some(v) = eval_vec3(replacement)
@@ -20037,7 +20284,50 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && aspect_ratio.is_none()
     && (manipulate_frame
       || (!show_box && !full_width && !aspect_full && view_angle.is_none()));
-  let spherical_region = spherical_region || automatic_sphere;
+  let spherical_region =
+    view_matrix.is_none() && (spherical_region || automatic_sphere);
+  // The corners of the box as an explicit `ViewMatrix` shows it.
+  let mut view_matrix_corners: Option<[Point3D; 8]> = None;
+  if let Some(matrix) = view_matrix {
+    // The box, and so the picture's frame, is the one the scene's range
+    // gives; the matrices carry it to the screen like everything else, and
+    // the picture is fitted to where its corners land.
+    let bounds = displayed_box_3d(
+      plot_range.unwrap_or_else(|| primitives_bounds(&prims)),
+      explicit_axes,
+      range_padding,
+    );
+    partial_range = None;
+    match view_matrix_warp(&mut prims, &matrix, &bounds) {
+      Some(corners) => {
+        let mut extent = [(f64::INFINITY, f64::NEG_INFINITY); 3];
+        for p in &corners {
+          for (side, v) in extent.iter_mut().zip([p.x, p.y, p.z]) {
+            *side = (side.0.min(v), side.1.max(v));
+          }
+        }
+        view_matrix_corners = Some(corners);
+        plot_range = Some(extent);
+        range_padding =
+          Some([(RangePad::Absolute(0.0), RangePad::Absolute(0.0)); 3]);
+      }
+      // A box reaching behind the camera has no outline on screen: the
+      // picture is framed by what the camera sees of the contents.
+      None => {
+        plot_range = None;
+        show_box = false;
+      }
+    }
+    anchored_bounds.set(None);
+    camera.azimuth = -std::f64::consts::FRAC_PI_2;
+    camera.elevation = 0.0;
+    camera.vertical = Camera::DEFAULT_VERTICAL;
+    view_vector = None;
+    view_angle = None;
+    view_center = None;
+    box_ratios = None;
+    show_axes = false;
+  }
   if let Some((eye, target)) = view_vector {
     let target = target.unwrap_or_else(|| {
       let b = primitives_bounds(&prims);
@@ -20137,7 +20427,12 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     camera.vertical = scaled_view_vertical(camera.vertical, &b);
   }
   camera.perspective = None;
-  if !perspective && !view_point_at_infinity && !orthographic {
+  // The scene an explicit `ViewMatrix` warped is drawn orthographically.
+  if !perspective
+    && view_matrix.is_none()
+    && !view_point_at_infinity
+    && !orthographic
+  {
     let b = plot_range.unwrap_or_else(|| primitives_bounds(&prims));
     let side = (b[0].1 - b[0].0).max(b[1].1 - b[1].0).max(b[2].1 - b[2].0);
     if side.is_finite() && side > 0.0 && view_distance.is_finite() {
@@ -20907,7 +21202,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let spherical_region = spherical_region || compact_sphere_framed;
 
   // Build box corners
-  let box_corners = [
+  let box_corners = view_matrix_corners.unwrap_or([
     Point3D {
       x: x3_min,
       y: y3_min,
@@ -20948,7 +21243,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       y: y3_max,
       z: z3_max,
     },
-  ];
+  ]);
 
   // Compute projected bounding box (include box corners for sizing)
   let mut px_min = f64::INFINITY;

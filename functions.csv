@@ -2682,7 +2682,7 @@ LocationTest,"perform a one- or two-sample t-test for location",✅,none,8.0,267
 FindPermutation,"Permutation mapping one list to another (to its sorted form when given one list)",✅,pure,8.0,2679
 HitMissTransform,"",🚫,,7.0,2679
 Symmetrize,"Projects an array onto a tensor symmetry as a SymmetrizedArray — Symmetric Antisymmetric Hermitian or ZeroSymmetric over any set of slots (defaulting to full symmetry)",✅,pure,9.0,2679
-ViewMatrix,"",🚫,,6.0,2679
+ViewMatrix,"3D graphics option giving an explicit camera as a transformation and a projection matrix",✅,pure,6.0,2679
 DiscreteAsymptotic,"compute leading asymptotic term of a discrete sequence",✅,none,12.1,2688
 FullGraphics,"Converts graphics primitives to explicit coordinates",✅,pure,2.0,2688
 Hyperplane,"Represents a hyperplane defined by a normal vector and offset",✅,pure,10.2,2688
