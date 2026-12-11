@@ -822,6 +822,9 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "LinearProgramming" => Some((3, 5)),
     "DualLinearProgramming" => Some((3, 5)),
     "DaubechiesWavelet" => Some((1, 1)),
+    // Valid without arguments, so wolframscript's `f[]` names no count.
+    "ChampernowneNumber" => Some((0, 1)),
+    "Overflow" | "Underflow" => Some((0, 0)),
     "FormulaLookup" => Some((1, 2)),
     "LinearOptimization" => Some((2, 4)),
     "LinearRecurrence" => Some((3, 3)),
@@ -2871,6 +2874,8 @@ pub fn check_atomic_subject(
     ("Fold" | "FoldList", 2) => 2,
     ("Fold" | "FoldList", 3) => 3,
     ("Partition", 2..=6) => 1,
+    // An up-value needs a nonatomic left side whatever the count.
+    ("UpSet" | "UpSetDelayed", 1 | 3..) => 1,
     _ => return None,
   };
   let subject = &args[pos - 1];

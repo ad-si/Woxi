@@ -1805,6 +1805,13 @@ data (built on the sample standard deviation). **Not reproducible.**
 `PageRankCentrality[CycleGraph[4]]` is `{0.25000000000000006, …}` against WL's
 clean `{0.25, …}` — power-iteration noise in the same class.
 
+The other way round on a directed graph with a cycle: Woxi solves the linear
+system exactly, while wolframscript stops its own iteration early.
+`PageRankCentrality[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}]]` is
+`{0.21376215024616993, …}` in WL and the exact `{0.2137621540762902, …}` in
+Woxi. Power iteration from the uniform vector converges to the exact values
+without passing through WL's, so its method is not reproduced.
+
 ### FresnelF and FresnelG lose accuracy through composition
 
 Woxi composes them from `FresnelS`/`FresnelC`; wolframscript uses dedicated
@@ -5628,6 +5635,22 @@ the outer `x` in the body.
 own directory. `DumpSave` is unimplemented, so a paclet's MX fast-load path
 can never work.
 
+
+### A written `Derivative[n, f]` is read as `Derivative[n][f]`
+
+Woxi stores an evaluated `Derivative[n][f]` flattened as `Derivative[n, f]`,
+so a call written with several arguments is taken for that form, while
+wolframscript leaves it as written:
+
+```sh
+wolframscript -code 'Derivative[1, a]'
+# Derivative[1, a]
+woxi eval 'Derivative[1, a]'
+# Derivative[1][a]
+```
+
+The same goes for `Derivative[{1, 2, 3}, Foo -> 1]`, which Woxi prints as
+`Derivative[{1, 2, 3}][Foo -> 1]`.
 
 ## Lists, associations and structured objects
 

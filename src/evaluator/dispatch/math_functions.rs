@@ -4387,46 +4387,8 @@ pub fn dispatch_math_functions(
     "SASTriangle" if args.len() == 3 => {
       return Some(crate::functions::math_ast::sas_triangle_ast(args));
     }
-    // SSSTriangle[a, b, c] — triangle from three side lengths
     "SSSTriangle" if args.len() == 3 => {
-      // Place A at origin, B at (c, 0), find C via law of cosines
-      let a = &args[0];
-      let b = &args[1];
-      let c = &args[2];
-      // cos(A) = (b^2 + c^2 - a^2) / (2*b*c)
-      let cos_a = div2(
-        minus2(
-          plus2(
-            pow2(b.clone(), Expr::Integer(2)),
-            pow2(c.clone(), Expr::Integer(2)),
-          ),
-          pow2(a.clone(), Expr::Integer(2)),
-        ),
-        times2(Expr::Integer(2), times2(b.clone(), c.clone())),
-      );
-      // cx = b * cos(A)
-      let cx = times2(b.clone(), cos_a.clone());
-      // cy = b * sin(A) = b * sqrt(1 - cos(A)^2)
-      let cy = times2(
-        b.clone(),
-        make_sqrt(minus2(Expr::Integer(1), pow2(cos_a, Expr::Integer(2)))),
-      );
-      let cx_eval = crate::evaluator::evaluate_expr_to_expr(&cx).unwrap_or(cx);
-      let cy_eval = crate::evaluator::evaluate_expr_to_expr(&cy).unwrap_or(cy);
-      let c_eval = crate::evaluator::evaluate_expr_to_expr(c)
-        .unwrap_or_else(|_| c.clone());
-      let triangle = call1(
-        "Triangle",
-        Expr::List(
-          vec![
-            Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()),
-            Expr::List(vec![c_eval, Expr::Integer(0)].into()),
-            Expr::List(vec![cx_eval, cy_eval].into()),
-          ]
-          .into(),
-        ),
-      );
-      return Some(Ok(triangle));
+      return Some(crate::functions::math_ast::sss_triangle_ast(args));
     }
     // ExponentialMovingAverage[list, alpha]
     "ExponentialMovingAverage" if args.len() == 2 => {

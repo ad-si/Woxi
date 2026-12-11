@@ -10490,6 +10490,8 @@ fn combine_like_bases_depth(
       // to 2^(5/6). Merging different bases under one exponent is a separate,
       // branch-sensitive rule handled in the second pass.
       Expr::Integer(_) | Expr::BigInteger(_) => true,
+      // A string is an atom like a symbol: `"a" "a"` is `"a"^2`.
+      Expr::String(_) => true,
       // A machine real too: `2. 2.^x` is `2.^(1 + x)`.
       Expr::Real(_) => true,
       Expr::FunctionCall { .. } => true,

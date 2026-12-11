@@ -2568,7 +2568,8 @@ fn evaluate_function_call_ast_inner(
   // A few graph functions check their graph before their argument count;
   // a symbol there waits silently.
   if GRAPH_BEFORE_COUNT.contains(&name) {
-    if matches!(args.first(), Some(Expr::Identifier(_))) {
+    if matches!(args.first(), Some(Expr::Identifier(n) | Expr::Constant(n)) if n != "I")
+    {
       return Ok(unevaluated(name, args));
     }
     if let Some(unevaluated) = graph_argument_message(name, args) {
@@ -2612,6 +2613,20 @@ fn evaluate_function_call_ast_inner(
     && let Some(unevaluated) = graph_argument_message(name, args)
   {
     return Ok(unevaluated);
+  }
+  // A list of edges stands for the graph it makes.
+  if EDGE_LIST_AS_GRAPH.contains(&name)
+    && let Some(first @ Expr::List(items)) = args.first()
+    && !items.is_empty()
+    && is_graph_argument(first)
+  {
+    let graph =
+      evaluate_function_call_ast("Graph", std::slice::from_ref(first))?;
+    if matches!(&graph, Expr::FunctionCall { name, .. } if name == "Graph") {
+      let mut with_graph = args.to_vec();
+      with_graph[0] = graph;
+      return evaluate_function_call_ast(name, &with_graph);
+    }
   }
 
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
@@ -9510,11 +9525,14 @@ fn evaluate_function_call_ast_inner(
       if let Some((u, v, directed)) = crate::functions::graph::edge_endpoints(e)
         && let (Some(&i), Some(&j)) =
           (idx.get(&expr_to_string(&u)), idx.get(&expr_to_string(&v)))
+        // A self-loop carries no rank, as in wolframscript: a vertex
+        // whose only edge is one is dangling.
+        && i != j
       {
         adj[i][j] += 1.0;
         // Only undirected edges contribute a reverse transition; directed
         // edges let PageRank flow one way.
-        if !directed && i != j {
+        if !directed {
           adj[j][i] += 1.0;
         }
       }
@@ -9537,55 +9555,10 @@ fn evaluate_function_call_ast_inner(
     && gargs.len() >= 2
     && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
   {
-    let n = vertices.len();
-    let (pg_graph, _pg_idx) = build_undirected_graph(vertices, edges);
-    let mut betweenness = vec![0.0_f64; n];
-
-    for s in 0..n {
-      // BFS from s to compute shortest path counts and distances
-      let mut dist = vec![-1i128; n];
-      let mut sigma = vec![0.0_f64; n]; // number of shortest paths
-      let mut pred: Vec<Vec<usize>> = vec![vec![]; n]; // predecessors
-      let mut queue = std::collections::VecDeque::new();
-      let mut stack = Vec::new();
-
-      dist[s] = 0;
-      sigma[s] = 1.0;
-      queue.push_back(s);
-
-      while let Some(v) = queue.pop_front() {
-        stack.push(v);
-        for w in pg_graph
-          .neighbors(petgraph::graph::NodeIndex::new(v))
-          .map(petgraph::prelude::NodeIndex::index)
-        {
-          if dist[w] < 0 {
-            dist[w] = dist[v] + 1;
-            queue.push_back(w);
-          }
-          if dist[w] == dist[v] + 1 {
-            sigma[w] += sigma[v];
-            pred[w].push(v);
-          }
-        }
-      }
-
-      // Accumulate dependency
-      let mut delta = vec![0.0_f64; n];
-      while let Some(w) = stack.pop() {
-        for &v in &pred[w] {
-          delta[v] += (sigma[v] / sigma[w]) * (1.0 + delta[w]);
-        }
-        if w != s {
-          betweenness[w] += delta[w];
-        }
-      }
-    }
-
-    // Normalize: divide by 2 for undirected graphs
-    let centralities: Vec<Expr> =
-      betweenness.iter().map(|&b| Expr::Real(b / 2.0)).collect();
-    return Ok(Expr::List(centralities.into()));
+    let edge_pairs = indexed_edges(vertices, edges);
+    let (centrality, _) =
+      crate::functions::graph::betweenness(vertices.len(), &edge_pairs);
+    return Ok(Expr::List(centrality.into_iter().map(Expr::Real).collect()));
   }
 
   // EdgeBetweennessCentrality[graph] — betweenness for each edge (in EdgeList
@@ -9600,24 +9573,11 @@ fn evaluate_function_call_ast_inner(
     && gargs.len() >= 2
     && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
   {
-    let n = vertices.len();
-    let mut idx: std::collections::HashMap<String, usize> =
-      std::collections::HashMap::new();
-    for (i, v) in vertices.iter().enumerate() {
-      idx.insert(expr_to_string(v), i);
-    }
-    let mut edge_pairs: Vec<(usize, usize)> = Vec::new();
-    for e in edges {
-      if let Some((u, v, _directed)) =
-        crate::functions::graph::edge_endpoints(e)
-        && let (Some(&i), Some(&j)) =
-          (idx.get(&expr_to_string(&u)), idx.get(&expr_to_string(&v)))
-      {
-        edge_pairs.push((i, j));
-      }
-    }
-    let eb =
-      crate::functions::graph::edge_betweenness_centrality(n, &edge_pairs);
+    let edge_pairs = indexed_edges(vertices, edges);
+    let eb = crate::functions::graph::edge_betweenness_centrality(
+      vertices.len(),
+      &edge_pairs,
+    );
     return Ok(Expr::List(eb.into_iter().map(Expr::Real).collect()));
   }
 
@@ -14633,6 +14593,30 @@ fn expr_to_rational(expr: &Expr) -> Option<(i128, i128)> {
 
 /// Build a petgraph UnGraph from Wolfram Graph vertices and edges.
 /// Delegates to graph module.
+/// The edges as `(i, j, directed)` vertex positions, skipping any whose
+/// ends are not listed.
+fn indexed_edges(
+  vertices: &[Expr],
+  edges: &[Expr],
+) -> Vec<(usize, usize, bool)> {
+  let idx: std::collections::HashMap<String, usize> = vertices
+    .iter()
+    .enumerate()
+    .map(|(i, v)| (expr_to_string(v), i))
+    .collect();
+  edges
+    .iter()
+    .filter_map(|e| {
+      let (u, v, directed) = crate::functions::graph::edge_endpoints(e)?;
+      Some((
+        *idx.get(&expr_to_string(&u))?,
+        *idx.get(&expr_to_string(&v))?,
+        directed,
+      ))
+    })
+    .collect()
+}
+
 fn build_undirected_graph(
   vertices: &[Expr],
   edges: &[Expr],
@@ -18598,6 +18582,15 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
   }
 }
 
+/// Graph functions that read a list of edges through the graph it makes.
+const EDGE_LIST_AS_GRAPH: &[&str] = &[
+  "FindShortestPath",
+  "GraphCenter",
+  "GraphDiameter",
+  "GraphPeriphery",
+  "GraphRadius",
+];
+
 /// Graph functions that check their graph before their argument count.
 const GRAPH_BEFORE_COUNT: &[&str] = &[
   "EdgeConnectivity",
@@ -18629,9 +18622,12 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "EdgeRules",
   "EdgeTags",
   "EigenvectorCentrality",
+  "FindCycle",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",
+  "FindShortestPath",
+  "FindShortestTour",
   "GlobalClusteringCoefficient",
   "GraphComplement",
   "GraphDisjointUnion",
@@ -18691,7 +18687,10 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
     && !(name == "FindMinimumCostFlow"
       && matches!(first, Expr::List(rows)
         if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
-    && (!matches!(first, Expr::Identifier(_))
+    // FindShortestTour also takes a list of points.
+    && !(name == "FindShortestTour" && matches!(first, Expr::List(_)))
+    // `I` is a complex number, not a symbol.
+    && (!matches!(first, Expr::Identifier(n) | Expr::Constant(n) if n != "I")
       || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
   {
     crate::emit_message(&format!(
@@ -18710,7 +18709,7 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
 /// stands for one.
 fn is_graph_argument(e: &Expr) -> bool {
   match e {
-    Expr::FunctionCall { name, .. } => name == "Graph",
+    Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {
       Expr::Rule { .. } => true,
       Expr::List(pair) => pair.len() == 2,

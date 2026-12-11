@@ -2518,4 +2518,154 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn triangle_side_and_angle_checks() {
+    check(
+      "SSSTriangle[1,2,5]",
+      "SSSTriangle[1, 2, 5]",
+      &[
+        "SSSTriangle::tri: The triangle side 5 should be less than the sum of sides 1 and 2.",
+      ],
+    );
+    check(
+      "SSSTriangle[-1,2,3]",
+      "SSSTriangle[-1, 2, 3]",
+      &[
+        "SSSTriangle::nps: The triangle side -1 should be a positive number.",
+        "SSSTriangle::tri: The triangle side 3 should be less than the sum of sides -1 and 2.",
+        "SSSTriangle::tri: The triangle side 2 should be less than the sum of sides 3 and -1.",
+      ],
+    );
+    check(
+      "SSSTriangle[1,2,x]",
+      "Triangle[{{0, 0}, {x, 0}, {(3 + x^2)/(2*x), Sqrt[(3 - x)*(-1 + x)*(1 + x)*(3 + x)]/(2*x)}}]",
+      &[],
+    );
+    check(
+      "SSSTriangle[x, {1}, {2}]",
+      "SSSTriangle[x, {1}, {2}]",
+      &[
+        "SSSTriangle::nps: The triangle side {1} should be a positive number.",
+        "SSSTriangle::nps: The triangle side {2} should be a positive number.",
+      ],
+    );
+    check("SASTriangle[{1,2},3,4]", "SASTriangle[{1, 2}, 3, 4]", &[]);
+    check(
+      "AASTriangle[1, 1, -1]",
+      "AASTriangle[1, 1, -1]",
+      &[
+        "AASTriangle::npa: The angle -1 should be a positive number less than Pi.",
+      ],
+    );
+    check(
+      "ASATriangle[{1},{2},3]",
+      "ASATriangle[{1}, {2}, 3]",
+      &[
+        "ASATriangle::npa: The angle {1} should be a positive number less than Pi.",
+        "ASATriangle::nps: The triangle side {2} should be a positive number.",
+      ],
+    );
+    check(
+      "AASTriangle[4, x, 1]",
+      "Triangle[{{0, 0}, {Csc[4]*Sin[4 + x], 0}, {Cot[4]*Sin[x], Sin[x]}}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn atomic_subjects_and_zero_argument_counts() {
+    check("\"a\" \"b\" \"a\"", "a^2*b", &[]);
+    check("\"a\"^2/\"a\"", "a", &[]);
+    check(
+      "DuplicateFreeQ[3, 0]",
+      "DuplicateFreeQ[3, 0]",
+      &[
+        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in DuplicateFreeQ[3, 0].",
+      ],
+    );
+    check(
+      "SequenceSplit[\"a\", \"b\"]",
+      "SequenceSplit[a, b]",
+      &[
+        "SequenceSplit::list: List expected at position 1 in SequenceSplit[a, b].",
+      ],
+    );
+    check(
+      "UpSet[x, 1, 2]",
+      "UpSet[x, 1, 2]",
+      &[
+        "UpSet::normal: Nonatomic expression expected at position 1 in UpSet[x, 1, 2].",
+      ],
+    );
+    check(
+      "Overflow[1, 2]",
+      "Overflow[1, 2]",
+      &[
+        "Overflow::argrx: Overflow called with 2 arguments; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "ChampernowneNumber[1, 2, 3]",
+      "ChampernowneNumber[1, 2, 3]",
+      &[
+        "ChampernowneNumber::argt: ChampernowneNumber called with 3 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn graph_arguments_and_directed_measures() {
+    check(
+      "FindCycle[{1, 2}]",
+      "FindCycle[{1, 2}]",
+      &[
+        "FindCycle::graph: A graph object is expected at position 1 in FindCycle[{1, 2}].",
+      ],
+    );
+    check(
+      "FindShortestTour[I]",
+      "FindShortestTour[I]",
+      &[
+        "FindShortestTour::graph: A graph object is expected at position 1 in FindShortestTour[I].",
+      ],
+    );
+    check(
+      "EdgeContract[I, 1]",
+      "EdgeContract[I, 1]",
+      &[
+        "EdgeContract::graph: A graph object is expected at position 1 in EdgeContract[I, 1].",
+      ],
+    );
+    check(
+      "BetweennessCentrality[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}]]",
+      "{1., 2., 3., 0.}",
+      &[],
+    );
+    check(
+      "EdgeBetweennessCentrality[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}]]",
+      "{4., 5., 3., 3.}",
+      &[],
+    );
+    check(
+      "PageRankCentrality[Graph[{1 <-> 1, 1 <-> 2, 2 <-> 3}]]",
+      "{0.25675675675675674, 0.48648648648648646, 0.25675675675675674}",
+      &[],
+    );
+    check(
+      "FindShortestPath[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}, 1, 4]",
+      "{1, 2, 3, 4}",
+      &[],
+    );
+    check(
+      "GraphDiameter[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}]",
+      "Infinity",
+      &[],
+    );
+    check(
+      "EdgeList[NeighborhoodGraph[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}], 2]]",
+      "{1 \u{f3d5} 2, 3 \u{f3d5} 1, 2 \u{f3d5} 3}",
+      &[],
+    );
+  }
 }

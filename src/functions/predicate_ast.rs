@@ -3314,8 +3314,8 @@ pub fn duplicate_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { args: inner, .. } => inner,
     _ => {
       crate::emit_message(&format!(
-        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in DuplicateFreeQ[{}].",
-        expr_to_output(&args[0])
+        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in {}.",
+        expr_to_output(&unevaluated("DuplicateFreeQ", args))
       ));
       return Ok(unevaluated("DuplicateFreeQ", args));
     }
