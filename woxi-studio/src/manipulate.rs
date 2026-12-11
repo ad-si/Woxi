@@ -7869,6 +7869,37 @@ mod tests {
     assert_eq!(shp(&state), (vec!["sqr".into(), "hex".into()], 0, 1));
   }
 
+  /// Choices labeled with typeset step and delta functions
+  /// (`k -> TraditionalForm[UnitStep[x]]`) show θ(x) and δ(x), not the
+  /// head names applied in brackets.
+  #[test]
+  fn traditional_form_step_function_choice_labels_use_greek_letters() {
+    let code = r#"Manipulate[k,
+      Control@{{k, 1, "function"},
+        MapIndexed[First[#2] -> #1 &,
+          TraditionalForm /@ {UnitStep[x], x HeavisideTheta[x], DiracDelta[x]}]}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let spec = extract_manipulate_spec(&expr).expect("extract the spec");
+    let svgs = spec
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ManipulateControl::Discrete {
+          value_label_svgs, ..
+        } => Some(value_label_svgs.clone()),
+        _ => None,
+      })
+      .expect("discrete control");
+    assert_eq!(svgs.len(), 3);
+    for (svg, letter) in svgs.iter().zip(["\u{03B8}", "\u{03B8}", "\u{03B4}"]) {
+      let svg = svg.as_deref().expect("typeset label picture");
+      assert!(svg.contains(letter), "missing {letter} in {svg}");
+      for head in ["UnitStep", "HeavisideTheta", "DiracDelta"] {
+        assert!(!svg.contains(head), "head {head} shown in {svg}");
+      }
+    }
+  }
+
   /// A popup choice labeled with a matrix the body assigns (`Row[{"by ",
   /// Dynamic@MatrixForm[m]}]`) is drawn as a picture that follows the
   /// matrix: the picture was only ever swapped when the label's text
