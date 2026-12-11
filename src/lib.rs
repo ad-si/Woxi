@@ -2855,37 +2855,80 @@ pub fn in_manipulate_frame() -> bool {
   MANIPULATE_FRAME_DEPTH.with(|d| d.get() > 0)
 }
 
-thread_local! {
-  /// Parsed statements of large binding sources (data literals such as an
-  /// `Image[…]` or a long list), keyed by the source text: a Manipulate
-  /// installs its bindings for every frame and every control, and re-reading
-  /// a 200 KB image literal each time cost seconds per frame. Only the parse
-  /// is cached; the statements are still evaluated on every install.
-  static BINDING_PARSE_CACHE: std::cell::RefCell<
+/// Parsed statements of binding sources, keyed by the source text.
+///
+/// A Manipulate installs all of its bindings for every frame and for every
+/// control it inspects, so the same sources are read over and over: a
+/// 200 KB image literal cost seconds per frame, and a Demonstration with
+/// some eighty small state variables (tables of a few dozen numbers each)
+/// re-parsed thousands of them before its first frame was drawn. Only the
+/// parse is cached; the statements are still evaluated on every install.
+#[derive(Default)]
+struct BindingParseCache {
+  entries:
     std::collections::HashMap<String, std::rc::Rc<Vec<(usize, syntax::Expr)>>>,
-  > = std::cell::RefCell::new(std::collections::HashMap::new());
+  /// Total length of the cached source texts.
+  source_bytes: usize,
 }
 
-/// The value a binding's source text evaluates to, reusing the parse of a
-/// long source.
-fn scoped_binding_value(source: &str) -> Option<syntax::Expr> {
-  const CACHED_SOURCE_LEN: usize = 2000;
-  if source.len() < CACHED_SOURCE_LEN {
-    return interpret_to_expr(source).ok();
+impl BindingParseCache {
+  /// Most sources kept at once.
+  const MAX_ENTRIES: usize = 4096;
+  /// Most source text kept at once, so a few huge literals cannot pin
+  /// unbounded memory.
+  const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+
+  fn insert(
+    &mut self,
+    source: &str,
+    statements: std::rc::Rc<Vec<(usize, syntax::Expr)>>,
+  ) {
+    if self.entries.len() >= Self::MAX_ENTRIES
+      || self.source_bytes + source.len() > Self::MAX_SOURCE_BYTES
+    {
+      self.entries.clear();
+      self.source_bytes = 0;
+    }
+    if self
+      .entries
+      .insert(source.to_string(), statements)
+      .is_none()
+    {
+      self.source_bytes += source.len();
+    }
   }
-  let cached = BINDING_PARSE_CACHE.with(|c| c.borrow().get(source).cloned());
+}
+
+thread_local! {
+  static BINDING_PARSE_CACHE: std::cell::RefCell<BindingParseCache> =
+    std::cell::RefCell::new(BindingParseCache::default());
+}
+
+/// How many binding sources [`scoped_binding_value`] has parsed (rather
+/// than found in its cache) on this thread.
+#[doc(hidden)]
+pub fn binding_source_parse_count() -> usize {
+  BINDING_SOURCE_PARSES.with(std::cell::Cell::get)
+}
+
+thread_local! {
+  static BINDING_SOURCE_PARSES: std::cell::Cell<usize> =
+    const { std::cell::Cell::new(0) };
+}
+
+/// The value a binding's source text evaluates to, reusing an earlier parse
+/// of the same source.
+fn scoped_binding_value(source: &str) -> Option<syntax::Expr> {
+  let cached =
+    BINDING_PARSE_CACHE.with(|c| c.borrow().entries.get(source).cloned());
   let statements = if let Some(statements) = cached {
     statements
   } else {
+    BINDING_SOURCE_PARSES.with(|n| n.set(n.get() + 1));
     let statements =
       std::rc::Rc::new(parse_statements_with_lines(source).ok()?);
-    BINDING_PARSE_CACHE.with(|c| {
-      let mut cache = c.borrow_mut();
-      if cache.len() >= 64 {
-        cache.clear();
-      }
-      cache.insert(source.to_string(), statements.clone());
-    });
+    BINDING_PARSE_CACHE
+      .with(|c| c.borrow_mut().insert(source, statements.clone()));
     statements
   };
   evaluate_statements(&statements).ok()

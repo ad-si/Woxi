@@ -69292,6 +69292,57 @@ mod manipulate {
       other => panic!("expected the named-choice control, got {other:?}"),
     }
   }
+
+  /// Installing a Manipulate's bindings parses each binding source once:
+  /// a widget inspects its controls with every state variable bound, so a
+  /// Demonstration with dozens of small state tables re-parsed thousands
+  /// of sources before drawing its first frame. Short sources must hit the
+  /// parse cache too, and their values must still be re-evaluated on every
+  /// install.
+  #[test]
+  fn scoped_bindings_parse_each_source_once() {
+    clear_state();
+    let bindings: Vec<(String, String)> = (1..=20)
+      .map(|k| {
+        (
+          format!("cacheVar{k}"),
+          format!("{{{{{k}, 2, 3}}, {{4, 5, Pi/{k}}}}}"),
+        )
+      })
+      .collect();
+    let read = || {
+      woxi::with_scoped_globals(&bindings, || {
+        woxi::interpret_to_expr("cacheVar3[[2, 3]] + Length[cacheVar20]")
+          .map(|e| woxi::syntax::expr_to_input_form(&e))
+      })
+      .unwrap()
+    };
+    assert_eq!(read(), "2 + Pi/3");
+    let parses = woxi::binding_source_parse_count();
+    for _ in 0..50 {
+      assert_eq!(read(), "2 + Pi/3");
+    }
+    assert_eq!(
+      woxi::binding_source_parse_count(),
+      parses,
+      "re-installing the same bindings must not parse them again"
+    );
+
+    // A cached source is still evaluated afresh on each install, so it
+    // sees the current definitions it depends on.
+    let dependent = [("cacheDep".to_string(), "cacheBase + 1".to_string())];
+    let eval_dep = || {
+      woxi::with_scoped_globals(&dependent, || {
+        woxi::interpret_to_expr("cacheDep")
+          .map(|e| woxi::syntax::expr_to_input_form(&e))
+      })
+      .unwrap()
+    };
+    woxi::interpret("cacheBase = 1").unwrap();
+    assert_eq!(eval_dep(), "2");
+    woxi::interpret("cacheBase = 10").unwrap();
+    assert_eq!(eval_dep(), "11");
+  }
 }
 
 // ----- Callout tests -----
