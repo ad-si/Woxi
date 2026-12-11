@@ -27589,6 +27589,55 @@ mod plot3d {
       assert_eq!(interpret("ListLinePlot[5]").unwrap(), "ListLinePlot[5]");
     }
 
+    // Regression: a one-dimensional InterpolatingFunction used to be
+    // rejected with `head::lpn`; wolframscript's list plots draw its grid
+    // points paired with its values, both on their own and as one of
+    // several datasets.
+    #[test]
+    fn list_plots_draw_interpolating_function_data() {
+      let setup = "f = Interpolation[{{1., 2.}, {2., 3.}, {4., 1.}, \
+                   {5., 0.5}}]; ";
+      for (plot, prim, expected) in [
+        (
+          "ListLinePlot[f]",
+          "_Line",
+          "{Line[{{1., 2.}, {2., 3.}, {4., 1.}, {5., 0.5}}]}",
+        ),
+        (
+          "ListPlot[f]",
+          "_Point",
+          "{Point[{{1., 2.}, {2., 3.}, {4., 1.}, {5., 0.5}}]}",
+        ),
+        (
+          "ListLogLinearPlot[{f, f}, Joined -> True]",
+          "_Line",
+          "{Line[{{0., 2.}, {0.6931471805599453, 3.}, \
+           {1.3862943611198906, 1.}, {1.6094379124341003, 0.5}}], \
+           Line[{{0., 2.}, {0.6931471805599453, 3.}, \
+           {1.3862943611198906, 1.}, {1.6094379124341003, 0.5}}]}",
+        ),
+      ] {
+        let code = format!("{setup}Cases[{plot}, {prim}, Infinity]");
+        let result = woxi::interpret_with_stdout(&code).unwrap();
+        assert_eq!(result.result, expected, "{plot}");
+        assert_eq!(result.warnings, Vec::<String>::new(), "{plot}");
+      }
+    }
+
+    // A solution of NDSolve is plotted through its grid as well.
+    #[test]
+    fn list_line_plot_ndsolve_solution() {
+      assert_eq!(
+        interpret(
+          "g = y /. First@NDSolve[{y'[t] == -y[t], y[0] == 1}, y, \
+           {t, 0, 1}]; pts = First[Cases[ListLinePlot[g], _Line, \
+           Infinity]][[1]]; {First[pts], Length[pts] > 3}"
+        )
+        .unwrap(),
+        "{{0., 1.}, True}"
+      );
+    }
+
     // Regression: an Association used to be rejected with
     // `ListLinePlot::lpn`; wolframscript plots its values as a line. Unlike
     // ListPlot, the keys are not drawn as point labels.
@@ -64757,7 +64806,7 @@ mod manipulate {
     let bindings = manipulate_initial_bindings(&spec);
     assert_eq!(bindings, vec![("rq".to_string(), "0.".to_string())]);
     let code = manipulate_block_code(&spec.body_code, &bindings);
-    let result = interpret_with_stdout(&code).unwrap();
+    let result = woxi::interpret_with_stdout(&code).unwrap();
     assert_eq!(result.result, "rq = 0.00");
   }
 
