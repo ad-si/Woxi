@@ -11,6 +11,25 @@ mod evaluation_reuse {
   mod invalidation {
     use super::*;
 
+    // The mark that a stored list evaluated to itself belongs to that list:
+    // its elements reused as the arguments of another head (`MinMax` and
+    // `Max @@` spreading them into `Min[…]`/`Max[…]`) must still evaluate.
+    #[test]
+    fn stored_list_elements_under_another_head_evaluate() {
+      clear_state();
+      assert_eq!(interpret("x = {3, 1, 2}; MinMax[x]").unwrap(), "{1, 3}");
+      clear_state();
+      assert_eq!(
+        interpret("l = Range[20]; ({MinMax[#], Max @@ #} &)[l]").unwrap(),
+        "{{1, 20}, 20}"
+      );
+      clear_state();
+      assert_eq!(
+        interpret("v = Range[5, 25]; Differences[MinMax[v]]").unwrap(),
+        "{20}"
+      );
+    }
+
     #[test]
     fn new_down_value_reaches_a_stored_value() {
       clear_state();
