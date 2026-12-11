@@ -6426,7 +6426,12 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     && let Some(html) = image_display_svg(&expr)
   {
     capture_graphics(&functions::graphics::clip_svg_to_pane_box(
-      &html, w, h, align, false, shrink,
+      &html,
+      w,
+      h,
+      align,
+      functions::graphics::pane_picture_is_auto_sized(&expr),
+      shrink,
     ));
     return helpers::id_expr("-Image-");
   }

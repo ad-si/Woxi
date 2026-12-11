@@ -57152,6 +57152,14 @@ fn shrink_scalable_svg(
   let root_start = svg.find("<svg")?;
   let root_end = root_start + svg[root_start..].find('>')?;
   let root = &svg[root_start..root_end];
+  // An automatically sized raster (`Image[…]` drawn as a bare `<image>` at
+  // its pixel size) has no `viewBox` but is just as scalable: it shrinks
+  // to the pane the same way, keeping its aspect ratio.
+  if auto_sized && !root.contains("viewBox=") {
+    let scale = (width / natural_w).min(height / natural_h);
+    return (natural_w > 0.0 && natural_h > 0.0)
+      .then(|| resize_svg_root(svg, natural_w * scale, natural_h * scale));
+  }
   let vb = root.find("viewBox=\"")? + 9;
   let vb_len = root[vb..].find('"')?;
   let dims: Vec<f64> = root[vb..vb + vb_len]
@@ -58326,6 +58334,11 @@ pub(crate) fn with_grid_background(svg: String, options: &[Expr]) -> String {
 /// Whether a `Pane`'s picture takes its size from the pane: a rendered
 /// graphic whose own expression states no `ImageSize`.
 pub(crate) fn pane_picture_is_auto_sized(content: &Expr) -> bool {
+  // An image with no `ImageSize` of its own is shown at its pixel size
+  // only while it fits; a fixed-size `Pane` shrinks a larger one to fit.
+  if let Expr::Image { display_size, .. } = content {
+    return display_size.is_none();
+  }
   // `GraphPlot` and friends spell out the default width (360) as an
   // `ImageSize`, which still counts as the automatic size.
   let has_image_size = |args: &[Expr]| {
