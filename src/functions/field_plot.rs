@@ -2974,7 +2974,8 @@ pub(crate) fn resolve_contour_levels(
       let unit = libm::pow(10.0, libm::floor(libm::log10(raw)) - 1.0);
       let step = libm::floor(raw / unit + 1e-9) * unit;
       let first = libm::floor(v_min / step + 1e-9) as i64 + 1;
-      let inside: Vec<f64> = (first..)
+      let last = libm::ceil(v_max / step) as i64;
+      let inside: Vec<f64> = (first..=last)
         .map(|k| k as f64 * step)
         .take_while(|v| *v < v_max - 1e-9 * step)
         .filter(|v| *v > v_min + 1e-9 * step)
