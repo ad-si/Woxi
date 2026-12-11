@@ -6684,6 +6684,15 @@ checked with wolframscript):
 - Woxi pads a frameless plot by about 2 px on each side, so the two halves
   leave a thin white seam where the snapshot's halves touch.
 
+### Standalone `DensityPlot`/`ContourPlot` with a wider spatial `PlotRange`
+
+An explicit `PlotRange -> {{xmin, xmax}, {ymin, ymax}}` wider than the
+plotted domain leaves those axes unpadded, and `Show` (which redraws the
+plot from its options) draws the wider window with the raster in its part
+of it, as a notebook's stored snapshot shows. The standalone plot, though,
+still draws only the domain: the blank margin around the raster is missing
+(not yet checked with wolframscript).
+
 ### `Contours -> f`: value range and end levels
 
 Seen in the TrajectoryOfATestMassInARochePotential Demonstration

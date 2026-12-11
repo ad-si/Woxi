@@ -37627,6 +37627,61 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// An axis fixed by an explicit numeric spatial `PlotRange` (wider or
+    /// narrower than the domain) is drawn without padding, standalone and
+    /// in the option a `Show` redraws from, so a line laid over the plot's
+    /// full height ends flush with the raster.
+    #[test]
+    fn field_plot_explicit_window_unpadded() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "{Options[DensityPlot[x, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, \
+           PlotRange -> {{-0.1, 2}, {0, 1}}], PlotRangePadding], \
+           Options[ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, \
+           PlotRange -> {{-0.5, 3}, Automatic}], PlotRangePadding]}"
+        )
+        .unwrap(),
+        "{{PlotRangePadding -> {{0, 0}, {0, 0}}}, \
+         {PlotRangePadding -> {{0, 0}, {Scaled[0.02], Scaled[0.02]}}}}"
+      );
+      // Merged with `Show`, the raster fills the clipped area from top to
+      // bottom: no padding is left above or below it.
+      let svg = export_svg(
+        "Show[DensityPlot[x, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, \
+         PlotRange -> {{-0.1, 2}, {0, 1}}, Frame -> False], \
+         Graphics[{Thickness[0.05], Line[{{0, 0}, {0, 1}}]}]]",
+      );
+      let clip = &svg[svg.find("<clipPath").expect("no clip")..];
+      let clip_y: f64 = clip[clip.find(" y=\"").unwrap() + 4..]
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+      let image = &svg[svg.find("<image").expect("no raster")..];
+      let image_y: f64 = image[image.find(" y=\"").unwrap() + 4..]
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+      assert!((image_y - clip_y).abs() < 0.01, "{image:.80} / {clip:.120}");
+    }
+
+    /// A `DensityPlot` whose explicit spatial `PlotRange` is narrower than
+    /// its domain shows just that window, unpadded, as `ContourPlot` does.
+    #[test]
+    fn density_plot_narrower_window() {
+      clear_state();
+      let svg = export_svg(
+        "DensityPlot[x, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, \
+         PlotRange -> {{0.2, 0.5}, {0, 1}}]",
+      );
+      let frame = &svg[svg.find("data-plot-frame=\"").unwrap() + 17..];
+      assert!(frame.starts_with("0.2 0.5 0 1 "), "{frame:.60}");
+    }
+
     #[test]
     fn density_plot_image_size() {
       insta::assert_snapshot!(export_svg(
