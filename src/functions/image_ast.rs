@@ -182,7 +182,8 @@ pub fn image_to_html_img(
   data: &[f64],
   display_size: Option<(u32, u32)>,
 ) -> String {
-  let (shown_w, shown_h) = display_size.unwrap_or((width, height));
+  let (box_w, box_h) = display_size.unwrap_or((width, height));
+  let (shown_w, shown_h) = image_fitted_size(width, height, display_size);
   let b64 = blocky_png_base64(
     width,
     height,
@@ -190,11 +191,65 @@ pub fn image_to_html_img(
     data,
     (shown_w as f64, shown_h as f64),
   );
+  // A box of another aspect ratio than the image's (`ImageSize -> {w, h}`)
+  // keeps its size, with the picture centered in it.
+  let offset = |outer: u32, inner: u32| {
+    let pad = f64::from(outer.saturating_sub(inner)) / 2.0;
+    format!("{pad}")
+  };
+  let placement = if (box_w, box_h) == (shown_w, shown_h) {
+    String::new()
+  } else {
+    format!(
+      " x='{}' y='{}'",
+      offset(box_w, shown_w),
+      offset(box_h, shown_h)
+    )
+  };
   format!(
-    "<svg xmlns='http://www.w3.org/2000/svg' width='{shown_w}' height='{shown_h}'>\
-     <image href='data:image/png;base64,{b64}' width='{shown_w}' height='{shown_h}'{IMAGE_RENDERING_ATTRS}/>\
+    "<svg xmlns='http://www.w3.org/2000/svg' width='{box_w}' height='{box_h}'>\
+     <image href='data:image/png;base64,{b64}'{placement} width='{shown_w}' height='{shown_h}'{IMAGE_RENDERING_ATTRS}/>\
      </svg>"
   )
+}
+
+/// The size an image of `width` × `height` pixels is drawn at inside its
+/// `ImageSize` box `display_size`: as large as fits, keeping its aspect
+/// ratio (its pixel size when it has no box).
+pub(crate) fn image_fitted_size(
+  width: u32,
+  height: u32,
+  display_size: Option<(u32, u32)>,
+) -> (u32, u32) {
+  let Some((box_w, box_h)) = display_size else {
+    return (width, height);
+  };
+  if width == 0 || height == 0 {
+    return (box_w, box_h);
+  }
+  let scale = (f64::from(box_w) / f64::from(width))
+    .min(f64::from(box_h) / f64::from(height));
+  let fit = |v: u32, limit: u32| {
+    ((f64::from(v) * scale).round() as u32).clamp(1, limit.max(1))
+  };
+  (fit(width, box_w), fit(height, box_h))
+}
+
+/// The `ImageSize` option value of an image shown in the box `(w, h)`: the
+/// width alone when the box has the image's own aspect ratio (it was given
+/// as `ImageSize -> w` or fits it exactly), else the whole `{w, h}` box.
+pub(crate) fn image_size_option_value(
+  width: u32,
+  height: u32,
+  (w, h): (u32, u32),
+) -> Expr {
+  if image_fitted_size(width, height, Some((w, h))) == (w, h) {
+    Expr::Integer(i128::from(w))
+  } else {
+    Expr::List(
+      vec![Expr::Integer(i128::from(w)), Expr::Integer(i128::from(h))].into(),
+    )
+  }
 }
 
 /// The attributes that make an SVG `<image>` scale its raster without
@@ -375,8 +430,13 @@ pub(crate) fn image_size_option(
         (false, true) => number(&dims[0])? / width as f64,
         (true, false) => number(&dims[1])? / height as f64,
         _ => {
+          // A full `{w, h}` box is kept as given; the image is drawn as
+          // large as fits inside it (see `image_fitted_size`).
           let (bw, bh) = (number(&dims[0])?, number(&dims[1])?);
-          (bw / width as f64).min(bh / height as f64)
+          return Some((
+            (bw.round() as u32).max(1),
+            (bh.round() as u32).max(1),
+          ));
         }
       }
     }

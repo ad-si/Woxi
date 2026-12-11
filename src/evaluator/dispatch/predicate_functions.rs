@@ -1911,6 +1911,8 @@ pub fn dispatch_predicate_functions(
       // An image's options: its color space, display size (when set) and
       // interleaving (None for a single channel), in that sorted order.
       if let Expr::Image {
+        width,
+        height,
         channels,
         color_space,
         display_size,
@@ -1928,8 +1930,13 @@ pub fn dispatch_predicate_functions(
             Some(cs) => Expr::String(cs.to_string()),
           },
         )];
-        if let Some((w, _)) = display_size {
-          opts.push(rule("ImageSize", Expr::Integer(*w as i128)));
+        if let Some(size) = display_size {
+          opts.push(rule(
+            "ImageSize",
+            crate::functions::image_ast::image_size_option_value(
+              *width, *height, *size,
+            ),
+          ));
         }
         opts.push(rule(
           "Interleaving",
