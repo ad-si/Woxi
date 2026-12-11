@@ -423,8 +423,8 @@ Woxi does **not** support.
 
 ## Version 10.2 (2015)
 
-- Volumetric slice visualization: `SliceContourPlot3D`,
-    `SliceDensityPlot3D`, `SliceVectorPlot3D`, `ListDensityPlot3D`
+- Volumetric slice visualization: `SliceVectorPlot3D`,
+    `ListSliceVectorPlot3D`
 - `RandomPoint` on regions
 - Numeric PDE eigenproblems: `NDEigensystem`, `NDEigenvalues`
 - Text search framework: `CreateSearchIndex`, `TextSearch`,

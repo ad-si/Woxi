@@ -6542,3 +6542,124 @@ mod text3d_face_and_frame {
     assert!(svg.contains("abc"), "{svg}");
   }
 }
+
+mod list_volume_plots {
+  use super::*;
+
+  /// `array[[k, j, i]]` sits at x = i, y = j, z = k: the array becomes the
+  /// `Raster3D` as it is, spanning the sample positions `1 … n`.
+  #[test]
+  fn list_density_plot3d_rasters_the_array() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListDensityPlot3D[Table[i + 2 j + 3 k, {k, 2}, {j, 3}, {i, 4}]]; \
+         {Head[g], Dimensions[g[[1, 1, 1]]], g[[1, 1, 2]], \
+         PlotRange /. Options[g]}"
+      )
+      .unwrap(),
+      "{Graphics3D, {2, 3, 4}, {{1., 1., 1.}, {4., 3., 2.}}, \
+       {{1., 4.}, {1., 3.}, {1., 2.}}}"
+    );
+  }
+
+  #[test]
+  fn list_density_plot3d_uses_data_range_and_passes_options_on() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListDensityPlot3D[Table[x y z, {z, 3}, {y, 3}, {x, 3}], \
+         DataRange -> {{-1, 1}, {0, 2}, {-2, 2}}, Axes -> False]; \
+         {g[[1, 1, 2]], Axes /. Options[g]}"
+      )
+      .unwrap(),
+      "{{{-1., 0., -2.}, {1., 2., 2.}}, False}"
+    );
+  }
+
+  /// The samples a `RegionFunction` rejects (called with x, y, z and the
+  /// value) are left out, as transparent cells.
+  #[test]
+  fn list_density_plot3d_honors_region_function() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListDensityPlot3D[Table[x, {z, 2}, {y, 2}, {x, 3}], \
+         RegionFunction -> Function[{x, y, z, f}, f < 3]]; \
+         Union[Flatten[g[[1, 1, 1]][[All, All, 3]]]]"
+      )
+      .unwrap(),
+      "{0.}"
+    );
+    assert_eq!(
+      interpret(
+        "g = DensityPlot3D[x, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         PlotPoints -> 3, RegionFunction -> Function[{x, y, z}, x < 0.5]]; \
+         Union[Flatten[g[[1, 1, 1]][[All, All, 3]]]]"
+      )
+      .unwrap(),
+      "{0.}"
+    );
+  }
+
+  #[test]
+  fn list_density_plot3d_leaves_non_arrays_unevaluated() {
+    clear_state();
+    for data in ["{1, 2, 3}", "{{1, 2}, {3, 4}}", "{{{1, 2}, {3}}}"] {
+      let expr = format!("ListDensityPlot3D[{data}]");
+      assert_eq!(interpret(&expr).unwrap(), expr);
+    }
+  }
+
+  /// Without a slice specification the three center planes are drawn; the
+  /// array is interpolated linearly between its samples, so a linear
+  /// array's values on them span its full range.
+  #[test]
+  fn list_slice_density_plot3d_defaults_to_center_planes() {
+    clear_state();
+    let plot = "ListSliceDensityPlot3D[Table[x + y + z, {z, 3}, {y, 3}, \
+                {x, 3}], PlotPoints -> 3]";
+    assert_eq!(
+      interpret(&format!(
+        "{{Head[{plot}], SameQ[{plot}, ListSliceDensityPlot3D[Table[x + y \
+         + z, {{z, 3}}, {{y, 3}}, {{x, 3}}], \"CenterPlanes\", PlotPoints \
+         -> 3]], Length[First[{plot}[[1, 1]]]], PlotRange /. \
+         Options[{plot}]}}"
+      ))
+      .unwrap(),
+      "{Graphics3D, True, 19, {{1., 3.}, {1., 3.}, {1., 3.}}}"
+    );
+  }
+
+  #[test]
+  fn list_slice_contour_plot3d_draws_bands_on_the_slices() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListSliceContourPlot3D[Table[x + y + z, {z, 3}, {y, 3}, \
+         {x, 3}], \"ZStackedPlanes\", DataRange -> {{0, 1}, {0, 1}, \
+         {0, 1}}, Contours -> 3]; {Head[g], Length[g[[1, 1, 2]]] - 1, \
+         PlotRange /. Options[g]}"
+      )
+      .unwrap(),
+      "{Graphics3D, 4, {{0., 1.}, {0., 1.}, {0., 1.}}}"
+    );
+  }
+
+  /// The slice plots draw only the facets a `RegionFunction` keeps.
+  #[test]
+  fn slice_plots_honor_region_function() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "count[g_] := Length[Cases[g, Polygon[__], Infinity]]; \
+         d = Table[x, {z, 5}, {y, 5}, {x, 5}]; \
+         {count[ListSliceDensityPlot3D[d, \"ZStackedPlanes\"]], \
+         count[ListSliceDensityPlot3D[d, \"ZStackedPlanes\", \
+         RegionFunction -> Function[{x, y, z}, x <= 3]]]}"
+      )
+      .unwrap(),
+      "{48, 24}"
+    );
+  }
+}

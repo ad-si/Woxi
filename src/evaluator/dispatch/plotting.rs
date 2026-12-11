@@ -1747,6 +1747,21 @@ pub fn dispatch_plotting(
         Ok(plotted.unwrap_or_else(|| unevaluated(name, args)))
       }))
     }
+    "ListDensityPlot3D"
+    | "ListSliceDensityPlot3D"
+    | "ListSliceContourPlot3D"
+      if !args.is_empty() =>
+    {
+      use crate::functions::volume_plots as vp;
+      Some(quiet_plot(|| {
+        let plotted = match name {
+          "ListDensityPlot3D" => vp::list_density_plot3d_ast(args)?,
+          "ListSliceDensityPlot3D" => vp::list_slice_density_plot3d_ast(args)?,
+          _ => vp::list_slice_contour_plot3d_ast(args)?,
+        };
+        Ok(plotted.unwrap_or_else(|| unevaluated(name, args)))
+      }))
+    }
     "RegionPlot" if args.len() >= 3 => Some(quiet_plot(|| {
       crate::functions::field_plot::region_plot_ast(
         &crate::functions::field_plot::with_evaluated_options(args, 3)?,
