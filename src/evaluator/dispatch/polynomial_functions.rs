@@ -815,6 +815,21 @@ pub fn dispatch_polynomial_functions(
       }
       return Some(Ok(unevaluated("PrimitivePolynomialQ", args)));
     }
+    // A number among the assumptions is no assumption: it is reported and
+    // left out (`Simplify[x, 2]` is `x`).
+    "Simplify" | "FullSimplify" | "Refine"
+      if args.len() >= 2 && non_assumption(&args[1]).is_some() =>
+    {
+      let culprit = non_assumption(&args[1]).unwrap();
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::bass: "),
+        culprit,
+        " is not a well-formed assumption.",
+      ));
+      let mut kept = args.to_vec();
+      kept[1] = Expr::Identifier("True".to_string());
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &kept));
+    }
     "Simplify" if !args.is_empty() => {
       return Some(reevaluate_simplified(
         args,
@@ -3331,5 +3346,24 @@ fn is_logical_system(e: &Expr) -> bool {
       _ => false,
     },
     _ => false,
+  }
+}
+
+/// The number standing in an assumption argument, alone or as an element of
+/// a list of assumptions: no condition, so not a well-formed assumption.
+fn non_assumption(assumption: &Expr) -> Option<&Expr> {
+  let number = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(e, Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2)
+  };
+  match assumption {
+    Expr::List(items) => items.iter().find(|i| number(i)),
+    other => number(other).then_some(other),
   }
 }

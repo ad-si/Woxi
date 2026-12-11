@@ -4164,4 +4164,310 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn argument_messages_from_value_sample_five() {
+    check(
+      "Det[-1, {}]",
+      "Det[-1, {}]",
+      &[
+        "Det::matsq: Argument -1 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Det[{1, 2}]",
+      "Det[{1, 2}]",
+      &[
+        "Det::matsq: Argument {1, 2} at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Det[{}]",
+      "Det[{}]",
+      &[
+        "Det::matsq: Argument {} at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check("Det[x]", "Det[x]", &[]);
+    check(
+      "DirectedInfinity[2.5, 3]",
+      "DirectedInfinity[2.5, 3]",
+      &[
+        "DirectedInfinity::argx: DirectedInfinity called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "EdgeIndex[\"abc\", 2]",
+      "EdgeIndex[abc, 2]",
+      &[
+        "EdgeIndex::graph: A graph object is expected at position 1 in EdgeIndex[abc, 2].",
+      ],
+    );
+    check(
+      "GraphIntersection[a + b I]",
+      "GraphIntersection[a + I*b]",
+      &[
+        "GraphIntersection::graph: A graph object is expected at position 1 in GraphIntersection[a + I b].",
+      ],
+    );
+    check(
+      "GraphUnion[x, y]",
+      "GraphUnion[x, y]",
+      &[
+        "GraphUnion::graph: A graph object is expected at position 1 in GraphUnion[x, y].",
+      ],
+    );
+    check(
+      "GraphDifference[1, y]",
+      "GraphDifference[1, y]",
+      &[
+        "GraphDifference::graph: A graph object is expected at position 1 in GraphDifference[1, y].",
+      ],
+    );
+    check(
+      "EdgeConnectivity[a, b, c, d]",
+      "EdgeConnectivity[a, b, c, d]",
+      &[],
+    );
+    check(
+      "Eliminate[{1, 2}, 0]",
+      "Eliminate[{1, 2}, 0]",
+      &["General::ivar: 0 is not a valid variable."],
+    );
+    check(
+      "ApartSquareFree[{1, 2}, 0]",
+      "ApartSquareFree[{1, 2}, 0]",
+      &["General::ivar: 0 is not a valid variable."],
+    );
+    check(
+      "FromDigits[2.5, 3]",
+      "FromDigits[2.5, 3]",
+      &[
+        "FromDigits::nlst: The expression 2.5 is not a list of digits or a string of valid digits.",
+      ],
+    );
+    check(
+      "FromDigits[x, 3]",
+      "FromDigits[x, 3]",
+      &[
+        "FromDigits::nlst: The expression x is not a list of digits or a string of valid digits.",
+      ],
+    );
+    check(
+      "Interval[{1.5, -2, 3}]",
+      "Interval[{1.5, -2, 3}]",
+      &[
+        "Interval::nvld: The form Interval[{1.5, -2, 3}] does not represent a valid interval.",
+      ],
+    );
+    check("Interval[x]", "Interval[x]", &[]);
+    check(
+      "Join[10^20]",
+      "Join[100000000000000000000]",
+      &[
+        "Join::normal: Nonatomic expression expected at position 1 in Join[100000000000000000000].",
+      ],
+    );
+    check("Join[x, {1}]", "Join[x, {1}]", &[]);
+    check(
+      "Lighter[Infinity]",
+      "Lighter[Infinity]",
+      &[
+        "Lighter::arg: Infinity should be a valid color directive, an image, a video or a list of them.",
+      ],
+    );
+    check(
+      "Darker[5]",
+      "Darker[5]",
+      &[
+        "Darker::arg: 5 should be a valid color directive, an image, a video or a list of them.",
+      ],
+    );
+    check(
+      "MaximalBy[-1, {}]",
+      "MaximalBy[-1, {}]",
+      &[
+        "MaximalBy::arg1: The first argument is expected to be a list or association.",
+      ],
+    );
+    check(
+      "MinimalBy[5, f]",
+      "MinimalBy[5, f]",
+      &[
+        "MinimalBy::arg1: The first argument is expected to be a list or association.",
+      ],
+    );
+    check(
+      "MersennePrimeExponent[a + b I]",
+      "MersennePrimeExponent[a + I*b]",
+      &[
+        "MersennePrimeExponent::pintprm: Parameter a + I b at position 1 in MersennePrimeExponent[a + I b] is expected to be a positive integer.",
+      ],
+    );
+    check(
+      "MersennePrimeExponent[{1, 2, x}]",
+      "{2, 3, MersennePrimeExponent[x]}",
+      &[
+        "MersennePrimeExponent::pintprm: Parameter x at position 1 in MersennePrimeExponent[x] is expected to be a positive integer.",
+      ],
+    );
+    check(
+      "PerfectNumber[\"abc\", 2]",
+      "PerfectNumber[abc, 2]",
+      &[
+        "PerfectNumber::pintprm: Parameter abc at position 1 in PerfectNumber[abc, 2] is expected to be a positive integer.",
+      ],
+    );
+    check("PerfectNumber[{1, 2}]", "{6, 28}", &[]);
+    check(
+      "ReflectionTransform[-1, {}]",
+      "ReflectionTransform[-1, {}]",
+      &["ReflectionTransform::inpv: -1 is not a vector."],
+    );
+    check(
+      "Region[a + b I]",
+      "Region[a + I*b]",
+      &["Region::reg: a + I b is not a correctly specified region."],
+    );
+    check(
+      "RegionConvert[{1, 2}, 0]",
+      "RegionConvert[{1, 2}, 0]",
+      &["RegionConvert::reg: {1, 2} is not a correctly specified region."],
+    );
+    check(
+      "TextWords[x^2 - 1, x]",
+      "TextWords[-1 + x^2, x]",
+      &[
+        "TextWords::arg1: String or ContentObject expected at position 1.",
+        "TextWords::arg2: Positive integer expected at position 2.",
+      ],
+    );
+    check(
+      "TextWords[\"a b\", x]",
+      "TextWords[a b, x]",
+      &["TextWords::arg2: Positive integer expected at position 2."],
+    );
+    check(
+      "TrimmedMean[Infinity]",
+      "TrimmedMean[Infinity]",
+      &[
+        "TrimmedMean::arg1: The first argument Infinity is expected to be a real numeric vector or matrix.",
+      ],
+    );
+    check("TrimmedMean[x]", "TrimmedMean[x]", &[]);
+    check(
+      "Uncompress[-1, {}]",
+      "Uncompress[-1, {}]",
+      &[
+        "Uncompress::string: String expected at position 1 in Uncompress[-1, {}].",
+      ],
+    );
+    check(
+      "Update[{1.5, -2, 3}]",
+      "Update[{1.5, -2, 3}]",
+      &[
+        "Update::sym: Argument {1.5, -2, 3} at position 1 is expected to be a symbol.",
+      ],
+    );
+  }
+
+  #[test]
+  fn options_of_a_non_symbol() {
+    check("Options[5]", "{}", &[]);
+    check(
+      "Options[5, x]",
+      "{}",
+      &["Options::optnf: x is not a known option for 5."],
+    );
+    check("Options[\"abc\"]", "{}", &[]);
+  }
+
+  #[test]
+  fn regularly_sampled_plain_data() {
+    check(
+      "RegularlySampledQ[10^20]",
+      "False",
+      &[
+        "RegularlySampledQ::invldd: The input data 100000000000000000000 should be a vector or a matrix of real numbers or a valid TemporalData object.",
+      ],
+    );
+    check("RegularlySampledQ[{a, b}]", "True", &[]);
+    check("RegularlySampledQ[{{1, 2}, {3, 4}, {7, 8}}]", "False", &[]);
+    check("RegularlySampledQ[{{1, 2}, {3, 4}, {5, 8}}]", "True", &[]);
+    check("RegularlySampledQ[{1.5, 2}]", "True", &[]);
+    check(
+      "RegularlySampledQ[f[x]]",
+      "False",
+      &[
+        "RegularlySampledQ::invldd: The input data f[x] should be a vector or a matrix of real numbers or a valid TemporalData object.",
+      ],
+    );
+  }
+
+  #[test]
+  fn scaling_transform_center_checks() {
+    check(
+      "ScalingTransform[{x, y}, x]",
+      "ScalingTransform[{x, y}, x]",
+      &[],
+    );
+    check(
+      "ScalingTransform[{2, 3}, 5]",
+      "ScalingTransform[{2, 3}, 5]",
+      &["ScalingTransform::inpv: 5 is not a vector."],
+    );
+    check(
+      "ScalingTransform[{x, y}, {1, 2}]",
+      "TransformationFunction[{{x, 0, 1 - x}, {0, y, -2*(-1 + y)}, {0, 0, 1}}]",
+      &[],
+    );
+    check(
+      "ScalingTransform[{a, b, c}, {p, q, r}]",
+      "TransformationFunction[{{a, 0, 0, p - a*p}, {0, b, 0, q - b*q}, {0, 0, c, r - c*r}, {0, 0, 0, 1}}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn numeric_assumptions_are_reported_and_dropped() {
+    check(
+      "Simplify[\"abc\", 2]",
+      "abc",
+      &["Simplify::bass: 2 is not a well-formed assumption."],
+    );
+    check(
+      "Simplify[x, {2}]",
+      "x",
+      &["Simplify::bass: 2 is not a well-formed assumption."],
+    );
+    check(
+      "Refine[x, 2]",
+      "x",
+      &["Refine::bass: 2 is not a well-formed assumption."],
+    );
+    check(
+      "FullSimplify[x, 1/2]",
+      "x",
+      &[
+        "                    1\nFullSimplify::bass: - is not a well-formed assumption.\n                    2",
+      ],
+    );
+    check(
+      "Simplify[Sqrt[x^2], y > 0, x > 0]",
+      "Simplify[Sqrt[x^2], y > 0, x > 0]",
+      &[
+        "                                                                                          2\nSimplify::nonopt: Options expected (instead of x > 0) beyond position 2 in Simplify[Sqrt[x ], y > 0, x > 0]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn sqrt_typesets_its_argument() {
+    check(
+      "ToString[Sqrt[x^2/3]]",
+      "      2\nSqrt[x ]\n--------\nSqrt[3]",
+      &[],
+    );
+    check("ToString[f[Sqrt[x^2]]]", "        2\nf[Sqrt[x ]]", &[]);
+  }
 }

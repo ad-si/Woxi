@@ -5971,6 +5971,22 @@ pub fn mersenne_prime_exponent_ast(
       "MersennePrimeExponent expects exactly 1 argument".into(),
     ));
   }
+  // A list is mapped over (MersennePrimeExponent is not Listable, but
+  // maps over one, as PerfectNumber does).
+  if let Expr::List(items) = &args[0] {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|i| {
+          crate::evaluator::evaluate_function_call_ast(
+            "MersennePrimeExponent",
+            std::slice::from_ref(i),
+          )
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ));
+  }
 
   let non_positive = match &args[0] {
     Expr::Integer(n) => *n < 1,

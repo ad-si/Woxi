@@ -18695,6 +18695,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "EdgeContract",
   "EdgeCount",
   "EdgeDelete",
+  "EdgeIndex",
   "EdgeList",
   "EdgeRules",
   "EdgeTags",
@@ -18711,7 +18712,9 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "GraphDistance",
   "GraphDistanceMatrix",
   "GraphEmbedding",
+  "GraphDifference",
   "GraphHub",
+  "GraphIntersection",
   "GraphLinkEfficiency",
   "GraphPower",
   "GraphReciprocity",
@@ -18729,6 +18732,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "TopologicalSort",
   "TransitiveClosureGraph",
   "TuttePolynomial",
+  "GraphUnion",
   "VertexAdd",
   "VertexConnectivity",
   "VertexContract",
@@ -18750,8 +18754,11 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
 const SYMBOL_GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "ConnectedGraphComponents",
   "GraphComplement",
+  "GraphDifference",
   "GraphDisjointUnion",
+  "GraphIntersection",
   "GraphPower",
+  "GraphUnion",
   "KirchhoffMatrix",
   "PageRankCentrality",
 ];
@@ -18815,7 +18822,9 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
       | "RegionBounds" | "RegionDimension",
       [region],
     )
-    | ("RegionMeasure", [region] | [region, _]) => region,
+    | ("RegionMeasure", [region] | [region, _])
+    | ("Region", [region, ..])
+    | ("RegionConvert", [region, _]) => region,
     _ => return None,
   };
   fn numeric_array(e: &Expr) -> bool {
@@ -18846,8 +18855,16 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
 /// does), as wolframscript reports it before computing anything.
 fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
   use crate::functions::list_helpers_ast::sorting::is_atomic_arg;
-  let shown =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+  // An expression as a message quotes it: in OutputForm (`a + I b`, `2 x`),
+  // kept on the message's line.
+  let shown = |e: &Expr| {
+    let typeset = crate::syntax::expr_to_output_form_2d(e);
+    if typeset.contains('\n') {
+      crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
+    } else {
+      typeset
+    }
+  };
   let call_text = || shown(&unevaluated(name, args));
   let symbol = |e: &Expr| {
     matches!(e, Expr::Identifier(n) | Expr::Constant(n)
@@ -18905,6 +18922,120 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
          {} in {}.",
         position + 1,
         call_text()
+      ))
+    }
+    ("Det", [m, opts @ ..])
+      if opts.iter().all(|o| {
+        matches!(
+          o,
+          Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+        )
+      }) && (crate::functions::predicate_ast::is_numeric_q(m)
+        && is_atomic_arg(m)
+        || matches!(m, Expr::List(rows) if rows.is_empty()
+          || !rows.iter().all(|r| matches!(r, Expr::List(c) if c.len() == rows.len())))) =>
+    {
+      Some(format!(
+        "Det::matsq: Argument {} at position 1 is not a nonempty square \
+         matrix.",
+        shown(m)
+      ))
+    }
+    ("Eliminate" | "ApartSquareFree", [_, var])
+      if matches!(
+        var,
+        Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
+      ) || matches!(var, Expr::FunctionCall { name, .. } if name == "Rational") =>
+    {
+      Some(format!(
+        "General::ivar: {} is not a valid variable.",
+        shown(var)
+      ))
+    }
+    ("FromDigits", [digits] | [digits, _])
+      if !matches!(digits, Expr::List(_) | Expr::String(_))
+        && is_atomic_arg(digits) =>
+    {
+      Some(format!(
+        "FromDigits::nlst: The expression {} is not a list of digits or a \
+         string of valid digits.",
+        shown(digits)
+      ))
+    }
+    ("Interval", items)
+      if items
+        .iter()
+        .any(|i| matches!(i, Expr::List(ends) if ends.len() != 2)) =>
+    {
+      Some(format!(
+        "Interval::nvld: The form {} does not represent a valid interval.",
+        call_text()
+      ))
+    }
+    ("Join", [only]) if is_atomic_arg(only) => Some(format!(
+      "Join::normal: Nonatomic expression expected at position 1 in {}.",
+      call_text()
+    )),
+    ("Lighter" | "Darker", [color, ..])
+      if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
+        || (is_atomic_arg(color) && !matches!(color, Expr::String(_)))
+        || matches!(color, Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity") =>
+    {
+      Some(format!(
+        "{name}::arg: {} should be a valid color directive, an image, a \
+         video or a list of them.",
+        shown(color)
+      ))
+    }
+    ("MaximalBy" | "MinimalBy", [data, _, ..]) if is_atomic_arg(data) => {
+      Some(format!(
+        "{name}::arg1: The first argument is expected to be a list or \
+         association."
+      ))
+    }
+    // (A list is threaded over.)
+    ("MersennePrimeExponent" | "PerfectNumber", [n, ..])
+      if !matches!(n, Expr::Integer(k) if *k > 0)
+        && !matches!(n, Expr::List(_))
+        && !matches!(n, Expr::BigInteger(k) if k.sign() == num_bigint::Sign::Plus) =>
+    {
+      Some(format!(
+        "{name}::pintprm: Parameter {} at position 1 in {} is expected to \
+         be a positive integer.",
+        shown(n),
+        call_text()
+      ))
+    }
+    ("ReflectionTransform", [v, ..])
+      if is_atomic_arg(v) && !symbol(v) && !matches!(v, Expr::String(_)) =>
+    {
+      Some(format!(
+        "ReflectionTransform::inpv: {} is not a vector.",
+        shown(v)
+      ))
+    }
+    ("TrimmedMean", [data, ..])
+      if (is_atomic_arg(data) && !symbol(data))
+        || matches!(data, Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity") =>
+    {
+      Some(format!(
+        "TrimmedMean::arg1: The first argument {} is expected to be a real \
+         numeric vector or matrix.",
+        shown(data)
+      ))
+    }
+    ("Uncompress", [data, ..]) if !matches!(data, Expr::String(_)) => {
+      Some(format!(
+        "Uncompress::string: String expected at position 1 in {}.",
+        call_text()
+      ))
+    }
+    ("Update", [target, ..]) if !matches!(target, Expr::Identifier(_)) => {
+      Some(format!(
+        "Update::sym: Argument {} at position 1 is expected to be a symbol.",
+        shown(target)
       ))
     }
     ("WignerD", [spec, ..]) => match spec {

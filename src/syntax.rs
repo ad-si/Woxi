@@ -20439,9 +20439,14 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     }
 
     // Power[base, 1/2] → Sqrt[base] display
+    // with its argument typeset in 2D (`Sqrt[x²]`, `Sqrt[1/x]` stacked).
     expr if crate::functions::is_sqrt(expr).is_some() => {
       let sqrt_arg = crate::functions::is_sqrt(expr).unwrap();
-      TextBox::atom(&format!("Sqrt[{}]", expr_to_string(sqrt_arg)))
+      TextBox::hconcat(&[
+        TextBox::atom("Sqrt["),
+        expr_to_textbox(sqrt_arg),
+        TextBox::atom("]"),
+      ])
     }
 
     // A standalone Power with exponent -1 or -1/2 renders as a fraction

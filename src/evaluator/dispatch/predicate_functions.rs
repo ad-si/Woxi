@@ -2030,8 +2030,27 @@ pub fn dispatch_predicate_functions(
       }
       let func_name = match &func_arg {
         Expr::Identifier(name) => name.clone(),
+        // Anything else has no options: `Options[5]` is `{}`, and naming
+        // one is `optnf` (`Options[5, x]`).
         _ => {
-          return Some(Ok(call1("Options", func_arg)));
+          if let Some(opt) = args.get(1) {
+            let opt = match evaluate_expr_to_expr(opt) {
+              Ok(v) => v,
+              Err(e) => return Some(Err(e)),
+            };
+            if let Some(names) = requested_option_names(&opt) {
+              for opt_name in names {
+                crate::emit_message(&crate::syntax::format_message_pieces(&[
+                  crate::syntax::MessagePiece::Text(format!(
+                    "Options::optnf: {opt_name} is not a known option for "
+                  )),
+                  crate::syntax::MessagePiece::Expr(&func_arg),
+                  crate::syntax::MessagePiece::Text(".".into()),
+                ]));
+              }
+            }
+          }
+          return Some(Ok(Expr::List(vec![].into())));
         }
       };
       let stored =

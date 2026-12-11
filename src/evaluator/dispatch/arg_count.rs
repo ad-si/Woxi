@@ -2647,6 +2647,13 @@ fn check_arg_count_with_message(
     if counts.contains(&n) {
       return None;
     }
+    // The connectivities name their forms only when called with nothing:
+    // other counts go on to the graph and vertex checks
+    // (`EdgeConnectivity[g, {1}]` is `inv`, `EdgeConnectivity[a, b, c, d]`
+    // stays silently).
+    if matches!(name, "EdgeConnectivity" | "VertexConnectivity") && n != 0 {
+      return None;
+    }
     let (last, rest) = counts.split_last()?;
     let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
     let arg_word = if n == 1 { "argument" } else { "arguments" };
@@ -2750,6 +2757,13 @@ fn check_arg_count_with_message(
   // - argb: between min and max arguments are expected (max - min > 1)
   let arg_word = if n == 1 { "argument" } else { "arguments" };
 
+  // `DirectedInfinity[]` is ComplexInfinity, but the message names only
+  // the one-argument form.
+  let (min, max) = if name == "DirectedInfinity" {
+    (1, 1)
+  } else {
+    (min, max)
+  };
   let msg = if min == max && ARGRX_ALWAYS.contains(&name) {
     // A few functions always name the count `argrx`, in the plural.
     format!(

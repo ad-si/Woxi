@@ -573,10 +573,48 @@ pub fn regularly_sampled_q_ast(
   if args.len() != 1 {
     return echo();
   }
-  let Some(pairs) = series_pairs_of(&args[0]) else {
-    return echo();
+  match &args[0] {
+    // A list of {time, value} pairs is sampled at its times; a vector, or
+    // a matrix of any other width, at the regular positions 1, 2, ….
+    Expr::List(items)
+      if items.is_empty()
+        || !items
+          .iter()
+          .all(|i| matches!(i, Expr::List(p) if p.len() == 2)) =>
+    {
+      return Ok(bool_expr(true));
+    }
+    Expr::List(_) => {}
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "TimeSeries" | "TemporalData" | "EventSeries"
+      ) => {}
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RegularlySampledQ::invldd: The input data ",
+        other,
+        " should be a vector or a matrix of real numbers or a valid \
+         TemporalData object.",
+      ));
+      return Ok(bool_expr(false));
+    }
+  }
+  let times: Option<Vec<f64>> = match &args[0] {
+    Expr::List(items) => items
+      .iter()
+      .map(|i| match i {
+        Expr::List(p) => to_time(&p[0]),
+        _ => None,
+      })
+      .collect(),
+    series => {
+      let Some(pairs) = series_pairs_of(series) else {
+        return echo();
+      };
+      pairs.iter().map(|(t, _)| to_time(t)).collect()
+    }
   };
-  let times: Option<Vec<f64>> = pairs.iter().map(|(t, _)| to_time(t)).collect();
   let Some(times) = times else { return echo() };
   if times.len() < 3 {
     return Ok(bool_expr(true));

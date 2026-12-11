@@ -3238,14 +3238,23 @@ pub fn dispatch_linear_algebra_functions(
     {
       if let Expr::List(scales) = &args[0] {
         let n = scales.len();
-        let center = if args.len() == 2 {
-          if let Expr::List(c) = &args[1] {
-            if c.len() == n { Some(c) } else { None }
-          } else {
-            None
+        let center = match args.get(1) {
+          None => None,
+          Some(Expr::List(c)) if c.len() == n => Some(c),
+          // A number is no center point; a symbol may yet become one.
+          Some(c)
+            if crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+              c,
+            ) && !matches!(c, Expr::Identifier(_) | Expr::String(_)) =>
+          {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "ScalingTransform::inpv: ",
+              c,
+              " is not a vector.",
+            ));
+            return Some(Ok(unevaluated("ScalingTransform", args)));
           }
-        } else {
-          None
+          Some(_) => return Some(Ok(unevaluated("ScalingTransform", args))),
         };
 
         // Build (n+1)x(n+1) homogeneous scaling matrix
@@ -3253,11 +3262,14 @@ pub fn dispatch_linear_algebra_functions(
         for i in 0..n {
           let mut row = vec![Expr::Integer(0); n + 1];
           row[i] = scales[i].clone();
-          // Translation column: ci - si*ci = ci*(1 - si)
+          // Translation column: ci - si*ci with its numeric content
+          // factored out, as wolframscript writes it (`-2 (-1 + y)`, but
+          // `p - a p`).
           if let Some(c) = center {
-            let translation =
-              minus2(c[i].clone(), times2(scales[i].clone(), c[i].clone()));
-            row[n] = translation;
+            row[n] = call1(
+              "FactorTerms",
+              minus2(c[i].clone(), times2(scales[i].clone(), c[i].clone())),
+            );
           }
           rows.push(Expr::List(row.into()));
         }
