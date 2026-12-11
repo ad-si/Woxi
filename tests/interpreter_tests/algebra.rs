@@ -22389,6 +22389,73 @@ mod resolve {
   use super::*;
 
   #[test]
+  fn boolean_quantifiers_decided() {
+    assert_eq!(
+      interpret("Resolve[Exists[{p, q}, p && !q]]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("Resolve[ForAll[{p, q}, Xor[p, q]]]").unwrap(),
+      "False"
+    );
+    assert_eq!(interpret("Resolve[ForAll[p, p || !p]]").unwrap(), "True");
+    assert_eq!(
+      interpret("Resolve[ForAll[p, Exists[q, Xor[p, q]]]]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("Resolve[Exists[p, p && !p], Booleans]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn boolean_quantifiers_over_boolean_functions() {
+    // Relations between two-place truth functions: BooleanFunction[15, 2]
+    // is always true, BooleanFunction[9, 2] is the equivalence.
+    for (code, expected) in [
+      (
+        "Resolve[ForAll[{p, q}, Implies[BooleanFunction[15, 2][p, q], \
+         BooleanFunction[9, 2][p, q]]]]",
+        "False",
+      ),
+      (
+        "Resolve[ForAll[{p, q}, Implies[BooleanFunction[9, 2][p, q], \
+         BooleanFunction[15, 2][p, q]]]]",
+        "True",
+      ),
+      (
+        "Resolve[Exists[{p, q}, BooleanFunction[15, 2][p, q] && \
+         !BooleanFunction[9, 2][p, q]]]",
+        "True",
+      ),
+      (
+        "Resolve[Exists[{p, q}, BooleanFunction[6, 2][p, q] && \
+         BooleanFunction[9, 2][p, q]]]",
+        "False",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn boolean_quantifiers_with_free_variables() {
+    assert_eq!(interpret("Resolve[Exists[p, p && q]]").unwrap(), "q");
+    assert_eq!(
+      interpret("Resolve[Exists[a, (a || b) && (!a || c)]]").unwrap(),
+      "b || c"
+    );
+  }
+
+  #[test]
+  fn boolean_quantifiers_with_conditions() {
+    // Exists[x, cond, body] and ForAll[x, cond, body]
+    assert_eq!(interpret("Resolve[Exists[p, q, p && q]]").unwrap(), "q");
+    assert_eq!(interpret("Resolve[ForAll[p, q, p || q]]").unwrap(), "True");
+  }
+
+  #[test]
   fn exists_decisions() {
     assert_eq!(
       interpret("Resolve[Exists[x, x^2 == 4], Reals]").unwrap(),
