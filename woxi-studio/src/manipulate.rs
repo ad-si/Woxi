@@ -3601,7 +3601,8 @@ impl ManipulateState {
     if self.slider2d_held != Some(ctrl_idx) {
       self.slider2d_held = Some(ctrl_idx);
       if let Some(start) = &stages.start {
-        self.run_drag_stage(start, candidate);
+        let code = self.drag_point_code(ctrl_idx, candidate);
+        self.run_drag_stage(start, &code);
       }
     }
     let callback = stages.drag;
@@ -3613,11 +3614,7 @@ impl ManipulateState {
         // Bindings still hold the previous point, so the callback's
         // validation (e.g. a degenerate-triangle check) sees the old state.
         let bindings = self.bindings();
-        let value_code = format!(
-          "{{{}, {}}}",
-          format_f64(candidate.0),
-          format_f64(candidate.1)
-        );
+        let value_code = self.drag_point_code(ctrl_idx, candidate);
         woxi::functions::graphics::apply_manipulate_callback(
           &bindings,
           &cb,
@@ -3668,19 +3665,32 @@ impl ManipulateState {
     else {
       return false;
     };
-    self.run_drag_stage(&end, point);
+    let code = self.drag_point_code(ctrl_idx, point);
+    self.run_drag_stage(&end, &code);
     true
   }
 
   /// Run a `Dynamic` drag-stage function on `point` like a button action,
   /// so every variable it assigns is kept.
-  fn run_drag_stage(&mut self, function: &str, point: (f64, f64)) {
-    let action = format!(
-      "({function})[{{{}, {}}}]",
-      format_f64(point.0),
-      format_f64(point.1)
-    );
+  fn run_drag_stage(&mut self, function: &str, point_code: &str) {
+    let action = format!("({function})[{point_code}]");
     self.apply_button_action(&action);
+  }
+
+  /// The point a drag of the 2D control at `ctrl_idx` hands its `Dynamic`
+  /// functions: a real-valued pad (a `Locator` or `LocatorPane` point)
+  /// yields machine reals even at whole positions (`{0., 1.}`), as in
+  /// Wolfram; an integer pad yields integers.
+  fn drag_point_code(&self, ctrl_idx: usize, point: (f64, f64)) -> String {
+    let real = matches!(
+      self.controls.get(ctrl_idx),
+      Some(ControlState::Slider2D { real: true, .. })
+    );
+    if real {
+      woxi::functions::graphics::point_list_binding_real(point.0, point.1)
+    } else {
+      format!("{{{}, {}}}", format_f64(point.0), format_f64(point.1))
+    }
   }
 
   /// Move a ColorSlider/ColorSetter handle to a new hue `position`
@@ -14801,6 +14811,51 @@ mod mapped_layout_tests {
     };
     points[1] = (3.5, 0.5);
     state.reevaluate();
+    assert_ne!(picture(&state), before);
+  }
+
+  /// A user-defined builder drawing a dial as `LocatorPane[Dynamic[pt, f],
+  /// picture]` over a single `{x, y}` point shows the dial in the panel next
+  /// to its 2D slider, and the dial's hand follows the point.
+  #[test]
+  fn single_point_locator_pane_builder_shows_its_dial() {
+    woxi::interpret(
+      r#"dialCtl[Dynamic[pt_], col_] := LocatorPane[
+        Dynamic[pt, (pt = Normalize[#]) &],
+        Graphics[{Circle[], col,
+          Line[{{0, 0}, Dynamic[pt]}]}, PlotRange -> 1.1]]"#,
+    )
+    .expect("define builder");
+    let code = r#"Manipulate[ArcTan @@ q,
+      {{a, 1}, 0, 2},
+      {{q, {1, 0}, "angle"}, (dialCtl[#1, Blue] &)},
+      ControlPlacement -> Left]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let q = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "q")
+      .expect("q control");
+    assert!(
+      matches!(state.controls[q], ControlState::Slider2D { .. }),
+      "{:?}",
+      state.controls[q]
+    );
+    assert_eq!(state.panel_displays, vec![(0, q)]);
+    assert_eq!(state.control_pictures, vec![0]);
+    assert_eq!(state.placement_of(q), ControlPlacement::Left);
+    let picture = |state: &ManipulateState| match &state.display_trees[0] {
+      DisplayNode::Static { svg: Some(svg), .. } => svg.clone(),
+      other => panic!("expected a picture, got {other:?}"),
+    };
+    let before = picture(&state);
+    assert!(before.contains("<polyline") || before.contains("<line"));
+    state.slider2d_change(q, 0, 0.0);
+    state.slider2d_change(q, 1, 1.0);
+    state.reevaluate();
+    assert_eq!(state.controls[q].current_code(), "{0., 1.}");
     assert_ne!(picture(&state), before);
   }
 
