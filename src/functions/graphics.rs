@@ -63416,6 +63416,19 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           // spec has no widget, so its bounds never constrain anything).
           let pane_corners = body_locator_pane_corners(&args[0], &name);
           let has_pane_corners = pane_corners.is_some();
+          // The pane's `LocatorAutoCreate` lets points be added and removed
+          // unless the spec itself states how.
+          let pane_auto_create = items
+            .iter()
+            .all(|it| {
+              !matches!(
+                it,
+                Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+                  if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "LocatorAutoCreate")
+              )
+            })
+            .then(|| body_locator_pane_auto_create(&args[0], &name))
+            .flatten();
           let promoted: Vec<Expr> = match pane_corners {
             Some((lo, hi)) => std::iter::once(items[0].clone())
               .chain([lo, hi])
@@ -63431,12 +63444,14 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                   })
                   .cloned(),
               )
+              .chain(pane_auto_create.clone())
               .chain(std::iter::once(id_expr("Locator")))
               .collect(),
             None => items
               .iter()
               .filter(|it| !is_control_type_marker(it))
               .cloned()
+              .chain(pane_auto_create.clone())
               .chain(std::iter::once(id_expr("Locator")))
               .collect(),
           };
@@ -65179,6 +65194,43 @@ fn body_locator_pane_enabled(body: &Expr, var: &str) -> Option<String> {
     Expr::CompoundExpr(items) => items
       .iter()
       .find_map(|it| body_locator_pane_enabled(it, var)),
+    _ => None,
+  }
+}
+
+/// The `LocatorAutoCreate -> …` option of the body's
+/// `LocatorPane[Dynamic[var], …]`, so the control promoted for `var` lets
+/// points be added and removed within the pane's count limits (a hidden
+/// `{{pts, …}, …, ControlType -> None}` dragged through a body pane with
+/// `LocatorAutoCreate -> {1, 25}`).
+fn body_locator_pane_auto_create(body: &Expr, var: &str) -> Option<Expr> {
+  let drives = |arg: &Expr| match arg {
+    Expr::FunctionCall { name, args } if name == "Dynamic" => {
+      match args.first() {
+        Some(Expr::Identifier(v)) => v == var,
+        Some(Expr::List(items)) => items
+          .iter()
+          .any(|it| matches!(it, Expr::Identifier(v) if v == var)),
+        _ => false,
+      }
+    }
+    _ => false,
+  };
+  match body {
+    Expr::FunctionCall { name, args }
+      if name == "LocatorPane" && args.len() >= 2 && drives(&args[0]) =>
+    {
+      args[2..]
+        .iter()
+        .find(|it| locator_auto_create_limits(it).is_some())
+        .cloned()
+    }
+    Expr::FunctionCall { args: items, .. } | Expr::List(items) => items
+      .iter()
+      .find_map(|it| body_locator_pane_auto_create(it, var)),
+    Expr::CompoundExpr(items) => items
+      .iter()
+      .find_map(|it| body_locator_pane_auto_create(it, var)),
     _ => None,
   }
 }
@@ -83273,6 +83325,38 @@ mod manipulate_dynamic_control_list_tests {
         assert!(*auto_create);
       }
       other => panic!("expected a Locator control, got {other:?}"),
+    }
+  }
+
+  /// A hidden point list (`{{pts, init}, lo, hi, ControlType -> None}`)
+  /// dragged by a body `LocatorPane[Dynamic[pts], graphic, range,
+  /// LocatorAutoCreate -> {min, max}]` is promoted to a Locator control that
+  /// adds and removes points within the pane's count limits.
+  #[test]
+  fn hidden_points_promoted_through_a_body_pane_keep_its_auto_create() {
+    for (option, limits) in [
+      ("LocatorAutoCreate -> {1, 25}", (true, (1, 25))),
+      ("LocatorAutoCreate -> True", (true, UNBOUNDED_POINT_LIMITS)),
+      ("Appearance -> Automatic", (false, UNBOUNDED_POINT_LIMITS)),
+    ] {
+      let s = spec(&format!(
+        "Manipulate[Row[{{LocatorPane[Dynamic[pts], Graphics[{{}}, \
+         PlotRange -> {{{{0, 10}}, {{0, 10}}}}], {{{{0, 0}}, {{10, 10}}}}, \
+         {option}], Length[pts]}}], {{{{pts, {{{{1, 2}}, {{3, 4}}}}}}, \
+         {{0, 0}}, {{10, 10}}, ControlType -> None}}]"
+      ));
+      match s.controls.iter().find(|c| c.name() == "pts") {
+        Some(ManipulateControl::Locator {
+          points,
+          auto_create,
+          point_limits,
+          ..
+        }) => {
+          assert_eq!(points.len(), 2, "{option}");
+          assert_eq!((*auto_create, *point_limits), limits, "{option}");
+        }
+        other => panic!("{option}: expected a Locator control, got {other:?}"),
+      }
     }
   }
 
