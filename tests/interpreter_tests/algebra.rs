@@ -12370,13 +12370,15 @@ mod nsolve {
     // The rationalized system's quadratic is numericized from its closed
     // form instead of being solved and simplified in radicals, which cost
     // seconds per intersection (AConcurrencyOfLinesJoiningOrthocenters).
+    // The `y` roots sum to a positive number, so the smaller comes first
+    // (see `two_point_system_order`).
     assert_eq!(
       interpret(
         "Round[{x, y} /. NSolve[{(y - 0.2) 1.5 == 0.5 (x - 0.1), \
          (x - 0.3)^2 + (y - 0.4)^2 == 1.2^2}, {x, y}], 10.^-12]"
       )
       .unwrap(),
-      "{{1.472077735847, 0.657359245282}, {-0.792077735847, -0.097359245282}}"
+      "{{-0.792077735847, -0.097359245282}, {1.472077735847, 0.657359245282}}"
     );
   }
 
@@ -12695,6 +12697,51 @@ mod nsolve {
     assert_eq!(
       interpret("NSolve[{x + y - 3, x - y == 1}, {x, y}]").unwrap(),
       "{{x -> 2., y -> 1.}}"
+    );
+  }
+
+  // Two solutions of a multi-variable system come in the order of the
+  // eigenvalues of the companion matrix of the last unknown's quadratic.
+  #[test]
+  fn two_point_system_order() {
+    // Two circles through the origin: the other intersection comes first.
+    for r in ["2.44", "1.7", "0.6"] {
+      assert_eq!(
+        interpret(&format!(
+          "Sign[y /. NSolve[{{(x + 1)^2 + y^2 == 1, \
+           x^2 + (y + {r})^2 == {r}^2}}, {{x, y}}]]"
+        ))
+        .unwrap(),
+        "{-1, 0}",
+        "{r}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        "Round[1000 {x, y} /. NSolve[{(x + 1)^2 + y^2 == 1, \
+         x^2 + (y + 2.44)^2 == 2.44^2}, {x, y}]]"
+      )
+      .unwrap(),
+      "{{-1712, -702}, {0, 0}}"
+    );
+    // wolframscript-verified: roots of the last unknown `y` summing to a
+    // positive number come smaller first ...
+    assert_eq!(
+      interpret(
+        "Round[10^4 y /. NSolve[x == 0.47 ss + 0.13 && y == 0.85 ss + 0.99 && \
+         (-0.039 + x)^2 + (-1.015 + y)^2 == 0.034, {x, y, ss}]]"
+      )
+      .unwrap(),
+      "{8306, 11106}"
+    );
+    // ... and summing to a negative number larger first.
+    assert_eq!(
+      interpret(
+        "Round[10^4 y /. NSolve[x == 1 + ss && y == 2 ss && \
+         x^2 + y^2 == 3., {x, y, ss}]]"
+      )
+      .unwrap(),
+      "{9266, -17266}"
     );
   }
 

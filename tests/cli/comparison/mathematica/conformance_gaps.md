@@ -1458,23 +1458,28 @@ Woxi sums the Maclaurin series for |Re z| < 2 and uses the Erfc continued
 fraction beyond that. Both are correct to about 1e-13 relative, but not
 correctly rounded the way Wolfram's arbitrary-precision kernel is.
 
-### `NSolve` lists the solutions of a polynomial system in a different order
+### `NSolve` lists the solutions of some polynomial systems in a different order
 
-```sh
-wolframscript -code 'NSolve[x == 0.47 ss + 0.13 && y == 0.85 ss + 0.99 && (-0.039 + x)^2 + (-1.015 + y)^2 == 0.034, {x, y, ss}]'
-# {{x -> 0.04187863964178423, …, ss -> -0.18749225608131015}, {x -> 0.19667891812798455, …}}
-woxi eval 'NSolve[x == 0.47 ss + 0.13 && y == 0.85 ss + 0.99 && (-0.039 + x)^2 + (-1.015 + y)^2 == 0.034, {x, y, ss}]'
-# {{x -> 0.19667891812798463, …}, {x -> 0.04187863964178421, …, ss -> -0.1874922560813102}}
-```
+**Partly reproduced.** Wolfram's order comes from its internal
+polynomial-system solver (Gröbner elimination plus eigenvalues). For **two**
+real solutions whose canonically last unknown `v` differs, Woxi reproduces it
+from the companion matrix `{{0, -c}, {1, -b}}` of the monic quadratic
+`v^2 + b v + c`, as the standard 2×2 real Schur step lists its eigenvalues:
+the nonzero root first when `c == 0`, else the larger root first when the
+roots sum to zero or less and the smaller first when they sum to more. This
+fits both wolframscript samples (`NSolve[x == 0.47 ss + 0.13 && y == 0.85 ss
++ 0.99 && (-0.039 + x)^2 + (-1.015 + y)^2 == 0.034, {x, y, ss}]` lists the
+smaller `y` first, `NSolve[x == 1 + ss && y == 2 ss && x^2 + y^2 == 3., {x,
+y, ss}]` the larger) and a Demonstration whose two circles through the origin
+need the other intersection first. The `c == 0` case is inferred from that
+Demonstration and has **not been verified** with wolframscript.
 
-**Not reproducible** from the output alone. The solution set is the same, but
-Wolfram's order comes from its internal polynomial-system solver. It is
-ascending in some samples and descending in others (`NSolve[x == 1 + ss && y
-== 2 ss && x^2 + y^2 == 3., {x, y, ss}]` lists the larger `x` first), with no
-consistent key. Code that picks a solution by position (`… [[2]]`) can see a
-different root.
+Systems with more solutions, or whose solutions share the last unknown's
+value, still list them descending by the first unknown, which is not always
+Wolfram's order. Code that picks a solution by position (`… [[2]]`) can see a
+different root there.
 
-One case is handled: when equations pin every unknown but one to an exact
+One such case is handled: when equations pin every unknown but one to an exact
 number (`circle && y == 0` for `{x, y}`), Woxi lists the solutions ascending
 by the free unknown, like the roots of one polynomial. A pin to a machine
 real (`y == -0.809`) keeps the descending order of a general system. This rule is inferred from
