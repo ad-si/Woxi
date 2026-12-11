@@ -7048,6 +7048,47 @@ mod graphics {
       assert!(!square.contains(" rx="), "{square}");
     }
 
+    /// `Background -> Opacity[a, color]` fills a `Framed` graphics label with
+    /// the translucent color, and the opacity applies to the fill only, so
+    /// the border stays opaque. Regression: the background was dropped.
+    #[test]
+    fn framed_label_translucent_background() {
+      for (bg, fill, alpha) in [
+        ("Opacity[0.4, LightGreen]", "rgb(224,255,224)", "0.4"),
+        ("Opacity[1/4, Red]", "rgb(255,0,0)", "0.25"),
+        ("RGBColor[0, 0, 1, 0.5]", "rgb(0,0,255)", "0.5"),
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[Text[Framed[\"ab\", Background -> {bg}], {{0, 0}}]]"
+        ));
+        let rect = svg
+          .split("<rect")
+          .map(|r| r.split("/>").next().unwrap())
+          .find(|r| r.contains("stroke=\"rgb(0,0,0)\""))
+          .unwrap_or_else(|| panic!("no frame in {svg}"));
+        assert!(rect.contains(&format!("fill=\"{fill}\"")), "{bg}: {rect}");
+        assert!(
+          rect.contains(&format!("fill-opacity=\"{alpha}\"")),
+          "{bg}: {rect}"
+        );
+        assert!(!rect.contains(" opacity="), "{bg}: {rect}");
+      }
+    }
+
+    /// A standalone `Framed` takes a translucent `Opacity[a, color]`
+    /// background too, without fading its border.
+    #[test]
+    fn framed_translucent_background() {
+      let svg = export_svg("Framed[\"ab\", Background -> Opacity[0.3, Red]]");
+      let rect = svg
+        .split("<rect")
+        .map(|r| r.split("/>").next().unwrap())
+        .find(|r| r.contains("fill=\"rgb(255,0,0)\""))
+        .unwrap_or_else(|| panic!("no background in {svg}"));
+      assert!(rect.contains("fill-opacity=\"0.3\""), "{rect}");
+      assert!(!rect.contains(" opacity="), "{rect}");
+    }
+
     /// The same background written on the `Text` still wins over the one the
     /// surrounding `Style` supplies.
     #[test]
