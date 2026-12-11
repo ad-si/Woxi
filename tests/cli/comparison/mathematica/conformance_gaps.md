@@ -8564,7 +8564,10 @@ internal hash order. Woxi keeps input order.
   `2 d` lengths apart), read off a Demonstration snapshot of
   `MultiedgeStyle -> 0.3`; WL's exact curve has not been measured, nor how
   it fans out three or more parallel edges. `Automatic` keeps Woxi's own
-  smaller spread.
+  smaller spread, squeezed for a large bundle (a multigraph from an integer
+  adjacency matrix) so its outermost curves bulge out at most about 0.15
+  of the edge length; a Demonstration snapshot shows WL keeping such a
+  bundle within a similar lens, but its exact width is unmeasured.
 - **Vertex labels at the edge of a `GraphPlot`**: WL pads the plot so a
   vertex label right of the rightmost vertex stays inside the image; Woxi
   sizes the plot range from the vertices alone, so a long label there is

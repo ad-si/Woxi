@@ -1494,7 +1494,18 @@ fn graph_render(
       // Parallel edges fan out by a fraction of their length: under
       // `MultiedgeStyle -> d` each curve bulges out by about `d` times the
       // length from its neighbor, so the control points sit `2 d` apart.
-      let spacing = multiedge_spread.map_or(clen * 0.15, |d| 2.0 * d * clen);
+      // Without an explicit spread, a large bundle of parallel edges (a
+      // multigraph from an integer adjacency matrix) is squeezed so its
+      // outermost curves stay within a lens around the straight edge
+      // instead of fanning out without bound.
+      let spacing = multiedge_spread.map_or_else(
+        || {
+          let max_outer = clen * 0.3;
+          let outer = (total as f64 - 1.0) / 2.0;
+          (clen * 0.15).min(max_outer / outer.max(1.0))
+        },
+        |d| 2.0 * d * clen,
+      );
       // A `LinearEmbedding` edge always arcs, with a height proportional to
       // how far apart its endpoints are (so a long-range pairing nests
       // visibly outside the shorter arcs it encloses) rather than the small
@@ -9847,7 +9858,8 @@ fn weighted_adjacency_graph_core(
 }
 
 /// AdjacencyGraph[matrix, opts...] / AdjacencyGraph[vertices, matrix, opts...]
-/// — graph from a 0/1 adjacency matrix. Symmetric matrices give undirected
+/// — graph from an adjacency matrix, where a positive integer entry `k`
+/// gives `k` parallel edges. Symmetric matrices give undirected
 /// edges (upper triangle, row-major); anything else gives directed edges in
 /// row-major order. Trailing `option -> value` rules are carried over to
 /// the resulting `Graph`.
@@ -9924,10 +9936,17 @@ pub fn adjacency_matrix_to_graph(
         continue;
       }
       if is_edge(&rows[i][j]) {
-        edges.push(call(
+        // A positive integer entry `k` joins the two vertices by `k`
+        // parallel edges, making the graph a multigraph.
+        let multiplicity = match &rows[i][j] {
+          Expr::Integer(k) if *k > 1 => usize::try_from(*k).unwrap_or(1),
+          _ => 1,
+        };
+        let edge = call(
           edge_head(!symmetric),
           vec![verts[i].clone(), verts[j].clone()],
-        ));
+        );
+        edges.extend(std::iter::repeat_n(edge, multiplicity));
       }
     }
   }

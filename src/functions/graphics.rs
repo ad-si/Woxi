@@ -58366,7 +58366,7 @@ fn fit_auto_sized_picture_to_box(
   height: f64,
 ) -> Option<Expr> {
   if !pane_picture_is_auto_sized(content) {
-    return None;
+    return fit_auto_sized_plot_to_box(content, width, height);
   }
   let (name, args, natural_w, natural_h) = match content {
     Expr::Graphics { svg, structure, .. } => {
@@ -58423,6 +58423,51 @@ fn fit_auto_sized_picture_to_box(
     name: name.clone(),
     args: new_args.into(),
   })
+}
+
+/// An automatically sized 2D plot (`ListPlot`, `Plot`, …, which keeps the
+/// call it was drawn from) larger than a `width` x `height` box, redrawn
+/// at the largest size of the same aspect ratio that fits it — like
+/// `fit_auto_sized_picture_to_box`, so its labels keep their absolute font
+/// size instead of shrinking with the drawing. `None` when the plot sets
+/// its own `ImageSize` or already fits.
+fn fit_auto_sized_plot_to_box(
+  content: &Expr,
+  width: f64,
+  height: f64,
+) -> Option<Expr> {
+  let Expr::Graphics {
+    svg,
+    is_3d: false,
+    source: Some(source),
+    ..
+  } = content
+  else {
+    return None;
+  };
+  let sets_image_size = source.options.iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize"))
+  });
+  if sets_image_size {
+    return None;
+  }
+  let (natural_w, natural_h) = parse_svg_wh(svg);
+  if natural_w <= 0.0
+    || natural_h <= 0.0
+    || (natural_w <= width && natural_h <= height)
+  {
+    return None;
+  }
+  let scale = (width / natural_w).min(height / natural_h);
+  show_ast(&[
+    content.clone(),
+    Expr::Rule {
+      pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
+      replacement: Box::new(Expr::Real((natural_w * scale).floor())),
+    },
+  ])
+  .ok()
 }
 
 /// A plot sized relative to its container — `ImageSize -> Full` or
