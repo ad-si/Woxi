@@ -2485,3 +2485,52 @@ mod re_im_linear_parts_tests {
     );
   }
 }
+
+mod imaginary_coefficient_plus_order_tests {
+  use woxi::interpret;
+
+  #[test]
+  fn unit_imaginary_coefficient_of_a_sum_is_ignored_like_any_other() {
+    // Plus orders its terms with their numeric coefficients stripped, and
+    // `I` is as much a coefficient as `2`, `-I` or `2 I`.
+    assert_eq!(interpret("x + I*(a + b)").unwrap(), "I*(a + b) + x");
+    assert_eq!(interpret("x - I*(a + b)").unwrap(), "-I*(a + b) + x");
+    assert_eq!(interpret("x + 2*(a + b)").unwrap(), "2*(a + b) + x");
+  }
+
+  #[test]
+  fn sign_of_imaginary_coefficient_does_not_change_the_order() {
+    // The term order of a sum and of its negation must agree, otherwise the
+    // leading-sign normalization of odd functions flips back and forth.
+    for c in ["I", "-I", "2*I", "-2*I", "3", "-3"] {
+      assert_eq!(
+        interpret(&format!(
+          "First[2 (1 - t) + {c} (-2 (1 - t) - 2 t)] / ({c})"
+        ))
+        .unwrap(),
+        "-2*(1 - t) - 2*t",
+        "coefficient {c}"
+      );
+    }
+  }
+
+  #[test]
+  fn odd_trig_function_of_complex_sum_terminates() {
+    // Used to exceed $RecursionLimit: each sign flip of the argument made a
+    // sum whose leading term was negative again.
+    for f in ["Sin", "Tan", "Cot", "Csc"] {
+      assert_eq!(
+        interpret(&format!("Head[{f}[-2 (1 - t) + I (-2 (1 - t) - 2 t)]]"))
+          .unwrap(),
+        f
+      );
+    }
+    assert_eq!(
+      interpret(
+        "Head[ParametricPlot[Evaluate[ReIm[Sin[-2 (1 - t) + I (-2 (1 - t) - 2 t)]]], {t, 0, 1}]]"
+      )
+      .unwrap(),
+      "Graphics"
+    );
+  }
+}

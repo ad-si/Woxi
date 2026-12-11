@@ -7073,6 +7073,43 @@ mod scoping_capture_avoidance {
       "{a[1], a, {a, 1}, a}"
     );
   }
+
+  #[test]
+  fn locals_do_not_capture_symbols_inside_curried_calls() {
+    // The argument's symbol sits in a pure function applied inside another
+    // one, `(t = #; …) &[…] &`. Module's `t` used to capture it, so the
+    // argument's assignment set the local `t` (a plot variable here) to an
+    // expression in itself and exceeded $RecursionLimit.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g[f_] := Module[{t}, t = 1; f[2]; {t, s}]; \
+         g[(((s = #; s + t) &)[#] &)]"
+      )
+      .unwrap(),
+      "{1, 2}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g[f_] := Module[{t}, t = 1; f[2]; t]; \
+         {g[((t = #) &)[#] &], g[(<|1 -> (t = #)|>[1] &)], t}"
+      )
+      .unwrap(),
+      "{1, 1, 2}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p[{f_, r_, t_}] := c[{(f[Re[#]] &), r, t}]; \
+         c[{f_, {a_, b_}, _}] := Module[{t}, \
+           Head[ParametricPlot[Evaluate[ReIm[f[(1 - t) a + t b]]], {t, 0, 1}]]]; \
+         p[{(t = 2 #; # t) &, {1, 2}, {0, 1}}]"
+      )
+      .unwrap(),
+      "Graphics"
+    );
+  }
 }
 
 mod upvalue_argument_patterns {

@@ -4679,18 +4679,7 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         );
         sa_s.contains('/') || sb_s.contains('/')
       });
-    // A bare sum (`I (a + b)`) is likewise left to the rule below.
-    let bare_sum = |e: &Expr| {
-      matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
-        || matches!(
-          e,
-          Expr::BinaryOp {
-            op: BinaryOperator::Plus | BinaryOperator::Minus,
-            ..
-          }
-        )
-    };
-    if !sum_vs_reciprocal && !bare_sum(sa) && !bare_sum(sb) {
+    if !sum_vs_reciprocal {
       let cmp = compare_plus_terms(sa, sb);
       if cmp != std::cmp::Ordering::Equal {
         return cmp;
