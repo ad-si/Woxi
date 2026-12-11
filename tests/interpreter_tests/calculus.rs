@@ -28218,6 +28218,100 @@ mod asymptotic_special_series {
   }
 
   #[test]
+  fn order_zero_keeps_the_leading_term() {
+    assert_eq!(
+      interpret("ToString[Series[Gamma[x], {x, Infinity, 0}], InputForm]")
+        .unwrap(),
+      "E^SeriesData[x, Infinity, {-1 + Log[x]}, -1, 1, 1]*SeriesData[x, Infinity, \
+       {Sqrt[2*Pi]}, 1, 3, 2]"
+    );
+    assert_eq!(
+      interpret("Simplify[Normal[Series[Erfc[x], {x, Infinity, 0}]]]").unwrap(),
+      "1/(E^x^2*Sqrt[Pi]*x)"
+    );
+    assert_eq!(
+      interpret("Normal[Series[ExpIntegralEi[x], {x, Infinity, 0}]]").unwrap(),
+      "E^x/x + (Log[-x^(-1)] - Log[-x] + 2*Log[x])/2"
+    );
+  }
+
+  #[test]
+  fn ratio_to_the_leading_behavior() {
+    // Gamma over its own leading term, whatever form that term has.
+    assert_eq!(
+      interpret(
+        "lead = Simplify[Normal[Series[Gamma[x], {x, Infinity, 0}]]]; \
+         Normal[Series[Gamma[x]/lead, {x, Infinity, 2}]]"
+      )
+      .unwrap(),
+      "1 + 1/(288*x^2) + 1/(12*x)"
+    );
+    assert_eq!(
+      interpret(
+        "Normal[Series[Erfc[x]/(E^-x^2/(Sqrt[Pi] x)), {x, Infinity, 4}]]"
+      )
+      .unwrap(),
+      "1 + 3/(4*x^4) - 1/(2*x^2)"
+    );
+    // A factor with no expansion of its own multiplies the terms.
+    assert_eq!(
+      interpret("Series[q ExpIntegralEi[x], {x, Infinity, 2}]").unwrap(),
+      "E^x*q*(x^(-2) + x^(-1)) + (q*(Log[-x^(-1)] - Log[-x] + 2*Log[x]))/2"
+    );
+  }
+
+  #[test]
+  fn products_keep_the_essential_factor() {
+    assert_eq!(
+      interpret("ToString[Series[x Erfc[x], {x, Infinity, 3}], InputForm]")
+        .unwrap(),
+      "SeriesData[x, Infinity, {1/Sqrt[Pi], 0, -1/2*1/Sqrt[Pi]}, 0, 4, 1]/E^x^2"
+    );
+  }
+
+  #[test]
+  fn sums_expand_term_by_term() {
+    assert_eq!(
+      interpret("Normal[Series[PolyGamma[x] + Log[1/x], {x, Infinity, 3}]]")
+        .unwrap(),
+      "-1/12*1/x^2 - 1/(2*x)"
+    );
+  }
+
+  #[test]
+  fn logarithms_of_powers() {
+    assert_eq!(
+      interpret("ToString[Series[Log[1/x], {x, Infinity, 3}], InputForm]")
+        .unwrap(),
+      "SeriesData[x, Infinity, {-Log[x]}, 0, 4, 1]"
+    );
+    assert_eq!(
+      interpret("ToString[Series[Log[x^3] + x, {x, Infinity, 2}], InputForm]")
+        .unwrap(),
+      "SeriesData[x, Infinity, {1, 3*Log[x]}, -1, 3, 1]"
+    );
+  }
+
+  #[test]
+  fn tricomi_confluent_hypergeometric() {
+    assert_eq!(
+      interpret(
+        "ToString[Series[HypergeometricU[a, b, x], {x, Infinity, 2}], InputForm]"
+      )
+      .unwrap(),
+      "SeriesData[x, Infinity, {1, -(a*(1 + a - b)), \
+       (a*(1 + a)*(1 + a - b)*(2 + a - b))/2}, 0, 3, 1]/x^a"
+    );
+    assert_eq!(
+      interpret(
+        "Normal[Series[HypergeometricU[a, b, x]/x^(-a), {x, Infinity, 2}]]"
+      )
+      .unwrap(),
+      "1 + (a*(1 + a)*(1 + a - b)*(2 + a - b))/(2*x^2) - (a*(1 + a - b))/x"
+    );
+  }
+
+  #[test]
   fn normal_handles_half_powers_and_nested_series() {
     assert_eq!(
       interpret("Normal[Series[Gamma[x], {x, Infinity, 2}]]").unwrap(),
