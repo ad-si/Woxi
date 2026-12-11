@@ -2473,13 +2473,16 @@ pub(crate) fn bar_legend_svg(
       "<text x=\"{cx:.1}\" y=\"{cy:.1}\" font-family=\"sans-serif\" font-size=\"{font}\" fill=\"{label_fill}\"{font_attrs} text-anchor=\"{anchor}\" dominant-baseline=\"central\"{transform}>{markup}</text>\n"
     ));
   }
-  if contours.is_some() {
+  if let Some(contours) = &contours {
     let n = n_bands;
     for k in 0..n {
-      let t = if n > 1 {
-        k as f64 / (n - 1) as f64
-      } else {
-        0.5
+      let t = match colors {
+        // A list of colors gives each band the next color.
+        Expr::List(_) if n > 1 => k as f64 / (n - 1) as f64,
+        Expr::List(_) => 0.5,
+        // A color scheme or function colors each band as the plot it
+        // stands for does (so a plot's legend matches the plot's bands).
+        _ => (band_value(k, contours, lo, hi) - lo) / (hi - lo),
       };
       let (r, g, b) = color_at(t);
       // Overlap the next band a little so no seam shows between them.
@@ -3204,6 +3207,26 @@ fn is_saddle_cell(v00: f64, v10: f64, v01: f64, v11: f64) -> bool {
   diag_lo > anti_hi || diag_hi < anti_lo
 }
 
+/// The value whose color band `band` between the contour `levels` takes.
+/// As in Wolfram, the lowest band takes the color of the bottom of the
+/// range, the highest that of the top, and every other band the color of
+/// its middle.
+fn band_value(band: usize, levels: &[f64], v_min: f64, v_max: f64) -> f64 {
+  let last = levels.len();
+  let bound = |k: usize| match k {
+    0 => v_min,
+    k if k > last => v_max,
+    k => levels[k - 1],
+  };
+  if band == 0 && last > 0 {
+    v_min
+  } else if band == last && last > 0 {
+    v_max
+  } else {
+    f64::midpoint(bound(band), bound(band + 1))
+  }
+}
+
 /// The color of band `b`, from the value at its middle.
 fn band_color(
   band: usize,
@@ -3217,21 +3240,7 @@ fn band_color(
   if !coloring.shading.is_empty() {
     return coloring.shading[band % coloring.shading.len()];
   }
-  let mut bounds = Vec::with_capacity(levels.len() + 2);
-  bounds.push(v_min);
-  bounds.extend_from_slice(levels);
-  bounds.push(v_max);
-  // As in Wolfram, the lowest band takes the color of the bottom of the
-  // range, the highest that of the top, and every other band the color of
-  // its middle.
-  let last = bounds.len() - 2;
-  let value = if band == 0 && last > 0 {
-    v_min
-  } else if band == last && last > 0 {
-    v_max
-  } else {
-    f64::midpoint(bounds[band], bounds[band + 1])
-  };
+  let value = band_value(band, levels, v_min, v_max);
   scaled_color(
     scale_value(value, v_min, v_max),
     value,
