@@ -2960,9 +2960,11 @@ pub(crate) fn resolve_contour_levels(
     ContourSpec::Automatic => nice_contour_levels(v_min, v_max, 10),
     ContourSpec::AutomaticUpTo(n) => nice_contour_levels(v_min, v_max, *n),
     // Wolfram splits the range into `n + 1` parts, truncates that step to
-    // two significant digits, and draws the first `n` multiples of it
-    // above the bottom of the range (so `Contours -> 6` over `-4..4` gives
-    // `-3.3, -2.2, -1.1, 0, 1.1, 2.2`).
+    // two significant digits, and draws `n` multiples of it inside the
+    // range. As the truncation can leave room for more than `n`, it keeps
+    // the middle ones, dropping a leftover one at the top (so
+    // `Contours -> 6` over `-4..4` gives `-3.3, -2.2, -1.1, 0, 1.1, 2.2`,
+    // and `Contours -> 5` over a symmetric range is symmetric about `0`).
     ContourSpec::Count(n) => {
       let range = v_max - v_min;
       if !range.is_finite() || range <= 0.0 {
@@ -2972,12 +2974,13 @@ pub(crate) fn resolve_contour_levels(
       let unit = libm::pow(10.0, libm::floor(libm::log10(raw)) - 1.0);
       let step = libm::floor(raw / unit + 1e-9) * unit;
       let first = libm::floor(v_min / step + 1e-9) as i64 + 1;
-      (first..)
+      let inside: Vec<f64> = (first..)
         .map(|k| k as f64 * step)
         .take_while(|v| *v < v_max - 1e-9 * step)
         .filter(|v| *v > v_min + 1e-9 * step)
-        .take(*n)
-        .collect()
+        .collect();
+      let skip = inside.len().saturating_sub(*n) / 2;
+      inside.into_iter().skip(skip).take(*n).collect()
     }
     ContourSpec::Function(f) => {
       let range = [Expr::Real(v_min), Expr::Real(v_max)];
@@ -3574,8 +3577,55 @@ fn marching_squares_segments_excluding(
           }
         })
       };
+      // A segment joining two grid nodes that sit exactly on the level is
+      // the border of a region whose samples equal the level (a function
+      // cut off to `0` by `Boole`) unless the samples beyond it rise above
+      // the level. Wolfram draws no contour around such a flat region, only
+      // where the function actually passes through the level.
+      let at = |ci: usize, cj: usize| snap(grid[ci][cj]);
+      let rises = |nodes: &[(usize, usize)]| {
+        nodes.iter().any(|&(ci, cj)| at(ci, cj) > level)
+      };
+      let flat_border = |a: (f64, f64), b: (f64, f64)| {
+        if !node(a) || !node(b) || a == b {
+          return false;
+        }
+        let cell = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)];
+        if rises(&cell) {
+          return false;
+        }
+        // Both nodes on one cell edge: look at the cell across it.
+        let beyond: Vec<(usize, usize)> = if a.0 == b.0 {
+          if a.0 == 0.0 {
+            if i == 0 {
+              return false;
+            }
+            vec![(i - 1, j), (i - 1, j + 1)]
+          } else {
+            if i + 2 >= cols {
+              return false;
+            }
+            vec![(i + 2, j), (i + 2, j + 1)]
+          }
+        } else if a.1 == b.1 {
+          if a.1 == 0.0 {
+            if j == 0 {
+              return false;
+            }
+            vec![(i, j - 1), (i + 1, j - 1)]
+          } else {
+            if j + 2 >= rows {
+              return false;
+            }
+            vec![(i, j + 2), (i + 1, j + 2)]
+          }
+        } else {
+          Vec::new()
+        };
+        !rises(&beyond)
+      };
       let mut push = |a: (f64, f64), b: (f64, f64)| {
-        if on_pole(a) || on_pole(b) {
+        if on_pole(a) || on_pole(b) || flat_border(a, b) {
           return;
         }
         let (oa, ob) = (outer(a), outer(b));
