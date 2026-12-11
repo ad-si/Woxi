@@ -205,10 +205,11 @@ fn weighted_sum(colors: &[Color], weights: &[Expr]) -> Expr {
 }
 
 fn emit_not_colors(list: &Expr) {
-  crate::emit_message(&format!(
-    "Blend::arg: {} is not a valid list of colors or images, or pairs of a \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Blend::arg: ",
+    list,
+    " is not a valid list of colors or images, or pairs of a \
      real number and a color or an image.",
-    crate::syntax::expr_to_string(list)
   ));
 }
 

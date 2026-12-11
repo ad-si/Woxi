@@ -1584,9 +1584,10 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => false,
     };
     if !spec_ok {
-      crate::emit_message(&format!(
-        "FreeQ::level: Level specification {} is not of the form n, {{n}} or {{m, n}}.",
-        crate::syntax::format_expr(&args[2], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FreeQ::level: Level specification ",
+        &args[2],
+        " is not of the form n, {n} or {m, n}.",
       ));
       return Ok(unevaluated("FreeQ", args));
     }
@@ -3328,9 +3329,10 @@ pub fn duplicate_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items,
     Expr::FunctionCall { args: inner, .. } => inner,
     _ => {
-      crate::emit_message(&format!(
-        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in {}.",
-        expr_to_output(&unevaluated("DuplicateFreeQ", args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in ",
+        &unevaluated("DuplicateFreeQ", args),
+        ".",
       ));
       return Ok(unevaluated("DuplicateFreeQ", args));
     }
@@ -3536,11 +3538,14 @@ pub fn mandelbrot_set_iteration_count_ast(
         (&rargs[0], &rargs[1])
       }
       other => {
-        crate::emit_message(&format!(
-          "MandelbrotSetIterationCount::nonopt: Options expected (instead of {}) beyond position {} in {}. An option must be a rule or a list of rules.",
-          expr_to_output(other),
-          i + 1,
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MandelbrotSetIterationCount::nonopt: Options expected (instead of ",
+          other,
+          &format!(
+            ") beyond position {} in {}. An option must be a rule or a list of rules.",
+            i + 1,
+            call_str()
+          ),
         ));
         return unevaluated();
       }
@@ -3553,10 +3558,10 @@ pub fn mandelbrot_set_iteration_count_ast(
       }
       Expr::Identifier(s) if s == "WorkingPrecision" => {}
       _ => {
-        crate::emit_message(&format!(
-          "MandelbrotSetIterationCount::optx: Unknown option {} in {}.",
-          expr_to_output(arg),
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MandelbrotSetIterationCount::optx: Unknown option ",
+          arg,
+          &format!(" in {}.", call_str()),
         ));
         return unevaluated();
       }
@@ -3659,11 +3664,14 @@ pub fn mandelbrot_set_member_q_ast(
 
   // Trailing arguments must be option rules (or lists of rules).
   let nonopt = |offender: &Expr, position: usize| {
-    crate::emit_message(&format!(
-      "MandelbrotSetMemberQ::nonopt: Options expected (instead of {}) beyond position {} in {}. An option must be a rule or a list of rules.",
-      expr_to_output(offender),
-      position,
-      call_str()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MandelbrotSetMemberQ::nonopt: Options expected (instead of ",
+      offender,
+      &format!(
+        ") beyond position {} in {}. An option must be a rule or a list of rules.",
+        position,
+        call_str()
+      ),
     ));
   };
   let mut opts: Vec<&Expr> = Vec::new();
@@ -3712,10 +3720,10 @@ pub fn mandelbrot_set_member_q_ast(
       },
       Expr::Identifier(s) if s == "WorkingPrecision" => {}
       _ => {
-        crate::emit_message(&format!(
-          "MandelbrotSetMemberQ::optx: Unknown option {} in {}.",
-          expr_to_output(opt),
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MandelbrotSetMemberQ::optx: Unknown option ",
+          opt,
+          &format!(" in {}.", call_str()),
         ));
         return unevaluated();
       }

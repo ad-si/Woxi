@@ -10670,8 +10670,8 @@ mod frobenius_reduce {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "FrobeniusReduce::nmod: {{PolynomialMod[1/5, 5], 1}, {0, 2}} is \
-         not valid modulo 5."
+        "FrobeniusReduce::nmod: {{PolynomialMod[-, 5], 1}, {0, 2}} is \
+         not valid modulo 5.\n"
       )),
       "got {msgs:?}"
     );
@@ -13859,7 +13859,16 @@ mod levi_civita_tensor_arguments {
     for (code, messages) in [
       ("LeviCivitaTensor[-1]", vec![intp("LeviCivitaTensor[-1]")]),
       ("LeviCivitaTensor[2.5]", vec![intp("LeviCivitaTensor[2.5]")]),
-      ("LeviCivitaTensor[1/2]", vec![intp("LeviCivitaTensor[1/2]")]),
+      (
+        "LeviCivitaTensor[1/2]",
+        vec![format!(
+          "{0}1\n{1}{2}\n{0}2",
+          " ".repeat(84),
+          "LeviCivitaTensor::intp: Positive integer expected at position 1 \
+           in ",
+          "LeviCivitaTensor[-]."
+        )],
+      ),
       ("LeviCivitaTensor[0, x]", vec![intp("LeviCivitaTensor[0, x]")]),
       (
         "LeviCivitaTensor[3, x]",

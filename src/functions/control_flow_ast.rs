@@ -58,10 +58,11 @@ fn pattern_matches(test: &Expr, pattern: &Expr, _test_str: &str) -> bool {
 /// `{value, condition}` pairs; the call stays unevaluated, with that
 /// argument evaluated.
 fn piecewise_not_pairs(args: &[Expr], first: &Expr) -> Expr {
-  crate::emit_message(&format!(
-    "Piecewise::pairs: The first argument {} of Piecewise is not a list of \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Piecewise::pairs: The first argument ",
+    first,
+    " of Piecewise is not a list of \
      pairs.",
-    expr_to_string(first)
   ));
   let mut out = args.to_vec();
   out[0] = first.clone();

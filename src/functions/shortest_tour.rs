@@ -43,10 +43,13 @@ pub fn find_shortest_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let max_positional = if n_positional == 1 { 1 } else { 3 };
   if let Some(extra) = args[max_positional..].iter().find(|a| !is_option(a)) {
-    crate::emit_message(&format!(
-      "FindShortestTour::nonopt: Options expected (instead of {}) beyond position {max_positional} in {}. An option must be a rule or a list of rules.",
-      crate::syntax::expr_to_string(extra),
-      call_str()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindShortestTour::nonopt: Options expected (instead of ",
+      extra,
+      &format!(
+        ") beyond position {max_positional} in {}. An option must be a rule or a list of rules.",
+        call_str()
+      ),
     ));
     return Ok(unevaluated("FindShortestTour", args));
   }

@@ -540,9 +540,10 @@ pub fn table_ast(
           // A non-symbol iterator (Table[i, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Table::itraw
           // and returns the call unevaluated rather than raising an error.
-          crate::emit_message(&format!(
-            "Table::itraw: Raw object {} cannot be used as an iterator.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Table::itraw: Raw object ",
+            other,
+            " cannot be used as an iterator.",
           ));
           return Ok(call("Table", vec![body.clone(), iter_spec.clone()]));
         }
@@ -1242,9 +1243,10 @@ pub fn power_range_ast(
   // A factor of magnitude 0 collapses and one of magnitude 1 never
   // advances.
   if factor_mag == 0.0 || factor_mag == 1.0 {
-    crate::emit_message(&format!(
-      "PowerRange::factor: Factor cannot be {}.",
-      crate::syntax::format_expr(&factor, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PowerRange::factor: Factor cannot be ",
+      &factor,
+      ".",
     ));
     return Ok(unevaluated_call());
   }
@@ -1361,12 +1363,10 @@ pub fn constant_array_ast(
       // makes wolframscript emit `::ilsmn` and leave the call unevaluated; a
       // symbolic dimension yields a SymbolicZeros/OnesArray placeholder.
       if crate::functions::predicate_ast::is_numeric_q(d) {
-        crate::emit_message(&format!(
-          "ConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of {}.",
-          expr_to_string(&call(
-            "ConstantArray",
-            vec![elem.clone(), dims.clone()]
-          ))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ",
+          &call("ConstantArray", vec![elem.clone(), dims.clone()]),
+          ".",
         ));
         return unevaluated();
       }
@@ -1552,9 +1552,10 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           // A non-symbol iterator (Do[body, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Do::itraw and
           // returns the call unevaluated rather than raising an error.
-          crate::emit_message(&format!(
-            "Do::itraw: Raw object {} cannot be used as an iterator.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Do::itraw: Raw object ",
+            other,
+            " cannot be used as an iterator.",
           ));
           return Ok(call("Do", vec![body.clone(), iter_spec.clone()]));
         }
@@ -1778,9 +1779,10 @@ pub fn do_multi_ast(
       && items.len() >= 2
       && !matches!(&items[0], Expr::Identifier(_))
     {
-      crate::emit_message(&format!(
-        "Do::itraw: Raw object {} cannot be used as an iterator.",
-        expr_to_string(&items[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Do::itraw: Raw object ",
+        &items[0],
+        " cannot be used as an iterator.",
       ));
       return Ok(call(
         "Do",
@@ -4476,13 +4478,13 @@ pub fn sparse_array_take(
 /// elements in the one-argument form) and invalid specs emit ::ilsmn.
 pub fn tuples_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let original = || unevaluated("Tuples", args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
   let emit_normal = |position: &str| {
-    crate::emit_message(&format!(
-      "Tuples::normal: Nonatomic expression expected at position {} in {}.",
-      position,
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Tuples::normal: Nonatomic expression expected at position {position} in "
+      ),
+      &original(),
+      ".",
     ));
   };
 
@@ -4558,9 +4560,10 @@ pub fn tuples_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     e => machine_nonneg(e).map(|n| vec![n]),
   };
   let Some(dims) = dims else {
-    crate::emit_message(&format!(
-      "Tuples::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of {}.",
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Tuples::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ",
+      &original(),
+      ".",
     ));
     return Ok(original());
   };

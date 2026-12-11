@@ -859,9 +859,10 @@ pub fn url_parse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let url = match &unwrapped {
     Expr::String(s) => s.clone(),
     other => {
-      crate::emit_message(&format!(
-        "URLParse::invuri: The URI {} is invalid.",
-        expr_to_output(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "URLParse::invuri: The URI ",
+        other,
+        " is invalid.",
       ));
       return unevaluated();
     }
@@ -978,9 +979,10 @@ pub fn url_parse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(assoc_of(&DEFAULT_COMPONENTS));
   };
   let invcomp = || {
-    crate::emit_message(&format!(
-      "URLParse::invcomp: The component specification {} is invalid.",
-      expr_to_output(spec)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "URLParse::invcomp: The component specification ",
+      spec,
+      " is invalid.",
     ));
   };
   match spec {

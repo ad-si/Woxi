@@ -305,9 +305,10 @@ struct Marks {
 }
 
 fn bwspec_message(spec: &Expr) {
-  crate::emit_message(&format!(
-    "BoxWhiskerChart::bwspec: {} cannot be used as a box-and-whisker symbol specification.",
-    crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "BoxWhiskerChart::bwspec: ",
+    spec,
+    " cannot be used as a box-and-whisker symbol specification.",
   ));
 }
 

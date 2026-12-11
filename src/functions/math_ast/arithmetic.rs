@@ -940,10 +940,11 @@ pub fn try_threaded_op(
       for a in &args[1..] {
         folded = binop(bin_op, folded, a.clone());
       }
-      crate::emit_message(&format!(
+      crate::emit_message(&crate::syntax::format_message_with_expr(
         "Threaded::thrdims: Instances of Threaded with different argument \
-         dimensions encountered in {}.",
-        expr_to_string(&folded)
+         dimensions encountered in ",
+        &folded,
+        ".",
       ));
       return Some(Ok(folded));
     }

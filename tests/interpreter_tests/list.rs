@@ -5577,9 +5577,15 @@ mod part_noninteger_spec {
   fn rational_spec_errors() {
     let r = interpret_with_stdout("{a, b, c}[[3/2]]").unwrap();
     assert_eq!(r.result, "{a, b, c}[[3/2]]");
-    assert!(r.warnings[0].contains(
-      "Part::pkspec1: The expression 3/2 cannot be used as a part specification."
-    ));
+    // The rational is typeset in 2D, as wolframscript does.
+    assert_eq!(
+      r.warnings[0],
+      format!(
+        "{0}3\nPart::pkspec1: The expression - cannot be used as a part \
+         specification.\n{0}2",
+        " ".repeat(30)
+      )
+    );
   }
 }
 

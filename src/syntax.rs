@@ -7580,6 +7580,17 @@ pub fn inert_infix_char(name: &str) -> Option<&'static str> {
   visible.then_some(row.0)
 }
 
+/// Heads that 2D OutputForm (`ToString`, messages) writes infix with their
+/// private-use operator character while a printed result and InputForm keep
+/// the call: `Distributed[x, d]` is `x \[Distributed] d` in a message.
+fn output_only_infix_char(name: &str) -> Option<&'static str> {
+  match name {
+    "Distributed" => Some("\u{F3D2}"),
+    "Conditioned" => Some("\u{F3D3}"),
+    _ => None,
+  }
+}
+
 /// Operator-only heads the grammar spells out on their own rather than
 /// through [`GENERIC_INFIX_OPERATORS`]: their character and how a chain of
 /// them groups.
@@ -15570,7 +15581,9 @@ pub fn operator_display_precedence(e: &Expr) -> Option<f64> {
     }
     // An operator-only head prints infix with its own precedence.
     Expr::FunctionCall { name, args }
-      if args.len() >= 2 && inert_infix_char(name).is_some() =>
+      if args.len() >= 2
+        && (inert_infix_char(name).is_some()
+          || output_only_infix_char(name).is_some()) =>
     {
       tabulated_precedence(name)
     }
@@ -20647,6 +20660,26 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
       paren_if(rhs, binds_looser_than_rule(rhs)),
     )
   };
+  // `Distributed` and `Conditioned` are typeset with their operator
+  // character, though a printed result keeps them as calls.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && let Some(op) = output_only_infix_char(name)
+  {
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      let bracket =
+        crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|p| bracketed_display_operand(a, p as i64));
+      parts.push(paren_if(a, bracket));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
   match expr {
     Expr::Comparison {
       operands,
@@ -21481,21 +21514,7 @@ pub fn expr_to_output_form_2d(expr: &Expr) -> String {
 /// baseline row and the rows above and below (exponents, fraction parts)
 /// are indented past `prefix`.
 pub fn message_with_expr_2d(prefix: &str, expr: &Expr, suffix: &str) -> String {
-  let tb =
-    with_display_names(expr, |e| with_complex_display(e, expr_to_textbox));
-  let indent = " ".repeat(prefix.chars().count());
-  tb.lines
-    .iter()
-    .enumerate()
-    .map(|(i, line)| {
-      if i == tb.baseline {
-        format!("{prefix}{line}{suffix}")
-      } else {
-        format!("{indent}{line}").trim_end().to_string()
-      }
-    })
-    .collect::<Vec<_>>()
-    .join("\n")
+  format_message_with_expr(prefix, expr, suffix)
 }
 
 /// Render a box tree (`RowBox`, `FractionBox`, `SuperscriptBox`, …) as the
@@ -21690,9 +21709,12 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
       MessagePiece::Text(t) => TextBox::atom(t),
       MessagePiece::Expr(e) => {
         // An arbitrary-precision number shows its digits, as in OutputForm
-        // (`5.000000000000000`, not `` 5.`16. ``).
+        // (`5.000000000000000`, not `` 5.`16. ``), and a machine real its
+        // six significant ones (`1.23457`).
+        let rounded =
+          crate::functions::string_ast::round_machine_reals_for_display(e);
         let shown =
-          crate::functions::string_ast::map_expr_tree(e, &|e| match e {
+          crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
             }

@@ -1464,9 +1464,10 @@ pub fn random_choice_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(_) => {
         // An empty choice list emits lrwl and stays unevaluated rather than
         // raising a hard error (wolframscript parity).
-        crate::emit_message(&format!(
-          "RandomChoice::lrwl: The items for choice {} should be a nonempty list or a rule weights -> choices.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "RandomChoice::lrwl: The items for choice ",
+          &args[0],
+          " should be a nonempty list or a rule weights -> choices.",
         ));
         return Ok(unevaluated("RandomChoice", args));
       }
@@ -2120,9 +2121,10 @@ fn reject_symbolic_variate_params(dist: &Expr) -> bool {
     }
     "UniformDistribution" if matches!(args.as_slice(), [Expr::List(b)] if b.len() == 2 && !b.iter().all(numeric)) =>
     {
-      crate::emit_message(&format!(
-        "RandomVariate::unifr: -- Message text not found -- ({})",
-        expr_to_string(dist)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RandomVariate::unifr: -- Message text not found -- (",
+        dist,
+        ")",
       ));
       true
     }
@@ -2561,9 +2563,10 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && pw == "Piecewise"
         && contains_equality(pw_args.first().unwrap_or(&dargs[0]))
       {
-        crate::emit_message(&format!(
-          "RandomVariate::noimp: Sampling from {} is not implemented.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "RandomVariate::noimp: Sampling from ",
+          &args[0],
+          " is not implemented.",
         ));
         return Ok(unevaluated("RandomVariate", args));
       }
@@ -3191,9 +3194,10 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(random_big_prime(&num_bigint::BigInt::from(2), imax, args));
     }
     Expr::Real(_) => {
-      crate::emit_message(&format!(
-        "RandomPrime::intp: {} is not a positive integer.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RandomPrime::intp: ",
+        &args[0],
+        " is not a positive integer.",
       ));
       return uneval();
     }
@@ -3204,9 +3208,10 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::Integer(b) if *b >= 1 => {}
           Expr::BigInteger(b) if b.sign() == num_bigint::Sign::Plus => {}
           Expr::Integer(_) | Expr::Real(_) => {
-            crate::emit_message(&format!(
-              "RandomPrime::intp: {} is not a positive integer.",
-              expr_to_string(it)
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "RandomPrime::intp: ",
+              it,
+              " is not a positive integer.",
             ));
             return uneval();
           }
@@ -3241,9 +3246,10 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // integers; anything else emits posdim and stays unevaluated (rather than a
   // hard evaluation error).
   let posdim = || {
-    crate::emit_message(&format!(
-      "RandomPrime::posdim: The dimensions parameter {} is expected to be a positive integer or a list of positive integers.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RandomPrime::posdim: The dimensions parameter ",
+      &args[1],
+      " is expected to be a positive integer or a list of positive integers.",
     ));
     Ok(unevaluated("RandomPrime", args))
   };
@@ -3971,9 +3977,10 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           _ => None,
         };
         let Some(degrees) = degrees.filter(|ds| is_graphical(ds)) else {
-          crate::emit_message(&format!(
-            "DegreeGraphDistribution::args: {} called with invalid parameters.",
-            crate::syntax::expr_to_string(&unevaluated())
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "DegreeGraphDistribution::args: ",
+            &unevaluated(),
+            " called with invalid parameters.",
           ));
           return Ok(unevaluated());
         };

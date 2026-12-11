@@ -3357,16 +3357,44 @@ mod infinity_arithmetic {
   fn machine_underflow_reports_munfl() {
     assert_munfl("Exp[-800.]", "0.", "Exp[-800.]");
     assert_munfl("Exp[-745.]", "5.*^-324", "Exp[-745.]");
-    assert_munfl("1.*^-200*1.*^-200", "0.", "1.*^-200*1.*^-200");
-    assert_munfl("1.*^-300*1.*^-10", "1.*^-310", "1.*^-300*1.*^-10");
-    assert_munfl("1.*^-300/1.*^10", "1.*^-310", "1.*^-300*1.*^-10");
+    // A culprit with a power of ten is typeset in 2D, as in wolframscript.
+    let munfl_2d = |input: &str, expected: &str, culprit: &str| {
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, expected, "{input}");
+      assert!(
+        result.warnings.iter().any(|w| w.contains(culprit)
+          && w.contains("General::munfl: ")
+          && w.contains(" is too small to represent")),
+        "{input}: got {:?}",
+        result.warnings
+      );
+    };
+    munfl_2d(
+      "1.*^-200*1.*^-200",
+      "0.",
+      "1. 10     1. 10     is too small",
+    );
+    munfl_2d(
+      "1.*^-300*1.*^-10",
+      "1.*^-310",
+      "1. 10     1. 10    is too small",
+    );
+    munfl_2d(
+      "1.*^-300/1.*^10",
+      "1.*^-310",
+      "1. 10     1. 10    is too small",
+    );
     // The product is folded from the left: the message names the two
     // factors whose product first left the normalized range.
-    assert_munfl("2*1.*^-300*1.*^-30", "0.", "2.*^-300*1.*^-30");
-    assert_munfl("1.*^-200*1.*^-200*x", "0.", "1.*^-200*1.*^-200");
-    assert_munfl("0.5^2000.", "0.", "0.5^2000.");
-    assert_munfl("2.^-1023", "1.1125369292536007*^-308", "2.^(-1023)");
-    assert_munfl("N[Pi^-1000]", "0.", "3.141592653589793^(-1000)");
+    munfl_2d("2*1.*^-300*1.*^-30", "0.", "-300      -30");
+    munfl_2d(
+      "1.*^-200*1.*^-200*x",
+      "0.",
+      "1. 10     1. 10     is too small",
+    );
+    munfl_2d("2.^-1023", "1.1125369292536007*^-308", "-1023");
+    munfl_2d("N[Pi^-1000]", "0.", "3.14159      is too small");
+    munfl_2d("0.5^2000.", "0.", "0.5      is too small");
     let quiet = woxi::interpret_with_stdout("0.*1.*^-300").unwrap();
     assert_eq!(quiet.result, "0.");
     assert!(quiet.warnings.is_empty(), "{:?}", quiet.warnings);

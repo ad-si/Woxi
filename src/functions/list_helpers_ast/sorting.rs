@@ -1186,12 +1186,12 @@ pub fn position_extreme_ast(
     Some(Expr::Integer(n)) if *n >= 0 => Some(*n as usize),
     // `PositionLargest[list, n, Order]` is the default ordering spelled out.
     Some(_) => {
-      crate::emit_message(&format!(
-        "{name}::intpma: Positive machine-sized integer or Automatic expected at position 2 in {}.",
-        crate::syntax::format_expr(
-          &crate::helpers::unevaluated(name, args),
-          crate::syntax::ExprForm::Output
-        )
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intpma: Positive machine-sized integer or Automatic expected at position 2 in "
+        ),
+        &crate::helpers::unevaluated(name, args),
+        ".",
       ));
       return unevaluated();
     }
@@ -1305,9 +1305,10 @@ fn limit_ordering(
     } else {
       (n.to_string(), "-1".to_string())
     };
-    crate::emit_message(&format!(
-      "Take::take: Cannot take positions {from} through {to} in {}.",
-      expr_to_output(&Expr::List(ordering.into()))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("Take::take: Cannot take positions {from} through {to} in "),
+      &Expr::List(ordering.into()),
+      ".",
     ));
     return None;
   }

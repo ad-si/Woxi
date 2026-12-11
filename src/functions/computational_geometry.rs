@@ -871,9 +871,10 @@ pub fn delaunay_triangulation_ast(
     }
     Ok(None) => Ok(original()),
     Err(()) => {
-      crate::emit_message(&format!(
-        "DelaunayTriangulation::collin: Points {} are collinear.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DelaunayTriangulation::collin: Points ",
+        &args[0],
+        " are collinear.",
       ));
       Ok(id_expr("$Failed"))
     }

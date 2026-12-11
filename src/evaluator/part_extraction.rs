@@ -675,9 +675,10 @@ pub fn push_part_index(indices: &mut Vec<Expr>, evaluated: Expr) {
 
 /// Emit Part::pkspec1 for `index`.
 pub fn emit_pkspec1(index: &Expr) {
-  crate::emit_message_to_stdout(&format!(
-    "Part::pkspec1: The expression {} cannot be used as a part specification.",
-    crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+  crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+    "Part::pkspec1: The expression ",
+    index,
+    " cannot be used as a part specification.",
   ));
 }
 
@@ -1452,9 +1453,10 @@ fn extract_part_ast_rest(
   if let Expr::FunctionCall { name, .. } = index
     && name == "UpTo"
   {
-    crate::emit_message_to_stdout(&format!(
-      "Part::pkspec1: The expression {} cannot be used as a part specification.",
-      crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "Part::pkspec1: The expression ",
+      index,
+      " cannot be used as a part specification.",
     ));
     return Ok(part_take_unevaluated(expr, index));
   }
@@ -1576,10 +1578,13 @@ fn extract_part_ast_rest(
               }
             }
             _ => {
-              crate::emit_message_to_stdout(&format!(
-                "Part::pkspec1: The expression {} cannot be used as a part specification.",
-                crate::syntax::format_expr(ix, crate::syntax::ExprForm::Output)
-              ));
+              crate::emit_message_to_stdout(
+                &crate::syntax::format_message_with_expr(
+                  "Part::pkspec1: The expression ",
+                  ix,
+                  " cannot be used as a part specification.",
+                ),
+              );
               return Ok(part_take_unevaluated(expr, index));
             }
           }
@@ -1588,10 +1593,13 @@ fn extract_part_ast_rest(
       }
       // Anything else is not a valid association part specification
       _ => {
-        crate::emit_message_to_stdout(&format!(
-          "Part::pkspec1: The expression {} cannot be used as a part specification.",
-          crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message_to_stdout(
+          &crate::syntax::format_message_with_expr(
+            "Part::pkspec1: The expression ",
+            index,
+            " cannot be used as a part specification.",
+          ),
+        );
         return Ok(part_take_unevaluated(expr, index));
       }
     }
@@ -1649,18 +1657,20 @@ fn extract_part_ast_rest(
     // (matching wolframscript), rather than silently truncating 1.5 -> 1.
     Expr::Real(f) if f.is_finite() && f.fract() == 0.0 => *f as i64,
     Expr::Real(_) => {
-      crate::emit_message_to_stdout(&format!(
-        "Part::pkspec1: The expression {} cannot be used as a part specification.",
-        crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+      crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+        "Part::pkspec1: The expression ",
+        index,
+        " cannot be used as a part specification.",
       ));
       return Ok(part_take_unevaluated(expr, index));
     }
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
-      crate::emit_message_to_stdout(&format!(
-        "Part::pkspec1: The expression {} cannot be used as a part specification.",
-        crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+      crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+        "Part::pkspec1: The expression ",
+        index,
+        " cannot be used as a part specification.",
       ));
       return Ok(part_take_unevaluated(expr, index));
     }
@@ -1675,10 +1685,13 @@ fn extract_part_ast_rest(
       // A key only addresses an association (handled above), so a string
       // among the positions fails the whole spec here.
       if indices.iter().any(|i| matches!(i, Expr::String(_))) {
-        crate::emit_message_to_stdout(&format!(
-          "Part::pspec1: Part specification {} is not applicable.",
-          crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message_to_stdout(
+          &crate::syntax::format_message_with_expr(
+            "Part::pspec1: Part specification ",
+            index,
+            " is not applicable.",
+          ),
+        );
         return Ok(part_take_unevaluated(expr, index));
       }
       if let Some(len) = positional_length(expr) {

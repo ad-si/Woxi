@@ -419,9 +419,10 @@ pub fn key_drop_from_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(unevaluated("KeyDropFrom", args))
     }
     other => {
-      crate::emit_message(&format!(
-        "KeyDropFrom::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KeyDropFrom::rvalue: ",
+        other,
+        " is not a variable with a value, so its value cannot be changed.",
       ));
       Ok(unevaluated("KeyDropFrom", args))
     }
@@ -715,9 +716,10 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         replacement,
       } => (pattern.as_ref(), replacement.as_ref()),
       other => {
-        crate::emit_message(&format!(
-          "AssociationThread::invrk: The argument {} is not a valid rule.",
-          expr_to_string(other)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "AssociationThread::invrk: The argument ",
+          other,
+          " is not a valid rule.",
         ));
         return Ok(unevaluated("AssociationThread", args));
       }

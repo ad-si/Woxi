@@ -1558,10 +1558,11 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && crate::functions::math_ast::try_eval_to_f64(tol)
         .is_some_and(|t| t >= 0.0 && t.is_finite());
     if !ok {
-      crate::emit_message(&format!(
-        "Rationalize::tolnn: Tolerance specification {} must be a \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Rationalize::tolnn: Tolerance specification ",
+        tol,
+        " must be a \
          non-negative number.",
-        crate::syntax::expr_to_output(tol)
       ));
       return Ok(crate::helpers::unevaluated("Rationalize", args));
     }

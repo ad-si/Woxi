@@ -3609,10 +3609,10 @@ fn assign_part(
     base => {
       let shown = crate::evaluator::evaluate_expr_to_expr(base)
         .unwrap_or_else(|_| base.clone());
-      crate::emit_message(&format!(
-        "{}::setps: {} in the part assignment is not a symbol.",
-        if delayed { "SetDelayed" } else { "Set" },
-        crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{}::setps: ", if delayed { "SetDelayed" } else { "Set" }),
+        &shown,
+        " in the part assignment is not a symbol.",
       ));
       return if delayed {
         Ok(Expr::Identifier("$Failed".to_string()))
@@ -3997,6 +3997,15 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       emit_part_message(&format!(
         "Set::wrsym: Symbol {var_name} is Protected."
       ));
+      return Ok(rhs_value);
+    }
+
+    // `$MessageList` (once unprotected) takes the list as its contents, and
+    // the messages issued afterwards are appended to it.
+    if var_name == "$MessageList"
+      && let Expr::List(items) = &rhs_value
+    {
+      crate::set_message_list_entries(items);
       return Ok(rhs_value);
     }
 
@@ -4985,10 +4994,10 @@ pub fn set_delayed_ast(
     if let Some(t) = tag
       && get_builtin_attributes(t).contains(Attributes::Protected)
     {
-      crate::emit_message(&format!(
-        "SetDelayed::write: Tag {} in {} is Protected.",
-        t,
-        expr_to_string(lhs)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {t} in "),
+        lhs,
+        " is Protected.",
       ));
       return Ok(fail_expr());
     }
@@ -6952,9 +6961,10 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
   let tag_name = if let Expr::Identifier(s) = tag {
     s.clone()
   } else {
-    crate::emit_message(&format!(
-      "TagUnset::sym: Argument {} at position 1 is expected to be a symbol.",
-      crate::syntax::format_expr(tag, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TagUnset::sym: Argument ",
+      tag,
+      " at position 1 is expected to be a symbol.",
     ));
     return Ok(crate::helpers::unevaluated(
       "TagUnset",
@@ -7107,9 +7117,10 @@ fn writable_upvalue_tags(
 ) -> Vec<String> {
   let tags = upvalue_tags(lhs_args);
   if tags.is_empty() {
-    crate::emit_message(&format!(
-      "{head}::nosym: {} does not contain a symbol to attach a rule to.",
-      crate::syntax::expr_to_output(lhs)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::nosym: "),
+      lhs,
+      " does not contain a symbol to attach a rule to.",
     ));
   }
   tags
@@ -7118,9 +7129,10 @@ fn writable_upvalue_tags(
       let protected =
         crate::evaluator::pattern_matching::is_symbol_protected(tag);
       if protected {
-        crate::emit_message(&format!(
-          "{head}::write: Tag {tag} in {} is Protected.",
-          crate::syntax::expr_to_output(lhs)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::write: Tag {tag} in "),
+          lhs,
+          " is Protected.",
         ));
       }
       !protected

@@ -490,10 +490,10 @@ pub fn wavelet_transform_ast(
           if let Some(p) = Padding::parse(replacement) {
             padding = p;
           } else {
-            crate::emit_message(&format!(
-              "{}::invpad: {} is not a valid Padding setting.",
-              fname,
-              expr_to_string(replacement)
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              &format!("{fname}::invpad: "),
+              replacement,
+              " is not a valid Padding setting.",
             ));
             return Ok(unevaluated(fname, args));
           }
@@ -524,9 +524,10 @@ pub fn wavelet_transform_ast(
     image_matrix.as_ref().unwrap_or(positional[0]),
     exact_requested,
   ) else {
-    crate::emit_message(&format!(
-      "{fname}::invdata: The data {} is not a rectangular array of numbers of rank 1 or 2.",
-      expr_to_string(positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invdata: The data "),
+      positional[0],
+      " is not a rectangular array of numbers of rank 1 or 2.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -547,10 +548,10 @@ pub fn wavelet_transform_ast(
     None => default_wavelet,
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
-    crate::emit_message(&format!(
-      "{}::invw: {} is not a valid wavelet.",
-      fname,
-      expr_to_string(&wavelet_expr)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invw: "),
+      &wavelet_expr,
+      " is not a valid wavelet.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -579,10 +580,10 @@ pub fn wavelet_transform_ast(
     }
     Some(Expr::Integer(n)) if *n >= 1 => *n as usize,
     Some(other) => {
-      crate::emit_message(&format!(
-        "{}::invr: The refinement level {} is not a positive integer.",
-        fname,
-        expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invr: The refinement level "),
+        other,
+        " is not a positive integer.",
       ));
       return Ok(unevaluated(fname, args));
     }
@@ -601,10 +602,12 @@ pub fn wavelet_transform_ast(
       if let Some(rules) = symbolic_forward(items, &spec, kind, r) {
         rules
       } else {
-        crate::emit_message(&format!(
-          "{}::exact: Exact computation is not supported for the wavelet {}.",
-          fname,
-          expr_to_string(&wavelet_expr)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{fname}::exact: Exact computation is not supported for the wavelet "
+          ),
+          &wavelet_expr,
+          ".",
         ));
         return Ok(unevaluated(fname, args));
       }
@@ -678,10 +681,10 @@ pub fn inverse_wavelet_transform_ast(
     return Ok(unevaluated(fname, args));
   }
   let Some(dwd) = Dwd::from_expr(positional[0]) else {
-    crate::emit_message(&format!(
-      "{}::invdwd: {} is not a valid DiscreteWaveletData object.",
-      fname,
-      expr_to_string(positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invdwd: "),
+      positional[0],
+      " is not a valid DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -691,10 +694,10 @@ pub fn inverse_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
-    crate::emit_message(&format!(
-      "{}::invw: {} is not a valid wavelet.",
-      fname,
-      expr_to_string(&wavelet_expr)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invw: "),
+      &wavelet_expr,
+      " is not a valid wavelet.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -724,10 +727,10 @@ pub fn inverse_wavelet_transform_ast(
       if let Some(w) = select_winds(&dwd, spec_expr) {
         w
       } else {
-        crate::emit_message(&format!(
-          "{}::invwind: {} is not a valid wavelet index specification.",
-          fname,
-          expr_to_string(spec_expr)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::invwind: "),
+          spec_expr,
+          " is not a valid wavelet index specification.",
         ));
         return Ok(unevaluated(fname, args));
       }
@@ -1062,9 +1065,10 @@ pub fn apply_dwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(w) = select_winds(&dwd, spec) {
         w
       } else {
-        crate::emit_message(&format!(
-          "DiscreteWaveletData::wind: {} is not a valid wavelet index specification.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DiscreteWaveletData::wind: ",
+          &args[0],
+          " is not a valid wavelet index specification.",
         ));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
@@ -1320,20 +1324,20 @@ pub fn wavelet_threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(fname, args));
   }
   let Some(dwd) = Dwd::from_expr(&args[0]) else {
-    crate::emit_message(&format!(
-      "{}::invdwd: {} is not a valid DiscreteWaveletData object.",
-      fname,
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invdwd: "),
+      &args[0],
+      " is not a valid DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
   let default_tspec = str_expr("Universal");
   let tspec = args.get(1).unwrap_or(&default_tspec);
   let Some(tfun) = parse_tspec(tspec) else {
-    crate::emit_message(&format!(
-      "{}::invtspec: {} is not a valid threshold specification.",
-      fname,
-      expr_to_string(tspec)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invtspec: "),
+      tspec,
+      " is not a valid threshold specification.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -1358,10 +1362,10 @@ pub fn wavelet_threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(w) = select_winds(&dwd, spec) {
         w
       } else {
-        crate::emit_message(&format!(
-          "{}::invwind: {} is not a valid wavelet index specification.",
-          fname,
-          expr_to_string(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::invwind: "),
+          spec,
+          " is not a valid wavelet index specification.",
         ));
         return Ok(unevaluated(fname, args));
       }
@@ -1507,10 +1511,10 @@ pub fn wavelet_threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       CoefArray::D2(m) => m.iter().flatten().copied().collect(),
     };
     let Some(delta) = delta_for(&values) else {
-      crate::emit_message(&format!(
-        "{}::invtspec: {} is not a supported threshold value specification.",
-        fname,
-        expr_to_string(tspec)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invtspec: "),
+        tspec,
+        " is not a supported threshold value specification.",
       ));
       return Ok(unevaluated(fname, args));
     };
@@ -1567,10 +1571,10 @@ pub fn wavelet_map_indexed_ast(
         if let Some(w) = select_winds(&dwd, spec) {
           w
         } else {
-          crate::emit_message(&format!(
-            "{}::invwind: {} is not a valid wavelet index specification.",
-            fname,
-            expr_to_string(args.get(2).unwrap())
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{fname}::invwind: "),
+            args.get(2).unwrap(),
+            " is not a valid wavelet index specification.",
           ));
           return Ok(unevaluated(fname, args));
         }
@@ -1611,10 +1615,10 @@ pub fn wavelet_map_indexed_ast(
   {
     return Ok(result);
   }
-  crate::emit_message(&format!(
-    "{}::invwd: {} is not a valid DiscreteWaveletData or ContinuousWaveletData object.",
-    fname,
-    expr_to_string(&args[1])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{fname}::invwd: "),
+    &args[1],
+    " is not a valid DiscreteWaveletData or ContinuousWaveletData object.",
   ));
   Ok(unevaluated(fname, args))
 }
@@ -1632,10 +1636,10 @@ pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(fname, args));
   }
   let Some(dwd) = Dwd::from_expr(&args[0]) else {
-    crate::emit_message(&format!(
-      "{}::invdwd: {} is not a valid DiscreteWaveletData object.",
-      fname,
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invdwd: "),
+      &args[0],
+      " is not a valid DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -1708,10 +1712,10 @@ pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => user_fn_cost(c),
     };
     let Some(cv) = cost_val else {
-      crate::emit_message(&format!(
-        "{}::invcspec: {} is not a valid cost specification.",
-        fname,
-        expr_to_string(cspec)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invcspec: "),
+        cspec,
+        " is not a valid cost specification.",
       ));
       return Ok(unevaluated(fname, args));
     };

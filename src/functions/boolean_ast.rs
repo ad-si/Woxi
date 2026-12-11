@@ -1716,10 +1716,11 @@ pub fn logical_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let expr = evaluate_expr_to_expr(&args[0])?;
   if let Some(list) = unexpandable_list(&expr, true) {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "LogicalExpand::elist: List encountered during logical expansion of \
-       {}.",
-      crate::syntax::expr_to_string(list)
+       ",
+      list,
+      ".",
     ));
     return Ok(unevaluated("LogicalExpand", args));
   }
@@ -3927,12 +3928,10 @@ pub fn boolean_function_rules_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanFunction::bspec: {} is not a valid BooleanFunction specification.",
-      crate::syntax::format_expr(
-        &unevaluated("BooleanFunction", args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanFunction::bspec: ",
+      &unevaluated("BooleanFunction", args),
+      " is not a valid BooleanFunction specification.",
     ));
     Ok(unevaluated("BooleanFunction", args))
   };
@@ -4037,10 +4036,11 @@ pub fn boolean_minimize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [expr, cond] => (expr, "DNF".to_string(), Some(cond)),
     [expr, Expr::String(form), cond] => (expr, form.to_uppercase(), Some(cond)),
     [_, form, _] => {
-      crate::emit_message(&format!(
-        "BooleanMinimize::bform: {} is not a valid Boolean expression form \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BooleanMinimize::bform: ",
+        form,
+        " is not a valid Boolean expression form \
          specification.",
-        crate::syntax::expr_to_string(form)
       ));
       return Ok(unevaluated("BooleanMinimize", args));
     }
@@ -4401,10 +4401,11 @@ pub fn boolean_counting_function_ast(
   if let Some(width) = width
     && parse_counting_spec(&args[0], width).is_none()
   {
-    crate::emit_message(&format!(
-      "BooleanCountingFunction::bspec: {} is not a valid \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanCountingFunction::bspec: ",
+      &unevaluated("BooleanCountingFunction", args),
+      " is not a valid \
        BooleanCountingFunction specification.",
-      expr_to_output(&unevaluated("BooleanCountingFunction", args))
     ));
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
@@ -5374,12 +5375,10 @@ fn boolean_terms_object(
     return None;
   };
   let bspec = || {
-    crate::emit_message(&format!(
-      "{head}::bspec: {} is not a valid {head} specification.",
-      crate::syntax::format_expr(
-        &unevaluated(head, args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::bspec: "),
+      &unevaluated(head, args),
+      &format!(" is not a valid {head} specification."),
     ));
     Ok(unevaluated(head, args))
   };
@@ -5429,12 +5428,10 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let unevaluated = || unevaluated("BooleanMinterms", args);
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanMinterms::bspec: {} is not a valid BooleanMinterms specification.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanMinterms::bspec: ",
+      &unevaluated(),
+      " is not a valid BooleanMinterms specification.",
     ));
   };
   let vars = match &args[1] {
@@ -5635,12 +5632,10 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return object;
   }
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanMaxterms::bspec: {} is not a valid BooleanMaxterms specification.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanMaxterms::bspec: ",
+      &unevaluated(),
+      " is not a valid BooleanMaxterms specification.",
     ));
   };
   let vars = match &args[1] {

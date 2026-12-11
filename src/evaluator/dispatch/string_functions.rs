@@ -264,9 +264,10 @@ pub fn dispatch_string_functions(
         matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_))
       }
       if !is_valid_codepoint_arg(&args[0]) {
-        crate::emit_message(&format!(
-          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[{}].",
-          expr_to_string(&args[0]),
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[",
+          &args[0],
+          "].",
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }

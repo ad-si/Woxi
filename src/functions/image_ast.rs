@@ -701,9 +701,10 @@ fn image_constructor_base(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // shape or value problem gets wolframscript's imgarray message and an
   // unevaluated echo.
   let invalid = || {
-    crate::emit_message(&format!(
-      "Image::imgarray: The specified argument {} should be an array of rank 2 or 3 with machine-sized numbers.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Image::imgarray: The specified argument ",
+      &args[0],
+      " should be an array of rank 2 or 3 with machine-sized numbers.",
     ));
   };
   let parsed = parse_image_array(raw_arg);
@@ -1717,9 +1718,10 @@ pub fn image_dimensions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Match wolframscript: emit ImageDimensions::imginv before
   // returning the unevaluated call.
-  crate::emit_message(&format!(
-    "ImageDimensions::imginv: Expecting an image or graphics instead of {}.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ImageDimensions::imginv: Expecting an image or graphics instead of ",
+    &args[0],
+    ".",
   ));
   Ok(unevaluated("ImageDimensions", args))
 }
@@ -1798,9 +1800,10 @@ pub fn image_aspect_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(ratio(*h, *w));
   }
-  crate::emit_message(&format!(
-    "ImageAspectRatio::imginv: Expecting an image or graphics instead of {}.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ImageAspectRatio::imginv: Expecting an image or graphics instead of ",
+    &args[0],
+    ".",
   ));
   Ok(unevaluated("ImageAspectRatio", args))
 }
@@ -1819,9 +1822,10 @@ pub fn image_channels_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(ch) = image3d_channels(&args[0]) {
     return Ok(Expr::Integer(ch as i128));
   }
-  crate::emit_message(&format!(
-    "ImageChannels::imginv: Expecting an image or graphics instead of {}.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ImageChannels::imginv: Expecting an image or graphics instead of ",
+    &args[0],
+    ".",
   ));
   Ok(unevaluated("ImageChannels", args))
 }
@@ -1881,9 +1885,10 @@ pub fn image_type_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(t) = image3d_type(&args[0]) {
     return Ok(str_expr(type_to_str(&t)));
   }
-  crate::emit_message(&format!(
-    "ImageType::imginv: Expecting an image or graphics instead of {}.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ImageType::imginv: Expecting an image or graphics instead of ",
+    &args[0],
+    ".",
   ));
   Ok(unevaluated("ImageType", args))
 }
@@ -2044,9 +2049,10 @@ pub fn image_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
     Ok(Expr::List(rows.into()))
   } else {
-    crate::emit_message(&format!(
-      "ImageData::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageData::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     Ok(unevaluated("ImageData", args))
   }
@@ -2080,9 +2086,10 @@ pub fn pixel_value_positions_ast(
     ..
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "PixelValuePositions::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PixelValuePositions::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("PixelValuePositions", args));
   };
@@ -2194,9 +2201,10 @@ pub fn image_color_space_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Matches wolframscript: emit ImageColorSpace::imginv and return
   // unevaluated instead of erroring out.
-  crate::emit_message(&format!(
-    "ImageColorSpace::imginv: Expecting an image or graphics instead of {}.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ImageColorSpace::imginv: Expecting an image or graphics instead of ",
+    &args[0],
+    ".",
   ));
   Ok(unevaluated("ImageColorSpace", args))
 }
@@ -2352,9 +2360,10 @@ pub fn color_negate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // evaluator error. wolframscript prints
       // `<v> should be a valid image, a color directive or a
       // list of such objects.` on `ColorNegate[$Failed]`.
-      crate::emit_message(&format!(
-        "ColorNegate::imginv: {} should be a valid image, a color directive or a list of such objects.",
-        expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ColorNegate::imginv: ",
+        other,
+        " should be a valid image, a color directive or a list of such objects.",
       ));
       Ok(unevaluated("ColorNegate", args))
     }
@@ -2378,9 +2387,10 @@ pub fn binarize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // like `Binarize[img, Out[0]]` (where `img` is undefined) emits
   // Binarize::imginv rather than choking on the non-numeric threshold.
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "Binarize::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Binarize::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("Binarize", args));
   }
@@ -2784,9 +2794,10 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageEffect::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageEffect::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageEffect", args));
   };
@@ -3029,10 +3040,10 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// nor a pair of them.
 fn blur_radius_pair(head: &str, args: &[Expr]) -> Option<(f64, f64)> {
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "{}::imginv: Expecting an image or graphics instead of {}.",
-      head,
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::imginv: Expecting an image or graphics instead of "),
+      &args[0],
+      ".",
     ));
     return None;
   }
@@ -3107,9 +3118,10 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "Thumbnail::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Thumbnail::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("Thumbnail", args));
   }
@@ -3484,9 +3496,10 @@ pub fn image_adjust_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageAdjust::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageAdjust::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageAdjust", args));
   };
@@ -3514,9 +3527,10 @@ pub fn image_adjust_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Adjust::Curve(expr_to_f64(&items[0])?, expr_to_f64(&items[1])?, gamma)
   } else if let Expr::List(_) = &args[1] {
     // A list of any other length isn't a spec ImageAdjust knows.
-    crate::emit_message(&format!(
-      "ImageAdjust::arg2: Invalid correction parameters {}.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageAdjust::arg2: Invalid correction parameters ",
+      &args[1],
+      ".",
     ));
     return Ok(unevaluated("ImageAdjust", args));
   } else {
@@ -3646,9 +3660,10 @@ pub fn histogram_transform_ast(
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "HistogramTransform::imginv: {} should be an image, a dataset or a list of datasets.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "HistogramTransform::imginv: ",
+      &args[0],
+      " should be an image, a dataset or a list of datasets.",
     ));
     return Ok(unevaluated("HistogramTransform", args));
   };
@@ -3783,9 +3798,10 @@ pub fn image_histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageHistogram::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageHistogram::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageHistogram", args));
   };
@@ -3864,9 +3880,10 @@ pub fn image_levels_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageLevels::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageLevels::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageLevels", args));
   };
@@ -3884,9 +3901,10 @@ pub fn image_levels_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(Expr::String(s)) if s == "Byte" => Spec::Bytes,
     Some(Expr::Identifier(s)) if s == "All" => Spec::Distinct,
     Some(other) => {
-      crate::emit_message(&format!(
-        "ImageLevels::arg2: {} is not a positive integer, \"Byte\" or All.",
-        expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ImageLevels::arg2: ",
+        other,
+        " is not a positive integer, \"Byte\" or All.",
       ));
       return Ok(unevaluated("ImageLevels", args));
     }
@@ -4094,9 +4112,10 @@ pub fn image_reflect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       image_type: *image_type,
     })
   } else {
-    crate::emit_message(&format!(
-      "ImageReflect::imgvinv: Expecting an image, graphics or video instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageReflect::imgvinv: Expecting an image, graphics or video instead of ",
+      &args[0],
+      ".",
     ));
     Ok(unevaluated("ImageReflect", args))
   }
@@ -4113,9 +4132,10 @@ pub fn image_rotate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "ImageRotate::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageRotate::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageRotate", args));
   }
@@ -4326,9 +4346,10 @@ pub fn image_resize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "ImageResize::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageResize::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageResize", args));
   }
@@ -4648,10 +4669,11 @@ pub fn image_crop_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.is_empty() {
     // Nothing but rules: the first is taken for the image.
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "ImageCrop::imgvinv: Expecting an image, graphics or video instead of \
-       {}.",
-      expr_to_string(&all_args[0])
+       ",
+      &all_args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageCrop", all_args));
   }
@@ -4669,10 +4691,11 @@ pub fn image_crop_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "ImageCrop::imgvinv: Expecting an image, graphics or video instead of \
-       {}.",
-      expr_to_string(&args[0])
+       ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageCrop", args));
   };
@@ -5003,9 +5026,10 @@ pub fn image_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     Ok(image)
   } else {
-    crate::emit_message(&format!(
-      "ImagePad::padnull: Padding specification {} corresponds to an empty image.",
-      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImagePad::padnull: Padding specification ",
+      &args[1],
+      " corresponds to an empty image.",
     ));
     echo()
   }
@@ -5343,9 +5367,10 @@ pub fn edge_detect_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(value) = crate::functions::math_ast::try_eval_to_f64(spec) {
         Some(value)
       } else {
-        crate::emit_message(&format!(
-          "EdgeDetect::bdthr: Invalid threshold specification {}.",
-          crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "EdgeDetect::bdthr: Invalid threshold specification ",
+          spec,
+          ".",
         ));
         return Ok(unevaluated("EdgeDetect", args));
       }
@@ -5563,9 +5588,10 @@ pub fn dominant_colors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // count, so a chain like Import[missing]; DominantColors[img, 3, "X"]
   // reports DominantColors::imginv (on $Failed) rather than ::argt.
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "DominantColors::imginv: Expecting an image or graphics instead of {{{}}}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DominantColors::imginv: Expecting an image or graphics instead of {",
+      &args[0],
+      "}.",
     ));
     return Ok(unevaluated("DominantColors", args));
   }
@@ -5804,10 +5830,11 @@ pub fn image_apply_ast(
     image_type,
   } = &args[1]
   else {
-    crate::emit_message(&format!(
-      "ImageApply::arg2: The argument {} should be an image or a list of \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageApply::arg2: The argument ",
+      &args[1],
+      " should be an image or a list of \
        commensurate images.",
-      expr_to_string(&args[1])
     ));
     return Ok(unevaluated("ImageApply", args));
   };
@@ -6563,9 +6590,10 @@ pub fn color_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Anything else (a symbol, a non-color expression) is reported and the
     // call stays unevaluated, as in wolframscript.
     other => {
-      crate::emit_message(&format!(
-        "ColorConvert::ccvinput: {} should be a valid image, a color directive, a list of machine-sized real numbers of length up to 5 or a list of such objects.",
-        crate::syntax::expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ColorConvert::ccvinput: ",
+        other,
+        " should be a valid image, a color directive, a list of machine-sized real numbers of length up to 5 or a list of such objects.",
       ));
       Ok(unevaluated("ColorConvert", args))
     }
@@ -6686,9 +6714,10 @@ pub fn image_compose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       base
     };
-    crate::emit_message(&format!(
-      "ImageCompose::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageCompose::imginv: Expecting an image or graphics instead of ",
+      bad,
+      ".",
     ));
     return Ok(unevaluated("ImageCompose", args));
   }
@@ -7044,10 +7073,10 @@ fn pointwise_image_op(
   } else {
     &args[0]
   };
-  crate::emit_message(&format!(
-    "{}::imginv: Expecting an image or graphics instead of {}.",
-    name,
-    expr_to_string(bad)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::imginv: Expecting an image or graphics instead of "),
+    bad,
+    ".",
   ));
   Ok(unevaluated(name, args))
 }
@@ -7148,9 +7177,10 @@ pub fn random_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     };
     let Some(data) = data else {
-      crate::emit_message(&format!(
-        "RandomImage::bddist: The specified random distribution {} should generate a real number or a list of real numbers.",
-        expr_to_string(dist)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RandomImage::bddist: The specified random distribution ",
+        dist,
+        " should generate a real number or a list of real numbers.",
       ));
       return Ok(unevaluated("RandomImage", args));
     };
@@ -7176,10 +7206,11 @@ pub fn random_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // A range that is not real is a distribution that cannot be sampled.
   let Some((min_val, max_val)) = range else {
-    crate::emit_message(&format!(
-      "RandomImage::bddist: The specified random distribution {} should \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RandomImage::bddist: The specified random distribution ",
+      &args[0],
+      " should \
        generate a real number or a list of real numbers.",
-      expr_to_string(&args[0])
     ));
     return Ok(unevaluated("RandomImage", args));
   };
@@ -7203,9 +7234,10 @@ pub fn random_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     };
     let range = Expr::List(vec![bound(0, min_val), bound(1, max_val)].into());
-    crate::emit_message(&format!(
-      "RandomImage::bddist: The specified random distribution UniformDistribution[{}] should generate a real number or a list of real numbers.",
-      expr_to_string(&range)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RandomImage::bddist: The specified random distribution UniformDistribution[",
+      &range,
+      "] should generate a real number or a list of real numbers.",
     ));
     return Ok(unevaluated("RandomImage", args));
   }
@@ -7271,9 +7303,10 @@ pub fn pixel_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "PixelValue::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PixelValue::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("PixelValue", args));
   };
@@ -7335,9 +7368,10 @@ pub fn pixel_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// TextRecognize::imgvinv warning and stays unevaluated.
 pub fn text_recognize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !matches!(&args[0], Expr::Image { .. }) && !is_valid_image3d(&args[0]) {
-    crate::emit_message(&format!(
-      "TextRecognize::imgvinv: Expecting an image, graphics or video instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TextRecognize::imgvinv: Expecting an image, graphics or video instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("TextRecognize", args));
   }
@@ -7961,9 +7995,10 @@ fn median_filter_body(args: &[Expr]) -> Expr {
   let valid = matches!(&args[0], Expr::Image { .. } | Expr::List(_));
   if !valid {
     // wolframscript prints MedianFilter::arg1 to stdout for a non-array arg.
-    crate::emit_message_to_stdout(&format!(
-      "MedianFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-      expr_to_string(&args[0])
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "MedianFilter::arg1: The first argument ",
+      &args[0],
+      " should be a rectangular array, image or video.",
     ));
   }
   unevaluated("MedianFilter", args)
@@ -8250,9 +8285,10 @@ pub fn image_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   for arg in args {
     if parts(arg).is_none() {
-      crate::emit_message(&format!(
-        "ImageDifference::imginv: Expecting an image or graphics instead of {}.",
-        expr_to_string(arg)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ImageDifference::imginv: Expecting an image or graphics instead of ",
+        arg,
+        ".",
       ));
       return echo();
     }
@@ -8348,9 +8384,10 @@ pub fn neighborhood_radius(
 ) -> Option<usize> {
   let reject = || {
     if report {
-      crate::emit_message(&format!(
-        "{head}::bdrad: {} is not a valid neighborhood range specification.",
-        expr_to_string(spec)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{head}::bdrad: "),
+        spec,
+        " is not a valid neighborhood range specification.",
       ));
     }
     None
@@ -8455,9 +8492,10 @@ fn aggregating_filter_ast(
   if r.is_none() && matches!(&args[0], Expr::List(_)) {
     neighborhood_radius(filter_name, &args[1], range, true);
   } else if !matches!(&args[0], Expr::Image { .. } | Expr::List(_)) {
-    crate::emit_message(&format!(
-      "{filter_name}::arg1: The first argument {} should be a rectangular array, image or video.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{filter_name}::arg1: The first argument "),
+      &args[0],
+      " should be a rectangular array, image or video.",
     ));
   }
   unevaluated(filter_name, args)
@@ -8612,17 +8650,19 @@ pub fn image_deconvolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageDeconvolve::imginv: Expecting an image instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageDeconvolve::imginv: Expecting an image instead of ",
+      &args[0],
+      ".",
     ));
     return fail();
   };
   let Some((mut krows, mut kcols, mut kernel)) = parse_numeric_matrix(&args[1])
   else {
-    crate::emit_message(&format!(
-      "ImageDeconvolve::klinv: Expecting an Image object or an array of real numbers of rank 2 or 3 instead of {}.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageDeconvolve::klinv: Expecting an Image object or an array of real numbers of rank 2 or 3 instead of ",
+      &args[1],
+      ".",
     ));
     return fail();
   };
@@ -8651,9 +8691,10 @@ pub fn image_deconvolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(v) = crate::functions::math_ast::try_eval_to_f64(other) {
         format!("{v}")
       } else {
-        crate::emit_message(&format!(
-          "ImageDeconvolve::padding: The value of the option Padding -> {} should be one of \"Fixed\", \"Periodic\", \"Reversed\", \"Reflected\", GrayLevel[level] or c, where c is any machine-sized number.",
-          expr_to_string(other)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ImageDeconvolve::padding: The value of the option Padding -> ",
+          other,
+          " should be one of \"Fixed\", \"Periodic\", \"Reversed\", \"Reflected\", GrayLevel[level] or c, where c is any machine-sized number.",
         ));
         return fail();
       }
@@ -8820,9 +8861,10 @@ fn spatial_filter_ast(
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "{head}::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::imginv: Expecting an image or graphics instead of "),
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated(head, args));
   };
@@ -8946,9 +8988,10 @@ pub fn gaussian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let valid =
       matches!(args.first(), Some(Expr::Image { .. } | Expr::List(_)));
     if !valid && !args.is_empty() {
-      crate::emit_message(&format!(
-        "GaussianFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "GaussianFilter::arg1: The first argument ",
+        &args[0],
+        " should be a rectangular array, image or video.",
       ));
     }
     return Ok(unevaluated("GaussianFilter", args));
@@ -9066,9 +9109,10 @@ pub fn gaussian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(filtered);
   }
 
-  crate::emit_message(&format!(
-    "GaussianFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "GaussianFilter::arg1: The first argument ",
+    &args[0],
+    " should be a rectangular array, image or video.",
   ));
   Ok(unevaluated("GaussianFilter", args))
 }
@@ -9318,10 +9362,11 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Orders for a higher-rank array are not implemented.
       Some(_) => symbolic_gaussian_matrix(args),
       None => {
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_with_expr(
           "GaussianMatrix::ilsmn: Single or list of non-negative \
-           machine-sized integers expected at position 2 of {}.",
-          expr_to_string(&symbolic_gaussian_matrix(args))
+           machine-sized integers expected at position 2 of ",
+          &symbolic_gaussian_matrix(args),
+          ".",
         ));
         symbolic_gaussian_matrix(args)
       }
@@ -9485,9 +9530,10 @@ pub fn image_periodogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ImagePeriodogram::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImagePeriodogram::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImagePeriodogram", args));
   };
@@ -9620,9 +9666,10 @@ pub fn image_periodogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// image; a color image is averaged over its channels first.
 pub fn relief_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let invalid = || {
-    crate::emit_message(&format!(
-      "ReliefImage::input: Argument {} at position 1 is not a 2 x 2 or larger numerical matrix of real values.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ReliefImage::input: Argument ",
+      &args[0],
+      " at position 1 is not a 2 x 2 or larger numerical matrix of real values.",
     ));
     Ok(unevaluated("ReliefImage", args))
   };
@@ -9986,9 +10033,10 @@ pub fn colorize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let is_image = matches!(&args[0], Expr::Image { .. });
   if !is_image {
-    crate::emit_message(&format!(
-      "Colorize::invinput: Expecting an integer matrix or an image instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Colorize::invinput: Expecting an integer matrix or an image instead of ",
+      &args[0],
+      ".",
     ));
   }
   Ok(unevaluated("Colorize", args))
@@ -10167,9 +10215,10 @@ pub fn morphological_euler_number_ast(
     ..
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "MorphologicalEulerNumber::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MorphologicalEulerNumber::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("MorphologicalEulerNumber", args));
   };
@@ -10186,9 +10235,10 @@ pub fn morphological_euler_number_ast(
       if let Some(v) = crate::functions::math_ast::try_eval_to_f64(t) {
         v
       } else {
-        crate::emit_message(&format!(
-          "MorphologicalEulerNumber::rthres: The specified threshold value {} should represent a real number.",
-          expr_to_string(t)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MorphologicalEulerNumber::rthres: The specified threshold value ",
+          t,
+          " should represent a real number.",
         ));
         return Ok(unevaluated("MorphologicalEulerNumber", args));
       }
@@ -10609,10 +10659,11 @@ pub fn watershed_components_ast(
     return Ok(unevaluated());
   }
   let Some((w, h, gray)) = image_gray_plane(&args[0]) else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "WatershedComponents::imginv: Expecting an image or graphics instead \
-       of {}.",
-      expr_to_string(&args[0])
+       of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -10815,10 +10866,11 @@ pub fn morphological_graph_ast(
     return Ok(unevaluated());
   }
   let Some((w, h, gray)) = image_gray_plane(&args[0]) else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "MorphologicalGraph::imginv: Expecting an image or graphics instead \
-       of {}.",
-      expr_to_string(&args[0])
+       of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -11144,9 +11196,10 @@ pub fn morphological_binarize_ast(
     ..
   } = args[0]
   else {
-    crate::emit_message(&format!(
-      "MorphologicalBinarize::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MorphologicalBinarize::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -11167,9 +11220,10 @@ pub fn morphological_binarize_ast(
     e => num(e).map(|t| (0.8 * t, t)),
   };
   let Some((t1, t2)) = thresholds else {
-    crate::emit_message(&format!(
-      "MorphologicalBinarize::bdarg2: Invalid threshold specification {}.",
-      expr_to_string(spec)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MorphologicalBinarize::bdarg2: Invalid threshold specification ",
+      spec,
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -11247,9 +11301,10 @@ pub fn image_value_positions_ast(
     ..
   } = args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageValuePositions::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageValuePositions::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -11338,9 +11393,10 @@ pub fn image_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = args[0]
   else {
-    crate::emit_message(&format!(
-      "ImageValue::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageValue::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -11376,9 +11432,10 @@ pub fn image_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   })();
   let Some(spec) = spec else {
-    crate::emit_message(&format!(
-      "ImageValue::imgrng: The specified argument {} should be an image, a graphics object or a list of coordinates.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageValue::imgrng: The specified argument ",
+      &args[1],
+      " should be an image, a graphics object or a list of coordinates.",
     ));
     return Ok(unevaluated());
   };
@@ -12045,9 +12102,10 @@ pub fn filling_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = args[0]
   else {
-    crate::emit_message(&format!(
-      "FillingTransform::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FillingTransform::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -12097,16 +12155,18 @@ pub fn filling_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       e => match crate::functions::math_ast::try_eval_to_f64(e) {
         Some(v) if v >= 0.0 => Second::Depth(v),
         Some(_) => {
-          crate::emit_message(&format!(
-            "FillingTransform::invh: The height specification {} must be positive.",
-            expr_to_string(e)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FillingTransform::invh: The height specification ",
+            e,
+            " must be positive.",
           ));
           return Ok(unevaluated());
         }
         None => {
-          crate::emit_message(&format!(
-            "FillingTransform::arg2: Expecting either a marker or depth specification as the second argument instead of {}.",
-            expr_to_string(e)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FillingTransform::arg2: Expecting either a marker or depth specification as the second argument instead of ",
+            e,
+            ".",
           ));
           return Ok(unevaluated());
         }
@@ -12379,9 +12439,10 @@ pub fn distance_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = args[0]
   else {
-    crate::emit_message(&format!(
-      "DistanceTransform::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DistanceTransform::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -12389,9 +12450,10 @@ pub fn distance_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(v) = crate::functions::math_ast::try_eval_to_f64(&args[1]) {
       v
     } else {
-      crate::emit_message(&format!(
-        "DistanceTransform::rthres: The specified threshold value {} should represent a real number.",
-        expr_to_string(&args[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DistanceTransform::rthres: The specified threshold value ",
+        &args[1],
+        " should represent a real number.",
       ));
       return Ok(unevaluated());
     }
@@ -12520,9 +12582,10 @@ pub fn color_combine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let invalid_list = || {
-    crate::emit_message(&format!(
-      "ColorCombine::ccbinput: {} should be a list of images with the same image dimensions.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ColorCombine::ccbinput: ",
+      &args[0],
+      " should be a list of images with the same image dimensions.",
     ));
   };
   let Expr::List(items) = &args[0] else {
@@ -12624,9 +12687,10 @@ pub fn color_separate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ColorSeparate::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ColorSeparate::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ColorSeparate", args));
   };
@@ -12653,9 +12717,10 @@ pub fn color_separate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// when the first arg is not an image.
 pub fn color_quantize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !matches!(&args[0], Expr::Image { .. }) {
-    crate::emit_message(&format!(
-      "ColorQuantize::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ColorQuantize::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
   }
   Ok(unevaluated("ColorQuantize", args))
@@ -12674,9 +12739,10 @@ pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Image { .. } | Expr::List(_) | Expr::FunctionCall { .. }
   );
   if !is_array_like {
-    crate::emit_message(&format!(
-      "Threshold::wlist: Argument {} should be one of rectangular array of any depth, image, sound or sampled sound list.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Threshold::wlist: Argument ",
+      &args[0],
+      " should be one of rectangular array of any depth, image, sound or sampled sound list.",
     ));
     return Ok(unevaluated());
   }
@@ -12813,18 +12879,20 @@ pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(top) = &args[0]
     && top.is_empty()
   {
-    crate::emit_message(&format!(
-      "Threshold::nlist: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Threshold::nlist: Argument ",
+      &args[0],
+      " is not a nonempty list or rectangular array of numeric quantities.",
     ));
     return Ok(unevaluated());
   }
   if let Some(result) = apply(&args[0], &threshold, promote_to_real, method) {
     Ok(result)
   } else {
-    crate::emit_message(&format!(
-      "Threshold::nlist: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Threshold::nlist: Argument ",
+      &args[0],
+      " is not a nonempty list or rectangular array of numeric quantities.",
     ));
     Ok(unevaluated())
   }
@@ -13154,9 +13222,10 @@ pub fn image_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = args[0]
   else {
-    crate::emit_message(&format!(
-      "ImagePartition::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImagePartition::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -13164,9 +13233,10 @@ pub fn image_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((mode_x, mode_y)) =
     partition_size_spec(&args[1], width as usize, height as usize)
   else {
-    crate::emit_message(&format!(
-      "ImagePartition::arg2: {} is not a valid size specification for image partitions.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImagePartition::arg2: ",
+      &args[1],
+      " is not a valid size specification for image partitions.",
     ));
     return Ok(unevaluated());
   };
@@ -13334,9 +13404,10 @@ pub fn image_take_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       image_type: *image_type,
     })
   } else {
-    crate::emit_message(&format!(
-      "ImageTake::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageTake::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     Ok(unevaluated("ImageTake", args))
   }
@@ -13818,10 +13889,11 @@ pub fn image_collage_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return image_collage_ast(&rebuilt);
   }
   let Expr::List(list) = &args[0] else {
-    crate::emit_message(&format!(
-      "ImageCollage::invarg: {} should be a list of images, a list of rules \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageCollage::invarg: ",
+      &args[0],
+      " should be a list of images, a list of rules \
        weight -> image or a rule weights -> images.",
-      expr_to_string(&args[0])
     ));
     return Ok(unevaluated("ImageCollage", args));
   };
@@ -13877,19 +13949,21 @@ pub fn image_collage_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       continue;
     }
 
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "ImageCollage::invimg: Expecting a list of images or graphics instead \
-       of {}.",
-      expr_to_string(&args[0])
+       of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageCollage", args));
   }
 
   if entries.is_empty() {
-    crate::emit_message(&format!(
-      "ImageCollage::invarg: {} should be a list of images, a list of rules \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImageCollage::invarg: ",
+      &args[0],
+      " should be a list of images, a list of rules \
        weight -> image or a rule weights -> images.",
-      expr_to_string(&args[0])
     ));
     return Ok(unevaluated("ImageCollage", args));
   }
@@ -14200,10 +14274,11 @@ pub fn image_assemble_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse the grid from the first argument
   let Expr::List(outer) = &args[0] else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "ImageAssemble::imginv: Expecting an image or graphics or an array of \
-       images or graphics instead of {}.",
-      expr_to_string(&args[0])
+       images or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageAssemble", args));
   };
@@ -14264,10 +14339,11 @@ pub fn image_assemble_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let num_cols = grid.iter().map(std::vec::Vec::len).max().unwrap_or(0);
   // An array without a single image is no array of images.
   if grid.iter().flatten().all(Option::is_none) {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "ImageAssemble::imginv: Expecting an image or graphics or an array of \
-       images or graphics instead of {}.",
-      expr_to_string(&args[0])
+       images or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ImageAssemble", args));
   }
@@ -15870,10 +15946,11 @@ pub fn constant_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Determine the color value(s)
   // A value that is no number, list of numbers or color is `::bdarg`.
   let Ok((channels, pixel)) = resolve_color_value(&args[0]) else {
-    crate::emit_message(&format!(
-      "ConstantImage::bdarg: The argument {} should be a machine-sized \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ConstantImage::bdarg: The argument ",
+      &args[0],
+      " should be a machine-sized \
        number, a list of machine-sized numbers or a valid color directive.",
-      expr_to_string(&args[0])
     ));
     return Ok(unevaluated("ConstantImage", args));
   };
@@ -16178,9 +16255,10 @@ pub fn color_balance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ColorBalance::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ColorBalance::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -16308,9 +16386,10 @@ pub fn color_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "ColorReplace::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ColorReplace::imginv: Expecting an image or graphics instead of ",
+      &args[0],
+      ".",
     ));
     return Ok(unevaluated("ColorReplace", args));
   };
@@ -16775,12 +16854,10 @@ pub fn crossing_detect_ast(
       crate::functions::expr_form::rule_parts(&all_args[n_args - 1])
   {
     if opt != "CornerNeighbors" {
-      crate::emit_message(&format!(
-        "CrossingDetect::optx: Unknown option {opt} in {}.",
-        crate::syntax::format_expr(
-          &crate::helpers::unevaluated("CrossingDetect", all_args),
-          crate::syntax::ExprForm::Output
-        )
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("CrossingDetect::optx: Unknown option {opt} in "),
+        &crate::helpers::unevaluated("CrossingDetect", all_args),
+        ".",
       ));
       return unevaluated();
     }
@@ -17543,9 +17620,10 @@ pub fn image_perspective_transformation_ast(
     if let Some(first) = args.first()
       && !matches!(first, Expr::Image { .. })
     {
-      crate::emit_message(&format!(
-        "ImagePerspectiveTransformation::imginv: Expecting an image or graphics instead of {}.",
-        expr_to_string(first)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ImagePerspectiveTransformation::imginv: Expecting an image or graphics instead of ",
+        first,
+        ".",
       ));
     }
     return echo();

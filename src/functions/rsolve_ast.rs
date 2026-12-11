@@ -7,9 +7,10 @@ use crate::functions::math_ast::{gcd_i128, lcm_i128};
 pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("RSolve", args);
   let dsvar = |var: &Expr| {
-    crate::emit_message(&format!(
-      "RSolve::dsvar: {} cannot be used as a variable.",
-      crate::syntax::format_expr(var, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RSolve::dsvar: ",
+      var,
+      " cannot be used as a variable.",
     ));
     unevaluated()
   };
