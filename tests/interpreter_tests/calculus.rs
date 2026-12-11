@@ -3546,6 +3546,49 @@ mod series {
     );
   }
 
+  // Regression test: a nested composition with machine coefficients (an
+  // iterated generating function) used to be expanded by repeated
+  // differentiation, whose cost grows exponentially with the nesting depth
+  // and the order — order 100 of six nested exponentials never finished.
+  #[test]
+  fn series_nested_exp_machine_high_order() {
+    assert_eq!(
+      interpret(
+        "c = CoefficientList[Series[Nest[Exp[1.4 (# - 1)] &, z, 6], \
+         {z, 0, 100}], z]; {Length[c], Round[10^6 c[[;;4]]], \
+         Round[10^6 Total[c]]}"
+      )
+      .unwrap(),
+      "{101, {464248, 23570, 28077, 28977}, 999960}"
+    );
+  }
+
+  #[test]
+  fn series_nested_reciprocal_machine_high_order() {
+    assert_eq!(
+      interpret(
+        "c = CoefficientList[Series[Nest[(0.48 - 0.07 #)/(1 - 0.59 #) &, \
+         z, 6], {z, 0, 100}], z]; {Length[c], Round[10^6 c[[;;4]]]}"
+      )
+      .unwrap(),
+      "{101, {768262, 12903, 12184, 11506}}"
+    );
+  }
+
+  #[test]
+  fn series_machine_composition_low_order() {
+    assert_eq!(
+      interpret("Series[1/(1 + 0.5 Exp[x]), {x, 0, 3}]").unwrap(),
+      "SeriesData[x, 0, {0.6666666666666666, -0.2222222222222222, \
+       -0.037037037037037035, 0.012345679012345678}, 0, 4, 1]"
+    );
+    assert_eq!(
+      interpret("Series[Exp[0.5 x^2 + 0.25 Exp[x]], {x, 0, 2}]").unwrap(),
+      "SeriesData[x, 0, {1.2840254166877414, 0.32100635417193535, \
+       0.8426416797013303}, 0, 3, 1]"
+    );
+  }
+
   // Regression test: the Taylor-coefficient loop divided by k! computed with
   // a fixed-width i128 accumulator, which overflows once k reaches the mid
   // 30s (34! already exceeds i128::MAX). A high-order `Series` call used to
