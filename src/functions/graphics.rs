@@ -40976,6 +40976,17 @@ fn typesets_as_standard_formula(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } if is_relation_head(name) => {
       !args.is_empty() && args.iter().all(operand)
     }
+    // A held assignment (`HoldForm["d" = "1"/"p"]`) reads as written, its
+    // sides typeset in place like those of a relation; a string side shows
+    // as its text, so a quotient of strings still stacks.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Set" | "SetDelayed") && args.len() == 2 =>
+    {
+      args
+        .iter()
+        .all(|a| matches!(a, Expr::String(_)) || operand(a))
+        && args.iter().any(|a| !matches!(a, Expr::String(_)))
+    }
     Expr::FunctionCall { name, .. } => {
       !crate::evaluator::functions::is_builtin_symbol(name)
     }
