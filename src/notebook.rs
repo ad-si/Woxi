@@ -6269,31 +6269,9 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     return box_source_to_graphics_expr(first);
   }
 
-  for (box_head, prim_head) in [
-    ("PointBox", "Point"),
-    ("LineBox", "Line"),
-    ("DiskBox", "Disk"),
-    ("RectangleBox", "Rectangle"),
-    ("RasterBox", "Raster"),
-    ("PolygonBox", "Polygon"),
-    ("CircleBox", "Circle"),
-    ("ArrowBox", "Arrow"),
-    // The 3-D counterparts the FrontEnd writes inside a `Graphics3DBox`.
-    ("Point3DBox", "Point"),
-    ("Line3DBox", "Line"),
-    ("Polygon3DBox", "Polygon"),
-    ("Arrow3DBox", "Arrow"),
-    ("SphereBox", "Sphere"),
-    ("CylinderBox", "Cylinder"),
-    ("ConeBox", "Cone"),
-    ("CuboidBox", "Cuboid"),
-    ("TubeBox", "Tube"),
-    ("GraphicsComplexBox", "GraphicsComplex"),
-    ("GraphicsComplex3DBox", "GraphicsComplex"),
-    ("GraphicsGroupBox", "GraphicsGroup"),
-    ("GraphicsGroup3DBox", "GraphicsGroup"),
-    ("GeometricTransformationBox", "GeometricTransformation"),
-  ] {
+  for &(box_head, prim_head) in
+    crate::functions::graphics::GRAPHICS_BOX_PRIMITIVES
+  {
     if let Some(args) = box_call(box_head) {
       let converted: Vec<String> = args
         .iter()

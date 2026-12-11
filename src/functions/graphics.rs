@@ -4228,6 +4228,44 @@ fn filled_curve_segment_paths(
   Some(paths)
 }
 
+/// The box forms the FrontEnd writes for graphics primitives, with the
+/// primitive each one typesets. A `Graphics[…]` built from these (an
+/// appearance written as `Graphics[{LineBox[…], CircleBox[…]}]`) draws
+/// them like the primitives themselves.
+pub(crate) const GRAPHICS_BOX_PRIMITIVES: &[(&str, &str)] = &[
+  ("PointBox", "Point"),
+  ("LineBox", "Line"),
+  ("DiskBox", "Disk"),
+  ("RectangleBox", "Rectangle"),
+  ("RasterBox", "Raster"),
+  ("PolygonBox", "Polygon"),
+  ("CircleBox", "Circle"),
+  ("ArrowBox", "Arrow"),
+  // The 3-D counterparts the FrontEnd writes inside a `Graphics3DBox`.
+  ("Point3DBox", "Point"),
+  ("Line3DBox", "Line"),
+  ("Polygon3DBox", "Polygon"),
+  ("Arrow3DBox", "Arrow"),
+  ("SphereBox", "Sphere"),
+  ("CylinderBox", "Cylinder"),
+  ("ConeBox", "Cone"),
+  ("CuboidBox", "Cuboid"),
+  ("TubeBox", "Tube"),
+  ("GraphicsComplexBox", "GraphicsComplex"),
+  ("GraphicsComplex3DBox", "GraphicsComplex"),
+  ("GraphicsGroupBox", "GraphicsGroup"),
+  ("GraphicsGroup3DBox", "GraphicsGroup"),
+  ("GeometricTransformationBox", "GeometricTransformation"),
+];
+
+/// The primitive a graphics box head (`LineBox`, `CircleBox`, …) stands for.
+fn graphics_box_primitive(name: &str) -> Option<&'static str> {
+  GRAPHICS_BOX_PRIMITIVES
+    .iter()
+    .find(|(b, _)| *b == name)
+    .map(|(_, p)| *p)
+}
+
 fn collect_primitives(
   expr: &Expr,
   style: &mut StyleState,
@@ -4256,6 +4294,17 @@ fn collect_primitives(
       if let Some(released) = release_primitive_dynamics(name, args) =>
     {
       collect_primitives(&released, style, prims, errors);
+    }
+    // A primitive's box form (`LineBox[…]`, `CircleBox[…]`) draws as the
+    // primitive it typesets.
+    Expr::FunctionCall { name, args }
+      if let Some(prim) = graphics_box_primitive(name) =>
+    {
+      let as_primitive = Expr::FunctionCall {
+        name: prim.to_string(),
+        args: args.clone(),
+      };
+      collect_primitives(&as_primitive, style, prims, errors);
     }
     Expr::FunctionCall { name, args } => {
       match name.as_str() {
