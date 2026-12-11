@@ -80057,6 +80057,28 @@ mod popup_menu_in_layout_tests {
     assert!(!blank.contains(">0</text>"), "no choice is blank: {blank}");
   }
 
+  /// A chosen item that typesets as a fraction (`Pi/3`, `-5 Pi/6`,
+  /// `a/b`) shows stacked on the plate, not as the multi-line plain-text
+  /// layout with a dashed bar between numerator and denominator.
+  #[test]
+  fn popup_menu_typesets_a_fraction_choice() {
+    clear_state();
+    for (code, numerator) in [
+      ("Column[{\"q\", PopupMenu[Pi/3, {1, Pi/3}]}]", "π"),
+      ("Column[{\"q\", PopupMenu[-5 Pi/6, {1, -5 Pi/6}]}]", "π"),
+      ("Row[{\"q\", PopupMenu[Dynamic[a/b], {a/b, 2}]}]", "a"),
+    ] {
+      let svg = export_svg(code);
+      assert!(svg.contains("<rect"), "{code} draws a plate: {svg}");
+      assert!(svg.contains("<line"), "{code} draws a fraction bar: {svg}");
+      assert!(!svg.contains("--"), "{code} has no text bar: {svg}");
+      assert!(svg.contains(numerator), "{code} shows {numerator}: {svg}");
+    }
+    // An atomic choice keeps its plain text label.
+    let plain = export_svg("Column[{\"q\", PopupMenu[2, {1, 2}]}]");
+    assert!(plain.contains(">2</text>"), "{plain}");
+  }
+
   /// A grid row written `"\n" * {cell}` is the one-cell row `cell`; the
   /// newline string is invisible space, not text to print.
   #[test]
