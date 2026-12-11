@@ -7739,6 +7739,11 @@ accepted, but the picture is the same as without it.
   approximation of WL's raster), `AxesOrigin`, per-axis `Axes -> {x, y}` and
   `AxesStyle -> {x, y}`; `ColorFunction` only for a flat list; `PlotTheme`
   other than `"Business"`.
+  A horizontal chart (`BarOrigin -> Left`) shades its named element
+  functions across each bar's thickness, but splits the category axis
+  into equal bands that the bars fill: WL pads it, so a lone bar under
+  `AspectRatio -> 0.25` covers only about a fifth of the height. It also
+  leaves out WL's category ticks at the bar edges.
 - `PieChart`: `PlotTheme`, `ChartElementFunction` other than
   `"GlassSector"`; `SectorSpacing` only for the space between rings.
 - `PieChart` / `SectorChart` with `ChartElementDataFunction["GlassSector",

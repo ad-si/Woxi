@@ -33298,6 +33298,34 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains("stop-color=\"#0000FF\""), "{svg}");
     }
 
+    /// A horizontal bar chart (`BarOrigin -> Left`) honors the named
+    /// shading `ChartElementFunction`s too: each bar gets a gradient of its
+    /// color running across its thickness, from top to bottom.
+    #[test]
+    fn horizontal_bar_chart_glass_and_fading_rectangle_gradient() {
+      for name in ["GlassRectangle", "FadingRectangle"] {
+        let svg = export_svg(&format!(
+          "BarChart[{{3, 5}}, BarOrigin -> Left, \
+           ChartElementFunction -> \"{name}\", ChartStyle -> Blue]"
+        ));
+        assert_eq!(svg.matches("<linearGradient").count(), 2, "{name}: {svg}");
+        assert!(svg.contains("fill=\"url(#wxhbar1)\""), "{name}: {svg}");
+        assert!(
+          svg.contains("x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\""),
+          "{name}: {svg}"
+        );
+        assert!(svg.contains("stop-color=\"#"), "{name}: {svg}");
+        assert!(!svg.contains("fill=\"rgb(0,0,255)\""), "{name}: {svg}");
+      }
+      // The default element keeps the flat fill.
+      let svg = export_svg(
+        "BarChart[{3, 5}, BarOrigin -> Left, ChartStyle -> Blue, \
+         ChartElementFunction -> \"Rectangle\"]",
+      );
+      assert!(!svg.contains("<linearGradient"), "{svg}");
+      assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+    }
+
     /// A `Histogram` honors the named shading `ChartElementFunction`s of a
     /// bar chart: every bin is filled with a gradient of its color.
     #[test]

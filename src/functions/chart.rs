@@ -4792,19 +4792,21 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if opts.bar_origin_left {
+    let look = bar_chart_look(args);
     let svg = crate::functions::plot::generate_horizontal_bar_svg(
       &groups,
       crate::functions::plot::HorizontalBarLayout {
         layout: opts.layout,
-        spacing: bar_chart_look(args).bar_spacing,
+        spacing: look.bar_spacing,
         label_position: opts.chart_label_position,
         labels_per_bar: !opts.chart_labels_group_level,
-        axes: bar_chart_look(args).axes,
+        axes: look.axes,
         fixed_height: opts.fixed_height,
         value_label_side: horizontal_value_label_side(
           opts.labeling_function.as_ref(),
           &groups,
         ),
+        element: look.element,
       },
       opts.svg_width,
       opts.svg_height,
@@ -4824,7 +4826,7 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       opts.plot_range_x.or(opts.plot_range_y),
       &bar_labels,
       opts.aspect_ratio,
-      bar_chart_look(args).label_style,
+      look.label_style,
       &opts.grid_x_lines,
       opts.grid_lines_in_front,
     );

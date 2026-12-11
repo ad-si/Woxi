@@ -13450,6 +13450,9 @@ pub(crate) struct HorizontalBarLayout {
   /// `ImageSize -> {w, h}` fixes the picture's height, so an
   /// `AspectRatio` shapes the plotting area inside that box instead.
   pub fixed_height: bool,
+  /// `ChartElementFunction -> "FadingRectangle"` / `"GlassRectangle"`:
+  /// the shading runs across each bar's thickness, top to bottom.
+  pub element: BarElement,
 }
 
 /// Where a horizontal bar's `LabelingFunction` label sits: just past the
@@ -13742,6 +13745,7 @@ pub(crate) fn generate_horizontal_bar_svg(
       band_top + (rect.x1 - g) * band_h,
     )
   };
+  let mut gradients: Vec<String> = Vec::new();
   for rect in &rects {
     let (gi, bi) = (rect.group, rect.index);
     let (r, g, b) = if !chart_style.is_empty() {
@@ -13778,14 +13782,29 @@ pub(crate) fn generate_horizontal_bar_svg(
     };
     let val = groups[gi][bi];
     let tooltip = crate::functions::chart::format_chart_value(val);
+    let fill = if bar_layout.element == BarElement::Rectangle {
+      format!("rgb({r},{g},{b})")
+    } else {
+      let id = format!("wxhbar{}", gradients.len());
+      gradients.push(bar_element_gradient(
+        &id,
+        bar_layout.element,
+        (r, g, b),
+        true,
+      ));
+      format!("url(#{id})")
+    };
     svg.push_str(&format!(
         "<rect x=\"{rx:.2}\" y=\"{y0:.2}\" width=\"{rwid:.2}\" height=\"{sub_h:.2}\" \
-         fill=\"rgb({r},{g},{b})\" stroke=\"{edge}\" stroke-opacity=\"0.66\" \
+         fill=\"{fill}\" stroke=\"{edge}\" stroke-opacity=\"0.66\" \
          stroke-width=\"{:.2}\"><title>{tooltip}</title></rect>\n",
         0.75 * sf
       ));
   }
 
+  if !gradients.is_empty() {
+    svg.push_str(&format!("<defs>\n{}</defs>\n", gradients.concat()));
+  }
   if grid_in_front {
     svg.push_str(&grid_svg);
   }
@@ -16570,37 +16589,12 @@ pub(crate) fn restyle_bar_rects(
         ((rgb >> 8) & 0xFF) as f64,
         (rgb & 0xFF) as f64,
       );
-      // Blend the color toward white (t > 0) or black (t < 0).
-      let tint = |t: f64| {
-        let ch = |v: f64| {
-          if t >= 0.0 {
-            v + (255.0 - v) * t
-          } else {
-            v * (1.0 + t)
-          }
-          .round() as u8
-        };
-        format!("#{:02X}{:02X}{:02X}", ch(c.0), ch(c.1), ch(c.2))
-      };
-      let stops: Vec<(f64, String)> = match element {
-        BarElement::FadingRectangle => vec![(0.0, tint(0.0)), (1.0, tint(0.7))],
-        _ => vec![
-          (0.0, tint(0.2)),
-          (0.08, tint(0.85)),
-          (0.22, tint(-0.15)),
-          (0.6, tint(0.35)),
-          (0.85, tint(0.2)),
-          (1.0, tint(-0.25)),
-        ],
-      };
-      defs.push_str(&format!(
-        "<linearGradient id=\"wxbar{idx}\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">"
+      defs.push_str(&bar_element_gradient(
+        &format!("wxbar{idx}"),
+        element,
+        (c.0 as u8, c.1 as u8, c.2 as u8),
+        false,
       ));
-      for (off, col) in stops {
-        defs
-          .push_str(&format!("<stop offset=\"{off}\" stop-color=\"{col}\"/>"));
-      }
-      defs.push_str("</linearGradient>\n");
       tag.replace_range(fs..fs + 14, &format!("fill=\"url(#wxbar{idx})\""));
       idx += 1;
     }
@@ -16614,6 +16608,51 @@ pub(crate) fn restyle_bar_rects(
     out.insert_str(open + end + 1, &format!("\n<defs>\n{defs}</defs>"));
   }
   *buf = out;
+}
+
+/// The `<linearGradient>` that shades a bar drawn by a named
+/// `ChartElementFunction` (`element`) in the bar's color `rgb`, with the id
+/// `id`. The shading runs across the bar's thickness: left to right on a
+/// vertical bar, top to bottom on a horizontal (`across_height`) one.
+pub(crate) fn bar_element_gradient(
+  id: &str,
+  element: BarElement,
+  (r, g, b): (u8, u8, u8),
+  across_height: bool,
+) -> String {
+  // Blend the color toward white (t > 0) or black (t < 0).
+  let tint = |t: f64| {
+    let ch = |v: u8| {
+      let v = v as f64;
+      if t >= 0.0 {
+        v + (255.0 - v) * t
+      } else {
+        v * (1.0 + t)
+      }
+      .round() as u8
+    };
+    format!("#{:02X}{:02X}{:02X}", ch(r), ch(g), ch(b))
+  };
+  let stops: Vec<(f64, String)> = match element {
+    BarElement::FadingRectangle => vec![(0.0, tint(0.0)), (1.0, tint(0.7))],
+    _ => vec![
+      (0.0, tint(0.2)),
+      (0.08, tint(0.85)),
+      (0.22, tint(-0.15)),
+      (0.6, tint(0.35)),
+      (0.85, tint(0.2)),
+      (1.0, tint(-0.25)),
+    ],
+  };
+  let (x2, y2) = if across_height { (0, 1) } else { (1, 0) };
+  let mut out = format!(
+    "<linearGradient id=\"{id}\" x1=\"0\" y1=\"0\" x2=\"{x2}\" y2=\"{y2}\">"
+  );
+  for (off, col) in stops {
+    out.push_str(&format!("<stop offset=\"{off}\" stop-color=\"{col}\"/>"));
+  }
+  out.push_str("</linearGradient>\n");
+  out
 }
 
 /// Format a numeric value for tooltip display.
