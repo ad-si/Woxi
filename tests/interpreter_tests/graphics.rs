@@ -6315,6 +6315,27 @@ mod graphics {
       );
     }
 
+    /// A framed `Column` title whose lines lead with a line-sample
+    /// `Graphics` is drawn as one picture in the graphic's text face and
+    /// title color, not in the notebook's monospaced output font.
+    #[test]
+    fn plot_label_framed_column_with_line_samples_uses_text_face() {
+      for label in [
+        "Framed[Column[{Style[\"estimate\", Bold], Row[{Graphics[{Red, \
+         Line[{{0, 0}, {10, 0}}]}, ImageSize -> {25, 5}], \"mesh: \", 7.5}]}]]",
+        "Column[{\"estimate\", Row[{Graphics[{Red, Line[{{0, 0}, \
+         {10, 0}}]}, ImageSize -> {25, 5}], \"mesh: \", 7.5}]}]",
+      ] {
+        let svg = export_svg(&format!(
+          "ListLinePlot[{{1, 2, 3}}, Frame -> True, PlotLabel -> {label}]"
+        ));
+        assert!(svg.contains(">estimate<"), "{label}: {svg}");
+        assert!(svg.contains(">7.5<"), "{label}: {svg}");
+        assert!(!svg.contains("Hyperlegible Mono"), "{label}: {svg}");
+        assert!(!svg.contains("fill=\"black\""), "{label}: {svg}");
+      }
+    }
+
     /// A label holding a `Piecewise` — alone, in a `Row` under
     /// `TraditionalForm`, or as a line of a plot's `Column` title — sets
     /// its cases as a grid behind a stretched brace, in the text face,
@@ -86650,6 +86671,29 @@ mod ranges_and_ticks {
       )
       .unwrap(),
       "{{0., 2.}, {0., 7.}}"
+    );
+  }
+
+  #[test]
+  fn list_plot_all_x_range_is_not_lowered_below_zero() {
+    // Data starting a rounding error above 0 spans from 0, like data
+    // starting at 0, instead of being lowered past it by 1/48 of its span.
+    assert_eq!(
+      interpret(
+        "PlotRange[ListLinePlot[{{5.551115123125783*^-17, 1.}, {0.5, 2.}}, \
+         PlotRange -> All]][[1]]"
+      )
+      .unwrap(),
+      "{0., 0.5}"
+    );
+    // So a framed plot draws no y-axis hairline along its left edge.
+    let svg = export_svg(
+      "ListLinePlot[{{5.551115123125783*^-17, 1.}, {0.25, 1.5}, {0.5, 2.}}, \
+       Frame -> True, PlotRange -> All]",
+    );
+    assert!(
+      !svg.contains("stroke=\"#666666\" stroke-width=\"2\""),
+      "{svg}"
     );
   }
 
