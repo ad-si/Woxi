@@ -11014,6 +11014,57 @@ mod plot3d {
     ))
   }
 
+  // `Exclusions -> Automatic` (the default) cuts a surface open where its
+  // values jump across a branch cut, as Wolfram does: `Im[Log[z]]` and the
+  // Bessel functions of the second kind drop by 2 Pi (or 2 I J) across the
+  // negative real axis. A surface that is continuous across the line
+  // where the branch-cut field flips is drawn whole.
+  fn plot3d_exclusion_svgs(body: &str, setup: &str) -> (String, String) {
+    clear_state();
+    let svg = |opts: &str| {
+      export_svg(&format!(
+        "{setup}Plot3D[{body}, {{x, -2, 2}}, {{y, -2, 2}}{opts}]"
+      ))
+    };
+    (svg(""), svg(", Exclusions -> None"))
+  }
+
+  #[test]
+  fn plot3d_cuts_the_surface_open_along_a_branch_cut() {
+    for (body, setup) in [
+      ("Im[Log[x + I y]]", ""),
+      ("Arg[x + I y]", ""),
+      ("Im[Sqrt[x + I y]]", ""),
+      ("Re[ArcTan[x + I y]]", ""),
+      ("Im[BesselY[0, x + I y]]", ""),
+      // A function named through a variable, as a `Manipulate` passes it.
+      ("Im[f[2, x + I y]]", "f = BesselK; "),
+    ] {
+      let (automatic, none) = plot3d_exclusion_svgs(body, setup);
+      assert_ne!(automatic, none, "{body} should be cut open");
+      // Each side of the cut gets its own pieces and outline.
+      assert!(
+        automatic.matches("<polygon").count()
+          + automatic.matches("<path").count()
+          > none.matches("<polygon").count() + none.matches("<path").count(),
+        "{body}"
+      );
+    }
+  }
+
+  #[test]
+  fn plot3d_keeps_a_surface_whole_where_it_is_continuous() {
+    for body in [
+      "Re[Sqrt[x + I y]]",
+      "Abs[Log[x + I y]]",
+      "Im[BesselJ[1, x + I y]]",
+      "Re[Log[x + I y]]",
+    ] {
+      let (automatic, none) = plot3d_exclusion_svgs(body, "");
+      assert_eq!(automatic, none, "{body} should stay whole");
+    }
+  }
+
   #[test]
   fn plot3d_view_point_turns_the_standalone_surface() {
     let default_view = plot3d_svg("");

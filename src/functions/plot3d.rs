@@ -3874,6 +3874,155 @@ fn parse_dependent_iterator(
 ///
 /// `grid_n` is the grid resolution, `z_lo`/`z_range` define the z mapping,
 /// and `nz` converts a clamped z value to normalized coordinates.
+/// The fields whose sign flips across a branch cut of a function in the
+/// surface `body` of `Plot3D`: `Im[a]` for a function cut along the real
+/// axis (`Log`, `Sqrt`, `Power` with a non-integer exponent, `BesselY`,
+/// `ArcSin`, …) and `Re[a]` for one cut along the imaginary axis
+/// (`ArcTan`, `ArcSinh`, `ArcCot`), for each argument `a` that varies
+/// over the plot domain. Where such a field flips, `Exclusions ->
+/// Automatic` cuts the surface open if its values jump there. The body
+/// is worked out with the plot variables symbolic first, so a function
+/// named through a variable (`f[x + I y]` with `f = Log`) is found too.
+fn surface_branch_cut_fields(body: &Expr, xvar: &str, yvar: &str) -> Vec<Expr> {
+  use crate::functions::plot::{eval_body_vars_symbolic, expr_mentions_var};
+  let varies =
+    |e: &Expr| expr_mentions_var(e, xvar) || expr_mentions_var(e, yvar);
+  fn walk(
+    e: &Expr,
+    varies: &dyn Fn(&Expr) -> bool,
+    out: &mut Vec<(String, Expr)>,
+  ) {
+    let mut push = |part: &str, arg: &Expr| {
+      if varies(arg) {
+        let field = call(part, vec![arg.clone()]);
+        let key = crate::syntax::expr_to_string(&field);
+        if !out.iter().any(|(k, _)| *k == key) {
+          out.push((key, field));
+        }
+      }
+    };
+    if let Expr::FunctionCall { name, args } = e {
+      match (name.as_str(), args.as_slice()) {
+        (
+          "Log" | "Sqrt" | "Arg" | "ArcSin" | "ArcCos" | "ArcCosh" | "ArcTanh"
+          | "ArcCoth" | "ArcSec" | "ArcCsc" | "LogGamma" | "ProductLog"
+          | "ExpIntegralEi" | "LogIntegral",
+          [a],
+        ) => push("Im", a),
+        ("Log", [b, a]) => {
+          push("Im", b);
+          push("Im", a);
+        }
+        ("ArcTan" | "ArcSinh" | "ArcCot", [a]) => push("Re", a),
+        ("Power", [base, exponent])
+          if !matches!(exponent, Expr::Integer(_)) =>
+        {
+          push("Im", base);
+        }
+        (
+          "BesselJ" | "BesselY" | "BesselI" | "BesselK" | "HankelH1"
+          | "HankelH2" | "PolyLog" | "ExpIntegralE" | "Gamma",
+          [_, a],
+        ) => push("Im", a),
+        _ => {}
+      }
+    }
+    if let Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } = e
+      && !matches!(right.as_ref(), Expr::Integer(_))
+    {
+      push("Im", left);
+    }
+    for child in crate::syntax::expr_children(e) {
+      walk(child, varies, out);
+    }
+  }
+  let evaluated = eval_body_vars_symbolic(body, &[xvar, yvar]);
+  let mut out = Vec::new();
+  walk(&evaluated, &varies, &mut out);
+  out.into_iter().map(|(_, field)| field).collect()
+}
+
+/// Where the surface of a `Plot3D` jumps across a branch cut (`Exclusions
+/// -> Automatic`): the side of each branch-cut field a point lies on, and
+/// whether the surface's values jump where such a field flips between two
+/// points. A field that flips where the function is continuous (the
+/// positive real axis for `Log`, or anywhere for `BesselJ` of an integer
+/// order) leaves the surface whole.
+struct SurfaceJumps<'a> {
+  fields: Vec<crate::functions::plot::PlotBody2<'a>>,
+  body: crate::functions::plot::PlotBody2<'a>,
+  /// The smallest difference between the values on the two sides of a
+  /// flip that counts as a jump.
+  tolerance: f64,
+}
+
+impl<'a> SurfaceJumps<'a> {
+  fn new(
+    fields: &'a [Expr],
+    body: &'a Expr,
+    xvar: &'a str,
+    yvar: &'a str,
+    tolerance: f64,
+  ) -> Self {
+    use crate::functions::plot::PlotBody2;
+    SurfaceJumps {
+      fields: fields
+        .iter()
+        .take(64)
+        .map(|f| PlotBody2::new(f, xvar, yvar))
+        .collect(),
+      body: PlotBody2::new(body, xvar, yvar),
+      tolerance,
+    }
+  }
+
+  /// One bit per field that is non-negative at `(x, y)`; a point on the
+  /// cut itself counts to the side the function takes its value from
+  /// there (the upper one for `Log`).
+  fn side(&self, x: f64, y: f64) -> u64 {
+    self
+      .fields
+      .iter()
+      .enumerate()
+      .filter(|(_, f)| f.at(x, y).is_some_and(|v| v >= 0.0))
+      .fold(0, |code, (k, _)| code | (1 << k))
+  }
+
+  /// Whether the surface jumps between the domain points `p` and `q`: some
+  /// field flips between them, and bisecting toward the flip leaves the
+  /// values on its two sides apart.
+  fn jumps_between(&self, p: (f64, f64), q: (f64, f64)) -> bool {
+    self.fields.iter().any(|field| {
+      let sign = |(x, y): (f64, f64)| field.at(x, y).map(|v| v >= 0.0);
+      let (Some(sp), Some(sq)) = (sign(p), sign(q)) else {
+        return false;
+      };
+      if sp == sq {
+        return false;
+      }
+      let (mut lo, mut hi) = (p, q);
+      for _ in 0..40 {
+        let mid = (f64::midpoint(lo.0, hi.0), f64::midpoint(lo.1, hi.1));
+        match sign(mid) {
+          Some(s) if s == sp => lo = mid,
+          Some(_) => hi = mid,
+          None => return false,
+        }
+      }
+      match (self.body.at(lo.0, lo.1), self.body.at(hi.0, hi.1)) {
+        (Some(a), Some(b)) if a.is_finite() && b.is_finite() => {
+          (a - b).abs() > self.tolerance
+        }
+        _ => false,
+      }
+    })
+  }
+}
+
 fn generate_mesh_lines(
   grid: &[Vec<f64>],
   grid_n: usize,
@@ -3882,6 +4031,9 @@ fn generate_mesh_lines(
   // The grid point `(i, j)` at height `z`, in the normalized box (the
   // height clamped to the plotted range).
   at: &dyn Fn(usize, usize, f64) -> Point3D,
+  // Whether the surface runs on between two neighboring grid points
+  // (it does not across a jump that `Exclusions` cuts it open at).
+  joined: &dyn Fn((usize, usize), (usize, usize)) -> bool,
 ) -> Vec<MeshLine> {
   let step = match mesh_mode {
     MeshMode::Default => MESH_STEP,
@@ -3897,7 +4049,7 @@ fn generate_mesh_lines(
     for i in 0..grid_n {
       let z0 = grid[i][j];
       let z1 = grid[i + 1][j];
-      if z0.is_finite() && z1.is_finite() {
+      if z0.is_finite() && z1.is_finite() && joined((i, j), (i + 1, j)) {
         lines.push(mesh_segment(at(i, j, z0), at(i + 1, j, z1), camera));
       }
     }
@@ -3908,7 +4060,7 @@ fn generate_mesh_lines(
     for j in 0..grid_n {
       let z0 = grid[i][j];
       let z1 = grid[i][j + 1];
-      if z0.is_finite() && z1.is_finite() {
+      if z0.is_finite() && z1.is_finite() && joined((i, j), (i, j + 1)) {
         lines.push(mesh_segment(at(i, j, z0), at(i, j + 1, z1), camera));
       }
     }
@@ -4885,6 +5037,23 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     call("Graphics3D", structure_args)
   };
 
+  // The branch-cut fields of each surface that `Exclusions -> Automatic`
+  // cuts it open along (`None` without any), and how far apart the values
+  // on the two sides of a cut have to be to count as a jump.
+  let all_jump_fields: Vec<Option<Vec<Expr>>> =
+    if crate::functions::plot::automatic_exclusions_enabled(&args[3..]) {
+      bodies
+        .iter()
+        .map(|body| {
+          Some(surface_branch_cut_fields(body, &xvar, &yvar))
+            .filter(|fields| !fields.is_empty())
+        })
+        .collect()
+    } else {
+      vec![None; bodies.len()]
+    };
+  let jump_tolerance = 1e-4 * (sampled_z_max - sampled_z_min).max(1e-8);
+
   let nx = |x: f64| -> f64 { box_coord(0, x) };
   let ny = |y: f64| -> f64 { box_coord(1, y) };
   let nz = |z: f64| -> f64 { box_coord(2, z.clamp(z_lo, z_hi)) };
@@ -4935,6 +5104,26 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|i| (0..=grid_n).map(|j| vertex(i, j).is_some()).collect())
         .collect(),
     };
+    // `Exclusions -> Automatic`: the surface is cut open along a branch
+    // cut it jumps across, each side ending at the cut.
+    let jumps = all_jump_fields[surface_idx].as_ref().map(|fields| {
+      SurfaceJumps::new(
+        fields,
+        bodies[surface_idx],
+        &xvar,
+        &yvar,
+        jump_tolerance,
+      )
+    });
+    let sides: Option<Vec<Vec<u64>>> = jumps.as_ref().map(|jumps| {
+      (0..=grid_n)
+        .map(|i| {
+          (0..=grid_n)
+            .map(|j| jumps.side(grid_x(i), grid_y(j)))
+            .collect()
+        })
+        .collect()
+    });
     // Mesh function values at the grid vertices.
     let mesh_values: Vec<Vec<Vec<f64>>> = mesh_fns
       .iter()
@@ -5077,129 +5266,200 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // the triangle is cut where the surface stops being defined,
           // just as it is cut along a `RegionFunction`'s edge.
           let tri = corners.map(|(a, b)| [grid_x(a), grid_y(b), grid[a][b]]);
-          let ins = corners.map(|(a, b)| mask[a][b]);
-          // The parts of the triangle inside the vertical range, with the
-          // mesh function values at their corners. A triangle reaching
-          // past the range is cut at the box face, and the part beyond is
-          // drawn flat on the face in the `ClippingStyle`.
-          let mut meshed: Vec<([[f64; 3]; 3], bool)> = Vec::new();
-          let whole = ins.iter().all(|b| *b);
-          let pieces: Vec<[[f64; 3]; 3]> = if whole {
-            vec![tri]
-          } else if ins.iter().any(|b| *b) {
-            // Cut along the region's edge, refining the cells it crosses
-            // first so a surface that turns steep there (like a square
-            // root near where its radicand vanishes) keeps a smooth rim.
-            let mut pieces = Vec::new();
-            let mut cuts = Vec::new();
-            refine_clipped_triangle(
-              tri,
-              ins,
-              REGION_EDGE_RECURSION,
-              &surface_at,
-              &inside,
-              &mut pieces,
-              &mut cuts,
-            );
-            // No outline where the edge lies in a part cut off by the
-            // vertical range (around a pole, say).
-            for cut in cuts {
-              if cut.iter().any(|p| (cut_lo..=cut_hi).contains(&p[2])) {
-                boundary_segments.push(cut);
-              }
-            }
-            pieces
-          } else {
-            Vec::new()
-          };
-          for piece in pieces {
-            if piece.iter().all(|p| (cut_lo..=cut_hi).contains(&p[2])) {
-              push_triangle(piece, &mut all_triangles, &mut facets);
-              if whole {
-                meshed.push((piece, false));
-              }
-              continue;
-            }
-            let kept = clip_polygon_at_height(
-              &clip_polygon_at_height(&piece, cut_hi, true),
-              cut_lo,
-              false,
-            );
-            for part in fan_triangles(&kept) {
-              push_triangle(part, &mut all_triangles, &mut facets);
-              if whole {
-                meshed.push((part, true));
-              }
-            }
-            for (face, below) in [(cut_hi, false), (cut_lo, true)] {
-              if matches!(clipping_cap, ClippingCap::Open) {
-                break;
-              }
-              let beyond = clip_polygon_at_height(&piece, face, below);
-              for part in fan_triangles(&beyond) {
-                let [v0, v1, v2] = part.map(|p| to_box([p[0], p[1], face]));
-                let (color, opacity) = match &clipping_cap {
-                  ClippingCap::Styled(style) => shade_facet(
-                    SurfaceDefault::Theme(surface_idx),
-                    None,
-                    Some(style.as_ref()),
-                    triangle_normal(v0, v1, v2),
-                    tri_center(v0, v1, v2),
-                    &scene,
-                  ),
-                  _ => ((204, 204, 204), 1.0),
-                };
-                all_triangles.push(Triangle {
-                  boundary: [true; 3],
-                  edge_color: None,
-                  edge_opacity: 1.0,
-                  edge_width: None,
-                  edge_dashing: None,
-                  projected: [v0, v1, v2].map(|v| project(v, &camera)),
-                  depth: depth(tri_center(v0, v1, v2), &camera),
-                  color,
-                  opacity,
-                  texture: None,
-                  vertex_colors: None,
-                });
-              }
-            }
-          }
-          // Mesh contours through this triangle (marching triangles).
-          if !explicit_mesh || mesh_mode == MeshMode::None {
-            meshed.clear();
-          }
-          for (tri, cut) in meshed {
-            for (k, lv) in levels.iter().enumerate() {
-              // A whole grid triangle has its values sampled already; a
-              // piece cut from one is evaluated at its own corners.
-              let vals = if cut {
-                tri.map(|p| mesh_fns[k].eval(p))
+          // A triangle the surface jumps across (`Exclusions`) is drawn
+          // once for each side of the jump, clipped to that side as along
+          // a `RegionFunction`'s edge, so each side ends at the cut.
+          let passes: Vec<Option<u64>> = match (&jumps, &sides) {
+            (Some(jumps), Some(sides)) => {
+              let codes = corners.map(|(a, b)| sides[a][b]);
+              let split = (0..3).any(|e| {
+                let (p, q) = (corners[e], corners[(e + 1) % 3]);
+                codes[e] != codes[(e + 1) % 3]
+                  && jumps.jumps_between(
+                    (grid_x(p.0), grid_y(p.1)),
+                    (grid_x(q.0), grid_y(q.1)),
+                  )
+              });
+              if split {
+                let mut distinct = codes.to_vec();
+                distinct.sort_unstable();
+                distinct.dedup();
+                distinct.into_iter().map(Some).collect()
               } else {
-                corners.map(|(a, b)| mesh_values[k][a][b])
-              };
-              if vals.iter().any(|v| !v.is_finite()) {
+                vec![None]
+              }
+            }
+            _ => vec![None],
+          };
+          for pass in passes {
+            let on_side = |p: &[f64; 3]| match (pass, &jumps) {
+              (Some(code), Some(jumps)) => jumps.side(p[0], p[1]) == code,
+              _ => true,
+            };
+            let inside = |p: &[f64; 3]| inside(p) && on_side(p);
+            let ins = corners.map(|(a, b)| {
+              mask[a][b]
+                && pass.is_none_or(|code| {
+                  sides.as_ref().is_some_and(|s| s[a][b] == code)
+                })
+            });
+            // The parts of the triangle inside the vertical range, with the
+            // mesh function values at their corners. A triangle reaching
+            // past the range is cut at the box face, and the part beyond is
+            // drawn flat on the face in the `ClippingStyle`.
+            let mut meshed: Vec<([[f64; 3]; 3], bool)> = Vec::new();
+            let whole = ins.iter().all(|b| *b);
+            let pieces: Vec<[[f64; 3]; 3]> = if whole {
+              vec![tri]
+            } else if ins.iter().any(|b| *b) {
+              // Cut along the region's edge, refining the cells it crosses
+              // first so a surface that turns steep there (like a square
+              // root near where its radicand vanishes) keeps a smooth rim.
+              let mut pieces = Vec::new();
+              let mut cuts = Vec::new();
+              match (pass, &jumps) {
+                // A jump is located on its branch-cut fields alone, which
+                // are cheap to sample, and the surface is evaluated only
+                // where its side ends.
+                (Some(code), Some(jumps))
+                  if region_test.is_none()
+                    && corners.iter().all(|&(a, b)| mask[a][b]) =>
+                {
+                  let (poly, cut) =
+                    clip_triangle_with(tri, ins, &mut |a, b| {
+                      let (mut lo, mut hi) = ((a[0], a[1]), (b[0], b[1]));
+                      for _ in 0..40 {
+                        let mid = (
+                          f64::midpoint(lo.0, hi.0),
+                          f64::midpoint(lo.1, hi.1),
+                        );
+                        if jumps.side(mid.0, mid.1) == code {
+                          lo = mid;
+                        } else {
+                          hi = mid;
+                        }
+                      }
+                      surface_at(lo.0, lo.1).unwrap_or(a)
+                    });
+                  if cut.len() == 2 {
+                    cuts.push([cut[0], cut[1]]);
+                  }
+                  pieces.extend(fan_triangles(&poly));
+                }
+                _ => refine_clipped_triangle(
+                  tri,
+                  ins,
+                  REGION_EDGE_RECURSION,
+                  &surface_at,
+                  &inside,
+                  &mut pieces,
+                  &mut cuts,
+                ),
+              }
+              // No outline where the edge lies in a part cut off by the
+              // vertical range (around a pole, say).
+              for cut in cuts {
+                if cut.iter().any(|p| (cut_lo..=cut_hi).contains(&p[2])) {
+                  boundary_segments.push(cut);
+                }
+              }
+              pieces
+            } else {
+              Vec::new()
+            };
+            for piece in pieces {
+              if piece.iter().all(|p| (cut_lo..=cut_hi).contains(&p[2])) {
+                push_triangle(piece, &mut all_triangles, &mut facets);
+                if whole {
+                  meshed.push((piece, false));
+                }
                 continue;
               }
-              for &(level, level_style) in lv {
-                let above = vals.map(|v| v >= level);
-                let mut ends: Vec<[f64; 3]> = Vec::new();
-                for e in 0..3 {
-                  let (a, b) = (e, (e + 1) % 3);
-                  if above[a] != above[b] {
-                    let t = (level - vals[a]) / (vals[b] - vals[a]);
-                    ends.push(
-                      [0, 1, 2]
-                        .map(|d| tri[a][d] + t * (tri[b][d] - tri[a][d])),
-                    );
-                  }
+              let kept = clip_polygon_at_height(
+                &clip_polygon_at_height(&piece, cut_hi, true),
+                cut_lo,
+                false,
+              );
+              for part in fan_triangles(&kept) {
+                push_triangle(part, &mut all_triangles, &mut facets);
+                if whole {
+                  meshed.push((part, true));
                 }
-                if ends.len() == 2 {
-                  let len = ((ends[0][0] - ends[1][0]).powi(2)
-                    + (ends[0][1] - ends[1][1]).powi(2))
-                  .sqrt();
-                  if len > 0.0 {
-                    contour_segments.push(([ends[0], ends[1]], level_style, k));
+              }
+              for (face, below) in [(cut_hi, false), (cut_lo, true)] {
+                if matches!(clipping_cap, ClippingCap::Open) {
+                  break;
+                }
+                let beyond = clip_polygon_at_height(&piece, face, below);
+                for part in fan_triangles(&beyond) {
+                  let [v0, v1, v2] = part.map(|p| to_box([p[0], p[1], face]));
+                  let (color, opacity) = match &clipping_cap {
+                    ClippingCap::Styled(style) => shade_facet(
+                      SurfaceDefault::Theme(surface_idx),
+                      None,
+                      Some(style.as_ref()),
+                      triangle_normal(v0, v1, v2),
+                      tri_center(v0, v1, v2),
+                      &scene,
+                    ),
+                    _ => ((204, 204, 204), 1.0),
+                  };
+                  all_triangles.push(Triangle {
+                    boundary: [true; 3],
+                    edge_color: None,
+                    edge_opacity: 1.0,
+                    edge_width: None,
+                    edge_dashing: None,
+                    projected: [v0, v1, v2].map(|v| project(v, &camera)),
+                    depth: depth(tri_center(v0, v1, v2), &camera),
+                    color,
+                    opacity,
+                    texture: None,
+                    vertex_colors: None,
+                  });
+                }
+              }
+            }
+            // Mesh contours through this triangle (marching triangles).
+            if !explicit_mesh || mesh_mode == MeshMode::None {
+              meshed.clear();
+            }
+            for (tri, cut) in meshed {
+              for (k, lv) in levels.iter().enumerate() {
+                // A whole grid triangle has its values sampled already; a
+                // piece cut from one is evaluated at its own corners.
+                let vals = if cut {
+                  tri.map(|p| mesh_fns[k].eval(p))
+                } else {
+                  corners.map(|(a, b)| mesh_values[k][a][b])
+                };
+                if vals.iter().any(|v| !v.is_finite()) {
+                  continue;
+                }
+                for &(level, level_style) in lv {
+                  let above = vals.map(|v| v >= level);
+                  let mut ends: Vec<[f64; 3]> = Vec::new();
+                  for e in 0..3 {
+                    let (a, b) = (e, (e + 1) % 3);
+                    if above[a] != above[b] {
+                      let t = (level - vals[a]) / (vals[b] - vals[a]);
+                      ends.push(
+                        [0, 1, 2]
+                          .map(|d| tri[a][d] + t * (tri[b][d] - tri[a][d])),
+                      );
+                    }
+                  }
+                  if ends.len() == 2 {
+                    let len = ((ends[0][0] - ends[1][0]).powi(2)
+                      + (ends[0][1] - ends[1][1]).powi(2))
+                    .sqrt();
+                    if len > 0.0 {
+                      contour_segments.push((
+                        [ends[0], ends[1]],
+                        level_style,
+                        k,
+                      ));
+                    }
                   }
                 }
               }
@@ -5362,10 +5622,66 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         None => grid,
       };
-      let mut lines =
-        generate_mesh_lines(grid, grid_n, mesh_mode, &camera, &|i, j, z| {
-          to_box([grid_x(i), grid_y(j), z])
-        });
+      // A mesh line crossing a jump that `Exclusions` cuts the surface
+      // open at runs on to the cut from both sides instead.
+      let jumps = all_jump_fields[surface_idx].as_ref().map(|fields| {
+        SurfaceJumps::new(
+          fields,
+          bodies[surface_idx],
+          &xvar,
+          &yvar,
+          jump_tolerance,
+        )
+      });
+      let broken: std::cell::RefCell<Vec<((usize, usize), (usize, usize))>> =
+        std::cell::RefCell::default();
+      let joined = |a: (usize, usize), b: (usize, usize)| {
+        let Some(jumps) = &jumps else {
+          return true;
+        };
+        let (pa, pb) = ((grid_x(a.0), grid_y(a.1)), (grid_x(b.0), grid_y(b.1)));
+        jumps.side(pa.0, pa.1) == jumps.side(pb.0, pb.1)
+          || !jumps.jumps_between(pa, pb)
+      };
+      let mut lines = generate_mesh_lines(
+        grid,
+        grid_n,
+        mesh_mode,
+        &camera,
+        &|i, j, z| to_box([grid_x(i), grid_y(j), z]),
+        &|a, b| {
+          let keep = joined(a, b);
+          if !keep {
+            broken.borrow_mut().push((a, b));
+          }
+          keep
+        },
+      );
+      if let Some(jumps) = &jumps {
+        let raw = &grids[surface_idx];
+        for (a, b) in broken.into_inner() {
+          for (from, to) in [(a, b), (b, a)] {
+            let start = [grid_x(from.0), grid_y(from.1), raw[from.0][from.1]];
+            if !start[2].is_finite() {
+              continue;
+            }
+            let code = jumps.side(start[0], start[1]);
+            let end = bisect_region_edge(
+              start,
+              [grid_x(to.0), grid_y(to.1), raw[to.0][to.1]],
+              &|x, y| {
+                jumps
+                  .body
+                  .at(x, y)
+                  .filter(|z| z.is_finite())
+                  .map(|z| [x, y, z])
+              },
+              &|p| jumps.side(p[0], p[1]) == code,
+            );
+            lines.push(mesh_segment(to_box(start), to_box(end), &camera));
+          }
+        }
+      }
       // A mesh line leaving the `RegionFunction`'s region runs on to the
       // region's edge, where the surface was cut, instead of stopping at
       // the last sample inside it.
