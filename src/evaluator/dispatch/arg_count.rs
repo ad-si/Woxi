@@ -2620,6 +2620,15 @@ pub fn check_arg_count(
     );
     return Some(Ok(unevaluated(name, args)));
   }
+  // `Compile` builds Woxi's own `CompiledFunction[argspecs, body]` (plus an
+  // optional `Listable` marker) rather than Wolfram's 8-argument byte-code
+  // form, so that representation is a value, not a wrong-count call.
+  if name == "CompiledFunction"
+    && (2..=3).contains(&args.len())
+    && matches!(args[0], Expr::List(_))
+  {
+    return None;
+  }
   if SILENT_ARG_COUNT.contains(&name) {
     crate::push_quiet();
     let result = check_arg_count_with_message(name, args);
