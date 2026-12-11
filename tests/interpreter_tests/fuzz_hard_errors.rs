@@ -1475,4 +1475,123 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn inner_iterator_fails_on_each_attempt() {
+    check("Table[x, {x, 0}, {y}]", "{}", &[]);
+    check(
+      "Table[x, {x, 1}, {y}]",
+      "Table[x, {x, 1}, {y}]",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check("Table[x, {x, 2}, {y, 0}, {z}]", "{{}, {}}", &[]);
+    check(
+      "Table[x, {x, 2}, {y, x}, {z}]",
+      "Table[x, {x, 2}, {y, x}, {z}]",
+      &[
+        "Table::iterb: Iterator {z} does not have appropriate bounds.",
+        "Table::iterb: Iterator {z} does not have appropriate bounds.",
+        "Table::iterb: Iterator {z} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Do[x, {x, 1, 3}, {y, 2}, {z, I}]",
+      "Do[x, {x, 1, 3}, {y, 2}, {z, I}]",
+      &[
+        "Do::iterb: Iterator {z, I} does not have appropriate bounds.",
+        "Do::iterb: Iterator {z, I} does not have appropriate bounds.",
+        "Do::iterb: Iterator {z, I} does not have appropriate bounds.",
+        "General::stop: Further output of Do::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Do[x, {x,1,3}, f[y]]",
+      "Do[x, {x, 1, 3}, f[y]]",
+      &[
+        "Do::nliter: Nonlist iterator f[y] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    check("Do[x, {x, 0}, {y}]", "\0", &[]);
+    check(
+      "Table[x, {x,1,2}, {y, 1, a}]",
+      "Table[x, {x, 1, 2}, {y, 1, a}]",
+      &[
+        "Table::iterb: Iterator {y, 1, a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y, 1, a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y, 1, a} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Do[x, {x,1,3}, {y, x, a}]",
+      "Do[x, {x, 1, 3}, {y, x, a}]",
+      &[
+        "Do::iterb: Iterator {y, x, a} does not have appropriate bounds.",
+        "Do::iterb: Iterator {y, x, a} does not have appropriate bounds.",
+        "Do::iterb: Iterator {y, x, a} does not have appropriate bounds.",
+        "General::stop: Further output of Do::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Table[x, {y}]",
+      "Table[x, {y}]",
+      &["Table::iterb: Iterator {y} does not have appropriate bounds."],
+    );
+  }
+
+  #[test]
+  fn parallel_loops_with_a_failing_inner_iterator() {
+    check("ParallelTable[x, {x, 0}, {y}]", "{}", &[]);
+    check(
+      "ParallelSum[x, {x, 1, 3}, {y}]",
+      "$Failed",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "ParallelDo[x, {x,1,3}, {y}]",
+      "$Failed",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "ParallelTable[x, {x,1,3}, f[y]]",
+      "$Failed",
+      &[
+        "Table::nliter: Nonlist iterator f[y] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "ParallelDo[x, {x,1,3}, f[y]]",
+      "$Failed",
+      &[
+        "Table::nliter: Nonlist iterator f[y] at position 3 does not evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "ParallelProduct[x, {x, 1, 3}, {y}]",
+      "$Failed",
+      &[
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "Table::iterb: Iterator {y} does not have appropriate bounds.",
+        "General::stop: Further output of Table::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check("ParallelSum[x*y, {x,1,3},{y,1,2}]", "18", &[]);
+  }
 }

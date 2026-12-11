@@ -3090,9 +3090,30 @@ pub fn dispatch_list_operations(
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
-      if let Some((msg, idx)) =
-        list_helpers_ast::table_iterator_failure(name, &iters)
-      {
+      let failure = list_helpers_ast::table_iterator_failure(name, &iters)
+        .and_then(|(msg, idx)| {
+          list_helpers_ast::iterator_failure_reports(&iters, idx, &msg)
+            .map(|reports| (msg, idx, reports))
+        });
+      if let Some((msg, idx, reports)) = failure {
+        // An inner iterator fails inside the loop: ParallelTable, having
+        // handed the loop to Table, reports it as Table's and fails.
+        if idx > 0 {
+          let msg = if name == "ParallelTable" {
+            msg.replacen("ParallelTable::", "Table::", 1)
+          } else {
+            msg
+          };
+          for _ in 0..reports {
+            crate::emit_message(&msg);
+          }
+          if name == "ParallelTable" {
+            return Some(Ok(fail_expr()));
+          }
+          let mut kept = vec![args[0].clone(), evaluated[0].clone()];
+          kept.extend(args[2..].iter().cloned());
+          return Some(Ok(unevaluated(name, &kept)));
+        }
         // Like Wolfram, the message quotes the iterator with its bounds
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
@@ -6541,7 +6562,33 @@ pub fn dispatch_list_operations(
       {
         // `{list}` repeats once per element; anything else is invalid.
         let iters = list_helpers_ast::table_preevaluate_iterators(&args[1..]);
-        if list_helpers_ast::table_iterators_invalid(name, &iters).is_some() {
+        let failure = list_helpers_ast::table_iterator_failure(name, &iters);
+        if let Some((_, idx)) = failure
+          && idx > 0
+        {
+          // An inner iterator fails inside the loop, which never reaches
+          // it when an earlier one runs no values. ParallelDo hands the
+          // loop to Table, reports it as Table's and fails.
+          let Some(reports) =
+            list_helpers_ast::iterator_failure_reports(&iters, idx, &msg)
+          else {
+            return Some(Ok(null_expr()));
+          };
+          let shown = if name == "ParallelDo" {
+            msg.replacen("ParallelDo::", "Table::", 1)
+          } else {
+            msg
+          };
+          for _ in 0..reports {
+            crate::emit_message(&shown);
+          }
+          return Some(Ok(if name == "ParallelDo" {
+            fail_expr()
+          } else {
+            unevaluated(name, args)
+          }));
+        }
+        if failure.is_some() {
           crate::emit_message(&msg);
           // A parallel loop that cannot run falls back to the serial one,
           // which reports the iterator again.

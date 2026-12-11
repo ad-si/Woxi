@@ -1160,6 +1160,18 @@ fn evaluate_expr_to_expr_early_dispatch(
         vec![Expr::Real(median), last_result].into(),
       )));
     }
+    // The parallel forms hand their loop to Table: an inner iterator that
+    // fails there is reported as Table's on each attempt, and the call
+    // fails.
+    "ParallelSum" | "ParallelProduct"
+      if args.len() >= 3
+        && let Some(reports) = parallel_inner_iterator_failure(args) =>
+    {
+      for message in reports {
+        crate::emit_message(&message);
+      }
+      return Ok(Some(Expr::Identifier("$Failed".into())));
+    }
     "Sum" | "Product" | "NSum" | "NProduct"
       if let Some(result) = malformed_sum_iterators(name, args) =>
     {
@@ -1217,6 +1229,20 @@ fn evaluate_expr_to_expr_early_dispatch(
     _ => {}
   }
   Ok(None)
+}
+
+/// The messages for an inner iterator of `ParallelSum`/`ParallelProduct`
+/// that fails in the `Table` they hand their loop to (one per attempt).
+fn parallel_inner_iterator_failure(args: &[Expr]) -> Option<Vec<String>> {
+  use crate::functions::list_helpers_ast as lh;
+  let iters =
+    lh::table_counted_iterators(lh::table_evaluate_iterators(&args[1..]));
+  let (msg, idx) = lh::table_iterator_failure("Table", &iters)?;
+  if idx == 0 {
+    return None;
+  }
+  let reports = lh::iterator_failure_reports(&iters, idx, &msg)?;
+  Some(vec![msg; reports])
 }
 
 /// `Sum[expr, {n}]` and `Product[expr, {n}]` add or multiply `n` copies of

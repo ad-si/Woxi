@@ -125,6 +125,28 @@ pub fn table_iterators_invalid(name: &str, iters: &[Expr]) -> Option<String> {
   table_iterator_failure(name, iters).map(|(msg, _)| msg)
 }
 
+/// How often a loop reports its failing iterator at position `idx` (of
+/// `iters`), or `None` when the loop never reaches it because an earlier
+/// iterator runs no values (`Table[x, {x, 0}, {y}]` is `{}`). An inner
+/// iterator with bad bounds fails on each attempt (four reports, the last as
+/// General::stop); the first, and a nonlist iterator, once.
+pub fn iterator_failure_reports(
+  iters: &[Expr],
+  idx: usize,
+  message: &str,
+) -> Option<usize> {
+  if idx == 0 {
+    return Some(1);
+  }
+  if iters[..idx]
+    .iter()
+    .any(|it| numeric_iterator_count(it).is_some_and(|c| c < 1.0))
+  {
+    return None;
+  }
+  Some(if message.contains("::iterb:") { 4 } else { 1 })
+}
+
 /// Like [`table_iterators_invalid`], with the position of the offending
 /// iterator in `iters`.
 pub fn table_iterator_failure(
