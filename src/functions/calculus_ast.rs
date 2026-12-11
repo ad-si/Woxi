@@ -21511,12 +21511,39 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let log_x = call1("Log", id_expr(&var_name));
     let mut found = false;
     let stand_in = id_expr(&format!("Woxi`series$log${var_name}"));
-    let replaced =
-      crate::functions::string_ast::map_expr_tree(&args[0], &|n| {
-        (crate::syntax::expr_to_string(n)
-          == crate::syntax::expr_to_string(&log_x))
-        .then(|| stand_in.clone())
-      });
+    let log_x_str = crate::syntax::expr_to_string(&log_x);
+    let replaced = crate::functions::string_ast::map_expr_tree(
+      &args[0],
+      &|n| {
+        if crate::syntax::expr_to_string(n) == log_x_str {
+          return Some(stand_in.clone());
+        }
+        // Log[x^k] with a real k is k Log[x] as x runs to +Infinity.
+        let Expr::FunctionCall { name, args: la } = n else {
+          return None;
+        };
+        if name != "Log" || la.len() != 1 {
+          return None;
+        }
+        let (base, exp) = match &la[0] {
+          Expr::FunctionCall { name: pn, args: pa }
+            if pn == "Power" && pa.len() == 2 =>
+          {
+            (&pa[0], &pa[1])
+          }
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            right,
+          } => (left.as_ref(), right.as_ref()),
+          _ => return None,
+        };
+        let real_exponent = matches!(exp, Expr::Integer(_))
+          || matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational");
+        (matches!(base, Expr::Identifier(v) if *v == var_name) && real_exponent)
+          .then(|| times(vec![exp.clone(), stand_in.clone()]))
+      },
+    );
     found |= crate::syntax::expr_to_string(&replaced)
       != crate::syntax::expr_to_string(&args[0]);
     if found {
@@ -21545,6 +21572,30 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return crate::evaluator::evaluate_expr_to_expr(&call(
           "SeriesData",
           sd,
+        ));
+      }
+      // Only Log[x] depended on x (`Series[Log[x]/2, {x, Infinity, 2}]`):
+      // the series is that constant term.
+      if is_constant_wrt(&series, &var_name)
+        && !matches!(&series, Expr::FunctionCall { name, .. } if name == "Series")
+      {
+        let back = crate::syntax::substitute_variable(
+          &series,
+          &format!("Woxi`series$log${var_name}"),
+          &log_x,
+        );
+        let back =
+          crate::evaluator::evaluate_expr_to_expr(&call1("Expand", back))?;
+        return crate::evaluator::evaluate_expr_to_expr(&call(
+          "SeriesData",
+          vec![
+            id_expr(&var_name),
+            id_expr("Infinity"),
+            Expr::List(vec![back].into()),
+            Expr::Integer(0),
+            Expr::Integer(order + 1),
+            Expr::Integer(1),
+          ],
         ));
       }
     }
@@ -22183,7 +22234,8 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // E^x*(n!/x^(n+1) + ... + 1/x^2 + 1/x) + (Log[-1/x] - Log[-x] + 2*Log[x])/2
       let mut exp_terms = Vec::new();
       let mut fact: i128 = 1;
-      for k in 0..order {
+      // At least the leading term E^x/x, even for order 0.
+      for k in 0..order.max(1) {
         if k > 0 {
           fact *= k;
         }
@@ -30063,6 +30115,11 @@ fn special_asymptotic_series(
     ("PolyGamma", [a]) if is_var(a) => "PolyGamma",
     ("PolyGamma", [Expr::Integer(0), a]) if is_var(a) => "PolyGamma",
     ("Erfc", [a]) if is_var(a) => "Erfc",
+    ("HypergeometricU", [a, b, z])
+      if is_var(z) && is_constant_wrt(a, var) && is_constant_wrt(b, var) =>
+    {
+      "HypergeometricU"
+    }
     _ => return Ok(None),
   };
   if !(0..=40).contains(&order) {
@@ -30116,8 +30173,31 @@ fn special_asymptotic_series(
       }
       series(c, 0, order + 1, 1)
     }
+    "HypergeometricU" => {
+      // U(a, b, x) ~ x^-a Σ (-1)^k (a)_k (a - b + 1)_k / (k! x^k), with the
+      // Pochhammer symbols written out as products of their linear factors.
+      let a = format!("({})", expr_to_string(&args[0]));
+      let b = format!("({})", expr_to_string(&args[1]));
+      let mut c = Vec::new();
+      for k in 0..=order {
+        let mut factors = vec![format!("(-1)^{k}/{k}!")];
+        for j in 0..k {
+          factors.push(format!("({a} + {j})"));
+          factors.push(format!("({a} - {b} + {})", j + 1));
+        }
+        c.push(ev(factors.join(" "))?);
+      }
+      let s = series(c, 0, order + 1, 1);
+      call(
+        "Times",
+        vec![call("Power", vec![id_expr(x), ev(format!("-{a}"))?]), s],
+      )
+    }
     "Erfc" => {
       // erfc(x) ~ e^-x^2/(Sqrt[Pi] x) Σ (-1)^j (2j-1)!!/(2x^2)^j
+      // Like every asymptotic expansion, it keeps at least its leading
+      // term, even when that lies past the requested order.
+      let order = order.max(1);
       let mut c = Vec::new();
       for k in 1..=order {
         c.push(if k % 2 == 1 {
@@ -30163,7 +30243,8 @@ fn special_asymptotic_series(
         "Times",
         vec![
           call("Power", vec![id_expr("E"), exponent]),
-          series(c, 1, 2 * order + 1, 2),
+          // At least the leading term, even for order 0.
+          series(c, 1, 2 * order.max(1) + 1, 2),
         ],
       )
     }
@@ -30242,8 +30323,12 @@ fn gamma_product_series_at_infinity(
   if !has_gamma {
     return Ok(None);
   }
-  let log_sum =
-    crate::evaluator::evaluate_expr_to_expr(&call("Plus", log_terms))?;
+  // Expanded, so that `x (Log[x] - 1)` from an `E^(x (Log[x] - 1))` factor
+  // cancels against LogGamma's own leading terms.
+  let log_sum = crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Expand",
+    call("Plus", log_terms),
+  ))?;
   let log_series = series_ast(&[
     log_sum,
     Expr::List(
@@ -30291,6 +30376,281 @@ fn gamma_product_series_at_infinity(
   )))
 }
 
+/// `Series[e, {var, Infinity, order}]` as an expression, or `None` when it
+/// stays unevaluated.
+fn series_at_infinity_of(
+  e: &Expr,
+  var: &str,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let result = series_ast(&[
+    e.clone(),
+    Expr::List(
+      vec![id_expr(var), id_expr("Infinity"), Expr::Integer(order)].into(),
+    ),
+  ])?;
+  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Series") {
+    return Ok(None);
+  }
+  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?))
+}
+
+/// Split an asymptotic expansion `ess * SeriesData[…]` (or a bare
+/// SeriesData) into its essential factor and the SeriesData's arguments.
+/// Only integer-step series (denominator 1) qualify.
+fn split_essential_series(e: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  let is_unit_series = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "SeriesData" && args.len() == 6
+        && matches!(args[5], Expr::Integer(1))
+        && matches!(args[3], Expr::Integer(_))
+        && matches!(args[4], Expr::Integer(_)))
+  };
+  let sd_args = |e: &Expr| match e {
+    Expr::FunctionCall { args, .. } => args.to_vec(),
+    _ => unreachable!(),
+  };
+  if is_unit_series(e) {
+    return Some((Expr::Integer(1), sd_args(e)));
+  }
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "Times" {
+    return None;
+  }
+  let mut series = None;
+  let mut rest = Vec::new();
+  for a in args {
+    if is_unit_series(a) && series.is_none() {
+      series = Some(sd_args(a));
+    } else if expr_contains_head(a, "SeriesData") {
+      return None;
+    } else {
+      rest.push(a.clone());
+    }
+  }
+  Some((times(rest), series?))
+}
+
+/// Sums and products that contain special functions with asymptotic
+/// expansions at Infinity (`Erfc[x]/(E^-x^2/(Sqrt[Pi] x))`,
+/// `PolyGamma[x] + Log[1/x]`, `x^a HypergeometricU[a, b, x]`): each special
+/// factor contributes its expansion `ess * SeriesData[…]`, the essential
+/// factors combine with the remaining elementary ones (where they typically
+/// cancel), and the series are multiplied to the requested order.
+fn asymptotic_combination_series(
+  expr: &Expr,
+  var: &str,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let Expr::FunctionCall { name, args } = expr else {
+    return Ok(None);
+  };
+  if name == "Plus" {
+    let mut terms = Vec::with_capacity(args.len());
+    for term in args {
+      let Some(s) = series_at_infinity_of(term, var, order)? else {
+        return Ok(None);
+      };
+      terms.push(s);
+    }
+    return Ok(Some(ev(&call("Plus", terms))?));
+  }
+  if name != "Times" {
+    return Ok(None);
+  }
+  let (special, rest): (Vec<&Expr>, Vec<&Expr>) = args.iter().partition(|f| {
+    !is_constant_wrt(f, var)
+      && special_asymptotic_head(f, var)
+      && !matches!(f, Expr::FunctionCall { name, .. } if name == "Power"
+        && !is_constant_wrt(&power_exponent_of(f), var))
+  });
+  if special.is_empty() {
+    return Ok(None);
+  }
+  let rest_expr = ev(&times(rest.into_iter().cloned().collect()))?;
+  let mut expansions = Vec::with_capacity(special.len());
+  for f in &special {
+    let Some(s) = series_at_infinity_of(f, var, order)? else {
+      return Ok(None);
+    };
+    expansions.push(s);
+  }
+  // An expansion that is not of the form `ess * SeriesData` (the sum
+  // ExpIntegralEi expands into) multiplies the other factors term by term.
+  if expansions.len() == 1
+    && let Expr::FunctionCall { name, args: terms } = &expansions[0]
+    && name == "Plus"
+  {
+    let distributed: Vec<Expr> = terms
+      .iter()
+      .map(|t| times(vec![t.clone(), rest_expr.clone()]))
+      .collect();
+    return Ok(Some(ev(&call("Plus", distributed))?));
+  }
+  let mut parts = Vec::with_capacity(expansions.len());
+  for s in &expansions {
+    let Some(p) = split_essential_series(s) else {
+      return Ok(None);
+    };
+    parts.push(p);
+  }
+  let essential = ev(&times(parts.iter().map(|(e, _)| e.clone()).collect()))?;
+  // The elementary remainder, with the essential factors folded in when
+  // that leaves a regular expansion (they usually cancel), else kept apart.
+  // A remainder with an essential factor of its own has no expansion and
+  // multiplies the series as it is.
+  let regular_series = |e: &Expr| -> Result<bool, InterpreterError> {
+    if is_constant_wrt(e, var) {
+      return Ok(true);
+    }
+    if has_essential_exp(e, var) {
+      return Ok(false);
+    }
+    Ok(series_at_infinity_of(e, var, order)?.is_some_and(|s| {
+      split_essential_series(&s)
+        .is_some_and(|(e, _)| matches!(e, Expr::Integer(1)))
+    }))
+  };
+  let combined = ev(&times(vec![rest_expr.clone(), essential.clone()]))?;
+  let (outer, regular) = if regular_series(&combined)? {
+    (Expr::Integer(1), combined)
+  } else if regular_series(&rest_expr)? {
+    (essential, rest_expr)
+  } else {
+    (ev(&times(vec![essential, rest_expr]))?, Expr::Integer(1))
+  };
+  // Each factor is expanded far enough that the product, whose valuation
+  // is the sum of theirs, still reaches `order`.
+  let regular_nmin = if is_constant_wrt(&regular, var) {
+    0
+  } else {
+    match series_at_infinity_of(&regular, var, order)?
+      .and_then(|s| split_essential_series(&s))
+    {
+      Some((_, sd)) => match sd[3] {
+        Expr::Integer(n) => n,
+        _ => return Ok(None),
+      },
+      None => return Ok(None),
+    }
+  };
+  let nmins: Vec<i128> = parts
+    .iter()
+    .map(|(_, sd)| match sd[3] {
+      Expr::Integer(n) => n,
+      _ => 0,
+    })
+    .collect();
+  let total: i128 = regular_nmin + nmins.iter().sum::<i128>();
+  let mut factors = Vec::with_capacity(special.len() + 1);
+  if is_constant_wrt(&regular, var) {
+    factors.push(regular.clone());
+  } else {
+    let need = order.max(order - (total - regular_nmin));
+    let Some(s) = series_at_infinity_of(&regular, var, need)? else {
+      return Ok(None);
+    };
+    factors.push(s);
+  }
+  for (f, nmin) in special.iter().zip(&nmins) {
+    let need = order.max(order - (total - nmin));
+    let Some((_, sd)) = series_at_infinity_of(f, var, need)?
+      .and_then(|s| split_essential_series(&s))
+    else {
+      return Ok(None);
+    };
+    factors.push(call("SeriesData", sd));
+  }
+  let product = ev(&times(factors))?;
+  // Cut the product back to the requested order.
+  let product = match &product {
+    Expr::FunctionCall { name, args: sd }
+      if name == "SeriesData"
+        && sd.len() == 6
+        && matches!(sd[5], Expr::Integer(1)) =>
+    {
+      match (&sd[2], &sd[3], &sd[4]) {
+        (Expr::List(coeffs), Expr::Integer(nmin), Expr::Integer(nmax))
+          if *nmax > order + 1 && *nmin <= order =>
+        {
+          let keep = (order + 1 - nmin) as usize;
+          let mut sd = sd.to_vec();
+          sd[2] = Expr::List(coeffs.iter().take(keep).cloned().collect());
+          sd[4] = Expr::Integer(order + 1);
+          ev(&call("SeriesData", sd))?
+        }
+        _ => product,
+      }
+    }
+    _ => product,
+  };
+  Ok(Some(ev(&times(vec![outer, product]))?))
+}
+
+/// Whether `e` has a factor `E^g` with `g` depending on `var`, which has no
+/// expansion in powers of `1/var` at Infinity.
+fn has_essential_exp(e: &Expr, var: &str) -> bool {
+  let essential = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      matches!(&args[0], Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+        && !is_constant_wrt(&args[1], var)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => {
+      matches!(left.as_ref(), Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+        && !is_constant_wrt(right, var)
+    }
+    Expr::FunctionCall { name, args } if name == "Exp" => {
+      args.iter().any(|a| !is_constant_wrt(a, var))
+    }
+    _ => false,
+  };
+  essential
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|c| has_essential_exp(c, var))
+}
+
+/// The exponent of a `Power[b, e]` call.
+fn power_exponent_of(e: &Expr) -> Expr {
+  match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      args[1].clone()
+    }
+    _ => Expr::Integer(1),
+  }
+}
+
+/// Whether `e` contains a special function whose expansion at Infinity is
+/// asymptotic (see `series_at_infinity`).
+fn special_asymptotic_head(e: &Expr, var: &str) -> bool {
+  if let Expr::FunctionCall { name, args } = e
+    && matches!(
+      name.as_str(),
+      "Gamma"
+        | "LogGamma"
+        | "PolyGamma"
+        | "Erf"
+        | "Erfc"
+        | "ExpIntegralEi"
+        | "ExpIntegralE"
+        | "HypergeometricU"
+    )
+    && args.iter().any(|a| !is_constant_wrt(a, var))
+  {
+    return true;
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .any(|c| special_asymptotic_head(c, var))
+}
+
 fn series_at_infinity(
   expr: &Expr,
   var: &str,
@@ -30299,30 +30659,13 @@ fn series_at_infinity(
   // A special function whose expansion at Infinity is asymptotic (Gamma's
   // Stirling series, Erfc's e^-x^2 factor) has no Taylor series in 1/x:
   // differentiating it at 1/x -> 0 only grows without end. Only the bare
-  // functions have their expansions (`special_asymptotic_series`).
-  fn has_asymptotic_special(e: &Expr, var: &str) -> bool {
-    if let Expr::FunctionCall { name, args } = e
-      && matches!(
-        name.as_str(),
-        "Gamma"
-          | "LogGamma"
-          | "PolyGamma"
-          | "Erf"
-          | "Erfc"
-          | "ExpIntegralEi"
-          | "ExpIntegralE"
-          | "HypergeometricU"
-      )
-      && args.iter().any(|a| !is_constant_wrt(a, var))
-    {
-      return true;
+  // functions have their expansions (`special_asymptotic_series`), which
+  // sums and products of them combine.
+  if special_asymptotic_head(expr, var) {
+    if let Some(series) = gamma_product_series_at_infinity(expr, var, order)? {
+      return Ok(Some(series));
     }
-    crate::syntax::expr_children(e)
-      .into_iter()
-      .any(|c| has_asymptotic_special(c, var))
-  }
-  if has_asymptotic_special(expr, var) {
-    return gamma_product_series_at_infinity(expr, var, order);
+    return asymptotic_combination_series(expr, var, order);
   }
   let t = Expr::Identifier(format!("Global`{var}$inf"));
   let reciprocal = pow(t.clone(), Expr::Integer(-1));
