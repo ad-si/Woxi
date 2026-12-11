@@ -1188,3 +1188,70 @@ mod narrow_plot_label {
     assert!((35.0..=45.0).contains(&x), "{x}");
   }
 }
+
+mod graphics_box_primitives {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    let svg = interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap();
+    assert!(svg.starts_with("<svg"), "no SVG for {expr}: {svg}");
+    svg
+  }
+
+  /// A primitive's box form inside `Graphics` draws exactly like the
+  /// primitive itself.
+  #[test]
+  fn box_forms_draw_like_their_primitives() {
+    for (boxed, plain) in [
+      (
+        "LineBox[{{0, 0}, {1, 1}, {2, 0}}]",
+        "Line[{{0, 0}, {1, 1}, {2, 0}}]",
+      ),
+      ("CircleBox[{0, 0}, 1]", "Circle[{0, 0}, 1]"),
+      ("DiskBox[{1, 1}, 0.5]", "Disk[{1, 1}, 0.5]"),
+      ("PointBox[{{0, 0}, {1, 2}}]", "Point[{{0, 0}, {1, 2}}]"),
+      ("RectangleBox[{0, 0}, {2, 1}]", "Rectangle[{0, 0}, {2, 1}]"),
+      (
+        "PolygonBox[{{0, 0}, {1, 0}, {0, 1}}]",
+        "Polygon[{{0, 0}, {1, 0}, {0, 1}}]",
+      ),
+      ("ArrowBox[{{0, 0}, {1, 1}}]", "Arrow[{{0, 0}, {1, 1}}]"),
+    ] {
+      let a = svg_of(&format!("Graphics[{{Red, Thick, {boxed}}}]"));
+      let b = svg_of(&format!("Graphics[{{Red, Thick, {plain}}}]"));
+      assert_eq!(a, b, "{boxed} should draw like {plain}");
+    }
+  }
+
+  /// Box primitives mixed with directives and nested scopes keep the
+  /// styling of their scope.
+  #[test]
+  fn box_forms_follow_directives() {
+    let a = svg_of(
+      "Graphics[{Blue, {AbsoluteThickness[3], Opacity[0.3], \
+       CircleBox[{0, 0}, 2]}, LineBox[{{-2, 0}, {2, 0}}]}]",
+    );
+    let b = svg_of(
+      "Graphics[{Blue, {AbsoluteThickness[3], Opacity[0.3], \
+       Circle[{0, 0}, 2]}, Line[{{-2, 0}, {2, 0}}]}]",
+    );
+    assert_eq!(a, b);
+    assert!(a.contains("<ellipse"), "{a}");
+    assert!(a.contains("<polyline"), "{a}");
+  }
+
+  /// A Locator whose appearance is a (rotated) graphic drawn from box
+  /// primitives shows that graphic instead of an empty marker.
+  #[test]
+  fn rotated_locator_appearance_from_boxes() {
+    let svg = svg_of(
+      "Graphics[{Locator[{1, 1}, Rotate[Graphics[{Red, \
+       LineBox[{{0, -10}, {0, -2}}], CircleBox[{0, 0}, 5]}, \
+       ImageSize -> 17, PlotRange -> {{-8, 8}, {-8, 8}}], 0.5]]}, \
+       PlotRange -> 2]",
+    );
+    assert!(svg.contains("rotate("), "{svg}");
+    assert!(svg.contains("<ellipse"), "{svg}");
+    assert!(svg.contains("<polyline"), "{svg}");
+  }
+}
