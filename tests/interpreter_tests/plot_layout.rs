@@ -2002,6 +2002,22 @@ mod column_plot_label {
       "True"
     );
   }
+
+  // A reversed iterator `{x, xmax, xmin}` plots the same curve as the
+  // ascending one, including the adaptive refinement near a pole (it used
+  // to keep only the 50 initial samples and cut the steep part short).
+  #[test]
+  fn reversed_range_is_refined_like_ascending_range() {
+    assert_eq!(
+      interpret(
+        "pts[r_] := Cases[Plot[Sin[1/x] + 1/x, r], Line[p_] :> p, \
+         Infinity]; {pts[{x, 1, 0.01}] === pts[{x, 0.01, 1}], \
+         Length[Flatten[pts[{x, 1, 0.01}], 1]] > 50}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
 }
 
 /// `Show` draws the axes and automatic grid lines of a framed plot the way
