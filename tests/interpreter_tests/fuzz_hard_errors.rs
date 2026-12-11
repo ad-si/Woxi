@@ -2490,4 +2490,32 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn unknown_options_of_listable_functions() {
+    check(
+      "PrimeQ[{1,2,3,4}, Foo->1]",
+      "{PrimeQ[1, Foo -> 1], PrimeQ[2, Foo -> 1], PrimeQ[3, Foo -> 1], PrimeQ[4, Foo -> 1]}",
+      &[
+        "PrimeQ::optx: Unknown option Foo in PrimeQ[1, Foo -> 1].",
+        "PrimeQ::optx: Unknown option Foo in PrimeQ[2, Foo -> 1].",
+        "PrimeQ::optx: Unknown option Foo in PrimeQ[3, Foo -> 1].",
+        "General::stop: Further output of PrimeQ::optx will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "PolynomialGCD[x, x^2, Foo->1]",
+      "PolynomialGCD[x, x^2, Foo -> 1]",
+      &[
+        "                                                             2\nPolynomialGCD::optx: Unknown option Foo in PolynomialGCD[x, x , Foo -> 1].",
+      ],
+    );
+    check(
+      "Factor[x^2-1, Foo->1]",
+      "Factor[-1 + x^2, Foo -> 1]",
+      &[
+        "                                                 2\nFactor::optx: Unknown option Foo in Factor[-1 + x , Foo -> 1].",
+      ],
+    );
+  }
 }
