@@ -1959,6 +1959,28 @@ pub fn dispatch_math_functions(
     "EllipticTheta" if args.len() == 3 => {
       return Some(crate::functions::math_ast::elliptic_theta_ast(args));
     }
+    // The Weierstrass functions thread over a list of arguments, though
+    // not over their invariants or half-periods.
+    "WeierstrassP" | "WeierstrassPPrime" | "WeierstrassZeta"
+    | "WeierstrassSigma"
+      if args.len() == 2 && matches!(args[0], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      return Some(
+        items
+          .iter()
+          .map(|item| {
+            crate::evaluator::evaluate_function_call_ast(
+              name,
+              &[item.clone(), args[1].clone()],
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|items| Expr::List(items.into())),
+      );
+    }
     "WeierstrassP" if args.len() == 2 => {
       return Some(crate::functions::math_ast::weierstrass_p_ast(args));
     }

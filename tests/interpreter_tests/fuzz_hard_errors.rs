@@ -3386,4 +3386,214 @@ mod fuzz_hard_errors {
     );
     check("WignerD[{1, 0, 0}, 1]", "Cos[1]", &[]);
   }
+
+  #[test]
+  fn attributes_follow_a_fresh_wolframscript_kernel() {
+    check(
+      "Attributes[{Array, Dot, Integrate, Solve, MemberQ, Pi, Graph, Take}]",
+      "{{Protected}, {Flat, OneIdentity, Protected}, {Protected, ReadProtected}, {Protected}, {Protected}, {Constant, Protected, ReadProtected}, {NHoldAll, Protected}, {NHoldRest, Protected}}",
+      &[],
+    );
+    check(
+      "Attributes[{KroneckerDelta, BitAnd, RightComposition, WeierstrassZeta, HeunG, CarlsonRK}]",
+      "{{NumericFunction, Orderless, Protected, ReadProtected}, {Flat, Listable, OneIdentity, Orderless, Protected}, {Flat, OneIdentity, Protected}, {NumericFunction, Protected, ReadProtected}, {Listable, NumericFunction, Protected, ReadProtected}, {Listable, NumericFunction, Protected}}",
+      &[],
+    );
+    check("BitAnd[x, 3, y]", "BitAnd[3, x, y]", &[]);
+    check("BitAnd[y, BitAnd[x, 3]]", "BitAnd[3, x, y]", &[]);
+    check("KroneckerDelta[b, a]", "KroneckerDelta[a, b]", &[]);
+    check(
+      "RightComposition[f, RightComposition[g, h]]",
+      "f /* g /* h",
+      &[],
+    );
+    check("N[Take[{1, 2, 3}, 2]]", "{1., 2.}", &[]);
+    check(
+      "Attributes[{BitAnd, ReIm, BitNot}]",
+      "{{Flat, Listable, OneIdentity, Orderless, Protected}, {Listable, Protected}, {Listable, Protected}}",
+      &[],
+    );
+    check(
+      "SetAttributes[g, NumericFunction]; NumericQ[g[1, {1, 2}]]",
+      "False",
+      &[],
+    );
+  }
+
+  #[test]
+  fn numeric_q_of_builtin_list_parameters() {
+    check("NumericQ[WeierstrassZeta[1, {1, 2}]]", "True", &[]);
+    check("NumericQ[WeierstrassP[1, {{1, 2}}]]", "False", &[]);
+    check("NumericQ[BitAnd[Pi, 2]]", "False", &[]);
+  }
+
+  #[test]
+  fn weierstrass_functions_thread_over_arguments() {
+    check(
+      "WeierstrassSigma[{1, 2}, {1, 2}]",
+      "{WeierstrassSigma[1, {1, 2}], WeierstrassSigma[2, {1, 2}]}",
+      &[],
+    );
+    check(
+      "WeierstrassP[{1, 2, 3}, {1, 2}]",
+      "{WeierstrassP[1, {1, 2}], WeierstrassP[2, {1, 2}], WeierstrassP[3, {1, 2}]}",
+      &[],
+    );
+    check(
+      "WeierstrassZeta[{x, y}, {1, 2}]",
+      "{WeierstrassZeta[x, {1, 2}], WeierstrassZeta[y, {1, 2}]}",
+      &[],
+    );
+    check(
+      "WeierstrassPPrime[{1, 2, 3}, {1, 2}]",
+      "{WeierstrassPPrime[1, {1, 2}], WeierstrassPPrime[2, {1, 2}], WeierstrassPPrime[3, {1, 2}]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn morphology_argument_messages() {
+    check(
+      "Pruning[x]",
+      "Pruning[x]",
+      &["Pruning::labimginv: x is not a valid image nor label matrix."],
+    );
+    check(
+      "Thinning[1]",
+      "Thinning[1]",
+      &["Thinning::labimginv: 1 is not a valid image nor label matrix."],
+    );
+    check(
+      "Thinning[f[x], 2]",
+      "Thinning[f[x], 2]",
+      &["Thinning::labimginv: f[x] is not a valid image nor label matrix."],
+    );
+    check(
+      "Pruning[{{0.5, 1, 1}, {0, 1, 0}, {0, 0, 0}}]",
+      "Pruning[{{0.5, 1, 1}, {0, 1, 0}, {0, 0, 0}}]",
+      &[
+        "Pruning::labimginv: {{0.5, 1, 1}, {0, 1, 0}, {0, 0, 0}} is not a valid image nor label matrix.",
+      ],
+    );
+    check(
+      "MorphologicalComponents[{a, b}]",
+      "MorphologicalComponents[{a, b}]",
+      &[
+        "MorphologicalComponents::imgvinv: Expecting an image, graphics or video instead of {a, b}.",
+      ],
+    );
+    check(
+      "MorphologicalComponents[1/2]",
+      "MorphologicalComponents[1/2]",
+      &[
+        "                                                                                   1\nMorphologicalComponents::imgvinv: Expecting an image, graphics or video instead of -.\n                                                                                   2",
+      ],
+    );
+    check(
+      "MorphologicalPerimeter[{a}]",
+      "MorphologicalPerimeter[{a}]",
+      &[
+        "MorphologicalPerimeter::invinp: Expecting an image or a numerical array instead of {a}",
+      ],
+    );
+    check(
+      "ComponentMeasurements[{a}, \"Area\"]",
+      "ComponentMeasurements[{a}, Area]",
+      &[
+        "ComponentMeasurements::invarg1: Expecting a valid label matrix, an image or a list of an image and a label matrix instead of {a}.",
+      ],
+    );
+    check(
+      "ComponentMeasurements[x, \"Area\"]",
+      "ComponentMeasurements[x, Area]",
+      &[
+        "ComponentMeasurements::invarg1: Expecting a valid label matrix, an image or a list of an image and a label matrix instead of x.",
+      ],
+    );
+    check(
+      "MaxDetect[1]",
+      "MaxDetect[1]",
+      &[
+        "MaxDetect::arg1: The first argument 1 should be a rectangular array, image or video.",
+      ],
+    );
+    check(
+      "MinDetect[\"s\"]",
+      "MinDetect[s]",
+      &[
+        "MinDetect::arg1: The first argument s should be a rectangular array, image or video.",
+      ],
+    );
+    check("MaxDetect[{a, b}]", "MaxDetect[{a, b}]", &[]);
+  }
+
+  #[test]
+  fn graph_matrix_argument_messages() {
+    check(
+      "KirchhoffGraph[{a, b}, {{0, 1}, {1, 0}}]",
+      "KirchhoffGraph[{a, b}, {{0, 1}, {1, 0}}]",
+      &[
+        "KirchhoffGraph::inv: The argument {{0, 1}, {1, 0}} in KirchhoffGraph[{a, b}, {{0, 1}, {1, 0}}] is not a valid Kirchhoff matrix.",
+      ],
+    );
+    check(
+      "KirchhoffGraph[{a}, x]",
+      "KirchhoffGraph[{a}, x]",
+      &[
+        "KirchhoffGraph::matsq: Argument x at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "KirchhoffGraph[x, {{1, -1}, {-1, 1}}]",
+      "KirchhoffGraph[x, {{1, -1}, {-1, 1}}]",
+      &[
+        "DeleteDuplicates::normal: Nonatomic expression expected at position 1 in DeleteDuplicates[x].",
+        "KirchhoffGraph::inv: The argument {{1, -1}, {-1, 1}} in KirchhoffGraph[DeleteDuplicates[x], {{1, -1}, {-1, 1}}] is not a valid Kirchhoff matrix.",
+        "KirchhoffGraph::list: List expected at position 1 in KirchhoffGraph[x, {{1, -1}, {-1, 1}}].",
+      ],
+    );
+    check(
+      "KirchhoffGraph[E, {1, 2}]",
+      "KirchhoffGraph[E, {1, 2}]",
+      &[
+        "KirchhoffGraph::matsq: Argument {1, 2} at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "KirchhoffGraph[{{1}}, Pi]",
+      "KirchhoffGraph[{{1}}, Pi]",
+      &[
+        "KirchhoffGraph::matsq: Argument Pi at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "WeightedAdjacencyGraph[x, {{0, 1}, {1, 0}}]",
+      "WeightedAdjacencyGraph[x, {{0, 1}, {1, 0}}]",
+      &[
+        "WeightedAdjacencyGraph::list: List expected at position 1 in WeightedAdjacencyGraph[x, {{0, 1}, {1, 0}}, Infinity].",
+        "WeightedAdjacencyGraph::list: List expected at position 1 in WeightedAdjacencyGraph[x, {{0, 1}, {1, 0}}].",
+      ],
+    );
+    check(
+      "WeightedAdjacencyGraph[{a, b}, x]",
+      "WeightedAdjacencyGraph[{a, b}, x]",
+      &[
+        "WeightedAdjacencyGraph::matsq: Argument x at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "WeightedAdjacencyGraph[x, y]",
+      "WeightedAdjacencyGraph[x, y]",
+      &[
+        "WeightedAdjacencyGraph::matsq: Argument y at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "WeightedAdjacencyGraph[x]",
+      "WeightedAdjacencyGraph[x]",
+      &[
+        "WeightedAdjacencyGraph::matsq: Argument x at position 1 is not a nonempty square matrix.",
+      ],
+    );
+  }
 }

@@ -18938,6 +18938,18 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(spec)
       ))
     }
+    ("Pruning" | "Thinning", [first, ..])
+      if !matches!(first, Expr::List(_)) =>
+    {
+      image_argument_message(name, first)
+    }
+    (
+      "MorphologicalComponents"
+      | "ComponentMeasurements"
+      | "MaxDetect"
+      | "MinDetect",
+      [first, ..],
+    ) => image_argument_message(name, first),
     ("ArrayFlatten", [Expr::List(_), rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) => {
       Some(format!(
         "ArrayFlatten::intnm: Non-negative machine-sized integer expected at \
@@ -18947,4 +18959,57 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     _ => None,
   }
+}
+
+/// The message for a first argument that is no image (nor graphics, nor
+/// the array the function also takes), in the wording each image
+/// function uses.
+fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
+  use crate::functions::image_ast::{is_label_array, is_numeric_array};
+  if matches!(first, Expr::Image { .. })
+    || matches!(first, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video"))
+  {
+    return None;
+  }
+  let image_and_labels = |e: &Expr| {
+    matches!(e, Expr::List(items)
+      if items.len() == 2 && matches!(items[0], Expr::Image { .. }))
+  };
+  let (accepted, prefix, suffix) = match name {
+    "Pruning" | "Thinning" => (
+      false,
+      format!("{name}::labimginv: "),
+      " is not a valid image nor label matrix.",
+    ),
+    "MorphologicalComponents" => (
+      is_numeric_array(first),
+      format!(
+        "{name}::imgvinv: Expecting an image, graphics or video instead of "
+      ),
+      ".",
+    ),
+    "ComponentMeasurements" => (
+      is_label_array(first)
+        || is_numeric_array(first)
+        || image_and_labels(first),
+      format!(
+        "{name}::invarg1: Expecting a valid label matrix, an image or a \
+         list of an image and a label matrix instead of "
+      ),
+      ".",
+    ),
+    // MaxDetect and MinDetect take any list.
+    _ => (
+      matches!(first, Expr::List(_)),
+      format!("{name}::arg1: The first argument "),
+      " should be a rectangular array, image or video.",
+    ),
+  };
+  if accepted {
+    return None;
+  }
+  Some(crate::syntax::format_message_with_expr(
+    &prefix, first, suffix,
+  ))
 }

@@ -9819,9 +9819,39 @@ fn weighted_adjacency_graph_core(
   args: &[Expr],
   unevaluated: impl Fn(&[Expr]) -> Expr,
 ) -> Expr {
+  let is_matrix = |e: &Expr| {
+    matches!(e, Expr::List(rows)
+      if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_))))
+  };
+  let matsq = |position: usize| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WeightedAdjacencyGraph::matsq: Argument ",
+      &args[position - 1],
+      &format!(" at position {position} is not a nonempty square matrix."),
+    ));
+    unevaluated(args)
+  };
   let (vertices, matrix) = match args {
     [Expr::List(m)] => (None, m),
     [Expr::List(v), Expr::List(m)] => (Some(v.clone()), m),
+    // A matrix followed by anything else is not this function's form.
+    [m, _] if is_matrix(m) => return unevaluated(args),
+    [_, m] if !matches!(m, Expr::List(_)) => return matsq(2),
+    [_, _] => {
+      // The vertex list is checked by a call that also names the default
+      // weight of a missing edge, then by the call as given.
+      let mut with_default = args.to_vec();
+      with_default.push(Expr::Identifier("Infinity".to_string()));
+      for call in [unevaluated(&with_default), unevaluated(args)] {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "WeightedAdjacencyGraph::list: List expected at position 1 in ",
+          &call,
+          ".",
+        ));
+      }
+      return unevaluated(args);
+    }
+    [_] => return matsq(1),
     _ => return unevaluated(args),
   };
   let n = matrix.len();
@@ -11258,6 +11288,55 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated());
   }
+  // A matrix that is no list is reported before the vertices.
+  let is_matrix = |e: &Expr| {
+    matches!(e, Expr::List(rows)
+      if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_))))
+  };
+  if let [_, m, ..] = args
+    && !is_matrix(m)
+    && !matches!(m, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "KirchhoffGraph::matsq: Argument ",
+      m,
+      " at position 2 is not a nonempty square matrix.",
+    ));
+    return Ok(unevaluated());
+  }
+  // Vertices that are no list: wolframscript deduplicates them first and
+  // then rejects them.
+  if let [v, m @ Expr::List(_), ..] = args
+    && !matches!(v, Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteDuplicates::normal: Nonatomic expression expected at position 1 in ",
+      &call1("DeleteDuplicates", v.clone()),
+      ".",
+    ));
+    let mut deduplicated = args.to_vec();
+    deduplicated[0] = call1("DeleteDuplicates", v.clone());
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "KirchhoffGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(m),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&crate::helpers::unevaluated(
+        "KirchhoffGraph",
+        &deduplicated,
+      )),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid Kirchhoff matrix.".to_string(),
+      ),
+    ]));
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "KirchhoffGraph::list: List expected at position 1 in ",
+      &unevaluated(),
+      ".",
+    ));
+    return Ok(unevaluated());
+  }
   // Optional leading vertex-name list, then the matrix, then options.
   let (names, matrix_expr, matrix_pos, extra) = match args {
     [Expr::List(v), m @ Expr::List(rows), rest @ ..]
@@ -11282,7 +11361,7 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::emit_message(&format!(
       "KirchhoffGraph::inv: The argument {} in {} is not a valid Kirchhoff matrix.",
       expr_to_output(matrix_expr),
-      expr_to_string(&call1("KirchhoffGraph", matrix_expr.clone()))
+      expr_to_string(&unevaluated())
     ));
     Ok(unevaluated())
   };

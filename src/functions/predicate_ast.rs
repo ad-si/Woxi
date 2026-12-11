@@ -681,7 +681,22 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
         .is_some()
     }
     Expr::FunctionCall { name, args, .. } => {
-      is_numeric_function(name) && args.iter().all(is_numeric_q)
+      // A built-in numeric function also takes a list of numbers as a
+      // parameter (the invariants of `WeierstrassP[u, {g2, g3}]`); a
+      // user's function does not.
+      let builtin = crate::evaluator::get_builtin_attributes(name)
+        .contains(Attributes::NumericFunction)
+        && !crate::func_attrs_removed_contains(
+          name,
+          Attributes::NumericFunction,
+        );
+      let numeric_arg = |a: &Expr| {
+        is_numeric_q(a)
+          || (builtin
+            && matches!(a, Expr::List(items)
+              if !items.is_empty() && items.iter().all(is_numeric_q)))
+      };
+      is_numeric_function(name) && args.iter().all(numeric_arg)
     }
     Expr::BinaryOp { left, right, .. } => {
       is_numeric_q(left) && is_numeric_q(right)

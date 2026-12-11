@@ -3534,6 +3534,37 @@ Also `Limit[LogGamma[n]/n]` (WL `Infinity`, Woxi 0) and `Limit[(2n)!/n!]`
 place in `Limit` that returns a **wrong value** rather than an unevaluated
 call — everything else below only fails to evaluate.
 
+### `Attributes` of autoloaded symbols and of a few holding heads
+
+```sh
+wolframscript -code 'Attributes[Plot]'    # {Protected, ReadProtected}
+woxi eval 'Attributes[Plot]'              # {HoldAll, Protected, ReadProtected}
+
+wolframscript -code 'Attributes[Lookup]'  # {HoldAll, Protected}
+woxi eval 'Attributes[Lookup]'            # {Protected}
+```
+
+Woxi takes the informational attributes of every `System`` symbol
+(`Protected`, `ReadProtected`, `Locked`, `Constant`, `NonThreadable`) and
+the missing `Listable`, `NumericFunction`, `Flat`, `OneIdentity`,
+`Orderless` and `NHold*` ones from `src/evaluator/builtin_attributes.txt`.
+That file is generated from a fresh kernel by
+`scripts/builtin_attributes.wls`. Two kinds of difference remain:
+
+- A symbol whose definition autoloads (`Plot` and the other plots,
+  `Defer`, `DynamicModule`, the `Confirm` family, `AiryAiZero`,
+  `DigitCount`) shows only `{Protected, ReadProtected}` in a fresh kernel
+  and gains its attributes when it is first used. Woxi always shows the
+  loaded attributes, because its evaluator applies them from the first
+  call.
+- Woxi's implementations of `Lookup`, `Check`, `CheckAbort`, `Once`,
+  `Refresh`, `Reap`, `Inactive`, `ForAll`, `Exists`, `NSum`,
+  `ImplicitRegion`, `ParametricRegion`, `Quantity` and a few others are
+  written to receive evaluated arguments, so these heads lack wolframscript's
+  `HoldAll`, `HoldFirst` or `HoldRest`. A few heads that thread or are numeric
+  in wolframscript without the attribute (`NextPrime`, `DigitSum`,
+  `ProductLog`, `BitAnd`) carry `Listable` or `NumericFunction` in Woxi.
+
 ### Parametric limits of powers give no `ConditionalExpression`
 
 ```sh
