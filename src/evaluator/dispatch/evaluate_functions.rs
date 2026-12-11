@@ -54,6 +54,33 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       ));
     }
   }
+  // DeBruijnGraph[m, n]: anything but a symbol or a positive machine
+  // integer is `intpm` (a list or a string included), and a third
+  // argument other than an option is no valid parameter.
+  if name == "DeBruijnGraph" && (2..=3).contains(&positional) {
+    let output =
+      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    let call_str = || output(&unevaluated(name, args));
+    for (i, a) in args[..2].iter().enumerate() {
+      let ok = matches!(a, Expr::Identifier(_))
+        || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+      if !ok {
+        return Some(format!(
+          "DeBruijnGraph::intpm: Positive machine-sized integer expected at \
+           position {} in {}.",
+          i + 1,
+          call_str()
+        ));
+      }
+    }
+    if positional == 3 {
+      return Some(format!(
+        "DeBruijnGraph::inv: The argument {} in {} is not a valid parameter.",
+        output(&args[2]),
+        call_str()
+      ));
+    }
+  }
   // CirculantGraph[n, j] jumps: a machine integer or a list of them.
   if name == "CirculantGraph" && positional == 2 {
     let machine =
@@ -5330,9 +5357,21 @@ fn evaluate_function_call_ast_inner(
     && let Expr::Integer(m) = &args[0]
     && let Expr::Integer(n) = &args[1]
   {
+    // m^n vertices, each with m edges.
+    let Some(num_vertices) = u32::try_from(*n)
+      .ok()
+      .and_then(|n| u128::try_from(*m).ok()?.checked_pow(n))
+    else {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    };
+    crate::evaluator::reserve_memory(
+      num_vertices
+        .saturating_mul(*m as u128 + 1)
+        .saturating_mul(64),
+    )?;
     let m = *m as usize;
     let n = *n as usize;
-    let num_vertices = m.pow(n as u32);
+    let num_vertices = num_vertices as usize;
     let vertices: Vec<Expr> = (1..=num_vertices)
       .map(|i| Expr::Integer(i as i128))
       .collect();

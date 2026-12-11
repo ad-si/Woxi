@@ -3,17 +3,61 @@ use crate::evaluator::expr_equal;
 
 /// Split `[p, q, x]` or `[p, q, x, Modulus -> n]` into the three positional
 /// arguments and an optional modulus.
-fn split_modulus(args: &[Expr]) -> (Vec<Expr>, Option<i128>) {
+/// The positional arguments and the `Modulus` of a polynomial division
+/// call, whose options may come as rules or lists of rules. Any other
+/// option is `head::optx`, and the call (`Err`) stays unevaluated, as does
+/// one with other than three positional arguments.
+fn split_modulus(
+  head: &str,
+  args: &[Expr],
+) -> Result<(Vec<Expr>, Option<i128>), Expr> {
   let mut positional = Vec::new();
   let mut modulus = None;
-  for a in args {
-    if let Some(m) = extract_modulus_option(a) {
-      modulus = Some(m);
-    } else {
+  let is_rule =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  for (i, a) in args.iter().enumerate() {
+    let options: Vec<&Expr> = match a {
+      _ if i < 3 => vec![],
+      Expr::List(items) if !items.is_empty() && items.iter().all(is_rule) => {
+        items.iter().collect()
+      }
+      a if is_rule(a) => vec![a],
+      _ => vec![],
+    };
+    if options.is_empty() {
       positional.push(a.clone());
+      continue;
+    }
+    for option in options {
+      if let Some(m) = extract_modulus_option(option) {
+        modulus = Some(m);
+        continue;
+      }
+      let name = match option {
+        Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+          pattern.as_ref().clone()
+        }
+        other => other.clone(),
+      };
+      if matches!(&name, Expr::Identifier(n) if n == "Modulus") {
+        // A modulus that is no integer.
+        return Err(unevaluated(head, args));
+      }
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(format!("{head}::optx: Unknown option ")),
+        MessagePiece::Expr(&name),
+        MessagePiece::Text(" in ".into()),
+        MessagePiece::Expr(&unevaluated(head, args)),
+        MessagePiece::Text(".".into()),
+      ]));
+      return Err(unevaluated(head, args));
     }
   }
-  (positional, modulus)
+  if positional.len() != 3 {
+    return Err(unevaluated(head, args));
+  }
+  Ok((positional, modulus))
 }
 
 /// Modular polynomial division `p / q` over GF(p) returning (quotient,
@@ -90,12 +134,10 @@ fn poly_remainder_mod_expr(
 pub fn polynomial_remainder_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let (pos, modulus) = split_modulus(args);
-  if pos.len() != 3 {
-    return Err(InterpreterError::EvaluationError(
-      "PolynomialRemainder expects 3 arguments".into(),
-    ));
-  }
+  let (pos, modulus) = match split_modulus("PolynomialRemainder", args) {
+    Ok(split) => split,
+    Err(unevaluated) => return Ok(unevaluated),
+  };
   let var = match &pos[2] {
     Expr::Identifier(name) => name.as_str(),
     _ => {
@@ -114,12 +156,10 @@ pub fn polynomial_remainder_ast(
 pub fn polynomial_quotient_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let (pos, modulus) = split_modulus(args);
-  if pos.len() != 3 {
-    return Err(InterpreterError::EvaluationError(
-      "PolynomialQuotient expects 3 arguments".into(),
-    ));
-  }
+  let (pos, modulus) = match split_modulus("PolynomialQuotient", args) {
+    Ok(split) => split,
+    Err(unevaluated) => return Ok(unevaluated),
+  };
   let var = match &pos[2] {
     Expr::Identifier(name) => name.as_str(),
     _ => {
@@ -138,12 +178,11 @@ pub fn polynomial_quotient_ast(
 pub fn polynomial_quotient_remainder_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let (pos, modulus) = split_modulus(args);
-  if pos.len() != 3 {
-    return Err(InterpreterError::EvaluationError(
-      "PolynomialQuotientRemainder expects 3 arguments".into(),
-    ));
-  }
+  let (pos, modulus) = match split_modulus("PolynomialQuotientRemainder", args)
+  {
+    Ok(split) => split,
+    Err(unevaluated) => return Ok(unevaluated),
+  };
   let var = match &pos[2] {
     Expr::Identifier(name) => name.as_str(),
     _ => {

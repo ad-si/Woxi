@@ -929,6 +929,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "StreamPlot" => Some((3, 3)),
     "VectorDensityPlot" => Some((3, 3)),
     "StreamDensityPlot" => Some((3, 3)),
+    "Interpolation" => Some((1, 2)),
+    "ListInterpolation" => Some((1, 2)),
     "SliceContourPlot3D" => Some((2, 5)),
     "SliceDensityPlot3D" => Some((2, 5)),
     "VectorPlot3D" => Some((4, 4)),

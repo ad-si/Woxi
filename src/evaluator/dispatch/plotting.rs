@@ -62,6 +62,143 @@ fn lpn_for_non_list(
   }
 }
 
+/// The options of `ListPlot` and `ListLinePlot` (`Options[ListPlot]` in
+/// Wolfram).
+const LIST_PLOT_OPTIONS: &[&str] = &[
+  "AlignmentPoint",
+  "AspectRatio",
+  "Axes",
+  "AxesLabel",
+  "AxesOrigin",
+  "AxesStyle",
+  "Background",
+  "BaselinePosition",
+  "BaseStyle",
+  "ClippingStyle",
+  "ColorFunction",
+  "ColorFunctionScaling",
+  "ColorOutput",
+  "ContentSelectable",
+  "CoordinatesToolOptions",
+  "DataRange",
+  "DisplayFunction",
+  "Epilog",
+  "Filling",
+  "FillingStyle",
+  "FormatType",
+  "Frame",
+  "FrameLabel",
+  "FrameStyle",
+  "FrameTicks",
+  "FrameTicksStyle",
+  "GridLines",
+  "GridLinesStyle",
+  "ImageMargins",
+  "ImagePadding",
+  "ImageSize",
+  "ImageSizeRaw",
+  "InterpolationOrder",
+  "IntervalMarkers",
+  "IntervalMarkersStyle",
+  "Joined",
+  "LabelingFunction",
+  "LabelingSize",
+  "LabelingTarget",
+  "LabelStyle",
+  "MaxPlotPoints",
+  "Mesh",
+  "MeshFunctions",
+  "MeshShading",
+  "MeshStyle",
+  "Method",
+  "MultiaxisArrangement",
+  "PerformanceGoal",
+  "PlotFit",
+  "PlotFitElements",
+  "PlotHighlighting",
+  "PlotInteractivity",
+  "PlotLabel",
+  "PlotLabels",
+  "PlotLayout",
+  "PlotLegends",
+  "PlotMarkers",
+  "PlotRange",
+  "PlotRangeClipping",
+  "PlotRangePadding",
+  "PlotRegion",
+  "PlotStyle",
+  "PlotTheme",
+  "PreserveImageOptions",
+  "Prolog",
+  "RotateLabel",
+  "ScalingFunctions",
+  "TargetUnits",
+  "Ticks",
+  "TicksStyle",
+];
+
+/// `ListPlot`/`ListLinePlot` given an option where the data belongs, or an
+/// option they do not have. A sole option is data that is no list (`lpn`,
+/// naming the option), or `optx` with the whole rule for an unknown one;
+/// after the data, an unknown option is `optx`. The call stays unevaluated.
+fn list_plot_option_misuse(name: &str, args: &[Expr]) -> Option<Expr> {
+  let option_name = |e: &Expr| match e {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      match pattern.as_ref() {
+        Expr::Identifier(s) | Expr::String(s) => Some(s.clone()),
+        _ => None,
+      }
+    }
+    _ => None,
+  };
+  let known = |n: &str| LIST_PLOT_OPTIONS.contains(&n);
+  use crate::syntax::MessagePiece;
+  let optx = |shown: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::optx: Unknown option ")),
+      MessagePiece::Expr(shown),
+      MessagePiece::Text(" in ".into()),
+      MessagePiece::Expr(&unevaluated(name, args)),
+      MessagePiece::Text(".".into()),
+    ]));
+  };
+  if let [only] = args
+    && let Expr::Rule { pattern, .. } = only
+    && let Expr::Identifier(option) = pattern.as_ref()
+  {
+    if known(option) {
+      emit_lpn(name, pattern);
+    } else {
+      optx(only);
+    }
+    return Some(unevaluated(name, args));
+  }
+  if args.len() < 2 {
+    return None;
+  }
+  // Only a trailing run of options (rules and lists of rules) is read.
+  let mut rules = Vec::new();
+  for a in &args[1..] {
+    match a {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => rules.push(a),
+      Expr::List(items)
+        if !items.is_empty()
+          && items.iter().all(|i| {
+            matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          }) =>
+      {
+        rules.extend(items.iter());
+      }
+      _ => return None,
+    }
+  }
+  let unknown = rules
+    .iter()
+    .find_map(|r| option_name(r).filter(|n| !known(n)))?;
+  optx(&Expr::Identifier(unknown));
+  Some(unevaluated(name, args))
+}
+
 /// `General::prng` for a `PlotRange` that names no range — a limit that is
 /// neither a number nor `All`, `Full` or `Automatic`
 /// (`PlotRange -> {0, 1.01 max}` with `max` unset). The plot is then drawn
@@ -855,6 +992,11 @@ pub fn dispatch_plotting(
   {
     return Some(result);
   }
+  if matches!(name, "ListPlot" | "ListLinePlot")
+    && let Some(unevaluated) = list_plot_option_misuse(name, args)
+  {
+    return Some(Ok(unevaluated));
+  }
   if (name.ends_with("Plot") || name.ends_with("Plot3D"))
     && args.len() >= 2
     && let Some(spliced) = with_spliced_option_lists(
@@ -862,7 +1004,22 @@ pub fn dispatch_plotting(
       if PLLD_HEADS.contains(&name) { 2 } else { 1 },
     )
   {
-    return dispatch_plotting(name, &spliced);
+    // A call that stays unevaluated keeps its option lists as written.
+    let result = dispatch_plotting(name, &spliced)?;
+    return Some(match result {
+      Ok(Expr::FunctionCall {
+        name: ref head,
+        args: ref kept,
+      }) if head == name
+        && kept.len() == spliced.len()
+        && kept.iter().zip(&spliced).all(|(a, b)| {
+          crate::evaluator::pattern_matching::expr_equal(a, b)
+        }) =>
+      {
+        Ok(unevaluated(name, args))
+      }
+      other => other,
+    });
   }
   if PLLD_HEADS.contains(&name)
     && args.len() >= 2

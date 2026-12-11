@@ -1594,4 +1594,132 @@ mod fuzz_hard_errors {
     );
     check("ParallelSum[x*y, {x,1,3},{y,1,2}]", "18", &[]);
   }
+
+  #[test]
+  fn de_bruijn_graph_arguments() {
+    check(
+      "DeBruijnGraph[{{1,2},{3}}, 2]",
+      "DeBruijnGraph[{{1, 2}, {3}}, 2]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 1 in DeBruijnGraph[{{1, 2}, {3}}, 2].",
+      ],
+    );
+    check(
+      "DeBruijnGraph[-1, 2]",
+      "DeBruijnGraph[-1, 2]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 1 in DeBruijnGraph[-1, 2].",
+      ],
+    );
+    check(
+      "DeBruijnGraph[2, 0]",
+      "DeBruijnGraph[2, 0]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 2 in DeBruijnGraph[2, 0].",
+      ],
+    );
+    check(
+      "DeBruijnGraph[\"x\", 2]",
+      "DeBruijnGraph[x, 2]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 1 in DeBruijnGraph[x, 2].",
+      ],
+    );
+    check("DeBruijnGraph[2, a]", "DeBruijnGraph[2, a]", &[]);
+    check(
+      "DeBruijnGraph[2, 2, \"Vertex\"]",
+      "DeBruijnGraph[2, 2, Vertex]",
+      &[
+        "DeBruijnGraph::inv: The argument Vertex in DeBruijnGraph[2, 2, Vertex] is not a valid parameter.",
+      ],
+    );
+  }
+
+  #[test]
+  fn list_plot_misplaced_and_unknown_options() {
+    check(
+      "ListPlot[Joined->True]",
+      "ListPlot[Joined -> True]",
+      &["ListPlot::lpn: Joined is not a list of numbers or pairs of numbers."],
+    );
+    check(
+      "ListLinePlot[PlotRange->All]",
+      "ListLinePlot[PlotRange -> All]",
+      &[
+        "ListLinePlot::lpn: PlotRange is not a list of numbers or pairs of numbers.",
+      ],
+    );
+    check(
+      "ListPlot[WorkingPrecision->20]",
+      "ListPlot[WorkingPrecision -> 20]",
+      &[
+        "ListPlot::optx: Unknown option WorkingPrecision -> 20 in ListPlot[WorkingPrecision -> 20].",
+      ],
+    );
+    check(
+      "ListPlot[{1,2}, WorkingPrecision->20]",
+      "ListPlot[{1, 2}, WorkingPrecision -> 20]",
+      &[
+        "ListPlot::optx: Unknown option WorkingPrecision in ListPlot[{1, 2}, WorkingPrecision -> 20].",
+      ],
+    );
+    check(
+      "ListPlot[{1,2}, {Foo->1}]",
+      "ListPlot[{1, 2}, {Foo -> 1}]",
+      &["ListPlot::optx: Unknown option Foo in ListPlot[{1, 2}, {Foo -> 1}]."],
+    );
+    check(
+      "ListLinePlot[{1,2}, \"Foo\"->1]",
+      "ListLinePlot[{1, 2}, Foo -> 1]",
+      &[
+        "ListLinePlot::optx: Unknown option Foo in ListLinePlot[{1, 2}, Foo -> 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn polynomial_division_options() {
+    check(
+      "PolynomialRemainder[x^2, x+1, x, Foo->1]",
+      "PolynomialRemainder[x^2, 1 + x, x, Foo -> 1]",
+      &[
+        "                                                                      2\nPolynomialRemainder::optx: Unknown option Foo in PolynomialRemainder[x , 1 + x, x, Foo -> 1].",
+      ],
+    );
+    check(
+      "PolynomialQuotient[x^2, x+1, x, {Modulus->3}]",
+      "2 + x",
+      &[],
+    );
+    check(
+      "PolynomialQuotientRemainder[g, -1, a, {a->1,b->2}]",
+      "PolynomialQuotientRemainder[g, -1, a, {a -> 1, b -> 2}]",
+      &[
+        "PolynomialQuotientRemainder::optx: Unknown option a in PolynomialQuotientRemainder[g, -1, a, {a -> 1, b -> 2}].",
+      ],
+    );
+    check(
+      "PolynomialQuotientRemainder[x^2+1, x+1, x, Modulus->2]",
+      "{1 + x, 0}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn interpolation_argument_counts() {
+    check(
+      "ListInterpolation[{1,2,3}, 2, 3]",
+      "ListInterpolation[{1, 2, 3}, 2, 3]",
+      &[
+        "ListInterpolation::nonopt: Options expected (instead of 3) beyond position 2 in ListInterpolation[{1, 2, 3}, 2, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Interpolation[]",
+      "Interpolation[]",
+      &[
+        "Interpolation::argt: Interpolation called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
 }
