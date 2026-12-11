@@ -2288,7 +2288,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DateSelect" => Some((1, 2)),
     "DrazinInverse" => Some((1, 1)),
     "EffectiveInterest" => Some((1, 2)),
-    "ExpandNumerator" => Some((1, 1)),
+    "ExpandNumerator" => Some((1, 2)),
     "ExtendedGCD" => Some((2, usize::MAX)),
     "FinancialDerivative" => Some((3, 4)),
     "FortranForm" => Some((1, 1)),
@@ -2445,6 +2445,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "EdgeTaggedGraph",
   "Eliminate",
   "ExpandAll",
+  "ExpandNumerator",
   "ExportString",
   "FindDivisions",
   "FindShortestCurve",
@@ -2553,6 +2554,41 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   }
 }
 
+/// Functions wolframscript leaves unevaluated without a message when the
+/// argument count is wrong (`HalfLine[1, 2, 3]`, `BitGet[x]`).
+const SILENT_ARG_COUNT: &[&str] = &[
+  "AASTriangle",
+  "ASATriangle",
+  "BitClear",
+  "BitFlip",
+  "BitGet",
+  "BitSet",
+  "CForm",
+  "DrazinInverse",
+  "EffectiveInterest",
+  "ExtendedGCD",
+  "FortranForm",
+  "FromContinuedFraction",
+  "FromLetterNumber",
+  "GeometricTest",
+  "HalfLine",
+  "InsertLinebreaks",
+  "JoinAcross",
+  "NCache",
+  "Once",
+  "ParallelDo",
+  "PatternTest",
+  "PermutationGroup",
+  "Precedence",
+  "Projection",
+  "RegularExpression",
+  "SASTriangle",
+  "TemplateApply",
+  "TensorExpand",
+  "TimeValue",
+  "URLBuild",
+];
+
 pub fn check_arg_count(
   name: &str,
   args: &[Expr],
@@ -2560,6 +2596,19 @@ pub fn check_arg_count(
   if args.is_empty() && ZERO_ARGS_UNCHECKED.contains(&name) {
     return None;
   }
+  if SILENT_ARG_COUNT.contains(&name) {
+    crate::push_quiet();
+    let result = check_arg_count_with_message(name, args);
+    crate::pop_quiet();
+    return result;
+  }
+  check_arg_count_with_message(name, args)
+}
+
+fn check_arg_count_with_message(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
   if let Some(counts) = discrete_arg_counts(name) {
     // Trailing options (`AccuracyGoal -> 8`, …) are not arguments; an
     // empty list is (`BellY[0, 0, {}]`).

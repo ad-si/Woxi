@@ -2377,4 +2377,54 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn quiet_message_specifications() {
+    check(
+      "Quiet[x, Foo->1]",
+      "Quiet[x, Foo -> 1]",
+      &[
+        "Quiet::anmlist: Argument 2 of Quiet[x, Foo -> 1] should be All, None, a message name or a list of message names.",
+      ],
+    );
+    check(
+      "Quiet[1/0, \"foo\"]",
+      "Quiet[1/0, foo]",
+      &[
+        "Quiet::mgre: Message group foo was not resolved to a list of messages of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Quiet[1/0, {x, Power::infy}]",
+      "Quiet[1/0, {x, MessageName[Power, infy]}]",
+      &[
+        "Message::name: Message name x is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Quiet[1/0, Power::infy, x]",
+      "Quiet[1/0, MessageName[Power, infy], x]",
+      &[
+        "Quiet::anmlist: Argument 3 of Quiet[1/0, MessageName[Power, infy], x] should be All, None, a message name or a list of message names.",
+      ],
+    );
+    check("Quiet[1/0, \"Packing\"]", "ComplexInfinity", &[]);
+    check("Quiet[1/0, {Power::infy}, All]", "ComplexInfinity", &[]);
+  }
+
+  #[test]
+  fn silent_argument_counts() {
+    check("HalfLine[1, 2, Foo->1]", "HalfLine[1, 2, Foo -> 1]", &[]);
+    check(
+      "JoinAcross[{1,2,3}, Foo->1]",
+      "JoinAcross[{1, 2, 3}, Foo -> 1]",
+      &[],
+    );
+    check("BitGet[x]", "BitGet[x]", &[]);
+    check(
+      "RegularExpression[1, 2, Foo->1]",
+      "RegularExpression[1, 2, Foo -> 1]",
+      &[],
+    );
+  }
 }
