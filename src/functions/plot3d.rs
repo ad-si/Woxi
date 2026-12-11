@@ -16530,6 +16530,37 @@ impl SolidOccluder<'_> {
     }
   }
 
+  /// A lower bound on how far `p` lies outside the solid as it is drawn,
+  /// whose faces may stand off the true surface by as much as its radius
+  /// again (a coarse polygon circumscribing its round section).
+  fn surface_distance(&self, p: &Point3D) -> f64 {
+    match &self.shape {
+      OccluderShape::Sphere { center, radius } => {
+        let d = ((p.x - center.x).powi(2)
+          + (p.y - center.y).powi(2)
+          + (p.z - center.z).powi(2))
+        .sqrt();
+        d - 2.0 * radius
+      }
+      OccluderShape::Cylinder { p1, p2, radius } => {
+        let axis = [p2.x - p1.x, p2.y - p1.y, p2.z - p1.z];
+        let len2 = v_dot(axis, axis);
+        let rel = [p.x - p1.x, p.y - p1.y, p.z - p1.z];
+        let t = if len2 > 0.0 {
+          (v_dot(rel, axis) / len2).clamp(0.0, 1.0)
+        } else {
+          0.0
+        };
+        let off = [
+          rel[0] - t * axis[0],
+          rel[1] - t * axis[1],
+          rel[2] - t * axis[2],
+        ];
+        v_len(off) - 2.0 * radius
+      }
+    }
+  }
+
   /// Whether the bounding spheres of this solid and `prim` overlap, so
   /// that `prim` may have facets inside it.
   fn may_enclose(&self, prim: &Primitive3D) -> bool {
@@ -16542,6 +16573,121 @@ impl SolidOccluder<'_> {
     .sqrt();
     d < self.reach + r
   }
+}
+
+/// The planes bounding the drawn surface of a `Cylinder` tessellated with
+/// `sides` facets around its axis (see [`tessellate_cylinder`]), each given
+/// by three of its points wound so that its normal points out of the solid:
+/// one plane per side facet, then the two end disks.
+fn cylinder_prism_planes(
+  p1: &Point3D,
+  p2: &Point3D,
+  radius: f64,
+  sides: usize,
+) -> Vec<[Point3D; 3]> {
+  let tris = tessellate_cylinder(p1, p2, radius, 1, sides);
+  if sides < 3 || tris.len() != 4 * sides {
+    return Vec::new();
+  }
+  let inner = Point3D {
+    x: f64::midpoint(p1.x, p2.x),
+    y: f64::midpoint(p1.y, p2.y),
+    z: f64::midpoint(p1.z, p2.z),
+  };
+  (0..sides)
+    .map(|i| 2 * i)
+    .chain([2 * sides, 3 * sides])
+    .map(|k| {
+      let (a, b, c) = tris[k];
+      let n = triangle_normal(a, b, c);
+      if v_dot(n, [inner.x - a.x, inner.y - a.y, inner.z - a.z]) > 0.0 {
+        [a, c, b]
+      } else {
+        [a, b, c]
+      }
+    })
+    .collect()
+}
+
+/// Whether two points are exactly the same.
+fn same_point(a: Point3D, b: Point3D) -> bool {
+  a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+/// The parts of the convex polygon `poly` (corners with the outline flags of
+/// their edges) that lie outside the convex solid bounded by `planes` (as
+/// [`cylinder_prism_planes`] gives them), or `None` when the solid does not
+/// cut into it. A polygon lying in one of the planes touches the solid
+/// without entering it and is kept whole.
+fn clip_outside_convex(
+  poly: &[(Point3D, bool)],
+  planes: &[[Point3D; 3]],
+) -> Option<Vec<Vec<(Point3D, bool)>>> {
+  // Cutting along the planes of faces the polygon never reaches would only
+  // fragment it, so first make sure some of it lies inside the solid.
+  let mut inside = poly.to_vec();
+  for plane in planes {
+    inside = clip_polygon_by_plane(&inside, plane).1;
+    if inside.len() < 3 {
+      return None;
+    }
+  }
+  let area = |p: &[(Point3D, bool)]| {
+    (1..p.len() - 1)
+      .map(|i| triangle_area(&[p[0].0, p[i].0, p[i + 1].0]))
+      .sum::<f64>()
+  };
+  if area(&inside) <= 1e-9 * area(poly) {
+    return None;
+  }
+  // Only the faces the part inside runs along bound it within the polygon;
+  // cutting along the others would split off pieces for nothing.
+  let bounding = planes.iter().filter(|plane| {
+    let n = triangle_normal(plane[0], plane[1], plane[2]);
+    let eps =
+      plane_tolerance(plane.iter().copied().chain(poly.iter().map(|c| c.0)));
+    let on = |p: Point3D| {
+      (n[0] * (p.x - plane[0].x)
+        + n[1] * (p.y - plane[0].y)
+        + n[2] * (p.z - plane[0].z))
+        .abs()
+        <= eps
+    };
+    (0..inside.len())
+      .any(|k| on(inside[k].0) && on(inside[(k + 1) % inside.len()].0))
+  });
+  let mut outside = Vec::new();
+  let mut rest = poly.to_vec();
+  for plane in bounding {
+    let (pos, neg) = clip_polygon_by_plane(&rest, plane);
+    if neg.len() < 3 {
+      // Wholly outside this face of the solid.
+      outside.push(rest);
+      rest = Vec::new();
+      break;
+    }
+    if pos.len() < 3 {
+      continue;
+    }
+    let in_plane = pos.len() == rest.len()
+      && neg.len() == rest.len()
+      && pos.iter().zip(&rest).all(|(a, b)| same_point(a.0, b.0));
+    if in_plane {
+      outside.push(rest);
+      rest = Vec::new();
+      break;
+    }
+    outside.push(pos);
+    rest = neg;
+  }
+  let untouched = rest.is_empty()
+    && outside.len() == 1
+    && outside[0].len() == poly.len()
+    && outside[0]
+      .iter()
+      .zip(poly)
+      .all(|(a, b)| same_point(a.0, b.0));
+  (!untouched).then_some(outside)
 }
 
 /// Bounding sphere of a sphere, cylinder or cone primitive.
@@ -20216,6 +20362,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
   let occluders = solid_occluders(&prims);
+  // The faces of each opaque `Cylinder` among the occluders as it is drawn,
+  // for cutting away the parts of other solids that pass into it.
+  let occluder_planes: Vec<Vec<[Point3D; 3]>> = occluders
+    .iter()
+    .map(|o| match o.shape {
+      OccluderShape::Cylinder { p1, p2, radius } => {
+        let (_, sides) = cylinder_scene.budget(&p1, &p2, radius);
+        cylinder_prism_planes(&p1, &p2, radius, sides)
+      }
+      OccluderShape::Sphere { .. } => Vec::new(),
+    })
+    .collect();
   let group_normals = surface_group_normals(&prims);
 
   for prim in &prims {
@@ -20414,6 +20572,90 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             holed_boundaries.retain(|_| *it.next().unwrap_or(&true));
           }
         }
+      }
+    }
+    // Where two opaque solids pass into each other (the crossing rods of a
+    // lattice), the part of one inside an opaque `Cylinder` is cut away
+    // along the cylinder's faces, so the two surfaces meet along their
+    // intersection instead of passing through each other. Left in, every
+    // crossing had to be resolved by cutting facets along each other's
+    // planes for the depth sort; a lattice of a hundred rods ran into the
+    // scene's split budget, and its uncut facets showed through the rods
+    // in front of them as ragged dark patches.
+    if matches!(
+      prim,
+      Primitive3D::Sphere { .. }
+        | Primitive3D::Cylinder { .. }
+        | Primitive3D::Cone { .. }
+    ) && !occluders.is_empty()
+      && (holed_boundaries.is_empty() || holed_boundaries.len() == tris.len())
+    {
+      let cutters: Vec<(&SolidOccluder, &[[Point3D; 3]])> = occluders
+        .iter()
+        .zip(&occluder_planes)
+        .filter(|(o, planes)| {
+          !planes.is_empty()
+            && !std::ptr::eq(o.prim, prim)
+            && o.may_enclose(prim)
+        })
+        .map(|(o, planes)| (o, planes.as_slice()))
+        .collect();
+      if !cutters.is_empty() {
+        let flagged = !holed_boundaries.is_empty();
+        let mut new_tris = Vec::with_capacity(tris.len());
+        let mut new_flags = Vec::new();
+        for (k, &(a, b, c)) in tris.iter().enumerate() {
+          let flags = holed_boundaries.get(k).copied().unwrap_or([false; 3]);
+          let mut pieces =
+            vec![vec![(a, flags[0]), (b, flags[1]), (c, flags[2])]];
+          let center = tri_center(a, b, c);
+          let size = [a, b, c]
+            .iter()
+            .map(|p| {
+              ((p.x - center.x).powi(2)
+                + (p.y - center.y).powi(2)
+                + (p.z - center.z).powi(2))
+              .sqrt()
+            })
+            .fold(0.0, f64::max);
+          for &(occluder, planes) in &cutters {
+            let d = ((center.x - occluder.center.x).powi(2)
+              + (center.y - occluder.center.y).powi(2)
+              + (center.z - occluder.center.z).powi(2))
+            .sqrt();
+            if d > occluder.reach + size
+              || occluder.surface_distance(&center) > size
+            {
+              continue;
+            }
+            let mut next = Vec::with_capacity(pieces.len());
+            for piece in pieces {
+              match clip_outside_convex(&piece, planes) {
+                Some(parts) => next.extend(parts),
+                None => next.push(piece),
+              }
+            }
+            pieces = next;
+            if pieces.is_empty() {
+              break;
+            }
+          }
+          for poly in pieces {
+            let m = poly.len();
+            for i in 1..m - 1 {
+              new_tris.push((poly[0].0, poly[i].0, poly[i + 1].0));
+              if flagged {
+                new_flags.push([
+                  i == 1 && poly[0].1,
+                  poly[i].1,
+                  i + 2 == m && poly[m - 1].1,
+                ]);
+              }
+            }
+          }
+        }
+        tris = new_tris;
+        holed_boundaries = new_flags;
       }
     }
     // `FaceForm[None]` leaves a face unfilled: it is still emitted, fully
@@ -36141,6 +36383,79 @@ mod cylinder_sides_tests {
       assert!((MIN_CYLINDER_SIDES..=CYLINDER_SIDES).contains(&sides));
       last = sides;
     }
+  }
+
+  /// The part of a polygon inside an opaque cylinder's drawn prism is cut
+  /// away along the prism's faces; what is left covers the rest of it
+  /// exactly. A polygon that misses the prism, or only touches one of its
+  /// faces, is left whole.
+  #[test]
+  fn polygons_are_clipped_to_the_outside_of_a_cylinder_prism() {
+    let pt = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let planes = cylinder_prism_planes(
+      &pt(0.0, 0.0, -1.0),
+      &pt(0.0, 0.0, 1.0),
+      0.5,
+      MIN_CYLINDER_SIDES,
+    );
+    assert_eq!(planes.len(), MIN_CYLINDER_SIDES + 2);
+    let area = |p: &[(Point3D, bool)]| {
+      (1..p.len() - 1)
+        .map(|i| triangle_area(&[p[0].0, p[i].0, p[i + 1].0]))
+        .sum::<f64>()
+    };
+    let inside = |p: Point3D| {
+      planes.iter().all(|pl| {
+        let n = triangle_normal(pl[0], pl[1], pl[2]);
+        n[0] * (p.x - pl[0].x) + n[1] * (p.y - pl[0].y) + n[2] * (p.z - pl[0].z)
+          < -1e-9
+      })
+    };
+    // A strip through the middle of the cylinder, across its axis.
+    let strip = [
+      (pt(-3.0, -0.1, 0.0), true),
+      (pt(3.0, -0.1, 0.0), true),
+      (pt(3.0, 0.1, 0.0), true),
+      (pt(-3.0, 0.1, 0.0), true),
+    ];
+    let pieces = clip_outside_convex(&strip, &planes).expect("clipped");
+    // Two ends stick out, each cut along the one face it leaves through.
+    assert!((2..=4).contains(&pieces.len()), "{}", pieces.len());
+    for piece in &pieces {
+      let n = piece.len() as f64;
+      let c = piece.iter().fold(pt(0.0, 0.0, 0.0), |c, p| {
+        pt(c.x + p.0.x / n, c.y + p.0.y / n, c.z + p.0.z / n)
+      });
+      assert!(!inside(c));
+    }
+    let kept: f64 = pieces.iter().map(|p| area(p)).sum();
+    let ring = 0.5 / (std::f64::consts::PI / MIN_CYLINDER_SIDES as f64).cos();
+    assert!(kept > area(&strip) - 0.2 * 2.0 * ring - 1e-9, "{kept}");
+    assert!(kept < area(&strip) - 0.2 * 2.0 * 0.5 + 1e-9, "{kept}");
+    // The cut edges are new, so they are not outlined.
+    assert!(pieces.iter().flatten().any(|c| !c.1));
+    // Beside the cylinder, or lying on its end disk: untouched.
+    let beside = [
+      (pt(2.0, -1.0, 0.0), true),
+      (pt(3.0, -1.0, 0.0), true),
+      (pt(3.0, 1.0, 0.0), true),
+    ];
+    assert!(clip_outside_convex(&beside, &planes).is_none());
+    let on_cap = [
+      (pt(-0.2, -0.2, 1.0), true),
+      (pt(0.2, -0.2, 1.0), true),
+      (pt(0.0, 0.2, 1.0), true),
+    ];
+    assert!(clip_outside_convex(&on_cap, &planes).is_none());
+    // Wholly inside: nothing is left.
+    let within = [
+      (pt(-0.1, -0.1, 0.0), true),
+      (pt(0.1, -0.1, 0.0), true),
+      (pt(0.0, 0.1, 0.0), true),
+    ];
+    assert!(
+      clip_outside_convex(&within, &planes).is_some_and(|p| p.is_empty())
+    );
   }
 
   /// The side facets of a tessellated `Cylinder` lie on the circumscribed
