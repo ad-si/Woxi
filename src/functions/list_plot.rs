@@ -3846,6 +3846,81 @@ pub fn list_polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(crate::graphics_result_with_source(svg, source))
 }
 
+/// The first value, step and number of values of a stepping `DiscretePlot`
+/// iterator `{n, max}`, `{n, min, max}` or `{n, min, max, step}`, or the
+/// message tag for a bad one: `iterb` for bounds or a step that are no
+/// finite numbers (or a zero step), `eitr` for one that runs through no
+/// values.
+fn discrete_plot_steps(
+  iter_spec: &[Expr],
+) -> Result<Result<(f64, f64, f64), &'static str>, InterpreterError> {
+  let numeric = |e: &Expr| -> Result<Option<f64>, InterpreterError> {
+    Ok(try_eval_to_f64(&evaluate_expr_to_expr(e)?).filter(|v| v.is_finite()))
+  };
+  let (n_min, n_max) = if iter_spec.len() == 2 {
+    (Some(1.0), numeric(&iter_spec[1])?)
+  } else {
+    (numeric(&iter_spec[1])?, numeric(&iter_spec[2])?)
+  };
+  let step = if iter_spec.len() == 4 {
+    numeric(&iter_spec[3])?
+  } else {
+    Some(1.0)
+  };
+  let (Some(n_min), Some(n_max), Some(step)) = (n_min, n_max, step) else {
+    return Ok(Err("iterb"));
+  };
+  if step == 0.0 {
+    return Ok(Err("iterb"));
+  }
+  // The values n_min + k step, k = 0, 1, … up to n_max (down to it for a
+  // negative step).
+  let count = ((n_max - n_min) / step + 1e-10).floor() + 1.0;
+  if count < 1.0 {
+    return Ok(Err("eitr"));
+  }
+  Ok(Ok((n_min, step, count)))
+}
+
+/// `DiscretePlot`'s report of a bad stepping iterator, made on each of
+/// Wolfram's four attempts (the last as General::stop), with the call left
+/// unevaluated; `None` for an iterator it can run (or not judge here).
+pub fn discrete_plot_bad_iterator(args: &[Expr]) -> Option<Expr> {
+  let Expr::List(iter_spec) = args.get(1)? else {
+    return None;
+  };
+  if !(2..=4).contains(&iter_spec.len())
+    || !matches!(iter_spec[0], Expr::Identifier(_))
+  {
+    return None;
+  }
+  // `{n, {x1, x2, …}}` lists its values.
+  if iter_spec.len() == 2
+    && matches!(evaluate_expr_to_expr(&iter_spec[1]), Ok(Expr::List(_)))
+  {
+    return None;
+  }
+  let tag = discrete_plot_steps(iter_spec).ok()?.err()?;
+  let text = if tag == "iterb" {
+    ("Iterator ", " does not have appropriate bounds.")
+  } else {
+    (
+      "The iterator ",
+      " should correspond to a nonempty set of numbers.",
+    )
+  };
+  use crate::syntax::MessagePiece;
+  let message = crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("DiscretePlot::{tag}: {}", text.0)),
+    MessagePiece::Expr(&args[1]),
+    MessagePiece::Text(text.1.to_string()),
+  ]);
+  for _ in 0..4 {
+    crate::emit_message(&message);
+  }
+  Some(crate::helpers::unevaluated("DiscretePlot", args))
+}
+
 /// DiscretePlot[expr, {n, nmax}], DiscretePlot[expr, {n, nmin, nmax}],
 /// DiscretePlot[expr, {n, nmin, nmax, step}] or DiscretePlot[expr, {n, {n1, n2, …}}]
 pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -3880,14 +3955,6 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .into(),
       ));
     }
-  };
-
-  let numeric = |e: &Expr, what: &str| -> Result<f64, InterpreterError> {
-    try_eval_to_f64(&evaluate_expr_to_expr(e)?).ok_or_else(|| {
-      InterpreterError::EvaluationError(format!(
-        "DiscretePlot: {what} must be numeric"
-      ))
-    })
   };
 
   // `{var, {x1, x2, …}}` samples exactly the listed values; the other
@@ -3925,36 +3992,21 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .unwrap_or(1.0)
   } else {
-    let (n_min, n_max) = if iter_spec.len() == 2 {
-      (1.0, numeric(&iter_spec[1], "max")?)
-    } else {
-      (
-        numeric(&iter_spec[1], "min")?,
-        numeric(&iter_spec[2], "max")?,
-      )
+    let Some((n_min, step, count)) = discrete_plot_steps(iter_spec)?.ok()
+    else {
+      return Ok(crate::helpers::unevaluated("DiscretePlot", args));
     };
-    let step = if iter_spec.len() == 4 {
-      numeric(&iter_spec[3], "step")?
-    } else {
-      1.0
-    };
-    if step <= 0.0 {
-      return Err(InterpreterError::EvaluationError(
-        "DiscretePlot: step must be positive".into(),
-      ));
-    }
     let max_points = 10000;
-    let mut n = n_min;
-    while n <= n_max + step * 0.5e-10 && samples.len() < max_points {
+    for k in 0..(count.min(max_points as f64) as usize) {
+      let n = n_min + k as f64 * step;
       let n_expr = if n == n.floor() && n.abs() < 1e15 {
         Expr::Integer(n as i128)
       } else {
         Expr::Real(n)
       };
       samples.push((n_expr, n));
-      n += step;
     }
-    step
+    step.abs()
   };
   let n_min = samples
     .iter()
@@ -4434,22 +4486,75 @@ pub fn audio_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Supported models: "Linear" (default), "Quadratic", "Cubic", "Quartic",
 /// "Quintic", "Exponential", "Kernel" (Gaussian kernel smoothing), or an
 /// explicit list of basis functions in `x`.
+/// `ListFitPlot::unfit` for a `PlotFit` method that is no known one.
+pub fn list_fit_plot_method_message(args: &[Expr]) {
+  let Some(method) = args.iter().skip(1).find_map(|e| match e {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotFit") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  }) else {
+    return;
+  };
+  let known = match method {
+    Expr::Identifier(a) => a == "Automatic",
+    Expr::String(s) => matches!(
+      s.as_str(),
+      "Linear"
+        | "Quadratic"
+        | "Cubic"
+        | "Quartic"
+        | "Quintic"
+        | "Exponential"
+        | "Kernel"
+    ),
+    Expr::List(_) => true,
+    _ => false,
+  };
+  if !known {
+    crate::emit_message(&format!(
+      "ListFitPlot::unfit: Fitting method {} is not supported. Using an \
+       automatic fit instead.",
+      crate::syntax::format_expr(method, crate::syntax::ExprForm::Output)
+    ));
+  }
+}
+
 pub fn list_fit_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_option = |e: &Expr| {
     matches!(e, Expr::Rule { .. })
       || matches!(e, Expr::FunctionCall { name, .. }
         if name == "Rule" || name == "RuleDelayed")
   };
-  let model = args.get(1).filter(|e| !is_option(e));
+  // The fit comes from the `PlotFit` option (the other options go to the
+  // plot of the points).
+  let is_plot_fit = |e: &Expr| {
+    matches!(e, Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotFit"))
+  };
+  let model = args.iter().skip(1).find_map(|e| match e {
+    Expr::Rule { replacement, .. } if is_plot_fit(e) => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
   let opts: Vec<String> = args
     .iter()
-    .skip(if model.is_some() { 2 } else { 1 })
+    .skip(1)
+    .filter(|e| is_option(e) && !is_plot_fit(e))
     .map(expr_to_string)
     .collect();
   let opts = if opts.is_empty() {
     String::new()
   } else {
     format!(", {}", opts.join(", "))
+  };
+  let model = match model {
+    Some(Expr::Identifier(a)) if a == "Automatic" => None,
+    other => other,
   };
 
   let poly = |n: usize| {
@@ -4483,8 +4588,11 @@ pub fn list_fit_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     )),
     Some(_) => None,
   };
-  let Some(fit) = fit else {
-    return Ok(unevaluated("ListFitPlot", args));
+  // An unknown method falls back to the automatic (linear) fit
+  // (`list_fit_plot_method_message` reports it).
+  let fit = match fit {
+    Some(fit) => fit,
+    None => poly(1).unwrap_or_default(),
   };
 
   // `data -> {lbl1, …}` fits `data`; the labels go to the plotted points.

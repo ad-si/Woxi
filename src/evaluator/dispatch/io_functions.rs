@@ -1702,6 +1702,10 @@ pub fn dispatch_io_functions(
     #[cfg(not(target_arch = "wasm32"))]
     "ReadString" if !args.is_empty() => {
       let positional = positional_args(args);
+      // Options alone name no source.
+      if positional.is_empty() {
+        return Some(Ok(unevaluated("ReadString", args)));
+      }
       if positional.len() > 2 {
         crate::emit_message(&format!(
           "ReadString::argt: ReadString called with {} arguments; \

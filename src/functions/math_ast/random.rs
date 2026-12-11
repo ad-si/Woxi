@@ -202,7 +202,12 @@ pub fn random_integer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let (min, max) = (min.min(max), min.max(max));
 
       fn make_random_int_array(dims: &[usize], min: i128, max: i128) -> Expr {
-        let n = dims[0];
+        // `{}` dimensions are a single number.
+        let Some(&n) = dims.first() else {
+          return crate::with_rng(|rng| {
+            Expr::Integer(rng.random_range(min..=max))
+          });
+        };
         if dims.len() == 1 {
           let results: Vec<Expr> = crate::with_rng(|rng| {
             (0..n)
@@ -432,7 +437,12 @@ pub fn random_real_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
 
       fn make_random_array(dims: &[usize], min: f64, max: f64) -> Expr {
-        let n = dims[0];
+        // `{}` dimensions are a single number.
+        let Some(&n) = dims.first() else {
+          return crate::with_rng(|rng| {
+            Expr::Real(min + rng.random_range(0.0..1.0) * (max - min))
+          });
+        };
         if dims.len() == 1 {
           let results: Vec<Expr> = crate::with_rng(|rng| {
             (0..n)
@@ -453,9 +463,9 @@ pub fn random_real_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
       Ok(make_random_array(&dims, min, max))
     }
-    _ => Err(InterpreterError::EvaluationError(
-      "RandomReal expects 0, 1, or 2 arguments".into(),
-    )),
+    // The arity table reports a surplus; what is left (a list of rules in
+    // an argument position) stays as it is.
+    _ => Ok(unevaluated("RandomReal", args)),
   }
 }
 
@@ -784,7 +794,12 @@ pub fn random_complex_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         im_lo: f64,
         im_hi: f64,
       ) -> Expr {
-        let n = dims[0];
+        // `{}` dimensions are a single number.
+        let Some(&n) = dims.first() else {
+          return crate::with_rng(|rng| {
+            draw_one(rng, re_lo, re_hi, im_lo, im_hi)
+          });
+        };
         if dims.len() == 1 {
           Expr::List(crate::with_rng(|rng| {
             (0..n)
@@ -3477,9 +3492,7 @@ pub fn seed_random_with_method(
       }
       _ => Ok(seed_random_invalid(args)),
     },
-    _ => Err(InterpreterError::EvaluationError(
-      "SeedRandom expects 0 or 1 arguments".into(),
-    )),
+    _ => Ok(crate::helpers::unevaluated("SeedRandom", args)),
   }
 }
 
@@ -4045,7 +4058,7 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// across runs and across platforms.
 /// `SeedRandom::seed` for a seed that is no integer or string; the call
 /// stays unevaluated.
-fn seed_random_invalid(args: &[Expr]) -> Expr {
+pub(crate) fn seed_random_invalid(args: &[Expr]) -> Expr {
   let call = crate::helpers::unevaluated("SeedRandom", args);
   crate::emit_message(&format!(
     "SeedRandom::seed: Argument {} in {} should be an integer, string or \
