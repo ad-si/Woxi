@@ -2677,6 +2677,41 @@ mod eigenvalues {
     assert!((vals[1] - 3.0).abs() < 1e-10);
     assert!((vals[2] - 2.0).abs() < 1e-10);
   }
+
+  /// Regression: the general QR iteration split the repeated eigenvalues of
+  /// a symmetric machine matrix into complex pairs, so all of them came back
+  /// as `x + 0.*I` (and the largest as 4.000000000000027).
+  #[test]
+  fn symmetric_machine_matrix_has_real_eigenvalues() {
+    // The cycle graph C_12 ⊗ C_12 has eigenvalues 2 Cos[2 Pi a/12] +
+    // 2 Cos[2 Pi b/12], most of them repeated.
+    let m = "Module[{c = Table[If[Mod[i - j, 12] == 1 || Mod[j - i, 12] == 1, \
+             1., 0.], {i, 12}, {j, 12}]}, KroneckerProduct[c, \
+             IdentityMatrix[12]] + KroneckerProduct[IdentityMatrix[12], c]]";
+    assert_eq!(
+      interpret(&format!(
+        "Module[{{ev = Eigenvalues[{m}]}}, {{Length[ev], Count[ev, _Real], \
+         Abs[First[ev] - 4] < 10^-13, \
+         Max[Abs[Sort[ev] - Sort[N[Flatten[Table[2 Cos[2 Pi a/12] + \
+         2 Cos[2 Pi b/12], {{a, 12}}, {{b, 12}}]]]]]] < 10^-12}}]"
+      ))
+      .unwrap(),
+      "{144, 144, True, True}"
+    );
+  }
+
+  #[test]
+  fn symmetric_machine_matrix_ordered_by_magnitude() {
+    assert_eq!(
+      interpret(
+        "Module[{ev = Eigenvalues[{{2., -1., 0, 0}, {-1., 2., -1., 0}, \
+         {0, -1., 2., -1.}, {0, 0, -1., 2.}}]}, {Count[ev, _Real], \
+         Max[Abs[ev - Table[2 - 2 Cos[k Pi/5], {k, 4, 1, -1}]]] < 10^-14}]"
+      )
+      .unwrap(),
+      "{4, True}"
+    );
+  }
 }
 
 mod conjugate_transpose {
@@ -3949,6 +3984,65 @@ mod eigenvectors {
     assert_eq!(
       interpret(&code).unwrap(),
       "{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}"
+    );
+  }
+
+  /// The adjacency matrix of an n×n torus grid graph, as machine reals.
+  fn torus_adjacency(n: usize) -> String {
+    format!(
+      "Module[{{k = {n}}}, 1. SparseArray[Flatten[Table[{{\
+       {{i k + j + 1, i k + Mod[j + 1, k] + 1}} -> 1, \
+       {{i k + Mod[j + 1, k] + 1, i k + j + 1}} -> 1, \
+       {{i k + j + 1, Mod[i + 1, k] k + j + 1}} -> 1, \
+       {{Mod[i + 1, k] k + j + 1, i k + j + 1}} -> 1}}, \
+       {{i, 0, k - 1}}, {{j, 0, k - 1}}]]]]"
+    )
+  }
+
+  /// Regression: `Eigenvectors[m, k]` of a machine matrix computed every
+  /// eigenvector before taking k, one dense null-space solve per row, so the
+  /// leading eigenvector of a 441×441 matrix took half a minute.
+  #[test]
+  fn leading_eigenvectors_of_large_machine_matrix() {
+    // An odd side keeps the graph non-bipartite, so -4 is no eigenvalue.
+    let m = torus_adjacency(21);
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(&format!(
+        "Module[{{m = {m}, v}}, v = Eigenvectors[m, 1]; \
+         {{Dimensions[v], Max[Abs[m . v[[1]] - 4 v[[1]]]] < 10^-10, \
+         Max[Abs[Abs[v[[1]]] - 1/21]] < 10^-10}}]"
+      ))
+      .unwrap(),
+      "{{1, 441}, True, True}"
+    );
+    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+  }
+
+  /// `Eigenvectors[m, spec]` takes the same vectors as the full list.
+  #[test]
+  fn count_spec_matches_full_list() {
+    for m in [
+      "{{2., 1., 0}, {1., 3., 1.}, {0, 1., 4.}}",
+      "{{4., 1., 2.}, {0.5, 3., 1.}, {2., 0, 1.}}",
+      "{{0, 1., 0}, {-1., 0, 0}, {0, 0, 0.5}}",
+      "{{1, 2, 0}, {2, 1, 0}, {0, 0, 3}}",
+    ] {
+      for spec in ["1", "2", "-1", "{2}", "{1, 3, 2}"] {
+        assert_eq!(
+          interpret(&format!(
+            "Eigenvectors[{m}, {spec}] === Take[Eigenvectors[{m}], {spec}]"
+          ))
+          .unwrap(),
+          "True",
+          "Eigenvectors[{m}, {spec}]"
+        );
+      }
+    }
+    assert_eq!(
+      interpret("Eigenvectors[{{2., 1., 0}, {1., 3., 1.}, {0, 1., 4.}}, 0]")
+        .unwrap(),
+      "{}"
     );
   }
 }

@@ -5968,6 +5968,24 @@ mod expand_threading {
     );
   }
 
+  /// Regression: a machine matrix's 2-norm came from the Gram matrix's
+  /// eigenvalues, which lose digits; it is the SVD's largest singular value.
+  #[test]
+  fn norm_machine_matrix_matches_singular_value_list() {
+    for m in [
+      "{{1., 2.}, {3., 4.}}",
+      "{{2., -1., 0.}, {-1., 2., -1.}, {0., -1., 2.}}",
+      "{{1.5, 0.25, 3.}, {0.5, 2., 1.}}",
+    ] {
+      assert_eq!(
+        interpret(&format!("Norm[{m}] === First[SingularValueList[{m}]]"))
+          .unwrap(),
+        "True",
+        "Norm[{m}]"
+      );
+    }
+  }
+
   #[test]
   fn norm_matrix_one_is_max_column_sum() {
     assert_eq!(interpret("Norm[{{1, 2}, {3, 4}}, 1]").unwrap(), "6");
