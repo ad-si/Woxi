@@ -2457,22 +2457,83 @@ pub fn dispatch_math_functions(
     }
     "SeedRandom" if args.len() <= 2 => {
       // `Method -> m` selects the generator, whose stream the seed picks.
-      let is_method =
-        |p: &Expr| matches!(p, Expr::Identifier(n) if n == "Method");
-      let (positional, method) = match args {
-        [
-          seed,
-          Expr::Rule {
-            pattern,
-            replacement,
-          },
-        ] if is_method(pattern) => {
-          (std::slice::from_ref(seed), Some(replacement.as_ref()))
+      // Options may come as rules or lists of rules; any but `Method` is
+      // unknown (`optx`).
+      fn rules(e: &Expr, out: &mut Vec<Expr>) -> bool {
+        match e {
+          Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+            out.push(e.clone());
+            true
+          }
+          Expr::List(items) => items.iter().all(|i| rules(i, out)),
+          _ => false,
         }
-        // `SeedRandom[Method -> m]` reseeds from the time, like `SeedRandom[]`.
-        [Expr::Rule { pattern, .. }] if is_method(pattern) => (&[][..], None),
-        _ => (args, None),
+      }
+      let mut options = Vec::new();
+      let positional: &[Expr] = match args {
+        [seed, rest @ ..]
+          if !(matches!(seed, Expr::List(items) if !items.is_empty())
+            || matches!(
+              seed,
+              Expr::Rule { .. } | Expr::RuleDelayed { .. }
+            ))
+            || !rules(seed, &mut Vec::new()) =>
+        {
+          if rest.iter().all(|r| rules(r, &mut options)) {
+            std::slice::from_ref(seed)
+          } else {
+            return None;
+          }
+        }
+        _ => {
+          if args.iter().all(|r| rules(r, &mut options)) {
+            &[]
+          } else {
+            return None;
+          }
+        }
       };
+      if let [seed] = positional
+        && args.len() > 1
+        && !matches!(
+          seed,
+          Expr::Integer(_) | Expr::BigInteger(_) | Expr::String(_)
+        )
+      {
+        return Some(Ok(crate::functions::math_ast::seed_random_invalid(args)));
+      }
+      let mut method = None;
+      for option in &options {
+        let (Expr::Rule {
+          pattern,
+          replacement,
+        }
+        | Expr::RuleDelayed {
+          pattern,
+          replacement,
+        }) = option
+        else {
+          continue;
+        };
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method") {
+          method = Some(replacement.as_ref());
+        } else {
+          crate::emit_message(&format!(
+            "SeedRandom::optx: Unknown option {} in {}.",
+            crate::syntax::format_expr(
+              pattern,
+              crate::syntax::ExprForm::Output
+            ),
+            crate::syntax::format_expr(
+              &unevaluated("SeedRandom", args),
+              crate::syntax::ExprForm::Output
+            )
+          ));
+          return Some(Ok(unevaluated("SeedRandom", args)));
+        }
+      }
+      // `SeedRandom[Method -> m]` reseeds from the time, like `SeedRandom[]`.
+      let method = if positional.is_empty() { None } else { method };
       return Some(crate::functions::math_ast::seed_random_with_method(
         positional, method,
       ));

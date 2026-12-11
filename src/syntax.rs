@@ -12462,7 +12462,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Out"
         && args.len() == 1
         && let Expr::Integer(n) = &args[0]
-        && *n < 0
+        // Up to ten (`Out[-11]` stays a call, as in wolframscript).
+        && (-10..0).contains(n)
       {
         let count = (-*n) as usize;
         return "%".repeat(count);
@@ -16809,7 +16810,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "Out"
         && args.len() == 1
-        && matches!(&args[0], Expr::Integer(n) if *n < 0) =>
+        && matches!(&args[0], Expr::Integer(n) if (-10..0).contains(n)) =>
     {
       if let Expr::Integer(n) = &args[0] {
         let count = (-*n) as usize;

@@ -395,9 +395,11 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// string is handed to `SeedRandom`, making the block reproducible.
 pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "BlockRandom expects at least 1 argument; 0 given".to_string(),
-    ));
+    crate::emit_message(
+      "BlockRandom::argx: BlockRandom called with 0 arguments; 1 argument \
+       is expected.",
+    );
+    return Ok(crate::helpers::unevaluated("BlockRandom", args));
   }
 
   // Everything past the body must be an option rule (or a list of rules).

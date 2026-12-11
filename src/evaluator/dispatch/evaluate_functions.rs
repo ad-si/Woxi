@@ -8,6 +8,88 @@ use crate::functions::math_ast::rat_reduce;
 /// machine-sized integer in the family's range, or `None` when the size is
 /// acceptable or symbolic (a symbolic size stays unevaluated silently).
 fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
+  // The leading positional arguments that must be positive machine
+  // integers (`::intpm`), checked in order.
+  let positional = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  let positive_at: &[usize] = match name {
+    "KaryTree" | "CompleteKaryTree" if positional == 2 => &[0, 1],
+    "KaryTree" | "CompleteKaryTree" => &[0],
+    "KnightTourGraph" | "TuranGraph" | "HararyGraph" | "PetersenGraph"
+      if positional == 2 =>
+    {
+      &[0, 1]
+    }
+    "CirculantGraph" if positional == 2 => &[0],
+    _ => &[],
+  };
+  let call_str = || expr_to_string(&unevaluated(name, args));
+  if name == "PetersenGraph" && positional == 1 {
+    return Some(format!(
+      "PetersenGraph::inv: The argument {} in {} is not a valid 0 or 2 \
+       arguments.",
+      expr_to_string(&args[0]),
+      call_str()
+    ));
+  }
+  for &i in positive_at {
+    let a = &args[i];
+    let numeric = matches!(
+      a,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    );
+    let ok =
+      matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+    if numeric && !ok {
+      return Some(format!(
+        "{name}::intpm: Positive machine-sized integer expected at position \
+         {} in {}.",
+        i + 1,
+        call_str()
+      ));
+    }
+  }
+  // CirculantGraph[n, j] jumps: a machine integer or a list of them.
+  if name == "CirculantGraph" && positional == 2 {
+    let machine =
+      |e: &Expr| matches!(e, Expr::Integer(n) if i64::try_from(*n).is_ok());
+    let jumps_ok = match &args[1] {
+      Expr::List(items) => items.iter().all(machine),
+      e => machine(e),
+    };
+    if !jumps_ok {
+      return Some(format!(
+        "CirculantGraph::inv: The argument {} in {} is not a valid parameter.",
+        expr_to_string(&args[1]),
+        call_str()
+      ));
+    }
+  }
+  // TorusGraph[{n1, n2, …}]: a list of positive integers, checked before
+  // the argument count.
+  if name == "TorusGraph"
+    && let Some(first) = args.first()
+    && !matches!(first, Expr::List(items) if !items.is_empty()
+      && items.iter().all(|e| matches!(e, Expr::Integer(n) if *n >= 1)))
+  {
+    return Some(format!(
+      "TorusGraph::vrposint: The value {} at position 1 in {} is expected \
+       to be a list of positive integers.",
+      expr_to_string(first),
+      call_str()
+    ));
+  }
+  if name == "TorusGraph" && positional > 1 {
+    return Some(format!(
+      "TorusGraph::argx: TorusGraph called with {positional} arguments; 1 \
+       argument is expected."
+    ));
+  }
   enum Rule {
     /// `::intpm` — a positive machine integer.
     Positive,
@@ -38,7 +120,6 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigFloat(..)
     )
   };
-  let call_str = || expr_to_string(&unevaluated(name, args));
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
@@ -4113,6 +4194,17 @@ fn evaluate_function_call_ast_inner(
 
   // PermutationList[Cycles[{cycle1, cycle2, ...}]] — convert cycle notation to list form
   if name == "PermutationList" && (args.len() == 1 || args.len() == 2) {
+    // A length must be a non-negative machine integer.
+    if let Some(len) = args.get(1)
+      && !matches!(len, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 0))
+    {
+      crate::emit_message(&format!(
+        "PermutationList::intnm: Non-negative machine-sized integer expected \
+         at position 2 in {}.",
+        expr_to_string(&unevaluated(name, args))
+      ));
+      return Ok(unevaluated(name, args));
+    }
     if let Expr::FunctionCall {
       name: cname,
       args: cargs,
@@ -12533,21 +12625,6 @@ fn evaluate_function_call_ast_inner(
     && let Expr::List(items) = &args[0]
   {
     let n = items.len();
-    let (window, divisor) = match &args[1] {
-      Expr::Integer(r) if *r >= 1 => {
-        // Equivalent to weights {1, 1, ..., 1} of length r.
-        (vec![Expr::Integer(1); *r as usize], Expr::Integer(*r))
-      }
-      Expr::List(weights) if !weights.is_empty() => {
-        let sum = evaluate_expr_to_expr(&plus(
-          weights.iter().cloned().collect::<Vec<_>>(),
-        ))?;
-        (weights.iter().cloned().collect::<Vec<_>>(), sum)
-      }
-      _ => {
-        return Ok(unevaluated(name, args));
-      }
-    };
     // The data must be a vector or a matrix: rows of one length, or no
     // rows at all.
     let row_lengths: Vec<Option<usize>> = items
@@ -12568,13 +12645,39 @@ fn evaluate_function_call_ast_inner(
       ));
       return Ok(unevaluated(name, args));
     }
-    let r = window.len();
-    if r > n {
+    // The window is a size 1 ≤ r ≤ n or a nonempty weight vector no
+    // longer than the data.
+    let window_ok = match &args[1] {
+      Expr::Integer(r) => *r >= 1 && *r <= n as i128,
+      Expr::List(weights) => !weights.is_empty() && weights.len() <= n,
+      _ => false,
+    };
+    if !window_ok {
       crate::emit_message(&format!(
-        "MovingAverage::arg2: The second argument {r} must be a positive integer less than or equal to the length {n} of the first argument, or a vector of length less than or equal to the length of the first argument."
+        "MovingAverage::arg2: The second argument {} must be a positive \
+         integer less than or equal to the length {n} of the first argument, \
+         or a vector of length less than or equal to the length of the first \
+         argument.",
+        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
       ));
       return Ok(unevaluated(name, args));
     }
+    let (window, divisor) = match &args[1] {
+      Expr::Integer(r) if *r >= 1 => {
+        // Equivalent to weights {1, 1, ..., 1} of length r.
+        (vec![Expr::Integer(1); *r as usize], Expr::Integer(*r))
+      }
+      Expr::List(weights) if !weights.is_empty() => {
+        let sum = evaluate_expr_to_expr(&plus(
+          weights.iter().cloned().collect::<Vec<_>>(),
+        ))?;
+        (weights.iter().cloned().collect::<Vec<_>>(), sum)
+      }
+      _ => {
+        return Ok(unevaluated(name, args));
+      }
+    };
+    let r = window.len();
     // Machine-real data with a plain window size: each window's sum is
     // folded directly in f64 (in Plus's order), skipping the per-window
     // Times/Plus expressions.

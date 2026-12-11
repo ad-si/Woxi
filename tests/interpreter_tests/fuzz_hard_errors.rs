@@ -909,4 +909,208 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  /// `{}` dimensions draw a single number.
+  #[test]
+  fn random_with_empty_dimensions() {
+    for code in [
+      "IntegerQ[RandomInteger[{1, 2}, {}]]",
+      "IntegerQ[RandomInteger[{}, {}]]",
+      "Head[RandomReal[{1, 2}, {}]] === Real",
+      "NumericQ[RandomComplex[{1, 2}, {}]]",
+    ] {
+      check(code, "True", &[]);
+    }
+  }
+
+  #[test]
+  fn seed_random_options() {
+    check(
+      "SeedRandom[1, {}]; a = RandomInteger[100]; SeedRandom[1]; \
+       a == RandomInteger[100]",
+      "True",
+      &[],
+    );
+    check(
+      "SeedRandom[x, {}]",
+      "SeedRandom[x, {}]",
+      &[
+        "SeedRandom::seed: Argument x in SeedRandom[x, {}] should be an \
+         integer, string or valid RandomGeneratorState expression.",
+      ],
+    );
+    check(
+      "SeedRandom[1, a -> 1]",
+      "SeedRandom[1, a -> 1]",
+      &["SeedRandom::optx: Unknown option a in SeedRandom[1, a -> 1]."],
+    );
+    check(
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      &[
+        "SeedRandom::optx: Unknown option a in SeedRandom[{a -> 1}, \
+         {b -> 2}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn block_random_without_arguments() {
+    check(
+      "BlockRandom[]",
+      "BlockRandom[]",
+      &[
+        "BlockRandom::argx: BlockRandom called with 0 arguments; 1 argument \
+         is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn angle_path_mixed_steps() {
+    for steps in [
+      "{{}}",
+      "{{}, {}}",
+      "{{1, 2}, {3}}",
+      "{1, {2, 3}}",
+      "{{1, 2}, 3}",
+    ] {
+      check(
+        &format!("AnglePath[{steps}]"),
+        &format!("AnglePath[{steps}]"),
+        &[&format!(
+          "AnglePath::steps: Invalid steps specification {steps}."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn graph_family_sizes() {
+    for (code, message) in [
+      (
+        "KaryTree[-1]",
+        "KaryTree::intpm: Positive machine-sized integer expected at \
+         position 1 in KaryTree[-1].",
+      ),
+      (
+        "KaryTree[2, 100000000000000000000]",
+        "KaryTree::intpm: Positive machine-sized integer expected at \
+         position 2 in KaryTree[2, 100000000000000000000].",
+      ),
+      (
+        "CompleteKaryTree[100000000000000000000]",
+        "CompleteKaryTree::intpm: Positive machine-sized integer expected at \
+         position 1 in CompleteKaryTree[100000000000000000000].",
+      ),
+      (
+        "KnightTourGraph[1, -1]",
+        "KnightTourGraph::intpm: Positive machine-sized integer expected at \
+         position 2 in KnightTourGraph[1, -1].",
+      ),
+      (
+        "TuranGraph[0, 0]",
+        "TuranGraph::intpm: Positive machine-sized integer expected at \
+         position 1 in TuranGraph[0, 0].",
+      ),
+      (
+        "PetersenGraph[5, 0]",
+        "PetersenGraph::intpm: Positive machine-sized integer expected at \
+         position 2 in PetersenGraph[5, 0].",
+      ),
+      (
+        "PetersenGraph[-1]",
+        "PetersenGraph::inv: The argument -1 in PetersenGraph[-1] is not a \
+         valid 0 or 2 arguments.",
+      ),
+      (
+        "CirculantGraph[5, 2.5]",
+        "CirculantGraph::inv: The argument 2.5 in CirculantGraph[5, 2.5] is \
+         not a valid parameter.",
+      ),
+      (
+        "CirculantGraph[5]",
+        "CirculantGraph::argr: CirculantGraph called with 1 argument; 2 \
+         arguments are expected.",
+      ),
+      (
+        "TorusGraph[{2, -1}]",
+        "TorusGraph::vrposint: The value {2, -1} at position 1 in \
+         TorusGraph[{2, -1}] is expected to be a list of positive integers.",
+      ),
+      (
+        "TorusGraph[{2, 3}, 4]",
+        "TorusGraph::argx: TorusGraph called with 2 arguments; 1 argument is \
+         expected.",
+      ),
+      (
+        "GridGraph[0, 0]",
+        "GridGraph::nonopt: Options expected (instead of 0) beyond position 1 \
+         in GridGraph[0, 0]. An option must be a rule or a list of rules.",
+      ),
+      (
+        "DeBruijnGraph[2]",
+        "DeBruijnGraph::argtu: DeBruijnGraph called with 1 argument; 2 or 3 \
+         arguments are expected.",
+      ),
+    ] {
+      check(code, code, &[message]);
+    }
+    check("PetersenGraph[5, 7]", "Graph[<10>, <15>]", &[]);
+    check("CirculantGraph[5, 7]", "Graph[<5>, <5>]", &[]);
+  }
+
+  /// `Out[-k]` shows as `%`×k only up to ten; beyond, it stays a call
+  /// (a huge k used to allocate k percent signs).
+  #[test]
+  fn out_shorthand_up_to_ten() {
+    check(
+      "HoldForm[{Out[-10], Out[-11]}]",
+      "HoldForm[{%%%%%%%%%%, Out[-11]}]",
+      &[],
+    );
+    check(
+      "Out[-10^20]",
+      "Out[-100000000000000000000]",
+      &[
+        "Out::intm: Machine-sized integer expected at position 1 in \
+         Out[-100000000000000000000].",
+      ],
+    );
+  }
+
+  #[test]
+  fn permutation_list_length() {
+    check(
+      "PermutationList[{1, 2, 3}, 10^20]",
+      "PermutationList[{1, 2, 3}, 100000000000000000000]",
+      &[
+        "PermutationList::intnm: Non-negative machine-sized integer expected \
+         at position 2 in PermutationList[{1, 2, 3}, \
+         100000000000000000000].",
+      ],
+    );
+    check("PermutationList[Cycles[{{1, 2}}], 4]", "{2, 1, 3, 4}", &[]);
+  }
+
+  #[test]
+  fn moving_average_window() {
+    for (spec, shown) in [
+      ("10^20", "100000000000000000000"),
+      ("0", "0"),
+      ("x", "x"),
+      ("{1, 2, 3, 4}", "{1, 2, 3, 4}"),
+    ] {
+      check(
+        &format!("MovingAverage[{{1, 2, 3}}, {spec}]"),
+        &format!("MovingAverage[{{1, 2, 3}}, {shown}]"),
+        &[&format!(
+          "MovingAverage::arg2: The second argument {shown} must be a \
+           positive integer less than or equal to the length 3 of the first \
+           argument, or a vector of length less than or equal to the length \
+           of the first argument."
+        )],
+      );
+    }
+  }
 }
