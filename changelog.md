@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Manipulate` with many state variables opens faster: the source of
+    each variable is parsed once and reused, instead of being parsed again
+    every time the variables are bound while the controls are inspected.
+    A Demonstration with about eighty small state tables re-parsed over
+    8000 of them before drawing its first frame.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
