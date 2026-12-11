@@ -44375,6 +44375,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(!svg.contains("Infinity"), "not the symbol name: {svg}");
     }
 
+    // A plot title is set inline, so a sum or product in it carries its
+    // limits as scripts beside the sign (`∑ₙ₌₁ᵏ 1/n`), the way Wolfram
+    // draws it, instead of stacked under and over a display-size sign —
+    // which made the title taller than the summand alone.
+    #[test]
+    fn plot_label_sets_large_operator_limits_inline() {
+      let height = |label: &str| -> String {
+        let svg = export_svg(&format!(
+          "ListPlot[{{1, 2}}, PlotLabel -> HoldForm[{label}]]"
+        ));
+        svg
+          .split("height=\"")
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+          .to_string()
+      };
+      let fraction = height("1/n");
+      for label in ["Sum[1/n, {n, 1, k}]", "Product[1/n, {n, 1, k}]"] {
+        assert_eq!(height(label), fraction, "{label}");
+      }
+      let plot = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> HoldForm[Sum[1/n, {n, 1, k}]]]",
+      );
+      let plain = export_svg("Plot[x, {x, 0, 1}, PlotLabel -> HoldForm[1/n]]");
+      assert_eq!(
+        plot.split("height=\"").nth(1).map(|s| &s[..4]),
+        plain.split("height=\"").nth(1).map(|s| &s[..4])
+      );
+    }
+
     // A spherical harmonic in a TraditionalForm plot label is set as
     // `Yₗᵐ(θ, ϕ)`: both indices on the letter and both angles in the
     // parentheses, not the head name with four arguments.
