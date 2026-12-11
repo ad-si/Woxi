@@ -72403,6 +72403,47 @@ mod color_data_indexed {
     }
   }
 
+  // Frame labels are part of the frame: `Frame -> False` (or `None`)
+  // drops them from contour, density and array plots alike.
+  #[test]
+  fn frameless_field_plots_draw_no_frame_labels() {
+    clear_state();
+    let labels = "FrameLabel -> {\"Qzq\", \"Wzw\"}";
+    for plot in [
+      "ContourPlot[x y, {x, 0, 1}, {y, 0, 1}",
+      "DensityPlot[x y, {x, 0, 1}, {y, 0, 1}",
+      "ArrayPlot[{{1, 0}, {0, 1}}",
+    ] {
+      for frame in ["Frame -> False", "Frame -> None"] {
+        let svg = export_svg(&format!("{plot}, {frame}, {labels}]"));
+        assert!(!svg.contains("Qzq") && !svg.contains("Wzw"), "{plot}");
+      }
+      let svg = export_svg(&format!("{plot}, {labels}]"));
+      assert!(svg.contains("Qzq") && svg.contains("Wzw"), "{plot}");
+    }
+  }
+
+  // Cells on the edge of the function's domain keep the part around their
+  // numeric corners, so the shading follows a slanted domain boundary with
+  // slanted edges instead of a staircase of whole cells (the bands of
+  // `f = x` are otherwise bounded by vertical and grid lines only).
+  #[test]
+  fn contour_plot_shading_traces_the_domain_boundary() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p = ContourPlot[If[x + y <= 1, x, None], {x, 0, 1}, {y, 0, 1}]; \
+         polys = Cases[Normal[p], Polygon[pts_] :> pts, Infinity]; \
+         edges = Flatten[Partition[Append[#, First[#]], 2, 1] & /@ polys, 1]; \
+         {AnyTrue[edges, Abs[#[[2, 1]] - #[[1, 1]]] > 10^-9 && \
+            Abs[#[[2, 2]] - #[[1, 2]]] > 10^-9 &], \
+          Max[Total /@ Flatten[polys, 1]] < 1.01}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   // A rendered plot nested inside another expression (a list, a `FullForm`
   // wrapper, …) is searched through its symbolic form just like a bare one.
   #[test]

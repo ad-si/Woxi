@@ -11190,8 +11190,10 @@ from a stated rule or needs missing machinery:
 
 ## Field plots: remaining differences (graphics-tests, 2026-11)
 
-- `ContourPlot` with a `RegionFunction` masks whole grid cells, so the
-  region's edge is a staircase; WL clips the bands to the region boundary.
+- `ContourPlot` with a `RegionFunction` (or a function that is not numeric
+  on part of the domain) cuts the grid cells on the region's edge halfway
+  between their inside and outside corners, so the edge is a chamfered
+  approximation; WL clips the bands to the exact region boundary.
 - `ContourLabels` are placed a third of the way along each contour line
   (alternating ends between levels); WL's label placement differs.
 - `ComplexPlot`: WL's SVG export frames the data rectangle with a thin

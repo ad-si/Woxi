@@ -1085,7 +1085,13 @@ fn parse_density_contour_options(
     contour_style,
     contour_styles,
     boundary_style,
-    frame_labels,
+    // Frame labels belong to the frame: with `Frame -> False` Wolfram
+    // draws none of them (and leaves no room for them).
+    frame_labels: if frame {
+      frame_labels
+    } else {
+      crate::functions::plot::FrameLabels::default()
+    },
     rotate_label,
     label_style: crate::functions::plot::LabelStyleSpec::layered(
       label_style_sources[1],
@@ -3109,16 +3115,26 @@ fn contour_band_regions(
       let v10 = grid[i + 1][j];
       let v01 = grid[i][j + 1];
       let v11 = grid[i + 1][j + 1];
-      if !v00.is_finite()
-        || !v10.is_finite()
-        || !v01.is_finite()
-        || !v11.is_finite()
-      {
+      let corners: [PtV; 4] = [
+        ((i as f64, j as f64), v00),
+        ((i as f64 + 1.0, j as f64), v10),
+        ((i as f64 + 1.0, j as f64 + 1.0), v11),
+        ((i as f64, j as f64 + 1.0), v01),
+      ];
+      // A cell on the edge of the function's domain (some corners not
+      // numeric) keeps the part around its numeric corners, cut off
+      // halfway to the others, so the domain's boundary is traced by a
+      // chamfered outline rather than a staircase of whole cells.
+      let partial = corners.iter().any(|(_, v)| !v.is_finite());
+      if partial {
         flush(&mut regions, &mut run);
+      }
+      let finite = corners.iter().map(|&(_, v)| v).filter(|v| v.is_finite());
+      let cmin = finite.clone().fold(f64::INFINITY, f64::min);
+      let cmax = finite.fold(f64::NEG_INFINITY, f64::max);
+      if !cmin.is_finite() {
         continue;
       }
-      let cmin = v00.min(v10).min(v01).min(v11);
-      let cmax = v00.max(v10).max(v01).max(v11);
       // Wholly outside the plotted value range: clipped away.
       if cmax < v_min || cmin > v_max {
         flush(&mut regions, &mut run);
@@ -3128,7 +3144,7 @@ fn contour_band_regions(
       let clip_hi = cmax > v_max;
       let b_lo = band_of(cmin.max(v_min));
       let b_hi = band_of(cmax.min(v_max));
-      if b_lo == b_hi && !clip_lo && !clip_hi {
+      if b_lo == b_hi && !clip_lo && !clip_hi && !partial {
         run = match run {
           Some((b, s, e)) if b == b_lo && e == i => Some((b, s, i + 1)),
           other => {
@@ -3142,17 +3158,13 @@ fn contour_band_regions(
         continue;
       }
       flush(&mut regions, &mut run);
-      let corners: [PtV; 4] = [
-        ((i as f64, j as f64), v00),
-        ((i as f64 + 1.0, j as f64), v10),
-        ((i as f64 + 1.0, j as f64 + 1.0), v11),
-        ((i as f64, j as f64 + 1.0), v01),
-      ];
       // A saddle cell (one diagonal's corners above the other's) is split
       // along the diagonal the contour lines resolve it by (see
       // `marching_squares_segments_excluding`), so the bands and the
       // lines join the same corners.
-      let pieces: Vec<Vec<PtV>> = if is_saddle_cell(v00, v10, v01, v11) {
+      let pieces: Vec<Vec<PtV>> = if partial {
+        partial_cell_pieces(&corners)
+      } else if is_saddle_cell(v00, v10, v01, v11) {
         vec![
           vec![corners[0], corners[1], corners[2]],
           vec![corners[0], corners[2], corners[3]],
@@ -3192,6 +3204,43 @@ fn contour_band_regions(
     flush(&mut regions, &mut run);
   }
   regions
+}
+
+/// The parts of a cell with some non-numeric corners that are shaded:
+/// each run of numeric corners (in the cell's counterclockwise order)
+/// together with the midpoints of the edges leading to its non-numeric
+/// neighbors. A midpoint takes the value of the numeric corner it is cut
+/// from, so the bands are clipped as if the value held still up to it.
+/// Two numeric corners on opposite diagonals give two separate triangles.
+fn partial_cell_pieces(corners: &[PtV; 4]) -> Vec<Vec<PtV>> {
+  let ok = |k: usize| corners[k % 4].1.is_finite();
+  let Some(start) = (0..4).find(|&k| !ok(k)) else {
+    return vec![corners.to_vec()];
+  };
+  let mid = |a: usize, b: usize| -> PtV {
+    let ((ax, ay), v) = corners[a % 4];
+    let ((bx, by), _) = corners[b % 4];
+    ((f64::midpoint(ax, bx), f64::midpoint(ay, by)), v)
+  };
+  let mut pieces = Vec::new();
+  let mut k = start + 1;
+  while k < start + 4 {
+    if !ok(k) {
+      k += 1;
+      continue;
+    }
+    // A run of numeric corners from `k` up to (not including) `end`.
+    let mut end = k;
+    while end < start + 4 && ok(end) {
+      end += 1;
+    }
+    let mut piece = vec![mid(k, k - 1)];
+    piece.extend((k..end).map(|m| corners[m % 4]));
+    piece.push(mid(end - 1, end));
+    pieces.push(piece);
+    k = end;
+  }
+  pieces
 }
 
 /// Whether a grid cell is a saddle: the corners on one diagonal (`v00`,
@@ -11735,6 +11784,10 @@ fn array_plot_ast_inset(
     &frame_ticks,
     &tick_style,
   );
+  // `Frame -> False` takes the frame labels away along with the frame.
+  if frame_hidden {
+    frame_labels = crate::functions::plot::FrameLabels::default();
+  }
   let buf = frame_labeled_svg(&buf, svg_width, svg_height, &frame_labels);
   let buf = if let Some(label_svg) = parse_field_plot_label_graphic(args, 1) {
     with_graphic_label_above(&buf, &label_svg)
