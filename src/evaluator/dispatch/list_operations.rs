@@ -1067,6 +1067,13 @@ fn tree_node(e: &Expr) -> Option<(&Expr, Vec<&Expr>)> {
 /// None for atoms (which become leaves). `Rational`/`Complex` are atoms even
 /// though they have a FunctionCall head.
 fn expr_tree_decompose(e: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  // The infinities are DirectedInfinity expressions.
+  if let crate::functions::expr_form::ExprForm::Composite { head, children } =
+    crate::functions::expr_form::decompose_expr(e)
+    && head == "DirectedInfinity"
+  {
+    return Some((Expr::Identifier(head), children));
+  }
   match e {
     Expr::FunctionCall { name, .. }
       if name == "Rational" || name == "Complex" =>

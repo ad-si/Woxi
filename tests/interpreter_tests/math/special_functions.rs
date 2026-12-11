@@ -8193,7 +8193,7 @@ mod wigner_d_tests {
     let theta: f64 = 1.0;
     let expected = (theta / 2.0).cos();
     let result: f64 =
-      interpret(&format!("WignerD[{{1/2, 1/2, 1/2}}, {theta}]"))
+      interpret(&format!("WignerD[{{1/2, 1/2, 1/2}}, {theta:?}]"))
         .unwrap()
         .parse()
         .unwrap();
@@ -8209,7 +8209,7 @@ mod wigner_d_tests {
     let theta: f64 = 1.0;
     let expected = (theta / 2.0).sin();
     let result: f64 =
-      interpret(&format!("WignerD[{{1/2, 1/2, -1/2}}, {theta}]"))
+      interpret(&format!("WignerD[{{1/2, 1/2, -1/2}}, {theta:?}]"))
         .unwrap()
         .parse()
         .unwrap();

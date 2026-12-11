@@ -139,16 +139,22 @@ pub fn select_ast(
     }
   }
 
-  // Preserve the original head, then evaluate the rebuilt expression so a
-  // head with its own rules reduces (e.g. Select[a + b + 2, NumberQ] keeps
-  // Plus[2], which evaluates to 2). Inert heads stay symbolic.
+  // Preserve the original head; the evaluator evaluates the rebuilt
+  // expression (once) so a head with its own rules reduces (e.g.
+  // Select[a + b + 2, NumberQ] keeps Plus[2], which evaluates to 2).
+  // A rebuilt `Function[…]` is left alone by the evaluator, so it is
+  // evaluated here (an empty one reports Function::argb).
   match head_name {
-    Some(name) => {
+    Some(name) if name == "Function" => {
       crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
         name,
         args: kept.into(),
       })
     }
+    Some(name) => Ok(Expr::FunctionCall {
+      name,
+      args: kept.into(),
+    }),
     None => Ok(Expr::List(kept.into())),
   }
 }

@@ -3534,6 +3534,40 @@ Also `Limit[LogGamma[n]/n]` (WL `Infinity`, Woxi 0) and `Limit[(2n)!/n!]`
 place in `Limit` that returns a **wrong value** rather than an unevaluated
 call — everything else below only fails to evaluate.
 
+### Parametric limits of powers give no `ConditionalExpression`
+
+```sh
+wolframscript -code 'Limit[x^n, n -> Infinity]'
+# ConditionalExpression[0, Log[x] < 0]
+woxi eval 'Limit[x^n, n -> Infinity]'
+# Limit[x^n, n -> Infinity]
+
+wolframscript -code 'Limit[Exp[-a t], t -> Infinity]'
+# ConditionalExpression[0, a > 0]
+woxi eval 'Limit[Exp[-a t], t -> Infinity]'
+# Limit[E^(-(a*t)), t -> Infinity]
+```
+
+When the exponent grows and the base holds a parameter, the limit depends on
+the size of that parameter. wolframscript returns the branch that tends to 0
+(or to `Infinity`) under a condition. Woxi does not split on parameters, so it
+leaves the limit unevaluated, which is better than the earlier `x^Infinity`.
+
+### A rule below the minimum argument count is an option
+
+```sh
+wolframscript -code 'RelationGraph[x -> 1]'
+# RelationGraph::argt: RelationGraph called with 0 arguments; 2 or 3 …
+woxi eval 'RelationGraph[x -> 1]'
+# RelationGraph::argtu: RelationGraph called with 1 argument; 2 or 3 …
+```
+
+A function that takes options does not count a trailing rule as an
+argument, even when that leaves it short of the minimum. Woxi counts such a
+rule as an argument, because for other functions (`ReplaceAll`-style ones,
+data rules) a rule is positional. Telling the two apart needs a list of the
+heads that never take a rule argument.
+
 ### Three `Limit` shapes at infinity stay unevaluated
 
 ```sh

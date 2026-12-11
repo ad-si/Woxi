@@ -2674,6 +2674,10 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated(name, args));
     }
   }
+  if let Some(message) = argument_shape_message(name, args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated(name, args));
+  }
   if let Some(region) = non_region_argument(name, args) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::reg: "),
@@ -18720,11 +18724,13 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "GraphDistanceMatrix",
   "GraphEmbedding",
   "GraphHub",
+  "GraphLinkEfficiency",
   "GraphPower",
   "GraphReciprocity",
   "IncidenceList",
   "IncidenceMatrix",
   "IndexGraph",
+  "KCoreComponents",
   "KatzCentrality",
   "KirchhoffMatrix",
   "LocalClusteringCoefficient",
@@ -18733,6 +18739,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "PageRankCentrality",
   "RadialityCentrality",
   "TopologicalSort",
+  "TransitiveClosureGraph",
   "TuttePolynomial",
   "VertexAdd",
   "VertexConnectivity",
@@ -18774,16 +18781,16 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
         if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
     // FindShortestTour also takes a list of points.
     && !(name == "FindShortestTour" && matches!(first, Expr::List(_)))
-    // `I` is a complex number, not a symbol.
-    && (!matches!(first, Expr::Identifier(n) | Expr::Constant(n) if n != "I")
+    // `I` is a complex number and the infinities are DirectedInfinity
+    // expressions, not symbols.
+    && (!matches!(first, Expr::Identifier(n) | Expr::Constant(n)
+          if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
       || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
   {
-    crate::emit_message(&format!(
-      "{name}::graph: A graph object is expected at position 1 in {}.",
-      crate::syntax::format_expr(
-        &unevaluated(name, args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::graph: A graph object is expected at position 1 in "),
+      &unevaluated(name, args),
+      ".",
     ));
     return Some(unevaluated(name, args));
   }
@@ -18844,4 +18851,100 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     other => crate::functions::list_helpers_ast::sorting::is_atomic_arg(other),
   };
   plain.then_some(region)
+}
+
+/// The message for an argument that has the wrong shape for `name`
+/// (a number where a list of two bounds belongs, an atom where a list
+/// does), as wolframscript reports it before computing anything.
+fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
+  use crate::functions::list_helpers_ast::sorting::is_atomic_arg;
+  let shown =
+    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+  let call_text = || shown(&unevaluated(name, args));
+  let symbol = |e: &Expr| {
+    matches!(e, Expr::Identifier(n) | Expr::Constant(n)
+      if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
+  };
+  let pair = |e: &Expr| matches!(e, Expr::List(items) if items.len() == 2);
+  match (name, args) {
+    ("Clip", [_, bounds, rest @ ..]) if rest.len() <= 1 => {
+      if !pair(bounds) && !symbol(bounds) {
+        return Some(format!(
+          "Clip::rtwo: The argument {} at position 2 is expected to be a list \
+           of a lower clip bound and an upper clip bound.",
+          shown(bounds)
+        ));
+      }
+      if let [values] = rest
+        && !pair(values)
+        && !symbol(values)
+      {
+        return Some(format!(
+          "Clip::vtwo: The argument {} at position 3 is expected to be a list \
+           of a lower replacing value and an upper replacing value.",
+          shown(values)
+        ));
+      }
+      None
+    }
+    ("Diagonal", [m, ..])
+      if !matches!(m, Expr::List(_))
+        && !matches!(m, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "QuantityArray")) =>
+    {
+      Some(format!(
+        "Diagonal::list: List expected at position 1 in {}.",
+        call_text()
+      ))
+    }
+    ("SparseArray", [data, ..]) if is_atomic_arg(data) => Some(format!(
+      "SparseArray::list: List expected at position 1 in {}.",
+      call_text()
+    )),
+    ("FindPermutation", [_] | [_, _]) => {
+      let position = args.iter().position(is_atomic_arg)?;
+      Some(format!(
+        "FindPermutation::normal: Nonatomic expression expected at position \
+         {} in {}.",
+        position + 1,
+        call_text()
+      ))
+    }
+    ("WignerD", [spec, ..]) => match spec {
+      Expr::List(items) if items.len() == 3 => None,
+      Expr::List(_) => Some(format!(
+        "WignerD::list3: A list of length 3 is expected at position 1 in {}.",
+        call_text()
+      )),
+      _ => Some(format!(
+        "WignerD::list: List expected at position 1 in {}.",
+        call_text()
+      )),
+    },
+    ("ScalingMatrix", [scale, v])
+      if !matches!(scale, Expr::List(_)) && is_atomic_arg(v) && !symbol(v) =>
+    {
+      Some(format!(
+        "ScalingMatrix::inpv: {} is not a vector.",
+        shown(v)
+      ))
+    }
+    ("MinLimit" | "MaxLimit", [_, spec, ..])
+      if is_atomic_arg(spec) && !symbol(spec) =>
+    {
+      Some(format!(
+        "{name}::lim: Limit specification {} is not of the form x -> x0.",
+        shown(spec)
+      ))
+    }
+    ("ArrayFlatten", [Expr::List(_), rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) => {
+      Some(format!(
+        "ArrayFlatten::intnm: Non-negative machine-sized integer expected at \
+         position 2 in {}.",
+        call_text()
+      ))
+    }
+    _ => None,
+  }
 }

@@ -15134,6 +15134,32 @@ fn infinite_power(base: &Expr, exp: &Expr) -> Option<Expr> {
     };
   }
 
+  // An infinite power of something that is no number, or a symbolic power
+  // of an infinity, has no value.
+  let symbolic = |e: &Expr| !crate::functions::predicate_ast::is_numeric_q(e);
+  if (exp_dir.is_some() && symbolic(base))
+    || (base_dir.is_some() && symbolic(exp))
+  {
+    // A complex direction reads as `I Infinity` in the message text.
+    let text = |e: &Expr| match e {
+      Expr::FunctionCall { name, args }
+        if name == "DirectedInfinity"
+          && args.len() == 1
+          && !matches!(args[0], Expr::Integer(1 | -1)) =>
+      {
+        let d = crate::syntax::expr_to_output(&args[0]);
+        if d.contains(' ') {
+          format!("({d}) Infinity")
+        } else {
+          format!("{d} Infinity")
+        }
+      }
+      other => expr_to_string(other),
+    };
+    emit_power_indet("Infinity", &text(base), &text(exp));
+    return Some(indet());
+  }
+
   // Infinite base, finite exponent.
   if let Some(dir) = base_dir {
     let (re, im) = try_extract_complex_float(exp)?;

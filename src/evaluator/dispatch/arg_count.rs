@@ -656,6 +656,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "HypergeometricDistribution" => Some((3, 3)),
     "HypergeometricPFQ" => Some((3, 3)),
     "Hypergeometric1F1Regularized" => Some((3, 3)),
+    "Hypergeometric0F1" | "Hypergeometric0F1Regularized" => Some((2, 2)),
+    "Log2" | "ArrayMesh" => Some((1, 1)),
     "HypergeometricPFQRegularized" => Some((3, 3)),
     "HypergeometricU" => Some((3, 3)),
     "MittagLefflerE" => Some((2, 3)),
@@ -1204,7 +1206,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ShortestCurveDistance" => Some((3, 3)),
     "RegionWithin" => Some((2, 2)),
     "ReIm" => Some((1, 1)),
-    "RelationGraph" => Some((2, usize::MAX)),
+    "RelationGraph" => Some((2, 3)),
     "ReleaseHold" => Some((1, 1)),
     "Release" => Some((1, 1)),
     "RemoveDiacritics" => Some((1, 1)),
@@ -2438,6 +2440,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "AdjacencyGraph",
   "ArcLength",
   "Area",
+  "ArrayMesh",
   "BodePlot",
   "CanonicalGraph",
   "ComplexExpand",
@@ -2558,10 +2561,19 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   }
 }
 
+/// Functions whose wrong count is always `argrx`, in the plural
+/// (`NotElement[1]` is called with "1 arguments").
+const ARGRX_ALWAYS: &[&str] = &["DifferenceRoot", "Element", "NotElement"];
+
 /// Functions wolframscript leaves unevaluated without a message when the
 /// argument count is wrong (`HalfLine[1, 2, 3]`, `BitGet[x]`).
 const SILENT_ARG_COUNT: &[&str] = &[
   "AASTriangle",
+  "MathieuGroupM11",
+  "MathieuGroupM12",
+  "MathieuGroupM22",
+  "MathieuGroupM23",
+  "MathieuGroupM24",
   "ASATriangle",
   "BitClear",
   "BitFlip",
@@ -2599,6 +2611,14 @@ pub fn check_arg_count(
 ) -> Option<Result<Expr, InterpreterError>> {
   if args.is_empty() && ZERO_ARGS_UNCHECKED.contains(&name) {
     return None;
+  }
+  // `DSolve[eqns]` reads its unknowns from the equations, yet two
+  // arguments are one too few for the `DSolve[eqns, u, x]` form.
+  if name == "DSolve" && args.len() == 2 {
+    crate::emit_message(
+      "DSolve::argm: DSolve called with 2 arguments; 3 or more arguments are expected.",
+    );
+    return Some(Ok(unevaluated(name, args)));
   }
   if SILENT_ARG_COUNT.contains(&name) {
     crate::push_quiet();
@@ -2730,7 +2750,12 @@ fn check_arg_count_with_message(
   // - argb: between min and max arguments are expected (max - min > 1)
   let arg_word = if n == 1 { "argument" } else { "arguments" };
 
-  let msg = if min == max {
+  let msg = if min == max && ARGRX_ALWAYS.contains(&name) {
+    // A few functions always name the count `argrx`, in the plural.
+    format!(
+      "{name}::argrx: {name} called with {n} arguments; {min} arguments are expected."
+    )
+  } else if min == max {
     if min == 1 {
       format!(
         "{name}::argx: {name} called with {n} {arg_word}; 1 argument is expected."

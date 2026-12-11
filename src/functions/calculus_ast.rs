@@ -18168,11 +18168,22 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if probes_operations {
     crate::push_quiet();
   }
-  let result = limit_strategies(args);
+  // A probe that raises a symbolic base to an infinite power is no answer.
+  let result = crate::with_messages_dropped(&["Infinity::indet"], || {
+    limit_strategies(args)
+  });
   if probes_operations {
     crate::pop_quiet();
   }
   let result = result?;
+  // An infinity left inside a symbolic expression (`E^(a*-Infinity)`), or an
+  // Indeterminate that only stands for unknown parameters, is no limit.
+  if let Some(Expr::Rule { pattern, .. }) = args.get(1)
+    && let Expr::Identifier(var) = pattern.as_ref()
+    && limit_result_unresolved(&result, &args[0], var)
+  {
+    return Ok(unevaluated("Limit", args));
+  }
   // Several strategies recurse on a *rewritten* expression — a L'Hôpital
   // derivative ratio, an asymptotic expansion of HarmonicNumber or Gamma, a
   // reciprocal-trig rewrite — and hand back whatever the recursion returned.
@@ -30962,4 +30973,101 @@ fn continuous_piecewise_antiderivative(
       pieces_out[pieces_out.len() - 1].clone(),
     ],
   ))
+}
+
+/// Whether a limit strategy's `result` for `f` as `var` moves is no answer:
+/// `Indeterminate` while `f` has parameters besides `var`, or an infinity
+/// that is part of a larger symbolic expression.
+fn limit_result_unresolved(result: &Expr, f: &Expr, var: &str) -> bool {
+  fn parameter(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::Identifier(n) => {
+        !matches!(
+          n.as_str(),
+          "I" | "Infinity" | "ComplexInfinity" | "E" | "Pi" | "True" | "False"
+        ) && n != var
+      }
+      Expr::FunctionCall { args, .. } => args.iter().any(|a| parameter(a, var)),
+      Expr::BinaryOp { left, right, .. } => {
+        parameter(left, var) || parameter(right, var)
+      }
+      Expr::UnaryOp { operand, .. } => parameter(operand, var),
+      Expr::List(items) => items.iter().any(|a| parameter(a, var)),
+      _ => false,
+    }
+  }
+  // A power whose exponent moves with `var` over a base with a parameter:
+  // its limit depends on the size of the parameter.
+  fn parametric_power(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (contains_var(&args[1], var) && parameter(&args[0], var))
+          || args.iter().any(|a| parametric_power(a, var))
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        (contains_var(right, var) && parameter(left, var))
+          || parametric_power(left, var)
+          || parametric_power(right, var)
+      }
+      Expr::FunctionCall { args, .. } => {
+        args.iter().any(|a| parametric_power(a, var))
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        parametric_power(left, var) || parametric_power(right, var)
+      }
+      Expr::UnaryOp { operand, .. } => parametric_power(operand, var),
+      _ => false,
+    }
+  }
+  let has_parameters = || parametric_power(f, var);
+  if matches!(result, Expr::Identifier(s) if s == "Indeterminate") {
+    return has_parameters();
+  }
+  fn infinite(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(s) | Expr::Constant(s) => {
+        s == "Infinity" || s == "ComplexInfinity"
+      }
+      Expr::FunctionCall { name, .. } if name == "DirectedInfinity" => true,
+      Expr::FunctionCall { args, .. } => args.iter().any(infinite),
+      Expr::BinaryOp { left, right, .. } => infinite(left) || infinite(right),
+      Expr::UnaryOp { operand, .. } => infinite(operand),
+      Expr::List(items) => items.iter().any(infinite),
+      _ => false,
+    }
+  }
+  // A bare (possibly signed or scaled-by-a-number) infinity is an answer.
+  let bare = match result {
+    Expr::Identifier(_) | Expr::Constant(_) => true,
+    Expr::FunctionCall { name, args } if name == "DirectedInfinity" => args
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().all(|a| {
+        crate::functions::predicate_ast::is_numeric_q(a)
+          || !infinite(a)
+          || matches!(a, Expr::Identifier(_) | Expr::Constant(_))
+      })
+    }
+    Expr::UnaryOp { operand, .. } => {
+      matches!(operand.as_ref(), Expr::Identifier(_) | Expr::Constant(_))
+    }
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "ConditionalExpression" | "Interval" | "Limit"
+      ) =>
+    {
+      true
+    }
+    Expr::List(_) => true,
+    _ => false,
+  };
+  !bare && infinite(result)
 }

@@ -409,6 +409,17 @@ pub fn exception_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// additionally requires `t` to be one of its tags.
 pub fn exception_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut ok = is_canonical_exception(&args[0]);
+  // Asking whether something that is no exception has a type: Wolfram
+  // reports the type (whatever it is) as invalid.
+  if !ok && args.len() == 2 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ExceptionQ::invpars: Symbol, string, or a (mixed) list of symbols and \
+       strings expected as the second (optional) argument, instead got ",
+      &args[1],
+      ".",
+    ));
+    return Ok(unevaluated("ExceptionQ", args));
+  }
   if ok && args.len() == 2 {
     let Expr::FunctionCall { args: eargs, .. } = &args[0] else {
       unreachable!("checked by is_canonical_exception")

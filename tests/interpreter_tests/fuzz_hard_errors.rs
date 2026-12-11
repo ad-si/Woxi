@@ -3089,4 +3089,301 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn argument_messages_from_value_sample_three() {
+    check(
+      "Select[{1, 2}, Sin[x, y]]",
+      "{}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "ExceptionQ[1, 2]",
+      "ExceptionQ[1, 2]",
+      &[
+        "ExceptionQ::invpars: Symbol, string, or a (mixed) list of symbols and strings expected as the second (optional) argument, instead got 2.",
+      ],
+    );
+    check("ExpressionTree[Infinity]", "-Graphics-", &[]);
+    check("ExpressionTree[ComplexInfinity]", "-Graphics-", &[]);
+    check(
+      "GraphLinkEfficiency[{x, y}, x]",
+      "GraphLinkEfficiency[{x, y}, x]",
+      &[
+        "GraphLinkEfficiency::graph: A graph object is expected at position 1 in GraphLinkEfficiency[{x, y}, x].",
+      ],
+    );
+    check(
+      "KCoreComponents[x^2 - 1, x]",
+      "KCoreComponents[-1 + x^2, x]",
+      &[
+        "                                                                                          2\nKCoreComponents::graph: A graph object is expected at position 1 in KCoreComponents[-1 + x , x].",
+      ],
+    );
+    check(
+      "VertexList[Infinity]",
+      "VertexList[Infinity]",
+      &[
+        "VertexList::graph: A graph object is expected at position 1 in VertexList[Infinity].",
+      ],
+    );
+    check(
+      "Clip[x, 2]",
+      "Clip[x, 2]",
+      &[
+        "Clip::rtwo: The argument 2 at position 2 is expected to be a list of a lower clip bound and an upper clip bound.",
+      ],
+    );
+    check(
+      "Clip[x, {1}]",
+      "Clip[x, {1}]",
+      &[
+        "Clip::rtwo: The argument {1} at position 2 is expected to be a list of a lower clip bound and an upper clip bound.",
+      ],
+    );
+    check(
+      "Clip[x, {1, 2}, 3]",
+      "Clip[x, {1, 2}, 3]",
+      &[
+        "Clip::vtwo: The argument 3 at position 3 is expected to be a list of a lower replacing value and an upper replacing value.",
+      ],
+    );
+    check("Clip[x, {1, 2}]", "Clip[x, {1, 2}]", &[]);
+    check(
+      "Diagonal[x]",
+      "Diagonal[x]",
+      &["Diagonal::list: List expected at position 1 in Diagonal[x]."],
+    );
+    check(
+      "Diagonal[f[1, 2]]",
+      "Diagonal[f[1, 2]]",
+      &["Diagonal::list: List expected at position 1 in Diagonal[f[1, 2]]."],
+    );
+    check(
+      "SparseArray[x]",
+      "SparseArray[x]",
+      &["SparseArray::list: List expected at position 1 in SparseArray[x]."],
+    );
+    check(
+      "SparseArray[1, {2}]",
+      "SparseArray[1, {2}]",
+      &[
+        "SparseArray::list: List expected at position 1 in SparseArray[1, {2}].",
+      ],
+    );
+    check(
+      "FindPermutation[x]",
+      "FindPermutation[x]",
+      &[
+        "FindPermutation::normal: Nonatomic expression expected at position 1 in FindPermutation[x].",
+      ],
+    );
+    check(
+      "FindPermutation[{1, 2}, x]",
+      "FindPermutation[{1, 2}, x]",
+      &[
+        "FindPermutation::normal: Nonatomic expression expected at position 2 in FindPermutation[{1, 2}, x].",
+      ],
+    );
+    check(
+      "WignerD[{1, 2}, 1]",
+      "WignerD[{1, 2}, 1]",
+      &[
+        "WignerD::list3: A list of length 3 is expected at position 1 in WignerD[{1, 2}, 1].",
+      ],
+    );
+    check(
+      "WignerD[1, 2]",
+      "WignerD[1, 2]",
+      &["WignerD::list: List expected at position 1 in WignerD[1, 2]."],
+    );
+    check(
+      "ScalingMatrix[2, 3]",
+      "ScalingMatrix[2, 3]",
+      &["ScalingMatrix::inpv: 3 is not a vector."],
+    );
+    check(
+      "ScalingMatrix[{a, b, c}, 2]",
+      "ScalingMatrix[{a, b, c}, 2]",
+      &["ScalingMatrix::inps: {a, b, c} is not a scalar."],
+    );
+    check(
+      "Function[1, x]",
+      "Function[1, x]",
+      &[
+        "Function::flpar: Parameter specification 1 in Function[1, x] should be a symbol or a list of symbols.",
+      ],
+    );
+    check(
+      "Function[{x, 1}, x]",
+      "Function[{x, 1}, x]",
+      &[
+        "Function::flpar: Parameter specification {x, 1} in Function[{x, 1}, x] should be a symbol or a list of symbols.",
+      ],
+    );
+    check(
+      "Function[\"s\", x]",
+      "Function[s, x]",
+      &[
+        "Function::flpar: Parameter specification s in Function[s, x] should be a symbol or a list of symbols.",
+      ],
+    );
+    check(
+      "MinLimit[x, 1]",
+      "MinLimit[x, 1]",
+      &["MinLimit::lim: Limit specification 1 is not of the form x -> x0."],
+    );
+    check(
+      "ArrayFlatten[{{1}}, -1]",
+      "ArrayFlatten[{{1}}, -1]",
+      &[
+        "ArrayFlatten::intnm: Non-negative machine-sized integer expected at position 2 in ArrayFlatten[{{1}}, -1].",
+      ],
+    );
+    check(
+      "ArrayFlatten[{{1}}, 1.5]",
+      "ArrayFlatten[{{1}}, 1.5]",
+      &[
+        "ArrayFlatten::intnm: Non-negative machine-sized integer expected at position 2 in ArrayFlatten[{{1}}, 1.5].",
+      ],
+    );
+  }
+
+  #[test]
+  fn derivatives_thread_over_rules() {
+    check("D[x -> 1, x]", "1 -> 0", &[]);
+    check("Dt[x -> y^2]", "Dt[x] -> 2*y*Dt[y]", &[]);
+    check("D[x :> x^2, x]", "1 :> 2*x", &[]);
+  }
+
+  #[test]
+  fn symbolic_powers_of_infinity_and_their_limits() {
+    check(
+      "x^Infinity",
+      "Indeterminate",
+      &[
+        "                                           Infinity\nInfinity::indet: Indeterminate expression x         encountered.",
+      ],
+    );
+    check(
+      "Infinity^x",
+      "Indeterminate",
+      &[
+        "                                                  x\nInfinity::indet: Indeterminate expression Infinity  encountered.",
+      ],
+    );
+    check(
+      "(1 + x)^(-Infinity)",
+      "Indeterminate",
+      &[
+        "                                                 -Infinity\nInfinity::indet: Indeterminate expression (1 + x)          encountered.",
+      ],
+    );
+    check(
+      "x^ComplexInfinity",
+      "Indeterminate",
+      &[
+        "                                           ComplexInfinity\nInfinity::indet: Indeterminate expression x                encountered.",
+      ],
+    );
+    check(
+      "a^(I Infinity)",
+      "Indeterminate",
+      &[
+        "                                           I Infinity\nInfinity::indet: Indeterminate expression a           encountered.",
+      ],
+    );
+    check("Limit[a x, x -> Infinity]", "a*Infinity", &[]);
+    check("Limit[a/x, x -> 0]", "Indeterminate", &[]);
+    check("Limit[1/x, x -> 0]", "Indeterminate", &[]);
+  }
+
+  #[test]
+  fn argument_counts_from_value_sample_three() {
+    check(
+      "Element[1]",
+      "Element[1]",
+      &[
+        "Element::argrx: Element called with 1 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NotElement[1, 2, 3]",
+      "NotElement[1, 2, 3]",
+      &[
+        "NotElement::argrx: NotElement called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "DifferenceRoot[{x, y}, x]",
+      "DifferenceRoot[{x, y}, x]",
+      &[
+        "DifferenceRoot::argrx: DifferenceRoot called with 2 arguments; 1 arguments are expected.",
+      ],
+    );
+    check("MathieuGroupM24[a + b I]", "MathieuGroupM24[a + I*b]", &[]);
+    check(
+      "Hypergeometric0F1Regularized[{1.5, -2, 3}]",
+      "{Hypergeometric0F1Regularized[1.5], Hypergeometric0F1Regularized[-2], Hypergeometric0F1Regularized[3]}",
+      &[
+        "Hypergeometric0F1Regularized::argr: Hypergeometric0F1Regularized called with 1 argument; 2 arguments are expected.",
+        "Hypergeometric0F1Regularized::argr: Hypergeometric0F1Regularized called with 1 argument; 2 arguments are expected.",
+        "Hypergeometric0F1Regularized::argr: Hypergeometric0F1Regularized called with 1 argument; 2 arguments are expected.",
+        "General::stop: Further output of Hypergeometric0F1Regularized::argr will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "Log2[f[x], x, 2]",
+      "Log2[f[x], x, 2]",
+      &["Log2::argx: Log2 called with 3 arguments; 1 argument is expected."],
+    );
+    check(
+      "DSolve[x^2 - 1, x]",
+      "DSolve[-1 + x^2, x]",
+      &[
+        "DSolve::argm: DSolve called with 2 arguments; 3 or more arguments are expected.",
+      ],
+    );
+    check("DSolve[y'[x] == y[x]]", "{{y[x] -> E^x*C[1]}}", &[]);
+    check(
+      "ArrayMesh[{a, b}, {c, d}]",
+      "ArrayMesh[{a, b}, {c, d}]",
+      &[
+        "ArrayMesh::argx: ArrayMesh called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn wigner_d_closed_form_in_jacobi_polynomials() {
+    check("WignerD[{1, 0, 0}, t]", "Cos[t]", &[]);
+    check(
+      "WignerD[{2, 1, -1}, t]",
+      "((2 + 4*Cos[t])*Sin[t/2]^2)/2",
+      &[],
+    );
+    check("WignerD[{2, 0, 0}, t]", "(-1 + 3*Cos[t]^2)/2", &[]);
+    check(
+      "WignerD[{3, 0, -2}, t]",
+      "Sqrt[30]*Cos[t/2]^2*Cos[t]*Sin[t/2]^2",
+      &[],
+    );
+    check(
+      "WignerD[{5/2, -1/2, 3/2}, t]",
+      "(Cos[t/2]*(1 + 5*Cos[t])*Sin[t/2]^2)/Sqrt[2]",
+      &[],
+    );
+    check(
+      "WignerD[{2, -2, 1}, a, b, c]",
+      "-2*E^((-2*I)*a + I*c)*Cos[b/2]*Sin[b/2]^3",
+      &[],
+    );
+    check("WignerD[{1, 2, 0}, 1]", "WignerD[{1, 2, 0}, 1]", &[]);
+    check(
+      "WignerD[{2, 1, -1}, 1/2]",
+      "((2 + 4*Cos[1/2])*Sin[1/4]^2)/2",
+      &[],
+    );
+    check("WignerD[{1, 0, 0}, 1]", "Cos[1]", &[]);
+  }
 }
