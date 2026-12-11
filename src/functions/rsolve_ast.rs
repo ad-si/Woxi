@@ -6,6 +6,13 @@ use crate::functions::math_ast::{gcd_i128, lcm_i128};
 /// Solve constant-coefficient linear recurrence relations.
 pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("RSolve", args);
+  let dsvar = |var: &Expr| {
+    crate::emit_message(&format!(
+      "RSolve::dsvar: {} cannot be used as a variable.",
+      crate::syntax::format_expr(var, crate::syntax::ExprForm::Output)
+    ));
+    unevaluated()
+  };
 
   if args.len() != 3 {
     return Ok(unevaluated());
@@ -14,6 +21,11 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Extract the variable name (e.g. "n")
   let var_name = match &args[2] {
     Expr::Identifier(name) => name.clone(),
+    // A number or string is no variable.
+    other @ Expr::String(_) => return Ok(dsvar(other)),
+    other if crate::functions::predicate_ast::is_numeric_q(other) => {
+      return Ok(dsvar(other));
+    }
     _ => return Ok(unevaluated()),
   };
 

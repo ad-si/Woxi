@@ -10490,6 +10490,8 @@ fn combine_like_bases_depth(
       // to 2^(5/6). Merging different bases under one exponent is a separate,
       // branch-sensitive rule handled in the second pass.
       Expr::Integer(_) | Expr::BigInteger(_) => true,
+      // A string is an atom like a symbol: `"a" "a"` is `"a"^2`.
+      Expr::String(_) => true,
       // A machine real too: `2. 2.^x` is `2.^(1 + x)`.
       Expr::Real(_) => true,
       Expr::FunctionCall { .. } => true,
@@ -15130,6 +15132,32 @@ fn infinite_power(base: &Expr, exp: &Expr) -> Option<Expr> {
       },
       None => None,
     };
+  }
+
+  // An infinite power of something that is no number, or a symbolic power
+  // of an infinity, has no value.
+  let symbolic = |e: &Expr| !crate::functions::predicate_ast::is_numeric_q(e);
+  if (exp_dir.is_some() && symbolic(base))
+    || (base_dir.is_some() && symbolic(exp))
+  {
+    // A complex direction reads as `I Infinity` in the message text.
+    let text = |e: &Expr| match e {
+      Expr::FunctionCall { name, args }
+        if name == "DirectedInfinity"
+          && args.len() == 1
+          && !matches!(args[0], Expr::Integer(1 | -1)) =>
+      {
+        let d = crate::syntax::expr_to_output(&args[0]);
+        if d.contains(' ') {
+          format!("({d}) Infinity")
+        } else {
+          format!("{d} Infinity")
+        }
+      }
+      other => expr_to_string(other),
+    };
+    emit_power_indet("Infinity", &text(base), &text(exp));
+    return Some(indet());
   }
 
   // Infinite base, finite exponent.

@@ -2177,7 +2177,12 @@ pub fn absolute_correlation_ast(
   }
   // Single-argument form: AbsoluteCorrelation[v] == AbsoluteCorrelation[v, v].
   if args.len() == 1 {
-    return absolute_correlation_ast(&[args[0].clone(), args[0].clone()]);
+    let result = absolute_correlation_ast(&[args[0].clone(), args[0].clone()])?;
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "AbsoluteCorrelation")
+    {
+      return unevaluated();
+    }
+    return Ok(result);
   }
 
   let (Expr::List(xs), Expr::List(ys)) = (&args[0], &args[1]) else {
@@ -2348,6 +2353,30 @@ fn covariance_two(xs: &[Expr], ys: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Covariance[matrix] - covariance matrix of the columns of an n×p matrix.
 pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("Covariance", args));
+
+  // Data needs two elements at least (shlen), and two data sets the same
+  // length (vctmat).
+  match args {
+    [data]
+      if !matches!(data, Expr::FunctionCall { .. })
+        && !matches!(data, Expr::List(items) if items.len() >= 2) =>
+    {
+      crate::emit_message(&format!(
+        "Covariance::shlen: The argument {} should have at least two \
+         elements.",
+        crate::syntax::format_expr(data, crate::syntax::ExprForm::Output)
+      ));
+      return unevaluated();
+    }
+    [Expr::List(a), Expr::List(b)] if a.len() != b.len() => {
+      crate::emit_message(
+        "Covariance::vctmat: The arguments to Covariance are not a pair of \
+         vectors or a pair of matrices of equal length.",
+      );
+      return unevaluated();
+    }
+    _ => {}
+  }
 
   // Covariance[DirichletDistribution[{α1, …}]] is the k×k moment matrix.
   if args.len() == 1

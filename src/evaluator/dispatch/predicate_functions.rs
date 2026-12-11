@@ -1209,6 +1209,17 @@ pub fn dispatch_predicate_functions(
     }
     // OwnValues[sym]: if `sym` has a stored value (from `sym = value`),
     // return `{HoldPattern[sym] :> value}`, matching Wolfram. Otherwise {}.
+    // `Sort -> …` changes nothing in the order the values are listed in.
+    "DefaultValues" | "DownValues" | "FormatValues" | "Messages"
+    | "NValues" | "OwnValues" | "SubValues" | "UpValues"
+      if matches!(args, [_, Expr::Rule { pattern, .. }]
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Sort")) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..1],
+      ));
+    }
     "OwnValues" if args.len() == 1 => {
       if let Expr::Identifier(name) = &args[0] {
         let value_expr = crate::lookup_env_as_expr(name);

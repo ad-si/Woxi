@@ -16766,6 +16766,13 @@ pub fn singular_value_list_with_tolerance(
   // Validate: rectangular, non-empty, numeric matrix
   let rows = match &args[0] {
     Expr::List(rows) if !rows.is_empty() => rows,
+    Expr::List(_) => {
+      crate::emit_message(
+        "SingularValueList::matrix: Argument {} at position 1 is not a \
+         nonempty rectangular matrix.",
+      );
+      return Ok(unevaluated(args));
+    }
     _ => return Ok(unevaluated(args)),
   };
   let ncols = match &rows[0] {

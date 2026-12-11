@@ -462,6 +462,43 @@ pub fn dispatch_calculus_functions(
     "D" if args.len() == 1 => {
       return Some(Ok(args[0].clone()));
     }
+    // D and Dt thread over the sides of a rule.
+    "D" | "Dt"
+      if args.len() >= 2 - usize::from(name == "Dt")
+        && matches!(&args[0], Expr::Rule { .. } | Expr::RuleDelayed { .. }) =>
+    {
+      let (lhs, rhs, delayed) = match &args[0] {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } => (pattern, replacement, false),
+        Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } => (pattern, replacement, true),
+        _ => unreachable!(),
+      };
+      let side = |e: &Expr| {
+        let mut call = vec![e.clone()];
+        call.extend(args[1..].iter().cloned());
+        crate::evaluator::evaluate_function_call_ast(name, &call)
+      };
+      let (l, r) = match (side(lhs), side(rhs)) {
+        (Ok(l), Ok(r)) => (Box::new(l), Box::new(r)),
+        (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+      };
+      return Some(Ok(if delayed {
+        Expr::RuleDelayed {
+          pattern: l,
+          replacement: r,
+        }
+      } else {
+        Expr::Rule {
+          pattern: l,
+          replacement: r,
+        }
+      }));
+    }
     "D" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::d_ast(args));
     }

@@ -10366,10 +10366,7 @@ pub fn pruning_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "Pruning::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
-    ));
+    reject_label_image("Pruning", &args[0]);
     return Ok(unevaluated());
   };
   if args.len() > 2 {
@@ -10628,10 +10625,7 @@ pub fn thinning_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (Some((w, h, gray)), Expr::Image { image_type, .. }) =
     (image_gray_plane(&args[0]), &args[0])
   else {
-    crate::emit_message(&format!(
-      "Thinning::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
-    ));
+    reject_label_image("Thinning", &args[0]);
     return Ok(unevaluated("Thinning", args));
   };
   let mut fg: Vec<bool> = gray.iter().map(|&v| v > 0.5).collect();
@@ -11806,10 +11800,15 @@ pub fn morphological_perimeter_ast(
   let (Expr::Image { width, height, .. }, Some(mat)) =
     (&args[0], image_gray_matrix(&args[0]))
   else {
-    crate::emit_message(&format!(
-      "MorphologicalPerimeter::imginv: Expecting an image or graphics instead of {}.",
-      expr_to_string(&args[0])
-    ));
+    // A numerical array is valid input that is not computed yet.
+    if !is_numeric_array(&args[0]) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MorphologicalPerimeter::invinp: Expecting an image or a numerical \
+         array instead of ",
+        &args[0],
+        "",
+      ));
+    }
     return Ok(unevaluated());
   };
   let threshold = match args.get(1) {
@@ -19165,5 +19164,48 @@ fn delete_small_image_components(
       })
     }
     _ => held(),
+  }
+}
+
+/// Whether `e` is a nonempty list whose leaves are all numbers.
+pub(crate) fn is_numeric_array(e: &Expr) -> bool {
+  fn leaves(e: &Expr, pred: &dyn Fn(&Expr) -> bool) -> bool {
+    match e {
+      Expr::List(items) => {
+        !items.is_empty() && items.iter().all(|i| leaves(i, pred))
+      }
+      other => pred(other),
+    }
+  }
+  matches!(e, Expr::List(_))
+    && leaves(e, &crate::functions::predicate_ast::is_numeric_q)
+}
+
+/// Whether `e` is a label matrix (or vector): a nonempty rectangular list
+/// of integers.
+pub(crate) fn is_label_array(e: &Expr) -> bool {
+  fn leaves(e: &Expr, depth: usize) -> bool {
+    match e {
+      Expr::List(items) if depth < 2 => {
+        !items.is_empty() && items.iter().all(|i| leaves(i, depth + 1))
+      }
+      other => matches!(other, Expr::Integer(_) | Expr::BigInteger(_)),
+    }
+  }
+  matches!(e, Expr::List(_)) && leaves(e, 0)
+}
+
+/// The `labimginv` message for input to a function of a binary image or
+/// label matrix that is neither. A label matrix is valid input that is not
+/// computed yet, so it stays unevaluated without a message.
+fn reject_label_image(name: &str, arg: &Expr) {
+  let graphics = matches!(arg, Expr::FunctionCall { name, .. }
+    if name == "Graphics" || name == "Graphics3D");
+  if !is_label_array(arg) && !graphics {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::labimginv: "),
+      arg,
+      " is not a valid image nor label matrix.",
+    ));
   }
 }
