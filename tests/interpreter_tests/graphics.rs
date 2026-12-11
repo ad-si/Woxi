@@ -36554,6 +36554,32 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn bar_chart_3d_passes_spherical_region_on() {
+      // The chart's Graphics3D keeps SphericalRegion, so the picture is
+      // framed by the sphere around the box rather than by its outline.
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Options[BarChart3D[{{1, 2}, {3, 4}}, SphericalRegion -> True], \
+           SphericalRegion]"
+        )
+        .unwrap(),
+        "{SphericalRegion -> True}"
+      );
+      // Nested in a Grid, the default framing is the box outline, so an
+      // explicit SphericalRegion -> True must change the picture.
+      let data = "{{1, 2, 3}, {4, 5, 6}, {2, 1, 3}}";
+      let chart = |extra: &str| {
+        export_svg(&format!(
+          "Grid[{{{{BarChart3D[{data}, ChartLayout -> \"Grid\", \
+           ImageSize -> {{250, 250}}{extra}]}}}}]"
+        ))
+      };
+      let on = chart(", SphericalRegion -> True");
+      assert_ne!(on, chart(""));
+    }
+
+    #[test]
     fn bar_chart_3d_image_size() {
       let svg = export_svg("BarChart3D[{1, 2, 3}, ImageSize -> 200]");
       assert!(svg.contains("width=\"200\""));
