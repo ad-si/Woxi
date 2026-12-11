@@ -15780,7 +15780,6 @@ fn find_root_line_search(
   fpx: f64,
   d: f64,
 ) -> f64 {
-  const ALPHA: f64 = 1e-4;
   let phi0 = 0.5 * fx * fx;
   let slope = fx * fpx * d;
   if slope >= 0.0 {
@@ -15792,6 +15791,28 @@ fn find_root_line_search(
       .filter(|v| v.is_finite())
       .map(|v| 0.5 * v * v)
   };
+  let (t, _) = find_root_backtrack(phi0, slope, merit);
+  x + t * d
+}
+
+/// The step length `t` along a descent direction that a backtracking line
+/// search on a merit function accepts, given the merit `phi0` at `t = 0`
+/// and its directional derivative `slope` (< 0) there: the full step when
+/// it decreases the merit sufficiently (Armijo, 10^-4), else the minimizer
+/// of the quadratic, then cubic, model of the merit, kept within [t/10,
+/// t/2] of the previous trial — wolframscript's `"Backtracking"` line
+/// search with its default `"BacktrackFactors" -> {1/10, 1/2}`. A trial
+/// where the merit cannot be evaluated (`None`) is halved, one where it
+/// is infinite shrinks by the minimum factor. The flag says
+/// whether the returned step satisfied the decrease condition; when no
+/// trial did within [`FIND_ROOT_MAX_BACKTRACKS`], the last one is returned
+/// with `false`.
+fn find_root_backtrack(
+  phi0: f64,
+  slope: f64,
+  mut merit: impl FnMut(f64) -> Option<f64>,
+) -> (f64, bool) {
+  const ALPHA: f64 = 1e-4;
   let mut t = 1.0;
   // The previous trial and its merit, for the cubic model.
   let mut prev: Option<(f64, f64)> = None;
@@ -15801,8 +15822,14 @@ fn find_root_line_search(
       t *= 0.5;
       continue;
     };
+    if phi == f64::INFINITY {
+      // The limit of both models as the merit grows without bound.
+      prev = None;
+      t *= 0.1;
+      continue;
+    }
     if phi <= phi0 + ALPHA * t * slope {
-      return x + t * d;
+      return (t, true);
     }
     let next = match prev {
       None => -slope / (2.0 * (phi - phi0 - slope)),
@@ -15833,7 +15860,7 @@ fn find_root_line_search(
       0.5 * t
     };
   }
-  x + t * d
+  (t, false)
 }
 
 /// A root of `f` inside the bracket `(a, fa)`, `(b, fb)` (`fa`, `fb` of
@@ -18040,12 +18067,18 @@ fn find_root_multivariate(
     let (mut fv, mut resid) = eval_residual(&x)?;
     best_resid = resid;
     best_x.clone_from(&x);
-    // Newton steps are damped by backtracking on the Euclidean norm of the
-    // residual vector (the merit function). Demanding the max-norm drop on
-    // every full step wrongly stalls systems where one component's residual
-    // is traded for another's (e.g. `{x*z == 2, z == 3}` from `{1, 1}` lands
-    // on `{0, 3}` first), so the iteration never left its starting point.
-    let merit = |fv: &[f64]| fv.iter().map(|v| v * v).sum::<f64>();
+    // Newton steps are damped by wolframscript's default line search for
+    // FindRoot: backtracking on the merit function ||f||^2/2, with a step
+    // first cut back to at most `"MaxRelativeStepSize" -> 10` times the norm
+    // of the current point. Demanding the max-norm drop on every full step
+    // wrongly stalls systems where one component's residual is traded for
+    // another's (e.g. `{x*z == 2, z == 3}` from `{1, 1}` lands on `{0, 3}`
+    // first), and an uncapped full step far outside the region the start
+    // implies (a phase-equilibrium model's Newton step from a poor guess
+    // jumps to mole fractions of 30) settles in a spurious local minimum of
+    // the merit instead of reaching the root wolframscript finds.
+    const MAX_RELATIVE_STEP_SIZE: f64 = 10.0;
+    let merit = |fv: &[f64]| 0.5 * fv.iter().map(|v| v * v).sum::<f64>();
     for _ in 0..max_iter {
       if resid < tol {
         break;
@@ -18055,28 +18088,50 @@ fn find_root_multivariate(
         vars.iter().map(String::as_str).zip(reals.iter()).collect();
       let jm = eval_jacobian_at(&x, &bindings, &no_hint)?;
       let neg_f: Vec<f64> = fv.iter().map(|v| -v).collect();
-      let Some(delta) = find_root_solve_linear(jm, neg_f) else {
+      let Some(mut delta) = find_root_solve_linear(jm, neg_f) else {
         break;
       };
-      let base_merit = merit(&fv);
-      let mut shrink = 1.0;
-      let mut accepted = None;
-      for _ in 0..FIND_ROOT_MAX_BACKTRACKS {
-        let x_trial: Vec<f64> = x
-          .iter()
-          .zip(&delta)
-          .map(|(&xj, &dj)| xj + dj * shrink)
-          .collect();
-        let x_trial = clamp_to_bounds(x_trial);
-        if let Ok((fv_trial, resid_trial)) = eval_residual(&x_trial)
-          && fv_trial.iter().all(|v| v.is_finite())
-          && merit(&fv_trial) < base_merit
-        {
-          accepted = Some((x_trial, fv_trial, resid_trial, shrink));
-          break;
+      let x_norm = x.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
+      let d_norm = delta.iter().map(|v| v * v).sum::<f64>().sqrt();
+      let mut scale = 1.0;
+      if d_norm > MAX_RELATIVE_STEP_SIZE * x_norm {
+        scale = MAX_RELATIVE_STEP_SIZE * x_norm / d_norm;
+        for d in &mut delta {
+          *d *= scale;
         }
-        shrink *= 0.5;
       }
+      let base_merit = merit(&fv);
+      // The Newton direction's slope of the merit is -||f||^2, scaled with
+      // the step.
+      let slope = -2.0 * base_merit * scale;
+      let trial_at = |t: f64| -> Vec<f64> {
+        clamp_to_bounds(
+          x.iter().zip(&delta).map(|(&xj, &dj)| xj + dj * t).collect(),
+        )
+      };
+      let mut last_trial = None;
+      let (shrink, ok) = find_root_backtrack(base_merit, slope, |t| {
+        // A trial whose residual overflows machine numbers (an `Exp` of a
+        // far-off point) is an arbitrarily bad merit, not a hole in the
+        // domain: wolframscript's interpolation then shrinks by the
+        // minimum factor.
+        let Ok((fv_trial, resid_trial)) = eval_residual(&trial_at(t)) else {
+          return Some(f64::INFINITY);
+        };
+        let m = merit(&fv_trial);
+        if !m.is_finite() {
+          return Some(f64::INFINITY);
+        }
+        last_trial = Some((t, fv_trial, resid_trial));
+        Some(m)
+      });
+      // A step that never decreased the merit is a stall at the best point.
+      let accepted = match last_trial {
+        Some((t, fv_new, resid_new)) if ok && t == shrink => {
+          Some((trial_at(t), fv_new, resid_new, shrink))
+        }
+        _ => None,
+      };
       let Some((x_new, fv_new, resid_new, shrink)) = accepted else {
         break;
       };
