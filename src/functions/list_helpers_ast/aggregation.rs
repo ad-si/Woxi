@@ -1424,13 +1424,22 @@ pub fn split_by_ast(
   let Expr::List(items) = list else {
     // SplitBy delegates to Split, so wolframscript's message shows
     // the desugared test: Split[x, g[#1] === g[#2] & ].
-    let show =
-      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    let code = format!(
+      "Hold[Split[{list}, ({func})[#1] === ({func})[#2] &]]",
+      list = expr_to_string(list),
+      func = expr_to_string(func),
+    );
+    let shown = crate::syntax::string_to_expr(&code)
+      .ok()
+      .and_then(|held| match &held {
+        Expr::FunctionCall { args, .. } => args.first().cloned(),
+        _ => None,
+      })
+      .map_or_default(|e| {
+        crate::syntax::format_expr(&e, crate::syntax::ExprForm::Output)
+      });
     crate::emit_message(&format!(
-      "Split::normal: Nonatomic expression expected at position 1 in Split[{}, {}[#1] === {}[#2] & ].",
-      show(list),
-      show(func),
-      show(func)
+      "Split::normal: Nonatomic expression expected at position 1 in {shown}."
     ));
     return Ok(call("SplitBy", vec![list.clone(), func.clone()]));
   };

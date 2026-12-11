@@ -2600,6 +2600,11 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;
   }
+  if let Some(result) =
+    super::unknown_options::check_unknown_options(name, args)
+  {
+    return result;
+  }
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
   }

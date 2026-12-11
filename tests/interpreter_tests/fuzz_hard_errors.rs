@@ -2427,4 +2427,67 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn unknown_options_from_wolframscript() {
+    check(
+      "Total[{1,2,3}, Foo->1]",
+      "Total[{1, 2, 3}, Foo -> 1]",
+      &["Total::optx: Unknown option Foo in Total[{1, 2, 3}, Foo -> 1]."],
+    );
+    check(
+      "Histogram[{1,2,3}, Foo->1]",
+      "Histogram[{1, 2, 3}, Foo -> 1]",
+      &[
+        "Histogram::optx: Unknown option Foo -> 1 in Histogram[{1, 2, 3}, Foo -> 1].",
+      ],
+    );
+    check(
+      "Solve[x == 1, x, Foo -> 1]",
+      "Solve[x == 1, x, Foo -> 1]",
+      &["Solve::optx: Unknown option Foo in Solve[x == 1, x, Foo -> 1]."],
+    );
+    check(
+      "Norm[{1,2,3}, Foo->1]",
+      "Norm[{1, 2, 3}, Foo -> 1]",
+      &["Norm::optx: Unknown option Foo in Norm[{1, 2, 3}, Foo -> 1]."],
+    );
+    check(
+      "Simplify[x, {Foo -> 1, Assumptions -> x > 0}]",
+      "Simplify[x, {Foo -> 1, Assumptions -> x > 0}]",
+      &[
+        "Simplify::optx: Unknown option Foo in Simplify[x, {Foo -> 1, Assumptions -> x > 0}].",
+      ],
+    );
+    check(
+      "StringMatchQ[\"a\", \"a\", Foo :> 1]",
+      "StringMatchQ[a, a, Foo :> 1]",
+      &[
+        "StringMatchQ::optx: Unknown option Foo in StringMatchQ[a, a, Foo :> 1].",
+      ],
+    );
+    check(
+      "Total[{1, 2}, Method -> \"CompensatedSummation\"]",
+      "3",
+      &[],
+    );
+    check(
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      "SeedRandom[{a -> 1}, {b -> 2}]",
+      &[
+        "SeedRandom::optx: Unknown option a in SeedRandom[{a -> 1}, {b -> 2}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn split_by_message_call() {
+    check(
+      "SplitBy[x, Foo->1]",
+      "SplitBy[x, Foo -> 1]",
+      &[
+        "Split::normal: Nonatomic expression expected at position 1 in Split[x, (Foo -> 1)[#1] === (Foo -> 1)[#2] & ].",
+      ],
+    );
+  }
 }
