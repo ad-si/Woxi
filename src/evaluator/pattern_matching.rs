@@ -5264,6 +5264,10 @@ fn canonicalize_pattern(pattern: &Expr) -> Expr {
     return canonicalize_pattern(&symbolic);
   }
   match pattern {
+    // `Verbatim[expr]` matches `expr` literally, so nothing inside it is
+    // rewritten: `Verbatim[HoldPattern[f[x_]]]` must still match the
+    // `HoldPattern[f[x_]]` a `DownValues` rule holds.
+    Expr::FunctionCall { name, .. } if name == "Verbatim" => pattern.clone(),
     Expr::FunctionCall { name, args }
       if name == "HoldPattern" && args.len() == 1 =>
     {
@@ -5355,6 +5359,7 @@ fn rendered_graphics_pattern(pattern: &Expr) -> Option<Expr> {
 /// Checked first so the common case avoids rebuilding the whole tree.
 fn needs_canonicalization(pattern: &Expr) -> bool {
   match pattern {
+    Expr::FunctionCall { name, .. } if name == "Verbatim" => false,
     Expr::FunctionCall { name, args } => {
       matches!(
         name.as_str(),

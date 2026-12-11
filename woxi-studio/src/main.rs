@@ -7770,16 +7770,16 @@ fn instantiate_stored_manipulate(
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
     {
-      // A symbol the notebook's own cells already define keeps those
-      // definitions: the stored copy can hold stale ones from the author's
-      // session that would be added beside them.
+      // A rule the notebook's own cells already make keeps their version:
+      // the stored copy can hold a stale one from the author's session.
       let saved =
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already = woxi::functions::graphics::symbols_already_defined(&saved);
-      for (sym, def) in saved {
-        if already.contains(&sym) {
+      let already =
+        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      for (_, def) in saved {
+        if woxi::functions::graphics::is_among(&def, &already) {
           continue;
         }
         manipulate::trace_evaluation(&woxi::syntax::expr_to_string(&def));
