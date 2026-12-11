@@ -34875,6 +34875,38 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn histogram_axes_option_hides_each_axis() {
+      // `Axes -> {x, y}` draws only the named axes; a hidden axis takes its
+      // tick labels with it, and `Axes -> False` draws neither.
+      let data = "{1, 2, 2, 3, 3, 3, 4, 4, 5}";
+      let only_x =
+        export_svg(&format!("Histogram[{data}, Axes -> {{True, False}}]"));
+      assert!(
+        !x_tick_labels(&only_x).is_empty(),
+        "x labels kept: {only_x}"
+      );
+      assert!(y_tick_labels(&only_x).is_empty(), "no y labels: {only_x}");
+      let only_y =
+        export_svg(&format!("Histogram[{data}, Axes -> {{False, True}}]"));
+      assert!(x_tick_labels(&only_y).is_empty(), "no x labels: {only_y}");
+      assert!(
+        !y_tick_labels(&only_y).is_empty(),
+        "y labels kept: {only_y}"
+      );
+      let neither = export_svg(&format!("Histogram[{data}, Axes -> False]"));
+      assert_eq!(neither.matches("<text").count(), 0, "no labels: {neither}");
+      // The settings evaluate like any option value.
+      let held = export_svg(&format!(
+        "With[{{a = {{True, False}}}}, Histogram[{data}, Axes -> a]]"
+      ));
+      assert!(y_tick_labels(&held).is_empty(), "no y labels: {held}");
+      // A frame keeps its own ticks whatever `Axes` says.
+      let framed =
+        export_svg(&format!("Histogram[{data}, Axes -> False, Frame -> True]"));
+      assert!(!x_tick_labels(&framed).is_empty(), "frame ticks: {framed}");
+    }
+
+    #[test]
     fn histogram_image_size() {
       let svg =
         export_svg("Histogram[{1, 2, 2, 3, 3, 3}, ImageSize -> {500, 400}]");

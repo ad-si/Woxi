@@ -1617,6 +1617,10 @@ pub(crate) struct ChartOptions {
   /// leave this `true` (the explicit list still overrides individual axes
   /// via `ticks_x`/`ticks_y` above).
   pub ticks: bool,
+  /// `Axes -> {x, y}`: which of the two axes (each with its ticks and tick
+  /// labels) is drawn. `Axes -> False` hides both. Currently consumed by
+  /// `Histogram`.
+  pub axes: (bool, bool),
   /// `FrameTicks -> None | False`: a framed chart keeps its border but
   /// loses the tick marks and labels on it.
   pub frame_ticks: bool,
@@ -3987,6 +3991,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks_x: None,
     ticks_y: None,
     ticks: true,
+    axes: (true, true),
     frame_ticks: true,
     frame_edges: None,
     frame: false,
@@ -4233,6 +4238,14 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             opts.layout = crate::functions::plot::BarLayout::from_name(s)
               .unwrap_or_default();
             opts.grid_layout = s == "Grid";
+          }
+        }
+        "Axes" => {
+          let value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          if let Some(axes) = crate::functions::plot::parse_axes_option(&value)
+          {
+            opts.axes = axes;
           }
         }
         "Ticks" => match replacement {

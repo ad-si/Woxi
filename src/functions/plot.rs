@@ -15868,7 +15868,12 @@ pub(crate) fn generate_histogram_svg(
       .map(|(_, l)| plot_padding::tick_label_width(l, plot_padding::TICK_FONT))
       .fold(0.0, f64::max)
   };
-  let x_label_area = if opts.ticks {
+  // A hidden axis (`Axes -> {True, False}`, …) takes its ticks and tick
+  // labels with it, so it reserves no room for them; a frame draws its own
+  // ticks whatever `Axes` says.
+  let (x_axis_ticks, y_axis_ticks) =
+    if opts.frame { (true, true) } else { opts.axes };
+  let x_label_area = if opts.ticks && x_axis_ticks {
     ((plot_padding::TICK_LABEL_GAP
       + plot_padding::line_height(plot_padding::TICK_FONT))
       * sf) as u32
@@ -15885,17 +15890,25 @@ pub(crate) fn generate_histogram_svg(
       v.clamp(x_scale.min.min(x_scale.max), x_scale.min.max(x_scale.max))
     });
   let origin_frac = x_scale.frac(origin_x).clamp(0.0, 1.0);
-  let y_tick_room = if opts.ticks {
+  let y_tick_room = if opts.ticks && y_axis_ticks {
     (tick_room(&y_ticks) + plot_padding::TICK_LABEL_GAP) * sf
   } else {
-    0.0
+    // Without the vertical axis' labels, the first x label may hang past
+    // the left end of the axis.
+    x_ticks
+      .majors
+      .first()
+      .filter(|_| opts.ticks && x_axis_ticks)
+      .map_or(0.0, |(_, l)| {
+        plot_padding::tick_label_width(l, plot_padding::TICK_FONT) / 2.0 * sf
+      })
   };
   let y_frame_room = if has_y_frame_label { 24.0 * sf } else { 0.0 };
   // The last x label may hang past the right end of the axis.
   let x_overhang = x_ticks
     .majors
     .last()
-    .filter(|_| opts.ticks)
+    .filter(|_| opts.ticks && x_axis_ticks)
     .map_or(0.0, |(_, l)| {
       plot_padding::tick_label_width(l, plot_padding::TICK_FONT) / 2.0
     });
@@ -16158,7 +16171,7 @@ pub(crate) fn generate_histogram_svg(
         x: x_scale,
         y: y_scale,
         origin,
-        show: (true, true),
+        show: (x_axis_ticks, y_axis_ticks),
         ticks: show_ticks.then_some((&x_ticks, &y_ticks)),
         sf,
         axis_color: theme_mark_stroke(label_fill),
