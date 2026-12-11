@@ -94974,9 +94974,9 @@ mod numeric_array_plot_data {
       assert_eq!(
         r.warnings,
         vec![
-          "General::prng: Value of option PlotRange -> {0, 1.01*f[x]} is not \
-           All, Full, Automatic, a positive machine number, or an appropriate \
-           list of range specifications."
+          "General::prng: The value of the option PlotRange -> {0, 1.01 f[x]} \
+           is not All, Full, Automatic, a positive machine number or an \
+           appropriate list of range specifications."
         ],
         "{plot}"
       );

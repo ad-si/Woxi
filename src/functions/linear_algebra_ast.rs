@@ -1104,9 +1104,10 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let cmat = |shown: &Expr| {
-    crate::emit_message(&format!(
-      "CauchyMatrix::cmat: A Cauchy matrix could not be constructed from {}.",
-      expr_to_string(shown)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CauchyMatrix::cmat: A Cauchy matrix could not be constructed from ",
+      shown,
+      ".",
     ));
   };
 
@@ -1845,10 +1846,10 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // k may not exceed the depth (rank) of either array.
   if k > da.len() || k > db.len() {
     let bad = if k > da.len() { a } else { b };
-    crate::emit_message(&format!(
-      "ArrayDot::kspec: {} is larger than the depth of array {}.",
-      k,
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("ArrayDot::kspec: {k} is larger than the depth of array "),
+      bad,
+      ".",
     ));
     return unevaluated();
   }
@@ -1914,10 +1915,10 @@ pub(crate) fn is_matsq_subject(arg: &Expr) -> bool {
 /// non-matrix argument.
 pub fn matsq_unevaluated(name: &str, args: &[Expr]) -> Expr {
   if is_matsq_subject(&args[0]) {
-    crate::emit_message(&format!(
-      "{}::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      name,
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::matsq: Argument "),
+      &args[0],
+      " at position 1 is not a nonempty square matrix.",
     ));
   }
   unevaluated(name, args)
@@ -2507,9 +2508,10 @@ pub fn permanent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let matsq = || {
     if is_matsq_subject(&args[0]) {
-      crate::emit_message(&format!(
-        "Permanent::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Permanent::matsq: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty square matrix.",
       ));
     }
     Ok(unevaluated("Permanent", args))
@@ -2615,9 +2617,10 @@ pub fn pfaffian_det_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     // A concrete non-matrix argument (scalar or ragged list) → ::matrix.
     if is_matsq_subject(&args[0]) {
-      crate::emit_message(&format!(
-        "PfaffianDet::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PfaffianDet::matrix: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty rectangular matrix.",
       ));
     }
     return Ok(unevaluated());
@@ -2636,9 +2639,10 @@ pub fn pfaffian_det_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // ::asymm message text is not registered, so wolframscript prints the
     // "-- Message text not found --" placeholder (and no trailing period).
     // Match that verbatim for conformance.
-    crate::emit_message(&format!(
-      "PfaffianDet::asymm: -- Message text not found -- ({})",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PfaffianDet::asymm: -- Message text not found -- (",
+      &args[0],
+      ")",
     ));
     return Ok(unevaluated());
   }
@@ -2708,9 +2712,10 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .into(),
       )
     } else {
-      crate::emit_message(&format!(
-        "Inverse::sing: Matrix {} is singular.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Inverse::sing: Matrix ",
+        &args[0],
+        " is singular.",
       ));
       unevaluated("Inverse", args)
     });
@@ -2749,9 +2754,10 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .collect(),
       )
     } else {
-      crate::emit_message(&format!(
-        "Inverse::sing: Matrix {} is singular.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Inverse::sing: Matrix ",
+        &args[0],
+        " is singular.",
       ));
       unevaluated("Inverse", args)
     });
@@ -2776,9 +2782,10 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for col in 0..n {
       let Some(pivot_row) = (col..n).find(|&r| !is_zero_expr(&aug[r][col]))
       else {
-        crate::emit_message(&format!(
-          "Inverse::sing: Matrix {} is singular.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Inverse::sing: Matrix ",
+          &args[0],
+          " is singular.",
         ));
         return Ok(unevaluated("Inverse", args));
       };
@@ -2821,9 +2828,10 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     || matches!(&det, Expr::BigInteger(n) if n == &BigInt::from(0));
   if det_is_zero {
     // Matches wolframscript: emit Inverse::sing and return unevaluated.
-    crate::emit_message(&format!(
-      "Inverse::sing: Matrix {} is singular.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Inverse::sing: Matrix ",
+      &args[0],
+      " is singular.",
     ));
     return Ok(unevaluated("Inverse", args));
   }
@@ -3095,9 +3103,10 @@ pub fn tr_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match expr_to_i128(&args[2]) {
       Some(n) if n >= 1 => Some(n as usize),
       Some(_) => {
-        crate::emit_message(&format!(
-          "Tr::intnz: Nonzero integer expected at position 3 in {}.",
-          expr_to_string(&unevaluated())
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Tr::intnz: Nonzero integer expected at position 3 in ",
+          &unevaluated(),
+          ".",
         ));
         return Ok(unevaluated());
       }
@@ -8755,10 +8764,11 @@ pub fn rank_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let matrix = match expr_to_matrix(&args[0]) {
     Some(m) if !m.is_empty() && !m[0].is_empty() => m,
     _ => {
-      crate::emit_message(&format!(
-        "RankDecomposition::matrix: Argument {} at position 1 is not a \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RankDecomposition::matrix: Argument ",
+        &args[0],
+        " at position 1 is not a \
          nonempty rectangular matrix.",
-        expr_to_string(&args[0])
       ));
       return Ok(unevaluated());
     }
@@ -8834,10 +8844,11 @@ pub fn drazin_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(m) if !m.is_empty() && m.len() == m[0].len() => m,
     _ => {
       if is_matsq_subject(&args[0]) {
-        crate::emit_message(&format!(
-          "DrazinInverse::matsq: Argument {} at position 1 is not a nonempty \
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DrazinInverse::matsq: Argument ",
+          &args[0],
+          " at position 1 is not a nonempty \
            square matrix.",
-          expr_to_string(&args[0])
         ));
       }
       return Ok(unevaluated());
@@ -9149,9 +9160,10 @@ pub fn null_space_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     if is_matsq_subject(&args[0]) {
-      crate::emit_message(&format!(
-        "NullSpace::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NullSpace::matrix: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty rectangular matrix.",
       ));
     }
     return Ok(unevaluated("NullSpace", args));
@@ -10100,9 +10112,10 @@ pub fn linear_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let not_a_matrix = || {
     if is_matsq_subject(&args[0]) {
-      crate::emit_message(&format!(
-        "LinearSolve::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LinearSolve::matrix: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty rectangular matrix.",
       ));
     }
     Ok(unevaluated("LinearSolve", args))
@@ -10466,10 +10479,11 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Verify all vectors have the same dimension
   let dim = basis[0].len();
   if basis.iter().any(|v| v.len() != dim) {
-    crate::emit_message(&format!(
-      "LatticeReduce::matrix: Argument {} at position 1 is not a nonempty \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LatticeReduce::matrix: Argument ",
+      &args[0],
+      " at position 1 is not a nonempty \
        rectangular matrix.",
-      crate::syntax::expr_to_string(&args[0])
     ));
     return Ok(unevaluated("LatticeReduce", args));
   }
@@ -11889,9 +11903,10 @@ fn find_fit_weighted(
     .iter()
     .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
   {
-    crate::emit_message(&format!(
-      "General::ivar: {} is not a valid variable.",
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "General::ivar: ",
+      bad,
+      " is not a valid variable.",
     ));
     return Ok(unevaluated(
       caller,
@@ -15147,18 +15162,20 @@ pub fn cholesky_decomposition_ast(
   }
 
   let Some(matrix) = expr_to_matrix(&args[0]) else {
-    crate::emit_message(&format!(
-      "CholeskyDecomposition::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CholeskyDecomposition::matsq: Argument ",
+      &args[0],
+      " at position 1 is not a nonempty square matrix.",
     ));
     return Ok(unevaluated());
   };
 
   let n = matrix.len();
   if n == 0 || matrix.iter().any(|row| row.len() != n) {
-    crate::emit_message(&format!(
-      "CholeskyDecomposition::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CholeskyDecomposition::matsq: Argument ",
+      &args[0],
+      " at position 1 is not a nonempty square matrix.",
     ));
     return Ok(unevaluated());
   }
@@ -15200,9 +15217,10 @@ pub fn cholesky_decomposition_ast(
     if let Some(v) = try_eval_to_f64(&radicand)
       && v <= 0.0
     {
-      crate::emit_message(&format!(
-        "CholeskyDecomposition::npdef: The matrix {} is not positive definite.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CholeskyDecomposition::npdef: The matrix ",
+        &args[0],
+        " is not positive definite.",
       ));
       return Ok(unevaluated());
     }
@@ -18224,10 +18242,10 @@ fn emit_frobenius_nmod(matrix: &[Vec<Expr>], m: i128) {
       .collect::<Vec<_>>()
       .into(),
   );
-  crate::emit_message(&format!(
-    "FrobeniusReduce::nmod: {} is not valid modulo {}.",
-    expr_to_string(&display),
-    m
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "FrobeniusReduce::nmod: ",
+    &display,
+    &format!(" is not valid modulo {m}."),
   ));
 }
 
@@ -18267,9 +18285,10 @@ pub fn frobenius_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           modulus = Some(rhs.clone());
         }
         other => {
-          crate::emit_message(&format!(
-            "OptionValue::nodef: Unknown option {} for System`FrobeniusDecompositionDump`iFrobeniusDecomp.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "OptionValue::nodef: Unknown option ",
+            other,
+            " for System`FrobeniusDecompositionDump`iFrobeniusDecomp.",
           ));
         }
       }
@@ -18507,9 +18526,10 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .iter()
           .any(|r| r.iter().any(|e| matches!(e, Expr::Real(_))));
         if !has_real {
-          crate::emit_message(&format!(
-            "LDLDecomposition::herm: The matrix {} is not Hermitian or real and symmetric.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "LDLDecomposition::herm: The matrix ",
+            &args[0],
+            " is not Hermitian or real and symmetric.",
           ));
         }
         return Ok(unevaluated());
@@ -18522,9 +18542,10 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let hermitian =
     (0..n).all(|i| (i..n).all(|j| entries[i][j] == entries[j][i].conj()));
   if !hermitian {
-    crate::emit_message(&format!(
-      "LDLDecomposition::herm: The matrix {} is not Hermitian or real and symmetric.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LDLDecomposition::herm: The matrix ",
+      &args[0],
+      " is not Hermitian or real and symmetric.",
     ));
     return Ok(unevaluated());
   }
@@ -18557,9 +18578,10 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (l, d) = match factor() {
     Some(Ok(ld)) => ld,
     Some(Err(())) => {
-      crate::emit_message(&format!(
-        "LDLDecomposition::nopiv: Encountered a zero pivot while attempting LDLDecomposition on matrix {}.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LDLDecomposition::nopiv: Encountered a zero pivot while attempting LDLDecomposition on matrix ",
+        &args[0],
+        ".",
       ));
       return Ok(unevaluated());
     }
@@ -19318,9 +19340,10 @@ pub fn det_modulus_ast(
     return Ok(la_unevaluated("Det", args));
   };
   if mat.len() != mat[0].len() {
-    crate::emit_message(&format!(
-      "Det::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Det::matsq: Argument ",
+      &args[0],
+      " at position 1 is not a nonempty square matrix.",
     ));
     return Ok(la_unevaluated("Det", args));
   }
@@ -19348,9 +19371,10 @@ pub fn inverse_modulus_ast(
   let g = gcd_i128(det, m);
   if g != 1 {
     if la_is_prime(m) {
-      crate::emit_message(&format!(
-        "Inverse::sing: Matrix {} is singular.",
-        expr_to_string(&la_matrix_expr(&reduced))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Inverse::sing: Matrix ",
+        &la_matrix_expr(&reduced),
+        " is singular.",
       ));
     } else {
       crate::emit_message(&format!(
@@ -19396,9 +19420,10 @@ pub fn row_reduce_modulus_ast(
     return Ok(la_unevaluated("RowReduce", args));
   };
   if !la_is_prime(m) {
-    crate::emit_message(&format!(
-      "RowReduce::nmod: {} cannot be reduced in non-prime modulus {m}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RowReduce::nmod: ",
+      &args[0],
+      &format!(" cannot be reduced in non-prime modulus {m}."),
     ));
     return Ok(la_unevaluated("RowReduce", args));
   }

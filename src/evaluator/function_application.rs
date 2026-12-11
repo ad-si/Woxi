@@ -1492,9 +1492,10 @@ fn operator_form_accepts_subject(name: &str, subject: &Expr) -> bool {
   let accepted =
     matches!(subject, Expr::List(items) if items.iter().all(is_assoc_like));
   if !accepted {
-    crate::emit_message(&format!(
-      "Merge::list1: The argument {} is not a valid list of Associations or rules or lists of rules.",
-      expr_to_output(subject)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Merge::list1: The argument ",
+      subject,
+      " is not a valid list of Associations or rules or lists of rules.",
     ));
   }
   accepted
@@ -2185,10 +2186,13 @@ pub fn apply_curried_call(
     && args.len() != 1
     && is_one_subject_operator(name)
   {
-    crate::emit_message(&format!(
-      "{name}::argx: {} called with {} arguments; 1 argument is expected.",
-      crate::syntax::format_expr(func, crate::syntax::ExprForm::Output),
-      args.len()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::argx: "),
+      func,
+      &format!(
+        " called with {} arguments; 1 argument is expected.",
+        args.len()
+      ),
     ));
     return Ok(Expr::CurriedCall {
       func: Box::new(func.clone()),
@@ -2272,13 +2276,11 @@ pub fn apply_curried_call(
       if params.len() > args.len() {
         // Too many parameters for the given arguments — return unevaluated
         let args_str: Vec<String> = args.iter().map(expr_to_string).collect();
-        crate::emit_message(&format!(
-          "Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, {}][{}].",
-          params.join(", "),
-          params.join(", "),
-          expr_to_string(body),
-          args_str.join(", "),
-        ));
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+&format!("Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, ", params.join(", "), params.join(", ")),
+body,
+&format!("][{}].", args_str.join(", ")),
+));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
           args: args.clone(),
@@ -4843,9 +4845,12 @@ fn apply_transformation_function(
   let is_point =
     coords.len() == dim && !coords.iter().any(|c| matches!(c, Expr::List(_)));
   if !is_point && (coords.is_empty() || !coords.iter().all(fits)) {
-    crate::emit_message(&format!(
-      "TransformationFunction::fdim: {} is not a vector of length {dim} or a list of length {dim} vectors.",
-      crate::syntax::expr_to_string(point)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TransformationFunction::fdim: ",
+      point,
+      &format!(
+        " is not a vector of length {dim} or a list of length {dim} vectors."
+      ),
     ));
     return Ok(Expr::CurriedCall {
       func: Box::new(call1("TransformationFunction", matrix.clone())),

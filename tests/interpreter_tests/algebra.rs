@@ -19049,19 +19049,26 @@ mod find_sequence_function {
       interpret("FindSequenceFunction[{x, y}, 3]").unwrap(),
       "x + 2*(-x + y)"
     );
-    for (code, shown) in [
-      ("FindSequenceFunction[x, y]", "FindSequenceFunction[x, y]"),
-      ("FindSequenceFunction[1/2]", "FindSequenceFunction[1/2]"),
-    ] {
-      let result = interpret_with_stdout(code).unwrap();
-      assert_eq!(result.result, shown);
-      assert_eq!(
-        result.warnings,
-        vec![format!(
-          "FindSequenceFunction::list: List expected at position 1 in {shown}."
-        )]
-      );
-    }
+    let result = interpret_with_stdout("FindSequenceFunction[x, y]").unwrap();
+    assert_eq!(result.result, "FindSequenceFunction[x, y]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindSequenceFunction::list: List expected at position 1 in \
+         FindSequenceFunction[x, y]."
+      ]
+    );
+    // A rational in the message is typeset in 2D, as wolframscript does.
+    let result = interpret_with_stdout("FindSequenceFunction[1/2]").unwrap();
+    assert_eq!(result.result, "FindSequenceFunction[1/2]");
+    assert_eq!(
+      result.warnings,
+      vec![format!(
+        "{0}1\nFindSequenceFunction::list: List expected at position 1 in \
+         FindSequenceFunction[-].\n{0}2",
+        " ".repeat(80)
+      )]
+    );
   }
 
   #[test]

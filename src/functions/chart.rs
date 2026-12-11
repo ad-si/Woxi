@@ -4428,9 +4428,10 @@ pub(crate) fn format_chart_value(v: f64) -> String {
 /// `head::ldata` for a first argument that is no dataset (`BarChart[x]`);
 /// the call stays unevaluated, as in wolframscript.
 pub(crate) fn invalid_dataset(head: &str, args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "{head}::ldata: {} is not a valid dataset or list of datasets.",
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::ldata: "),
+    &args[0],
+    " is not a valid dataset or list of datasets.",
   ));
   unevaluated(head, args)
 }

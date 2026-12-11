@@ -18,9 +18,10 @@ pub fn sum_convergence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Identifier(v) => v.clone(),
     // A number is no variable.
     other if crate::functions::predicate_ast::is_numeric_q(other) => {
-      crate::emit_message(&format!(
-        "SumConvergence::ivar: {} is not a valid variable.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SumConvergence::ivar: ",
+        other,
+        " is not a valid variable.",
       ));
       return Ok(unevaluated(args));
     }

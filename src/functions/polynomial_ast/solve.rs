@@ -3887,10 +3887,10 @@ fn solve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         name: "And".into(),
         args: parts.into(),
       };
-      crate::emit_message(&format!(
-        "{}::naqs: {} is not a quantified system of equations and inequalities.",
-        solver_head(),
-        expr_to_string(&conjunction)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{}::naqs: ", solver_head()),
+        &conjunction,
+        " is not a quantified system of equations and inequalities.",
       ));
       return Ok(unevaluated("Solve", args));
     }
@@ -15276,9 +15276,10 @@ fn transcendental_root_ast(arg: &Expr) -> Result<Expr, InterpreterError> {
     let Expr::String(ref shown) = shown else {
       return held();
     };
-    crate::emit_message(&format!(
-      "Root::invrt: {shown} is not equal to a root of {}.",
-      crate::syntax::format_expr(f, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("Root::invrt: {shown} is not equal to a root of "),
+      f,
+      ".",
     ));
   }
   held()
@@ -15373,9 +15374,10 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // A number is no polynomial: `Root::nup`, ahead of any index check.
   if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
-    crate::emit_message(&format!(
-      "Root::nup: {} is not a univariate polynomial.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Root::nup: ",
+      &args[0],
+      " is not a univariate polynomial.",
     ));
     return Ok(unevaluated("Root", args));
   }
@@ -17735,9 +17737,10 @@ fn find_root_multivariate(
     .map(|e| find_root_rename_vars(e, &raw_vars, &syn_idents))
     .collect();
   if eqns.len() != n {
-    crate::emit_message(&format!(
-      "FindRoot::nveq: The number of equations does not match the number of variables in {}.",
-      expr_to_string(&unevaluated("FindRoot", call_args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindRoot::nveq: The number of equations does not match the number of variables in ",
+      &unevaluated("FindRoot", call_args),
+      ".",
     ));
     return Ok(unevaluated("FindRoot", call_args));
   }
@@ -18576,9 +18579,10 @@ fn minimize_ast_inner(
   // <func>::ivar and returns the call unevaluated rather than raising an
   // error.
   if let Some(bad) = minimize_first_invalid_var(&args[1]) {
-    crate::emit_message(&format!(
-      "{func_name}::ivar: {} is not a valid variable.",
-      expr_to_string(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{func_name}::ivar: "),
+      bad,
+      " is not a valid variable.",
     ));
     return Ok(unevaluated(func_name, args));
   }
@@ -25808,9 +25812,10 @@ fn nminimize_ast_checked(
   if positional.len() == 2
     && let Some(bad) = minimize_first_invalid_var(&positional[1])
   {
-    crate::emit_message(&format!(
-      "{func_name}::ivar: {} is not a valid variable.",
-      expr_to_string(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{func_name}::ivar: "),
+      bad,
+      " is not a valid variable.",
     ));
     return Ok(unevaluated(func_name, args));
   }
@@ -28545,12 +28550,10 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::List(instances.into_iter().map(rules).collect()));
       }
       Some(Err(assignment)) => {
-        crate::emit_message(&format!(
-          "FindInstance::boolv: The system is not Boolean valued at {}.",
-          crate::syntax::format_expr(
-            &rules(assignment),
-            crate::syntax::ExprForm::Output
-          )
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FindInstance::boolv: The system is not Boolean valued at ",
+          &rules(assignment),
+          ".",
         ));
         return Ok(call("FindInstance", args.to_vec()));
       }

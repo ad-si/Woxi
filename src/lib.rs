@@ -732,9 +732,53 @@ impl GeneratedMessages {
   }
 }
 
-/// The `Symbol::tag` names behind `$MessageList`, oldest first.
+/// The `Symbol::tag` names behind `$MessageList`, oldest first. An entry
+/// assigned to `$MessageList` that is no held message name is kept as its
+/// InputForm behind [`MESSAGE_LIST_RAW_ENTRY`].
 pub fn message_list_names() -> Vec<String> {
   MESSAGE_LIST.with(|m| m.borrow().clone())
+}
+
+/// Marks a `$MessageList` entry that is an arbitrary expression rather
+/// than a `Symbol::tag` name.
+pub const MESSAGE_LIST_RAW_ENTRY: char = '\u{1}';
+
+/// Replace the contents of `$MessageList`, as `$MessageList = {…}` does:
+/// `HoldForm[s::t]` entries become message names, anything else is kept as
+/// it is.
+pub fn set_message_list_entries(items: &[syntax::Expr]) {
+  use syntax::Expr;
+  let entries = items
+    .iter()
+    .map(|item| match item {
+      Expr::FunctionCall { name, args }
+        if name == "HoldForm"
+          && args.len() == 1
+          && let Expr::FunctionCall { name: mn, args: ma } = &args[0]
+          && mn == "MessageName"
+          && ma.len() == 2
+          && let (Expr::Identifier(s), Expr::String(t)) = (&ma[0], &ma[1]) =>
+      {
+        format!("{s}::{t}")
+      }
+      other => format!(
+        "{MESSAGE_LIST_RAW_ENTRY}{}",
+        syntax::expr_to_input_form(other)
+      ),
+    })
+    .collect::<Vec<String>>();
+  // `General::stop` counts the repetitions the list holds, so the new
+  // contents set the counters too.
+  MESSAGE_STOP_COUNTS.with(|counts| {
+    let mut counts = counts.borrow_mut();
+    counts.clear();
+    for name in &entries {
+      if !name.starts_with(MESSAGE_LIST_RAW_ENTRY) {
+        *counts.entry(name.clone()).or_insert(0) += 1;
+      }
+    }
+  });
+  MESSAGE_LIST.with(|m| *m.borrow_mut() = entries);
 }
 
 /// The current `Quiet` nesting depth, which `Check` snapshots on entry.

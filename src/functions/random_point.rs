@@ -289,19 +289,23 @@ pub fn random_point_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(d) = parse_dims(spec) {
         Some(d)
       } else {
-        crate::emit_message(&format!(
-          "RandomPoint::array: The array dimensions {} given in position 2 of {} should be a list of non-negative machine-sized integers giving the dimensions for the result.",
-          expr_to_string(spec),
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "RandomPoint::array: The array dimensions ",
+          spec,
+          &format!(
+            " given in position 2 of {} should be a list of non-negative machine-sized integers giving the dimensions for the result.",
+            call_str()
+          ),
         ));
         return Ok(unevaluated("RandomPoint", args));
       }
     }
   };
   let Some(sampler) = region_sampler(&args[0]) else {
-    crate::emit_message(&format!(
-      "RandomPoint::creg: The first argument {} is expected to be a parameter-free region.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RandomPoint::creg: The first argument ",
+      &args[0],
+      " is expected to be a parameter-free region.",
     ));
     return Ok(unevaluated("RandomPoint", args));
   };

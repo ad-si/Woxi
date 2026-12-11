@@ -1640,7 +1640,7 @@ mod image_processing {
       interpret_with_stdout(r#"ImageResize["hello", {10, 10}]"#).unwrap();
     assert!(
       result.warnings[0].contains(
-        r#"ImageResize::imginv: Expecting an image or graphics instead of "hello"."#
+        "ImageResize::imginv: Expecting an image or graphics instead of hello."
       ),
       "unexpected warnings: {:?}",
       result.warnings

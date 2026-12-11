@@ -17,9 +17,10 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("AnglePath", args));
   }
   let invalid_steps = |steps: &Expr| {
-    crate::emit_message(&format!(
-      "AnglePath::steps: Invalid steps specification {}.",
-      crate::syntax::format_expr(steps, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnglePath::steps: Invalid steps specification ",
+      steps,
+      ".",
     ));
     Ok(unevaluated("AnglePath", args))
   };
@@ -33,9 +34,10 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Vec<Expr>,
   ) = if args.len() == 2 {
     let Some((pos, theta)) = parse_initial_spec(&args[0]) else {
-      crate::emit_message(&format!(
-        "AnglePath::init: Invalid angle path initialization {}.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "AnglePath::init: Invalid angle path initialization ",
+        &args[0],
+        ".",
       ));
       return Ok(unevaluated("AnglePath", args));
     };
@@ -6335,9 +6337,10 @@ pub fn angle_path_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
   let steps_err = || {
-    crate::emit_message(&format!(
-      "AnglePath3D::steps: Invalid steps specification {}.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnglePath3D::steps: Invalid steps specification ",
+      &args[0],
+      ".",
     ));
     unevaluated()
   };

@@ -10773,9 +10773,10 @@ pub fn array_plot_argument_error(head: &str, args: &[Expr]) -> Option<Expr> {
   if array_plot_matrix(data).is_some() {
     return None;
   }
-  crate::emit_message(&format!(
-    "{head}::mat: Argument {} at position 1 is not a list of lists.",
-    crate::syntax::format_expr(data, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::mat: Argument "),
+    data,
+    " at position 1 is not a list of lists.",
   ));
   Some(crate::helpers::unevaluated(head, args))
 }

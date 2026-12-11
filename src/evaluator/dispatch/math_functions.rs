@@ -68,9 +68,10 @@ fn quartile_stat_with_params(
     return None;
   };
   if !is_quantile_param(param) {
-    crate::emit_message(&format!(
-      "{name}::parm: The Quantile parameters {} should be given as a 2 x 2 matrix of real numbers {{{{a,b}},{{c,d}}}} or as a pair of real plot point parameters {{a,b}}.",
-      crate::syntax::format_expr(param, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::parm: The Quantile parameters "),
+      param,
+      " should be given as a 2 x 2 matrix of real numbers {{a,b},{c,d}} or as a pair of real plot point parameters {a,b}.",
     ));
     return Some(Ok(unevaluated(name, args)));
   }
@@ -2468,19 +2469,35 @@ pub fn dispatch_math_functions(
       }
       return Some(Ok(unevaluated("InverseSurvivalFunction", args)));
     }
-    "Probability" if args.len() == 2 || args.len() == 3 => {
-      // The optional third argument is `Assumptions -> …`, which we
-      // currently ignore — pass through only the event and distribution.
-      return Some(crate::functions::math_ast::probability_ast(&args[..2]));
-    }
-    "Expectation" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::math_ast::expectation_ast(&args[..2]));
-    }
-    "NProbability" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::math_ast::n_probability_ast(&args[..2]));
-    }
-    "NExpectation" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::math_ast::n_expectation_ast(&args[..2]));
+    "Probability" | "Expectation" | "NProbability" | "NExpectation"
+      if args.len() >= 2 =>
+    {
+      if let Some(held) =
+        crate::functions::math_ast::probability_family_arguments(name, args)
+      {
+        return Some(Ok(held));
+      }
+      // The options (`Assumptions -> …`, `Method -> …`) are currently
+      // ignored: only the event and the distribution are passed on.
+      let result = match name {
+        "Probability" => {
+          crate::functions::math_ast::probability_ast(&args[..2])
+        }
+        "Expectation" => {
+          crate::functions::math_ast::expectation_ast(&args[..2])
+        }
+        "NProbability" => {
+          crate::functions::math_ast::n_probability_ast(&args[..2])
+        }
+        _ => crate::functions::math_ast::n_expectation_ast(&args[..2]),
+      };
+      // Left unevaluated, the call keeps its options.
+      return Some(result.map(|r| match &r {
+        Expr::FunctionCall { name: h, .. } if h == name && args.len() > 2 => {
+          unevaluated(name, args)
+        }
+        _ => r,
+      }));
     }
     "SeedRandom" if args.len() <= 2 => {
       // `Method -> m` selects the generator, whose stream the seed picks.
@@ -5832,9 +5849,10 @@ pub fn dispatch_math_functions(
       // ArrayResample[array, {n1, n2, …}] gives each axis its own count.
       // A count that is not a positive integer names no array.
       let nodim = || {
-        crate::emit_message(&format!(
-          "ArrayResample::nodim: Invalid dimension specification {}.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ArrayResample::nodim: Invalid dimension specification ",
+          &args[1],
+          ".",
         ));
         Some(Ok(unevaluated("ArrayResample", args)))
       };
@@ -5951,9 +5969,10 @@ pub fn dispatch_math_functions(
         if !valid
           && crate::functions::math_ast::try_eval_to_f64(first).is_some()
         {
-          crate::emit_message(&format!(
-            "ChampernowneNumber::ibase: Base {} is not an integer greater than 1.",
-            expr_to_output(first)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ChampernowneNumber::ibase: Base ",
+            first,
+            " is not an integer greater than 1.",
           ));
         }
       }
@@ -9274,9 +9293,10 @@ fn standardize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Standardize", args));
   }
   if args.len() == 1 && items.len() < 2 {
-    crate::emit_message(&format!(
-      "Standardize::shlen: The argument {} should have at least two elements.",
-      expr_to_string(data),
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Standardize::shlen: The argument ",
+      data,
+      " should have at least two elements.",
     ));
     return Ok(unevaluated("Standardize", args));
   }
@@ -9353,9 +9373,12 @@ fn standardize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       "scale"
     };
-    crate::emit_message(&format!(
-      "Standardize::{kind}{tag_suffix}: The {function_kind} function {} evaluated to {problem}{suffix}.",
-      expr_to_string(function),
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Standardize::{kind}{tag_suffix}: The {function_kind} function "
+      ),
+      function,
+      &format!(" evaluated to {problem}{suffix}."),
     ));
     return Ok(unevaluated("Standardize", args));
   }
@@ -9715,6 +9738,40 @@ fn parity_reflection(
       1,
     ) => (0, true),
     ("CosDegrees" | "SecDegrees" | "KelvinBer" | "KelvinBei", 1) => (0, false),
+    ("NevilleThetaS" | "EllipticF" | "EllipticE", 2) => (0, true),
+    ("NevilleThetaC" | "NevilleThetaD" | "NevilleThetaN", 2) => (0, false),
+    // Heads whose own code takes the sign out of `-x`: only a sum with a
+    // leading negative term is reflected here.
+    (
+      "ArcSin" | "ArcTan" | "ArcCot" | "ArcCsc" | "ArcSinh" | "ArcTanh"
+      | "ArcCoth" | "ArcCsch" | "Erf" | "Erfi" | "Gudermannian" | "SinIntegral"
+      | "SinhIntegral" | "Round" | "IntegerPart" | "FractionalPart"
+      | "ArcSinDegrees" | "ArcTanDegrees",
+      1,
+    ) if crate::functions::math_ast::negated_leading_negative_sum(&args[0])
+      .is_some() =>
+    {
+      (0, true)
+    }
+    ("Sinc" | "Haversine", 1)
+      if crate::functions::math_ast::negated_leading_negative_sum(&args[0])
+        .is_some() =>
+    {
+      (0, false)
+    }
+    // H_n(-z) = (-1)^(n+1) H_n(z), and the same for L_n.
+    ("StruveH" | "StruveL", 2) if int_arg(&args[0]).is_some() => {
+      (1, int_arg(&args[0]).unwrap() % 2 == 0)
+    }
+    ("BesselJ" | "BesselI", 2)
+      if int_arg(&args[0]).is_some()
+        && crate::functions::math_ast::negated_leading_negative_sum(
+          &args[1],
+        )
+        .is_some() =>
+    {
+      (1, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
     // (Not at 0, where only the negative orders are poles.)
     ("KelvinBer" | "KelvinBei" | "KelvinKer" | "KelvinKei", 2)
       if int_arg(&args[0]).is_some_and(|n| n < 0)
@@ -9733,7 +9790,9 @@ fn parity_reflection(
   if crate::syntax::contains_inexact(arg) {
     return None;
   }
-  let pos = crate::functions::math_ast::strip_negation(arg)?;
+  let pos = crate::functions::math_ast::strip_negation(arg).or_else(|| {
+    crate::functions::math_ast::negated_leading_negative_sum(arg)
+  })?;
   let mut new_args = args.to_vec();
   new_args[idx] = pos;
   let inner =

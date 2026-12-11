@@ -267,9 +267,10 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(p.clone())
     }
     Some(other) => {
-      crate::emit_message(&format!(
-        "RunProcess::pbad: {} is not a valid RunProcess property.",
-        crate::syntax::expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RunProcess::pbad: ",
+        other,
+        " is not a valid RunProcess property.",
       ));
       return Ok(fail_expr());
     }
@@ -623,10 +624,10 @@ fn directory_name(args: &[Expr]) -> Expr {
         }
       }
       other => {
-        crate::emit_message(&format!(
-          "DirectoryName::optx: Unknown option {} in {}.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output),
-          display()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DirectoryName::optx: Unknown option ",
+          other,
+          &format!(" in {}.", display()),
         ));
         return call();
       }
@@ -1728,9 +1729,10 @@ pub fn dispatch_io_functions(
           terminator_pattern = Some(other);
         }
         Some(other) => {
-          crate::emit_message(&format!(
-            "ReadString::iterm: Invalid terminator value {}.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ReadString::iterm: Invalid terminator value ",
+            other,
+            ".",
           ));
           return Some(Ok(unevaluated("ReadString", args)));
         }
@@ -2766,9 +2768,10 @@ pub fn dispatch_io_functions(
             && args.len() == 2)
       };
       if !matches!(&args[0], Expr::String(_)) && !is_stream(&args[0]) {
-        crate::emit_message(&format!(
-          "Find::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-          expr_to_output(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Find::stream: ",
+          &args[0],
+          " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
         ));
         return Some(Ok(fail_expr()));
       }
@@ -2787,9 +2790,10 @@ pub fn dispatch_io_functions(
             .collect()
         }
         _ => {
-          crate::emit_message(&format!(
-            "Find::strs: A string or nonempty list of strings is expected at position 2 in {}.",
-            expr_to_output(&unevaluated("Find", all_args))
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Find::strs: A string or nonempty list of strings is expected at position 2 in ",
+            &unevaluated("Find", all_args),
+            ".",
           ));
           return Some(Ok(fail_expr()));
         }
@@ -2870,10 +2874,13 @@ pub fn dispatch_io_functions(
             Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
           );
           if !is_opt {
-            crate::emit_message(&format!(
-              "FindList::nonopt: Options expected (instead of {}) beyond position 3 in {}. An option must be a rule or a list of rules.",
-              expr_to_string(extra),
-              call_display()
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "FindList::nonopt: Options expected (instead of ",
+              extra,
+              &format!(
+                ") beyond position 3 in {}. An option must be a rule or a list of rules.",
+                call_display()
+              ),
             ));
             return failed();
           }
@@ -2965,9 +2972,10 @@ pub fn dispatch_io_functions(
         }
         Expr::List(items) => (items.iter().cloned().collect(), true),
         other => {
-          crate::emit_message(&format!(
-            "FindList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FindList::stream: ",
+            other,
+            " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
           ));
           return failed();
         }
@@ -2979,9 +2987,10 @@ pub fn dispatch_io_functions(
           break;
         }
         let Expr::String(path) = f else {
-          crate::emit_message(&format!(
-            "FindList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-            expr_to_string(f)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FindList::stream: ",
+            f,
+            " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
           ));
           if !is_list {
             return failed();
@@ -3339,10 +3348,13 @@ pub fn dispatch_io_functions(
         Some(Expr::String(s)) => s.clone(),
         // Only a string names a file.
         Some(other) => {
-          crate::emit_message_to_stdout(&format!(
-            "OpenRead::noopen: Cannot open {}.",
-            expr_to_output(other)
-          ));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "OpenRead::noopen: Cannot open ",
+              other,
+              ".",
+            ),
+          );
           return Some(Ok(fail_expr()));
         }
         None => {
@@ -3369,10 +3381,13 @@ pub fn dispatch_io_functions(
         Some(Expr::String(s)) => s.clone(),
         // Only a string names a file.
         Some(other) => {
-          crate::emit_message_to_stdout(&format!(
-            "OpenWrite::noopen: Cannot open {}.",
-            expr_to_output(other)
-          ));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "OpenWrite::noopen: Cannot open ",
+              other,
+              ".",
+            ),
+          );
           return Some(Ok(fail_expr()));
         }
         None => {
@@ -3673,9 +3688,10 @@ pub fn dispatch_io_functions(
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
         Some(Expr::Identifier(inf)) if inf == "Infinity" => usize::MAX,
         Some(_) => {
-          crate::emit_message(&format!(
-            "BinaryReadList::innf: Non-negative integer or Infinity expected at position 3 in {}.",
-            expr_to_output(&unevaluated("BinaryReadList", all_args))
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "BinaryReadList::innf: Non-negative integer or Infinity expected at position 3 in ",
+            &unevaluated("BinaryReadList", all_args),
+            ".",
           ));
           return Some(Ok(fail_expr()));
         }
@@ -3726,10 +3742,13 @@ pub fn dispatch_io_functions(
           Expr::String(s) => s.clone(),
           // Only a string names a file.
           other => {
-            crate::emit_message_to_stdout(&format!(
-              "OpenAppend::noopen: Cannot open {}.",
-              expr_to_output(other)
-            ));
+            crate::emit_message_to_stdout(
+              &crate::syntax::format_message_with_expr(
+                "OpenAppend::noopen: Cannot open ",
+                other,
+                ".",
+              ),
+            );
             return Some(Ok(fail_expr()));
           }
         }
@@ -3770,9 +3789,10 @@ pub fn dispatch_io_functions(
       let text = if let Expr::String(s) = &args[0] {
         s.clone()
       } else {
-        crate::emit_message(&format!(
-          "StringToStream::string: String expected at position 1 in {}.",
-          expr_to_string(&unevaluated(name, args))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "StringToStream::string: String expected at position 1 in ",
+          &unevaluated(name, args),
+          ".",
         ));
         return Some(Ok(fail_expr()));
       };
@@ -4082,9 +4102,10 @@ pub fn dispatch_io_functions(
         if (name == "InputStream" || name == "OutputStream")
           && args.len() == 2);
       if !is_stream && !matches!(stream, Expr::String(_)) {
-        crate::emit_message(&format!(
-          "Read::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-          expr_to_output(stream)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Read::stream: ",
+          stream,
+          " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
         ));
         return Some(Ok(unevaluated("Read", all_args)));
       }
@@ -4621,9 +4642,10 @@ pub fn dispatch_io_functions(
           }
         }
         other => {
-          crate::emit_message(&format!(
-            "FileSize::badfile: The specified argument, {}, should be a valid string or File object.",
-            expr_to_output(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FileSize::badfile: The specified argument, ",
+            other,
+            ", should be a valid string or File object.",
           ));
           return unevaluated();
         }
@@ -5472,9 +5494,10 @@ fn export_string_json(
       ))
     }
     other => {
-      crate::emit_message(&format!(
-        "Export::jsonstrictencoding: Expression {} cannot be exported as JSON.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Export::jsonstrictencoding: Expression ",
+        other,
+        " cannot be exported as JSON.",
       ));
       None
     }
@@ -5594,9 +5617,10 @@ fn check_binary_read_args(
   let is_stream = matches!(source, Expr::FunctionCall { name, args }
     if (name == "InputStream" || name == "OutputStream") && args.len() == 2);
   if !is_stream && !matches!(source, Expr::String(_)) {
-    crate::emit_message(&format!(
-      "{caller}::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-      expr_to_output(source)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::stream: "),
+      source,
+      " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
     ));
     return Some(None);
   }
@@ -5609,9 +5633,10 @@ fn check_binary_read_args(
     Some(t) => Some(t),
   };
   if let Some(bad) = bad {
-    crate::emit_message(&format!(
-      "{caller}::format: {} is not a recognized binary format.",
-      expr_to_output(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::format: "),
+      bad,
+      " is not a recognized binary format.",
     ));
     return Some(Some(fail_expr()));
   }

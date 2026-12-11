@@ -32,9 +32,10 @@ fn unknown_option_fallback(head: &str, args: &[Expr]) -> Expr {
   if let Some(opt) = option_name
     && !known(&opt)
   {
-    crate::emit_message(&format!(
-      "{head}::optx: Unknown option {opt} in {}.",
-      expr_to_string(&call)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::optx: Unknown option {opt} in "),
+      &call,
+      ".",
     ));
   }
   call

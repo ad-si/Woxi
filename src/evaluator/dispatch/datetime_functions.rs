@@ -240,10 +240,11 @@ pub fn dispatch_datetime_functions(
         } else if numeric(zone) {
           zones.push(zone.clone());
         } else {
-          crate::emit_message(&format!(
-            "TimeZoneOffset::zone: Time zone specification {} should be a real number, integer or time zone string.",
-            expr_to_output(zone)
-          ));
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+  "TimeZoneOffset::zone: Time zone specification ",
+  zone,
+  " should be a real number, integer or time zone string.",
+));
           return unevaluated();
         }
       }
@@ -293,10 +294,11 @@ pub fn dispatch_datetime_functions(
           )));
         }
       }
-      crate::emit_message(&format!(
-        "DateInterval::arg: Argument {} cannot be interpreted as a date or time input.",
-        expr_to_string(&args[0])
-      ));
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+  "DateInterval::arg: Argument ",
+  &args[0],
+  " cannot be interpreted as a date or time input.",
+));
       return Some(Ok(unevaluated("DateInterval", args)));
     }
     // DateObjectQ[expr] — True iff expr is a well-formed DateObject: the

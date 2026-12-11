@@ -54,9 +54,10 @@ pub fn turing_machine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Only a plain step count is accepted; `{t}` and friends are rejected.
   if !matches!(&args[2], Expr::Integer(n) if *n >= 0) {
-    crate::emit_message(&format!(
-      "TuringMachine::tspec: The time specification {} must be an integer >= 0.",
-      expr_to_string(&args[2])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TuringMachine::tspec: The time specification ",
+      &args[2],
+      " must be an integer >= 0.",
     ));
     return Ok(unevaluated("TuringMachine", args));
   }

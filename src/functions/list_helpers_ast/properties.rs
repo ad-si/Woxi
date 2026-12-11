@@ -870,10 +870,10 @@ pub fn to_packed_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated_call());
     }
     if let Some(name) = extras.iter().find_map(first_option_name) {
-      crate::emit_message(&format!(
-        "Developer`ToPackedArray::optx: Unknown option {} in {}.",
-        name,
-        expr_to_output(&unevaluated_call())
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Developer`ToPackedArray::optx: Unknown option {name} in "),
+        &unevaluated_call(),
+        ".",
       ));
       return Ok(unevaluated_call());
     }

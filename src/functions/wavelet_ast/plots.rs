@@ -72,10 +72,10 @@ pub fn wavelet_scalogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated(fname, args));
     }
     let Some(winds) = plot_winds(&dwd, positional.get(1).copied()) else {
-      crate::emit_message(&format!(
-        "{}::invwind: {} is not a valid wavelet index specification.",
-        fname,
-        expr_to_string(positional[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invwind: "),
+        positional[1],
+        " is not a valid wavelet index specification.",
       ));
       return Ok(unevaluated(fname, args));
     };
@@ -114,10 +114,10 @@ pub fn wavelet_scalogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
     }
   } else {
-    crate::emit_message(&format!(
-      "{}::invwd: {} is not a valid DiscreteWaveletData or ContinuousWaveletData object.",
-      fname,
-      expr_to_string(positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invwd: "),
+      positional[0],
+      " is not a valid DiscreteWaveletData or ContinuousWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   }
@@ -353,10 +353,10 @@ pub fn wavelet_list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(fname, args));
   }
   let Some(dwd) = Dwd::from_expr(positional[0]) else {
-    crate::emit_message(&format!(
-      "{}::invdwd: {} is not a valid DiscreteWaveletData object.",
-      fname,
-      expr_to_string(positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invdwd: "),
+      positional[0],
+      " is not a valid DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -368,10 +368,10 @@ pub fn wavelet_list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let func = positional.get(2).copied();
   let Some(mut winds) = plot_winds(&dwd, positional.get(1).copied()) else {
-    crate::emit_message(&format!(
-      "{}::invwind: {} is not a valid wavelet index specification.",
-      fname,
-      expr_to_string(positional[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invwind: "),
+      positional[1],
+      " is not a valid wavelet index specification.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -539,10 +539,10 @@ fn matrix_or_image_plot(
     return Ok(unevaluated(fname, args));
   }
   let Some(dwd) = Dwd::from_expr(positional[0]) else {
-    crate::emit_message(&format!(
-      "{}::invdwd: {} is not a valid DiscreteWaveletData object.",
-      fname,
-      expr_to_string(positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invdwd: "),
+      positional[0],
+      " is not a valid DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -557,10 +557,10 @@ fn matrix_or_image_plot(
     Some(Expr::Identifier(a)) if a == "Automatic" => dwd.refinement(),
     Some(Expr::Integer(n)) if *n >= 1 => (*n as usize).min(dwd.refinement()),
     Some(other) => {
-      crate::emit_message(&format!(
-        "{}::invr: {} is not a valid refinement level.",
-        fname,
-        expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invr: "),
+        other,
+        " is not a valid refinement level.",
       ));
       return Ok(unevaluated(fname, args));
     }

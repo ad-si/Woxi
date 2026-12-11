@@ -1156,9 +1156,10 @@ pub fn graph_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     [entity] | [entity, _] => {
       let Some(spec) = resolve(entity) else {
-        crate::emit_message(&format!(
-          "GraphData::notent: {} is not a known entity, class or tag for GraphData. Use GraphData[] for a list of entities.",
-          crate::syntax::expr_to_output(entity)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "GraphData::notent: ",
+          entity,
+          " is not a known entity, class or tag for GraphData. Use GraphData[] for a list of entities.",
         ));
         return unevaluated_call();
       };

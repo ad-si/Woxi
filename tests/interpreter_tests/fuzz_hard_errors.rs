@@ -3874,4 +3874,294 @@ mod fuzz_hard_errors {
     check("Therefore[Therefore[a, b], c]", "(a ∴ b) ∴ c", &[]);
     check("InputForm[Star[a + b, c]]", "(a + b) ⋆ c", &[]);
   }
+
+  #[test]
+  fn messages_typeset_expressions_in_two_dimensions() {
+    check(
+      "LeviCivitaTensor[1/2]",
+      "LeviCivitaTensor[1/2]",
+      &[
+        "                                                                                    1\nLeviCivitaTensor::intp: Positive integer expected at position 1 in LeviCivitaTensor[-].\n                                                                                    2",
+      ],
+    );
+    check(
+      "LeviCivitaTensor[1.23456789]",
+      "LeviCivitaTensor[1.23456789]",
+      &[
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in LeviCivitaTensor[1.23457].",
+      ],
+    );
+    check(
+      "FindSequenceFunction[1/2]",
+      "FindSequenceFunction[1/2]",
+      &[
+        "                                                                                1\nFindSequenceFunction::list: List expected at position 1 in FindSequenceFunction[-].\n                                                                                2",
+      ],
+    );
+    check(
+      "FindSequenceFunction[x^2]",
+      "FindSequenceFunction[x^2]",
+      &[
+        "                                                                                 2\nFindSequenceFunction::list: List expected at position 1 in FindSequenceFunction[x ].",
+      ],
+    );
+    check(
+      "ImageResize[\"hello\", {10, 10}]",
+      "ImageResize[hello, {10, 10}]",
+      &[
+        "ImageResize::imginv: Expecting an image or graphics instead of hello.",
+      ],
+    );
+    check(
+      "TimeConstrained[1, a + a]",
+      "TimeConstrained[1, a + a]",
+      &["TimeConstrained::timspc: 2 a is not a valid time specification."],
+    );
+    check(
+      "{1.23456789, x}[[5]]",
+      "{1.23456789, x}[[5]]",
+      &["Part::partw: Part 5 of {1.23457, x} does not exist."],
+    );
+    check(
+      "{1.23456789/x, x}[[5]]",
+      "{1.23456789/x, x}[[5]]",
+      &[
+        "                        1.23457\nPart::partw: Part 5 of {-------, x} does not exist.\n                           x",
+      ],
+    );
+    check(
+      "1.*^-200*1.*^-200",
+      "0.",
+      &[
+        "                     -200      -200\nGeneral::munfl: 1. 10     1. 10     is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "N[Pi^-1000]",
+      "0.",
+      &[
+        "                       -1000\nGeneral::munfl: 3.14159      is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "0.5^2000.",
+      "0.",
+      &[
+        "                   2000.\nGeneral::munfl: 0.5      is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "Head[ListPlot[{1, 2, 3}, PlotRange -> {0, 1.01 f[x]}]]",
+      "Graphics",
+      &[
+        "General::prng: The value of the option PlotRange -> {0, 1.01 f[x]} is not All, Full, Automatic, a positive machine number or an appropriate list of range specifications.",
+      ],
+    );
+    check(
+      "Integrate[x, {x, 1/2}]",
+      "Integrate[x, {x, 1/2}]",
+      &[
+        "                                                                 1\nIntegrate::ilim: Invalid integration variable or limit(s) in {x, -}.\n                                                                 2",
+      ],
+    );
+    check(
+      "Range[1, 2, 0]",
+      "Range[1, 2, 0]",
+      &[
+        "Range::range: Range specification in Range[1, 2, 0] does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "Partition[{1, 2, 3}, 1/2]",
+      "Partition[{1, 2, 3}, 1/2]",
+      &[
+        "                                                                                                                   1\nPartition::ilsmp: Single or list of positive machine-sized integers expected at position 2 of Partition[{1, 2, 3}, -].\n                                                                                                                   2",
+      ],
+    );
+    check(
+      "{a, b, c}[[3/2]]",
+      "{a, b, c}[[3/2]]",
+      &[
+        "                              3\nPart::pkspec1: The expression - cannot be used as a part specification.\n                              2",
+      ],
+    );
+    check(
+      "PDF[HyperexponentialDistribution[{1/2}, {2, -5}], x]",
+      "PDF[HyperexponentialDistribution[{1/2}, {2, -5}], x]",
+      &[
+        "                                                1                                                                    1\nHyperexponentialDistribution::eqln: The values {-} and {2, -5} at positions 1 and 2 in HyperexponentialDistribution[{-}, {2, -5}] are expected to have the same length.\n                                                2                                                                    2",
+      ],
+    );
+    check(
+      "PDF[HyperexponentialDistribution[{1/3, 1/3}, {2, 5}], x]",
+      "PDF[HyperexponentialDistribution[{1/3, 1/3}, {2, 5}], x]",
+      &[
+        "                                                   1  1                                                 1  1\nHyperexponentialDistribution::vprobprm: The value {-, -} at position 1 in HyperexponentialDistribution[{-, -}, {2, 5}] is expected to be a list of non-negative numbers summing to 1.\n                                                   3  3                                                 3  3",
+      ],
+    );
+    check(
+      "FrobeniusReduce[{{1/5, 1}, {0, 2}}, Modulus -> 5]",
+      "FrobeniusReduce[{{1/5, 1}, {0, 2}}, Modulus -> 5]",
+      &[
+        "                                       1\nFrobeniusReduce::nmod: {{PolynomialMod[-, 5], 1}, {0, 2}} is not valid modulo 5.\n                                       5",
+      ],
+    );
+    check(
+      "Tuples[{1, 2}, 1/2]",
+      "Tuples[{1, 2}, 1/2]",
+      &[
+        "                                                                                                              1\nTuples::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Tuples[{1, 2}, -].\n                                                                                                              2",
+      ],
+    );
+    check(
+      "ConstantArray[0, 1/2]",
+      "ConstantArray[0, 1/2]",
+      &[
+        "                                                                                                                       1\nConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ConstantArray[0, -].\n                                                                                                                       2",
+      ],
+    );
+  }
+
+  #[test]
+  fn odd_even_functions_flip_a_negative_leading_sum() {
+    check("Erf[x^2 - 1]", "-Erf[1 - x^2]", &[]);
+    check("ArcSin[b - a]", "-ArcSin[a - b]", &[]);
+    check("ArcTanh[x^2 - 1]", "-ArcTanh[1 - x^2]", &[]);
+    check("Round[b - a]", "-Round[a - b]", &[]);
+    check("Sinc[x^2 - 1]", "Sinc[1 - x^2]", &[]);
+    check("Haversine[b - a]", "Haversine[a - b]", &[]);
+    check("JacobiSN[x^2 - 1, m]", "-JacobiSN[1 - x^2, m]", &[]);
+    check("JacobiCN[b - a, m]", "JacobiCN[a - b, m]", &[]);
+    check(
+      "NevilleThetaN[x^2 - 1, x]",
+      "NevilleThetaN[1 - x^2, x]",
+      &[],
+    );
+    check("NevilleThetaS[b - a, m]", "-NevilleThetaS[a - b, m]", &[]);
+    check("EllipticF[x^2 - 1, m]", "-EllipticF[1 - x^2, m]", &[]);
+    check("BesselJ[1, x^2 - 1]", "-BesselJ[1, 1 - x^2]", &[]);
+    check("BesselI[2, b - a]", "BesselI[2, a - b]", &[]);
+    check("StruveH[1, -x]", "StruveH[1, x]", &[]);
+    check("StruveH[0, b - a]", "-StruveH[0, a - b]", &[]);
+    check("StruveL[2, -x]", "-StruveL[2, x]", &[]);
+    check("Erf[-1 + Sqrt[2]]", "-Erf[1 - Sqrt[2]]", &[]);
+    check("Erf[a - b]", "Erf[a - b]", &[]);
+  }
+
+  #[test]
+  fn factorial_of_a_rational_without_closed_form_stays() {
+    check("Factorial[-7/3]", "(-7/3)!", &[]);
+    check(
+      "Factorial[{1/3, 1/2, -3/2}]",
+      "{(1/3)!, Sqrt[Pi]/2, -2*Sqrt[Pi]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn probability_family_argument_checks() {
+    check(
+      "Probability[x > 1, x]",
+      "Probability[x > 1, x]",
+      &["Probability::input: Invalid input."],
+    );
+    check(
+      "Probability[x > 1, {1, 2}]",
+      "Probability[x > 1, {1, 2}]",
+      &["Probability::input: Invalid input."],
+    );
+    check(
+      "Probability[x > 1, x \\[Distributed] y]",
+      "Probability[x > 1, Distributed[x, y]]",
+      &[],
+    );
+    check(
+      "Probability[x > 1, x \\[Distributed] NormalDistribution[], 3]",
+      "Probability[x > 1, Distributed[x, NormalDistribution[0, 1]], 3]",
+      &[
+        "Probability::nonopt: Options expected (instead of 3) beyond position 2 in Probability[x > 1, x \u{f3d2} NormalDistribution[0, 1], 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Probability[x > 1, x \\[Distributed] NormalDistribution[], 3, 4]",
+      "Probability[x > 1, Distributed[x, NormalDistribution[0, 1]], 3, 4]",
+      &[
+        "Probability::nonopt: Options expected (instead of 3) beyond position 2 in Probability[x > 1, x \u{f3d2} NormalDistribution[0, 1], 3, 4]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Expectation[x, x \\[Distributed] NormalDistribution[], 3]",
+      "Expectation[x, Distributed[x, NormalDistribution[0, 1]], 3]",
+      &[
+        "Expectation::nonopt: Options expected (instead of 3) beyond position 2 in Expectation[x, x \u{f3d2} NormalDistribution[0, 1], 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "NProbability[x > 1, x \\[Distributed] 5]",
+      "NProbability[x > 1, Distributed[x, 5]]",
+      &["NProbability::input: Invalid input."],
+    );
+    check(
+      "NProbability[x > 1, x \\[Distributed] {1, 2, 3}]",
+      "0.6666666666666666",
+      &[],
+    );
+    check(
+      "NExpectation[x, x \\[Distributed] NormalDistribution[], 3]",
+      "NExpectation[x, Distributed[x, NormalDistribution[0, 1]], 3]",
+      &[
+        "NExpectation::nonopt: Options expected (instead of 3) beyond position 2 in NExpectation[x, x \u{f3d2} NormalDistribution[0, 1], 3]. An option must be a rule or a list of rules.",
+        "NExpectation::input: Invalid input.",
+      ],
+    );
+    check(
+      "Expectation[f[x], x \\[Distributed] NormalDistribution[]]",
+      "Expectation[f[x], Distributed[x, NormalDistribution[0, 1]]]",
+      &[],
+    );
+    check(
+      "Expectation[x > 1, x \\[Distributed] NormalDistribution[]]",
+      "Expectation[x > 1, Distributed[x, NormalDistribution[0, 1]]]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn distributed_and_conditioned_typeset_infix() {
+    check(
+      "ToCharacterCode[ToString[Distributed[x + 1, y]]]",
+      "{49, 32, 43, 32, 120, 32, 62418, 32, 121}",
+      &[],
+    );
+    check(
+      "ToCharacterCode[ToString[Distributed[Conditioned[a, b], c]]]",
+      "{40, 97, 32, 62419, 32, 98, 41, 32, 62418, 32, 99}",
+      &[],
+    );
+    check(
+      "ToString[Distributed[x, y], InputForm]",
+      "Distributed[x, y]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn message_list_assignment_keeps_recording() {
+    check(
+      "Unprotect[$MessageList]; 1/0; $MessageList = {HoldForm[Foo::bar], 7}; 1/0; $MessageList",
+      "{HoldForm[MessageName[Foo, bar]], 7, HoldForm[MessageName[Power, infy]]}",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    check(
+      "Unprotect[$MessageList]; $MessageList = {HoldForm[Power::infy], HoldForm[Power::infy]}; 1/0; $MessageList",
+      "{HoldForm[MessageName[Power, infy]], HoldForm[MessageName[Power, infy]], HoldForm[MessageName[Power, infy]], HoldForm[MessageName[General, stop]]}",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "General::stop: Further output of Power::infy will be suppressed during this calculation.",
+      ],
+    );
+  }
 }
