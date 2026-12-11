@@ -41082,6 +41082,15 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
   {
     return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
   }
+  // So does a (possibly styled) `Row` holding one — a checkbox beside its
+  // caption — rather than printing the control as its source text.
+  if let Expr::FunctionCall { name, args } = strip_style_wrappers(cell)
+    && name == "Row"
+    && args.first().is_some_and(holds_control_item)
+    && let Some(svg) = nested_layout_svg(cell)
+  {
+    return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
+  }
   let svg = match cell {
     // `"label" -> Graphics[…]` is the idiom Wolfram demonstrations use for
     // a caption row with an inline swatch (e.g. a color-preview disk next
@@ -52094,8 +52103,12 @@ pub(crate) fn style_pushed_into_layout(
     // inside a `Style` it would be drawn as its own name.
     // `Null` (an `If[cond, …]` whose condition failed) draws as nothing,
     // but inside a `Style` it would be typeset as the word "Null".
+    // A label-less control (`Checkbox[Dynamic[x]]`, a slider) is drawn as
+    // its widget; a text style has nothing to set on it, and wrapping it
+    // would have it typeset as its source text.
     if matches!(e, Expr::Graphics { .. })
       || is_span_marker(e)
+      || is_unlabeled_control(e)
       || matches!(e, Expr::Identifier(n) if n == "Null")
       || (crate::evaluator::lays_out_a_graphic(e)
         && !crate::evaluator::styled_table_core(e))
@@ -53279,6 +53292,20 @@ fn holds_control_item(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Button" | "TogglerBar" | "Trigger" | "Slider" | "Manipulator"
       | "Animator" | "PopupMenu" => args.len() >= 2,
+      "Checkbox" => !args.is_empty(),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether `expr` is a control drawn as a bare widget with no text label of
+/// its own — a `Checkbox`, or a `Slider`/`Manipulator`/`Animator` track —
+/// so an enclosing text style leaves it as it is.
+fn is_unlabeled_control(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Slider" | "Manipulator" | "Animator" => args.len() >= 2,
       "Checkbox" => !args.is_empty(),
       _ => false,
     },
