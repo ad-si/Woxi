@@ -47240,6 +47240,50 @@ mod graphics_list {
     assert!(!disabled.contains("woxi-btn-"));
   }
 
+  // A `Checkbox` in a styled `Row` (a checkbox beside its caption, the row
+  // set in a named style, a color or a size), or in a `Row` placed in a
+  // `Grid` cell, is still drawn as its box rather than typeset as its
+  // source text, and a `Dynamic` one stays pressable.
+  #[test]
+  fn checkbox_in_a_styled_or_gridded_row_is_drawn() {
+    clear_state();
+    let tick = "<polyline points=\"5,9 8,12 13,6\"";
+    for wrap in [
+      "Style[#, \"Label\"]",
+      "Style[#, Red, 12]",
+      "Column[{\"\", Style[#, Italic]}]",
+      "Grid[{{#}}]",
+      "Grid[{{Style[#, \"Label\"]}}]",
+    ] {
+      for (cb, ticked) in [("Checkbox[True]", true), ("Checkbox[False]", false)]
+      {
+        let row = format!("Row[{{\" \", {cb}, \" caption\"}}]");
+        let code =
+          format!("ExportString[{}, \"SVG\"]", wrap.replace('#', &row));
+        let svg = interpret(&code).unwrap();
+        assert!(!svg.contains("Checkbox"), "{code}: source text leaked");
+        assert!(svg.contains("caption"), "{code}: caption missing");
+        assert_eq!(svg.contains(tick), ticked, "{code}");
+      }
+    }
+
+    interpret("styledFlag = False").unwrap();
+    let svg = interpret(
+      "ExportString[Column[{Graphics[Disk[]], Style[Row[{Checkbox[\
+       Dynamic[styledFlag]], \" on\"}], \"Label\"]}], \"SVG\"]",
+    )
+    .unwrap();
+    let id = svg
+      .split("id=\"")
+      .filter_map(|rest| rest.split('"').next())
+      .find(|id| id.starts_with("woxi-btn-"))
+      .expect("the checkbox is pressable");
+    let action =
+      woxi::functions::graphics::button_action_from_hit_id(id).unwrap();
+    interpret(&action).unwrap();
+    assert_eq!(interpret("styledFlag").unwrap(), "True");
+  }
+
   // An `OpenerView` with no `Dynamic` state remembers a press across
   // re-renders, and starts out as its literal state says.
   #[test]
