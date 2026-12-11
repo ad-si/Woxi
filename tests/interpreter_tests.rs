@@ -7008,6 +7008,43 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_tooltip_label_shows_private_use_characters_visibly() {
+    // A tooltip label is shown in an ordinary UI font, which has no glyph
+    // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
+    // and `\[LightBulb]` (U+F723) were passed through raw and drawn as
+    // empty boxes; they now become their visible stand-ins 🐺 and 💡,
+    // whether bare symbols, styled, or inside strings and rows.
+    clear_state();
+    let tip_hex = |code: &str| -> Vec<String> {
+      let svg =
+        interpret(&format!("ExportString[Graphics[{code}], \"SVG\"]")).unwrap();
+      svg
+        .match_indices("woxi-tip-")
+        .map(|(i, _)| {
+          svg[i + 9..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .collect()
+        })
+        .collect()
+    };
+    let hex =
+      |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    assert_eq!(
+      tip_hex("Tooltip[Rectangle[], Style[\\[Wolf], 60]]"),
+      vec![hex("\u{1F43A}")]
+    );
+    assert_eq!(
+      tip_hex("Tooltip[Disk[], \"a\\[LightBulb]b\"]"),
+      vec![hex("a\u{1F4A1}b")]
+    );
+    assert_eq!(
+      tip_hex("Tooltip[Point[{0, 0}], Row[{\\[Wolf], \"x\"}]]"),
+      vec![hex("\u{1F43A}x")]
+    );
+  }
+
+  #[test]
   fn test_graphics3d_inset_text_draws_label() {
     // `Inset[obj, {x, y, z}]` in `Graphics3D` — the Demonstrations gallery's
     // usual way to place a label, almost always as
