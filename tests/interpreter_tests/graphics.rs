@@ -86437,6 +86437,30 @@ mod ranges_and_ticks {
   }
 
   #[test]
+  fn joined_list_plot_clips_markers_outside_the_plot_range() {
+    // The markers of points beyond an explicit plot range are clipped
+    // away like the dots of a scatter series, not pinned to the frame
+    // edge, whichever side of the range they leave by.
+    for (range, shown) in [
+      ("{{0, 5}, All}", 5),
+      ("{{0, 10}, {0, 5}}", 5),
+      ("{{3, 7}, {0, 10}}", 5),
+      ("{{0, 10}, {4, 6}}", 3),
+    ] {
+      let svg = export_svg(&format!(
+        "ListPlot[Range[10], PlotRange -> {range}, Joined -> True, \
+         PlotMarkers -> \"x\"]"
+      ));
+      assert_eq!(svg.matches("\nx\n").count(), shown, "{range}: {svg}");
+    }
+    let svg = export_svg(
+      "ListPlot[Table[{a, a}, {a, 0, 10}], PlotRange -> {{0, 5}, {0, 10}}, \
+       Joined -> True, PlotMarkers -> Automatic]",
+    );
+    assert_eq!(svg.matches("<circle").count(), 6, "{svg}");
+  }
+
+  #[test]
   fn letterboxed_plot_label_stays_above_the_drawing_area() {
     // The 1/GoldenRatio area is centered in the 400 pt tall picture; the
     // label moves down with it rather than staying at the top edge.
