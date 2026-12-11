@@ -48482,12 +48482,21 @@ pub fn tooltip_text_from_hit_id(id: &str) -> Option<String> {
 /// The plain text of a `Tooltip` label: strings as they are, a `Column`'s
 /// items on lines of their own, a `Row`'s items side by side (around its
 /// separator), wrappers that only style or frame their content looked
-/// through, and anything else in its output form.
+/// through, and anything else in its output form. Wolfram's private-use
+/// characters (`\[Wolf]`, `\[LightBulb]`, …) become their visible
+/// stand-ins, since the widget shows the text in an ordinary font that
+/// has no glyph for them.
 pub fn tooltip_label_text(label: &Expr) -> String {
+  crate::syntax::substitute_private_use_glyphs(&tooltip_label_raw_text(label))
+    .into_owned()
+}
+
+/// [`tooltip_label_text`] before the private-use glyph substitution.
+fn tooltip_label_raw_text(label: &Expr) -> String {
   let items = |list: &Expr| -> Vec<String> {
     match list {
-      Expr::List(items) => items.iter().map(tooltip_label_text).collect(),
-      other => vec![tooltip_label_text(other)],
+      Expr::List(items) => items.iter().map(tooltip_label_raw_text).collect(),
+      other => vec![tooltip_label_raw_text(other)],
     }
   };
   match label {
@@ -48496,12 +48505,14 @@ pub fn tooltip_label_text(label: &Expr) -> String {
       match name.as_str() {
         "Column" => items(&args[0]).join("\n"),
         "Row" => {
-          let sep = args.get(1).map_or_default(tooltip_label_text);
+          let sep = args.get(1).map_or_default(tooltip_label_raw_text);
           items(&args[0]).join(&sep)
         }
         "Text" | "Framed" | "Pane" | "Panel" | "Item" | "Tooltip"
-        | "Labeled" => tooltip_label_text(&args[0]),
-        wrapper if is_style_wrapper(wrapper) => tooltip_label_text(&args[0]),
+        | "Labeled" => tooltip_label_raw_text(&args[0]),
+        wrapper if is_style_wrapper(wrapper) => {
+          tooltip_label_raw_text(&args[0])
+        }
         // `StringForm["x = ``", v]` reads as its filled-in template.
         "StringForm" if matches!(&args[0], Expr::String(_)) => {
           let Expr::String(template) = &args[0] else {
@@ -48510,7 +48521,7 @@ pub fn tooltip_label_text(label: &Expr) -> String {
           crate::functions::string_ast::format_string_form_with(
             template,
             &args[1..],
-            tooltip_label_text,
+            tooltip_label_raw_text,
           )
         }
         _ => crate::syntax::expr_to_output(label),
