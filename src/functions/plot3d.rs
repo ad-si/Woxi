@@ -11568,7 +11568,8 @@ fn edge_opacity_attr(opacity: f64) -> String {
 
 /// `stroke-dasharray`/`stroke-dashoffset` for a `Line3D` edge. Mirrors 2D
 /// graphics' dash-length convention (negative = literal pixels, positive =
-/// a fraction of the image width, zero = a one-pixel dot) and adds a
+/// a fraction of the image width, a zero dash = a one-pixel dot, see
+/// `graphics::dash_array_px`) and adds a
 /// `stroke-dashoffset` so the pattern stays continuous across a line's
 /// depth-sorted subdivisions (see `LINE_SUBDIVISIONS` above) instead of
 /// restarting at each one.
@@ -11580,13 +11581,9 @@ fn dash3d_attr(
   let Some(dashes) = dashing else {
     return String::new();
   };
-  let px: Vec<String> = dashes
-    .iter()
-    .map(|d| {
-      let px = if *d < 0.0 { -*d } else { *d * svg_w };
-      format!("{:.1}", if px <= 0.0 { 1.0 } else { px })
-    })
-    .collect();
+  let px = crate::functions::graphics::dash_array_px(dashes, |d| {
+    if d < 0.0 { -d } else { d * svg_w }
+  });
   format!(
     " stroke-dasharray=\"{}\" stroke-dashoffset=\"{:.1}\"",
     px.join(","),

@@ -2689,13 +2689,7 @@ pub(crate) fn line_legend_svg(args: &[Expr]) -> Option<String> {
     };
     let sw = resolve(style.thickness).max(1.0);
     let dash = style.dashing.as_ref().map_or_else(String::new, |dashes| {
-      let px: Vec<String> = dashes
-        .iter()
-        .map(|d| {
-          let px = resolve(*d);
-          format!("{:.1}", if px <= 0.0 { 1.0 } else { px })
-        })
-        .collect();
+      let px = dash_array_px(dashes, resolve);
       format!(" stroke-dasharray=\"{}\"", px.join(","))
     });
     let y = sample_h / 2.0;
@@ -16781,23 +16775,52 @@ fn emit_vertex_color_triangles(
 /// data width instead left dotted lines invisible.
 fn dash_attr(dashing: Option<&Vec<f64>>, _bb: &BBox, svg_w: f64) -> String {
   if let Some(dashes) = dashing {
-    let px: Vec<String> = dashes
-      .iter()
-      .map(|d| {
-        // Negative = absolute pixels (a named size); positive = a fraction
-        // of the image width; zero = the dot Wolfram draws as one pixel.
-        let px = if *d < 0.0 {
-          -*d
-        } else {
-          *d * relative_width(svg_w)
-        };
-        format!("{:.1}", if px <= 0.0 { 1.0 } else { px })
-      })
-      .collect();
+    // Negative = absolute pixels (a named size); positive = a fraction of
+    // the image width.
+    let px = dash_array_px(dashes, |d| {
+      if d < 0.0 {
+        -d
+      } else {
+        d * relative_width(svg_w)
+      }
+    });
     format!(" stroke-dasharray=\"{}\"", px.join(","))
   } else {
     String::new()
   }
+}
+
+/// The `stroke-dasharray` entries for a `Dashing` list, each length
+/// converted to pixels by `to_px`. The entries alternate dash, gap, dash, …
+/// and a zero-length *dash* is the dot Wolfram draws as one pixel (how
+/// `Dotted` stays visible), while a zero-length *gap* stays zero: the next
+/// dash starts right where the previous one ended, so two overlaid lines
+/// with complementary patterns (`{a, b, 0, 0}` over `{0, a, b, 0}`) join
+/// into one two-colored line instead of leaving a blank pixel at every
+/// zero gap. An odd-length list holding a zero is written out twice, as
+/// SVG repeats it, so every entry keeps its dash or gap role in the
+/// repetition too.
+pub(crate) fn dash_array_px(
+  dashes: &[f64],
+  to_px: impl Fn(f64) -> f64,
+) -> Vec<String> {
+  let has_zero = dashes.iter().any(|&d| to_px(d) <= 0.0);
+  let repeats = if dashes.len() % 2 == 1 && has_zero {
+    2
+  } else {
+    1
+  };
+  dashes
+    .iter()
+    .cycle()
+    .take(dashes.len() * repeats)
+    .enumerate()
+    .map(|(i, &d)| {
+      let px = to_px(d).max(0.0);
+      let is_dash = i % 2 == 0;
+      format!("{:.1}", if px <= 0.0 && is_dash { 1.0 } else { px })
+    })
+    .collect()
 }
 
 /// The `stroke-linecap` value for an `Arrow`/curve stroke, from its
