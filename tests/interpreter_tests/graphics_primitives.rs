@@ -444,6 +444,38 @@ mod graphics_primitives {
     assert!(!square.contains("fill-rule"), "{square}");
   }
 
+  /// Outlines with thousands of corners are checked too. Regression: past
+  /// 2000 corners a self-crossing outline was taken to be simple and
+  /// filled solid by the nonzero rule.
+  #[test]
+  fn long_self_intersecting_polygon_fills_even_odd() {
+    // A star traced around 600 times: 3000 corners, crossing everywhere.
+    let star = svg_of(
+      "Graphics[Polygon[Table[{Cos[2 Pi k 2/5], Sin[2 Pi k 2/5]} + k/10000, \
+       {k, 0, 2999}]]]",
+    );
+    assert!(star.contains("fill-rule=\"evenodd\""), "{star}");
+    // Overlapping circles joined into one outline: each crosses the next.
+    let circles = svg_of(
+      "Graphics[Polygon[Flatten[Table[{i + Cos[t], Sin[t]}, {i, 0, 9}, \
+       {t, 0, 2 Pi - 2 Pi/300, 2 Pi/300}], 1]]]",
+    );
+    assert!(circles.contains("fill-rule=\"evenodd\""), "{circles}");
+    // A simple outline that long still keeps the default rule.
+    let circle = svg_of(
+      "Graphics[Polygon[Table[{Cos[t], Sin[t]}, {t, 0, 2 Pi - 2 Pi/5000, \
+       2 Pi/5000}]]]",
+    );
+    assert!(!circle.contains("fill-rule"), "{circle}");
+    // Revisiting a corner far into a long outline is also found.
+    let revisit = svg_of(
+      "Graphics[Polygon[Join[Table[{4 Cos[t], 4 Sin[t]}, {t, 0, 2 Pi - \
+       2 Pi/3000, 2 Pi/3000}], {{4, 0}}, Table[{Cos[t] + 2, Sin[t]}, \
+       {t, Pi, 3 Pi - 2 Pi/3000, 2 Pi/3000}]]]]",
+    );
+    assert!(revisit.contains("fill-rule=\"evenodd\""), "{revisit}");
+  }
+
   /// Twice around from the same corner: a square, then a smaller loop
   /// inside it that starts where the square did.
   const NESTED_LOOPS: &str = "{{0, 0}, {4, 0}, {4, 4}, {0, 4}, {0, 0}, \

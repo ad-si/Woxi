@@ -6086,43 +6086,70 @@ fn parse_stadium_shape(
 /// Whether two non-adjacent edges of the closed outline `pts` cross, or
 /// the outline comes back to a corner it already visited (two loops
 /// touching there, where a loop nested in the other is wound twice).
-/// Outlines too long to check pairwise are taken to be simple.
+/// Both checks scale to outlines with many thousands of corners: repeated
+/// corners are found by hashing, and crossings by sweeping the edges'
+/// bounding boxes along x, so only edges whose boxes overlap are compared.
 fn polygon_self_intersects(pts: &[(f64, f64)]) -> bool {
-  let n = pts.len();
-  if !(4..=2000).contains(&n) {
+  if pts.len() < 4 {
     return false;
   }
   // A revisit that is more than a doubled neighbor or the closing repeat
-  // of the first corner.
-  for i in 0..n {
-    for j in i + 2..n {
-      if pts[i] == pts[j]
-        && (i + 1..j).any(|k| pts[k] != pts[i])
-        && (j + 1..n).chain(0..i).any(|k| pts[k] != pts[i])
-      {
-        return true;
-      }
+  // of the first corner: once runs of equal neighbors (cyclically) are
+  // merged, any corner occurring twice is one.
+  let mut runs: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
+  for &p in pts {
+    if runs.last() != Some(&p) {
+      runs.push(p);
     }
   }
+  while runs.len() > 1 && runs.first() == runs.last() {
+    runs.pop();
+  }
+  let key = |p: (f64, f64)| {
+    // `0.0` and `-0.0` are the same corner.
+    ((p.0 + 0.0).to_bits(), (p.1 + 0.0).to_bits())
+  };
+  let mut seen = std::collections::HashSet::with_capacity(runs.len());
+  if runs.iter().any(|&p| !seen.insert(key(p))) {
+    return true;
+  }
+  let n = pts.len();
   let cross = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
     (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
   };
   let edge = |i: usize| (pts[i], pts[(i + 1) % n]);
-  for i in 0..n {
+  let crosses = |i: usize, j: usize| {
     let (p1, p2) = edge(i);
-    for j in i + 2..n {
-      if i == 0 && j == n - 1 {
-        continue;
-      }
-      let (q1, q2) = edge(j);
-      let d1 = cross(q1, q2, p1);
-      let d2 = cross(q1, q2, p2);
-      let d3 = cross(p1, p2, q1);
-      let d4 = cross(p1, p2, q2);
-      if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+    let (q1, q2) = edge(j);
+    let d1 = cross(q1, q2, p1);
+    let d2 = cross(q1, q2, p2);
+    let d3 = cross(p1, p2, q1);
+    let d4 = cross(p1, p2, q2);
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
+  };
+  let adjacent = |i: usize, j: usize| {
+    let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+    hi == lo + 1 || (lo == 0 && hi == n - 1)
+  };
+  // Sweep the edges in order of their left ends, keeping those whose
+  // x-extent still reaches the current one.
+  let bounds = |i: usize| {
+    let (a, b) = edge(i);
+    (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1))
+  };
+  let mut order: Vec<usize> = (0..n).collect();
+  order.sort_by(|&a, &b| bounds(a).0.total_cmp(&bounds(b).0));
+  let mut active: Vec<usize> = Vec::new();
+  for &i in &order {
+    let (x0, _, y0, y1) = bounds(i);
+    active.retain(|&j| bounds(j).1 >= x0);
+    for &j in &active {
+      let (_, _, v0, v1) = bounds(j);
+      if v0 <= y1 && y0 <= v1 && !adjacent(i, j) && crosses(i, j) {
         return true;
       }
     }
+    active.push(i);
   }
   false
 }
