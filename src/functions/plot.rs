@@ -8605,11 +8605,16 @@ fn generate_svg_with_options(
                 .map(|v| v.as_slice())
                 .unwrap_or(points);
               let c = color.to_rgba();
+              // Like the dots of a scatter series, a marker whose data
+              // point lies outside the plot range is clipped away rather
+              // than pinned to the edge of the frame.
               let in_view: Vec<(f64, f64)> = marker_src
                 .iter()
                 .copied()
                 .filter(|&(x, y)| {
-                  marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
+                  x.is_finite()
+                    && y.is_finite()
+                    && point_in_range(x, y, (x_min, x_max), (y_min, y_max))
                 })
                 .collect();
               draw_marker_glyphs(&mut chart, &in_view, marker, (c.0, c.1, c.2))?;
