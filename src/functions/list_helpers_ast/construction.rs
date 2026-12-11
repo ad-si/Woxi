@@ -784,12 +784,16 @@ pub(crate) fn nth_iterator_value(
 ) -> Result<Expr, InterpreterError> {
   // Machine reals: one fused multiply-add, as Wolfram computes it
   // (`{c, 0.1, 3.1, 0.1}` reaches 1.8, not 1.8000000000000003), an exact
-  // rational bound or step numericized first.
+  // rational bound or step numericized first. A value that cancels to
+  // within the rounding error of `min` and `k*step` is zero: `{x, -1, 0,
+  // 0.01}` ends at `0.`, not at `2.0816681711721685*^-17` (whose `Sqrt[-x]`
+  // would turn complex), while `{t, 0.25, 0.95, 0.05}` still ends just past
+  // `max`, at `0.9500000000000001`.
   let machine = super::utilities::numeric_expr_to_f64;
   if (matches!(min_expr, Expr::Real(_)) || matches!(step_expr, Expr::Real(_)))
     && let (Some(min), Some(step)) = (machine(min_expr), machine(step_expr))
   {
-    return Ok(Expr::Real((k as f64).mul_add(step, min)));
+    return Ok(Expr::Real(machine_iterator_value(min, step, k)));
   }
   // Machine-size integers: `min + k*step` directly, without evaluating a
   // symbolic `Plus` per value (a million-step iterator with a real bound
@@ -813,6 +817,18 @@ pub(crate) fn nth_iterator_value(
       &[Expr::Integer(k as i128), step_expr.clone()],
     )?,
   ]))
+}
+
+/// The machine-real `k`-th iterator value `min + k*step`, shared by `Range`
+/// and the `Table`/`Do`/`Sum` iterators: one fused multiply-add, except that
+/// a value cancelling to within the rounding error of `min` and `k*step` is
+/// exactly zero, as in Wolfram (`Range[-1, 1, 0.1][[11]]` is `0.`, not
+/// `5.551115123125783*^-17`).
+pub(crate) fn machine_iterator_value(min: f64, step: f64, k: usize) -> f64 {
+  let k = k as f64;
+  let val = k.mul_add(step, min);
+  let rounding = f64::EPSILON * min.abs().max((k * step).abs());
+  if val.abs() <= rounding { 0.0 } else { val }
 }
 
 /// Number of steps from `min` to `max` implied by `ratio = (max - min) /
@@ -1169,7 +1185,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reserving the elements can already exceed a MemoryConstrained budget.
   crate::evaluator::check_limits()?;
   for k in 0..count {
-    let mut val = (k as f64).mul_add(step, min);
+    let mut val = machine_iterator_value(min, step, k);
     if (step > 0.0 && val > max) || (step < 0.0 && val < max) {
       val = max;
     }
