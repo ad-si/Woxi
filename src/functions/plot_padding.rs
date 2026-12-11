@@ -371,14 +371,22 @@ pub(crate) fn text_width(markup: &str, size: f64) -> f64 {
 /// Width of one line of label markup at `size` points with each character
 /// at the size its `<tspan font-size="…%">` sets it (a subscript or
 /// superscript at 70%), where [`text_width`] gives every character the
-/// full advance of the line's size.
+/// full advance of the line's size. A multi-line text measures its widest
+/// line.
 pub(crate) fn sized_text_width(markup: &str, size: f64) -> f64 {
-  sized_visible_chars(markup)
-    .into_iter()
-    .map(|(c, scale)| char_width_em(c) * scale)
-    .sum::<f64>()
-    * size
-    * weight_scale(markup)
+  markup
+    .split('\n')
+    .map(|line| {
+      (sized_visible_chars(line)
+        .into_iter()
+        .map(|(c, scale)| char_width_em(c) * scale)
+        .sum::<f64>()
+        + tspan_shift_em(line))
+        * size
+        * weight_scale(markup)
+        + spacer_gaps_points(line)
+    })
+    .fold(0.0, f64::max)
 }
 
 /// The width, in ems of its font size, of what a line of label markup sets
