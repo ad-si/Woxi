@@ -7818,6 +7818,14 @@ them about 25 pt apart (roughly 1.4 font sizes), as its line height plus the
 `Column`'s own row spacing. The same `tspan` layout also serves a string with
 `"\n"` line breaks, whose Wolfram pitch has not been measured.
 
+### Lines of a text `Column` are set farther apart
+
+A `Column` of four 16-digit strings is 88 pt tall in Woxi (one line every
+22 pt at its 14 pt text), so in a `Pane[…, {150, 80}]` its last line is cut
+off. A stored front-end rendering of the same layout sets the lines about
+17 pt apart (13 pt text), and all four fit the pane. (Measured off a stored
+front-end snapshot, not re-verified against wolframscript.)
+
 ### Graphics inside lists and layouts: remaining differences
 
 An automatically sized picture in a list, `Grid`, `Column`, `TableForm` or

@@ -55865,6 +55865,18 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
           color = Some(c);
         } else {
           apply_text_style_directive(d, st);
+          // A named style (`Style[x, "Section"]`) brings its stylesheet
+          // color along with its size; an explicit color directive,
+          // applied after it, still wins.
+          if let Expr::String(name) = d
+            && let Some((_, Some((r, g, b)))) = named_style_appearance(name)
+          {
+            color = Some(Color::new(
+              r as f64 / 255.0,
+              g as f64 / 255.0,
+              b as f64 / 255.0,
+            ));
+          }
         }
       }
     };
