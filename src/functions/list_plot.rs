@@ -2221,7 +2221,8 @@ enum ListAxis {
 /// `from_zero` (the positions of a plain value list) always starts at 0. A
 /// single value `v` spans `0..2 v` (`-1..1` for 0). `whole` (`PlotRange ->
 /// All` on the x axis) reaches out to 0 neither way:
-/// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`.
+/// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`. The
+/// lowering never takes positive data below 0.
 ///
 /// `min..max` already covers a numeric `AxesOrigin`; `data_min` is the low
 /// end of the data alone. The lowering sets the axis off from the data, so
@@ -2283,7 +2284,10 @@ fn list_axis_extent(
     if min <= ratio * max {
       (0.0, max)
     } else {
-      (min.min(data_min - (max - data_min) * reach), max)
+      // The lowering stops at 0: data starting a rounding error above 0
+      // (`5.6*^-17`) spans from 0 like data starting at 0, instead of
+      // running past it and putting the axis inside the frame.
+      (min.min((data_min - (max - data_min) * reach).max(0.0)), max)
     }
   } else if max < 0.0 && -max <= ratio * -min {
     (min, 0.0)

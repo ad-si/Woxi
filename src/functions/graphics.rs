@@ -32571,6 +32571,22 @@ fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
     .or_else(|| plot_label_formula_column_svg(expr))
 }
 
+/// Whether a label holds a picture (`Graphics`, `Graphics3D`, `Image`)
+/// anywhere inside it, as written: unlike [`holds_picture`], display
+/// wrappers such as `Framed` are not resolved first.
+fn label_holds_picture(e: &Expr) -> bool {
+  match e {
+    Expr::Graphics { .. } | Expr::Image { .. } => true,
+    Expr::List(items) => items.iter().any(label_holds_picture),
+    Expr::FunctionCall { name, args } => {
+      name == "Graphics"
+        || name == "Graphics3D"
+        || args.iter().any(label_holds_picture)
+    }
+    _ => false,
+  }
+}
+
 /// A `PlotLabel` running text around inline pictures — a `Row` that leads
 /// with a small `Graphics` color swatch (`Row[{Graphics[{Red, Disk[]},
 /// ImageSize -> 10], " a = ", 1.5}]`), or a `Column` stacking such rows —
@@ -32578,23 +32594,11 @@ fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
 /// draws it, so each swatch sits inline beside its text instead of the
 /// line coming out blank.
 fn plot_label_inline_picture_svg(expr: &Expr) -> Option<(String, f64, f64)> {
-  fn holds_picture(e: &Expr) -> bool {
-    match e {
-      Expr::Graphics { .. } | Expr::Image { .. } => true,
-      Expr::List(items) => items.iter().any(holds_picture),
-      Expr::FunctionCall { name, args } => {
-        name == "Graphics"
-          || name == "Graphics3D"
-          || args.iter().any(holds_picture)
-      }
-      _ => false,
-    }
-  }
   let Expr::FunctionCall { name, args } = peel_style_wrapper(expr) else {
     return None;
   };
   if !matches!(name.as_str(), "Row" | "Column")
-    || !args.first().is_some_and(holds_picture)
+    || !args.first().is_some_and(label_holds_picture)
   {
     return None;
   }
@@ -33591,7 +33595,12 @@ pub(crate) fn plot_title_formula_svg(
 pub(crate) fn plot_label_structured_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
+  // A label holding an inline picture (a line-sample `Graphics` in a
+  // `Row`) is set by the inline-picture and inline-frame layouts, which
+  // keep the text face; the formula layout would set its stacked lines in
+  // the monospaced box font.
   if matches!(peel_style_wrapper(expr), Expr::String(_))
+    || label_holds_picture(expr)
     || !label_sets_one_picture(expr)
   {
     return None;

@@ -1029,10 +1029,19 @@ fn stacked_picture_label(expr: &Expr) -> Option<StyledLabel> {
   {
     return None;
   }
-  let svg = crate::evaluator::expr_to_svg(expr);
+  // The words are set in the graphic's own (proportional) text face, like
+  // the rest of the title, not in the notebook's monospaced output font,
+  // and what is drawn in the default (black) text color takes the title's
+  // color, frame included.
+  let svg = crate::evaluator::expr_to_svg(
+    &crate::functions::graphics::in_text_face(expr),
+  );
   if !svg.starts_with("<svg") {
     return None;
   }
+  let svg = svg
+    .replace("fill=\"black\"", "fill=\"currentColor\"")
+    .replace("stroke=\"black\"", "stroke=\"currentColor\"");
   let (w, h) = crate::functions::graphics::svg_natural_size(&svg)?;
   let text = crate::functions::graphics::expr_to_svg_markup_lines(body)
     .iter()
