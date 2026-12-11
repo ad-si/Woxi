@@ -391,6 +391,9 @@ struct StyleState {
   image_width: f64,
   font_weight: String,
   font_style: String,
+  /// Whether a directive (`Italic`, `Plain`, `FontSlant -> …`) set
+  /// [`Self::font_style`], rather than it being the default upright face.
+  font_style_set: bool,
   font_family: String, // empty string means SVG default
   /// `Background -> color` carried by a `Style` around a label, as in
   /// `Style[Text[…], Background -> White]`. It paints the panel behind the
@@ -804,6 +807,7 @@ impl Default for StyleState {
       image_width: DEFAULT_WIDTH as f64,
       font_weight: "normal".to_string(),
       font_style: "normal".to_string(),
+      font_style_set: false,
       font_family: String::new(),
       text_background: None,
       text_decoration: TextDecoration::default(),
@@ -3914,11 +3918,13 @@ fn apply_text_style_directive(d: &Expr, style: &mut StyleState) -> bool {
     }
     Expr::Identifier(s) if s == "Italic" => {
       style.font_style = "italic".to_string();
+      style.font_style_set = true;
       true
     }
     Expr::Identifier(s) if s == "Plain" => {
       style.font_weight = "normal".to_string();
       style.font_style = "normal".to_string();
+      style.font_style_set = true;
       true
     }
     // `Style[expr, Large]` — a named size, the same way a number is one.
@@ -4043,6 +4049,7 @@ fn apply_text_style_rule(
           "Plain" | "Normal" | "normal" => "normal".to_string(),
           other => other.to_lowercase(),
         };
+        style.font_style_set = true;
         return true;
       }
       false
@@ -12343,10 +12350,15 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // text wraps at the box's width once the font size is known.
   let mut pane_height: Option<f64> = None;
   let mut pane_width: Option<f64> = None;
+  // Whether the label is set as plain text (`Text["θ"]` inside the
+  // primitive) or with `SingleLetterItalics -> False`, so a one-letter
+  // string stays upright (see `lone_greek_letter_label` below).
+  let mut upright_letters = false;
   while let Expr::FunctionCall { name, args: sargs } = content
     && !sargs.is_empty()
   {
     if (name == "Text" && sargs.len() == 1) || name == "Tooltip" {
+      upright_letters |= name == "Text";
       content = &sargs[0];
       continue;
     }
@@ -12389,6 +12401,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     if !is_style_wrapper(name) {
       break;
     }
+    upright_letters |= disables_single_letter_italics(&sargs[1..]);
     for d in style_directives_in_application_order(&sargs[1..]) {
       apply_directive(d, &mut local_style);
       apply_text_style_directive(d, &mut local_style);
@@ -12399,6 +12412,17 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     content = peel_label_rotate(&sargs[0], &mut rotation);
   }
   let content = peel_label_rotate(content, &mut rotation);
+  // A graphic sets its `Text` primitives in `TraditionalForm`, where a
+  // label that is just one lowercase Greek letter (`Text["θ", pt]`, an
+  // angle marked in a diagram) is a single-letter variable and drawn in
+  // italics, unless a directive chose the slant.
+  if !upright_letters
+    && !local_style.font_style_set
+    && lone_greek_letter_label(content)
+    && !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get)
+  {
+    local_style.font_style = "italic".to_string();
+  }
   // `Row[items, BaseStyle -> dirs]` styles the whole label the way an
   // enclosing `Style[Row[items], dirs]` does (a colored `ln(a)` caption);
   // the parts' own `Style`s still refine it below.
@@ -31326,6 +31350,16 @@ pub(crate) fn text_style_box_string_to_svg(s: &str) -> String {
     SINGLE_LETTER_ITALICS.with(|c| c.replace(false)),
   );
   box_string_to_svg(s)
+}
+
+/// Whether a graphics label is a string holding exactly one lowercase
+/// Greek letter other than `π` (see [`is_lowercase_greek_letter`]).
+fn lone_greek_letter_label(content: &Expr) -> bool {
+  let Expr::String(s) = content else {
+    return false;
+  };
+  let mut chars = s.chars();
+  matches!((chars.next(), chars.next()), (Some(c), None) if is_lowercase_greek_letter(c))
 }
 
 /// Whether `c` is a lowercase Greek letter (including the variant forms

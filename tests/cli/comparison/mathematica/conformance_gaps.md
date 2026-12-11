@@ -12751,8 +12751,11 @@ Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
 10]]` above its graphic draw the `θ` of the string in italics. Woxi
 italicizes such a lowercase Greek letter in control captions and choice
 labels (and lone ones in a `PlotLabel` string), but draws the strings of a
-`Text`/`Row` output (and of a graphics `Text` primitive) upright. Not
-verified against `wolframscript`; it is open which forms the front end
+`Text`/`Row` output upright. A graphics `Text` primitive whose whole label
+is one lowercase Greek letter (`Text["θ", pt]`) is drawn in italics, as a
+saved snapshot of an inclined-plane diagram shows, while a Greek letter
+inside a longer string of a graphics `Text` stays upright. Not verified
+against `wolframscript`; it is open which other forms the front end
 italicizes Greek letters of a string in.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
