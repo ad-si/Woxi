@@ -6952,9 +6952,10 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
   let tag_name = if let Expr::Identifier(s) = tag {
     s.clone()
   } else {
-    crate::emit_message(
-      "TagUnset::sym: Argument 1 at position 1 is expected to be a symbol.",
-    );
+    crate::emit_message(&format!(
+      "TagUnset::sym: Argument {} at position 1 is expected to be a symbol.",
+      crate::syntax::format_expr(tag, crate::syntax::ExprForm::Output)
+    ));
     return Ok(crate::helpers::unevaluated(
       "TagUnset",
       &[tag.clone(), lhs.clone()],
@@ -7206,15 +7207,17 @@ pub fn upset_delayed_ast(
     return Ok(null_expr());
   }
   let normalized_lhs = normalize_lhs_for_upset(lhs);
-  let (_, lhs_args) = match &normalized_lhs {
-    Expr::FunctionCall { name, args } => (name.clone(), args.clone()),
-    _ => {
-      return Err(InterpreterError::EvaluationError(format!(
-        "UpSetDelayed::normal: Nonatomic expression expected at position 1 in {} ^:= {}",
-        expr_to_string(lhs),
-        expr_to_string(rhs)
-      )));
-    }
+  let (_, lhs_args) = if let Expr::FunctionCall { name, args } = &normalized_lhs
+  {
+    (name.clone(), args.clone())
+  } else {
+    crate::emit_message(&format!(
+      "UpSetDelayed::normal: Nonatomic expression expected at position 1 \
+       in {} ^:= {}.",
+      expr_to_string(lhs),
+      expr_to_string(rhs)
+    ));
+    return Ok(call("UpSetDelayed", vec![lhs.clone(), rhs.clone()]));
   };
   let lhs = &normalized_lhs;
 

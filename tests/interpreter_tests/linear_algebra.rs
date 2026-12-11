@@ -7094,8 +7094,13 @@ mod tensor_wedge {
 
   #[test]
   fn symbolic_unevaluated() {
-    // Non-list args should return unevaluated
-    assert_eq!(interpret("TensorWedge[a, b]").unwrap(), "TensorWedge[a, b]");
+    // Non-list args stay unevaluated, shown infix with the wedge operator
+    // (U+F3DB) as in wolframscript.
+    assert_eq!(interpret("TensorWedge[a, b]").unwrap(), "a \u{f3db} b");
+    assert_eq!(
+      interpret("ToString[TensorWedge[a, b], InputForm]").unwrap(),
+      "a \u{f3db} b"
+    );
   }
 }
 

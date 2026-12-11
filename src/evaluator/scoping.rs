@@ -395,9 +395,11 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// string is handed to `SeedRandom`, making the block reproducible.
 pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "BlockRandom expects at least 1 argument; 0 given".to_string(),
-    ));
+    crate::emit_message(
+      "BlockRandom::argx: BlockRandom called with 0 arguments; 1 argument \
+       is expected.",
+    );
+    return Ok(crate::helpers::unevaluated("BlockRandom", args));
   }
 
   // Everything past the body must be an option rule (or a list of rules).
@@ -1119,9 +1121,26 @@ pub fn filter_rules_ast(
   rules: &Expr,
   keys: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let Expr::List(rule_list) = rules else {
-    return Ok(call("FilterRules", vec![rules.clone(), keys.clone()]));
+  // A list of rules, or a single rule; anything else is `rep`, naming the
+  // first item that is no rule.
+  let is_rule =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let single;
+  let rule_list = match rules {
+    Expr::List(items) => items,
+    rule if is_rule(rule) => {
+      single = vec![rule.clone()].into();
+      &single
+    }
+    _ => &vec![rules.clone()].into(),
   };
+  if let Some(bad) = rule_list.iter().find(|r| !is_rule(r)) {
+    crate::emit_message(&format!(
+      "FilterRules::rep: {} is not a valid replacement rule.",
+      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
+    ));
+    return Ok(call("FilterRules", vec![rules.clone(), keys.clone()]));
+  }
 
   // The keys: names or patterns the left-hand sides are matched with; a
   // rule among them (an options list, `Options[f]`) stands for its name.

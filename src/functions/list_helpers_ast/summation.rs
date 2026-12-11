@@ -63,6 +63,14 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_pair_form = items
     .first()
     .is_some_and(|item| matches!(item, Expr::List(_)));
+  // Steps are all angles or all `{step, angle}` pairs, never a mix.
+  if items.iter().any(|item| match item {
+    Expr::List(pair) => !is_pair_form || pair.len() != 2,
+    _ => is_pair_form,
+  }) {
+    let spec = if args.len() == 2 { &args[1] } else { &args[0] };
+    return invalid_steps(spec);
+  }
 
   // Use numeric mode only when every input converts to a float AND at least
   // one input is an explicit Real. Integer-only inputs stay symbolic so
