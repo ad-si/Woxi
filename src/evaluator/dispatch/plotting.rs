@@ -1628,6 +1628,55 @@ pub fn dispatch_plotting(
             && matches!(&items[0], Expr::Identifier(_))
         ) =>
     {
+      // Limits must be machine complex numbers (`plln`) spanning a box with
+      // distinct corners (`plld`); `{z, r}` names its half-width.
+      if let Expr::List(items) = &args[1] {
+        let spec =
+          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output);
+        let parts = |e: &Expr| {
+          crate::evaluator::evaluate_function_call_ast(
+            "N",
+            std::slice::from_ref(e),
+          )
+          .ok()
+          .and_then(|v| {
+            crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+          })
+          .filter(|(re, im)| re.is_finite() && im.is_finite())
+        };
+        let plld = |shown: &Expr| {
+          crate::emit_message(&format!(
+            "ComplexRegionPlot::plld: Corners for {} in {spec} must have \
+             distinct machine-precision real and imaginary parts.",
+            crate::syntax::format_expr(shown, crate::syntax::ExprForm::Output)
+          ));
+          Some(Ok(unevaluated(name, args)))
+        };
+        if items.len() == 3 {
+          let mut corners = Vec::new();
+          for limit in &items[1..] {
+            if let Some(c) = parts(limit) {
+              corners.push(c);
+            } else {
+              crate::emit_message(&format!(
+                "ComplexRegionPlot::plln: Limiting value {} in {spec} is \
+                 not a machine-sized complex number.",
+                crate::syntax::format_expr(
+                  limit,
+                  crate::syntax::ExprForm::Output
+                )
+              ));
+              return Some(Ok(unevaluated(name, args)));
+            }
+          }
+          if corners[0].0 == corners[1].0 || corners[0].1 == corners[1].1 {
+            return plld(&items[0]);
+          }
+        } else if parts(&items[1]).is_none_or(|(re, im)| re == 0.0 && im == 0.0)
+        {
+          return plld(&items[1]);
+        }
+      }
       let (zvar, z_lo, z_hi) = match &args[1] {
         Expr::List(items) => match &items[0] {
           Expr::Identifier(name) => {

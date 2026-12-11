@@ -2612,11 +2612,15 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
       if y > start_y {
         y -= n;
       }
+      let mut last = f64::NEG_INFINITY;
       loop {
         let t = date_to_absolute_seconds(y, 1, 1, 0, 0, 0.0);
-        if t > x_max {
+        // A year that does not advance the time (beyond the resolution of
+        // a machine real) ends the walk.
+        if t > x_max || t <= last {
           break;
         }
+        last = t;
         if t >= x_min {
           ticks.push(t);
         }
@@ -2626,11 +2630,13 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
     DateStep::Months(n) => {
       let mut y = start_y;
       let mut m = ((start_m - 1) / n) * n + 1;
+      let mut last = f64::NEG_INFINITY;
       loop {
         let t = date_to_absolute_seconds(y, m, 1, 0, 0, 0.0);
-        if t > x_max {
+        if t > x_max || t <= last {
           break;
         }
+        last = t;
         if t >= x_min {
           ticks.push(t);
         }
@@ -2654,8 +2660,12 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
         if t >= x_min {
           ticks.push(t);
         }
-        // Advance by n days and normalize
+        // Advance by n days and normalize. Far from the epoch a day is
+        // below the resolution of a machine real, and time stands still.
         let next_t = t + (n as f64) * 86400.0;
+        if next_t <= t {
+          break;
+        }
         let (ny, nm, nd, _, _, _) = absolute_seconds_to_date(next_t);
         y = ny;
         m = nm;

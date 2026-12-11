@@ -740,4 +740,75 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn read_string_with_only_options() {
+    check(
+      "ReadString[WorkingPrecision -> 20]",
+      "ReadString[WorkingPrecision -> 20]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn compressed_data_corrupt() {
+    check(
+      "CompressedData[\"abc\"]",
+      "CompressedData[abc]",
+      &[
+        "CompressedData::corrupt: Compressed data \"abc\" is corrupt and \
+         does not represent an expression.",
+      ],
+    );
+  }
+
+  /// Far from the epoch a day is below the resolution of a machine real;
+  /// the date ticks used to loop forever there.
+  #[test]
+  fn timeline_plot_far_from_the_epoch() {
+    check("TimelinePlot[1.*^50]", "-Graphics-", &[]);
+    check("TimelinePlot[1.*^300]", "-Graphics-", &[]);
+    check("TimelinePlot[{1.*^20, 2.*^20}]", "-Graphics-", &[]);
+  }
+
+  #[test]
+  fn complex_region_plot_corners() {
+    check(
+      "ComplexRegionPlot[2, {x, y}]",
+      "ComplexRegionPlot[2, {x, y}]",
+      &[
+        "ComplexRegionPlot::plld: Corners for y in {x, y} must have distinct \
+         machine-precision real and imaginary parts.",
+      ],
+    );
+    check(
+      "ComplexRegionPlot[2, {z, -1, y}]",
+      "ComplexRegionPlot[2, {z, -1, y}]",
+      &[
+        "ComplexRegionPlot::plln: Limiting value y in {z, -1, y} is not a \
+         machine-sized complex number.",
+      ],
+    );
+    check(
+      "ComplexRegionPlot[2, {z, 1, 1}]",
+      "ComplexRegionPlot[2, {z, 1, 1}]",
+      &[
+        "ComplexRegionPlot::plld: Corners for z in {z, 1, 1} must have \
+         distinct machine-precision real and imaginary parts.",
+      ],
+    );
+    check("ComplexRegionPlot[Abs[z] < 1, {z, 1}]", "-Graphics-", &[]);
+  }
+
+  #[test]
+  fn parametric_plot3d_rule_is_no_range() {
+    check(
+      "ParametricPlot3D[#^2 &, x -> 1]",
+      "ParametricPlot3D[#1^2 & , x -> 1]",
+      &[
+        "ParametricPlot3D::argtu: ParametricPlot3D called with 1 argument; 2 \
+         or 3 arguments are expected.",
+      ],
+    );
+  }
 }
