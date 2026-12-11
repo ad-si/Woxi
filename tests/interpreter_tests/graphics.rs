@@ -37803,6 +37803,53 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// `Contours -> n` keeps the middle multiples of its step when the
+    /// truncated step fits more than `n` of them into the range, so a
+    /// symmetric range gets symmetric levels; an even count drops the
+    /// leftover top one.
+    #[test]
+    fn contour_plot_contour_count_keeps_middle_levels() {
+      let levels = |n: usize| {
+        interpret(&format!(
+          "Union[Round[Cases[Normal[ContourPlot[x, {{x, -4, 4}}, \
+           {{y, 0, 1}}, Contours -> {n}, ContourShading -> None]], \
+           Line[p_] :> p[[1, 1]], Infinity], 1/10]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(levels(5), "{-13/5, -13/10, 0, 13/10, 13/5}");
+      assert_eq!(levels(6), "{-33/10, -11/5, -11/10, 0, 11/10, 11/5}");
+    }
+
+    /// A function that is exactly at a contour level over a whole region
+    /// (cut off to `0` by `Boole`) gets no contour traced around that
+    /// region: only the line where it actually passes through the level.
+    /// A level through grid nodes between values on both sides stays.
+    #[test]
+    fn contour_plot_skips_border_of_region_flat_at_level() {
+      let zero_lines = |f: &str| {
+        interpret(&format!(
+          "xs = Cases[Normal[ContourPlot[{f}, {{x, -1, 1}}, {{y, -1, 1}}, \
+           Contours -> {{0}}, ContourShading -> None, PlotPoints -> 20]], \
+           Line[p_] :> p[[All, 1]], Infinity]; \
+           {{Length[xs], Max[Abs[Flatten[xs]]] < 0.05}}"
+        ))
+        .unwrap()
+      };
+      assert_eq!(zero_lines("x Boole[x^2 + y^2 <= 1]"), "{1, True}");
+      assert_eq!(zero_lines("-x Boole[x^2 + y^2 <= 1]"), "{1, True}");
+      assert_eq!(zero_lines("x"), "{1, True}");
+      assert_eq!(
+        interpret(
+          "Length[Cases[Normal[ContourPlot[x + y, {x, -1, 1}, {y, -1, 1}, \
+           Contours -> {0}, ContourShading -> None, PlotPoints -> 21]], \
+           _Line, Infinity]]"
+        )
+        .unwrap(),
+        "1"
+      );
+    }
+
     /// `Contours -> n` spaces its levels, and the band colors, over every
     /// sampled value: a field that saturates over most of the domain
     /// (`1 - E^(-20 x)`) keeps the low levels of its steep ramp next to
