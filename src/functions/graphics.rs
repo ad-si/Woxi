@@ -17332,10 +17332,7 @@ fn glyph_screen_matrix(
 ) -> [[f64; 2]; 2] {
   let kx = svg_w / bb.width();
   let ky = svg_h / bb.height();
-  [
-    [m[0][0], -m[0][1] * kx / ky],
-    [-m[1][0] * ky / kx, m[1][1]],
-  ]
+  [[m[0][0], -m[0][1] * kx / ky], [-m[1][0] * ky / kx, m[1][1]]]
 }
 
 /// From the vertical center of a line of text at `size` points to its
@@ -21062,8 +21059,7 @@ fn render_primitive_smoothing_as_given(
         let [[a, c], [b, d]] = glyph_screen_matrix(m, bb, svg_w, svg_h);
         format!(
           " transform=\"translate({sx:.2} {sy:.2}) matrix({a:.5} {b:.5} {c:.5} {d:.5} 0 0) translate({:.2} {:.2})\"",
-          -sx,
-          -sy
+          -sx, -sy
         )
       } else {
         String::new()

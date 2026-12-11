@@ -606,7 +606,10 @@ mod graphics_primitives {
     let (up_x, up_y, _) = label_at("{{0, 0}, {0, 1}}");
     assert!(down_x < line_x - 3.0, "downward: label left, {down_x}");
     assert!(up_x > line_x + 3.0, "upward: label right, {up_x}");
-    assert!(close(line_x - down_x, up_x - line_x, 0.1), "{down_x} {up_x}");
+    assert!(
+      close(line_x - down_x, up_x - line_x, 0.1),
+      "{down_x} {up_x}"
+    );
     // Both sit level with the head, at the middle of the arrow.
     assert!(close(down_y, up_y, 0.01), "{down_y} vs {up_y}");
   }
