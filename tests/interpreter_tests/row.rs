@@ -450,6 +450,33 @@ mod row_visual_mode {
     assert!(lines[2].0 > 1.0, "last line still flush left: {svg}");
   }
 
+  /// Inside a `Text[…]` display the lines a `\n` breaks a row into are
+  /// prose, set flush left like a text cell's, so a line that follows a
+  /// break starts under the first one rather than centered below it.
+  #[test]
+  fn text_row_newline_lines_are_flush_left() {
+    clear_state();
+    let line_xs = |code: &str| -> Vec<f64> {
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      svg
+        .match_indices("<svg x=\"")
+        .map(|(i, m)| {
+          let rest = &svg[i + m.len()..];
+          rest[..rest.find('"').unwrap()].parse().unwrap()
+        })
+        .collect()
+    };
+    let text = line_xs(
+      "Text@Row[{\"long first line here\\nshort = \", 1.5, \"\\nx = \", 2.5}]",
+    );
+    assert_eq!(text, vec![0.0, 0.0, 0.0]);
+    // A bare row keeps centering its short lines.
+    let bare = line_xs(
+      "Row[{\"long first line here\\nshort = \", 1.5, \"\\nx = \", 2.5}]",
+    );
+    assert!(bare[2] > 1.0, "{bare:?}");
+  }
+
   /// A newline in the middle of a prose string (a blank line between
   /// paragraphs) also breaks the row, while the one-character-per-line
   /// stack of a typeset fraction stays one block.

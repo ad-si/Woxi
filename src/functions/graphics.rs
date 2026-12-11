@@ -55715,10 +55715,17 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     // its short lines rather than hanging them flush left. A row given an
     // explicit `ImageSize` keeps its lines flush left in that fixed box
     // and never reaches here (it has more than one argument).
+    // Inside a `Text[…]` display the lines are prose, set flush left like
+    // a text cell's (`Text@Row[{"…. \nNext line …", …}]`).
     // A `TextAlignment` the items' style carries places the lines
     // instead, and a `LineSpacing` sets the pitch they follow at.
+    let default_align = if TEXT_DISPLAY_GRID.with(std::cell::Cell::get) {
+      "Left"
+    } else {
+      "Center"
+    };
     let align = flow_items.iter().find_map(text_alignment_anchor).map_or(
-      "Center",
+      default_align,
       |anchor| match anchor {
         "start" => "Left",
         "end" => "Right",
