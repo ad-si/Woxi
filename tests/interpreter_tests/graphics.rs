@@ -37411,6 +37411,30 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(widths.iter().all(|w| (w - 37.5).abs() < 0.5), "{widths:?}");
     }
 
+    /// A discrete `BarLegend` of a color scheme colors its bands as a
+    /// contour plot colors the bands it stands for: the lowest by the
+    /// bottom of the range, the highest by the top and the others by their
+    /// middle value, so a plot's legend shows the plot's own colors (it
+    /// used to spread the scheme evenly over the bands instead).
+    #[test]
+    fn discrete_bar_legend_colors_bands_by_their_values() {
+      let svg =
+        export_svg("BarLegend[{\"TemperatureMap\", {0, 10}}, {1, 2, 9}]");
+      let fill = |t: &str| {
+        let color =
+          interpret(&format!("ColorData[\"TemperatureMap\"][{t}]")).unwrap();
+        let rgb = interpret(&format!("Round[255 List @@ {color}]")).unwrap();
+        let rgb = rgb.trim_matches(|c| c == '{' || c == '}').replace(' ', "");
+        format!("fill=\"rgb({rgb})\"")
+      };
+      for t in ["0", "0.15", "0.55", "1"] {
+        assert!(svg.contains(&fill(t)), "{t}: {svg}");
+      }
+      for t in ["1/3", "2/3"] {
+        assert!(!svg.contains(&fill(t)), "{t}: {svg}");
+      }
+    }
+
     /// A discrete `BarLegend` draws equal-sized bands and labels each
     /// contour where two bands meet, however unevenly the contours are
     /// spaced (labels used to sit at value-proportional heights, off the

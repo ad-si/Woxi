@@ -14002,6 +14002,26 @@ mod ndsolve {
     }
   }
 
+  /// A grid point on a jump of a piecewise diffusion coefficient reads its
+  /// row on both halves of its cell, so a source confined to one material
+  /// heats only that half. The steady state of `u_t = c u_xx + q` with `c`
+  /// 1 then 4 and `q` 1 then 0 across `x == 1/2` (insulated at 0, held at 0
+  /// at 1) is `3/16 - x^2/2` then `(1 - x)/8`; reading the inner source
+  /// over the whole cell gave `0.18875` at `x == 0`.
+  #[test]
+  fn ndsolve_piecewise_coefficient_interface_source() {
+    let result = interpret(
+      "f = NDSolveValue[{D[u[x, t], t] - If[x <= 1/2, 1, 4] \
+       D[u[x, t], x, x] - If[x <= 1/2, 1, 0] == NeumannValue[0, x == 0], \
+       DirichletCondition[u[x, t] == 0, x == 1], u[x, 0] == 0}, u, \
+       {x, 0, 1}, {t, 0, 30}, Method -> {\"MethodOfLines\", \
+       \"SpatialDiscretization\" -> \"FiniteElement\"}]; \
+       Round[10^5 {f[0, 30], f[1/2, 30], f[3/4, 30]}]",
+    )
+    .unwrap();
+    assert_eq!(result, "{18750, 6250, 3125}");
+  }
+
   /// A stationary radial operator `-(1/r) ∂r(r ∂r u)` on a range symmetric
   /// about the axis puts a grid point on `r == 0`, where the row is `0/0`;
   /// it takes its limit there (`u_r / r → u_rr`), so the quadratic exact
