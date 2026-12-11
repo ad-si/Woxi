@@ -432,6 +432,10 @@ pub(crate) fn evaluate_function_call_ast(
   if let Some(tag) = crate::termination_in_flight() {
     return Err(InterpreterError::Terminated(tag));
   }
+  // An enclosing TimeConstrained limit that ran out aborts here too: loops
+  // such as `FixedPoint[f, 1]` build calls without passing through
+  // `evaluate_expr_to_expr`.
+  crate::evaluator::resource_limits::check_limits()?;
 
   // Track recursion depth to prevent stack overflow from mutually-recursive
   // rules (e.g. ArcSec ↔ ArcCos cycles through built-in + user rules).
