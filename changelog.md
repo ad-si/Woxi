@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
+    style when merged by `Show`; every contour used to take the last style.
+- `ContourLabels -> f` labels each contour with the primitive
+    `f[x, y, level]` gives (e.g. a `Style`d `Text` with a `Background`),
+    instead of a plain `Text` of the level.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell

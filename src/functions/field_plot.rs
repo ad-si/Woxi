@@ -530,6 +530,9 @@ struct DensityContourOptions {
   /// `ContourLabels -> True` (or `All`, or a function): label each contour
   /// line with its level. `Automatic` only gives hover tooltips.
   contour_labels: bool,
+  /// `ContourLabels -> f`: each label is the primitive `f[x, y, level]`
+  /// gives instead of a plain `Text[level, {x, y}]`.
+  contour_label_function: Option<Expr>,
   /// The explicit `Contours -> {…}` levels as written, so a label of an
   /// exact level stays exact.
   contour_level_exprs: Vec<(f64, Expr)>,
@@ -808,6 +811,7 @@ fn parse_density_contour_options(
   let mut color_function_expr: Option<Expr> = None;
   let mut color_function_scaling = true;
   let mut contour_labels = false;
+  let mut contour_label_function: Option<Expr> = None;
   let mut contour_level_exprs: Vec<(f64, Expr)> = Vec::new();
   let mut bar_legend: Option<Expr> = None;
   let mut bar_legend_options: Vec<Expr> = Vec::new();
@@ -1043,6 +1047,12 @@ fn parse_density_contour_options(
           // hover tooltip, so like `None`/`False` it writes no labels.
           contour_labels = !matches!(replacement, Expr::Identifier(v)
             if v == "False" || v == "None" || v == "Automatic");
+          // `True` and `All` write the plain level; anything else is a
+          // function of the label's position and level.
+          contour_label_function = match replacement {
+            Expr::Identifier(_) => None,
+            f => Some(f.clone()),
+          };
         }
         "PlotRange" => {
           value_range = plot_value_range(replacement);
@@ -1102,6 +1112,7 @@ fn parse_density_contour_options(
     plot_label: parse_field_plot_label(args, start),
     region_function,
     contour_labels,
+    contour_label_function,
     contour_level_exprs,
     bar_legend,
     bar_legend_options,
@@ -1223,6 +1234,29 @@ pub(crate) fn region_allows(region: &Expr, x: f64, y: f64, z: f64) -> bool {
 }
 
 impl DensityContourOptions {
+  /// The label of the contour at `level`, placed at data point `(x, y)`:
+  /// the level as written in `Contours -> {…}` (so an exact level stays
+  /// exact), in `Text[level, {x, y}]`, or whatever primitive a
+  /// `ContourLabels -> f` gives for `f[x, y, level]`.
+  fn contour_label(&self, level: f64, (x, y): (f64, f64)) -> Expr {
+    let text = self
+      .contour_level_exprs
+      .iter()
+      .find(|(v, _)| *v == level)
+      .map_or(Expr::Real(level), |(_, e)| e.clone());
+    let (x, y) = (Expr::Real(x), Expr::Real(y));
+    match &self.contour_label_function {
+      Some(f) => {
+        let call = Expr::CurriedCall {
+          func: Box::new(f.clone()),
+          args: vec![x, y, text],
+        };
+        evaluate_expr_to_expr(&call).unwrap_or(Expr::Identifier("Null".into()))
+      }
+      None => call("Text", vec![text, Expr::List(vec![x, y].into())]),
+    }
+  }
+
   /// The stroke color, weight and extra SVG attributes (its opacity) of
   /// the contour lines: whatever `ContourStyle` asked for, otherwise WL's
   /// default `Directive[GrayLevel[0], Opacity[0.5]]` at 1 point (opaque
@@ -1244,6 +1278,18 @@ impl DensityContourOptions {
     if self.contour_styles.is_empty() {
       return vec![self.contour_stroke(); levels.len()];
     }
+    self
+      .level_style_indices(levels)
+      .into_iter()
+      .map(|index| self.contour_stroke_for(self.style_for_contour(index)))
+      .collect()
+  }
+
+  /// Which `ContourStyle -> {s1, s2, …}` entry (before cycling) styles
+  /// each of `levels`: an explicit `Contours -> {…}` level takes the entry
+  /// of its place among the sorted levels, any other the entry of its own
+  /// place in `levels`.
+  fn level_style_indices(&self, levels: &[f64]) -> Vec<usize> {
     let spec_levels: Option<Vec<f64>> = match &self.contours {
       ContourSpec::Levels(ls) => {
         let mut ls = ls.clone();
@@ -1259,11 +1305,10 @@ impl DensityContourOptions {
       .iter()
       .enumerate()
       .map(|(i, level)| {
-        let index = spec_levels
+        spec_levels
           .as_ref()
           .and_then(|ls| ls.iter().position(|v| v == level))
-          .unwrap_or(i);
-        self.contour_stroke_for(self.style_for_contour(index))
+          .unwrap_or(i)
       })
       .collect()
   }
@@ -2108,7 +2153,27 @@ fn push_contour_labels(
   grid: &[Vec<f64>],
   levels: &[f64],
   area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
 ) {
+  // `ContourLabels -> f`: draw the primitives `f` makes, placed in data
+  // coordinates like an `Epilog`.
+  if opts.contour_label_function.is_some() {
+    let cols = grid.len();
+    let rows = grid.first().map_or(0, Vec::len);
+    if cols < 2 || rows < 2 {
+      return;
+    }
+    let step_x = (area.x_max - area.x_min) / (cols - 1) as f64;
+    let step_y = (area.y_max - area.y_min) / (rows - 1) as f64;
+    let labels: Vec<Expr> = contour_label_points(
+      grid, levels, area.x_min, area.y_max, step_x, -step_y,
+    )
+    .into_iter()
+    .map(|(level, point)| opts.contour_label(level, point))
+    .collect();
+    push_epilog_primitives(svg, area, &labels);
+    return;
+  }
   let (.., label_fill, _) = plot_theme();
   let cell_w = area.plot_w / FIELD_GRID as f64;
   let cell_h = area.plot_h / FIELD_GRID as f64;
@@ -4204,7 +4269,13 @@ fn contour_structure_items(
   // Mesh lines next, in their own list so their gray does not leak onto
   // the contours drawn after them.
   structure_items.extend(mesh);
-  structure_items.extend(style);
+  // `ContourStyle -> {s1, s2, …}` styles each level with its own entry
+  // (cycling), so each entry leads a list of its own with the lines of
+  // every level it styles. A single style leads all the lines.
+  let per_level = style.len() > 1;
+  if !per_level {
+    structure_items.extend(style.iter().cloned());
+  }
   let cols = grid.len();
   let rows = grid.first().map_or(0, Vec::len);
   if cols < 2 || rows < 2 {
@@ -4215,36 +4286,48 @@ fn contour_structure_items(
   // Endpoint snapping must stay proportional to each axis's range (the
   // pixel callers use 16.0 on a ~400px canvas).
   let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
-  for &level in levels {
+  let style_indices = opts.level_style_indices(levels);
+  let mut groups: Vec<Vec<Expr>> = if per_level {
+    style.iter().map(|s| vec![s.clone()]).collect()
+  } else {
+    Vec::new()
+  };
+  for (&level, index) in levels.iter().zip(style_indices) {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
     let segments =
       marching_squares_segments(grid, level, x_min, y_max, step_x, -step_y);
-    for chain in chain_segments_scaled(&segments, key_scale) {
-      let points: Vec<Expr> = chain
-        .iter()
-        .map(|(x, y)| Expr::List(vec![Expr::Real(*x), Expr::Real(*y)].into()))
-        .collect();
-      structure_items.push(call1("Line", Expr::List(points.into())));
+    let lines =
+      chain_segments_scaled(&segments, key_scale)
+        .into_iter()
+        .map(|chain| {
+          let points: Vec<Expr> = chain
+            .iter()
+            .map(|(x, y)| {
+              Expr::List(vec![Expr::Real(*x), Expr::Real(*y)].into())
+            })
+            .collect();
+          call1("Line", Expr::List(points.into()))
+        });
+    if per_level {
+      groups[index % style.len()].extend(lines);
+    } else {
+      structure_items.extend(lines);
     }
   }
+  structure_items.extend(
+    groups
+      .into_iter()
+      .filter(|g| g.len() > 1)
+      .map(|g| Expr::List(g.into())),
+  );
   // The level labels travel with the plot, so a `Show` that layers
   // other graphics over it keeps them.
   if opts.contour_labels {
     let labels: Vec<Expr> =
       contour_label_points(grid, levels, x_min, y_max, step_x, -step_y)
         .into_iter()
-        .map(|(level, (x, y))| {
-          let text = opts
-            .contour_level_exprs
-            .iter()
-            .find(|(v, _)| *v == level)
-            .map_or(Expr::Real(level), |(_, e)| e.clone());
-          call(
-            "Text",
-            vec![text, Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())],
-          )
-        })
+        .map(|(level, point)| opts.contour_label(level, point))
         .collect();
     if !labels.is_empty() {
       structure_items.push(Expr::List(labels.into()));
@@ -4465,6 +4548,10 @@ fn field_plot_structure(
   // and labels placed beyond it (`PlotRangeClipping -> False`) lie outside
   // the frame instead of stretching it.
   explicit.retain(|o| name_of(o) != Some("PlotRange"));
+  // The level labels are already among the primitives; a `ContourLabels`
+  // function left in the options would only add stray unevaluated
+  // `Text[#3, …]` primitives to `Cases[plot, _Text, ∞]`.
+  explicit.retain(|o| name_of(o) != Some("ContourLabels"));
   // `FrameLabel -> Automatic` names the plot's iterator variables; the
   // returned `Graphics` no longer knows them, so it carries them explicitly
   // (a `GraphicsGrid` cell or a `Show` re-renders from these options).
@@ -5420,7 +5507,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   push_field_frame(&mut svg, &area, &opts);
   push_field_plot_overlays(&mut svg, &area, &opts);
   if opts.contour_labels {
-    push_contour_labels(&mut svg, &grid, &levels, &area);
+    push_contour_labels(&mut svg, &grid, &levels, &area, &opts);
   }
 
   svg.push_str("</svg>");
@@ -10437,7 +10524,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   push_field_frame(&mut svg, &area, &opts);
   push_field_plot_overlays(&mut svg, &area, &opts);
   if opts.contour_labels {
-    push_contour_labels(&mut svg, &grid, line_levels, &area);
+    push_contour_labels(&mut svg, &grid, line_levels, &area, &opts);
   }
 
   svg.push_str("</svg>");

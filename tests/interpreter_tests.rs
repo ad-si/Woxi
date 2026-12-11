@@ -2619,6 +2619,73 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_show_contour_plot_keeps_per_level_contour_styles() {
+    // Regression: the symbolic form of a ContourPlot listed every
+    // `ContourStyle` entry before all the lines, so once merged by `Show`
+    // every contour took the last entry's color instead of its own. Each
+    // entry now leads the lines of the levels it styles (cycling).
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Cases[ContourPlot[x, {x, 0, 1}, {y, 0, 1}, \
+         Contours -> {0.25, 0.5, 0.75}, ContourShading -> None, \
+         ContourStyle -> {Red, Blue}][[1]], \
+         {c_RGBColor, l__Line} :> {c, Length[{l}]}, Infinity]"
+      )
+      .unwrap(),
+      "{{RGBColor[1, 0, 0], 2}, {RGBColor[0, 0, 1], 1}}"
+    );
+    let svg = interpret_with_stdout(
+      "Show[ContourPlot[x, {x, 0, 1}, {y, 0, 1}, Contours -> {0.25, 0.75}, \
+       ContourShading -> None, ContourStyle -> {{Thick, Blue}, {Thick, Green}}], \
+       Graphics[{Red, Point[{0.5, 0.5}]}]]",
+    )
+    .unwrap()
+    .graphics
+    .expect("Show should produce a graphics SVG");
+    assert!(
+      svg.contains("stroke=\"rgb(0,0,255)\""),
+      "first contour must stay blue:\n{svg}"
+    );
+    assert!(
+      svg.contains("stroke=\"rgb(0,255,0)\""),
+      "second contour must stay green:\n{svg}"
+    );
+  }
+
+  #[test]
+  fn test_contour_plot_label_function() {
+    // `ContourLabels -> f` labels each contour with `f[x, y, level]`.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Union[Cases[ContourPlot[x, {x, 0, 1}, {y, 0, 1}, Contours -> {0.5}, \
+         ContourLabels -> (Text[2 #3, {#1, #2}] &)], \
+         Text[t_, ___] :> t, Infinity]]"
+      )
+      .unwrap(),
+      "{1.}"
+    );
+    // Both the plot itself and a `Show` of it draw the styled labels.
+    for code in [
+      "ContourPlot[x, {x, 0, 1}, {y, 0, 1}, Contours -> {0.5}, \
+       ContourLabels -> (Style[Text[#3, {#1, #2}], Orange, 17] &)]",
+      "Show[ContourPlot[x, {x, 0, 1}, {y, 0, 1}, Contours -> {0.5}, \
+       ContourLabels -> (Style[Text[#3, {#1, #2}], Orange, 17] &)]]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .expect("ContourPlot should produce a graphics SVG");
+      assert!(
+        svg.contains("fill=\"rgb(255,128,0)\">0.5</text>"),
+        "{code} must draw an orange label:\n{svg}"
+      );
+    }
+  }
+
+  #[test]
   fn test_contour_plot_equations_use_per_contour_styles() {
     // Regression: `ContourStyle -> {{Black, Thick}, {Red, Thick}}` on an
     // equation-form ContourPlot styled every curve alike (the last entry);
