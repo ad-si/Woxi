@@ -24566,6 +24566,14 @@ pub(crate) fn in_text_face(content: &Expr) -> Expr {
     {
       call1("TraditionalForm", in_text_face(&args[0]))
     }
+    // A `Pane` only sizes and places what it holds, so the face goes on
+    // its content: `Text@Pane[Style[Column[…], 16], ImageSize -> …]` sets
+    // the column in the text face, merged into the style it already wears.
+    Expr::FunctionCall { name, args } if name == "Pane" && !args.is_empty() => {
+      let mut new_args = args.clone();
+      new_args[0] = in_text_face(&args[0]);
+      call("Pane", new_args.to_vec())
+    }
     _ => call("Style", vec![content.clone(), family]),
   }
 }
