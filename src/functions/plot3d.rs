@@ -15625,25 +15625,45 @@ fn bezier_curve_samples(
   Some((curves, sampled_radii))
 }
 
+/// Fewest samples taken along either parameter of a `BSplineSurface`.
+const BSPLINE_SURFACE_MIN_SAMPLES: usize = 24;
+
+/// Samples taken per polynomial span of a `BSplineSurface` along each
+/// parameter, so a long control grid stays as smooth as a short one.
+const BSPLINE_SURFACE_SAMPLES_PER_SPAN: usize = 3;
+
+/// Most samples taken along either parameter of a `BSplineSurface`, which
+/// bounds the triangle count of a grid with hundreds of control points.
+const BSPLINE_SURFACE_MAX_SAMPLES: usize = 256;
+
+/// Samples along one parameter of a `BSplineSurface` with `n` control
+/// points: at least `BSPLINE_SURFACE_MIN_SAMPLES`, and enough to resolve
+/// each of its `n - degree` polynomial spans (up to
+/// `BSPLINE_SURFACE_MAX_SAMPLES`). A fixed count left a grid
+/// with dozens of control points per row about one sample per span, which
+/// draws the smooth surface as a crumpled strip of large flat facets.
+fn bspline_surface_samples(n: usize, degree: usize) -> usize {
+  let spans = n.saturating_sub(degree).max(1);
+  (BSPLINE_SURFACE_SAMPLES_PER_SPAN * spans + 1)
+    .clamp(BSPLINE_SURFACE_MIN_SAMPLES, BSPLINE_SURFACE_MAX_SAMPLES)
+}
+
 /// Tessellate a B-spline surface from its control-point grid by sampling
-/// the tensor-product spline on a fixed grid.
+/// the tensor-product spline on a grid fine enough for each of its spans.
 fn tessellate_bspline_surface(
   grid: &[Vec<Point3D>],
 ) -> Vec<(Point3D, Point3D, Point3D)> {
   let n_rows = grid.len();
   let n_cols = grid[0].len();
-  let samples = 24;
+  let degree_u = 3usize.min(n_rows - 1);
+  let degree_v = 3usize.min(n_cols - 1);
+  let samples_u = bspline_surface_samples(n_rows, degree_u);
+  let samples_v = bspline_surface_samples(n_cols, degree_v);
   let wu = crate::functions::graphics::bspline_sample_weights(
-    n_rows,
-    3usize.min(n_rows - 1),
-    samples,
-    true,
+    n_rows, degree_u, samples_u, true,
   );
   let wv = crate::functions::graphics::bspline_sample_weights(
-    n_cols,
-    3usize.min(n_cols - 1),
-    samples,
-    true,
+    n_cols, degree_v, samples_v, true,
   );
   let surface: Vec<Vec<Point3D>> = wu
     .iter()
@@ -15675,8 +15695,8 @@ fn tessellate_bspline_surface(
     })
     .collect();
   let mut tris = Vec::new();
-  for i in 0..samples - 1 {
-    for j in 0..samples - 1 {
+  for i in 0..samples_u - 1 {
+    for j in 0..samples_v - 1 {
       let a = surface[i][j];
       let b = surface[i + 1][j];
       let c = surface[i + 1][j + 1];
@@ -21180,12 +21200,22 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // explicit `PlotRangePadding`) keeps the sphere around its box. The
     // contents sphere is widened by 2 %, which fits those snapshots best
     // (unwidened it draws them 2.3 % too large).
-    let contents_radius = (plot_range.is_none() && range_padding.is_none())
-      .then(|| {
-        CONTENTS_SPHERE_PADDING
-          * contents_sphere_radius(&triangle_vertices, &prims, center)
-      })
-      .filter(|r| *r > 0.0 && r.is_finite());
+    //
+    // A drawn box (or axes running along its edges) is part of the
+    // contents too, and it reaches the box corners: the sphere then passes
+    // through them, so the whole box stays in the picture. Wolfram's
+    // snapshots of a Demonstration's boxed surface winding through a
+    // 1.9 × 1.9 × 1.3 box at `ImageSize -> {400, 350}` show the box
+    // spanning three quarters of the width with room to spare, where the
+    // sphere around the surface alone pushes its corners past the edges.
+    let draws_box_edges = show_box || show_axes;
+    let contents_radius =
+      (plot_range.is_none() && range_padding.is_none() && !draws_box_edges)
+        .then(|| {
+          CONTENTS_SPHERE_PADDING
+            * contents_sphere_radius(&triangle_vertices, &prims, center)
+        })
+        .filter(|r| *r > 0.0 && r.is_finite());
     let radius = contents_radius.map_or(box_radius, |r| r.min(box_radius));
     if radius > 0.0 && radius.is_finite() {
       let span = spherical_region_span(

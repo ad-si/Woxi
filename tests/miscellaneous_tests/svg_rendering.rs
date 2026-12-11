@@ -3831,6 +3831,41 @@ mod tests {
     }
 
     #[test]
+    fn spherical_region_keeps_a_drawn_box_in_the_picture() {
+      // The six tips of an octahedron reach only the face centers of
+      // their 2 × 2 × 2 box. Unboxed, the picture is framed by the sphere
+      // around them; with the box drawn its corners are part of the
+      // picture too, so the sphere passes through them and the whole box
+      // stays inside the frame (Woxi pushed its corners past the edges).
+      let tips = "Point[{{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, \
+                  {0, 0, -1}, {0, 0, 1}}]";
+      for opts in ["", ", Axes -> True, Boxed -> False"] {
+        let svg = svg_of(&format!(
+          "Graphics3D[{tips}, SphericalRegion -> True, \
+           ImageSize -> {{400, 350}}{opts}]"
+        ));
+        let lines = svg.split("<line").skip(1).collect::<Vec<_>>();
+        assert!(!lines.is_empty(), "{svg}");
+        for line in lines {
+          for (key, limit) in [
+            ("x1=\"", 400.0),
+            ("x2=\"", 400.0),
+            ("y1=\"", 350.0),
+            ("y2=\"", 350.0),
+          ] {
+            let start = line.find(key).unwrap() + key.len();
+            let rest = &line[start..];
+            let v: f64 = rest[..rest.find('"').unwrap()].parse().unwrap();
+            assert!(
+              (0.0..=limit).contains(&v),
+              "box edge outside the picture ({opts}): {line}"
+            );
+          }
+        }
+      }
+    }
+
+    #[test]
     fn spherical_region_band_frames_inside_the_box_sphere() {
       // A band of narrow faces around the z-axis (radius 1, height 1). Its
       // 2 × 2 × 1 box has a circumsphere of radius 1.5, but the contents

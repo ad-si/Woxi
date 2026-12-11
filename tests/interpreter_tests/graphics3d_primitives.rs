@@ -5269,6 +5269,28 @@ mod surface_outlines_and_meshes {
     assert_ne!(scene(""), bare, "the default EdgeForm draws a rim");
   }
 
+  // A `BSplineSurface` was sampled on a fixed 24 × 24 grid whatever the
+  // size of its control grid, so a grid with dozens of control points
+  // along one parameter got about one sample per polynomial span and was
+  // drawn as a crumpled strip of large flat facets. The sampling now
+  // follows the number of spans along each parameter.
+  #[test]
+  fn bspline_surface_sampling_follows_the_control_grid() {
+    let facets = |cols: usize| {
+      let s = svg(&format!(
+        "Graphics3D[{{EdgeForm[], BSplineSurface[Table[{{i, j/10, \
+         Sin[i] Cos[j]}}, {{i, 4}}, {{j, {cols}}}]]}}, Boxed -> False]"
+      ));
+      s.matches("<polygon").count()
+    };
+    let short = facets(4);
+    let long = facets(40);
+    assert!(
+      long > 3 * short,
+      "a 4 × 40 grid needs more facets than a 4 × 4 one: {long} vs {short}"
+    );
+  }
+
   // A torus is closed: it has no rim to outline.
   #[test]
   fn closed_surfaces_have_no_rim() {
