@@ -8353,14 +8353,63 @@ mod graphics {
       assert!(rect_w(&svg) >= 20.0 * 12.0, "{svg}");
     }
 
+    /// The colors `AxesStyle -> {Red, Green, Blue}` gives the three axes.
+    const AXIS_COLORS: [&str; 3] =
+      ["rgb(255,0,0)", "rgb(0,255,0)", "rgb(0,0,255)"];
+
+    /// The screen segment of each 3D axis drawn in pieces of its own
+    /// `colors` entry (see [`AXIS_COLORS`]): the two points farthest apart
+    /// among the pieces' vertices.
+    fn axis_pieces_3d(svg: &str, colors: &[&str]) -> Vec<[f64; 4]> {
+      colors
+        .iter()
+        .filter_map(|color| {
+          let stroke = format!("stroke=\"{color}\" stroke-width=\"1.0\"");
+          let mut pts: Vec<(f64, f64)> = Vec::new();
+          for l in svg.lines().filter(|l| l.contains(&stroke)) {
+            let attr = |name: &str| -> Option<f64> {
+              let key = format!(" {name}=\"");
+              let rest = &l[l.find(&key)? + key.len()..];
+              rest[..rest.find('"')?].parse().ok()
+            };
+            if l.starts_with("<polyline ") {
+              let key = "points=\"";
+              let rest = &l[l.find(key).unwrap() + key.len()..];
+              for pair in rest[..rest.find('"').unwrap()].split_whitespace() {
+                let (x, y) = pair.split_once(',').unwrap();
+                pts.push((x.parse().unwrap(), y.parse().unwrap()));
+              }
+            } else if let (Some(x1), Some(y1), Some(x2), Some(y2)) =
+              (attr("x1"), attr("y1"), attr("x2"), attr("y2"))
+            {
+              pts.push((x1, y1));
+              pts.push((x2, y2));
+            }
+          }
+          let mut best: Option<([f64; 4], f64)> = None;
+          for a in &pts {
+            for b in &pts {
+              let d = (b.0 - a.0).hypot(b.1 - a.1);
+              if best.is_none_or(|(_, bd)| d > bd) {
+                best = Some(([a.0, a.1, b.0, b.1], d));
+              }
+            }
+          }
+          best.map(|(s, _)| s)
+        })
+        .collect()
+    }
+
     /// In an unboxed `Graphics3D`, `AxesOrigin` makes the three axes cross
     /// at that point (the midpoint of each axis for a symmetric range)
     /// instead of running along the edges of the box.
     #[test]
     fn graphics3d_axes_origin_crosses_axes_at_the_point() {
-      // The axis lines, as screen segments.
+      // The axis lines, as screen segments: along the box edges each is
+      // one line, while axes crossing at an `AxesOrigin` are drawn in
+      // depth-sorted pieces (each axis in its own `AxesStyle` color).
       let axes = |svg: &str| -> Vec<[f64; 4]> {
-        svg
+        let edges: Vec<[f64; 4]> = svg
           .lines()
           .filter(|l| {
             l.starts_with("<line ") && l.contains("stroke-width=\"1\"")
@@ -8373,7 +8422,12 @@ mod graphics {
             };
             [attr("x1"), attr("y1"), attr("x2"), attr("y2")]
           })
-          .collect()
+          .collect();
+        if edges.is_empty() {
+          axis_pieces_3d(svg, &AXIS_COLORS)
+        } else {
+          edges
+        }
       };
       // Where the lines through two segments meet.
       let meet = |a: [f64; 4], b: [f64; 4]| -> (f64, f64) {
@@ -8389,7 +8443,7 @@ mod graphics {
         ((p.0 - s[0]) * dy - (p.1 - s[1]) * dx).abs() / dx.hypot(dy)
       };
       let scene = "Graphics3D[Line[{{-1, -1, -1}, {1, 1, 1}}], Axes -> True, \
-                   Boxed -> False";
+                   Boxed -> False, AxesStyle -> {Red, Green, Blue}";
       let crossing =
         axes(&export_svg(&format!("{scene}, AxesOrigin -> {{0, 0, 0}}]")));
       assert_eq!(crossing.len(), 3, "{crossing:?}");
@@ -8405,9 +8459,12 @@ mod graphics {
     /// the box edges.
     #[test]
     fn boxed_graphics3d_axes_origin_crosses_axes_inside_the_box() {
-      // The axis lines (box edges are drawn thinner), as screen segments.
+      // The axis lines (box edges are drawn thinner), as screen segments:
+      // along the box edges each is one line, while axes crossing at an
+      // `AxesOrigin` are drawn in depth-sorted pieces (each axis in its own
+      // `AxesStyle` color).
       let axes = |svg: &str| -> Vec<[f64; 4]> {
-        svg
+        let edges: Vec<[f64; 4]> = svg
           .lines()
           .filter(|l| {
             l.starts_with("<line ") && l.contains("stroke-width=\"1\"")
@@ -8420,7 +8477,12 @@ mod graphics {
             };
             [attr("x1"), attr("y1"), attr("x2"), attr("y2")]
           })
-          .collect()
+          .collect();
+        if edges.is_empty() {
+          axis_pieces_3d(svg, &AXIS_COLORS)
+        } else {
+          edges
+        }
       };
       // Where the lines through two segments meet.
       let meet = |a: [f64; 4], b: [f64; 4]| -> (f64, f64) {
@@ -8441,7 +8503,8 @@ mod graphics {
         let t = ((p.0 - s[0]) * dx + (p.1 - s[1]) * dy) / (dx * dx + dy * dy);
         t > 0.1 && t < 0.9
       };
-      let scene = "Graphics3D[Point[{{-2, -3, -4}, {2, 3, 4}}], Axes -> True";
+      let scene = "Graphics3D[Point[{{-2, -3, -4}, {2, 3, 4}}], Axes -> True, \
+                   AxesStyle -> {Red, Green, Blue}";
       let crossing =
         axes(&export_svg(&format!("{scene}, AxesOrigin -> {{0, 0, 0}}]")));
       assert_eq!(crossing.len(), 3, "{crossing:?}");
@@ -8460,6 +8523,59 @@ mod graphics {
       }
     }
 
+    /// Axes crossing at an `AxesOrigin` run through the scene, so they are
+    /// depth-sorted with its surfaces: an axis lying in the plane of a wall
+    /// stays visible on it and a wall in front of an axis hides it, while
+    /// the tick labels are drawn on top of everything.
+    #[test]
+    fn graphics3d_axes_crossing_at_an_origin_are_part_of_the_scene() {
+      let svg = export_svg(
+        "Graphics3D[{Polygon[{{0, -1, -1}, {0, 1, -1}, {0, 1, 1}, \
+         {0, -1, 1}}], Polygon[{{1, -1, -1}, {1, -1/2, -1}, {1, -1/2, 1}, \
+         {1, -1, 1}}]}, Axes -> True, AxesOrigin -> {0, 0, 0}, \
+         AxesStyle -> {Red, Green, Blue}, Boxed -> False, \
+         ViewPoint -> {3, -1, 1}, PlotRange -> {{-1, 2}, {-1, 1}, {-1, 1}}]",
+      );
+      let lines: Vec<&str> = svg.lines().collect();
+      let polygons: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].starts_with("<polygon "))
+        .collect();
+      let pieces = |color: &str| -> Vec<usize> {
+        let stroke = format!("stroke=\"{color}\" stroke-width=\"1.0\"");
+        (0..lines.len())
+          .filter(|&i| lines[i].contains(&stroke))
+          .collect()
+      };
+      // The back wall (x = 0) is drawn first, the front one (x = 1) last.
+      let back_wall = polygons[0];
+      let front_wall = *polygons.last().unwrap();
+      // The y and z axes lie in the back wall and are drawn over it.
+      for color in &AXIS_COLORS[1..] {
+        let drawn = pieces(color);
+        assert!(!drawn.is_empty(), "no {color} axis pieces:\n{svg}");
+        assert!(
+          drawn.iter().all(|&i| i > back_wall),
+          "the {color} axis is painted under the wall it lies on:\n{svg}"
+        );
+      }
+      // The front wall covers part of the axes behind it.
+      let axes: Vec<usize> =
+        AXIS_COLORS.iter().flat_map(|c| pieces(c)).collect();
+      assert!(
+        axes.iter().any(|&i| i < front_wall),
+        "the front wall does not hide any axis piece:\n{svg}"
+      );
+      // Every tick label is drawn after every surface.
+      let first_label = lines
+        .iter()
+        .position(|l| l.starts_with("<text "))
+        .expect("tick labels");
+      assert!(
+        first_label > front_wall,
+        "tick labels are painted under the walls:\n{svg}"
+      );
+    }
+
     /// Axes crossing at an `AxesOrigin` carry their labels at the end
     /// farther from the viewer instead of at the middle of the axis (where
     /// all three would pile up on the crossing point).
@@ -8470,31 +8586,36 @@ mod graphics {
         let rest = &l[l.find(&key).unwrap() + key.len()..];
         rest[..rest.find('"').unwrap()].parse().unwrap()
       };
-      // Each axis line with the position of the label that follows it.
+      // Each axis (as a screen segment) with the position of its label.
+      // Axes on the box edges are single lines; axes crossing at an
+      // `AxesOrigin` are drawn in depth-sorted pieces of their own
+      // `AxesStyle` color.
       let labeled = |svg: &str| -> Vec<([f64; 4], (f64, f64))> {
-        let mut out = Vec::new();
-        let mut axis = None;
-        for l in svg.lines() {
-          if l.starts_with("<line ") && l.contains("stroke-width=\"1\"") {
-            axis = Some([
-              attr(l, "x1"),
-              attr(l, "y1"),
-              attr(l, "x2"),
-              attr(l, "y2"),
-            ]);
-          } else if l.starts_with("<text ")
-            && ["a", "b", "c"]
-              .iter()
-              .any(|n| l.ends_with(&format!(">{n}</text>")))
-          {
-            out.push((axis.unwrap(), (attr(l, "x"), attr(l, "y"))));
-          }
+        let mut axes: Vec<[f64; 4]> = svg
+          .lines()
+          .filter(|l| {
+            l.starts_with("<line ") && l.contains("stroke-width=\"1\"")
+          })
+          .map(|l| [attr(l, "x1"), attr(l, "y1"), attr(l, "x2"), attr(l, "y2")])
+          .collect();
+        if axes.is_empty() {
+          axes = axis_pieces_3d(svg, &AXIS_COLORS);
         }
-        out
+        let labels = ["a", "b", "c"].map(|n| {
+          let l = svg
+            .lines()
+            .find(|l| {
+              l.starts_with("<text ") && l.ends_with(&format!(">{n}</text>"))
+            })
+            .unwrap_or_else(|| panic!("no label {n}: {svg}"));
+          (attr(l, "x"), attr(l, "y"))
+        });
+        axes.into_iter().zip(labels).collect()
       };
       let scene = |view: &str, origin: &str| {
         labeled(&export_svg(&format!(
           "Graphics3D[Point[{{{{-2, -3, -4}}, {{2, 3, 4}}}}], Axes -> True, \
+           AxesStyle -> {{Red, Green, Blue}}, \
            AxesLabel -> {{\"a\", \"b\", \"c\"}}, ViewPoint -> {view}{origin}]"
         )))
       };
@@ -8655,6 +8776,7 @@ mod graphics {
         let svg = export_svg(&format!(
           "Graphics3D[Sphere[{{0, 0, 0}}, 1], PlotRange -> 25, \
            Axes -> True, AxesOrigin -> {{0, 0, 0}}, Boxed -> False, \
+           AxesStyle -> {{Red, Green, Blue}}, \
            ViewPoint -> {view}, Ticks -> {{None, None, {{5, 10}}}}]"
         ));
         let attr = |l: &str, name: &str| -> f64 {
@@ -8662,15 +8784,11 @@ mod graphics {
           let rest = &l[l.find(&key).unwrap() + key.len()..];
           rest[..rest.find('"').unwrap()].parse().unwrap()
         };
-        let z_axis = svg
-          .lines()
-          .find(|l| {
-            l.starts_with("<line ")
-              && l.contains("stroke-width=\"1\"")
-              && (attr(l, "x1") - attr(l, "x2")).abs() < 0.2
-          })
+        let z_axis = axis_pieces_3d(&svg, &AXIS_COLORS[2..])
+          .pop()
           .unwrap_or_else(|| panic!("no vertical axis: {svg}"));
-        let axis_x = attr(z_axis, "x1");
+        assert!((z_axis[0] - z_axis[2]).abs() < 0.3, "{view}: {z_axis:?}");
+        let axis_x = z_axis[0];
         let labels: Vec<&str> = svg
           .lines()
           .filter(|l| l.starts_with("<text ") && l.ends_with("</text>"))
@@ -18605,6 +18723,48 @@ mod plot3d {
       assert_eq!(
         fitted("{7, 20, 0}").0.round(),
         fitted("{14, 40, 0}").0.round()
+      );
+    }
+
+    /// An explicit `AspectRatio` stretches the square view an explicit
+    /// `ViewAngle` sets to the picture's shape: the view's span fills the
+    /// picture's width across and its height down. A Demonstration's snapshot
+    /// at `ImageSize -> 500, AspectRatio -> 0.78` draws its scene 500/390
+    /// as wide as tall.
+    #[test]
+    fn an_explicit_aspect_ratio_stretches_the_view_volume() {
+      let cube = |extra: &str| {
+        drawn_extent(&format!(
+          "Graphics3D[{{Cuboid[{{-1, -1, -1}}, {{1, 1, 1}}]}}, \
+           Boxed -> False, SphericalRegion -> True, ViewAngle -> 0.045, \
+           ViewPoint -> {{7, 20, 0}}, PlotRange -> 9, ImageSize -> 400{extra}]"
+        ))
+      };
+      let square = cube("");
+      let unit = cube(", AspectRatio -> 1");
+      assert!(
+        (unit.0 - square.0).abs() < 0.5 && (unit.1 - square.1).abs() < 0.5,
+        "AspectRatio -> 1 changes nothing: {square:?} vs {unit:?}"
+      );
+      for ratio in [0.5, 0.78] {
+        let squeezed = cube(&format!(", AspectRatio -> {ratio}"));
+        assert!(
+          (squeezed.0 - square.0).abs() < 0.5,
+          "AspectRatio -> {ratio} keeps the width: {square:?} vs {squeezed:?}"
+        );
+        assert!(
+          (squeezed.1 - ratio * square.1).abs() < 1.0,
+          "AspectRatio -> {ratio} squeezes the height: \
+           {square:?} vs {squeezed:?}"
+        );
+      }
+      // A tall picture keeps the width too, and stretches the height (up to
+      // the polygon stroke, which does not stretch).
+      let tall = cube(", AspectRatio -> 2");
+      assert!(
+        (tall.0 - square.0).abs() < 0.5
+          && (tall.1 - 2.0 * square.1).abs() < 1.5,
+        "AspectRatio -> 2: {square:?} vs {tall:?}"
       );
     }
 

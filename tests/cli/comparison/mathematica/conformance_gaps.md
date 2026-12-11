@@ -12585,6 +12585,16 @@ picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
 
+### `ViewAngle` with an explicit `AspectRatio`
+
+With an explicit `ViewAngle`, Woxi stretches the square view volume to the
+picture: the view's span fills the width across and the height down. A
+Demonstration's snapshot (`ImageSize -> 500, AspectRatio -> 0.78`,
+`ViewAngle -> 0.022 Pi`, `SphericalRegion -> True`) confirms this for a
+wide picture, drawing its scene 500/390 as wide as tall. A tall picture
+(`AspectRatio > 1`) is stretched the same way, which has not been checked
+against `wolframscript`.
+
 ### `WaveletScalogram` frame coordinates are inferred
 
 The scalogram's shape (`AspectRatio -> 1/GoldenRatio`, 2% plot range
