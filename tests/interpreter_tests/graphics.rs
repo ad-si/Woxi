@@ -53603,14 +53603,14 @@ mod grid_frame_and_background {
   fn grid_divider_at_row_boundary() {
     // The divider between rows should be at the visual boundary (midpoint of gap),
     // so all rows have equal visual height.
-    // With Spacings -> 2, row_gap = 2*14 = 28, base_row_height = 16.
-    // Visual row height = 16 + 28 = 44, so divider is at y=44.0.
+    // With Spacings -> 2, row_gap = 2 * 0.8 * 14 = 22.4, base_row_height = 16.
+    // Visual row height = 16 + 22.4 = 38.4, so divider is at y=38.4.
     let svg = export_svg(
       "Grid[{{\"h\"}, {\"a\"}}, Dividers -> {None, All}, Spacings -> {Automatic, 2}]",
     );
     assert!(
-      svg.contains("y1=\"44.0\""),
-      "Divider should be at visual row boundary (y=44.0)"
+      svg.contains("y1=\"38.4\""),
+      "Divider should be at visual row boundary (y=38.4)"
     );
   }
 
