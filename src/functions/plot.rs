@@ -2332,6 +2332,11 @@ pub(crate) fn tick_step_below(range: f64, max_intervals: f64) -> f64 {
     return 1.0;
   }
   let mut mag = 10_f64.powf((range / max_intervals).log10().floor());
+  // A subnormal range underflows the power of ten to 0, which would never
+  // grow.
+  if mag == 0.0 {
+    mag = f64::MIN_POSITIVE;
+  }
   loop {
     for m in [1.0, 2.0, 5.0] {
       let step = m * mag;
@@ -19518,7 +19523,10 @@ pub(crate) fn simple_ticks(min: f64, max: f64) -> Vec<(f64, String)> {
   }
   let count =
     |step: f64| ((max / step).floor() - (min / step).ceil()) as i64 + 1;
-  let mut mag = 10_f64.powf((span / 6.0).log10().floor() - 1.0);
+  // A subnormal span underflows the power of ten to 0, which never grows.
+  let mut mag = 10_f64
+    .powf((span / 6.0).log10().floor() - 1.0)
+    .max(f64::MIN_POSITIVE);
   let step = 'search: loop {
     for m in [1.0, 2.0, 5.0] {
       if count(m * mag) <= 6 {

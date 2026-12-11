@@ -2608,6 +2608,14 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 ## Algebra and calculus
 
+### Symbolic values in an interpolation of order 2 or more: form
+
+`Interpolation[{1, x, 3}][1.5]` is `0. + 0.75*x` in Woxi, the value of the
+interpolating polynomial expanded. wolframscript keeps its divided-difference
+nesting, `-0.5*(0.5*(1. + 1.*(1 - x)) - 1.*(1 - x)) + x`. The two are equal;
+only the form differs. Order 1 (`Interpolation[{1, x}][1.25]`, `0.75*(1 - x) +
+x`) matches.
+
 ### `Order` of a sum-times-symbol against a monomial disagrees with `Sort`
 
 ```sh

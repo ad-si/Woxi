@@ -10303,20 +10303,45 @@ pub fn minors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let Some(matrix) = expr_to_matrix(&args[0]) else {
-    return Ok(unevaluated("Minors", args));
+  // A list that is no nonempty rectangular matrix of non-list entries
+  // (a ragged list, a vector, a deeper array) is reported; anything else
+  // stays put silently.
+  let matrix = match expr_to_matrix(&args[0]) {
+    Some(m)
+      if !m.is_empty()
+        && m.iter().flatten().all(|e| !matches!(e, Expr::List(_))) =>
+    {
+      m
+    }
+    _ => {
+      if matches!(args[0], Expr::List(_)) {
+        crate::emit_message(&format!(
+          "Minors::matrix: Argument {} at position 1 is not a nonempty \
+           rectangular matrix.",
+          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+        ));
+      }
+      return Ok(unevaluated("Minors", args));
+    }
   };
 
   let nrows = matrix.len();
-  if nrows == 0 {
-    return Ok(Expr::List(vec![].into()));
-  }
   let ncols = matrix[0].len();
 
-  // Determine the minor order k
+  // Determine the minor order k: order 0 has the one empty minor 1, and a
+  // negative order or one beyond the matrix none.
   let k = if args.len() >= 2 {
     match &args[1] {
-      Expr::Integer(n) if *n > 0 => *n as usize,
+      Expr::Integer(0) => {
+        return Ok(Expr::List(
+          vec![Expr::List(vec![Expr::Integer(1)].into())].into(),
+        ));
+      }
+      Expr::Integer(n) if *n < 0 => return Ok(Expr::List(Vec::new().into())),
+      Expr::Integer(n) => match usize::try_from(*n) {
+        Ok(k) if k <= nrows && k <= ncols => k,
+        _ => return Ok(Expr::List(Vec::new().into())),
+      },
       _ => {
         return Ok(unevaluated("Minors", args));
       }
@@ -10330,12 +10355,6 @@ pub fn minors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => return Ok(Expr::List(Vec::new().into())),
     }
   };
-
-  if k > nrows || k > ncols {
-    return Err(InterpreterError::EvaluationError(
-      "Minors: minor order exceeds matrix dimensions".into(),
-    ));
-  }
 
   // Generate all combinations of k rows and k columns
   let row_combos = combinations(nrows, k);

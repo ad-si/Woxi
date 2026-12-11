@@ -811,4 +811,102 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  /// A subnormal plot range made the tick-step search loop forever: its
+  /// power of ten underflowed to 0.
+  #[test]
+  fn subnormal_plot_range() {
+    check("ListPlot[{5.*^-324}]", "-Graphics-", &[]);
+    check("ComplexListPlot[{5.*^-324}]", "-Graphics-", &[]);
+    check("BarChart[{5.*^-324}]", "-Graphics-", &[]);
+    check("PairedBarChart[{5.*^-324}, {1.*^-323}]", "-Graphics-", &[]);
+  }
+
+  #[test]
+  fn minors_orders_out_of_range() {
+    check("Minors[{{1, 2}, {3, 4}}, 3]", "{}", &[]);
+    check("Minors[{{1, 2}}, 2]", "{}", &[]);
+    check("Minors[{{}}, 2]", "{}", &[]);
+    check("Minors[{{1, 2}, {3, 4}}, -1]", "{}", &[]);
+    check("Minors[{{1, 2}, {3, 4}}, 0]", "{{1}}", &[]);
+    check("Minors[{{1, 2}, {3, 4}}, 0, f]", "{{1}}", &[]);
+    check("Minors[{{}}, 0]", "{{1}}", &[]);
+    check("Minors[x]", "Minors[x]", &[]);
+  }
+
+  #[test]
+  fn minors_of_a_non_matrix() {
+    for (arg, shown) in [
+      ("{}", "{}"),
+      ("{1, 2}", "{1, 2}"),
+      ("{{1}, {2, 3}}", "{{1}, {2, 3}}"),
+      ("{{{1}}}", "{{{1}}}"),
+    ] {
+      check(
+        &format!("Minors[{arg}]"),
+        &format!("Minors[{shown}]"),
+        &[&format!(
+          "Minors::matrix: Argument {shown} at position 1 is not a nonempty \
+           rectangular matrix."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn interpolation_of_empty_points() {
+    for (head, data) in [
+      ("ListInterpolation", "{}"),
+      ("ListInterpolation", "{{}}"),
+      ("ListInterpolation", "{{}, {}}"),
+      ("ListInterpolation", "{{{}}}"),
+      ("Interpolation", "{{}}"),
+    ] {
+      check(
+        &format!("{head}[{data}]"),
+        &format!("{head}[{data}]"),
+        &[&format!(
+          "{head}::innd: First argument in {data} does not contain a list of \
+           data and coordinates."
+        )],
+      );
+    }
+    for (head, data) in [
+      ("ListInterpolation", "{{1}, {}}"),
+      ("ListInterpolation", "{1, {}, 3}"),
+      ("Interpolation", "{{1, 2}, {}}"),
+      ("Interpolation", "{{}, {1, 2}}"),
+    ] {
+      check(
+        &format!("{head}[{data}]"),
+        &format!("{head}[{data}]"),
+        &[&format!(
+          "{head}::inauto: The function value at each grid point must be \
+           specified. It cannot be omitted or given as \"Automatic\"."
+        )],
+      );
+    }
+  }
+
+  /// A symbolic value in a ListInterpolation of values was read as a
+  /// two-column grid.
+  #[test]
+  fn list_interpolation_symbolic_values() {
+    check(
+      "ListInterpolation[{1, x}][1.25]",
+      "0.75*(1 - x) + x",
+      &[
+        "ListInterpolation::inhr: Requested order is too high; order has been \
+         reduced to {1}.",
+      ],
+    );
+    check(
+      "ListInterpolation[{1, x}, {{0, 1}}][0.25]",
+      "0.75*(1 - x) + x",
+      &[
+        "ListInterpolation::inhr: Requested order is too high; order has been \
+         reduced to {1}.",
+      ],
+    );
+  }
 }
