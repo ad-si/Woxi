@@ -5290,6 +5290,70 @@ mod graphics {
       );
     }
 
+    /// A `PlotLabel` that is a plain string whose inline box code stacks
+    /// (a fraction, a radical) is typeset as a picture for `Graphics` and
+    /// for plots alike, the way `Text` sets the same string, instead of
+    /// flattening the fraction to `num/den` in one line of text.
+    #[test]
+    fn plot_label_string_with_stacked_inline_boxes_is_typeset() {
+      let label = "\"y=\\!\\(TraditionalForm\\`\\*FractionBox[\\(1\\), \
+                   \\(a\\\\\\ \\*SqrtBox[\\(2\\\\\\ b\\)]\\)]\\)\"";
+      for plot in [
+        "Graphics[Circle[]".to_string(),
+        "Plot[x, {x, 0, 1}".to_string(),
+        "ListPlot[{1, 2, 3}".to_string(),
+      ] {
+        let code = format!("{plot}, PlotLabel -> {label}]");
+        let svg = export_svg(&code);
+        // The parts are set as their own runs, not one flattened line.
+        assert!(!svg.contains("1/("), "{code}: {svg}");
+        assert!(
+          svg.contains("xml:space=\"preserve\">y=</text>"),
+          "{code}: {svg}"
+        );
+        assert!(
+          svg.contains("xml:space=\"preserve\">1</text>"),
+          "{code}: {svg}"
+        );
+        for letter in ["a", "b"] {
+          assert!(
+            svg.contains(&format!(
+              "font-style=\"italic\" xml:space=\"preserve\">{letter}</text>"
+            )),
+            "{code}: {svg}"
+          );
+        }
+      }
+    }
+
+    /// A `\(…\)` group of inline box code is read as input, token by
+    /// token: the one-letter symbols of `(x - y)` are math variables set in
+    /// italics, like a lone `\(x\)`, while numbers, operators, a constant
+    /// such as `π` and longer names stay upright.
+    #[test]
+    fn inline_box_group_code_sets_one_letter_symbols_in_italics() {
+      let svg = export_svg(
+        "Graphics[{}, PlotLabel -> \"\\!\\(\\*FractionBox[\\((x - y)\\), \
+         \\(2\\\\\\ \\[Pi]\\\\\\ sin\\)]\\)\"]",
+      );
+      for letter in ["x", "y"] {
+        assert!(
+          svg.contains(&format!(
+            "font-style=\"italic\" xml:space=\"preserve\">{letter}</text>"
+          )),
+          "{svg}"
+        );
+      }
+      for upright in ["(", " - ", ")", "π", "sin"] {
+        assert!(
+          svg.contains(&format!(
+            "stroke=\"none\" xml:space=\"preserve\">{upright}</text>"
+          )),
+          "{upright}: {svg}"
+        );
+      }
+    }
+
     /// A `Tooltip[content, tip]` item of a plot label row shows its
     /// content — the tip only appears on hover — whether the content is a
     /// string, a styled item or a row of its own.
