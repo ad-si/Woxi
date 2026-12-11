@@ -96853,12 +96853,12 @@ mod parametric_plot3d_shapes_seams_and_lighting {
     assert!(!standalone.contains("fill=\"rgb(255,238,204)\""));
     assert!(standalone.contains("fill=\"rgb(82,36,34)\""));
     // The plot's own `Lighting` option still wins inside `Show`.
-    let own = export_svg(&format!(
-      "Show[ParametricPlot3D[{{(1 - v) Cos[t], (1 - v) Sin[t], v}}, \
-       {{t, 0, 2 Pi}}, {{v, 0, 1}}, Mesh -> None, \
+    let own = export_svg(
+      "Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, \
+       {t, 0, 2 Pi}, {v, 0, 1}, Mesh -> None, \
        PlotStyle -> Lighter[Brown, .5], \
-       Lighting -> {{{{\"Ambient\", Red}}}}], Lighting -> \"Neutral\"]"
-    ));
+       Lighting -> {{\"Ambient\", Red}}], Lighting -> \"Neutral\"]",
+    );
     assert!(!own.contains("fill=\"rgb(255,238,204)\""));
   }
 }
