@@ -5118,7 +5118,10 @@ mod graphics {
       ] {
         let svg = export_svg(label);
         assert!(svg.contains("<line"), "{label}: {svg}");
-        assert!(!svg.contains("1w") && !svg.contains("aw<"), "{label}: {svg}");
+        assert!(
+          !svg.contains("1w") && !svg.contains("aw<"),
+          "{label}: {svg}"
+        );
       }
       // Without a quotient the assignment stays one line of text.
       let svg = export_svg("Text[HoldForm[v = w]]");
