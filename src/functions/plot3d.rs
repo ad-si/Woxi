@@ -8457,6 +8457,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_scale: Option<f64> = None;
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
+  let mut vector_color_function_given = false;
   let mut color_scaling = true;
   let mut vector_styles: Vec<Option<VecStyleSpec>> = vec![None; bodies.len()];
   let mut style_directives: Vec<Vec<Expr>> = vec![Vec::new(); bodies.len()];
@@ -8507,16 +8508,29 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         // `VectorColorFunction -> f`: colors a single field's arrows by their
         // magnitude, scaled to 0–1 (a named gradient or a pure function).
-        "VectorColorFunction" => {
-          if let Some(s) =
+        // `ColorFunction -> f` is its older name, which still colors the
+        // arrows when no `VectorColorFunction` is given.
+        "VectorColorFunction" | "ColorFunction" => {
+          let primary = name == "VectorColorFunction";
+          if !primary && vector_color_function_given {
+            continue;
+          }
+          let parsed = if let Some(s) =
             crate::functions::field_plot::color_function_scheme_name(
               replacement,
-            )
-          {
-            color_function = Some(ColorFn::Named(s));
+            ) {
+            Some(ColorFn::Named(s))
           } else if !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "Automatic" || v == "None")
           {
-            color_function = Some(ColorFn::Expr((**replacement).clone()));
+            Some(ColorFn::Expr((**replacement).clone()))
+          } else {
+            None
+          };
+          if primary {
+            vector_color_function_given = true;
+            color_function = parsed;
+          } else if parsed.is_some() {
+            color_function = parsed;
           }
         }
         // `VectorColorFunctionScaling -> False`: the function gets the
