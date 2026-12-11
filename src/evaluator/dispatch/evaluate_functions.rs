@@ -756,9 +756,16 @@ fn collect_option_bindings(
   let mut explicit_rules: Vec<Expr> = Vec::new();
   collect_rules(opts_arg, &mut explicit_rules);
 
-  // Override defaults with explicit options
+  // Override defaults with explicit options. The first explicit rule for
+  // a name wins, as `OptionValue` takes the first matching option:
+  // `f[a -> 1, a -> 2]` sees `a` as 1.
+  let mut explicit_keys: Vec<String> = Vec::new();
   for rule in &explicit_rules {
     if let Some((key, val)) = extract_rule_pair(rule) {
+      if explicit_keys.contains(&key) {
+        continue;
+      }
+      explicit_keys.push(key.clone());
       if let Some(existing) = bindings.iter_mut().find(|(k, _)| k == &key) {
         existing.1 = val;
       } else {

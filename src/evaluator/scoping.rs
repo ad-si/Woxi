@@ -1123,6 +1123,17 @@ pub fn filter_rules_ast(
     return Ok(call("FilterRules", vec![rules.clone(), keys.clone()]));
   };
 
+  // `Except[keys]` keeps the rules whose left-hand sides match none of
+  // `keys` (a name, a pattern or a list of them).
+  let (keys, keep_matching) = match keys {
+    Expr::FunctionCall { name, args }
+      if name == "Except" && args.len() == 1 =>
+    {
+      (&args[0], false)
+    }
+    _ => (keys, true),
+  };
+
   // The keys: names or patterns the left-hand sides are matched with; a
   // rule among them (an options list, `Options[f]`) stands for its name.
   let key_items: Vec<Expr> = match keys {
@@ -1172,7 +1183,7 @@ pub fn filter_rules_ast(
       }
       _ => continue,
     };
-    if matches_key(lhs) {
+    if matches_key(lhs) == keep_matching {
       result.push(rule.clone());
     }
   }

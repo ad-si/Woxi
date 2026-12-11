@@ -9810,6 +9810,50 @@ mod tests {
     );
   }
 
+  /// A custom control whose builder is a choice widget bound through
+  /// `Dynamic[v, setter]` (`SetterBar[Dynamic[m, (m = #; h = Min[h, m]) &],
+  /// Range[4, 7]] &`) draws that row of setters, and picking one runs the
+  /// setter. Regression: the control was dropped from the panel.
+  #[test]
+  fn custom_setter_bar_builder_is_a_setter_row_running_its_setter() {
+    let code = r#"Manipulate[{h, m},
+      {{h, 6, "h"}, 0, m},
+      Control[{{m, 7, Row[{"max"}]},
+        SetterBar[Dynamic[m, (m = #; h = Min[h, m]) &], Range[4, 7]] &}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let setter = state
+      .controls
+      .iter()
+      .position(|c| {
+        matches!(c, ControlState::Discrete { name, setter_bar: true, .. }
+          if name == "m")
+      })
+      .expect("a SetterBar row for m");
+    let ControlState::Discrete {
+      values,
+      current_index,
+      ..
+    } = &state.controls[setter]
+    else {
+      unreachable!()
+    };
+    assert_eq!(values, &["4", "5", "6", "7"]);
+    assert_eq!(*current_index, 3);
+    let slider = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Continuous { .. }))
+      .expect("the h slider");
+    assert!(state.select_discrete(setter, "4"));
+    state.apply_tracking(setter);
+    state.reevaluate();
+    assert_eq!(state.controls[setter].current_code(), "4");
+    assert_eq!(state.controls[slider].current_code(), "4");
+  }
+
   /// A custom control moved below the output (`ControlPlacement ->
   /// Bottom`) draws its widget there, and a `Delimiter` right after it
   /// stays on that side with it, while the other controls keep the
