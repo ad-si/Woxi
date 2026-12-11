@@ -63332,6 +63332,57 @@ mod manipulate {
     ));
   }
 
+  /// Regression: a `TraditionalForm` logical formula over styled variables
+  /// (`BooleanConvert[BooleanFunction[k, n, {Style["a", Italic], …}], form]`)
+  /// was shown as its OutputForm source `!Style[a, Italic] && …` instead of
+  /// being typeset with the logic glyphs and italic variables.
+  #[test]
+  fn traditional_form_logic_display_uses_logic_glyphs() {
+    use woxi::functions::graphics::{DisplayNode, build_manipulate_display};
+    let runs_of = |code: &str, bindings: &[(String, String)]| {
+      match build_manipulate_display(code, bindings) {
+        DisplayNode::Text { runs } => runs,
+        other => panic!("expected text runs, got {other:?}"),
+      }
+    };
+    let text = |runs: &[woxi::functions::graphics::LabelRun]| {
+      runs.iter().map(|r| r.text.as_str()).collect::<String>()
+    };
+    let vars =
+      r#"{Style["a", Italic], Style["b", Italic], Style["c", Italic]}"#;
+    let bindings = vec![("k".to_string(), "2".to_string())];
+    let runs = runs_of(
+      &format!(
+        "Dynamic[Style[TraditionalForm[BooleanConvert[\
+         BooleanFunction[k, 3, {vars}], \"DNF\"]], 14]]"
+      ),
+      &bindings,
+    );
+    assert_eq!(text(&runs), "¬a ∧ ¬b ∧ c", "{runs:?}");
+    for r in &runs {
+      let letter = r.text.chars().all(char::is_alphabetic);
+      assert_eq!(r.italic, letter, "{runs:?}");
+      assert_eq!(r.size, Some(14.0), "{runs:?}");
+    }
+    for (code, expected) in [
+      (
+        "Dynamic[Style[TraditionalForm[(p || !q) && r], 14]]",
+        "(p ∨ ¬q) ∧ r",
+      ),
+      (
+        "Dynamic[Style[TraditionalForm[Xor[p, q && r]], 14]]",
+        "p ⊻ (q ∧ r)",
+      ),
+      (
+        "Dynamic[Style[TraditionalForm[Implies[p, q]], 14]]",
+        "p ⇒ q",
+      ),
+      ("Dynamic[Style[TraditionalForm[!(p || q)], 14]]", "¬(p ∨ q)"),
+    ] {
+      assert_eq!(text(&runs_of(code, &[])), expected, "{code}");
+    }
+  }
+
   /// A picture among the controls (a `Dynamic[Plot[…]]` preview beside the
   /// sliders) is a cell of the controls grid: one of automatic size is
   /// drawn at half its standalone width, as in a list or `Grid`, while an
