@@ -1113,4 +1113,366 @@ mod fuzz_hard_errors {
       );
     }
   }
+
+  #[test]
+  fn factorial2_of_a_non_machine_integer() {
+    check("Factorial2[10^20]", "100000000000000000000!!", &[]);
+  }
+
+  #[test]
+  fn range_counts_and_exact_rational_steps() {
+    check(
+      "Range[1, 10^20, 1.5]",
+      "Range[1, 100000000000000000000, 1.5]",
+      &[
+        "Range::range: Range specification in Range[1, 100000000000000000000, 1.5] does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "Range[1/10^30, 1]",
+      "{1/1000000000000000000000000000000}",
+      &[],
+    );
+    check("Length[Range[0, 1/10^30, 1/10^31]]", "11", &[]);
+    check(
+      "Range[0, 1, 1/2^63]",
+      "Range[0, 1, 1/9223372036854775808]",
+      &[
+        "                                                          1\nRange::range: Range specification in Range[0, 1, -------------------] does not have appropriate bounds.\n                                                 9223372036854775808",
+      ],
+    );
+    check("Range[1, -3, -3/2]", "{1, -1/2, -2}", &[]);
+  }
+
+  #[test]
+  fn circle_points_huge_count() {
+    check("CirclePoints[1.*^19]", "{}", &[]);
+  }
+
+  #[test]
+  fn find_integer_null_vector_of_huge_integers() {
+    check("FindIntegerNullVector[{3*10^35, 10^35}]", "{1, -3}", &[]);
+  }
+
+  #[test]
+  fn tensor_wedge_dimensions_and_form() {
+    check(
+      "TensorWedge[{1, 2}, {1, 2, 3}, {1}]",
+      "{1, 2} \u{f3db} {1, 2, 3} \u{f3db} {1}",
+      &[
+        "TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions {2, 3, 1}, respectively.",
+      ],
+    );
+    check(
+      "TensorWedge[{{1, 2}}, {{1, 2}, {3, 4}}]",
+      "{{1, 2}} \u{f3db} {{1, 2}, {3, 4}}",
+      &[
+        "TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions {1, 2, 2, 2}, respectively.",
+      ],
+    );
+    check(
+      "TensorWedge[{}, {1}]",
+      "{} \u{f3db} {1}",
+      &[
+        "TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions {{0}, {1}}, respectively.",
+      ],
+    );
+    check("ToString[TensorWedge[a, b]]", "a \u{f3db} b", &[]);
+    check(
+      "ToString[TensorWedge[a + b, c], InputForm]",
+      "(a + b) \u{f3db} c",
+      &[],
+    );
+  }
+
+  #[test]
+  fn array_mesh_invalid_and_empty() {
+    check(
+      "ArrayMesh[{1, {2}}]",
+      "ArrayMesh[{1, {2}}]",
+      &[
+        "ArrayMesh::inv: The argument {1, {2}} in ArrayMesh[{1, {2}}] is not a valid array.",
+      ],
+    );
+    check("ArrayMesh[{{0, 0}, {0, 0}}]", "EmptyRegion[2]", &[]);
+  }
+
+  #[test]
+  fn do_infinite_bounds() {
+    check(
+      "Do[x, {x, -Infinity, 0}]",
+      "Do[x, {x, -Infinity, 0}]",
+      &[
+        "Do::iterb: Iterator {x, -Infinity, 0} does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "Do[x, {x, Infinity, 0}]",
+      "Do[x, {x, Infinity, 0}]",
+      &[
+        "Do::iterb: Iterator {x, Infinity, 0} does not have appropriate bounds.",
+      ],
+    );
+  }
+
+  #[test]
+  fn parallel_loops_fall_back_on_bad_iterators() {
+    check(
+      "ParallelDo[x, {x, a, b}]",
+      "Do[x, {x, a, b}]",
+      &[
+        "ParallelDo::iterb: Iterator {x, a, b} does not have appropriate bounds.",
+        "ParallelDo::nopar1: ParallelDo[x, {x, a, b}] cannot be parallelized; proceeding with sequential evaluation.",
+        "Do::iterb: Iterator {x, a, b} does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "ParallelTable[x, {x, 0, Infinity}]",
+      "Table[x, {x, 0, Infinity}]",
+      &[
+        "ParallelTable::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "ParallelTable::nopar1: ParallelTable[x, {x, 0, Infinity}] cannot be parallelized; proceeding with sequential evaluation.",
+        "Table::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "ParallelTable[x, {I}]",
+      "Table[x, {I}]",
+      &[
+        "ParallelTable::nopar1: ParallelTable[x, {I}] cannot be parallelized; proceeding with sequential evaluation.",
+        "Table::iterb: Iterator {I} does not have appropriate bounds.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_optimum_start_values() {
+    check(
+      "FindMinimum[x^2, {x, 1, a}]",
+      "FindMinimum[x^2, {x, 1, a}]",
+      &[
+        "FindMinimum::srect: Value a in search specification {x, 1, a} is not a number or array of numbers.",
+        "FindMinimum::srect: Value a in search specification {x, 1, a} is not a number or array of numbers.",
+        "FindMinimum::srect: Value a in search specification {x, 1, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindMinimum::srect will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMaximum[-x^2, {x, -Infinity, 0}]",
+      "FindMaximum[-x^2, {x, -Infinity, 0}]",
+      &[
+        "FindMaximum::srect: Value -Infinity in search specification {x, -Infinity, 0} is not a number or array of numbers.",
+        "FindMaximum::srect: Value -Infinity in search specification {x, -Infinity, 0} is not a number or array of numbers.",
+        "FindMaximum::srect: Value -Infinity in search specification {x, -Infinity, 0} is not a number or array of numbers.",
+        "General::stop: Further output of FindMaximum::srect will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMinimum[x^2, {{x, -Infinity}}]",
+      "FindMinimum[x^2, {{x, -Infinity}}]",
+      &[
+        "FindMinimum::srect: Value -Infinity in search specification {x, -Infinity} is not a number or array of numbers.",
+        "FindMinimum::srect: Value -Infinity in search specification {x, -Infinity} is not a number or array of numbers.",
+        "FindMinimum::srect: Value -Infinity in search specification {x, -Infinity} is not a number or array of numbers.",
+        "General::stop: Further output of FindMinimum::srect will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMinimum[x^2, {x, 1 + I}]",
+      "FindMinimum[x^2, {x, 1 + I}]",
+      &[
+        "FindMinimum::fmns: Starting value {1. + 1. I} contains numbers that are not real.",
+        "FindMinimum::fmns: Starting value {1. + 1. I} contains numbers that are not real.",
+        "FindMinimum::fmns: Starting value {1. + 1. I} contains numbers that are not real.",
+        "General::stop: Further output of FindMinimum::fmns will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindRoot[x, {x, a}]",
+      "FindRoot[x, {x, a}]",
+      &[
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ],
+    );
+    check("FindMinimum[x^2, {x, a}]", "{0., {x -> 0., a -> 1.}}", &[]);
+  }
+
+  #[test]
+  fn discrete_plot_bad_iterators() {
+    check(
+      "DiscretePlot[x, {x, 0, Infinity}]",
+      "DiscretePlot[x, {x, 0, Infinity}]",
+      &[
+        "DiscretePlot::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, Infinity} does not have appropriate bounds.",
+        "General::stop: Further output of DiscretePlot::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "DiscretePlot[x, {x, 3, 0}]",
+      "DiscretePlot[x, {x, 3, 0}]",
+      &[
+        "DiscretePlot::eitr: The iterator {x, 3, 0} should correspond to a nonempty set of numbers.",
+        "DiscretePlot::eitr: The iterator {x, 3, 0} should correspond to a nonempty set of numbers.",
+        "DiscretePlot::eitr: The iterator {x, 3, 0} should correspond to a nonempty set of numbers.",
+        "General::stop: Further output of DiscretePlot::eitr will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "DiscretePlot[x, {x, 0, 3, 0}]",
+      "DiscretePlot[x, {x, 0, 3, 0}]",
+      &[
+        "DiscretePlot::iterb: Iterator {x, 0, 3, 0} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, 3, 0} does not have appropriate bounds.",
+        "DiscretePlot::iterb: Iterator {x, 0, 3, 0} does not have appropriate bounds.",
+        "General::stop: Further output of DiscretePlot::iterb will be suppressed during this calculation.",
+      ],
+    );
+    check("Head[DiscretePlot[x, {x, 3, 0, -1}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn log_plot_reversed_range() {
+    check("Head[LogLogPlot[x, {x, 1, 0}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn slice_plots_variable_specification() {
+    check(
+      "SliceContourPlot3D[1, 2, 3, 4, 5]",
+      "SliceContourPlot3D[1, 2, 3, 4, 5]",
+      &[
+        "SliceContourPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+      ],
+    );
+    check(
+      "SliceDensityPlot3D[x, \"XStackedPlanes\", {1, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "SliceDensityPlot3D[x, XStackedPlanes, {1, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      &[
+        "SliceDensityPlot3D::itraw: Raw object 1 cannot be used as an iterator.",
+      ],
+    );
+    check(
+      "SliceDensityPlot3D[x, \"XStackedPlanes\", {x, 0, 1}, {y, 0, 1}, {z, 0, a}]",
+      "SliceDensityPlot3D[x, XStackedPlanes, {x, 0, 1}, {y, 0, 1}, {z, 0, a}]",
+      &[
+        "SliceDensityPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+        "SliceDensityPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+        "SliceDensityPlot3D::invlvar: A sequence of variables of the form {x, xmin, xmax} or vars ∈ region is expected beyond position 2.",
+        "General::stop: Further output of SliceDensityPlot3D::invlvar will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "SliceContourPlot3D[x]",
+      "SliceContourPlot3D[x]",
+      &[
+        "SliceContourPlot3D::argbu: SliceContourPlot3D called with 1 argument; between 2 and 5 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn complex_plot_argument_counts() {
+    check(
+      "ComplexContourPlot[z, {z, 0, 1 + I}, {y, 0, 1}]",
+      "ComplexContourPlot[z, {z, 0, 1 + I}, {y, 0, 1}]",
+      &[
+        "ComplexContourPlot::nonopt: Options expected (instead of {y, 0, 1}) beyond position 2 in ComplexContourPlot[z, {z, 0, 1 + I}, {y, 0, 1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "ComplexListPlot[{1}, 3]",
+      "ComplexListPlot[{1}, 3]",
+      &[
+        "ComplexListPlot::nonopt: Options expected (instead of 3) beyond position 1 in ComplexListPlot[{1}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "ComplexRegionPlot[z > 0, {z, 0, 1 + I}, 3]",
+      "ComplexRegionPlot[z > 0, {z, 0, 1 + I}, 3]",
+      &[
+        "ComplexRegionPlot::nonopt: Options expected (instead of 3) beyond position 2 in ComplexRegionPlot[z > 0, {z, 0, 1 + I}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn plot_variable_that_is_a_number() {
+    check(
+      "RegionPlot[x > 0, {x, 0, 1}, {2.5, 0, 1}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: 2.5 cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+    check(
+      "LogPlot[f, {1, 2, 3}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: 1 cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+    check(
+      "PolarPlot[f, {\"a\", 2, 3}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: a cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+    check("ParametricPlot3D[{t, t, t}, {\"a\", 0, 1}]", "$Failed", &[]);
+    check(
+      "ParametricPlot[{x, y}, {x, 0, 1}, {\"s\", 0, 1}]",
+      "$Failed",
+      &[
+        "StringForm::sfr: Item 2 requested in \"`1` cannot be interpreted. The operator `2` requires a subscript with a variable specification.\" out of range; 1 items available.",
+        "Internal`LocalizedBlock::novar: s cannot be interpreted. The operator `2` requires a subscript with a variable specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn cantor_mesh_arguments_and_3d() {
+    check(
+      "CantorMesh[-1]",
+      "CantorMesh[-1]",
+      &[
+        "CantorMesh::intnm: Non-negative machine-sized integer expected at position 1 in CantorMesh[-1].",
+      ],
+    );
+    check(
+      "CantorMesh[2, 4]",
+      "CantorMesh[2, 4]",
+      &[
+        "CantorMesh::intp: Dimension 1, 2 or 3 expected at position 2 in CantorMesh[2, 4].",
+      ],
+    );
+    // The 3D mesh is the grid of interval ends and one hexahedron per
+    // cell, in Wolfram's order.
+    check(
+      "StringTake[ToString[CantorMesh[1, 3], InputForm], -120]",
+      "4, 50, 54, 38}, {35, 51, 55, 39, 36, 52, 56, 40}, {41, 57, 61, 45, 42, 58, 62, 46}, {43, 59, 63, 47, 44, 60, 64, 48}}]}]",
+      &[],
+    );
+    check(
+      "StringTake[ToString[CantorMesh[1, 3], InputForm], 46]",
+      "MeshRegion[{{0., 0., 0.}, {0., 0., 0.333333333",
+      &[],
+    );
+  }
+
+  #[test]
+  fn multicolumn_huge_count() {
+    check(
+      "Multicolumn[{1, 2, 3}, 10^20]",
+      "Multicolumn[{1, 2, 3}, 100000000000000000000]",
+      &[],
+    );
+  }
 }

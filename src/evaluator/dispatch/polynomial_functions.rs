@@ -80,7 +80,16 @@ fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
 ///
 /// A specification without variables (`FindRoot[f, {x0}]`) applies `f` as a
 /// function; when `f` is no function, FindRoot gives `::nlnum1`.
-fn find_search_spec_message(name: &str, args: &[Expr]) -> Option<String> {
+/// The message for an invalid search specification, and through `repeats`
+/// how often Wolfram reports it: a start that is no number, once per attempt
+/// (four times, the last as General::stop) when the specification names a
+/// variable.
+fn find_search_spec_message(
+  name: &str,
+  args: &[Expr],
+  repeats: &mut usize,
+) -> Option<String> {
+  *repeats = 1;
   let root = name == "FindRoot";
   let (positional, _) = split_trailing_options(args);
   // A rule in second place is the search specification, not an option.
@@ -107,10 +116,12 @@ fn find_search_spec_message(name: &str, args: &[Expr]) -> Option<String> {
     )
   };
   let is_var = |e: &Expr| match e {
-    Expr::Identifier(s) => !matches!(
-      s.as_str(),
-      "Infinity" | "ComplexInfinity" | "Indeterminate" | "True" | "False"
-    ),
+    Expr::Identifier(s) => {
+      !matches!(
+        s.as_str(),
+        "Infinity" | "ComplexInfinity" | "Indeterminate" | "True" | "False"
+      ) && !crate::functions::predicate_ast::is_numeric_q(e)
+    }
     Expr::FunctionCall { name, .. }
       if matches!(
         name.as_str(),
@@ -251,12 +262,33 @@ fn find_search_spec_message(name: &str, args: &[Expr]) -> Option<String> {
   // `::srect`: a starting value that is no number. A specification whose
   // first element is no variable has none (`{x0, x1}`); FindRoot also reads
   // `{e}` that way.
-  if let [Expr::List(items)] = specs
-    && !items.is_empty()
-    && !items.iter().any(|i| matches!(i, Expr::List(_)))
-  {
+  // A spec list `{{x, x0}, {y, y0}}` holds one specification per variable.
+  let spec_lists: Vec<&[Expr]> = match specs {
+    [Expr::List(items)]
+      if !items.is_empty()
+        && !items.iter().any(|i| matches!(i, Expr::List(_))) =>
+    {
+      vec![&items[..]]
+    }
+    [Expr::List(items)] if items.iter().all(|i| matches!(i, Expr::List(_))) => {
+      items
+        .iter()
+        .filter_map(|i| match i {
+          Expr::List(inner)
+            if !inner.is_empty()
+              && !inner.iter().any(|e| matches!(e, Expr::List(_))) =>
+          {
+            Some(&inner[..])
+          }
+          _ => None,
+        })
+        .collect()
+    }
+    _ => Vec::new(),
+  };
+  for items in spec_lists {
     let no_variable = !is_var(&items[0]) || (root && items.len() == 1);
-    let starts = if no_variable { &items[..] } else { &items[1..] };
+    let starts = if no_variable { items } else { &items[1..] };
     // FindRoot holds its arguments, so a starting value may still be a
     // computation (`N[x0]`).
     let numeric = |e: &Expr| {
@@ -264,13 +296,51 @@ fn find_search_spec_message(name: &str, args: &[Expr]) -> Option<String> {
         || crate::evaluator::evaluate_expr_to_expr(e)
           .is_ok_and(|v| crate::functions::predicate_ast::is_numeric_q(&v))
     };
-    let checked = no_variable || root;
+    // `{x, y}` names two variables for the optimizers; a start that is no
+    // variable (`{x, -Infinity}`), or any value of a longer spec, is
+    // checked.
+    let checked = no_variable
+      || root
+      || items.len() >= 3
+      || (items.len() == 2
+        && !is_var(&items[1])
+        // (Any non-numeric symbol counts, `Infinity` included.)
+        && !(matches!(items[1], Expr::Identifier(_))
+          && !crate::functions::predicate_ast::is_numeric_q(&items[1])));
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
+      *repeats = if no_variable { 1 } else { 4 };
       return Some(format!(
         "{name}::srect: Value {} in search specification {} is not a number or array of numbers.",
         show(bad),
-        show(&specs[0])
+        show(&Expr::List(items.to_vec().into()))
       ));
+    }
+    // The optimizers start from real numbers only (`::fmns`).
+    if checked && !root {
+      let values: Vec<Expr> = starts
+        .iter()
+        .map(|v| {
+          crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+            name: "N".to_string(),
+            args: vec![v.clone()].into(),
+          })
+          .unwrap_or_else(|_| v.clone())
+        })
+        .collect();
+      let complex = values.iter().any(|v| {
+        crate::functions::math_ast::try_extract_complex_float(v)
+          .is_some_and(|(_, im)| im != 0.0)
+      });
+      if complex {
+        let values = Expr::List(values.into());
+        *repeats = 4;
+        use crate::syntax::MessagePiece;
+        return Some(crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::fmns: Starting value ")),
+          MessagePiece::Expr(&values),
+          MessagePiece::Text(" contains numbers that are not real.".into()),
+        ]));
+      }
     }
   }
   // Without variables the first argument is applied to the starting
@@ -477,6 +547,8 @@ pub fn dispatch_polynomial_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let args = &*strip_default_domain(name, args);
+  // How often a search-specification message is reported.
+  let mut repeats = 1;
   match name {
     "HornerForm" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::horner_form_ast(args));
@@ -1073,9 +1145,12 @@ pub fn dispatch_polynomial_functions(
     "FindRoot" | "FindMinimum" | "FindMaximum" | "FindMinValue"
     | "FindMaxValue" | "FindArgMin" | "FindArgMax"
       if args.len() >= 2
-        && let Some(message) = find_search_spec_message(name, args) =>
+        && let Some(message) =
+          find_search_spec_message(name, args, &mut repeats) =>
     {
-      crate::emit_message(&message);
+      for _ in 0..repeats {
+        crate::emit_message(&message);
+      }
       return Some(Ok(unevaluated(name, args)));
     }
     "FindRoot" | "FindMinimum" | "FindMinValue" | "FindArgMin"

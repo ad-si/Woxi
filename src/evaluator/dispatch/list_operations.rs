@@ -3096,8 +3096,32 @@ pub fn dispatch_list_operations(
         // Like Wolfram, the message quotes the iterator with its bounds
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
+        let twice = list_helpers_ast::iterator_reported_twice(&iters[idx]);
+        // ParallelTable falls back to Table, which reports the iterator:
+        // a symbolic bound once for each, a non-real number by Table alone
+        // (and only once).
+        if name == "ParallelTable" {
+          let infinite = match &iters[idx] {
+            Expr::List(items) => items.iter().skip(1).any(|b| {
+              crate::functions::math_ast::try_eval_to_f64_with_infinity(b)
+                .is_some_and(f64::is_infinite)
+            }),
+            _ => false,
+          };
+          if !twice || infinite {
+            crate::emit_message(&msg);
+          }
+          emit_nopar1(name, name, args);
+          if !twice {
+            return Some(evaluate_function_call_ast("Table", args));
+          }
+          crate::emit_message(&msg.replacen("ParallelTable::", "Table::", 1));
+          let mut kept = vec![args[0].clone(), evaluated[0].clone()];
+          kept.extend(args[2..].iter().cloned());
+          return Some(Ok(unevaluated("Table", &kept)));
+        }
         crate::emit_message(&msg);
-        if list_helpers_ast::iterator_reported_twice(&iters[idx]) {
+        if twice {
           crate::emit_message(&msg);
         }
         // The outermost iterator comes back evaluated, the inner ones as
@@ -6519,6 +6543,12 @@ pub fn dispatch_list_operations(
         let iters = list_helpers_ast::table_preevaluate_iterators(&args[1..]);
         if list_helpers_ast::table_iterators_invalid(name, &iters).is_some() {
           crate::emit_message(&msg);
+          // A parallel loop that cannot run falls back to the serial one,
+          // which reports the iterator again.
+          if name == "ParallelDo" {
+            emit_nopar1(name, name, args);
+            return Some(evaluate_function_call_ast("Do", args));
+          }
           return Some(Ok(unevaluated(name, args)));
         }
         let mut lowered = vec![args[0].clone()];

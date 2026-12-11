@@ -16,6 +16,14 @@ recorded so they are not investigated twice.
 
 ## Output form, ordering and rendering
 
+### `Multicolumn` with a count beyond the machine integers
+
+`Multicolumn[{1, 2, 3}, 10^20]` fails inside wolframscript's own layout code:
+`PadRight::normal`, `PadRight::ilsm` and `Partition::ilsmp` messages, and a
+`Grid[Transpose[PadRight[…]], …]` or `Grid[Transpose[Partition[…]], …]` whose
+form depends on which count is too large. Woxi leaves the call unevaluated
+without a message.
+
 ### StandardForm boxes of `Piecewise` are its plain call
 
 `ToBoxes[Piecewise[{{a, b}, {c, d}}, 0]]` is
@@ -2608,6 +2616,25 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 ## Algebra and calculus
 
+### `Sum` of the summation variable over symbolic bounds: form
+
+```sh
+wolframscript -code 'Sum[x, {x, a, b}]'   # -1/2*((-1 + a - b)*(a + b))
+woxi eval 'Sum[x, {x, a, b}]'             # ((1 - a + b)*(a + b))/2
+```
+
+The two are equal; wolframscript keeps the sign on a factor that begins
+with `-1` and pulls `-1/2` in front.
+
+### `Interpolation` of ragged data
+
+`Interpolation[{{1, 2}, {3}}]` and `Interpolation[{{1, 2}, {2, 3}, {3}}]`
+read the data as values at 1, 2, … (lists of different lengths included),
+reduce the order with `Interpolation::inhr` and return an
+`InterpolatingFunction`. `Interpolation[{{1, 2}, {2, {}}}]` does the same with
+`{}` as a value. Woxi stops with a hard error ("invalid data point format",
+"cannot convert {} to a numeric value").
+
 ### Symbolic values in an interpolation of order 2 or more: form
 
 `Interpolation[{1, x, 3}][1.5]` is `0. + 0.75*x` in Woxi, the value of the
@@ -4757,6 +4784,42 @@ a `UniformDistribution[{0, 2}]` component gives the PDF piece
 
 ## Linear algebra
 
+### `TensorWedge` of vectors is a `SymmetrizedArray` in wolframscript
+
+`TensorWedge[{1, 2}, {3, 4}]` is a `SymmetrizedArray` in wolframscript (its
+structured data: dimensions `{2, 2}`, the single entry `{1, 2} -> -2` and
+`Antisymmetric[{1, 2}]`), shown as such. Woxi returns the
+dense antisymmetric matrix `{{0, -2}, {2, 0}}`, which is what `Normal` of the
+wolframscript result gives.
+
+### `FindIntegerNullVector` and `RootApproximant` of large machine numbers
+
+```sh
+wolframscript -code 'FindIntegerNullVector[{1., 2.5, 1.*^19}]'
+# {-1379310344827586048, -3448275862068965568, 1}
+woxi eval 'FindIntegerNullVector[{1., 2.5, 1.*^19}]'   # {5, -2, 0}
+wolframscript -code 'RootApproximant[1.*^15 + 0.5]'
+# (2000000000000001 + Sqrt[4000000000000002400000000000001])/4
+woxi eval 'RootApproximant[1.*^15 + 0.5]'   # 2000000000000001/2
+```
+
+Both of Woxi's answers are exact (`5 - 2*2.5 == 0`, and `1.*^15 + 0.5` is
+`2000000000000001/2`). wolframscript's lattice reduction weighs the entries
+differently and finds other relations.
+
+Woxi's lattice holds 128-bit integers, so it scales values far apart less
+and misses a relation among the small ones: `FindIntegerNullVector[{1, 2,
+10^30}]` is `{2, -1, 0}` in wolframscript and `FindIntegerNullVector::rnfu`
+in Woxi. (Integers with a common factor are divided by it first, so
+`{3 10^35, 10^35}` gives `{1, -3}` in both.)
+
+### `FindIntegerNullVector`: sign of the relation
+
+Woxi makes the first nonzero coefficient positive. wolframscript returns
+the vector its reduction ends with: `FindIntegerNullVector[{10, 4}]` is
+`{-2, 5}` there and `{2, -5}` in Woxi; `{6, 4}` is `{-2, 3}` there and
+`{2, -3}` in Woxi; `{3, 2}` is `{2, -3}` in both.
+
 ### Machine-real `ReflectionMatrix` last digits
 
 `ReflectionMatrix[{1., 2}]` is `{{0.6000000000000001, -0.7999999999999998},
@@ -5567,6 +5630,12 @@ can never work.
 
 
 ## Lists, associations and structured objects
+
+### `BinCounts` with more bins than fit in memory
+
+`BinCounts[{1, 2}, {0, 10, 10^-10}]` asks for 10^11 bins. wolframscript
+allocates them; Woxi reports `General::nomem` and `Throw::sysexc` before
+allocating, as it does for other allocations too large for the machine.
 
 ### `AssociationThread` of a key with no values
 
@@ -6562,14 +6631,6 @@ instruction number has no counterpart in Woxi.
 
 ## Graphics and plotting
 
-### A plot variable that is a number
-
-`LogPlot`, `LogLinearPlot`, `LogLogPlot` and `PolarPlot` with a number as
-the variable (`LogPlot[f, {1, 2, 3}]`) print wolframscript's internal
-`StringForm::sfr` and ``Internal`LocalizedBlock::novar`` messages before
-returning `$Failed`; Woxi returns `$Failed` silently, as `Plot` and
-`ParametricPlot` do in both.
-
 ### `Attributes[GraphicsComplex]` (unverified)
 
 Woxi gives `GraphicsComplex` `NHoldRest`, so `N` leaves the primitives'
@@ -6581,19 +6642,24 @@ Woxi renders its own SVG; `wolframscript` prints `-Graphics-` and exports
 cairo-rendered SVG, so pixel or markup equality is never the goal. What follows
 is where the *drawn* result differs.
 
-### Plot ranges whose variable is no symbol
+### `SphericalPlot3D` with a range whose variable is no symbol
 
-Where a range of a plot has a number in place of its variable
-(`SphericalPlot3D[1, 5, 6]`, `Plot3D[x, {1, 0, 1}, {y, 0, 1}]`,
-`VectorPlot[{x, y}, {1, 0, 1}, {y, 0, 1}]`, `PolarPlot[f, {1, 2, 3}]`),
-wolframscript fails inside its own code: `StringForm::sfr`, then
-the message `` Internal`LocalizedBlock::novar ``, and for `SphericalPlot3D`
-a run of `Show::gcomb` messages around `$Failed` and symbols of the
-internal context `` Graphics`SphericalPlot3DDump` ``. Woxi reports
-`head::pllim` (`SphericalPlot3D`) or a hard error and leaves the call
-unevaluated. `RegionPlot3D` with a fourth argument that is no range
-returns the internal `` System`SampledPlotsDump`iRegionPlot3D[…] ``;
-Woxi gives a hard error.
+Woxi reports a number or a string in place of a range's variable the way
+wolframscript reports it for the other plots that localize their variables
+(`StringForm::sfr`, `` Internal`LocalizedBlock::novar ``, then `$Failed`).
+For `SphericalPlot3D` wolframscript then goes on: `Show::gtype`,
+`Options::optnf`, `General::prng`, `Set::shape` and `Show::gcomb` messages,
+and a result of `Show[Show[$Failed, …], -Graphics3D-, …]` that holds symbols
+of the internal context `` Graphics`SphericalPlot3DDump` ``. Woxi stops at
+`$Failed`. With a range that is no list at all (`SphericalPlot3D[1, 5, 6]`)
+Woxi reports `SphericalPlot3D::pllim` and wolframscript the same cascade.
+
+### `LogLogPlot` over a range with no positive value: internal variable
+
+`LogLogPlot[x, {x, -1, 0}]` reports `plln` for the internal iterator the plot
+samples in, whose variable is a fresh symbol `pvar$N` of the private
+charting context. Woxi reports it the same way, but the number `N` differs
+from wolframscript's.
 
 ### Products inside picture-label scripts keep an explicit `*`
 
@@ -8683,6 +8749,21 @@ chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
 
 ## Geometry and regions
+
+### Mesh regions of three-dimensional cells
+
+`CantorMesh[n, 3]` builds the same `MeshRegion[…, {Hexahedron[…]}]` as
+wolframscript, but Woxi's mesh functions (`MeshCells`, `Volume`,
+`RegionMeasure`, …) read only meshes of points, lines and polygons and leave
+one of hexahedra unevaluated.
+
+### `CantorMesh` with a step beyond the machine integers
+
+`CantorMesh[10^20]` fails inside wolframscript's own code (`Nest::intnm`,
+then `MeshRegion::bdcoord` about an unevaluated `Nest[…]` of symbols
+of its internal mesh constructor context). Woxi reports
+`CantorMesh::intnm`, as wolframscript does for `CantorMesh[1.*^300]`, and
+leaves the call unevaluated.
 
 ### `MeshRegion` keeps its input cells; Wolfram canonicalizes them
 

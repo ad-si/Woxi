@@ -16073,11 +16073,15 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .unwrap_or_else(|_| value.clone());
           let spec_shown = crate::evaluator::evaluate_expr_to_expr(spec)
             .unwrap_or_else(|_| spec.clone());
-          crate::emit_message(&format!(
-            "FindRoot::srect: Value {} in search specification {} is not a number or array of numbers.",
-            expr_to_string(&shown),
-            expr_to_string(&spec_shown)
-          ));
+          // Reported on every attempt: four times, the last as
+          // General::stop.
+          for _ in 0..4 {
+            crate::emit_message(&format!(
+              "FindRoot::srect: Value {} in search specification {} is not a number or array of numbers.",
+              expr_to_string(&shown),
+              expr_to_string(&spec_shown)
+            ));
+          }
           return Ok(unevaluated("FindRoot", args));
         }
       }

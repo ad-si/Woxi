@@ -12261,6 +12261,22 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           .collect();
         return parts.join(" \u{F3DA} ");
       }
+      // TensorWedge[a, b, ...] displays with U+F3DB and binds looser than
+      // TensorProduct: (a ⊗ b) ⋀ c, but a ⋀ b ⊗ c.
+      if name == "TensorWedge" && args.len() >= 2 {
+        let parts: Vec<String> = args
+          .iter()
+          .map(|a| {
+            let s = fmt(a);
+            if tensor_wedge_operand_needs_parens(a) {
+              format!("({s})")
+            } else {
+              s
+            }
+          })
+          .collect();
+        return parts.join(" \u{F3DB} ");
+      }
       if name == "PermutationProduct" && args.len() >= 2 {
         return permutation_product_text(args, &fmt);
       }
@@ -16667,6 +16683,22 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         })
         .collect::<Vec<_>>()
         .join(" \u{F3DA} ")
+    }
+    Expr::FunctionCall { name, args }
+      if name == "TensorWedge" && args.len() >= 2 =>
+    {
+      args
+        .iter()
+        .map(|a| {
+          let s = expr_to_input_form(a);
+          if tensor_wedge_operand_needs_parens(a) {
+            format!("({s})")
+          } else {
+            s
+          }
+        })
+        .collect::<Vec<_>>()
+        .join(" \u{F3DB} ")
     }
     // PermutationProduct[a, b, …] prints infix with U+F3DE in every form,
     // FullForm included, as wolframscript does.
@@ -22808,4 +22840,12 @@ pub(crate) fn negated_integer(n: impl std::borrow::Borrow<i128>) -> Expr {
     Some(m) => Expr::Integer(m),
     None => Expr::BigInteger(-num_bigint::BigInt::from(n)),
   }
+}
+
+/// Whether an operand of an infix `TensorWedge` is parenthesized: whatever a
+/// `TensorProduct` operand would be, and a product itself.
+fn tensor_wedge_operand_needs_parens(a: &Expr) -> bool {
+  ring_operand_needs_parens(a)
+    || matches!(a, Expr::FunctionCall { name, args }
+      if args.len() >= 2 && name == "TensorProduct")
 }

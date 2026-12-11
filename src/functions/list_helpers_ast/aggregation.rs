@@ -1617,7 +1617,18 @@ fn dimension_bins(
   }
   // Only whole bins that fit within [min, max] are produced — a trailing
   // partial range (e.g. {0, 10, 3} leaves [9, 10]) is dropped.
-  let n = ((max_val - min_val) / dx + 1e-9).floor().max(0.0) as usize;
+  let n = ((max_val - min_val) / dx + 1e-9).floor().max(0.0);
+  // More bins than a machine integer counts leaves the call unevaluated
+  // (`BinCounts[{1, 10^20}]`); fewer that cannot fit in memory fail like
+  // any other allocation.
+  if !(n < i64::MAX as f64) {
+    return None;
+  }
+  crate::evaluator::reserve_memory(
+    (n * std::mem::size_of::<Vec<Expr>>() as f64) as u128,
+  )
+  .ok()?;
+  let n = n as usize;
   Some(DimBins::Uniform { lo: min_val, dx, n })
 }
 
@@ -2222,7 +2233,9 @@ fn zero_range_bins(values: &[f64], n: usize) -> NBinEdges {
 /// turns the edges into machine Reals; otherwise the edges stay exact
 /// integers/rationals. `values` must be in the original data order.
 pub(crate) fn wl_user_binning_n(values: &[f64], n: i128) -> Option<NBinEdges> {
-  if values.is_empty() || !(1..=1_000_000).contains(&n) {
+  // A huge n only shrinks the raw width below the granularity, which
+  // then sets the bins.
+  if values.is_empty() || n < 1 {
     return None;
   }
   let nn = n as usize;

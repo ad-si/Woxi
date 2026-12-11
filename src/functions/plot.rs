@@ -15423,12 +15423,15 @@ pub(crate) fn histogram_bin_edges(
     ) {
       return bins.f64s;
     }
+    // (Bounded: a count beyond any drawable number of bars would only
+    // exhaust memory.)
+    let c = (*c).min(1_000_000);
     let bin_width = if (d_max - d_min).abs() < f64::EPSILON {
       1.0
     } else {
-      (d_max - d_min) / *c as f64
+      (d_max - d_min) / c as f64
     };
-    return (0..=*c).map(|i| d_min + i as f64 * bin_width).collect();
+    return (0..=c).map(|i| d_min + i as f64 * bin_width).collect();
   }
   if all_values.is_empty() {
     return vec![0.0, 1.0];
@@ -21510,6 +21513,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A logarithmic axis over a range from zero or below starts just above
   // zero, as wolframscript's sampling does (`{x, 0, 1}` from 1/1024).
+  // (A reversed range `{x, 1, 0}` is the same range.)
+  let (x_min, x_max) = match &scaling.0 {
+    Some(sx) if sx.is_log() && x_min > x_max => (x_max, x_min),
+    _ => (x_min, x_max),
+  };
   let x_min = match &scaling.0 {
     Some(sx) if sx.is_log() && x_min <= 0.0 && x_max > 0.0 => x_max / 1024.0,
     _ => x_min,
