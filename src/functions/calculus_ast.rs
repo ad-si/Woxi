@@ -21619,6 +21619,15 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return series_ast(&inner);
   }
 
+  // A nested composition of exponentials and reciprocals with machine
+  // coefficients about 0: machine power-series arithmetic.
+  if order >= 0
+    && matches!(&x0, Expr::Integer(0))
+    && let Some(series) = machine_composition_series(&args[0], &var_name, order)
+  {
+    return Ok(series);
+  }
+
   // A rational function about 0 with numeric coefficients: divide the
   // power series of numerator and denominator. Repeated differentiation
   // swells exponentially with the order (a Molien series to x^20).
@@ -30551,6 +30560,233 @@ pub fn asymptotic_comparison_ast(
     _ => Verdict::Unknown,
   };
   Ok(verdict.into_expr().unwrap_or_else(original))
+}
+
+/// How deeply `expr` nests transcendental or reciprocal maps of `var`: an
+/// `Exp`, a power with `var` in its exponent, or a non-polynomial power of a
+/// base in `var` counts one level on top of its argument's depth.
+fn series_composition_depth(expr: &Expr, var: &str) -> usize {
+  if is_constant_wrt(expr, var) {
+    return 0;
+  }
+  if let Some((base, exponent)) = power_parts(expr) {
+    let base_depth = series_composition_depth(base, var);
+    return if !is_constant_wrt(exponent, var) {
+      1 + series_composition_depth(exponent, var).max(base_depth)
+    } else if matches!(exponent, Expr::Integer(k) if *k >= 0) {
+      base_depth
+    } else {
+      1 + base_depth
+    };
+  }
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Exp" && args.len() == 1 => {
+      1 + series_composition_depth(&args[0], var)
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Divide,
+      left,
+      right,
+    } => series_composition_depth(left, var)
+      .max(1 + series_composition_depth(right, var)),
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .map(|c| series_composition_depth(c, var))
+      .max()
+      .unwrap_or(0),
+  }
+}
+
+/// The base and exponent of a power, in either of its two forms.
+fn power_parts(expr: &Expr) -> Option<(&Expr, &Expr)> {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      Some((&args[0], &args[1]))
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } => Some((left, right)),
+    _ => None,
+  }
+}
+
+/// True when some number in `expr` is a machine real.
+fn mentions_machine_real(expr: &Expr) -> bool {
+  match expr {
+    Expr::Real(_) => true,
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(mentions_machine_real),
+  }
+}
+
+/// The Taylor coefficients of `expr` about `var == 0` through `var^order`,
+/// computed with machine power-series arithmetic (sums, products, powers and
+/// exponentials of truncated series). None when `expr` holds anything else,
+/// a symbol besides `var`, or a power that has no Taylor series at 0.
+fn machine_taylor_coeffs(expr: &Expr, var: &str, n: usize) -> Option<Vec<f64>> {
+  fn mul(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let n = a.len();
+    (0..n)
+      .map(|k| (0..=k).map(|j| a[j] * b[k - j]).sum())
+      .collect()
+  }
+  fn exp(s: &[f64]) -> Vec<f64> {
+    let mut g = vec![0.0; s.len()];
+    g[0] = s[0].exp();
+    for k in 1..s.len() {
+      let acc: f64 = (1..=k).map(|j| j as f64 * s[j] * g[k - j]).sum();
+      g[k] = acc / k as f64;
+    }
+    g
+  }
+  // b^alpha for a series b with a nonzero constant term (real powers
+  // need a positive one).
+  fn real_power(b: &[f64], alpha: f64) -> Option<Vec<f64>> {
+    let b0 = b[0];
+    if b0 == 0.0 || (b0 < 0.0 && alpha.fract() != 0.0) {
+      return None;
+    }
+    let mut f = vec![0.0; b.len()];
+    f[0] = b0.powf(alpha);
+    for k in 1..b.len() {
+      let acc: f64 = (1..=k)
+        .map(|j| (alpha * j as f64 - (k - j) as f64) * b[j] * f[k - j])
+        .sum();
+      f[k] = acc / (k as f64 * b0);
+    }
+    Some(f)
+  }
+  let len = n + 1;
+  if is_constant_wrt(expr, var) {
+    let v = crate::functions::math_ast::try_eval_to_f64(expr)?;
+    let mut c = vec![0.0; len];
+    c[0] = v;
+    return Some(c);
+  }
+  let out = if let Some((base, exponent)) = power_parts(expr) {
+    if is_constant_wrt(base, var) {
+      let base = crate::functions::math_ast::try_eval_to_f64(base)?;
+      if base <= 0.0 {
+        return None;
+      }
+      let mut s = machine_taylor_coeffs(exponent, var, n)?;
+      for c in &mut s {
+        *c *= base.ln();
+      }
+      exp(&s)
+    } else if is_constant_wrt(exponent, var) {
+      let b = machine_taylor_coeffs(base, var, n)?;
+      match exponent {
+        Expr::Integer(k) if *k >= 0 => {
+          let mut acc = vec![0.0; len];
+          acc[0] = 1.0;
+          let (mut base, mut k) = (b, *k);
+          while k > 0 {
+            if k & 1 == 1 {
+              acc = mul(&acc, &base);
+            }
+            k >>= 1;
+            if k > 0 {
+              base = mul(&base, &base);
+            }
+          }
+          acc
+        }
+        Expr::Integer(k) => real_power(&b, *k as f64)?,
+        e => real_power(&b, crate::functions::math_ast::try_eval_to_f64(e)?)?,
+      }
+    } else {
+      return None;
+    }
+  } else {
+    match expr {
+      Expr::Identifier(v) if v == var => {
+        let mut c = vec![0.0; len];
+        if len > 1 {
+          c[1] = 1.0;
+        }
+        c
+      }
+      Expr::FunctionCall { name, args } => match (name.as_str(), args.len()) {
+        ("Plus", _) => {
+          let mut acc = vec![0.0; len];
+          for a in args {
+            let s = machine_taylor_coeffs(a, var, n)?;
+            acc.iter_mut().zip(s).for_each(|(x, y)| *x += y);
+          }
+          acc
+        }
+        ("Times", _) => {
+          let mut acc = vec![0.0; len];
+          acc[0] = 1.0;
+          for a in args {
+            acc = mul(&acc, &machine_taylor_coeffs(a, var, n)?);
+          }
+          acc
+        }
+        ("Exp", 1) => exp(&machine_taylor_coeffs(&args[0], var, n)?),
+        _ => return None,
+      },
+      Expr::BinaryOp { op, left, right } => {
+        use crate::syntax::BinaryOperator as B;
+        let a = machine_taylor_coeffs(left, var, n)?;
+        let b = machine_taylor_coeffs(right, var, n)?;
+        match op {
+          B::Plus => a.iter().zip(&b).map(|(x, y)| x + y).collect(),
+          B::Minus => a.iter().zip(&b).map(|(x, y)| x - y).collect(),
+          B::Times => mul(&a, &b),
+          B::Divide => mul(&a, &real_power(&b, -1.0)?),
+          _ => return None,
+        }
+      }
+      Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Minus,
+        operand,
+      } => machine_taylor_coeffs(operand, var, n)?
+        .into_iter()
+        .map(|c| -c)
+        .collect(),
+      _ => return None,
+    }
+  };
+  out.iter().all(|c| c.is_finite()).then_some(out)
+}
+
+/// `Series[f, {var, 0, order}]` for a nested composition of exponentials,
+/// powers and reciprocals with machine-precision coefficients (the iterated
+/// generating function `Exp[a (Exp[a (x - 1)] - 1)]`, say). Repeated
+/// differentiation grows exponentially with the nesting depth and the order;
+/// machine power-series arithmetic takes O(order^2) per operation.
+fn machine_composition_series(
+  f: &Expr,
+  var: &str,
+  order: i128,
+) -> Option<Expr> {
+  if series_composition_depth(f, var) < 2 || !mentions_machine_real(f) {
+    return None;
+  }
+  let n = usize::try_from(order).ok()?;
+  let coeffs = machine_taylor_coeffs(f, var, n)?;
+  Some(call(
+    "SeriesData",
+    vec![
+      id_expr(var),
+      Expr::Integer(0),
+      Expr::List(
+        coeffs
+          .into_iter()
+          .map(Expr::Real)
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      Expr::Integer(0),
+      Expr::Integer(order + 1),
+      Expr::Integer(1),
+    ],
+  ))
 }
 
 /// `Series[f, {var, 0, order}]` for a rational function `f` of `var` with
