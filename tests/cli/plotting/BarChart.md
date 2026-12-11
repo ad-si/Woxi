@@ -44,7 +44,9 @@ Graphics
   `"SolarColors"`, `"TemperatureMap"`, `"ThermometerColors"`,
   `"DarkRainbow"`, `"Aquamarine"`, `"StarryNightColors"`, `"AvocadoColors"`,
   `"SunsetColors"`, `"FruitPunchColors"`, `"CherryTones"`.
-- **`ChartElementFunction`** — custom shape for each bar.
+- **`ChartElementFunction`** — custom shape for each bar; the named
+  `"FadingRectangle"` and `"GlassRectangle"` shade the bars across their
+  thickness, on vertical and horizontal charts alike.
 - **`ChartElements`** — pictures (`Graphics` or `Image`) drawn in place of
   the bars: each copy is as wide as its bar and the copies are stacked from
   the axis up, cut off at the bar's end.
