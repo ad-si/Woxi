@@ -23913,17 +23913,29 @@ fn find_minimum_inner(
     Expr::List(items)
       if !items.is_empty() && matches!(&items[0], Expr::List(_)) =>
     {
-      // Multivariable: {{x, x0}, {y, y0}, ...}
+      // Multivariable: {{x, x0}, {y, y0}, ...}; a bare `y` or `{y}` starts
+      // at 1.
       let mut specs = Vec::new();
       for item in items {
-        if let Expr::List(pair) = item
-          && let Some(spec) = parse_bounded_var_spec(pair)
-        {
-          specs.push(spec?);
-        } else {
-          return Err(InterpreterError::EvaluationError(format!(
-            "{func_name}: variable spec must be {{var, start}}"
-          )));
+        match item {
+          Expr::Identifier(name) => specs.push((name.clone(), 1.0, None)),
+          Expr::List(one) if one.len() == 1 => match &one[0] {
+            Expr::Identifier(name) => specs.push((name.clone(), 1.0, None)),
+            _ => return Ok(unevaluated(func_name, args)),
+          },
+          Expr::List(pair) if pair.len() > 5 => {
+            crate::emit_message(&format!(
+              "{func_name}::fdss: Search specification {} should be a list \
+               with 1 to 5 elements.",
+              crate::syntax::format_expr(item, crate::syntax::ExprForm::Output)
+            ));
+            return Ok(unevaluated(func_name, args));
+          }
+          Expr::List(pair) => match parse_bounded_var_spec(pair) {
+            Some(spec) => specs.push(spec?),
+            None => return Ok(unevaluated(func_name, args)),
+          },
+          _ => return Ok(unevaluated(func_name, args)),
         }
       }
       specs
@@ -23949,18 +23961,11 @@ fn find_minimum_inner(
     Expr::List(items) if (2..=5).contains(&items.len()) => {
       match parse_bounded_var_spec(items) {
         Some(spec) => vec![spec?],
-        None => {
-          return Err(InterpreterError::EvaluationError(format!(
-            "{func_name}: variable spec must be {{var, start}}"
-          )));
-        }
+        None => return Ok(unevaluated(func_name, args)),
       }
     }
-    _ => {
-      return Err(InterpreterError::EvaluationError(format!(
-        "{func_name}: second argument must be {{var, start}} or {{{{x, x0}}, {{y, y0}}}}"
-      )));
-    }
+    // A variable that is no symbol (`f[x]`) is not supported.
+    _ => return Ok(unevaluated(func_name, args)),
   };
 
   let vars: Vec<String> = var_specs.iter().map(|(v, ..)| v.clone()).collect();

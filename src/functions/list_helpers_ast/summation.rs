@@ -11,11 +11,18 @@ const ANGLE_PATH_MACHINE_LENGTH: usize = 100;
 /// AnglePath[{θ1, θ2, ...}] - path with unit steps and cumulative turning angles.
 /// AnglePath[{{r1, θ1}, {r2, θ2}, ...}] - path with specified step lengths.
 pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The count is checked by the arity table; the three-argument form is
+  // not supported yet.
   if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "AnglePath expects 1 or 2 arguments".into(),
-    ));
+    return Ok(unevaluated("AnglePath", args));
   }
+  let invalid_steps = |steps: &Expr| {
+    crate::emit_message(&format!(
+      "AnglePath::steps: Invalid steps specification {}.",
+      crate::syntax::format_expr(steps, crate::syntax::ExprForm::Output)
+    ));
+    Ok(unevaluated("AnglePath", args))
+  };
 
   // AnglePath[{{x0, y0}, θ0}, steps] form: consume initial position and
   // starting angle from the first argument, then treat the second argument
@@ -34,17 +41,13 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     let step_items = match &args[1] {
       Expr::List(items) => items.clone(),
-      _ => {
-        return Ok(unevaluated("AnglePath", args));
-      }
+      other => return invalid_steps(other),
     };
     (Some(pos), Some(theta), step_items.to_vec())
   } else {
     let step_items = match &args[0] {
       Expr::List(items) => items.clone(),
-      _ => {
-        return Ok(unevaluated("AnglePath", args));
-      }
+      other => return invalid_steps(other),
     };
     (None, None, step_items.to_vec())
   };

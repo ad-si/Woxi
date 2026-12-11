@@ -2154,32 +2154,39 @@ fn known_unit_q_recursive(unit: &Expr) -> bool {
 }
 
 pub fn known_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The argument count is checked by the arity table; the undocumented
+  // two-argument form stays unevaluated.
   if args.len() != 1 {
-    return Err(InterpreterError::EvaluationError(
-      "KnownUnitQ expects exactly 1 argument".into(),
-    ));
+    return Ok(unevaluated("KnownUnitQ", args));
   }
   let ok = known_unit_q_recursive(&args[0]);
   Ok(bool_expr(ok))
 }
 
+/// `CompatibleUnitQ[q1, q2, …]` and `CompatibleUnitQ[{q1, q2, …}]`: whether
+/// every quantity or unit, at any depth of nested lists, is compatible with
+/// the first one. A plain expression counts as dimensionless, so no
+/// arguments at all (or one) are trivially compatible.
 pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(
-      "CompatibleUnitQ expects exactly 2 arguments".into(),
-    ));
+  fn collect<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| collect(i, out)),
+      _ => out.push(match is_quantity(e) {
+        Some((_m, u)) => u,
+        None => e,
+      }),
+    }
   }
-  let u1 = if let Some((_m, u)) = is_quantity(&args[0]) {
-    u
-  } else {
-    &args[0]
+  let mut units = Vec::new();
+  args.iter().for_each(|a| collect(a, &mut units));
+  let result = match units.split_first() {
+    Some((first, rest)) if rest.is_empty() => {
+      // A lone unit string must be a known unit.
+      !matches!(first, Expr::String(_)) || units_compatible(first, first)
+    }
+    Some((first, rest)) => rest.iter().all(|u| units_compatible(first, u)),
+    None => true,
   };
-  let u2 = if let Some((_m, u)) = is_quantity(&args[1]) {
-    u
-  } else {
-    &args[1]
-  };
-  let result = units_compatible(u1, u2);
   Ok(bool_expr(result))
 }
 
