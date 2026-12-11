@@ -4245,13 +4245,18 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
       }
       let mut probe = vec![v.clone()];
       probe.extend(args[1..].iter().cloned());
-      match &option_number_form_box(name, &probe)? {
-        Expr::FunctionCall {
-          name: tag,
-          args: inner,
-        } if tag == "TagBox" && !inner.is_empty() => Some(inner[0].clone()),
-        _ => None,
+      if let Some(boxed) = option_number_form_box(name, &probe) {
+        return Some(strip_number_display_tag(boxed));
       }
+      // An entry that is no plain number (a complex number, a symbol, a
+      // sum, …) has its numbers set in the form, as on its own; a string
+      // is shown as it is.
+      if let Expr::String(_) = v
+        && parts_for(&Expr::Real(1.5)).is_some()
+      {
+        return Some(expr_to_box_form(v));
+      }
+      symbolic_number_display_box(name, &probe).map(strip_number_display_tag)
     };
     let inner_boxes = number_display_list_boxes(items, &elem_box)?;
     return Some(wrap_list_number_display_box(inner_boxes, name, &args[1..]));
@@ -4436,6 +4441,19 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       number_display_tag(name, &args[1..]),
     ],
   ))
+}
+
+/// The display boxes of a number-display form without the outer
+/// `TagBox[…, head]`, so they can sit inside a larger row or grid.
+fn strip_number_display_tag(boxed: Expr) -> Expr {
+  match boxed {
+    Expr::FunctionCall { ref name, ref args }
+      if name == "TagBox" && !args.is_empty() =>
+    {
+      args[0].clone()
+    }
+    other => other,
+  }
 }
 
 /// Per-element display boxes of a (possibly nested) list argument: a nested
@@ -8834,17 +8852,10 @@ fn tf_number_display_matrix(name: &str, args: &[Expr]) -> Option<Expr> {
   let cell_box = |value: &Expr| -> Option<Expr> {
     let mut cell_args = args.to_vec();
     cell_args[0] = value.clone();
-    let boxed = number_display_form_box(name, &cell_args)?;
-    if let Expr::FunctionCall {
-      name: tag,
-      args: inner,
-    } = &boxed
-      && tag == "TagBox"
-      && !inner.is_empty()
-    {
-      return Some(inner[0].clone());
-    }
-    Some(boxed)
+    // A complex or symbolic entry has its numbers set in the form.
+    let boxed = number_display_form_box(name, &cell_args)
+      .or_else(|| symbolic_number_display_box(name, &cell_args))?;
+    Some(strip_number_display_tag(boxed))
   };
   let grid_rows = rows
     .iter()
