@@ -10395,6 +10395,11 @@ fn apply_color_function_gradients(
             .filter_map(|xy| xy.split(',').next()?.parse::<f64>().ok())
             .collect()
         });
+      if let Some(lines) = dense_color_function_segments(&element, &g.stops) {
+        buf.replace_range(start..end, &lines);
+        search_from = start + lines.len();
+        continue;
+      }
       let (x1, x2) = xs
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
@@ -10431,6 +10436,79 @@ fn apply_color_function_gradients(
       search_from = start + replaced.len();
     }
   }
+}
+
+/// A dense `ColorFunction` polyline drawn as one line per step, each
+/// shaded by a gradient running along that step from the color of its
+/// first vertex to the color of its second — Wolfram's `VertexColors`
+/// interpolation. A single horizontal gradient is only faithful while the
+/// steps are wider than the stroke: once many steep steps share a stroke
+/// width (e.g. a joined `ListPlot` of thousands of oscillating values), it
+/// colors each step by its x position alone and loses the color change
+/// from the bottom to the top of the step. `None` unless `element` is such
+/// a polyline with one vertex per stop.
+fn dense_color_function_segments(
+  element: &str,
+  stops: &[(f64, (u8, u8, u8))],
+) -> Option<String> {
+  use std::fmt::Write as _;
+  if !element.starts_with("<polyline") {
+    return None;
+  }
+  let attr = |name: &str| -> Option<&str> {
+    element
+      .split(&format!(" {name}=\""))
+      .nth(1)
+      .and_then(|rest| rest.split('"').next())
+  };
+  let pts: Vec<(f64, f64)> = attr("points")?
+    .split_whitespace()
+    .map(|xy| {
+      let (x, y) = xy.split_once(',')?;
+      Some((x.parse().ok()?, y.parse().ok()?))
+    })
+    .collect::<Option<_>>()?;
+  if pts.len() < 2 || pts.len() != stops.len() {
+    return None;
+  }
+  let width: f64 = attr("stroke-width")?.parse().ok()?;
+  let span: f64 = pts.windows(2).map(|w| (w[1].0 - w[0].0).abs()).sum();
+  if span >= width * (pts.len() - 1) as f64 {
+    return None;
+  }
+  let opacity = attr("opacity").unwrap_or("1");
+  let hex = |(r, g, b): (u8, u8, u8)| format!("#{r:02X}{g:02X}{b:02X}");
+  let mut out = String::new();
+  for (k, (w, s)) in pts.windows(2).zip(stops.windows(2)).enumerate() {
+    let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+    let (c1, c2) = (s[0].1, s[1].1);
+    let stroke = if c1 == c2 || (x1 == x2 && y1 == y2) {
+      hex(c1)
+    } else {
+      use std::hash::{Hash, Hasher};
+      let mut hasher = std::collections::hash_map::DefaultHasher::new();
+      element.hash(&mut hasher);
+      k.hash(&mut hasher);
+      let id = format!("cfseg{:016x}", hasher.finish());
+      let _ = write!(
+        out,
+        "<defs><linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" \
+         x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\">\
+         <stop offset=\"0\" stop-color=\"{}\"/>\
+         <stop offset=\"1\" stop-color=\"{}\"/></linearGradient></defs>",
+        hex(c1),
+        hex(c2)
+      );
+      format!("url(#{id})")
+    };
+    let _ = write!(
+      out,
+      "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" \
+       opacity=\"{opacity}\" stroke=\"{stroke}\" stroke-width=\"{width}\" \
+       stroke-linecap=\"round\"/>"
+    );
+  }
+  Some(out)
 }
 
 fn series_color(plot_style: &[SeriesStyle], idx: usize) -> (u8, u8, u8) {
