@@ -969,6 +969,26 @@ pub fn dispatch_polynomial_functions(
       });
     }
     "Solve" if !args.is_empty() && args.len() <= 3 => {
+      // A system with something other than an equation, inequality or
+      // logical combination of them is naqs.
+      if !is_logical_system(&args[0]) {
+        let shown = match &args[0] {
+          Expr::List(items) => Expr::FunctionCall {
+            name: "And".into(),
+            args: items.clone(),
+          },
+          other => other.clone(),
+        };
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{}::naqs: ",
+            crate::functions::polynomial_ast::solve::solver_head()
+          ),
+          &shown,
+          " is not a quantified system of equations and inequalities.",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       // 1-arg Solve[eqns] auto-detects the variables.
       return Some(crate::functions::polynomial_ast::solve_ast(args));
     }
@@ -3248,4 +3268,32 @@ fn nsolve_at_precision(
     ordered.push(pool[i].take().unwrap().1);
   }
   Ok(Expr::List(ordered.into()))
+}
+
+/// An equation, inequality, domain statement or truth value, or a logical
+/// combination (or list) of them: what `Solve` takes as its system.
+fn is_logical_system(e: &Expr) -> bool {
+  match e {
+    Expr::Comparison { .. } => true,
+    Expr::Identifier(t) => t == "True" || t == "False",
+    Expr::List(items) => items.iter().all(is_logical_system),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+      left,
+      right,
+    } => is_logical_system(left) && is_logical_system(right),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Not,
+      operand,
+    } => is_logical_system(operand),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Equal" | "Unequal" | "Less" | "Greater" | "LessEqual"
+      | "GreaterEqual" | "Inequality" | "Element" | "NotElement" | "ForAll"
+      | "Exists" => true,
+      "And" | "Or" | "Not" | "Xor" | "Nand" | "Nor" | "Implies"
+      | "Equivalent" => args.iter().all(is_logical_system),
+      _ => false,
+    },
+    _ => false,
+  }
 }

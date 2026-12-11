@@ -2614,6 +2614,43 @@ fn evaluate_function_call_ast_inner(
   {
     return Ok(unevaluated);
   }
+  // The measures map over a list of regions; one element that is no region
+  // makes the whole list none.
+  if let (
+    "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionMeasure"
+    | "RegionDimension",
+    [Expr::List(regions)],
+  ) = (name, args)
+    && (regions.is_empty()
+      || !regions.iter().all(|r| matches!(r, Expr::List(_))))
+  {
+    crate::push_quiet();
+    let measures: Result<Vec<Expr>, InterpreterError> = regions
+      .iter()
+      .map(|r| evaluate_function_call_ast(name, std::slice::from_ref(r)))
+      .collect();
+    crate::pop_quiet();
+    let measures = measures?;
+    if measures.iter().all(
+      |m| !matches!(m, Expr::FunctionCall { name: head, .. } if head == name),
+    ) {
+      return Ok(Expr::List(measures.into()));
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      &args[0],
+      " is not a correctly specified region.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if let Some(region) = non_region_argument(name, args) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      region,
+      " is not a correctly specified region.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
   // A list of edges stands for the graph it makes.
   if EDGE_LIST_AS_GRAPH.contains(&name)
     && let Some(first @ Expr::List(items)) = args.first()
@@ -18723,4 +18760,40 @@ fn is_graph_argument(e: &Expr) -> bool {
     }),
     _ => false,
   }
+}
+
+/// The region of a region-measure call when it is plainly no region: a
+/// number, string or constant, arithmetic, a relation, or an array of
+/// numbers.
+fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+  let region = match (name, args) {
+    (
+      "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
+      | "RegionBounds" | "RegionDimension",
+      [region],
+    )
+    | ("RegionMeasure", [region] | [region, _]) => region,
+    _ => return None,
+  };
+  fn numeric_array(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => !items.is_empty() && items.iter().all(numeric_array),
+      other => crate::functions::predicate_ast::is_numeric_q(other),
+    }
+  }
+  let plain = match region {
+    Expr::Identifier(_) => false,
+    Expr::Constant(_) | Expr::String(_) => true,
+    Expr::Comparison { .. } => true,
+    Expr::List(_) => {
+      matches!(name, "RegionCentroid" | "RegionBounds") || numeric_array(region)
+    }
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+    }
+    Expr::BinaryOp { .. } => true,
+    Expr::UnaryOp { .. } => true,
+    other => crate::functions::list_helpers_ast::sorting::is_atomic_arg(other),
+  };
+  plain.then_some(region)
 }

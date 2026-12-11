@@ -1292,6 +1292,20 @@ pub fn dispatch_linear_algebra_functions(
     // (i, j) is col[i-j] on/below the diagonal and row[j-i] above it. The
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
+      // Both the column and the row must be nonempty vectors.
+      if let Some((pos, bad)) = args
+        .iter()
+        .enumerate()
+        .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
+      {
+        crate::emit_message(&format!(
+          "ToeplitzMatrix::vector: Argument {} at position {} is not a \
+           nonempty vector.",
+          crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output),
+          pos + 1
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let (Expr::List(col), Expr::List(row)) = (&args[0], &args[1])
         && !col.is_empty()
         && !row.is_empty()
@@ -1581,6 +1595,14 @@ pub fn dispatch_linear_algebra_functions(
     // entry[i, j] = δ_ij + (s − 1) v_i v_j / (v · v). Together-combines each
     // entry so the symbolic form matches wolframscript.
     "ScalingMatrix" if args.len() == 2 => {
+      // The factor of ScalingMatrix[s, v] is a scalar.
+      if matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&format!(
+          "ScalingMatrix::inps: {} is not a scalar.",
+          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(v) = &args[1] {
         let n = v.len();
         if n > 0 {

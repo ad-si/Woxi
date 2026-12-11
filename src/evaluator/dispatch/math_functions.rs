@@ -2355,12 +2355,12 @@ pub fn dispatch_math_functions(
       return Some(Ok(match &args[0] {
         Expr::Integer(0) => id_expr("EulerGamma"),
         Expr::Integer(n) if *n >= 1 => unevaluated,
-        Expr::Identifier(_) => unevaluated,
+        Expr::Identifier(n) if n != "I" => unevaluated,
         other => {
           crate::emit_message(&format!(
             "StieltjesGamma::intnm: Non-negative machine-sized integer \
              expected at position 1 in StieltjesGamma[{}].",
-            expr_to_string(other)
+            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
           ));
           unevaluated
         }
@@ -2384,12 +2384,15 @@ pub fn dispatch_math_functions(
           crate::evaluator::evaluate_expr_to_expr(&expr).unwrap_or(unevaluated)
         }
         Expr::Integer(n) if *n >= 1 => unevaluated,
-        Expr::Identifier(_) => unevaluated,
-        other => {
+        Expr::Identifier(n) if n != "I" => unevaluated,
+        _ => {
           crate::emit_message(&format!(
             "StieltjesGamma::intnm: Non-negative machine-sized integer \
-             expected at position 1 in StieltjesGamma[{}].",
-            expr_to_string(other)
+             expected at position 1 in {}.",
+            crate::syntax::format_expr(
+              &unevaluated,
+              crate::syntax::ExprForm::Output
+            )
           ));
           unevaluated
         }

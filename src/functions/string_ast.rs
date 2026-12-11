@@ -15735,7 +15735,14 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       other => other,
     },
-    _ => Ok(call1("CompressedData", evaluated)),
+    other => {
+      crate::emit_message(&format!(
+        "CompressedData::string: String expected at position 1 in \
+         CompressedData[{}].",
+        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      ));
+      Ok(call1("CompressedData", evaluated))
+    }
   }
 }
 

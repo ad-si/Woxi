@@ -2668,4 +2668,199 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn argument_type_messages_from_value_sample() {
+    check(
+      "SymmetricDifference[x, {1}]",
+      "SymmetricDifference[x, {1}]",
+      &[
+        "SymmetricDifference::notnorm: Argument x must be a nonatomic expression.",
+      ],
+    );
+    check("SymmetricDifference[{3, 1, 1}]", "{1, 3}", &[]);
+    check(
+      "UniqueElements[{{1}, x, y}]",
+      "UniqueElements[{{1}, x, y}]",
+      &["UniqueElements::notnorm: Argument x must be a nonatomic expression."],
+    );
+    check(
+      "UniqueElements[{1, 2, 3}, -1]",
+      "UniqueElements[{1, 2, 3}, -1]",
+      &["UniqueElements::notnorm: Argument 1 must be a nonatomic expression."],
+    );
+    check(
+      "ToeplitzMatrix[{a, b, c}, 2]",
+      "ToeplitzMatrix[{a, b, c}, 2]",
+      &[
+        "ToeplitzMatrix::vector: Argument 2 at position 2 is not a nonempty vector.",
+      ],
+    );
+    check(
+      "Commonest[{1, 2}, {3, 4}]",
+      "Commonest[{1, 2}, {3, 4}]",
+      &[
+        "Commonest::arg2: The second argument {3, 4} is expected to be a non-negative integer.",
+      ],
+    );
+    check(
+      "Covariance[{1}]",
+      "Covariance[{1}]",
+      &[
+        "Covariance::shlen: The argument {1} should have at least two elements.",
+      ],
+    );
+    check(
+      "Covariance[{1, 2}, {3}]",
+      "Covariance[{1, 2}, {3}]",
+      &[
+        "Covariance::vctmat: The arguments to Covariance are not a pair of vectors or a pair of matrices of equal length.",
+      ],
+    );
+    check("AbsoluteCorrelation[1/2]", "AbsoluteCorrelation[1/2]", &[]);
+    check(
+      "SingularValueList[{}]",
+      "SingularValueList[{}]",
+      &[
+        "SingularValueList::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "StieltjesGamma[I]",
+      "StieltjesGamma[I]",
+      &[
+        "StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[I].",
+      ],
+    );
+    check(
+      "StieltjesGamma[Pi, 2]",
+      "StieltjesGamma[Pi, 2]",
+      &[
+        "StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[Pi, 2].",
+      ],
+    );
+    check(
+      "ScalingMatrix[{a, b, c}, 2]",
+      "ScalingMatrix[{a, b, c}, 2]",
+      &["ScalingMatrix::inps: {a, b, c} is not a scalar."],
+    );
+    check(
+      "ContainsAll[-3, 2]",
+      "ContainsAll[-3, 2]",
+      &[
+        "ContainsAll::lsa: List or association expected instead of -3.",
+        "ContainsAll::lsa: List or association expected instead of 2.",
+      ],
+    );
+    check(
+      "ContainsNone[{1}, \"a\"]",
+      "ContainsNone[{1}, a]",
+      &["ContainsNone::lsa: List or association expected instead of a."],
+    );
+    check(
+      "CompressedData[x]",
+      "CompressedData[x]",
+      &[
+        "CompressedData::string: String expected at position 1 in CompressedData[x].",
+      ],
+    );
+    check(
+      "SumConvergence[1/n, 1.5]",
+      "SumConvergence[n^(-1), 1.5]",
+      &["SumConvergence::ivar: 1.5 is not a valid variable."],
+    );
+    check(
+      "ArrayComponents[x]",
+      "ArrayComponents[x]",
+      &["ArrayComponents::list: List expected at position 1 in {x}."],
+    );
+    check(
+      "ArrayComponents[{1, 2}, 0]",
+      "ArrayComponents[{1, 2}, 0]",
+      &[
+        "ArrayComponents::intp: Positive integer expected at position 2 in {{1, 2}, 0}.",
+      ],
+    );
+    check("ArrayComponents[{1, 2}, Infinity]", "{1, 2}", &[]);
+    check(
+      "CollinearPoints[{1, {2}}]",
+      "CollinearPoints[{1, {2}}]",
+      &["CollinearPoints::pts: {1, {2}} should be a nonempty list of points."],
+    );
+  }
+
+  #[test]
+  fn solve_rejects_non_equation_systems() {
+    check(
+      "RSolve[a[n] == 1, a, \"s\"]",
+      "RSolve[a[n] == 1, a, s]",
+      &["RSolve::dsvar: s cannot be used as a variable."],
+    );
+    check(
+      "Solve[-1]",
+      "Solve[-1]",
+      &[
+        "Solve::naqs: -1 is not a quantified system of equations and inequalities.",
+      ],
+    );
+    check(
+      "Solve[x^2, x]",
+      "Solve[x^2, x]",
+      &[
+        "              2\nSolve::naqs: x  is not a quantified system of equations and inequalities.",
+      ],
+    );
+    check(
+      "Solve[{x == 1, y}, x]",
+      "Solve[{x == 1, y}, x]",
+      &[
+        "Solve::naqs: x == 1 && y is not a quantified system of equations and inequalities.",
+      ],
+    );
+    check(
+      "SolveValues[x, y]",
+      "SolveValues[x, y]",
+      &[
+        "SolveValues::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+  }
+
+  #[test]
+  fn region_measures_check_their_region() {
+    check(
+      "Area[1 + x^2]",
+      "Area[1 + x^2]",
+      &[
+        "                2\nArea::reg: 1 + x  is not a correctly specified region.",
+      ],
+    );
+    check(
+      "ArcLength[{{0, 0}, {1, 1}}]",
+      "ArcLength[{{0, 0}, {1, 1}}]",
+      &[
+        "ArcLength::reg: {{0, 0}, {1, 1}} is not a correctly specified region.",
+      ],
+    );
+    check(
+      "RegionCentroid[{Point[{1, 2}]}]",
+      "RegionCentroid[{Point[{1, 2}]}]",
+      &[
+        "RegionCentroid::reg: {Point[{1, 2}]} is not a correctly specified region.",
+      ],
+    );
+    check("Perimeter[{Disk[], Rectangle[]}]", "{2*Pi, 4}", &[]);
+    check(
+      "Area[{Disk[], x}]",
+      "Area[{Disk[{0, 0}], x}]",
+      &["Area::reg: {Disk[{0, 0}], x} is not a correctly specified region."],
+    );
+    check("Volume[{}]", "{}", &[]);
+  }
+
+  #[test]
+  fn lone_interval_union_argument() {
+    check("IntervalUnion[{}]", "{}", &[]);
+    check("IntervalIntersection[x]", "x", &[]);
+  }
 }
