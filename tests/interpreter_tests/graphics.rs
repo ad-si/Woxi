@@ -28279,6 +28279,56 @@ mod plot3d {
       assert_ne!(fills[0], fills[1], "both fills came out the same color");
     }
 
+    /// `FillingStyle -> {i -> style, …}` styles the fills of series `i`
+    /// alone; a series without a rule keeps the default fill (its own
+    /// color at 0.2 opacity). It used to be ignored, filling every curve
+    /// in its line color.
+    #[test]
+    fn filling_style_rules_style_each_series() {
+      let fills = |code: &str| -> Vec<String> {
+        export_svg(code)
+          .lines()
+          .filter(|l| l.starts_with("<polygon"))
+          .map(|l| {
+            let attr = |name: &str| {
+              l.split(&format!(" {name}=\""))
+                .nth(1)
+                .and_then(|p| p.split('"').next())
+                .unwrap_or("")
+                .to_string()
+            };
+            format!("{} {}", attr("fill"), attr("opacity"))
+          })
+          .collect()
+      };
+      let rules = "FillingStyle -> {1 -> Directive[Opacity[0.3], Red], \
+                   2 -> Opacity[0.5, Blue]}";
+      for code in [
+        format!(
+          "ListLinePlot[{{{{1, 2, 3}}, {{2, 3, 4}}}}, PlotStyle -> Black, \
+           Filling -> Axis, {rules}]"
+        ),
+        format!(
+          "Plot[{{x, 2 x}}, {{x, 0, 1}}, PlotStyle -> Black, \
+           Filling -> Axis, {rules}]"
+        ),
+        // `Show` re-renders the plot from its source.
+        format!(
+          "Show[ListLinePlot[{{{{1, 2, 3}}, {{2, 3, 4}}}}, \
+           PlotStyle -> Black, Filling -> Axis, {rules}]]"
+        ),
+      ] {
+        assert_eq!(fills(&code), vec!["#FF0000 0.3", "#0000FF 0.5"], "{code}");
+      }
+      assert_eq!(
+        fills(
+          "ListLinePlot[{{1, 2, 3}, {2, 3, 4}}, PlotStyle -> Black, \
+           Filling -> Axis, FillingStyle -> {2 -> Red}]"
+        ),
+        vec!["#000000 0.2", "#FF0000 1"]
+      );
+    }
+
     #[test]
     fn list_line_plot_filling_bottom() {
       insta::assert_snapshot!(export_svg(

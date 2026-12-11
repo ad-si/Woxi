@@ -4044,6 +4044,54 @@ pub(crate) fn resolve_successive_filling(
     .collect();
 }
 
+/// Read a `FillingStyle` option value into `opts`: either one style for
+/// every filled series, or a list of rules `{i -> style, …}` styling the
+/// fills of series `i` alone.
+pub(crate) fn apply_filling_style_option(
+  replacement: &Expr,
+  opts: &mut PlotOptions,
+) {
+  let val = evaluate_expr_to_expr(replacement).unwrap_or(replacement.clone());
+  opts.filling_style_rules.clear();
+  if let Expr::List(items) = &val
+    && !items.is_empty()
+    && items.iter().all(|item| {
+      matches!(item, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Integer(n) if *n > 0))
+    })
+  {
+    opts.filling_style = None;
+    for item in items {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = item
+        && let Expr::Integer(n) = pattern.as_ref()
+        && let Some(style) = parse_filling_style(replacement)
+      {
+        opts.filling_style_rules.push((*n as usize - 1, style));
+      }
+    }
+    return;
+  }
+  opts.filling_style = parse_filling_style(&val);
+}
+
+/// The `FillingStyle` of the fills of series `idx`: its own rule from
+/// `FillingStyle -> {i -> style, …}`, else the plot-wide one.
+pub(crate) fn series_filling_style(
+  opts: &PlotOptions,
+  idx: usize,
+) -> Option<FillStyle> {
+  opts
+    .filling_style_rules
+    .iter()
+    .rev()
+    .find(|(i, _)| *i == idx)
+    .map(|&(_, style)| style)
+    .or(opts.filling_style)
+}
+
 /// The fills of series `idx` in drawing order, each with the
 /// `FillingStyle` it is painted in: every entry of the rule list naming the
 /// series when `Filling -> {i -> spec, …}` was given (a rule's own style
@@ -4057,13 +4105,18 @@ fn series_fills(
     if opts.filling == Filling::None {
       return Vec::new();
     }
-    return vec![(FillTarget::Level(opts.filling), opts.filling_style)];
+    return vec![(
+      FillTarget::Level(opts.filling),
+      series_filling_style(opts, idx),
+    )];
   }
   opts
     .filling_rules
     .iter()
     .filter(|(i, ..)| *i == idx)
-    .map(|&(_, target, style)| (target, style.or(opts.filling_style)))
+    .map(|&(_, target, style)| {
+      (target, style.or_else(|| series_filling_style(opts, idx)))
+    })
     .collect()
 }
 
@@ -4510,6 +4563,9 @@ pub(crate) struct PlotOptions {
   /// every filled series). `None` keeps the default appearance (series
   /// color at 0.2 opacity).
   pub filling_style: Option<FillStyle>,
+  /// `FillingStyle -> {i -> style, …}`: the style of the fills of series
+  /// `i` (0-based here); a series without a rule keeps `filling_style`.
+  pub filling_style_rules: Vec<(usize, FillStyle)>,
   pub mesh: Mesh,
   pub plot_label: Option<StyledLabel>,
   pub axes_label: Option<(String, String)>,
@@ -5069,6 +5125,7 @@ impl Default for PlotOptions {
       filling_successive: false,
       filling_bare_rules: Vec::new(),
       filling_style: None,
+      filling_style_rules: Vec::new(),
       mesh: Mesh::None,
       plot_label: None,
       axes_label: None,
@@ -9938,6 +9995,15 @@ pub(crate) fn build_plot_source(
       } else {
         is_scatter[i % is_scatter.len()]
       };
+      // A `FillingStyle -> {i -> style}` rule for this series wins.
+      let (fill_color, fill_opacity) = opts
+        .filling_style_rules
+        .iter()
+        .rev()
+        .find(|(j, _)| *j == i)
+        .map_or((fill_color, fill_opacity), |(_, fs)| {
+          (fs.color, fs.effective_opacity())
+        });
       crate::syntax::PlotSeriesData {
         points: points.clone(),
         color,
@@ -20501,7 +20567,7 @@ pub(crate) fn apply_common_plot_option(
       apply_filling_option(replacement, plot_opts);
     }
     "FillingStyle" => {
-      plot_opts.filling_style = parse_filling_style(replacement);
+      apply_filling_style_option(replacement, plot_opts);
     }
     "Background" => {
       plot_opts.background = parse_background_option(replacement);

@@ -1711,8 +1711,7 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
           apply_filling_option(replacement, opts);
         }
         "FillingStyle" => {
-          opts.filling_style =
-            crate::functions::plot::parse_filling_style(replacement);
+          crate::functions::plot::apply_filling_style_option(replacement, opts);
         }
         "Background" => {
           opts.background =
