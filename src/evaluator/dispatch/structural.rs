@@ -13,6 +13,30 @@ pub fn dispatch_structural(
         }));
       }
       2 => {
+        // Parameters are symbols (typed ones as `{x, type}` or
+        // `Typed[x, type]`); anything else is flpar.
+        let parameter = |e: &Expr| {
+          matches!(e, Expr::Identifier(_) | Expr::List(_))
+            || matches!(e, Expr::FunctionCall { name, .. } if name == "Typed")
+        };
+        let valid = match &args[0] {
+          Expr::List(items) => items.iter().all(parameter),
+          other => parameter(other),
+        };
+        if !valid {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "Function::flpar: Parameter specification ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated("Function", args)),
+            crate::syntax::MessagePiece::Text(
+              " should be a symbol or a list of symbols.".to_string(),
+            ),
+          ]));
+          return Some(Ok(unevaluated("Function", args)));
+        }
         let (params, bracketed) = match &args[0] {
           // `Function[Null, body]` is the idiom the front end (and
           // hand-written Button/Manipulate action code) uses for a

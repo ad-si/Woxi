@@ -477,7 +477,66 @@ pub fn get_builtin_attributes(name: &str) -> Attributes {
   attrs
 }
 
+/// The attributes wolframscript gives every `System`` symbol in a fresh
+/// kernel, read from `builtin_attributes.txt`.
+static WOLFRAM_ATTRIBUTES: LazyLock<rustc_hash::FxHashMap<&'static str, u32>> =
+  LazyLock::new(|| {
+    include_str!("builtin_attributes.txt")
+      .lines()
+      .filter(|l| !l.starts_with('#'))
+      .filter_map(|l| {
+        let (name, attrs) = l.split_once('\t')?;
+        let mask = attrs
+          .split_whitespace()
+          .fold(0, |m, a| m | Attributes::mask(a));
+        Some((name, mask))
+      })
+      .collect()
+  });
+
+/// The evaluation attributes taken from wolframscript when Woxi's table
+/// lacks them: threading, numeric and algebraic properties. (Holding is
+/// not: Woxi's implementations are written against their own holds.)
+const WOLFRAM_EVALUATION_ATTRIBUTES: u32 = Attributes::Listable
+  | Attributes::NumericFunction
+  | Attributes::Flat
+  | Attributes::OneIdentity
+  | Attributes::Orderless;
+
+const N_HOLD_ATTRIBUTES: u32 =
+  Attributes::NHoldAll | Attributes::NHoldFirst | Attributes::NHoldRest;
+
+/// The attributes that only describe a symbol (and steer `Definition` and
+/// assignments), as opposed to those that drive how its arguments are
+/// evaluated, by the evaluator or by `N`.
+const INFORMATIONAL_ATTRIBUTES: u32 = Attributes::Protected
+  | Attributes::ReadProtected
+  | Attributes::Locked
+  | Attributes::Constant
+  | Attributes::NonThreadable
+  | Attributes::Stub
+  | Attributes::Temporary;
+
+/// A built-in's attributes: the informational ones as wolframscript gives
+/// them in a fresh kernel, and the evaluation ones (holding, threading,
+/// flattening, sorting, `NumericFunction`, `NHold*`) from Woxi's own
+/// table, which its evaluator is written against.
 fn compute_builtin_attributes(name: &str) -> Attributes {
+  let legacy = legacy_builtin_attributes(name).to_u32();
+  if crate::evaluator::is_builtin_symbol(name)
+    && let Some(&mask) = WOLFRAM_ATTRIBUTES.get(name)
+  {
+    let mut evaluation = (legacy & !INFORMATIONAL_ATTRIBUTES)
+      | (mask & WOLFRAM_EVALUATION_ATTRIBUTES);
+    if legacy & N_HOLD_ATTRIBUTES == 0 {
+      evaluation |= mask & N_HOLD_ATTRIBUTES;
+    }
+    return Attributes::new(evaluation | (mask & INFORMATIONAL_ATTRIBUTES));
+  }
+  Attributes::new(legacy)
+}
+
+fn legacy_builtin_attributes(name: &str) -> Attributes {
   use Attributes as A;
   let mask = match name {
     // Arithmetic operators
@@ -498,6 +557,10 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     "RiemannR" | "KelvinKei" | "KelvinKer" | "RiemannSiegelZ" | "RiemannSiegelTheta" | "HankelH1" | "HankelH2" | "PrimeZetaP" | "DirichletEta" | "RamanujanTauL" | "NevilleThetaS" | "RamanujanTauZ" | "NevilleThetaC" | "NevilleThetaD" | "NevilleThetaN" | "PolygonalNumber" | "LogBarnesG" | "RamanujanTauTheta" | "ErlangC" | "FresnelF" | "FresnelG" | "ErlangB" | "OwenT" | "ScorerHi" | "ScorerGi" | "AlternatingFactorial" | "DirichletBeta" | "DirichletLambda" | "MarcumQ" | "CoulombF" | "CoulombG" | "CoulombH1" | "CoulombH2" => A::Listable | A::NumericFunction | A::Protected | A::ReadProtected,
     "Subtract" | "Divide" | "Minus" | "SphericalHarmonicY" | "Hypergeometric2F1Regularized" | "QPochhammer" | "Ramp" | "HurwitzLerchPhi" | "QBinomial" | "QGamma" | "HammingWindow" | "HannWindow" | "KaiserWindow" | "BlackmanWindow" | "DirichletWindow" | "BlackmanHarrisWindow" | "CosineWindow" | "TukeyWindow" | "BartlettWindow" | "BlackmanNuttallWindow" | "GaussianWindow" | "CauchyWindow" | "ConnesWindow" | "PoissonWindow" | "WelchWindow" | "NuttallWindow" | "BartlettHannWindow" | "ParzenWindow" | "BohmanWindow" | "ExactBlackmanWindow" | "FlatTopWindow" | "KaiserBesselWindow" | "LanczosWindow" | "AiryAiPrime" | "AiryBiPrime" | "CarlsonRE" => A::Listable | A::NumericFunction | A::Protected,
     "DiracDelta" | "HeavisideTheta" => A::Listable | A::Orderless | A::Protected,
+    // Threading without NumericFunction; the bitwise combinators are also
+    // Flat, OneIdentity and Orderless (from builtin_attributes.txt).
+    "BitLength" | "BitAnd" | "BitOr" | "BitXor" | "BitNot" | "BitShiftRight"
+    | "BitShiftLeft" | "ReIm" => A::Listable | A::Protected,
     "DirectedInfinity" | "NorlundB" | "Fibonorial" => A::Listable | A::Protected | A::ReadProtected,
     "EllipticThetaPrime" | "MathieuCharacteristicA" | "MathieuC" | "MathieuS" | "MathieuCharacteristicB" | "MathieuCPrime" | "MathieuSPrime" => A::Listable | A::NHoldFirst | A::NumericFunction | A::Protected,
     "MessageList" => A::Listable | A::NHoldFirst | A::Protected,
@@ -584,7 +647,6 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "Conjugate"
     | "Re"
     | "Im"
-    | "ReIm"
     | "Arg"
     | "Gudermannian"
     | "InverseGudermannian"
@@ -595,13 +657,6 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "FresnelS"
     | "ProductLog"
     | "DigitCount"
-    | "BitLength"
-    | "BitAnd"
-    | "BitOr"
-    | "BitXor"
-    | "BitNot"
-    | "BitShiftRight"
-    | "BitShiftLeft"
     | "BetaRegularized"
     | "InverseBetaRegularized"
     | "GammaRegularized"

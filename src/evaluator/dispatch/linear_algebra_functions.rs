@@ -1292,6 +1292,20 @@ pub fn dispatch_linear_algebra_functions(
     // (i, j) is col[i-j] on/below the diagonal and row[j-i] above it. The
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
+      // Both the column and the row must be nonempty vectors.
+      if let Some((pos, bad)) = args
+        .iter()
+        .enumerate()
+        .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
+      {
+        crate::emit_message(&format!(
+          "ToeplitzMatrix::vector: Argument {} at position {} is not a \
+           nonempty vector.",
+          crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output),
+          pos + 1
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let (Expr::List(col), Expr::List(row)) = (&args[0], &args[1])
         && !col.is_empty()
         && !row.is_empty()
@@ -1581,6 +1595,14 @@ pub fn dispatch_linear_algebra_functions(
     // entry[i, j] = δ_ij + (s − 1) v_i v_j / (v · v). Together-combines each
     // entry so the symbolic form matches wolframscript.
     "ScalingMatrix" if args.len() == 2 => {
+      // The factor of ScalingMatrix[s, v] is a scalar.
+      if matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&format!(
+          "ScalingMatrix::inps: {} is not a scalar.",
+          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(v) = &args[1] {
         let n = v.len();
         if n > 0 {
@@ -1894,17 +1916,25 @@ pub fn dispatch_linear_algebra_functions(
     }
     // ConjugateTranspose[a, perm] is Conjugate[Transpose[a, perm]].
     "ConjugateTranspose" if args.len() == 2 => {
-      return Some(
-        match crate::evaluator::evaluate_function_call_ast("Transpose", args) {
-          Ok(Expr::FunctionCall { ref name, .. }) if name == "Transpose" => {
-            Ok(unevaluated("ConjugateTranspose", args))
-          }
-          Ok(t) => {
-            crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
-          }
-          Err(e) => Err(e),
-        },
-      );
+      let transposed = match &args[1] {
+        Expr::List(perm) => {
+          crate::functions::list_helpers_ast::transpose_perm_as(
+            "ConjugateTranspose",
+            &args[0],
+            perm,
+          )
+        }
+        _ => crate::evaluator::evaluate_function_call_ast("Transpose", args),
+      };
+      return Some(match transposed {
+        Ok(Expr::FunctionCall { ref name, .. }) if name == "Transpose" => {
+          Ok(unevaluated("ConjugateTranspose", args))
+        }
+        Ok(t) => {
+          crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
+        }
+        Err(e) => Err(e),
+      });
     }
     // Fit[{m, v}] — the least-squares coefficients for design matrix m and
     // response vector v.

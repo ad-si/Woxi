@@ -1545,6 +1545,18 @@ pub fn elliptic_exp_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated("EllipticExp", args));
   }
+  // The curve's coefficients are a pair: a number or a list of another
+  // length is ellnp.
+  if matches!(&args[1], Expr::List(items) if items.len() != 2)
+    || crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    crate::emit_message(&format!(
+      "EllipticExp::ellnp: The argument {} is not an ordered pair; a list of \
+       length 2 is expected.",
+      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+    ));
+    return Ok(unevaluated("EllipticExp", args));
+  }
   let Some(u) = expr_to_real_f64(&args[0]) else {
     return Ok(unevaluated("EllipticExp", args));
   };

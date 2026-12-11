@@ -1805,6 +1805,13 @@ data (built on the sample standard deviation). **Not reproducible.**
 `PageRankCentrality[CycleGraph[4]]` is `{0.25000000000000006, …}` against WL's
 clean `{0.25, …}` — power-iteration noise in the same class.
 
+The other way round on a directed graph with a cycle: Woxi solves the linear
+system exactly, while wolframscript stops its own iteration early.
+`PageRankCentrality[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}]]` is
+`{0.21376215024616993, …}` in WL and the exact `{0.2137621540762902, …}` in
+Woxi. Power iteration from the uniform vector converges to the exact values
+without passing through WL's, so its method is not reproduced.
+
 ### FresnelF and FresnelG lose accuracy through composition
 
 Woxi composes them from `FresnelS`/`FresnelC`; wolframscript uses dedicated
@@ -2157,6 +2164,19 @@ counted after the condition) and the order of the pieces (the `Sort` order
 of their values) are fitted to wolframscript's results for intervals
 linear in one parameter. Nonlinear bounds (`u <= v^(1/3) - 1`) give
 `Root` objects in WL and radicals in Woxi.
+
+### Indefinite piecewise integrals at symbolic breakpoints
+
+```sh
+wolframscript -code 'Integrate[Piecewise[{{1, x > a}}, 0], x]'  # Piecewise[{{x, a - x < 0}}, 0]
+woxi eval 'Integrate[Piecewise[{{1, x > a}}, 0], x]'            # Piecewise[{{x, x > a}}, 0]
+```
+
+With numeric breakpoints Woxi gives wolframscript's continuous
+antiderivative (`Piecewise[{{0, x <= 0}}, x]` for `x > 0`). At a symbolic
+breakpoint WL cannot order the pieces and integrates each one on its own,
+rewriting the condition as `a - x < 0`; Woxi keeps the condition as
+written.
 
 ### Isolated powers of a linear expression
 
@@ -3513,6 +3533,71 @@ Also `Limit[LogGamma[n]/n]` (WL `Infinity`, Woxi 0) and `Limit[(2n)!/n!]`
 `Log[g]/n → 0` shortcut that only holds for polynomial growth. This is the one
 place in `Limit` that returns a **wrong value** rather than an unevaluated
 call — everything else below only fails to evaluate.
+
+### `Attributes` of autoloaded symbols and of a few holding heads
+
+```sh
+wolframscript -code 'Attributes[Plot]'    # {Protected, ReadProtected}
+woxi eval 'Attributes[Plot]'              # {HoldAll, Protected, ReadProtected}
+
+wolframscript -code 'Attributes[Lookup]'  # {HoldAll, Protected}
+woxi eval 'Attributes[Lookup]'            # {Protected}
+```
+
+Woxi takes the informational attributes of every `System`` symbol
+(`Protected`, `ReadProtected`, `Locked`, `Constant`, `NonThreadable`) and
+the missing `Listable`, `NumericFunction`, `Flat`, `OneIdentity`,
+`Orderless` and `NHold*` ones from `src/evaluator/builtin_attributes.txt`.
+That file is generated from a fresh kernel by
+`scripts/builtin_attributes.wls`. Two kinds of difference remain:
+
+- A symbol whose definition autoloads (`Plot` and the other plots,
+  `Defer`, `DynamicModule`, the `Confirm` family, `AiryAiZero`,
+  `DigitCount`) shows only `{Protected, ReadProtected}` in a fresh kernel
+  and gains its attributes when it is first used. Woxi always shows the
+  loaded attributes, because its evaluator applies them from the first
+  call.
+- Woxi's implementations of `Lookup`, `Check`, `CheckAbort`, `Once`,
+  `Refresh`, `Reap`, `Inactive`, `ForAll`, `Exists`, `NSum`,
+  `ImplicitRegion`, `ParametricRegion`, `Quantity` and a few others are
+  written to receive evaluated arguments, so these heads lack wolframscript's
+  `HoldAll`, `HoldFirst` or `HoldRest`. A few heads that thread or are numeric
+  in wolframscript without the attribute (`NextPrime`, `DigitSum`,
+  `ProductLog`, `BitAnd`) carry `Listable` or `NumericFunction` in Woxi.
+
+### Parametric limits of powers give no `ConditionalExpression`
+
+```sh
+wolframscript -code 'Limit[x^n, n -> Infinity]'
+# ConditionalExpression[0, Log[x] < 0]
+woxi eval 'Limit[x^n, n -> Infinity]'
+# Limit[x^n, n -> Infinity]
+
+wolframscript -code 'Limit[Exp[-a t], t -> Infinity]'
+# ConditionalExpression[0, a > 0]
+woxi eval 'Limit[Exp[-a t], t -> Infinity]'
+# Limit[E^(-(a*t)), t -> Infinity]
+```
+
+When the exponent grows and the base holds a parameter, the limit depends on
+the size of that parameter. wolframscript returns the branch that tends to 0
+(or to `Infinity`) under a condition. Woxi does not split on parameters, so it
+leaves the limit unevaluated, which is better than the earlier `x^Infinity`.
+
+### A rule below the minimum argument count is an option
+
+```sh
+wolframscript -code 'RelationGraph[x -> 1]'
+# RelationGraph::argt: RelationGraph called with 0 arguments; 2 or 3 …
+woxi eval 'RelationGraph[x -> 1]'
+# RelationGraph::argtu: RelationGraph called with 1 argument; 2 or 3 …
+```
+
+A function that takes options does not count a trailing rule as an
+argument, even when that leaves it short of the minimum. Woxi counts such a
+rule as an argument, because for other functions (`ReplaceAll`-style ones,
+data rules) a rule is positional. Telling the two apart needs a list of the
+heads that never take a rule argument.
 
 ### Three `Limit` shapes at infinity stay unevaluated
 
@@ -5628,6 +5713,22 @@ the outer `x` in the body.
 own directory. `DumpSave` is unimplemented, so a paclet's MX fast-load path
 can never work.
 
+
+### A written `Derivative[n, f]` is read as `Derivative[n][f]`
+
+Woxi stores an evaluated `Derivative[n][f]` flattened as `Derivative[n, f]`,
+so a call written with several arguments is taken for that form, while
+wolframscript leaves it as written:
+
+```sh
+wolframscript -code 'Derivative[1, a]'
+# Derivative[1, a]
+woxi eval 'Derivative[1, a]'
+# Derivative[1][a]
+```
+
+The same goes for `Derivative[{1, 2, 3}, Foo -> 1]`, which Woxi prints as
+`Derivative[{1, 2, 3}][Foo -> 1]`.
 
 ## Lists, associations and structured objects
 
