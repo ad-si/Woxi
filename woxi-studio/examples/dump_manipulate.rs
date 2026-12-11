@@ -12,6 +12,8 @@
 //! in place of the initial ones (e.g. to compare against a stored snapshot).
 //! Set `MOVE="x=0.5,y=1"` to move the controls themselves to those values
 //! and re-evaluate, so the side displays are dumped at them as well.
+//! Set `TICK_DELAY_MS=n` to wait that many milliseconds before each of the
+//! `REFRESH_TICKS`, so a body refreshing on a real clock advances.
 //! Set `CLICKS="1.5,2.5;9.5,2.5"` to click the picture's `ClickPane` at
 //! those pane coordinates in turn; the variables (and, with `svg-out-dir`,
 //! the picture as `widget-<n>-click-<k>.svg`) are dumped after each click.
@@ -473,6 +475,7 @@ fn main() {
         println!("wants_tick={}", st.wants_tick());
         let started = std::time::Instant::now();
         for _ in 0..k {
+          tick_delay();
           if st.wants_tick() {
             st.tick();
           }
@@ -497,20 +500,36 @@ fn main() {
       }
       if std::env::var("PRESS_BUTTONS").is_ok() {
         let mut st = state;
-        let actions: Vec<String> = st
+        // Control-bar buttons and the buttons laid out in the body's
+        // display trees (`Column[{…, Row[{Button[…], …}]}]`), by label.
+        let mut buttons: Vec<(String, String)> = st
           .controls
           .iter()
           .filter_map(|c| match c {
             manipulate::ControlState::Button { action, label, .. } => {
-              let want = std::env::var("PRESS_BUTTONS").unwrap_or_default();
-              (want.is_empty()
-                || want == "1"
-                || want.split(',').any(|w| w == label))
-              .then(|| action.clone())
+              Some((label.clone(), action.clone()))
             }
             _ => None,
           })
           .collect();
+        collect_display_buttons(&st.display_trees, &mut buttons);
+        let want = std::env::var("PRESS_BUTTONS").unwrap_or_default();
+        // An explicit comma-separated list presses those buttons in the
+        // order given (a label may repeat); empty or `1` presses them all.
+        let actions: Vec<String> = if want.is_empty() || want == "1" {
+          buttons.iter().map(|(_, a)| a.clone()).collect()
+        } else {
+          want
+            .split(',')
+            .filter_map(|w| {
+              let hit = buttons.iter().find(|(l, _)| l == w);
+              if hit.is_none() {
+                println!("no button labeled {w:?}");
+              }
+              hit.map(|(_, a)| a.clone())
+            })
+            .collect()
+        };
         for a in actions {
           st.apply_button_action(&a);
           println!(
@@ -544,6 +563,7 @@ fn main() {
             println!("wants_tick={}", st.wants_tick());
             let started = std::time::Instant::now();
             for _ in 0..k {
+              tick_delay();
               if st.wants_tick() {
                 st.tick();
               }
@@ -776,4 +796,56 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
   }
   parts.push(&s[start..]);
   parts
+}
+
+/// The `(label, action)` of every button in the display trees, in reading
+/// order.
+fn collect_display_buttons(
+  trees: &[woxi::functions::graphics::DisplayNode],
+  out: &mut Vec<(String, String)>,
+) {
+  use woxi::functions::graphics::DisplayNode;
+  fn label_of(node: &DisplayNode) -> String {
+    match node {
+      DisplayNode::Text { runs } => {
+        runs.iter().map(|r| r.text.as_str()).collect()
+      }
+      DisplayNode::Static { text, .. } => text.clone(),
+      _ => String::new(),
+    }
+  }
+  fn walk(node: &DisplayNode, out: &mut Vec<(String, String)>) {
+    match node {
+      DisplayNode::Button { label, action, .. } => {
+        out.push((label_of(label), action.clone()))
+      }
+      DisplayNode::Panel(child) | DisplayNode::Toggler { label: child, .. } => {
+        walk(child, out)
+      }
+      DisplayNode::Grid(rows, ..) => {
+        for cell in rows.iter().flatten() {
+          walk(cell, out);
+        }
+      }
+      DisplayNode::Column(children) | DisplayNode::Row(children) => {
+        for c in children {
+          walk(c, out);
+        }
+      }
+      _ => {}
+    }
+  }
+  for t in trees {
+    walk(t, out);
+  }
+}
+
+/// Wait `TICK_DELAY_MS` milliseconds (none when unset).
+fn tick_delay() {
+  if let Some(ms) = std::env::var("TICK_DELAY_MS")
+    .ok()
+    .and_then(|t| t.parse::<u64>().ok())
+  {
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+  }
 }

@@ -725,6 +725,7 @@ pub const SYSTEM_VARIABLES: &[&str] = &[
   "$Context",
   "$ContextAliases",
   "$ContextPath",
+  "$DateStringFormat",
   "$DefaultFont",
   "$DisplayFunction",
   "$ExportFormats",
@@ -811,6 +812,10 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
     // Woxi's whole datetime layer works in UTC (DateObject instants carry
     // TimeZone 0.), so $TimeZone reads as 0. too.
     "$TimeZone" => Some(Expr::Real(0.0)),
+    // The format `DateString` uses when given none.
+    "$DateStringFormat" => Some(Expr::List(
+      vec![Expr::String("DateTimeShort".into())].into(),
+    )),
     // Determining the location needs a GeoIP lookup. With no internet
     // access wolframscript returns Missing["NotAvailable"] (message
     // $GeoLocation::dloff) rather than inventing a location, and Woxi —

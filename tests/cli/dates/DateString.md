@@ -25,6 +25,14 @@ $ wo 'DateString[{2026, 4, 15, 14, 5}, {"Hour24", ":", "Minute"}]'
 14:05
 ```
 
+Without an explicit format, `DateString` uses `$DateStringFormat`
+(`{"DateTimeShort"}` by default):
+
+```scrut
+$ wo '$DateStringFormat = {"Hour", ":", "Minute", ":", "Second"}; DateString[3725]'
+01:02:05
+```
+
 ### Common format specifications
 
 - `"ISODate"` → `2026-04-15`

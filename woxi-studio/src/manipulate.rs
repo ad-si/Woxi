@@ -17478,3 +17478,59 @@ mod locator_pane_part_tests {
     assert!(state.locator_shown.iter().all(Option::is_none));
   }
 }
+
+#[cfg(test)]
+mod module_button_variable_tests {
+  use super::*;
+  use woxi::functions::graphics::DisplayNode;
+
+  /// The action of the first `Button` among the widget's display trees.
+  fn first_display_action(nodes: &[DisplayNode]) -> Option<String> {
+    nodes.iter().find_map(|node| match node {
+      DisplayNode::Button { action, .. } => Some(action.clone()),
+      DisplayNode::Column(children) | DisplayNode::Row(children) => {
+        first_display_action(children)
+      }
+      _ => None,
+    })
+  }
+
+  /// A `DynamicModule` that builds its button into a local first (`go =
+  /// Button[Dynamic[label], action]; … Row[{go}]`) and sets up indexed
+  /// state (`c[i] = 0`) once.
+  ///
+  /// Regression: pressing the button changed nothing. The hoisted button
+  /// left `go = Nothing` behind, and that `Nothing` dropped out of the list
+  /// the action's variables were read back through, discarding every
+  /// write. And as the `Dynamic` label kept the module's setup from being
+  /// guarded, each re-render re-ran it, resetting `c` straight away.
+  #[test]
+  fn button_built_into_a_local_writes_and_setup_runs_once() {
+    let code = r#"Manipulate[
+      DynamicModule[{active = 0, go, moduleButtonC},
+        Do[moduleButtonC[i] = 0, {i, 1, 2}];
+        go = Button[Dynamic[If[active == 0, "go", "running"]],
+          active = p; moduleButtonC[active] = 5];
+        Column[{Dynamic[moduleButtonC[1] + moduleButtonC[2]], Row[{go}]}]],
+      {p, {1, 2}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    assert_eq!(state.error, None);
+    let action = first_display_action(&state.display_trees)
+      .expect("the button is a live display widget");
+    state.apply_button_action(&action);
+    assert_eq!(state.error, None);
+    let active = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "active")
+      .map(|(_, v)| v.as_str());
+    assert_eq!(active, Some("1"), "the press writes the module local");
+    assert_eq!(
+      woxi::interpret("moduleButtonC[1]").unwrap(),
+      "5",
+      "re-rendering after the press must not re-run the module setup"
+    );
+  }
+}
