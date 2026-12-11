@@ -53956,6 +53956,15 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
       {
         is_text_atom(&args[0])
       }
+      // A form wrapper (`TraditionalForm[3]`, as `TraditionalForm[Column[…]]`
+      // pushes onto the items of its rows) typesets the same text on the
+      // line.
+      Expr::FunctionCall { name, args }
+        if args.len() == 1
+          && matches!(name.as_str(), "TraditionalForm" | "StandardForm") =>
+      {
+        is_text_atom(&args[0])
+      }
       // A script set on its base (`Subscript[N, w]`) stays on the line.
       Expr::FunctionCall { name, args }
         if matches!(name.as_str(), "Subscript" | "Superscript")
