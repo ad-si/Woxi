@@ -53345,9 +53345,7 @@ fn hyperlink_parts(expr: &Expr) -> Option<(&Expr, Option<&str>)> {
 }
 
 pub fn column_to_svg(args: &[Expr]) -> Option<String> {
-  with_column_text_alignment(args, || {
-    column_to_svg_with_text_items(args, None)
-  })
+  with_column_text_alignment(args, || column_to_svg_with_text_items(args, None))
 }
 
 thread_local! {
@@ -55748,8 +55746,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     // (`Column[{Text@Row[{"…. \nNext line …", …}]}]`).
     // A `TextAlignment` the items' style carries places the lines
     // instead, and a `LineSpacing` sets the pitch they follow at.
-    let default_align = match COLUMN_TEXT_ALIGNMENT.with(std::cell::Cell::get)
-    {
+    let default_align = match COLUMN_TEXT_ALIGNMENT.with(std::cell::Cell::get) {
       Some(ColumnAlignment::Left) => "Left",
       Some(ColumnAlignment::Right) => "Right",
       _ => "Center",
