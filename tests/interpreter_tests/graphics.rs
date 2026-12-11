@@ -13157,9 +13157,12 @@ mod plot3d {
 
       #[test]
       fn invalid_iterator() {
-        assert!(
+        // wolframscript gives up silently, leaving its internal call.
+        assert_eq!(
           interpret("RegionPlot3D[x^2 < 1, {x, -1, 1}, {y, -1, 1}, 5]")
-            .is_err()
+            .unwrap(),
+          "System`SampledPlotsDump`iRegionPlot3D[x^2 < 1, {x, -1, 1}, \
+           {y, -1, 1}, 5]"
         );
       }
     }
@@ -14588,7 +14591,20 @@ mod plot3d {
 
       #[test]
       fn invalid_iterator() {
-        assert!(interpret("RevolutionPlot3D[t^2, 5]").is_err());
+        // wolframscript reports `pllim` and leaves its internal call.
+        let r =
+          woxi::interpret_with_stdout("RevolutionPlot3D[t^2, 5]").unwrap();
+        assert_eq!(
+          r.result,
+          "Graphics`RevolutionPlot3DDump`revolutionPlot3D[t^2, 5]"
+        );
+        assert_eq!(
+          r.warnings,
+          vec![
+            "RevolutionPlot3D::pllim: Range specification 5 is not of the \
+             form {x, xmin, xmax}."
+          ]
+        );
       }
     }
 

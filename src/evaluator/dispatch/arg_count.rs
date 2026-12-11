@@ -547,7 +547,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FindPath" => Some((3, 5)),
     "FiniteAbelianGroupCount" => Some((1, 1)),
     "FiniteGroupCount" => Some((1, 1)),
-    "FindFit" => Some((4, usize::MAX)),
+    "FindFit" => Some((4, 5)),
     "NonlinearModelFit" => Some((4, usize::MAX)),
     "FindInstance" => Some((2, 4)),
     "FindIntegerNullVector" => Some((1, 2)),

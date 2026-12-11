@@ -674,7 +674,9 @@ fn malformed_range(name: &str, args: &[Expr]) -> Option<Expr> {
     "Plot3D" | "ContourPlot" | "DensityPlot" | "RegionPlot" | "VectorPlot"
     | "StreamPlot" | "VectorDensityPlot" | "StreamDensityPlot"
     | "SphericalPlot3D" | "ParametricPlot" | "ParametricPlot3D" => 2,
-    "ContourPlot3D" => 3,
+    "DiscretePlot3D" | "RevolutionPlot3D" => 2,
+    "ContourPlot3D" | "VectorPlot3D" | "StreamPlot3D" | "DensityPlot3D"
+    | "RegionPlot3D" => 3,
     _ => return None,
   };
   // A parametric plot's second parameter is optional.
@@ -683,37 +685,42 @@ fn malformed_range(name: &str, args: &[Expr]) -> Option<Expr> {
   } else {
     ranges
   };
-  // DiscretePlot also takes `{n, max}` and `{n, min, max, step}`. A region
-  // `x ∈ reg` is a range too (not drawn by Woxi yet).
-  let lengths = if name == "DiscretePlot" { 2..=4 } else { 3..=3 };
-  args
-    .iter()
-    .skip(1)
-    .take(ranges)
-    .enumerate()
-    .find_map(|(i, spec)| {
-      let value = match spec {
-        Expr::Rule { .. } | Expr::RuleDelayed { .. } => return None,
-        Expr::List(_) => spec.clone(),
-        _ => crate::evaluator::evaluate_expr_to_expr(spec)
-          .unwrap_or_else(|_| spec.clone()),
-      };
-      match &value {
-        // A parametric plot's surplus argument is no range at all.
-        _ if i >= optional_from && !matches!(spec, Expr::List(_)) => None,
-        Expr::List(items)
-          if lengths.contains(&items.len())
-            && (name != "DiscretePlot"
-              || matches!(&items[0], Expr::Identifier(_))) =>
-        {
-          None
-        }
-        Expr::FunctionCall { name, .. } if name == "Element" => None,
-        // A list is shown evaluated; anything else as written.
-        Expr::List(_) => Some(value),
-        _ => Some(spec.clone()),
+  // A discrete plot also takes `{n, max}` and `{n, min, max, step}`. A
+  // region `x ∈ reg` is a range too (not drawn by Woxi yet).
+  let discrete = matches!(name, "DiscretePlot" | "DiscretePlot3D");
+  let lengths = if discrete { 2..=4 } else { 3..=3 };
+  let check = |(i, spec): (usize, &Expr)| {
+    let value = match spec {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => return None,
+      Expr::List(_) => spec.clone(),
+      _ => crate::evaluator::evaluate_expr_to_expr(spec)
+        .unwrap_or_else(|_| spec.clone()),
+    };
+    match &value {
+      // A parametric plot's surplus argument is no range at all.
+      _ if i >= optional_from && !matches!(spec, Expr::List(_)) => None,
+      Expr::List(items)
+        if lengths.contains(&items.len())
+          && (!discrete || matches!(&items[0], Expr::Identifier(_))) =>
+      {
+        None
       }
-    })
+      Expr::FunctionCall { name, .. } if name == "Element" => None,
+      // DiscretePlot3D reports a list that is too long as `itform`
+      // itself.
+      Expr::List(items) if name == "DiscretePlot3D" && items.len() > 4 => None,
+      // A list is shown evaluated; anything else as written.
+      Expr::List(_) => Some(value),
+      _ => Some(spec.clone()),
+    }
+  };
+  let specs = args.iter().skip(1).take(ranges).enumerate();
+  // DiscretePlot3D checks its ranges from the last one.
+  if name == "DiscretePlot3D" {
+    specs.rev().find_map(check)
+  } else {
+    specs.clone().find_map(check)
+  }
 }
 
 pub fn dispatch_plotting(
@@ -833,11 +840,33 @@ pub fn dispatch_plotting(
   // is `head::pllim`, and the call stays unevaluated.
   if let Some(shown) = malformed_range(name, args) {
     use crate::syntax::MessagePiece;
+    // RegionPlot3D gives up silently, leaving its internal call behind.
+    if name == "RegionPlot3D" {
+      return Some(Ok(call(
+        "System`SampledPlotsDump`iRegionPlot3D",
+        args.to_vec(),
+      )));
+    }
+    // DensityPlot3D names no range: any malformed one is `invlvar`.
+    if name == "DensityPlot3D" {
+      crate::emit_message(
+        "DensityPlot3D::invlvar: A sequence of variables of the form {x, \
+         xmin, xmax} or vars ∈ region is expected beyond position 1.",
+      );
+      return Some(Ok(call(name, args.to_vec())));
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!("{name}::pllim: Range specification ")),
       MessagePiece::Expr(&shown),
       MessagePiece::Text(" is not of the form {x, xmin, xmax}.".to_string()),
     ]));
+    // RevolutionPlot3D leaves its internal implementation call behind.
+    if name == "RevolutionPlot3D" {
+      return Some(Ok(call(
+        "Graphics`RevolutionPlot3DDump`revolutionPlot3D",
+        args.to_vec(),
+      )));
+    }
     return Some(Ok(call(name, args.to_vec())));
   }
   // A one-range plot whose variable is a number or a string gives up:
@@ -1736,12 +1765,24 @@ pub fn dispatch_plotting(
         quiet_plot(|| crate::functions::field_plot::list_vector_plot_ast(args))
       },
     )),
-    "VectorPlot3D" if args.len() >= 4 => Some(quiet_plot(|| {
-      crate::functions::plot3d::vector_plot3d_ast(args)
-    })),
-    "StreamPlot3D" if args.len() >= 4 => Some(quiet_plot(|| {
-      crate::functions::plot3d::stream_plot3d_ast(args)
-    })),
+    // A field with no vector to draw is an empty picture.
+    "VectorPlot3D" if args.len() >= 4 => Some(
+      match quiet_plot(|| crate::functions::plot3d::vector_plot3d_ast(args)) {
+        Err(InterpreterError::EvaluationError(_)) => {
+          Ok(call("Graphics3D", vec![Expr::List(vec![].into())]))
+        }
+        other => other,
+      },
+    ),
+    // A field with no vector to draw is an empty picture.
+    "StreamPlot3D" if args.len() >= 4 => Some(
+      match quiet_plot(|| crate::functions::plot3d::stream_plot3d_ast(args)) {
+        Err(InterpreterError::EvaluationError(_)) => {
+          Ok(call("Graphics3D", vec![Expr::List(vec![].into())]))
+        }
+        other => other,
+      },
+    ),
     "ListStreamPlot" if !args.is_empty() => Some(invalid_dataset(
       name,
       args,

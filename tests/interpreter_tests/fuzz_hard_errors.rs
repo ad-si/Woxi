@@ -389,4 +389,323 @@ mod fuzz_hard_errors {
     check("ListDensityPlot[{}]", "-Graphics-", &[]);
     check("ListContourPlot[{}]", "-Graphics-", &[]);
   }
+
+  #[test]
+  fn random_ranges_are_validated() {
+    check(
+      "RandomInteger[{1, x}]",
+      "RandomInteger[{1, x}]",
+      &[
+        "RandomInteger::unifr: The endpoints specified by {1, x} for the \
+         endpoints of the discrete uniform distribution range are not \
+         integers.",
+      ],
+    );
+    check(
+      "RandomInteger[1.5, 3]",
+      "RandomInteger[1.5, 3]",
+      &[
+        "RandomInteger::unifr: The endpoints specified by 1.5 for the \
+         endpoints of the discrete uniform distribution range are not \
+         integers.",
+      ],
+    );
+    check(
+      "RandomInteger[{1, 2, 3}]",
+      "RandomInteger[{1, 2, 3}]",
+      &[
+        "RandomInteger::parb: {1, 2, 3} should have between 0 and 2 \
+         parameters.",
+      ],
+    );
+    check("MemberQ[{0, 1}, RandomInteger[{}]]", "True", &[]);
+    check(
+      "RandomComplex[x, 3]",
+      "RandomComplex[x, 3]",
+      &[
+        "RandomComplex::unifr: The endpoints specified by x for the \
+         endpoints of the uniform distribution range are not complex \
+         valued.",
+      ],
+    );
+    check(
+      "RandomComplex[{1, 2, 3}]",
+      "RandomComplex[{1, 2, 3}]",
+      &[
+        "RandomComplex::parb: {1, 2, 3} should have between 0 and 2 \
+         parameters.",
+      ],
+    );
+    // `{}` is the default range and `{z}` the range from 0 to z.
+    check("Length[RandomComplex[{}, 2]]", "2", &[]);
+    check("Im[RandomComplex[{1}]]", "0.", &[]);
+    check(
+      "With[{z = RandomComplex[{2 + I}]}, 0 <= Re[z] <= 2 && 0 <= Im[z] <= 1]",
+      "True",
+      &[],
+    );
+  }
+
+  #[test]
+  fn random_type_range_and_precision() {
+    check(
+      "Random[x, 1]",
+      "Random[x, 1]",
+      &[
+        "Random::randt: Type specification x in Random[x, 1] should be Real, \
+         Integer or Complex.",
+      ],
+    );
+    check(
+      "Random[1, 2, 3]",
+      "Random[1, 2, 3]",
+      &[
+        "Random::randt: Type specification 1 in Random[1, 2, 3] should be \
+         Real, Integer or Complex.",
+      ],
+    );
+    check(
+      "Random[Integer, {1, x}]",
+      "Random[Integer, {1, x}]",
+      &[
+        "Random::randn: Range specification {1, x} in Random[Integer, {1, \
+         x}] is not a valid number or pair of numbers.",
+      ],
+    );
+    check(
+      "Random[Real, {1, 2}, x]",
+      "Random[Real, {1, 2}, x]",
+      &[
+        "Random::precbd: Requested precision x is not a machine-sized real \
+         number between $MinPrecision and $MaxPrecision.",
+      ],
+    );
+    check(
+      "Random[Integer, {1, 2}, 5]",
+      "Random[Integer, {1, 2}, 5]",
+      &[],
+    );
+    // The third argument is the precision, not a count.
+    check("Precision[Random[Real, {0, 1}, 20]]", "20.", &[]);
+    check("Precision[Random[Complex, {0, 1 + I}, 20]]", "20.", &[]);
+  }
+
+  #[test]
+  fn malformed_plot_ranges() {
+    check(
+      "DensityPlot3D[x, {x, 0, 1}, {y, 0, 1}, 3]",
+      "DensityPlot3D[x, {x, 0, 1}, {y, 0, 1}, 3]",
+      &[
+        "DensityPlot3D::invlvar: A sequence of variables of the form {x, \
+         xmin, xmax} or vars ∈ region is expected beyond position 1.",
+      ],
+    );
+    check(
+      "StreamPlot3D[{x, y, z}, {x, 0, 1}, {y, 0, 1}, 3]",
+      "StreamPlot3D[{x, y, z}, {x, 0, 1}, {y, 0, 1}, 3]",
+      &[
+        "StreamPlot3D::pllim: Range specification 3 is not of the form {x, \
+         xmin, xmax}.",
+      ],
+    );
+    check(
+      "VectorPlot3D[x, 1, 2, 3]",
+      "VectorPlot3D[x, 1, 2, 3]",
+      &[
+        "VectorPlot3D::pllim: Range specification 1 is not of the form {x, \
+         xmin, xmax}.",
+      ],
+    );
+    check(
+      "RevolutionPlot3D[x, {x, 0, 1}, 2]",
+      "Graphics`RevolutionPlot3DDump`revolutionPlot3D[x, {x, 0, 1}, 2]",
+      &[
+        "RevolutionPlot3D::pllim: Range specification 2 is not of the form \
+         {x, xmin, xmax}.",
+      ],
+    );
+    check(
+      "RegionPlot3D[x, 1, 2, 3]",
+      "System`SampledPlotsDump`iRegionPlot3D[x, 1, 2, 3]",
+      &[],
+    );
+    // DiscretePlot3D checks its ranges from the last one.
+    check(
+      "DiscretePlot3D[x, 1, 2]",
+      "DiscretePlot3D[x, 1, 2]",
+      &[
+        "DiscretePlot3D::pllim: Range specification 2 is not of the form {x, \
+         xmin, xmax}.",
+      ],
+    );
+    check(
+      "DiscretePlot3D[x, {x, 3}, {y}]",
+      "DiscretePlot3D[x, {x, 3}, {y}]",
+      &[
+        "DiscretePlot3D::pllim: Range specification {y} is not of the form \
+         {x, xmin, xmax}.",
+      ],
+    );
+    let itform = "DiscretePlot3D::itform: Argument {y, 1, 2, 3, 4, 5} at \
+                  position 3 does not have the correct form for an iterator.";
+    check(
+      "DiscretePlot3D[x, {x, 3}, {y, 1, 2, 3, 4, 5}]",
+      "DiscretePlot3D[x, {x, 3}, {y, 1, 2, 3, 4, 5}]",
+      &[
+        itform,
+        itform,
+        itform,
+        "General::stop: Further output of DiscretePlot3D::itform will be \
+         suppressed during this calculation.",
+      ],
+    );
+    // A field with no vector to draw is an empty picture.
+    check(
+      "VectorPlot3D[1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "-Graphics3D-",
+      &[],
+    );
+    check(
+      "StreamPlot3D[1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "-Graphics3D-",
+      &[],
+    );
+  }
+
+  #[test]
+  fn number_line_plot_arguments() {
+    check("NumberLinePlot[x]", "-Graphics-", &[]);
+    check("NumberLinePlot[f[x]]", "-Graphics-", &[]);
+    check(
+      "NumberLinePlot[{1, 2}, 1]",
+      "NumberLinePlot[{1, 2}, 1]",
+      &[
+        "NumberLinePlot::invlvar: Valid variable specification expected \
+         beyond position 1 in {1, 2}.",
+      ],
+    );
+    check(
+      "NumberLinePlot[x < 1, x, 3]",
+      "NumberLinePlot[x < 1, x, 3]",
+      &[
+        "NumberLinePlot::nonopt: Options expected (instead of 3) beyond \
+         position 3 in NumberLinePlot[x < 1, x, 3]. An option must be a rule \
+         or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_minimum_variable_lists() {
+    // A bare `y` or `{y}` among the variables starts at 1.
+    check(
+      "FindMinimum[x^2, {{x, 1}, {y}}]",
+      "{0., {x -> 0., y -> 1.}}",
+      &[],
+    );
+    check(
+      "FindMinimum[x^2, {{x, 1}, y}]",
+      "{0., {x -> 0., y -> 1.}}",
+      &[],
+    );
+    check("FindMinimum[x^2, {{x}}]", "{0., {x -> 0.}}", &[]);
+    check(
+      "FindMinimum[x^2, {{x, 1}, {y, 1, 2, 3, 4, 5}}]",
+      "FindMinimum[x^2, {{x, 1}, {y, 1, 2, 3, 4, 5}}]",
+      &[
+        "FindMinimum::fdss: Search specification {y, 1, 2, 3, 4, 5} should \
+         be a list with 1 to 5 elements.",
+      ],
+    );
+  }
+
+  #[test]
+  fn fits_of_data_that_is_no_list() {
+    check(
+      "FindFit[x, a y, a, y]",
+      "FindFit[x, a*y, a, y]",
+      &[
+        "FindFit::fitd: The first argument x in FindFit is not a list or a \
+         rectangular array.",
+      ],
+    );
+    check(
+      "NonlinearModelFit[x, a y, a, y]",
+      "NonlinearModelFit[x, a*y, a, y]",
+      &[],
+    );
+    check(
+      "FindFit[1, 2, 3]",
+      "FindFit[1, 2, 3]",
+      &[
+        "FindFit::argt: FindFit called with 3 arguments; 4 or 5 arguments \
+         are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn color_distance_arguments() {
+    check(
+      "ColorDistance[Pi, Red]",
+      "ColorDistance[Pi, RGBColor[1, 0, 0]]",
+      &[
+        "ColorDistance::invarg: Pi and RGBColor[1, 0, 0] should be two valid \
+         color directives, images or lists of objects with the same \
+         dimensions.",
+      ],
+    );
+    check(
+      "ColorDistance[{Red}, {Green, Blue}]",
+      "ColorDistance[{RGBColor[1, 0, 0]}, {RGBColor[0, 1, 0], RGBColor[0, \
+       0, 1]}]",
+      &[
+        "ColorDistance::invarg: {RGBColor[1, 0, 0]} and {RGBColor[0, 1, 0], \
+         RGBColor[0, 0, 1]} should be two valid color directives, images or \
+         lists of objects with the same dimensions.",
+      ],
+    );
+    check(
+      "ColorDistance[Red]",
+      "ColorDistance[RGBColor[1, 0, 0]]",
+      &[],
+    );
+    check(
+      "ColorDistance[]",
+      "ColorDistance[]",
+      &[
+        "ColorDistance::argrx: ColorDistance called with 0 arguments; 2 \
+         arguments are expected.",
+      ],
+    );
+    check(
+      "ColorDistance[Red, Blue, 3]",
+      "ColorDistance[RGBColor[1, 0, 0], RGBColor[0, 0, 1], 3]",
+      &[
+        "ColorDistance::nonopt: Options expected (instead of 3) beyond \
+         position 2 in ColorDistance[RGBColor[1, 0, 0], RGBColor[0, 0, 1], \
+         3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    // A list against one color measures each of its colors.
+    check(
+      "Round[100 ColorDistance[{Red, Blue}, Green]]",
+      "{164, 250}",
+      &[],
+    );
+    check(
+      "Round[100 ColorDistance[Green, {Red, Blue}]]",
+      "{164, 250}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn entity_register_invalid_store() {
+    check(
+      "EntityRegister[1]",
+      "EntityRegister[1]",
+      &["EntityRegister::invstore: 1 is not a valid entity store."],
+    );
+  }
 }
