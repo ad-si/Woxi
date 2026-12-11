@@ -56739,8 +56739,30 @@ fn framed_box_to_svg(
           &base64::engine::general_purpose::STANDARD,
           &png,
         );
+        // The picture fills as much of an `ImageSize -> {w, h}` box as its
+        // aspect ratio allows, centered in it.
+        let (pic_w, pic_h) = match display_size {
+          Some(_) => {
+            let (fw, fh) = crate::functions::image_ast::image_fitted_size(
+              *width,
+              *height,
+              *display_size,
+            );
+            (f64::from(fw), f64::from(fh))
+          }
+          None => (draw_w, draw_h),
+        };
+        let placement = if (pic_w, pic_h) == (draw_w, draw_h) {
+          String::new()
+        } else {
+          format!(
+            "x=\"{:.1}\" y=\"{:.1}\" ",
+            (draw_w - pic_w) / 2.0,
+            (draw_h - pic_h) / 2.0
+          )
+        };
         let svg = format!(
-          "<svg width=\"{draw_w:.1}\" height=\"{draw_h:.1}\" viewBox=\"0 0 {draw_w:.1} {draw_h:.1}\" xmlns=\"http://www.w3.org/2000/svg\">\n<image width=\"{draw_w:.1}\" height=\"{draw_h:.1}\" href=\"data:image/png;base64,{b64}\" preserveAspectRatio=\"none\" style=\"image-rendering:pixelated\"/>\n</svg>"
+          "<svg width=\"{draw_w:.1}\" height=\"{draw_h:.1}\" viewBox=\"0 0 {draw_w:.1} {draw_h:.1}\" xmlns=\"http://www.w3.org/2000/svg\">\n<image {placement}width=\"{pic_w:.1}\" height=\"{pic_h:.1}\" href=\"data:image/png;base64,{b64}\" preserveAspectRatio=\"none\" style=\"image-rendering:pixelated\"/>\n</svg>"
         );
         (Some(svg), draw_w, draw_h)
       } else {

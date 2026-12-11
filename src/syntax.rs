@@ -17691,7 +17691,14 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
 
       // An explicit ImageSize is one of the image's options.
       let image_size = match display_size {
-        Some((dw, _)) => format!(", ImageSize -> {dw}"),
+        Some(size) => format!(
+          ", ImageSize -> {}",
+          expr_to_input_form(
+            &crate::functions::image_ast::image_size_option_value(
+              *width, *height, *size,
+            )
+          )
+        ),
         None => String::new(),
       };
       format!(

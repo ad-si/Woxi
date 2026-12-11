@@ -10244,11 +10244,82 @@ mod image_size_option {
     );
   }
 
+  // A `{w, h}` box keeps its size: the picture is drawn as large as fits
+  // inside it, keeping its aspect ratio, and centered (Wolfram leaves the
+  // rest of the box blank, e.g. a square image in a `{270, 300}` box gets
+  // 15 points above and below it).
   #[test]
   fn box_size_fits_inside_keeping_aspect_ratio() {
     assert_eq!(
       svg_header("Image[Table[0, {4}, {2}], ImageSize -> {300, 400}]"),
-      "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='400'"
+      "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400'"
+    );
+    clear_state();
+    let svg = interpret(
+      "ExportString[Image[Table[0, {4}, {2}], ImageSize -> {300, 400}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains("x='50' y='0' width='200' height='400'"),
+      "picture not centered in its box: {svg}"
+    );
+  }
+
+  #[test]
+  fn box_size_pads_a_square_image_vertically_and_horizontally() {
+    for (code, header, placement) in [
+      (
+        "Show[Image[{{0, 1}, {1, 0}}], ImageSize -> {270, 300}]",
+        "width='270' height='300'",
+        "x='0' y='15' width='270' height='270'",
+      ),
+      (
+        "Image[{{0, 1}, {1, 0}}, ImageSize -> {300, 270}]",
+        "width='300' height='270'",
+        "x='15' y='0' width='270' height='270'",
+      ),
+      (
+        "Image[{{0, 1, 0}, {1, 0, 1}}, ImageSize -> {301, 301}]",
+        "width='301' height='301'",
+        "x='0' y='50' width='301' height='201'",
+      ),
+    ] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(svg.contains(header), "{code}: {svg}");
+      assert!(svg.contains(placement), "{code}: {svg}");
+    }
+  }
+
+  #[test]
+  fn box_size_is_kept_as_the_image_size_option() {
+    clear_state();
+    assert_eq!(
+      interpret("Options[Image[{{0, 1}, {1, 0}}, ImageSize -> {270, 300}]]")
+        .unwrap(),
+      "{ColorSpace -> Automatic, ImageSize -> {270, 300}, Interleaving -> None}"
+    );
+    assert_eq!(
+      interpret("Options[Image[{{0, 1}, {1, 0}}, ImageSize -> 270]]").unwrap(),
+      "{ColorSpace -> Automatic, ImageSize -> 270, Interleaving -> None}"
+    );
+  }
+
+  #[test]
+  fn graphics_row_keeps_each_image_box() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[GraphicsRow[{Image[{{0, 1}, {1, 0}}, ImageSize -> {270, 300}], \
+       Image[{{1, 0}, {0, 1}}, ImageSize -> {270, 300}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains("height=\"300\""),
+      "row lost the boxes' height: {svg}"
+    );
+    assert!(
+      svg.contains("width=\"270\" height=\"300\""),
+      "image box not kept in the row: {svg}"
     );
   }
 
