@@ -1629,8 +1629,8 @@ fn dimension_bins(
   let n = ((max_val - min_val) / dx + 1e-9).floor().max(0.0);
   // More bins than a machine integer counts leaves the call unevaluated
   // (`BinCounts[{1, 10^20}]`); fewer that cannot fit in memory fail like
-  // any other allocation.
-  if !(n < i64::MAX as f64) {
+  // any other allocation. (`n` is never NaN: `max(0.0)` maps it to 0.)
+  if n >= i64::MAX as f64 {
     return None;
   }
   crate::evaluator::reserve_memory(
