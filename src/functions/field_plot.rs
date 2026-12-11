@@ -4244,7 +4244,7 @@ fn contour_structure_items(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   opts: &DensityContourOptions,
-  style: Vec<Expr>,
+  style: &[Expr],
   mesh: Vec<Expr>,
 ) -> Vec<Expr> {
   let mut structure_items: Vec<Expr> = Vec::new();
@@ -5418,7 +5418,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     &opts,
-    contour_style_directives(args, 3),
+    &contour_style_directives(args, 3),
     mesh_items.into_iter().collect(),
   );
   // `ContourPlot` lists its `GraphicsComplex` with an empty group after it:
@@ -10535,7 +10535,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     &opts,
-    contour_style_directives(args, 1),
+    &contour_style_directives(args, 1),
     Vec::new(),
   );
   let structure = field_plot_structure(
