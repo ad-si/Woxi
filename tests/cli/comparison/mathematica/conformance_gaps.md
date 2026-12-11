@@ -8674,6 +8674,17 @@ Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
 
+### `ElementData` heats: precision of the tabulated values is unverified
+
+`ElementData[…, "SpecificHeat"]`, `…, "FusionHeat"` and
+`…, "VaporizationHeat"` return the values Wolfram's element data tabulates
+(J/(kg K) and kJ/mol, `Missing["NotAvailable"]` where none is listed), tagged
+with the number of digits as written as their precision
+(`Quantity[705.`3., "Joules"/("Kelvins" "Kilograms")]`). This mirrors the
+precision rule of the other `ElementData` quantities but has not been checked
+against `wolframscript`, whose tags may differ for values with trailing zeros
+(`14300.`5.` for hydrogen's specific heat).
+
 ## Geometry and regions
 
 ### `MeshRegion` keeps its input cells; Wolfram canonicalizes them
