@@ -75922,6 +75922,31 @@ mod grid_text_in_graphics {
     assert!(bare.contains("monospace"), "{bare}");
   }
 
+  /// A `BaseForm` item of a `Row` plot label is typeset as its digits in
+  /// that base with the base subscripted, for an integer as well as an
+  /// arbitrary-precision real, rather than printed as the literal call.
+  #[test]
+  fn base_form_in_row_plot_label_shows_its_digits() {
+    for (item, digits, base) in [
+      ("BaseForm[255, 16]", "ff", "16"),
+      ("BaseForm[N[Pi, 15], 7]", "3.06636514320361341", "7"),
+      ("BaseForm[N[E, 20], 2]", "10.1011011111100001010100010110001010001010111011010010101001101011", "2"),
+    ] {
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Point[{{0, 0}}], \
+         PlotLabel -> Row[{{x, \" = \", {item}}}]], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(!svg.contains("BaseForm"), "{svg}");
+      assert!(
+        svg.contains(&format!(
+          "{digits}<tspan baseline-shift=\"sub\" font-size=\"70%\">{base}</tspan>"
+        )),
+        "{svg}"
+      );
+    }
+  }
+
   #[test]
   fn base_form_ten_shows_no_subscript_in_graphics_text() {
     let svg = interpret(
