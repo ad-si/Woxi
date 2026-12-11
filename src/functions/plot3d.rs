@@ -22768,7 +22768,7 @@ fn parse_partial_axis_ranges(expr: &Expr) -> Option<[Option<(f64, f64)>; 3]> {
 
 /// `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}`: one explicit interval per
 /// axis. Anything else (a single interval, `Automatic`, …) is not this form.
-fn parse_axis_ranges(expr: &Expr) -> Option<[(f64, f64); 3]> {
+pub(crate) fn parse_axis_ranges(expr: &Expr) -> Option<[(f64, f64); 3]> {
   let Expr::List(items) = expr else {
     return None;
   };
