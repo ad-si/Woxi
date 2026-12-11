@@ -836,17 +836,24 @@ impl ControlState {
           && let Some(new_points) =
             items.iter().map(as_pair).collect::<Option<Vec<_>>>()
         {
-          if *single {
-            *points = new_points.into_iter().take(1).collect();
-          } else {
-            *points = new_points;
-            // A point list written from code is kept as written (`p =
-            // Table[{-10, 0}, {35}]` binds exact zeros) until dragged.
-            *exact = items
-              .iter()
-              .map(woxi::functions::graphics::exact_pair_components)
-              .collect();
+          // Clearing a single-point Locator (`p = {}`) keeps it single.
+          if *single && new_points.is_empty() {
+            points.clear();
+            exact.clear();
+            return;
           }
+          // A list of points written to a Locator that started out empty
+          // (`{{pts, {}}, …, Locator}` filled by the body) makes it a
+          // multi-point Locator: the variable then holds the whole list,
+          // as the value written decides, not the empty initial one.
+          *single = false;
+          *points = new_points;
+          // A point list written from code is kept as written (`p =
+          // Table[{-10, 0}, {35}]` binds exact zeros) until dragged.
+          *exact = items
+            .iter()
+            .map(woxi::functions::graphics::exact_pair_components)
+            .collect();
         }
         // As for a 2D slider: a locator can sit anywhere in the picture, so
         // points written from code (a button, a restored value) outside the
@@ -14666,6 +14673,61 @@ mod mapped_layout_tests {
     assert_eq!(state.controls[idx].current_code(), "{}");
     state.controls[idx].set_current_from_code("{-5, -5}");
     assert_eq!(state.controls[idx].current_code(), "{-5., -5.}");
+  }
+
+  /// A `Locator` that starts out empty (`{{pts, {}}, …}` with
+  /// `LocatorAutoCreate -> False`) and whose body fills it with a list of
+  /// points binds that whole list on the next run: the body's comparison
+  /// against its own copy (`old != pts`) must not see a lone point.
+  #[test]
+  fn empty_locator_filled_with_point_list_by_body_keeps_every_point() {
+    let code = r#"Manipulate[
+      If[init, pts = {{1, 1}, {2, 3}, {4, 2}}; old = pts; init = False];
+      If[old != pts, pts = Floor[pts + 0.5]; moved = moved + 1; old = pts];
+      Graphics[Point[pts], PlotRange -> {{0, 5}, {0, 5}}],
+      {{pts, {}}, {0, 0}, {5, 5}, ControlType -> Locator,
+        LocatorAutoCreate -> False, Appearance -> None},
+      {{init, True}, ControlType -> None},
+      {{old, {}}, ControlType -> None},
+      {{moved, 0}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.reevaluate();
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pts")
+      .unwrap();
+    assert_eq!(
+      state.controls[idx].current_code(),
+      "{{1, 1}, {2, 3}, {4, 2}}"
+    );
+    let moved = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "moved")
+      .map(|(_, v)| v.clone());
+    assert_eq!(moved.as_deref(), Some("0"));
+    // Dragging one token moves only it; the body snaps it to the grid.
+    assert!(state.controls[idx].move_locator_point(1, 0, 2.8));
+    assert!(state.controls[idx].move_locator_point(1, 1, 4.1));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[idx].current_code(),
+      "{{1, 1}, {3, 4}, {4, 2}}"
+    );
+    let moved = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "moved")
+      .map(|(_, v)| v.clone());
+    assert_eq!(moved.as_deref(), Some("1"));
+    // Clearing it again from code leaves no points placed.
+    state.controls[idx].set_current_from_code("{}");
+    assert_eq!(state.controls[idx].current_code(), "{}");
   }
 
   /// A multi-point `Locator` whose corners are written in hidden variables
