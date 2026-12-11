@@ -2249,9 +2249,31 @@ pub fn dispatch_plotting(
     "PairedBarChart" | "PairedHistogram" if args.len() >= 2 => {
       Some(crate::functions::chart::paired_chart_ast(name, args))
     }
-    "DensityHistogram" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::density_histogram::density_histogram_ast(args)
-    })),
+    "DensityHistogram" if !args.is_empty() => {
+      // A bare count or rule name for both axes is checked (and reported)
+      // outside the quieted drawing; a list may give one per axis.
+      let mut args = args.to_vec();
+      if let Some(spec) = args.get(1)
+        && !matches!(spec, Expr::List(_) | Expr::Rule { .. })
+      {
+        use crate::functions::list_helpers_ast::BinCheck;
+        match crate::functions::list_helpers_ast::check_bin_spec_2d(
+          "DensityHistogram",
+          spec,
+        ) {
+          BinCheck::Rejected => {
+            return Some(Ok(unevaluated("DensityHistogram", &args)));
+          }
+          BinCheck::Automatic => {
+            args[1] = Expr::Identifier("Automatic".to_string());
+          }
+          BinCheck::Valid => {}
+        }
+      }
+      Some(quiet_plot(|| {
+        crate::functions::density_histogram::density_histogram_ast(&args)
+      }))
+    }
     "PairedSmoothHistogram" if args.len() >= 2 => Some(quiet_plot(|| {
       crate::functions::chart::paired_smooth_histogram_ast(args)
     })),
@@ -2287,9 +2309,31 @@ pub fn dispatch_plotting(
     "PieChart3D" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::chart::pie_chart_3d_ast(args)
     })),
-    "Histogram3D" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::chart::histogram_3d_ast(args)
-    })),
+    "Histogram3D" if !args.is_empty() => {
+      // As for DensityHistogram: a bare bin specification is checked
+      // outside the quieted drawing.
+      let mut args = args.to_vec();
+      if let Some(spec) = args.get(1)
+        && !matches!(spec, Expr::List(_) | Expr::Rule { .. })
+      {
+        use crate::functions::list_helpers_ast::BinCheck;
+        match crate::functions::list_helpers_ast::check_bin_spec_2d(
+          "Histogram3D",
+          spec,
+        ) {
+          BinCheck::Rejected => {
+            return Some(Ok(unevaluated("Histogram3D", &args)));
+          }
+          BinCheck::Automatic => {
+            args[1] = Expr::Identifier("Automatic".to_string());
+          }
+          BinCheck::Valid => {}
+        }
+      }
+      Some(quiet_plot(|| {
+        crate::functions::chart::histogram_3d_ast(&args)
+      }))
+    }
     "Histogram" if !args.is_empty() => {
       Some(crate::functions::chart::histogram_ast(args))
     }

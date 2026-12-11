@@ -464,6 +464,15 @@ pub fn thread_listable(
             MessagePiece::Expr(&call),
             MessagePiece::Text(" cannot be combined.".into()),
           ]));
+          // The call is then evaluated unthreaded, so a wrong argument
+          // count is still reported (`PrimeQ[{{1, 2}, {3, 4}}, {1}]` is
+          // also PrimeQ::nonopt).
+          if !crate::evaluator::core_eval::has_user_rules(name) {
+            let _ =
+              crate::evaluator::dispatch::arg_count::check_arg_count_with_message(
+                name, args,
+              );
+          }
           // An Orderless head still sorts the arguments it keeps.
           if is_builtin_orderless(name)
             || crate::func_attrs_contains(

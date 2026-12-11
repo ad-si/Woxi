@@ -5578,7 +5578,13 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .filter_map(|s| vars.iter().position(|v| key(v) == key(s)))
       .collect(),
-    Some(_) => return unevaluated(),
+    // A single variable; anything that is none of the function's variables
+    // selects nothing to test (`UnateQ[Xor[x, y], 0]` is True).
+    Some(single) => vars
+      .iter()
+      .position(|v| key(v) == key(single))
+      .into_iter()
+      .collect(),
   };
 
   // Direct truth table via ReplaceAll so opaque variables (like `x + y`,

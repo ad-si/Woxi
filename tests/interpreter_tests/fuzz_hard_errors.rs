@@ -4470,4 +4470,287 @@ mod fuzz_hard_errors {
     );
     check("ToString[f[Sqrt[x^2]]]", "        2\nf[Sqrt[x ]]", &[]);
   }
+
+  #[test]
+  fn location_scale_distributions_take_two_or_no_parameters() {
+    check(
+      "NormalDistribution[1]",
+      "NormalDistribution[1]",
+      &[
+        "NormalDistribution::argr: NormalDistribution called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NormalDistribution[1, 2, 3]",
+      "NormalDistribution[1, 2, 3]",
+      &[
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "GumbelDistribution[x -> 1]",
+      "GumbelDistribution[x -> 1]",
+      &[
+        "GumbelDistribution::argr: GumbelDistribution called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "LaplaceDistribution[1, 2, 3]",
+      "LaplaceDistribution[1, 2, 3]",
+      &[
+        "LaplaceDistribution::argrx: LaplaceDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "SechDistribution[1]",
+      "SechDistribution[1]",
+      &[
+        "SechDistribution::argr: SechDistribution called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn quantile_family_count_quotes_the_call() {
+    check(
+      "Quartiles[]",
+      "Quartiles[]",
+      &[
+        "Quartiles::argb: Quartiles[] called with 0 arguments; between 1 and 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Quantile[x]",
+      "Quantile[x]",
+      &[
+        "Quantile::argb: Quantile[x] called with 1 arguments; between 2 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "Quantile[{1, 2}, 1/2, {{0, 0}, {1, 0}}, x]",
+      "Quantile[{1, 2}, 1/2, {{0, 0}, {1, 0}}, x]",
+      &[
+        "                                 1\nQuantile::argb: Quantile[{1, 2}, -, {{0, 0}, {1, 0}}, x] called with 4 arguments; between 2 and 3 arguments are expected.\n                                 2",
+      ],
+    );
+    check(
+      "InterquartileRange[{1, 2}, x, y]",
+      "InterquartileRange[{1, 2}, x, y]",
+      &[
+        "InterquartileRange::argb: InterquartileRange[{1, 2}, x, y] called with 3 arguments; between 1 and 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn percent_form_counts() {
+    check(
+      "PercentForm[]",
+      "PercentForm[]",
+      &[
+        "PercentForm::argm: PercentForm called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check(
+      "PercentForm[1, 2, x]",
+      "PercentForm[1, 2, x]",
+      &["PercentForm::argct: PercentForm called with 3 arguments."],
+    );
+    check("PercentForm[0.123456, 2]", "12.3456%", &[]);
+  }
+
+  #[test]
+  fn autoloaded_functions_are_listable() {
+    check("NumberExpand[{12, 34}, 10]", "{{10, 2}, {30, 4}}", &[]);
+    check(
+      "Transliterate[{1}, \"Greek\"]",
+      "{Transliterate[1, Greek]}",
+      &["Transliterate::nas: The argument 1 is not a string."],
+    );
+  }
+
+  #[test]
+  fn argument_messages_from_value_sample_five_part_two() {
+    check(
+      "FiniteAbelianGroupCount[{1.5, -2, 3}]",
+      "{FiniteAbelianGroupCount[1.5], FiniteAbelianGroupCount[-2], 1}",
+      &[
+        "FiniteAbelianGroupCount::intp: Positive integer expected at position 1 in FiniteAbelianGroupCount[1.5].",
+        "FiniteAbelianGroupCount::intp: Positive integer expected at position 1 in FiniteAbelianGroupCount[-2].",
+      ],
+    );
+    check(
+      "FiniteAbelianGroupCount[Pi]",
+      "FiniteAbelianGroupCount[Pi]",
+      &[
+        "FiniteAbelianGroupCount::intp: Positive integer expected at position 1 in FiniteAbelianGroupCount[Pi].",
+      ],
+    );
+    check(
+      "FiniteAbelianGroupCount[x]",
+      "FiniteAbelianGroupCount[x]",
+      &[],
+    );
+    check(
+      "DateOverlapsQ[x, y]",
+      "DateOverlapsQ[x, y]",
+      &[
+        "DateOverlapsQ::arg: Argument x is not a valid date object expression.",
+        "DateOverlapsQ::arg: Argument y is not a valid date object expression.",
+      ],
+    );
+    check(
+      "DateOverlapsQ[DateObject[{2020}], 5]",
+      "DateOverlapsQ[DateObject[{2020}, Year], 5]",
+      &[
+        "DateOverlapsQ::arg: Argument 5 is not a valid date object expression.",
+      ],
+    );
+    check(
+      "ImageTransformation[{}, 1]",
+      "ImageTransformation[{}, 1]",
+      &[
+        "ImageTransformation::imgvinv: Expecting an image, graphics or video instead of {}.",
+      ],
+    );
+    check(
+      "ImageTransformation[x, 1]",
+      "ImageTransformation[x, 1]",
+      &[
+        "ImageTransformation::imgvinv: Expecting an image, graphics or video instead of x.",
+      ],
+    );
+    check(
+      "DateList[2.5, 3]",
+      "DateList[2.5, 3]",
+      &[
+        "DateList::nonopt: Options expected (instead of 3) beyond position 1 in DateList[2.5, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "DateList[{2020, 1, 1}, x]",
+      "DateList[{2020, 1, 1}, x]",
+      &[
+        "DateList::nonopt: Options expected (instead of x) beyond position 1 in DateList[{2020, 1, 1}, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "RectangleChart3D[{x, y}, x]",
+      "RectangleChart3D[{x, y}, x]",
+      &[
+        "RectangleChart3D::nonopt: Options expected (instead of x) beyond position 1 in RectangleChart3D[{x, y}, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "BarChart3D[{1, 2}, x]",
+      "BarChart3D[{1, 2}, x]",
+      &[
+        "BarChart3D::nonopt: Options expected (instead of x) beyond position 1 in BarChart3D[{1, 2}, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check("UnateQ[{1, 2}, 0]", "True", &[]);
+    check("UnateQ[x, 0]", "True", &[]);
+    check("UnateQ[Xor[x, y], x]", "False", &[]);
+  }
+
+  #[test]
+  fn histogram_bin_specifications() {
+    check(
+      "Histogram[{1, 2}, 0]",
+      "Histogram[{1, 2}, 0]",
+      &[
+        "Histogram::hbins: The bin specification 0 cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "Histogram[{1, 2}, {1, 0}]",
+      "Histogram[{1, 2}, {1, 0}]",
+      &[
+        "Histogram::hbins: The bin specification {1, 0} cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "Head[Histogram[{1, 2}, x]]",
+      "Graphics",
+      &[
+        "Histogram::hbins: The bin specification x cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "Head[Histogram[{1, 2}, 1/2]]",
+      "Graphics",
+      &[
+        "                                        1\nHistogram::hbins: The bin specification - cannot be used to determine either how many or which bins to use.\n                                        2",
+      ],
+    );
+    check(
+      "HistogramList[{1, 2}, f[x]]",
+      "{{0.5, 1.5, 2.5}, {1, 1}}",
+      &[
+        "HistogramList::hbins: The bin specification f[x] cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "HistogramList[{1, 2}, 0.]",
+      "{{0.5, 1.5, 2.5}, {1, 1}}",
+      &[
+        "HistogramList::hbins: The bin specification 0. cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "HistogramList[{1, 2}, {0, 1, -1}]",
+      "HistogramList[{1, 2}, {0, 1, -1}]",
+      &[
+        "HistogramList::hbins: The bin specification {0, 1, -1} cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "DensityHistogram[{{1, 2}, {3, 4}}, 0]",
+      "DensityHistogram[{{1, 2}, {3, 4}}, 0]",
+      &[
+        "DensityHistogram::hbins: The bin specification 0 cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "Head[DensityHistogram[{{1, 2}, {3, 4}}, x]]",
+      "Graphics",
+      &[
+        "DensityHistogram::hbins: The bin specification {x, x} cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "Histogram3D[{{1, 2}}, 0]",
+      "Histogram3D[{{1, 2}}, 0]",
+      &[
+        "Histogram3D::hbins: The bin specification 0 cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+    check(
+      "Head[Histogram3D[{{1, 2}}, x]]",
+      "Graphics3D",
+      &[
+        "Histogram3D::hbins: The bin specification {x, x} cannot be used to determine either how many or which bins to use.",
+      ],
+    );
+  }
+
+  #[test]
+  fn count_checked_after_failed_threading() {
+    check(
+      "PrimeQ[{{1, 2}, {3, 4}}, {1}]",
+      "PrimeQ[{{1, 2}, {3, 4}}, {1}]",
+      &[
+        "Thread::tdlen: Objects of unequal length in PrimeQ[{{1, 2}, {3, 4}}, {1}] cannot be combined.",
+        "PrimeQ::nonopt: Options expected (instead of {1}) beyond position 1 in PrimeQ[{{1, 2}, {3, 4}}, {1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Sin[{1, 2}, {1}]",
+      "Sin[{1, 2}, {1}]",
+      &[
+        "Thread::tdlen: Objects of unequal length in Sin[{1, 2}, {1}] cannot be combined.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
 }

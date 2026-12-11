@@ -27849,6 +27849,17 @@ mod argument_checks_2026_12 {
 mod subject_kind_messages {
   use super::*;
 
+  // Transliterate is Listable once loaded, so a list threads.
+  #[test]
+  fn transliterate_threads_over_a_list() {
+    let r = interpret_with_stdout("Transliterate[{1}, \"Greek\"]").unwrap();
+    assert_eq!(r.result, "{Transliterate[1, Greek]}");
+    assert_eq!(
+      r.warnings,
+      vec!["Transliterate::nas: The argument 1 is not a string.".to_string()]
+    );
+  }
+
   fn check(code: &str, message: &str) {
     let r = interpret_with_stdout(code).unwrap();
     assert_eq!(r.result, code.replace('"', ""), "{code}");
@@ -27893,10 +27904,6 @@ mod subject_kind_messages {
     check(
       "WordFrequency[5, \"a\"]",
       "WordFrequency::arg1: The first argument is expected to be a string or list of strings.",
-    );
-    check(
-      "Transliterate[{1}, \"Greek\"]",
-      "Transliterate::nas: The argument 1 is not a string.",
     );
     check(
       "DivideSides[5, 2]",

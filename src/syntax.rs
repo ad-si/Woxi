@@ -11357,7 +11357,12 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // renderer recurses into list structure, percent-formatting only the
       // real leaves (PercentForm[{1/4, 0.5, 2}] -> {1/4, 50%, 2}). The head
       // is preserved; only the rendering differs.
-      if name == "PercentForm" && args.len() == 1 {
+      // The digit specification of `PercentForm[x, n]` does not change
+      // the printed output (`PercentForm[0.123456, 2]` prints 12.3456%).
+      if name == "PercentForm"
+        && (args.len() == 1
+          || args.len() == 2 && matches!(&args[1], Expr::Integer(n) if *n > 0))
+      {
         return format_percent_form(&args[0], form);
       }
       // Graph[vertices, edges, opts...] — wolframscript prints the

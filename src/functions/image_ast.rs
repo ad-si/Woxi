@@ -17698,6 +17698,18 @@ pub fn image_transformation_ast(
     ..
   } = &args[0]
   else {
+    // A graphic would be rasterized first; anything else is no image.
+    let graphic = matches!(&args[0], Expr::Graphics { .. })
+      || matches!(&args[0], Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video"));
+    if !graphic {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ImageTransformation::imgvinv: Expecting an image, graphics or \
+         video instead of ",
+        &args[0],
+        ".",
+      ));
+    }
     return echo();
   };
   let (sw, sh, ch) = (*width as usize, *height as usize, *channels as usize);

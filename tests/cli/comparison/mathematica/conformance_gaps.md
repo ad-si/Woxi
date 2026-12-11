@@ -3556,7 +3556,10 @@ That file is generated from a fresh kernel by
   `DigitCount`) shows only `{Protected, ReadProtected}` in a fresh kernel
   and gains its attributes when it is first used. Woxi always shows the
   loaded attributes, because its evaluator applies them from the first
-  call.
+  call, as wolframscript's does. The table's third column records them
+  (with `Listable`, `NumericFunction`, `Flat`, `OneIdentity`, `Orderless`
+  and `NHold*` taken for every autoload stub, so `NumberExpand` and
+  `Transliterate` thread).
 - Woxi's implementations of `Lookup`, `Check`, `CheckAbort`, `Once`,
   `Refresh`, `Reap`, `Inactive`, `ForAll`, `Exists`, `NSum`,
   `ImplicitRegion`, `ParametricRegion`, `Quantity` and a few others are
@@ -7807,6 +7810,17 @@ caps the `n` in the estimate somewhere between about 400 and 1,300, and the
 other switches to Sturges' rule for large samples. Without a `wolframscript`
 run on deterministic large data, there is not enough evidence to choose
 between them.
+
+Very small samples differ too, and not by a rounding rule Woxi could
+copy. Wolfram's `InterquartileRange` interpolates (`3/2` for `{1, 2, 3}`),
+and with it the estimate for `{1, 2, 3}` is 2.08, for `{1, 2, 4}` 3.12 and
+for `{1, 5, 9}` 8.32. Wolfram bins them with widths 1, 5 and 5, Woxi with
+2, 5 and 10:
+
+```sh
+wolframscript -code 'HistogramList[{1, 2, 3}]'  # {{0.5, 1.5, 2.5, 3.5}, {1, 1, 1}}
+woxi eval 'HistogramList[{1, 2, 3}]'            # {{0, 2, 4}, {1, 2}}
+```
 
 ### Curve meshes: remaining differences
 

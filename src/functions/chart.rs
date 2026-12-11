@@ -9166,16 +9166,31 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => None,
   });
-  let (datasets, bin_spec) = match &log_bins {
-    Some(spec) => (
+  let (datasets, bin_spec) = if let Some(spec) = &log_bins {
+    (
       datasets
         .iter()
         .map(|d| d.iter().filter(|v| **v > 0.0).map(|v| v.log10()).collect())
         .collect::<Vec<Vec<f64>>>(),
       // `{"Log", n}` and `{"Log", {dx}}` bin the base-10 logarithms.
       spec.as_ref().and_then(parse_bin_spec),
-    ),
-    None => (datasets, positional.first().and_then(|e| parse_bin_spec(e))),
+    )
+  } else {
+    use crate::functions::list_helpers_ast::BinCheck;
+    let spec = match positional.first() {
+      Some(spec) => {
+        match crate::functions::list_helpers_ast::check_bin_spec(
+          "Histogram",
+          spec,
+        ) {
+          BinCheck::Rejected => return Ok(unevaluated("Histogram", args)),
+          BinCheck::Automatic => None,
+          BinCheck::Valid => parse_bin_spec(spec),
+        }
+      }
+      None => None,
+    };
+    (datasets, spec)
   };
   let height = positional
     .get(1)

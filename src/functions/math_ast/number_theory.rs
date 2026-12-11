@@ -7861,10 +7861,16 @@ pub fn finite_abelian_group_count_ast(
     Some(n) if n >= 1 => n,
     // There are no abelian groups of order 0, so Wolfram returns 0.
     Some(0) => return Ok(bigint_to_expr(BigInt::from(0))),
-    Some(_) => {
-      return Ok(unevaluated("FiniteAbelianGroupCount", args));
-    }
-    None => {
+    // Any other number is no group order; a symbol may yet become one.
+    _ => {
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FiniteAbelianGroupCount::intp: Positive integer expected at \
+           position 1 in ",
+          &unevaluated("FiniteAbelianGroupCount", args),
+          ".",
+        ));
+      }
       return Ok(unevaluated("FiniteAbelianGroupCount", args));
     }
   };

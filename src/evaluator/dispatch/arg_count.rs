@@ -1155,6 +1155,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "QuantityMagnitude" => Some((1, 2)),
     "QuantityUnit" => Some((1, 1)),
     "Quartiles" => Some((1, 2)),
+    "PercentForm" => Some((1, 2)),
     "Quiet" => Some((1, 3)),
     "Quotient" => Some((2, 3)),
     "QuotientRemainder" => Some((2, 2)),
@@ -1787,6 +1788,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Dataset" => Some((1, 3)),
     "DateBounds" => Some((1, 2)),
     "DateDifference" => Some((1, 3)),
+    "DateList" => Some((0, 1)),
     "DateInterval" => Some((1, 6)),
     "DateListLogPlot" => Some((1, 2)),
     "DateListPlot" => Some((1, 2)),
@@ -2117,7 +2119,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Rasterize" => Some((1, 2)),
     "RawArray" => Some((2, 2)),
     "ReImPlot" => Some((2, 2)),
-    "RectangleChart" => Some((1, 1)),
+    "RectangleChart" | "RectangleChart3D" | "BarChart3D" | "PieChart3D"
+    | "SectorChart3D" | "BubbleChart3D" => Some((1, 1)),
     "RecurrenceFilter" => Some((2, 3)),
     "Reduce" => Some((1, 4)),
     "Refresh" => Some((1, 2)),
@@ -2471,6 +2474,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "NetGraph",
   "NicholsPlot",
   "NyquistPlot",
+  "PercentForm",
   "Perimeter",
   "PrimeNu",
   "PrimeOmega",
@@ -2561,6 +2565,27 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   }
 }
 
+/// Functions whose wrong count is an `argb` quoting the whole call.
+const QUANTILE_FAMILY: &[&str] = &[
+  "InterquartileRange",
+  "Quantile",
+  "QuartileDeviation",
+  "QuartileSkewness",
+  "Quartiles",
+];
+
+/// Distributions given by both of their two parameters or by none.
+const ZERO_OR_TWO_PARAMETERS: &[&str] = &[
+  "CauchyDistribution",
+  "ExtremeValueDistribution",
+  "GumbelDistribution",
+  "LaplaceDistribution",
+  "LogisticDistribution",
+  "MoyalDistribution",
+  "NormalDistribution",
+  "SechDistribution",
+];
+
 /// Functions whose wrong count is always `argrx`, in the plural
 /// (`NotElement[1]` is called with "1 arguments").
 const ARGRX_ALWAYS: &[&str] = &["DifferenceRoot", "Element", "NotElement"];
@@ -2629,10 +2654,27 @@ pub fn check_arg_count(
   check_arg_count_with_message(name, args)
 }
 
-fn check_arg_count_with_message(
+pub(crate) fn check_arg_count_with_message(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // Location-scale distributions take both parameters or neither (the
+  // standard form); any other count is held against the two.
+  if ZERO_OR_TWO_PARAMETERS.contains(&name) {
+    let n = args.len();
+    if n == 0 || n == 2 {
+      return None;
+    }
+    let (tag, word) = if n == 1 {
+      ("argr", "argument")
+    } else {
+      ("argrx", "arguments")
+    };
+    crate::emit_message(&format!(
+      "{name}::{tag}: {name} called with {n} {word}; 2 arguments are expected."
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   if let Some(counts) = discrete_arg_counts(name) {
     // Trailing options (`AccuracyGoal -> 8`, …) are not arguments; an
     // empty list is (`BellY[0, 0, {}]`).
@@ -2740,6 +2782,7 @@ fn check_arg_count_with_message(
   let argct_tag = match name {
     "CharacterRange" => Some("General"),
     "ComplexExpand" => Some("ComplexExpand"),
+    "PercentForm" if n > 0 => Some("PercentForm"),
     _ => None,
   };
   if let Some(tag) = argct_tag {
@@ -2761,9 +2804,26 @@ fn check_arg_count_with_message(
   // the one-argument form.
   let (min, max) = if name == "DirectedInfinity" {
     (1, 1)
+  } else if name == "PercentForm" {
+    // With nothing to format, only the lower bound is named.
+    (1, usize::MAX)
   } else {
     (min, max)
   };
+  // The quantile family quotes the whole call in `argb`, whatever the
+  // range and count: `Quartiles[] called with 0 arguments; between 1 and
+  // 2 arguments are expected.`
+  if QUANTILE_FAMILY.contains(&name) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::argb: "),
+      &unevaluated(name, args),
+      &format!(
+        " called with {n} arguments; between {min} and {max} arguments \
+         are expected."
+      ),
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   let msg = if min == max && ARGRX_ALWAYS.contains(&name) {
     // A few functions always name the count `argrx`, in the plural.
     format!(

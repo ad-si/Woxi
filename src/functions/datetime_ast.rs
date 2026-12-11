@@ -5209,11 +5209,16 @@ pub fn date_overlaps_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       " is not a valid date object expression.",
     ));
   };
+  // When either is no date, each argument other than a DateObject is
+  // reported, a DateInterval among them.
   let (Some(a), Some(b)) = (spans(&args[0]), spans(&args[1])) else {
-    if spans(&args[0]).is_none() {
-      arg_error(&args[0]);
-    } else {
-      arg_error(&args[1]);
+    for arg in args {
+      let date_object = matches!(arg, Expr::FunctionCall { name, .. }
+        if name == "DateObject")
+        && spans(arg).is_some();
+      if !date_object {
+        arg_error(arg);
+      }
     }
     return unevaluated();
   };
