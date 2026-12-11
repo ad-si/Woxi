@@ -4372,9 +4372,11 @@ fn keep_panel_box(
 /// is no layout: it stays the line of text it is.
 fn is_text_layout(expr: &syntax::Expr) -> bool {
   let mut current = expr;
+  // A `Pane` only sizes the layout it holds (`Text@Pane[Style[Column[…],
+  // 16], ImageSize -> …]`), so it is looked through like a `Style`.
   while let syntax::Expr::FunctionCall { name, args } = current
-    && name == "Style"
-    && args.len() >= 2
+    && ((name == "Style" && args.len() >= 2)
+      || (name == "Pane" && !args.is_empty()))
   {
     current = &args[0];
   }

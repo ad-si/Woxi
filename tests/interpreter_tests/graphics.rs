@@ -46353,6 +46353,43 @@ mod pane_wrapper_display {
     assert!(!svg.contains("monospace"), "{svg}");
   }
 
+  // `Text@Pane[Style[Column[…], size], ImageSize -> …]`: the `Text` sets
+  // the styled column in the text face through the `Pane`, merged with the
+  // size and color the `Style` gives it. Regression: the displayed column's
+  // rows fell back to the monospace face.
+  #[test]
+  fn text_of_pane_of_styled_column_keeps_the_text_face() {
+    for code in [
+      "Text@Pane[Style[Column[{\"ab\", Row[{1, \" = \", 2}]}, \
+         Alignment -> Center], 16], ImageSize -> {300, 100}, \
+         Alignment -> Center]",
+      "Text[Pane[Style[Column[{\"ab\", Row[{1, \" = \", 2}]}], Red], 200]]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .expect("the pane's column should render");
+      assert!(svg.contains("font-family=\"sans-serif\""), "{svg}");
+      assert!(!svg.contains("monospace"), "{svg}");
+    }
+    clear_state();
+    let sized = interpret_with_stdout(
+      "Text@Pane[Style[Column[{\"ab\", \"c\"}], 16], 300]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(sized.contains("font-size=\"16\""), "{sized}");
+    clear_state();
+    let colored =
+      interpret_with_stdout("Text@Pane[Style[Column[{\"ab\", \"c\"}], Red]]")
+        .unwrap()
+        .graphics
+        .unwrap();
+    assert!(colored.contains("fill=\"rgb(255,0,0)\""), "{colored}");
+  }
+
   // A `Row` holding a `Subscript` is still one line of text, so a `Text`
   // column stacks it at the pitch of its plain rows. Regression: such a
   // row was stacked as a padded box, 10 pt further down per row.

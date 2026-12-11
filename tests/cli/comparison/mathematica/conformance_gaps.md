@@ -11712,7 +11712,9 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   123×94).
 - `ItemSize` text wrapping breaks at spaces using two characters per em,
   and inside a word only when the word is wider than a whole line (as
-  wolframscript does, "cont"/"ent"), so its break points can differ;
+  wolframscript does, "cont"/"ent"), so its break points can differ (the
+  desktop front end instead ends such a broken word in a hyphen, e.g.
+  "nam-"/"e" for `ItemSize -> 3` at 16 pt);
   wolframscript also aligns the cells of a row on their first baseline. Row heights from `ItemSize -> {…, {h…}}` are approximate.
 - `FontWeight -> "Thin"`/`"Black"` are written to the SVG
   (`font-weight="100"`/`"900"`), but the embedded Atkinson house font has
