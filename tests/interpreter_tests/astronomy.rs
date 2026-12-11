@@ -442,3 +442,110 @@ mod geo_styling {
     );
   }
 }
+
+mod star_data {
+  use super::*;
+
+  // Classic (pre-Entity) AstronomicalData star properties: plain numbers,
+  // right ascension in decimal hours and declination in degrees (J2000.0,
+  // Hipparcos positions).
+
+  #[test]
+  fn right_ascension_and_declination() {
+    assert_eq!(
+      interpret("AstronomicalData[\"Deneb\", \"RightAscension\"]").unwrap(),
+      "20.690532"
+    );
+    assert_eq!(
+      interpret("AstronomicalData[\"Deneb\", \"Declination\"]").unwrap(),
+      "45.28034"
+    );
+    assert_eq!(
+      interpret("AstronomicalData[\"Polaris\", \"Declination\"]").unwrap(),
+      "89.26411"
+    );
+  }
+
+  #[test]
+  fn proper_bayer_flamsteed_and_hipparcos_names_agree() {
+    for name in ["Deneb", "AlphaCygni", "50Cygni", "HIP102098"] {
+      assert_eq!(
+        interpret(&format!("AstronomicalData[\"{name}\"]")).unwrap(),
+        "Deneb",
+        "{name}"
+      );
+    }
+    assert_eq!(
+      interpret("AstronomicalData[\"50Cygni\", \"ApparentMagnitude\"]")
+        .unwrap(),
+      "1.25"
+    );
+  }
+
+  #[test]
+  fn traditional_names_and_superscripted_bayer_letters() {
+    // Mathematica's traditional spellings resolve to the same star as the
+    // IAU name or Bayer designation.
+    assert_eq!(
+      interpret(
+        "AstronomicalData[\"Shedir\", \"HipparcosNumber\"] == \
+         AstronomicalData[\"Schedar\", \"HipparcosNumber\"] == \
+         AstronomicalData[\"AlphaCassiopeiae\", \"HipparcosNumber\"]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("AstronomicalData[\"Pi3Orionis\", \"Name\"]").unwrap(),
+      "Tabit"
+    );
+  }
+
+  #[test]
+  fn naked_eye_stars_brightest_first() {
+    assert_eq!(
+      interpret("Take[AstronomicalData[\"NakedEyeStar\"], 6]").unwrap(),
+      "{Sirius, Canopus, Arcturus, RigelKentaurusA, Vega, Capella}"
+    );
+    assert_eq!(
+      interpret(
+        "AllTrue[AstronomicalData[#, \"ApparentMagnitude\"] & /@ \
+         AstronomicalData[\"NakedEyeStar\"], # <= 6.5 &]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn star_positions_to_cartesian() {
+    // The unit vector of a star, the way a celestial-sphere plot uses
+    // them: Polaris sits almost exactly at the north celestial pole.
+    assert_eq!(
+      interpret(
+        "With[{ra = AstronomicalData[\"Polaris\", \"RightAscension\"], \
+         dec = AstronomicalData[\"Polaris\", \"Declination\"]}, \
+         Round[{Cos[15 ra Degree] Cos[dec Degree], \
+         Sin[15 ra Degree] Cos[dec Degree], Sin[dec Degree]}, 0.01]]"
+      )
+      .unwrap(),
+      "{0.01, 0.01, 1.}"
+    );
+  }
+
+  #[test]
+  fn unknown_star_or_property_stays_unevaluated() {
+    assert_eq!(
+      interpret("AstronomicalData[\"NoSuchStar\", \"Declination\"]").unwrap(),
+      "AstronomicalData[NoSuchStar, Declination]"
+    );
+    assert_eq!(
+      interpret("AstronomicalData[\"Deneb\", \"NoSuchProperty\"]").unwrap(),
+      "AstronomicalData[Deneb, NoSuchProperty]"
+    );
+    assert_eq!(
+      interpret("AstronomicalData[\"HIP0\"]").unwrap(),
+      "AstronomicalData[HIP0]"
+    );
+  }
+}

@@ -8912,6 +8912,22 @@ blurred data either. Woxi leaves any non-zero scale unevaluated.
   fit it.**
 - `SiderealTime` is 0.28 s off (a different nutation/precession model).
 
+### `AstronomicalData` stars come from public catalogs (unverified)
+
+Star names, positions and magnitudes are built from Hipparcos, the Yale Bright
+Star Catalogue and the IAU star-name list (`scripts/gen_star_data.py`), not
+from Wolfram's curated star data, and were not diffed against wolframscript:
+
+- Properties use the classic (pre-Entity) convention of plain numbers
+  (right ascension in hours, declination in degrees). Current wolframscript
+  wraps them in `Quantity` objects.
+- `AstronomicalData["NakedEyeStar"]` lists the Hipparcos stars brighter than
+  V = 6.5, brightest first. Wolfram's list may have a different cutoff and
+  order, and an unnamed star is called `"HIPn"` here.
+- Traditional names that differ from the IAU spelling (`"Shedir"`, `"Alrai"`,
+  `"Navi"`, …) map to the stars that Demonstration-era code assumes.
+  `"Navi"` resolves to ε Cassiopeiae, as the W of Cassiopeia needs.
+
 
 ## Import, export, units and system
 
