@@ -49709,6 +49709,9 @@ fn render_items_at_widths(
 /// and strokes come out at their intended pixel sizes instead of being
 /// scaled down to illegibility when the row is packed with many items.
 pub fn graphics_row_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if too_many_layout_positionals(args, 1) {
+    return Ok(unevaluated("GraphicsRow", args));
+  }
   let opts = parse_graphics_layout_options(&args[1..]);
 
   // Prefer rewriting the unevaluated items so we can re-render each at
@@ -49775,9 +49778,7 @@ pub fn graphics_row_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let items = match &list_expr {
       Expr::List(items) => items.clone(),
       _ => {
-        return Err(InterpreterError::EvaluationError(
-          "GraphicsRow expects a list as its first argument".into(),
-        ));
+        return Ok(layout_of_non_list("GraphicsRow", &list_expr, &args[1..]));
       }
     };
     extract_svgs_from_list(&items)
@@ -50009,6 +50010,9 @@ fn finish_graphics_row(svgs: Vec<String>, opts: &LayoutOptions) -> Expr {
 /// GraphicsColumn[{g1, g2, ...}] or GraphicsColumn[{g1, g2, ...}, opts...]
 /// Arranges graphics vertically in a single column.
 pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if too_many_layout_positionals(args, 2) {
+    return Ok(unevaluated("GraphicsColumn", args));
+  }
   // `GraphicsColumn[list, alignment, spacing]`: the spacing may be given
   // as the third argument instead of as `Spacings -> spacing`.
   let positional_spacing = match args.get(1..3) {
@@ -50055,8 +50059,10 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let items = match &list_expr {
       Expr::List(items) => items.clone(),
       _ => {
-        return Err(InterpreterError::EvaluationError(
-          "GraphicsColumn expects a list as its first argument".into(),
+        return Ok(layout_of_non_list(
+          "GraphicsColumn",
+          &list_expr,
+          &args[1..],
         ));
       }
     };
@@ -50305,11 +50311,18 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     grid_expr_owned = evaluate_expr_to_expr(&args[0])?;
     &grid_expr_owned
   };
-  let Expr::List(raw_outer_items) = grid_list_ref else {
-    return Err(InterpreterError::EvaluationError(
-      "GraphicsGrid expects a list of lists as its first argument".into(),
-    ));
+  let not_a_grid = |grid: &Expr| {
+    emit_not_list_of_lists("GraphicsGrid", grid);
+    let mut held = args.to_vec();
+    held[0] = grid.clone();
+    Ok(unevaluated("GraphicsGrid", &held))
   };
+  let Expr::List(raw_outer_items) = grid_list_ref else {
+    return not_a_grid(grid_list_ref);
+  };
+  if raw_outer_items.is_empty() {
+    return not_a_grid(grid_list_ref);
+  }
   // A held row that is a call rather than a literal list — e.g. the
   // `{(Plot[…, #] &) /@ {…}}` shape — is a row once it evaluates to a
   // list, so expand it here instead of treating the call as one cell.
@@ -50322,6 +50335,9 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => outer_items.push(item.clone()),
       },
     }
+  }
+  if outer_items.iter().any(|row| !matches!(row, Expr::List(_))) {
+    return not_a_grid(&Expr::List(outer_items.into()));
   }
   let outer_items = &outer_items;
 
@@ -50530,7 +50546,107 @@ fn redraw_at_layout_size(
 /// object. PlotGrid is tailored to plots (which already carry their own
 /// frames and axes), so the layout logic is shared with GraphicsGrid.
 pub fn plot_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  graphics_grid_ast(args)
+  let grid = evaluate_expr_to_expr(&args[0])?;
+  let Expr::List(rows) = &grid else {
+    crate::emit_message(
+      "PlotGrid::lists: List of lists expected at position 1 in PlotGrid.",
+    );
+    return Ok(unevaluated("PlotGrid", args));
+  };
+  if rows.iter().any(|r| !matches!(r, Expr::List(_))) {
+    // wolframscript pads every row to a common length, which fails on an
+    // atomic row.
+    let padded: Vec<Expr> = rows
+      .iter()
+      .map(|r| if let Expr::List(_) = r { r.clone() } else {
+        let pad = crate::helpers::unevaluated(
+          "PadRight",
+          &[
+            r.clone(),
+            Expr::Integer(0),
+            crate::helpers::unevaluated("Missing", &[]),
+          ],
+        );
+        crate::emit_message(&format!(
+          "PadRight::normal: Nonatomic expression expected at position 1 in {}.",
+          crate::syntax::format_expr(&pad, crate::syntax::ExprForm::Output)
+        ));
+        pad
+      })
+      .collect();
+    emit_not_list_of_lists("PlotGrid", &Expr::List(padded.into()));
+    return Ok(unevaluated("PlotGrid", args));
+  }
+  let mut grid_args = args.to_vec();
+  grid_args[0] = grid;
+  graphics_grid_ast(&grid_args)
+}
+
+/// Whether a `GraphicsRow`/`GraphicsColumn` call has more positional
+/// arguments after its list than the `max` it accepts; wolframscript leaves
+/// such a call unevaluated, without a message.
+fn too_many_layout_positionals(args: &[Expr], max: usize) -> bool {
+  args
+    .iter()
+    .skip(1)
+    .take_while(|e| !matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count()
+    > max
+}
+
+/// `head::list`, wolframscript's message for a grid that is no list of
+/// lists.
+fn emit_not_list_of_lists(head: &str, grid: &Expr) {
+  crate::emit_message(&format!(
+    "{head}::list: {} is not a list of lists.",
+    crate::syntax::format_expr(grid, crate::syntax::ExprForm::Output)
+  ));
+}
+
+/// `GraphicsRow` and `GraphicsColumn` of data that is no list: wolframscript
+/// hands them to `GraphicsGrid` (a row wraps the data in a list, a column
+/// does not), turning the positional spacing and alignment into options,
+/// and reports `GraphicsGrid::list`. Too many positional arguments leave
+/// the call as it is.
+fn layout_of_non_list(head: &str, data: &Expr, rest: &[Expr]) -> Expr {
+  let is_opt =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let positional = rest.iter().take_while(|e| !is_opt(e)).count();
+  let max_positional = if head == "GraphicsRow" { 1 } else { 2 };
+  if positional > max_positional {
+    let mut held = vec![data.clone()];
+    held.extend_from_slice(rest);
+    return unevaluated(head, &held);
+  }
+  let automatic = || Expr::Identifier("Automatic".to_string());
+  let grid = if head == "GraphicsRow" {
+    Expr::List(vec![data.clone()].into())
+  } else {
+    data.clone()
+  };
+  let mut grid_args = vec![grid];
+  if head == "GraphicsRow" {
+    if let Some(spacing) = rest.first().filter(|_| positional == 1) {
+      grid_args.push(rule_expr(
+        id_expr("Spacings"),
+        Expr::List(vec![spacing.clone(), automatic()].into()),
+      ));
+    }
+  } else {
+    if positional == 2 {
+      grid_args.push(rule_expr(
+        id_expr("Spacings"),
+        Expr::List(vec![automatic(), rest[1].clone()].into()),
+      ));
+    }
+    if positional >= 1 {
+      grid_args.push(rule_expr(id_expr("Alignment"), rest[0].clone()));
+    }
+  }
+  grid_args.extend_from_slice(&rest[positional..]);
+  grid_args.push(rule_expr(id_expr("MessagesHead"), id_expr(head)));
+  emit_not_list_of_lists("GraphicsGrid", &grid_args[0]);
+  unevaluated("GraphicsGrid", &grid_args)
 }
 
 // ── Tabular SVG rendering ────────────────────────────────────────────
@@ -58914,48 +59030,111 @@ pub fn row_with_framed_to_svg(items: &[Expr]) -> Option<String> {
 
 /// KochCurve[n] - returns a Line representing the Koch curve at level n
 pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "KochCurve called with wrong number of arguments; 1 or 2 arguments are expected.".into(),
-    ));
+  use crate::syntax::{ExprForm, format_expr};
+  // Trailing options (`DataRange -> …`) are not supported yet.
+  if args.len() > 2 || args[1.min(args.len())..].iter().any(is_option_rule) {
+    return Ok(unevaluated("KochCurve", args));
   }
-
+  let held = unevaluated("KochCurve", args);
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
     _ => {
-      return Ok(unevaluated("KochCurve", args));
+      crate::emit_message(&format!(
+        "KochCurve::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
+        format_expr(&held, ExprForm::Output)
+      ));
+      return Ok(held);
     }
   };
-
-  // Start with a line from (0,0) to (1,0)
-  let mut points: Vec<(f64, f64)> = vec![(0.0, 0.0), (1.0, 0.0)];
-
-  for _ in 0..n {
-    let mut new_points: Vec<(f64, f64)> =
-      Vec::with_capacity(points.len() * 4 - 3);
-    for i in 0..points.len() - 1 {
-      let (x1, y1) = points[i];
-      let (x2, y2) = points[i + 1];
-      let dx = x2 - x1;
-      let dy = y2 - y1;
-
-      // Point at 1/3
-      let p1 = (x1 + dx / 3.0, y1 + dy / 3.0);
-      // Peak of equilateral triangle
-      let p2 = (
-        x1 + dx / 2.0 - dy * (3.0_f64.sqrt() / 6.0),
-        y1 + dy / 2.0 + dx * (3.0_f64.sqrt() / 6.0),
-      );
-      // Point at 2/3
-      let p3 = (x1 + 2.0 * dx / 3.0, y1 + 2.0 * dy / 3.0);
-
-      new_points.push(points[i]);
-      new_points.push(p1);
-      new_points.push(p2);
-      new_points.push(p3);
+  // wolframscript caps the level at `$KochCurveLimit` (10).
+  if n > 10 {
+    crate::emit_message(
+      "KochCurve::nomem: The current computation was aborted because there was insufficient memory available to complete the computation.",
+    );
+    return Ok(held);
+  }
+  // The generator's turning angles: by default 0°, 60°, -120°, 60°.
+  let third = std::f64::consts::PI / 3.0;
+  let mut angles = vec![0.0, third, -2.0 * third, third];
+  if let Some(spec) = args.get(1) {
+    let numeric: Option<Vec<f64>> = match spec {
+      Expr::List(items) => items
+        .iter()
+        .map(crate::functions::math_ast::try_eval_to_f64)
+        .collect(),
+      _ => None,
+    };
+    match numeric {
+      Some(v) if !v.is_empty() => angles = v,
+      // `{}` passes the angle check and keeps the default generator.
+      Some(_) => {}
+      None => {
+        // A numeric matrix (one angle list per level) is valid but not
+        // supported yet.
+        if let Expr::List(rows) = spec
+          && !rows.is_empty()
+          && rows.iter().all(|r| matches!(r, Expr::List(_)))
+        {
+          return Ok(held);
+        }
+        crate::emit_message(&format!(
+          "KochCurve::inv: The argument {} in {} is not a valid parameter.",
+          format_expr(spec, ExprForm::Output),
+          format_expr(&held, ExprForm::Output)
+        ));
+        return Ok(held);
+      }
     }
-    new_points.push(*points.last().unwrap());
-    points = new_points;
+  }
+  if n == 0 {
+    return Ok(call1(
+      "Line",
+      Expr::List(
+        vec![
+          Expr::List(vec![Expr::Real(0.0), Expr::Real(0.0)].into()),
+          Expr::List(vec![Expr::Real(1.0), Expr::Real(0.0)].into()),
+        ]
+        .into(),
+      ),
+    ));
+  }
+
+  // The generator walks one equal-length step per angle, each turning by
+  // the next angle, scaled so its end lies at distance 1 from the start —
+  // with a negative step length when the walk heads backwards (its end has
+  // a negative x coordinate), as wolframscript does.
+  type C = (f64, f64);
+  let mul = |a: C, b: C| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
+  let mut heading = 0.0;
+  let mut walk: Vec<C> = vec![(0.0, 0.0)];
+  for a in &angles {
+    heading += a;
+    let last = *walk.last().unwrap();
+    walk.push((last.0 + heading.cos(), last.1 + heading.sin()));
+  }
+  let sum = *walk.last().unwrap();
+  let norm = sum.0.hypot(sum.1);
+  let step = if sum.0 < 0.0 { -1.0 / norm } else { 1.0 / norm };
+  let generator: Vec<C> =
+    walk.iter().map(|&(x, y)| (x * step, y * step)).collect();
+  let end = *generator.last().unwrap();
+  // Each further level replaces every segment a→b by the generator, rotated
+  // and scaled so its end lands on b.
+  let end_norm2 = end.0 * end.0 + end.1 * end.1;
+  let inv_end = (end.0 / end_norm2, -end.1 / end_norm2);
+  let mut points = generator.clone();
+  for _ in 1..n {
+    let mut next = Vec::with_capacity((points.len() - 1) * angles.len() + 1);
+    next.push(points[0]);
+    for w in points.windows(2) {
+      let (a, b) = (w[0], w[1]);
+      let scale = mul((b.0 - a.0, b.1 - a.1), inv_end);
+      for &g in &generator[1..] {
+        let z = mul(scale, g);
+        next.push((a.0 + z.0, a.1 + z.1));
+      }
+    }
+    points = next;
   }
 
   // Build Line[{{x1, y1}, {x2, y2}, ...}]
@@ -58965,6 +59144,10 @@ pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   Ok(call1("Line", Expr::List(point_exprs.into())))
+}
+
+fn is_option_rule(e: &Expr) -> bool {
+  matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
 }
 
 // ─── LinearGradientFilling ──────────────────────────────────────────

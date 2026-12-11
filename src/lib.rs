@@ -3598,79 +3598,94 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         // `;`-separated statements as a CompoundExpression, where Return
         // bubbles past the remaining steps.
         let mut return_short_circuit = false;
-        let mut result_expr =
-          match evaluator::evaluate_expr_to_expr(expr_to_eval) {
-            Err(InterpreterError::ReturnValue(val)) => {
-              return_short_circuit = true;
-              *val
-            }
-            Ok(syntax::Expr::FunctionCall { ref name, ref args })
-              if name == "Return" && args.len() == 1 =>
+        let mut result_expr = match evaluator::evaluate_expr_to_expr(
+          expr_to_eval,
+        ) {
+          Err(InterpreterError::ReturnValue(val)) => {
+            return_short_circuit = true;
+            *val
+          }
+          Ok(syntax::Expr::FunctionCall { ref name, ref args })
+            if name == "Return" && args.len() == 1 =>
+          {
+            return_short_circuit = true;
+            args[0].clone()
+          }
+          Err(InterpreterError::Abort) => {
+            return Ok("$Aborted".to_string());
+          }
+          // A failed memory reservation already printed `nomem`; its
+          // uncaught SystemException leaves no result, as wolframscript
+          // does.
+          Err(InterpreterError::Terminated(
+            evaluator::resource_limits::OUT_OF_MEMORY,
+          )) => {
+            take_termination();
+            evaluator::resource_limits::report_uncaught_system_exception();
+            NO_RESULT.with(|n| n.set(true));
+            return Ok("\0".to_string());
+          }
+          Err(InterpreterError::Terminated(tag)) => {
+            take_termination();
+            return Ok(format!("TerminatedEvaluation[{tag}]"));
+          }
+          Err(InterpreterError::GotoSignal(tag)) => {
+            // Search for matching Label in the top-level expression list
+            if let Some(label_idx) =
+              evaluator::find_label_index(&expr_asts, &tag)
             {
-              return_short_circuit = true;
-              args[0].clone()
-            }
-            Err(InterpreterError::Abort) => {
-              return Ok("$Aborted".to_string());
-            }
-            // A failed memory reservation already printed `nomem`; its
-            // uncaught SystemException leaves no result, as wolframscript
-            // does.
-            Err(InterpreterError::Terminated(
-              evaluator::resource_limits::OUT_OF_MEMORY,
-            )) => {
-              take_termination();
-              evaluator::resource_limits::report_uncaught_system_exception();
-              NO_RESULT.with(|n| n.set(true));
-              return Ok("\0".to_string());
-            }
-            Err(InterpreterError::Terminated(tag)) => {
-              take_termination();
-              return Ok(format!("TerminatedEvaluation[{tag}]"));
-            }
-            Err(InterpreterError::GotoSignal(tag)) => {
-              // Search for matching Label in the top-level expression list
-              if let Some(label_idx) =
-                evaluator::find_label_index(&expr_asts, &tag)
-              {
-                // Find the stmt index corresponding to this expr_ast index
-                let mut expr_count = 0;
-                for (si, s) in stmts.iter().enumerate() {
-                  if matches!(s, ProgramStmt::Expr(_)) {
-                    if expr_count == label_idx {
-                      stmt_idx = si + 1; // resume after the Label
-                      continue 'goto_loop;
-                    }
-                    expr_count += 1;
+              // Find the stmt index corresponding to this expr_ast index
+              let mut expr_count = 0;
+              for (si, s) in stmts.iter().enumerate() {
+                if matches!(s, ProgramStmt::Expr(_)) {
+                  if expr_count == label_idx {
+                    stmt_idx = si + 1; // resume after the Label
+                    continue 'goto_loop;
                   }
+                  expr_count += 1;
                 }
               }
-              let tag_str = syntax::expr_to_string(&tag);
-              emit_message(&format!(
-                "Goto::nolabel: Label {tag_str} not found."
-              ));
-              helpers::null_expr()
             }
-            Err(InterpreterError::ThrowValue(val, tag)) => {
-              // An uncaught Throw aborts evaluation at top level.
-              // wolframscript emits Throw::nocatch and produces no result;
-              // surface the same message instead of leaking the internal
-              // error. The throw form shows its value (and tag, if any).
-              let throw_args = match tag {
-                Some(t) => vec![*val, *t],
-                None => vec![*val],
-              };
-              let throw_expr = helpers::call("Throw", throw_args);
-              emit_message(&format!(
-                "Throw::nocatch: Uncaught {} returned to top level.",
-                syntax::format_expr(&throw_expr, syntax::ExprForm::Output)
-              ));
-              // wolframscript produces no result (the message is the only
-              // output), so return an empty string rather than a value.
-              return Ok(String::new());
-            }
-            other => other?,
-          };
+            let tag_str = syntax::expr_to_string(&tag);
+            emit_message(&format!("Goto::nolabel: Label {tag_str} not found."));
+            helpers::null_expr()
+          }
+          Err(InterpreterError::ThrowValue(val, tag)) => {
+            // An uncaught Throw aborts evaluation at top level.
+            // wolframscript emits Throw::nocatch and produces no result;
+            // surface the same message instead of leaking the internal
+            // error. The throw form shows its value (and tag, if any).
+            let throw_args = match tag {
+              Some(t) => vec![*val, *t],
+              None => vec![*val],
+            };
+            let throw_expr = helpers::call("Throw", throw_args);
+            emit_message(&format!(
+              "Throw::nocatch: Uncaught {} returned to top level.",
+              syntax::format_expr(&throw_expr, syntax::ExprForm::Output)
+            ));
+            // wolframscript produces no result (the message is the only
+            // output), so return an empty string rather than a value.
+            return Ok(String::new());
+          }
+          // A Break[] or Continue[] outside any loop abandons the
+          // statement with `nofwd`, again leaving no result.
+          Err(
+            signal @ (InterpreterError::BreakSignal
+            | InterpreterError::ContinueSignal),
+          ) => {
+            let head = if matches!(signal, InterpreterError::BreakSignal) {
+              "Break"
+            } else {
+              "Continue"
+            };
+            emit_message(&format!(
+              "{head}::nofwd: No enclosing For, While, Until or Do found for {head}[]."
+            ));
+            return Ok(String::new());
+          }
+          other => other?,
+        };
         // A termination whose `Err` was swallowed on the way up still
         // terminates the statement: the latch outlives the signal, so the
         // value that came back instead is not one wolframscript would give.

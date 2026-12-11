@@ -104,19 +104,106 @@ fn invalid_plot_range_message(args: &[Expr]) {
 /// (issued outside the plot's own `Quiet`) and the call left unevaluated.
 /// `more` extends the message for heads that also take a list of arrays.
 fn not_an_array(name: &str, args: &[Expr], more: &str) -> Option<Expr> {
-  if matches!(args[0], Expr::List(_)) {
+  let data = if matches!(args[0], Expr::List(_)) {
+    args[0].clone()
+  } else {
+    crate::evaluator::evaluate_expr_to_expr(&args[0])
+      .unwrap_or_else(|_| args[0].clone())
+  };
+  if !is_no_dataset(&data) {
     return None;
   }
-  let data = crate::evaluator::evaluate_expr_to_expr(&args[0])
-    .unwrap_or_else(|_| args[0].clone());
-  if matches!(data, Expr::List(_)) {
-    return None;
-  }
+  // The data is shown numerically: `{1, 2}` as `{1., 2.}`.
+  let shown = crate::evaluator::evaluate_function_call_ast(
+    "N",
+    std::slice::from_ref(&data),
+  )
+  .unwrap_or(data);
   crate::emit_message(&format!(
     "{name}::arrayerr: {} must be a valid array{more}.",
-    expr_to_string(&data)
+    expr_to_string(&shown)
   ));
   Some(unevaluated(name, args))
+}
+
+/// A density or contour plot of `{}` is an empty picture in wolframscript,
+/// not an error.
+fn empty_list_draws_nothing(
+  args: &[Expr],
+  result: Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  match result {
+    Err(InterpreterError::EvaluationError(_)) if matches!(&args[0], Expr::List(items) if items.is_empty()) => {
+      Ok(crate::graphics_result(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
+      ))
+    }
+    other => other,
+  }
+}
+
+/// Data that is neither a list nor holds any list — `x`, or a flat vector
+/// `{1, 2}` where a plot of points, an array or a vector field needs rows.
+/// An empty list is valid data for these plots: they draw nothing.
+fn is_no_dataset(data: &Expr) -> bool {
+  match data {
+    Expr::List(items) => {
+      !items.is_empty() && !items.iter().any(|i| matches!(i, Expr::List(_)))
+    }
+    _ => true,
+  }
+}
+
+/// `ListPointPlot3D`, `ListLinePlot3D`, `ListVectorPlot` and
+/// `ListStreamPlot` of data that is no dataset leave the call unevaluated
+/// with `head::<tag>`, as wolframscript does, and data with no drawable
+/// point is an empty picture rather than an aborted evaluation.
+fn invalid_dataset(
+  name: &str,
+  args: &[Expr],
+  tag: &str,
+  text: &str,
+  three_d: bool,
+  plot: impl FnOnce() -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let data = crate::evaluator::evaluate_expr_to_expr(&args[0])
+    .unwrap_or_else(|_| args[0].clone());
+  let reject = || {
+    crate::emit_message(&format!(
+      "{name}::{tag}: {} {text}",
+      crate::syntax::format_expr(&data, crate::syntax::ExprForm::Output)
+    ));
+    Ok(unevaluated(name, args))
+  };
+  // Labeled (`data -> labels`) and keyed data are for the plot to judge.
+  let atomic = !matches!(
+    data,
+    Expr::List(_)
+      | Expr::Rule { .. }
+      | Expr::Association(_)
+      | Expr::FunctionCall { .. }
+  );
+  if atomic || is_no_dataset(&data) && matches!(data, Expr::List(_)) {
+    return reject();
+  }
+  match plot() {
+    Err(InterpreterError::EvaluationError(_))
+      if !matches!(data, Expr::List(_)) =>
+    {
+      reject()
+    }
+    Err(InterpreterError::EvaluationError(_)) => Ok(if three_d {
+      Expr::FunctionCall {
+        name: "Graphics3D".to_string(),
+        args: vec![Expr::List(vec![].into())].into(),
+      }
+    } else {
+      crate::graphics_result(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
+      )
+    }),
+    other => other,
+  }
 }
 
 /// A plot range limit that is not a number (`Plot[f, {x, a, 1}]` with `a`
@@ -1155,7 +1242,24 @@ pub fn dispatch_plotting(
     }
     "ListPlot3D" if !args.is_empty() => Some(
       not_an_array(name, args, " or a list of valid arrays").map_or_else(
-        || quiet_plot(|| crate::functions::plot3d::list_plot3d_ast(args)),
+        || match quiet_plot(|| crate::functions::plot3d::list_plot3d_ast(args))
+        {
+          // Data with no surface to draw (`{}`, `{{}}`) is no array either.
+          Err(InterpreterError::EvaluationError(_)) => {
+            let shown = crate::evaluator::evaluate_function_call_ast(
+              "N",
+              std::slice::from_ref(&args[0]),
+            )
+            .unwrap_or_else(|_| args[0].clone());
+            crate::emit_message(&format!(
+              "ListPlot3D::arrayerr: {} must be a valid array or a list of \
+               valid arrays.",
+              expr_to_string(&shown)
+            ));
+            Ok(unevaluated(name, args))
+          }
+          other => other,
+        },
         Ok,
       ),
     ),
@@ -1165,12 +1269,22 @@ pub fn dispatch_plotting(
     "ListContourPlot3D" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::plot3d::list_contour_plot3d_ast(args)
     })),
-    "ListPointPlot3D" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::plot3d::list_point_plot3d_ast(args)
-    })),
-    "ListLinePlot3D" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::plot3d::list_line_plot3d_ast(args)
-    })),
+    "ListPointPlot3D" if !args.is_empty() => Some(invalid_dataset(
+      name,
+      args,
+      "ldata",
+      "is not a valid dataset or list of datasets.",
+      true,
+      || quiet_plot(|| crate::functions::plot3d::list_point_plot3d_ast(args)),
+    )),
+    "ListLinePlot3D" if !args.is_empty() => Some(invalid_dataset(
+      name,
+      args,
+      "ldata",
+      "is not a valid dataset or list of datasets.",
+      true,
+      || quiet_plot(|| crate::functions::plot3d::list_line_plot3d_ast(args)),
+    )),
     "RevolutionPlot3D" if args.len() >= 2 => Some(quiet_plot(|| {
       crate::functions::plot3d::revolution_plot3d_ast(args)
     })),
@@ -1288,12 +1402,16 @@ pub fn dispatch_plotting(
         crate::functions::list_plot::list_log_linear_plot_ast(args)
       }),
     )),
-    "ListPolarPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::list_plot::list_polar_plot_ast(args)
-    })),
-    "ListStepPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::list_plot::list_step_plot_ast(args)
-    })),
+    "ListPolarPlot" if !args.is_empty() => Some(lpn_for_non_list(
+      name,
+      args,
+      quiet_plot(|| crate::functions::list_plot::list_polar_plot_ast(args)),
+    )),
+    "ListStepPlot" if !args.is_empty() => Some(lpn_for_non_list(
+      name,
+      args,
+      quiet_plot(|| crate::functions::list_plot::list_step_plot_ast(args)),
+    )),
     // Data that is no list is shown as the one dataset it would be.
     "StackedListPlot"
       if !args.is_empty() && !matches!(&args[0], Expr::List(_)) =>
@@ -1608,18 +1726,32 @@ pub fn dispatch_plotting(
     "VectorPlot" if args.len() >= 3 => Some(quiet_plot(|| {
       crate::functions::field_plot::vector_plot_ast(args)
     })),
-    "ListVectorPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::field_plot::list_vector_plot_ast(args)
-    })),
+    "ListVectorPlot" if !args.is_empty() => Some(invalid_dataset(
+      name,
+      args,
+      "vfldata",
+      "is not a valid vector field dataset or a valid list of datasets.",
+      false,
+      || {
+        quiet_plot(|| crate::functions::field_plot::list_vector_plot_ast(args))
+      },
+    )),
     "VectorPlot3D" if args.len() >= 4 => Some(quiet_plot(|| {
       crate::functions::plot3d::vector_plot3d_ast(args)
     })),
     "StreamPlot3D" if args.len() >= 4 => Some(quiet_plot(|| {
       crate::functions::plot3d::stream_plot3d_ast(args)
     })),
-    "ListStreamPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::field_plot::list_stream_plot_ast(args)
-    })),
+    "ListStreamPlot" if !args.is_empty() => Some(invalid_dataset(
+      name,
+      args,
+      "vfldata",
+      "is not a valid vector field dataset or a valid list of datasets.",
+      false,
+      || {
+        quiet_plot(|| crate::functions::field_plot::list_stream_plot_ast(args))
+      },
+    )),
     "StreamPlot" if args.len() >= 2 => Some(quiet_plot(|| {
       // `StreamPlot[field, Element[{x, y}, region], …]`.
       let domain = crate::functions::fem2d::region_domain_args(args);
@@ -1638,9 +1770,12 @@ pub fn dispatch_plotting(
     "ListDensityPlot" if !args.is_empty() => {
       Some(not_an_array(name, args, "").map_or_else(
         || {
-          quiet_plot(|| {
-            crate::functions::field_plot::list_density_plot_ast(args)
-          })
+          empty_list_draws_nothing(
+            args,
+            quiet_plot(|| {
+              crate::functions::field_plot::list_density_plot_ast(args)
+            }),
+          )
         },
         Ok,
       ))
@@ -1660,9 +1795,12 @@ pub fn dispatch_plotting(
     "ListContourPlot" if !args.is_empty() => {
       Some(not_an_array(name, args, "").map_or_else(
         || {
-          quiet_plot(|| {
-            crate::functions::field_plot::list_contour_plot_ast(args)
-          })
+          empty_list_draws_nothing(
+            args,
+            quiet_plot(|| {
+              crate::functions::field_plot::list_contour_plot_ast(args)
+            }),
+          )
         },
         Ok,
       ))

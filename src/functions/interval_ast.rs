@@ -892,10 +892,13 @@ pub fn interval_member_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 1 {
     return Ok(unevaluated("IntervalMemberQ", args));
   }
+  // The operator form does not count: any other count is `argrx`.
   if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(
-      "IntervalMemberQ expects 1 or 2 arguments".into(),
+    let n = args.len();
+    crate::emit_message(&format!(
+      "IntervalMemberQ::argrx: IntervalMemberQ called with {n} arguments; 2 arguments are expected."
     ));
+    return Ok(unevaluated("IntervalMemberQ", args));
   }
 
   if centered_interval_extract_is_some(&args[0])
