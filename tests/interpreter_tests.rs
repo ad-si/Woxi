@@ -7023,13 +7023,18 @@ font-size=\"90%\">i</tspan>"
         .map(|(i, _)| {
           svg[i + 9..]
             .chars()
-            .take_while(|c| c.is_ascii_hexdigit())
+            .take_while(char::is_ascii_hexdigit)
             .collect()
         })
         .collect()
     };
-    let hex =
-      |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let hex = |s: &str| {
+      s.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      })
+    };
     assert_eq!(
       tip_hex("Tooltip[Rectangle[], Style[\\[Wolf], 60]]"),
       vec![hex("\u{1F43A}")]
