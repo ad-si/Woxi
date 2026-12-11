@@ -7206,15 +7206,17 @@ pub fn upset_delayed_ast(
     return Ok(null_expr());
   }
   let normalized_lhs = normalize_lhs_for_upset(lhs);
-  let (_, lhs_args) = match &normalized_lhs {
-    Expr::FunctionCall { name, args } => (name.clone(), args.clone()),
-    _ => {
-      return Err(InterpreterError::EvaluationError(format!(
-        "UpSetDelayed::normal: Nonatomic expression expected at position 1 in {} ^:= {}",
-        expr_to_string(lhs),
-        expr_to_string(rhs)
-      )));
-    }
+  let (_, lhs_args) = if let Expr::FunctionCall { name, args } = &normalized_lhs
+  {
+    (name.clone(), args.clone())
+  } else {
+    crate::emit_message(&format!(
+      "UpSetDelayed::normal: Nonatomic expression expected at position 1 \
+       in {} ^:= {}.",
+      expr_to_string(lhs),
+      expr_to_string(rhs)
+    ));
+    return Ok(call("UpSetDelayed", vec![lhs.clone(), rhs.clone()]));
   };
   let lhs = &normalized_lhs;
 

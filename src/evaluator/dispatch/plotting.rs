@@ -630,7 +630,9 @@ fn bar_legend_ticks_left(position: &Expr, row: bool) -> bool {
 /// nested) after the first argument spliced in as separate options, or
 /// `None` when there is none. A plot's `OptionsPattern[]` accepts its
 /// options grouped in lists, as in `ListPlot[data, {PlotStyle -> Red}]`.
-fn with_spliced_option_lists(args: &[Expr]) -> Option<Vec<Expr>> {
+/// A function plot's first range comes before any options: a list of rules
+/// there is a malformed range, not options (`skip` is 2 then).
+fn with_spliced_option_lists(args: &[Expr], skip: usize) -> Option<Vec<Expr>> {
   fn is_option_list(e: &Expr) -> bool {
     match e {
       Expr::List(items) => {
@@ -649,11 +651,11 @@ fn with_spliced_option_lists(args: &[Expr]) -> Option<Vec<Expr>> {
       other => out.push(other.clone()),
     }
   }
-  if !args.iter().skip(1).any(is_option_list) {
+  if !args.iter().skip(skip).any(is_option_list) {
     return None;
   }
-  let mut out = vec![args[0].clone()];
-  for arg in &args[1..] {
+  let mut out = args[..skip].to_vec();
+  for arg in &args[skip..] {
     if is_option_list(arg) {
       splice(arg, &mut out);
     } else {
@@ -736,7 +738,10 @@ pub fn dispatch_plotting(
   }
   if (name.ends_with("Plot") || name.ends_with("Plot3D"))
     && args.len() >= 2
-    && let Some(spliced) = with_spliced_option_lists(args)
+    && let Some(spliced) = with_spliced_option_lists(
+      args,
+      if PLLD_HEADS.contains(&name) { 2 } else { 1 },
+    )
   {
     return dispatch_plotting(name, &spliced);
   }

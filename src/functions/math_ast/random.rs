@@ -453,9 +453,9 @@ pub fn random_real_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
       Ok(make_random_array(&dims, min, max))
     }
-    _ => Err(InterpreterError::EvaluationError(
-      "RandomReal expects 0, 1, or 2 arguments".into(),
-    )),
+    // The arity table reports a surplus; what is left (a list of rules in
+    // an argument position) stays as it is.
+    _ => Ok(unevaluated("RandomReal", args)),
   }
 }
 

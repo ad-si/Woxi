@@ -708,4 +708,36 @@ mod fuzz_hard_errors {
       &["EntityRegister::invstore: 1 is not a valid entity store."],
     );
   }
+
+  #[test]
+  fn up_set_delayed_atomic_lhs() {
+    check(
+      "UpSetDelayed[Null, 1]",
+      "Null ^:= 1",
+      &[
+        "UpSetDelayed::normal: Nonatomic expression expected at position 1 \
+         in Null ^:= 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn random_real_rule_lists_in_argument_positions() {
+    clear_state();
+    assert!(interpret("RandomReal[1, 2, {a -> 1}, {b -> 1}]").is_ok());
+  }
+
+  /// A list of rules where a function plot's first range belongs is a
+  /// malformed range, not a group of options.
+  #[test]
+  fn rule_list_as_first_plot_range() {
+    check(
+      "ParametricPlot3D[-1, {a -> 1, b -> 2}, \"\"]",
+      "ParametricPlot3D[-1, {a -> 1, b -> 2}, ]",
+      &[
+        "ParametricPlot3D::pllim: Range specification {a -> 1, b -> 2} is \
+         not of the form {x, xmin, xmax}.",
+      ],
+    );
+  }
 }
