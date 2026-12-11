@@ -9618,13 +9618,13 @@ vertex and edge order may differ.
 
 ### `PolyhedronData[]` lists fewer entities than Wolfram, so positions differ
 
-`PolyhedronData[]` holds the 168 solids Woxi knows, while Wolfram's list
+`PolyhedronData[]` holds the 172 solids Woxi knows, while Wolfram's list
 has 195 (a Demonstration drives a `1`–`195` slider through
 `PolyhedronData[][[n]]`). Positions therefore name different solids: the
 stored snapshots of that Demonstration show the `Icosidodecahedron` at
-position `127` (Woxi: position `87`) and a nonconvex uniform star polyhedron
+position `127` (Woxi: position `90`) and a nonconvex uniform star polyhedron
 with octahedral symmetry at position `51`.
-Positions `169`–`195` are out of range in Woxi (`Part::partw`).
+Positions `173`–`195` are out of range in Woxi (`Part::partw`).
 
 Another Demonstration stores a whole `PolyhedronData[]` list (as a popup
 menu's values) from some Wolfram version. It also has 195 entries, sorted
@@ -9632,17 +9632,16 @@ like Woxi's (family entries such as `{"Antiprism", 4}` among the names by
 their first word), but with the `Icosidodecahedron` at position `102`, so
 the list changes between versions. Of its entries Woxi still lacks
 `{"CubeFourCompound", 1}`, `{"CubeFourCompound", 2}`,
-`CubeOctahedronCompound`, `CubeOctahedronFiveCompound`,
-`CubeOctahedronThreeCompound`, `CubeSixCompound`, `CubeTenCompound`,
-`DodecahedronFiveCompound`, `DodecahedronIcosahedronCompound`,
+`CubeOctahedronFiveCompound`, `CubeOctahedronThreeCompound`,
+`CubeSixCompound`, `CubeTenCompound`, `DodecahedronFiveCompound`,
 `DodecahedronSixCompound`, `DodecahedronSmallTriambicIcosahedronCompound`,
-`Echidnahedron`, `ElongatedDodecahedron`, `EscherSolid`,
-`GreatRhombicTriacontahedron`, `IcosahedronFiveCompound`,
+`Echidnahedron`, `EscherSolid`, `GreatRhombicTriacontahedron`,
+`IcosahedronFiveCompound`,
 `IcosahedronSixCompound`, `IcosahedronTwoCompound`,
 `{"OctahedronFourCompound", 1}`, `{"OctahedronFourCompound", 2}`,
 `OctahedronTenCompound`, `PentagonalPrismSixCompound`,
 `{"RhombicDodecahedronStellation", 2}`,
-`{"RhombicDodecahedronStellation", 3}`, `RhombicEnneacontahedron`,
+`{"RhombicDodecahedronStellation", 3}`,
 `SmallTriambicIcosahedron`, `{"TetrahedronFourCompound", 1}` to `3` and
 `TetrahedronSixCompound`. It names `DuererSolid`,
 `ElongatedSquareDipyramid` and `Gyrobifastigium` where Woxi's canonical
@@ -9650,6 +9649,19 @@ names are `DuerersSolid`, `EquilateralElongatedSquareDipyramid` and
 `EquilateralGyrobifastigium` (the old names are aliases), lists a plain
 `CubeFourCompound` as the two numbered variants, and leaves out
 `BilinskiDodecahedron` and `Hemicube`, which Woxi lists.
+
+### `PolyhedronData` dual compounds and new zonohedra are unverified
+
+`CubeOctahedronCompound`, `DodecahedronIcosahedronCompound`,
+`ElongatedDodecahedron` and `RhombicEnneacontahedron` are built without
+access to `wolframscript`. The dual compounds keep the unit cube and
+dodecahedron in their own vertex order and scale the dual (octahedron edge
+`Sqrt[2]`, icosahedron edge `GoldenRatio`) so the edges bisect each other;
+Wolfram's scale and order may differ. The elongated dodecahedron is the
+equilateral one (the rhombic dodecahedron stretched by a unit edge along its
+4-fold axis), and the rhombic enneacontahedron is the unit zonohedron of the
+ten 3-fold axes with the 2-fold axes along the coordinate axes; Wolfram's
+orientations, vertex order and classes may differ.
 
 ### `PolyhedronData` tetrahedron/octahedron compounds and cumulated solids are unverified
 
