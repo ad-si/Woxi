@@ -2677,6 +2677,78 @@ fn clip_mesh_lines_to_box(
 /// style sets its own: a hairline, thinner than a default 3D `Line`.
 const SURFACE_BOUNDARY_THICKNESS: f64 = 0.75;
 
+/// Append `primitive` to the primitives of the last `GraphicsComplex` in
+/// `content` (a complex, or nested lists holding one), so the plot's first
+/// part stays its complex; without one, `primitive` goes beside `content`.
+/// Explicit coordinates in `primitive` are left alone by the complex.
+fn push_into_last_complex(content: &mut Expr, primitive: Expr) {
+  fn insert(expr: &mut Expr, primitive: &mut Option<Expr>) {
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "GraphicsComplex" && args.len() >= 2 =>
+      {
+        let Some(p) = primitive.take() else { return };
+        let mut items = match &args[1] {
+          Expr::List(prims) => prims.to_vec(),
+          other => vec![other.clone()],
+        };
+        items.push(p);
+        args[1] = Expr::List(items.into());
+      }
+      Expr::List(items) => {
+        let mut items_vec = items.to_vec();
+        for item in items_vec.iter_mut().rev() {
+          insert(item, primitive);
+          if primitive.is_none() {
+            *items = items_vec.into();
+            return;
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  let mut pending = Some(primitive);
+  insert(content, &mut pending);
+  if let Some(p) = pending {
+    let surface = std::mem::replace(content, Expr::List(vec![].into()));
+    *content = Expr::List(vec![surface, p].into());
+  }
+}
+
+/// The part of the segment `a`–`b` lying within the heights `lo..=hi`, or
+/// `None` when it lies wholly above or below them.
+fn clip_segment_to_heights(
+  a: [f64; 3],
+  b: [f64; 3],
+  lo: f64,
+  hi: f64,
+) -> Option<[[f64; 3]; 2]> {
+  let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+  let dz = b[2] - a[2];
+  for (bound, keep_above) in [(lo, true), (hi, false)] {
+    let inside = |z: f64| if keep_above { z >= bound } else { z <= bound };
+    if dz == 0.0 {
+      if !inside(a[2]) {
+        return None;
+      }
+      continue;
+    }
+    let t = (bound - a[2]) / dz;
+    // Entering the half-space at `t` when moving towards it.
+    if (dz > 0.0) == keep_above {
+      t0 = t0.max(t);
+    } else {
+      t1 = t1.min(t);
+    }
+  }
+  if t0 >= t1 {
+    return None;
+  }
+  let at = |t: f64| std::array::from_fn(|d| a[d] + t * (b[d] - a[d]));
+  Some([at(t0), at(t1)])
+}
+
 /// The `AbsoluteThickness` a surface's extracted outline (`plot[[1]]`)
 /// carries ahead of its style, so the outline keeps its hairline width when
 /// drawn by `Graphics3D` (whose bare lines are thicker) while a thickness
@@ -4078,6 +4150,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     color: Some((0, 0, 0)),
     ..StyleState3D::default()
   });
+  // The `BoundaryStyle` as given, for the outline the plot's symbolic
+  // structure carries into `Show` (`None` while it is the default black).
+  let mut boundary_style_expr: Option<Expr> = None;
 
   // The half-extents of the box the surface is normalized into: x and y
   // span ±1 by default and z the flatter ±`Z_SCALE`; `BoxRatios` reshapes
@@ -4162,12 +4237,23 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "BoundaryStyle" => {
           boundary_style = match replacement.as_ref() {
             Expr::Identifier(n) if n == "None" => None,
+            Expr::Identifier(n) if n == "Automatic" => {
+              boundary_style_expr = None;
+              Some(StyleState3D {
+                color: Some((0, 0, 0)),
+                ..StyleState3D::default()
+              })
+            }
             other => {
               let mut style = StyleState3D {
                 color: Some((0, 0, 0)),
                 ..StyleState3D::default()
               };
               apply_3d_directive(other, &mut style);
+              boundary_style_expr = Some(match other {
+                Expr::List(items) => call("Directive", items.to_vec()),
+                _ => other.clone(),
+              });
               Some(style)
             }
           };
@@ -5507,6 +5593,33 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Some(style),
         ("rgb(0,0,0)", SURFACE_BOUNDARY_THICKNESS),
       ));
+    }
+    // The outline travels with the surface into `Show` as well, in data
+    // coordinates and cut to the vertical range, so a shown surface keeps
+    // its rim also when it draws no mesh (`Mesh -> None`).
+    let point = |p: [f64; 3]| {
+      Expr::List(p.iter().map(|&c| Expr::Real(c)).collect::<Vec<_>>().into())
+    };
+    let lines: Vec<Expr> = boundary_segments
+      .iter()
+      .filter_map(|&[a, b]| clip_segment_to_heights(a, b, cut_lo, cut_hi))
+      .map(|[a, b]| Expr::List(vec![point(a), point(b)].into()))
+      .collect();
+    if !lines.is_empty()
+      && let Expr::FunctionCall { args: sargs, .. } = &mut structure
+      && let Some(content) = sargs.first_mut()
+    {
+      let outline = Expr::List(
+        vec![
+          boundary_thickness_expr(),
+          boundary_style_expr
+            .clone()
+            .unwrap_or_else(|| call1("GrayLevel", Expr::Integer(0))),
+          call1("Line", Expr::List(lines.into())),
+        ]
+        .into(),
+      );
+      push_into_last_complex(content, outline);
     }
   }
 

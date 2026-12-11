@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- A `Plot3D` surface drawn without a mesh (`Mesh -> None` or
+    `Mesh -> False`) keeps its black `BoundaryStyle` outline when shown
+    with other graphics (`Show[{Plot3D[…], Graphics3D[…]}]`), as in
+    Wolfram. The outline used to travel into `Show` only as part of the
+    default mesh, so a mesh-less surface lost its rim there, and a
+    custom `BoundaryStyle` was never carried along.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
