@@ -20298,25 +20298,22 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       range_padding,
     );
     partial_range = None;
-    match view_matrix_warp(&mut prims, &matrix, &bounds) {
-      Some(corners) => {
-        let mut extent = [(f64::INFINITY, f64::NEG_INFINITY); 3];
-        for p in &corners {
-          for (side, v) in extent.iter_mut().zip([p.x, p.y, p.z]) {
-            *side = (side.0.min(v), side.1.max(v));
-          }
+    if let Some(corners) = view_matrix_warp(&mut prims, &matrix, &bounds) {
+      let mut extent = [(f64::INFINITY, f64::NEG_INFINITY); 3];
+      for p in &corners {
+        for (side, v) in extent.iter_mut().zip([p.x, p.y, p.z]) {
+          *side = (side.0.min(v), side.1.max(v));
         }
-        view_matrix_corners = Some(corners);
-        plot_range = Some(extent);
-        range_padding =
-          Some([(RangePad::Absolute(0.0), RangePad::Absolute(0.0)); 3]);
       }
+      view_matrix_corners = Some(corners);
+      plot_range = Some(extent);
+      range_padding =
+        Some([(RangePad::Absolute(0.0), RangePad::Absolute(0.0)); 3]);
+    } else {
       // A box reaching behind the camera has no outline on screen: the
       // picture is framed by what the camera sees of the contents.
-      None => {
-        plot_range = None;
-        show_box = false;
-      }
+      plot_range = None;
+      show_box = false;
     }
     anchored_bounds.set(None);
     camera.azimuth = -std::f64::consts::FRAC_PI_2;
