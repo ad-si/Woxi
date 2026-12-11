@@ -2502,12 +2502,15 @@ mod imaginary_coefficient_plus_order_tests {
   fn sign_of_imaginary_coefficient_does_not_change_the_order() {
     // The term order of a sum and of its negation must agree, otherwise the
     // leading-sign normalization of odd functions flips back and forth.
-    for (c, d) in [("I", "-I"), ("2*I", "-2*I"), ("3", "-3")] {
-      let a = interpret(&format!("First[2 (1 - t) + {c} (-2 (1 - t) - 2 t)]"))
-        .unwrap();
-      let b = interpret(&format!("First[2 (1 - t) + {d} (-2 (1 - t) - 2 t)]"))
-        .unwrap();
-      assert_eq!(a.replacen('-', "", 1), b.replacen('-', "", 1), "{c} vs {d}");
+    for c in ["I", "-I", "2*I", "-2*I", "3", "-3"] {
+      assert_eq!(
+        interpret(&format!(
+          "First[2 (1 - t) + {c} (-2 (1 - t) - 2 t)] / ({c})"
+        ))
+        .unwrap(),
+        "-2*(1 - t) - 2*t",
+        "coefficient {c}"
+      );
     }
   }
 
