@@ -2165,6 +2165,19 @@ of their values) are fitted to wolframscript's results for intervals
 linear in one parameter. Nonlinear bounds (`u <= v^(1/3) - 1`) give
 `Root` objects in WL and radicals in Woxi.
 
+### Indefinite piecewise integrals at symbolic breakpoints
+
+```sh
+wolframscript -code 'Integrate[Piecewise[{{1, x > a}}, 0], x]'  # Piecewise[{{x, a - x < 0}}, 0]
+woxi eval 'Integrate[Piecewise[{{1, x > a}}, 0], x]'            # Piecewise[{{x, x > a}}, 0]
+```
+
+With numeric breakpoints Woxi gives wolframscript's continuous
+antiderivative (`Piecewise[{{0, x <= 0}}, x]` for `x > 0`). At a symbolic
+breakpoint WL cannot order the pieces and integrates each one on its own,
+rewriting the condition as `a - x < 0`; Woxi keeps the condition as
+written.
+
 ### Isolated powers of a linear expression
 
 ```sh
