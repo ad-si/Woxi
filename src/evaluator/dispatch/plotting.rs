@@ -230,9 +230,10 @@ fn invalid_plot_range_message(args: &[Expr]) {
   let value = crate::evaluator::evaluate_expr_to_expr(value)
     .unwrap_or_else(|_| value.clone());
   if !names_a_range(&value) {
-    crate::emit_message(&format!(
-      "General::prng: Value of option PlotRange -> {} is not All, Full, Automatic, a positive machine number, or an appropriate list of range specifications.",
-      expr_to_string(&value)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "General::prng: The value of the option PlotRange -> ",
+      &value,
+      " is not All, Full, Automatic, a positive machine number or an appropriate list of range specifications.",
     ));
   }
 }
@@ -256,9 +257,10 @@ fn not_an_array(name: &str, args: &[Expr], more: &str) -> Option<Expr> {
     std::slice::from_ref(&data),
   )
   .unwrap_or(data);
-  crate::emit_message(&format!(
-    "{name}::arrayerr: {} must be a valid array{more}.",
-    expr_to_string(&shown)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::arrayerr: "),
+    &shown,
+    &format!(" must be a valid array{more}."),
   ));
   Some(unevaluated(name, args))
 }
@@ -306,9 +308,10 @@ fn invalid_dataset(
   let data = crate::evaluator::evaluate_expr_to_expr(&args[0])
     .unwrap_or_else(|_| args[0].clone());
   let reject = || {
-    crate::emit_message(&format!(
-      "{name}::{tag}: {} {text}",
-      crate::syntax::format_expr(&data, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::{tag}: "),
+      &data,
+      &format!(" {text}"),
     ));
     Ok(unevaluated(name, args))
   };
@@ -402,9 +405,10 @@ fn slice_plot_bad_variables(name: &str, args: &[Expr]) -> Option<Expr> {
   if let Some(raw) = iterators.iter().map(|it| &it[0]).find(|v| {
     matches!(v, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
   }) {
-    crate::emit_message(&format!(
-      "{name}::itraw: Raw object {} cannot be used as an iterator.",
-      expr_to_string(raw)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::itraw: Raw object "),
+      raw,
+      " cannot be used as an iterator.",
     ));
     return Some(unevaluated(name, args));
   }
@@ -1597,10 +1601,11 @@ pub fn dispatch_plotting(
               std::slice::from_ref(&args[0]),
             )
             .unwrap_or_else(|_| args[0].clone());
-            crate::emit_message(&format!(
-              "ListPlot3D::arrayerr: {} must be a valid array or a list of \
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "ListPlot3D::arrayerr: ",
+              &shown,
+              " must be a valid array or a list of \
                valid arrays.",
-              expr_to_string(&shown)
             ));
             Ok(unevaluated(name, args))
           }
@@ -1804,10 +1809,11 @@ pub fn dispatch_plotting(
         {
           let shown = crate::evaluator::evaluate_expr_to_expr(&args[0])
             .unwrap_or_else(|_| args[0].clone());
-          crate::emit_message(&format!(
-            "ComplexListPlot::ldata: {} is not a valid dataset or list of \
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ComplexListPlot::ldata: ",
+            &shown,
+            " is not a valid dataset or list of \
              datasets.",
-            expr_to_string(&shown)
           ));
           Some(Ok(unevaluated(name, args)))
         }

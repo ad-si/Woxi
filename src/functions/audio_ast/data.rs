@@ -412,9 +412,10 @@ pub fn duration_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let seconds =
     |value: Expr| call("Quantity", vec![value, str_expr("Seconds")]);
   let durinv = |e: &Expr| {
-    crate::emit_message(&format!(
-      "Duration::durinv: Expecting an audio, sound, video, time series or date interval object instead of {}.",
-      expr_to_string(e)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Duration::durinv: Expecting an audio, sound, video, time series or date interval object instead of ",
+      e,
+      ".",
     ));
   };
 
@@ -664,11 +665,12 @@ pub fn audio_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     },
     Some(other) => {
-      crate::emit_message(&format!(
-        "AudioData::audiodtype: The specified data type {} should be \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "AudioData::audiodtype: The specified data type ",
+        other,
+        " should be \
          \"SignedInteger8\", \"SignedInteger16\", \"SignedInteger32\", \
          \"Real32\", \"Real64\" or Automatic.",
-        expr_to_string(other)
       ));
       return echo();
     }

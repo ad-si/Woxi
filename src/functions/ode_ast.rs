@@ -16574,12 +16574,10 @@ pub fn interpolation_ast(
     // A non-list first argument is not interpolatable. wolframscript emits
     // this message tagged `Interpolation` (regardless of the actual head)
     // and keeps the call unevaluated.
-    crate::emit_message(&format!(
-      "Interpolation::innd: First argument in {} does not contain a list of data and coordinates.",
-      crate::syntax::format_expr(
-        &data_evaluated,
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Interpolation::innd: First argument in ",
+      &data_evaluated,
+      " does not contain a list of data and coordinates.",
     ));
     return Ok(unevaluated(head, args));
   };

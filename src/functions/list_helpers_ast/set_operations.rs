@@ -21,9 +21,10 @@ pub fn tally_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   }
   let Expr::List(items) = list else {
     let call = call1("Tally", list.clone());
-    crate::emit_message(&format!(
-      "Tally::list: List expected at position 1 in {}.",
-      crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Tally::list: List expected at position 1 in ",
+      &call,
+      ".",
     ));
     return Ok(call);
   };
@@ -738,9 +739,10 @@ pub fn delete_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The element part must be a list; otherwise emit DeleteElements::invl and
   // return the canonicalized `Infinity -> arg` form wolframscript produces.
   let Expr::List(elems) = elems_expr else {
-    crate::emit_message(&format!(
-      "DeleteElements::invl: The argument {} is not a list.",
-      expr_to_string(elems_expr)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteElements::invl: The argument ",
+      elems_expr,
+      " is not a list.",
     ));
     let rhs = match mult_expr {
       Some(m) => m.clone(),
@@ -762,9 +764,10 @@ pub fn delete_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let ilsmp = |bad: &Expr| {
-    crate::emit_message(&format!(
-      "DeleteElements::ilsmp: Single or list of positive machine-sized integers expected at position 1 of {}.",
-      expr_to_string(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DeleteElements::ilsmp: Single or list of positive machine-sized integers expected at position 1 of ",
+      bad,
+      ".",
     ));
   };
 
@@ -1054,9 +1057,10 @@ pub fn unique_elements_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The sole subject is a list of lists; an atom in its place, or among
   // its elements, is notnorm.
   let notnorm = |atom: &Expr| {
-    crate::emit_message(&format!(
-      "UniqueElements::notnorm: Argument {} must be a nonatomic expression.",
-      crate::syntax::format_expr(atom, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "UniqueElements::notnorm: Argument ",
+      atom,
+      " must be a nonatomic expression.",
     ));
     Ok(unevaluated())
   };

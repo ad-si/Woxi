@@ -21481,21 +21481,7 @@ pub fn expr_to_output_form_2d(expr: &Expr) -> String {
 /// baseline row and the rows above and below (exponents, fraction parts)
 /// are indented past `prefix`.
 pub fn message_with_expr_2d(prefix: &str, expr: &Expr, suffix: &str) -> String {
-  let tb =
-    with_display_names(expr, |e| with_complex_display(e, expr_to_textbox));
-  let indent = " ".repeat(prefix.chars().count());
-  tb.lines
-    .iter()
-    .enumerate()
-    .map(|(i, line)| {
-      if i == tb.baseline {
-        format!("{prefix}{line}{suffix}")
-      } else {
-        format!("{indent}{line}").trim_end().to_string()
-      }
-    })
-    .collect::<Vec<_>>()
-    .join("\n")
+  format_message_with_expr(prefix, expr, suffix)
 }
 
 /// Render a box tree (`RowBox`, `FractionBox`, `SuperscriptBox`, …) as the
@@ -21690,9 +21676,12 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
       MessagePiece::Text(t) => TextBox::atom(t),
       MessagePiece::Expr(e) => {
         // An arbitrary-precision number shows its digits, as in OutputForm
-        // (`5.000000000000000`, not `` 5.`16. ``).
+        // (`5.000000000000000`, not `` 5.`16. ``), and a machine real its
+        // six significant ones (`1.23457`).
+        let rounded =
+          crate::functions::string_ast::round_machine_reals_for_display(e);
         let shown =
-          crate::functions::string_ast::map_expr_tree(e, &|e| match e {
+          crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
             }

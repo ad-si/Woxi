@@ -1328,9 +1328,10 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(o) = name.as_deref().and_then(MonomialOrder::parse) {
         o
       } else {
-        crate::emit_message(&format!(
-          "MonomialList::mnmord1: {} is not a valid monomial order.",
-          crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MonomialList::mnmord1: ",
+          spec,
+          " is not a valid monomial order.",
         ));
         return Ok(unevaluated("MonomialList", args));
       }
@@ -1454,9 +1455,10 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(o) = name.and_then(MonomialOrder::parse) {
         o
       } else {
-        crate::emit_message(&format!(
-          "CoefficientRules::mnmord1: {} is not a valid monomial order.",
-          crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CoefficientRules::mnmord1: ",
+          spec,
+          " is not a valid monomial order.",
         ));
         return Ok(unevaluated("CoefficientRules", args));
       }

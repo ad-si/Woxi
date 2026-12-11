@@ -37701,9 +37701,10 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
         "Show::gtype: {head} is not a type of graphics."
       ));
     } else {
-      crate::emit_message(&format!(
-        "Show::gcomb: Could not combine the graphics objects in {}.",
-        crate::syntax::expr_to_output(&unevaluated("Show", original))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Show::gcomb: Could not combine the graphics objects in ",
+        &unevaluated("Show", original),
+        ".",
       ));
     }
     return Some(unevaluated("Show", original));
@@ -50558,20 +50559,25 @@ pub fn plot_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // atomic row.
     let padded: Vec<Expr> = rows
       .iter()
-      .map(|r| if let Expr::List(_) = r { r.clone() } else {
-        let pad = crate::helpers::unevaluated(
-          "PadRight",
-          &[
-            r.clone(),
-            Expr::Integer(0),
-            crate::helpers::unevaluated("Missing", &[]),
-          ],
-        );
-        crate::emit_message(&format!(
-          "PadRight::normal: Nonatomic expression expected at position 1 in {}.",
-          crate::syntax::format_expr(&pad, crate::syntax::ExprForm::Output)
-        ));
-        pad
+      .map(|r| {
+        if let Expr::List(_) = r {
+          r.clone()
+        } else {
+          let pad = crate::helpers::unevaluated(
+            "PadRight",
+            &[
+              r.clone(),
+              Expr::Integer(0),
+              crate::helpers::unevaluated("Missing", &[]),
+            ],
+          );
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PadRight::normal: Nonatomic expression expected at position 1 in ",
+            &pad,
+            ".",
+          ));
+          pad
+        }
       })
       .collect();
     emit_not_list_of_lists("PlotGrid", &Expr::List(padded.into()));
@@ -50597,9 +50603,10 @@ fn too_many_layout_positionals(args: &[Expr], max: usize) -> bool {
 /// `head::list`, wolframscript's message for a grid that is no list of
 /// lists.
 fn emit_not_list_of_lists(head: &str, grid: &Expr) {
-  crate::emit_message(&format!(
-    "{head}::list: {} is not a list of lists.",
-    crate::syntax::format_expr(grid, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::list: "),
+    grid,
+    " is not a list of lists.",
   ));
 }
 
@@ -59039,9 +59046,10 @@ pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
     _ => {
-      crate::emit_message(&format!(
-        "KochCurve::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
-        format_expr(&held, ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KochCurve::intnm: Non-negative machine-sized integer expected at position 1 in ",
+        &held,
+        ".",
       ));
       return Ok(held);
     }
@@ -59538,9 +59546,10 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Non-list variable specification: emit Manipulate::vsform
         // message but still return the expression unchanged, matching
         // wolframscript's behavior.
-        crate::emit_message(&format!(
-          "Manipulate::vsform: Manipulate argument {} does not have the correct form for a variable specification.",
-          expr_to_string(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Manipulate::vsform: Manipulate argument ",
+          spec,
+          " does not have the correct form for a variable specification.",
         ));
         out_args.push(spec.clone());
       }
@@ -82144,11 +82153,12 @@ fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   match args.first() {
     Some(Expr::Integer(n)) if *n >= 1 && *n <= max_n => Some(*n),
     Some(other) => {
-      crate::emit_message(&format!(
-        "{}::intpm: Positive machine-sized integer expected at position 1 in {}[{}].",
-        name,
-        name,
-        expr_to_output(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intpm: Positive machine-sized integer expected at position 1 in {name}["
+        ),
+        other,
+        "].",
       ));
       None
     }

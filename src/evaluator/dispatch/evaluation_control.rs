@@ -21,9 +21,12 @@ pub(crate) fn history_line_index(
     // real, a symbol, a string or a bignum with the same message.
     [Expr::Integer(n)] if i64::try_from(*n).is_ok() => Some(*n),
     [_] => {
-      crate::emit_message(&format!(
-        "{name}::intm: Machine-sized integer expected at position 1 in {}.",
-        expr_to_output(&unevaluated(name, args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intm: Machine-sized integer expected at position 1 in "
+        ),
+        &unevaluated(name, args),
+        ".",
       ));
       return None;
     }
@@ -878,9 +881,10 @@ pub fn dispatch_evaluation_control(
           return Some(Ok(unevaluated("ByteArray", args)));
         }
         _ => {
-          crate::emit_message(&format!(
-            "ByteArray::lend: The argument at position 1 in ByteArray[{}] should be a vector of unsigned byte values or a Base64-encoded string.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ByteArray::lend: The argument at position 1 in ByteArray[",
+            &args[0],
+            "] should be a vector of unsigned byte values or a Base64-encoded string.",
           ));
           return Some(Ok(unevaluated("ByteArray", args)));
         }

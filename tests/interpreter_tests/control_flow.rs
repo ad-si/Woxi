@@ -5832,7 +5832,7 @@ mod resource_limits {
     assert_eq!(r.result, "TimeConstrained[1, a + a]");
     assert!(
       r.warnings[0].contains(
-        "TimeConstrained::timspc: 2*a is not a valid time specification."
+        "TimeConstrained::timspc: 2 a is not a valid time specification."
       ),
       "{:?}",
       r.warnings

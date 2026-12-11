@@ -2409,9 +2409,10 @@ pub fn multiple_harmonic_number_ast(
     v
   } else {
     // A non-list second argument is a usage error in wolframscript.
-    crate::emit_message(&format!(
-      "MultipleHarmonicNumber::list: List expected at position 2 in {}.",
-      expr_to_string(&unevaluated())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MultipleHarmonicNumber::list: List expected at position 2 in ",
+      &unevaluated(),
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -3989,9 +3990,10 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // An invalid length spec at position 2 emits nninfseq and stays unevaluated.
   let nninfseq = || {
-    crate::emit_message(&format!(
-      "IntegerPartitions::nninfseq: Position 2 of {} must be All, Infinity, nmax, {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
-      expr_to_string(&unevaluated("IntegerPartitions", args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IntegerPartitions::nninfseq: Position 2 of ",
+      &unevaluated("IntegerPartitions", args),
+      " must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
     ));
     Ok(unevaluated("IntegerPartitions", args))
   };
@@ -5835,10 +5837,10 @@ fn power_mod_root_ast(
     return unevaluated();
   };
   if m.is_zero() {
-    crate::emit_message(&format!(
-      "PowerMod::divz: The argument 0 in PowerMod[{}, {}, 0] should be nonzero.",
-      expr_to_string(&args[0]),
-      exp_str()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PowerMod::divz: The argument 0 in PowerMod[",
+      &args[0],
+      &format!(", {}, 0] should be nonzero.", exp_str()),
     ));
     return unevaluated();
   }
@@ -6662,9 +6664,10 @@ pub fn frobenius_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if items.is_empty() {
-    crate::emit_message(&format!(
-      "FrobeniusNumber::coef: The first argument {} of FrobeniusNumber should be a nonempty list of positive integers.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FrobeniusNumber::coef: The first argument ",
+      &args[0],
+      " of FrobeniusNumber should be a nonempty list of positive integers.",
     ));
     return Ok(unevaluated("FrobeniusNumber", args));
   }
@@ -6677,9 +6680,10 @@ pub fn frobenius_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         nums.push(expr_to_i128(e).unwrap());
       }
       _ => {
-        crate::emit_message(&format!(
-          "FrobeniusNumber::coef: The first argument {} of FrobeniusNumber should be a nonempty list of positive integers.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FrobeniusNumber::coef: The first argument ",
+          &args[0],
+          " of FrobeniusNumber should be a nonempty list of positive integers.",
         ));
         return Ok(unevaluated("FrobeniusNumber", args));
       }
@@ -6757,9 +6761,10 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("FrobeniusSolve", args));
   };
   let coef_err = || {
-    crate::emit_message(&format!(
-      "FrobeniusSolve::coef: The first argument {} of FrobeniusSolve should be a nonempty list of positive integers.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FrobeniusSolve::coef: The first argument ",
+      &args[0],
+      " of FrobeniusSolve should be a nonempty list of positive integers.",
     ));
     Ok::<Expr, InterpreterError>(unevaluated("FrobeniusSolve", args))
   };
@@ -6810,9 +6815,10 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       e => match expr_to_i128(e) {
         Some(n) if n > 0 => Some(n as usize),
         _ => {
-          crate::emit_message(&format!(
-            "FrobeniusSolve::nsol: The number {} of requested solutions should be a positive integer.",
-            expr_to_string(&args[2])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FrobeniusSolve::nsol: The number ",
+            &args[2],
+            " of requested solutions should be a positive integer.",
           ));
           return Ok(unevaluated("FrobeniusSolve", args));
         }
@@ -8752,17 +8758,19 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if args.len() == 2 {
         return Ok(unevaluated(args));
       }
-      crate::emit_message(&format!(
-        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       return Ok(null_expr());
     }
     Expr::Integer(k) if *k >= 1 => *k,
     Expr::Integer(_) if args.len() == 1 => {
-      crate::emit_message(&format!(
-        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       return Ok(null_expr());
     }
@@ -8801,11 +8809,15 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match &args[1] {
     Expr::Integer(rank) if *rank >= 1 => {
       if *rank > terms.len() as i128 {
-        crate::emit_message(&format!(
-          "FareySequence::rank: Farey sequence rank {} at position 2 of {} is expected to be a positive integer less than or equal to {}.",
-          rank,
-          expr_to_string(&unevaluated(args)),
-          terms.len()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "FareySequence::rank: Farey sequence rank {rank} at position 2 of "
+          ),
+          &unevaluated(args),
+          &format!(
+            " is expected to be a positive integer less than or equal to {}.",
+            terms.len()
+          ),
         ));
         return Ok(unevaluated(args));
       }
@@ -8848,9 +8860,10 @@ pub fn fibonorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::Integer(_) => Ok(id_expr("ComplexInfinity")),
     _ if is_non_integer_number => {
-      crate::emit_message(&format!(
-        "Fibonorial::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Fibonorial::intnm: Non-negative machine-sized integer expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       Ok(unevaluated(args))
     }

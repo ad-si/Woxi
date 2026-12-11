@@ -672,11 +672,14 @@ fn legacy_offset_form(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match resolve_legacy_tspec(&offs[0], t) {
     Ok(tspec) => offs[0] = tspec,
     Err(step) => {
-      crate::emit_message(&format!(
-        "CellularAutomaton::offtm4: Step size {} and temporal offset specification {} request step {}, but the lowest step is 0. Note that the four-argument form of CellularAutomaton is being discontinued.",
-        t,
-        expr_to_string(&offs[0]),
-        step
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "CellularAutomaton::offtm4: Step size {t} and temporal offset specification "
+        ),
+        &offs[0],
+        &format!(
+          " request step {step}, but the lowest step is 0. Note that the four-argument form of CellularAutomaton is being discontinued."
+        ),
       ));
       return unevaluated();
     }

@@ -790,9 +790,10 @@ pub fn dispatch_predicate_functions(
         None => String::new(),
         Some(Expr::String(prefix)) => prefix.clone(),
         Some(_) => {
-          crate::emit_message(&format!(
-            "CreateUUID::string: String expected at position 1 in {}.",
-            expr_to_string(&unevaluated("CreateUUID", args))
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "CreateUUID::string: String expected at position 1 in ",
+            &unevaluated("CreateUUID", args),
+            ".",
           ));
           return Some(Ok(unevaluated("CreateUUID", args)));
         }
@@ -886,9 +887,10 @@ pub fn dispatch_predicate_functions(
           return Some(Ok(Expr::List(result.into())));
         }
         _ => {
-          crate::emit_message(&format!(
-            "Unique::usym: {} is not a symbol or a valid symbol name.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Unique::usym: ",
+            &args[0],
+            " is not a symbol or a valid symbol name.",
           ));
           return Some(Ok(unevaluated("Unique", args)));
         }
@@ -1701,10 +1703,11 @@ pub fn dispatch_predicate_functions(
         // `Attributes[f[x]]`, or a valued symbol such as `Red` only when it
         // reached here already evaluated (`Attributes /@ {Red}`).
         other => {
-          crate::emit_message(&format!(
+          crate::emit_message(&crate::syntax::format_message_with_expr(
             "Attributes::ssle: Symbol or string expected at position 1 in \
-             Attributes[{}].",
-            expr_to_output(other)
+             Attributes[",
+            other,
+            "].",
           ));
           return Some(Ok(unevaluated("Attributes", args)));
         }

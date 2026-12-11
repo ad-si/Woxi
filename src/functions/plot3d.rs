@@ -30665,9 +30665,10 @@ pub fn discrete_plot3d_bad_iterator(args: &[Expr]) -> Option<Expr> {
             if vals.iter().all(|v| try_eval_to_f64(v).is_some()))
       })
     {
-      crate::emit_message(&format!(
-        "DiscretePlot3D::iterb: Iterator {} does not have appropriate bounds.",
-        crate::syntax::expr_to_output(spec)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DiscretePlot3D::iterb: Iterator ",
+        spec,
+        " does not have appropriate bounds.",
       ));
       return Some(unevaluated("DiscretePlot3D", args));
     }

@@ -1504,16 +1504,18 @@ pub fn time_zone_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     args: dargs,
   } = &args[0]
   else {
-    crate::emit_message(&format!(
-      "TimeZoneConvert::nodobj: First argument {} in TimeZoneConvert is not a DateObject.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TimeZoneConvert::nodobj: First argument ",
+      &args[0],
+      " in TimeZoneConvert is not a DateObject.",
     ));
     return unevaluated();
   };
   if dname != "DateObject" || dargs.is_empty() {
-    crate::emit_message(&format!(
-      "TimeZoneConvert::nodobj: First argument {} in TimeZoneConvert is not a DateObject.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TimeZoneConvert::nodobj: First argument ",
+      &args[0],
+      " in TimeZoneConvert is not a DateObject.",
     ));
     return unevaluated();
   }
@@ -1566,9 +1568,10 @@ pub fn time_zone_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let Some(target_display) = tz_display(&target_tz) else {
-    crate::emit_message(&format!(
-      "DateObject::zone: Time zone specification {} should be a real number, integer or time zone string.",
-      expr_to_output(&target_tz)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DateObject::zone: Time zone specification ",
+      &target_tz,
+      " should be a real number, integer or time zone string.",
     ));
     return unevaluated();
   };
@@ -1615,9 +1618,10 @@ pub fn time_zone_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     u
   };
   let Some(target_offset) = zone_offset_hours(&target_tz, &utc, false) else {
-    crate::emit_message(&format!(
-      "DateObject::zone: Time zone specification {} should be a real number, integer or time zone string.",
-      expr_to_output(&target_tz)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DateObject::zone: Time zone specification ",
+      &target_tz,
+      " should be a real number, integer or time zone string.",
     ));
     return unevaluated();
   };
@@ -2314,10 +2318,10 @@ pub fn date_spec_error(
     let ev =
       crate::evaluator::evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone());
     if is_uninterpretable_date_spec(&ev) {
-      crate::emit_message(&format!(
-        "{}::date: Expression {} cannot be interpreted as a date specification.",
-        head,
-        crate::syntax::format_expr(&ev, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{head}::date: Expression "),
+        &ev,
+        " cannot be interpreted as a date specification.",
       ));
       failed = true;
     }
@@ -2343,12 +2347,10 @@ pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => None,
   }) {
-    crate::emit_message(&format!(
-      "DateDifference::optx: Unknown option {unknown} in {}.",
-      crate::syntax::format_expr(
-        &unevaluated("DateDifference", args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("DateDifference::optx: Unknown option {unknown} in "),
+      &unevaluated("DateDifference", args),
+      ".",
     ));
     return Ok(unevaluated("DateDifference", args));
   }
@@ -3159,9 +3161,10 @@ pub fn day_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Err(_) => None,
   };
   let Some(components) = components else {
-    crate::emit_message(&format!(
-      "DayName::date: Expression {} cannot be interpreted as a date specification.",
-      crate::syntax::format_expr(&spec, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayName::date: Expression ",
+      &spec,
+      " cannot be interpreted as a date specification.",
     ));
     return Ok(unevaluated("DayName", args));
   };
@@ -4963,9 +4966,10 @@ pub fn date_within_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
   let arg_error = |e: &Expr| {
-    crate::emit_message(&format!(
-      "DateWithinQ::arg: Argument {} is not a valid date object expression.",
-      expr_to_output(e)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DateWithinQ::arg: Argument ",
+      e,
+      " is not a valid date object expression.",
     ));
   };
   let Some((s1, e1)) = span(&args[0]) else {
@@ -5199,9 +5203,10 @@ pub fn date_overlaps_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let arg_error = |e: &Expr| {
-    crate::emit_message(&format!(
-      "DateOverlapsQ::arg: Argument {} is not a valid date object expression.",
-      expr_to_output(e)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DateOverlapsQ::arg: Argument ",
+      e,
+      " is not a valid date object expression.",
     ));
   };
   let (Some(a), Some(b)) = (spans(&args[0]), spans(&args[1])) else {
@@ -5354,9 +5359,10 @@ pub fn from_julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     _ => {
-      crate::emit_message(&format!(
-        "FromJulianDate::arg: Argument {} cannot be interpreted as a Julian date input.",
-        expr_to_output(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FromJulianDate::arg: Argument ",
+        &args[0],
+        " cannot be interpreted as a Julian date input.",
       ));
       return unevaluated();
     }
@@ -5456,9 +5462,10 @@ pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
       (items[0].clone(), items[1].clone())
     }
     Some(spec @ Expr::List(_)) => {
-      crate::emit_message(&format!(
-        "Clock::vals: Clock called with illegal iterator values, {}.",
-        crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Clock::vals: Clock called with illegal iterator values, ",
+        spec,
+        ".",
       ));
       return None;
     }
@@ -5478,9 +5485,10 @@ pub fn clock_ast(args: &[Expr]) -> Option<Expr> {
   let finite_positive = matches!(&numeric, Expr::Real(x) if x.is_finite() && *x > 0.0)
     || matches!(&numeric, Expr::Integer(n) if *n > 0);
   if !finite_positive {
-    crate::emit_message(&format!(
-      "Clock::period: Clock period {} is not a finite positive number.",
-      crate::syntax::format_expr(&numeric, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Clock::period: Clock period ",
+      &numeric,
+      " is not a finite positive number.",
     ));
   }
   Some(tmin)

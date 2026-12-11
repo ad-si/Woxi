@@ -52,9 +52,10 @@ pub fn partition_ast(
       args: fc_args,
     } => (fc_args.as_slice(), Some(name.as_str())),
     _ => {
-      crate::emit_message(&format!(
-        "Partition::npart: The expression {} cannot be partitioned.",
-        crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Partition::npart: The expression ",
+        list,
+        " cannot be partitioned.",
       ));
       let mut full_args = vec![list.clone(), Expr::Integer(n)];
       if let Some(d) = d {
@@ -1130,10 +1131,12 @@ pub fn transpose_perm_as(
         .collect::<Vec<_>>()
         .into(),
     );
-    crate::emit_message(&format!(
-      "{head}::tperm: Permutation {} is longer than the dimensions {} of the expression.",
-      perm_str,
-      expr_to_string(&dims_list)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{head}::tperm: Permutation {perm_str} is longer than the dimensions "
+      ),
+      &dims_list,
+      " of the expression.",
     ));
     return unevaluated();
   }
@@ -1146,10 +1149,12 @@ pub fn transpose_perm_as(
     match p {
       Expr::Integer(n) if *n >= 1 => sigma.push(*n as usize),
       _ => {
-        crate::emit_message(&format!(
-          "{head}::perm1: Entry {} in permutation {} is not a positive machine integer.",
-          expr_to_string(p),
-          perm_str
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::perm1: Entry "),
+          p,
+          &format!(
+            " in permutation {perm_str} is not a positive machine integer."
+          ),
         ));
         return unevaluated();
       }
@@ -1599,10 +1604,10 @@ fn rotate_rec(
     atom => {
       *msg_count += 1;
       if *msg_count <= 3 {
-        crate::emit_message(&format!(
-          "{}::rotate: Cannot rotate atomic expression {}.",
-          fname,
-          crate::syntax::format_expr(atom, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::rotate: Cannot rotate atomic expression "),
+          atom,
+          ".",
         ));
         if *msg_count == 3 {
           crate::emit_message(&format!(
@@ -2365,9 +2370,10 @@ pub fn catenate_ast(list_of_lists: &Expr) -> Result<Expr, InterpreterError> {
       other => {
         // The first element that isn't a list or association: emit invrp
         // for it and leave the whole call unevaluated, matching WL.
-        crate::emit_message(&format!(
-          "Catenate::invrp: The argument {} is not a valid Association or a list.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Catenate::invrp: The argument ",
+          other,
+          " is not a valid Association or a list.",
         ));
         return Ok(unevaluated());
       }

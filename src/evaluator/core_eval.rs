@@ -2702,10 +2702,10 @@ fn evaluate_expr_to_expr_uncached(
             {
               // No value stored for `x[a]`: same rvalue failure as an
               // unset symbol.
-              crate::emit_message(&format!(
-                "{}::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-                name,
-                expr_to_string(&args[0])
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                &format!("{name}::rvalue: "),
+                &args[0],
+                " is not a variable with a value, so its value cannot be changed.",
               ));
               return Ok(Expr::FunctionCall {
                 name: name.clone(),
@@ -2730,10 +2730,10 @@ fn evaluate_expr_to_expr_uncached(
           // Match wolframscript: emit an rvalue message and leave the call
           // unevaluated — e.g. `--5` → "PreDecrement::rvalue: 5 is not a
           // variable...".
-          crate::emit_message(&format!(
-            "{}::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-            name,
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{name}::rvalue: "),
+            &args[0],
+            " is not a variable with a value, so its value cannot be changed.",
           ));
           return Ok(Expr::FunctionCall {
             name: name.clone(),
@@ -3022,9 +3022,10 @@ fn evaluate_expr_to_expr_uncached(
               return Ok(new_val);
             }
           }
-          crate::emit_message(&format!(
-            "ApplyTo::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ApplyTo::rvalue: ",
+            &args[0],
+            " is not a variable with a value, so its value cannot be changed.",
           ));
           return Ok(Expr::FunctionCall {
             name: name.clone(),

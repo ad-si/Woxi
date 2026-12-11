@@ -370,18 +370,18 @@ pub fn continuous_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_continuous_wavelet(&wavelet_expr) else {
-    crate::emit_message(&format!(
-      "{}::invw: {} is not a valid continuous wavelet.",
-      fname,
-      expr_to_string(&wavelet_expr)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invw: "),
+      &wavelet_expr,
+      " is not a valid continuous wavelet.",
     ));
     return Ok(unevaluated(fname, args));
   };
   let Some(psi) = psi_numeric(&spec) else {
-    crate::emit_message(&format!(
-      "{}::invw: The parameters of {} are not numeric.",
-      fname,
-      expr_to_string(&wavelet_expr)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invw: The parameters of "),
+      &wavelet_expr,
+      " are not numeric.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -404,19 +404,19 @@ pub fn continuous_wavelet_transform_ast(
     ) {
       (Some(o), Some(v)) if o >= 1.0 && v >= 1.0 => (o as i64, v as i64),
       _ => {
-        crate::emit_message(&format!(
-          "{}::invov: {} is not a valid octave/voice specification.",
-          fname,
-          expr_to_string(positional[2])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::invov: "),
+          positional[2],
+          " is not a valid octave/voice specification.",
         ));
         return Ok(unevaluated(fname, args));
       }
     },
     Some(other) => {
-      crate::emit_message(&format!(
-        "{}::invov: {} is not a valid octave/voice specification.",
-        fname,
-        expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invov: "),
+        other,
+        " is not a valid octave/voice specification.",
       ));
       return Ok(unevaluated(fname, args));
     }
@@ -476,10 +476,10 @@ pub fn inverse_continuous_wavelet_transform_ast(
     return Ok(unevaluated(fname, args));
   }
   let Some(cwd) = Cwd::from_expr(positional[0]) else {
-    crate::emit_message(&format!(
-      "{}::invcwd: {} is not a valid ContinuousWaveletData object.",
-      fname,
-      expr_to_string(positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invcwd: "),
+      positional[0],
+      " is not a valid ContinuousWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -489,10 +489,10 @@ pub fn inverse_continuous_wavelet_transform_ast(
     Some(w) => (*w).clone(),
   };
   let Some(spec) = parse_continuous_wavelet(&wavelet_expr) else {
-    crate::emit_message(&format!(
-      "{}::invw: {} is not a valid continuous wavelet.",
-      fname,
-      expr_to_string(&wavelet_expr)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invw: "),
+      &wavelet_expr,
+      " is not a valid continuous wavelet.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -515,10 +515,10 @@ pub fn inverse_continuous_wavelet_transform_ast(
           .filter(|(ov, _)| ovs.contains(ov))
           .collect()
       } else {
-        crate::emit_message(&format!(
-          "{}::invov: {} is not a valid octave/voice specification.",
-          fname,
-          expr_to_string(spec_expr)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::invov: "),
+          spec_expr,
+          " is not a valid octave/voice specification.",
         ));
         return Ok(unevaluated(fname, args));
       }
@@ -686,9 +686,10 @@ pub fn apply_cwd(func: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(ovs) = select_ovs(&cwd, spec) {
         ovs
       } else {
-        crate::emit_message(&format!(
-          "ContinuousWaveletData::ov: {} is not a valid octave/voice specification.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ContinuousWaveletData::ov: ",
+          &args[0],
+          " is not a valid octave/voice specification.",
         ));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),

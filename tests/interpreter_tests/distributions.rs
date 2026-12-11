@@ -7525,9 +7525,9 @@ mod hyperexponential_distribution {
     )
     .unwrap();
     assert!(r.warnings[0].contains(
-      "HyperexponentialDistribution::vprobprm: The value {1/3, 1/3} at \
-       position 1 in HyperexponentialDistribution[{1/3, 1/3}, {2, 5}] is \
-       expected to be a list of non-negative numbers summing to 1."
+      "HyperexponentialDistribution::vprobprm: The value {-, -} at \
+       position 1 in HyperexponentialDistribution[{-, -}, {2, 5}] is \
+       expected to be a list of non-negative numbers summing to 1.\n"
     ));
 
     // A numeric negative weight fires even next to symbolic ones.
@@ -7554,8 +7554,8 @@ mod hyperexponential_distribution {
     )
     .unwrap();
     assert!(r.warnings[0].contains(
-      "HyperexponentialDistribution::eqln: The values {1/2} and {2, -5} at \
-       positions 1 and 2"
+      "HyperexponentialDistribution::eqln: The values {-} and {2, -5} at \
+       positions 1 and 2 in HyperexponentialDistribution[{-}, {2, -5}] are"
     ));
 
     // Invalid constructors echo silently.

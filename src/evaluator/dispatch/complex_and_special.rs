@@ -540,10 +540,11 @@ pub fn dispatch_complex_and_special(
         _ => None,
       };
       let Some(budget) = budget else {
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_with_expr(
           "MemoryConstrained::ipnfm: Positive machine-sized integer or \
-           Infinity expected at position 2 in {}.",
-          expr_to_output(&unevaluated("MemoryConstrained", args))
+           Infinity expected at position 2 in ",
+          &unevaluated("MemoryConstrained", args),
+          ".",
         ));
         return Some(Ok(unevaluated("MemoryConstrained", args)));
       };
@@ -606,9 +607,10 @@ pub fn dispatch_complex_and_special(
           .filter(|t| !t.is_nan())
       };
       let Some(secs) = secs else {
-        crate::emit_message(&format!(
-          "TimeConstrained::timspc: {} is not a valid time specification.",
-          expr_to_output(&limit)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "TimeConstrained::timspc: ",
+          &limit,
+          " is not a valid time specification.",
         ));
         return Some(Ok(unevaluated("TimeConstrained", args)));
       };
@@ -1996,12 +1998,10 @@ pub fn dispatch_complex_and_special(
     // function so it composes with Map etc.
     "FindSequenceFunction" if args.len() == 1 => {
       if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&format!(
-          "FindSequenceFunction::list: List expected at position 1 in {}.",
-          crate::syntax::expr_to_output(&unevaluated(
-            "FindSequenceFunction",
-            args
-          ))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FindSequenceFunction::list: List expected at position 1 in ",
+          &unevaluated("FindSequenceFunction", args),
+          ".",
         ));
         return Some(Ok(unevaluated("FindSequenceFunction", args)));
       }
@@ -17340,12 +17340,13 @@ fn find_sequence_function(
     Expr::List(items) if items.len() >= 2 => items,
     Expr::List(_) => return Ok(unevaluated_call()),
     other => {
-      crate::emit_message(&format!(
-        "FindSequenceFunction::list: List expected at position 1 in {}.",
-        crate::syntax::expr_to_output(&call(
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindSequenceFunction::list: List expected at position 1 in ",
+        &call(
           "FindSequenceFunction",
           vec![other.clone(), var_expr.clone()],
-        ))
+        ),
+        ".",
       ));
       return Ok(unevaluated_call());
     }
@@ -19047,9 +19048,10 @@ fn compute_circumscribed_ball(expr: &Expr) -> Result<Expr, InterpreterError> {
     // unbounded one) stays unevaluated silently, like wolframscript; anything
     // that is not a region at all is reported.
     if !is_region_head(expr) {
-      crate::emit_message(&format!(
-        "CircumscribedBall::spec: {} is not a valid CircumscribedBall specification.",
-        expr_to_string(expr)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CircumscribedBall::spec: ",
+        expr,
+        " is not a valid CircumscribedBall specification.",
       ));
     }
     return uneval();
@@ -19086,9 +19088,10 @@ fn compute_bounding_region(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // structurally-valid list of equal-length coordinate vectors. It is checked
   // before the type specification.
   let Some(coords) = region_point_list(&args[0], true) else {
-    crate::emit_message(&format!(
-      "BoundingRegion::regl: The argument {} should be a region or a list of points.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BoundingRegion::regl: The argument ",
+      &args[0],
+      " should be a region or a list of points.",
     ));
     return uneval();
   };
@@ -19379,9 +19382,10 @@ fn compute_circular_arc_through(
 ) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("CircularArcThrough", args));
   let indep = || {
-    crate::emit_message(&format!(
-      "CircularArcThrough::indep: CircularArcThrough does not exist for {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CircularArcThrough::indep: CircularArcThrough does not exist for ",
+      &args[0],
+      ".",
     ));
     uneval()
   };
@@ -19389,9 +19393,10 @@ fn compute_circular_arc_through(
     return uneval();
   };
   if points.is_empty() {
-    crate::emit_message(&format!(
-      "CircularArcThrough::spec: {} is not a valid CircularArcThrough specification.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CircularArcThrough::spec: ",
+      &args[0],
+      " is not a valid CircularArcThrough specification.",
     ));
     return uneval();
   }
@@ -19517,9 +19522,10 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
             ),
           ))?;
           if !matches!(off, Expr::Integer(0)) {
-            crate::emit_message(&format!(
-              "Circumsphere::indep: Circumsphere does not exist for {}.",
-              expr_to_string(expr)
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Circumsphere::indep: Circumsphere does not exist for ",
+              expr,
+              ".",
             ));
             return uneval();
           }
@@ -19742,9 +19748,10 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
           _ => (None, Expr::Integer(0), &Expr::Integer(0)),
         };
         if !matches!(sides, Expr::Integer(k) if *k >= 3) {
-          crate::emit_message(&format!(
-            "Insphere::indep: Insphere does not exist for {}.",
-            expr_to_string(expr)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Insphere::indep: Insphere does not exist for ",
+            expr,
+            ".",
           ));
           return Ok(call1("Insphere", expr.clone()));
         }
@@ -19856,9 +19863,10 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         } else {
           expr.clone()
         };
-        crate::emit_message(&format!(
-          "Insphere::indep: Insphere does not exist for {}.",
-          expr_to_string(&normalized)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Insphere::indep: Insphere does not exist for ",
+          &normalized,
+          ".",
         ));
         Ok(call1("Insphere", normalized))
       }
@@ -21347,9 +21355,10 @@ fn compute_region_product(args: &[Expr]) -> Expr {
     let is_region =
       crate::evaluator::evaluate_expr_to_expr(&call1("RegionQ", arg.clone()));
     if !matches!(is_region, Ok(Expr::Identifier(ref s)) if s == "True") {
-      crate::emit_message(&format!(
-        "RegionProduct::reg: {} is not a correctly specified region.",
-        expr_to_string(arg)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RegionProduct::reg: ",
+        arg,
+        " is not a correctly specified region.",
       ));
       return unevaluated("RegionProduct", args);
     }

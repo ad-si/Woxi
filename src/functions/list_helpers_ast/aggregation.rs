@@ -21,10 +21,12 @@ fn quantifier_ast(
       Expr::Integer(n) if (0..=i64::MAX as i128).contains(n) => *n as usize,
       _ => {
         let call = unevaluated(fname, args);
-        crate::emit_message(&format!(
-          "{}::intnm: Non-negative machine-sized integer expected at position 3 in {}.",
-          fname,
-          crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{fname}::intnm: Non-negative machine-sized integer expected at position 3 in "
+          ),
+          &call,
+          ".",
         ));
         return Ok(call);
       }
@@ -1315,12 +1317,10 @@ fn split_subject<'a>(
     _ => {
       let mut call_args = vec![list.clone()];
       call_args.extend(display_args.iter().cloned());
-      crate::emit_message(&format!(
-        "Split::normal: Nonatomic expression expected at position 1 in {}.",
-        crate::syntax::format_expr(
-          &call("Split", call_args),
-          crate::syntax::ExprForm::Output
-        )
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Split::normal: Nonatomic expression expected at position 1 in ",
+        &call("Split", call_args),
+        ".",
       ));
       None
     }
@@ -1613,9 +1613,10 @@ fn dimension_bins(
     }
     // Anything else is no bin specification: `head::bins`.
     Some(other) => {
-      crate::emit_message(&format!(
-        "{head}::bins: The bin specification {} is invalid for the given data.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{head}::bins: The bin specification "),
+        other,
+        " is invalid for the given data.",
       ));
       return None;
     }
@@ -2433,9 +2434,10 @@ pub fn histogram_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![Expr::List(edges.clone()), heights].into()));
   }
   let Expr::List(data) = &args[0] else {
-    crate::emit_message(&format!(
-      "HistogramList::ldata: {} is not a valid dataset or list of datasets.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "HistogramList::ldata: ",
+      &args[0],
+      " is not a valid dataset or list of datasets.",
     ));
     return Ok(unevaluated("HistogramList", args));
   };
@@ -2473,9 +2475,10 @@ pub fn histogram_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Invalid bare bin counts emit ::hbins; a positive Real then falls
       // back to automatic binning, everything else stays unevaluated.
       Expr::Integer(_) | Expr::Real(_) => {
-        crate::emit_message(&format!(
-          "HistogramList::hbins: The bin specification {} cannot be used to determine either how many or which bins to use.",
-          expr_to_string(&args[1])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "HistogramList::hbins: The bin specification ",
+          &args[1],
+          " cannot be used to determine either how many or which bins to use.",
         ));
         if matches!(&args[1], Expr::Real(v) if *v > 0.0) {
           wl_bin_spec(&values, None)

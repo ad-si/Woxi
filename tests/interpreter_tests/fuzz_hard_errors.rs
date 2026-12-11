@@ -3874,4 +3874,151 @@ mod fuzz_hard_errors {
     check("Therefore[Therefore[a, b], c]", "(a ∴ b) ∴ c", &[]);
     check("InputForm[Star[a + b, c]]", "(a + b) ⋆ c", &[]);
   }
+
+  #[test]
+  fn messages_typeset_expressions_in_two_dimensions() {
+    check(
+      "LeviCivitaTensor[1/2]",
+      "LeviCivitaTensor[1/2]",
+      &[
+        "                                                                                    1\nLeviCivitaTensor::intp: Positive integer expected at position 1 in LeviCivitaTensor[-].\n                                                                                    2",
+      ],
+    );
+    check(
+      "LeviCivitaTensor[1.23456789]",
+      "LeviCivitaTensor[1.23456789]",
+      &[
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in LeviCivitaTensor[1.23457].",
+      ],
+    );
+    check(
+      "FindSequenceFunction[1/2]",
+      "FindSequenceFunction[1/2]",
+      &[
+        "                                                                                1\nFindSequenceFunction::list: List expected at position 1 in FindSequenceFunction[-].\n                                                                                2",
+      ],
+    );
+    check(
+      "FindSequenceFunction[x^2]",
+      "FindSequenceFunction[x^2]",
+      &[
+        "                                                                                 2\nFindSequenceFunction::list: List expected at position 1 in FindSequenceFunction[x ].",
+      ],
+    );
+    check(
+      "ImageResize[\"hello\", {10, 10}]",
+      "ImageResize[hello, {10, 10}]",
+      &[
+        "ImageResize::imginv: Expecting an image or graphics instead of hello.",
+      ],
+    );
+    check(
+      "TimeConstrained[1, a + a]",
+      "TimeConstrained[1, a + a]",
+      &["TimeConstrained::timspc: 2 a is not a valid time specification."],
+    );
+    check(
+      "{1.23456789, x}[[5]]",
+      "{1.23456789, x}[[5]]",
+      &["Part::partw: Part 5 of {1.23457, x} does not exist."],
+    );
+    check(
+      "{1.23456789/x, x}[[5]]",
+      "{1.23456789/x, x}[[5]]",
+      &[
+        "                        1.23457\nPart::partw: Part 5 of {-------, x} does not exist.\n                           x",
+      ],
+    );
+    check(
+      "1.*^-200*1.*^-200",
+      "0.",
+      &[
+        "                     -200      -200\nGeneral::munfl: 1. 10     1. 10     is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "N[Pi^-1000]",
+      "0.",
+      &[
+        "                       -1000\nGeneral::munfl: 3.14159      is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "0.5^2000.",
+      "0.",
+      &[
+        "                   2000.\nGeneral::munfl: 0.5      is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "Head[ListPlot[{1, 2, 3}, PlotRange -> {0, 1.01 f[x]}]]",
+      "Graphics",
+      &[
+        "General::prng: The value of the option PlotRange -> {0, 1.01 f[x]} is not All, Full, Automatic, a positive machine number or an appropriate list of range specifications.",
+      ],
+    );
+    check(
+      "Integrate[x, {x, 1/2}]",
+      "Integrate[x, {x, 1/2}]",
+      &[
+        "                                                                 1\nIntegrate::ilim: Invalid integration variable or limit(s) in {x, -}.\n                                                                 2",
+      ],
+    );
+    check(
+      "Range[1, 2, 0]",
+      "Range[1, 2, 0]",
+      &[
+        "Range::range: Range specification in Range[1, 2, 0] does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "Partition[{1, 2, 3}, 1/2]",
+      "Partition[{1, 2, 3}, 1/2]",
+      &[
+        "                                                                                                                   1\nPartition::ilsmp: Single or list of positive machine-sized integers expected at position 2 of Partition[{1, 2, 3}, -].\n                                                                                                                   2",
+      ],
+    );
+    check(
+      "{a, b, c}[[3/2]]",
+      "{a, b, c}[[3/2]]",
+      &[
+        "                              3\nPart::pkspec1: The expression - cannot be used as a part specification.\n                              2",
+      ],
+    );
+    check(
+      "PDF[HyperexponentialDistribution[{1/2}, {2, -5}], x]",
+      "PDF[HyperexponentialDistribution[{1/2}, {2, -5}], x]",
+      &[
+        "                                                1                                                                    1\nHyperexponentialDistribution::eqln: The values {-} and {2, -5} at positions 1 and 2 in HyperexponentialDistribution[{-}, {2, -5}] are expected to have the same length.\n                                                2                                                                    2",
+      ],
+    );
+    check(
+      "PDF[HyperexponentialDistribution[{1/3, 1/3}, {2, 5}], x]",
+      "PDF[HyperexponentialDistribution[{1/3, 1/3}, {2, 5}], x]",
+      &[
+        "                                                   1  1                                                 1  1\nHyperexponentialDistribution::vprobprm: The value {-, -} at position 1 in HyperexponentialDistribution[{-, -}, {2, 5}] is expected to be a list of non-negative numbers summing to 1.\n                                                   3  3                                                 3  3",
+      ],
+    );
+    check(
+      "FrobeniusReduce[{{1/5, 1}, {0, 2}}, Modulus -> 5]",
+      "FrobeniusReduce[{{1/5, 1}, {0, 2}}, Modulus -> 5]",
+      &[
+        "                                       1\nFrobeniusReduce::nmod: {{PolynomialMod[-, 5], 1}, {0, 2}} is not valid modulo 5.\n                                       5",
+      ],
+    );
+    check(
+      "Tuples[{1, 2}, 1/2]",
+      "Tuples[{1, 2}, 1/2]",
+      &[
+        "                                                                                                              1\nTuples::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Tuples[{1, 2}, -].\n                                                                                                              2",
+      ],
+    );
+    check(
+      "ConstantArray[0, 1/2]",
+      "ConstantArray[0, 1/2]",
+      &[
+        "                                                                                                                       1\nConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ConstantArray[0, -].\n                                                                                                                       2",
+      ],
+    );
+  }
 }

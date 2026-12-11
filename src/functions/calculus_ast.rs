@@ -158,10 +158,10 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // NonConstants is D's only option. Any other option is unknown, so
         // wolframscript emits `D::optx` and leaves the call unevaluated.
         Some(opt) => {
-          crate::emit_message(&format!(
-            "D::optx: Unknown option {} in {}.",
-            opt,
-            expr_to_output(&unevaluated())
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("D::optx: Unknown option {opt} in "),
+            &unevaluated(),
+            ".",
           ));
           return Ok(unevaluated());
         }
@@ -16119,9 +16119,10 @@ fn try_piecewise_definite_integral(
       Ok(Expr::Identifier(ref t)) if t == "True"
     )
   {
-    crate::emit_message(&format!(
-      "Integrate::pwrl: Unable to prove that integration limits {} are real. Adding assumptions may help.",
-      crate::syntax::expr_to_string(&Expr::List(symbolic_limits.into()))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Integrate::pwrl: Unable to prove that integration limits ",
+      &Expr::List(symbolic_limits.into()),
+      " are real. Adding assumptions may help.",
     ));
     return Some(call(
       "Integrate",
@@ -22926,9 +22927,10 @@ fn nintegrate_bad_limit(args: &[Expr], var: &str, bounds: &[Expr]) -> Expr {
           .is_none()
     })
     .unwrap_or(&bounds[0]);
-  crate::emit_message(&format!(
-    "NIntegrate::nlim: {var} = {} is not a valid limit of integration.",
-    crate::syntax::expr_to_string(bad)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("NIntegrate::nlim: {var} = "),
+    bad,
+    " is not a valid limit of integration.",
   ));
   unevaluated_nintegrate(args)
 }
@@ -23022,9 +23024,10 @@ fn is_odd_integrand(integrand: &Expr, var: &str) -> bool {
 /// `NIntegrate::ilim` for a second argument that is no `{x, a, b, …}`
 /// range; the call stays unevaluated.
 fn nintegrate_ilim(args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "NIntegrate::ilim: Invalid integration variable or limit(s) in {}.",
-    crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "NIntegrate::ilim: Invalid integration variable or limit(s) in ",
+    &args[1],
+    ".",
   ));
   call("NIntegrate", args.to_vec())
 }
@@ -23915,9 +23918,10 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         | Expr::Real(_)
         | Expr::BigFloat(..)
         | Expr::String(_)) => {
-          crate::emit_message(&format!(
-            "NIntegrate::itraw: Raw object {} cannot be used as an iterator.",
-            crate::syntax::format_expr(raw, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "NIntegrate::itraw: Raw object ",
+            raw,
+            " cannot be used as an iterator.",
           ));
           return Ok(call("NIntegrate", args.to_vec()));
         }
@@ -27214,11 +27218,10 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if dims.iter().any(|&d| d != n) {
       let dims_list =
         Expr::List(dims.iter().map(|&d| Expr::Integer(d as i128)).collect());
-      crate::emit_message(&format!(
-        "Curl::ndimt: {} has dimensions {} and is therefore not a tensor in {}-dimensional space.",
-        field_str,
-        expr_to_string(&dims_list),
-        n
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Curl::ndimt: {field_str} has dimensions "),
+        &dims_list,
+        &format!(" and is therefore not a tensor in {n}-dimensional space."),
       ));
       return Ok(unevaluated());
     }
@@ -28578,9 +28581,10 @@ fn frenet_serret_system_for(
     && !matches!(&args[1], Expr::Identifier(s)
       if !matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"))
   {
-    crate::emit_message(&format!(
-      "{head}::ivar: {} is not a valid variable.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::ivar: "),
+      &args[1],
+      " is not a valid variable.",
     ));
     return Ok(unevaluated(head, args));
   }
@@ -29243,9 +29247,10 @@ pub fn discrete_shift_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
       _ => {
-        crate::emit_message(&format!(
-          "General::ivar: {} is not a valid variable.",
-          expr_to_string(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "General::ivar: ",
+          spec,
+          " is not a valid variable.",
         ));
         return unevaluated();
       }
@@ -29336,9 +29341,10 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       SpecResult::Ok(v, o, s) => specs.push((v, o, s)),
       SpecResult::Symbolic => return unevaluated(),
       SpecResult::Ivar(sp) => {
-        crate::emit_message(&format!(
-          "General::ivar: {} is not a valid variable.",
-          expr_to_string(&sp)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "General::ivar: ",
+          &sp,
+          " is not a valid variable.",
         ));
         return unevaluated();
       }
@@ -30568,10 +30574,10 @@ pub fn asymptotic_comparison_ast(
 
   let rule = &args[2];
   let Expr::Rule { pattern, .. } = rule else {
-    crate::emit_message(&format!(
-      "{}::lim: Limit specification {} is not of the form x -> x0.",
-      name,
-      expr_to_output(rule)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::lim: Limit specification "),
+      rule,
+      " is not of the form x -> x0.",
     ));
     return Ok(original());
   };

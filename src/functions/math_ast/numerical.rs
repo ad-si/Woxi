@@ -66,9 +66,10 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           v
         } else {
-          crate::emit_message(&format!(
-            "N::precbd: Requested precision {} is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "N::precbd: Requested precision ",
+            other,
+            " is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
           ));
           return Ok(unevaluated("N", args));
         }
@@ -4712,9 +4713,10 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // "Frobenius"} value for a matrix).
   let ptype = || {
     if let Some(p) = &p_expr {
-      crate::emit_message(&format!(
-        "Norm::ptype: The second argument of Norm, {}, should be a symbol, Infinity or an integer or real number not less than 1 for vector p-norms; or 1, 2, Infinity or \"Frobenius\" for matrix norms.",
-        expr_to_string(p)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Norm::ptype: The second argument of Norm, ",
+        p,
+        ", should be a symbol, Infinity or an integer or real number not less than 1 for vector p-norms; or 1, 2, Infinity or \"Frobenius\" for matrix norms.",
       ));
     }
     Ok(unevaluated("Norm", args))
@@ -6648,10 +6650,10 @@ fn fourier_impl(
   let items = match &args[0] {
     Expr::List(items) if !items.is_empty() => items,
     _ => {
-      crate::emit_message(&format!(
-        "{}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-        func_name,
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::fftl: Argument "),
+        &args[0],
+        " is not a nonempty list or rectangular array of numeric quantities.",
       ));
       return Ok(unevaluated(func_name, args));
     }
@@ -6683,10 +6685,10 @@ fn fourier_impl(
     if let Some((re, im)) = try_extract_complex_float(item) {
       data.push((re, im));
     } else {
-      crate::emit_message(&format!(
-        "{}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-        func_name,
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::fftl: Argument "),
+        &args[0],
+        " is not a nonempty list or rectangular array of numeric quantities.",
       ));
       return Ok(unevaluated(func_name, args));
     }
@@ -6717,10 +6719,10 @@ fn fourier_array_impl(
   inverse: bool,
 ) -> Result<Expr, InterpreterError> {
   let bad = || {
-    crate::emit_message(&format!(
-      "{}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-      func_name,
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{func_name}::fftl: Argument "),
+      &args[0],
+      " is not a nonempty list or rectangular array of numeric quantities.",
     ));
     Ok(unevaluated(func_name, args))
   };
@@ -6895,9 +6897,10 @@ fn fourier_trig_transform(
   core: fn(&[f64], i64) -> Vec<f64>,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || {
-    crate::emit_message(&format!(
-      "{name}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::fftl: Argument "),
+      &args[0],
+      " is not a nonempty list or rectangular array of numeric quantities.",
     ));
     Ok(unevaluated(name, args))
   };
@@ -7031,9 +7034,10 @@ pub fn discrete_hilbert_transform_ast(
   // Emit the ::data message and leave the expression unevaluated, matching
   // wolframscript's handling of empty or non-real arguments.
   let data_err = || {
-    crate::emit_message(&format!(
-      "DiscreteHilbertTransform::data: {} is empty or not a real valued numerical array.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DiscreteHilbertTransform::data: ",
+      &args[0],
+      " is empty or not a real valued numerical array.",
     ));
     unevaluated()
   };
@@ -11540,9 +11544,10 @@ pub fn cosine_sum_window_ast(
 pub fn list_z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("ListZTransform", args));
   let Expr::List(items) = &args[0] else {
-    crate::emit_message(&format!(
-      "ListZTransform::arg1: Expected a numeric array instead of {}.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ListZTransform::arg1: Expected a numeric array instead of ",
+      &args[0],
+      ".",
     ));
     return uneval();
   };
@@ -11583,9 +11588,10 @@ pub fn discrete_hadamard_transform_ast(
     return uneval();
   }
   let data_err = || {
-    crate::emit_message(&format!(
-      "DiscreteHadamardTransform::data: {} is not a numerical array.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DiscreteHadamardTransform::data: ",
+      &args[0],
+      " is not a numerical array.",
     ));
     Ok(unevaluated("DiscreteHadamardTransform", args))
   };

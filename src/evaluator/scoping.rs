@@ -3,9 +3,10 @@ use super::*;
 /// Report a `With`/`Module`/`Block` whose local variable specification is not
 /// a List (`With[y, 3]`), and hand back the unevaluated call like Wolfram.
 fn non_list_local_spec(head: &str, args: &[Expr], spec: &Expr) -> Expr {
-  crate::emit_message(&format!(
-    "{head}::lvlist: Local variable specification {} is not a List.",
-    expr_to_string(spec)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::lvlist: Local variable specification "),
+    spec,
+    " is not a List.",
   ));
   unevaluated_with_spec(head, args, spec)
 }
@@ -438,9 +439,10 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   if let Some((name, _)) = options.iter().find(|(n, _)| n != "RandomSeeding") {
-    crate::emit_message(&format!(
-      "BlockRandom::optx: Unknown option {name} in {}.",
-      expr_to_output(&unevaluated("BlockRandom", args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("BlockRandom::optx: Unknown option {name} in "),
+      &unevaluated("BlockRandom", args),
+      ".",
     ));
     return Ok(unevaluated("BlockRandom", args));
   }
@@ -462,12 +464,13 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => Err(InterpreterError::EvaluationError(String::new())),
     };
     if seeded.is_err() {
-      crate::emit_message(&format!(
-        "BlockRandom::seeding: The value of the option RandomSeeding -> {} is \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BlockRandom::seeding: The value of the option RandomSeeding -> ",
+        spec,
+        " is \
          not Automatic, Inherited, an integer, string or valid \
          RandomGeneratorState expression. Using the default seeding for \
          BlockRandom instead.",
-        expr_to_output(spec)
       ));
     }
   }
@@ -1135,9 +1138,10 @@ pub fn filter_rules_ast(
     _ => &vec![rules.clone()].into(),
   };
   if let Some(bad) = rule_list.iter().find(|r| !is_rule(r)) {
-    crate::emit_message(&format!(
-      "FilterRules::rep: {} is not a valid replacement rule.",
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FilterRules::rep: ",
+      bad,
+      " is not a valid replacement rule.",
     ));
     return Ok(call("FilterRules", vec![rules.clone(), keys.clone()]));
   }

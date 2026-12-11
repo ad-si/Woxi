@@ -4232,12 +4232,10 @@ fn evaluate_function_call_ast_inner(
           _ => false,
         };
         if invalid {
-          crate::emit_message(&format!(
-            "UpTo::innf: Non-negative integer or Infinity expected at position 1 in {}.",
-            crate::syntax::format_expr(
-              &unevaluated("UpTo", args),
-              crate::syntax::ExprForm::Output
-            )
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "UpTo::innf: Non-negative integer or Infinity expected at position 1 in ",
+            &unevaluated("UpTo", args),
+            ".",
           ));
         }
       }
@@ -4358,10 +4356,11 @@ fn evaluate_function_call_ast_inner(
     if let Some(len) = args.get(1)
       && !matches!(len, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 0))
     {
-      crate::emit_message(&format!(
+      crate::emit_message(&crate::syntax::format_message_with_expr(
         "PermutationList::intnm: Non-negative machine-sized integer expected \
-         at position 2 in {}.",
-        expr_to_string(&unevaluated(name, args))
+         at position 2 in ",
+        &unevaluated(name, args),
+        ".",
       ));
       return Ok(unevaluated(name, args));
     }
@@ -4457,9 +4456,10 @@ fn evaluate_function_call_ast_inner(
         let is_perm =
           sorted.iter().enumerate().all(|(i, &v)| v == i as i128 + 1);
         if !is_perm {
-          crate::emit_message(&format!(
-            "PermutationList::permlist: Invalid permutation list {}.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PermutationList::permlist: Invalid permutation list ",
+            &args[0],
+            ".",
           ));
           return Ok(unevaluated(name, args));
         }
@@ -4471,11 +4471,12 @@ fn evaluate_function_call_ast_inner(
         let n = match (args.len() == 2).then(|| &args[1]) {
           Some(Expr::Integer(n)) => {
             if *n < support_max {
-              crate::emit_message(&format!(
-                "PermutationList::lowlen: Required length {} is smaller than maximum {} of support of {}.",
-                n,
-                support_max,
-                expr_to_string(&args[0])
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                &format!(
+                  "PermutationList::lowlen: Required length {n} is smaller than maximum {support_max} of support of "
+                ),
+                &args[0],
+                ".",
               ));
               return Ok(unevaluated(name, args));
             }
@@ -7428,9 +7429,10 @@ fn evaluate_function_call_ast_inner(
     && let Expr::List(dims) = &args[0]
   {
     if dims.len() != 2 {
-      crate::emit_message(&format!(
-        "Matrices::rankl: The list {} of dimensions for a matrix must have length 2.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Matrices::rankl: The list ",
+        &args[0],
+        " of dimensions for a matrix must have length 2.",
       ));
       return Ok(unevaluated(name, args));
     }
@@ -8078,10 +8080,10 @@ fn evaluate_function_call_ast_inner(
         return Ok(Expr::Integer(pos as i128 + 1));
       }
       // Vertex not present: emit message and return unevaluated.
-      crate::emit_message(&format!(
-        "VertexIndex::inv: The argument {} in {} is not a valid vertex.",
-        target,
-        expr_to_string(&unevaluated(name, args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("VertexIndex::inv: The argument {target} in "),
+        &unevaluated(name, args),
+        " is not a valid vertex.",
       ));
     }
     return Ok(unevaluated(name, args));
@@ -8298,9 +8300,10 @@ fn evaluate_function_call_ast_inner(
     if matches!(&args[0], Expr::Identifier(_)) {
       return Ok(unevaluated("EdgeRules", args));
     }
-    crate::emit_message(&format!(
-      "EdgeRules::graph: A graph object is expected at position 1 in EdgeRules[{}].",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "EdgeRules::graph: A graph object is expected at position 1 in EdgeRules[",
+      &args[0],
+      "].",
     ));
     return Ok(unevaluated("EdgeRules", args));
   }
@@ -13868,10 +13871,10 @@ fn evaluate_function_call_ast_inner(
     }
     // First arg isn't a list or image — match wolframscript's arg1 warning.
     if !matches!(&args[0], Expr::List(_) | Expr::Image { .. }) {
-      crate::emit_message(&format!(
-        "{}::arg1: The first argument {} should be a rectangular array, image or video.",
-        name,
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::arg1: The first argument "),
+        &args[0],
+        " should be a rectangular array, image or video.",
       ));
       return Ok(unevaluated(name, args));
     }
@@ -18102,9 +18105,10 @@ fn hierarchical_clustering_distance_matrix(
     if let Some(f) = chosen {
       Expr::Identifier(f.to_string())
     } else {
-      crate::emit_message(&format!(
-        "DistanceMatrix::amtd: DistanceMatrix is unable to automatically select an appropriate dissimilarity function for the input data {}.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DistanceMatrix::amtd: DistanceMatrix is unable to automatically select an appropriate dissimilarity function for the input data ",
+        &args[0],
+        ".",
       ));
       return Ok(unevaluated(name, args));
     }

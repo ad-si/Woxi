@@ -561,9 +561,10 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     Some(_) => {
-      crate::emit_message(&format!(
-        "DMSString::num: {} cannot be interpreted as a numerical angle specification.",
-        expr_to_output(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DMSString::num: ",
+        &args[0],
+        " cannot be interpreted as a numerical angle specification.",
       ));
       return unevaluated();
     }
@@ -627,9 +628,10 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             };
             return Ok(Expr::String(format_scalar(&v)));
           }
-          crate::emit_message(&format!(
-            "DMSString::dms: {} cannot be interpreted as a degree-minute-second list specification.",
-            expr_to_output(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "DMSString::dms: ",
+            &args[0],
+            " cannot be interpreted as a degree-minute-second list specification.",
           ));
           unevaluated()
         }
@@ -645,9 +647,10 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(Expr::String(format_pair(&lat, &lon)));
       }
-      crate::emit_message(&format!(
-        "DMSString::ang: {} cannot be interpreted as a degree-minute-second angle specification.",
-        expr_to_output(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DMSString::ang: ",
+        &args[0],
+        " cannot be interpreted as a degree-minute-second angle specification.",
       ));
       unevaluated()
     }
@@ -655,9 +658,10 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(v) = to_angle(other) {
         Ok(Expr::String(format_scalar(&v)))
       } else {
-        crate::emit_message(&format!(
-          "DMSString::ang: {} cannot be interpreted as a degree-minute-second angle specification.",
-          expr_to_output(other)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DMSString::ang: ",
+          other,
+          " cannot be interpreted as a degree-minute-second angle specification.",
         ));
         unevaluated()
       }

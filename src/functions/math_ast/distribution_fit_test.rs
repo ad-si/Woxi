@@ -90,9 +90,10 @@ const CVM_MIN_SAMPLE: usize = 7;
 
 /// Emit `DistributionFitTest::invprp` for an unknown property `spec`.
 fn emit_invalid_property(spec: &Expr) {
-  crate::emit_message(&format!(
-    "DistributionFitTest::invprp: The argument {} is not a valid property. Specify \"Properties\" to obtain a list of valid properties.",
-    crate::syntax::expr_to_output(spec)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "DistributionFitTest::invprp: The argument ",
+    spec,
+    " is not a valid property. Specify \"Properties\" to obtain a list of valid properties.",
   ));
 }
 

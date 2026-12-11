@@ -6916,9 +6916,10 @@ pub fn find_hamiltonian_path_ast(
 pub fn undirected_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("UndirectedGraph", args);
   let not_a_graph = || {
-    crate::emit_message(&format!(
-      "UndirectedGraph::graph: A graph object is expected at position 1 in {}.",
-      expr_to_string(&unevaluated())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "UndirectedGraph::graph: A graph object is expected at position 1 in ",
+      &unevaluated(),
+      ".",
     ));
     Ok(unevaluated())
   };
@@ -7936,10 +7937,10 @@ pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None => "All",
     Some(Expr::String(s)) if s == "In" || s == "Out" => s.as_str(),
     Some(other) => {
-      crate::emit_message(&format!(
-        "GraphHub::inv: The argument {} in {} is not a valid parameter.",
-        crate::syntax::expr_to_output(other),
-        call_text()
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "GraphHub::inv: The argument ",
+        other,
+        &format!(" in {} is not a valid parameter.", call_text()),
       ));
       return unevaluated();
     }
@@ -8246,10 +8247,13 @@ pub fn find_fundamental_cycles_ast(
       Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
     );
     if !is_opt {
-      crate::emit_message(&format!(
-        "FindFundamentalCycles::nonopt: Options expected (instead of {}) beyond position 1 in {}. An option must be a rule or a list of rules.",
-        expr_to_string(extra),
-        call_display()
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindFundamentalCycles::nonopt: Options expected (instead of ",
+        extra,
+        &format!(
+          ") beyond position 1 in {}. An option must be a rule or a list of rules.",
+          call_display()
+        ),
       ));
       return unevaluated();
     }
@@ -8943,9 +8947,10 @@ pub fn transitive_reduction_graph_ast(
 pub fn reverse_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("ReverseGraph", args);
   let not_a_graph = || {
-    crate::emit_message(&format!(
-      "ReverseGraph::graph: A graph object is expected at position 1 in {}.",
-      expr_to_string(&unevaluated())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ReverseGraph::graph: A graph object is expected at position 1 in ",
+      &unevaluated(),
+      ".",
     ));
     Ok(unevaluated())
   };
@@ -9023,9 +9028,10 @@ pub fn reverse_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn directed_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("DirectedGraph", args);
   let not_a_graph = || {
-    crate::emit_message(&format!(
-      "DirectedGraph::graph: A graph object is expected at position 1 in {}.",
-      expr_to_string(&unevaluated())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DirectedGraph::graph: A graph object is expected at position 1 in ",
+      &unevaluated(),
+      ".",
     ));
     Ok(unevaluated())
   };
@@ -9628,13 +9634,10 @@ pub fn vertex_component_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(&i) = index.get(&key(seed)) {
       seed_indices.push(i);
     } else {
-      crate::emit_message(&format!(
-        "VertexComponent::inv: The argument {} in {} is not a valid vertex.",
-        key(seed),
-        expr_to_string(&call(
-          "VertexComponent",
-          vec![graph.clone(), args[1].clone()]
-        ))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("VertexComponent::inv: The argument {} in ", key(seed)),
+        &call("VertexComponent", vec![graph.clone(), args[1].clone()]),
+        " is not a valid vertex.",
       ));
       return Ok(unevaluated(&[graph, args[1].clone()]));
     }
@@ -9748,11 +9751,10 @@ pub fn vertex_reach_component_ast(
     if let Some(&i) = index.get(&key(seed)) {
       seed_indices.push(i);
     } else {
-      crate::emit_message(&format!(
-        "{}::inv: The argument {} in {} is not a valid vertex.",
-        name,
-        key(seed),
-        expr_to_string(&call(name, vec![graph.clone(), args[1].clone()]))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{}::inv: The argument {} in ", name, key(seed)),
+        &call(name, vec![graph.clone(), args[1].clone()]),
+        " is not a valid vertex.",
       ));
       return Ok(unevaluated());
     }
@@ -10229,9 +10231,10 @@ pub fn nearest_neighbor_graph_ast(
       &deduped
     }
     _ => {
-      crate::emit_message(&format!(
-        "NearestNeighborGraph::list: List expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NearestNeighborGraph::list: List expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       return Ok(unevaluated(args));
     }
@@ -10564,11 +10567,10 @@ pub fn connectivity_ast(
   if args.len() == 3 {
     let find = |e: &Expr| vkeys.iter().position(|k| *k == expr_to_string(e));
     let inv = |pos: usize| {
-      crate::emit_message(&format!(
-        "{}::inv: The argument {} in {} is not a valid vertex.",
-        name,
-        pos,
-        expr_to_string(&unevaluated())
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::inv: The argument {pos} in "),
+        &unevaluated(),
+        " is not a valid vertex.",
       ));
     };
     let Some(s) = find(&args[1]) else {
@@ -10667,10 +10669,10 @@ pub fn k_core_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 3 {
     let valid = matches!(&args[2], Expr::String(s) if s == "In" || s == "Out");
     if !valid {
-      crate::emit_message(&format!(
-        "KCoreComponents::inv: The argument {} in {} is not a valid parameter.",
-        crate::syntax::format_expr(&args[2], crate::syntax::ExprForm::Output),
-        call_str()
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KCoreComponents::inv: The argument ",
+        &args[2],
+        &format!(" in {} is not a valid parameter.", call_str()),
       ));
       return Ok(unevaluated());
     }
@@ -10813,10 +10815,10 @@ pub fn find_clique_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::syntax::format_expr(&unevaluated(), crate::syntax::ExprForm::Output)
   };
   let inv = |arg: &Expr| {
-    crate::emit_message(&format!(
-      "FindClique::inv: The argument {} in {} is not a valid parameter.",
-      crate::syntax::format_expr(arg, crate::syntax::ExprForm::Output),
-      call_str()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindClique::inv: The argument ",
+      arg,
+      &format!(" in {} is not a valid parameter.", call_str()),
     ));
   };
   let (vertices, edge_exprs) = match &args[0] {
@@ -11350,10 +11352,10 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let not_square = || {
-    crate::emit_message(&format!(
-      "KirchhoffGraph::matsq: Argument {} at position {} is not a nonempty square matrix.",
-      expr_to_output(matrix_expr),
-      matrix_pos
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "KirchhoffGraph::matsq: Argument ",
+      matrix_expr,
+      &format!(" at position {matrix_pos} is not a nonempty square matrix."),
     ));
     Ok(unevaluated())
   };
@@ -11445,10 +11447,12 @@ pub fn incidence_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The matrix must be a nonempty rectangular list of integer lists.
   let not_a_matrix = || {
-    crate::emit_message(&format!(
-      "IncidenceGraph::matrix: Argument {} at position {} is not a nonempty rectangular matrix.",
-      expr_to_output(matrix_expr),
-      matrix_pos
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IncidenceGraph::matrix: Argument ",
+      matrix_expr,
+      &format!(
+        " at position {matrix_pos} is not a nonempty rectangular matrix."
+      ),
     ));
     Ok(unevaluated())
   };
@@ -14108,9 +14112,10 @@ pub fn graph_annotation_keys_ast(
     other => (other, None),
   };
   let Some((vertices, edges, options)) = graph_parts(graph) else {
-    crate::emit_message(&format!(
-      "AnnotationKeys::pvobj: {} is not an object with annotations.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnnotationKeys::pvobj: ",
+      &args[0],
+      " is not an object with annotations.",
     ));
     return Ok(original());
   };
@@ -14193,9 +14198,10 @@ pub fn graph_annotation_delete_ast(
     other => (other, None),
   };
   let Some((vertices, edges, options)) = graph_parts(graph) else {
-    crate::emit_message(&format!(
-      "AnnotationDelete::pvobj: {} is not an object with annotations.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnnotationDelete::pvobj: ",
+      &args[0],
+      " is not an object with annotations.",
     ));
     return Ok(original());
   };

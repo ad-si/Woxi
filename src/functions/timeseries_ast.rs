@@ -445,10 +445,11 @@ pub fn time_series_rescale_ast(
   // Negated on purpose: NaN endpoints are not strictly increasing either.
   #[allow(clippy::neg_cmp_op_on_partial_ord)]
   if !(high > low) {
-    crate::emit_message(&format!(
-      "TimeSeriesRescale::trng: The argument {} is not a valid pair of \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TimeSeriesRescale::trng: The argument ",
+      &args[1],
+      " is not a valid pair of \
        strictly increasing time points.",
-      expr_to_string(&args[1])
     ));
     return echo();
   }

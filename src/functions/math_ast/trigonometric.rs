@@ -2567,10 +2567,11 @@ pub(crate) fn emit_machine_underflow(expr: &Expr) {
   if crate::machine_underflow_is_silent() {
     return;
   }
-  crate::emit_message(&format!(
-    "General::munfl: {} is too small to represent as a normalized machine \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "General::munfl: ",
+    expr,
+    " is too small to represent as a normalized machine \
      number; precision may be lost.",
-    expr_to_string(expr)
   ));
 }
 

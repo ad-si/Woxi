@@ -539,9 +539,10 @@ fn import_pdf_element(
       Ok(fail_expr())
     }
     Some(other) => {
-      crate::emit_message(&format!(
-        "Import::noelem: The Import element {} is not present when importing as PDF.",
-        crate::syntax::expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Import::noelem: The Import element ",
+        other,
+        " is not present when importing as PDF.",
       ));
       Ok(fail_expr())
     }
@@ -2571,9 +2572,10 @@ pub fn dispatch_image_functions(
       } else {
         // wolframscript emits an error when the first argument isn't a
         // string — match that message format.
-        crate::emit_message(&format!(
-          "ImportString::string: First argument {} is not a string.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ImportString::string: First argument ",
+          &args[0],
+          " is not a string.",
         ));
         return Some(Ok(unevaluated("ImportString", args)));
       };

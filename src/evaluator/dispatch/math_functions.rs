@@ -68,9 +68,10 @@ fn quartile_stat_with_params(
     return None;
   };
   if !is_quantile_param(param) {
-    crate::emit_message(&format!(
-      "{name}::parm: The Quantile parameters {} should be given as a 2 x 2 matrix of real numbers {{{{a,b}},{{c,d}}}} or as a pair of real plot point parameters {{a,b}}.",
-      crate::syntax::format_expr(param, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::parm: The Quantile parameters "),
+      param,
+      " should be given as a 2 x 2 matrix of real numbers {{a,b},{c,d}} or as a pair of real plot point parameters {a,b}.",
     ));
     return Some(Ok(unevaluated(name, args)));
   }
@@ -5832,9 +5833,10 @@ pub fn dispatch_math_functions(
       // ArrayResample[array, {n1, n2, …}] gives each axis its own count.
       // A count that is not a positive integer names no array.
       let nodim = || {
-        crate::emit_message(&format!(
-          "ArrayResample::nodim: Invalid dimension specification {}.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ArrayResample::nodim: Invalid dimension specification ",
+          &args[1],
+          ".",
         ));
         Some(Ok(unevaluated("ArrayResample", args)))
       };
@@ -5951,9 +5953,10 @@ pub fn dispatch_math_functions(
         if !valid
           && crate::functions::math_ast::try_eval_to_f64(first).is_some()
         {
-          crate::emit_message(&format!(
-            "ChampernowneNumber::ibase: Base {} is not an integer greater than 1.",
-            expr_to_output(first)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ChampernowneNumber::ibase: Base ",
+            first,
+            " is not an integer greater than 1.",
           ));
         }
       }
@@ -9274,9 +9277,10 @@ fn standardize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Standardize", args));
   }
   if args.len() == 1 && items.len() < 2 {
-    crate::emit_message(&format!(
-      "Standardize::shlen: The argument {} should have at least two elements.",
-      expr_to_string(data),
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Standardize::shlen: The argument ",
+      data,
+      " should have at least two elements.",
     ));
     return Ok(unevaluated("Standardize", args));
   }
@@ -9353,9 +9357,12 @@ fn standardize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       "scale"
     };
-    crate::emit_message(&format!(
-      "Standardize::{kind}{tag_suffix}: The {function_kind} function {} evaluated to {problem}{suffix}.",
-      expr_to_string(function),
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Standardize::{kind}{tag_suffix}: The {function_kind} function "
+      ),
+      function,
+      &format!(" evaluated to {problem}{suffix}."),
     ));
     return Ok(unevaluated("Standardize", args));
   }

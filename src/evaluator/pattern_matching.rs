@@ -3788,10 +3788,10 @@ pub fn apply_replace_repeated_ast_with_max(
     // result that is already a fixed point at the boundary stays quiet.
     let next = apply_replace_all_ast(&current, rules)?;
     if !expr_equal(&next, &current) {
-      crate::emit_message(&format!(
-        "ReplaceRepeated::rrlim: Exiting after {} scanned {} times.",
-        expr_to_string(expr),
-        max_iterations
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplaceRepeated::rrlim: Exiting after ",
+        expr,
+        &format!(" scanned {max_iterations} times."),
       ));
     }
   }
