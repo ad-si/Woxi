@@ -15160,9 +15160,15 @@ pub fn same_style_fallback_selector()
 fn graphics_svg(expr: &Expr) -> Option<String> {
   match expr {
     Expr::Graphics { svg, .. } => Some(svg.clone()),
-    Expr::FunctionCall { name, args }
-      if name == "Graphics" || name == "Graphics3D" =>
-    {
+    // A symbolic `Graphics3D[…]` is drawn as the 3D scene it describes,
+    // not read as 2D primitives (which leaves a blank raster).
+    Expr::FunctionCall { name, .. } if name == "Graphics3D" => {
+      match crate::functions::plot3d::render_graphics3d_call(expr.clone()) {
+        Ok(Expr::Graphics { ref svg, .. }) => Some(svg.clone()),
+        _ => None,
+      }
+    }
+    Expr::FunctionCall { name, args } if name == "Graphics" => {
       match crate::functions::graphics::graphics_ast(args) {
         Ok(Expr::Graphics { ref svg, .. }) => Some(svg.clone()),
         _ => None,
