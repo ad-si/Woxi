@@ -11573,6 +11573,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - `Thin` is clamped to 0.5 pt (WL 0.25).
 - Graphics frames are drawn 1 pt wide in the theme gray; wolframscript uses
   0.5 pt in `GrayLevel[0.4]` (frame and tick marks).
+- `GraphicsColumn[{ListPlot[…, PlotLabel -> …, AxesLabel -> …],
+  ArrayPlot[…, PixelConstrained -> 1]}, Frame -> All, ImageSize -> 440]`
+  (a 10201-point time series over a 201 x 500 array): Wolfram frames it
+  422 x 372 with rows 199 and 173 tall, drawing the plot about 240 wide
+  and shrinking the array to 367 x 147; Woxi frames it 440 x 451 and
+  stretches both pictures to the full 440 width. (Measured off a stored
+  front-end snapshot, not re-verified against wolframscript.)
 - `GraphicsGrid[…, ImageSize -> 400]` of labeled graphics is 456 pt tall
   (wolframscript 414): wolframscript shrinks each item to about 81 pt across
   inside a 100 pt column, the layout rule is not decoded.
