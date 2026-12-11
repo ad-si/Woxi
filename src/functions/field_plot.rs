@@ -2208,12 +2208,23 @@ pub(crate) fn bar_legend_svg(
   let scaling = option("ColorFunctionScaling")
     .is_some_and(|v| matches!(&*v, Expr::Identifier(s) if s == "True"));
   // `LegendLayout -> "Row"` lays the bar flat, `"Column"` upright,
-  // whatever side of a plot it is placed on.
-  let horizontal = match option("LegendLayout").as_deref() {
-    Some(Expr::String(layout)) if layout == "Row" => true,
-    Some(Expr::String(layout)) if layout == "Column" => false,
-    _ => horizontal,
+  // whatever side of a plot it is placed on. `"ReversedRow"` and
+  // `"ReversedColumn"` run the values the other way: high on the left, or
+  // high at the bottom.
+  let layout = option("LegendLayout");
+  let (horizontal, reversed) = match layout.as_deref() {
+    Some(Expr::String(l) | Expr::Identifier(l)) => match l.as_str() {
+      "Row" => (true, false),
+      "Column" => (false, false),
+      "ReversedRow" => (true, true),
+      "ReversedColumn" => (false, true),
+      _ => (horizontal, false),
+    },
+    _ => (horizontal, false),
   };
+  // Where along the bar (0 at its left or bottom end) the fraction `f` of
+  // the value range lies.
+  let along = |f: f64| if reversed { 1.0 - f } else { f };
   let name = color_function_scheme_name(colors);
   let color_at = |t: f64| match (&name, colors) {
     (Some(name), _) => apply_named_color_function(name, t),
@@ -2392,15 +2403,19 @@ pub(crate) fn bar_legend_svg(
   };
   let title_w = if label_on_top { label_len } else { 0.0 };
   // The bar runs from `left` (rightward or upward from the bottom).
+  // The labels at the bar's left (or bottom) and right (or top) ends.
+  let (first_label, last_label) = if reversed {
+    (labels.last(), labels.first())
+  } else {
+    (labels.first(), labels.last())
+  };
   let left = if horizontal {
-    labels
-      .first()
-      .map_or(9.6, |l| (label_chars(l) / 2.0 + 2.0).max(9.6))
+    first_label.map_or(9.6, |l| (label_chars(l) / 2.0 + 2.0).max(9.6))
   } else {
     9.6
   };
   let (width, height) = if horizontal {
-    let last_half = labels.last().map_or(0.0, |l| label_chars(l) / 2.0);
+    let last_half = last_label.map_or(0.0, |l| label_chars(l) / 2.0);
     (
       (left + bar_len + last_half + 4.0).max(left + title_w + 4.0),
       top + bar_w + 7.0 + font + 4.0,
@@ -2432,8 +2447,9 @@ pub(crate) fn bar_legend_svg(
     ),
     _ => (left, width, height),
   };
-  // The bar's rectangle from fraction `a` to `b` of its length.
+  // The bar's rectangle from fraction `a` to `b` of the value range.
   let bar_rect = |a: f64, b: f64| -> (f64, f64, f64, f64) {
+    let (a, b) = if reversed { (1.0 - b, 1.0 - a) } else { (a, b) };
     if horizontal {
       (left + bar_len * a, top, bar_len * (b - a), bar_w)
     } else {
@@ -2516,10 +2532,12 @@ pub(crate) fn bar_legend_svg(
     stops.hash(&mut hash);
     horizontal.hash(&mut hash);
     let id = format!("woxiLegendGradient{:x}", hash.finish());
-    let direction = if horizontal {
-      "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\""
-    } else {
-      "x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\""
+    reversed.hash(&mut hash);
+    let direction = match (horizontal, reversed) {
+      (true, false) => "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"",
+      (true, true) => "x1=\"1\" y1=\"0\" x2=\"0\" y2=\"0\"",
+      (false, false) => "x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\"",
+      (false, true) => "x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"",
     };
     let (x, y, w, h) = bar_rect(0.0, 1.0);
     svg.push_str(&format!("<defs><linearGradient id=\"{id}\" {direction}>{stops}</linearGradient></defs>"));
@@ -2531,6 +2549,7 @@ pub(crate) fn bar_legend_svg(
   ));
   // A tick of `len` points at fraction `f`, out from the labeled side.
   let tick = |f: f64, len: f64| -> String {
+    let f = along(f);
     let (x1, y1, x2, y2) = if horizontal {
       let x = left + bar_len * f;
       (x, top + bar_w, x, top + bar_w + len)
@@ -2558,6 +2577,7 @@ pub(crate) fn bar_legend_svg(
   for (k, (v, text)) in majors.iter().zip(&labels).enumerate() {
     let f = major_frac(k, *v);
     svg.push_str(&tick(f, 4.0));
+    let f = along(f);
     if k < label_offset || (k - label_offset) % label_every != 0 {
       continue;
     }

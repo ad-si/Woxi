@@ -9432,7 +9432,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       if name == "TabView"
         && let Some(content) = crate::tabview_selected_content(args) =>
     {
-      expr_to_svg(&content)
+      // A pane sizes its content itself: its pictures are not reduced by
+      // the layout the `TabView` sits in.
+      crate::functions::container_layout::with_image_size_multiplier(
+        1.0,
+        || expr_to_svg(&content),
+      )
     }
     // `ClickPane[expr, …]` displays `expr`. What it adds is a click
     // handler, which the picture itself does not carry — this is how a
