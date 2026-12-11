@@ -8630,11 +8630,26 @@ pub(crate) fn popup_menu_cell_svg(args: &[Expr]) -> String {
       _ => {}
     }
   }
-  let (plate_w, h) = button_plate_size(&label);
-  let w = if bare {
-    (label.chars().count().max(1) as f64 * 8.4).max(10.0)
+  // A chosen item that typesets as stacked math (`Pi/3`, `Sqrt[2]`) shows
+  // as that formula, the way the menu's item list draws it, not as the
+  // multi-line text its plain-text form would be.
+  let typeset = if chosen && !matches!(current, Expr::String(_)) {
+    structured_legend_label_svg(&current)
   } else {
-    plate_w
+    None
+  };
+  let typeset_size = typeset.as_deref().map(parse_svg_wh);
+  let (plate_w, h) = match typeset_size {
+    Some((tw, th)) => (
+      (tw + 2.0 * BUTTON_PLATE_PAD_X).max(28.0),
+      (th + 6.0).max(26.0),
+    ),
+    None => button_plate_size(&label),
+  };
+  let w = match (bare, typeset_size) {
+    (true, Some((tw, _))) => tw.max(10.0),
+    (true, None) => (label.chars().count().max(1) as f64 * 8.4).max(10.0),
+    (false, _) => plate_w,
   };
   let plate = if bare {
     String::new()
@@ -8645,6 +8660,16 @@ pub(crate) fn popup_menu_cell_svg(args: &[Expr]) -> String {
       h - 1.0
     )
   };
+  if let (Some(formula), Some((tw, th))) = (typeset, typeset_size) {
+    let (x, y) = ((w - tw) / 2.0, (h - th) / 2.0);
+    let placed =
+      formula.replacen("<svg ", &format!("<svg x=\"{x:.1}\" y=\"{y:.1}\" "), 1);
+    return format!(
+      "<svg width=\"{w:.0}\" height=\"{h:.0}\" viewBox=\"0 0 {w:.0} {h:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n\
+       {plate}<g color=\"{fill}\">{placed}</g>\n\
+       </svg>\n"
+    );
+  }
   format!(
     "<svg width=\"{w:.0}\" height=\"{h:.0}\" viewBox=\"0 0 {w:.0} {h:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n\
      {plate}<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"Atkinson Hyperlegible Next, sans-serif\" font-size=\"14\" fill=\"{fill}\" text-anchor=\"middle\" dominant-baseline=\"central\" xml:space=\"preserve\">{}</text>\n\
