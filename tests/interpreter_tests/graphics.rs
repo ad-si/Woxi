@@ -11257,7 +11257,7 @@ mod plot3d {
       for l in svg.lines() {
         if l.starts_with("<g opacity=") {
           in_layer = true;
-          layer_edges.push(Default::default());
+          layer_edges.push(std::collections::HashMap::new());
         } else if l == "</g>" {
           in_layer = false;
         } else if in_layer && l.starts_with("<polygon points=\"") {
@@ -11279,7 +11279,8 @@ mod plot3d {
         }
       }
       assert!(!layer_edges.is_empty(), "{plot}");
-      let facets: usize = layer_edges.iter().map(|e| e.len()).sum();
+      let facets: usize =
+        layer_edges.iter().map(std::collections::HashMap::len).sum();
       // Two facets meeting edge to edge without overlapping leave a seam.
       let shared: usize = layer_edges
         .iter()
