@@ -16243,11 +16243,15 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .unwrap_or_else(|_| value.clone());
           let spec_shown = crate::evaluator::evaluate_expr_to_expr(spec)
             .unwrap_or_else(|_| spec.clone());
-          crate::emit_message(&format!(
-            "FindRoot::srect: Value {} in search specification {} is not a number or array of numbers.",
-            expr_to_string(&shown),
-            expr_to_string(&spec_shown)
-          ));
+          // Reported on every attempt: four times, the last as
+          // General::stop.
+          for _ in 0..4 {
+            crate::emit_message(&format!(
+              "FindRoot::srect: Value {} in search specification {} is not a number or array of numbers.",
+              expr_to_string(&shown),
+              expr_to_string(&spec_shown)
+            ));
+          }
           return Ok(unevaluated("FindRoot", args));
         }
       }
@@ -19867,6 +19871,95 @@ fn minimize_abs_breakpoints(f: &Expr, var: &str) -> Vec<Expr> {
   points
 }
 
+/// The finite real limits of `f` at -Infinity and Infinity, with their
+/// numeric value and whether the direction is positive.
+fn minimize_limits_at_infinity(f: &Expr, var: &str) -> Vec<(f64, Expr, bool)> {
+  crate::push_quiet();
+  let limits = [false, true]
+    .into_iter()
+    .filter_map(|positive| {
+      let limit = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Limit",
+        vec![
+          f.clone(),
+          rule_expr(id_expr(var), signed_infinity(positive)),
+        ],
+      ))
+      .ok()?;
+      if matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit") {
+        return None;
+      }
+      let value = crate::functions::math_ast::try_eval_to_f64(&limit)?;
+      value.is_finite().then_some((value, limit, positive))
+    })
+    .collect();
+  crate::pop_quiet();
+  limits
+}
+
+/// The first (smallest) real root of the denominator of `f` where `f`
+/// tends to -Infinity from below or above.
+fn minimize_divergent_pole(f: &Expr, var: &str) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let denominator =
+    eval(call("Denominator", vec![call("Together", vec![f.clone()])]))?;
+  if !super::eliminate::contains_var(&denominator, var) {
+    return None;
+  }
+  crate::push_quiet();
+  let poles = (|| {
+    let solved = eval(call(
+      "Solve",
+      vec![
+        call("Equal", vec![denominator, Expr::Integer(0)]),
+        id_expr(var),
+        Expr::Identifier("Reals".into()),
+      ],
+    ))?;
+    let Expr::List(ref solutions) = solved else {
+      return None;
+    };
+    let mut poles: Vec<(f64, Expr)> = solutions
+      .iter()
+      .filter_map(|s| match s {
+        Expr::List(rules) if rules.len() == 1 => match &rules[0] {
+          Expr::Rule { replacement, .. } => {
+            let value =
+              crate::functions::math_ast::try_eval_to_f64(replacement)?;
+            Some((value, replacement.as_ref().clone()))
+          }
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect();
+    poles.sort_by(|a, b| a.0.total_cmp(&b.0));
+    poles.into_iter().find_map(|(_, pole)| {
+      ["FromBelow", "FromAbove"].iter().find_map(|direction| {
+        let limit = eval(call(
+          "Limit",
+          vec![
+            f.clone(),
+            rule_expr(id_expr(var), pole.clone()),
+            rule_expr(
+              Expr::Identifier("Direction".into()),
+              Expr::String((*direction).into()),
+            ),
+          ],
+        ))?;
+        let to_neg_infinity = matches!(&limit,
+          Expr::FunctionCall { name, args } if name == "DirectedInfinity"
+            && matches!(args.as_slice(), [Expr::Integer(-1)]))
+          || matches!(&limit, Expr::UnaryOp { operand, .. }
+            if matches!(operand.as_ref(), Expr::Identifier(i) if i == "Infinity"));
+        to_neg_infinity.then(|| pole.clone())
+      })
+    })
+  })();
+  crate::pop_quiet();
+  poles
+}
+
 fn minimize_single_var(
   f: &Expr,
   var: &str,
@@ -19885,12 +19978,32 @@ fn minimize_single_var(
     &f_inner, var,
   )?);
 
+  // A real pole the objective falls to -Infinity at (from either side) is
+  // where the minimum is not attained; the first such pole is reported,
+  // ahead of any divergence at infinity (`Minimize[x + 1/x, x]` is
+  // `{-Infinity, {x -> 0}}`).
+  if let Some(pole) = minimize_divergent_pole(&f_inner, var) {
+    let head = if maximize { "Maximize" } else { "Minimize" };
+    let kind = if maximize { "maximum" } else { "minimum" };
+    crate::emit_message(&format!(
+      "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+    ));
+    let rule = rule_expr(id_expr(var), pole);
+    return Ok(Expr::List(
+      vec![signed_infinity(maximize), Expr::List(vec![rule].into())].into(),
+    ));
+  }
+
   // Check if f is bounded below (polynomial check first)
   let bounded = if let Some(b) = minimize_poly_bounded_below(&f_inner, var) {
     b
   } else {
-    // Non-polynomial: try numerical check
-    minimize_bounded_below_numerical(&f_inner, var)
+    // Non-polynomial: try numerical check, whose sample points' underflow
+    // and the like are its own business.
+    crate::push_quiet();
+    let bounded = minimize_bounded_below_numerical(&f_inner, var);
+    crate::pop_quiet();
+    bounded
   };
 
   if !bounded {
@@ -19938,7 +20051,42 @@ fn minimize_single_var(
     }
   }
 
+  // A finite limit at -Infinity or Infinity below every critical value
+  // (or with none) is an infimum that is not attained: `natt`, with the
+  // limit and the direction, -Infinity first (`Minimize[1/x^2, x]` is
+  // `{0, {x -> -Infinity}}`).
+  let infinity_limits = minimize_limits_at_infinity(&f_inner, var);
+  // A numeric critical point (a root the search only approximated) is no
+  // better than a limit it merely comes close to.
+  let not_attained = |best: Option<f64>, approximate: bool| {
+    infinity_limits
+      .iter()
+      .filter(|(value, _, _)| {
+        best.is_none_or(|b| {
+          *value < b || (approximate && *value <= b + 1e-9 * (1.0 + b.abs()))
+        })
+      })
+      .min_by(|a, b| a.0.total_cmp(&b.0))
+      .map(|(_, limit, positive)| {
+        let head = if maximize { "Maximize" } else { "Minimize" };
+        let kind = if maximize { "maximum" } else { "minimum" };
+        crate::emit_message(&format!(
+          "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
+        ));
+        let value = if maximize {
+          simplify(negate_expr(limit))
+        } else {
+          limit.clone()
+        };
+        let rule = rule_expr(id_expr(var), signed_infinity(*positive));
+        Expr::List(vec![value, Expr::List(vec![rule].into())].into())
+      })
+  };
+
   if critical_points.is_empty() {
+    if let Some(result) = not_attained(None, false) {
+      return Ok(result);
+    }
     // Bounded function with no critical points: return unevaluated
     return Ok(call(func_name, vec![f.clone(), id_expr(var)]));
   }
@@ -19954,7 +20102,12 @@ fn minimize_single_var(
     if minimize_cp_is_complex(cp) {
       continue;
     }
-    let fval_exact = minimize_eval_exact(&f_inner, var, cp)?;
+    // A critical point the objective is undefined at (`x = 0` for
+    // `Sin[x]/x`) is no candidate, and says nothing.
+    crate::push_quiet();
+    let fval_exact = minimize_eval_exact(&f_inner, var, cp);
+    crate::pop_quiet();
+    let fval_exact = fval_exact?;
     let fval_num = minimize_try_f64(&fval_exact);
 
     if let Some(fv) = fval_num {
@@ -19970,6 +20123,13 @@ fn minimize_single_var(
     }
   }
 
+  let approximate = best_x.as_ref().is_some_and(|x| {
+    matches!(x, Expr::Real(_))
+      || matches!(x, Expr::UnaryOp { operand, .. } if matches!(operand.as_ref(), Expr::Real(_)))
+  });
+  if let Some(result) = not_attained(best_val, approximate) {
+    return Ok(result);
+  }
   let (Some(min_val), Some(min_x)) = (best_exact, best_x) else {
     return Ok(call(func_name, vec![f.clone(), id_expr(var)]));
   };

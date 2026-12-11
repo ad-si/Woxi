@@ -10303,20 +10303,45 @@ pub fn minors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let Some(matrix) = expr_to_matrix(&args[0]) else {
-    return Ok(unevaluated("Minors", args));
+  // A list that is no nonempty rectangular matrix of non-list entries
+  // (a ragged list, a vector, a deeper array) is reported; anything else
+  // stays put silently.
+  let matrix = match expr_to_matrix(&args[0]) {
+    Some(m)
+      if !m.is_empty()
+        && m.iter().flatten().all(|e| !matches!(e, Expr::List(_))) =>
+    {
+      m
+    }
+    _ => {
+      if matches!(args[0], Expr::List(_)) {
+        crate::emit_message(&format!(
+          "Minors::matrix: Argument {} at position 1 is not a nonempty \
+           rectangular matrix.",
+          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+        ));
+      }
+      return Ok(unevaluated("Minors", args));
+    }
   };
 
   let nrows = matrix.len();
-  if nrows == 0 {
-    return Ok(Expr::List(vec![].into()));
-  }
   let ncols = matrix[0].len();
 
-  // Determine the minor order k
+  // Determine the minor order k: order 0 has the one empty minor 1, and a
+  // negative order or one beyond the matrix none.
   let k = if args.len() >= 2 {
     match &args[1] {
-      Expr::Integer(n) if *n > 0 => *n as usize,
+      Expr::Integer(0) => {
+        return Ok(Expr::List(
+          vec![Expr::List(vec![Expr::Integer(1)].into())].into(),
+        ));
+      }
+      Expr::Integer(n) if *n < 0 => return Ok(Expr::List(Vec::new().into())),
+      Expr::Integer(n) => match usize::try_from(*n) {
+        Ok(k) if k <= nrows && k <= ncols => k,
+        _ => return Ok(Expr::List(Vec::new().into())),
+      },
       _ => {
         return Ok(unevaluated("Minors", args));
       }
@@ -10330,12 +10355,6 @@ pub fn minors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => return Ok(Expr::List(Vec::new().into())),
     }
   };
-
-  if k > nrows || k > ncols {
-    return Err(InterpreterError::EvaluationError(
-      "Minors: minor order exceeds matrix dimensions".into(),
-    ));
-  }
 
   // Generate all combinations of k rows and k columns
   let row_combos = combinations(nrows, k);
@@ -10533,8 +10552,16 @@ fn lll_reduce(basis: &mut [Vec<i128>]) -> Vec<Vec<i128>> {
       if mu[k][j].abs() > 0.5 {
         let r = mu[k][j].round() as i128;
         if r != 0 {
+          // A lattice past the 128-bit integers (huge or wildly scaled
+          // inputs) yields no reduced basis.
           for d in 0..dim {
-            basis[k][d] -= r * basis[j][d];
+            let Some(v) = r
+              .checked_mul(basis[j][d])
+              .and_then(|p| basis[k][d].checked_sub(p))
+            else {
+              return Vec::new();
+            };
+            basis[k][d] = v;
           }
           // Update mu values
           compute_gs(basis, &mut bstar, &mut mu, &mut big_b);
@@ -10568,6 +10595,21 @@ fn lll_reduce(basis: &mut [Vec<i128>]) -> Vec<Vec<i128>> {
     .filter(|v| v.iter().any(|&x| x != 0))
     .cloned()
     .collect()
+}
+
+/// The non-negative greatest common divisor of two big integers.
+fn num_integer_gcd(
+  a: &num_bigint::BigInt,
+  b: &num_bigint::BigInt,
+) -> num_bigint::BigInt {
+  use num_traits::{Signed, Zero};
+  let (mut a, mut b) = (a.abs(), b.abs());
+  while !b.is_zero() {
+    let r = &a % &b;
+    a = b;
+    b = r;
+  }
+  a
 }
 
 // ─── FindIntegerNullVector ───────────────────────────────────────────
@@ -10641,12 +10683,44 @@ pub fn find_integer_null_vector_ast(
   if points.iter().any(|&(_, im)| im != 0.0) {
     return Ok(gaussian_integer_null_vector(&points, args));
   }
-  let vals: Vec<f64> = points.iter().map(|&(re, _)| re).collect();
+  let mut vals: Vec<f64> = points.iter().map(|&(re, _)| re).collect();
+  // Integers share their relations with the integers their gcd leaves,
+  // which are smaller and so survive machine precision (`{3 10^35, 10^35}`
+  // is `{3, 1}`).
+  let integers: Option<Vec<num_bigint::BigInt>> = items
+    .iter()
+    .map(
+      |e| match &crate::evaluator::evaluate_expr_to_expr(e).ok()? {
+        Expr::Integer(n) => Some(num_bigint::BigInt::from(*n)),
+        Expr::BigInteger(n) => Some(n.clone()),
+        _ => None,
+      },
+    )
+    .collect();
+  if let Some(integers) = integers {
+    let gcd = integers
+      .iter()
+      .fold(num_bigint::BigInt::from(0), |g, n| num_integer_gcd(&g, n));
+    if gcd > num_bigint::BigInt::from(1) {
+      use num_traits::ToPrimitive;
+      vals = integers
+        .iter()
+        .map(|n| (n / &gcd).to_f64().unwrap_or(f64::INFINITY))
+        .collect();
+    }
+  }
 
   // Determine scaling factor based on desired precision
   // Use 10^(precision/2) as scaling factor
   let precision: f64 = 15.0; // default working precision
-  let scale = 10f64.powi((precision * 0.6) as i32);
+  // The scaled values must leave the 128-bit lattice room for reduction:
+  // large inputs are scaled less (`{1, 2, 10^30}` not at all).
+  let max_abs = vals.iter().map(|x| x.abs()).fold(0.0f64, f64::max);
+  let scale = if max_abs > 0.0 {
+    10f64.powi((precision * 0.6) as i32).min(1e30 / max_abs)
+  } else {
+    10f64.powi((precision * 0.6) as i32)
+  };
 
   // Construct the lattice: n rows of dimension n+1
   // Row i: e_i (standard basis) with last column = round(x_i * scale)
@@ -10701,8 +10775,16 @@ pub fn find_integer_null_vector_ast(
     .zip(vals.iter())
     .map(|(&a, &x)| a as f64 * x)
     .sum();
+  // (Relative to the largest value and to the terms the relation uses,
+  // which a relation among small values far below the largest one keeps
+  // small.)
   let max_val = vals.iter().map(|x| x.abs()).fold(0.0f64, f64::max);
-  if dot.abs() > max_val * 1e-6 {
+  let used: f64 = result
+    .iter()
+    .zip(vals.iter())
+    .map(|(&a, &x)| (a as f64 * x).abs())
+    .sum();
+  if dot.abs() > max_val.min(used) * 1e-6 {
     // Relation doesn't hold well enough
     return Ok(no_integer_null_vector(args));
   }
@@ -10858,10 +10940,10 @@ fn lll_integer_relation(vals: &[f64], scale: f64) -> Option<(Vec<i128>, f64)> {
   // (smaller coefficient-norm) vector, which is the minimal polynomial.
   let mut best: Option<(Vec<i128>, f64)> = None;
   for row in &reduced {
-    let coeff_norm_sq: i128 = row[..n].iter().map(|&c| c * c).sum();
-    if coeff_norm_sq == 0 {
+    if row[..n].iter().all(|&c| c == 0) {
       continue;
     }
+    let coeff_norm_sq: f64 = row[..n].iter().map(|&c| (c as f64).powi(2)).sum();
     let residual: f64 = row[..n]
       .iter()
       .zip(vals.iter())
@@ -10871,7 +10953,7 @@ fn lll_integer_relation(vals: &[f64], scale: f64) -> Option<(Vec<i128>, f64)> {
     let better = match &best {
       None => true,
       Some((cur, cur_res)) => {
-        let cur_norm_sq: i128 = cur.iter().map(|&c| c * c).sum();
+        let cur_norm_sq: f64 = cur.iter().map(|&c| (c as f64).powi(2)).sum();
         residual < *cur_res * 0.999
           || ((residual - *cur_res).abs() <= *cur_res * 0.001
             && coeff_norm_sq < cur_norm_sq)
@@ -10960,6 +11042,14 @@ pub fn root_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   if !x.is_finite() {
     return Ok(unevaluated("RootApproximant", args));
+  }
+  // From 2^53 on every machine real is an integer, and that integer is
+  // what it approximates.
+  if x.abs() >= 9007199254740992.0 {
+    use num_traits::FromPrimitive;
+    if let Some(n) = num_bigint::BigInt::from_f64(x) {
+      return Ok(crate::functions::math_ast::bigint_to_expr(n));
+    }
   }
 
   // Maximum degree to search: an explicit second argument, else a default that
@@ -16382,14 +16472,36 @@ pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // All vectors must have the same dimension
+  // All arrays must have the same dimensions (`wedgea`): listed one after
+  // the other, each in a list of its own when one of the arrays is empty.
   let n = vectors[0].len();
-  for v in &vectors {
-    if v.len() != n {
-      return Err(InterpreterError::EvaluationError(
-        "TensorWedge: all vectors must have the same dimension".into(),
-      ));
-    }
+  if vectors.iter().any(|v| v.len() != n) {
+    let each: Vec<Expr> = args
+      .iter()
+      .map(|a| {
+        crate::evaluator::evaluate_expr_to_expr(&call1("Dimensions", a.clone()))
+      })
+      .collect::<Result<_, _>>()?;
+    let dims: Vec<Expr> = if vectors.iter().any(|v| v.is_empty()) {
+      each
+    } else {
+      each
+        .iter()
+        .flat_map(|d| match d {
+          Expr::List(d) => d.iter().cloned().collect::<Vec<_>>(),
+          other => vec![other.clone()],
+        })
+        .collect()
+    };
+    crate::emit_message(&format!(
+      "TensorWedge::wedgea: Cannot take wedge product of arrays with \
+       different dimensions {}, respectively.",
+      crate::syntax::format_expr(
+        &Expr::List(dims.into()),
+        crate::syntax::ExprForm::Output
+      )
+    ));
+    return Ok(unevaluated("TensorWedge", args));
   }
 
   let k = vectors.len();

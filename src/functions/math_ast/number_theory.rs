@@ -836,6 +836,11 @@ pub fn factorial2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if let Some(n) = expr_to_i128(&args[0]) {
+    // Beyond machine size the double factorial stays symbolic, as
+    // `Factorial` does.
+    if i64::try_from(n).is_err() {
+      return Ok(unevaluated("Factorial2", args));
+    }
     if n < -1 {
       // Negative odd integers: n!! = (n+2)!! / (n+2)
       // (-1)!! = 1, (-3)!! = -1, (-5)!! = 1/3, (-7)!! = -1/15, ...
