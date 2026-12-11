@@ -82173,6 +82173,30 @@ mod stacked_text_and_scientific_form_labels {
     assert!(svg.contains("<svg x="), "boxes were not embedded: {svg}");
   }
 
+  /// `Null` displays as nothing, so a `Null` label entry draws no text —
+  /// never the word "Null" — in every label option, the same as `None`.
+  #[test]
+  fn null_label_entries_draw_nothing() {
+    for code in [
+      "ListPlot[{1, 2, 3}, Frame -> True, \
+       FrameLabel -> {{Null, Null}, {\"time\", \"title\"}}]",
+      "Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {Null, \"y\"}]",
+      "Plot[x, {x, 0, 1}, AxesLabel -> {Null, \"y\"}]",
+      "Graphics[Disk[], Frame -> True, \
+       FrameLabel -> {{Null, \"r\"}, {\"b\", Null}}]",
+      "BarChart[{1, 2}, ChartLabels -> {Null, \"b\"}]",
+    ] {
+      let svg = export_svg(code);
+      assert!(!svg.contains("Null"), "{code} drew a Null label: {svg}");
+    }
+    // The labels beside the `Null` ones are still drawn.
+    let svg = export_svg(
+      "ListPlot[{1, 2, 3}, Frame -> True, \
+       FrameLabel -> {{Null, Null}, {\"time\", \"title\"}}]",
+    );
+    assert!(svg.contains("time") && svg.contains("title"), "{svg}");
+  }
+
   /// An `Overscript` in a frame label (`A ⟶ B` with a `k` over the arrow)
   /// is stacked above its base, centered on it, rather than set as a
   /// superscript beside it: the script is raised and shifted right by half
