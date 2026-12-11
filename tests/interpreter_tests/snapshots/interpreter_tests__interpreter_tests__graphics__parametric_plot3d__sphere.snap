@@ -3160,8 +3160,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="217.5" y1="252.4" x2="217.6" y2="251.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd0b71031b1" gradientUnits="userSpaceOnUse" x1="207.5" y1="253.3" x2="208.4" y2="256.1"><stop stop-color="#ff9413"/><stop offset="1" stop-color="#fe8a11"/></linearGradient>
 <polygon points="209.6,255.7 204.4,254.2 210.2,254.8" fill="url(#sd0b71031b1)" stroke="url(#sd0b71031b1)" stroke-width="0.5"/>
-<line x1="204.4" y1="254.2" x2="199.1" y2="252.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="204.4" y1="254.2" x2="199.1" y2="252.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb4414df08e" gradientUnits="userSpaceOnUse" x1="140.8" y1="233.3" x2="145.1" y2="229.5"><stop stop-color="#ffab16"/><stop offset="1" stop-color="#ffba19"/></linearGradient>
 <polygon points="143.7,234.2 138.9,231.1 145.4,229.8" fill="url(#sb4414df08e)" stroke="url(#sb4414df08e)" stroke-width="0.5"/>
 <linearGradient id="sb079adad43" gradientUnits="userSpaceOnUse" x1="192.7" y1="255.7" x2="192.4" y2="254.7"><stop stop-color="#ff9913"/><stop offset="1" stop-color="#ff9d14"/></linearGradient>
@@ -3372,8 +3370,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="201.0,256.1 202.9,259.5 200.3,256.3" fill="url(#sc728cb33bf)" stroke="url(#sc728cb33bf)" stroke-width="0.5"/>
 <linearGradient id="sb181d695a1" gradientUnits="userSpaceOnUse" x1="212.7" y1="254.5" x2="213.9" y2="257.3"><stop stop-color="#fd8a11"/><stop offset="1" stop-color="#ec800f"/></linearGradient>
 <polygon points="214.8,257.0 209.6,255.7 215.7,255.6" fill="url(#sb181d695a1)" stroke="url(#sb181d695a1)" stroke-width="0.5"/>
-<line x1="209.6" y1="255.7" x2="204.4" y2="254.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="209.6" y1="255.7" x2="204.4" y2="254.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s959180b7ed" gradientUnits="userSpaceOnUse" x1="273.2" y1="205.4" x2="277.2" y2="204.8"><stop stop-color="#7c4207"/><stop offset="1" stop-color="#713c06"/></linearGradient>
 <polygon points="277.3,205.7 273.8,210.1 273.4,199.7" fill="url(#s959180b7ed)" stroke="url(#s959180b7ed)" stroke-width="0.5"/>
 <line x1="276.3" y1="204.2" x2="273.7" y2="207.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -3504,9 +3500,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="222.1,254.1 227.7,253.9 221.2,256.1" fill="url(#s33be6e01de)" stroke="url(#s33be6e01de)" stroke-width="0.5"/>
 <linearGradient id="se2145dff8a" gradientUnits="userSpaceOnUse" x1="142.0" y1="114.1" x2="143.1" y2="118.1"><stop stop-color="#975009"/><stop offset="1" stop-color="#a3570a"/></linearGradient>
 <polygon points="139.2,119.2 139.7,114.7 149.1,115.5" fill="url(#se2145dff8a)" stroke="url(#se2145dff8a)" stroke-width="0.5"/>
-<line x1="149.2" y1="115.0" x2="147.9" y2="115.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="140.9" y1="114.8" x2="140.5" y2="118.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="140.5" y1="118.7" x2="140.4" y2="119.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="149.2" y1="115.0" x2="147.9" y2="115.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1bbda77fd6" gradientUnits="userSpaceOnUse" x1="153.9" y1="247.8" x2="155.8" y2="244.2"><stop stop-color="#ff9f13"/><stop offset="1" stop-color="#ffab16"/></linearGradient>
 <polygon points="153.2,243.7 158.6,245.7 153.3,247.5" fill="url(#s1bbda77fd6)" stroke="url(#s1bbda77fd6)" stroke-width="0.5"/>
 <linearGradient id="s83a40e0994" gradientUnits="userSpaceOnUse" x1="188.8" y1="259.1" x2="188.5" y2="256.7"><stop stop-color="#ff9112"/><stop offset="1" stop-color="#ff9913"/></linearGradient>
@@ -3618,10 +3614,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="259.4,230.9 264.0,227.5 260.4,235.9" fill="url(#s0b5a33202e)" stroke="url(#s0b5a33202e)" stroke-width="0.5"/>
 <linearGradient id="s42323aa04a" gradientUnits="userSpaceOnUse" x1="215.2" y1="256.6" x2="217.9" y2="259.7"><stop stop-color="#ec800f"/><stop offset="1" stop-color="#dc770e"/></linearGradient>
 <polygon points="214.8,257.0 220.0,257.9 213.7,258.2" fill="url(#s42323aa04a)" stroke="url(#s42323aa04a)" stroke-width="0.5"/>
-<line x1="214.8" y1="257.0" x2="209.6" y2="255.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="215.5" y1="257.1" x2="215.6" y2="256.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="215.6" y1="256.8" x2="216.4" y2="255.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="214.8" y1="257.0" x2="209.6" y2="255.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf6b763d95a" gradientUnits="userSpaceOnUse" x1="207.1" y1="257.9" x2="208.8" y2="261.4"><stop stop-color="#fa8811"/><stop offset="1" stop-color="#e97e0f"/></linearGradient>
 <polygon points="206.8,258.1 210.6,260.5 205.6,258.7" fill="url(#sf6b763d95a)" stroke="url(#sf6b763d95a)" stroke-width="0.5"/>
 <linearGradient id="sf5412b9f23" gradientUnits="userSpaceOnUse" x1="210.1" y1="96.3" x2="213.4" y2="91.6"><stop stop-color="#5a2f05"/><stop offset="1" stop-color="#542b04"/></linearGradient>
@@ -3693,9 +3687,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="117.6,201.3 114.7,196.6 121.7,195.2" fill="url(#s7e4863a8ce)" stroke="url(#s7e4863a8ce)" stroke-width="0.5"/>
 <linearGradient id="sc106b6ca2c" gradientUnits="userSpaceOnUse" x1="178.9" y1="96.1" x2="179.4" y2="92.5"><stop stop-color="#6c3906"/><stop offset="1" stop-color="#673605"/></linearGradient>
 <polygon points="182.7,93.0 182.4,96.6 172.1,94.4" fill="url(#sc106b6ca2c)" stroke="url(#sc106b6ca2c)" stroke-width="0.5"/>
+<line x1="174.7" y1="94.9" x2="174.3" y2="97.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="190.8" y1="95.2" x2="182.5" y2="95.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="182.5" y1="95.7" x2="179.8" y2="96.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="174.7" y1="94.9" x2="174.3" y2="97.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4b2f4f8f6e" gradientUnits="userSpaceOnUse" x1="180.5" y1="259.7" x2="180.6" y2="256.9"><stop stop-color="#ff9111"/><stop offset="1" stop-color="#ff9913"/></linearGradient>
 <polygon points="178.3,257.9 183.5,257.0 179.8,259.6" fill="url(#s4b2f4f8f6e)" stroke="url(#s4b2f4f8f6e)" stroke-width="0.5"/>
 <line x1="182.0" y1="255.9" x2="182.8" y2="257.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -3855,8 +3849,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="191.5,262.1 194.1,259.2 193.6,262.7" fill="url(#sba10c1fb08)" stroke="url(#sba10c1fb08)" stroke-width="0.5"/>
 <linearGradient id="s90c8a35cfd" gradientUnits="userSpaceOnUse" x1="220.3" y1="257.6" x2="222.9" y2="260.5"><stop stop-color="#dc770e"/><stop offset="1" stop-color="#cc6d0c"/></linearGradient>
 <polygon points="220.0,257.9 225.2,258.5 218.5,259.6" fill="url(#s90c8a35cfd)" stroke="url(#s90c8a35cfd)" stroke-width="0.5"/>
-<line x1="220.0" y1="257.9" x2="214.8" y2="257.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="220.0" y1="257.9" x2="214.8" y2="257.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc88cf66e33" gradientUnits="userSpaceOnUse" x1="282.0" y1="186.3" x2="285.5" y2="185.2"><stop stop-color="#643405"/><stop offset="1" stop-color="#5f3105"/></linearGradient>
 <polygon points="281.7,185.2 283.9,180.2 286.1,191.6" fill="url(#sc88cf66e33)" stroke="url(#sc88cf66e33)" stroke-width="0.5"/>
 <linearGradient id="sa01faa2f42" gradientUnits="userSpaceOnUse" x1="203.9" y1="259.1" x2="205.3" y2="262.7"><stop stop-color="#fa8810"/><stop offset="1" stop-color="#e97d0e"/></linearGradient>
@@ -4002,10 +3994,10 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="273.6" y1="134.2" x2="273.6" y2="136.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd82b9ffbac" gradientUnits="userSpaceOnUse" x1="212.8" y1="259.3" x2="214.5" y2="262.5"><stop stop-color="#e97e0f"/><stop offset="1" stop-color="#d8740d"/></linearGradient>
 <polygon points="214.5,262.6 210.6,260.5 216.6,261.2" fill="url(#sd82b9ffbac)" stroke="url(#sd82b9ffbac)" stroke-width="0.5"/>
-<line x1="211.1" y1="260.7" x2="211.4" y2="260.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="211.4" y1="260.5" x2="212.8" y2="259.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="210.4" y1="260.6" x2="210.0" y2="260.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="210.0" y1="260.2" x2="206.6" y2="258.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="211.1" y1="260.7" x2="211.4" y2="260.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="211.4" y1="260.5" x2="212.8" y2="259.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s15e1c82567" gradientUnits="userSpaceOnUse" x1="170.6" y1="259.4" x2="171.2" y2="256.2"><stop stop-color="#ff8e10"/><stop offset="1" stop-color="#ff9812"/></linearGradient>
 <polygon points="173.1,258.6 168.0,258.9 171.6,256.3" fill="url(#s15e1c82567)" stroke="url(#s15e1c82567)" stroke-width="0.5"/>
 <linearGradient id="s2697d017d7" gradientUnits="userSpaceOnUse" x1="168.3" y1="259.0" x2="168.9" y2="255.8"><stop stop-color="#ff8e10"/><stop offset="1" stop-color="#ff9812"/></linearGradient>
@@ -4069,9 +4061,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="280.6,201.1 283.5,196.4 283.5,207.6" fill="url(#s2c399ce421)" stroke="url(#s2c399ce421)" stroke-width="0.5"/>
 <linearGradient id="s5725c57613" gradientUnits="userSpaceOnUse" x1="210.8" y1="260.4" x2="212.3" y2="263.7"><stop stop-color="#e97d0f"/><stop offset="1" stop-color="#d8730d"/></linearGradient>
 <polygon points="212.1,263.8 208.8,261.4 214.5,262.6" fill="url(#s5725c57613)" stroke="url(#s5725c57613)" stroke-width="0.5"/>
+<line x1="213.8" y1="262.4" x2="210.4" y2="260.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="209.2" y1="261.7" x2="209.5" y2="261.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="209.5" y1="261.5" x2="211.1" y2="260.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="213.8" y1="262.4" x2="210.4" y2="260.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8c3236f867" gradientUnits="userSpaceOnUse" x1="179.4" y1="92.6" x2="179.8" y2="89.2"><stop stop-color="#673605"/><stop offset="1" stop-color="#623305"/></linearGradient>
 <polygon points="183.1,89.6 182.7,93.0 172.8,91.0" fill="url(#s8c3236f867)" stroke="url(#s8c3236f867)" stroke-width="0.5"/>
 <line x1="175.3" y1="91.5" x2="174.8" y2="94.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -4094,8 +4086,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="121.3,138.1 121.5,143.1 113.9,143.8" fill="url(#s217a4bbf74)" stroke="url(#s217a4bbf74)" stroke-width="0.5"/>
 <linearGradient id="sbd2797017a" gradientUnits="userSpaceOnUse" x1="225.4" y1="258.3" x2="227.9" y2="261.1"><stop stop-color="#cc6d0c"/><stop offset="1" stop-color="#bd640b"/></linearGradient>
 <polygon points="225.2,258.5 230.3,258.8 223.3,260.6" fill="url(#sbd2797017a)" stroke="url(#sbd2797017a)" stroke-width="0.5"/>
-<line x1="225.2" y1="258.5" x2="220.0" y2="257.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="225.2" y1="258.5" x2="220.0" y2="257.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="258.3,114.6 257.6,110.3 267.4,118.8" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <linearGradient id="sfa46e8c14b" gradientUnits="userSpaceOnUse" x1="283.3" y1="160.1" x2="286.2" y2="158.3"><stop stop-color="#522b04"/><stop offset="1" stop-color="#4e2804"/></linearGradient>
 <polygon points="282.5,158.8 283.3,153.7 288.6,165.0" fill="url(#sfa46e8c14b)" stroke="url(#sfa46e8c14b)" stroke-width="0.5"/>
@@ -4351,9 +4341,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="266.5,114.4 267.4,118.8 257.6,110.3" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <linearGradient id="s4e828b3e2f" gradientUnits="userSpaceOnUse" x1="230.4" y1="258.8" x2="232.8" y2="261.3"><stop stop-color="#bd640b"/><stop offset="1" stop-color="#ae5c0a"/></linearGradient>
 <polygon points="230.3,258.8 235.4,258.8 228.1,261.4" fill="url(#s4e828b3e2f)" stroke="url(#s4e828b3e2f)" stroke-width="0.5"/>
-<line x1="230.3" y1="258.8" x2="225.2" y2="258.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="231.6" y1="258.8" x2="232.1" y2="258.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="230.3" y1="258.8" x2="225.2" y2="258.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s30e4ddd331" gradientUnits="userSpaceOnUse" x1="174.6" y1="264.3" x2="175.6" y2="260.9"><stop stop-color="#f3810e"/><stop offset="1" stop-color="#ff8b10"/></linearGradient>
 <polygon points="177.4,262.7 173.1,263.8 175.0,260.7" fill="url(#s30e4ddd331)" stroke="url(#s30e4ddd331)" stroke-width="0.5"/>
 <line x1="175.9" y1="261.4" x2="178.9" y2="260.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -4579,8 +4567,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="217.5" y1="264.3" x2="214.2" y2="262.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfe0435399a" gradientUnits="userSpaceOnUse" x1="235.4" y1="258.9" x2="237.6" y2="261.2"><stop stop-color="#ae5c0a"/><stop offset="1" stop-color="#a35509"/></linearGradient>
 <polygon points="235.4,258.8 240.4,258.5 232.8,261.8" fill="url(#sfe0435399a)" stroke="url(#sfe0435399a)" stroke-width="0.5"/>
-<line x1="235.4" y1="258.8" x2="230.3" y2="258.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="235.4" y1="258.8" x2="230.3" y2="258.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1c177e5cfe" gradientUnits="userSpaceOnUse" x1="147.2" y1="253.8" x2="149.7" y2="250.5"><stop stop-color="#f9820e"/><stop offset="1" stop-color="#ff9211"/></linearGradient>
 <polygon points="150.6,254.0 145.7,252.7 148.9,249.9" fill="url(#s1c177e5cfe)" stroke="url(#s1c177e5cfe)" stroke-width="0.5"/>
 <line x1="148.1" y1="250.6" x2="149.3" y2="250.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -4721,9 +4707,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="245.2,257.9 240.4,258.5 247.7,253.9" fill="url(#s236bc88c2d)" stroke="url(#s236bc88c2d)" stroke-width="0.5"/>
 <linearGradient id="sa0b056038b" gradientUnits="userSpaceOnUse" x1="209.8" y1="86.2" x2="211.7" y2="82.6"><stop stop-color="#502904"/><stop offset="1" stop-color="#4a2604"/></linearGradient>
 <polygon points="213.9,83.7 214.4,86.5 204.0,83.1" fill="url(#sa0b056038b)" stroke="url(#sa0b056038b)" stroke-width="0.5"/>
+<line x1="207.9" y1="84.4" x2="208.0" y2="86.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="214.2" y1="85.5" x2="210.5" y2="85.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="210.5" y1="85.2" x2="204.1" y2="84.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="207.9" y1="84.4" x2="208.0" y2="86.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfe8d18e6aa" gradientUnits="userSpaceOnUse" x1="104.5" y1="185.9" x2="109.8" y2="186.1"><stop stop-color="#cf6c0b"/><stop offset="1" stop-color="#ed7e0e"/></linearGradient>
 <polygon points="107.7,182.0 109.7,187.0 104.3,189.0" fill="url(#sfe8d18e6aa)" stroke="url(#sfe8d18e6aa)" stroke-width="0.5"/>
 <linearGradient id="s3dcb1b4fff" gradientUnits="userSpaceOnUse" x1="289.9" y1="171.9" x2="292.9" y2="170.5"><stop stop-color="#522a04"/><stop offset="1" stop-color="#4e2804"/></linearGradient>
@@ -4742,8 +4728,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="130.9" y1="234.2" x2="130.9" y2="236.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb0e001dc81" gradientUnits="userSpaceOnUse" x1="107.7" y1="149.9" x2="111.9" y2="152.5"><stop stop-color="#a95809"/><stop offset="1" stop-color="#c1660b"/></linearGradient>
 <polygon points="108.0,155.0 107.7,150.0 114.2,148.8" fill="url(#sb0e001dc81)" stroke="url(#sb0e001dc81)" stroke-width="0.5"/>
-<line x1="121.5" y1="143.1" x2="114.2" y2="148.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="114.2" y1="148.8" x2="114.7" y2="153.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="121.5" y1="143.1" x2="114.2" y2="148.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s6272e642e2" gradientUnits="userSpaceOnUse" x1="149.4" y1="96.4" x2="150.1" y2="99.5"><stop stop-color="#6b3805"/><stop offset="1" stop-color="#743c06"/></linearGradient>
 <polygon points="153.1,95.5 151.9,99.1 144.0,98.8" fill="url(#s6272e642e2)" stroke="url(#s6272e642e2)" stroke-width="0.5"/>
 <linearGradient id="s89d6178475" gradientUnits="userSpaceOnUse" x1="145.8" y1="98.3" x2="146.5" y2="101.5"><stop stop-color="#6e3905"/><stop offset="1" stop-color="#773e06"/></linearGradient>
@@ -4811,8 +4797,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="172.0" y1="264.0" x2="172.9" y2="264.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1916fc8d5a" gradientUnits="userSpaceOnUse" x1="240.2" y1="258.7" x2="242.4" y2="260.8"><stop stop-color="#a35509"/><stop offset="1" stop-color="#994f08"/></linearGradient>
 <polygon points="240.4,258.5 245.2,257.9 237.4,261.9" fill="url(#s1916fc8d5a)" stroke="url(#s1916fc8d5a)" stroke-width="0.5"/>
-<line x1="240.4" y1="258.5" x2="235.4" y2="258.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="240.4" y1="258.5" x2="235.4" y2="258.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s088816033f" gradientUnits="userSpaceOnUse" x1="135.3" y1="105.8" x2="136.5" y2="108.8"><stop stop-color="#793e06"/><stop offset="1" stop-color="#824406"/></linearGradient>
 <polygon points="132.6,110.3 134.0,106.3 141.4,106.3" fill="url(#s088816033f)" stroke="url(#s088816033f)" stroke-width="0.5"/>
 <line x1="141.7" y1="105.3" x2="139.6" y2="106.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -5051,9 +5035,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="237.4,261.9 242.0,261.7 233.8,265.1" fill="url(#sc3e7bbe677)" stroke="url(#sc3e7bbe677)" stroke-width="0.5"/>
 <linearGradient id="sd1173680f2" gradientUnits="userSpaceOnUse" x1="245.0" y1="258.2" x2="247.0" y2="260.1"><stop stop-color="#994f08"/><stop offset="1" stop-color="#8f4a07"/></linearGradient>
 <polygon points="245.2,257.9 250.0,257.0 242.0,261.7" fill="url(#sd1173680f2)" stroke="url(#sd1173680f2)" stroke-width="0.5"/>
-<line x1="245.2" y1="257.9" x2="240.4" y2="258.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="247.0" y1="257.6" x2="248.0" y2="255.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="245.2" y1="257.9" x2="240.4" y2="258.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s83d7f3e4eb" gradientUnits="userSpaceOnUse" x1="170.3" y1="264.9" x2="169.8" y2="268.1"><stop stop-color="#eb7c0d"/><stop offset="1" stop-color="#d7700b"/></linearGradient>
 <polygon points="172.5,267.1 168.8,267.9 168.8,264.6" fill="url(#s83d7f3e4eb)" stroke="url(#s83d7f3e4eb)" stroke-width="0.5"/>
 <linearGradient id="s88439d1ec4" gradientUnits="userSpaceOnUse" x1="270.3" y1="236.5" x2="273.2" y2="237.6"><stop stop-color="#7a3f06"/><stop offset="1" stop-color="#713a05"/></linearGradient>
@@ -5271,9 +5253,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="114.2" y1="148.8" x2="108.0" y2="155.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4070cdcfa8" gradientUnits="userSpaceOnUse" x1="207.9" y1="270.5" x2="208.8" y2="273.4"><stop stop-color="#bf640a"/><stop offset="1" stop-color="#ae5a09"/></linearGradient>
 <polygon points="207.1,273.2 206.0,271.1 212.3,272.3" fill="url(#s4070cdcfa8)" stroke="url(#s4070cdcfa8)" stroke-width="0.5"/>
+<line x1="210.7" y1="272.0" x2="209.3" y2="270.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="206.3" y1="271.6" x2="207.6" y2="271.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="207.6" y1="271.4" x2="210.9" y2="270.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="210.7" y1="272.0" x2="209.3" y2="270.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s81b7521c78" gradientUnits="userSpaceOnUse" x1="187.9" y1="81.8" x2="188.3" y2="79.6"><stop stop-color="#552c04"/><stop offset="1" stop-color="#512a04"/></linearGradient>
 <polygon points="184.7,81.3 185.4,79.1 194.2,80.7" fill="url(#s81b7521c78)" stroke="url(#s81b7521c78)" stroke-width="0.5"/>
 <polygon points="271.9,110.7 273.4,114.8 264.0,106.2" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
@@ -5281,8 +5263,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="271.1" y1="112.7" x2="265.1" y2="109.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfeede676f2" gradientUnits="userSpaceOnUse" x1="249.6" y1="257.3" x2="251.4" y2="259.0"><stop stop-color="#8f4a07"/><stop offset="1" stop-color="#864506"/></linearGradient>
 <polygon points="250.0,257.0 254.6,255.7 246.4,261.2" fill="url(#sfeede676f2)" stroke="url(#sfeede676f2)" stroke-width="0.5"/>
-<line x1="250.0" y1="257.0" x2="245.2" y2="257.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="250.0" y1="257.0" x2="245.2" y2="257.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s65a569733e" gradientUnits="userSpaceOnUse" x1="220.8" y1="269.2" x2="221.9" y2="271.6"><stop stop-color="#ac5909"/><stop offset="1" stop-color="#a05208"/></linearGradient>
 <polygon points="221.7,269.2 224.9,270.3 217.1,270.9" fill="url(#s65a569733e)" stroke="url(#s65a569733e)" stroke-width="0.5"/>
 <polygon points="231.6,84.1 233.0,86.8 222.6,82.4" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
@@ -5507,8 +5487,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="291.2,205.5 293.7,200.9 291.6,212.7" fill="url(#sc27f1c0a5e)" stroke="url(#sc27f1c0a5e)" stroke-width="0.5"/>
 <linearGradient id="s800bd94e5e" gradientUnits="userSpaceOnUse" x1="254.2" y1="256.2" x2="255.7" y2="257.7"><stop stop-color="#864506"/><stop offset="1" stop-color="#7d4006"/></linearGradient>
 <polygon points="254.6,255.7 259.0,254.2 250.7,260.3" fill="url(#s800bd94e5e)" stroke="url(#s800bd94e5e)" stroke-width="0.5"/>
-<line x1="254.6" y1="255.7" x2="250.0" y2="257.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="254.6" y1="255.7" x2="250.0" y2="257.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="252.3,95.2 250.5,92.1 260.5,98.9" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <line x1="251.6" y1="94.1" x2="248.5" y2="93.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5f246d6ac0" gradientUnits="userSpaceOnUse" x1="205.6" y1="272.9" x2="206.0" y2="275.3"><stop stop-color="#b65e09"/><stop offset="1" stop-color="#a55508"/></linearGradient>
@@ -5737,15 +5715,13 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="122.5" y1="31.1" x2="128.6" y2="26.9" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="s668d565fdd" gradientUnits="userSpaceOnUse" x1="99.1" y1="187.3" x2="102.6" y2="187.3"><stop stop-color="#ab5707"/><stop offset="1" stop-color="#c3650a"/></linearGradient>
 <polygon points="100.5,191.5 99.1,186.5 102.5,184.1" fill="url(#s668d565fdd)" stroke="url(#s668d565fdd)" stroke-width="0.5"/>
-<line x1="103.2" y1="183.8" x2="102.8" y2="184.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="102.8" y1="184.7" x2="101.0" y2="191.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="102.1" y1="184.4" x2="102.3" y2="185.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="102.3" y1="185.0" x2="103.9" y2="189.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="103.2" y1="183.8" x2="102.8" y2="184.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="102.8" y1="184.7" x2="101.0" y2="191.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5a8a59b5d0" gradientUnits="userSpaceOnUse" x1="258.5" y1="254.7" x2="260.0" y2="256.0"><stop stop-color="#7d4006"/><stop offset="1" stop-color="#753b05"/></linearGradient>
 <polygon points="259.0,254.2 263.2,252.3 254.8,259.1" fill="url(#s5a8a59b5d0)" stroke="url(#s5a8a59b5d0)" stroke-width="0.5"/>
-<line x1="259.0" y1="254.2" x2="254.6" y2="255.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="261.1" y1="253.2" x2="262.8" y2="250.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="259.0" y1="254.2" x2="254.6" y2="255.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s89727e6c7c" gradientUnits="userSpaceOnUse" x1="114.4" y1="122.8" x2="116.3" y2="124.5"><stop stop-color="#7d3f05"/><stop offset="1" stop-color="#894606"/></linearGradient>
 <polygon points="117.6,120.2 116.2,124.6 111.7,125.8" fill="url(#s89727e6c7c)" stroke="url(#s89727e6c7c)" stroke-width="0.5"/>
 <linearGradient id="sb831241eaa" gradientUnits="userSpaceOnUse" x1="183.1" y1="79.0" x2="183.2" y2="77.1"><stop stop-color="#512a04"/><stop offset="1" stop-color="#4e2804"/></linearGradient>
@@ -5902,8 +5878,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="203.3,76.8 203.1,75.4 211.9,77.3" fill="url(#s478864abba)" stroke="url(#s478864abba)" stroke-width="0.5"/>
 <line x1="206.5" y1="77.0" x2="206.8" y2="77.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="230.1,81.8 228.4,79.9 238.3,84.0" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
-<line x1="229.3" y1="80.9" x2="225.2" y2="80.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="234.2" y1="82.9" x2="235.2" y2="84.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="229.3" y1="80.9" x2="225.2" y2="80.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="289.1,135.0 287.9,130.2 294.0,141.4" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <polygon points="276.7,111.6 278.7,115.7 270.0,106.8" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <linearGradient id="s9dda743ee7" gradientUnits="userSpaceOnUse" x1="156.3" y1="85.0" x2="156.8" y2="86.8"><stop stop-color="#592d04"/><stop offset="1" stop-color="#5d3004"/></linearGradient>
@@ -5962,8 +5938,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="195.8,276.9 196.2,275.4 202.6,276.8" fill="url(#s09935242e3)" stroke="url(#s09935242e3)" stroke-width="0.5"/>
 <linearGradient id="s02d65dd846" gradientUnits="userSpaceOnUse" x1="262.7" y1="252.9" x2="263.9" y2="253.9"><stop stop-color="#753b05"/><stop offset="1" stop-color="#6d3705"/></linearGradient>
 <polygon points="263.2,252.3 267.3,250.1 258.8,257.5" fill="url(#s02d65dd846)" stroke="url(#s02d65dd846)" stroke-width="0.5"/>
-<line x1="263.2" y1="252.3" x2="259.0" y2="254.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="263.2" y1="252.3" x2="259.0" y2="254.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa3b3d82113" gradientUnits="userSpaceOnUse" x1="108.2" y1="221.1" x2="110.8" y2="220.0"><stop stop-color="#b75d08"/><stop offset="1" stop-color="#d06b0a"/></linearGradient>
 <polygon points="110.7,224.4 107.8,220.3 109.6,217.2" fill="url(#sa3b3d82113)" stroke="url(#sa3b3d82113)" stroke-width="0.5"/>
 <line x1="107.4" y1="214.0" x2="108.3" y2="219.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -6044,8 +6018,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="274.7,241.4 278.5,238.3 271.1,247.5" fill="url(#sd985a2f07c)" stroke="url(#sd985a2f07c)" stroke-width="0.5"/>
 <polygon points="220.3,78.3 219.0,76.8 228.4,79.9" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <polygon points="236.2,81.9 238.3,84.0 228.4,79.9" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
-<line x1="233.4" y1="82.0" x2="229.3" y2="80.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="233.4" y1="82.0" x2="234.2" y2="82.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="233.4" y1="82.0" x2="229.3" y2="80.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sccbba4bbc3" gradientUnits="userSpaceOnUse" x1="164.9" y1="269.7" x2="164.2" y2="271.6"><stop stop-color="#c46409"/><stop offset="1" stop-color="#b15907"/></linearGradient>
 <polygon points="167.5,271.6 164.5,271.7 161.6,268.6" fill="url(#sccbba4bbc3)" stroke="url(#sccbba4bbc3)" stroke-width="0.5"/>
 <linearGradient id="s9960bf1412" gradientUnits="userSpaceOnUse" x1="284.1" y1="228.8" x2="285.2" y2="229.3"><stop stop-color="#603104"/><stop offset="1" stop-color="#5c2f04"/></linearGradient>
@@ -6194,8 +6168,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="181.9" y1="275.4" x2="184.6" y2="275.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa219b002fc" gradientUnits="userSpaceOnUse" x1="266.7" y1="250.8" x2="267.7" y2="251.6"><stop stop-color="#6d3705"/><stop offset="1" stop-color="#653304"/></linearGradient>
 <polygon points="267.3,250.1 271.1,247.5 262.6,255.6" fill="url(#sa219b002fc)" stroke="url(#sa219b002fc)" stroke-width="0.5"/>
-<line x1="267.3" y1="250.1" x2="263.2" y2="252.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="267.3" y1="250.1" x2="263.2" y2="252.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s29935e60df" gradientUnits="userSpaceOnUse" x1="197.6" y1="75.9" x2="197.9" y2="74.4"><stop stop-color="#482503"/><stop offset="1" stop-color="#442303"/></linearGradient>
 <polygon points="195.0,75.4 195.3,74.4 203.1,75.4" fill="url(#s29935e60df)" stroke="url(#s29935e60df)" stroke-width="0.5"/>
 <linearGradient id="s8e3468192e" gradientUnits="userSpaceOnUse" x1="244.0" y1="265.7" x2="244.9" y2="267.0"><stop stop-color="#854306"/><stop offset="1" stop-color="#7c3f05"/></linearGradient>
@@ -6249,9 +6221,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="287.6,224.2 290.5,220.0 285.1,231.2" fill="url(#sdda50bd01a)" stroke="url(#sdda50bd01a)" stroke-width="0.5"/>
 <linearGradient id="sf7201cffd8" gradientUnits="userSpaceOnUse" x1="190.9" y1="276.3" x2="190.9" y2="277.9"><stop stop-color="#aa5707"/><stop offset="1" stop-color="#994e06"/></linearGradient>
 <polygon points="188.0,277.3 189.1,276.3 195.5,277.9" fill="url(#sf7201cffd8)" stroke="url(#sf7201cffd8)" stroke-width="0.5"/>
+<line x1="193.1" y1="277.3" x2="193.3" y2="276.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="184.6" y1="275.9" x2="188.7" y2="276.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="188.7" y1="276.6" x2="191.5" y2="276.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="193.1" y1="277.3" x2="193.3" y2="276.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd5185c8186" gradientUnits="userSpaceOnUse" x1="101.9" y1="145.2" x2="103.6" y2="145.8"><stop stop-color="#824205"/><stop offset="1" stop-color="#904906"/></linearGradient>
 <polygon points="104.1,141.6 103.3,146.5 100.6,148.3" fill="url(#sd5185c8186)" stroke="url(#sd5185c8186)" stroke-width="0.5"/>
 <line x1="107.7" y1="140.2" x2="103.4" y2="145.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -6414,8 +6386,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="352.1" y1="104.3" x2="353.4" y2="94.5" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="sb40c1c5902" gradientUnits="userSpaceOnUse" x1="270.4" y1="248.3" x2="271.1" y2="248.9"><stop stop-color="#653304"/><stop offset="1" stop-color="#603104"/></linearGradient>
 <polygon points="271.1,247.5 274.7,244.7 266.2,253.4" fill="url(#sb40c1c5902)" stroke="url(#sb40c1c5902)" stroke-width="0.5"/>
-<line x1="271.1" y1="247.5" x2="267.3" y2="250.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="271.1" y1="247.5" x2="267.3" y2="250.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s91543fa57c" gradientUnits="userSpaceOnUse" x1="185.4" y1="276.4" x2="185.2" y2="277.7"><stop stop-color="#a85507"/><stop offset="1" stop-color="#974c06"/></linearGradient>
 <polygon points="188.0,277.3 187.0,277.9 180.8,276.0" fill="url(#s91543fa57c)" stroke="url(#s91543fa57c)" stroke-width="0.5"/>
 <linearGradient id="s32f459f4da" gradientUnits="userSpaceOnUse" x1="138.4" y1="93.6" x2="139.0" y2="94.6"><stop stop-color="#5a2e04"/><stop offset="1" stop-color="#5f3004"/></linearGradient>
@@ -6580,10 +6550,10 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <linearGradient id="s27a4e87db1" gradientUnits="userSpaceOnUse" x1="304.0" y1="172.6" x2="298.3" y2="181.6"><stop stop-color="#b25b08"/><stop offset="1" stop-color="#a75508"/></linearGradient>
 <polygon points="301.0,176.0 301.3,170.9 301.6,183.7" fill="url(#s27a4e87db1)" stroke="url(#s27a4e87db1)" stroke-width="0.5"/>
 <polygon points="110.4,227.5 107.9,223.3 107.8,220.3" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
-<line x1="108.3" y1="219.5" x2="108.5" y2="221.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="108.5" y1="221.3" x2="110.5" y2="226.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="107.8" y1="221.0" x2="108.5" y2="222.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="108.5" y1="222.1" x2="110.7" y2="225.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="108.3" y1="219.5" x2="108.5" y2="221.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="108.5" y1="221.3" x2="110.5" y2="226.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="120.4,241.7 117.4,238.3 116.5,235.1" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <polygon points="262.6,96.4 259.6,93.4 268.5,100.6" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <polygon points="231.4,78.8 233.9,80.2 224.7,77.0" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
@@ -6775,8 +6745,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="188.7,74.1 189.7,73.8 195.6,73.7" fill="url(#s52dec4177d)" stroke="url(#s52dec4177d)" stroke-width="0.5"/>
 <linearGradient id="s3014483a5a" gradientUnits="userSpaceOnUse" x1="271.4" y1="246.0" x2="275.7" y2="247.6"><stop stop-color="#6d3805"/><stop offset="1" stop-color="#743b05"/></linearGradient>
 <polygon points="272.7,247.9 269.6,250.8 278.0,241.5" fill="url(#s3014483a5a)" stroke="url(#s3014483a5a)" stroke-width="0.5"/>
-<line x1="274.7" y1="244.7" x2="271.1" y2="247.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="274.7" y1="244.7" x2="271.1" y2="247.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s418a012bb4" gradientUnits="userSpaceOnUse" x1="304.4" y1="175.9" x2="298.9" y2="179.3"><stop stop-color="#b25b08"/><stop offset="1" stop-color="#a75508"/></linearGradient>
 <polygon points="301.9,178.4 301.6,183.7 301.3,170.9" fill="url(#s418a012bb4)" stroke="url(#s418a012bb4)" stroke-width="0.5"/>
 <linearGradient id="sb4033c09d2" gradientUnits="userSpaceOnUse" x1="99.7" y1="157.1" x2="98.1" y2="156.2"><stop stop-color="#502904"/><stop offset="1" stop-color="#532a04"/></linearGradient>
@@ -6815,9 +6783,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <linearGradient id="s5afc1c809a" gradientUnits="userSpaceOnUse" x1="231.1" y1="271.3" x2="236.7" y2="275.0"><stop stop-color="#562c04"/><stop offset="1" stop-color="#5b2e04"/></linearGradient>
 <polygon points="231.4,273.7 229.2,274.2 239.5,270.6" fill="url(#s5afc1c809a)" stroke="url(#s5afc1c809a)" stroke-width="0.5"/>
 <polygon points="138.4,258.9 135.3,256.6 132.2,253.5" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
-<line x1="130.1" y1="251.9" x2="134.1" y2="255.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="133.4" y1="254.7" x2="134.5" y2="255.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="134.5" y1="255.6" x2="136.8" y2="256.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="130.1" y1="251.9" x2="134.1" y2="255.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s55fc0bf29d" gradientUnits="userSpaceOnUse" x1="226.9" y1="274.1" x2="227.5" y2="275.3"><stop stop-color="#532a04"/><stop offset="1" stop-color="#572d04"/></linearGradient>
 <polygon points="229.2,274.2 231.4,273.7 221.1,276.5" fill="url(#s55fc0bf29d)" stroke="url(#s55fc0bf29d)" stroke-width="0.5"/>
 <linearGradient id="s27fae58270" gradientUnits="userSpaceOnUse" x1="203.6" y1="279.3" x2="212.2" y2="276.8"><stop stop-color="#4b2703"/><stop offset="1" stop-color="#4f2804"/></linearGradient>
@@ -7021,9 +6989,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="354.8" y1="84.5" x2="356.2" y2="74.4" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="s86058d322e" gradientUnits="userSpaceOnUse" x1="276.4" y1="243.5" x2="276.5" y2="243.6"><stop stop-color="#703905"/><stop offset="1" stop-color="#793e06"/></linearGradient>
 <polygon points="275.6,244.6 272.7,247.9 281.1,238.1" fill="url(#s86058d322e)" stroke="url(#s86058d322e)" stroke-width="0.5"/>
-<line x1="278.0" y1="241.5" x2="274.7" y2="244.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="248.7" y1="266.1" x2="246.0" y2="267.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="278.0" y1="241.5" x2="274.7" y2="244.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="seb8e93d737" gradientUnits="userSpaceOnUse" x1="248.5" y1="266.4" x2="248.2" y2="265.9"><stop stop-color="#5d3004"/><stop offset="1" stop-color="#633204"/></linearGradient>
 <polygon points="250.0,265.4 252.9,263.7 242.2,269.5" fill="url(#seb8e93d737)" stroke="url(#seb8e93d737)" stroke-width="0.5"/>
 <linearGradient id="s1ef4a0763f" gradientUnits="userSpaceOnUse" x1="298.2" y1="149.4" x2="298.1" y2="149.4"><stop stop-color="#cb690a"/><stop offset="1" stop-color="#c06309"/></linearGradient>
@@ -7280,9 +7246,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="97.8,191.6 97.5,186.3 96.7,183.9" fill="url(#s965c92fd73)" stroke="url(#s965c92fd73)" stroke-width="0.5"/>
 <linearGradient id="sbd607dd8dd" gradientUnits="userSpaceOnUse" x1="279.3" y1="240.1" x2="279.1" y2="240.0"><stop stop-color="#793e06"/><stop offset="1" stop-color="#824306"/></linearGradient>
 <polygon points="278.2,241.1 275.6,244.6 283.8,234.4" fill="url(#sbd607dd8dd)" stroke="url(#sbd607dd8dd)" stroke-width="0.5"/>
-<line x1="281.1" y1="238.1" x2="278.0" y2="241.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="301.6" y1="183.7" x2="301.0" y2="176.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="281.1" y1="238.1" x2="278.0" y2="241.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc5be3f9e2c" gradientUnits="userSpaceOnUse" x1="301.3" y1="179.2" x2="301.8" y2="179.2"><stop stop-color="#b86009"/><stop offset="1" stop-color="#ac5808"/></linearGradient>
 <polygon points="301.9,178.4 301.8,173.1 300.8,186.1" fill="url(#sc5be3f9e2c)" stroke="url(#sc5be3f9e2c)" stroke-width="0.5"/>
 <linearGradient id="s554940b6ca" gradientUnits="userSpaceOnUse" x1="211.6" y1="74.5" x2="211.6" y2="74.3"><stop stop-color="#c7670a"/><stop offset="1" stop-color="#bc6109"/></linearGradient>
@@ -7306,8 +7270,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="283.1" y1="235.3" x2="286.2" y2="230.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa0245bd216" gradientUnits="userSpaceOnUse" x1="283.0" y1="235.4" x2="282.5" y2="235.0"><stop stop-color="#814206"/><stop offset="1" stop-color="#8b4707"/></linearGradient>
 <polygon points="283.8,234.4 286.3,230.3 278.2,241.1" fill="url(#sa0245bd216)" stroke="url(#sa0245bd216)" stroke-width="0.5"/>
-<line x1="283.8" y1="234.4" x2="281.1" y2="238.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="283.8" y1="234.4" x2="281.1" y2="238.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s2ea183098c" gradientUnits="userSpaceOnUse" x1="284.3" y1="118.6" x2="283.8" y2="119.0"><stop stop-color="#d36d0a"/><stop offset="1" stop-color="#e4770c"/></linearGradient>
 <polygon points="284.0,118.3 280.9,114.1 287.1,124.0" fill="url(#s2ea183098c)" stroke="url(#s2ea183098c)" stroke-width="0.5"/>
 <linearGradient id="sc9039045fe" gradientUnits="userSpaceOnUse" x1="289.2" y1="225.1" x2="289.0" y2="225.0"><stop stop-color="#8b4707"/><stop offset="1" stop-color="#944d07"/></linearGradient>
@@ -7442,10 +7404,10 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="235.5,271.5 233.5,272.8 244.7,268.0" fill="url(#se889fbba26)" stroke="url(#se889fbba26)" stroke-width="0.5"/>
 <linearGradient id="s0e344d33c0" gradientUnits="userSpaceOnUse" x1="244.6" y1="84.3" x2="244.4" y2="84.6"><stop stop-color="#d8700b"/><stop offset="1" stop-color="#e4770c"/></linearGradient>
 <polygon points="244.7,84.8 248.8,86.5 239.9,82.1" fill="url(#s0e344d33c0)" stroke="url(#s0e344d33c0)" stroke-width="0.5"/>
-<line x1="243.3" y1="83.7" x2="241.3" y2="82.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="241.3" y1="82.7" x2="238.0" y2="81.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="245.5" y1="84.8" x2="246.8" y2="85.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="246.8" y1="85.4" x2="249.3" y2="86.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="243.3" y1="83.7" x2="241.3" y2="82.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="241.3" y1="82.7" x2="238.0" y2="81.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s96fd7c71dd" gradientUnits="userSpaceOnUse" x1="297.4" y1="203.3" x2="297.8" y2="203.4"><stop stop-color="#a95809"/><stop offset="1" stop-color="#a05308"/></linearGradient>
 <polygon points="297.1,204.2 296.0,209.3 299.8,196.6" fill="url(#s96fd7c71dd)" stroke="url(#s96fd7c71dd)" stroke-width="0.5"/>
 <linearGradient id="s30404a6ac6" gradientUnits="userSpaceOnUse" x1="193.0" y1="74.4" x2="192.9" y2="73.8"><stop stop-color="#bf640a"/><stop offset="1" stop-color="#b25c09"/></linearGradient>
@@ -7535,8 +7497,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="174.3,275.5 172.9,274.3 165.0,272.9" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <linearGradient id="sda7c2a9181" gradientUnits="userSpaceOnUse" x1="285.4" y1="231.5" x2="284.6" y2="230.8"><stop stop-color="#8b4707"/><stop offset="1" stop-color="#944d07"/></linearGradient>
 <polygon points="286.3,230.3 288.4,226.0 280.5,237.2" fill="url(#sda7c2a9181)" stroke="url(#sda7c2a9181)" stroke-width="0.5"/>
-<line x1="286.3" y1="230.3" x2="283.8" y2="234.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="286.3" y1="230.3" x2="283.8" y2="234.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf62d58f834" gradientUnits="userSpaceOnUse" x1="249.1" y1="86.6" x2="248.8" y2="87.3"><stop stop-color="#dc720b"/><stop offset="1" stop-color="#e97a0c"/></linearGradient>
 <polygon points="248.8,86.5 244.7,84.8 253.3,89.7" fill="url(#sf62d58f834)" stroke="url(#sf62d58f834)" stroke-width="0.5"/>
 <linearGradient id="s0f53028009" gradientUnits="userSpaceOnUse" x1="200.0" y1="74.3" x2="200.0" y2="73.7"><stop stop-color="#c7680a"/><stop offset="1" stop-color="#bb6009"/></linearGradient>
@@ -7774,8 +7734,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="257.1,93.2 261.6,95.8 253.3,89.7" fill="url(#s2fcca4b7fe)" stroke="url(#s2fcca4b7fe)" stroke-width="0.5"/>
 <linearGradient id="s5cb4301f74" gradientUnits="userSpaceOnUse" x1="287.5" y1="227.2" x2="286.4" y2="226.3"><stop stop-color="#944d07"/><stop offset="1" stop-color="#9e5308"/></linearGradient>
 <polygon points="288.4,226.0 290.2,221.5 282.5,233.1" fill="url(#s5cb4301f74)" stroke="url(#s5cb4301f74)" stroke-width="0.5"/>
-<line x1="288.4" y1="226.0" x2="286.3" y2="230.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="288.4" y1="226.0" x2="286.3" y2="230.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc9f1fad5d3" gradientUnits="userSpaceOnUse" x1="198.4" y1="75.1" x2="198.4" y2="74.1"><stop stop-color="#d06e0b"/><stop offset="1" stop-color="#c3650a"/></linearGradient>
 <polygon points="196.6,74.2 197.0,75.2 201.5,74.2" fill="url(#sc9f1fad5d3)" stroke="url(#sc9f1fad5d3)" stroke-width="0.5"/>
 <linearGradient id="s6c65e0d5fa" gradientUnits="userSpaceOnUse" x1="232.0" y1="79.8" x2="231.8" y2="80.3"><stop stop-color="#e0760c"/><stop offset="1" stop-color="#eb7c0d"/></linearGradient>
@@ -8014,10 +7972,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="290.2,221.5 291.6,216.7 284.2,228.6" fill="url(#sc2d6e0befe)" stroke="url(#sc2d6e0befe)" stroke-width="0.5"/>
 <linearGradient id="s2ffd48fc06" gradientUnits="userSpaceOnUse" x1="286.3" y1="228.3" x2="285.2" y2="227.4"><stop stop-color="#964e08"/><stop offset="1" stop-color="#a05409"/></linearGradient>
 <polygon points="284.2,228.6 282.5,233.1 290.2,221.5" fill="url(#s2ffd48fc06)" stroke="url(#s2ffd48fc06)" stroke-width="0.5"/>
-<line x1="290.2" y1="221.5" x2="288.4" y2="226.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="290.0" y1="222.1" x2="293.8" y2="215.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="289.2" y1="222.9" x2="290.0" y2="222.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="290.2" y1="221.5" x2="288.4" y2="226.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s166f3428fd" gradientUnits="userSpaceOnUse" x1="115.1" y1="118.2" x2="117.3" y2="119.3"><stop stop-color="#6b3705"/><stop offset="1" stop-color="#793f06"/></linearGradient>
 <polygon points="118.1,115.6 114.4,119.8 116.5,121.0" fill="url(#s166f3428fd)" stroke="url(#s166f3428fd)" stroke-width="0.5"/>
 <polygon points="138.0,256.4 140.3,259.3 147.4,261.2" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
@@ -8262,8 +8218,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="106.0,141.5 109.0,136.4 106.4,135.1" fill="url(#s9e3126f101)" stroke="url(#s9e3126f101)" stroke-width="0.5"/>
 <linearGradient id="s427951509f" gradientUnits="userSpaceOnUse" x1="288.0" y1="223.7" x2="286.5" y2="222.6"><stop stop-color="#a05409"/><stop offset="1" stop-color="#ab5b0a"/></linearGradient>
 <polygon points="285.5,223.9 284.2,228.6 291.6,216.7" fill="url(#s427951509f)" stroke="url(#s427951509f)" stroke-width="0.5"/>
-<line x1="291.6" y1="216.7" x2="290.2" y2="221.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="291.6" y1="216.7" x2="290.2" y2="221.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s085636ad3e" gradientUnits="userSpaceOnUse" x1="243.7" y1="86.0" x2="243.1" y2="87.3"><stop stop-color="#fa850e"/><stop offset="1" stop-color="#ff8d10"/></linearGradient>
 <polygon points="244.1,86.1 239.0,84.9 247.1,89.0" fill="url(#s085636ad3e)" stroke="url(#s085636ad3e)" stroke-width="0.5"/>
 <linearGradient id="s8704a158c2" gradientUnits="userSpaceOnUse" x1="192.7" y1="77.1" x2="192.4" y2="75.6"><stop stop-color="#dc750d"/><stop offset="1" stop-color="#cd6c0b"/></linearGradient>
@@ -8501,8 +8455,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="254.2" y1="93.5" x2="258.0" y2="95.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s57cc68d90a" gradientUnits="userSpaceOnUse" x1="289.3" y1="218.9" x2="287.5" y2="217.6"><stop stop-color="#ab5b0a"/><stop offset="1" stop-color="#ba630b"/></linearGradient>
 <polygon points="286.6,218.9 285.5,223.9 292.7,211.7" fill="url(#s57cc68d90a)" stroke="url(#s57cc68d90a)" stroke-width="0.5"/>
-<line x1="292.7" y1="211.7" x2="291.6" y2="216.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="292.7" y1="211.7" x2="291.6" y2="216.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9363579b49" gradientUnits="userSpaceOnUse" x1="204.8" y1="78.6" x2="204.7" y2="76.8"><stop stop-color="#f4830f"/><stop offset="1" stop-color="#e67b0e"/></linearGradient>
 <polygon points="204.1,76.9 202.9,78.7 207.3,77.3" fill="url(#s9363579b49)" stroke="url(#s9363579b49)" stroke-width="0.5"/>
 <linearGradient id="sced73e83d3" gradientUnits="userSpaceOnUse" x1="282.8" y1="230.0" x2="281.2" y2="228.3"><stop stop-color="#a05409"/><stop offset="1" stop-color="#ab5b0a"/></linearGradient>
@@ -8725,9 +8677,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="210.6" y1="79.1" x2="212.0" y2="78.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0f51786057" gradientUnits="userSpaceOnUse" x1="290.2" y1="213.9" x2="288.1" y2="212.4"><stop stop-color="#ba630b"/><stop offset="1" stop-color="#ca6d0d"/></linearGradient>
 <polygon points="287.2,213.7 286.6,218.9 293.3,206.5" fill="url(#s0f51786057)" stroke="url(#s0f51786057)" stroke-width="0.5"/>
-<line x1="293.3" y1="206.5" x2="292.7" y2="211.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="293.3" y1="206.5" x2="297.8" y2="199.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="293.3" y1="206.5" x2="292.7" y2="211.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sab5887e003" gradientUnits="userSpaceOnUse" x1="221.8" y1="82.1" x2="221.9" y2="81.2"><stop stop-color="#ff9111"/><stop offset="1" stop-color="#ff8c10"/></linearGradient>
 <polygon points="220.9,82.0 226.0,81.8 218.7,80.7" fill="url(#sab5887e003)" stroke="url(#sab5887e003)" stroke-width="0.5"/>
 <line x1="223.3" y1="81.4" x2="225.0" y2="81.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -8992,8 +8942,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="167.9,85.4 162.1,86.3 166.5,87.4" fill="url(#s5bf44047e6)" stroke="url(#s5bf44047e6)" stroke-width="0.5"/>
 <linearGradient id="s275bf2f4b2" gradientUnits="userSpaceOnUse" x1="290.8" y1="208.6" x2="288.4" y2="207.0"><stop stop-color="#ca6d0d"/><stop offset="1" stop-color="#da760e"/></linearGradient>
 <polygon points="287.5,208.3 287.2,213.7 293.6,201.2" fill="url(#s275bf2f4b2)" stroke="url(#s275bf2f4b2)" stroke-width="0.5"/>
-<line x1="293.6" y1="201.2" x2="293.3" y2="206.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="293.6" y1="201.2" x2="293.3" y2="206.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s06ea417432" gradientUnits="userSpaceOnUse" x1="203.5" y1="81.2" x2="203.4" y2="79.1"><stop stop-color="#ff8e11"/><stop offset="1" stop-color="#f88510"/></linearGradient>
 <polygon points="203.3,81.2 205.4,79.0 201.7,81.0" fill="url(#s06ea417432)" stroke="url(#s06ea417432)" stroke-width="0.5"/>
 <line x1="208.1" y1="79.3" x2="206.0" y2="78.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -9236,8 +9184,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="130.0,113.3 135.2,109.3 130.0,108.7" fill="url(#s81ce175bd2)" stroke="url(#s81ce175bd2)" stroke-width="0.5"/>
 <linearGradient id="s3f926eb81a" gradientUnits="userSpaceOnUse" x1="291.0" y1="203.3" x2="288.3" y2="201.4"><stop stop-color="#da760e"/><stop offset="1" stop-color="#eb8010"/></linearGradient>
 <polygon points="287.4,202.7 287.5,208.3 293.5,195.6" fill="url(#s3f926eb81a)" stroke="url(#s3f926eb81a)" stroke-width="0.5"/>
-<line x1="293.5" y1="195.6" x2="293.6" y2="201.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="293.5" y1="195.6" x2="293.6" y2="201.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se99c1857e2" gradientUnits="userSpaceOnUse" x1="195.7" y1="80.9" x2="196.9" y2="83.9"><stop stop-color="#fb8810"/><stop offset="1" stop-color="#ff9312"/></linearGradient>
 <polygon points="194.9,81.2 197.0,83.8 196.6,81.0" fill="url(#se99c1857e2)" stroke="url(#se99c1857e2)" stroke-width="0.5"/>
 <linearGradient id="sa66d37dded" gradientUnits="userSpaceOnUse" x1="103.2" y1="180.8" x2="107.8" y2="179.1"><stop stop-color="#5a2e04"/><stop offset="1" stop-color="#633405"/></linearGradient>
@@ -9510,8 +9456,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="218.2,84.8 211.9,85.1 219.0,86.0" fill="url(#seb2a27dad1)" stroke="url(#seb2a27dad1)" stroke-width="0.5"/>
 <linearGradient id="s6f3e879dd8" gradientUnits="userSpaceOnUse" x1="290.7" y1="197.5" x2="287.7" y2="195.6"><stop stop-color="#eb8010"/><stop offset="1" stop-color="#fc8b12"/></linearGradient>
 <polygon points="286.9,196.9 287.4,202.7 293.0,189.9" fill="url(#s6f3e879dd8)" stroke="url(#s6f3e879dd8)" stroke-width="0.5"/>
-<line x1="293.0" y1="189.9" x2="293.5" y2="195.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="293.0" y1="189.9" x2="293.5" y2="195.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s2012bdccd9" gradientUnits="userSpaceOnUse" x1="250.4" y1="97.9" x2="248.9" y2="100.4"><stop stop-color="#ffa915"/><stop offset="1" stop-color="#ffb318"/></linearGradient>
 <polygon points="251.8,98.7 245.8,96.0 251.8,102.1" fill="url(#s2012bdccd9)" stroke="url(#s2012bdccd9)" stroke-width="0.5"/>
 <linearGradient id="s2b30c9b5be" gradientUnits="userSpaceOnUse" x1="272.7" y1="123.1" x2="275.6" y2="121.2"><stop stop-color="#ffb418"/><stop offset="1" stop-color="#ffa715"/></linearGradient>
@@ -9775,9 +9719,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="192.7,265.5 192.9,268.7 205.9,265.5" fill="url(#sf858c48319)" stroke="url(#sf858c48319)" stroke-width="0.5"/>
 <linearGradient id="sebaf136035" gradientUnits="userSpaceOnUse" x1="286.8" y1="189.7" x2="290.0" y2="191.7"><stop stop-color="#ff9513"/><stop offset="1" stop-color="#fc8b12"/></linearGradient>
 <polygon points="286.1,191.0 286.9,196.9 292.1,184.2" fill="url(#sebaf136035)" stroke="url(#sebaf136035)" stroke-width="0.5"/>
-<line x1="292.1" y1="184.2" x2="293.0" y2="189.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="287.6" y1="195.3" x2="292.9" y2="189.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="292.1" y1="184.2" x2="293.0" y2="189.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s44bf3d96bd" gradientUnits="userSpaceOnUse" x1="117.6" y1="130.2" x2="124.1" y2="131.0"><stop stop-color="#864808"/><stop offset="1" stop-color="#9a530a"/></linearGradient>
 <polygon points="121.6,127.2 117.4,132.2 124.0,132.4" fill="url(#s44bf3d96bd)" stroke="url(#s44bf3d96bd)" stroke-width="0.5"/>
 <linearGradient id="sa06c965c0a" gradientUnits="userSpaceOnUse" x1="207.9" y1="85.5" x2="208.1" y2="86.6"><stop stop-color="#ff9e14"/><stop offset="1" stop-color="#ffa115"/></linearGradient>
@@ -10038,8 +9980,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="247.8" y1="372.7" x2="248.3" y2="364.6" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="sbe70a56be2" gradientUnits="userSpaceOnUse" x1="285.5" y1="183.7" x2="289.0" y2="185.7"><stop stop-color="#ff9f15"/><stop offset="1" stop-color="#ff9513"/></linearGradient>
 <polygon points="284.8,184.9 286.1,191.0 290.8,178.3" fill="url(#sbe70a56be2)" stroke="url(#sbe70a56be2)" stroke-width="0.5"/>
-<line x1="290.8" y1="178.3" x2="292.1" y2="184.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="290.8" y1="178.3" x2="292.1" y2="184.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="199.1,86.9 205.2,88.7 199.1,86.9" fill="rgb(255,160,21)" stroke="rgb(255,160,21)" stroke-width="0.5"/>
 <polygon points="199.1,86.9 193.0,88.7 199.1,86.9" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <linearGradient id="sdfbec32e69" gradientUnits="userSpaceOnUse" x1="223.3" y1="264.8" x2="224.0" y2="257.5"><stop stop-color="#723c06"/><stop offset="1" stop-color="#874808"/></linearGradient>
@@ -10192,10 +10132,10 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="281.6,154.5 284.5,160.5 285.7,148.6" fill="url(#s574419d830)" stroke="url(#s574419d830)" stroke-width="0.5"/>
 <linearGradient id="s07c0a7be33" gradientUnits="userSpaceOnUse" x1="221.7" y1="89.9" x2="221.6" y2="93.2"><stop stop-color="#ffad17"/><stop offset="1" stop-color="#ffb518"/></linearGradient>
 <polygon points="219.3,91.1 225.9,93.3 219.7,89.9" fill="url(#s07c0a7be33)" stroke="url(#s07c0a7be33)" stroke-width="0.5"/>
-<line x1="220.5" y1="90.3" x2="220.6" y2="90.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="220.6" y1="90.1" x2="220.6" y2="88.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="218.9" y1="89.6" x2="219.7" y2="89.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="219.7" y1="89.7" x2="225.6" y2="91.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="220.5" y1="90.3" x2="220.6" y2="90.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="220.6" y1="90.1" x2="220.6" y2="88.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="saec58665e8" gradientUnits="userSpaceOnUse" x1="282.6" y1="196.1" x2="285.9" y2="198.3"><stop stop-color="#ff9513"/><stop offset="1" stop-color="#fc8b12"/></linearGradient>
 <polygon points="286.9,196.9 286.1,191.0 279.1,203.4" fill="url(#saec58665e8)" stroke="url(#saec58665e8)" stroke-width="0.5"/>
 <line x1="286.8" y1="196.1" x2="287.6" y2="195.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -10371,8 +10311,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="270.3,221.0 270.1,226.5 279.7,214.9" fill="url(#sd6b87ecf16)" stroke="url(#sd6b87ecf16)" stroke-width="0.5"/>
 <linearGradient id="s82699739d9" gradientUnits="userSpaceOnUse" x1="283.7" y1="177.7" x2="287.5" y2="179.5"><stop stop-color="#ffa917"/><stop offset="1" stop-color="#ff9f15"/></linearGradient>
 <polygon points="283.2,178.8 284.8,184.9 289.1,172.4" fill="url(#s82699739d9)" stroke="url(#s82699739d9)" stroke-width="0.5"/>
-<line x1="289.1" y1="172.4" x2="290.8" y2="178.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="289.1" y1="172.4" x2="290.8" y2="178.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc23e814891" gradientUnits="userSpaceOnUse" x1="188.4" y1="89.2" x2="188.9" y2="90.5"><stop stop-color="#ff9914"/><stop offset="1" stop-color="#ff9d15"/></linearGradient>
 <polygon points="186.9,91.0 193.0,88.7 186.2,90.2" fill="url(#sc23e814891)" stroke="url(#sc23e814891)" stroke-width="0.5"/>
 <linearGradient id="s41285fd598" gradientUnits="userSpaceOnUse" x1="111.7" y1="197.3" x2="117.4" y2="193.4"><stop stop-color="#5b2f05"/><stop offset="1" stop-color="#643506"/></linearGradient>
@@ -10415,8 +10353,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="250.9,105.4 244.9,101.9 249.2,108.7" fill="url(#sa74afb3c24)" stroke="url(#sa74afb3c24)" stroke-width="0.5"/>
 <linearGradient id="s09148691a7" gradientUnits="userSpaceOnUse" x1="206.7" y1="87.6" x2="210.2" y2="91.9"><stop stop-color="#ffa716"/><stop offset="1" stop-color="#ffb018"/></linearGradient>
 <polygon points="211.4,91.0 205.2,88.7 210.5,91.7" fill="url(#s09148691a7)" stroke="url(#s09148691a7)" stroke-width="0.5"/>
-<line x1="199.1" y1="86.9" x2="205.2" y2="88.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="199.1" y1="86.9" x2="205.2" y2="88.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf068998c0d" gradientUnits="userSpaceOnUse" x1="183.9" y1="90.3" x2="184.8" y2="92.1"><stop stop-color="#ff9614"/><stop offset="1" stop-color="#ff9c15"/></linearGradient>
 <polygon points="186.2,90.2 179.8,92.4 186.9,91.0" fill="url(#sf068998c0d)" stroke="url(#sf068998c0d)" stroke-width="0.5"/>
 <linearGradient id="s458f83e4dc" gradientUnits="userSpaceOnUse" x1="171.3" y1="262.7" x2="177.3" y2="255.5"><stop stop-color="#562d05"/><stop offset="1" stop-color="#633406"/></linearGradient>
@@ -10561,9 +10497,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="274.8,142.9 278.4,148.7 278.5,137.5" fill="url(#s6b8c7749e5)" stroke="url(#s6b8c7749e5)" stroke-width="0.5"/>
 <linearGradient id="see9818b9f3" gradientUnits="userSpaceOnUse" x1="281.6" y1="171.7" x2="285.5" y2="173.3"><stop stop-color="#ffb219"/><stop offset="1" stop-color="#ffa917"/></linearGradient>
 <polygon points="281.2,172.6 283.2,178.8 287.0,166.4" fill="url(#see9818b9f3)" stroke="url(#see9818b9f3)" stroke-width="0.5"/>
-<line x1="287.0" y1="166.4" x2="289.1" y2="172.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="284.2" y1="175.7" x2="288.6" y2="170.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="287.0" y1="166.4" x2="289.1" y2="172.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s84a530084b" gradientUnits="userSpaceOnUse" x1="207.0" y1="89.1" x2="207.4" y2="93.1"><stop stop-color="#ffa816"/><stop offset="1" stop-color="#ffb219"/></linearGradient>
 <polygon points="209.4,92.4 204.2,89.4 208.1,93.0" fill="url(#s84a530084b)" stroke="url(#s84a530084b)" stroke-width="0.5"/>
 <linearGradient id="sdf228576d6" gradientUnits="userSpaceOnUse" x1="185.4" y1="264.5" x2="190.3" y2="256.5"><stop stop-color="#5f3205"/><stop offset="1" stop-color="#6d3a06"/></linearGradient>
@@ -10607,8 +10541,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="113.7,185.1 112.4,191.2 121.3,191.3" fill="url(#s61884a6286)" stroke="url(#s61884a6286)" stroke-width="0.5"/>
 <linearGradient id="s1eaf48eb76" gradientUnits="userSpaceOnUse" x1="214.0" y1="90.1" x2="215.6" y2="94.9"><stop stop-color="#ffb018"/><stop offset="1" stop-color="#ffb91a"/></linearGradient>
 <polygon points="217.5,93.6 211.4,91.0 216.1,94.7" fill="url(#s1eaf48eb76)" stroke="url(#s1eaf48eb76)" stroke-width="0.5"/>
-<line x1="205.2" y1="88.7" x2="211.4" y2="91.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="205.2" y1="88.7" x2="211.4" y2="91.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="seb95c0d5d2" gradientUnits="userSpaceOnUse" x1="124.8" y1="129.5" x2="131.9" y2="131.7"><stop stop-color="#9a530a"/><stop offset="1" stop-color="#b8660d"/></linearGradient>
 <polygon points="128.4,127.2 124.0,132.4 131.9,131.9" fill="url(#seb95c0d5d2)" stroke="url(#seb95c0d5d2)" stroke-width="0.5"/>
 <line x1="125.0" y1="127.2" x2="126.2" y2="129.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -10734,8 +10666,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="128.3,221.1 128.5,226.6 139.1,226.4" fill="url(#s4682dfca4b)" stroke="url(#s4682dfca4b)" stroke-width="0.5"/>
 <linearGradient id="s7481d60754" gradientUnits="userSpaceOnUse" x1="279.2" y1="165.5" x2="283.5" y2="167.3"><stop stop-color="#ffba1a"/><stop offset="1" stop-color="#ffb219"/></linearGradient>
 <polygon points="278.9,166.4 281.2,172.6 284.5,160.5" fill="url(#s7481d60754)" stroke="url(#s7481d60754)" stroke-width="0.5"/>
-<line x1="284.5" y1="160.5" x2="287.0" y2="166.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="284.5" y1="160.5" x2="287.0" y2="166.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se52e446ce4" gradientUnits="userSpaceOnUse" x1="196.9" y1="94.4" x2="195.7" y2="91.2"><stop stop-color="#ffae18"/><stop offset="1" stop-color="#ffa616"/></linearGradient>
 <polygon points="196.5,94.5 197.8,90.5 194.8,94.3" fill="url(#se52e446ce4)" stroke="url(#se52e446ce4)" stroke-width="0.5"/>
 <linearGradient id="s4388c30c8b" gradientUnits="userSpaceOnUse" x1="134.0" y1="119.4" x2="141.3" y2="121.6"><stop stop-color="#b5630c"/><stop offset="1" stop-color="#d3750f"/></linearGradient>
@@ -10752,10 +10682,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="201.8,94.5 200.5,90.5 200.1,94.6" fill="url(#s91ecdc1aa9)" stroke="url(#s91ecdc1aa9)" stroke-width="0.5"/>
 <linearGradient id="sa5e6c1dedc" gradientUnits="userSpaceOnUse" x1="217.9" y1="93.5" x2="219.4" y2="98.7"><stop stop-color="#ffb819"/><stop offset="1" stop-color="#ffc11b"/></linearGradient>
 <polygon points="216.1,94.7 221.7,98.1 217.5,93.6" fill="url(#sa5e6c1dedc)" stroke="url(#sa5e6c1dedc)" stroke-width="0.5"/>
-<line x1="211.4" y1="91.0" x2="217.5" y2="93.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="218.2" y1="93.9" x2="219.2" y2="92.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="218.0" y1="94.1" x2="218.2" y2="93.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="211.4" y1="91.0" x2="217.5" y2="93.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s349580cd25" gradientUnits="userSpaceOnUse" x1="198.4" y1="94.5" x2="197.0" y2="91.2"><stop stop-color="#ffb018"/><stop offset="1" stop-color="#ffa716"/></linearGradient>
 <polygon points="198.3,94.6 198.7,90.5 196.5,94.5" fill="url(#s349580cd25)" stroke="url(#s349580cd25)" stroke-width="0.5"/>
 <line x1="198.7" y1="88.2" x2="198.4" y2="90.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -10864,10 +10792,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="214.5,95.7 219.6,99.4 216.1,94.7" fill="url(#se10297d313)" stroke="url(#se10297d313)" stroke-width="0.5"/>
 <linearGradient id="seab53e5465" gradientUnits="userSpaceOnUse" x1="276.4" y1="159.5" x2="280.9" y2="161.2"><stop stop-color="#ffc21c"/><stop offset="1" stop-color="#ffba1a"/></linearGradient>
 <polygon points="276.1,160.3 278.9,166.4 281.6,154.5" fill="url(#seab53e5465)" stroke="url(#seab53e5465)" stroke-width="0.5"/>
-<line x1="278.4" y1="148.7" x2="281.6" y2="154.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="281.6" y1="154.5" x2="284.5" y2="160.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="278.4" y1="148.7" x2="281.6" y2="154.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="281.6" y1="154.5" x2="284.5" y2="160.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc249bb5d83" gradientUnits="userSpaceOnUse" x1="140.7" y1="238.1" x2="146.5" y2="231.9"><stop stop-color="#542d05"/><stop offset="1" stop-color="#693806"/></linearGradient>
 <polygon points="139.3,231.9 139.7,237.2 151.3,236.4" fill="url(#sc249bb5d83)" stroke="url(#sc249bb5d83)" stroke-width="0.5"/>
 <linearGradient id="s7f42532d52" gradientUnits="userSpaceOnUse" x1="245.0" y1="105.8" x2="242.8" y2="109.7"><stop stop-color="#ffc51b"/><stop offset="1" stop-color="#ffd31e"/></linearGradient>
@@ -10876,10 +10800,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="205.1,93.9 208.2,98.1 206.7,93.5" fill="url(#s7d690d2f71)" stroke="url(#s7d690d2f71)" stroke-width="0.5"/>
 <linearGradient id="scb6936bf97" gradientUnits="userSpaceOnUse" x1="223.9" y1="96.5" x2="224.6" y2="102.1"><stop stop-color="#ffbf1b"/><stop offset="1" stop-color="#ffc81c"/></linearGradient>
 <polygon points="221.7,98.1 227.3,101.8 223.5,96.6" fill="url(#scb6936bf97)" stroke="url(#scb6936bf97)" stroke-width="0.5"/>
-<line x1="217.5" y1="93.6" x2="223.5" y2="96.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="223.5" y1="96.6" x2="229.5" y2="99.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="217.5" y1="93.6" x2="223.5" y2="96.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="223.5" y1="96.6" x2="229.5" y2="99.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s2edc1b6885" gradientUnits="userSpaceOnUse" x1="219.1" y1="94.6" x2="219.2" y2="99.4"><stop stop-color="#ffb91a"/><stop offset="1" stop-color="#ffc41c"/></linearGradient>
 <polygon points="221.7,98.1 216.1,94.7 219.6,99.4" fill="url(#s2edc1b6885)" stroke="url(#s2edc1b6885)" stroke-width="0.5"/>
 <line x1="216.5" y1="95.3" x2="216.8" y2="95.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -11079,8 +10999,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="118.1" y1="181.2" x2="117.1" y2="185.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s747d9fef22" gradientUnits="userSpaceOnUse" x1="269.7" y1="147.9" x2="273.9" y2="148.6"><stop stop-color="#ffcf1e"/><stop offset="1" stop-color="#ffc91d"/></linearGradient>
 <polygon points="269.7,148.0 273.1,154.1 274.8,142.9" fill="url(#s747d9fef22)" stroke="url(#s747d9fef22)" stroke-width="0.5"/>
-<line x1="274.8" y1="142.9" x2="278.4" y2="148.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="274.8" y1="142.9" x2="278.4" y2="148.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="30.3" y1="154.9" x2="28.7" y2="144.5" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="sb7002c2ab2" gradientUnits="userSpaceOnUse" x1="200.1" y1="99.2" x2="198.5" y2="95.2"><stop stop-color="#ffba1a"/><stop offset="1" stop-color="#ffb119"/></linearGradient>
 <polygon points="200.5,99.1 200.1,94.6 197.9,99.1" fill="url(#sb7002c2ab2)" stroke="url(#sb7002c2ab2)" stroke-width="0.5"/>
@@ -11091,9 +11009,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="177.4" y1="98.6" x2="174.0" y2="100.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdca65f95e2" gradientUnits="userSpaceOnUse" x1="235.6" y1="103.6" x2="235.1" y2="110.0"><stop stop-color="#ffcb1d"/><stop offset="1" stop-color="#ffd31f"/></linearGradient>
 <polygon points="232.7,105.8 238.1,110.2 235.4,103.6" fill="url(#sdca65f95e2)" stroke="url(#sdca65f95e2)" stroke-width="0.5"/>
-<line x1="229.5" y1="99.9" x2="235.4" y2="103.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="236.0" y1="105.2" x2="236.8" y2="104.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="229.5" y1="99.9" x2="235.4" y2="103.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb1d99ff70e" gradientUnits="userSpaceOnUse" x1="260.5" y1="132.6" x2="266.1" y2="130.5"><stop stop-color="#ffd720"/><stop offset="1" stop-color="#ffd21e"/></linearGradient>
 <polygon points="266.5,131.8 261.9,126.5 261.9,136.3" fill="url(#sb1d99ff70e)" stroke="url(#sb1d99ff70e)" stroke-width="0.5"/>
 <linearGradient id="sb9146572c4" gradientUnits="userSpaceOnUse" x1="270.6" y1="201.5" x2="274.1" y2="204.8"><stop stop-color="#ffa217"/><stop offset="1" stop-color="#ff9715"/></linearGradient>
@@ -11163,12 +11079,8 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="164.6,245.0 165.0,249.9 178.2,247.3" fill="url(#sbe60bfebdb)" stroke="url(#sbe60bfebdb)" stroke-width="0.5"/>
 <linearGradient id="sc344bb3593" gradientUnits="userSpaceOnUse" x1="265.9" y1="142.4" x2="270.6" y2="142.5"><stop stop-color="#ffd41f"/><stop offset="1" stop-color="#ffce1e"/></linearGradient>
 <polygon points="265.9,142.1 269.7,148.0 270.8,137.3" fill="url(#sc344bb3593)" stroke="url(#sc344bb3593)" stroke-width="0.5"/>
-<line x1="270.8" y1="137.3" x2="274.8" y2="142.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="270.8" y1="137.3" x2="274.8" y2="142.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s7f623eeed3" gradientUnits="userSpaceOnUse" x1="241.7" y1="107.8" x2="240.0" y2="114.0"><stop stop-color="#ffd01e"/><stop offset="1" stop-color="#ffd61f"/></linearGradient>
 <polygon points="238.1,110.2 243.3,114.9 241.1,107.6" fill="url(#s7f623eeed3)" stroke="url(#s7f623eeed3)" stroke-width="0.5"/>
-<line x1="235.4" y1="103.6" x2="241.1" y2="107.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="235.4" y1="103.6" x2="241.1" y2="107.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="248.8" y1="356.3" x2="249.2" y2="347.9" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="s3380c2b014" gradientUnits="userSpaceOnUse" x1="230.1" y1="102.0" x2="229.6" y2="107.9"><stop stop-color="#ffc81c"/><stop offset="1" stop-color="#ffd21f"/></linearGradient>
 <polygon points="232.7,105.8 227.3,101.8 229.6,107.9" fill="url(#s3380c2b014)" stroke="url(#s3380c2b014)" stroke-width="0.5"/>
@@ -11203,9 +11115,7 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <polygon points="128.8,209.4 128.4,215.4 139.5,214.6" fill="url(#s357114f629)" stroke="url(#s357114f629)" stroke-width="0.5"/>
 <linearGradient id="scdf1004d71" gradientUnits="userSpaceOnUse" x1="262.1" y1="137.1" x2="267.2" y2="136.3"><stop stop-color="#ffd720"/><stop offset="1" stop-color="#ffd21e"/></linearGradient>
 <polygon points="261.9,136.3 265.9,142.1 266.5,131.8" fill="url(#scdf1004d71)" stroke="url(#scdf1004d71)" stroke-width="0.5"/>
-<line x1="266.5" y1="131.8" x2="270.8" y2="137.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="266.2" y1="136.9" x2="268.7" y2="134.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="266.5" y1="131.8" x2="270.8" y2="137.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9e0a8a4cd8" gradientUnits="userSpaceOnUse" x1="224.6" y1="252.5" x2="225.3" y2="244.2"><stop stop-color="#99540b"/><stop offset="1" stop-color="#b6650d"/></linearGradient>
 <polygon points="220.5,247.3 220.3,252.1 234.1,244.9" fill="url(#s9e0a8a4cd8)" stroke="url(#s9e0a8a4cd8)" stroke-width="0.5"/>
 <line x1="230.7" y1="246.7" x2="230.4" y2="250.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -11215,8 +11125,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="210.9" y1="97.9" x2="212.8" y2="97.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="saaee8b4eb2" gradientUnits="userSpaceOnUse" x1="246.9" y1="112.0" x2="245.2" y2="119.2"><stop stop-color="#ffd31e"/><stop offset="1" stop-color="#ffd920"/></linearGradient>
 <polygon points="243.3,114.9 248.3,119.9 246.6,111.9" fill="url(#saaee8b4eb2)" stroke="url(#saaee8b4eb2)" stroke-width="0.5"/>
-<line x1="241.1" y1="107.6" x2="246.6" y2="111.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="241.1" y1="107.6" x2="246.6" y2="111.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s41e336b9fb" gradientUnits="userSpaceOnUse" x1="206.9" y1="98.3" x2="207.9" y2="103.2"><stop stop-color="#ffbd1b"/><stop offset="1" stop-color="#ffc61d"/></linearGradient>
 <polygon points="205.7,98.6 207.9,103.3 208.2,98.1" fill="url(#s41e336b9fb)" stroke="url(#s41e336b9fb)" stroke-width="0.5"/>
 <linearGradient id="sfb179ad242" gradientUnits="userSpaceOnUse" x1="119.3" y1="165.6" x2="128.4" y2="162.8"><stop stop-color="#814608"/><stop offset="1" stop-color="#a85d0c"/></linearGradient>
@@ -11253,13 +11161,9 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="168.7" y1="105.0" x2="166.8" y2="106.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s617ea03e55" gradientUnits="userSpaceOnUse" x1="258.1" y1="132.0" x2="263.3" y2="130.1"><stop stop-color="#ffd920"/><stop offset="1" stop-color="#ffd41f"/></linearGradient>
 <polygon points="257.6,130.6 261.9,136.3 261.9,126.5" fill="url(#s617ea03e55)" stroke="url(#s617ea03e55)" stroke-width="0.5"/>
-<line x1="261.9" y1="126.5" x2="266.5" y2="131.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="261.9" y1="126.5" x2="266.5" y2="131.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb5efa92acd" gradientUnits="userSpaceOnUse" x1="249.9" y1="121.7" x2="253.6" y2="118.3"><stop stop-color="#ffd920"/><stop offset="1" stop-color="#ffd51f"/></linearGradient>
 <polygon points="248.3,119.9 253.1,125.1 252.0,116.5" fill="url(#sb5efa92acd)" stroke="url(#sb5efa92acd)" stroke-width="0.5"/>
-<line x1="246.6" y1="111.9" x2="252.0" y2="116.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="252.4" y1="119.7" x2="253.9" y2="118.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="246.6" y1="111.9" x2="252.0" y2="116.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9396f851f3" gradientUnits="userSpaceOnUse" x1="193.5" y1="101.3" x2="192.0" y2="99.0"><stop stop-color="#ffb71a"/><stop offset="1" stop-color="#ffb219"/></linearGradient>
 <polygon points="192.7,98.6 190.5,103.3 195.2,98.9" fill="url(#s9396f851f3)" stroke="url(#s9396f851f3)" stroke-width="0.5"/>
 <linearGradient id="s973e63ba24" gradientUnits="userSpaceOnUse" x1="252.6" y1="234.6" x2="250.8" y2="228.9"><stop stop-color="#d0740f"/><stop offset="1" stop-color="#e78111"/></linearGradient>
@@ -11269,10 +11173,6 @@ expression: "export_svg(\"ParametricPlot3D[{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]
 <line x1="144.5" y1="118.5" x2="146.8" y2="120.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3479a74425" gradientUnits="userSpaceOnUse" x1="254.5" y1="126.9" x2="258.7" y2="123.4"><stop stop-color="#ffd920"/><stop offset="1" stop-color="#ffd51f"/></linearGradient>
 <polygon points="253.1,125.1 257.6,130.6 257.1,121.4" fill="url(#s3479a74425)" stroke="url(#s3479a74425)" stroke-width="0.5"/>
-<line x1="252.0" y1="116.5" x2="257.1" y2="121.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="257.1" y1="121.4" x2="261.9" y2="126.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="252.0" y1="116.5" x2="257.1" y2="121.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="257.1" y1="121.4" x2="261.9" y2="126.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s473cae7a84" gradientUnits="userSpaceOnUse" x1="272.0" y1="171.3" x2="276.5" y2="172.9"><stop stop-color="#ffc41c"/><stop offset="1" stop-color="#ffba1a"/></linearGradient>
 <polygon points="271.7,172.0 273.9,178.4 278.9,166.4" fill="url(#s473cae7a84)" stroke="url(#s473cae7a84)" stroke-width="0.5"/>
 <linearGradient id="se5feef7ccb" gradientUnits="userSpaceOnUse" x1="136.4" y1="126.7" x2="144.8" y2="128.2"><stop stop-color="#c66e0e"/><stop offset="1" stop-color="#e58011"/></linearGradient>
