@@ -66128,6 +66128,29 @@ mod manipulate {
     assert_eq!(woxi::interpret("grayScottButtonGlobal").unwrap(), "42");
   }
 
+  /// A variable holding `Nothing` (a `DynamicModule` local whose `Button`
+  /// moved into the display list) does not swallow the action's other
+  /// writes. Regression: the values were read back as a list, which
+  /// dropped the `Nothing` and no longer lined up with the names.
+  #[test]
+  fn button_action_survives_a_nothing_binding() {
+    use woxi::functions::graphics::apply_manipulate_button_action;
+    let bindings = vec![
+      ("active".to_string(), "0".to_string()),
+      ("go".to_string(), "Nothing".to_string()),
+      ("p".to_string(), "2".to_string()),
+    ];
+    let updated = apply_manipulate_button_action(&bindings, "active = p");
+    assert_eq!(
+      updated,
+      vec![
+        ("active".to_string(), "2".to_string()),
+        ("go".to_string(), "Nothing".to_string()),
+        ("p".to_string(), "2".to_string()),
+      ]
+    );
+  }
+
   #[test]
   fn spec_discrete_values() {
     let expr =

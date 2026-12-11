@@ -2716,6 +2716,25 @@ fn iso_year(y: i64) -> String {
   }
 }
 
+/// The format `$DateStringFormat` was set to, when it differs from its
+/// default `{"DateTimeShort"}`: `DateString` without an explicit format
+/// then formats with it (`$DateStringFormat = {"Hour", ":", "Minute"}`
+/// makes `DateString[t]` read `"01:02"`).
+fn custom_date_string_format() -> Option<Expr> {
+  let fmt = crate::evaluator::evaluate_expr_to_expr(&Expr::Identifier(
+    "$DateStringFormat".to_string(),
+  ))
+  .ok()?;
+  let is_default = match &fmt {
+    Expr::List(items) => {
+      matches!(items.as_slice(), [Expr::String(s)] if s == "DateTimeShort")
+    }
+    Expr::String(s) => s == "DateTimeShort",
+    _ => return None,
+  };
+  (!is_default).then_some(fmt)
+}
+
 /// DateString[date, format] — format a date as a string
 pub fn date_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // DateString[{elements...}] formats the current date.
@@ -2757,6 +2776,9 @@ pub fn date_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Current date/time
     let abs_time = absolute_time_ast(&[])?;
     let date_list = date_list_ast(&[abs_time])?;
+    if let Some(fmt) = custom_date_string_format() {
+      return date_string_ast(&[date_list, fmt]);
+    }
     if let Some(c) = extract_date_components(&date_list) {
       let (y, m, d, h, min, sec) = normalize_date(&c);
       let dow = day_of_week(y, m, d);
@@ -2888,6 +2910,12 @@ pub fn date_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let (y, m, d, h, min, sec) = normalize_date(&components);
+
+  if args.len() == 1
+    && let Some(fmt) = custom_date_string_format()
+  {
+    return date_string_ast(&[date_expr.clone(), fmt]);
+  }
 
   if args.len() == 1 {
     let dow = day_of_week(y, m, d);

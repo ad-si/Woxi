@@ -66807,9 +66807,16 @@ fn guard_module_setup(
   let Expr::CompoundExpr(items) = &body else {
     return body;
   };
-  let Some((last, pre)) = items.split_last() else {
+  let Some((last, all_pre)) = items.split_last() else {
     return body;
   };
+  // `b = Button[label, action]` only builds a control the body lays out
+  // later (`Row[{b, …}]`). Building it again on every render changes
+  // nothing, so it stays outside the guard, where the body's button
+  // extraction can still move it into the display list. Its label may be
+  // a `Dynamic[…]` without making the rest of the setup dynamic.
+  let (button_builds, pre): (Vec<&Expr>, Vec<&Expr>) =
+    all_pre.iter().partition(|stmt| is_button_assignment(stmt));
   if pre.is_empty()
     || state.iter().any(|(n, _)| n == MODULE_SETUP_KEY)
     || !expr_contains_call(last, &["Dynamic"])
@@ -66848,7 +66855,7 @@ fn guard_module_setup(
       format!("{name} = {}", crate::syntax::expr_to_source_form(init))
     })
     .collect();
-  setup.extend(pre.iter().map(crate::syntax::expr_to_source_form));
+  setup.extend(pre.iter().map(|e| crate::syntax::expr_to_source_form(e)));
   let guard_code = format!(
     "If[{MODULE_SETUP_KEY} =!= {key}, {MODULE_SETUP_KEY} = {key}; {}]",
     setup.join("; ")
@@ -66857,7 +66864,23 @@ fn guard_module_setup(
     return body;
   };
   state.push((MODULE_SETUP_KEY.to_string(), "Null".to_string()));
-  Expr::CompoundExpr(vec![guard, last.clone()])
+  let mut guarded = vec![guard];
+  guarded.extend(button_builds.into_iter().cloned());
+  guarded.push(last.clone());
+  Expr::CompoundExpr(guarded)
+}
+
+/// Whether `stmt` is `var = Button[label, action, …]`.
+fn is_button_assignment(stmt: &Expr) -> bool {
+  matches!(
+    stmt,
+    Expr::FunctionCall { name, args }
+      if name == "Set"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::FunctionCall { name: b, args: bargs }
+          if b == "Button" && bargs.len() >= 2)
+  )
 }
 
 /// Hidden state variable remembering the control values a tail
@@ -77608,7 +77631,11 @@ pub fn apply_manipulate_button_action(
     return Vec::new();
   }
   let names: Vec<&str> = bindings.iter().map(|(n, _)| n.as_str()).collect();
-  let body = format!("{action}; {{{}}}", names.join(", "));
+  // The values are read back under an inert head rather than a `List`: a
+  // list drops every variable holding `Nothing` (a `DynamicModule` local
+  // whose `Button` moved into the display list), and the shorter list would
+  // then no longer line up with the names, losing the whole update.
+  let body = format!("{action}; {BUTTON_ACTION_VALUES}[{}]", names.join(", "));
   let code = manipulate_block_code(&body, bindings);
   // A variable holding a picture has no source to bind in the `Block`, so
   // it is installed as a global while the action runs: the action can read
@@ -77625,20 +77652,29 @@ pub fn apply_manipulate_button_action(
     crate::with_scoped_globals(&frozen, || crate::interpret_to_expr(&code))
   };
   match result {
-    Ok(Expr::List(ref vals)) if vals.len() == names.len() => names
-      .into_iter()
-      .map(str::to_string)
-      .zip(vals)
-      .map(|(name, v)| {
-        // A picture (or list of pictures) has no re-parseable source.
-        let source = crate::freeze_graphic(&name, v)
-          .unwrap_or_else(|| crate::syntax::expr_to_source_form(v));
-        (name, source)
-      })
-      .collect(),
+    Ok(Expr::FunctionCall {
+      ref name,
+      args: ref vals,
+    }) if name == BUTTON_ACTION_VALUES && vals.len() == names.len() => {
+      names
+        .into_iter()
+        .map(str::to_string)
+        .zip(vals)
+        .map(|(name, v)| {
+          // A picture (or list of pictures) has no re-parseable source.
+          let source = crate::freeze_graphic(&name, v)
+            .unwrap_or_else(|| crate::syntax::expr_to_source_form(v));
+          (name, source)
+        })
+        .collect()
+    }
     _ => Vec::new(),
   }
 }
+
+/// Inert head `apply_manipulate_button_action` collects the variables'
+/// values under after the action ran.
+const BUTTON_ACTION_VALUES: &str = "woxiButtonActionValues$$";
 
 /// The outcome of a Manipulate button action run by
 /// `run_manipulate_button_action`.

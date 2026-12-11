@@ -4962,3 +4962,44 @@ mod julian_date_variants {
     assert_eq!(r.warnings, Vec::<String>::new());
   }
 }
+
+mod date_string_format_variable {
+  use super::*;
+
+  #[test]
+  fn default_value() {
+    clear_state();
+    assert_eq!(
+      interpret("{$DateStringFormat, DateString[5]}").unwrap(),
+      "{{DateTimeShort}, Mon 1 Jan 1900 00:00:05}"
+    );
+  }
+
+  // `DateString` without an explicit format formats with the current
+  // `$DateStringFormat`, whatever the date is given as; an explicit format
+  // still wins.
+  #[test]
+  fn custom_format_applies_without_explicit_format() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Block[{$DateStringFormat = {\"Hour\", \":\", \"Minute\", \":\", \"Second\"}}, {\
+         DateString[3725], DateString[3725.4], \
+         DateString[{2020, 1, 2, 3, 4, 5}], \
+         StringLength[DateString[]], DateString[7, \"Year\"]}]"
+      )
+      .unwrap(),
+      "{01:02:05, 01:02:05, 03:04:05, 8, 1900}"
+    );
+  }
+
+  #[test]
+  fn named_format() {
+    clear_state();
+    assert_eq!(
+      interpret("Block[{$DateStringFormat = \"ISODate\"}, DateString[{2021, 3, 4, 5, 6, 7}]]")
+        .unwrap(),
+      "2021-03-04"
+    );
+  }
+}
