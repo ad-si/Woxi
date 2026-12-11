@@ -1630,7 +1630,8 @@ fn dimension_bins(
   // More bins than a machine integer counts leaves the call unevaluated
   // (`BinCounts[{1, 10^20}]`); fewer that cannot fit in memory fail like
   // any other allocation.
-  if !(n < i64::MAX as f64) {
+  // (`n` is never NaN: it went through `max`.)
+  if n >= i64::MAX as f64 {
     return None;
   }
   crate::evaluator::reserve_memory(
