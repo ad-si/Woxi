@@ -31837,6 +31837,32 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains(">long text<"), "got: {svg}");
     }
 
+    /// `Alignment -> {{Left, Center, Left}}` gives the horizontal part as a
+    /// per-column list wrapped in the `{h}` form: the first and last columns
+    /// are left aligned and the middle one centered. Regression: the nested
+    /// list was not unwrapped, so every column fell back to `Center`.
+    #[test]
+    fn plot_label_grid_nested_per_column_alignment() {
+      let svg = export_svg(
+        "Graphics[Circle[], PlotLabel -> Grid[{{\"a\", \"=\", 1}, \
+         {\"long text\", \"=\", 2.5}}, Alignment -> {{Left, Center, Left}}]]",
+      );
+      assert_eq!(
+        svg
+          .matches("text-anchor=\"start\" xml:space=\"preserve\"")
+          .count(),
+        4,
+        "got: {svg}"
+      );
+      assert_eq!(
+        svg
+          .matches("text-anchor=\"middle\" xml:space=\"preserve\"")
+          .count(),
+        2,
+        "got: {svg}"
+      );
+    }
+
     /// The cells of a `Grid` title embedded in a `Plot` keep the size they
     /// were laid out at: the grid sets its `font-size` once on its own root,
     /// which the embedding replaces, so the nested picture carries it over.

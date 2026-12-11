@@ -4989,6 +4989,13 @@ impl ManipulateState {
   /// Stop re-resolving `name`'s range from its source bounds: they could not
   /// be evaluated here, and the range now comes from somewhere else (a
   /// stored widget's own specification).
+  /// Whether the range of the control `name` follows another variable
+  /// (`{{t, 10}, 0, Dynamic[period]}`): it is only meaningful once the
+  /// body has run and is re-resolved on every evaluation.
+  pub fn has_dynamic_bounds(&self, name: &str) -> bool {
+    self.dynamic_bounds.iter().any(|(n, ..)| n == name)
+  }
+
   pub fn drop_dynamic_bounds(&mut self, name: &str) {
     self.dynamic_bounds.retain(|(n, ..)| n != name);
   }
