@@ -30673,7 +30673,9 @@ fn machine_taylor_coeffs(expr: &Expr, var: &str, n: usize) -> Option<Vec<f64>> {
         return None;
       }
       let mut s = machine_taylor_coeffs(exponent, var, n)?;
-      s.iter_mut().for_each(|c| *c *= base.ln());
+      for c in &mut s {
+        *c *= base.ln();
+      }
       exp(&s)
     } else if is_constant_wrt(exponent, var) {
       let b = machine_taylor_coeffs(base, var, n)?;
