@@ -4656,6 +4656,23 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
         _ => expr,
       }
     }
+    // `TraditionalForm[Pane[Text[Style[formula, 18]], size]]` (any
+    // `Pane`/`Panel`/`Framed`/`Text` layout): the form reaches the formula
+    // inside the boxes, which then keep their own size and alignment just as
+    // when the form is written around the formula itself.
+    syntax::Expr::FunctionCall { name, args }
+      if name == "TraditionalForm"
+        && args.len() == 1
+        && is_display_wrapper(&args[0]) =>
+    {
+      match render_grid_if_needed(push_form_to_text(
+        &args[0],
+        "TraditionalForm",
+      )) {
+        graphics @ syntax::Expr::Graphics { .. } => graphics,
+        _ => expr,
+      }
+    }
     // `LabelStyle -> spec` styles the labels: push it onto each one.
     syntax::Expr::FunctionCall { name, args }
       if name == "Labeled"
