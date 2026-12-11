@@ -2597,7 +2597,10 @@ fn evaluate_function_call_ast_inner(
       _ => {}
     }
   }
-  // Check argument count for known built-in functions
+  // The symbol of a definition query is checked before its count.
+  if let Some(result) = arg_count::check_symbol_argument(name, args) {
+    return result;
+  } // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;
   }
@@ -2643,6 +2646,34 @@ fn evaluate_function_call_ast_inner(
     ));
     return Ok(unevaluated(name, args));
   }
+  // The moments of data or a distribution: an atom is neither, and the
+  // order of a vector's moment is a single number or variable.
+  if let (
+    "Moment" | "CentralMoment" | "Cumulant" | "FactorialMoment",
+    [subject, order],
+  ) = (name, args)
+  {
+    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::arg1: The first argument "),
+        subject,
+        " is expected to be a vector, a matrix or a distribution.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+    if matches!(subject, Expr::List(items)
+      if !items.is_empty() && items.iter().all(|i| !matches!(i, Expr::List(_))))
+      && matches!(order, Expr::List(_))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::vectarg2: The second argument "),
+        order,
+        " must be a single number or variable when the first argument is a \
+         vector.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if let Some(region) = non_region_argument(name, args) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::reg: "),
@@ -2672,9 +2703,7 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_argument_kind(name, args) {
     return result;
   }
-  if let Some(result) = arg_count::check_symbol_argument(name, args) {
-    return result;
-  }
+
   if let Some(result) = arg_count::list_function_on_call_form(name, args) {
     return result;
   }
@@ -3106,6 +3135,25 @@ fn evaluate_function_call_ast_inner(
     }
     "BondQ" if args.len() == 2 => {
       return crate::functions::molecule_ast::bond_q_ast(args);
+    }
+    // A subject that is neither a molecule nor a name or SMILES string
+    // of one is mol.
+    "AtomList" | "BondList" | "AtomCount" | "BondCount" | "MoleculeValue"
+      if args.first().is_some_and(|m| {
+        !matches!(m, Expr::String(_))
+          && !matches!(m, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Molecule" | "Entity"))
+          && !matches!(m, Expr::List(items) if name == "MoleculeValue"
+            && items.iter().all(|i| matches!(i, Expr::FunctionCall { name, .. }
+              if matches!(name.as_str(), "Molecule" | "Entity"))))
+      }) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::mol: Argument "),
+        &args[0],
+        " is not a valid molecule.",
+      ));
+      return Ok(unevaluated(name, args));
     }
     "AtomList" => {
       return crate::functions::molecule_ast::atom_list_ast(args);

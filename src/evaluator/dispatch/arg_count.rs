@@ -1595,7 +1595,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "UpperTriangularize" => Some((1, 2)),
     "UpperTriangularMatrixQ" => Some((1, 2)),
     "Upsample" => Some((2, 4)),
-    "UpValues" => Some((1, 1)),
+    "UpValues" | "DownValues" | "OwnValues" | "SubValues" | "NValues"
+    | "DefaultValues" | "FormatValues" | "Messages" => Some((1, 1)),
     "URLParse" => Some((1, 2)),
     "ValueQ" => Some((1, 1)),
     "Values" => Some((1, 2)),
@@ -3082,7 +3083,7 @@ pub fn check_symbol_argument(
       | "DefaultValues"
       | "FormatValues"
       | "Messages"
-  ) || args.len() != 1
+  ) || args.is_empty()
     || matches!(
       &args[0],
       Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)

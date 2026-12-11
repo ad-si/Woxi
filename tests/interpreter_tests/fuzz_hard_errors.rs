@@ -2863,4 +2863,230 @@ mod fuzz_hard_errors {
     check("IntervalUnion[{}]", "{}", &[]);
     check("IntervalIntersection[x]", "x", &[]);
   }
+
+  #[test]
+  fn solve_checks_domain_and_variables_first() {
+    check(
+      "Solve[1, 2, 3]",
+      "Solve[1, 2, 3]",
+      &[
+        "Solve::bdomv: Warning: 3 is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Solve::ivar: 2 is not a valid variable.",
+      ],
+    );
+    check(
+      "Solve[x^2, 2]",
+      "Solve[x^2, 2]",
+      &["Solve::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "Solve[x^2, x, 3]",
+      "Solve[x^2, x, 3]",
+      &[
+        "Solve::bdomv: Warning: 3 is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Solve::ivar: 3 is not a valid variable.",
+      ],
+    );
+  }
+
+  #[test]
+  fn definition_queries_check_symbol_and_sort_option() {
+    check(
+      "DownValues[1, 2, 3]",
+      "DownValues[1, 2, 3]",
+      &[
+        "DownValues::sym: Argument 1 at position 1 is expected to be a symbol or the name of an existing symbol.",
+      ],
+    );
+    check(
+      "DownValues[{1}, Sort -> True]",
+      "DownValues[{1}, Sort -> True]",
+      &[
+        "DownValues::sym: Argument {1} at position 1 is expected to be a symbol or the name of an existing symbol.",
+      ],
+    );
+    check(
+      "DownValues[x, 2]",
+      "DownValues[x, 2]",
+      &[
+        "DownValues::nonopt: Options expected (instead of 2) beyond position 1 in DownValues[x, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "f[1] = 2; DownValues[f, Sort -> True]",
+      "{HoldPattern[f[1]] :> 2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn argument_messages_from_value_sample_two() {
+    check(
+      "ToColor[\"a\", \"b\"]",
+      "ToColor[a, b]",
+      &[
+        "ToColor::tocol: First argument a in ToColor should be a valid color directive.",
+      ],
+    );
+    check(
+      "ToColor[Red, \"b\"]",
+      "ToColor[RGBColor[1, 0, 0], b]",
+      &[
+        "ToColor::colconv: b should be one of RGBColor, Hue, CMYKColor or GrayLevel.",
+      ],
+    );
+    check(
+      "ToColor[Hue[x], RGBColor]",
+      "ToColor[Hue[x], RGBColor]",
+      &[
+        "ToColor::tocol: First argument Hue[x] in ToColor should be a valid color directive.",
+      ],
+    );
+    check(
+      "FromLetterNumber[x]",
+      "FromLetterNumber[x, English]",
+      &[
+        "FromLetterNumber::nlst: The argument x is not an integer or a list of integers.",
+        "FromLetterNumber::nlst: The argument x is not an integer or a list of integers.",
+      ],
+    );
+    check(
+      "FromLetterNumber[{1, a}, \"Greek\"]",
+      "FromLetterNumber[{1, a}, Greek]",
+      &[],
+    );
+    check(
+      "EllipticExp[{1, 2, 3}, -1]",
+      "EllipticExp[{1, 2, 3}, -1]",
+      &[
+        "EllipticExp::ellnp: The argument -1 is not an ordered pair; a list of length 2 is expected.",
+      ],
+    );
+    check("EllipticExp[1, x]", "EllipticExp[1, x]", &[]);
+    check(
+      "BondCount[{{1, 2}, {3}}]",
+      "BondCount[{{1, 2}, {3}}]",
+      &["BondCount::mol: Argument {{1, 2}, {3}} is not a valid molecule."],
+    );
+    check(
+      "MoleculeValue[1, \"x\"]",
+      "MoleculeValue[1, x]",
+      &["MoleculeValue::mol: Argument 1 is not a valid molecule."],
+    );
+    check(
+      "Moment[x, 2]",
+      "Moment[x, 2]",
+      &[
+        "Moment::arg1: The first argument x is expected to be a vector, a matrix or a distribution.",
+      ],
+    );
+    check(
+      "CentralMoment[{1, 2}, {3}]",
+      "CentralMoment[{1, 2}, {3}]",
+      &[
+        "CentralMoment::vectarg2: The second argument {3} must be a single number or variable when the first argument is a vector.",
+      ],
+    );
+    check(
+      "NExpectation[x, y]",
+      "NExpectation[x, y]",
+      &["NExpectation::input: Invalid input."],
+    );
+    check(
+      "NExpectation[x^2, x \\[Distributed] 1]",
+      "NExpectation[x^2, Distributed[x, 1]]",
+      &["NExpectation::input: Invalid input."],
+    );
+    check(
+      "SatisfiabilityInstances[x^2 + 1]",
+      "SatisfiabilityInstances[1 + x^2]",
+      &[
+        "                                    2\nSatisfiabilityInstances::bfun: 1 + x  is not a Boolean-valued pure function.",
+      ],
+    );
+    check("SatisfiabilityInstances[#1 && #2 &]", "{{True, True}}", &[]);
+    check(
+      "SatisfiabilityInstances[Function[{a, b}, a && !b]]",
+      "{{True, False}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn boole_factors_restrict_integrals() {
+    check(
+      "Integrate[x Boole[x > 0] E^(-x^2/2), {x, -Infinity, Infinity}]",
+      "1",
+      &[],
+    );
+    check("Integrate[Boole[1 < x < 2] x, {x, 0, 3}]", "3/2", &[]);
+    check(
+      "Integrate[Boole[y > 0] x, {x, 0, 1}]",
+      "Boole[y > 0]/2",
+      &[],
+    );
+  }
+
+  #[test]
+  fn piecewise_antiderivatives_are_continuous() {
+    check(
+      "Integrate[Piecewise[{{x, x < 1}}, x^2], x]",
+      "Piecewise[{{x^2/2, x <= 1}}, 1/6 + x^3/3]",
+      &[],
+    );
+    check(
+      "Integrate[Piecewise[{{1, 0 < x < 1}}, 0], x]",
+      "Piecewise[{{0, x <= 0}, {x, Inequality[0, Less, x, LessEqual, 1]}}, 1]",
+      &[],
+    );
+    check(
+      "Integrate[Piecewise[{{x, x > 1}, {x^2, x < -1}}, 0], x]",
+      "Piecewise[{{x^3/3, x <= -1}, {-1/3, Inequality[-1, Less, x, LessEqual, 1]}}, -5/6 + x^2/2]",
+      &[],
+    );
+    check(
+      "Integrate[Piecewise[{{x, x < 0 || x > 2}}, 1], x]",
+      "Piecewise[{{x^2/2, x <= 0}, {x, Inequality[0, Less, x, LessEqual, 2]}}, x^2/2]",
+      &[],
+    );
+    check(
+      "Integrate[Piecewise[{{1, x > 1/2}, {2, x > 1/3}}, 3], x]",
+      "Piecewise[{{3*x, x <= 1/3}, {1/3 + 2*x, Inequality[1/3, Less, x, LessEqual, 1/2]}}, 5/6 + x]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn conditioned_and_indicator_expectations() {
+    check(
+      "Expectation[x Boole[x > 0], x \\[Distributed] NormalDistribution[]]",
+      "1/Sqrt[2*Pi]",
+      &[],
+    );
+    check(
+      "Expectation[x \\[Conditioned] x > 1, x \\[Distributed] ExponentialDistribution[1]]",
+      "2",
+      &[],
+    );
+    check(
+      "Expectation[x^2 \\[Conditioned] x > 1, x \\[Distributed] PoissonDistribution[2]]",
+      "(2*(-1 + 3*E^2))/(-3 + E^2)",
+      &[],
+    );
+    check(
+      "Expectation[x y, {x \\[Distributed] NormalDistribution[1, 1], y \\[Distributed] PoissonDistribution[3]}]",
+      "3",
+      &[],
+    );
+    check(
+      "Expectation[Boole[x > 2], x \\[Distributed] BinomialDistribution[5, 1/2]]",
+      "1/2",
+      &[],
+    );
+    check(
+      "Expectation[x \\[Conditioned] x < 1/2, x \\[Distributed] UniformDistribution[]]",
+      "1/4",
+      &[],
+    );
+  }
 }
