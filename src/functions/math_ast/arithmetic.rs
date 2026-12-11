@@ -14115,7 +14115,7 @@ fn direct_real_divide(a: &Expr, b: &Expr) -> Option<Expr> {
     && let Some(y) = expr_to_num(b)
     && y != 0.0
   {
-    return Some(Expr::Real(x / y));
+    return machine_quotient(*x, y);
   }
   let Expr::Real(y) = b else { return None };
   if *y == 0.0 {
@@ -14182,7 +14182,22 @@ fn direct_real_divide(a: &Expr, b: &Expr) -> Option<Expr> {
       }
     }
   };
-  Some(Expr::Real(x / y))
+  machine_quotient(x, *y)
+}
+
+/// `x / y` as a machine real, or None when the quotient leaves the normal
+/// machine range: the reciprocal path in `divide_two` then promotes an
+/// overflow to arbitrary precision and reports an underflow, as
+/// wolframscript does for `Divide[1.*^300, 1.*^-10]`.
+fn machine_quotient(x: f64, y: f64) -> Option<Expr> {
+  let q = x / y;
+  if x.is_finite()
+    && y.is_finite()
+    && (q.is_infinite() || (x != 0.0 && q.abs() < f64::MIN_POSITIVE))
+  {
+    return None;
+  }
+  Some(Expr::Real(q))
 }
 
 /// The 2D box lines for a message numerator: one line for integers and
@@ -14770,6 +14785,23 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
     return times_ast(&[a.clone(), reciprocal]);
   }
 
+  // A subnormal machine divisor (an underflowed `Exp[-725.]`) has a
+  // reciprocal past the machine range. Wolfram divides as
+  // `Times[a, Power[b, -1]]`, so the reciprocal promotes to arbitrary
+  // precision and the product comes back into range: `x/x` is `1.`, not
+  // `Infinity`.
+  if let Expr::Real(y) = b
+    && *y != 0.0
+    && y.is_finite()
+    && (1.0 / y).is_infinite()
+    && !matches!(a, Expr::Real(x) if !x.is_finite())
+  {
+    let reciprocal = power_two(b, &Expr::Integer(-1))?;
+    if matches!(reciprocal, Expr::BigFloat(..)) {
+      return times_ast(&[a.clone(), reciprocal]);
+    }
+  }
+
   // A quotient of machine reals past the machine range multiplies by the
   // reciprocal instead, whose product promotes to arbitrary precision (or,
   // below the range, reports General::munfl).
@@ -14838,7 +14870,16 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
         _ => None,
       };
       if let Some(r) = exact_reciprocal {
-        Ok(Expr::Real(x * r))
+        let q = x * r;
+        // Past the machine range the product with the exact reciprocal
+        // promotes to arbitrary precision (or reports General::munfl).
+        if x.is_finite()
+          && (q.is_infinite() || (x != 0.0 && q.abs() < f64::MIN_POSITIVE))
+        {
+          let reciprocal = power_two(b, &Expr::Integer(-1))?;
+          return times_ast(&[a.clone(), reciprocal]);
+        }
+        Ok(Expr::Real(q))
       } else if matches!(a, Expr::Real(_))
         && !contains_real(b)
         && let Some(r) = real_over_exact_quotient(x, b)

@@ -94470,6 +94470,34 @@ mod show_filled_points_and_stacked_labels {
     assert_eq!(svg.matches("rgb(0,0,255)").count(), 1, "{svg}");
   }
 
+  /// An `AxesLabel` entry that is a `Grid` of rows stacks its rows line by
+  /// line, keeping each cell's style, instead of showing the `Grid` source.
+  #[test]
+  fn axes_label_grid_stacks_rows() {
+    clear_state();
+    let svg = export_svg(
+      "ListPlot[{1, 2, 3}, AxesLabel -> {\"t\", Grid[{{Style[\"upper\", \
+       Red]}, {Style[\"lower\", Blue]}}]}]",
+    );
+    assert!(!svg.contains("Grid("), "{svg}");
+    assert!(
+      svg.contains("<tspan fill=\"rgb(255,0,0)\">upper</tspan>"),
+      "{svg}"
+    );
+    assert!(
+      svg.contains("<tspan fill=\"rgb(0,0,255)\">lower</tspan>"),
+      "{svg}"
+    );
+    // An unstyled grid stacks too, a row's cells set side by side.
+    let svg = export_svg(
+      "ListPlot[{1, 2, 3}, AxesLabel -> {\"t\", Grid[{{\"a\", \"b\"}, \
+       {\"c\", \"d\"}}]}]",
+    );
+    assert!(!svg.contains("Grid("), "{svg}");
+    assert!(svg.contains(">a b</tspan>"), "{svg}");
+    assert!(svg.contains(">c d</tspan>"), "{svg}");
+  }
+
   /// `Frame -> {columns, rows}` of a graphics grid frames the items of
   /// each direction separately: the outer rectangle plus the lines between
   /// rows, between columns, both, or nothing at all.
