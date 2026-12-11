@@ -40718,9 +40718,11 @@ fn traditional_inline_box_content_svg(
     && !args.is_empty()
     && !contains_stacked_traditional_string(content)
   {
+    // The style wrappers around the row (`Style[Row[{…}], Red, 18]`) are
+    // typeset with it, so their color and weight reach every item.
     let boxes =
       crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
-        content,
+        styled.unwrap_or(content),
       );
     // A string item holding inline `\!\(\*FractionBox[…]\)` notation
     // (`Row[{"2 d + ", "\!\(\*FractionBox[…]\)"}]`) is drawn as its boxes,
@@ -60829,8 +60831,9 @@ pub fn button_visibility_key(label: &str, action: &str) -> String {
   format!("\u{1}button:{label}\u{1}{action}")
 }
 
-/// The `(label, side)` pairs of a list-valued `FrameLabel`: `{bottom,
-/// left}`, `{bottom, left, top, right}` or `{{left, right}, {bottom, top}}`.
+/// The `(label, side)` pairs of a list-valued `FrameLabel`: the flat
+/// `{bottom, left, top, right}` form or a prefix of it such as `{bottom,
+/// left}`, or `{{left, right}, {bottom, top}}`.
 /// `None` and blank entries label nothing.
 fn frame_label_edges(spec: &Expr) -> Vec<(Expr, &'static str)> {
   let Expr::List(items) = spec else {
@@ -60843,13 +60846,12 @@ fn frame_label_edges(spec: &Expr) -> Vec<(Expr, &'static str)> {
       (&bt[1], "Top"),
       (&lr[1], "Right"),
     ],
-    [bottom, left] => vec![(bottom, "Bottom"), (left, "Left")],
-    [bottom, left, top, right] => vec![
-      (bottom, "Bottom"),
-      (left, "Left"),
-      (top, "Top"),
-      (right, "Right"),
-    ],
+    // The flat form names the edges in the order bottom, left, top,
+    // right; a shorter list leaves the remaining edges unlabeled.
+    flat if (2..=4).contains(&flat.len()) => flat
+      .iter()
+      .zip(["Bottom", "Left", "Top", "Right"])
+      .collect(),
     _ => Vec::new(),
   };
   pairs
