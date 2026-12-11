@@ -27107,7 +27107,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           if let Expr::Identifier(k) = key {
             match k.as_str() {
               "FontWeight" => {
-                bold = matches!(val, Expr::Identifier(w) if w == "Bold");
+                bold = matches!(val,
+                  Expr::Identifier(w) | Expr::String(w) if w == "Bold");
                 weight_set = true;
               }
               "FontSlant" => {
@@ -52459,7 +52460,7 @@ fn inline_box_svg_where(
   default_size: f64,
   needs_layout: fn(&Expr) -> bool,
 ) -> Option<String> {
-  let (content, size, color, family) = match expr {
+  let (content, size, color, family, bold, italic) = match expr {
     Expr::FunctionCall { name, .. } if is_style_wrapper(name) => {
       let style = extract_cell_style(expr);
       (
@@ -52467,9 +52468,11 @@ fn inline_box_svg_where(
         style.font_size.unwrap_or(default_size),
         style.color,
         style.font_family,
+        style.font_weight == "bold",
+        style.font_style == "italic",
       )
     }
-    other => (other, default_size, None, None),
+    other => (other, default_size, None, None, false, false),
   };
   // The boxes are spelled either as inline `\!\(\*…\)` notation in a
   // string or as a box tree shown through `DisplayForm`/`RawBoxes`
@@ -52491,6 +52494,33 @@ fn inline_box_svg_where(
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
+  // `Style[…, Bold]` / `Style[…, Italic]` reach every glyph of the boxes —
+  // the numerator and denominator of a fraction too — like the text
+  // beside them, so the boxes are laid out (and measured) in that weight
+  // and slant through the one `StyleBox` path that sets them.
+  let mut weights: Vec<Expr> = Vec::new();
+  if bold {
+    weights.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontWeight".to_string())),
+      replacement: Box::new(Expr::String("Bold".to_string())),
+    });
+  }
+  if italic {
+    weights.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontSlant".to_string())),
+      replacement: Box::new(Expr::String("Italic".to_string())),
+    });
+  }
+  let boxes = if weights.is_empty() {
+    boxes
+  } else {
+    let mut args = vec![boxes];
+    args.extend(weights);
+    Expr::FunctionCall {
+      name: "StyleBox".to_string(),
+      args: args.into(),
+    }
+  };
   // `Style[…, FontFamily -> "Times"]` sets the numerator, denominator and
   // scripts in that face too, like the text beside them.
   // Without one, the face the surroundings set (a plot label's) holds.
@@ -58707,21 +58737,16 @@ pub(crate) fn clip_svg_to_pane_box(
   }
   let inner = strip_svg_wrapper(svg);
   let clip_id = format!("paneClip_{width:.0}x{height:.0}");
-  // The alignment still applies along an axis the content fits in: a table
-  // taller than its Pane stays horizontally centered under
-  // `Alignment -> {Center, Top}`, and only the overflowing axis is pinned
-  // to the Pane's origin.
+  // The alignment places the content along both axes, also one it
+  // overflows: a table taller than its Pane stays horizontally centered
+  // under `Alignment -> {Center, Top}`, and a column taller than its Pane
+  // under `Alignment -> {Center, Center}` is centered on it, cut off evenly
+  // at the top and the bottom (a `Top`/`Left` alignment, the default, keeps
+  // its start in view and cuts off its end).
   let align = align.unwrap_or((0.0, 0.0));
-  let x = if natural_w < width {
-    (width - natural_w) * align.0
-  } else {
-    0.0
-  };
-  let y = if natural_h < height {
-    (height - natural_h) * align.1
-  } else {
-    0.0
-  };
+  // (`+ 0.0` turns the `-0.0` of an overflow at a zero alignment into 0.)
+  let x = (width - natural_w) * align.0 + 0.0;
+  let y = (height - natural_h) * align.1 + 0.0;
   let inner = if x == 0.0 && y == 0.0 {
     inner.to_string()
   } else {
