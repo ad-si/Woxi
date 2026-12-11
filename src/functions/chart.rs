@@ -2300,19 +2300,27 @@ fn applied_label(e: &Expr) -> Option<String> {
     {
       (name.clone(), &args[..])
     }
-    // A graphic's `FormatType` is `TraditionalForm`, so a built-in head
-    // is applied in round brackets under its traditional name (`Re(Z)`,
-    // `sin(x)`), with its arguments set as labels so
-    // `Sin[Subscript[k, 1] x]` reads `sin(k₁ x)`.
+    // A graphic's `FormatType` is `TraditionalForm`, so a mathematical
+    // built-in head is applied in round brackets under its traditional
+    // name (`Re(Z)`, `sin(x)`), with its arguments set as labels so
+    // `Sin[Subscript[k, 1] x]` reads `sin(k₁ x)`. A built-in that is no
+    // mathematical function and has no traditional name keeps its square
+    // brackets, as `TraditionalForm` writes it: `PDF[x]`, `Hold[x]`.
     // (Each argument is labeled once: testing them first and labeling
     // them again doubled the work at every level of a nested label.)
     Expr::FunctionCall { name, args } if !args.is_empty() => {
       let parts: Vec<String> =
         args.iter().map(expr_to_label).collect::<Option<Vec<_>>>()?;
-      let head =
-        crate::evaluator::dispatch::complex_and_special::tf_known_func(name)
-          .unwrap_or(name.as_str());
-      return Some(format!("{head}({})", parts.join(", ")));
+      let known =
+        crate::evaluator::dispatch::complex_and_special::tf_known_func(name);
+      let (head, open, close) = match known {
+        Some(head) => (head, "(", ")"),
+        None if crate::functions::predicate_ast::is_numeric_function(name) => {
+          (name.as_str(), "(", ")")
+        }
+        None => (name.as_str(), "[", "]"),
+      };
+      return Some(format!("{head}{open}{}{close}", parts.join(", ")));
     }
     _ => return None,
   };

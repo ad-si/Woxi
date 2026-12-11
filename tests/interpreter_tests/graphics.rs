@@ -24495,6 +24495,36 @@ mod plot3d {
       assert!(!svg.contains(&italic("α")), "{svg}");
     }
 
+    /// A frame label applying a built-in that is no mathematical function
+    /// (`PDF[x]`, `Hold[x]`) keeps its square brackets, as `TraditionalForm`
+    /// writes it, while a user function and a mathematical built-in are
+    /// applied in round brackets. Regression: every built-in head was
+    /// applied in round brackets, so the label read `PDF(x)`.
+    #[test]
+    fn frame_labels_keep_brackets_of_non_mathematical_built_ins() {
+      for (label, shown) in [
+        ("PDF[x]", "PDF[x]"),
+        ("CDF[x]", "CDF[x]"),
+        ("Hold[x]", "Hold[x]"),
+        ("f[x]", "f(x)"),
+        ("Sin[x]", "sin(x)"),
+        ("Re[z]", "Re(z)"),
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{}}, Frame -> True, FrameLabel -> {{None, {label}}}]"
+        ));
+        let line = svg
+          .lines()
+          .find(|l| l.contains("rotate(-90"))
+          .unwrap_or_else(|| panic!("{label}: no left frame label in {svg}"));
+        let text: String = line
+          .split('<')
+          .filter_map(|part| part.split_once('>').map(|(_, t)| t))
+          .collect();
+        assert_eq!(text, shown, "{label}: {line}");
+      }
+    }
+
     /// A subscripted symbol in a label is typeset in `TraditionalForm`
     /// too: single letters are italic, multi-letter symbols stay upright,
     /// whether the label is bare or styled, inside a `Row`, on an axis or
@@ -64650,6 +64680,43 @@ mod manipulate {
         ("m1".to_string(), false),
         ("speed".to_string(), false),
         ("b".to_string(), true),
+      ]
+    );
+  }
+
+  /// A heading row between the controls sets its lone lowercase Greek
+  /// letters in italics like a slider caption does — the subscripted `μ₁`
+  /// of an inline `SubscriptBox` heading as well as a plain `"σ"` — while
+  /// Greek inside a word and Latin text stay upright. Regression: headings
+  /// were left upright.
+  #[test]
+  fn heading_rows_set_lone_greek_letters_in_italics() {
+    let expr = interpret_to_expr(
+      "Manipulate[{m, s}, \"\\!\\(\\*SubscriptBox[\\(μ\\), \\(1\\)]\\)\", \
+       {{m, 1, \"\"}, 0, 2}, \"σ\", {{s, 1, \"\"}, 0, 2}, \"αβ limits\", \
+       {{t, 1, \"\"}, 0, 2}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let headings: Vec<Vec<(String, bool)>> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Heading { label_runs, .. } => Some(
+          label_runs
+            .iter()
+            .map(|r| (r.text.clone(), r.italic))
+            .collect(),
+        ),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      headings,
+      vec![
+        vec![("μ".to_string(), true), ("₁".to_string(), false)],
+        vec![("σ".to_string(), true)],
+        vec![("αβ limits".to_string(), false)],
       ]
     );
   }
