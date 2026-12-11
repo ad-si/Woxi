@@ -12051,14 +12051,15 @@ mod plot3d {
         &plot[4..]
       ));
       assert!(svg.contains("rgb(255,255,0)"), "no yellow mesh in Show");
-      // Any explicit spec replaces the default mesh in the expression form.
+      // Any explicit spec replaces the default mesh in the expression form
+      // (the second line is the surface's rim).
       assert_eq!(
         interpret(
           "Length[Cases[Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> {{0.5}, None}], \
            _Line, Infinity]]"
         )
         .unwrap(),
-        "1"
+        "2"
       );
     }
 
