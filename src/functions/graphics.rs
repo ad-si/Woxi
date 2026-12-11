@@ -61278,41 +61278,104 @@ pub fn symbol_has_definitions(sym: &str) -> bool {
   .is_ok_and(|r| r == "True")
 }
 
-/// Of the saved `definitions` (symbol, definition), the symbols the session
-/// already defines. Decided up front for all of them: a symbol's first saved
-/// rule must not make its second one look like an existing definition.
-pub fn symbols_already_defined(definitions: &[(String, Expr)]) -> Vec<String> {
-  let mut already: Vec<String> = Vec::new();
-  for (sym, _) in definitions {
-    if !already.contains(sym) && symbol_has_definitions(sym) {
-      already.push(sym.clone());
+/// The left-hand side a definition statement (`Set`, `SetDelayed`, …) assigns.
+fn definition_lhs(def: &Expr) -> Option<&Expr> {
+  match def {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Set" | "SetDelayed") && args.len() >= 2 =>
+    {
+      Some(&args[0])
     }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "TagSet" | "TagSetDelayed")
+        && args.len() >= 3 =>
+    {
+      Some(&args[1])
+    }
+    _ => None,
   }
-  already
 }
 
-/// Saved initialization code with the definitions of `skip` symbols left
-/// out: each such `Set`/`SetDelayed` in its `CompoundExpression` or list
-/// becomes `Null`, so everything else still runs in its original order.
-fn without_definitions_of(code: &Expr, skip: &[String]) -> Expr {
+/// Whether the session already holds a down value of `sym` for exactly
+/// the left-hand side `lhs` (`f[x_]`, compared literally, patterns and all).
+fn session_has_down_value_for(sym: &str, lhs: &Expr) -> bool {
+  crate::interpret(&format!(
+    "MemberQ[First /@ DownValues[{sym}], Verbatim[HoldPattern[{}]]]",
+    crate::syntax::expr_to_string(lhs)
+  ))
+  .is_ok_and(|r| r == "True")
+}
+
+/// Of the saved `definitions` (symbol, definition), the ones the session
+/// already makes. Decided up front for all of them: a symbol's first saved
+/// rule must not make its second one look like an existing definition.
+///
+/// A plain down value (`f[x_] := …`) counts as made only when the session
+/// holds a rule for that same left-hand side: the saved copy can carry
+/// further rules of the symbol (`f[x_, op_] := …`) that the author's
+/// session had beside the ones the notebook's cells define, and those
+/// would otherwise be missing. Any other definition (an own value, an
+/// up value, options, …) counts as made once the symbol has definitions.
+pub fn saved_definitions_already_made(
+  definitions: &[(String, Expr)],
+) -> Vec<Expr> {
+  let mut defined: Vec<(String, bool)> = Vec::new();
+  let mut made: Vec<Expr> = Vec::new();
+  for (sym, def) in definitions {
+    let has_definitions =
+      if let Some((_, has)) = defined.iter().find(|(s, _)| s == sym) {
+        *has
+      } else {
+        let has = symbol_has_definitions(sym);
+        defined.push((sym.clone(), has));
+        has
+      };
+    if !has_definitions {
+      continue;
+    }
+    let already = match definition_lhs(def) {
+      Some(lhs @ Expr::FunctionCall { name, .. }) if name == sym => {
+        session_has_down_value_for(sym, lhs)
+      }
+      _ => true,
+    };
+    if already {
+      made.push(def.clone());
+    }
+  }
+  made
+}
+
+/// Whether `def` is one of `defs` (compared by their rendered form).
+pub fn is_among(def: &Expr, defs: &[Expr]) -> bool {
+  let rendered = crate::syntax::expr_to_string(def);
+  defs
+    .iter()
+    .any(|d| crate::syntax::expr_to_string(d) == rendered)
+}
+
+/// Saved initialization code with the definitions in `skip` left out: each
+/// such `Set`/`SetDelayed` in its `CompoundExpression` or list becomes
+/// `Null`, so everything else still runs in its original order.
+fn without_definitions(code: &Expr, skip: &[Expr]) -> Expr {
   match code {
     Expr::CompoundExpr(items) => Expr::CompoundExpr(
       items
         .iter()
-        .map(|item| without_definitions_of(item, skip))
+        .map(|item| without_definitions(item, skip))
         .collect(),
     ),
     Expr::List(items) => Expr::List(
       items
         .iter()
-        .map(|item| without_definitions_of(item, skip))
+        .map(|item| without_definitions(item, skip))
         .collect::<Vec<_>>()
         .into(),
     ),
     _ => {
       let mut found = Vec::new();
       definitions_in(code, &mut found);
-      if found.iter().any(|(sym, _)| skip.contains(sym)) {
+      if found.iter().any(|(_, def)| is_among(def, skip)) {
         Expr::Identifier("Null".to_string())
       } else {
         code.clone()
@@ -61326,7 +61389,8 @@ fn without_definitions_of(code: &Expr, skip: &[String]) -> Expr {
 /// keeping any definition the notebook's own, already evaluated cells made:
 /// those cells are the source the saved copy was taken from, and the copy
 /// can hold a stale or damaged version of it (e.g. a pure-function slot
-/// saved as a string) that would replace the working one.
+/// saved as a string) that would replace the working one. Saved rules for
+/// left-hand sides the cells never define are still added.
 pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
   let Ok(stored) = crate::parse_to_expr(init) else {
     let _ = crate::interpret(init);
@@ -61334,11 +61398,11 @@ pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
   };
   let mut saved = Vec::new();
   definitions_in(&stored, &mut saved);
-  let already = symbols_already_defined(&saved);
+  let already = saved_definitions_already_made(&saved);
   if already.is_empty() {
     let _ = crate::interpret(init);
   } else {
-    let _ = evaluate_expr_to_expr(&without_definitions_of(&stored, &already));
+    let _ = evaluate_expr_to_expr(&without_definitions(&stored, &already));
   }
 }
 

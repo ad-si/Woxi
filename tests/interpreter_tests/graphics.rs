@@ -96695,3 +96695,38 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+mod saved_initialization_session_definitions {
+  use super::*;
+
+  /// A `SaveDefinitions -> True` widget's saved initialization keeps the
+  /// rule a notebook cell already made for the same left-hand side, but
+  /// still adds the saved rules for other left-hand sides of that symbol:
+  /// the author's session can hold an overload (`faceList[s_, o_]`) that
+  /// only the saved copy carries.
+  #[test]
+  fn adds_saved_overloads_of_a_session_symbol() {
+    clear_state();
+    interpret("faceList[s_] := Polygon /@ s").unwrap();
+    woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+      "{faceList[Pattern[s, Blank[]], Pattern[o, Blank[]]] := \
+        {Opacity[o], faceList[s]}, faceList[Pattern[s, Blank[]]] := \
+        \"stale\", offset = 3}",
+    );
+    assert_eq!(
+      interpret("{faceList[{a}], faceList[{a}, 0.5], offset}").unwrap(),
+      "{{Polygon[a]}, {Opacity[0.5], {Polygon[a]}}, 3}"
+    );
+  }
+
+  /// An own value the session already holds is not replaced.
+  #[test]
+  fn keeps_session_own_values() {
+    clear_state();
+    interpret("scale = 2").unwrap();
+    woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+      "{scale = 5, shift = 1}",
+    );
+    assert_eq!(interpret("{scale, shift}").unwrap(), "{2, 1}");
+  }
+}
