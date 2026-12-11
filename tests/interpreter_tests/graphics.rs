@@ -78915,10 +78915,10 @@ fn graphics_layout_nested_in_a_row_fits_its_cell() {
 fn list_fit_plot_draws_data_and_fitted_curve() {
   for model in [
     "",
-    ", \"Quadratic\"",
-    ", \"Exponential\"",
-    ", \"Kernel\"",
-    ", {1, x}",
+    ", PlotFit -> \"Quadratic\"",
+    ", PlotFit -> \"Exponential\"",
+    ", PlotFit -> \"Kernel\"",
+    ", PlotFit -> {1, x}",
   ] {
     let head =
       interpret(&format!("Head[ListFitPlot[{{3, 5, 4, 8, 9, 12}}{model}]]"))
@@ -78929,10 +78929,15 @@ fn list_fit_plot_draws_data_and_fitted_curve() {
   // in addition to the points.
   let svg = export_svg("ListFitPlot[{{1, 2}, {2, 4}, {3, 6}}]");
   assert!(svg.contains("<polyline"), "{svg}");
-  // Unknown models stay unevaluated.
+  // An unknown method falls back to the automatic fit; a model given as an
+  // argument rather than as PlotFit is no option.
   assert_eq!(
-    interpret("ListFitPlot[{1, 2, 3}, \"Bogus\"]").unwrap(),
-    "ListFitPlot[{1, 2, 3}, Bogus]"
+    interpret("Head[ListFitPlot[{1, 2, 3}, PlotFit -> \"Bogus\"]]").unwrap(),
+    "Graphics"
+  );
+  assert_eq!(
+    interpret("ListFitPlot[{1, 2, 3}, \"Quadratic\"]").unwrap(),
+    "ListFitPlot[{1, 2, 3}, Quadratic]"
   );
 }
 

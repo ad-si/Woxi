@@ -7924,6 +7924,10 @@ pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return unevaluated();
     }
   };
+  // A symbol waits silently for a graph.
+  if matches!(&args[0], Expr::Identifier(_)) {
+    return unevaluated();
+  }
   let graph_given = matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Graph")
     || matches!(&args[0], Expr::List(_));
   let Some((vertices, raw_edges)) =

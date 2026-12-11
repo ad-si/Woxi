@@ -559,7 +559,8 @@ pub fn dispatch_datetime_functions(
       {
         return Some(Ok(unevaluated));
       }
-      // Use DateDifference which returns Quantity[n, "Days"]
+      // The days between the dates (DateDifference's Quantity[n, "Days"]),
+      // in either order, rounded to a whole number.
       let result = crate::functions::datetime_ast::date_difference_ast(args);
       if let Ok(Expr::FunctionCall {
         name: ref qname,
@@ -568,9 +569,12 @@ pub fn dispatch_datetime_functions(
         && qname == "Quantity"
         && qargs.len() == 2
       {
-        return Some(Ok(qargs[0].clone()));
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Round",
+          vec![call("Abs", vec![qargs[0].clone()])],
+        )));
       }
-      return Some(result);
+      return Some(Ok(unevaluated("DayCount", args)));
     }
     "UnixTime" if args.is_empty() => {
       use web_time::{SystemTime, UNIX_EPOCH};
