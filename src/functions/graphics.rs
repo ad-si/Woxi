@@ -10545,7 +10545,7 @@ fn text_offset_as_inset_args(args: &[Expr]) -> Vec<Expr> {
 /// larger one, as Wolfram lays out a `Graphics[…, ImageSize -> 300,
 /// ImageMargins -> 8]` in a 316-point-wide box. Negative margins count as
 /// none.
-fn with_image_margins(svg: String, margins: [f64; 4]) -> String {
+pub(crate) fn with_image_margins(svg: String, margins: [f64; 4]) -> String {
   let [left, right, bottom, top] = margins.map(|m| m.max(0.0));
   if left + right + bottom + top <= 0.0 {
     return svg;

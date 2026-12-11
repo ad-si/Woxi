@@ -8624,6 +8624,32 @@ fn style_font_size(directives: &[Expr]) -> Option<f64> {
 /// gives `(0.5, 0.5)`. A lone horizontal keyword (`Alignment -> Center`)
 /// pins the content to the top. `None` when the Pane states no
 /// `Alignment`: its content then keeps its natural canvas.
+/// The `ImageMargins` `[left, right, bottom, top]` of a `Pane[content,
+/// opts…]` with the arguments left once the option is taken out; `None`
+/// when the pane has no margins to draw.
+fn pane_image_margins(args: &[Expr]) -> Option<([f64; 4], Vec<Expr>)> {
+  let mut margins = None;
+  let mut rest = vec![args.first()?.clone()];
+  for arg in &args[1..] {
+    match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(&**pattern, Expr::Identifier(n) if n == "ImageMargins") => {
+        margins = crate::functions::plot::parse_image_padding(replacement);
+      }
+      _ => rest.push(arg.clone()),
+    }
+  }
+  margins
+    .filter(|m| m.iter().any(|v| *v > 0.0))
+    .map(|m| (m, rest))
+}
+
 pub(crate) fn pane_alignment(options: &[Expr]) -> Option<(f64, f64)> {
   let fraction = |e: &Expr| match e {
     Expr::Identifier(n) => match n.as_str() {
@@ -9164,6 +9190,16 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if (name == "Pane" || name == "Deploy") && !args.is_empty() =>
     {
+      // `Pane[content, …, ImageMargins -> m]`: the pane keeps its own box
+      // and sits inside blank margins around it.
+      if name == "Pane"
+        && let Some((margins, rest)) = pane_image_margins(args)
+      {
+        return crate::functions::graphics::with_image_margins(
+          expr_to_svg(&call("Pane", rest)),
+          margins,
+        );
+      }
       // `Pane[content, BaseStyle -> directives]` sets its content in those
       // directives, the way a `Framed` or `Panel` with a `BaseStyle` does.
       // A `Background` among them fills the whole pane box.
