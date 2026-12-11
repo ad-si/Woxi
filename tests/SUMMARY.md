@@ -1537,6 +1537,7 @@
 - [Music](music.md)
 - [Data](data.md)
   - [`ExampleData`](data/ExampleData.md)
+  - [`GraphData`](data/GraphData.md)
   - [`TemporalData`](data/TemporalData.md)
   - [`TimeSeries`](data/TimeSeries.md)
 - [Dates & Time](dates.md)
