@@ -22,6 +22,7 @@ mod factor;
 mod function_expand;
 mod gf_factor;
 mod helpers;
+mod homotopy;
 pub mod horner;
 mod interpolating_polynomial;
 mod linear_programming;
