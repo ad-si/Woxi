@@ -12217,7 +12217,60 @@ fn framed_label_picture(
   (svg, w, h)
 }
 
+/// `expr` with every number-display form (`PaddedForm[Pi/2, {3, 2}]`)
+/// around an exact non-integer number replaced by that number, `None` when
+/// there is none. These forms only format approximate numbers, so an exact
+/// one is set as it is: `π/2` as a stacked fraction. A `Dynamic` holding
+/// such a form reads as its current value.
+fn unwrap_exact_number_forms(expr: &Expr) -> Option<Expr> {
+  fn is_exact_non_integer(e: &Expr) -> bool {
+    !matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      && !crate::functions::math_ast::contains_inexact_real(e)
+      && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      && !crate::syntax::expr_to_string(e).contains('"')
+  }
+  fn walk(e: &Expr, changed: &std::cell::Cell<bool>) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "NumberForm"
+            | "PaddedForm"
+            | "AccountingForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+        ) && !args.is_empty()
+          && is_exact_non_integer(&args[0]) =>
+      {
+        changed.set(true);
+        args[0].clone()
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Dynamic" && !args.is_empty() =>
+      {
+        let inner = std::cell::Cell::new(false);
+        let released = walk(&release_dynamics(e), &inner);
+        if inner.get() {
+          changed.set(true);
+          released
+        } else {
+          e.clone()
+        }
+      }
+      other => crate::syntax::map_children(other, &|c| walk(c, changed)),
+    }
+  }
+  let changed = std::cell::Cell::new(false);
+  let rewritten = walk(expr, &changed);
+  changed.get().then_some(rewritten)
+}
+
 fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
+  if let Some(content) = args.first().and_then(unwrap_exact_number_forms) {
+    let mut rewritten = args.to_vec();
+    rewritten[0] = content;
+    return parse_text(&rewritten, style, prims);
+  }
   // `Text[label, pos, …, BaseStyle -> dirs]` styles the label the way an
   // enclosing `Style[label, dirs]` does; the label's own `Style`s, applied
   // after it, still take precedence.
@@ -71930,16 +71983,46 @@ fn manipulate_value_to_input_form(expr: &Expr) -> String {
 /// unwrapped the same way a scalar bound already is, or it fails to match
 /// `Expr::List` below and the caller's `?` on the resulting `None` drops
 /// the entire control from the panel instead of just widening it.
-/// Which components of the list `e` are exact integers: the ones a control
-/// binds as written (`80`, not `80.`) until it is first dragged. `None` when
-/// `e` is not a list.
+/// Which components of the list `e` are exact numbers: the ones a control
+/// binds as written (`80`, not `80.`; `Pi/2`, not `1.5707963267948966`)
+/// until it is first dragged. A component counts when
+/// [`format_f64_exact`] gives its value back in exact form, so the binding
+/// can restore it. `None` when `e` is not a list.
 pub fn exact_components(e: &Expr) -> Option<Vec<bool>> {
   let (e, _) = manipulate_bound_expr(e);
   match e {
-    Expr::List(l) => {
-      Some(l.iter().map(|c| matches!(c, Expr::Integer(_))).collect())
-    }
+    Expr::List(l) => Some(l.iter().map(is_restorable_exact_number).collect()),
     _ => None,
+  }
+}
+
+/// Whether `c` is an exact number (`3`, `1/3`, `Pi/2`) that
+/// [`format_f64_exact`] reproduces from its machine value.
+fn is_restorable_exact_number(c: &Expr) -> bool {
+  match c {
+    Expr::Integer(_) => true,
+    Expr::Real(_) | Expr::BigFloat(..) | Expr::String(_) => false,
+    _ if crate::functions::math_ast::contains_inexact_real(c) => false,
+    _ => {
+      let Ok(value) = crate::evaluator::evaluate_expr_to_expr(c) else {
+        return false;
+      };
+      let Some(v) = crate::functions::math_ast::try_eval_to_f64(&value) else {
+        return false;
+      };
+      let code = format_f64_exact(v);
+      if code.contains('.') || code.contains('e') {
+        return false;
+      }
+      // The exact form must be the very value written, not a nearby one.
+      crate::syntax::string_to_expr(&code)
+        .ok()
+        .and_then(|e| crate::evaluator::evaluate_expr_to_expr(&e).ok())
+        .is_some_and(|e| {
+          crate::syntax::expr_to_string(&e)
+            == crate::syntax::expr_to_string(&value)
+        })
+    }
   }
 }
 
@@ -77462,14 +77545,15 @@ fn rational_form(v: f64, max_den: i64, tol: f64) -> Option<String> {
 /// InputForm of a vector control's value: the initial list as written while
 /// it is untouched (`{0, 0, 1}`, `{0.5, 80}`), machine reals once a slider
 /// has moved it (`{0.5, 0., 1.}`). `exact` flags the components that are
-/// exact integers; a missing flag reads as inexact.
+/// exact numbers (see [`exact_components`]); a missing flag reads as
+/// inexact.
 pub fn vector_binding_code(values: &[f64], exact: &[bool]) -> String {
   let parts: Vec<String> = values
     .iter()
     .enumerate()
     .map(|(i, &v)| {
       if exact.get(i).copied().unwrap_or(false) {
-        format_f64_input(v)
+        format_f64_exact(v)
       } else {
         format_f64_real(v)
       }

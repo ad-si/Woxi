@@ -2180,6 +2180,34 @@ mod simplify {
     assert_eq!(interpret("Simplify[x == y]").unwrap(), "x == y");
   }
 
+  // Both sides of a polynomial equation are divided by the constant
+  // content all their terms share, numbers and constants like Pi alike.
+  #[test]
+  fn equation_cancels_common_constant_factor() {
+    assert_eq!(interpret("Simplify[2 x == 4 y]").unwrap(), "x == 2*y");
+    assert_eq!(
+      interpret("Simplify[3 x + 6 == 9 y]").unwrap(),
+      "2 + x == 3*y"
+    );
+    assert_eq!(interpret("Simplify[x/2 == y]").unwrap(), "x == 2*y");
+    assert_eq!(interpret("Simplify[2 x^2 == 6]").unwrap(), "x^2 == 3");
+    assert_eq!(interpret("Simplify[Pi x == Pi^2]").unwrap(), "x == Pi");
+    assert_eq!(
+      interpret("FullSimplify[Pi/2 (x - Pi) == -Pi (y - Pi/2)]").unwrap(),
+      "-Pi + x == Pi - 2*y"
+    );
+  }
+
+  // A symbolic factor may vanish, so it is not cancelled.
+  #[test]
+  fn equation_keeps_symbolic_common_factor() {
+    assert_eq!(interpret("Simplify[a x == a y]").unwrap(), "a*x == a*y");
+    assert_eq!(
+      interpret("Simplify[1/(1 + x) == 1/(1 + x^2)]").unwrap(),
+      "(1 + x)^(-1) == (1 + x^2)^(-1)"
+    );
+  }
+
   // Simplify applies FactorSquareFree to polynomial sums, not Factor:
   // square-free polynomials stay expanded even when the fully factored
   // form has fewer leaves (wolframscript-verified; found by the
@@ -14593,6 +14621,23 @@ mod polynomial_remainder {
 
 mod polynomial_lcm {
   use super::*;
+
+  // `Pi` and `E` are generators of their own, so a power of them common
+  // to every argument is part of the gcd.
+  #[test]
+  fn gcd_with_transcendental_constants() {
+    assert_eq!(interpret("PolynomialGCD[Pi x, Pi^2]").unwrap(), "Pi");
+    assert_eq!(interpret("PolynomialGCD[Pi x, Pi]").unwrap(), "Pi");
+    assert_eq!(interpret("PolynomialGCD[E x, E^2]").unwrap(), "E");
+    assert_eq!(
+      interpret("PolynomialGCD[Pi x/2, -Pi^2/2, Pi y]").unwrap(),
+      "Pi/2"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[Pi x^2 - Pi, x + 1]").unwrap(),
+      "1 + x"
+    );
+  }
 
   // Coprime inputs have GCD 1 and an unscaled LCM; rational contents
   // combine (differential fuzzer, seed 20261011; wolframscript-verified).
