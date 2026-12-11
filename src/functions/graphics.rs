@@ -42857,6 +42857,48 @@ fn grid_svg_with_message_policy(
   result
 }
 
+/// A string grid cell under `Style` (or `Text`) wrappers broken between
+/// its words onto further lines when it is wider than a column `width`
+/// ems wide (`em` times `base_size` pixels each), the
+/// way the front end flows text in a fixed-width column: the text is
+/// measured at the size its wrappers set (`ItemStyle -> 19`, a named style
+/// such as `"Subsubsection"`), not at the grid's `base_size`, so a large
+/// heading wraps rather than running past the column's dividers. `None`
+/// when the cell is no such string or already fits.
+fn wrap_styled_text_cell(
+  cell: &Expr,
+  width: f64,
+  em: f64,
+  base_size: f64,
+  in_text_face: bool,
+) -> Option<Expr> {
+  let (inner, layers) = column_item_layers(cell);
+  let Expr::String(text) = inner else {
+    return None;
+  };
+  if layers.is_empty() || text.contains(crate::functions::string_ast::BOX_START)
+  {
+    return None;
+  }
+  let size = styled_item_font_size(&layers, base_size);
+  let text_face = in_text_face || column_item_proportional(&layers);
+  let wrapped = if text_face {
+    let px = |s: &str| {
+      let markup = svg_escape(s);
+      crate::functions::plot_padding::text_width(&markup, size).max(
+        crate::functions::plot_padding::exported_text_extent(&markup, size).1,
+      )
+    };
+    wrap_text_to_measure(text, width * em * base_size, px)
+  } else {
+    // An average character is about half an em wide, an em growing with
+    // the drawn size (as for an unstyled string, at `2 * width` chars).
+    let max_chars = (2.0 * width * base_size / size).round().max(1.0) as usize;
+    wrap_text_to_width(text, max_chars)
+  };
+  (wrapped != *text).then(|| rewrap_column_item(str_expr(&wrapped), &layers))
+}
+
 /// A `Row[{…}]` grid cell (possibly under `Style` wrappers) that is drawn
 /// as a picture — an item of it is two-dimensional, like a matrix — broken
 /// between its items onto further lines when it is wider than `max_w`
@@ -44425,6 +44467,16 @@ fn grid_svg_styled_internal_reporting(
           // An average character is about half an em wide.
           let max_chars = (w * 2.0).round().max(1.0) as usize;
           *cell = Expr::String(wrap_text_to_width(text, max_chars));
+        } else if let Some(w) = span_w
+          && let Some(wrapped) = wrap_styled_text_cell(
+            cell,
+            w,
+            item_em,
+            font_size,
+            text_face_grid || text_face_cells.contains(&(i, j)),
+          )
+        {
+          *cell = wrapped;
         } else if let Some(w) = span_w
           && let Some(wrapped) = wrap_row_cell_to_width(
             &row_cell_in_grid_style(cell, default_style),
@@ -53519,11 +53571,20 @@ fn rewrap_column_item(content: Expr, layers: &[(&str, &[Expr])]) -> Expr {
 /// The point size the wrappers of a `Column` item set its text in (14, the
 /// size of output text, when none sets one); an inner size wins.
 fn column_item_font_size(layers: &[(&str, &[Expr])]) -> f64 {
-  let mut size = 14.0;
+  styled_item_font_size(layers, 14.0)
+}
+
+/// The font size the `Style` wrappers `layers` set on an item whose
+/// surroundings draw text at `base` points: a number, a named size
+/// (`Small`, `Larger`), `FontSize -> n`, or a named style (`"Section"`)
+/// carrying its stylesheet size — the last one written wins.
+fn styled_item_font_size(layers: &[(&str, &[Expr])], base: f64) -> f64 {
+  let mut size = base;
   for (_, directives) in layers {
     for d in style_directives_in_application_order(directives) {
       let next = match d {
         Expr::Identifier(n) => named_font_size(n, size),
+        Expr::String(name) => named_style_appearance(name).map(|(s, _)| s),
         d if is_literal_number(d) => expr_to_f64(d),
         d => option_kv(d)
           .filter(|(k, _)| *k == "FontSize")

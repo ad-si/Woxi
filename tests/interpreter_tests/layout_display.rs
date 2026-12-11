@@ -1211,6 +1211,44 @@ mod layout_display {
     );
   }
 
+  /// Regression: a string cell enlarged by `Style` or `ItemStyle` (a font
+  /// size, or a named style such as `"Subsubsection"`) was never broken in
+  /// a fixed `ItemSize` column, so its text ran past the column's dividers
+  /// into the next cell. It now wraps at the size it is drawn in.
+  #[test]
+  fn grid_item_size_wraps_styled_text_cells_at_their_size() {
+    let lines = |svg: &str| -> Vec<String> {
+      svg
+        .match_indices("<tspan")
+        .map(|(i, _)| {
+          let start = i + svg[i..].find('>').unwrap() + 1;
+          svg[start..start + svg[start..].find('<').unwrap()].to_string()
+        })
+        .collect()
+    };
+    for code in [
+      "Grid[{{\"iteration index\", \"b\"}}, ItemSize -> {8, 1.75}, \
+       Frame -> All, ItemStyle -> 19]",
+      "Grid[{{Style[\"iteration index\", 19], \"b\"}}, ItemSize -> 8]",
+      "Grid[{{Style[\"iteration index\", FontSize -> 19], \"b\"}}, \
+       ItemSize -> 8]",
+      "Text[Grid[{{\"iteration index\", \"b\"}}, ItemSize -> {8, 1.75}, \
+       ItemStyle -> {\"Subsubsection\", Black}]]",
+    ] {
+      let svg = svg_of(code);
+      assert_eq!(lines(&svg), ["iteration", "index"], "{code}: {svg}");
+    }
+    // At the grid's own size the same text fits, styled or not.
+    for code in [
+      "Grid[{{\"iteration index\", \"b\"}}, ItemSize -> 8]",
+      "Grid[{{Style[\"iteration index\", 14], \"b\"}}, ItemSize -> 8]",
+      "Grid[{{Style[\"iteration index\", Italic], \"b\"}}, ItemSize -> 8]",
+    ] {
+      let svg = svg_of(code);
+      assert!(lines(&svg).is_empty(), "{code}: {svg}");
+    }
+  }
+
   /// Regression: a picture (here a nested `Grid`) wider than its fixed
   /// `ItemSize` column was squeezed into the column, so the outer grid was
   /// narrower than its content and the picture's right side was cut off.
