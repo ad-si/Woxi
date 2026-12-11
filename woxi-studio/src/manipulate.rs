@@ -726,12 +726,17 @@ impl ControlState {
           *exact_value =
             (!matches!(expr, Expr::Real(_) | Expr::BigFloat(..))).then_some(v);
           // A machine real assigned to a slider whose spec was all exact
-          // integers (`{c, -2, 2}`) shows Wolfram's slider is continuous:
-          // an integer step could never have produced that value.
+          // integers (`{c, -2, 2}`) shows Wolfram's slider is continuous.
+          // Its step only gives way when the value lies off the step's
+          // grid: a whole-number real (`100.` on `{h, low + 1, 140, 1}`,
+          // as a saved dump records a slider with dynamic bounds) is
+          // still a position that step produces.
           if matches!(expr, Expr::Real(_)) && !*is_real {
             *is_real = true;
             let span = (*max - *min).abs();
-            if span > 0.0 {
+            let k = (v - *min) / *step;
+            let on_grid = *step > 0.0 && (k - k.round()).abs() < 1e-9;
+            if span > 0.0 && !on_grid {
               *step = span / 100.0;
             }
           }
@@ -4772,7 +4777,7 @@ impl ManipulateState {
         let explicitly_tracked = self
           .tracked_symbols
           .as_ref()
-          .is_some_and(|t| t.iter().any(|n| *n == name));
+          .is_some_and(|t| t.contains(&name));
         // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
         // `Manipulate` variable it reads outside its inner `Dynamic`s,
         // hidden `ControlType -> None` state included: a body stepping
@@ -4812,7 +4817,7 @@ impl ManipulateState {
       let tracked = self
         .tracked_symbols
         .as_ref()
-        .is_none_or(|t| t.iter().any(|n| *n == name));
+        .is_none_or(|t| t.contains(&name));
       for ctrl in &mut self.controls {
         if ctrl.name() == name {
           let before = ctrl.current_code();
@@ -8109,6 +8114,32 @@ mod tests {
     let codes: Vec<String> =
       state.controls.iter().map(|c| c.current_code()).collect();
     assert_eq!(codes, vec!["-28.", "13.18", "3"]);
+  }
+
+  /// Regression: a saved whole-number machine real (`b = 100.`, as a dump
+  /// records a slider whose bounds are dynamic) keeps the spec's explicit
+  /// integer step instead of falling back to a hundredth of the range,
+  /// while a real off that grid still makes the slider continuous.
+  #[test]
+  fn saved_whole_real_keeps_explicit_integer_step() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{a, b}, {{a, 20}, 0, b - 1, 1}, {{b, 50}, a + 1, 90, 1}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    let step_of = |c: &ControlState| match c {
+      ControlState::Continuous { step, .. } => *step,
+      _ => panic!("expected a slider"),
+    };
+    state.controls[1].set_current_from_code("50.");
+    assert_eq!(step_of(&state.controls[1]), 1.0);
+    assert_eq!(state.controls[1].current_code(), "50.");
+    state.controls[0].set_current_from_code("20.5");
+    let ControlState::Continuous { min, max, step, .. } = &state.controls[0]
+    else {
+      panic!("expected a slider");
+    };
+    assert!((*step - (*max - *min) / 100.0).abs() < 1e-12, "got {step}");
   }
 
   /// Regression: a narrow exact-integer range such as `{r, 0, 2}` or
