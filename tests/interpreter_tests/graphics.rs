@@ -5315,42 +5315,8 @@ mod graphics {
           svg.contains("xml:space=\"preserve\">1</text>"),
           "{code}: {svg}"
         );
-        for letter in ["a", "b"] {
-          assert!(
-            svg.contains(&format!(
-              "font-style=\"italic\" xml:space=\"preserve\">{letter}</text>"
-            )),
-            "{code}: {svg}"
-          );
-        }
-      }
-    }
-
-    /// A `\(…\)` group of inline box code is read as input, token by
-    /// token: the one-letter symbols of `(x - y)` are math variables set in
-    /// italics, like a lone `\(x\)`, while numbers, operators, a constant
-    /// such as `π` and longer names stay upright.
-    #[test]
-    fn inline_box_group_code_sets_one_letter_symbols_in_italics() {
-      let svg = export_svg(
-        "Graphics[{}, PlotLabel -> \"\\!\\(\\*FractionBox[\\((x - y)\\), \
-         \\(2\\\\\\ \\[Pi]\\\\\\ sin\\)]\\)\"]",
-      );
-      for letter in ["x", "y"] {
-        assert!(
-          svg.contains(&format!(
-            "font-style=\"italic\" xml:space=\"preserve\">{letter}</text>"
-          )),
-          "{svg}"
-        );
-      }
-      for upright in ["(", " - ", ")", "π", "sin"] {
-        assert!(
-          svg.contains(&format!(
-            "stroke=\"none\" xml:space=\"preserve\">{upright}</text>"
-          )),
-          "{upright}: {svg}"
-        );
+        // The radical is drawn as a picture, not a `√` glyph.
+        assert!(!svg.contains("√"), "{code}: {svg}");
       }
     }
 
@@ -42929,10 +42895,17 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(
         r#"Plot[x, {x, 0, 1}, PlotLabel -> StringJoin[ToString[TraditionalForm["\!\(\*SubscriptBox[\(f\), \(x\)]\)"/"\!\(\*SubscriptBox[\(f\), \(y\)]\)"]], " = 1/4"]]"#,
       );
-      assert!(
-        svg.contains("<tspan"),
-        "expected subscript tspans in the label: {svg}"
-      );
+      // The quotient stacks, each subscript set smaller than its base.
+      assert!(svg.contains("<line"), "expected a fraction bar: {svg}");
+      for sub in ["x", "y"] {
+        assert!(
+          svg.contains(&format!(
+            "font-size=\"8.4\" stroke=\"none\" font-style=\"italic\" \
+             xml:space=\"preserve\">{sub}</text>"
+          )),
+          "expected the subscript {sub}: {svg}"
+        );
+      }
       assert!(
         !svg.contains("SubscriptBox") && !svg.contains("\\!"),
         "the box-notation source leaked into the rendered label: {svg}"

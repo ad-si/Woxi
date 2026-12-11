@@ -675,13 +675,12 @@ mod linear_syntax_string_cells {
   }
 
   /// A run of bare spaces in a `\(…\)` group is one gap between tokens:
-  /// `\(4  R\)` reads `4 R` (the number and the symbol `R` as two tokens).
+  /// `\(4  R\)` reads `4 R`.
   #[test]
   fn spaces_in_a_box_group_collapse_to_one() {
     let svg = shown(r#"Grid[{{"\!\(\*FractionBox[\(a\), \(4  R\)]\)"}}]"#);
     let texts = text_runs(&svg);
-    let joined: String = texts.iter().map(|(t, _)| t.as_str()).collect();
-    assert!(joined.contains("4 R"), "{texts:?}");
+    assert!(texts.iter().any(|(t, _)| t == "4 R"), "{texts:?}");
     assert!(!texts.iter().any(|(t, _)| t.contains("  ")), "{texts:?}");
   }
 }

@@ -32229,66 +32229,7 @@ fn parse_box_group(cs: &[char]) -> Expr {
     Some(text) if !text.is_empty() && !text.contains("\\!\\(") => {
       Expr::String(format!("\"{text}\""))
     }
-    _ => {
-      split_group_code_runs(parse_box_to_expr(&collapse_box_group_spaces(cs)))
-    }
-  }
-}
-
-/// A `\(…\)` group is input the front end reads token by token, so a run of
-/// code such as `(x - μ)` is the row `(`, `x`, ` - `, `μ`, `)`: each
-/// one-letter symbol in it is its own token, and is set as a math variable
-/// (in italics) like a lone `\(x\)`. Runs that hold no one-letter symbol
-/// among other material stay whole.
-fn split_group_code_runs(e: Expr) -> Expr {
-  fn tokens(run: &str) -> Option<Vec<Expr>> {
-    let cs: Vec<char> = run.chars().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut has_letter_symbol = false;
-    let mut i = 0;
-    while i < cs.len() {
-      let start = i;
-      if cs[i].is_alphabetic() {
-        while i < cs.len() && cs[i].is_alphanumeric() {
-          i += 1;
-        }
-        has_letter_symbol |= i - start == 1;
-        out.push(cs[start..i].iter().collect());
-        continue;
-      }
-      // Everything up to the next symbol (numbers, operators, brackets,
-      // spaces) stays one upright run, as it was.
-      while i < cs.len() && !cs[i].is_alphabetic() {
-        i += 1;
-      }
-      out.push(cs[start..i].iter().collect());
-    }
-    (has_letter_symbol && out.len() > 1)
-      .then(|| out.into_iter().map(Expr::String).collect())
-  }
-  let is_code_run = |s: &str| !s.starts_with('"') && s.chars().count() > 1;
-  match &e {
-    Expr::String(s) if is_code_run(s) => tokens(s)
-      .map_or(e.clone(), |parts| call1("RowBox", Expr::List(parts.into()))),
-    Expr::FunctionCall { name, args }
-      if name == "RowBox" && args.len() == 1 =>
-    {
-      let Expr::List(items) = &args[0] else {
-        return e;
-      };
-      let mut out = Vec::with_capacity(items.len());
-      for item in items.iter() {
-        match item {
-          Expr::String(s) if is_code_run(s) => match tokens(s) {
-            Some(parts) => out.extend(parts),
-            None => out.push(item.clone()),
-          },
-          _ => out.push(item.clone()),
-        }
-      }
-      call1("RowBox", Expr::List(out.into()))
-    }
-    _ => e,
+    _ => parse_box_to_expr(&collapse_box_group_spaces(cs)),
   }
 }
 
