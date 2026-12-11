@@ -11669,8 +11669,8 @@ pub fn component_measurements_ast(
       return unevaluated(); // non-integer labels are not supported
     }
     *counts.entry(v as i128).or_insert(0) += 1;
-    if width > 0 {
-      let (i, j) = (idx / width, idx % width);
+    if let Some(i) = idx.checked_div(width) {
+      let j = idx % width;
       let sum = coord_sums.entry(v as i128).or_insert((0.0, 0.0));
       sum.0 += j as f64 + 0.5;
       sum.1 += height as f64 - i as f64 - 0.5;
