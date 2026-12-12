@@ -1363,12 +1363,15 @@ fn face_in_front_of(
 /// `ArcTan[1/GoldenRatio]`) tilt against faces they should lie on by a few
 /// hundred-thousandths of the scene, so they cross each other on a hairline
 /// and a depth sort would draw them as a patchwork. Wolfram's depth buffer
-/// cannot tell them apart either and draws the later face on top.
-const NEAR_COPLANAR_TOLERANCE: f64 = 1e-4;
+/// cannot tell them apart either and draws the later face on top. It merges
+/// faces as far as a few ten-thousandths of the scene apart, too: a solid
+/// rotated by `Pi/2 + 0.001` and scaled onto the faces of another one lies
+/// that far off them and still disappears under the later solid.
+const NEAR_COPLANAR_TOLERANCE: f64 = 1e-3;
 
 /// Largest angle (in radians) between two faces that `coplanar` counts as
 /// one plane by `NEAR_COPLANAR_TOLERANCE`.
-const NEAR_COPLANAR_MAX_ANGLE: f64 = 1e-3;
+const NEAR_COPLANAR_MAX_ANGLE: f64 = 2e-3;
 
 /// The distance off each other's plane within which two triangles of the
 /// scene with corners `verts` count as `coplanar`: `NEAR_COPLANAR_TOLERANCE`
