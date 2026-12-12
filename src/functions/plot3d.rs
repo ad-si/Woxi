@@ -19961,8 +19961,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (a 12 × 2 × 7.2 box) at `ImageSize -> {550, 350}`, seen from
   // `ViewPoint -> {2, -10, 2}`, draws the 12 units about 505 px wide, as
   // the outline fit does (sphere framing would span 310).
-  // So does one seen head-on, straight down a coordinate axis, however
-  // close: Wolfram's snapshot of a Demonstration's two spheres falling
+  // So does one seen head-on from a finite point straight down a
+  // coordinate axis, however close: Wolfram's snapshot of a Demonstration's two spheres falling
   // past an unboxed z axis (a 14 × 4 × 51 box) at `ImageSize -> {300, 450}`,
   // seen from `ViewPoint -> Front`, runs the axis over the picture's whole
   // height, as the outline fit does (sphere framing would fit the box's
@@ -19974,7 +19974,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     longest.is_finite()
       && !primitives_extent(&prims).into_iter().any(range_is_flat)
       && longest > COMPACT_BOX_MAX_SIDE_RATIO * shortest
-      && (axis_view_point
+      && ((axis_view_point && !view_point_at_infinity)
         || (view_distance.is_finite() && view_distance >= DISTANT_VIEW_POINT))
   };
   // A pinned box that is much longer than it is thick keeps the outline

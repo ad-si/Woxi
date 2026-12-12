@@ -129,10 +129,22 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+        // The magnitude is the logarithm of the digits themselves, taken
+        // at extra precision and rounded once: the logarithm of their
+        // machine rounding (1/3 read as 0.333…3148) can miss the last bit
+        // (N[1/3, 0] is 0``0.47712125471966244, Log10[3] rounded).
+        let accurate = match &e {
+          Expr::BigFloat(digits, _) => {
+            bigfloat_log10_f64(digits.trim_start_matches('-'))
           }
+          _ => None,
+        };
+        match accurate.or_else(|| {
+          try_eval_to_f64(&e)
+            .filter(|v| *v != 0.0 && v.is_finite())
+            .map(|v| v.abs().log10())
+        }) {
+          Some(log) if log.is_finite() => Expr::BigFloat("0".to_string(), -log),
           _ => e,
         }
       }
@@ -159,6 +171,31 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `Log10` of the positive decimal number `digits` (as a `BigFloat`
+/// carries them), worked out at well beyond machine precision and rounded
+/// to the nearest machine number. `None` for zero or unreadable digits.
+fn bigfloat_log10_f64(digits: &str) -> Option<f64> {
+  use astro_float::RoundingMode;
+  let mantissa =
+    split_compact_digits(digits).map_or(digits, |(mantissa, _)| mantissa);
+  if !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+    return None;
+  }
+  let rm = RoundingMode::ToEven;
+  let bits = nominal_bits(40);
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc);
+  let ten = parse_bigfloat_digits("10", bits, rm, &mut cc);
+  let log = x
+    .ln(bits, rm, &mut cc)
+    .div(&ten.ln(bits, rm, &mut cc), bits, rm);
+  bigfloat_to_string(&log, Some(25), rm, &mut cc)
+    .ok()?
+    .replace("*^", "e")
+    .parse()
+    .ok()
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
