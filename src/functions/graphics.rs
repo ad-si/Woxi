@@ -64987,6 +64987,12 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
   // assigns `var` (a dial bound to a hidden `pt` that updates an angle `d`)
   // is that other variable's control; `var`'s own control is the rest of
   // the layout the function draws.
+  // An evaluated helper hands back its module's locals renamed (`pts$12`).
+  fn is_generated_local(name: &str) -> bool {
+    name.rsplit_once('$').is_some_and(|(base, n)| {
+      !base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    })
+  }
   fn find(expr: &Expr, var: &str, locals: &[String]) -> Option<Vec<Expr>> {
     match expr {
       Expr::FunctionCall { name, args } => {
@@ -64997,7 +65003,8 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
           }) = args.first()
           && dname == "Dynamic"
           && (matches!(dargs.first(), Some(Expr::Identifier(v)) if v == var)
-            || (matches!(dargs.first(), Some(Expr::Identifier(l)) if locals.contains(l))
+            || (matches!(dargs.first(), Some(Expr::Identifier(l))
+              if locals.contains(l) || is_generated_local(l))
               && locator_pane_derived(dargs, var).is_some()))
         {
           return Some(args.to_vec());
