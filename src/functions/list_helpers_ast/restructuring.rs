@@ -2296,7 +2296,31 @@ pub fn append_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
         args: new_args,
       })
     }
+    // A rule is a call of Rule/RuleDelayed like any other.
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+      let (head, mut parts) = rule_call_parts(list);
+      parts.push(elem.clone());
+      crate::evaluator::evaluate_function_call_ast(head, &parts)
+    }
     _ => Ok(call("Append", vec![list.clone(), elem.clone()])),
+  }
+}
+
+/// The head and the two sides of a rule, as the call it stands for.
+fn rule_call_parts(rule: &Expr) -> (&'static str, Vec<Expr>) {
+  match rule {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => ("Rule", vec![(**pattern).clone(), (**replacement).clone()]),
+    Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => (
+      "RuleDelayed",
+      vec![(**pattern).clone(), (**replacement).clone()],
+    ),
+    _ => unreachable!(),
   }
 }
 
@@ -2346,6 +2370,11 @@ pub fn prepend_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
         name: name.clone(),
         args: new_args,
       })
+    }
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+      let (head, mut parts) = rule_call_parts(list);
+      parts.insert(0, elem.clone());
+      crate::evaluator::evaluate_function_call_ast(head, &parts)
     }
     _ => Ok(call("Prepend", vec![list.clone(), elem.clone()])),
   }

@@ -710,3 +710,186 @@ fn contains_any_bound_var(expr: &Expr, vars: &[String]) -> bool {
     _ => false,
   }
 }
+
+/// Whether `Exists`/`ForAll` take `e` as a variable. Numbers (other than
+/// `I`), strings, constants such as `Pi`, lists, rules, relations, logical
+/// connectives and arithmetic compounds are none; a power is one only with
+/// a fractional exponent (`Sqrt[x]`, not `x^2`).
+fn is_quantifier_variable(e: &Expr) -> bool {
+  let e = crate::evaluator::strip_unevaluated_ref(e);
+  match e {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(_, _)
+    | Expr::String(_)
+    | Expr::List(_)
+    | Expr::Rule { .. }
+    | Expr::RuleDelayed { .. }
+    | Expr::Comparison { .. } => return false,
+    Expr::Identifier(s) | Expr::Constant(s) => {
+      return !matches!(
+        s.as_str(),
+        "Pi"
+          | "E"
+          | "Degree"
+          | "GoldenRatio"
+          | "EulerGamma"
+          | "Catalan"
+          | "Glaisher"
+          | "Khinchin"
+      );
+    }
+    _ => {}
+  }
+  if crate::functions::predicate_ast::is_complex_number(e) {
+    return matches!(e, Expr::Identifier(s) if s == "I")
+      || matches!(e, Expr::FunctionCall { name, args }
+        if name == "Complex"
+          && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]));
+  }
+  let exponent = match e {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      Some(&args[1])
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      right,
+      ..
+    } => Some(right.as_ref()),
+    _ => None,
+  };
+  if let Some(exponent) = exponent {
+    return matches!(exponent, Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2)
+      || matches!(exponent, Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(left.as_ref(), Expr::Integer(_))
+        && matches!(right.as_ref(), Expr::Integer(d) if *d != 1));
+  }
+  let head =
+    match crate::functions::predicate_ast::head_ast(std::slice::from_ref(e)) {
+      Ok(Expr::Identifier(ref h)) => h.clone(),
+      _ => return true,
+    };
+  !matches!(
+    head.as_str(),
+    "Plus"
+      | "Times"
+      | "Rational"
+      | "List"
+      | "Rule"
+      | "RuleDelayed"
+      | "Equal"
+      | "Unequal"
+      | "Less"
+      | "LessEqual"
+      | "Greater"
+      | "GreaterEqual"
+      | "Inequality"
+      | "And"
+      | "Or"
+      | "Not"
+      | "Xor"
+      | "Nand"
+      | "Nor"
+      | "Implies"
+      | "Equivalent"
+  )
+}
+
+/// `Exists[vars, expr]` and `ForAll[vars, expr]`: a variable that is none
+/// gives `::ivar`; variables `expr` is free of drop out, and with none left
+/// the quantifier is `expr` itself. A condition (third argument) keeps every
+/// variable it or `expr` mentions. Returns `None` to leave the call as it is.
+pub fn quantifier_ast(name: &str, args: &[Expr]) -> Option<Expr> {
+  if !(2..=3).contains(&args.len()) {
+    return None;
+  }
+  let (vars, listed): (Vec<&Expr>, bool) = match &args[0] {
+    Expr::List(items) => (items.iter().collect(), true),
+    other => (vec![other], false),
+  };
+  if let Some(bad) = vars.iter().find(|v| !is_quantifier_variable(v)) {
+    crate::functions::calculus_ast::emit_invalid_variable(name, bad);
+    return None;
+  }
+  fn contains(hay: &Expr, needle: &Expr) -> bool {
+    crate::evaluator::pattern_matching::expr_equal(hay, needle)
+      || crate::syntax::expr_children(hay)
+        .into_iter()
+        .any(|c| contains(c, needle))
+  }
+  let occurs = |v: &Expr| args[1..].iter().any(|body| contains(body, v));
+  let mut kept: Vec<Expr> = Vec::new();
+  for v in vars {
+    if occurs(v)
+      && !kept
+        .iter()
+        .any(|k| crate::evaluator::pattern_matching::expr_equal(k, v))
+    {
+      kept.push(v.clone());
+    }
+  }
+  if kept.is_empty() {
+    return (args.len() == 2).then(|| args[1].clone());
+  }
+  let new_vars = if listed {
+    Expr::List(kept.into())
+  } else {
+    kept.remove(0)
+  };
+  if crate::evaluator::pattern_matching::expr_equal(&new_vars, &args[0]) {
+    return None;
+  }
+  let mut new_args = vec![new_vars];
+  new_args.extend(args[1..].iter().cloned());
+  Some(Expr::FunctionCall {
+    name: name.to_string(),
+    args: new_args.into(),
+  })
+}
+
+/// Evaluates a held `Exists`/`ForAll`: the body (and condition) evaluate
+/// with the symbol variables blocked, the way wolframscript keeps `x = 5;
+/// Exists[x, x > 0]` about a fresh `x`; then `quantifier_ast` simplifies.
+pub fn evaluate_quantifier(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let vars: Vec<&Expr> = match &args[0] {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  let mut symbols: Vec<&str> = Vec::new();
+  for v in &vars {
+    if let Expr::Identifier(s) = v
+      && !symbols.contains(&s.as_str())
+    {
+      symbols.push(s);
+    }
+  }
+  // Values the variables carry are set aside, as in a Block, but the body
+  // is not evaluated again once they are back.
+  let saved: Vec<_> = symbols
+    .iter()
+    .map(|s| crate::evaluator::symbol_values::take_symbol_values(s))
+    .collect();
+  let evaluated: Result<Vec<Expr>, InterpreterError> = args[1..]
+    .iter()
+    .map(crate::evaluator::evaluate_expr_to_expr)
+    .collect();
+  for values in saved.into_iter().rev() {
+    crate::evaluator::symbol_values::restore_symbol_values(values);
+  }
+  let mut new_args = vec![args[0].clone()];
+  new_args.extend(evaluated?);
+  Ok(
+    quantifier_ast(name, &new_args).unwrap_or(Expr::FunctionCall {
+      name: name.to_string(),
+      args: new_args.into(),
+    }),
+  )
+}

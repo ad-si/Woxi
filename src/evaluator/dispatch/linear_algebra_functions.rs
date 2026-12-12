@@ -2803,6 +2803,28 @@ pub fn dispatch_linear_algebra_functions(
     // i.e. diagonal scale s_i = (ymax_i - ymin_i)/(max_i - min_i) and
     //      translation t_i = ymin_i - min_i * s_i.
     "RescalingTransform" if args.len() == 1 || args.len() == 2 => {
+      // Two boxes of which one is a number or string: each that is no list
+      // of {min, max} pairs is reported.
+      let bounds = |e: &Expr| {
+        matches!(e, Expr::List(items) if !items.is_empty()
+          && items.iter().all(|p| matches!(p, Expr::List(v) if v.len() == 2)))
+      };
+      if args.len() == 2
+        && args.iter().any(|a| {
+          !matches!(a, Expr::List(_) | Expr::Identifier(_))
+            && crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        })
+        && !args.iter().any(|a| matches!(a, Expr::Identifier(_)))
+      {
+        for a in args.iter().filter(|a| !bounds(a)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "RescalingTransform::inpf: ",
+            a,
+            " is not a list of length 2 vectors.",
+          ));
+        }
+        return Some(Ok(unevaluated("RescalingTransform", args)));
+      }
       let Expr::List(src) = &args[0] else {
         return Some(Ok(unevaluated("RescalingTransform", args)));
       };
@@ -4522,6 +4544,17 @@ pub fn dispatch_linear_algebra_functions(
     //   m=2: Sqrt[1/n]                          Cos[Pi (2i-1)(j-1)/(2n)]
     //   m=3: (Sqrt[1/n] if i==1 else 2 Sqrt[1/n]) Cos[Pi (2j-1)(i-1)/(2n)]
     //   m=4: Sqrt[2/n]                          Cos[Pi (2i-1)(2j-1)/(4n)]
+    // The transform type is 1, 2, 3 or 4.
+    "FourierDCTMatrix"
+      if args.len() == 2 && !matches!(&args[1], Expr::Integer(1..=4)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FourierDCTMatrix::fttype: The transform type ",
+        &args[1],
+        " should be 1, 2, 3 or 4.",
+      ));
+      return Some(Ok(unevaluated("FourierDCTMatrix", args)));
+    }
     "FourierDCTMatrix" if args.len() == 1 || args.len() == 2 => {
       let n_opt = expr_to_i128(&args[0]).filter(|n| *n >= 1);
       let m_opt = if args.len() == 2 {
@@ -4586,6 +4619,67 @@ pub fn dispatch_linear_algebra_functions(
       // Non-positive-integer size or transform type outside 1..4: leave the
       // call unevaluated, matching wolframscript (which also emits a message).
       return Some(Ok(unevaluated("FourierDCTMatrix", args)));
+    }
+    // FourierDSTMatrix[n, m]: entry (i, j) is component j of the type-m
+    // discrete sine transform of the i-th unit vector.
+    // The transform type is 1, 2, 3 or 4.
+    "FourierDSTMatrix"
+      if args.len() == 2 && !matches!(&args[1], Expr::Integer(1..=4)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FourierDSTMatrix::fttype: The transform type ",
+        &args[1],
+        " should be 1, 2, 3 or 4.",
+      ));
+      return Some(Ok(unevaluated("FourierDSTMatrix", args)));
+    }
+    "FourierDSTMatrix" if args.len() == 1 || args.len() == 2 => {
+      let n_opt = expr_to_i128(&args[0]).filter(|n| *n >= 1);
+      let m_opt = if args.len() == 2 {
+        expr_to_i128(&args[1]).filter(|m| (1..=4).contains(m))
+      } else {
+        Some(2)
+      };
+      let (Some(n), Some(m)) = (n_opt, m_opt) else {
+        return Some(Ok(unevaluated("FourierDSTMatrix", args)));
+      };
+      use crate::functions::math_ast::make_rational;
+      let sin_pi = |num: i128, den: i128| -> Expr {
+        let angle = times(vec![make_rational(num, den), id_expr("Pi")]);
+        call1("Sin", angle)
+      };
+      let times = |a: Expr, b: Expr| times(vec![a, b]);
+      let mut rows = Vec::with_capacity(n as usize);
+      for i in 1..=n {
+        let mut row = Vec::with_capacity(n as usize);
+        for j in 1..=n {
+          let entry = match m {
+            1 => {
+              times(make_sqrt(make_rational(2, n + 1)), sin_pi(i * j, n + 1))
+            }
+            // (Half-integer phases are doubled over a doubled period.)
+            2 => times(
+              make_sqrt(make_rational(1, n)),
+              sin_pi((2 * i - 1) * j, 2 * n),
+            ),
+            3 if i == n => times(
+              make_sqrt(make_rational(1, n)),
+              Expr::Integer(if j % 2 == 1 { 1 } else { -1 }),
+            ),
+            3 => times(
+              times(Expr::Integer(2), make_sqrt(make_rational(1, n))),
+              sin_pi(i * (2 * j - 1), 2 * n),
+            ),
+            _ => times(
+              make_sqrt(make_rational(2, n)),
+              sin_pi((2 * i - 1) * (2 * j - 1), 4 * n),
+            ),
+          };
+          row.push(entry);
+        }
+        rows.push(Expr::List(row.into()));
+      }
+      return Some(evaluate_expr_to_expr(&Expr::List(rows.into())));
     }
     // FourierMatrix[n] — discrete Fourier transform matrix
     // Entry (j,k) = omega^((j-1)*(k-1)) / sqrt(n), omega = e^(2*pi*i/n)

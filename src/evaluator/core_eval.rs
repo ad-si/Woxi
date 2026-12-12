@@ -3048,6 +3048,35 @@ fn evaluate_expr_to_expr_uncached(
             "DivideBy" => BinaryOperator::Divide,
             _ => unreachable!(),
           };
+          // A rule or a written fraction has a protected head: the new
+          // value is computed, but cannot be stored.
+          let protected_head = match &args[0] {
+            Expr::Rule { .. } => Some("Rule"),
+            Expr::RuleDelayed { .. } => Some("RuleDelayed"),
+            Expr::FunctionCall { name: h, .. }
+              if h == "Rational" || h == "Times" =>
+            {
+              Some("Times")
+            }
+            Expr::BinaryOp {
+              op: BinaryOperator::Divide | BinaryOperator::Times,
+              ..
+            } => Some("Times"),
+            _ => None,
+          };
+          if let Some(head) = protected_head {
+            let current_val = evaluate_expr_to_expr(&args[0])?;
+            let rhs = evaluate_expr_to_expr(&args[1])?;
+            let new_val = evaluate_expr_to_expr(&binop(op, current_val, rhs))?;
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(format!(
+                "Set::write: Tag {head} in "
+              )),
+              crate::syntax::MessagePiece::Expr(&args[0]),
+              crate::syntax::MessagePiece::Text(" is Protected.".to_string()),
+            ]));
+            return Ok(new_val);
+          }
           if !matches!(
             &args[0],
             Expr::Identifier(_)
@@ -3066,6 +3095,14 @@ fn evaluate_expr_to_expr_uncached(
           // read, combined, and assigned back element by element.
           if let Expr::List(_) = &args[0] {
             let current_val = evaluate_expr_to_expr(&args[0])?;
+            // A list of what holds no value is no target.
+            if expr_to_string(&current_val) == expr_to_string(&args[0]) {
+              emit_rvalue(name, &args[0]);
+              return Ok(Expr::FunctionCall {
+                name: name.clone(),
+                args: args.clone(),
+              });
+            }
             let rhs = evaluate_expr_to_expr(&args[1])?;
             let new_val = evaluate_expr_to_expr(&binop(op, current_val, rhs))?;
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
@@ -3240,6 +3277,32 @@ fn evaluate_expr_to_expr_uncached(
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
             return Ok(new_val);
           }
+        }
+        // A rule has a protected head: the extended rule is built, but
+        // cannot be stored.
+        if (name == "AppendTo" || name == "PrependTo")
+          && args.len() == 2
+          && matches!(&args[0], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        {
+          let head = if matches!(&args[0], Expr::Rule { .. }) {
+            "Rule"
+          } else {
+            "RuleDelayed"
+          };
+          let base = if name == "AppendTo" {
+            "Append"
+          } else {
+            "Prepend"
+          };
+          let new_val = evaluate_function_call_ast(base, args)?;
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "Set::write: Tag {head} in "
+            )),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(" is Protected.".to_string()),
+          ]));
+          return Ok(new_val);
         }
         // A target that is neither a symbol nor a Part cannot hold a value.
         if (name == "AppendTo" || name == "PrependTo")
