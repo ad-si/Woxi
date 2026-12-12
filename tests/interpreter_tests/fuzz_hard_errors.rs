@@ -9399,4 +9399,151 @@ mod fuzz_hard_errors {
       &["MusicPlot::music: Expecting a valid music object instead of x."],
     );
   }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_twelve_c() {
+    check(
+      "PossibleZeroQ[1, 2, 3]",
+      "PossibleZeroQ[1, 2, 3]",
+      &[
+        "PossibleZeroQ::nonopt: Options expected (instead of 3) beyond position 1 in PossibleZeroQ[1, 2, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "PossibleZeroQ[1, 2]",
+      "PossibleZeroQ[1, 2]",
+      &[
+        "PossibleZeroQ::nonopt: Options expected (instead of 2) beyond position 1 in PossibleZeroQ[1, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "WheelGraph[{x, 0, 1}]",
+      "WheelGraph[{x, 0, 1}]",
+      &[
+        "WheelGraph::intpm: Positive machine-sized integer expected at position 1 in WheelGraph[{x, 0, 1}].",
+      ],
+    );
+    check("WheelGraph[x]", "WheelGraph[x]", &[]);
+    check(
+      "ComposeSeries[True, 1]",
+      "ComposeSeries[True, 1]",
+      &[
+        "SeriesData::csa: Argument True in ComposeSeries[True, 1] is not a power series.",
+      ],
+    );
+    check(
+      "FindIntegerNullVector[0., 1]",
+      "FindIntegerNullVector[0., 1]",
+      &[
+        "FindIntegerNullVector::vector: Argument 0. at position 1 is not a nonempty vector.",
+        "FindIntegerNullVector::nlist: The first argument 0. of FindIntegerNullVector should be a list of at least two numbers.",
+      ],
+    );
+    check(
+      "TrigFactor[1, 2]",
+      "TrigFactor[1, 2]",
+      &[
+        "TrigFactor::argx: TrigFactor called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "CycleIndexPolynomial[Graph[{1 -> 2}], {1, 2}]",
+      "CycleIndexPolynomial[Graph[<2>, <1>], {1, 2}]",
+      &["CycleIndexPolynomial::grp: Graph[<2>, <1>] is not a valid group."],
+    );
+    check(
+      "ScalingTransform[y, 1, -7]",
+      "ScalingTransform[y, 1, -7]",
+      &["ScalingTransform::inpv: 1 is not a vector."],
+    );
+    check(
+      "Tr[{0.1, 0.2}, -2.5, x]",
+      "Tr[{0.1, 0.2}, -2.5, x]",
+      &[
+        "Tr::innf: Non-negative integer or Infinity expected at position 3 in Tr[{0.1, 0.2}, -2.5, x].",
+      ],
+    );
+    check(
+      "SelectionMove[1, 2]",
+      "SelectionMove[1, 2]",
+      &[
+        "SelectionMove::argt: SelectionMove called with 2 arguments; 3 or 4 arguments are expected.",
+      ],
+    );
+    check(
+      "FindIntegerNullVector[{1}]",
+      "FindIntegerNullVector[{1}]",
+      &[
+        "FindIntegerNullVector::nlist: The first argument {1} of FindIntegerNullVector should be a list of at least two numbers.",
+      ],
+    );
+    check(
+      "FindIntegerNullVector[{}]",
+      "FindIntegerNullVector[{}]",
+      &[
+        "FindIntegerNullVector::vector: Argument {} at position 1 is not a nonempty vector.",
+        "FindIntegerNullVector::nlist: The first argument {} of FindIntegerNullVector should be a list of at least two numbers.",
+      ],
+    );
+    check(
+      "WheelGraph[0]",
+      "WheelGraph[0]",
+      &[
+        "WheelGraph::intpm: Positive machine-sized integer expected at position 1 in WheelGraph[0].",
+      ],
+    );
+    check(
+      "WheelGraph[2.5]",
+      "WheelGraph[2.5]",
+      &[
+        "WheelGraph::intpm: Positive machine-sized integer expected at position 1 in WheelGraph[2.5].",
+      ],
+    );
+    check("WheelGraph[x]", "WheelGraph[x]", &[]);
+    check(
+      "ComposeSeries[x, 1]",
+      "ComposeSeries[x, 1]",
+      &[
+        "SeriesData::csa: Argument x in ComposeSeries[x, 1] is not a power series.",
+      ],
+    );
+    check(
+      "Tr[{1}, 1, -1]",
+      "Tr[{1}, 1, -1]",
+      &[
+        "Tr::innf: Non-negative integer or Infinity expected at position 3 in Tr[{1}, 1, -1].",
+      ],
+    );
+    check("Tr[{{1, 2}, {3, 4}}, List, 1]", "{{1, 2}, {3, 4}}", &[]);
+    check(
+      "PossibleZeroQ[]",
+      "PossibleZeroQ[]",
+      &[
+        "PossibleZeroQ::argx: PossibleZeroQ called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn region_set_operations_keep_symbols() {
+    check("RegionUnion[Sin]", "RegionUnion[Sin]", &[]);
+    check("RegionUnion[Disk[]]", "Disk[{0, 0}]", &[]);
+    check("RegionIntersection[x]", "RegionIntersection[x]", &[]);
+  }
+
+  #[test]
+  fn numeric_array_rejects_unknown_types() {
+    check(
+      "NumericArray[{1}, \"abc\"]",
+      "NumericArray[{1}, abc]",
+      &[
+        "NumericArray::natype: Type abc is not one of the supported array types {Integer8, UnsignedInteger8, Integer16, UnsignedInteger16, Integer32, UnsignedInteger32, Integer64, UnsignedInteger64, Real32, Real64, ComplexReal32, ComplexReal64, Real16, Automatic}.",
+      ],
+    );
+    check(
+      "NumericArray[{1, 2}, \"Real32\"]",
+      "NumericArray[<2>, Real32]",
+      &[],
+    );
+  }
 }

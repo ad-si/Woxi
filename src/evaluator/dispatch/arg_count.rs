@@ -1667,6 +1667,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "WhiteNoiseProcess" => Some((0, 1)),
     "ClockGauge" => Some((1, 2)),
     "CommunityGraphPlot" => Some((1, 2)),
+    "SelectionMove" => Some((3, 4)),
+    "PossibleZeroQ" => Some((1, 1)),
     "ToColor" => Some((2, 2)),
     "MeshRegion" => Some((1, 2)),
     "WeightedData" => Some((1, 2)),
@@ -2395,6 +2397,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "PossibleZeroQ",
   "BarabasiAlbertGraphDistribution",
   "BetweennessCentrality",
   "ClosenessCentrality",
@@ -4093,6 +4096,26 @@ pub fn check_argument_kind(
         if name.starts_with("Music") || name == "Sound"))
       .then(|| args[0].clone())
     }
+    // A symbol may still be a positive integer.
+    "WheelGraph" if args.len() == 1 => {
+      (!matches!(&args[0], Expr::Integer(n) if *n > 0)
+        && !matches!(&args[0], Expr::Identifier(_)))
+      .then(|| args[0].clone())
+    }
+    "ComposeSeries" if args.len() >= 2 => {
+      (!matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "SeriesData"))
+      .then(|| args[0].clone())
+    }
+    // ScalingTransform[s, v, p] scales by s along the vector v.
+    "ScalingTransform" if args.len() == 3 => {
+      (!matches!(&args[1], Expr::List(_))).then(|| args[1].clone())
+    }
+    "Tr" if args.len() == 3 => {
+      (!matches!(&args[2], Expr::Integer(n) if *n >= 0)
+        && !matches!(&args[2], Expr::Identifier(s) if s == "Infinity"))
+      .then(|| args[2].clone())
+    }
     "CoordinateBounds" | "CoordinateBoundingBox" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(_))
@@ -4840,6 +4863,36 @@ pub fn check_argument_kind(
           .to_string(),
       ),
       MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "WheelGraph" => vec![
+      MessagePiece::Text(
+        "WheelGraph::intpm: Positive machine-sized integer expected at \
+         position 1 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "ComposeSeries" => vec![
+      MessagePiece::Text("SeriesData::csa: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(" is not a power series.".to_string()),
+    ],
+    "ScalingTransform" => vec![
+      MessagePiece::Text("ScalingTransform::inpv: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a vector.".to_string()),
+    ],
+    "Tr" => vec![
+      MessagePiece::Text(
+        "Tr::innf: Non-negative integer or Infinity expected at position 3 \
+         in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],
     "CoordinateBounds" | "CoordinateBoundingBox" => vec![

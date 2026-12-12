@@ -946,6 +946,14 @@ pub fn dispatch_evaluation_control(
       let payload = &args[0];
       let dtype: Option<String> = if args.len() == 2 {
         if let Expr::String(s) = &args[1] {
+          if !NUMERIC_ARRAY_TYPES.contains(&s.as_str()) {
+            crate::emit_message(&format!(
+              "NumericArray::natype: Type {s} is not one of the supported \
+               array types {{{}, Automatic}}.",
+              NUMERIC_ARRAY_TYPES.join(", ")
+            ));
+            return Some(Ok(unevaluated("NumericArray", args)));
+          }
           Some(s.clone())
         } else {
           None
@@ -1707,3 +1715,21 @@ fn within_one_edit(a: &[char], b: &[char]) -> bool {
     std::cmp::Ordering::Greater => a[prefix + 1..] == b[prefix..],
   }
 }
+
+/// The element types a `NumericArray` can hold, in the order
+/// `NumericArray::natype` lists them.
+pub(crate) const NUMERIC_ARRAY_TYPES: &[&str] = &[
+  "Integer8",
+  "UnsignedInteger8",
+  "Integer16",
+  "UnsignedInteger16",
+  "Integer32",
+  "UnsignedInteger32",
+  "Integer64",
+  "UnsignedInteger64",
+  "Real32",
+  "Real64",
+  "ComplexReal32",
+  "ComplexReal64",
+  "Real16",
+];

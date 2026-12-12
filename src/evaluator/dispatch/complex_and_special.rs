@@ -20778,12 +20778,12 @@ fn compute_region_set_op(
     ));
     return echo();
   }
-  if args.len() == 1 {
-    return Ok(args[0].clone());
-  }
   // A symbol may stand for any region.
   if args.iter().any(|a| matches!(a, Expr::Identifier(_))) {
     return echo();
+  }
+  if args.len() == 1 {
+    return Ok(args[0].clone());
   }
 
   let dimension = |r: &Expr| -> Option<i128> {

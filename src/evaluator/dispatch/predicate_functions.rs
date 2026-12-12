@@ -1215,14 +1215,7 @@ pub fn dispatch_predicate_functions(
         &pos[..1],
       ));
     }
-    "PossibleZeroQ" => {
-      if args.len() != 1 {
-        crate::emit_message(&format!(
-          "PossibleZeroQ::argx: PossibleZeroQ called with {} arguments; 1 argument is expected.",
-          args.len()
-        ));
-        return Some(Ok(unevaluated("PossibleZeroQ", args)));
-      }
+    "PossibleZeroQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::possible_zero_q_ast(args));
     }
     "OptionQ" if args.len() == 1 => {
