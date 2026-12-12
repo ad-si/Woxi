@@ -118,6 +118,24 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// Log10 of the absolute value of the number written by `digits`, computed
+/// in extended precision and rounded once to a machine number, so it does
+/// not inherit the last-place error of the platform's `log10`. `None` for
+/// zero or digits that do not parse.
+fn abs_log10_of_digits(digits: &str) -> Option<f64> {
+  use astro_float::{BigFloat, RoundingMode};
+  let rm = RoundingMode::ToEven;
+  let bits = 192;
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if x.is_zero() || x.is_nan() || x.is_inf() {
+    return None;
+  }
+  let ln10 = BigFloat::from_u8(10, bits).ln(bits, rm, &mut cc);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln10, bits, rm);
+  bigfloat_to_f64_approx(&log10).filter(|v| v.is_finite())
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -129,8 +147,13 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
+        let log10 = match &e {
+          Expr::BigFloat(digits, _) => abs_log10_of_digits(digits),
+          _ => None,
+        };
+        match (log10, try_eval_to_f64(&e)) {
+          (Some(l), _) => Expr::BigFloat("0".to_string(), -l),
+          (None, Some(v)) if v != 0.0 && v.is_finite() => {
             Expr::BigFloat("0".to_string(), -v.abs().log10())
           }
           _ => e,

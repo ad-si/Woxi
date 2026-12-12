@@ -11413,7 +11413,7 @@ fn layout_holds_grid(expr: &Expr) -> bool {
   // A `MatrixForm`/`TableForm` (possibly under a number format, as in
   // `NumberForm[MatrixForm[v], {3, 2}]`) is a grid picture as well.
   fn has_grid(e: &Expr) -> bool {
-    if crate::evaluator::is_table_form_layout(e) {
+    if crate::evaluator::is_table_form_layout(e) || is_framed_layout(e) {
       return true;
     }
     match e {
@@ -11428,7 +11428,11 @@ fn layout_holds_grid(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } if is_style_wrapper(name) => {
       args.first().is_some_and(layout_holds_grid)
     }
-    _ if crate::evaluator::is_table_form_layout(expr) => true,
+    _ if crate::evaluator::is_table_form_layout(expr)
+      || is_framed_layout(expr) =>
+    {
+      true
+    }
     Expr::FunctionCall { name, args }
       if name == "Row" || name == "Column" || name == "TableForm" =>
     {
@@ -11436,6 +11440,17 @@ fn layout_holds_grid(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether `e` is a `Column`/`Row` that draws a frame (`Frame -> True` or
+/// `Frame -> All`): its ruled box is a picture, not a line of text.
+fn is_framed_layout(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+  if (name == "Column" || name == "Row")
+    && args.iter().skip(1).filter_map(option_kv).any(|(k, v)| {
+      k == "Frame"
+        && matches!(v, Expr::Identifier(f) if f == "True" || f == "All")
+    }))
 }
 
 /// A graphics label's `body` set in the face the label is drawn in: the
@@ -12486,7 +12501,10 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     && layout_holds_grid(&colored_body)
     && let Some((svg, w, h)) =
       layout_grid_picture(&in_label_face(&colored_body, &local_style))
-    && let Some((x, y, scaled)) = args.get(1).and_then(expr_to_anchor)
+    && let Some((x, y, scaled)) = match args.get(1) {
+      Some(pos) => expr_to_anchor(pos),
+      None => Some((0.0, 0.0, false)),
+    }
   {
     let (svg, w, h) = align_inset_picture(svg, w, h, offset);
     prims.push(Primitive::InsetGraphic {
@@ -13105,6 +13123,13 @@ pub(crate) fn column_alignment_char(content: &Expr) -> Option<char> {
   if name != "Column" {
     return None;
   }
+  column_args_alignment_char(args)
+}
+
+/// The character the lines of `Column[args]` align on: its `Alignment`
+/// option (or positional alignment) when that is a one-character string
+/// such as `"="` (or a list starting with one).
+fn column_args_alignment_char(args: &[Expr]) -> Option<char> {
   fn of(spec: &Expr) -> Option<char> {
     match spec {
       Expr::String(s) => {
@@ -13116,7 +13141,6 @@ pub(crate) fn column_alignment_char(content: &Expr) -> Option<char> {
       _ => None,
     }
   }
-  let args: &[Expr] = args;
   let rest = args.get(1..).unwrap_or(&[]);
   let option = rest.iter().find_map(|a| match a {
     Expr::Rule {
@@ -37774,7 +37798,7 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       if name != head {
         return None;
       }
-      prims.push(Expr::List(Default::default()));
+      prims.push(Expr::List(crate::ExprList::default()));
       continue;
     }
     if name != head || wraps_rendered_graphic(&gargs[0]) {
@@ -41700,6 +41724,31 @@ fn split_decimal_str(s: &str, ch: char) -> (f64, f64) {
 /// cell, or `None` when the cell doesn't render as a plain number (e.g. a
 /// fraction or scientific-notation form containing SVG markup), in which case
 /// the caller falls back to centering.
+/// The text a `Row[{parts…}]` of strings and plainly typeset values shows,
+/// as one string; `None` for any other row (a separator, options, or a part
+/// set with styling or 2D layout).
+fn plain_text_row(cell: &Expr) -> Option<String> {
+  let Expr::FunctionCall { name, args } = cell else {
+    return None;
+  };
+  let [Expr::List(parts)] = args.as_slice() else {
+    return None;
+  };
+  if name != "Row" {
+    return None;
+  }
+  parts
+    .iter()
+    .map(|part| match part {
+      Expr::String(s) => Some(s.clone()),
+      other => {
+        let markup = expr_to_svg_markup(other);
+        (!markup.contains(['<', '&'])).then_some(markup)
+      }
+    })
+    .collect()
+}
+
 fn decimal_split_width(cell: &Expr, ch: char) -> Option<(f64, f64)> {
   // A `Style[number, color…]` wrapper colors the number without changing
   // where its decimal point is. (Any other directive may change the glyph
@@ -44429,6 +44478,18 @@ fn grid_svg_styled_internal_reporting(
       }
     }
   }
+  // A `Row` of plain text (`Row[{"total = ", NumberForm[x, 2], " L"}]`) in
+  // a column aligned on a character reads as the one string it shows, so its
+  // character lines up with those of the column's other cells.
+  for row in &mut rows {
+    for (j, cell) in row.iter_mut().enumerate() {
+      if col_alignments.get(j).copied().unwrap_or(alignment_h) == "decimal"
+        && let Some(text) = plain_text_row(cell)
+      {
+        *cell = Expr::String(text);
+      }
+    }
+  }
   // The horizontal alignment of cell `(i, j)`, as a `Column` alignment:
   // the lines a fixed-width column breaks a `Row` cell into line up the way
   // the cell itself is aligned, as those of a wrapped string do.
@@ -44574,15 +44635,19 @@ fn grid_svg_styled_internal_reporting(
         return None;
       }
       let (mut max_int, mut max_frac) = (0.0_f64, 0.0_f64);
+      let mut any_split = false;
       for row in &rows {
         if let Some(cell) = row.get(j)
           && let Some((iw, fw)) = decimal_split_width(cell, col_char(j))
         {
+          any_split = true;
           max_int = max_int.max(iw);
           max_frac = max_frac.max(fw);
         }
       }
-      Some((max_int, max_frac))
+      // A column none of whose cells reads as plain text keeps the width
+      // its cells measure, rather than collapsing to its padding.
+      any_split.then_some((max_int, max_frac))
     })
     .collect();
   for (j, dims) in col_decimal_dims.iter().enumerate() {
@@ -52106,6 +52171,30 @@ pub(crate) fn style_pushed_into_layout(
   let Expr::List(items) = &args[0] else {
     return None;
   };
+  // A `Column` laid out as a one-column `Grid` (dividers, row backgrounds,
+  // lines aligned on a character) takes the directives as the grid's
+  // `BaseStyle`, beneath any `BaseStyle` of its own, so the grid still sees
+  // what its items show.
+  if name == "Column"
+    && let Some(mut grid_args) = column_as_grid_args(args)
+  {
+    let mut base: Vec<Expr> = directives.to_vec();
+    grid_args.retain(|a| match option_kv(a) {
+      Some(("BaseStyle", v)) => {
+        match v {
+          Expr::List(own) => base.extend(own.iter().cloned()),
+          own => base.push(own.clone()),
+        }
+        false
+      }
+      _ => true,
+    });
+    grid_args.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("BaseStyle".to_string())),
+      replacement: Box::new(Expr::List(base.into())),
+    });
+    return Some(call("Grid", grid_args));
+  }
   // A picture takes no text style: wrapping it would only hide it from the
   // row/column renderer, which recognizes a graphic by its own head and
   // would fall back to the `-Graphics-` placeholder text.
@@ -53515,7 +53604,7 @@ fn column_item_style_pushed_args(args: &[Expr]) -> Option<Vec<Expr>> {
 /// options, the row backgrounds as the `Grid`'s vertical background spec) so
 /// the one grid renderer draws the dividers and row fills at their
 /// positions. Other columns keep their own layout.
-fn column_as_grid_args(args: &[Expr]) -> Option<Vec<Expr>> {
+pub(crate) fn column_as_grid_args(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = args.first()? else {
     return None;
   };
@@ -53523,7 +53612,12 @@ fn column_as_grid_args(args: &[Expr]) -> Option<Vec<Expr>> {
   let needs_grid = |(k, v): (&str, &Expr)| {
     k == "Dividers" || (k == "Background" && matches!(v, Expr::List(_)))
   };
-  if items.is_empty() || !rest.iter().filter_map(option_kv).any(needs_grid) {
+  // Lines aligned on a character (`Alignment -> "="`) line up their
+  // characters the way a `Grid` column does.
+  if items.is_empty()
+    || !(rest.iter().filter_map(option_kv).any(needs_grid)
+      || column_args_alignment_char(args).is_some())
+  {
     return None;
   }
   let rule = |key: &str, value: Expr| Expr::Rule {
