@@ -542,10 +542,12 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(n) => Some(*n as f64),
     _ => None,
   };
-  if z_val.is_none() {
-    return Ok(unevaluated("HypergeometricPFQ", args));
-  }
-  let z_val = z_val.unwrap();
+  let Some(z_val) = z_val else {
+    return Ok(
+      hypergeometric_pfq_complex_numeric(&a_list, &b_list, z)
+        .unwrap_or_else(|| unevaluated("HypergeometricPFQ", args)),
+    );
+  };
 
   let a_vals: Option<Vec<f64>> = a_list
     .iter()
@@ -613,7 +615,98 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(result));
   }
 
+  // Complex machine-precision evaluation: every parameter and z reduce to
+  // a complex number and at least one of them is inexact. Only where the
+  // series converges — everywhere for p ≤ q, inside the unit disk for
+  // p = q + 1.
+  if let Some(v) = hypergeometric_pfq_complex_numeric(&a_list, &b_list, z) {
+    return Ok(v);
+  }
+
   Ok(unevaluated("HypergeometricPFQ", args))
+}
+
+/// Inexact complex `pFq` for numeric (possibly complex) parameters, or
+/// `None` when an argument is not numeric, all of them are exact, or the
+/// series does not converge at `z`.
+fn hypergeometric_pfq_complex_numeric(
+  a_list: &[Expr],
+  b_list: &[Expr],
+  z: &Expr,
+) -> Option<Expr> {
+  let all = || a_list.iter().chain(b_list.iter()).chain(std::iter::once(z));
+  if !all().any(crate::syntax::contains_inexact) {
+    return None;
+  }
+  let a: Vec<(f64, f64)> = a_list
+    .iter()
+    .map(try_extract_complex_float)
+    .collect::<Option<_>>()?;
+  let b: Vec<(f64, f64)> = b_list
+    .iter()
+    .map(try_extract_complex_float)
+    .collect::<Option<_>>()?;
+  let zc = try_extract_complex_float(z)?;
+  let z_abs = zc.0.hypot(zc.1);
+  if a.len() > b.len() + 1 || (a.len() == b.len() + 1 && z_abs >= 1.0) {
+    return None;
+  }
+  // A lower parameter at a non-positive integer is a pole of the series.
+  if b
+    .iter()
+    .any(|&(re, im)| im == 0.0 && re <= 0.0 && re.fract() == 0.0)
+  {
+    return None;
+  }
+  let (re, im) = hypergeometric_pfq_complex(&a, &b, zc);
+  if !re.is_finite() || !im.is_finite() {
+    return None;
+  }
+  Some(build_complex_float_expr(re, im))
+}
+
+/// The `pFq(a; b; z)` series in double-precision complex arithmetic, with
+/// the extended-precision fallback when its terms cancel.
+pub(crate) fn hypergeometric_pfq_complex(
+  a: &[(f64, f64)],
+  b: &[(f64, f64)],
+  z: (f64, f64),
+) -> (f64, f64) {
+  let cmul = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
+    (ar * br - ai * bi, ar * bi + ai * br)
+  };
+  let cdiv = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
+    let d = br * br + bi * bi;
+    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
+  };
+  let cabs = |(r, i): (f64, f64)| r.hypot(i);
+  if let Some(v) =
+    super::hypergeometric_bigfloat::pfq_complex_f64_if_cancelling(a, b, z)
+  {
+    return v;
+  }
+  let mut sum = (1.0, 0.0);
+  let mut term = (1.0, 0.0);
+  for n in 0..10_000 {
+    let nf = n as f64;
+    let mut num = z;
+    for &(ar, ai) in a {
+      num = cmul(num, (ar + nf, ai));
+    }
+    let mut den = (nf + 1.0, 0.0);
+    for &(br, bi) in b {
+      den = cmul(den, (br + nf, bi));
+    }
+    term = cmul(term, cdiv(num, den));
+    sum = (sum.0 + term.0, sum.1 + term.1);
+    if cabs(term) <= 1e-17 * cabs(sum) || cabs(term) == 0.0 {
+      break;
+    }
+    if !sum.0.is_finite() || !sum.1.is_finite() {
+      break;
+    }
+  }
+  sum
 }
 
 /// pFq(a; b; z) with p = q + 1 for real z < -1 (where it is real): 2F1 by
@@ -1861,33 +1954,7 @@ pub(crate) fn hypergeometric_1f1_complex(
   b: (f64, f64),
   z: (f64, f64),
 ) -> (f64, f64) {
-  let cmul = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    (ar * br - ai * bi, ar * bi + ai * br)
-  };
-  let cdiv = |(ar, ai): (f64, f64), (br, bi): (f64, f64)| {
-    let d = br * br + bi * bi;
-    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
-  };
-  let cabs = |(r, i): (f64, f64)| (r * r + i * i).sqrt();
-  if let Some(v) =
-    super::hypergeometric_bigfloat::pfq_complex_f64_if_cancelling(&[a], &[b], z)
-  {
-    return v;
-  }
-
-  let mut sum = (1.0, 0.0);
-  let mut term = (1.0, 0.0);
-  for n in 0..1000 {
-    let nf = n as f64;
-    let num = cmul((a.0 + nf, a.1), z);
-    let den = ((b.0 + nf) * (nf + 1.0), (b.1) * (nf + 1.0));
-    term = cmul(term, cdiv(num, den));
-    sum = (sum.0 + term.0, sum.1 + term.1);
-    if cabs(term) < 1e-16 * cabs(sum).max(1e-300) {
-      break;
-    }
-  }
-  sum
+  hypergeometric_pfq_complex(&[a], &[b], z)
 }
 
 /// HypergeometricU[a, b, z] - confluent hypergeometric function of the second kind

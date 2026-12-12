@@ -2259,6 +2259,27 @@ mod function_interpolation {
     assert_eq!(result, "True");
   }
 
+  // A complex-valued expression interpolates its real and imaginary parts,
+  // including a sample grid whose first value is real (Exp[I 0] = 1).
+  #[test]
+  fn complex_valued_expression() {
+    let result = interpret(
+      "Abs[FunctionInterpolation[Exp[I x], {x, 0, 3}][1.2] - Exp[1.2 I]] < 0.001",
+    )
+    .unwrap();
+    assert_eq!(result, "True");
+  }
+
+  #[test]
+  fn complex_valued_hypergeometric() {
+    let result = interpret(
+      "f = FunctionInterpolation[HypergeometricPFQ[{1}, {7/2 + I, 4 + I}, -z^2/4], {z, -2 Pi, 2 Pi}]; \
+       Abs[f[1.5] - HypergeometricPFQ[{1}, {7/2 + I, 4 + I}, -1.5^2/4]] < 0.001",
+    )
+    .unwrap();
+    assert_eq!(result, "True");
+  }
+
   // FunctionInterpolation is not HoldAll in Wolfram (unlike Plot3D): its
   // attributes are just {Protected, ReadProtected}.
   #[test]
@@ -2266,6 +2287,78 @@ mod function_interpolation {
     assert_eq!(
       interpret("Attributes[FunctionInterpolation]").unwrap(),
       "{Protected, ReadProtected}"
+    );
+  }
+}
+
+mod hypergeometric_pfq_complex {
+  use super::*;
+
+  fn close(expr: &str, re: f64, im: f64) {
+    let check = format!("Abs[({expr}) - ({re} + {im} I)] < 10^-12");
+    assert_eq!(interpret(&check).unwrap(), "True", "{expr}");
+    assert_eq!(interpret(&format!("Head[{expr}]")).unwrap(), "Complex");
+  }
+
+  // Complex lower parameters with an inexact argument evaluate the series
+  // in machine complex arithmetic.
+  #[test]
+  fn complex_lower_parameters() {
+    close(
+      "HypergeometricPFQ[{1}, {3.5 + I, 4}, -0.5]",
+      0.9676273838760051,
+      0.009085668417105173,
+    );
+    close(
+      "HypergeometricPFQ[{1}, {7/2 + I, 4 + I}, -0.5]",
+      0.9715585678882284,
+      0.016086039367052333,
+    );
+  }
+
+  // A complex inexact argument with exact real parameters.
+  #[test]
+  fn complex_argument() {
+    close(
+      "HypergeometricPFQ[{1}, {3/2, 2}, -0.5 I]",
+      0.9888977057628652,
+      -0.16626997486885095,
+    );
+  }
+
+  // p = q + 1 inside the unit disk agrees with Hypergeometric2F1.
+  #[test]
+  fn agrees_with_2f1() {
+    assert_eq!(
+      interpret(
+        "Abs[HypergeometricPFQ[{1, 2}, {3 + I}, 0.5 + 0.2 I] - \
+         Hypergeometric2F1[1, 2, 3 + I, 0.5 + 0.2 I]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Exact complex input stays symbolic.
+  #[test]
+  fn exact_stays_unevaluated() {
+    assert_eq!(
+      interpret("HypergeometricPFQ[{1}, {3/2, 2}, -I/2]").unwrap(),
+      "HypergeometricPFQ[{1}, {3/2, 2}, -1/2*I]"
+    );
+  }
+
+  // The closed form of the Cos Taylor remainder at a complex number of
+  // terms: at a real integer n it matches the partial sum.
+  #[test]
+  fn cos_remainder_partial_sum() {
+    assert_eq!(
+      interpret(
+        "c[n_, z_] := Cos[z] + (z^2 (-z^2)^n HypergeometricPFQ[{1}, {3/2 + n, 2 + n}, -z^2/4])/Gamma[3 + 2 n]; \
+         {Abs[c[2., 1.3] - (1 - 1.3^2/2 + 1.3^4/24)] < 10^-12, Head[c[2. + I, 1.3]]}"
+      )
+      .unwrap(),
+      "{True, Complex}"
     );
   }
 }

@@ -15064,7 +15064,7 @@ fn function_interpolation_ast(args: &[Expr]) -> Expr {
       if let (Some(xmin), Some(xmax)) = (xmin, xmax) {
         let n_points = 65;
         let dx = (xmax - xmin) / (n_points - 1) as f64;
-        let mut data_points = Vec::with_capacity(n_points);
+        let mut samples: Vec<(f64, (f64, f64))> = Vec::with_capacity(n_points);
         let body = &args[0];
 
         for i in 0..n_points {
@@ -15087,19 +15087,38 @@ fn function_interpolation_ast(args: &[Expr]) -> Expr {
             ],
           );
           if let Ok(y_expr) = crate::evaluator::evaluate_expr_to_expr(&sample) {
+            // A complex-valued expression samples to complex values.
             let y_val = match &y_expr {
-              Expr::Integer(n) => Some(*n as f64),
-              Expr::Real(f) => Some(*f),
-              _ => None,
+              Expr::Integer(n) => Some((*n as f64, 0.0)),
+              Expr::Real(f) => Some((*f, 0.0)),
+              _ => {
+                crate::functions::math_ast::try_extract_complex_float(&y_expr)
+              }
             };
             if let Some(y) = y_val {
-              data_points.push(Expr::List(
-                vec![Expr::Real(x_val), Expr::Real(y)].into(),
-              ));
+              samples.push((x_val, y));
             }
           }
         }
 
+        // Once any sample is complex, every value is stored in complex
+        // form (`re + im*I`, real ones included), which is what marks the
+        // interpolant as complex-valued for evaluation.
+        let complex = samples.iter().any(|(_, (_, im))| *im != 0.0);
+        let data_points: Vec<Expr> = samples
+          .into_iter()
+          .map(|(x, (re, im))| {
+            let y = if complex {
+              plus(vec![
+                Expr::Real(re),
+                times(vec![Expr::Real(im), Expr::Identifier("I".into())]),
+              ])
+            } else {
+              Expr::Real(re)
+            };
+            Expr::List(vec![Expr::Real(x), y].into())
+          })
+          .collect();
         if data_points.len() >= 2 {
           let domain = Expr::List(
             vec![Expr::List(vec![Expr::Real(xmin), Expr::Real(xmax)].into())]
@@ -18809,14 +18828,14 @@ fn is_graph_argument(e: &Expr) -> bool {
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
 fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
-  let region = match (name, args) {
-    (
-      "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
-      | "RegionBounds" | "RegionDimension",
-      [region],
-    )
-    | ("RegionMeasure", [region] | [region, _]) => region,
-    _ => return None,
+  let ((
+    "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
+    | "RegionBounds" | "RegionDimension",
+    [region],
+  )
+  | ("RegionMeasure", [region] | [region, _])) = (name, args)
+  else {
+    return None;
   };
   fn numeric_array(e: &Expr) -> bool {
     match e {
