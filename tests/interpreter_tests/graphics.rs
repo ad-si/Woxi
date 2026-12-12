@@ -54873,6 +54873,23 @@ mod framed {
   }
 
   #[test]
+  fn framed_translucent_background_keeps_its_opacity() {
+    // A `Background` color with an alpha fills the frame translucently,
+    // both for a lone `Framed` and for one nested inside an expression.
+    for code in [
+      "Framed[x, Background -> Hue[0.5, 1, 1, 0.15]]",
+      "Framed[Framed[x, Background -> Hue[0.5, 1, 1, 0.15]] + y]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      assert!(
+        svg.contains("fill=\"rgb(0,255,255)\" fill-opacity=\"0.15\""),
+        "{code} should fill its frame translucently, got: {svg}"
+      );
+    }
+  }
+
+  #[test]
   fn framed_without_background_has_unfilled_frame() {
     clear_state();
     let result = interpret_with_stdout("Framed[x]").unwrap();

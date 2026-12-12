@@ -6361,6 +6361,16 @@ fn inset_box_content_to_expr(s: &str) -> String {
     );
     return format!("Style[{}]", parts.join(", "));
   }
+  // A framed label (e.g. a tree-plot vertex drawn as
+  // `InsetBox[FrameBox[StyleBox[…], Background -> …], pos]`) keeps its
+  // frame and the frame's options.
+  if let Some(args) = args_of("FrameBox")
+    && let Some(first) = args.first()
+  {
+    let mut parts = vec![inset_box_content_to_expr(first)];
+    parts.extend(args[1..].iter().cloned());
+    return format!("Framed[{}]", parts.join(", "));
+  }
   extract_cell_content(s)
 }
 
@@ -8661,6 +8671,17 @@ Cell["Chapter 2", "Chapter"]
         r#"InsetBox[SubscriptBox["\"CO\"", "2"], {1, 2}]"#
       ),
       "Inset[Subscript[\"CO\", 2], {1, 2}]"
+    );
+  }
+
+  #[test]
+  fn test_box_source_to_graphics_expr_inset_keeps_frame_box() {
+    // A framed vertex label keeps its frame and the frame's options.
+    assert_eq!(
+      box_source_to_graphics_expr(
+        r#"InsetBox[FrameBox[StyleBox["Times", FontSize -> 9, StripOnInput -> False], Background -> RGBColor[1, 1, 0.8], FrameMargins -> 1.], 3]"#
+      ),
+      "Inset[Framed[Style[Times, FontSize -> 9], Background -> RGBColor[1, 1, 0.8], FrameMargins -> 1.], 3]"
     );
   }
 
