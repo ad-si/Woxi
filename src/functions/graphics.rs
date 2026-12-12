@@ -64935,6 +64935,40 @@ fn unwrap_dynamic_control(expr: &Expr) -> &Expr {
   }
 }
 
+/// The choice list and trailing options of a choice widget a custom control
+/// builder draws (`PopupMenu[Dynamic[v], choices, opts…]`). The choices may
+/// arrive spliced as `Sequence @@ {choices}` (the builder's `#2` holds the
+/// values preceding it in the spec), which is expanded here the way
+/// evaluation would splice it. `None` unless exactly one choice list leads
+/// options only.
+fn spliced_widget_choices(args: &[Expr]) -> Option<(Expr, Vec<Expr>)> {
+  let mut spliced = Vec::new();
+  for arg in args {
+    match arg {
+      Expr::Apply { func, list } if matches!(func.as_ref(), Expr::Identifier(f) if f == "Sequence") =>
+      {
+        let Expr::List(items) = list.as_ref() else {
+          return None;
+        };
+        spliced.extend(items.iter().cloned());
+      }
+      Expr::FunctionCall { name, args } if name == "Sequence" => {
+        spliced.extend(args.iter().cloned());
+      }
+      other => spliced.push(other.clone()),
+    }
+  }
+  let mut rest = spliced.into_iter();
+  let choices @ Expr::List(_) = rest.next()? else {
+    return None;
+  };
+  let options: Vec<Expr> = rest.collect();
+  options
+    .iter()
+    .all(|o| matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .then_some((choices, options))
+}
+
 /// The arguments Manipulate applies a custom control function to: the
 /// variable's `Dynamic` alone for a `{u, func}` spec, and `Dynamic[u]` plus
 /// the list of the values preceding the function for `{u, umin, umax, …,
@@ -76158,6 +76192,44 @@ fn parse_manipulate_control(
     restated.extend(built_args[2..].iter().cloned());
     // The builder's `Dynamic[v, setter]` (and the spec's own
     // `TrackingFunction`) still run when the restated slider moves.
+    if let Some(code) = &tracking
+      && let Ok(f) = crate::syntax::string_to_expr(code)
+    {
+      restated.push(Expr::Rule {
+        pattern: Box::new(Expr::Identifier("TrackingFunction".to_string())),
+        replacement: Box::new(f),
+      });
+    }
+    return parse_manipulate_control(&Expr::List(restated.into()), siblings);
+  }
+  // A choice widget bound to the variable (`PopupMenu[Dynamic[v, f],
+  // Sequence @@ #2, opts…]&`, with the choices handed to the builder as
+  // `#2`) draws the menu the plain `{{v, init, label}, choices, ControlType
+  // -> PopupMenu, opts…}` spec declares, so restate the spec that way. The
+  // builder's setter keeps running through the restated `TrackingFunction`.
+  if let Some(Expr::FunctionCall {
+    name: built_name,
+    args: built_args,
+  }) = built_widget
+    && matches!(
+      built_name.as_str(),
+      "PopupMenu" | "SetterBar" | "RadioButtonBar"
+    )
+    && matches!(
+      built_args.first(),
+      Some(Expr::FunctionCall { name: d, args: da })
+        if d == "Dynamic"
+          && matches!(da.as_slice(), [Expr::Identifier(v), ..] if *v == name)
+          && da.len() <= 2
+    )
+    && let Some((choices, options)) = spliced_widget_choices(&built_args[1..])
+  {
+    let mut restated = vec![items[0].clone(), choices];
+    restated.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("ControlType".to_string())),
+      replacement: Box::new(Expr::Identifier(built_name.clone())),
+    });
+    restated.extend(options);
     if let Some(code) = &tracking
       && let Ok(f) = crate::syntax::string_to_expr(code)
     {

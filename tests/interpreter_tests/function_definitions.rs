@@ -1327,6 +1327,29 @@ mod compile {
     );
   }
 
+  // Re-evaluating a compiled function read back from its source form (as a
+  // notebook front end does with a stored variable) is no wrong argument
+  // count: it stays the same callable value, without a
+  // `CompiledFunction::argrx` message.
+  #[test]
+  fn compiled_function_source_form_reevaluates_silently() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      r#"cf = Compile[{{v, _Integer, 1}}, Total[v]];
+         cf2 = ToExpression[ToString[cf, InputForm]];
+         lst = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}];
+         lst2 = ToExpression[ToString[lst, InputForm]];
+         {Head[cf2], cf2[{1, 2, 3}], lst2[{1., 2.}]}"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
   #[test]
   fn compile_head() {
     clear_state();

@@ -2808,6 +2808,16 @@ pub(crate) fn check_arg_count_with_message(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
+  // Woxi's own compiled functions are values with fewer parts than the
+  // eight of a Mathematica `CompiledFunction`: re-evaluating one (e.g. a
+  // compiled function stored in a variable and read back) is no wrong count.
+  if name == "CompiledFunction"
+    && crate::evaluator::function_application::is_own_compiled_function_form(
+      args,
+    )
+  {
+    return None;
+  }
   let (min, max) = get_arg_count_range(name)?;
   // A function plot takes no rule as an argument: all its trailing rules
   // are options, and `f, vars ∈ region` stands for the iterators.
