@@ -1789,10 +1789,12 @@ fn evaluate_reusing_fixed_point(
 ) -> Result<Expr, InterpreterError> {
   let epoch = crate::epoch::current_epoch();
   let protected_epoch = crate::epoch::current_protected_epoch();
+  let head = owner_tag(expr);
   let mark = items.evaluated_mark();
-  if mark.epoch == epoch
-    || mark.epoch == protected_epoch
-    || mark_survives_own_values(expr, items, mark)
+  if mark.head == head
+    && (mark.epoch == epoch
+      || mark.epoch == protected_epoch
+      || mark_survives_own_values(expr, items, mark))
   {
     return Ok(expr.clone());
   }
@@ -1804,15 +1806,29 @@ fn evaluate_reusing_fixed_point(
   {
     // Only protected symbols: no assignment to an unprotected one can
     // change what it evaluates to.
-    items.mark_evaluated(if mentions_only_protected_symbols(expr) {
-      protected_epoch
-    } else {
-      epoch
-    });
+    items.mark_evaluated(
+      if mentions_only_protected_symbols(expr) {
+        protected_epoch
+      } else {
+        epoch
+      },
+      head,
+    );
     // The input, not the equal result, so the mark travels with it.
     return Ok(expr.clone());
   }
   Ok(result)
+}
+
+/// The `owner_head_tag` of a list or call: what an evaluated mark on its
+/// elements or arguments was set for.
+pub fn owner_tag(expr: &Expr) -> u64 {
+  match expr {
+    Expr::FunctionCall { name, .. } => {
+      crate::expr_list::owner_head_tag(Some(name))
+    }
+    _ => crate::expr_list::owner_head_tag(None),
+  }
 }
 
 /// A mark set at an epoch that has moved on still holds when only own
@@ -3268,19 +3284,22 @@ fn evaluate_expr_to_expr_uncached(
             crate::epoch::current_epoch(),
             crate::epoch::current_protected_epoch(),
           );
-          let remark = |items: &crate::ExprList, mark_before: u64| {
+          let remark = |items: &crate::ExprList,
+                        mark_before: u64,
+                        head: u64| {
             if mark_before == 0 {
               return;
             }
             if mark_before == epochs_before.1
               && mentions_only_protected_symbols(&elem)
             {
-              items.mark_evaluated(crate::epoch::current_protected_epoch());
+              items
+                .mark_evaluated(crate::epoch::current_protected_epoch(), head);
             } else if (mark_before == epochs_before.0
               || mark_before == epochs_before.1)
               && !crate::syntax::mentions_symbol(&elem, var_name)
             {
-              items.mark_evaluated(crate::epoch::current_epoch());
+              items.mark_evaluated(crate::epoch::current_epoch(), head);
             }
           };
           let mutated = ENV.with(|e| -> Option<Expr> {
@@ -3288,7 +3307,8 @@ fn evaluate_expr_to_expr_uncached(
             match env.get_mut(var_name) {
               Some(StoredValue::ExprVal(stored)) => match stored {
                 Expr::List(items) => {
-                  let mark_before = items.evaluated_at();
+                  let head = crate::expr_list::owner_head_tag(None);
+                  let mark_before = items.evaluated_at_for(head);
                   if is_append {
                     items.push_back(elem.clone());
                   } else {
@@ -3298,21 +3318,22 @@ fn evaluate_expr_to_expr_uncached(
                   // caller is O(1) instead of a copy of the whole array.
                   share_large_lists(stored, 0);
                   if let Expr::List(items) = &*stored {
-                    remark(items, mark_before);
+                    remark(items, mark_before, head);
                   }
                   Some(stored.clone())
                 }
                 Expr::FunctionCall {
-                  name: _,
+                  name: fn_name,
                   args: fn_args,
                 } => {
-                  let mark_before = fn_args.evaluated_at();
+                  let head = crate::expr_list::owner_head_tag(Some(fn_name));
+                  let mark_before = fn_args.evaluated_at_for(head);
                   if is_append {
                     fn_args.push_back(elem.clone());
                   } else {
                     fn_args.push_front(elem.clone());
                   }
-                  remark(fn_args, mark_before);
+                  remark(fn_args, mark_before, head);
                   Some(stored.clone())
                 }
                 _ => None,
