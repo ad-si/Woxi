@@ -3046,7 +3046,24 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let (var_name, t_min, t_max) = parse_iterator(iter_spec, "PolarPlot")?;
 
-  // Collect function bodies
+  // Collect function bodies. The body is held, so one that is not written
+  // as a list (`If[c, {r1, r2}, {r3}]`, `Table[…]`, a helper returning a
+  // list) only shows its curves once evaluated; as in `Plot`, it is still
+  // one function whose curves share a style.
+  let probe = t_min + 0.5 * (t_max - t_min);
+  let generated = match body {
+    Expr::List(_) => None,
+    _ => {
+      crate::functions::plot::expand_generated_bodies(body, &var_name, probe)
+        .or_else(|| {
+          crate::functions::plot::expand_list_valued_body(
+            body, &var_name, probe,
+          )
+        })
+    }
+  };
+  let body_is_one_function = !matches!(body, Expr::List(_));
+  let body = generated.as_ref().unwrap_or(body);
   let bodies: Vec<&Expr> = match body {
     Expr::List(items) => items.iter().collect(),
     _ => vec![body],
@@ -3150,6 +3167,11 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if all_points.len() == 1 {
     plot_opts.plot_style =
       crate::functions::plot::collapse_style_for_single_series(
+        &plot_opts.plot_style,
+      );
+  } else if body_is_one_function {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
         &plot_opts.plot_style,
       );
   }
