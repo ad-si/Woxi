@@ -8655,6 +8655,18 @@ pub(crate) fn popup_menu_cell_svg(args: &[Expr]) -> String {
   )
 }
 
+/// The direction the x axis of an `Inset[obj, pos, opos, size, dirs]`
+/// object points in, in the enclosing picture's coordinates: `dirs` is
+/// `{Automatic, {dx, dy}}` or a bare direction vector `{dx, dy}`.
+pub(crate) fn inset_direction(args: &[Expr]) -> Option<(f64, f64)> {
+  args.get(4).and_then(|spec| match spec {
+    Expr::List(items) if items.len() == 2 => {
+      expr_to_point(&items[1]).or_else(|| expr_to_point(spec))
+    }
+    other => expr_to_point(other),
+  })
+}
+
 /// The primitives an `Inset[obj, pos, opos, size, dirs]` contributes when
 /// `obj` is itself a picture: the object's own primitives, scaled into the
 /// inset's box, turned to face `dirs`, and moved to `pos`. Returns `None`
@@ -11226,16 +11238,7 @@ fn inset_primitives(
     _ => (sx, sy),
   };
 
-  // `dirs` is `{Automatic, {dx, dy}}` (or a bare direction vector): the
-  // object turns so its x axis points that way.
-  let angle = args
-    .get(4)
-    .and_then(|spec| match spec {
-      Expr::List(items) if items.len() == 2 => {
-        expr_to_point(&items[1]).or_else(|| expr_to_point(spec))
-      }
-      other => expr_to_point(other),
-    })
+  let angle = inset_direction(args)
     .map(|(dx, dy)| dy.atan2(dx))
     .filter(|a| a.is_finite() && *a != 0.0);
 

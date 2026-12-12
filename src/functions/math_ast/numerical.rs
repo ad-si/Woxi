@@ -131,7 +131,13 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            let magnitude = match &e {
+              Expr::BigFloat(digits, _) => {
+                bigfloat_digits_log10(digits).unwrap_or_else(|| v.abs().log10())
+              }
+              _ => v.abs().log10(),
+            };
+            Expr::BigFloat("0".to_string(), -magnitude)
           }
           _ => e,
         }
@@ -159,6 +165,25 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// Log10 of the absolute value of a stored digit string, worked out from
+/// its digits rather than from the nearest machine number: a value such as
+/// 1/3 rounds to an `f64` whose logarithm can land on the other side of a
+/// rounding boundary than the logarithm of the digits themselves.
+fn bigfloat_digits_log10(digits: &str) -> Option<f64> {
+  const BITS: usize = 192;
+  let rm = astro_float::RoundingMode::ToEven;
+  let value = with_astro_consts(|cc| {
+    let x = parse_bigfloat_digits(digits, BITS, rm, cc).abs();
+    if x.is_zero() || x.is_nan() || x.is_inf() {
+      return None;
+    }
+    let ln10 = astro_float::BigFloat::from_i32(10, BITS).ln(BITS, rm, cc);
+    Some(x.ln(BITS, rm, cc).div(&ln10, BITS, rm))
+  })
+  .ok()??;
+  bigfloat_to_f64_approx(&value).filter(|v| v.is_finite())
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the

@@ -1135,6 +1135,23 @@ mod graphics {
     }
 
     #[test]
+    fn parametric_plot_slot_undefined_on_part_of_the_range() {
+      // A slot that is `None` for part of the parameter range leaves only
+      // that curve undefined there; the other curves still start at `t = 0`.
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g[t_] := If[t >= 1, {t + 1, 1}, None]; \
+           p = ParametricPlot[{{t, 2 t - t^2}, g[t]}, {t, 0, 2}]; \
+           Cases[p, Line[pts_] :> Round[{First[pts], Last[pts]}, 0.01], \
+             Infinity]"
+        )
+        .unwrap(),
+        "{{{0., 0.}, {2., 0.}}, {{2., 1.}, {3., 1.}}}"
+      );
+    }
+
+    #[test]
     fn plot_puts_the_sample_in_after_evaluating_the_body_symbolically() {
       // The body is evaluated with `t` still symbolic and only then given
       // its sample values, so a rule keyed on `f[t]` (an NDSolve result)
@@ -91219,6 +91236,27 @@ fn plot_epilog_inset_of_rotated_graphic() {
   );
   assert!(!svg.contains("Rotate"), "{svg}");
   assert!(svg.contains("<g transform=\"rotate(-45.000"), "{svg}");
+}
+
+/// `Inset[picture, pos, opos, size, {dx, dy}]` in a plot's `Epilog` turns
+/// the picture about `pos` so its x axis points along `{dx, dy}`.
+#[test]
+fn plot_epilog_inset_turned_by_a_direction_vector() {
+  let svg = export_svg(
+    "ParametricPlot[{t, t}, {t, 0, 4}, Epilog -> Inset[Graphics[\
+       Rectangle[{0, -0.5}, {1.5, 0.5}]], {2, 2}, {0.75, 0}, 1, {0, -1}]]",
+  );
+  assert!(svg.contains("<g transform=\"rotate(90.000"), "{svg}");
+  let svg = export_svg(
+    "ParametricPlot[{t, t}, {t, 0, 4}, Epilog -> Inset[Graphics[\
+       Rectangle[{0, -0.5}, {1.5, 0.5}]], {2, 2}, {0.75, 0}, 1, {1, 1}]]",
+  );
+  assert!(svg.contains("<g transform=\"rotate(-45.000"), "{svg}");
+  let svg = export_svg(
+    "ParametricPlot[{t, t}, {t, 0, 4}, Epilog -> Inset[Graphics[\
+       Rectangle[{0, -0.5}, {1.5, 0.5}]], {2, 2}, {0.75, 0}, 1, {1, 0}]]",
+  );
+  assert!(!svg.contains("<g transform=\"rotate("), "{svg}");
 }
 
 /// A `ScientificForm` (or `NumberForm`) in a frame label sets on one line,

@@ -272,7 +272,12 @@ fn refinement_score(
   }
   let u = (b.0 - a.0) / span;
   let mut score: Option<f64> = None;
+  let finite = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
   for ((p0, p1), p2) in ra.iter().zip(rb).zip(rc) {
+    // A curve undefined across the whole triple has no bend to resolve.
+    if !finite(p0) && !finite(p1) && !finite(p2) {
+      continue;
+    }
     if !p0.0.is_finite()
       || !p0.1.is_finite()
       || !p1.0.is_finite()
@@ -665,12 +670,26 @@ fn sample_whole_rows(
   // `{{x1, y1}, …, {xn, yn}}` is one sample for each of n curves. Extra
   // grouping levels (`{{{x1, y1}}, {{x2, y2}}}`, as produced by
   // `{{fx, fy} /. rule}` curve slots) only steer styling and are flattened.
+  // A top-level curve slot that evaluates to something other than a point
+  // (`None` from `If[t >= t0, {x, y}, None]`) leaves only that curve
+  // undefined at this sample; the other curves are still drawn there.
   let mut rows = Vec::new();
-  if collect_pairs(&result, &mut rows) && !rows.is_empty() {
-    Some(rows)
-  } else {
-    None
+  for item in items {
+    if matches!(item, Expr::List(_)) {
+      if !collect_pairs(item, &mut rows) {
+        return None;
+      }
+    } else if try_eval_to_f64(item).is_some() {
+      // A bare coordinate is not a curve slot, so this is no row of points.
+      return None;
+    } else {
+      rows.push((f64::NAN, f64::NAN));
+    }
   }
+  rows
+    .iter()
+    .any(|p| p.0.is_finite() && p.1.is_finite())
+    .then_some(rows)
 }
 
 /// Flatten a nested list of numeric `{x, y}` pairs into `out`. Returns
