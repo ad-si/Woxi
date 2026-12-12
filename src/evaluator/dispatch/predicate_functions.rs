@@ -1215,14 +1215,7 @@ pub fn dispatch_predicate_functions(
         &pos[..1],
       ));
     }
-    "PossibleZeroQ" => {
-      if args.len() != 1 {
-        crate::emit_message(&format!(
-          "PossibleZeroQ::argx: PossibleZeroQ called with {} arguments; 1 argument is expected.",
-          args.len()
-        ));
-        return Some(Ok(unevaluated("PossibleZeroQ", args)));
-      }
+    "PossibleZeroQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::possible_zero_q_ast(args));
     }
     "OptionQ" if args.len() == 1 => {
@@ -1909,8 +1902,9 @@ pub fn dispatch_predicate_functions(
           crate::evaluator::contexts::expand_alias(s)
         }
         Expr::String(s) => s.clone(),
+        // What is no string pattern matches no context.
         _ => {
-          return Some(Ok(unevaluated("Contexts", args)));
+          return Some(Ok(Expr::List(crate::expr_list::ExprList::default())));
         }
       };
       // Convert glob (* wildcards) to a simple matcher.

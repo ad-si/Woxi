@@ -61,7 +61,10 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
     let call_str = || output(&unevaluated(name, args));
     for (i, a) in args[..2].iter().enumerate() {
-      let ok = matches!(a, Expr::Identifier(_))
+      // A symbol or a pattern may still stand for one.
+      let ok = matches!(a, Expr::Identifier(_) | Expr::Pattern { .. })
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Blank" | "BlankSequence" | "BlankNullSequence" | "Pattern"))
         || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
       if !ok {
         return Some(format!(
@@ -2553,6 +2556,7 @@ fn evaluate_function_call_ast_inner(
   // a symbol there waits silently.
   if GRAPH_BEFORE_COUNT.contains(&name) {
     if matches!(args.first(), Some(Expr::Identifier(n) | Expr::Constant(n)) if n != "I")
+      && !SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name)
     {
       return Ok(unevaluated(name, args));
     }
@@ -3596,6 +3600,28 @@ fn evaluate_function_call_ast_inner(
   // Off[Head::tag, ...] / On[Head::tag, ...] — toggle message suppression.
   // Each argument is expected to be `MessageName[Head, "tag"]`.
   if name == "Off" || name == "On" {
+    // A string names a message group (none is known here); anything but a
+    // symbol or `symbol::name` is no message name. Groups are reported
+    // first.
+    for a in args {
+      if let Expr::String(group) = a {
+        crate::emit_message(&format!(
+          "{name}::mgre: Message group {group} was not resolved to a list of \
+           messages of the form symbol::name or symbol::name::language."
+        ));
+      }
+    }
+    for a in args {
+      if !matches!(a, Expr::Identifier(_) | Expr::String(_))
+        && !matches!(a, Expr::FunctionCall { name: mn, .. } if mn == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          a,
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+      }
+    }
     for a in args {
       if let Expr::FunctionCall { name: mn, args: ma } = a
         && mn == "MessageName"
@@ -14057,6 +14083,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   // Neural network layer/model functions return $Failed for invalid arguments
   if matches!(name, "TotalLayer" | "NetEncoder") {
+    // TotalLayer takes no arguments but options.
+    if name == "TotalLayer"
+      && let n @ 1.. = args
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .count()
+    {
+      let word = if n == 1 { "argument" } else { "arguments" };
+      crate::emit_message(&format!(
+        "TotalLayer::argr: TotalLayer called with {n} {word}; 0 arguments \
+         are expected."
+      ));
+    }
     return Ok(fail_expr());
   }
 
@@ -14317,7 +14356,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       ]));
       return Ok(unevaluated_call);
     }
-    return Ok(call("Sound", vec![unevaluated("Play", args)]));
+    // Play holds its arguments; the sound samples their values.
+    let evaluated = args
+      .iter()
+      .map(crate::evaluator::evaluate_expr_to_expr)
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(call("Sound", vec![unevaluated("Play", &evaluated)]));
   }
 
   // ListPlay[{a1, a2, …}, opts…] plays a list of amplitude levels as a sound.
@@ -18938,9 +18982,19 @@ const EDGE_LIST_AS_GRAPH: &[&str] = &[
 
 /// Graph functions that check their graph before their argument count.
 const GRAPH_BEFORE_COUNT: &[&str] = &[
+  "ConnectedGraphComponents",
+  "DirectedGraph",
   "EdgeConnectivity",
   "EdgeContract",
+  "FindGraphIsomorphism",
+  "GraphDensity",
+  "GraphHub",
+  "GraphPower",
   "MeanClusteringCoefficient",
+  "MeanGraphDistance",
+  "PageRankCentrality",
+  "ReverseGraph",
+  "UndirectedGraph",
   "VertexConnectivity",
   "VertexContract",
 ];
@@ -18972,6 +19026,9 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "FindGraphCommunities",
   "FindHamiltonianCycle",
   "FindPostmanTour",
+  "FindEulerianCycle",
+  "FindGraphIsomorphism",
+  "Subgraph",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",
@@ -18986,6 +19043,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "GraphDistanceMatrix",
   "GraphEmbedding",
   "GraphDifference",
+  "GraphDensity",
   "GraphHub",
   "GraphIntersection",
   "GraphAssortativity",
@@ -19003,16 +19061,22 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "LocalClusteringCoefficient",
   "MeanClusteringCoefficient",
   "MeanDegreeConnectivity",
+  "MeanGraphDistance",
+  "MeanNeighborDegree",
   "PageRankCentrality",
   "RadialityCentrality",
   "TopologicalSort",
   "TransitiveClosureGraph",
   "TuttePolynomial",
   "GraphUnion",
+  "ReverseGraph",
+  "UndirectedGraph",
   "VertexAdd",
   "VertexConnectivity",
   "VertexContract",
   "VertexCount",
+  "DirectedGraph",
+  "SimpleGraph",
   "VertexDegree",
   "VertexDelete",
   "VertexEccentricity",
@@ -19050,20 +19114,41 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
     && !(name == "FindMinimumCostFlow"
       && matches!(first, Expr::List(rows)
         if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
-    // FindShortestTour also takes a list of points.
-    && !(name == "FindShortestTour" && matches!(first, Expr::List(_)))
+    // FindShortestTour also takes a list of points, and checks its count
+    // first.
+    && !(name == "FindShortestTour"
+      && (matches!(first, Expr::List(_))
+        || !matches!(
+          args.iter().take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })).count(),
+          1 | 3
+        )))
+    // The converters also take an adjacency matrix; their lists are
+    // checked where they are read.
+    && !(matches!(name, "DirectedGraph" | "UndirectedGraph")
+      && matches!(first, Expr::List(_)))
+    // Subgraph[g, vs, opts] and VertexReplace[g, rules, opts]: surplus
+    // arguments that are no options leave the call alone.
+    && !(matches!(name, "Subgraph" | "VertexReplace")
+      && args.len() > 2
+      && !args[2..].iter().all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })))
     // `I` is a complex number and the infinities are DirectedInfinity
     // expressions, not symbols.
     && (!matches!(first, Expr::Identifier(n) | Expr::Constant(n)
           if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
       || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
   {
+    // GraphPower[g] is GraphPower[g, 1].
+    let shown = if name == "GraphPower" && args.len() == 1 {
+      unevaluated(name, &[first.clone(), Expr::Integer(1)])
+    } else {
+      unevaluated(name, args)
+    };
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::graph: A graph object is expected at position 1 in "),
-      &unevaluated(name, args),
+      &shown,
       ".",
     ));
-    return Some(unevaluated(name, args));
+    return Some(shown);
   }
   None
 }
@@ -19093,8 +19178,14 @@ fn is_graph_argument(e: &Expr) -> bool {
 /// numbers.
 fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
   let ((
-    "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
-    | "RegionBounds" | "RegionDimension",
+    "Area"
+    | "Volume"
+    | "Perimeter"
+    | "ArcLength"
+    | "RegionCentroid"
+    | "RegionBounds"
+    | "RegionDimension"
+    | "RegionEmbeddingDimension",
     [region],
   )
   | (
@@ -19183,9 +19274,8 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         call_text()
       ))
     }
-    // `SparseArray[Automatic, dims, default, {1, {rowptr, cols}, vals}]`
-    // is the canonical form an evaluated sparse array prints as, and it
-    // reads back in as the same array.
+    // `SparseArray[Automatic, dims, default, data]` is the canonical form
+    // an evaluated sparse array prints as, and it reads back in.
     ("SparseArray", [Expr::Identifier(auto), _, _, _])
       if auto == "Automatic" =>
     {
@@ -19266,9 +19356,12 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     )),
     ("Lighter" | "Darker", [color, ..])
       if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
-        || (is_atomic_arg(color) && !matches!(color, Expr::String(_)))
+        || is_atomic_arg(color)
         || matches!(color, Expr::FunctionCall { name, .. }
-          if name == "DirectedInfinity") =>
+          if name == "DirectedInfinity")
+        // A list of anything but colors and images.
+        || matches!(color, Expr::List(items)
+          if items.iter().any(|i| !is_color_or_image(i))) =>
     {
       Some(format!(
         "{name}::arg: {} should be a valid color directive, an image, a \
@@ -19628,4 +19721,32 @@ pub(crate) fn orderless_sorted(args: &[Expr]) -> Vec<Expr> {
     },
   );
   sorted_args
+}
+
+/// A color directive or an image (or a list of them), as the color
+/// adjusters take.
+fn is_color_or_image(e: &Expr) -> bool {
+  match e {
+    Expr::Image { .. } => true,
+    Expr::List(items) => items.iter().all(is_color_or_image),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "RGBColor"
+        | "GrayLevel"
+        | "Hue"
+        | "CMYKColor"
+        | "XYZColor"
+        | "LABColor"
+        | "LUVColor"
+        | "LCHColor"
+        | "Image"
+        | "Image3D"
+        | "Graphics"
+        | "Graphics3D"
+        | "Video"
+        | "Opacity"
+        | "Directive"
+    ),
+    _ => false,
+  }
 }

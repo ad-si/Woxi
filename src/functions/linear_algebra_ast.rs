@@ -10684,8 +10684,18 @@ pub fn find_integer_null_vector_ast(
       ));
       return nlist();
     }
+    Expr::List(items) if items.len() < 2 => return nlist(),
     Expr::List(items) => items,
-    _ => return nlist(),
+    // A number is a scalar, not the vector the null vector is sought for.
+    other => {
+      if crate::functions::predicate_ast::is_numeric_q(other) {
+        crate::emit_message(&format!(
+          "FindIntegerNullVector::vector: Argument {} at position 1 is not a nonempty vector.",
+          show(other)
+        ));
+      }
+      return nlist();
+    }
   };
 
   // Evaluate all elements to complex numbers
@@ -18351,7 +18361,15 @@ pub fn frobenius_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let matrix = match expr_to_matrix(&args[0]) {
     Some(m) if is_nonempty_square(&m) => m,
-    _ => return Ok(matsq_unevaluated("FrobeniusReduce", args)),
+    // Anything else, a symbol included, is no square matrix.
+    _ => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FrobeniusReduce::matsq: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty square matrix.",
+      ));
+      return Ok(unevaluated());
+    }
   };
   let n = matrix.len();
 

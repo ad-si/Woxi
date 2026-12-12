@@ -3585,14 +3585,36 @@ pub fn day_round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // DayRound[date] — floor the date to its containing day, returning a
   // DateObject with Day granularity (the daytype defaults to every day).
   if args.len() == 1 {
-    let Some(date_list) = resolve_date_to_list(&args[0]) else {
+    // A real number is an absolute time.
+    let date = if matches!(
+      &args[0],
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+    ) && let Some(secs) =
+      crate::functions::math_ast::try_eval_to_f64(&args[0])
+    {
+      crate::evaluator::evaluate_function_call_ast(
+        "DateList",
+        &[Expr::Real(secs)],
+      )?
+    } else {
+      args[0].clone()
+    };
+    let comps =
+      resolve_date_to_list(&date).and_then(|d| extract_date_components(&d));
+    let Some(mut comps) = comps.filter(|c| !c.is_empty()) else {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DayRound::date: Expression ",
+        &args[0],
+        " cannot be interpreted as a date specification.",
+      ));
       return unevaluated();
     };
-    let Some(comps) = extract_date_components(&date_list) else {
-      return unevaluated();
-    };
-    if comps.len() < 3 {
-      return unevaluated();
+    // Missing months and days are the first ones.
+    while comps.len() < 3 {
+      comps.push(1.0);
     }
     return day_round_result(
       comps[0] as i128,
@@ -3906,11 +3928,16 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let date_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let n_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
 
-  let Some(components) = extract_date_components(&date_arg) else {
-    return Ok(unevaluated("DayPlus", args));
-  };
   // A date needs at least a year; an empty specification has none, and
-  // indexing it used to abort the whole evaluation.
+  // indexing it used to abort the whole evaluation. A date object Woxi
+  // cannot read is left alone rather than reported.
+  let components = extract_date_components(&date_arg).unwrap_or_default();
+  if components.is_empty()
+    && matches!(&date_arg, Expr::FunctionCall { name, .. }
+      if !is_uninterpretable_date_spec(&call(name, vec![])))
+  {
+    return Ok(unevaluated("DayPlus", args));
+  }
   if components.is_empty() {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
@@ -3939,7 +3966,12 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &n_arg {
     Expr::Integer(n) => *n as i64,
     Expr::Real(f) => *f as i64,
-    _ => {
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DayPlus::nint: Invalid day increment specification ",
+        other,
+        "; value must be an integer.",
+      ));
       return Ok(unevaluated("DayPlus", args));
     }
   };

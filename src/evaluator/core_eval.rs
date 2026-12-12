@@ -1056,6 +1056,15 @@ fn evaluate_expr_to_expr_early_dispatch(
         }
         return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
       }
+      // MessageName holds only its symbol: the tag and language evaluate.
+      if name == "MessageName" && args.len() > 1 {
+        let mut evaluated = Vec::with_capacity(args.len());
+        evaluated.push(args[0].clone());
+        for a in &args[1..] {
+          evaluated.push(evaluate_expr_to_expr(a)?);
+        }
+        return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
+      }
       return Ok(Some(evaluate_function_call_ast(name, args)?));
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -3649,13 +3658,32 @@ fn evaluate_expr_to_expr_uncached(
           };
           return Err(InterpreterError::ReturnValue(Box::new(val)));
         }
-        // Special handling for Break[] - raises BreakSignal
-        if name == "Break" && args.is_empty() {
-          return Err(InterpreterError::BreakSignal);
-        }
-        // Special handling for Continue[] - raises ContinueSignal
-        if name == "Continue" && args.is_empty() {
-          return Err(InterpreterError::ContinueSignal);
+        // Break[] and Continue[] raise their loop signals; Break[val] (or
+        // Break[val, loop]) also makes `val` the value of the loop it
+        // leaves.
+        if (name == "Break" || name == "Continue")
+          && (args.len() < 2
+            || matches!(&args[1], Expr::Identifier(h)
+              if matches!(h.as_str(), "Do" | "For" | "While")))
+        {
+          let value = match args.first() {
+            Some(a) => Some(evaluate_expr_to_expr(a)?),
+            None => None,
+          };
+          let mut shown = value.clone().into_iter().collect::<Vec<_>>();
+          shown.extend(args.iter().skip(1).cloned());
+          set_loop_signal(
+            Some(Expr::FunctionCall {
+              name: name.clone(),
+              args: shown.into(),
+            }),
+            if name == "Break" { value } else { None },
+          );
+          return Err(if name == "Break" {
+            InterpreterError::BreakSignal
+          } else {
+            InterpreterError::ContinueSignal
+          });
         }
         // Label[tag] is not evaluated — it stays symbolic.
         // CompoundExpression handles it via find_label_index on the AST.
@@ -5889,10 +5917,6 @@ fn evaluate_expr_to_expr_uncached(
             if part_too_deep {
               break;
             }
-            if let Expr::Part { .. } = &result {
-              part_too_deep = true;
-              break;
-            }
             // An atom has no parts — except part 0, its head:
             // `{k}[[1, 0]]` is `Symbol`.
             if (matches!(
@@ -7043,4 +7067,33 @@ fn associate_to_non_symbol(
     }
   }
   Ok(unevaluated_call())
+}
+
+thread_local! {
+  /// The `Break[…]`/`Continue[…]` call behind the loop signal in flight,
+  /// and the value a `Break[val]` gives the loop it leaves.
+  static LOOP_SIGNAL: std::cell::RefCell<(Option<Expr>, Option<Expr>)> =
+    const { std::cell::RefCell::new((None, None)) };
+}
+
+fn set_loop_signal(call: Option<Expr>, value: Option<Expr>) {
+  LOOP_SIGNAL.with(|s| *s.borrow_mut() = (call, value));
+}
+
+/// The `Break[…]` or `Continue[…]` call that raised the loop signal now
+/// reaching the top level, for its `nofwd` message.
+pub fn loop_signal_call() -> Option<Expr> {
+  LOOP_SIGNAL.with(|s| s.borrow().0.clone())
+}
+
+/// The result of a loop that has finished: one left by `Break[val]` gives
+/// `val` in place of `Null`.
+pub fn loop_result(
+  result: Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let value = LOOP_SIGNAL.with(|s| s.borrow_mut().1.take());
+  match (&result, value) {
+    (Ok(Expr::Identifier(n)), Some(v)) if n == "Null" => Ok(v),
+    _ => result,
+  }
 }
