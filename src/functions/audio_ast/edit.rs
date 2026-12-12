@@ -269,9 +269,12 @@ fn require_audio(
 ) -> Option<crate::functions::audio_ast::AudioData> {
   let audio = args.first().and_then(parse_audio);
   if audio.is_none() {
-    crate::emit_message(&format!(
-      "{name}::audio: Expecting an audio object instead of {}.",
-      args.first().map_or_default(expr_to_string)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::audio: Expecting an audio object instead of "),
+      args
+        .first()
+        .unwrap_or(&Expr::Identifier("Null".to_string())),
+      ".",
     ));
   }
   audio

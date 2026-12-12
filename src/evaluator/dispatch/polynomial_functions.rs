@@ -353,8 +353,8 @@ fn find_search_spec_message(
       || (items.len() == 2
         && !is_var(&items[1])
         // (Any non-numeric symbol counts, `Infinity` included.)
-        && !(matches!(items[1], Expr::Identifier(_))
-          && !crate::functions::predicate_ast::is_numeric_q(&items[1])));
+        && (!matches!(items[1], Expr::Identifier(_))
+          || crate::functions::predicate_ast::is_numeric_q(&items[1])));
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
@@ -1410,7 +1410,13 @@ pub fn dispatch_polynomial_functions(
     // FindArgMin / FindArgMax: the position FindMinimum / FindMaximum finds,
     // as the list of the variables' values.
     "FindArgMin" | "FindArgMax" if args.len() >= 2 => {
-      let found = match crate::functions::polynomial_ast::find_minimum_ast(
+      let head = if name == "FindArgMax" {
+        "FindArgMax"
+      } else {
+        "FindArgMin"
+      };
+      let found = match crate::functions::polynomial_ast::find_minimum_as(
+        head,
         args,
         name == "FindArgMax",
       ) {
@@ -1650,64 +1656,6 @@ pub fn dispatch_polynomial_functions(
     // already had their chance.
     "NArgMin" | "NArgMax" if args.len() == 2 => {
       return numeric_arg_extremum(name, args).map(Ok);
-    }
-    "FindArgMin" if args.len() == 2 => {
-      // FindArgMin[f, x] => calls FindMinimum[f, {x, 0}] and extracts the arg
-      if let Expr::Identifier(var) = &args[1] {
-        let find_args = vec![
-          args[0].clone(),
-          Expr::List(
-            vec![Expr::Identifier(var.clone()), Expr::Integer(0)].into(),
-          ),
-        ];
-        if let Ok(Expr::List(ref result)) =
-          crate::functions::polynomial_ast::find_minimum_ast(&find_args, false)
-        {
-          // Result is {value, {x -> arg}}
-          if result.len() == 2
-            && let Expr::List(rules) = &result[1]
-          {
-            let args_list: Vec<Expr> = rules
-              .iter()
-              .filter_map(|r| {
-                if let Expr::Rule { replacement, .. } = r {
-                  Some(replacement.as_ref().clone())
-                } else {
-                  None
-                }
-              })
-              .collect();
-            return Some(Ok(Expr::List(args_list.into())));
-          }
-        }
-      }
-    }
-    "FindArgMax" if args.len() == 2 => {
-      if let Expr::Identifier(var) = &args[1] {
-        let find_args = vec![
-          args[0].clone(),
-          Expr::List(
-            vec![Expr::Identifier(var.clone()), Expr::Integer(0)].into(),
-          ),
-        ];
-        if let Ok(Expr::List(ref result)) =
-          crate::functions::polynomial_ast::find_minimum_ast(&find_args, true)
-          && result.len() == 2
-          && let Expr::List(rules) = &result[1]
-        {
-          let args_list: Vec<Expr> = rules
-            .iter()
-            .filter_map(|r| {
-              if let Expr::Rule { replacement, .. } = r {
-                Some(replacement.as_ref().clone())
-              } else {
-                None
-              }
-            })
-            .collect();
-          return Some(Ok(Expr::List(args_list.into())));
-        }
-      }
     }
     "NMinValue" if args.len() == 2 => {
       // NMinValue[f, x] => calls FindMinimum[f, {x, 0}] and extracts the value

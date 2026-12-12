@@ -7433,6 +7433,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // head name. Return the implied head when `e` is a pattern-like atom.
   fn pattern_compound_head(e: &Expr) -> Option<&'static str> {
     match e {
+      // An anonymous pattern is the bare blank (`_` is `Blank[]`).
+      Expr::Pattern {
+        name, blank_type, ..
+      } if name.is_empty() => Some(match blank_type {
+        2 => "BlankSequence",
+        3 => "BlankNullSequence",
+        _ => "Blank",
+      }),
       Expr::Pattern { .. } => Some("Pattern"),
       Expr::PatternOptional { .. } => Some("Optional"),
       Expr::PatternTest { .. } => Some("PatternTest"),
@@ -7473,15 +7481,17 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       _ => None,
     }
   };
+  // Heads compare as Wolfram orders symbol names (`f` < `Pattern`).
+  let head_cmp = call_head_cmp;
   match (pattern_compound_head(a), pattern_compound_head(b)) {
     (Some(ha), None) => {
       if let Some(hb) = cross_head(b) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: nb, .. } = b {
-        let cmp = ha.cmp(nb.as_str());
+        let cmp = head_cmp(ha, nb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -7489,12 +7499,12 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (None, Some(hb)) => {
       if let Some(ha) = cross_head(a) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: na, .. } = a {
-        let cmp = na.as_str().cmp(hb);
+        let cmp = head_cmp(na, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -8630,6 +8640,7 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       Expr::Slot(_)
       | Expr::SlotSequence(_)
       | Expr::Part { .. }
+      | Expr::Pattern { .. }
       | Expr::Rule { .. }
       | Expr::RuleDelayed { .. }
       | Expr::Comparison { .. } => true,
@@ -11754,6 +11765,7 @@ fn fold_complex_coefficient(
     && !factors.iter().any(|f| matches!(f, Expr::BigFloat(..)));
   let complex_valued = |e: &Expr| {
     machine
+      && super::numeric_utils::real_constant_f64(e).is_none()
       && crate::functions::predicate_ast::is_numeric_q(e)
       && crate::evaluator::evaluate_function_call_ast(
         "N",
@@ -12612,6 +12624,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || !crate::functions::predicate_ast::is_numeric_q(a)
           {
             return None;
+          }
+          if let Some(v) = super::numeric_utils::real_constant_f64(a) {
+            return Some((v, 0.0));
           }
           let n = crate::evaluator::evaluate_function_call_ast(
             "N",

@@ -7255,6 +7255,9 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be miscounted as one prime factor.
   if matches!(&args[0], Expr::Integer(0))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    // Nothing numeric (a symbol, a quantity) is waited on silently.
+    || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
   {
     return Ok(unevaluated("PrimeOmega", args));
   }
@@ -7309,6 +7312,9 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be miscounted as one distinct prime.
   if matches!(&args[0], Expr::Integer(0))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    // Nothing numeric (a symbol, a quantity) is waited on silently.
+    || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
   {
     return Ok(unevaluated("PrimeNu", args));
   }

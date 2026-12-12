@@ -74,7 +74,7 @@ PartIndexSuffix = { PartIndexGroup+ }
 // `t[[i]]["pos"][[2]]` reads a keyed field out of an extracted association
 // and then takes a part of *that*, the shape association-of-lists data is
 // usually walked in.
-PartExtract = { (Slot | Identifier | UnsignedNumericValue | String) ~ PartIndexGroup+ ~ DerivativePrime? ~ BracketArgs* ~ (PartIndexGroup+ ~ BracketArgs*)* }
+PartExtract = { (Slot | !(PatternWithHead | PatternSimple) ~ Identifier | UnsignedNumericValue | String) ~ PartIndexGroup+ ~ DerivativePrime? ~ BracketArgs* ~ (PartIndexGroup+ ~ BracketArgs*)* }
 
 // Optional inline whitespace, spelled out so the atomic numeric-literal
 // lookaheads below can see a `^` that is separated from its base by spaces
@@ -883,7 +883,7 @@ Term = _{
   | NumericValue
   | PreIncrement
   | PreDecrement
-  | PatternTest | PatternOptionalNamedBlank | PatternOptionalWithHead | PatternOptionalSimple | PatternOptionalAnonBlank | PatternOptionalDefaultSimple | PatternWithHead | PatternSimple | PatternNamed
+  | PatternTest | PatternOptionalNamedBlank | PatternOptionalWithHead | PatternOptionalSimple | PatternOptionalAnonBlank | PatternOptionalDefaultSimple | PatternPart | PatternWithHead | PatternSimple | PatternNamed
   | DerivativeIdentifier
   | FullInformationQuery
   | InformationQuery
@@ -968,7 +968,7 @@ SimpleTerm = _{
   | FunctionCall
   | DerivativeIdentifier
   | NamedCharIdentifier
-  | PatternTest | PatternOptionalNamedBlank | PatternOptionalWithHead | PatternOptionalSimple | PatternOptionalAnonBlank | PatternOptionalDefaultSimple | PatternWithHead | PatternSimple | PatternNamed
+  | PatternTest | PatternOptionalNamedBlank | PatternOptionalWithHead | PatternOptionalSimple | PatternOptionalAnonBlank | PatternOptionalDefaultSimple | PatternPart | PatternWithHead | PatternSimple | PatternNamed
   | Identifier
   | SlotSequence
   | SlotCall
@@ -1008,7 +1008,7 @@ TermNoImplicit = _{
   | NumericValue
   | PreIncrement
   | PreDecrement
-  | PatternTest | PatternOptionalNamedBlank | PatternOptionalWithHead | PatternOptionalSimple | PatternOptionalAnonBlank | PatternOptionalDefaultSimple | PatternWithHead | PatternSimple | PatternNamed
+  | PatternTest | PatternOptionalNamedBlank | PatternOptionalWithHead | PatternOptionalSimple | PatternOptionalAnonBlank | PatternOptionalDefaultSimple | PatternPart | PatternWithHead | PatternSimple | PatternNamed
   | DerivativeIdentifier
   | NamedCharIdentifier
   | Identifier
@@ -1131,6 +1131,14 @@ PatternOptionalDefaultSimple = ${ PatternName? ~ "_" ~ "." ~ !ASCII_DIGIT ~ !"."
 PatternBlanks = _{ "___" | "__" | "_" }
 PatternWithHead = ${ PatternName? ~ PatternBlanks ~ !("_") ~ Identifier }
 PatternSimple = ${ PatternName? ~ PatternBlanks ~ !("_" | "?" | ".") }
+// A pattern is the compound `Pattern[x, Blank[h]]`, so it has parts:
+// `x_[[1]]` is `x` and `x_Integer[[2, 1]]` is `Integer`. Calls may follow
+// a part (`_h[[1]][x]`).
+PatternPart = {
+    &((PatternWithHead | PatternSimple) ~ PartOpen)
+    ~ (PatternWithHead | PatternSimple)
+    ~ PartIndexSuffix ~ (PartIndexSuffix | ParenCallSuffix)*
+}
 // PatternNamed: `name : body` is `Pattern[name, body]` — a named pattern
 // where the body is any expression the pattern should match. Distinct
 // from `name_:default` (Optional with default) and `name::tag`
