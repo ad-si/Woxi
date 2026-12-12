@@ -68,12 +68,17 @@ pub fn dsolve_ast_with_head(
        first argument."
         .to_string()
     } else {
-      format!(
-        "{head}::deqn: Equation or list of equations expected instead of {} \
-         in the first argument {}.",
-        crate::syntax::expr_to_string(bad),
-        crate::syntax::expr_to_string(&args[0])
-      )
+      crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::deqn: Equation or list of equations expected instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          " in the first argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ])
     });
     return Ok(unevaluated(head, args));
   }

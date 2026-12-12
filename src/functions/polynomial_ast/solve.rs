@@ -854,29 +854,28 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let solved = solve_ast(std::slice::from_ref(&evaluated));
     crate::pop_quiet();
     let solved = solved?;
-    return if let Expr::List(_) = solved {
-      nsolve_numerize(&solved)
-    } else {
-      // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
-      // A list of equations is shown as their conjunction.
-      let shown = match &evaluated {
-        Expr::List(items) if items.len() == 1 => items[0].clone(),
-        Expr::List(items) => Expr::FunctionCall {
-          name: "And".to_string(),
-          args: items.clone(),
-        },
-        other => other.clone(),
-      };
-      crate::emit_message(&crate::syntax::format_message_pieces(&[
-        crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
-        crate::syntax::MessagePiece::Expr(&shown),
-        crate::syntax::MessagePiece::Text(
-          " is not a quantified system of equations and inequalities."
-            .to_string(),
-        ),
-      ]));
-      Ok(unevaluated("NSolve", written))
+    if let Expr::List(_) = solved {
+      return nsolve_numerize(&solved);
+    }
+    // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
+    // A list of equations is shown as their conjunction.
+    let shown = match &evaluated {
+      Expr::List(items) if items.len() == 1 => items[0].clone(),
+      Expr::List(items) => Expr::FunctionCall {
+        name: "And".to_string(),
+        args: items.clone(),
+      },
+      other => other.clone(),
     };
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
+      crate::syntax::MessagePiece::Expr(&shown),
+      crate::syntax::MessagePiece::Text(
+        " is not a quantified system of equations and inequalities."
+          .to_string(),
+      ),
+    ]));
+    return Ok(unevaluated("NSolve", written));
   }
   // An unknown that is a call (`f''[0]`, `a[1]`) is solved for as a fresh
   // symbol: numericizing the equations would turn its `0` into `0.`.
@@ -4827,9 +4826,26 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && system.polynomial
     && !system.univariate
   {
+    // A square system is also solved numerically, by homotopy
+    // continuation, which finds every isolated root. The exact route is
+    // preferred where it finds them all; it does not finish for the huge
+    // rationals that rounded coefficients (`0.33333333333333337`) turn
+    // into, and it can lose roots the elimination cannot express.
+    let numeric = numeric_square_system_solutions(&args[0], &args[1]);
+    if let Some(numeric) = &numeric
+      && system.has_huge_rationals()
+    {
+      return Ok(system.announce(numeric.clone()));
+    }
     let solved = system.solve_exact(&args[1])?;
-    if solution_count(&solved) > 0 {
+    let complete = numeric
+      .as_ref()
+      .is_none_or(|n| solution_count(n) == solution_count(&solved));
+    if solution_count(&solved) > 0 && complete {
       return system.numericize(solved);
+    }
+    if let Some(numeric) = numeric {
+      return Ok(system.announce(numeric));
     }
     exact_result = Some(solved);
   }
@@ -4981,19 +4997,23 @@ impl InexactSystem {
     }
     let nonlinear = parts.iter().any(|eq| is_nonlinear_equation(eq, &vars));
     let polynomial = parts.iter().all(|eq| {
-      let difference = match eq {
-        Expr::Comparison { operands, .. } if operands.len() == 2 => {
-          plus(vec![operands[0].clone(), neg(operands[1].clone())])
-        }
-        other => other.clone(),
+      // A chain `a == b == c` is the equations of its neighboring pairs.
+      let differences = match eq {
+        Expr::Comparison { operands, .. } if operands.len() >= 2 => operands
+          .windows(2)
+          .map(|pair| plus(vec![pair[0].clone(), neg(pair[1].clone())]))
+          .collect(),
+        other => vec![other.clone()],
       };
-      matches!(
-        crate::evaluator::evaluate_function_call_ast(
-          "PolynomialQ",
-          &[difference, Expr::List(vars.clone().into())],
-        ),
-        Ok(Expr::Identifier(ref t)) if t == "True"
-      )
+      differences.into_iter().all(|difference| {
+        matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "PolynomialQ",
+            &[difference, Expr::List(vars.clone().into())],
+          ),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        )
+      })
     });
     let univariate = matches!(vars.as_slice(), [Expr::Identifier(v)] if {
       let operands: Vec<Expr> = parts
@@ -5032,6 +5052,12 @@ impl InexactSystem {
 
   /// The exact solutions as machine numbers, announced with Solve::ratnz.
   fn numericize(&self, exact_result: Expr) -> Result<Expr, InterpreterError> {
+    // In the exact solution's order, as wolframscript numericizes it.
+    Ok(self.announce(numericize_exact_solutions(exact_result)?))
+  }
+
+  /// Machine-number solutions, announced with Solve::ratnz.
+  fn announce(&self, solutions: Expr) -> Expr {
     // NSolve answers numerically by design and says nothing about it;
     // neither does Solve for equations with radicals of the unknowns
     // (`Norm[{x, y} - c] == r`), which Wolfram solves another way.
@@ -5040,9 +5066,152 @@ impl InexactSystem {
         "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
       );
     }
-    // In the exact solution's order, as wolframscript numericizes it.
-    numericize_exact_solutions(exact_result)
+    solutions
   }
+
+  /// Whether rationalizing turned some coefficient into a fraction with a
+  /// numerator or denominator beyond twelve digits, as a rounded machine
+  /// number (`0.33333333333333337`) becomes. Eliminating variables with
+  /// such coefficients swells the intermediate polynomials beyond reach.
+  fn has_huge_rationals(&self) -> bool {
+    fn huge(e: &Expr) -> bool {
+      match e {
+        Expr::Integer(n) => n.unsigned_abs() > 1_000_000_000_000,
+        Expr::BigInteger(_) => true,
+        Expr::List(items) => items.iter().any(huge),
+        Expr::FunctionCall { args, .. } => args.iter().any(huge),
+        Expr::BinaryOp { left, right, .. } => huge(left) || huge(right),
+        Expr::UnaryOp { operand, .. } => huge(operand),
+        Expr::Comparison { operands, .. } => operands.iter().any(huge),
+        _ => false,
+      }
+    }
+    huge(&self.exact)
+  }
+}
+
+/// The isolated solutions of a square polynomial system with numeric
+/// coefficients — as many equations as unknowns, all tied together —
+/// found numerically by homotopy continuation, as machine numbers.
+/// `None` when the system is not of that shape or the continuation could
+/// not vouch for having found every solution.
+fn numeric_square_system_solutions(
+  system: &Expr,
+  unknowns: &Expr,
+) -> Option<Expr> {
+  use super::homotopy::{Cx, Poly, solve_square_system};
+  fn differences(e: &Expr, out: &mut Vec<Expr>) -> Option<()> {
+    match e {
+      Expr::List(items) => items.iter().try_for_each(|a| differences(a, out)),
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().try_for_each(|a| differences(a, out))
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => {
+        differences(left, out)?;
+        differences(right, out)
+      }
+      Expr::Comparison {
+        operands,
+        operators,
+      } if operators.iter().all(|op| *op == ComparisonOp::Equal) => {
+        for pair in operands.windows(2) {
+          out.push(expand_and_combine(&minus2(
+            pair[0].clone(),
+            pair[1].clone(),
+          )));
+        }
+        Some(())
+      }
+      _ => None,
+    }
+  }
+  let vars: Vec<String> = match unknowns {
+    Expr::List(vs) => vs
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(name) => Some(name.clone()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  let mut polys = Vec::new();
+  differences(system, &mut polys)?;
+  if vars.len() < 2 || polys.len() != vars.len() {
+    return None;
+  }
+  // Unknowns that no equation ties to the others keep their roots'
+  // multiplicities in Solve, which a set of points cannot carry.
+  if coupled_variables(&polys, &vars).len() != vars.len() {
+    return None;
+  }
+  let var_list =
+    Expr::List(vars.iter().map(|v| Expr::Identifier(v.clone())).collect());
+  let target: Vec<Poly> = polys
+    .iter()
+    .map(|p| {
+      let Ok(Expr::List(ref rules)) =
+        crate::evaluator::evaluate_function_call_ast(
+          "CoefficientRules",
+          &[p.clone(), var_list.clone()],
+        )
+      else {
+        return None;
+      };
+      let terms = rules
+        .iter()
+        .map(|rule| {
+          let Expr::Rule {
+            pattern,
+            replacement,
+          } = rule
+          else {
+            return None;
+          };
+          let Expr::List(exps) = pattern.as_ref() else {
+            return None;
+          };
+          let exps: Vec<u32> = exps
+            .iter()
+            .map(|e| match e {
+              Expr::Integer(k) => u32::try_from(*k).ok(),
+              _ => None,
+            })
+            .collect::<Option<_>>()?;
+          let (re, im) =
+            crate::functions::math_ast::numeric_utils::try_extract_complex_f64(
+              replacement,
+            )?;
+          Some((exps, Cx::new(re, im)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+      Some(Poly { terms })
+    })
+    .collect::<Option<_>>()?;
+  let roots = solve_square_system(&target)?;
+  Some(Expr::List(
+    roots
+      .into_iter()
+      .map(|root| {
+        Expr::List(
+          vars
+            .iter()
+            .zip(root)
+            .map(|(v, value)| {
+              rule_expr(
+                Expr::Identifier(v.clone()),
+                complex_number_expr(value.re, value.im),
+              )
+            })
+            .collect(),
+        )
+      })
+      .collect(),
+  ))
 }
 
 /// Whether some second derivative of `eq` (an equation or expression) in
@@ -15817,7 +15986,6 @@ fn find_root_line_search(
   fpx: f64,
   d: f64,
 ) -> f64 {
-  const ALPHA: f64 = 1e-4;
   let phi0 = 0.5 * fx * fx;
   let slope = fx * fpx * d;
   if slope >= 0.0 {
@@ -15829,6 +15997,28 @@ fn find_root_line_search(
       .filter(|v| v.is_finite())
       .map(|v| 0.5 * v * v)
   };
+  let (t, _) = find_root_backtrack(phi0, slope, merit);
+  x + t * d
+}
+
+/// The step length `t` along a descent direction that a backtracking line
+/// search on a merit function accepts, given the merit `phi0` at `t = 0`
+/// and its directional derivative `slope` (< 0) there: the full step when
+/// it decreases the merit sufficiently (Armijo, 10^-4), else the minimizer
+/// of the quadratic, then cubic, model of the merit, kept within [t/10,
+/// t/2] of the previous trial — wolframscript's `"Backtracking"` line
+/// search with its default `"BacktrackFactors" -> {1/10, 1/2}`. A trial
+/// where the merit cannot be evaluated (`None`) is halved, one where it
+/// is infinite shrinks by the minimum factor. The flag says
+/// whether the returned step satisfied the decrease condition; when no
+/// trial did within [`FIND_ROOT_MAX_BACKTRACKS`], the last one is returned
+/// with `false`.
+fn find_root_backtrack(
+  phi0: f64,
+  slope: f64,
+  mut merit: impl FnMut(f64) -> Option<f64>,
+) -> (f64, bool) {
+  const ALPHA: f64 = 1e-4;
   let mut t = 1.0;
   // The previous trial and its merit, for the cubic model.
   let mut prev: Option<(f64, f64)> = None;
@@ -15838,8 +16028,14 @@ fn find_root_line_search(
       t *= 0.5;
       continue;
     };
+    if phi == f64::INFINITY {
+      // The limit of both models as the merit grows without bound.
+      prev = None;
+      t *= 0.1;
+      continue;
+    }
     if phi <= phi0 + ALPHA * t * slope {
-      return x + t * d;
+      return (t, true);
     }
     let next = match prev {
       None => -slope / (2.0 * (phi - phi0 - slope)),
@@ -15870,7 +16066,7 @@ fn find_root_line_search(
       0.5 * t
     };
   }
-  x + t * d
+  (t, false)
 }
 
 /// A root of `f` inside the bracket `(a, fa)`, `(b, fb)` (`fa`, `fb` of
@@ -18197,12 +18393,18 @@ fn find_root_multivariate(
     let (mut fv, mut resid) = eval_residual(&x)?;
     best_resid = resid;
     best_x.clone_from(&x);
-    // Newton steps are damped by backtracking on the Euclidean norm of the
-    // residual vector (the merit function). Demanding the max-norm drop on
-    // every full step wrongly stalls systems where one component's residual
-    // is traded for another's (e.g. `{x*z == 2, z == 3}` from `{1, 1}` lands
-    // on `{0, 3}` first), so the iteration never left its starting point.
-    let merit = |fv: &[f64]| fv.iter().map(|v| v * v).sum::<f64>();
+    // Newton steps are damped by wolframscript's default line search for
+    // FindRoot: backtracking on the merit function ||f||^2/2, with a step
+    // first cut back to at most `"MaxRelativeStepSize" -> 10` times the norm
+    // of the current point. Demanding the max-norm drop on every full step
+    // wrongly stalls systems where one component's residual is traded for
+    // another's (e.g. `{x*z == 2, z == 3}` from `{1, 1}` lands on `{0, 3}`
+    // first), and an uncapped full step far outside the region the start
+    // implies (a phase-equilibrium model's Newton step from a poor guess
+    // jumps to mole fractions of 30) settles in a spurious local minimum of
+    // the merit instead of reaching the root wolframscript finds.
+    const MAX_RELATIVE_STEP_SIZE: f64 = 10.0;
+    let merit = |fv: &[f64]| 0.5 * fv.iter().map(|v| v * v).sum::<f64>();
     for _ in 0..max_iter {
       if resid < tol {
         break;
@@ -18212,28 +18414,50 @@ fn find_root_multivariate(
         vars.iter().map(String::as_str).zip(reals.iter()).collect();
       let jm = eval_jacobian_at(&x, &bindings, &no_hint)?;
       let neg_f: Vec<f64> = fv.iter().map(|v| -v).collect();
-      let Some(delta) = find_root_solve_linear(jm, neg_f) else {
+      let Some(mut delta) = find_root_solve_linear(jm, neg_f) else {
         break;
       };
-      let base_merit = merit(&fv);
-      let mut shrink = 1.0;
-      let mut accepted = None;
-      for _ in 0..FIND_ROOT_MAX_BACKTRACKS {
-        let x_trial: Vec<f64> = x
-          .iter()
-          .zip(&delta)
-          .map(|(&xj, &dj)| xj + dj * shrink)
-          .collect();
-        let x_trial = clamp_to_bounds(x_trial);
-        if let Ok((fv_trial, resid_trial)) = eval_residual(&x_trial)
-          && fv_trial.iter().all(|v| v.is_finite())
-          && merit(&fv_trial) < base_merit
-        {
-          accepted = Some((x_trial, fv_trial, resid_trial, shrink));
-          break;
+      let x_norm = x.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
+      let d_norm = delta.iter().map(|v| v * v).sum::<f64>().sqrt();
+      let mut scale = 1.0;
+      if d_norm > MAX_RELATIVE_STEP_SIZE * x_norm {
+        scale = MAX_RELATIVE_STEP_SIZE * x_norm / d_norm;
+        for d in &mut delta {
+          *d *= scale;
         }
-        shrink *= 0.5;
       }
+      let base_merit = merit(&fv);
+      // The Newton direction's slope of the merit is -||f||^2, scaled with
+      // the step.
+      let slope = -2.0 * base_merit * scale;
+      let trial_at = |t: f64| -> Vec<f64> {
+        clamp_to_bounds(
+          x.iter().zip(&delta).map(|(&xj, &dj)| xj + dj * t).collect(),
+        )
+      };
+      let mut last_trial = None;
+      let (shrink, ok) = find_root_backtrack(base_merit, slope, |t| {
+        // A trial whose residual overflows machine numbers (an `Exp` of a
+        // far-off point) is an arbitrarily bad merit, not a hole in the
+        // domain: wolframscript's interpolation then shrinks by the
+        // minimum factor.
+        let Ok((fv_trial, resid_trial)) = eval_residual(&trial_at(t)) else {
+          return Some(f64::INFINITY);
+        };
+        let m = merit(&fv_trial);
+        if !m.is_finite() {
+          return Some(f64::INFINITY);
+        }
+        last_trial = Some((t, fv_trial, resid_trial));
+        Some(m)
+      });
+      // A step that never decreased the merit is a stall at the best point.
+      let accepted = match last_trial {
+        Some((t, fv_new, resid_new)) if ok && t == shrink => {
+          Some((trial_at(t), fv_new, resid_new, shrink))
+        }
+        _ => None,
+      };
       let Some((x_new, fv_new, resid_new, shrink)) = accepted else {
         break;
       };
@@ -18987,7 +19211,7 @@ fn optimize_parametric_quadratic(
 /// equation, or literal in the variable slot is invalid. Returns `None` when
 /// every entry is a valid variable (or the spec is an empty list, which is
 /// handled separately).
-fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
+pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
   // A symbol or an indexed variable `x[1]`, but no number: `Infinity`, `I`
   // and an exact rational or complex number are not variables.
   fn is_valid_var(item: &Expr) -> bool {
@@ -22783,13 +23007,37 @@ fn trust_region_step(
   Some(best)
 }
 
+thread_local! {
+  /// The head a FindMinimum search reports under, when it runs for
+  /// FindArgMin, FindMinValue or their maximizing kin.
+  static FIND_HEAD: std::cell::RefCell<Option<&'static str>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Run a FindMinimum/FindMaximum search whose messages name `head`.
+pub fn find_minimum_as(
+  head: &'static str,
+  args: &[Expr],
+  maximize: bool,
+) -> Result<Expr, InterpreterError> {
+  let previous = FIND_HEAD.with(|h| h.replace(Some(head)));
+  let result = find_minimum_ast(args, maximize);
+  FIND_HEAD.with(|h| *h.borrow_mut() = previous);
+  result
+}
+
 /// FindMinValue / FindMaxValue — like FindMinimum / FindMaximum, but
 /// return only the extremum value (first element of the result pair).
 pub fn find_min_value_ast(
   args: &[Expr],
   maximize: bool,
 ) -> Result<Expr, InterpreterError> {
-  match find_minimum_ast(args, maximize)? {
+  let head = if maximize {
+    "FindMaxValue"
+  } else {
+    "FindMinValue"
+  };
+  match find_minimum_as(head, args, maximize)? {
     Expr::List(ref items) if items.len() == 2 => Ok(items[0].clone()),
     _ => Ok(call(
       if maximize {
@@ -24354,6 +24602,13 @@ fn find_minimum_inner(
       for var in &vars {
         let deriv =
           crate::functions::calculus_ast::differentiate_expr(f, var).ok()?;
+        // A derivative left unevaluated (of a pattern, say) is none: its
+        // value at a point would differentiate by a number.
+        if crate::functions::math_ast::numeric_utils::expr_contains_head(
+          &deriv, "D",
+        ) {
+          return None;
+        }
         grad_exprs.push(simplify(deriv));
       }
       // The symbolic Hessian has n² entries, each differentiating an already
@@ -24451,11 +24706,11 @@ fn find_minimum_inner(
   // number ends the search with FindMinimum::nrnum / FindMaximum::nrnum
   // and the last point reached. FindMaximum minimizes the negated
   // objective and reports that value (`-0.841471 q`).
-  let head = if maximize {
+  let head = FIND_HEAD.with(|h| *h.borrow()).unwrap_or(if maximize {
     "FindMaximum"
   } else {
     "FindMinimum"
-  };
+  });
   let report_nonreal = |point: &[f64]| {
     let mut e = if maximize { neg1(f.clone()) } else { f.clone() };
     for (i, var) in vars.iter().enumerate() {

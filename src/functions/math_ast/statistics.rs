@@ -10548,6 +10548,29 @@ pub fn trimmed_statistic_ast(
   }
   let uneval = || Ok(unevaluated(head, args));
   let Expr::List(elems) = &args[0] else {
+    // Without data the fraction is still checked.
+    let real = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+    let valid = match args.get(1) {
+      None => true,
+      Some(Expr::List(pair)) if pair.len() == 2 => {
+        matches!((real(&pair[0]), real(&pair[1])),
+          (Some(a), Some(b)) if a >= 0.0 && b >= 0.0 && a + b < 1.0)
+      }
+      Some(f) => matches!(real(f), Some(v) if (0.0..0.5).contains(&v)),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::arg2: The second argument "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " is expected to be a non-negative number less than 0.5 or a list \
+           of two non-negative numbers that sum to less than 1."
+            .to_string(),
+        ),
+      ]));
+    }
     return uneval();
   };
   if elems.is_empty() {
