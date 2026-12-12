@@ -1099,7 +1099,8 @@ pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
     return Some(picture_label(svg, w, h, ""));
   }
   if let Some((svg, w, h)) =
-    crate::functions::graphics::plot_label_grid_svg(expr)
+    crate::functions::graphics::plot_label_inline_box_string_svg(expr)
+      .or_else(|| crate::functions::graphics::plot_label_grid_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
       .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_piecewise_svg(expr))
