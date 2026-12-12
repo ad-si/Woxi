@@ -12364,6 +12364,42 @@ mod to_expression_graphics_box {
       "{{Graphics3D, Graphics}, {Sphere[{0, 0, 0}]}, {Disk[{0, 0}]}}"
     );
   }
+
+  /// Regression: a stored picture's `RasterBox` holds the `NumericArray`
+  /// its `CompressedData` decodes to; reading the boxes back failed with
+  /// `ToExpression::sntxi` because the array was serialized in its
+  /// abbreviated `NumericArray[<dims>, type]` display form.
+  #[test]
+  fn graphics_box_with_numeric_array_raster_reads_back() {
+    assert_eq!(
+      interpret(
+        "g = ToExpression[GraphicsBox[TagBox[RasterBox[NumericArray[\
+         {{{1, 2, 3}, {4, 5, 6}}}, \"UnsignedInteger8\"], {{0, 1}, {2, 0}}, \
+         {0, 255}, ColorFunction -> RGBColor], \
+         BoxForm`ImageTag[\"Byte\", ColorSpace -> \"RGB\"]], \
+         BaseStyle -> \"ImageGraphics\"]]; \
+         {Head[g], Head[g[[1, 1]]], Normal[g[[1, 1]]], g[[1, 2]], \
+         ToString[g[[2]], InputForm]}"
+      )
+      .unwrap(),
+      "{Graphics, NumericArray, {{{1, 2, 3}, {4, 5, 6}}}, {{0, 1}, {2, 0}}, \
+       BaseStyle -> \"ImageGraphics\"}"
+    );
+  }
+
+  /// The same, assigned inside an input line (`x = <picture>;`).
+  #[test]
+  fn numeric_array_picture_inside_a_row_box_is_assigned() {
+    assert_eq!(
+      interpret(
+        "ToExpression[RowBox[{RowBox[{\"pic\", \"=\", GraphicsBox[\
+         RasterBox[NumericArray[{{0.5, 0.25}}, \"Real32\"]]]}], \";\"}]]; \
+         {Head[pic], Head[pic[[1]]], Dimensions[pic[[1, 1]]]}"
+      )
+      .unwrap(),
+      "{Graphics, Raster, {1, 2}}"
+    );
+  }
 }
 
 mod line_reading {

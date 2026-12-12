@@ -11306,8 +11306,11 @@ fn graphics_box_to_input(e: &Expr) -> Option<String> {
     Expr::FunctionCall { name, .. }
       if name == "GraphicsBox" || name == "Graphics3DBox" =>
     {
+      // InputForm, not OutputForm: an OutputForm `NumericArray[<208,360,3>,
+      // …]` (the payload of a decompressed `RasterBox`) or an unquoted
+      // option string would not parse back.
       Some(crate::notebook::box_source_to_graphics_expr(
-        &expr_to_output(e),
+        &crate::syntax::expr_to_input_form(e),
       ))
     }
     _ => None,
