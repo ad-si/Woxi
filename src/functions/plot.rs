@@ -17725,7 +17725,7 @@ pub(crate) fn parse_plot_markers(
 
 /// The marker for series `idx`, cycling the list as the Wolfram Language
 /// does when there are fewer markers than series.
-fn series_marker(
+pub(crate) fn series_marker(
   markers: &[Option<PlotMarker>],
   idx: usize,
 ) -> Option<&PlotMarker> {

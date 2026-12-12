@@ -700,9 +700,6 @@ impl ControlState {
         current,
         is_real,
         exact_value,
-        step,
-        min,
-        max,
         unit,
         ..
       } => {
@@ -726,14 +723,12 @@ impl ControlState {
           *exact_value =
             (!matches!(expr, Expr::Real(_) | Expr::BigFloat(..))).then_some(v);
           // A machine real assigned to a slider whose spec was all exact
-          // integers (`{c, -2, 2}`) shows Wolfram's slider is continuous:
-          // an integer step could never have produced that value.
+          // integers (`{c, -2, 2}`) binds machine reals from then on. Its
+          // increment stays: a stepless slider already moves by a hundredth
+          // of its range, and an explicit step (`{n, 1, 100, 1}`) is kept
+          // even when the body rebinds the variable to `N[n]`.
           if matches!(expr, Expr::Real(_)) && !*is_real {
             *is_real = true;
-            let span = (*max - *min).abs();
-            if span > 0.0 {
-              *step = span / 100.0;
-            }
           }
         }
       }
@@ -8109,6 +8104,36 @@ mod tests {
     let codes: Vec<String> =
       state.controls.iter().map(|c| c.current_code()).collect();
     assert_eq!(codes, vec!["-28.", "13.18", "3"]);
+  }
+
+  /// Regression: a body that rebinds a slider's variable to a machine real
+  /// (`n = N[n]`) made the slider continuous, replacing its explicit step
+  /// (`{n, 1, 100, 1}`) with a hundredth of its range.
+  #[test]
+  fn real_written_back_keeps_explicit_slider_step() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[n = N[n]; m = N[m]; {n, m}, {{n, 30}, 1, 100, 1}, \
+       {{m, 30}, 1, 100}]",
+    )
+    .expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    let steps: Vec<(String, f64, String)> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ControlState::Continuous { name, step, .. } => {
+          Some((name.clone(), *step, c.current_code()))
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      steps,
+      vec![
+        ("n".to_string(), 1.0, "30.".to_string()),
+        ("m".to_string(), 0.99, "30.".to_string())
+      ]
+    );
   }
 
   /// Regression: a narrow exact-integer range such as `{r, 0, 2}` or
