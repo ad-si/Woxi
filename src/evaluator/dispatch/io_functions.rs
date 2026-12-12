@@ -616,11 +616,16 @@ fn directory_name(args: &[Expr]) -> Expr {
           Expr::String(os) if os == "Windows" => sep = '\\',
           Expr::String(os) if os == "MacOSX" || os == "Unix" => sep = '/',
           // An unknown system is reported and the host's separator kept.
-          _ => crate::emit_message(&format!(
-            "DirectoryName::ostype: The value of the option {} must be one \
-             of \"MacOSX\", \"Windows\" or \"Unix\".",
-            crate::syntax::format_expr(option, crate::syntax::ExprForm::Output)
-          )),
+          _ => crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "DirectoryName::ostype: The value of the option ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(option),
+            crate::syntax::MessagePiece::Text(
+              " must be one of \"MacOSX\", \"Windows\" or \"Unix\"."
+                .to_string(),
+            ),
+          ])),
         }
       }
       other => {
@@ -3082,14 +3087,11 @@ pub fn dispatch_io_functions(
         None => 1,
         Some(Expr::Integer(n)) if *n >= 1 => *n as usize,
         Some(_) => {
-          crate::emit_message(&format!(
-            "ParentDirectory::intpm: Positive machine-sized integer expected \
-             at position 2 in {}.",
-            crate::syntax::format_expr(
-              &unevaluated("ParentDirectory", args),
-              crate::syntax::ExprForm::Output
-            )
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("ParentDirectory::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("ParentDirectory", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return Some(Ok(unevaluated("ParentDirectory", args)));
         }
       };

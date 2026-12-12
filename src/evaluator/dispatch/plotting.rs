@@ -496,11 +496,17 @@ pub fn non_numeric_limit_is_plln(
       if crate::functions::math_ast::try_eval_to_f64(&value).is_none() {
         let spec_shown = crate::evaluator::evaluate_expr_to_expr(spec)
           .unwrap_or_else(|_| spec.clone());
-        crate::emit_message(&format!(
-          "{name}::plln: Limiting value {} in {} is not a machine-sized real number.",
-          expr_to_string(&value),
-          expr_to_string(&spec_shown)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "{name}::plln: Limiting value "
+          )),
+          crate::syntax::MessagePiece::Expr(&value),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&spec_shown),
+          crate::syntax::MessagePiece::Text(
+            " is not a machine-sized real number.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
     }
@@ -1971,11 +1977,15 @@ pub fn dispatch_plotting(
           .filter(|(re, im)| re.is_finite() && im.is_finite())
         };
         let plld = |shown: &Expr| {
-          crate::emit_message(&format!(
-            "ComplexRegionPlot::plld: Corners for {} in {spec} must have \
-             distinct machine-precision real and imaginary parts.",
-            crate::syntax::format_expr(shown, crate::syntax::ExprForm::Output)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "ComplexRegionPlot::plld: Corners for ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(shown),
+            crate::syntax::MessagePiece::Text(format!(
+              " in {spec} must have distinct machine-precision real and imaginary parts."
+            )),
+          ]));
           Some(Ok(unevaluated(name, args)))
         };
         if items.len() == 3 {
@@ -1984,14 +1994,15 @@ pub fn dispatch_plotting(
             if let Some(c) = parts(limit) {
               corners.push(c);
             } else {
-              crate::emit_message(&format!(
-                "ComplexRegionPlot::plln: Limiting value {} in {spec} is \
-                 not a machine-sized complex number.",
-                crate::syntax::format_expr(
-                  limit,
-                  crate::syntax::ExprForm::Output
-                )
-              ));
+              crate::emit_message(&crate::syntax::format_message_pieces(&[
+                crate::syntax::MessagePiece::Text(
+                  "ComplexRegionPlot::plln: Limiting value ".to_string(),
+                ),
+                crate::syntax::MessagePiece::Expr(limit),
+                crate::syntax::MessagePiece::Text(format!(
+                  " in {spec} is not a machine-sized complex number."
+                )),
+              ]));
               return Some(Ok(unevaluated(name, args)));
             }
           }

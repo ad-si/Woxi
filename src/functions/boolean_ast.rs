@@ -5104,11 +5104,17 @@ pub fn satisfiable_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .collect::<Vec<_>>()
             .into(),
         );
-        crate::emit_message(&format!(
-          "SatisfiableQ::boolv: {} is not Boolean valued at {}.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "SatisfiableQ::boolv: ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " is not Boolean valued at ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&shown),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return Ok(unevaluated());
       }
     }
@@ -5280,11 +5286,17 @@ pub fn satisfiability_instances_ast(
     )),
     Some(Err(assignment)) => {
       let shown = Expr::List(assignment.into_iter().map(bool_expr).collect());
-      crate::emit_message(&format!(
-        "SatisfiabilityInstances::boolv: {} is not Boolean valued at {}.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SatisfiabilityInstances::boolv: ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not Boolean valued at ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&shown),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       Ok(unevaluated())
     }
   }

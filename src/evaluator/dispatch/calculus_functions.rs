@@ -683,6 +683,16 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(f));
     }
+    // Anything but a series is its own zeroth coefficient
+    // (`SeriesCoefficient[f[x], 0]` is `f[x]`).
+    "SeriesCoefficient"
+      if args.len() == 2
+        && matches!(args[1], Expr::Integer(0))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SeriesData") =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
     "SeriesCoefficient" if args.len() == 2 => {
       // SeriesCoefficient[SeriesData[x, x0, coeffs, nmin, nmax, den], q]
       // — query a SeriesData directly. `q` may be an Integer or a

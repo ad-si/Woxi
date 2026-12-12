@@ -22608,14 +22608,11 @@ pub fn gauss_rule_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 1 && *n <= 100_000 => *n as usize,
     _ => {
-      crate::emit_message(&format!(
-        "NIntegrate`GaussRuleData::intpm: Positive machine-sized integer \
-         expected at position 1 in {}.",
-        crate::syntax::format_expr(
-          &unevaluated(),
-          crate::syntax::ExprForm::Output
-        )
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("NIntegrate`GaussRuleData::intpm: Positive machine-sized integer expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return Ok(Expr::Identifier("$Failed".to_string()));
     }
   };
@@ -23604,12 +23601,16 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
           _ => None,
         })
         .collect();
-      crate::emit_message(&format!(
-        "NIntegrate::inumr: The integrand {} has evaluated to non-numerical \
-         values for all sampling points in the region with boundaries {{{}}}.",
-        crate::syntax::expr_to_output(&integrand0),
-        bounds.join(", "),
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "NIntegrate::inumr: The integrand ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&integrand0),
+        crate::syntax::MessagePiece::Text(format!(
+          " has evaluated to non-numerical values for all sampling points in the region with boundaries {{{}}}.",
+          bounds.join(", ")
+        )),
+      ]));
       return Ok(unevaluated("NIntegrate", args));
     }
     // A complex-valued integrand (`1/Sqrt[Cos[x y]]` where the cosine is
@@ -24076,13 +24077,15 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // holds an unknown function or symbol) is reported, as Wolfram does,
   // and the call left unevaluated.
   if !integrand_numeric_somewhere(integrand, &var_name, lo, hi) {
-    crate::emit_message(&format!(
-      "NIntegrate::inumr: The integrand {} has evaluated to non-numerical \
-       values for all sampling points in the region with boundaries {{{{{}, {}}}}}.",
-      crate::syntax::expr_to_output(integrand),
-      crate::syntax::expr_to_output(&evaluated_bounds[0]),
-      crate::syntax::expr_to_output(evaluated_bounds.last().unwrap()),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("NIntegrate::inumr: The integrand ".to_string()),
+crate::syntax::MessagePiece::Expr(integrand),
+crate::syntax::MessagePiece::Text(" has evaluated to non-numerical values for all sampling points in the region with boundaries {{".to_string()),
+crate::syntax::MessagePiece::Expr(&evaluated_bounds[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(evaluated_bounds.last().unwrap()),
+crate::syntax::MessagePiece::Text("}}.".to_string()),
+]));
     return Ok(unevaluated_nintegrate(args));
   }
 
@@ -29349,12 +29352,11 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return unevaluated();
       }
       SpecResult::Dvar(sp) => {
-        crate::emit_message(&format!(
-          "DiscreteRatio::dvar: Ratio specifier {} does not have the form \
-           {{variable, n}} or {{variable, n, h}}, where n is a non-negative \
-           machine integer.",
-          expr_to_string(&sp)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("DiscreteRatio::dvar: Ratio specifier ".to_string()),
+crate::syntax::MessagePiece::Expr(&sp),
+crate::syntax::MessagePiece::Text(" does not have the form {variable, n} or {variable, n, h}, where n is a non-negative machine integer.".to_string()),
+]));
         return unevaluated();
       }
     }

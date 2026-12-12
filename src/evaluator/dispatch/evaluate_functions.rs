@@ -4391,11 +4391,13 @@ fn evaluate_function_call_ast_inner(
         && let Expr::Integer(n) = &args[1]
       {
         if *n < max_elem as i128 {
-          crate::emit_message(&format!(
-            "PermutationList::lowlen: Required length {n} is smaller than \
-             maximum {max_elem} of support of {}.",
-            crate::syntax::expr_to_string(&args[0])
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "PermutationList::lowlen: Required length {n} is smaller than maximum {max_elem} of support of "
+            )),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return Ok(Expr::FunctionCall {
             name: name.into(),
             args: args.to_vec().into(),
@@ -5143,11 +5145,19 @@ fn evaluate_function_call_ast_inner(
         Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
       );
       if !is_opt {
-        crate::emit_message(&format!(
-          "HararyGraph::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(extra),
-          expr_to_string(&unevaluated("HararyGraph", args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "HararyGraph::nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(extra),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 2 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated("HararyGraph", args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("HararyGraph", args));
       }
     }
@@ -5878,11 +5888,15 @@ fn evaluate_function_call_ast_inner(
       Expr::Identifier(ref t) if t == "True"
     );
     if !is_array {
-      crate::emit_message(&format!(
-        "ArrayMesh::inv: The argument {} in {} is not a valid array.",
-        expr_to_string(&args[0]),
-        expr_to_string(&unevaluated(name, args))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ArrayMesh::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+        crate::syntax::MessagePiece::Text(" is not a valid array.".to_string()),
+      ]));
       return Ok(unevaluated(name, args));
     }
     fn any_nonzero(e: &Expr) -> bool {
@@ -7702,11 +7716,17 @@ fn evaluate_function_call_ast_inner(
         .iter()
         .all(|d| vertices.iter().any(|v| expr_equal(v, d)));
       if !all_valid {
-        crate::emit_message(&format!(
-          "VertexDelete::inv: The argument {} in {} is not a valid vertex.",
-          expr_to_string(&args[1]),
-          expr_to_string(&unevaluated(name, args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "VertexDelete::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid vertex.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
       let is_deleted = |v: &Expr| to_delete.iter().any(|d| expr_equal(v, d));
@@ -7931,11 +7951,17 @@ fn evaluate_function_call_ast_inner(
       // Every requested edge must be a valid edge specification, otherwise
       // emit the EdgeAdd::inv message and leave the expression unevaluated.
       if to_add.iter().any(|e| ea_canonical(e).is_none()) {
-        crate::emit_message(&format!(
-          "EdgeAdd::inv: The argument {} in {} is not a valid edge.",
-          expr_to_string(&args[1]),
-          expr_to_string(&unevaluated(name, args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "EdgeAdd::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid edge.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
       let mut new_vertices: Vec<Expr> = vertices.iter().cloned().collect();
@@ -8046,11 +8072,17 @@ fn evaluate_function_call_ast_inner(
         }
       }
       if !all_valid || to_delete.iter().any(|d| edge_key(d).is_none()) {
-        crate::emit_message(&format!(
-          "EdgeDelete::inv: The argument {} in {} is not a valid edge.",
-          expr_to_string(&args[1]),
-          expr_to_string(&unevaluated(name, args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "EdgeDelete::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid edge.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
       let new_edges: Vec<Expr> = remaining.into_iter().flatten().collect();
@@ -12839,11 +12871,16 @@ fn evaluate_function_call_ast_inner(
     let matrix = row_lengths.first().is_some_and(Option::is_some)
       && row_lengths.iter().all(|l| *l == row_lengths[0]);
     if !vector && !matrix {
-      crate::emit_message(&format!(
-        "MovingAverage::vecmat: Argument {} at position 1 is neither a \
-         nonempty vector nor a nonempty matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MovingAverage::vecmat: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is neither a nonempty vector nor a nonempty matrix."
+            .to_string(),
+        ),
+      ]));
       return Ok(unevaluated(name, args));
     }
     // The window is a size 1 ≤ r ≤ n or a nonempty weight vector no
@@ -12854,13 +12891,15 @@ fn evaluate_function_call_ast_inner(
       _ => false,
     };
     if !window_ok {
-      crate::emit_message(&format!(
-        "MovingAverage::arg2: The second argument {} must be a positive \
-         integer less than or equal to the length {n} of the first argument, \
-         or a vector of length less than or equal to the length of the first \
-         argument.",
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MovingAverage::arg2: The second argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(format!(
+          " must be a positive integer less than or equal to the length {n} of the first argument, or a vector of length less than or equal to the length of the first argument."
+        )),
+      ]));
       return Ok(unevaluated(name, args));
     }
     let (window, divisor) = match &args[1] {
@@ -14042,11 +14081,19 @@ fn evaluate_function_call_ast_inner(
     };
     if let Some(bad) = args[2..].iter().find(|a| !is_option(a)) {
       let unevaluated_call = unevaluated("Play", args);
-      crate::emit_message(&format!(
-        "Play::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-        expr_to_string(bad),
-        expr_to_string(&unevaluated_call)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Play::nonopt: Options expected (instead of ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 2 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated_call),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return Ok(unevaluated_call);
     }
     return Ok(call("Sound", vec![unevaluated("Play", args)]));
@@ -19098,18 +19145,33 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         crate::functions::predicate_ast::is_numeric_q(e)
           && crate::functions::math_ast::try_eval_to_f64(e).is_some()
       };
-      match radius {
-        Expr::List(items) if items.len() > 2 => Some(format!(
-          "GaborMatrix::arg1: The first argument {} should be a single \
-           non-complex radius, or a list of one or two items.",
-          shown(radius)
-        )),
-        Expr::List(_) => None,
-        r if !real(r) => Some(format!(
+      let bad_radius = |r: &Expr| {
+        Some(format!(
           "GaborMatrix::bdrad: The radius specification {} must be a \
            non-complex number or a nonempty list of non-complex numbers.",
           shown(r)
-        )),
+        ))
+      };
+      // `{r}` or `{r, σ}`: each entry is checked, the radius first.
+      match radius {
+        Expr::List(items) if items.is_empty() || items.len() > 2 => {
+          Some(format!(
+            "GaborMatrix::arg1: The first argument {} should be a single \
+             non-complex radius, or a list of one or two items.",
+            shown(radius)
+          ))
+        }
+        Expr::List(items) if !real(&items[0]) => bad_radius(&items[0]),
+        Expr::List(items) if items.len() == 2 && !real(&items[1]) => {
+          Some(format!(
+            "GaborMatrix::bdsigma: The standard deviation specification {} \
+             must be a non-complex number or a nonempty list of non-complex \
+             numbers.",
+            shown(&items[1])
+          ))
+        }
+        Expr::List(_) => None,
+        r if !real(r) => bad_radius(r),
         _ => None,
       }
       .or_else(|| match rest.first() {

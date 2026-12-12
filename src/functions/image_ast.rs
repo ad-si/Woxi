@@ -1005,11 +1005,13 @@ pub fn image3d_slices_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .then(|| slices[(*k - 1) as usize].clone())
   };
   let invalid = |spec: &Expr| {
-    crate::emit_message(&format!(
-      "Image3DSlices::slices: Expecting All, an integer value or a vector of \
-       integer values between 1 and {len} instead of {}.",
-      expr_to_string(spec)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "Image3DSlices::slices: Expecting All, an integer value or a vector of integer values between 1 and {len} instead of "
+      )),
+      crate::syntax::MessagePiece::Expr(spec),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     Ok(unevaluated("Image3DSlices", args))
   };
   match args.get(1) {
@@ -3054,12 +3056,11 @@ fn blur_radius_pair(head: &str, args: &[Expr]) -> Option<(f64, f64)> {
       .filter(|value| *value >= 0.0)
   };
   let bdrad = |spec: &Expr| {
-    crate::emit_message(&format!(
-      "{}::bdrad: The specified radius {} should be either a \
-       non-negative number or a list of 2 non-negative numbers.",
-      head,
-      crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{head}::bdrad: The specified radius ")),
+crate::syntax::MessagePiece::Expr(spec),
+crate::syntax::MessagePiece::Text(" should be either a non-negative number or a list of 2 non-negative numbers.".to_string()),
+]));
   };
 
   match args.get(1) {
@@ -4158,11 +4159,11 @@ pub fn image_rotate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if let Ok(value) = expr_to_f64(other) {
           value
         } else {
-          crate::emit_message(&format!(
-            "ImageRotate::imgang: Angle {} should be a real number; one of \
-           Top, Bottom, Left or Right; or a rule from one to another.",
-            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("ImageRotate::imgang: Angle ".to_string()),
+crate::syntax::MessagePiece::Expr(other),
+crate::syntax::MessagePiece::Text(" should be a real number; one of Top, Bottom, Left or Right; or a rule from one to another.".to_string()),
+]));
           return Ok(unevaluated("ImageRotate", args));
         }
       }
@@ -4434,11 +4435,15 @@ pub fn image_resize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let placeholder = |e: &Expr| matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "Automatic" || s == "All");
     let imgrssz = || {
-      crate::emit_message(&format!(
-        "ImageResize::imgrssz: The size {} is not a valid image size \
-         specification.",
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ImageResize::imgrssz: The size ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid image size specification.".to_string(),
+        ),
+      ]));
       Ok(unevaluated("ImageResize", args))
     };
     match &args[1] {
@@ -5013,12 +5018,15 @@ pub fn image_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && n != 1
     && n != *channels as usize
   {
-    crate::emit_message(&format!(
-      "ImagePad::incpad: The specified padding value {} is not compatible \
-         with a {}-channel image with Automatic color space.",
-      crate::syntax::format_expr(padding, crate::syntax::ExprForm::Output),
-      channels
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ImagePad::incpad: The specified padding value ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(padding),
+      crate::syntax::MessagePiece::Text(format!(
+        " is not compatible with a {channels}-channel image with Automatic color space."
+      )),
+    ]));
     return echo();
   }
   if let Some(image) =
@@ -7771,11 +7779,15 @@ pub fn laplacian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let axis = match expr_to_f64_opt(&args[1]) {
     // The range is a whole number of pixels.
     Some(r) if r > 0.0 && r.fract() != 0.0 => {
-      crate::emit_message(&format!(
-        "LaplacianFilter::bdrad: {} is not a valid neighborhood range \
-         specification.",
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "LaplacianFilter::bdrad: ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid neighborhood range specification.".to_string(),
+        ),
+      ]));
       return Ok(unevaluated());
     }
     Some(r) if r >= 1.0 => gaussian_axis_from_radius(r),
@@ -9028,11 +9040,11 @@ pub fn gaussian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(radius) = number(other) {
         gaussian_axis_from_radius(radius)
       } else {
-        crate::emit_message(&format!(
-          "GaussianFilter::bdrad: The radius specification {} must be a \
-         non-complex number or a nonempty list of non-complex numbers.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("GaussianFilter::bdrad: The radius specification ".to_string()),
+crate::syntax::MessagePiece::Expr(other),
+crate::syntax::MessagePiece::Text(" must be a non-complex number or a nonempty list of non-complex numbers.".to_string()),
+]));
         return Ok(unevaluated("GaussianFilter", args));
       }
     }
@@ -10702,12 +10714,13 @@ pub fn watershed_components_ast(
         marked[k] = *v != 0.0;
       }
     } else {
-      crate::emit_message(&format!(
-        "WatershedComponents::mkinv: Expecting either an image or graphics \
-           with dimensions {{{w}, {h}}} or a list of positions to specify \
-           markers instead of {}.",
-        expr_to_string(markers)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "WatershedComponents::mkinv: Expecting either an image or graphics with dimensions {{{w}, {h}}} or a list of positions to specify markers instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(markers),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Ok(unevaluated());
     }
     let mut next = 0i64;
@@ -15915,11 +15928,11 @@ fn positive_image_dimensions(head: &str, spec: &Expr) -> Option<(u32, u32)> {
     other => positive(other).map(|s| (s, s)),
   };
   if dimensions.is_none() {
-    crate::emit_message(&format!(
-      "{head}::bddim: The specified dimensions {} should be a positive \
-       integer or a list of positive integers for every spatial dimension.",
-      crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{head}::bddim: The specified dimensions ")),
+crate::syntax::MessagePiece::Expr(spec),
+crate::syntax::MessagePiece::Text(" should be a positive integer or a list of positive integers for every spatial dimension.".to_string()),
+]));
   }
   dimensions
 }
@@ -18351,14 +18364,18 @@ pub fn highlight_image_ast(
         user_opts.push((*o).clone());
       }
       _ => {
-        crate::emit_message(&format!(
-          "HighlightImage::optx: Unknown option {} in {}.",
-          crate::syntax::format_expr(pattern, crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(
-            &unevaluated("HighlightImage", args),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "HighlightImage::optx: Unknown option ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(pattern),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(
+            "HighlightImage",
+            args,
+          )),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return echo();
       }
     }

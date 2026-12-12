@@ -259,11 +259,16 @@ fn quiet_specs_valid(args: &[Expr]) -> bool {
         e if is_name(e) => true,
         Expr::String(s) => group(s),
         other => {
-          crate::emit_message(&format!(
-            "Message::name: Message name {} is not of the form \
-             symbol::name or symbol::name::language.",
-            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "Message::name: Message name ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(other),
+            crate::syntax::MessagePiece::Text(
+              " is not of the form symbol::name or symbol::name::language."
+                .to_string(),
+            ),
+          ]));
           false
         }
       }),
@@ -272,12 +277,17 @@ fn quiet_specs_valid(args: &[Expr]) -> bool {
           name: "Quiet".into(),
           args: args.to_vec().into(),
         };
-        crate::emit_message(&format!(
-          "Quiet::anmlist: Argument {} of {} should be All, None, a message \
-           name or a list of message names.",
-          i + 1,
-          crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Quiet::anmlist: Argument {} of ",
+            i + 1
+          )),
+          crate::syntax::MessagePiece::Expr(&call),
+          crate::syntax::MessagePiece::Text(
+            " should be All, None, a message name or a list of message names."
+              .to_string(),
+          ),
+        ]));
         false
       }
     };

@@ -2326,11 +2326,17 @@ fn roots_with_options(args: &[Expr]) -> Result<Expr, InterpreterError> {
         multiplicity = Some(*k as usize);
       }
       ("Multiplicity", Expr::Identifier(i)) if i == "Infinity" => {}
-      ("Multiplicity", other) => crate::emit_message(&format!(
-        "Roots::mult: The value of the option Multiplicity -> {} is not a \
-         positive integer.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-      )),
+      ("Multiplicity", other) => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Roots::mult: The value of the option Multiplicity -> ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " is not a positive integer.".to_string(),
+          ),
+        ]));
+      }
       // EquatedTo -> e writes each root as e == root (Null: the variable).
       ("EquatedTo", Expr::Identifier(n)) if n == "Null" => {}
       ("EquatedTo", e) => equated_to = Some(e.clone()),
@@ -6406,11 +6412,11 @@ fn solve_ast_entry(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Integer(n) if *n >= 1 => max_roots = Some(*n as usize),
         Expr::Identifier(id) if id == "Infinity" || id == "Automatic" => {}
         other => {
-          crate::emit_message(&format!(
-            "Solve::maxrts: The value {} of the MaxRoots option is not a \
-             positive integer, Infinity or Automatic.",
-            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Solve::maxrts: The value ".to_string()),
+crate::syntax::MessagePiece::Expr(other),
+crate::syntax::MessagePiece::Text(" of the MaxRoots option is not a positive integer, Infinity or Automatic.".to_string()),
+]));
           return Ok(unevaluated("Solve", args));
         }
       },
@@ -15251,11 +15257,15 @@ fn transcendental_root_ast(arg: &Expr) -> Result<Expr, InterpreterError> {
   let held = || Ok(call("Root", vec![arg.clone()]));
   let Expr::List(spec) = arg else {
     if !crate::evaluator::pattern_matching::contains_pattern(arg) {
-      crate::emit_message(&format!(
-        "Root::trsp: Nonpolynomial root specification {} is not a list with \
-         two elements.",
-        crate::syntax::format_expr(arg, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Root::trsp: Nonpolynomial root specification ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(arg),
+        crate::syntax::MessagePiece::Text(
+          " is not a list with two elements.".to_string(),
+        ),
+      ]));
     }
     return held();
   };
@@ -15945,11 +15955,16 @@ fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
       Expr::Identifier(id) if id == "Automatic" => Ok(None),
       Expr::Identifier(id) if id == "Infinity" => Ok(Some(usize::MAX)),
       other => {
-        crate::emit_message(&format!(
-          "FindRoot::ioppfa: The value of the option MaxIterations -> {} \
-           should be a positive integer, Infinity or Automatic.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "FindRoot::ioppfa: The value of the option MaxIterations -> "
+              .to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " should be a positive integer, Infinity or Automatic.".to_string(),
+          ),
+        ]));
         Err(())
       }
     };
@@ -16078,11 +16093,19 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           // Reported on every attempt: four times, the last as
           // General::stop.
           for _ in 0..4 {
-            crate::emit_message(&format!(
-              "FindRoot::srect: Value {} in search specification {} is not a number or array of numbers.",
-              expr_to_string(&shown),
-              expr_to_string(&spec_shown)
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(
+                "FindRoot::srect: Value ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(&shown),
+              crate::syntax::MessagePiece::Text(
+                " in search specification ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(&spec_shown),
+              crate::syntax::MessagePiece::Text(
+                " is not a number or array of numbers.".to_string(),
+              ),
+            ]));
           }
           return Ok(unevaluated("FindRoot", args));
         }
@@ -16496,15 +16519,15 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if fpx.abs() < 1e-30 {
       // Nothing to divide by: wolframscript reports the singular Jacobian and
       // hands back the point it stalled at rather than failing outright.
-      crate::emit_message(&format!(
-        "FindRoot::jsing: Encountered a singular Jacobian at the point \
-         {{{}}} = {{{}}}. Try perturbing the initial point(s).",
-        var,
-        crate::syntax::format_expr(
-          &Expr::Real(x),
-          crate::syntax::ExprForm::Output
-        )
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "FindRoot::jsing: Encountered a singular Jacobian at the point {{{var}}} = {{"
+        )),
+        crate::syntax::MessagePiece::Expr(&Expr::Real(x)),
+        crate::syntax::MessagePiece::Text(
+          "}. Try perturbing the initial point(s).".to_string(),
+        ),
+      ]));
       converged = true;
       break;
     }
@@ -24088,11 +24111,15 @@ fn find_minimum_inner(
             _ => return Ok(unevaluated(func_name, args)),
           },
           Expr::List(pair) if pair.len() > 5 => {
-            crate::emit_message(&format!(
-              "{func_name}::fdss: Search specification {} should be a list \
-               with 1 to 5 elements.",
-              crate::syntax::format_expr(item, crate::syntax::ExprForm::Output)
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(format!(
+                "{func_name}::fdss: Search specification "
+              )),
+              crate::syntax::MessagePiece::Expr(item),
+              crate::syntax::MessagePiece::Text(
+                " should be a list with 1 to 5 elements.".to_string(),
+              ),
+            ]));
             return Ok(unevaluated(func_name, args));
           }
           Expr::List(pair) => match parse_bounded_var_spec(pair) {
@@ -25769,12 +25796,17 @@ pub fn nminimize_ast(
       }
       let value =
         crate::evaluator::evaluate_expr_to_expr(&value).unwrap_or(value);
-      crate::emit_message(&format!(
-        "{func_name}::nnum: The function value {} is not a number at {} = {}.",
-        expr_to_string(&value),
-        expr_to_string(&Expr::List(vars.clone().into())),
-        expr_to_string(&Expr::List(probe.into()))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{func_name}::nnum: The function value "
+        )),
+        crate::syntax::MessagePiece::Expr(&value),
+        crate::syntax::MessagePiece::Text(" is not a number at ".to_string()),
+        crate::syntax::MessagePiece::Expr(&Expr::List(vars.clone().into())),
+        crate::syntax::MessagePiece::Text(" = ".to_string()),
+        crate::syntax::MessagePiece::Expr(&Expr::List(probe.into())),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       Ok(unevaluated(func_name, args))
     }
     other => other,

@@ -59037,7 +59037,6 @@ pub fn row_with_framed_to_svg(items: &[Expr]) -> Option<String> {
 
 /// KochCurve[n] - returns a Line representing the Koch curve at level n
 pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  use crate::syntax::{ExprForm, format_expr};
   // Trailing options (`DataRange -> …`) are not supported yet.
   if args.len() > 2 || args[1.min(args.len())..].iter().any(is_option_rule) {
     return Ok(unevaluated("KochCurve", args));
@@ -59085,11 +59084,17 @@ pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return Ok(held);
         }
-        crate::emit_message(&format!(
-          "KochCurve::inv: The argument {} in {} is not a valid parameter.",
-          format_expr(spec, ExprForm::Output),
-          format_expr(&held, ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "KochCurve::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(spec),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&held),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid parameter.".to_string(),
+          ),
+        ]));
         return Ok(held);
       }
     }
@@ -61714,10 +61719,13 @@ pub fn animate_to_manipulate(args: &[Expr]) -> Option<Expr> {
       Some(name) if ANIMATE_OPTIONS.contains(&name) => {
         widget_opts.push(arg.clone());
       }
-      Some(_) => crate::emit_message(&format!(
-        "Animate::unknop: {} is not a recognized option.",
-        crate::syntax::expr_to_string(arg)
-      )),
+      Some(_) => crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("Animate::unknop: ".to_string()),
+        crate::syntax::MessagePiece::Expr(arg),
+        crate::syntax::MessagePiece::Text(
+          " is not a recognized option.".to_string(),
+        ),
+      ])),
       None => specs.push(arg.clone()),
     }
   }

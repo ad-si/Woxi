@@ -7345,11 +7345,20 @@ pub fn find_hamiltonian_cycle_ast(
     [_, Expr::Identifier(all)] if all == "All" => usize::MAX,
     [_, Expr::Identifier(inf)] if inf == "Infinity" => usize::MAX,
     [_, other] => {
-      crate::emit_message(&format!(
-        "FindHamiltonianCycle::inv: The argument {} in {} is not a valid parameter.",
-        expr_to_string(other),
-        expr_to_string(&call("FindHamiltonianCycle", args.to_vec()))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "FindHamiltonianCycle::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call(
+          "FindHamiltonianCycle",
+          args.to_vec(),
+        )),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid parameter.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
     _ => return unevaluated(),
@@ -8425,14 +8434,15 @@ pub fn find_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       &args[2]
     };
-    crate::emit_message(&format!(
-      "FindPath::inv: The argument {} in {} is not a valid vertex.",
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated("FindPath", args),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "FindPath::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("FindPath", args)),
+      crate::syntax::MessagePiece::Text(" is not a valid vertex.".to_string()),
+    ]));
     return inert();
   };
   let as_count = |e: &Expr| match e {
@@ -11360,11 +11370,17 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let invalid = || {
-    crate::emit_message(&format!(
-      "KirchhoffGraph::inv: The argument {} in {} is not a valid Kirchhoff matrix.",
-      expr_to_output(matrix_expr),
-      expr_to_string(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "KirchhoffGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(matrix_expr),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid Kirchhoff matrix.".to_string(),
+      ),
+    ]));
     Ok(unevaluated())
   };
   let Expr::List(rows) = matrix_expr else {
@@ -11457,11 +11473,17 @@ pub fn incidence_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let invalid = || {
-    crate::emit_message(&format!(
-      "IncidenceGraph::inv: The argument {} in {} is not a valid incidence matrix.",
-      expr_to_output(matrix_expr),
-      expr_to_string(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "IncidenceGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(matrix_expr),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid incidence matrix.".to_string(),
+      ),
+    ]));
     Ok(unevaluated())
   };
   let Expr::List(rows) = matrix_expr else {
@@ -13139,16 +13161,13 @@ pub fn graph_accessor_ast(
     }
   }
   let inv = |what: &str, arg: &Expr| {
-    crate::emit_message(&format!(
-      "{}::inv: The argument {} in {} is not a valid {}.",
-      name,
-      crate::syntax::format_expr(arg, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      ),
-      what
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::inv: The argument ")),
+      crate::syntax::MessagePiece::Expr(arg),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(format!(" is not a valid {what}.")),
+    ]));
   };
   // Neighbors of one vertex, in vertex-list order, deduplicated
   let neighbors = |v: usize| -> Vec<usize> {
@@ -14112,9 +14131,14 @@ pub fn graph_annotation_keys_ast(
     other => (other, None),
   };
   let Some((vertices, edges, options)) = graph_parts(graph) else {
+    // Of a list `{obj, item}` the object is the one reported.
+    let object = match &args[0] {
+      Expr::List(parts) if !parts.is_empty() => &parts[0],
+      other => other,
+    };
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "AnnotationKeys::pvobj: ",
-      &args[0],
+      object,
       " is not an object with annotations.",
     ));
     return Ok(original());

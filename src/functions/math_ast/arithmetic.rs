@@ -968,12 +968,13 @@ pub fn try_threaded_op(
           .iter()
           .position(|a| as_threaded(a).is_some())
           .map_or(0, |i| i + 1);
-        crate::emit_message(&format!(
-          "Threaded::thrdts: The level specified for threading the argument \
-           at position {} in {} is too shallow.",
-          pos,
-          expr_to_string(&folded)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Threaded::thrdts: The level specified for threading the argument at position {pos} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&folded),
+          crate::syntax::MessagePiece::Text(" is too shallow.".to_string()),
+        ]));
         return Some(Ok(folded));
       }
       Err(e) => return Some(Err(e)),

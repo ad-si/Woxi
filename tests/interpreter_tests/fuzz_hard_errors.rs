@@ -2405,7 +2405,7 @@ mod fuzz_hard_errors {
       "Quiet[1/0, Power::infy, x]",
       "Quiet[1/0, MessageName[Power, infy], x]",
       &[
-        "Quiet::anmlist: Argument 3 of Quiet[1/0, MessageName[Power, infy], x] should be All, None, a message name or a list of message names.",
+        "                                    1\nQuiet::anmlist: Argument 3 of Quiet[-, Power::infy, x] should be All, None, a message name or a list of message names.\n                                    0",
       ],
     );
     check("Quiet[1/0, \"Packing\"]", "ComplexInfinity", &[]);
@@ -4752,5 +4752,201 @@ mod fuzz_hard_errors {
         "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
       ],
     );
+  }
+
+  #[test]
+  fn messages_typeset_in_2d_part_two() {
+    check(
+      "MatrixRank[-7/3]",
+      "MatrixRank[-7/3]",
+      &[
+        "                               7\nMatrixRank::matrix: Argument -(-) at position 1 is not a nonempty rectangular matrix.\n                               3",
+      ],
+    );
+    check(
+      "Quiet[1/0, Power::infy, x]",
+      "Quiet[1/0, MessageName[Power, infy], x]",
+      &[
+        "                                    1\nQuiet::anmlist: Argument 3 of Quiet[-, Power::infy, x] should be All, None, a message name or a list of message names.\n                                    0",
+      ],
+    );
+    check(
+      "RealDigits[1/7, 10, x]",
+      "RealDigits[1/7, 10, x]",
+      &[
+        "                                                                                           1\nRealDigits::intnm: Non-negative machine-sized integer expected at position 3 in RealDigits[-, 10, x].\n                                                                                           7",
+      ],
+    );
+    check(
+      "PDF[CoxianDistribution[{1/2}, {2, 3, 4}], x]",
+      "PDF[CoxianDistribution[{1/2}, {2, 3, 4}], x]",
+      &[
+        "                                                                                                      1                                       1\nCoxianDistribution::eqln2: The length of {2, 3, 4} at position 2 should be 1 more than the length of {-} at position 1 in CoxianDistribution[{-}, {2, 3, 4}].\n                                                                                                      2                                       2",
+      ],
+    );
+    check(
+      "WatershedComponents[Image[{{1, 0, 0, 0, 2}}], {{1, 0, 0, 0, 2}}]",
+      "WatershedComponents[-Image-, {{1, 0, 0, 0, 2}}]",
+      &[
+        "WatershedComponents::mkinv: Expecting either an image or graphics with dimensions {5, 1} or a list of positions to specify markers instead of {{1, 0, 0, 0, 2}}.",
+      ],
+    );
+    check(
+      "ToString[f[1/2, Power::infy]]",
+      "  1\nf[-, Power::infy]\n  2",
+      &[],
+    );
+    check(
+      "AnnotationKeys[{{1, 0}, {0, -1}}]",
+      "AnnotationKeys[{{1, 0}, {0, -1}}]",
+      &["AnnotationKeys::pvobj: {1, 0} is not an object with annotations."],
+    );
+  }
+
+  #[test]
+  fn linear_recurrence_checks_arrays_before_count() {
+    check(
+      "LinearRecurrence[{1, 2}, {1, 1}]",
+      "LinearRecurrence[{1, 2}, {1, 1}]",
+      &[
+        "LinearRecurrence::argrx: LinearRecurrence called with 2 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "LinearRecurrence[{1, 2}, x]",
+      "LinearRecurrence[{1, 2}, x]",
+      &[
+        "LinearRecurrence::rectt: Rectangular array expected at position 2 in LinearRecurrence[{1, 2}, x].",
+      ],
+    );
+    check(
+      "LinearRecurrence[{1, 2}, {x}]",
+      "LinearRecurrence[{1, 2}, {x}]",
+      &[
+        "LinearRecurrence::invd: The arguments {1, 2} and {x} in LinearRecurrence[{1, 2}, {x}] have incompatible dimensions.",
+      ],
+    );
+    check(
+      "LinearRecurrence[x, {1, 1}, 3]",
+      "LinearRecurrence[x, {1, 1}, 3]",
+      &[
+        "LinearRecurrence::rectt: Rectangular array expected at position 1 in LinearRecurrence[x, {1, 1}, 3].",
+      ],
+    );
+    check(
+      "LinearRecurrence[{1, 2}, {{1}, {2, 3}}, 3]",
+      "LinearRecurrence[{1, 2}, {{1}, {2, 3}}, 3]",
+      &[
+        "LinearRecurrence::rectt: Rectangular array expected at position 2 in LinearRecurrence[{1, 2}, {{1}, {2, 3}}, 3].",
+      ],
+    );
+    check(
+      "LinearRecurrence[{1, 2}, 0, 3]",
+      "LinearRecurrence[{1, 2}, 0, 3]",
+      &[
+        "LinearRecurrence::rectt: Rectangular array expected at position 2 in LinearRecurrence[{1, 2}, 0, 3].",
+      ],
+    );
+  }
+
+  #[test]
+  fn plot_counts_exclude_options() {
+    check(
+      "ComplexPlot3D[x -> 1]",
+      "ComplexPlot3D[x -> 1]",
+      &[
+        "ComplexPlot3D::argrx: ComplexPlot3D called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Plot[x -> 1]",
+      "Plot[x -> 1]",
+      &["Plot::argrx: Plot called with 0 arguments; 2 arguments are expected."],
+    );
+    check(
+      "DensityPlot[x -> 1, y -> 2]",
+      "DensityPlot[x -> 1, y -> 2]",
+      &[
+        "DensityPlot::argrx: DensityPlot called with 0 arguments; 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn gabor_matrix_radius_checks_and_rank() {
+    check(
+      "GaborMatrix[{x, y}, x]",
+      "GaborMatrix[{x, y}, x]",
+      &[
+        "GaborMatrix::bdrad: The radius specification x must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+    check(
+      "GaborMatrix[{1, I}, {1, 0}]",
+      "GaborMatrix[{1, I}, {1, 0}]",
+      &[
+        "GaborMatrix::bdsigma: The standard deviation specification I must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+    check(
+      "GaborMatrix[{}, {1, 0}]",
+      "GaborMatrix[{}, {1, 0}]",
+      &[
+        "GaborMatrix::arg1: The first argument {} should be a single non-complex radius, or a list of one or two items.",
+      ],
+    );
+    check(
+      "Dimensions[GaborMatrix[1, {1, 0, 0, 0}]]",
+      "{3, 3, 3, 3}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn transforms_map_before_counting() {
+    check(
+      "GeneratingFunction[{1, 2}, 0]",
+      "{GeneratingFunction[1, 0], GeneratingFunction[2, 0]}",
+      &[
+        "GeneratingFunction::argm: GeneratingFunction called with 2 arguments; 3 or more arguments are expected.",
+        "GeneratingFunction::argm: GeneratingFunction called with 2 arguments; 3 or more arguments are expected.",
+      ],
+    );
+    check(
+      "FourierTransform[{1, 2}, 0]",
+      "{FourierTransform[1, 0], FourierTransform[2, 0]}",
+      &[
+        "FourierTransform::argm: FourierTransform called with 2 arguments; 3 or more arguments are expected.",
+        "FourierTransform::argm: FourierTransform called with 2 arguments; 3 or more arguments are expected.",
+        "FourierTransform::argm: FourierTransform called with 2 arguments; 3 or more arguments are expected.",
+        "General::stop: Further output of FourierTransform::argm will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "ZTransform[{1, 2}, 0]",
+      "{ZTransform[1, 0], ZTransform[2, 0]}",
+      &[
+        "ZTransform::argm: ZTransform called with 2 arguments; 3 or more arguments are expected.",
+        "ZTransform::argm: ZTransform called with 2 arguments; 3 or more arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn series_coefficient_zeroth_of_non_series() {
+    check("SeriesCoefficient[{1, 2}, 0]", "{1, 2}", &[]);
+    check("SeriesCoefficient[f[x], 0]", "f[x]", &[]);
+    check("SeriesCoefficient[5, 1]", "SeriesCoefficient[5, 1]", &[]);
+  }
+
+  #[test]
+  fn re_im_split_numeric_terms() {
+    check("Re[x^2 - 1]", "-1 + Re[x^2]", &[]);
+    check("Re[x + 3 + 2 I]", "3 + Re[x]", &[]);
+    check("Im[x + 3 + 2 I]", "2 + Im[x]", &[]);
+    check("Im[2 x + 1]", "2*Im[x]", &[]);
+    check("Re[x/2 + 1/3]", "1/3 + Re[x]/2", &[]);
+    check("Re[x + Sqrt[2]]", "Sqrt[2] + Re[x]", &[]);
+    check("Re[x + y]", "Re[x + y]", &[]);
   }
 }

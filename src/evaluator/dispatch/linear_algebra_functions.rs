@@ -1302,12 +1302,16 @@ pub fn dispatch_linear_algebra_functions(
         .enumerate()
         .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
       {
-        crate::emit_message(&format!(
-          "ToeplitzMatrix::vector: Argument {} at position {} is not a \
-           nonempty vector.",
-          crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output),
-          pos + 1
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "ToeplitzMatrix::vector: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(bad),
+          crate::syntax::MessagePiece::Text(format!(
+            " at position {} is not a nonempty vector.",
+            pos + 1
+          )),
+        ]));
         return Some(Ok(unevaluated(name, args)));
       }
       if let (Expr::List(col), Expr::List(row)) = (&args[0], &args[1])
@@ -2395,11 +2399,15 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(unevaluated("MatrixExp", args)));
       }
       if !is_vector {
-        crate::emit_message(&format!(
-          "MatrixExp::vector: Argument {} at position 2 is not a nonempty \
-           vector.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "MatrixExp::vector: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            " at position 2 is not a nonempty vector.".to_string(),
+          ),
+        ]));
         return Some(Ok(unevaluated("MatrixExp", args)));
       }
       // A SparseArray matrix acts on the vector like its dense form.
@@ -6332,12 +6340,17 @@ fn lyapunov_solve_common(
     return unevaluated();
   };
   if c.len() != n || c[0].len() != m {
-    crate::emit_message(&format!(
-      "{}::ndims: The arguments {} and {} have incorrect dimensions.",
-      name,
-      expr_to_output(&args[0]),
-      expr_to_output(c_expr)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{name}::ndims: The arguments "
+      )),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(c_expr),
+      crate::syntax::MessagePiece::Text(
+        " have incorrect dimensions.".to_string(),
+      ),
+    ]));
     return unevaluated();
   }
 

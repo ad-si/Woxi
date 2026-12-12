@@ -4515,11 +4515,15 @@ pub fn list_fit_plot_method_message(args: &[Expr]) {
     _ => false,
   };
   if !known {
-    crate::emit_message(&format!(
-      "ListFitPlot::unfit: Fitting method {} is not supported. Using an \
-       automatic fit instead.",
-      crate::syntax::format_expr(method, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ListFitPlot::unfit: Fitting method ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(method),
+      crate::syntax::MessagePiece::Text(
+        " is not supported. Using an automatic fit instead.".to_string(),
+      ),
+    ]));
   }
 }
 

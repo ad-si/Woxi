@@ -20444,6 +20444,21 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     }
 
     // Power[base, 1/2] → Sqrt[base] display
+    // MessageName[sym, "tag"] is typeset as sym::tag, as under ToString
+    // (`Quiet[1/0, Power::infy, x]` quotes it so in Quiet::anmlist).
+    Expr::FunctionCall { name, args }
+      if name == "MessageName"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::String(_) | Expr::Identifier(_)) =>
+    {
+      let (Expr::Identifier(sym), Expr::String(tag) | Expr::Identifier(tag)) =
+        (&args[0], &args[1])
+      else {
+        unreachable!()
+      };
+      TextBox::atom(&format!("{sym}::{tag}"))
+    }
     // with its argument typeset in 2D (`Sqrt[x²]`, `Sqrt[1/x]` stacked).
     expr if crate::functions::is_sqrt(expr).is_some() => {
       let sqrt_arg = crate::functions::is_sqrt(expr).unwrap();

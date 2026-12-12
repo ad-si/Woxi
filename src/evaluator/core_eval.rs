@@ -5,12 +5,14 @@ use super::*;
 /// cannot be changed.` The target renders in OutputForm, so a string shows
 /// without its quotes, as wolframscript does.
 fn emit_rvalue(fname: &str, target: &Expr) {
-  crate::emit_message(&format!(
-    "{}::rvalue: {} is not a variable with a value, so its value cannot be \
-     changed.",
-    fname,
-    expr_to_output(target)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!("{fname}::rvalue: ")),
+    crate::syntax::MessagePiece::Expr(target),
+    crate::syntax::MessagePiece::Text(
+      " is not a variable with a value, so its value cannot be changed."
+        .to_string(),
+    ),
+  ]));
 }
 
 /// A compound-assignment call target with its arguments evaluated:
@@ -3171,12 +3173,13 @@ fn evaluate_expr_to_expr_uncached(
               // The Part location holds an atom, which cannot be extended.
               // wolframscript reports it against the original Part
               // expression rather than against the value it found.
-              crate::emit_message(&format!(
-                "{}::normal: Nonatomic expression expected at position 1 in \
-                 {}.",
-                name,
-                expr_to_output(&unevaluated(name, args))
-              ));
+              crate::emit_message(&crate::syntax::format_message_pieces(&[
+                crate::syntax::MessagePiece::Text(format!(
+                  "{name}::normal: Nonatomic expression expected at position 1 in "
+                )),
+                crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+                crate::syntax::MessagePiece::Text(".".to_string()),
+              ]));
               return Ok(unevaluated(name, args));
             }
           };
@@ -3224,12 +3227,13 @@ fn evaluate_expr_to_expr_uncached(
                 }
               }
               _ => {
-                crate::emit_message(&format!(
-                  "{}::normal: Nonatomic expression expected at position 1 \
-                   in {}.",
-                  name,
-                  expr_to_output(&unevaluated(name, args))
-                ));
+                crate::emit_message(&crate::syntax::format_message_pieces(&[
+                  crate::syntax::MessagePiece::Text(format!(
+                    "{name}::normal: Nonatomic expression expected at position 1 in "
+                  )),
+                  crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+                  crate::syntax::MessagePiece::Text(".".to_string()),
+                ]));
                 return Ok(unevaluated(name, args));
               }
             };

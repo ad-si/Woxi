@@ -129,12 +129,15 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     if v > 0.0 {
       continue;
     }
-    crate::emit_message(&format!(
-      "{name}::posprm: Parameter {} at position {pos} in {} is expected to \
-       be positive.",
-      expr_to_string(arg),
-      expr_to_string(dist),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::posprm: Parameter ")),
+      crate::syntax::MessagePiece::Expr(arg),
+      crate::syntax::MessagePiece::Text(format!(" at position {pos} in ")),
+      crate::syntax::MessagePiece::Expr(dist),
+      crate::syntax::MessagePiece::Text(
+        " is expected to be positive.".to_string(),
+      ),
+    ]));
     return true;
   }
   false
@@ -2923,11 +2926,20 @@ fn cdf_multinormal(dargs: &[Expr], x: &Expr) -> Result<Expr, InterpreterError> {
   // A numeric covariance matrix that isn't symmetric positive definite
   // describes no distribution at all.
   if matrix_symmetric_positive_definite(sigma) == Some(false) {
-    crate::emit_message(&format!(
-      "MultinormalDistribution::posdefprm: The value {} at position 2 in {} is expected to be a symmetric positive definite matrix.",
-      expr_to_string(sigma_expr),
-      expr_to_string(&unevaluated("MultinormalDistribution", dargs))
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "MultinormalDistribution::posdefprm: The value ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(sigma_expr),
+      crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated(
+        "MultinormalDistribution",
+        dargs,
+      )),
+      crate::syntax::MessagePiece::Text(
+        " is expected to be a symmetric positive definite matrix.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated_call());
   }
 
@@ -9482,21 +9494,29 @@ fn compound_poisson_mean_variance(
   else {
     // wolframscript's own message template is missing here; it prints
     // the raw fallback, which we replicate verbatim.
-    crate::emit_message(&format!(
-      "CompoundPoissonDistribution::univ: -- Message text not found -- ({}) ({}) ({})",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&dargs[0]),
-      dist_str()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "CompoundPoissonDistribution::univ: -- Message text not found -- ("
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&dargs[1]),
+      crate::syntax::MessagePiece::Text(") (".to_string()),
+      crate::syntax::MessagePiece::Expr(&dargs[0]),
+      crate::syntax::MessagePiece::Text(format!(") ({})", dist_str())),
+    ]));
     return bail();
   };
   if !inner_name.ends_with("Distribution") {
-    crate::emit_message(&format!(
-      "CompoundPoissonDistribution::univ: -- Message text not found -- ({}) ({}) ({})",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&dargs[0]),
-      dist_str()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "CompoundPoissonDistribution::univ: -- Message text not found -- ("
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&dargs[1]),
+      crate::syntax::MessagePiece::Text(") (".to_string()),
+      crate::syntax::MessagePiece::Expr(&dargs[0]),
+      crate::syntax::MessagePiece::Text(format!(") ({})", dist_str())),
+    ]));
     return bail();
   }
   // Unknown inner distributions bail silently to an unevaluated echo.
@@ -10356,12 +10376,23 @@ fn hotelling_checked(dargs: &[Expr]) -> Option<()> {
   let num = try_eval_to_f64;
   for pos in 0..2 {
     if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      crate::emit_message(&format!(
-        "HotellingTSquareDistribution::posprm: Parameter {} at position {} in {} is expected to be positive.",
-        expr_to_string(&dargs[pos]),
-        pos + 1,
-        expr_to_string(&unevaluated("HotellingTSquareDistribution", dargs))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "HotellingTSquareDistribution::posprm: Parameter ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&dargs[pos]),
+        crate::syntax::MessagePiece::Text(format!(
+          " at position {} in ",
+          pos + 1
+        )),
+        crate::syntax::MessagePiece::Expr(&unevaluated(
+          "HotellingTSquareDistribution",
+          dargs,
+        )),
+        crate::syntax::MessagePiece::Text(
+          " is expected to be positive.".to_string(),
+        ),
+      ]));
       return None;
     }
   }
@@ -10764,11 +10795,20 @@ fn vonmises_checked(dargs: &[Expr]) -> Option<()> {
   }
   let num = try_eval_to_f64;
   if num(&dargs[1]).is_some_and(|v| v < 0.0) {
-    crate::emit_message(&format!(
-      "VonMisesDistribution::nnegprm: Parameter {} at position 2 in {} is expected to be non-negative.",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&unevaluated("VonMisesDistribution", dargs))
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "VonMisesDistribution::nnegprm: Parameter ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&dargs[1]),
+      crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated(
+        "VonMisesDistribution",
+        dargs,
+      )),
+      crate::syntax::MessagePiece::Text(
+        " is expected to be non-negative.".to_string(),
+      ),
+    ]));
     return None;
   }
   Some(())
@@ -11006,14 +11046,18 @@ fn coxian_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
   let [Expr::List(alphas), Expr::List(rates)] = dargs else {
     return None;
   };
-  let dist = || expr_to_string(&unevaluated("CoxianDistribution", dargs));
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let dist = unevaluated("CoxianDistribution", dargs);
   if rates.len() != alphas.len() + 1 {
-    crate::emit_message(&format!(
-      "CoxianDistribution::eqln2: The length of {} at position 2 should be 1 more than the length of {} at position 1 in {}.",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&dargs[0]),
-      dist()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T("CoxianDistribution::eqln2: The length of ".to_string()),
+      E(&dargs[1]),
+      T(" at position 2 should be 1 more than the length of ".to_string()),
+      E(&dargs[0]),
+      T(" at position 1 in ".to_string()),
+      E(&dist),
+      T(".".to_string()),
+    ]));
     return None;
   }
   let num = try_eval_to_f64;
@@ -11021,25 +11065,26 @@ fn coxian_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
     .iter()
     .any(|a| num(a).is_some_and(|v| !(0.0..=1.0).contains(&v)))
   {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "CoxianDistribution::vprobprm2: The value ",
-      &dargs[0],
-      &format!(
-        " at position 1 in {} is expected to be a list of numbers between 0 and 1, inclusive.",
-        dist()
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T("CoxianDistribution::vprobprm2: The value ".to_string()),
+      E(&dargs[0]),
+      T(" at position 1 in ".to_string()),
+      E(&dist),
+      T(
+        " is expected to be a list of numbers between 0 and 1, inclusive."
+          .to_string(),
       ),
-    ));
+    ]));
     return None;
   }
   if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "CoxianDistribution::vrpos: The value ",
-      &dargs[1],
-      &format!(
-        " at position 2 in {} is expected to be a list of positive numbers.",
-        dist()
-      ),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T("CoxianDistribution::vrpos: The value ".to_string()),
+      E(&dargs[1]),
+      T(" at position 2 in ".to_string()),
+      E(&dist),
+      T(" is expected to be a list of positive numbers.".to_string()),
+    ]));
     return None;
   }
   Some((alphas.to_vec(), rates.to_vec()))
@@ -17562,12 +17607,19 @@ fn benktander_valid(
     if bv > bound {
       let bound_expr =
         eval(&div2(times2(a.clone(), plus2(a.clone(), int(1))), int(2)))?;
-      crate::emit_message(&format!(
-        "BenktanderGibratDistribution::lsseq: Parameter {} at position 2 in {} is expected to be less than or equal to {}.",
-        expr_to_string(b),
-        expr_to_string(context),
-        expr_to_string(&bound_expr)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "BenktanderGibratDistribution::lsseq: Parameter ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(b),
+        crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+        crate::syntax::MessagePiece::Expr(context),
+        crate::syntax::MessagePiece::Text(
+          " is expected to be less than or equal to ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&bound_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Ok(false);
     }
   }

@@ -666,12 +666,18 @@ pub fn association_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::syntax::format_expr(func, crate::syntax::ExprForm::Output);
       for (rule, result) in &applied {
         if !is_valid_rule_result(result) {
-          crate::emit_message(&format!(
-            "AssociationMap::invrlf: Applying {} to {} yields {}, which is not a valid rule, list of rules or association.",
-            func_str,
-            crate::syntax::format_expr(rule, crate::syntax::ExprForm::Output),
-            crate::syntax::format_expr(result, crate::syntax::ExprForm::Output),
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "AssociationMap::invrlf: Applying {func_str} to "
+            )),
+            crate::syntax::MessagePiece::Expr(rule),
+            crate::syntax::MessagePiece::Text(" yields ".to_string()),
+            crate::syntax::MessagePiece::Expr(result),
+            crate::syntax::MessagePiece::Text(
+              ", which is not a valid rule, list of rules or association."
+                .to_string(),
+            ),
+          ]));
         }
       }
       Ok(call(
@@ -746,11 +752,17 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if keys.len() != values.len() {
-    crate::emit_message(&format!(
-      "AssociationThread::idim: {} and {} must have the same length.",
-      crate::syntax::format_expr(keys_expr, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(values_expr, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "AssociationThread::idim: ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(keys_expr),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(values_expr),
+      crate::syntax::MessagePiece::Text(
+        " must have the same length.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("AssociationThread", args));
   }
 
@@ -838,11 +850,16 @@ pub fn merge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
       other => {
-        crate::emit_message(&format!(
-          "Merge::list1: The argument {} is not a valid list of \
-           Associations or rules or lists of rules.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Merge::list1: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid list of Associations or rules or lists of rules."
+              .to_string(),
+          ),
+        ]));
         return Ok(unevaluated("Merge", args));
       }
     }
@@ -1088,11 +1105,15 @@ pub fn key_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         all_assocs.push(items.clone());
       }
       other => {
-        crate::emit_message(&format!(
-          "KeyUnion::invas: The argument {} is not a valid Association or \
-           rule.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "KeyUnion::invas: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid Association or rule.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("KeyUnion", args));
       }
     }

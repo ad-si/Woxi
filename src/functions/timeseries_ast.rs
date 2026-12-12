@@ -897,11 +897,17 @@ fn one_realization(proc: &Expr, tspec: &Expr) -> Option<Vec<Expr>> {
   if let ("PoissonProcess", [mu]) = (proc_name.as_str(), dargs.as_slice()) {
     let Some(mu) = try_eval_to_f64(mu).filter(|m| *m > 0.0) else {
       if !crate::functions::predicate_ast::is_numeric_q(mu) {
-        crate::emit_message(&format!(
-          "PoissonProcess::realprm: Parameter {} at position 1 in {} is expected to be real.",
-          crate::syntax::expr_to_output(mu),
-          crate::syntax::expr_to_output(proc)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "PoissonProcess::realprm: Parameter ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(mu),
+          crate::syntax::MessagePiece::Text(" at position 1 in ".to_string()),
+          crate::syntax::MessagePiece::Expr(proc),
+          crate::syntax::MessagePiece::Text(
+            " is expected to be real.".to_string(),
+          ),
+        ]));
       }
       return None;
     };
@@ -1896,11 +1902,17 @@ pub fn time_series_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   if kept.is_empty() {
-    crate::emit_message(&format!(
-      "TimeSeriesWindow::tswndt: The window {} contains no values on the path(s) {}.",
-      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "TimeSeriesWindow::tswndt: The window ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        " contains no values on the path(s) ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
   }
   Ok(time_series(kept))
 }

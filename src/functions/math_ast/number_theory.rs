@@ -305,12 +305,13 @@ fn emit_gcd_lcm_exact_message(name: &str, args: &[Expr]) {
     .find(|a| matches!(a, Expr::Real(_) | Expr::BigFloat(_, _)))
   {
     let call = unevaluated(name, args);
-    crate::emit_message(&format!(
-      "{}::exact: Argument {} in {} is not an exact number.",
-      name,
-      expr_to_string(inexact),
-      expr_to_string(&call),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::exact: Argument ")),
+      crate::syntax::MessagePiece::Expr(inexact),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&call),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
   }
 }
 
@@ -5712,11 +5713,17 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (Some(base), Some(exp), Some(modulus)) => {
       use num_traits::Zero;
       if modulus.is_zero() {
-        crate::emit_message(&format!(
-          "PowerMod::divz: The argument 0 in PowerMod[{}, {}, 0] should be nonzero.",
-          expr_to_string(&args[0]),
-          expr_to_string(&args[1])
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "PowerMod::divz: The argument 0 in PowerMod[".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(", ".to_string()),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            ", 0] should be nonzero.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("PowerMod", args));
       }
       use num_traits::{One, Signed};
@@ -5851,12 +5858,17 @@ fn power_mod_root_ast(
     return unevaluated();
   }
   let no_root = || {
-    crate::emit_message(&format!(
-      "PowerMod::root: The equation x^{} = {} (mod {}) has no integer solutions.",
-      n,
-      expr_to_string(&args[0]),
-      expr_to_string(&args[2])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "PowerMod::root: The equation x^{n} = "
+      )),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" (mod ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[2]),
+      crate::syntax::MessagePiece::Text(
+        ") has no integer solutions.".to_string(),
+      ),
+    ]));
     unevaluated()
   };
   // wolframscript finds no root for any negative modulus.
@@ -6180,12 +6192,15 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         "NextPrime"
       };
-      crate::emit_message(&format!(
-        "Nest::intnm: Non-negative machine-sized integer expected at \
-         position 3 in Nest[{step}, {}, {}].",
-        expr_to_string(&args[0]),
-        expr_to_string(&steps)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "Nest::intnm: Non-negative machine-sized integer expected at position 3 in Nest[{step}, "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(", ".to_string()),
+        crate::syntax::MessagePiece::Expr(&steps),
+        crate::syntax::MessagePiece::Text("].".to_string()),
+      ]));
       return Ok(unevaluated("NextPrime", args));
     }
     match &args[1] {
@@ -6406,12 +6421,13 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The modulus must be nonzero.
   if m.is_zero() {
-    crate::emit_message(&format!(
-      "ModularInverse::intnz: Nonzero integer expected at position 2 in \
-       ModularInverse[{}, {}].",
-      expr_to_string(&args[0]),
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("ModularInverse::intnz: Nonzero integer expected at position 2 in ModularInverse[".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
     return unevaluated();
   }
 
@@ -6425,11 +6441,15 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Extended Euclidean algorithm. `a` and the modulus must be coprime.
   let (gcd, x, _) = extended_gcd_bigint(&a, &m_abs);
   if !gcd.is_one() {
-    crate::emit_message(&format!(
-      "ModularInverse::ninv: {} is not invertible modulo {}.",
-      expr_to_string(&args[0]),
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("ModularInverse::ninv: ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(
+        " is not invertible modulo ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return unevaluated();
   }
 
@@ -8274,11 +8294,15 @@ pub fn six_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let triangles = [(j1, j2, j3), (j1, j5, j6), (j4, j2, j6), (j4, j5, j3)];
   for (a, b, c) in triangles {
     if c < (a - b).abs() || c > a + b || (a + b + c).rem_euclid(2) != 0 {
-      crate::emit_message(&format!(
-        "SixJSymbol::tri: SixJSymbol[{}, {}] is not triangular.",
-        expr_to_string(&args[0]),
-        expr_to_string(&args[1])
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SixJSymbol::tri: SixJSymbol[".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(", ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text("] is not triangular.".to_string()),
+      ]));
       return Ok(Expr::Integer(0));
     }
   }

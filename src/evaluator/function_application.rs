@@ -1128,13 +1128,17 @@ pub fn apply_function_to_arg(
       // Named-parameter function: substitute params with arg
       if params.len() > 1 {
         // Too many parameters for a single argument — return unevaluated
-        crate::emit_message(&format!(
-          "Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, {}][{}].",
-          params.join(", "),
-          params.join(", "),
-          expr_to_string(body),
-          expr_to_string(arg),
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, ",
+            params.join(", "),
+            params.join(", ")
+          )),
+          crate::syntax::MessagePiece::Expr(body),
+          crate::syntax::MessagePiece::Text("][".to_string()),
+          crate::syntax::MessagePiece::Expr(arg),
+          crate::syntax::MessagePiece::Text("].".to_string()),
+        ]));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
           args: vec![arg.clone()],

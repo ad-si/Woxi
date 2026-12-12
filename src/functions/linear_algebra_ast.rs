@@ -1067,12 +1067,19 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     for item in rules {
       let Some((lhs, rhs)) = rule_parts(item) else {
-        crate::emit_message(&format!(
-          "CauchyMatrix::nonopt: Options expected (instead of {}) beyond position {} in {}. An option must be a rule or a list of rules.",
-          expr_to_string(extra),
-          positional,
-          expr_to_string(&unevaluated("CauchyMatrix", args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "CauchyMatrix::nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(extra),
+          crate::syntax::MessagePiece::Text(format!(
+            ") beyond position {positional} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&unevaluated("CauchyMatrix", args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return unchanged();
       };
       match lhs {
@@ -1092,11 +1099,18 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         },
         other => {
-          crate::emit_message(&format!(
-            "CauchyMatrix::optx: Unknown option {} in {}.",
-            expr_to_string(other),
-            expr_to_string(&unevaluated("CauchyMatrix", args))
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "CauchyMatrix::optx: Unknown option ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(other),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated(
+              "CauchyMatrix",
+              args,
+            )),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return unchanged();
         }
       }
@@ -1155,11 +1169,13 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for yj in &y {
       let sum = evaluate_expr_to_expr(&plus(vec![xi.clone(), yj.clone()]))?;
       if is_zero_expr(&sum) {
-        crate::emit_message(&format!(
-          "CauchyMatrix::cmvecs: A Cauchy matrix could not be constructed from the vectors {} and {}.",
-          expr_to_string(&Expr::List(x.clone().into())),
-          expr_to_string(&Expr::List(y.clone().into()))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CauchyMatrix::cmvecs: A Cauchy matrix could not be constructed from the vectors ".to_string()),
+crate::syntax::MessagePiece::Expr(&Expr::List(x.clone().into())),
+crate::syntax::MessagePiece::Text(" and ".to_string()),
+crate::syntax::MessagePiece::Expr(&Expr::List(y.clone().into())),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return unchanged();
       }
     }
@@ -1406,11 +1422,15 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Incompatible shapes emit ::dotsh and return the unevaluated form.
   let dotsh = || {
-    crate::emit_message(&format!(
-      "Dot::dotsh: Tensors {} and {} have incompatible shapes.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Dot::dotsh: Tensors ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        " have incompatible shapes.".to_string(),
+      ),
+    ]));
     Ok(unevaluated("Dot", args))
   };
 
@@ -1858,11 +1878,15 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let a_contract = &da[da.len() - k..];
   let b_contract = &db[..k];
   if a_contract != b_contract {
-    crate::emit_message(&format!(
-      "Dot::dotsh: Tensors {} and {} have incompatible shapes.",
-      crate::syntax::format_expr(a, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(b, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Dot::dotsh: Tensors ".to_string()),
+      crate::syntax::MessagePiece::Expr(a),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(b),
+      crate::syntax::MessagePiece::Text(
+        " have incompatible shapes.".to_string(),
+      ),
+    ]));
     return unevaluated();
   }
 
@@ -3239,14 +3263,13 @@ pub fn permutation_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Some(Expr::Integer(n)) if *n >= 1 => {
           let n = usize::try_from(*n).unwrap_or(usize::MAX);
           if n < max {
-            crate::emit_message(&format!(
-              "PermutationMatrix::lowlen: The required dimension {n} is smaller \
-               than the maximum {max} of the support of {}.",
-              crate::syntax::format_expr(
-                cycles,
-                crate::syntax::ExprForm::Output
-              )
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(format!(
+                "PermutationMatrix::lowlen: The required dimension {n} is smaller than the maximum {max} of the support of "
+              )),
+              crate::syntax::MessagePiece::Expr(cycles),
+              crate::syntax::MessagePiece::Text(".".to_string()),
+            ]));
             return unevaluated();
           }
           n
@@ -3662,14 +3685,11 @@ pub fn vandermonde_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(other) => {
       if !matches!(other, Expr::FunctionCall { name, .. } if name == "StructuredArray`StructuredData")
       {
-        crate::emit_message(&format!(
-          "VandermondeMatrix::intp: Positive integer expected at position 2 \
-           in {}.",
-          crate::syntax::format_expr(
-            &crate::helpers::unevaluated("VandermondeMatrix", args),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("VandermondeMatrix::intp: Positive integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&crate::helpers::unevaluated("VandermondeMatrix", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       }
       return unevaluated();
     }
@@ -6792,14 +6812,13 @@ fn eigen_count_args(
     return Err(unevaluated(head, &args));
   }
   let Some(spec) = eigen_seq_spec(&args[1]) else {
-    crate::emit_message(&format!(
-      "{head}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, {{m, n}} \
-       or {{m, n, s}}) expected at position 2 in {}.",
-      crate::syntax::format_expr(
-        &unevaluated(head, &args),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{head}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, {{m, n}} or {{m, n, s}}) expected at position 2 in "
+      )),
+      crate::syntax::MessagePiece::Expr(&unevaluated(head, &args)),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return Err(unevaluated(head, &args));
   };
   Ok((args, spec))
@@ -9134,11 +9153,15 @@ pub fn matrix_rank_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A list that is no matrix (`{}`, `{{{1}}}`) or a number is reported;
     // a symbol is left alone.
     if is_matsq_subject(&args[0]) {
-      crate::emit_message(&format!(
-        "MatrixRank::matrix: Argument {} at position 1 is not a nonempty \
-         rectangular matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MatrixRank::matrix: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is not a nonempty rectangular matrix.".to_string(),
+        ),
+      ]));
     }
     return Ok(unevaluated("MatrixRank", args));
   };
@@ -10328,11 +10351,15 @@ pub fn minors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {
       if matches!(args[0], Expr::List(_)) {
-        crate::emit_message(&format!(
-          "Minors::matrix: Argument {} at position 1 is not a nonempty \
-           rectangular matrix.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Minors::matrix: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " at position 1 is not a nonempty rectangular matrix.".to_string(),
+          ),
+        ]));
       }
       return Ok(unevaluated("Minors", args));
     }
@@ -10919,12 +10946,13 @@ fn no_integer_null_vector(args: &[Expr]) -> Expr {
          Infinity."
       ));
     }
-    Some(d) => crate::emit_message(&format!(
-      "FindIntegerNullVector::norel: There is no integer null vector for {} \
-       with norm less than or equal to {}.",
-      xs,
-      crate::syntax::expr_to_string(d)
-    )),
+    Some(d) => crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "FindIntegerNullVector::norel: There is no integer null vector for {xs} with norm less than or equal to "
+      )),
+      crate::syntax::MessagePiece::Expr(d),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ])),
     None => crate::emit_message(&format!(
       "FindIntegerNullVector::rnfu: FindIntegerNullVector has not found an \
        integer null vector for {xs}."
@@ -11301,11 +11329,15 @@ pub fn find_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("FindFit", args));
   }
   if !matches!(args[0], Expr::List(_)) {
-    crate::emit_message(&format!(
-      "FindFit::fitd: The first argument {} in FindFit is not a list or a \
-       rectangular array.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "FindFit::fitd: The first argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(
+        " in FindFit is not a list or a rectangular array.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("FindFit", args));
   }
   let (model, constraints) = split_fit_model_spec(&args[1]);
@@ -15123,11 +15155,20 @@ pub fn cholesky_decomposition_ast(
     };
     for item in rules {
       let Some((lhs, rhs)) = rule_parts(item) else {
-        crate::emit_message(&format!(
-          "CholeskyDecomposition::nonopt: Options expected (instead of {}) beyond position 1 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(extra),
-          expr_to_string(&unevaluated())
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "CholeskyDecomposition::nonopt: Options expected (instead of "
+              .to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(extra),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 1 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated()),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated());
       };
       match lhs {
@@ -15150,11 +15191,15 @@ pub fn cholesky_decomposition_ast(
           };
         }
         other => {
-          crate::emit_message(&format!(
-            "CholeskyDecomposition::optx: Unknown option {} in {}.",
-            expr_to_string(other),
-            expr_to_string(&unevaluated())
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "CholeskyDecomposition::optx: Unknown option ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(other),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated()),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return Ok(unevaluated());
         }
       }
@@ -16163,11 +16208,15 @@ pub fn principal_components_ast(
   }
   let not_matrix = || {
     if is_matsq_subject(&args[0]) {
-      crate::emit_message(&format!(
-        "PrincipalComponents::matrix: Argument {} at position 1 is not a \
-         nonempty rectangular matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "PrincipalComponents::matrix: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is not a nonempty rectangular matrix.".to_string(),
+        ),
+      ]));
     }
     Ok(unevaluated("PrincipalComponents", args))
   };
@@ -16511,14 +16560,11 @@ pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     };
-    crate::emit_message(&format!(
-      "TensorWedge::wedgea: Cannot take wedge product of arrays with \
-       different dimensions {}, respectively.",
-      crate::syntax::format_expr(
-        &Expr::List(dims.into()),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("TensorWedge::wedgea: Cannot take wedge product of arrays with different dimensions ".to_string()),
+crate::syntax::MessagePiece::Expr(&Expr::List(dims.into())),
+crate::syntax::MessagePiece::Text(", respectively.".to_string()),
+]));
     return Ok(unevaluated("TensorWedge", args));
   }
 
@@ -18273,11 +18319,20 @@ pub fn frobenius_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     for item in rules {
       let Some((lhs, rhs)) = rule_parts(item) else {
-        crate::emit_message(&format!(
-          "FrobeniusReduce::nonopt: Options expected (instead of {}) beyond position 1 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(extra),
-          expr_to_string(&unevaluated())
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "FrobeniusReduce::nonopt: Options expected (instead of "
+              .to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(extra),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 1 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated()),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated());
       };
       match lhs {
@@ -18470,11 +18525,20 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     for item in rules {
       let Some((lhs, rhs)) = rule_parts(item) else {
-        crate::emit_message(&format!(
-          "LDLDecomposition::nonopt: Options expected (instead of {}) beyond position 1 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(extra),
-          expr_to_string(&unevaluated())
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "LDLDecomposition::nonopt: Options expected (instead of "
+              .to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(extra),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 1 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated()),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated());
       };
       match lhs {
@@ -18497,11 +18561,15 @@ pub fn ldl_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
         }
         other => {
-          crate::emit_message(&format!(
-            "LDLDecomposition::optx: Unknown option {} in {}.",
-            expr_to_string(other),
-            expr_to_string(&unevaluated())
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "LDLDecomposition::optx: Unknown option ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(other),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated()),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return Ok(unevaluated());
         }
       }
@@ -19996,11 +20064,13 @@ fn real_schur(a: &[Vec<f64>]) -> Option<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
 fn machine_square_matrix(head: &str, arg: &Expr) -> Option<Vec<Vec<f64>>> {
   let matsq = || {
     if is_matsq_subject(arg) {
-      crate::emit_message(&format!(
-        "{head}::matsq: Argument {} at position 1 is not a nonempty square \
-         matrix.",
-        expr_to_output(arg)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!("{head}::matsq: Argument ")),
+        crate::syntax::MessagePiece::Expr(arg),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is not a nonempty square matrix.".to_string(),
+        ),
+      ]));
     }
     None
   };

@@ -1946,11 +1946,15 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A date needs at least a year; an empty specification has none, and
   // indexing it used to abort the whole evaluation.
   if components.is_empty() {
-    crate::emit_message(&format!(
-      "DatePlus::date: Expression {} cannot be interpreted as a date \
-       specification.",
-      crate::syntax::format_expr(&date_arg, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "DatePlus::date: Expression ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&date_arg),
+      crate::syntax::MessagePiece::Text(
+        " cannot be interpreted as a date specification.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("DatePlus", args));
   }
 
@@ -2431,11 +2435,11 @@ pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::String(s) => !is_date_difference_unit(s),
     _ => false,
   }) {
-    crate::emit_message(&format!(
-      "DateDifference::inc: {} is not a recognized calendar increment \
-       specification for DateDifference.",
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("DateDifference::inc: ".to_string()),
+crate::syntax::MessagePiece::Expr(bad),
+crate::syntax::MessagePiece::Text(" is not a recognized calendar increment specification for DateDifference.".to_string()),
+]));
     return Ok(unevaluated("DateDifference", args));
   }
   Ok(
@@ -3132,11 +3136,17 @@ pub fn day_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     )
   }) {
     let call = unevaluated("DayName", args);
-    crate::emit_message(&format!(
-      "DayName::nonopt: Options expected (instead of {}) beyond position 1 in {}. An option must be a rule or a list of rules.",
-      expr_to_string(bad),
-      expr_to_string(&call)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "DayName::nonopt: Options expected (instead of ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(") beyond position 1 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&call),
+      crate::syntax::MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
+    ]));
     return Ok(call);
   }
 
@@ -3749,11 +3759,15 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A date needs at least a year; an empty specification has none, and
   // indexing it used to abort the whole evaluation.
   if components.is_empty() {
-    crate::emit_message(&format!(
-      "DayPlus::date: Expression {} cannot be interpreted as a date \
-       specification.",
-      crate::syntax::format_expr(&date_arg, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "DayPlus::date: Expression ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&date_arg),
+      crate::syntax::MessagePiece::Text(
+        " cannot be interpreted as a date specification.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("DayPlus", args));
   }
 

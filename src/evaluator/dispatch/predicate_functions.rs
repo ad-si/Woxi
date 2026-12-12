@@ -775,11 +775,15 @@ pub fn dispatch_predicate_functions(
         let leaf = name.rsplit('`').next().unwrap_or(name).to_string();
         return Some(Ok(Expr::String(leaf)));
       }
-      crate::emit_message(&format!(
-        "SymbolName::sym: Argument {} at position 1 is expected to be a \
-         symbol.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SymbolName::sym: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is expected to be a symbol.".to_string(),
+        ),
+      ]));
       return Some(Ok(unevaluated("SymbolName", args)));
     }
     // CreateUUID[] — a random RFC 4122 version-4 UUID as a string,

@@ -2565,6 +2565,16 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   }
 }
 
+/// Transforms that map over a list first argument before checking their
+/// argument count.
+const MAP_FIRST_LIST_BEFORE_COUNT: &[&str] = &[
+  "ExponentialGeneratingFunction",
+  "FourierTransform",
+  "GeneratingFunction",
+  "InverseZTransform",
+  "ZTransform",
+];
+
 /// Functions whose wrong count is an `argb` quoting the whole call.
 const QUANTILE_FAMILY: &[&str] = &[
   "InterquartileRange",
@@ -2645,6 +2655,37 @@ pub fn check_arg_count(
     );
     return Some(Ok(unevaluated(name, args)));
   }
+  // A few transforms map over a list of expressions before counting their
+  // arguments, so each element is reported (FourierTransform first reports
+  // the whole call too).
+  if MAP_FIRST_LIST_BEFORE_COUNT.contains(&name)
+    && let Some(Expr::List(items)) = args.first()
+    && let Some((min, max)) = get_arg_count_range(name)
+    && (args.len() < min || args.len() > max)
+  {
+    if name == "FourierTransform" {
+      check_arg_count_with_message(name, args);
+    }
+    let mapped: Result<Vec<Expr>, InterpreterError> = items
+      .iter()
+      .map(|item| {
+        let mut call_args = args.to_vec();
+        call_args[0] = item.clone();
+        crate::evaluator::evaluate_function_call_ast(name, &call_args)
+      })
+      .collect();
+    return Some(mapped.map(|v| Expr::List(v.into())));
+  }
+  // LinearRecurrence checks its arrays before its count.
+  if name == "LinearRecurrence"
+    && args.len() >= 2
+    && args.len() != 3
+    && let Some(message) =
+      crate::functions::math_ast::linear_recurrence_shape_message(args)
+  {
+    crate::emit_message(&message);
+    return Some(Ok(unevaluated(name, args)));
+  }
   if SILENT_ARG_COUNT.contains(&name) {
     crate::push_quiet();
     let result = check_arg_count_with_message(name, args);
@@ -2708,13 +2749,10 @@ pub(crate) fn check_arg_count_with_message(
   let (min, max) = get_arg_count_range(name)?;
   // A function plot takes no rule as an argument: all its trailing rules
   // are options, and `f, vars ∈ region` stands for the iterators.
+  // (A lone rule is an option too: `Plot[x -> 1]` has no arguments.)
   if FUNCTION_PLOTS.contains(&name) {
-    let n = args.len()
-      - args[1.min(args.len())..]
-        .iter()
-        .rev()
-        .take_while(|a| is_option_arg(a))
-        .count();
+    let n =
+      args.len() - args.iter().rev().take_while(|a| is_option_arg(a)).count();
     let region_form = n == 2
       && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Element");
     if n == min || region_form {
@@ -2725,12 +2763,7 @@ pub(crate) fn check_arg_count_with_message(
   // trailing options, as wolframscript does: `Fit[data, f, x,
   // WorkingPrecision -> 20]` has three arguments.
   let n = if reads_options(name) && FUNCTION_PLOTS.contains(&name) {
-    args.len()
-      - args[1.min(args.len())..]
-        .iter()
-        .rev()
-        .take_while(|a| is_option_arg(a))
-        .count()
+    args.len() - args.iter().rev().take_while(|a| is_option_arg(a)).count()
   } else if reads_options(name) {
     let trailing = args.iter().rev().take_while(|a| is_option_arg(a)).count();
     // A rule may also be a positional argument (`ReplaceAll`-style or a

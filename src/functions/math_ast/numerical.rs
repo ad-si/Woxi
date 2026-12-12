@@ -78,13 +78,13 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A precision past `$MaxPrecision` is lowered to it.
     let (_, max_precision) = crate::precision_bounds();
     let precision_f64 = if precision_f64 > max_precision {
-      crate::emit_message(&format!(
-        "N::preclg: Requested precision {} is larger than $MaxPrecision. \
-         Using current $MaxPrecision of {} instead. $MaxPrecision = \
-         Infinity specifies that any precision should be allowed.",
-        expr_to_string(&args[1]),
-        expr_to_string(&Expr::Real(max_precision))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("N::preclg: Requested precision ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(" is larger than $MaxPrecision. Using current $MaxPrecision of ".to_string()),
+crate::syntax::MessagePiece::Expr(&Expr::Real(max_precision)),
+crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies that any precision should be allowed.".to_string()),
+]));
       max_precision
     } else {
       precision_f64
@@ -5941,6 +5941,61 @@ fn collect_power_variables(
   }
 }
 
+/// What is wrong with the kernel and initial values of a
+/// `LinearRecurrence` call, checked before its argument count: either is
+/// no rectangular array (`rectt`), or they do not fit together (`invd`).
+/// The kernel holds scalars, or square matrices that act (by `Dot`) on
+/// initial values whose first dimension matches; it must not be longer
+/// than the initial values.
+pub(crate) fn linear_recurrence_shape_message(args: &[Expr]) -> Option<String> {
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let call = unevaluated("LinearRecurrence", args);
+  // A ragged array has fewer dimensions than levels of lists.
+  fn list_depth(e: &Expr) -> usize {
+    match e {
+      Expr::List(items) => 1 + items.iter().map(list_depth).max().unwrap_or(0),
+      _ => 0,
+    }
+  }
+  let rectangular = |e: &Expr| {
+    matches!(e, Expr::List(_))
+      && matches!(
+        crate::functions::list_helpers_ast::dimensions_ast(
+          std::slice::from_ref(e)
+        ),
+        Ok(Expr::List(ref dims)) if dims.len() == list_depth(e)
+      )
+  };
+  for (i, arg) in args.iter().take(2).enumerate() {
+    if !rectangular(arg) {
+      return Some(crate::syntax::format_message_pieces(&[
+        T(format!(
+          "LinearRecurrence::rectt: Rectangular array expected at position \
+           {} in ",
+          i + 1
+        )),
+        E(&call),
+        T(".".to_string()),
+      ]));
+    }
+  }
+  let (Expr::List(kernel), Expr::List(init)) = (&args[0], &args[1]) else {
+    return None;
+  };
+  if linear_recurrence_kernel_kind(kernel, init).is_none() {
+    return Some(crate::syntax::format_message_pieces(&[
+      T("LinearRecurrence::invd: The arguments ".to_string()),
+      E(&args[0]),
+      T(" and ".to_string()),
+      E(&args[1]),
+      T(" in ".to_string()),
+      E(&call),
+      T(" have incompatible dimensions.".to_string()),
+    ]));
+  }
+  None
+}
+
 /// LinearRecurrence[ker, init, n] - generates a linear recurrence sequence of length n.
 /// LinearRecurrence[ker, init, {nmin, nmax}] - returns elements nmin through nmax.
 /// LinearRecurrence[ker, init, {n}] - returns the list containing only the nth element.
@@ -5948,34 +6003,15 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("LinearRecurrence", args));
   }
-
-  let kernel = match &args[0] {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(unevaluated("LinearRecurrence", args));
-    }
-  };
-
-  let init = match &args[1] {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(unevaluated("LinearRecurrence", args));
-    }
-  };
-
-  // The kernel holds scalars, or square matrices that act (by `Dot`) on
-  // initial values whose first dimension matches; it must not be longer
-  // than the initial values. Anything else is LinearRecurrence::invd.
-  let Some(matrix_kernel) = linear_recurrence_kernel_kind(&kernel, &init)
-  else {
-    crate::emit_message(&format!(
-      "LinearRecurrence::invd: The arguments {} and {} in {} have incompatible dimensions.",
-      expr_to_output(&args[0]),
-      expr_to_output(&args[1]),
-      expr_to_output(&unevaluated("LinearRecurrence", args))
-    ));
+  if let Some(message) = linear_recurrence_shape_message(args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated("LinearRecurrence", args));
+  }
+  let (Expr::List(kernel), Expr::List(init)) = (&args[0], &args[1]) else {
     return Ok(unevaluated("LinearRecurrence", args));
   };
+  let matrix_kernel = linear_recurrence_kernel_kind(kernel, init) == Some(true);
+  let (kernel, init) = (kernel.clone(), init.clone());
   let apply = |coeff: &Expr, value: &Expr| {
     if matrix_kernel {
       Expr::FunctionCall {
@@ -6247,11 +6283,11 @@ pub fn warping_correspondence_ast(
         && items.iter().all(|x| try_eval_to_f64(x).is_some()))
     };
     if let Some(bad) = args.iter().find(|a| !is_numeric_vec(a)) {
-      crate::emit_message(&format!(
-        "WarpingCorrespondence::invarg: Expecting a real-valued numeric or \
-         Boolean vector or matrix instead of {}.",
-        crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("WarpingCorrespondence::invarg: Expecting a real-valued numeric or Boolean vector or matrix instead of ".to_string()),
+crate::syntax::MessagePiece::Expr(bad),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
     }
     unevaluated()
   }
@@ -6269,11 +6305,11 @@ pub fn warping_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && items.iter().all(|x| try_eval_to_f64(x).is_some()))
     };
     if let Some(bad) = args.iter().find(|a| !is_numeric_vec(a)) {
-      crate::emit_message(&format!(
-        "WarpingDistance::invarg: Expecting a real-valued numeric or Boolean \
-         vector or matrix instead of {}.",
-        crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("WarpingDistance::invarg: Expecting a real-valued numeric or Boolean vector or matrix instead of ".to_string()),
+crate::syntax::MessagePiece::Expr(bad),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
     }
   }
   Ok(unevaluated("WarpingDistance", args))
@@ -6666,11 +6702,11 @@ fn fourier_impl(
         if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FourierParameters"))
     })
   {
-    crate::emit_message(&format!(
-      "{func_name}::fpopt: The value of the option {} should be a length-2 \
-       list.",
-      expr_to_string(rule)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{func_name}::fpopt: The value of the option ")),
+crate::syntax::MessagePiece::Expr(rule),
+crate::syntax::MessagePiece::Text(" should be a length-2 list.".to_string()),
+]));
     return Ok(unevaluated(func_name, args));
   }
 
