@@ -11917,8 +11917,13 @@ pub(crate) enum SurfaceDefault {
 ///   `"Neutral"` lights. WL's style still names `Specularity[White, 3]`,
 ///   but the colors arrive as `VertexColors`, which render without the
 ///   highlight (measured: a sloped facet reads `c · 0.9`, no white);
-/// - with a `PlotStyle` that sets a color, that color, matte unless the
-///   style asks for `Specularity`, under the scene's lights;
+/// - with a `PlotStyle` that sets a color, that color under the scene's
+///   lights, matte under the default lights (measured) but keeping the
+///   theme's `Specularity[White, e]` under a `Lighting` option of the plot
+///   (a `Hue` surface under `Lighting -> "Neutral"` in a Demonstration
+///   snapshot shows the white highlight in its empty green channel,
+///   matching exponent 3 to within a few levels of 255), unless the style
+///   names its own `Specularity`;
 /// - otherwise the surface's `default` material, keeping any `Opacity`,
 ///   `Specularity` or `Glow` the style adds.
 ///
@@ -11961,7 +11966,24 @@ fn shade_facet(
         .or(scene_lighting)
         .unwrap_or(neutral_lighting()),
     ),
-    (_, None, Some(color)) => (
+    (SurfaceDefault::Theme(index), None, Some(color)) => (
+      // Under the plot's own `Lighting` option the theme's white highlight
+      // stays under the requested color. (A style carrying its own lights is
+      // a re-drawn symbolic surface, whose directives already name any
+      // highlight.)
+      facet_material(
+        color,
+        specular.or(
+          (own_lighting.is_none() && scene_lighting.is_some())
+            .then_some(((255, 255, 255), theme_surface(index).1)),
+        ),
+        glow,
+      ),
+      own_lighting
+        .or(scene_lighting)
+        .unwrap_or(standard_lighting()),
+    ),
+    (SurfaceDefault::Plain(_), None, Some(color)) => (
       facet_material(color, specular, glow),
       own_lighting
         .or(scene_lighting)
@@ -12058,7 +12080,13 @@ fn surface_style_directives(
       }
       None => rgb(rgb_f64(color)),
     }];
-    out.extend(own_specular);
+    // Under the plot's own `Lighting` option the theme's highlight stays
+    // unless the style names its own (see `shade_facet`).
+    let own_lights = style.and_then(|s| s.lighting.as_ref()).is_some();
+    out.extend(own_specular.or_else(|| {
+      (!own_lights && scene.lighting.is_some())
+        .then(|| specularity([1.0; 3], theme_surface(surface_idx).1))
+    }));
     // The surface keeps its own lights, as the theme and `ColorFunction`
     // surfaces do: a `Lighting` option of an enclosing `Show` does not
     // relight it (an orange `ContourPlot3D` sheet shown under gray ambient

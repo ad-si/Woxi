@@ -13470,6 +13470,24 @@ lights only the other primitives. Whether WL's own symbolic output spells
 those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
 not checked, since no wolframscript was available.
 
+## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
+
+```wolfram
+ParametricPlot3D[{(3 + 2 Sin[v]) Cos[u], (3 + 2 Sin[v]) Sin[u], 2 Cos[v]},
+ {u, 0, 2 Pi}, {v, 0, 2 Pi}, PlotStyle -> Directive[Hue[0.675], Opacity[1]],
+ Lighting -> "Neutral"]
+```
+
+Under the default lights a `PlotStyle` color is matte (measured with
+wolframscript). A published Demonstration snapshot of a torus styled like the
+one above shows the green channel, which `Hue[0.675]` lacks, rising to 245 of
+255 toward the lights, and its pixels match `Specularity[White, 3]` (the
+default theme's highlight) to within a few levels. Woxi therefore keeps that
+highlight on a `PlotStyle` color when the plot has a `Lighting` option, and
+writes it into the surface's directives. Whether the option, the `Directive`,
+the `Opacity`, or `ParametricPlot3D` itself brings the highlight back was not
+checked, since no wolframscript was available.
+
 ## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
 
 ```wolfram

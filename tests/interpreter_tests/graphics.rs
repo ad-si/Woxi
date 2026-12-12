@@ -12509,6 +12509,60 @@ mod plot3d {
       );
     }
 
+    /// Under a `Lighting` option, a plot surface colored by `PlotStyle`
+    /// keeps the default theme's `Specularity[White, 3]`: a pure blue surface
+    /// under colorless `"Neutral"` lights gains red and green only from the
+    /// white highlight. Without the option it stays matte.
+    #[test]
+    fn plotstyle_color_keeps_theme_white_highlight() {
+      let svg = export_svg(
+        "ParametricPlot3D[{(3 + Sin[v]) Cos[u], (3 + Sin[v]) Sin[u], Cos[v]}, \
+         {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> None, \
+         PlotStyle -> Directive[Blue, Opacity[1]], Lighting -> \"Neutral\"]",
+      );
+      let colors = fill_colors(&svg);
+      assert!(!colors.is_empty(), "{svg}");
+      assert!(
+        colors.iter().any(|c| c.0 > 180 && c.1 > 180 && c.2 == 255),
+        "the white highlight should whiten some blue facet: {colors:?}"
+      );
+      assert!(
+        colors.iter().all(|c| c.2 >= c.0 && c.2 >= c.1),
+        "the surface stays blue: {colors:?}"
+      );
+      let default_lights = export_svg(
+        "ParametricPlot3D[{(3 + Sin[v]) Cos[u], (3 + Sin[v]) Sin[u], Cos[v]}, \
+         {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> None, PlotStyle -> Blue]",
+      );
+      assert!(
+        fill_colors(&default_lights)
+          .iter()
+          .all(|c| c.0 < 180 || c.1 < 180),
+        "no white highlight under the default lights"
+      );
+      // The symbolic surface names the highlight, and `Show` keeps it.
+      assert_eq!(
+        interpret(
+          "Count[ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, \
+           PlotStyle -> Blue, Lighting -> \"Neutral\"], \
+           Specularity[GrayLevel[1], 3], Infinity]"
+        )
+        .unwrap(),
+        "1"
+      );
+      let shown = export_svg(
+        "Show[ParametricPlot3D[{(3 + Sin[v]) Cos[u], (3 + Sin[v]) Sin[u], \
+         Cos[v]}, {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> None, \
+         PlotStyle -> Blue, Lighting -> \"Neutral\"]]",
+      );
+      assert!(
+        fill_colors(&shown)
+          .iter()
+          .any(|c| c.0 > 180 && c.1 > 180 && c.2 == 255),
+        "Show keeps the highlight"
+      );
+    }
+
     /// `Lighting -> "Neutral"` uses colorless lights, so a surface with no
     /// color directive is gray-white instead of the default blue.
     #[test]
