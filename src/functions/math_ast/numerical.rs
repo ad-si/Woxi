@@ -131,7 +131,14 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            let log = match &e {
+              Expr::BigFloat(digits, _) => bigfloat_digits_log10(digits),
+              _ => None,
+            };
+            Expr::BigFloat(
+              "0".to_string(),
+              -log.unwrap_or_else(|| v.abs().log10()),
+            )
           }
           _ => e,
         }
@@ -159,6 +166,25 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `Log10` of the absolute value of the number written as `digits`, worked
+/// out to more bits than a machine number has and only then rounded, so it
+/// is the nearest `f64` to the true value whatever the platform's `log10`
+/// rounds to (`Log10[0.333…]` is `-0.47712125471966244`).
+fn bigfloat_digits_log10(digits: &str) -> Option<f64> {
+  use astro_float::RoundingMode;
+  const BITS: usize = 192;
+  let rm = RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  let x =
+    parse_bigfloat_digits(digits.trim_start_matches('-'), BITS, rm, &mut cc);
+  if x.is_zero() || x.is_nan() || x.is_inf() {
+    return None;
+  }
+  let ln10 = cc.ln_10(BITS, rm);
+  let log = x.ln(BITS, rm, &mut cc).div(&ln10, BITS, rm);
+  bigfloat_to_f64_approx(&log).filter(|v| v.is_finite())
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
