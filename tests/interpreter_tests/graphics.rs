@@ -41385,6 +41385,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn styled_column_plot_label_stacks_its_fraction() {
+      // Regression: a `Style[Column[…], size]` title whose line holds a
+      // fraction (here in an exponent) was set as flat text spans, as
+      // `10^(a-b/(x+c))`, instead of stacking the fraction like the
+      // unstyled `Column` title does.
+      for label in [
+        "Column[{\"k\", Row[{\"p = \", 10^(a - b/(x + c))}]}]",
+        "Style[Column[{\"k\", Row[{\"p = \", 10^(a - b/(x + c))}]}], 17]",
+        "Style[Style[Column[{\"k\", 10^(a - b/(x + c))}], 17], Bold]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[Point[{{0, 0}}], PlotLabel -> {label}]"
+        ));
+        assert!(svg.contains("<line"), "{label}: {svg}");
+        assert!(!svg.contains("b/("), "{label}: {svg}");
+      }
+      // The styling carries into the picture.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], \
+         PlotLabel -> Style[Column[{\"k\", a - b/c}], 17]]",
+      );
+      assert!(svg.contains("font-size=\"17"), "{svg}");
+    }
+
+    #[test]
+    fn typeset_label_sets_a_sum_sign_string_as_text() {
+      // Regression: a `"∑"` string in a typeset title (one with a fraction)
+      // was drawn as a display-size summation operator; a string is literal
+      // text, set at the size of the text around it.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> \
+         Row[{\"\\[Sum]\", \"k = \", a/b}]]",
+      );
+      assert!(svg.contains("<line"), "{svg}");
+      assert!(svg.contains(">\u{2211}</text>"), "{svg}");
+      assert!(!svg.contains("font-family=\"serif\""), "{svg}");
+      // A sum keeps its display-size operator.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> Sum[a[i], {i, 1, n}]/b]",
+      );
+      assert!(svg.contains("font-family=\"serif\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_plot_label_keeps_runs_of_spaces() {
       // Regression: SVG collapses whitespace unless told otherwise, which
       // squashed labels that are spaced out with padding.

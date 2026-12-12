@@ -11753,7 +11753,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 /// InsertLinebreaks[s] / InsertLinebreaks[s, n] — wrap `s` so each line is at
 /// most `n` characters (default 78). Greedy word wrap: words are kept whole
 /// where they fit, packed onto a line separated by single spaces; a word longer
-/// than `n` is hard-broken every `n` characters. The number of characters is
+/// than `n` is hard-broken every `n` characters. Line breaks already in `s`
+/// are kept, each line wrapped on its own. The number of characters is
 /// counted by Unicode code point.
 pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("InsertLinebreaks", args));
@@ -11813,8 +11814,16 @@ pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     *line_has_word = true;
   }
 
-  for word in s.split(' ') {
-    place_word(word, n, &mut lines, &mut current, &mut line_has_word);
+  // A line break already in the string ends its line: each line is wrapped
+  // on its own, so a line that fits is kept whole.
+  for (i, line) in s.split('\n').enumerate() {
+    if i > 0 {
+      lines.push(std::mem::take(&mut current));
+      line_has_word = false;
+    }
+    for word in line.split(' ') {
+      place_word(word, n, &mut lines, &mut current, &mut line_has_word);
+    }
   }
   lines.push(current);
   Ok(Expr::String(lines.join("\n")))
