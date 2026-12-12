@@ -18862,6 +18862,20 @@ impl FrameLabels {
     }
     [&self.bottom, &self.left, &self.top, &self.right][edge].clone()
   }
+
+  /// The text a plot draws on `edge`: its label, or a space for a blank
+  /// (`""`) label, so the plot keeps the room of a label line beside that
+  /// edge (`FrameLabel -> {"", "y"}` leaves the same frame as
+  /// `{"x", "y"}`, and stacked plots with and without a bottom label line
+  /// up). `None` leaves the edge without a label.
+  pub(crate) fn plot_text(&self, edge: usize) -> String {
+    let text = [&self.bottom, &self.left, &self.top, &self.right][edge];
+    if text.is_empty() && self.blank[edge] {
+      " ".to_string()
+    } else {
+      text.clone()
+    }
+  }
 }
 
 /// Convert a single FrameLabel entry to a label string. `None` and `False`
@@ -19601,17 +19615,8 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   let fl = parse_frame_label(value);
   // A stacked-fraction label is kept as its picture markup, which the
   // label drawing and padding recognize (`axes_label_picture_size`).
-  // A blank (`""`) label is drawn as a space, so the plot keeps the room
-  // of a label line beside that edge: `FrameLabel -> {"", "y"}` leaves the
-  // same frame as `{"x", "y"}`, and stacked plots with and without a
-  // bottom label line up.
   let [bottom, left, top, right] = std::array::from_fn(|edge| {
-    let markup = fl.markup(edge);
-    if markup.is_empty() && fl.blank[edge] {
-      " ".to_string()
-    } else {
-      markup
-    }
+    fl.pictures[edge].clone().unwrap_or_else(|| fl.plot_text(edge))
   });
   if !bottom.is_empty() {
     opts.frame_label_bottom = Some(bottom);

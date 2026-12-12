@@ -22462,23 +22462,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         "FrameLabel" => {
           let fl = crate::functions::plot::parse_frame_label(replacement);
-          if !fl.bottom.is_empty()
-            || !fl.left.is_empty()
-            || !fl.top.is_empty()
-            || !fl.right.is_empty()
-          {
+          let texts: [String; 4] = std::array::from_fn(|e| fl.plot_text(e));
+          if texts.iter().any(|t| !t.is_empty()) {
             // A stacked-fraction label is drawn as its picture.
-            let markup = |edge: usize, text: &str| {
+            let markup = |edge: usize| {
               fl.pictures[edge]
                 .clone()
-                .unwrap_or_else(|| box_string_to_svg(text))
+                .unwrap_or_else(|| box_string_to_svg(&texts[edge]))
             };
-            frame_label = Some((
-              markup(0, &fl.bottom),
-              markup(1, &fl.left),
-              markup(2, &fl.top),
-              markup(3, &fl.right),
-            ));
+            frame_label = Some((markup(0), markup(1), markup(2), markup(3)));
           }
         }
         "Frame" => {

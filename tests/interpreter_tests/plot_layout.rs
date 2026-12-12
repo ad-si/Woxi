@@ -188,6 +188,28 @@ mod image_size {
     let labeled = frame("{\"x\", \"y\"}");
     assert_eq!(frame("{\"\", \"y\"}"), labeled);
     assert!(frame("{None, \"y\"}").1 > labeled.1);
+    // `Show` draws the plot's labels itself and keeps the blank one too.
+    let frame_rect_height = |label: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Show[Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4], Graphics[{{}}]]"
+      ));
+      let tag = svg
+        .split("<rect ")
+        .find(|t| t.contains("fill=\"none\" stroke=\"#666666\""))
+        .expect("frame");
+      let rest = &tag[tag.find("height=\"").unwrap() + 8..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    assert_eq!(
+      frame_rect_height("{\"\", \"y\"}"),
+      frame_rect_height("{\"x\", \"y\"}")
+    );
+    assert!(
+      frame_rect_height("{None, \"y\"}")
+        > frame_rect_height("{\"x\", \"y\"}")
+    );
   }
 
   // A top `FrameLabel` drawn as a picture (a `Row` holding an inline
