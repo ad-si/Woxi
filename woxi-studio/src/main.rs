@@ -4958,6 +4958,24 @@ fn close_line_item<'a>(
   }
 }
 
+/// End a row of controls drawn side by side inside a stacked line item
+/// (see `ManipulateState::joins_previous_in_stack`): the columns drawn for
+/// it, the current one included, become one row of the item's column.
+fn close_stack_row<'a>(
+  controls_col: &mut Column<'a, Message>,
+  outer: &mut Option<Column<'a, Message>>,
+  row: &mut Vec<Element<'a, Message>>,
+) {
+  if let Some(item) = outer.take() {
+    let last = std::mem::replace(controls_col, item);
+    row.push(last.into());
+    let items = std::mem::take(row);
+    let item = std::mem::replace(controls_col, Column::new());
+    *controls_col =
+      item.push(Row::with_children(items).spacing(12).align_y(Center));
+  }
+}
+
 /// Add the queued controls of one panel line to `controls_col`: a single
 /// control as its own row, several side by side.
 fn flush_control_line<'a>(
@@ -5093,20 +5111,40 @@ fn render_manipulate_widget<'a>(
   let mut line_outer: Option<Column<'a, Message>> = None;
   // The framed group whose rows are being drawn, if any.
   let mut frame: Option<OpenControlFrame<'a>> = None;
+  // Controls sharing one row inside a stacked line item (see
+  // `ManipulateState::joins_previous_in_stack`): `stack_row` holds the
+  // columns drawn so far and `stack_row_outer` the line item's column while
+  // `controls_col` stands in for the current control's own column.
+  let mut stack_row: Vec<Element<'a, Message>> = Vec::new();
+  let mut stack_row_outer: Option<Column<'a, Message>> = None;
   for (ctrl_idx, ctrl) in visible_controls.iter().enumerate() {
+    // The buttons sharing a line with the one before them were drawn with
+    // it.
+    if joined_through.is_some_and(|last| ctrl_idx <= last) {
+      continue;
+    }
+    let joins_in_stack =
+      stack_row_outer.is_some() && state.joins_previous_in_stack(ctrl_idx);
+    if joins_in_stack {
+      let done = std::mem::replace(&mut controls_col, Column::new().spacing(6));
+      stack_row.push(done.into());
+    } else {
+      close_stack_row(&mut controls_col, &mut stack_row_outer, &mut stack_row);
+    }
     // A control stacked below the one before it (a `Column` of controls
     // inside a `Row`, see `ManipulateState::stacks_under_previous_control`)
     // is drawn into that control's still-open line item instead of
     // starting an item or a line of its own.
-    let stacks = line_outer.is_some()
-      && state.stacks_under_previous_control(ctrl_idx)
-      && state
-        .control_is_visible
-        .get(ctrl_idx)
-        .copied()
-        .unwrap_or(true)
-      && placement_slot(state.placement_of(ctrl_idx)) == current_slot
-      && panel_trees_at(ctrl_idx).next().is_none();
+    let stacks = joins_in_stack
+      || (line_outer.is_some()
+        && state.stacks_under_previous_control(ctrl_idx)
+        && state
+          .control_is_visible
+          .get(ctrl_idx)
+          .copied()
+          .unwrap_or(true)
+        && placement_slot(state.placement_of(ctrl_idx)) == current_slot
+        && panel_trees_at(ctrl_idx).next().is_none());
     let group = state.framed_group_of(ctrl_idx);
     // A group drawn inside a line item ends with that item, or where a
     // control of another group stacks below it.
@@ -5118,9 +5156,6 @@ fn render_manipulate_widget<'a>(
     }
     if !stacks {
       close_line_item(&mut controls_col, &mut line_outer, &mut line);
-    }
-    if joined_through.is_some_and(|last| ctrl_idx <= last) {
-      continue;
     }
     // Each such display starts a line of its own; the control after it may
     // join that line (a live caption written in one `Row` with the control,
@@ -5221,6 +5256,17 @@ fn render_manipulate_widget<'a>(
         outer: std::mem::replace(&mut controls_col, Column::new().spacing(6)),
         in_item: true,
       });
+    }
+    // The controls after this one on its row of a stacked line item are
+    // drawn beside it, each into a column of its own.
+    if !joins_in_stack
+      && line_outer.is_some()
+      && state.joins_previous_in_stack(ctrl_idx + 1)
+    {
+      stack_row_outer = Some(std::mem::replace(
+        &mut controls_col,
+        Column::new().spacing(6),
+      ));
     }
     let label_col_width = label_width_of(ctrl_idx, ctrl.name());
     // A control whose `Enabled` condition currently evaluates to `False` is
@@ -6156,6 +6202,7 @@ fn render_manipulate_widget<'a>(
       }
     }
   }
+  close_stack_row(&mut controls_col, &mut stack_row_outer, &mut stack_row);
   if frame.as_ref().is_some_and(|f| f.in_item) {
     close_control_frame(&mut controls_col, &mut frame);
   }
@@ -7770,16 +7817,16 @@ fn instantiate_stored_manipulate(
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
     {
-      // A symbol the notebook's own cells already define keeps those
-      // definitions: the stored copy can hold stale ones from the author's
-      // session that would be added beside them.
+      // A rule the notebook's own cells already make keeps their version:
+      // the stored copy can hold a stale one from the author's session.
       let saved =
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already = woxi::functions::graphics::symbols_already_defined(&saved);
-      for (sym, def) in saved {
-        if already.contains(&sym) {
+      let already =
+        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      for (_, def) in saved {
+        if woxi::functions::graphics::is_among(&def, &already) {
           continue;
         }
         manipulate::trace_evaluation(&woxi::syntax::expr_to_string(&def));
@@ -7859,7 +7906,21 @@ fn clamp_restored_values_to_live_ranges(
   else {
     return;
   };
-  for control in state.controls.iter_mut().filter(|c| out_of_range(c)) {
+  // A range that follows another variable (`0` to `Dynamic[period]` with
+  // `period` set by the body) is still the stale one the spec was parsed
+  // with: it is re-resolved when the body runs, and Wolfram never pulls a
+  // variable into a slider's range, so the saved value stays as it is.
+  let dynamic: Vec<bool> = state
+    .controls
+    .iter()
+    .map(|c| state.has_dynamic_bounds(c.name()))
+    .collect();
+  for (control, _) in state
+    .controls
+    .iter_mut()
+    .zip(dynamic)
+    .filter(|(c, dynamic)| !dynamic && out_of_range(c))
+  {
     let Some(manipulate::ControlState::Continuous {
       min: s_min,
       max: s_max,
@@ -8034,13 +8095,16 @@ fn evaluate_cell_statements(
         }
         all_warnings.extend(result.warnings);
 
-        // Detect a top-level Manipulate[…] result by re-parsing the
-        // statement to inspect the held Expr. Each new Manipulate in
-        // the cell replaces any previous one so only the final
-        // statement's interactive widget is shown.
-        if result.result != "\0"
-          && let Ok(expr) = woxi::interpret_to_expr(stmt)
-          && let Some(state) = manipulate::ManipulateState::from_expr(&expr)
+        // Detect a top-level Manipulate[…] result by inspecting the held
+        // Expr the evaluation returned (evaluating the statement again
+        // would repeat its side effects: `pos = Drop[pos, …]` would drop
+        // twice, `x = RandomReal[]` would store another number than the
+        // one shown). Each new Manipulate in the cell replaces any
+        // previous one so only the final statement's interactive widget
+        // is shown.
+        let expr = result.expr.as_ref().filter(|_| result.result != "\0");
+        if let Some(expr) = expr
+          && let Some(state) = manipulate::ManipulateState::from_expr(expr)
         {
           last_manipulate = Some((result.result.clone(), state));
           // Skip adding to outputs / graphics — the interactive widget
@@ -8051,9 +8115,8 @@ fn evaluate_cell_statements(
 
         // Detect a top-level Hyperlink[…] result so the cell can
         // render a clickable link button instead of plain text.
-        if result.result != "\0"
-          && let Ok(expr) = woxi::interpret_to_expr(stmt)
-          && let Some((label, uri)) = extract_hyperlink(&expr)
+        if let Some(expr) = expr
+          && let Some((label, uri)) = extract_hyperlink(expr)
         {
           hyperlinks.push((label, uri));
           continue;
@@ -19009,6 +19072,42 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
   }
 
   #[test]
+  fn row_wrapped_stacked_traditional_form_labels_render_as_typeset_svg() {
+    // Regression: a RadioButtonBar choice label padding a TraditionalForm
+    // formula in a `Row` (`Row[{TraditionalForm[1/k], "  "}]`) was set as
+    // flat text, so the fraction read `k⁻¹` instead of a stacked 1 over k.
+    // A formula that does not stack (`k`, `k^2`) stays text.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[w, \
+       {{w, 2, \"pick\"}, \
+        {1 -> Row[{TraditionalForm[k], \"  \"}], \
+         2 -> Row[{TraditionalForm[1/k], \"  \"}], \
+         3 -> Row[{TraditionalForm[Sqrt[k + 1]], \"  \"}], \
+         4 -> Row[{TraditionalForm[k^2], \"  \"}]}, \
+        ControlType -> RadioButtonBar}]",
+    )
+    .unwrap();
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Row-labeled RadioButtonBar must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    match &state.controls[0] {
+      manipulate::ControlState::Discrete {
+        values,
+        value_label_svgs,
+        radio,
+        ..
+      } => {
+        assert!(*radio);
+        assert_eq!(values, &["1", "2", "3", "4"]);
+        let icons: Vec<bool> =
+          value_label_svgs.iter().map(Option::is_some).collect();
+        assert_eq!(icons, [false, true, true, false], "{value_label_svgs:?}");
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  #[test]
   fn parametric_curves_manipulate_lays_out_its_plots() {
     // End-to-end regression for "Parametric Curves in 2D": four plots are
     // `Inset` into one picture, and the `t` slider is bounded by symbols
@@ -22115,6 +22214,25 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     assert!(editor.output_svgs[0].contains('\u{00d7}'));
     // The raw text is still kept (for saving to the notebook).
     assert_eq!(editor.output.as_deref(), Some("1.\u{00d7}10^10"));
+  }
+
+  #[test]
+  fn visible_result_statement_is_evaluated_once() {
+    // Inspecting a shown result for a Manipulate or Hyperlink must not
+    // evaluate its statement again: the side effects would happen twice
+    // and the stored value would differ from the displayed one.
+    let fontdb = Arc::new(resvg::usvg::fontdb::Database::new());
+    let mut editor = blank_editor();
+    woxi::interpret("onceCounter = 0; onceList = {1, 2, 3, 4, 5}").unwrap();
+    evaluate_cell_statements(
+      &mut editor,
+      "onceCounter = onceCounter + 1\nonceList = Drop[onceList, {1, -1, 2}]",
+      false,
+      1.0,
+      &fontdb,
+    );
+    assert_eq!(woxi::interpret("onceCounter").unwrap(), "1");
+    assert_eq!(woxi::interpret("onceList").unwrap(), "{2, 4}");
   }
 
   #[test]
@@ -37803,6 +37921,44 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
       render.warnings
     );
     assert_eq!(render.result, "50");
+  }
+
+  /// A slider whose upper bound is `Dynamic[period]` of a hidden variable
+  /// the body recomputes starts out with the stale range `0..1` the spec
+  /// was parsed with. That is no diverged range: the bound is re-resolved
+  /// once the body has run, so the saved `t = 10` must not be clamped to
+  /// the stale end `1`. Regression: the first frame was drawn for `t == 1`.
+  #[test]
+  fn stored_dump_keeps_saved_value_of_a_dynamically_bounded_slider() {
+    let code = r#"Manipulate[
+      (period = 2 Pi*c; t),
+      {{c, 2}, 1, 10},
+      {{t, 10}, 0, Dynamic[period], 0.01},
+      {{period, 1}, ControlType -> None}
+    ]"#;
+    let dump = "DynamicModuleBox[{}, DynamicBox[Manipulate`ManipulateBoxes[\n\
+      1, StandardForm, \n\
+      \"Variables\" :> {$CellContext`c$$ = 2, $CellContext`t$$ = 10, \
+        $CellContext`period$$ = 12.566370614359172}, \n\
+      \"Body\" :> ($CellContext`period$$ = 2 Pi $CellContext`c$$; \
+        $CellContext`t$$), \n\
+      \"Specifications\" :> {{{$CellContext`c$$, 2}, 1, 10}, \
+        {{$CellContext`t$$, 10}, 0, Dynamic[$CellContext`period$$], 0.01}, \
+        {{$CellContext`period$$, 12.566370614359172}, \
+        ControlType -> None}}, \n\
+      \"Options\" :> {}],\n\
+      DynamicModuleValues:>{}]]";
+    let state =
+      instantiate_stored_manipulate(code, dump).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let t = state.controls.iter().find_map(|c| match c {
+      manipulate::ControlState::Continuous {
+        name, current, max, ..
+      } if name == "t" => Some((*current, *max)),
+      _ => None,
+    });
+    assert_eq!(t, Some((10.0, 4.0 * std::f64::consts::PI)));
+    assert_eq!(state.check_render().expect("render").result, "10");
   }
 
   /// The clamp only applies when the range itself diverged: with the same
