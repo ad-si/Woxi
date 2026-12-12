@@ -8789,6 +8789,43 @@ mod graphics {
       }
     }
 
+    /// `True` on a side of `Ticks -> {xspec, yspec}` keeps that axis's
+    /// automatic ticks, the same as `Automatic`, in Plot, Graphics and Show.
+    #[test]
+    fn ticks_true_on_one_side_keeps_the_automatic_ticks() {
+      for (spec, x_shown) in [
+        ("{True, False}", true),
+        ("{True, None}", true),
+        ("{False, True}", false),
+        ("{None, True}", false),
+      ] {
+        for code in [
+          format!("Plot[100 x, {{x, 0, 1}}, Ticks -> {spec}]"),
+          format!(
+            "Graphics[Line[{{{{0, 0}}, {{1, 100}}}}], Axes -> True, \
+             AspectRatio -> 1, Ticks -> {spec}]"
+          ),
+          format!(
+            "Show[Plot[100 x, {{x, 0, 1}}, Ticks -> {spec}], \
+             Graphics[Point[{{0.5, 50}}]]]"
+          ),
+        ] {
+          let svg = export_svg(&code);
+          assert_eq!(svg.contains(">0.4</text>"), x_shown, "{code}: {svg}");
+          assert_eq!(svg.contains(">40</text>"), !x_shown, "{code}: {svg}");
+        }
+      }
+      for code in [
+        "Plot[100 x, {x, 0, 1}, Ticks -> True]",
+        "Graphics[Line[{{0, 0}, {1, 100}}], Axes -> True, AspectRatio -> 1, \
+         Ticks -> True]",
+      ] {
+        let svg = export_svg(code);
+        assert!(svg.contains(">0.4</text>"), "{code}: {svg}");
+        assert!(svg.contains(">40</text>"), "{code}: {svg}");
+      }
+    }
+
     /// An empty tick list means "no ticks on that axis", not "automatic".
     #[test]
     fn ticks_empty_lists_hide_the_tick_labels() {
