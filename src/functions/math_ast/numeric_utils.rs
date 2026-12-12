@@ -505,6 +505,21 @@ fn complex_root_modulus(expr: &Expr) -> Option<f64> {
 /// rationalized system's exact solution is made of) overflow or underflow
 /// in machine arithmetic even when their value is moderate; such an
 /// expression is evaluated at higher precision instead.
+/// The machine value of `Pi`, `E` or `Degree` — what `N` gives for them —
+/// read without evaluating `N`, which products like `60. Degree` would
+/// otherwise do for every factor they inspect.
+pub fn real_constant_f64(expr: &Expr) -> Option<f64> {
+  match expr {
+    Expr::Constant(name) | Expr::Identifier(name) => match name.as_str() {
+      "Pi" => Some(std::f64::consts::PI),
+      "E" => Some(std::f64::consts::E),
+      "Degree" => Some(std::f64::consts::PI / 180.0),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
   let machine = try_eval_to_f64_machine(expr);
   if machine.is_some_and(|v| v.is_finite() && v != 0.0)

@@ -11710,6 +11710,7 @@ fn fold_complex_coefficient(
     && !factors.iter().any(|f| matches!(f, Expr::BigFloat(..)));
   let complex_valued = |e: &Expr| {
     machine
+      && super::numeric_utils::real_constant_f64(e).is_none()
       && crate::functions::predicate_ast::is_numeric_q(e)
       && crate::evaluator::evaluate_function_call_ast(
         "N",
@@ -12568,6 +12569,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || !crate::functions::predicate_ast::is_numeric_q(a)
           {
             return None;
+          }
+          if let Some(v) = super::numeric_utils::real_constant_f64(a) {
+            return Some((v, 0.0));
           }
           let n = crate::evaluator::evaluate_function_call_ast(
             "N",

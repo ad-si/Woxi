@@ -120,6 +120,35 @@ pub fn is_builtin_symbol(name: &str) -> bool {
     && (ALL_BUILTIN_NAMES.contains(name) || FORMAL_SYMBOLS.contains(name))
 }
 
+/// Every symbol name written as a string literal in Woxi's source, collected
+/// by `build.rs`. A built-in handler is found by comparing the head against
+/// such a literal, so a head that is neither a `System`` symbol nor named
+/// anywhere in the source cannot reach one.
+static SOURCE_NAMES: LazyLock<rustc_hash::FxHashSet<&'static str>> =
+  LazyLock::new(|| {
+    let names: &[&str] = include!(concat!(env!("OUT_DIR"), "/source_names.rs"));
+    names.iter().copied().collect()
+  });
+
+/// Whether a call with head `name` might be handled by one of Woxi's
+/// built-in implementations. When it is not, a call that no user rule
+/// rewrote stays as written, and the evaluator need not offer it to every
+/// built-in dispatcher in turn — which costs far more than the call itself
+/// for the inert data heads programs build in bulk (`Move[1]`, `s[xy, a]`).
+///
+/// Context-qualified names and `$` names are always offered, since packages
+/// and system variables are read in several ways. A lowercase name never
+/// belongs to `System`` and no handler compares heads against one.
+pub fn may_have_builtin_dispatch(name: &str) -> bool {
+  if name.contains('`') || name.starts_with('$') {
+    return true;
+  }
+  if starts_lowercase(name) {
+    return false;
+  }
+  is_builtin_symbol(name) || SOURCE_NAMES.contains(name)
+}
+
 /// Built-ins whose `effect_level` in functions.csv says that evaluating
 /// them does more than compute a value: they print, change state or touch
 /// files and the network (`effectful`, `stateful`, `io`).
@@ -272,6 +301,34 @@ mod tests {
     for name in ["x", "g", "list$12", "plus", "", "myFunction", "Zzyzx"] {
       assert!(!is_builtin_symbol(name), "{name}");
       assert!(!is_known_wolfram_function(name), "{name}");
+    }
+  }
+
+  #[test]
+  fn builtin_dispatch_candidates() {
+    // System symbols, names the source handles outside `System``
+    // (Combinatorica's `KSubsets`), qualified and `$` names.
+    for name in [
+      "Plus",
+      "Path",
+      "KSubsets",
+      "Combinatorica`KSubsets",
+      "Global`f",
+      "$Version",
+      "$myVar",
+    ] {
+      assert!(may_have_builtin_dispatch(name), "{name}");
+    }
+    // Names no built-in can handle: user heads and lowercase symbols. The
+    // capitalized ones are put together here, as a literal in this file
+    // would itself be collected from the source.
+    let user_heads = ["Zzyzx", "Trail", "Fwd"].map(|n| format!("{n}Head"));
+    for name in user_heads
+      .iter()
+      .map(String::as_str)
+      .chain(["f", "s", "list$12"])
+    {
+      assert!(!may_have_builtin_dispatch(name), "{name}");
     }
   }
 }
