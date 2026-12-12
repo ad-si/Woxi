@@ -67726,6 +67726,22 @@ fn collect_row_joined_controls(
       };
       joined_line_controls(items, false, place_map, out, stacked);
     }
+    // `Dynamic[Grid[{{Control[…], verdict}, …}]]`: the `Dynamic` makes each
+    // computed cell a live caption (see `control_group_items`), which then
+    // stays on its control's line like a written `Dynamic[…]` would.
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic"
+        && args.len() == 1
+        && !matches!(&args[0], Expr::List(_))
+        && contains_control_call(&args[0]) =>
+    {
+      collect_row_joined_controls(
+        &live_layout_cells(&args[0]),
+        place_map,
+        out,
+        stacked,
+      );
+    }
     Expr::FunctionCall { args, .. } => {
       for a in args {
         collect_row_joined_controls(a, place_map, out, stacked);
@@ -67741,6 +67757,46 @@ fn collect_row_joined_controls(
       collect_row_joined_controls(replacement, place_map, out, stacked);
     }
     _ => {}
+  }
+}
+
+/// The `Row` items and `Grid` cells of a layout written inside `Dynamic`,
+/// each passed through `make_live_caption` as `control_group_items` does
+/// when it flattens that layout into panel items, so both agree on the
+/// source of every live caption. Nested layouts are handled the same way.
+fn live_layout_cells(layout: &Expr) -> Expr {
+  let liven = |item: &Expr| {
+    if contains_control_call(item) {
+      live_layout_cells(item)
+    } else {
+      make_live_caption(item.clone())
+    }
+  };
+  match layout {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Row" | "Column")
+        && let Some(Expr::List(items)) = args.first() =>
+    {
+      let mut new_args = args.to_vec();
+      new_args[0] = Expr::List(items.iter().map(liven).collect());
+      call(name.as_str(), new_args)
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Grid"
+        && let Some(Expr::List(rows)) = args.first() =>
+    {
+      let rows = rows
+        .iter()
+        .map(|row| match row {
+          Expr::List(cells) => Expr::List(cells.iter().map(liven).collect()),
+          other => live_layout_cells(other),
+        })
+        .collect();
+      let mut new_args = args.to_vec();
+      new_args[0] = Expr::List(rows);
+      call(name.as_str(), new_args)
+    }
+    other => other.clone(),
   }
 }
 
