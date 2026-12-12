@@ -6033,22 +6033,19 @@ mod nintegrate {
   // `Power::infy` or `Infinity::indet`.
   #[test]
   fn removable_singularity_at_limit_is_silent() {
-    for (code, expected) in [
-      (
-        "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
-         {x, 10^-14, 1}] - Sqrt[2]",
-        0.0,
-      ),
-      (
-        "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
-         {x, 0, Pi}] - Pi Sqrt[2]",
-        0.0,
-      ),
-      ("NIntegrate[x^2/(1 - Cos[x]), {x, 10^-14, 1}]", 2.0572707844),
+    for code in [
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 10^-14, 1}] - Sqrt[2]",
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 0, Pi}] - Pi Sqrt[2]",
+      "NIntegrate[x^2/(1 - Cos[x]), {x, 10^-14, 1}] - 2.0572707844",
     ] {
       clear_state();
-      let value: f64 = interpret(code).unwrap().parse().unwrap();
-      assert!((value - expected).abs() < 1e-8, "{code} gave {value}");
+      assert_eq!(
+        interpret(&format!("Abs[{code}] < 10^-8")).unwrap(),
+        "True",
+        "for {code}"
+      );
       let msgs = woxi::get_captured_messages_raw();
       assert!(msgs.is_empty(), "{code} reported {msgs:?}");
     }

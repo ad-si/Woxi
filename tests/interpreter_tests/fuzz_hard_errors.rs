@@ -5225,6 +5225,14 @@ mod fuzz_hard_errors {
     check("N[1 + I, 0]", "0``0 + 0``0*I", &[]);
     check("N[1.5, 0]", "1.5", &[]);
     check("N[1, $MinPrecision]", "0``0", &[]);
+    // The accuracy is -Log10 of the magnitude rounded once, not the
+    // logarithm of the magnitude already rounded to a machine number.
+    check(
+      "N[{1/7, Pi, E, 2/3}, 0]",
+      "{0``0.8450980400142568, 0``-0.49714987269413385, \
+       0``-0.4342944819032518, 0``0.17609125905568124}",
+      &[],
+    );
   }
 
   #[test]
