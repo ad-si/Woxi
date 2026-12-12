@@ -1471,6 +1471,52 @@ mod layout_display {
     assert!(svg.contains("stroke-opacity=\"0.3\""), "{svg}");
   }
 
+  /// The `x` and `text-anchor` of the `<text>` showing `label` in `svg`.
+  fn text_position(svg: &str, label: &str) -> (f64, String) {
+    let end = svg.find(&format!(">{label}</text>")).unwrap();
+    let start = svg[..end].rfind("<text ").unwrap();
+    let tag = &svg[start..end];
+    let attr = |name: &str| -> String {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()].to_string()
+    };
+    (attr("x").parse().unwrap(), attr("text-anchor"))
+  }
+
+  /// `Column[…, Alignment -> "="]` lines up the `=` of its items, as a
+  /// one-column `Grid` does: the shorter item starts further right. A
+  /// `Row` of plain text parts reads as the one string it shows, also when
+  /// the column is styled.
+  #[test]
+  fn column_aligned_on_a_character() {
+    for code in [
+      "Column[{\"reactor 1 = 0.25\", \"total = 0.5\"}, Alignment -> \"=\"]",
+      "Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\", Frame -> All]",
+      "Style[Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\"], 17]",
+    ] {
+      let svg = svg_of(code);
+      let (long_x, long_anchor) = text_position(&svg, "reactor 1 = 0.25");
+      let (short_x, short_anchor) = text_position(&svg, "total = 0.5");
+      assert_eq!((&*long_anchor, &*short_anchor), ("start", "start"), "{svg}");
+      assert!(short_x > long_x + 10.0, "{code}: {svg}");
+    }
+  }
+
+  /// Regression: a column aligned on a character in which no item reads as
+  /// plain text (each is styled) collapsed to the width of its padding.
+  #[test]
+  fn char_aligned_column_of_styled_items_keeps_its_width() {
+    let svg = svg_of(
+      "Grid[{{Style[\"a = 1\", Bold]}, {Style[\"bb = 2\", Bold]}}, \
+              Alignment -> \"=\"]",
+    );
+    let j = svg.find("width=\"").unwrap() + 7;
+    let width: f64 = svg[j..j + svg[j..].find('"').unwrap()].parse().unwrap();
+    assert!(width > 30.0, "{svg}");
+  }
+
   /// `Column[…, Frame -> All]` rules a line between its items, in black.
   #[test]
   fn column_frame_all_dividers() {

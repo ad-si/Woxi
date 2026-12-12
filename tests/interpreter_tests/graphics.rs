@@ -7671,7 +7671,11 @@ mod graphics {
         let svg = export_svg(&format!("Graphics[Text[{text}]]"));
         assert!(!svg.contains("MatrixForm"), "{text}: {svg}");
         assert!(!svg.contains("TableSpacing"), "{text}: {svg}");
-        assert!(svg.contains(">1   2<"), "{text}: {svg}");
+        // The matrix is laid out as a grid, an entry per cell, as it is
+        // for a label given a position.
+        for entry in ["1", "2", "3", "4"] {
+          assert!(svg.contains(&format!(">{entry}</text>")), "{text}: {svg}");
+        }
       }
     }
 
@@ -91738,6 +91742,25 @@ fn framed_item_in_column_text_label_keeps_its_frame() {
   assert!(svg.contains("stroke=\"rgb(255,0,0)\""), "{svg}");
   for label in ["heading", "first", "second"] {
     assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+  }
+}
+
+/// A `Column[…, Frame -> All]` label (alone, or nested under a heading, and
+/// with or without a position) rules its items: the label is composed as a
+/// picture instead of being flattened into lines of text, which dropped the
+/// frame and its dividers.
+#[test]
+fn frame_all_column_text_label_keeps_its_rules() {
+  for code in [
+    "Graphics[Text[Column[{\"first\", \"second\"}, Frame -> All], {0, 0}]]",
+    "Graphics[Text[Style[Column[{\"heading\", Column[{\"first\", \
+     \"second\"}, Frame -> All]}, Center], 17]]]",
+  ] {
+    let svg = export_svg(code);
+    assert!(svg.contains("<line"), "{code}: {svg}");
+    for label in ["first", "second"] {
+      assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
   }
 }
 

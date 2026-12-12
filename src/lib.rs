@@ -6752,6 +6752,12 @@ pub(crate) fn column_svg_with_rendered_items(
   {
     return column_svg_with_rendered_items(&styled);
   }
+  // A `Column` that is laid out as a one-column `Grid` (dividers, row
+  // backgrounds, lines aligned on a character) leaves its items to the grid
+  // renderer, which draws them itself and can still see what they show.
+  if let Some(grid_args) = functions::graphics::column_as_grid_args(args) {
+    return functions::graphics::grid_svg_with_gaps(&grid_args, &[]).ok();
+  }
   // A `Column` is a container of its own: its automatically sized
   // pictures are drawn at the reduced size of a list, also when the
   // column is the whole displayed result (a notebook output or a
