@@ -118,6 +118,23 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// `Log10[Abs[x]]` of a number rounded once to the nearest `f64`. The
+/// platform's `f64::log10` may be off by an ulp (`Log10[1/3.]` came out as
+/// `…6625` instead of `…66244`), which shows up wherever the result is
+/// printed in full, as the accuracy of a zero is.
+fn abs_log10_correctly_rounded(e: &Expr) -> Option<f64> {
+  let rm = astro_float::RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  let bits = 256;
+  let x = expr_to_bigfloat(e, bits, rm, &mut cc).ok()?.abs();
+  if x.is_zero() {
+    return None;
+  }
+  let ln10 = astro_float::BigFloat::from_u8(10, bits).ln(bits, rm, &mut cc);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln10, bits, rm);
+  bigfloat_to_f64_approx(&log10).filter(|v| v.is_finite())
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -130,9 +147,10 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
           return e;
         }
         match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
-          }
+          Some(v) if v != 0.0 && v.is_finite() => Expr::BigFloat(
+            "0".to_string(),
+            -abs_log10_correctly_rounded(&e).unwrap_or(v.abs().log10()),
+          ),
           _ => e,
         }
       }

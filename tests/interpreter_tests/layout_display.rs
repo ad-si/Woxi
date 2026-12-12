@@ -1291,6 +1291,50 @@ mod layout_display {
     assert!((cells[2].1 - 50.0).abs() < 0.5, "{cells:?}");
   }
 
+  /// Regression: a graphic whose `ImageSize -> {w, h}` fixes both sides was
+  /// shrunk to a narrower `ItemSize` column, so two 200×200 clock faces in
+  /// 15-em columns came out about 163 px wide. The front end keeps such a
+  /// graphic at its size and widens the column to hold it.
+  #[test]
+  fn grid_item_size_keeps_a_graphic_with_fixed_width_and_height() {
+    let svg = svg_of(
+      "Grid[{{Graphics[Disk[], ImageSize -> {200, 200}], \
+       Graphics[Circle[], ImageSize -> {200, 120}], \"label\"}}, \
+       ItemSize -> {{15, 15, 10}, Automatic}]",
+    );
+    let attr = |tag: &str, name: &str| -> f64 {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()]
+        .trim_end_matches("px")
+        .parse()
+        .unwrap()
+    };
+    let tags: Vec<&str> = svg
+      .match_indices("<svg ")
+      .map(|(i, _)| &svg[i..i + svg[i..].find('>').unwrap()])
+      .collect();
+    let grid_w = attr(tags[0], "width");
+    let cells: Vec<(f64, f64, f64)> = tags[1..]
+      .iter()
+      .filter(|t| t.contains(" x=\""))
+      .map(|t| (attr(t, "x"), attr(t, "width"), attr(t, "height")))
+      .collect();
+    assert!(cells.len() >= 2, "{svg}");
+    let (x1, w1, h1) = cells[0];
+    let (x2, w2, h2) = cells[1];
+    assert!(
+      (w1 - 200.0).abs() < 0.5 && (h1 - 200.0).abs() < 0.5,
+      "{cells:?}"
+    );
+    assert!(
+      (w2 - 200.0).abs() < 0.5 && (h2 - 120.0).abs() < 0.5,
+      "{cells:?}"
+    );
+    // The columns widen instead: the pictures neither overlap nor spill.
+    assert!(x1 >= 0.0 && x1 + w1 <= x2, "{cells:?}");
+    assert!(x2 + w2 <= grid_w + 0.5, "{cells:?} in {grid_w}");
+  }
+
   /// A flat `ItemSize -> {w, h, …}` with more than two entries still reads
   /// as `{w, h}`: every column is `w` ems wide, not just the first one.
   #[test]
@@ -1410,6 +1454,34 @@ mod layout_display {
       s[i..i + s[i..].find('"').unwrap()].parse().unwrap()
     };
     assert!(x < 40.0, "text should sit at the left: {svg}");
+  }
+
+  /// Regression: content wider than a centered `Pane` was pinned to the
+  /// pane's left edge, so only its right side was cut off. The alignment
+  /// places it along the overflowing axis too: a centered pane loses equal
+  /// strips on both sides, a right-aligned one only on the left.
+  #[test]
+  fn pane_aligns_content_wider_than_its_box() {
+    let shift = |align: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Pane[Grid[{{{{Graphics[Disk[], ImageSize -> {{200, 100}}], \
+         Graphics[Disk[], ImageSize -> {{200, 100}}]}}}}], {{300, 100}}, \
+         Alignment -> {{{align}, Center}}]"
+      ));
+      let tag = "<g transform=\"translate(";
+      match svg.find(tag) {
+        Some(i) => {
+          let rest = &svg[i + tag.len()..];
+          rest[..rest.find(' ').unwrap()].parse().unwrap()
+        }
+        None => 0.0,
+      }
+    };
+    let (left, center, right) =
+      (shift("Left"), shift("Center"), shift("Right"));
+    assert!(left.abs() < 0.5, "{left}");
+    assert!(center < -20.0, "{center}");
+    assert!((right - 2.0 * center).abs() < 1.0, "{right} vs {center}");
   }
 
   /// `Pane[text, w]` / `Pane[text, ImageSize -> w]` sets a width alone:
