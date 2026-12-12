@@ -129,6 +129,23 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
+        // The accuracy is -Log10 of the digits' own value, taken with
+        // more bits than a machine number has so it rounds the same way
+        // on every platform (`N[1/3, 0]` is ``0``0.47712125471966244``,
+        // not the -Log10 of the machine number nearest 1/3).
+        if let Expr::BigFloat(digits, _) = &e
+          && let Ok(Some(acc)) = with_astro_consts(|cc| {
+            let bits = 192;
+            let rm = astro_float::RoundingMode::ToEven;
+            let v = parse_bigfloat_digits(digits, bits, rm, cc).abs();
+            if v.is_zero() || v.is_nan() || v.is_inf() {
+              return None;
+            }
+            bigfloat_to_f64_approx(&v.log10(bits, rm, cc).neg())
+          })
+        {
+          return Expr::BigFloat("0".to_string(), acc);
+        }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
             Expr::BigFloat("0".to_string(), -v.abs().log10())
