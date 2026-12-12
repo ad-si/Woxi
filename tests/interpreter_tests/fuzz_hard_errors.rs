@@ -5222,6 +5222,9 @@ mod fuzz_hard_errors {
       "{0``0, 0``-1., 0``0.47712125471966244, 0``-2., 0``-0.3010299956639812}",
       &[],
     );
+    // The accuracy is `-Log10` correctly rounded, not that of the
+    // machine-rounded magnitude (which is one ulp off for `Pi`).
+    check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
     check("N[1 + I, 0]", "0``0 + 0``0*I", &[]);
     check("N[1.5, 0]", "1.5", &[]);
     check("N[1, $MinPrecision]", "0``0", &[]);

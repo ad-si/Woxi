@@ -7997,6 +7997,16 @@ fn tex_box_weight(expr: &Expr) -> usize {
       "Derivative" if args.len() == 2 => 1 + tex_box_weight(&args[1]),
       "Derivative" if args.len() > 2 => 2 + sum_of(&args[2..]),
       "Plus" | "Times" | "Star" | "Sqrt" | "Abs" => 1 + sum_of(args),
+      // A style wrapper adds no box structure of its own: `Style[a, Red]`
+      // weighs what `a` does, so `Style[a, Red]/2` stacks like `a/2`.
+      "Style" if !args.is_empty() => tex_box_weight(&args[0]),
+      // A `Row[{…}]` is one row of its items, like a product's.
+      "Row" if matches!(args.first(), Some(Expr::List(_))) => {
+        let Some(Expr::List(items)) = args.first() else {
+          unreachable!()
+        };
+        1 + sum_of(items)
+      }
       // An inverse function is written with a script on its name
       // (`\tan ^{-1}`), one box more than a plain call.
       "ArcSin" | "ArcCos" | "ArcTan" | "ArcCot" | "ArcSec" | "ArcCsc"

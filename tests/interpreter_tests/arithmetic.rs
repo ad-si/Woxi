@@ -8889,6 +8889,39 @@ mod cases {
     );
   }
 
+  /// A style wrapper or a `Row` adds no weight of its own to the factors of
+  /// a rational coefficient: `Style[a, Red]/2` stacks over the bar like
+  /// `a/2`, and so does a `Row` of styled letters, rather than setting the
+  /// `1/2` as a separate fraction in front.
+  #[test]
+  fn traditional_form_styled_factor_over_rational_coefficient() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[3 Style[a, Red]/4]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{3,  , StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False]}], 4], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Style[a, Red] x/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False],  , x}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Row[{Style["a", Italic], "+", Style["b", Italic]}]/2]]"#,
+      r#"TagBox[FormBox[FractionBox[TemplateBox[{StyleBox["a", Italic, StripOnInput -> False], "+", StyleBox["b", Italic, StripOnInput -> False]}, RowDefault], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(r#"ToString[TeXForm[Style[a, Red]/2]]"#, r#"\frac{a}{2}"#);
+  }
+
+  /// A grid cell holding `Row[{styled letters}]/2` beside a caption draws
+  /// the row over a fraction bar above the 2, not a lone `1/2` in front.
+  #[test]
+  fn grid_cell_styled_row_over_two_stacks() {
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{Row[{Style["a", Italic], "+", Style["b", Italic]}]/2, " = s"}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains(">2</text>"), "{svg}");
+  }
+
   /// `Subscript[p, x]^0` stacks both scripts on the base, and `SuperStar`/
   /// `SuperDagger` set their mark as an exponent.
   #[test]
