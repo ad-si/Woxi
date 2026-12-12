@@ -59581,21 +59581,16 @@ pub(crate) fn clip_svg_to_pane_box(
   }
   let inner = strip_svg_wrapper(svg);
   let clip_id = format!("paneClip_{width:.0}x{height:.0}");
-  // The alignment still applies along an axis the content fits in: a table
-  // taller than its Pane stays horizontally centered under
-  // `Alignment -> {Center, Top}`, and only the overflowing axis is pinned
-  // to the Pane's origin.
+  // The alignment places the content along both axes, also one it
+  // overflows: a table taller than its Pane stays horizontally centered
+  // under `Alignment -> {Center, Top}`, and a grid wider than a centered
+  // Pane loses equal strips on its left and right instead of only on its
+  // right.
   let align = align.unwrap_or((0.0, 0.0));
-  let x = if natural_w < width {
-    (width - natural_w) * align.0
-  } else {
-    0.0
-  };
-  let y = if natural_h < height {
-    (height - natural_h) * align.1
-  } else {
-    0.0
-  };
+  // (`+ 0.0` turns a `-0.0` into `0.0`, so no `translate(… -0.0)` is
+  // written for content pinned to an edge.)
+  let x = (width - natural_w) * align.0 + 0.0;
+  let y = (height - natural_h) * align.1 + 0.0;
   let inner = if x == 0.0 && y == 0.0 {
     inner.to_string()
   } else {
@@ -59623,8 +59618,10 @@ fn place_in_pane_box(
   if natural_w == width && natural_h == height {
     return svg.to_string();
   }
-  let x = (width - natural_w) * align.0;
-  let y = (height - natural_h) * align.1;
+  // (`+ 0.0` turns a `-0.0` into `0.0`, so no `translate(… -0.0)` is
+  // written for content pinned to an edge.)
+  let x = (width - natural_w) * align.0 + 0.0;
+  let y = (height - natural_h) * align.1 + 0.0;
   let root = svg.find("<svg").unwrap_or(0);
   // Text running past the picture's own edges (a wide caption in a
   // picture shrunk to the box) is still drawn; the box clips it.

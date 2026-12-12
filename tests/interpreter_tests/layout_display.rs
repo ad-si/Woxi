@@ -1478,6 +1478,34 @@ mod layout_display {
     assert!(x < 40.0, "text should sit at the left: {svg}");
   }
 
+  /// Regression: content wider than a centered `Pane` was pinned to the
+  /// pane's left edge, so only its right side was cut off. The alignment
+  /// places it along the overflowing axis too: a centered pane loses equal
+  /// strips on both sides, a right-aligned one only on the left.
+  #[test]
+  fn pane_aligns_content_wider_than_its_box() {
+    let shift = |align: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Pane[Grid[{{{{Graphics[Disk[], ImageSize -> {{200, 100}}], \
+         Graphics[Disk[], ImageSize -> {{200, 100}}]}}}}], {{300, 100}}, \
+         Alignment -> {{{align}, Center}}]"
+      ));
+      let tag = "<g transform=\"translate(";
+      match svg.find(tag) {
+        Some(i) => {
+          let rest = &svg[i + tag.len()..];
+          rest[..rest.find(' ').unwrap()].parse().unwrap()
+        }
+        None => 0.0,
+      }
+    };
+    let (left, center, right) =
+      (shift("Left"), shift("Center"), shift("Right"));
+    assert!(left.abs() < 0.5, "{left}");
+    assert!(center < -20.0, "{center}");
+    assert!((right - 2.0 * center).abs() < 1.0, "{right} vs {center}");
+  }
+
   /// `Pane[text, w]` / `Pane[text, ImageSize -> w]` sets a width alone:
   /// the box is exactly `w` wide, its text wraps there, and the height
   /// follows the lines. Regression: a framed width-only pane was one line
