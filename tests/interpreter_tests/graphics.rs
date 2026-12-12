@@ -4728,6 +4728,54 @@ mod graphics {
       );
     }
 
+    /// `Scale` magnifies a relative `Thickness` along with the shape (a
+    /// Demonstration's thick chromosome strokes grow with the scaled cell
+    /// that holds them), but leaves an absolute width as it is.
+    #[test]
+    fn scale_widens_relative_thickness_only() {
+      let width = |code: &str| {
+        let svg = export_svg(code);
+        let line = svg
+          .lines()
+          .find(|l| l.starts_with("<polyline"))
+          .expect("a line")
+          .to_string();
+        let w = line.split("stroke-width=\"").nth(1).expect("a width");
+        w[..w.find('"').unwrap()].parse::<f64>().unwrap()
+      };
+      let opts = "PlotRange -> {{0, 10}, {0, 10}}, ImageSize -> 200, \
+                  PlotRangePadding -> None";
+      let plain = width(&format!(
+        "Graphics[{{Thickness[0.01], Line[{{{{1, 1}}, {{2, 2}}}}]}}, {opts}]"
+      ));
+      let scaled = width(&format!(
+        "Graphics[{{Thickness[0.01], Scale[Line[{{{{1, 1}}, {{2, 2}}}}], 3]}}, \
+         {opts}]"
+      ));
+      let stretched = width(&format!(
+        "Graphics[Scale[{{Thickness[0.01], Line[{{{{1, 1}}, {{2, 2}}}}]}}, \
+         {{4, 1}}], {opts}]"
+      ));
+      let transformed = width(&format!(
+        "Graphics[GeometricTransformation[{{Thickness[0.01], \
+         Line[{{{{1, 1}}, {{2, 2}}}}]}}, {{{{2, 0}}, {{0, 2}}}}], {opts}]"
+      ));
+      let absolute = width(&format!(
+        "Graphics[{{AbsoluteThickness[2], \
+         Scale[Line[{{{{1, 1}}, {{2, 2}}}}], 3]}}, {opts}]"
+      ));
+      assert!((scaled - 3.0 * plain).abs() < 0.05, "{plain} {scaled}");
+      assert!(
+        (stretched - 2.0 * plain).abs() < 0.05,
+        "{plain} {stretched}"
+      );
+      assert!(
+        (transformed - 2.0 * plain).abs() < 0.05,
+        "{plain} {transformed}"
+      );
+      assert!((absolute - 2.0).abs() < 0.05, "{absolute}");
+    }
+
     /// A `Thickness` inside an inset picture is a fraction of that
     /// picture's width, not of the enclosing picture's: a 2-unit-wide
     /// inset in a 10-unit, 200-pixel-wide picture is 40 pixels wide, so

@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
+    `Thickness` of the lines in `g` by the transform's magnification, as
+    Wolfram draws them, so strokes grow along with a scaled-up shape.
+    Absolute widths (`AbsoluteThickness`, `Thick`, the default line) stay
+    as they are.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
