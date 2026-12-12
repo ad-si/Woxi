@@ -1903,7 +1903,7 @@ pub fn dispatch_predicate_functions(
         }
         Expr::String(s) => s.clone(),
         // What is no string pattern matches no context.
-        _ => return Some(Ok(Expr::List(Default::default()))),
+        _ => return Some(Ok(Expr::List(crate::ExprList::default()))),
       };
       // Convert glob (* wildcards) to a simple matcher.
       let glob_match = |name: &str| -> bool {
