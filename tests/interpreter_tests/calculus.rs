@@ -6026,6 +6026,34 @@ mod pade_approximant {
 mod nintegrate {
   use super::*;
 
+  // An integrand with a removable 0/0 at the lower limit (here
+  // `(2 - 2 Cos[x])/(1 - Cos[x])`, which is 2 everywhere) is `1/0.` only
+  // where `1 - Cos[x]` rounds to 0. The integral is quiet: probing the
+  // integrand for breakpoints or stepping past such a point must not report
+  // `Power::infy` or `Infinity::indet`.
+  #[test]
+  fn removable_singularity_at_limit_is_silent() {
+    for (code, expected) in [
+      (
+        "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+         {x, 10^-14, 1}] - Sqrt[2]",
+        0.0,
+      ),
+      (
+        "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+         {x, 0, Pi}] - Pi Sqrt[2]",
+        0.0,
+      ),
+      ("NIntegrate[x^2/(1 - Cos[x]), {x, 10^-14, 1}]", 2.0572707844),
+    ] {
+      clear_state();
+      let value: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!((value - expected).abs() < 1e-8, "{code} gave {value}");
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(msgs.is_empty(), "{code} reported {msgs:?}");
+    }
+  }
+
   // A symmetric range is folded onto its right half (even-odd
   // subdivision). The first wide panel over {-20, 20} only sampled the
   // zero at the center of these peaks and accepted 0 as converged.

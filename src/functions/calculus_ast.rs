@@ -22831,16 +22831,19 @@ fn piecewise_breakpoints(integrand: &Expr, var: &str) -> Vec<f64> {
       walk(child, var, out);
     }
   }
+  // The search only probes the integrand: `linear_root` samples a
+  // power's base at fixed points, where `1/(1 - Cos[x])` is `1/0.`, so
+  // nothing it evaluates may report a message.
   let snapshot = crate::snapshot_warnings();
   crate::push_quiet();
   let symbolic = crate::evaluator::evaluate_expr_to_expr(integrand);
-  crate::pop_quiet();
-  crate::restore_warnings(snapshot);
   let mut out = Vec::new();
   walk(integrand, var, &mut out);
   if let Ok(symbolic) = symbolic {
     walk(&symbolic, var, &mut out);
   }
+  crate::pop_quiet();
+  crate::restore_warnings(snapshot);
   out.retain(|v| v.is_finite());
   out
 }
@@ -24264,17 +24267,23 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
       })
       .filter(|v| v.is_finite())
   };
-  let sample = |point: &Expr| -> Option<f64> {
-    if let Some(m) = &monitor {
-      let substituted = crate::syntax::substitute_variable(m, &var_name, point);
-      let _ = crate::evaluator::evaluate_expr_to_expr(&substituted);
-    }
+  // The integrand at a point with its messages silenced: a sample is only
+  // a number to the quadrature, so `1/0.` there must not report
+  // `Power::infy` (the kernel never samples such a point at all).
+  let quiet_raw = |point: &Expr| -> Option<f64> {
     let snapshot = crate::snapshot_warnings();
     crate::push_quiet();
     let value = raw(point);
     crate::pop_quiet();
     crate::restore_warnings(snapshot);
     value
+  };
+  let sample = |point: &Expr| -> Option<f64> {
+    if let Some(m) = &monitor {
+      let substituted = crate::syntax::substitute_variable(m, &var_name, point);
+      let _ = crate::evaluator::evaluate_expr_to_expr(&substituted);
+    }
+    quiet_raw(point)
   };
   let eval_at = |x: f64| -> Option<f64> {
     if let Some(node) = &compiled {
@@ -24285,7 +24294,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     }
     sample(&Expr::Real(x)).or_else(|| {
       let d = x.abs().max(1.0) * 1e-10;
-      raw(&Expr::Real(x + d)).or_else(|| raw(&Expr::Real(x - d)))
+      quiet_raw(&Expr::Real(x + d)).or_else(|| quiet_raw(&Expr::Real(x - d)))
     })
   };
   // Keep a DE node's distance from a nonzero endpoint when adding it in
