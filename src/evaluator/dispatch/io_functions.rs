@@ -6421,6 +6421,14 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
   {
     return true;
   }
+  // A `Checkbox[value, …]` is drawn as its box, so a layout holding one
+  // under a `Style[…]` (an "exact value" toggle captioned in a styled
+  // `Row`) is a picture rather than source text.
+  if matches!(expr, Expr::FunctionCall { name, args }
+    if name == "Checkbox" && !args.is_empty())
+  {
+    return true;
+  }
   // A bare `PopupMenu[x, items, …]` (or `PopupMenu[Dynamic[var], …]`)
   // drawn inside a layout shows the item it holds (see
   // `popup_menu_cell_svg`), so it is a picture.
@@ -9141,6 +9149,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       if name == "Button" && args.len() >= 2 =>
     {
       crate::functions::graphics::button_svg(args)
+    }
+    // `Checkbox[value, …]` (or `Checkbox[Dynamic[var], …]`) draws as its
+    // box, ticked when the value is the "on" one, not as its source.
+    Expr::FunctionCall { name, args }
+      if name == "Checkbox" && !args.is_empty() =>
+    {
+      crate::functions::graphics::checkbox_cell_svg(args)
     }
     // `Style[Button[label, action, …], directives…]` (a button inside
     // styled text) is still its button, the directives styling the label.

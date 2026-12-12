@@ -12303,6 +12303,43 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(!svg.contains(tick));
   }
 
+  /// A `Checkbox[Dynamic[var]]` captioned in a styled `Row` inside a body
+  /// grid (a toggle that reveals an extra readout) is drawn as a box that
+  /// flips `var` in place. Regression: the `Style` around the row printed
+  /// it as `Checkbox[False]` source text.
+  #[test]
+  fn checkbox_in_a_styled_body_row_toggles_in_place() {
+    let code = r#"Manipulate[
+      Grid[{{
+        Graphics[Disk[{0, 0}, a]],
+        Column[{"", Style[Row[{" ", Checkbox[Dynamic[reveal]],
+          " radius ", If[reveal, a]}], "Label"]}]
+      }}],
+      {a, 0.5, 1},
+      {{reveal, False}, {True, False}, ControlType -> None}
+    ]"#;
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "render failed: {:?}", state.error);
+    let tick = "<polyline points=\"5,9 8,12 13,6\"";
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains("Checkbox"), "source text leaked: {svg}");
+    assert!(!svg.contains(tick));
+    assert_eq!(state.button_regions.len(), 1);
+    let reveal = |state: &manipulate::ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "reveal")
+        .map(|(_, v)| v.clone())
+    };
+    let press = state.button_regions[0].action.clone();
+    state.apply_button_action(&press);
+    assert_eq!(reveal(&state).as_deref(), Some("True"));
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert_eq!(svg.matches(tick).count(), 1, "the box is ticked: {svg}");
+  }
+
   /// A `FlipView[{e1, e2, …}]` in a Manipulate body shows one element and
   /// flips to the next on a click, wrapping around, and stays on that
   /// element when a control re-renders the body. Regression: it was typeset

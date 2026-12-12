@@ -47190,13 +47190,22 @@ mod graphics_list {
   // A `Checkbox` laid out in a `Grid`/`Row`/`Column` draws as a box (ticked
   // while its value is the `on` value), not as its source text; a
   // `Dynamic[lval]` one carries a hit region whose action flips `lval`
-  // between its `off` and `on` values.
+  // between its `off` and `on` values. So does a bare one, and one in a
+  // styled layout (`Style[Row[{checkbox, " caption"}], "Label"]`, whose
+  // style is pushed onto each item).
   #[test]
   fn checkbox_in_a_layout_is_drawn_and_toggles() {
     clear_state();
     let tick = "<polyline points=\"5,9 8,12 13,6\"";
-    for layout in ["Grid[{{\"caption\", #}}]", "Row[{\"x\", #}]", "Column[{#}]"]
-    {
+    for layout in [
+      "Grid[{{\"caption\", #}}]",
+      "Row[{\"x\", #}]",
+      "Column[{#}]",
+      "#",
+      "Style[#, 12]",
+      "Style[Row[{#, \" caption\"}], \"Label\"]",
+      "Grid[{{Column[{\"\", Style[Row[{\" \", #, \" x\"}], 12]}]}}]",
+    ] {
       let svg = |cb: &str| {
         let code =
           format!("ExportString[{}, \"SVG\"]", layout.replace('#', cb));
