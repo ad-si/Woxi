@@ -3773,10 +3773,10 @@ pub fn check_argument_kind(
     }
     "CrossingDetect" if !args.is_empty() => {
       let a = &args[0];
-      (!matches!(a, Expr::Image { .. })
-        && !(matches!(a, Expr::List(_))
-          && crate::functions::image_ast::is_numeric_array(a)))
-      .then(|| a.clone())
+      let image = matches!(a, Expr::Image { .. })
+        || (matches!(a, Expr::List(_))
+          && crate::functions::image_ast::is_numeric_array(a));
+      (!image).then(|| a.clone())
     }
     // A rule is a number, a list {n, k, size} or a list of rules.
     "SubstitutionSystem" if !args.is_empty() => {
@@ -3898,10 +3898,10 @@ pub fn check_argument_kind(
     // An absolute time is a real number of seconds.
     "FromAbsoluteTime" if args.len() == 1 => {
       let a = &args[0];
-      (!real_number(a)
-        && !(crate::functions::predicate_ast::is_numeric_q(a)
-          && crate::functions::math_ast::try_eval_to_f64(a).is_some()))
-      .then(|| a.clone())
+      let real = real_number(a)
+        || (crate::functions::predicate_ast::is_numeric_q(a)
+          && crate::functions::math_ast::try_eval_to_f64(a).is_some());
+      (!real).then(|| a.clone())
     }
     "FunctionDomain" if args.len() == 3 => {
       let a = &args[2];
