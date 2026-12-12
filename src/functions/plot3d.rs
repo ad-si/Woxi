@@ -27190,6 +27190,49 @@ fn region_signed_field(cond: &Expr) -> Option<Expr> {
       "Not" if args.len() == 1 => {
         Some(call("Minus", vec![region_signed_field(&args[0])?]))
       }
+      // The other connectives are rewritten through And/Or/Not:
+      // Nand = Not[And], Nor = Not[Or], Implies[a, b] = Or[Not[a], b],
+      // Xor[a, b] = Or[And[a, Not[b]], And[Not[a], b]] (folded pairwise)
+      // and Equivalent = Or[And[all], And[all negated]].
+      "Nand" | "Nor" if !args.is_empty() => {
+        let parts: Option<Vec<Expr>> =
+          args.iter().map(region_signed_field).collect();
+        let joined = call(if name == "Nand" { "Min" } else { "Max" }, parts?);
+        Some(call("Minus", vec![joined]))
+      }
+      "Implies" if args.len() == 2 => Some(call(
+        "Max",
+        vec![
+          call("Minus", vec![region_signed_field(&args[0])?]),
+          region_signed_field(&args[1])?,
+        ],
+      )),
+      "Xor" if !args.is_empty() => {
+        let mut parts = args.iter().map(region_signed_field);
+        let first = parts.next()??;
+        parts.try_fold(first, |a, b| {
+          let b = b?;
+          let neg = |e: &Expr| call("Minus", vec![e.clone()]);
+          Some(call(
+            "Max",
+            vec![
+              call("Min", vec![a.clone(), neg(&b)]),
+              call("Min", vec![neg(&a), b]),
+            ],
+          ))
+        })
+      }
+      "Equivalent" if !args.is_empty() => {
+        let parts: Vec<Expr> = args
+          .iter()
+          .map(region_signed_field)
+          .collect::<Option<_>>()?;
+        let negated = parts
+          .iter()
+          .map(|p| call("Minus", vec![p.clone()]))
+          .collect();
+        Some(call("Max", vec![call("Min", parts), call("Min", negated)]))
+      }
       _ => None,
     },
     _ => None,

@@ -8706,6 +8706,53 @@ mod tests {
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose Manipulate puts
+  /// `Rotate`d and `Translate`d `GraphicsComplex`es taken out of
+  /// `RegionPlot3D[Nand[…], …]` into a `Graphics3D`, with a slider gated by
+  /// `Enabled -> var < 1`. Regression check: the `Nand` region is drawn as a
+  /// smooth surface (not a voxel staircase of axis-aligned quads) and the
+  /// gate follows the other slider. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn rotated_nand_region_with_gated_slider_renders() {
+    let code = r#"Manipulate[
+      plate = {RGBColor[0.2, 0.6, 1], Rotate[Translate[RegionPlot3D[
+          Nand[x^2 + z^2 < 1/4, x < 1/3], {x, -1, 1}, {y, 0, 1/2},
+          {z, -1, 1}, Mesh -> None][[1]], {0, shift, 0}], angle, {0, 1, 0}]};
+      Graphics3D[{Sphere[{0, -1, 0}, 1/3], plate}, Boxed -> False,
+        PlotRange -> {{-2, 2}, {-2, 3}, {-2, 2}}, ViewPoint -> {2, -3, 1}],
+      {{shift, 0, "slide out"}, 0, 2},
+      {{angle, 0, "turn"}, 0, Pi, Enabled -> shift < 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert!(state.graphics_handle.is_some(), "{:?}", state.text_output);
+    assert_eq!(state.control_is_enabled, vec![true, true]);
+
+    // The hole's wall is curved: a voxel staircase would only ever produce
+    // vertices on the sampling grid, never on the circle x^2 + z^2 = 1/4.
+    let wall = woxi::interpret(
+      "pts = First[First[RegionPlot3D[Nand[x^2 + z^2 < 1/4, x < 1/3], \
+       {x, -1, 1}, {y, 0, 1/2}, {z, -1, 1}]]]; \
+       Count[pts, {a_, b_, c_} /; 0.05 < b < 0.45 && \
+       Abs[Sqrt[a^2 + c^2] - 1/2] < 0.01 && Abs[c] > 0.1]",
+    )
+    .unwrap();
+    assert!(wall.parse::<usize>().unwrap() > 50, "wall vertices: {wall}");
+
+    assert!(state.slide_continuous(0, 1.5));
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(
+      state.control_is_enabled,
+      vec![true, false],
+      "Enabled -> shift < 1 must disable the turn slider"
+    );
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook whose Manipulate holds a
   /// list of `Appearance -> None` locators gated by `Enabled -> !flag`, next
   /// to buttons that overwrite the whole point list. Regression check: the

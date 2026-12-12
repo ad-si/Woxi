@@ -131,7 +131,24 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // Log10 of the machine double can be off in the last digit
+            // (`-Log10[1/3]` came out as 0.4771212547196625 instead of
+            // 0.47712125471966244), so the logarithm is taken of the
+            // extended-precision value and rounded to a double only then.
+            let abs = Expr::FunctionCall {
+              name: "Abs".to_string(),
+              args: vec![e.clone()].into(),
+            };
+            let log = Expr::FunctionCall {
+              name: "Log10".to_string(),
+              args: vec![abs].into(),
+            };
+            let acc = n_eval_arbitrary_precision_form(&log, 20.0)
+              .ok()
+              .and_then(|l| try_eval_to_f64(&l))
+              .filter(|l| l.is_finite())
+              .unwrap_or_else(|| v.abs().log10());
+            Expr::BigFloat("0".to_string(), -acc)
           }
           _ => e,
         }
