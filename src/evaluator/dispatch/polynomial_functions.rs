@@ -1587,6 +1587,17 @@ pub fn dispatch_polynomial_functions(
     "NMaximize" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::nminimize_ast(args, true));
     }
+    // A number or string where a variable belongs is reported first.
+    "NMaxValue" | "NMinValue" | "NArgMax" | "NArgMin"
+      if args.len() == 2
+        && let Some(bad) =
+          crate::functions::polynomial_ast::solve::minimize_first_invalid_var(
+            &args[1],
+          ) =>
+    {
+      crate::functions::calculus_ast::emit_invalid_variable(name, bad);
+      return Some(Ok(unevaluated(name, args)));
+    }
     // NMaxValue/NMinValue/NArgMax/NArgMin/FindArgMax/FindArgMin with a
     // constrained form: `{f, cons}, {v1, v2}`. Currently only the
     // closed-form case "linear objective on a unit-disk-like quadratic

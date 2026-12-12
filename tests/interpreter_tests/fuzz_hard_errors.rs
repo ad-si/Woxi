@@ -7263,4 +7263,238 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn quantifiers_drop_unused_and_check_variables() {
+    check(
+      "Exists[-7, {0.1}]",
+      "Exists[-7, {0.1}]",
+      &["Exists::ivar: -7 is not a valid variable."],
+    );
+    check(
+      "ForAll[Pi, x > 0]",
+      "ForAll[Pi, x > 0]",
+      &["ForAll::ivar: Pi is not a valid variable."],
+    );
+    check(
+      "Exists[{x, 1}, x > 0]",
+      "Exists[{x, 1}, x > 0]",
+      &["Exists::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "Exists[x + 1, y > 0]",
+      "Exists[x + 1, y > 0]",
+      &["Exists::ivar: x + 1 is not a valid variable."],
+    );
+    check(
+      "Exists[x^2, y]",
+      "Exists[x^2, y]",
+      &["               2\nExists::ivar: x  is not a valid variable."],
+    );
+    check(
+      "Exists[2 I, y]",
+      "Exists[2*I, y]",
+      &["Exists::ivar: 2 I is not a valid variable."],
+    );
+    check(
+      "Exists[a == b, y]",
+      "Exists[a == b, y]",
+      &["Exists::ivar: a == b is not a valid variable."],
+    );
+    check("Exists[f[x], x > 0]", "x > 0", &[]);
+    check("ForAll[{x, y}, x > 0]", "ForAll[{x}, x > 0]", &[]);
+    check("ForAll[x, True]", "True", &[]);
+    check(
+      "Exists[{x, y}, z > 0, x > 0]",
+      "Exists[{x}, z > 0, x > 0]",
+      &[],
+    );
+    check("Exists[I, x]", "x", &[]);
+    check("Exists[Sqrt[2], y]", "y", &[]);
+    check("x = 5; Exists[x, x > 0]", "Exists[x, x > 0]", &[]);
+    check("x = 5; Exists[y, y > x]", "Exists[y, y > 5]", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eight_continued() {
+    check(
+      "LDLDecomposition[Hold[x]]",
+      "LDLDecomposition[Hold[x]]",
+      &[
+        "LDLDecomposition::matrix: Argument Hold[x] at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "LDLDecomposition[{{1, 2}, {3}}]",
+      "LDLDecomposition[{{1, 2}, {3}}]",
+      &[
+        "LDLDecomposition::matrix: Argument {{1, 2}, {3}} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "LDLDecomposition[{{1, 2}, {3, 4}, {5, 6}}]",
+      "LDLDecomposition[{{1, 2}, {3, 4}, {5, 6}}]",
+      &[
+        "LDLDecomposition::matsq: Argument {{1, 2}, {3, 4}, {5, 6}} at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "NArgMin[x, \"1\"]",
+      "NArgMin[x, 1]",
+      &["NArgMin::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "NArgMax[x^2, {x, 1}]",
+      "NArgMax[x^2, {x, 1}]",
+      &["NArgMax::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "ReplacePart[]",
+      "ReplacePart[]",
+      &[
+        "ReplacePart::argb: ReplacePart called with 0 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "Unset[a, b]",
+      "Unset[a, b]",
+      &["Unset::argx: Unset called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "WordCount[f[x]]",
+      "WordCount[f[x]]",
+      &["WordCount::arg1: String or list of strings expected in position 1."],
+    );
+    check(
+      "WordCount[{\"a b\", 1}]",
+      "WordCount[{a b, 1}]",
+      &["WordCount::arg1: String or list of strings expected in position 1."],
+    );
+    check(
+      "RunThrough[x]",
+      "RunThrough[x]",
+      &[
+        "RunThrough::argr: RunThrough called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "RescalingTransform[1, {{}}]",
+      "RescalingTransform[1, {{}}]",
+      &[
+        "RescalingTransform::inpf: 1 is not a list of length 2 vectors.",
+        "RescalingTransform::inpf: {{}} is not a list of length 2 vectors.",
+      ],
+    );
+    check(
+      "RescalingTransform[{{0, 1}}, 5]",
+      "RescalingTransform[{{0, 1}}, 5]",
+      &["RescalingTransform::inpf: 5 is not a list of length 2 vectors."],
+    );
+    check(
+      "CoplanarPoints[x, 1]",
+      "CoplanarPoints[x, 1]",
+      &["CoplanarPoints::pts: x should be a nonempty list of points."],
+    );
+    check(
+      "CoplanarPoints[{{1, 2}}, x]",
+      "CoplanarPoints[{{1, 2}}, x]",
+      &[],
+    );
+    check("Now[1] // Head // Head", "DateObject", &[]);
+    check(
+      "ImagePad[\"a b\", 1]",
+      "ImagePad[a b, 1]",
+      &[
+        "ImagePad::imgvinv: Expecting an image, graphics or video instead of a b.",
+      ],
+    );
+    check(
+      "ImagePad[x, 1]",
+      "ImagePad[x, 1]",
+      &[
+        "ImagePad::imgvinv: Expecting an image, graphics or video instead of x.",
+      ],
+    );
+    check(
+      "ImageEffect[1, \"Charcoal\"]",
+      "ImageEffect[1, Charcoal]",
+      &[
+        "ImageEffect::imgvinv: Expecting an image, graphics or video instead of 1.",
+      ],
+    );
+    check(
+      "ImageEffect[x]",
+      "ImageEffect[x]",
+      &[
+        "ImageEffect::argr: ImageEffect called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "PowerRange[x, y]",
+      "PowerRange[x, y]",
+      &[
+        "PowerRange::range: Range specification in PowerRange[x, y, 10] does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "PowerRange[0, 5]",
+      "PowerRange[0, 5]",
+      &[
+        "PowerRange::range: Range specification in PowerRange[0, 5] does not have appropriate bounds.",
+      ],
+    );
+    check(
+      "InverseContinuousWaveletTransform[-7]",
+      "InverseContinuousWaveletTransform[-7]",
+      &[
+        "InverseContinuousWaveletTransform::cwd: The first argument -7 to InverseContinuousWaveletTransform should be a ContinuousWaveletData object.",
+      ],
+    );
+    check(
+      "EntityClassList[f[x]]",
+      "EntityClassList[f[x]]",
+      &["EntityClassList::noent: f[x] is not an entity type."],
+    );
+    check(
+      "Refresh[1, x]",
+      "Refresh[1, x]",
+      &["Refresh::arg: The value of the second argument x is not None."],
+    );
+    check("Refresh[1, None]", "1", &[]);
+    check("ReverseSort[f[a, c, b]]", "f[c, b, a]", &[]);
+    check("ReverseSort[a + b]", "a + b", &[]);
+    check(
+      "RegionCentroid[Missing[\"x\"]]",
+      "RegionCentroid[Missing[x]]",
+      &["RegionCentroid::reg: Missing[x] is not a correctly specified region."],
+    );
+    check(
+      "DensityHistogram[{1, 2}, Sin]",
+      "DensityHistogram[{1, 2}, Sin]",
+      &[
+        "DensityHistogram::ldata: {1, 2} is not a valid dataset or list of datasets.",
+      ],
+    );
+    check(
+      "DensityHistogram[{{1, 2, 3}}]",
+      "DensityHistogram[{{1, 2, 3}}]",
+      &[
+        "DensityHistogram::ldata: {{1, 2, 3}} is not a valid dataset or list of datasets.",
+      ],
+    );
+    check(
+      "DiscreteWaveletTransform[<||>]",
+      "DiscreteWaveletTransform[<||>]",
+      &[
+        "DiscreteWaveletTransform::wlist: Argument <||> should be one of rectangular array of any depth, image, sound or sampled sound list.",
+      ],
+    );
+    check(
+      "DiscreteWaveletTransform[{{1, 2}, {3}}]",
+      "DiscreteWaveletTransform[{{1, 2}, {3}}]",
+      &[
+        "DiscreteWaveletTransform::wlist: Argument {{1, 2}, {3}} should be one of rectangular array of any depth, image, sound or sampled sound list.",
+      ],
+    );
+  }
 }

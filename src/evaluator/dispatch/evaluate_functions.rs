@@ -4145,6 +4145,20 @@ fn evaluate_function_call_ast_inner(
     ));
   }
 
+  // The current-date symbols are values: as a head they evaluate first,
+  // `Now[1]` being `DateObject[…][1]`.
+  if matches!(name, "Now" | "Today" | "Tomorrow" | "Yesterday") {
+    let head = evaluate_expr_to_expr(&Expr::Identifier(name.to_string()))?;
+    return evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(head),
+      args: args.to_vec(),
+    });
+  }
+
+  if matches!(name, "Exists" | "ForAll") && (2..=3).contains(&args.len()) {
+    return crate::functions::resolve_ast::evaluate_quantifier(name, args);
+  }
+
   // Graphics primitives and style directives: return as symbolic (unevaluated)
   match name {
     "RGBColor"
@@ -19071,7 +19085,7 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     }
     // (An undefined function's call is no region either.)
     Expr::FunctionCall { name, .. } => {
-      matches!(name.as_str(), "Plus" | "Times" | "Power")
+      matches!(name.as_str(), "Plus" | "Times" | "Power" | "Missing")
         || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,

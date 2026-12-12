@@ -4597,6 +4597,17 @@ pub fn dispatch_list_operations(
         pairs.reverse();
         return Some(Ok(Expr::Association(std::mem::take(pairs))));
       }
+      // Any other head is sorted and reversed alike: f[b, a] stays.
+      if let Expr::FunctionCall { name, args: items } = &sorted
+        && name != "Sort"
+      {
+        let mut items = items.to_vec();
+        items.reverse();
+        return Some(evaluate_expr_to_expr(&Expr::FunctionCall {
+          name: name.clone(),
+          args: items.into(),
+        }));
+      }
       return Some(Ok(sorted));
     }
     "List" => {

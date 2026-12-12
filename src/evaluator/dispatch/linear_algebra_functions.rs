@@ -2803,6 +2803,28 @@ pub fn dispatch_linear_algebra_functions(
     // i.e. diagonal scale s_i = (ymax_i - ymin_i)/(max_i - min_i) and
     //      translation t_i = ymin_i - min_i * s_i.
     "RescalingTransform" if args.len() == 1 || args.len() == 2 => {
+      // Two boxes of which one is a number or string: each that is no list
+      // of {min, max} pairs is reported.
+      let bounds = |e: &Expr| {
+        matches!(e, Expr::List(items) if !items.is_empty()
+          && items.iter().all(|p| matches!(p, Expr::List(v) if v.len() == 2)))
+      };
+      if args.len() == 2
+        && args.iter().any(|a| {
+          !matches!(a, Expr::List(_) | Expr::Identifier(_))
+            && crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        })
+        && !args.iter().any(|a| matches!(a, Expr::Identifier(_)))
+      {
+        for a in args.iter().filter(|a| !bounds(a)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "RescalingTransform::inpf: ",
+            a,
+            " is not a list of length 2 vectors.",
+          ));
+        }
+        return Some(Ok(unevaluated("RescalingTransform", args)));
+      }
       let Expr::List(src) = &args[0] else {
         return Some(Ok(unevaluated("RescalingTransform", args)));
       };

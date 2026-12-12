@@ -2797,7 +2797,7 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } = &args[0]
   else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "ImageEffect::imginv: Expecting an image or graphics instead of ",
+      "ImageEffect::imgvinv: Expecting an image, graphics or video instead of ",
       &args[0],
       ".",
     ));
@@ -4969,6 +4969,15 @@ pub fn image_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return echo();
   }
   if !matches!(&args[0], Expr::Image { .. }) {
+    if !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video" | "Image3D"))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ImagePad::imgvinv: Expecting an image, graphics or video instead of ",
+        &args[0],
+        ".",
+      ));
+    }
     return echo();
   }
 

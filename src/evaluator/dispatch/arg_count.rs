@@ -1661,6 +1661,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // each scoped inside the ones before it.
     "With" => Some((2, usize::MAX)),
     "WordCount" => Some((1, 1)),
+    "Unset" => Some((1, 1)),
+    "RunThrough" => Some((2, 2)),
     "WordCounts" => Some((1, 2)),
     "WordFrequency" => Some((2, 3)),
     "Write" => Some((2, usize::MAX)),
@@ -1969,6 +1971,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ImageMeasurements" => Some((2, 3)),
     "ImageMultiply" => Some((1, usize::MAX)),
     "ImagePad" => Some((2, 3)),
+    "ImageEffect" => Some((2, 2)),
     "ImagePeriodogram" => Some((1, 5)),
     "ImagePerspectiveTransformation" => Some((2, 3)),
     "ImageResize" => Some((2, 2)),
@@ -2323,7 +2326,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BitGet" => Some((2, 2)),
     "BitSet" => Some((2, 2)),
     "CForm" => Some((1, 1)),
-    "CoplanarPoints" => Some((1, 1)),
+    "CoplanarPoints" => Some((1, 2)),
     "DateSelect" => Some((1, 2)),
     "DrazinInverse" => Some((1, 1)),
     "EffectiveInterest" => Some((1, 2)),
@@ -2849,6 +2852,10 @@ pub(crate) fn check_arg_count_with_message(
     }
     max
   };
+
+  // ReplacePart's operator form takes one argument, yet the message counts
+  // from two.
+  let min = if name == "ReplacePart" { 2 } else { min };
 
   // Too many arguments to a function that takes options: wolframscript
   // reads the surplus as a malformed option and names the last argument
@@ -3776,6 +3783,111 @@ pub fn check_argument_kind(
       (!matches!(a, Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_ok()))
         .then(|| a.clone())
     }
+    "WordCount" if args.len() == 1 => {
+      let a = &args[0];
+      (!is_string(a) && !strings(a)).then(|| a.clone())
+    }
+    "CoplanarPoints" if !args.is_empty() => {
+      let a = &args[0];
+      (!is_list(a)).then(|| a.clone())
+    }
+    // An entity type is named by a string.
+    "EntityClassList" if args.len() == 1 => {
+      let a = &args[0];
+      (!is_string(a)
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "EntityClass" | "Entity" | "EntityType")))
+      .then(|| a.clone())
+    }
+    // The second argument of Refresh is None or an option.
+    "Refresh" if args.len() == 2 => {
+      let a = &args[1];
+      (!matches!(a, Expr::Identifier(s) if s == "None")
+        && !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        && !matches!(a, Expr::List(items)
+          if items.iter().all(|r| matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. }))))
+      .then(|| a.clone())
+    }
+    // A matrix is a rectangular list of lists (an empty or non-square one
+    // is reported as no square matrix later).
+    "LDLDecomposition" if !args.is_empty() => {
+      let a = &args[0];
+      let rectangular = matches!(a, Expr::List(rows) if !rows.is_empty()
+        && rows.iter().all(|r| matches!((r, &rows[0]),
+          (Expr::List(c), Expr::List(first)) if c.len() == first.len())));
+      (!rectangular
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if name == "SparseArray" || name == "StructuredArray"))
+      .then(|| a.clone())
+    }
+    // Data are pairs: a flat list, rows of another width, or an atom are no
+    // dataset.
+    "DensityHistogram" if !args.is_empty() => {
+      let a = &args[0];
+      let valid = match a {
+        Expr::List(rows) => {
+          // Rows of numbers all of one width other than 2 are no pairs.
+          let widths: Option<Vec<usize>> = rows
+            .iter()
+            .map(|r| match r {
+              Expr::List(c) if !c.iter().any(is_list) => Some(c.len()),
+              _ => None,
+            })
+            .collect();
+          rows.iter().any(is_list)
+            && !matches!(widths, Some(w)
+              if w.iter().all(|&n| n == w[0]) && w[0] != 2)
+        }
+        Expr::FunctionCall { .. } => true,
+        _ => false,
+      };
+      (!valid).then(|| a.clone())
+    }
+    // Wavelet data are a rectangular array of any depth, an image or a
+    // sound.
+    // (A malformed refinement, the third argument, is reported first.)
+    "DiscreteWaveletTransform"
+      if !args.is_empty()
+        && args.get(2).is_none_or(|r| {
+          matches!(r, Expr::Identifier(s) if s == "Automatic" || s == "Full")
+            || matches!(r, Expr::Integer(n) if *n > 0)
+            || matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
+    {
+      fn rectangular(e: &Expr) -> bool {
+        match e {
+          Expr::List(items) => {
+            if items.iter().all(|i| !matches!(i, Expr::List(_))) {
+              return true;
+            }
+            let Some(Expr::List(first)) = items.first() else {
+              return false;
+            };
+            items.iter().all(|i| {
+              matches!(i, Expr::List(c) if c.len() == first.len())
+                && rectangular(i)
+            })
+          }
+          _ => true,
+        }
+      }
+      let a = &args[0];
+      let valid = match a {
+        Expr::List(items) => !items.is_empty() && rectangular(a),
+        Expr::Image { .. } => true,
+        Expr::FunctionCall { name, .. } => matches!(
+          name.as_str(),
+          "Image"
+            | "Image3D"
+            | "Audio"
+            | "Sound"
+            | "SampledSoundList"
+            | "SparseArray"
+        ),
+        _ => false,
+      };
+      (!valid).then(|| a.clone())
+    }
     _ => return None,
   };
   let bad = bad?;
@@ -3980,6 +4092,52 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a valid distribution.".to_string()),
+    ],
+    "WordCount" => vec![MessagePiece::Text(
+      "WordCount::arg1: String or list of strings expected in position 1."
+        .to_string(),
+    )],
+    "CoplanarPoints" => vec![
+      MessagePiece::Text("CoplanarPoints::pts: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" should be a nonempty list of points.".to_string()),
+    ],
+    "EntityClassList" => vec![
+      MessagePiece::Text("EntityClassList::noent: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not an entity type.".to_string()),
+    ],
+    "Refresh" => vec![
+      MessagePiece::Text(
+        "Refresh::arg: The value of the second argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not None.".to_string()),
+    ],
+    "LDLDecomposition" => vec![
+      MessagePiece::Text("LDLDecomposition::matrix: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty rectangular matrix.".to_string(),
+      ),
+    ],
+    "DensityHistogram" => vec![
+      MessagePiece::Text("DensityHistogram::ldata: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid dataset or list of datasets.".to_string(),
+      ),
+    ],
+    "DiscreteWaveletTransform" => vec![
+      MessagePiece::Text(
+        "DiscreteWaveletTransform::wlist: Argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be one of rectangular array of any depth, image, sound \
+         or sampled sound list."
+          .to_string(),
+      ),
     ],
     _ => vec![
       MessagePiece::Text(format!("{name}::eqin: ")),
