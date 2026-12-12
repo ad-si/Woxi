@@ -2570,7 +2570,9 @@ fn evaluate_function_call_ast_inner(
   // default wavelet.
   if args.is_empty() {
     match name {
-      "UnitStep" | "TensorProduct" => return Ok(Expr::Integer(1)),
+      "UnitStep" | "HeavisideTheta" | "TensorProduct" => {
+        return Ok(Expr::Integer(1));
+      }
       "ExtendedGCD" => {
         return Ok(Expr::List(
           vec![Expr::Integer(0), Expr::List(vec![].into())].into(),
@@ -3329,6 +3331,30 @@ fn evaluate_function_call_ast_inner(
   // A "relative" context argument that starts with a backtick is
   // resolved against the current context — `Begin["`Private`"]` from
   // inside `MyPackage`` pushes `MyPackage`Private``.
+  // A context is symbol names each ending in a backtick, the first one
+  // optionally led by one (`Begin["a"]` and `Begin[5]` are none).
+  if (name == "Begin" || name == "BeginPackage")
+    && (args.len() == 1 || args.len() == 2)
+  {
+    let valid_context = |s: &str| {
+      let body = s.strip_prefix('`').unwrap_or(s);
+      body.ends_with('`')
+        && body[..body.len() - 1].split('`').all(|seg| {
+          let mut chars = seg.chars();
+          chars.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+            && chars.all(|c| c.is_alphanumeric() || c == '$')
+        })
+    };
+    if !matches!(&args[0], Expr::String(ctx) if valid_context(ctx)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::cxt: Invalid context specified at position 1 in "),
+        &unevaluated(name, args),
+        ". A context must consist of valid symbol names separated by and \
+         ending with `.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if (name == "Begin" || name == "BeginPackage")
     && (args.len() == 1 || args.len() == 2)
     && let Expr::String(ctx) = &args[0]
@@ -4148,6 +4174,25 @@ fn evaluate_function_call_ast_inner(
       "RGBColor",
       channels.into_iter().map(Expr::Real).collect(),
     ));
+  }
+
+  // The current-date symbols are values: as a head they evaluate first,
+  // `Now[1]` being `DateObject[…][1]`.
+  if matches!(name, "Now" | "Today" | "Tomorrow" | "Yesterday") {
+    let head = evaluate_expr_to_expr(&Expr::Identifier(name.to_string()))?;
+    return evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(head),
+      args: args.to_vec(),
+    });
+  }
+
+  // Without a front end there is nothing to update.
+  if name == "Update" {
+    return Ok(Expr::Identifier("Null".to_string()));
+  }
+
+  if matches!(name, "Exists" | "ForAll") && (2..=3).contains(&args.len()) {
+    return crate::functions::resolve_ast::evaluate_quantifier(name, args);
   }
 
   // Graphics primitives and style directives: return as symbolic (unevaluated)
@@ -12334,6 +12379,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let exists = crate::vfs::exists(path);
     return Ok(bool_expr(exists));
   }
+  // What is no file name names no file.
+  if name == "FileExistsQ"
+    && args.len() == 1
+    && !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if name == "File" || name == "URL")
+  {
+    return Ok(bool_expr(false));
+  }
 
   // FileInformation[path] — wolframscript returns `{}` when the file does
   // not exist; a populated list of properties when it does. Match the
@@ -18926,6 +18979,8 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "EigenvectorCentrality",
   "FindCycle",
   "FindGraphCommunities",
+  "FindHamiltonianCycle",
+  "FindPostmanTour",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",
@@ -19051,7 +19106,11 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     | "RegionBounds" | "RegionDimension",
     [region],
   )
-  | ("RegionMeasure" | "RegionConvert", [region] | [region, _])
+  | (
+    "RegionMeasure" | "RegionConvert" | "SignedRegionDistance",
+    [region] | [region, _],
+  )
+  | ("RegionMoment", [region, _])
   | ("Region", [region, ..])) = (name, args)
   else {
     return None;
@@ -19069,8 +19128,10 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     Expr::List(_) => {
       matches!(name, "RegionCentroid" | "RegionBounds") || numeric_array(region)
     }
+    // (An undefined function's call is no region either.)
     Expr::FunctionCall { name, .. } => {
-      matches!(name.as_str(), "Plus" | "Times" | "Power")
+      matches!(name.as_str(), "Plus" | "Times" | "Power" | "Missing")
+        || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,
     Expr::UnaryOp { .. } => true,
@@ -19288,9 +19349,10 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     ("MinLimit" | "MaxLimit", [_, spec, ..])
       if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
     {
-      Some(format!(
-        "{name}::lim: Limit specification {} is not of the form x -> x0.",
-        shown(spec)
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::lim: Limit specification "),
+        spec,
+        " is not of the form x -> x0.",
       ))
     }
     ("Pruning" | "Thinning", [first, ..])
@@ -19305,11 +19367,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       | "MinDetect",
       [first, ..],
     ) => image_argument_message(name, first),
-    ("GradientFilter" | "LaplacianFilter", [first, _, ..])
-      if !matches!(first, Expr::List(_)) =>
-    {
-      image_argument_message(name, first)
-    }
+    (
+      "GradientFilter"
+      | "LaplacianFilter"
+      | "GaussianFilter"
+      | "GeometricMeanFilter"
+      | "HarmonicMeanFilter",
+      [first, _, ..],
+    ) if !matches!(first, Expr::List(_)) => image_argument_message(name, first),
     ("FourierDCT" | "FourierDST", [_, kind])
       if !matches!(kind, Expr::Integer(1..=4))
         && !matches!(kind, Expr::String(t)
@@ -19499,7 +19564,7 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
   use crate::functions::image_ast::{is_label_array, is_numeric_array};
   if matches!(first, Expr::Image { .. })
     || matches!(first, Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video"))
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video" | "Image3D"))
   {
     return None;
   }

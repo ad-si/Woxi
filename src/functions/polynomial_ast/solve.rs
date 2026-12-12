@@ -18986,7 +18986,7 @@ fn optimize_parametric_quadratic(
 /// equation, or literal in the variable slot is invalid. Returns `None` when
 /// every entry is a valid variable (or the spec is an empty list, which is
 /// handled separately).
-fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
+pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
   // A symbol or an indexed variable `x[1]`, but no number: `Infinity`, `I`
   // and an exact rational or complex number are not variables.
   fn is_valid_var(item: &Expr) -> bool {
