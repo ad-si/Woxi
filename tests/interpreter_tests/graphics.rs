@@ -40962,6 +40962,35 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_image_margins_surround_the_picture() {
+      // Regression: `ImageMargins` was ignored, so an
+      // `ArrayPlot[…, ImageSize -> {500, 400}, ImageMargins -> 15]` drew in
+      // a 500x400 box instead of Wolfram's 530x430 one.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, ImageSize -> {500, 400}, \
+         ImageMargins -> 15]",
+      );
+      assert!(
+        svg.starts_with("<svg width=\"530.0\" height=\"430.0\""),
+        "{svg}"
+      );
+      assert!(svg.contains("<svg x=\"15.0\" y=\"15.0\""), "{svg}");
+      // Per-side margins `{{left, right}, {bottom, top}}`.
+      let sides = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, ImageSize -> 100, \
+         ImageMargins -> {{1, 2}, {3, 4}}]",
+      );
+      assert!(
+        sides.starts_with("<svg width=\"103.0\" height=\"107.0\""),
+        "{sides}"
+      );
+      assert!(sides.contains("<svg x=\"1.0\" y=\"4.0\""), "{sides}");
+      // Without the option the picture keeps its own size.
+      let plain = export_svg("ArrayPlot[{{1, 0}, {0, 1}}, ImageSize -> 100]");
+      assert!(plain.starts_with("<svg width=\"100\""), "{plain}");
+    }
+
+    #[test]
     fn array_plot_mesh_style_and_frame_style_colors() {
       // The default mesh is GrayLevel[2/3] and, with `Frame -> Automatic`,
       // replaces the frame (its outer lines outline the grid).
