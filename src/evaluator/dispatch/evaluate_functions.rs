@@ -2565,7 +2565,9 @@ fn evaluate_function_call_ast_inner(
   // default wavelet.
   if args.is_empty() {
     match name {
-      "UnitStep" | "TensorProduct" => return Ok(Expr::Integer(1)),
+      "UnitStep" | "HeavisideTheta" | "TensorProduct" => {
+        return Ok(Expr::Integer(1));
+      }
       "ExtendedGCD" => {
         return Ok(Expr::List(
           vec![Expr::Integer(0), Expr::List(vec![].into())].into(),
@@ -3324,6 +3326,30 @@ fn evaluate_function_call_ast_inner(
   // A "relative" context argument that starts with a backtick is
   // resolved against the current context — `Begin["`Private`"]` from
   // inside `MyPackage`` pushes `MyPackage`Private``.
+  // A context is symbol names each ending in a backtick, the first one
+  // optionally led by one (`Begin["a"]` and `Begin[5]` are none).
+  if (name == "Begin" || name == "BeginPackage")
+    && (args.len() == 1 || args.len() == 2)
+  {
+    let valid_context = |s: &str| {
+      let body = s.strip_prefix('`').unwrap_or(s);
+      body.ends_with('`')
+        && body[..body.len() - 1].split('`').all(|seg| {
+          let mut chars = seg.chars();
+          chars.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+            && chars.all(|c| c.is_alphanumeric() || c == '$')
+        })
+    };
+    if !matches!(&args[0], Expr::String(ctx) if valid_context(ctx)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::cxt: Invalid context specified at position 1 in "),
+        &unevaluated(name, args),
+        ". A context must consist of valid symbol names separated by and \
+         ending with `.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if (name == "Begin" || name == "BeginPackage")
     && (args.len() == 1 || args.len() == 2)
     && let Expr::String(ctx) = &args[0]
@@ -19066,7 +19092,10 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
       | "RegionBounds" | "RegionDimension",
       [region],
     )
-    | ("RegionMeasure" | "RegionConvert", [region] | [region, _])
+    | (
+      "RegionMeasure" | "RegionConvert" | "SignedRegionDistance",
+      [region] | [region, _],
+    )
     | ("RegionMoment", [region, _])
     | ("Region", [region, ..]) => region,
     _ => return None,

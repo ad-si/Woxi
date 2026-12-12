@@ -1661,6 +1661,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // each scoped inside the ones before it.
     "With" => Some((2, usize::MAX)),
     "WordCount" => Some((1, 1)),
+    "AddTo" | "SubtractFrom" | "TimesBy" | "DivideBy" => Some((2, 2)),
     "Unset" => Some((1, 1)),
     "RunThrough" => Some((2, 2)),
     "WordCounts" => Some((1, 2)),
@@ -2611,7 +2612,7 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
     "EdgeConnectivity" | "VertexConnectivity" => Some(&[1, 3]),
     "Volume" => Some(&[1, 4, 5]),
     "BellY" => Some(&[1, 3]),
-    "InverseGammaDistribution" => Some(&[2, 4]),
+    "InverseGammaDistribution" | "GompertzMakehamDistribution" => Some(&[2, 4]),
     _ => None,
   }
 }
@@ -2798,8 +2799,10 @@ pub(crate) fn check_arg_count_with_message(
     let (last, rest) = counts.split_last()?;
     let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
     let arg_word = if n == 1 { "argument" } else { "arguments" };
+    // (Called with one argument, the tag is argtu.)
+    let tag = if n == 1 { "argtu" } else { "argt" };
     crate::emit_message(&format!(
-      "{name}::argt: {name} called with {n} {arg_word}; {} or {last} arguments are expected.",
+      "{name}::{tag}: {name} called with {n} {arg_word}; {} or {last} arguments are expected.",
       rest.join(", ")
     ));
     return Some(Ok(unevaluated(name, args)));
@@ -3846,6 +3849,27 @@ pub fn check_argument_kind(
           if matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_))))
       .then(|| a.clone())
     }
+    "GroupOrbits" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::FunctionCall { name, .. } if name.contains("Group")))
+        .then(|| a.clone())
+    }
+    "RootApproximant" if !args.is_empty() => {
+      let a = &args[0];
+      (!crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::List(_)))
+      .then(|| a.clone())
+    }
+    // Anything RegionQ does not take is no region here, a list of points
+    // included.
+    "RegionNearest" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(
+        crate::evaluator::evaluate_function_call_ast("RegionQ", std::slice::from_ref(a)),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      ))
+      .then(|| a.clone())
+    }
     "WordCount" if args.len() == 1 => {
       let a = &args[0];
       (!is_string(a) && !strings(a)).then(|| a.clone())
@@ -4208,6 +4232,27 @@ pub fn check_argument_kind(
          \"SignedInteger32\", \"Real32\" or \"Real64\"."
           .to_string(),
       ),
+    ],
+    "GroupOrbits" => vec![
+      MessagePiece::Text("GroupOrbits::grp: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid group.".to_string()),
+    ],
+    "RootApproximant" => vec![
+      MessagePiece::Text(
+        "RootApproximant::blnotn: The value of the argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" in position 1 is not a number.".to_string()),
+    ],
+    "RegionNearest" => vec![
+      MessagePiece::Text(
+        "RegionNearest::regp: A correctly specified region expected at \
+         position 1 of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
     ],
     "WordCount" => vec![MessagePiece::Text(
       "WordCount::arg1: String or list of strings expected in position 1."

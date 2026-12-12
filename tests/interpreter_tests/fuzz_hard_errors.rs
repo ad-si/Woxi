@@ -7682,4 +7682,142 @@ mod fuzz_hard_errors {
     check("CircleTimes[a + b]", "⊗(a + b)", &[]);
     check("CircleTimes[2 a]", "⊗(2*a)", &[]);
   }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eight_part_four() {
+    check(
+      "GroupOrbits[x, {1}]",
+      "GroupOrbits[x, {1}]",
+      &["GroupOrbits::grp: x is not a valid group."],
+    );
+    check(
+      "GroupOrbits[{1}, {1}]",
+      "GroupOrbits[{1}, {1}]",
+      &["GroupOrbits::grp: {1} is not a valid group."],
+    );
+    check(
+      "SubtractFrom[x]",
+      "SubtractFrom[x]",
+      &[
+        "SubtractFrom::argr: SubtractFrom called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "AddTo[x]",
+      "AddTo[x]",
+      &["AddTo::argr: AddTo called with 1 argument; 2 arguments are expected."],
+    );
+    check(
+      "TimesBy[x]",
+      "TimesBy[x]",
+      &[
+        "TimesBy::argr: TimesBy called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "DivideBy[x]",
+      "DivideBy[x]",
+      &[
+        "DivideBy::argr: DivideBy called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "GompertzMakehamDistribution[x]",
+      "GompertzMakehamDistribution[x]",
+      &[
+        "GompertzMakehamDistribution::argtu: GompertzMakehamDistribution called with 1 argument; 2 or 4 arguments are expected.",
+      ],
+    );
+    check(
+      "InverseGammaDistribution[x]",
+      "InverseGammaDistribution[x]",
+      &[
+        "InverseGammaDistribution::argtu: InverseGammaDistribution called with 1 argument; 2 or 4 arguments are expected.",
+      ],
+    );
+    check(
+      "RootApproximant[y]",
+      "RootApproximant[y]",
+      &[
+        "RootApproximant::blnotn: The value of the argument y in position 1 is not a number.",
+      ],
+    );
+    check(
+      "RootApproximant[f[x]]",
+      "RootApproximant[f[x]]",
+      &[
+        "RootApproximant::blnotn: The value of the argument f[x] in position 1 is not a number.",
+      ],
+    );
+    check(
+      "SignedRegionDistance[f[x], x]",
+      "SignedRegionDistance[f[x], x]",
+      &["SignedRegionDistance::reg: f[x] is not a correctly specified region."],
+    );
+    check(
+      "SignedRegionDistance[f[x]]",
+      "SignedRegionDistance[f[x]]",
+      &["SignedRegionDistance::reg: f[x] is not a correctly specified region."],
+    );
+    check(
+      "RegionNearest[0., {1, 2}]",
+      "RegionNearest[0., {1, 2}]",
+      &[
+        "RegionNearest::regp: A correctly specified region expected at position 1 of RegionNearest[0., {1, 2}].",
+      ],
+    );
+    check(
+      "RegionNearest[x]",
+      "RegionNearest[x]",
+      &[
+        "RegionNearest::regp: A correctly specified region expected at position 1 of RegionNearest[x].",
+      ],
+    );
+    check(
+      "RegionNearest[{{1, 2}, {3, 4}}]",
+      "RegionNearest[{{1, 2}, {3, 4}}]",
+      &[
+        "RegionNearest::regp: A correctly specified region expected at position 1 of RegionNearest[{{1, 2}, {3, 4}}].",
+      ],
+    );
+    check("RegionNearest[Disk[], {3, 4}]", "{3/5, 4/5}", &[]);
+  }
+
+  #[test]
+  fn begin_reports_an_invalid_context() {
+    check(
+      "Begin[5]",
+      "Begin[5]",
+      &[
+        "Begin::cxt: Invalid context specified at position 1 in Begin[5]. A context must consist of valid symbol names separated by and ending with `.",
+      ],
+    );
+    check(
+      "Begin[\"a\"]",
+      "Begin[a]",
+      &[
+        "Begin::cxt: Invalid context specified at position 1 in Begin[a]. A context must consist of valid symbol names separated by and ending with `.",
+      ],
+    );
+    check(
+      "Begin[\"1a`\"]",
+      "Begin[1a`]",
+      &[
+        "Begin::cxt: Invalid context specified at position 1 in Begin[1a`]. A context must consist of valid symbol names separated by and ending with `.",
+      ],
+    );
+    check(
+      "BeginPackage[\"a\"]",
+      "BeginPackage[a]",
+      &[
+        "BeginPackage::cxt: Invalid context specified at position 1 in BeginPackage[a]. A context must consist of valid symbol names separated by and ending with `.",
+      ],
+    );
+  }
+
+  #[test]
+  fn heaviside_theta_of_nothing_is_one() {
+    check("HeavisideTheta[]", "1", &[]);
+    check("DiracDelta[]", "DiracDelta[]", &[]);
+  }
 }
