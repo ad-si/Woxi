@@ -207,8 +207,7 @@ mod image_size {
       frame_rect_height("{\"x\", \"y\"}")
     );
     assert!(
-      frame_rect_height("{None, \"y\"}")
-        > frame_rect_height("{\"x\", \"y\"}")
+      frame_rect_height("{None, \"y\"}") > frame_rect_height("{\"x\", \"y\"}")
     );
   }
 

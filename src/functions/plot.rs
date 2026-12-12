@@ -19616,7 +19616,9 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   // A stacked-fraction label is kept as its picture markup, which the
   // label drawing and padding recognize (`axes_label_picture_size`).
   let [bottom, left, top, right] = std::array::from_fn(|edge| {
-    fl.pictures[edge].clone().unwrap_or_else(|| fl.plot_text(edge))
+    fl.pictures[edge]
+      .clone()
+      .unwrap_or_else(|| fl.plot_text(edge))
   });
   if !bottom.is_empty() {
     opts.frame_label_bottom = Some(bottom);
