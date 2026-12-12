@@ -3930,6 +3930,33 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     // an unresolved D[#k, x] term.
     Expr::Slot(_) | Expr::SlotSequence(_) => Ok(Expr::Integer(0)),
 
+    // A pattern `x_h` is `Pattern[x, Blank[h]]`: it depends on the variable
+    // only through its name, by the chain rule on `Pattern`.
+    Expr::Pattern {
+      name,
+      head,
+      blank_type,
+    } if head.as_deref() != Some(var) => {
+      if name != var {
+        return Ok(Expr::Integer(0));
+      }
+      let blank = Expr::Pattern {
+        name: String::new(),
+        head: head.clone(),
+        blank_type: *blank_type,
+      };
+      Ok(Expr::CurriedCall {
+        func: Box::new(Expr::CurriedCall {
+          func: Box::new(call(
+            "Derivative",
+            vec![Expr::Integer(1), Expr::Integer(0)],
+          )),
+          args: vec![id_expr("Pattern")],
+        }),
+        args: vec![id_expr(var), blank],
+      })
+    }
+
     // Variable
     Expr::Identifier(name) => {
       if name == var {

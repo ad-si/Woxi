@@ -126,11 +126,21 @@ pub fn expr_to_head_args(expr: &Expr) -> Option<(String, Vec<Expr>)> {
       operands,
       operators,
     } => Some(crate::syntax::comparison_head_and_args(operands, operators)),
-    // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`.
-    Expr::Slot(_) | Expr::SlotSequence(_) => {
+    // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`, and
+    // `x_h` is `Pattern[x, Blank[h]]`.
+    Expr::Slot(_) | Expr::SlotSequence(_) | Expr::Pattern { .. } => {
       match &crate::functions::list_helpers_ast::sorting::slot_as_call(expr)? {
         Expr::FunctionCall { name, args } => {
           Some((name.clone(), args.to_vec()))
+        }
+        _ => None,
+      }
+    }
+    // An unevaluated part `a[[i, j]]` is the call `Part[a, i, j]`.
+    Expr::Part { .. } => {
+      match crate::functions::expr_form::decompose_expr(expr) {
+        crate::functions::expr_form::ExprForm::Composite { head, children } => {
+          Some((head, children))
         }
         _ => None,
       }
