@@ -118,6 +118,24 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// `Log10[x]` of a positive machine number, correctly rounded: worked out
+/// with guard bits so it does not depend on the platform's `log10`, which
+/// may be off by an ulp (e.g. at 1/3).
+pub(crate) fn log10_nearest(x: f64) -> f64 {
+  use astro_float::{BigFloat, RoundingMode};
+  let bits = 192;
+  let rm = RoundingMode::ToEven;
+  with_astro_consts(|cc| {
+    let ln = bigfloat_from_f64(x, bits).ln(bits, rm, cc);
+    let ln10 = BigFloat::from_i32(10, bits).ln(bits, rm, cc);
+    bigfloat_to_f64_approx(&ln.div(&ln10, bits, rm))
+  })
+  .ok()
+  .flatten()
+  .filter(|v| v.is_finite())
+  .unwrap_or_else(|| x.log10())
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -131,7 +149,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            Expr::BigFloat("0".to_string(), -log10_nearest(v.abs()))
           }
           _ => e,
         }

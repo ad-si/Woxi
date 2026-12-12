@@ -3086,6 +3086,71 @@ mod plot3d_family {
     assert!(!s.contains(">80</text>") && !s.contains(">60</text>"));
   }
 
+  // The surface `Show` re-renders covers the points' convex hull exactly:
+  // grid cells its slanted edge cuts through are clipped to it rather than
+  // dropped, so the edge does not step along the sampling grid.
+  #[test]
+  fn list_plot3d_scattered_surface_fills_its_hull() {
+    clear_state();
+    let area = |pts: &str| {
+      interpret(&format!(
+        "p = ListPlot3D[{pts}, Mesh -> None]; c = p[[1]]; \
+         Round[Total[Area[Polygon[c[[1, #, ;; 2]]]] & /@ \
+         Cases[c, Polygon[i_] :> i, Infinity]], 10^-6]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(area("{{0, 0, 1}, {1, 0, 1}, {1, 1, 2}}"), "1/2");
+    assert_eq!(
+      area(
+        "Flatten[Table[{x, y, x + y}, {x, 0.2, 2.4, 0.2}, \
+         {y, x + 0.2, 2.6, 0.2}], 1]"
+      ),
+      "121/50"
+    );
+  }
+
+  // `ListPointPlot3D` with `Filling` draws a stem from each point to the
+  // filling level, and the plot's range reaches down to it.
+  #[test]
+  fn list_point_plot3d_filling_stems() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Cases[ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Axis], \
+         Line[l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{{{{1., 2., 5.}, {1., 2., 0.}}, {{2., 1., 3.}, {2., 1., 0.}}}}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Bottom], \
+         Line[l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{{{{1., 2., 5.}, {1., 2., 3.}}, {{2., 1., 3.}, {2., 1., 3.}}}}"
+    );
+    assert_eq!(
+      interpret("Cases[ListPointPlot3D[{{1, 2, 5}}], _Line, Infinity]")
+        .unwrap(),
+      "{}"
+    );
+    // The stems take the dataset's color at half opacity, and the filling
+    // options are not passed on to the graphic.
+    assert_eq!(
+      interpret(
+        "p = ListPointPlot3D[{{1, 2, 5}}, Filling -> 1, PlotStyle -> Red]; \
+         {Cases[p, {o_Opacity, ___, Red, _Line} :> o, Infinity], \
+         FreeQ[Options[p], Filling]}"
+      )
+      .unwrap(),
+      "{{Opacity[0.5]}, True}"
+    );
+    let s = svg("ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Axis]");
+    assert!(s.contains("<line") || s.contains("<polyline"), "{s}");
+  }
+
   // A parametric surface carries the default mesh of constant-u and
   // constant-v lines.
   #[test]
