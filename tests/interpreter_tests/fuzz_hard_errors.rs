@@ -8910,4 +8910,192 @@ mod fuzz_hard_errors {
     );
     check("Entropy[\"aab\"]", "(-2*Log[2])/3 + Log[3]", &[]);
   }
+
+  #[test]
+  fn key_free_q_and_key_member_q_match_patterns() {
+    check(
+      "KeyMemberQ[]",
+      "KeyMemberQ[]",
+      &[
+        "KeyMemberQ::argrx: KeyMemberQ called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "KeyMemberQ[1, 2, 3]",
+      "KeyMemberQ[1, 2, 3]",
+      &[
+        "KeyMemberQ::argrx: KeyMemberQ called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check("KeyMemberQ[<|a -> 1|>, _]", "True", &[]);
+    check("KeyMemberQ[{a -> 1, b -> 2}, b]", "True", &[]);
+    check("KeyFreeQ[<|a -> 1|>, a]", "False", &[]);
+    check("KeyFreeQ[<|a -> 1|>, b]", "True", &[]);
+    check("KeyFreeQ[{a -> 1}, _]", "False", &[]);
+    check("KeyFreeQ[b][<|a -> 1|>]", "True", &[]);
+    check(
+      "KeyFreeQ[1, a]",
+      "KeyFreeQ[1, a]",
+      &["KeyFreeQ::invas: The argument 1 is not a valid Association or rule."],
+    );
+    check(
+      "KeyFreeQ[{1}, a]",
+      "KeyFreeQ[{1}, a]",
+      &["KeyFreeQ::invrk: The argument 1 is not a valid rule."],
+    );
+    check("KeyFreeQ[<|1 -> 2|>, _Integer]", "False", &[]);
+    check(
+      "KeyFreeQ[1, 2, 3]",
+      "KeyFreeQ[1, 2, 3]",
+      &[
+        "KeyFreeQ::argrx: KeyFreeQ called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eleven_d() {
+    check(
+      "Lookup[]",
+      "Lookup[]",
+      &[
+        "Lookup::argb: Lookup called with 0 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "Lookup[1, 2, 3, 4, 5]",
+      "Lookup[1, 2, 3, 4, 5]",
+      &[
+        "Lookup::argb: Lookup called with 5 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "MoleculePlot3D[-7]",
+      "MoleculePlot3D[-7]",
+      &["MoleculePlot3D::mol: Argument -7 is not a valid molecule."],
+    );
+    check(
+      "MoleculePlot3D[f[x]]",
+      "MoleculePlot3D[f[x]]",
+      &["MoleculePlot3D::mol: Argument f[x] is not a valid molecule."],
+    );
+    check(
+      "MeshRegion[x, Sqrt[2]]",
+      "MeshRegion[x, Sqrt[2]]",
+      &[
+        "MeshRegion::bdcoord: The coordinates given at position 1 in MeshRegion[x, Sqrt[2]] are not a list of real-valued points in the same dimension.",
+      ],
+    );
+    check(
+      "MeshRegion[{{0, 0}, {1}}, Polygon[{1, 2}]]",
+      "MeshRegion[{{0, 0}, {1}}, Polygon[{1, 2}]]",
+      &[
+        "MeshRegion::bdcoord: The coordinates given at position 1 in MeshRegion[{{0, 0}, {1}}, Polygon[{1, 2}]] are not a list of real-valued points in the same dimension.",
+      ],
+    );
+    check(
+      "MeshRegion[{{0, 0}, {1, 0}, {a, 1}}, Polygon[{1, 2, 3}]]",
+      "MeshRegion[{{0, 0}, {1, 0}, {a, 1}}, Polygon[{1, 2, 3}]]",
+      &[
+        "MeshRegion::bdcoord: The coordinates given at position 1 in MeshRegion[{{0, 0}, {1, 0}, {a, 1}}, Polygon[{1, 2, 3}]] are not a list of real-valued points in the same dimension.",
+      ],
+    );
+    check(
+      "GroupGenerators[Checkbox[1]]",
+      "GroupGenerators[Checkbox[1]]",
+      &["GroupGenerators::grp: Checkbox[1] is not a valid group."],
+    );
+    check(
+      "GroupGenerators[x]",
+      "GroupGenerators[x]",
+      &["GroupGenerators::grp: x is not a valid group."],
+    );
+    check(
+      "GroupGenerators[SymmetricGroup[3]]",
+      "{Cycles[{{1, 2}}], Cycles[{{1, 2, 3}}]}",
+      &[],
+    );
+    check(
+      "GroupOrder[1]",
+      "GroupOrder[1]",
+      &["GroupOrder::grp: 1 is not a valid group."],
+    );
+    check(
+      "FullMoon[{2020, 1, 1}, 3]",
+      "FullMoon[{2020, 1, 1}, 3]",
+      &[
+        "FullMoon::nonopt: Options expected (instead of 3) beyond position 1 in FullMoon[{2020, 1, 1}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "FullMoon[x]",
+      "FullMoon[x]",
+      &[
+        "FullMoon::date: Expression x cannot be interpreted as a date specification.",
+      ],
+    );
+    check(
+      "NewMoon[{2020, 1, 1}, 3]",
+      "NewMoon[{2020, 1, 1}, 3]",
+      &[
+        "NewMoon::nonopt: Options expected (instead of 3) beyond position 1 in NewMoon[{2020, 1, 1}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "DateSelect[0, 2.5]",
+      "DateSelect[0, 2.5]",
+      &[
+        "DateSelect::ndate: 0 is not a list of recognized date specifications or a date interval.",
+      ],
+    );
+    check(
+      "DateSelect[\"a\", f]",
+      "DateSelect[a, f]",
+      &[
+        "DateSelect::ndate: a is not a list of recognized date specifications or a date interval.",
+      ],
+    );
+  }
+
+  #[test]
+  fn patterns_order_as_their_full_form() {
+    check(
+      "Sort[{x_Integer, _Symbol, a[1], q[1], z[1], b__, _, y_, Blank[][1], Pattern[1]}]",
+      "{a[1], _, _Symbol, Pattern[1], b__, x_Integer, y_, q[1], z[1], _[1]}",
+      &[],
+    );
+    check(
+      "UnitBox[None, Quantity[1, \"Meters\"], x_Integer]",
+      "UnitBox[None, x_Integer, Quantity[1, Meters]]",
+      &[],
+    );
+    check("x_ + f[1] + _", "_ + f[1] + (x_)", &[]);
+    check("__ + z[1] + a[1]", "a[1] + __ + z[1]", &[]);
+    check("_ * f[1] * x_", "_*f[1]*(x_)", &[]);
+  }
+
+  #[test]
+  fn day_plus_reports_bad_dates_and_increments() {
+    check(
+      "DayPlus[{x, y}, 1]",
+      "DayPlus[{x, y}, 1]",
+      &[
+        "DayPlus::date: Expression {x, y} cannot be interpreted as a date specification.",
+      ],
+    );
+    check(
+      "DayPlus[\"foo\", 1]",
+      "DayPlus[foo, 1]",
+      &[
+        "DayPlus::date: Expression foo cannot be interpreted as a date specification.",
+      ],
+    );
+    check(
+      "DayPlus[{2020, 1, 1}, x]",
+      "DayPlus[{2020, 1, 1}, x]",
+      &[
+        "DayPlus::nint: Invalid day increment specification x; value must be an integer.",
+      ],
+    );
+  }
 }

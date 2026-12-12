@@ -1580,6 +1580,7 @@ fn is_subject_first_operator(name: &str) -> bool {
       | "CountDistinctBy"
       | "KeyExistsQ"
       | "KeyMemberQ"
+      | "KeyFreeQ"
       | "ReverseSortBy"
       | "ReplaceList"
       | "AllSameBy"

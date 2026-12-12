@@ -9025,22 +9025,26 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
       }
     }
-    // KeyMemberQ[assoc, key] — True if key exists in association
-    "KeyMemberQ" if args.len() == 2 => {
+    // KeyMemberQ[assoc, pattern] — True if some key matches the pattern;
+    // KeyFreeQ is its negation.
+    "KeyMemberQ" | "KeyFreeQ" if args.len() == 2 => {
       use crate::syntax::{MessagePiece, format_message_pieces};
-      let key_str = expr_to_string(&args[1]);
+      let member = name == "KeyMemberQ";
+      let matches = |k: &Expr| {
+        crate::functions::list_helpers_ast::matches_pattern_ast(k, &args[1])
+      };
       let message = |tag: &str, text: &str, e: &Expr| {
         crate::emit_message(&format_message_pieces(&[
-          MessagePiece::Text(format!("KeyMemberQ::{tag}: The argument ")),
+          MessagePiece::Text(format!("{name}::{tag}: The argument ")),
           MessagePiece::Expr(e),
           MessagePiece::Text(text.to_string()),
         ]));
-        Some(Ok(unevaluated("KeyMemberQ", args)))
+        Some(Ok(unevaluated(name, args)))
       };
       match &args[0] {
         Expr::Association(pairs) => {
-          let found = pairs.iter().any(|(k, _)| expr_to_string(k) == key_str);
-          return Some(Ok(bool_expr(found)));
+          let found = pairs.iter().any(|(k, _)| matches(k));
+          return Some(Ok(bool_expr(found == member)));
         }
         // A list of rules is searched in order, up to the first part that
         // is no rule.
@@ -9049,8 +9053,8 @@ crate::syntax::MessagePiece::Text("].".to_string()),
             match item {
               Expr::Rule { pattern, .. }
               | Expr::RuleDelayed { pattern, .. } => {
-                if expr_to_string(pattern) == key_str {
-                  return Some(Ok(bool_expr(true)));
+                if matches(pattern) {
+                  return Some(Ok(bool_expr(member)));
                 }
               }
               other => {
@@ -9058,7 +9062,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
               }
             }
           }
-          return Some(Ok(bool_expr(false)));
+          return Some(Ok(bool_expr(!member)));
         }
         other => {
           return message(

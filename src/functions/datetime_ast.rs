@@ -3928,11 +3928,16 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let date_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let n_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
 
-  let Some(components) = extract_date_components(&date_arg) else {
-    return Ok(unevaluated("DayPlus", args));
-  };
   // A date needs at least a year; an empty specification has none, and
-  // indexing it used to abort the whole evaluation.
+  // indexing it used to abort the whole evaluation. A date object Woxi
+  // cannot read is left alone rather than reported.
+  let components = extract_date_components(&date_arg).unwrap_or_default();
+  if components.is_empty()
+    && matches!(&date_arg, Expr::FunctionCall { name, .. }
+      if !is_uninterpretable_date_spec(&call(name, vec![])))
+  {
+    return Ok(unevaluated("DayPlus", args));
+  }
   if components.is_empty() {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
@@ -3961,7 +3966,12 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &n_arg {
     Expr::Integer(n) => *n as i64,
     Expr::Real(f) => *f as i64,
-    _ => {
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DayPlus::nint: Invalid day increment specification ",
+        other,
+        "; value must be an integer.",
+      ));
       return Ok(unevaluated("DayPlus", args));
     }
   };

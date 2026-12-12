@@ -226,6 +226,27 @@ pub(crate) fn slot_as_call(e: &Expr) -> Option<Expr> {
       indices.reverse();
       Some(call("Part", indices))
     }
+    // A pattern orders as its full form: `x_Integer` is
+    // `Pattern[x, Blank[Integer]]`, `_` is `Blank[]`.
+    Expr::Pattern {
+      name,
+      head,
+      blank_type,
+    } => {
+      let blank = call(
+        match blank_type {
+          2 => "BlankSequence",
+          3 => "BlankNullSequence",
+          _ => "Blank",
+        },
+        head.iter().map(|h| Expr::Identifier(h.clone())).collect(),
+      );
+      Some(if name.is_empty() {
+        blank
+      } else {
+        call("Pattern", vec![Expr::Identifier(name.clone()), blank])
+      })
+    }
     _ => None,
   }
 }

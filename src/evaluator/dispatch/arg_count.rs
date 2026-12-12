@@ -814,7 +814,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "KelvinKei" => Some((1, 2)),
     "KelvinKer" => Some((1, 2)),
     "KeyMap" => Some((1, 2)),
-    "KeyMemberQ" => Some((1, 2)),
+    "KeyMemberQ" | "KeyFreeQ" => Some((1, 2)),
     "Keys" => Some((1, 2)),
     "KeySelect" => Some((1, 2)),
     "KeySort" => Some((1, 2)),
@@ -912,7 +912,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "LongestCommonSubsequence" => Some((2, 2)),
     "LongestCommonSubsequencePositions" => Some((2, 2)),
     "Longitude" => Some((1, 1)),
-    "Lookup" => Some((1, usize::MAX)),
+    "Lookup" => Some((1, 4)),
     "LowerCaseQ" => Some((1, 1)),
     "PrintableASCIIQ" => Some((1, 1)),
     "LowerTriangularize" => Some((1, 2)),
@@ -1667,6 +1667,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "WhiteNoiseProcess" => Some((0, 1)),
     "ClockGauge" => Some((1, 2)),
     "CommunityGraphPlot" => Some((1, 2)),
+    "FullMoon" | "NewMoon" => Some((0, 1)),
     "DirectoryQ" => Some((1, 1)),
     "Play" => Some((2, 2)),
     "FindFile" => Some((1, 2)),
@@ -2878,6 +2879,8 @@ pub(crate) fn check_arg_count_with_message(
   // from two.
   let (min, max) = match name {
     "ReplacePart" => (2, max),
+    "Lookup" => (2, max),
+    "KeyMemberQ" | "KeyFreeQ" => (2, max),
     "ReplaceRepeated" => (2, 2),
     _ => (min, max),
   };
@@ -3988,6 +3991,39 @@ pub fn check_argument_kind(
         && crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
+    // Mesh coordinates are a nonempty list of real points of one dimension.
+    "MeshRegion" | "BoundaryMeshRegion" if args.len() >= 2 => {
+      let real = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      };
+      let ok = match &args[0] {
+        Expr::List(points) if !points.is_empty() => match &points[0] {
+          Expr::List(first) => points.iter().all(|p| {
+            matches!(p, Expr::List(c) if c.len() == first.len() && c.iter().all(real))
+          }),
+          _ => points.iter().all(real),
+        },
+        _ => false,
+      };
+      (!ok).then(|| args[0].clone())
+    }
+    "GroupGenerators" | "GroupOrder" if args.len() == 1 => {
+      (!matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name.contains("Group")))
+      .then(|| args[0].clone())
+    }
+    "MoleculePlot3D" | "MoleculePlot" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::String(_) | Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "Molecule"))
+      .then(|| args[0].clone())
+    }
+    "DateSelect" if args.len() >= 2 => (!matches!(&args[0], Expr::List(_))
+      && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "DateInterval" | "TimeSeries"
+            | "EventSeries" | "TemporalData")))
+    .then(|| args[0].clone()),
     "CoordinateBounds" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(_))
@@ -4648,6 +4684,35 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
+    ],
+    "MeshRegion" | "BoundaryMeshRegion" => vec![
+      MessagePiece::Text(format!(
+        "{name}::bdcoord: The coordinates given at position 1 in "
+      )),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        " are not a list of real-valued points in the same dimension."
+          .to_string(),
+      ),
+    ],
+    "GroupGenerators" | "GroupOrder" => vec![
+      MessagePiece::Text(format!("{name}::grp: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid group.".to_string()),
+    ],
+    "MoleculePlot3D" | "MoleculePlot" => vec![
+      MessagePiece::Text(format!("{name}::mol: Argument ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid molecule.".to_string()),
+    ],
+    "DateSelect" => vec![
+      MessagePiece::Text("DateSelect::ndate: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a list of recognized date specifications or a date \
+         interval."
+          .to_string(),
+      ),
     ],
     "CoordinateBounds" => vec![
       MessagePiece::Text(
