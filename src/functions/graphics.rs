@@ -63826,9 +63826,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             .iter()
             .enumerate()
             .map(|(idx, item)| {
-              let (key, label, _content) = tabview_pane_parts(item);
-              let key = key.unwrap_or_else(|| Expr::Integer(idx as i128 + 1));
-              rule_expr(key, label.clone())
+              let key = tabview_pane_parts(item)
+                .0
+                .unwrap_or_else(|| Expr::Integer(idx as i128 + 1));
+              rule_expr(key, tabview_pane_label(item, idx))
             })
             .collect();
           let promoted = Expr::List(
@@ -68603,9 +68604,8 @@ pub(crate) fn unwrap_pane_selector(selector: &Expr) -> &Expr {
 /// content`, and, from the front-end's own "Tabs" layout tool, `{key, label
 /// -> content}` — a 2-element `List` pairing an explicit numeric key with
 /// the same `label -> content` rule, rather than chaining a second `Rule`.
-/// Returns `(None, item, item)` for anything else (a malformed pane falls
-/// back to itself as both label and content, matching Wolfram's tolerance
-/// for a plain non-rule entry).
+/// Returns `(None, item, item)` for anything else: a plain pane is its own
+/// content, and [`tabview_pane_label`] numbers its tab by position.
 pub(crate) fn tabview_panes(arg: &Expr) -> Option<Vec<Expr>> {
   match arg {
     Expr::List(items) => Some(items.to_vec()),
@@ -68616,6 +68616,20 @@ pub(crate) fn tabview_panes(arg: &Expr) -> Option<Vec<Expr>> {
         .collect(),
     ),
     _ => None,
+  }
+}
+
+/// The label of the `index`-th (0-based) pane on its tab: the label of a
+/// `label -> content` style pane (see [`tabview_pane_parts`]), and for a
+/// plain pane with no label of its own (`TabView[{expr1, expr2, …}]`) its
+/// 1-based position, as Wolfram numbers such tabs `1`, `2`, ….
+pub(crate) fn tabview_pane_label(item: &Expr, index: usize) -> Expr {
+  let (_, label, content) = tabview_pane_parts(item);
+  // Only a plain pane hands back the same expression as label and content.
+  if std::ptr::eq(label, content) {
+    Expr::Integer(index as i128 + 1)
+  } else {
+    label.clone()
   }
 }
 

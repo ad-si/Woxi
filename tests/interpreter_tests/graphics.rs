@@ -6793,6 +6793,28 @@ mod graphics {
       }
     }
 
+    /// A `TabView[{expr1, expr2, …}]` of plain panes (no `label -> pane`
+    /// rules) numbers its tabs 1, 2, … and shows only the selected pane.
+    /// Regression: each pane itself was drawn as its tab's label, so every
+    /// pane appeared in the tab strip.
+    #[test]
+    fn tab_view_plain_panes_are_numbered() {
+      let svg =
+        export_svg("Grid[{{TabView[{\"alpha\", \"beta\", \"gamma\"}], 7}}]");
+      for label in [">1</text>", ">2</text>", ">3</text>", ">alpha</text>"] {
+        assert!(svg.contains(label), "{label}: {svg}");
+      }
+      assert!(!svg.contains("beta"), "{svg}");
+      assert!(!svg.contains("gamma"), "{svg}");
+      let svg = export_svg(
+        "Grid[{{TabView[{\"p\" -> \"alpha\", \"q\" -> \"beta\"}, 2], 7}}]",
+      );
+      for label in [">p</text>", ">q</text>", ">beta</text>"] {
+        assert!(svg.contains(label), "{label}: {svg}");
+      }
+      assert!(!svg.contains("alpha"), "{svg}");
+    }
+
     /// A number in scientific notation inside a label sets its exponent as a
     /// superscript digit on one line, not stacked on a second text line.
     #[test]
