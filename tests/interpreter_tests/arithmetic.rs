@@ -9173,6 +9173,26 @@ mod cases {
     );
   }
 
+  /// The exponent of a parenthesized sum is no power of the variables in
+  /// it when TraditionalForm orders a sum's terms: `t^2` ranks ahead of
+  /// `(t - π)^3`, as in Wolfram's `-t^2/2 + (t - π)^3 + π^3`.
+  #[test]
+  fn traditional_form_sum_ignores_exponents_of_parenthesized_sums() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Pi^3 - t^2/2 + (t - Pi)^3]]"#,
+      r#"TagBox[FormBox[RowBox[{RowBox[{-, RowBox[{FractionBox[SuperscriptBox[t, 2], 2]}]}], +, SuperscriptBox[RowBox[{(, RowBox[{t, -, π}], )}], 3], +, SuperscriptBox[π, 3]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(x - 1)^3 + x^2]]"#,
+      r#"TagBox[FormBox[RowBox[{SuperscriptBox[x, 2], +, SuperscriptBox[RowBox[{(, RowBox[{x, -, 1}], )}], 3]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    // Terms the rule leaves tied keep their order by degree.
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(x - 1)^2 + x]]"#,
+      r#"TagBox[FormBox[RowBox[{SuperscriptBox[RowBox[{(, RowBox[{x, -, 1}], )}], 2], +, x}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   /// TraditionalForm orders the factors of a product by the letters their
   /// boxes show: a factor without any (a call on numbers, a `NumberForm` of
   /// a number) leads, a one-letter factor goes ahead of a sum or a function

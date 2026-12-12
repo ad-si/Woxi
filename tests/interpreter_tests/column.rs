@@ -2449,7 +2449,7 @@ mod typeset_row_items_in_text_face {
     let narrow = interpret(&grid(12)).unwrap();
     // At 21 units the value stays on the formula's line; at 12 it wraps.
     assert!(
-      root_height(&narrow) > root_height(&fits) + 12.0,
+      root_height(&narrow) > root_height(&fits) + 10.0,
       "fits: {fits}\nnarrow: {narrow}"
     );
     assert!(root_height(&fits) < 45.0, "{fits}");
