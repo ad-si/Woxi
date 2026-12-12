@@ -79,6 +79,17 @@ False
 ```
 
 
+## Implicit multiplication inside a list
+
+A space between two operands multiplies them, also inside a list literal,
+so the list below is evaluated rather than printed as typed:
+
+```scrut
+$ wo '{x {1, 2}, 3}'
+{{x, 2*x}, 3}
+```
+
+
 ## Apply (`@@`) and Map (`/@`) inside an implicit product
 
 `@@`, `@@@` and `/@` bind tighter than multiplication, so in `a b @@ c` the

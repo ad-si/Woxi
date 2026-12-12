@@ -343,6 +343,28 @@ mod tests {
     assert_eq!(woxi::interpret("{1, 2}[[1]] {3, 4}").unwrap(), "{3, 4}");
     assert_eq!(woxi::interpret("(3)! {1, 2}").unwrap(), "{6, 12}");
   }
+
+  #[test]
+  fn test_list_literal_is_printed_not_echoed() {
+    // A list literal spaced differently from OutputForm is reprinted, and
+    // whitespace between two operands inside it multiplies them.
+    assert_eq!(woxi::interpret("{1,2}").unwrap(), "{1, 2}");
+    assert_eq!(woxi::interpret("{ a ,  b }").unwrap(), "{a, b}");
+    assert_eq!(woxi::interpret("{2 x}").unwrap(), "{2*x}");
+    assert_eq!(woxi::interpret("{a b, c}").unwrap(), "{a*b, c}");
+    assert_eq!(woxi::interpret("{x {1, 2}, 3}").unwrap(), "{{x, 2*x}, 3}");
+    assert_eq!(
+      woxi::interpret("{{1,2},\n{3,4}}").unwrap(),
+      "{{1, 2}, {3, 4}}"
+    );
+    // Already canonical literals still print unchanged.
+    assert_eq!(woxi::interpret("{a, b, c}").unwrap(), "{a, b, c}");
+    assert_eq!(
+      woxi::interpret("{{1, 2}, {3, 4}}").unwrap(),
+      "{{1, 2}, {3, 4}}"
+    );
+    assert_eq!(woxi::interpret("{}").unwrap(), "{}");
+  }
 }
 
 mod large_numeric_literals {
