@@ -515,6 +515,21 @@ fn numeric_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
   (re.is_finite() && im.is_finite()).then_some((re, im))
 }
 
+/// The machine value of `Pi`, `E` or `Degree` — what `N` gives for them —
+/// read without evaluating `N`, which products like `60. Degree` would
+/// otherwise do for every factor they inspect.
+pub fn real_constant_f64(expr: &Expr) -> Option<f64> {
+  match expr {
+    Expr::Constant(name) | Expr::Identifier(name) => match name.as_str() {
+      "Pi" => Some(std::f64::consts::PI),
+      "E" => Some(std::f64::consts::E),
+      "Degree" => Some(std::f64::consts::PI / 180.0),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// The machine value of a numeric expression, or None.
 ///
 /// Exact numbers beyond the machine range (the radicals of huge integers a
