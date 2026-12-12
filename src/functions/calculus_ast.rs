@@ -30695,51 +30695,6 @@ fn rational_function_series(f: &Expr, var: &str, order: i128) -> Option<Expr> {
   ))
 }
 
-#[cfg(test)]
-mod antiderivative_check_tests {
-  use super::antiderivative_is_contradicted;
-
-  fn parse(s: &str) -> crate::syntax::Expr {
-    crate::evaluator::evaluate_expr_to_expr(
-      &crate::syntax::string_to_expr(s).unwrap(),
-    )
-    .unwrap()
-  }
-
-  fn contradicted(f: &str, primitive: &str) -> bool {
-    antiderivative_is_contradicted(&parse(f), &parse(primitive), "x")
-  }
-
-  #[test]
-  fn rejects_wrong_primitives() {
-    assert!(contradicted("1/(x^2*Sqrt[4 + x^2])", "0"));
-    assert!(contradicted(
-      "1/(x*(1 + x)*(3 + 2*x))",
-      "Log[x]/3 - Log[1 + x]"
-    ));
-    // Free parameters are sampled too.
-    assert!(contradicted("1/(x^2*Sqrt[a + b*x^2])", "0"));
-  }
-
-  #[test]
-  fn accepts_correct_primitives() {
-    assert!(!contradicted(
-      "1/(x^2*Sqrt[4 + x^2])",
-      "-Sqrt[4 + x^2]/(4*x)"
-    ));
-    assert!(!contradicted("1/(x^2 + a)", "ArcTan[x/Sqrt[a]]/Sqrt[a]"));
-    // Complex values off the real domain still agree.
-    assert!(!contradicted("1/Sqrt[1 - x^2]", "ArcSin[x]"));
-    assert!(!contradicted("Log[x - 3]", "(x - 3)*Log[x - 3] - x"));
-  }
-
-  #[test]
-  fn inconclusive_checks_keep_the_result() {
-    // An unknown function cannot be evaluated numerically.
-    assert!(!contradicted("f[x]", "g[x]"));
-  }
-}
-
 /// `expr` with each `Boole[cond]` whose condition mentions one of `vars`
 /// written as `Piecewise[{{1, cond}}, 0]`; `None` when there is none.
 fn boole_as_piecewise(expr: &Expr, vars: &[String]) -> Option<Expr> {
@@ -31076,4 +31031,49 @@ fn limit_result_unresolved(result: &Expr, f: &Expr, var: &str) -> bool {
     _ => false,
   };
   !bare && infinite(result)
+}
+
+#[cfg(test)]
+mod antiderivative_check_tests {
+  use super::antiderivative_is_contradicted;
+
+  fn parse(s: &str) -> crate::syntax::Expr {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::string_to_expr(s).unwrap(),
+    )
+    .unwrap()
+  }
+
+  fn contradicted(f: &str, primitive: &str) -> bool {
+    antiderivative_is_contradicted(&parse(f), &parse(primitive), "x")
+  }
+
+  #[test]
+  fn rejects_wrong_primitives() {
+    assert!(contradicted("1/(x^2*Sqrt[4 + x^2])", "0"));
+    assert!(contradicted(
+      "1/(x*(1 + x)*(3 + 2*x))",
+      "Log[x]/3 - Log[1 + x]"
+    ));
+    // Free parameters are sampled too.
+    assert!(contradicted("1/(x^2*Sqrt[a + b*x^2])", "0"));
+  }
+
+  #[test]
+  fn accepts_correct_primitives() {
+    assert!(!contradicted(
+      "1/(x^2*Sqrt[4 + x^2])",
+      "-Sqrt[4 + x^2]/(4*x)"
+    ));
+    assert!(!contradicted("1/(x^2 + a)", "ArcTan[x/Sqrt[a]]/Sqrt[a]"));
+    // Complex values off the real domain still agree.
+    assert!(!contradicted("1/Sqrt[1 - x^2]", "ArcSin[x]"));
+    assert!(!contradicted("Log[x - 3]", "(x - 3)*Log[x - 3] - x"));
+  }
+
+  #[test]
+  fn inconclusive_checks_keep_the_result() {
+    // An unknown function cannot be evaluated numerically.
+    assert!(!contradicted("f[x]", "g[x]"));
+  }
 }
