@@ -12314,6 +12314,71 @@ mod file_name_join_on_a_string {
 mod to_expression_graphics_box {
   use super::*;
 
+  /// The typeset boxes of an image, as a notebook's output cell holds
+  /// them, around the raster `data` set in the rectangle `rect`.
+  fn image_boxes(data: &str, rect: &str, tag: &str) -> String {
+    format!(
+      "GraphicsBox[TagBox[RasterBox[{data}, {rect}, {{0, 255}}, \
+       ColorFunction -> RGBColor], BoxForm`ImageTag[{tag}], \
+       Selectable -> False], DefaultBaseStyle -> \"ImageGraphics\"]"
+    )
+  }
+
+  /// Regression: the pixels of an image read from a notebook are a
+  /// `NumericArray`, and reading its boxes back wrote them out as text
+  /// (`NumericArray[<1,2,3>, …]`), which is no input: a syntax error.
+  #[test]
+  fn image_boxes_with_numeric_array_read_back_as_image() {
+    let boxes = image_boxes(
+      "NumericArray[{{{255, 0, 0}, {0, 255, 0}}}, \"UnsignedInteger8\"]",
+      "{{0, 1}, {2, 0}}",
+      "\"Byte\", ColorSpace -> \"RGB\", Interleaving -> True",
+    );
+    assert_eq!(
+      interpret(&format!(
+        "i = ToExpression[{boxes}]; \
+         {{Head[i], ImageDimensions[i], ImageData[i, \"Byte\"]}}"
+      ))
+      .unwrap(),
+      "{Image, {2, 1}, {{{255, 0, 0}, {0, 255, 0}}}}"
+    );
+  }
+
+  /// An image's rectangle is flipped, so its rows are stored top to
+  /// bottom; a raster set the usual way up stores them bottom to top.
+  #[test]
+  fn image_boxes_keep_row_order_of_their_rectangle() {
+    let tag = "\"Byte\", ColorSpace -> Automatic, Interleaving -> None";
+    for (rect, rows) in [
+      ("{{0, 2}, {2, 0}}", "{{0, 255}, {128, 64}}"),
+      ("{{0, 0}, {2, 2}}", "{{128, 64}, {0, 255}}"),
+    ] {
+      let boxes = image_boxes("{{0, 255}, {128, 64}}", rect, tag);
+      assert_eq!(
+        interpret(&format!("ImageData[ToExpression[{boxes}], \"Byte\"]"))
+          .unwrap(),
+        rows
+      );
+    }
+  }
+
+  #[test]
+  fn image_boxes_wrapped_in_head() {
+    let boxes = image_boxes(
+      "{{0, 255}}",
+      "{{0, 1}, {2, 0}}",
+      "\"Byte\", ColorSpace -> Automatic, Interleaving -> None",
+    );
+    assert_eq!(
+      interpret(&format!(
+        "h = ToExpression[{boxes}, StandardForm, Hold]; \
+         {{Head[h], Head[ReleaseHold[h]]}}"
+      ))
+      .unwrap(),
+      "{Hold, Image}"
+    );
+  }
+
   #[test]
   fn graphics_box_reads_back_as_graphics() {
     assert_eq!(
