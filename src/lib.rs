@@ -9704,12 +9704,18 @@ fn store_function_definition(
       Some(StoredValue::Association(_))
     )
   });
-  if holds_association
+  // Likewise a head bound to another symbol or call: with `g = f`,
+  // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
+  if (holds_association
+    || evaluator::assignment::lhs_head_is_rebound(&func_name))
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {
-    evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
-    return Ok(None);
+    let result = evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
+    return Ok(match &result {
+      syntax::Expr::Identifier(s) if s == "$Failed" => Some(s.clone()),
+      _ => None,
+    });
   }
 
   // Reject assignments to built-in Protected heads (e.g. `Sin`,
