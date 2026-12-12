@@ -742,6 +742,24 @@ pub fn dispatch_predicate_functions(
     "StringQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::string_q_ast(args));
     }
+    // A message name is a symbol and one or two strings.
+    "MessageName"
+      if (args.len() == 2 || args.len() == 3)
+        && !(matches!(&args[0], Expr::Identifier(_))
+          && args[1..].iter().all(|a| matches!(a, Expr::String(_)))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Message::name: Message name ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated("MessageName", args)),
+        crate::syntax::MessagePiece::Text(
+          " is not of the form symbol::name or symbol::name::language."
+            .to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated("MessageName", args)));
+    }
     // Symbol["name"] - Convert string to symbol identifier
     "Symbol" if args.len() == 1 => {
       if let Expr::String(name) = &args[0] {
@@ -751,10 +769,33 @@ pub fn dispatch_predicate_functions(
         // itself.
         // The name is resolved against the contexts open right now, exactly
         // as it would be had it been read from source.
+        // A name is context marks and segments that each start with a
+        // letter or `$` and go on with letters, digits and `$`.
+        let valid_segment = |seg: &str| {
+          let mut chars = seg.chars();
+          chars.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+            && chars.all(|c| c.is_alphanumeric() || c == '$')
+        };
+        let body = name.strip_prefix('`').unwrap_or(name);
+        if !body.split('`').all(valid_segment) {
+          crate::emit_message(&format!(
+            "Symbol::symname: The string \"{name}\" cannot be used for a \
+             symbol name. A symbol name must start with a letter followed by \
+             letters and numbers."
+          ));
+          return Some(Ok(unevaluated("Symbol", args)));
+        }
         return Some(crate::evaluator::evaluate_expr_to_expr(
           &Expr::Identifier(crate::evaluator::contexts::resolve(name)),
         ));
       }
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Symbol::string: String expected at position 1 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated("Symbol", args)),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Some(Ok(unevaluated("Symbol", args)));
     }
     // SymbolName[sym] - Get the name of a symbol as a string.
@@ -1207,6 +1248,17 @@ pub fn dispatch_predicate_functions(
     "MemoryInUse" if args.is_empty() => {
       let rss_bytes = crate::functions::memory::memory_in_use();
       return Some(Ok(Expr::Integer(rss_bytes)));
+    }
+    // There is no other session whose memory could be asked for.
+    "MemoryInUse" if args.len() == 1 => {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MemoryInUse::memnf: MemoryInUse of ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" is not supported.".to_string()),
+      ]));
+      return Some(Ok(unevaluated("MemoryInUse", args)));
     }
     // MemoryAvailable[] - estimate of free system memory in bytes
     "MemoryAvailable" if args.is_empty() => {

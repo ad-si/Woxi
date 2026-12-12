@@ -333,6 +333,7 @@ pub fn guard_string_pattern(
       | "StringDelete"
       | "StringReplace"
       | "StringReplaceList"
+      | "StringTrim"
   ) {
     return None;
   }

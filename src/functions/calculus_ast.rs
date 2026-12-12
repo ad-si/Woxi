@@ -27153,6 +27153,14 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Expr::List(vars) = &args[1] else {
     return Ok(unevaluated("Curl", args));
   };
+  // A number among the variables is no coordinate: the call stays as
+  // written before any dimension is checked (`Curl[{1, 2}, {1}]`).
+  if vars
+    .iter()
+    .any(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return Ok(unevaluated("Curl", args));
+  }
 
   // The 3-argument form uses orthogonal-curvilinear scale factors and requires
   // a vector field of 2 (scalar result) or 3 (vector result) components.

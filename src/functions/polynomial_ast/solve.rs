@@ -217,7 +217,7 @@ fn is_relational_expr(expr: &Expr) -> bool {
 ///
 /// Returns `None` when nothing needs rewriting, so the common path stays
 /// allocation-free.
-fn equations_from_bare_polynomials(expr: &Expr) -> Option<Expr> {
+pub(crate) fn equations_from_bare_polynomials(expr: &Expr) -> Option<Expr> {
   let eq_zero = |e: &Expr| Expr::Comparison {
     operands: vec![e.clone(), Expr::Integer(0)],
     operators: vec![ComparisonOp::Equal],
@@ -806,6 +806,7 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let _head = IfunHead::new("NSolve");
   let _nsolve = NSolveScope::new();
+  let written = args;
   // `NSolve[poly, x]` is `NSolve[poly == 0, x]`, and a trailing precision
   // argument is not a domain — normalize both away before solving.
   let normalized_owned: Vec<Expr>;
@@ -849,9 +850,32 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // solvers below all need a variable list (indexing it used to panic).
   if args.len() == 1 {
     let evaluated = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
-    return match solve_ast(&[evaluated])? {
+    crate::push_quiet();
+    let solved = solve_ast(std::slice::from_ref(&evaluated));
+    crate::pop_quiet();
+    return match solved? {
       solved @ Expr::List(_) => nsolve_numerize(&solved),
-      _ => Ok(unevaluated("NSolve", args)),
+      // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
+      // A list of equations is shown as their conjunction.
+      _ => {
+        let shown = match &evaluated {
+          Expr::List(items) if items.len() == 1 => items[0].clone(),
+          Expr::List(items) => Expr::FunctionCall {
+            name: "And".to_string(),
+            args: items.clone(),
+          },
+          other => other.clone(),
+        };
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
+          crate::syntax::MessagePiece::Expr(&shown),
+          crate::syntax::MessagePiece::Text(
+            " is not a quantified system of equations and inequalities."
+              .to_string(),
+          ),
+        ]));
+        Ok(unevaluated("NSolve", written))
+      }
     };
   }
   // An unknown that is a call (`f''[0]`, `a[1]`) is solved for as a fresh
@@ -2966,7 +2990,8 @@ pub fn solve_values_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// order the variables are given.
 pub fn nsolve_values_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _head = IfunHead::new("NSolveValues");
-  let solutions = nsolve_ast(args)?;
+  // Through NSolve's dispatch, so a working precision applies too.
+  let solutions = crate::evaluator::evaluate_function_call_ast("NSolve", args)?;
   Ok(
     solution_values(&solutions, &args[1])
       .unwrap_or_else(|| unevaluated("NSolveValues", args)),

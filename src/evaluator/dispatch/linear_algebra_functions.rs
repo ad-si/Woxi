@@ -1738,6 +1738,12 @@ pub fn dispatch_linear_algebra_functions(
         );
       }
     }
+    "Eigenvalues" | "Eigenvectors" | "Eigensystem"
+      if (1..=2).contains(&args.len())
+        && let Some(result) = eigen_list_argument(name, args) =>
+    {
+      return Some(Ok(result));
+    }
     // The generalized problem `a v == λ b v`: with `b` invertible its
     // eigenvalues and eigenvectors are those of `Inverse[b] . a`, in the
     // same order.
@@ -2197,6 +2203,12 @@ pub fn dispatch_linear_algebra_functions(
     }
     "KroneckerProduct" if args.len() >= 2 => {
       return Some(kronecker_product_ast(args));
+    }
+    "CharacteristicPolynomial"
+      if args.len() == 2
+        && let Some(result) = eigen_list_argument(name, args) =>
+    {
+      return Some(Ok(result));
     }
     "CharacteristicPolynomial" if args.len() == 2 => {
       // CharacteristicPolynomial[A, x] = Det[A - x*IdentityMatrix[n]]
@@ -6723,6 +6735,87 @@ fn homogeneous_transformation(
 }
 
 /// `{a, b}`: two square matrices of the same size (a matrix pencil).
+/// A list given to `Eigenvalues` and its kin that is neither a square
+/// matrix nor a pencil `{m, a}` of two. A list of one or two is read as
+/// such a pencil and its parts are checked in turn: a number in place of
+/// the matrix is named (`Argument 1` of `{1, 2}`), a symbol is left alone,
+/// and a second part that is a number or a matrix of other dimensions is
+/// reported against the first. The eigen functions leave a list of three
+/// alone; any other list is not a square matrix.
+fn eigen_list_argument(name: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::{MessagePiece, format_message_pieces};
+  let Expr::List(items) = &args[0] else {
+    return None;
+  };
+  if is_square_matrix_expr(&args[0]) || matrix_pencil(&args[0]).is_some() {
+    return None;
+  }
+  // A list of one matrix is that matrix.
+  if let [m] = items.as_slice()
+    && is_square_matrix_expr(m)
+  {
+    return None;
+  }
+  let numeric = crate::functions::predicate_ast::is_numeric_q;
+  let matsq = |e: &Expr| {
+    crate::emit_message(&format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::matsq: Argument ")),
+      MessagePiece::Expr(e),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty square matrix.".to_string(),
+      ),
+    ]));
+  };
+  let unevaluated = || Some(crate::helpers::unevaluated(name, args));
+  match items.as_slice() {
+    [_, _, _] if name != "CharacteristicPolynomial" => return unevaluated(),
+    [m] | [m, _] if !matches!(m, Expr::List(_)) => {
+      if numeric(m) {
+        matsq(m);
+      }
+      return unevaluated();
+    }
+    [m, b] if is_square_matrix_expr(m) => {
+      let rectangular = |e: &Expr| {
+        matches!(e, Expr::List(rows) if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(c)
+          if !c.is_empty() && Some(c.len()) == match &rows[0] {
+            Expr::List(c0) => Some(c0.len()),
+            _ => None,
+          })))
+      };
+      if !matches!(b, Expr::List(_)) {
+        if numeric(b) {
+          crate::emit_message(&format_message_pieces(&[
+            MessagePiece::Text(format!("{name}::matrix: Argument ")),
+            MessagePiece::Expr(b),
+            MessagePiece::Text(
+              " at position 2 is not a nonempty rectangular matrix."
+                .to_string(),
+            ),
+          ]));
+        }
+        return unevaluated();
+      }
+      if rectangular(b) {
+        crate::emit_message(&format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::nsdims: Matrices ")),
+          MessagePiece::Expr(m),
+          MessagePiece::Text(" and ".to_string()),
+          MessagePiece::Expr(b),
+          MessagePiece::Text(
+            " must have the same number of rows and columns.".to_string(),
+          ),
+        ]));
+        return unevaluated();
+      }
+    }
+    _ => {}
+  }
+  matsq(&args[0]);
+  unevaluated()
+}
+
 fn matrix_pencil(e: &Expr) -> Option<(Expr, Expr)> {
   let Expr::List(pair) = e else { return None };
   let [a, b] = pair.as_slice() else { return None };

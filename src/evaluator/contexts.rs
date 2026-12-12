@@ -353,6 +353,10 @@ pub fn resolve(name: &str) -> String {
     // With no package open a relative name lives under `Global``:
     // `` `a`b `` is `Global`a`b`.
     return match name.strip_prefix('`') {
+      // (`` `a `` is `Global`a`, which is stored as the plain `a`.)
+      Some(relative) if is_user_symbol(name) && !relative.contains('`') => {
+        relative.to_string()
+      }
       Some(relative) if is_user_symbol(name) => format!("Global`{relative}"),
       _ => {
         // A name that spells its context out exists from the moment it is

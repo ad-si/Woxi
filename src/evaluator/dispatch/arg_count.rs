@@ -656,6 +656,12 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "HypergeometricDistribution" => Some((3, 3)),
     "HypergeometricPFQ" => Some((3, 3)),
     "Hypergeometric1F1Regularized" => Some((3, 3)),
+    "Hypergeometric1F1" => Some((3, 3)),
+    "Hypergeometric2F1" | "Hypergeometric2F1Regularized" => Some((4, 4)),
+    "Goto" => Some((1, 1)),
+    "MaxMemoryUsed" => Some((0, 1)),
+    "MemoryInUse" => Some((0, 1)),
+    "MemoryAvailable" => Some((0, 0)),
     "Hypergeometric0F1" | "Hypergeometric0F1Regularized" => Some((2, 2)),
     "Log2" | "ArrayMesh" => Some((1, 1)),
     "HypergeometricPFQRegularized" => Some((3, 3)),
@@ -2538,6 +2544,20 @@ const FUNCTION_PLOTS: &[&str] = &[
   "LineIntegralConvolutionPlot",
 ];
 
+/// Data plots that, like the function plots, take no bare rule as an
+/// argument: `SmoothHistogram[x -> 1]` is called with no arguments.
+const RULES_ARE_OPTIONS: &[&str] = &[
+  "GeoHistogram",
+  "GeoRegionValuePlot",
+  "HistogramList",
+  "JuliaSetPlot",
+  "ProbabilityPlot",
+  "ProbabilityScalePlot",
+  "QuantilePlot",
+  "ReliefPlot",
+  "SmoothHistogram",
+];
+
 /// Whether the built-in `name` takes options at all.
 pub fn takes_options(name: &str) -> bool {
   FUNCTIONS_WITH_OPTIONS.contains(name)
@@ -2764,6 +2784,17 @@ pub(crate) fn check_arg_count_with_message(
   // WorkingPrecision -> 20]` has three arguments.
   let n = if reads_options(name) && FUNCTION_PLOTS.contains(&name) {
     args.len() - args.iter().rev().take_while(|a| is_option_arg(a)).count()
+  } else if RULES_ARE_OPTIONS.contains(&name) {
+    // Only a bare rule: a list of rules is data (`GeoRegionValuePlot[{e ->
+    // 10}]`), as is `{}`.
+    args.len()
+      - args
+        .iter()
+        .rev()
+        .take_while(|a| {
+          matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        })
+        .count()
   } else if reads_options(name) {
     let trailing = args.iter().rev().take_while(|a| is_option_arg(a)).count();
     // A rule may also be a positional argument (`ReplaceAll`-style or a
@@ -2840,6 +2871,9 @@ pub(crate) fn check_arg_count_with_message(
   } else if name == "PercentForm" {
     // With nothing to format, only the lower bound is named.
     (1, usize::MAX)
+  } else if name == "Eliminate" && n < min {
+    // Too few arguments name only the lower bound.
+    (min, usize::MAX)
   } else {
     (min, max)
   };

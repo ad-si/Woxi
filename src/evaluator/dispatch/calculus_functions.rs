@@ -926,6 +926,11 @@ pub fn dispatch_calculus_functions(
           Ok(f) => f,
           Err(e) => return Some(Err(e)),
         };
+      // Data that builds no function leaves the call as written.
+      if matches!(&function, Expr::FunctionCall { name: head, .. } if head == name)
+      {
+        return Some(Ok(crate::helpers::unevaluated(name, args)));
+      }
       return Some(evaluate_expr_to_expr(&Expr::CurriedCall {
         func: Box::new(function),
         args: vec![args[1].clone()],

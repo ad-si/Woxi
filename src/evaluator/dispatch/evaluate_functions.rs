@@ -19005,13 +19005,12 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("FromDigits", [digits] | [digits, _])
-      if !matches!(digits, Expr::List(_) | Expr::String(_))
-        && is_atomic_arg(digits) =>
+      if !matches!(digits, Expr::List(_) | Expr::String(_)) =>
     {
-      Some(format!(
-        "FromDigits::nlst: The expression {} is not a list of digits or a \
-         string of valid digits.",
-        shown(digits)
+      Some(crate::syntax::format_message_with_expr(
+        "FromDigits::nlst: The expression ",
+        digits,
+        " is not a list of digits or a string of valid digits.",
       ))
     }
     ("Interval", items)
@@ -19332,8 +19331,10 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
       format!("{name}::labimginv: "),
       " is not a valid image nor label matrix.",
     ),
+    // (A vector is no image: the array must be a matrix or deeper.)
     "MorphologicalComponents" => (
-      is_numeric_array(first),
+      is_numeric_array(first)
+        && matches!(first, Expr::List(rows) if matches!(rows.first(), Some(Expr::List(_)))),
       format!(
         "{name}::imgvinv: Expecting an image, graphics or video instead of "
       ),

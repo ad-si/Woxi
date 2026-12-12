@@ -5288,4 +5288,583 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn argument_counts_of_eliminate_goto_and_memory_functions() {
+    check(
+      "Eliminate[]",
+      "Eliminate[]",
+      &[
+        "Eliminate::argm: Eliminate called with 0 arguments; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "Eliminate[x]",
+      "Eliminate[x]",
+      &[
+        "Eliminate::argmu: Eliminate called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "Goto[1, 2]",
+      "Goto[1, 2]",
+      &["Goto::argx: Goto called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Label[]",
+      "Label[]",
+      &["Label::argx: Label called with 0 arguments; 1 argument is expected."],
+    );
+    check(
+      "Hypergeometric2F1[1, 2, 3]",
+      "Hypergeometric2F1[1, 2, 3]",
+      &[
+        "Hypergeometric2F1::argrx: Hypergeometric2F1 called with 3 arguments; 4 arguments are expected.",
+      ],
+    );
+    check(
+      "Hypergeometric1F1[1]",
+      "Hypergeometric1F1[1]",
+      &[
+        "Hypergeometric1F1::argr: Hypergeometric1F1 called with 1 argument; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "MemoryInUse[1]",
+      "MemoryInUse[1]",
+      &["MemoryInUse::memnf: MemoryInUse of 1 is not supported."],
+    );
+    check(
+      "MemoryInUse[x]",
+      "MemoryInUse[x]",
+      &["MemoryInUse::memnf: MemoryInUse of x is not supported."],
+    );
+    check(
+      "MemoryAvailable[1]",
+      "MemoryAvailable[1]",
+      &[
+        "MemoryAvailable::argr: MemoryAvailable called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn from_digits_of_a_non_list() {
+    check(
+      "FromDigits[x -> 1]",
+      "FromDigits[x -> 1]",
+      &[
+        "FromDigits::nlst: The expression x -> 1 is not a list of digits or a string of valid digits.",
+      ],
+    );
+    check(
+      "FromDigits[f[x]]",
+      "FromDigits[f[x]]",
+      &[
+        "FromDigits::nlst: The expression f[x] is not a list of digits or a string of valid digits.",
+      ],
+    );
+    check(
+      "FromDigits[1/2]",
+      "FromDigits[1/2]",
+      &[
+        "                                 1\nFromDigits::nlst: The expression - is not a list of digits or a string of valid digits.\n                                 2",
+      ],
+    );
+  }
+
+  #[test]
+  fn symbol_validates_its_name() {
+    check(
+      "Symbol[\"a b\"]",
+      "Symbol[a b]",
+      &[
+        "Symbol::symname: The string \"a b\" cannot be used for a symbol name. A symbol name must start with a letter followed by letters and numbers.",
+      ],
+    );
+    check(
+      "Symbol[\"1a\"]",
+      "Symbol[1a]",
+      &[
+        "Symbol::symname: The string \"1a\" cannot be used for a symbol name. A symbol name must start with a letter followed by letters and numbers.",
+      ],
+    );
+    check(
+      "Symbol[1]",
+      "Symbol[1]",
+      &["Symbol::string: String expected at position 1 in Symbol[1]."],
+    );
+    check(
+      "Symbol[f[x]]",
+      "Symbol[f[x]]",
+      &["Symbol::string: String expected at position 1 in Symbol[f[x]]."],
+    );
+    check("Symbol[\"`a\"]", "a", &[]);
+  }
+
+  #[test]
+  fn reduce_domain_and_elimination_arguments() {
+    check(
+      "Reduce[x == 1, x, Integers, 1]",
+      "Reduce[x == 1, x, Integers, 1]",
+      &[
+        "Reduce::bddom: Value 1 of the domain argument should be Complexes, Reals, Algebraics, Rationals, Integers, Primes or Automatic.",
+      ],
+    );
+    check(
+      "Resolve[x == 1, x, 1]",
+      "Resolve[x == 1, x, 1]",
+      &[
+        "Resolve::bddom: Value 1 of the domain argument should be Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans or Automatic.",
+      ],
+    );
+    check(
+      "Reduce[x == 1, x, 1]",
+      "Reduce[x == 1, x, 1]",
+      &[
+        "Reduce::bdomv: Warning: 1 is not a valid domain specification. Assuming it is a variable to eliminate.",
+        "Reduce::ivar: 1 is not a valid variable.",
+      ],
+    );
+    check(
+      "Reduce[x == 1, 1]",
+      "Reduce[x == 1, 1]",
+      &["Reduce::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "Reduce[x^2 == 1, x, y]",
+      "x == -1 || x == 1",
+      &[
+        "Reduce::bdomv: Warning: y is not a valid domain specification. Assuming it is a variable to eliminate.",
+      ],
+    );
+  }
+
+  #[test]
+  fn show_of_what_is_no_graphic() {
+    check(
+      "Show[Infinity]",
+      "Show[Infinity]",
+      &["Show::gtype: DirectedInfinity is not a type of graphics."],
+    );
+    check(
+      "Show[-Infinity]",
+      "Show[-Infinity]",
+      &["Show::gtype: DirectedInfinity is not a type of graphics."],
+    );
+    check(
+      "Show[1/2]",
+      "Show[1/2]",
+      &["Show::gtype: Rational is not a type of graphics."],
+    );
+    check(
+      "Show[I]",
+      "Show[I]",
+      &["Show::gtype: Complex is not a type of graphics."],
+    );
+    check(
+      "Show[-x]",
+      "Show[-x]",
+      &["Show::gtype: Times is not a type of graphics."],
+    );
+    check(
+      "Show[a + b]",
+      "Show[a + b]",
+      &["Show::gtype: Plus is not a type of graphics."],
+    );
+    check(
+      "Show[f[x]]",
+      "Show[f[x]]",
+      &["Show::gtype: f is not a type of graphics."],
+    );
+    check(
+      "Show[{1}]",
+      "Show[{1}]",
+      &["Show::gcomb: Could not combine the graphics objects in Show[{1}]."],
+    );
+    check(
+      "Show[{}, 1]",
+      "Show[{}, 1]",
+      &["Show::gcomb: Could not combine the graphics objects in Show[{}, 1]."],
+    );
+    check(
+      "Show[Graphics[], 1]",
+      "Show[-Graphics-, 1]",
+      &[
+        "Show::gcomb: Could not combine the graphics objects in Show[-Graphics-, 1].",
+      ],
+    );
+    check(
+      "Show[{}]",
+      "Show[{}]",
+      &["Show::shx: No graphical objects to show."],
+    );
+    check(
+      "Show[{}, {}]",
+      "Show[{}, {}]",
+      &["Show::shx: No graphical objects to show."],
+    );
+    check(
+      "Show[\"s\"]",
+      "Show[s]",
+      &["Show::gtype: String is not a type of graphics."],
+    );
+    check(
+      "{Graphics[], Graphics3D[], 1}",
+      "{-Graphics-, -Graphics3D-, 1}",
+      &[],
+    );
+    check(
+      "Show[Circle[]]",
+      "Show[Circle[{0, 0}]]",
+      &["Show::gtype: Circle is not a type of graphics."],
+    );
+    check(
+      "Show[Sin[x]]",
+      "Show[Sin[x]]",
+      &["Show::gtype: Sin is not a type of graphics."],
+    );
+    check("Show[{Circle[]}]", "Show[{Circle[{0, 0}]}]", &[]);
+    check("Show[Graphics[]]", "-Graphics-", &[]);
+    check(
+      "Show[Legended[1, 2]]",
+      "-Graphics-",
+      &["Show::gtype: Integer is not a type of graphics."],
+    );
+  }
+
+  #[test]
+  fn message_name_of_malformed_parts() {
+    check(
+      "MessageName[{}, 1]",
+      "MessageName[{}, 1]",
+      &[
+        "Message::name: Message name MessageName[{}, 1] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "MessageName[x^2 - 1, x]",
+      "MessageName[x^2 - 1, x]",
+      &[
+        "                                         2\nMessage::name: Message name MessageName[x  - 1, x] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "MessageName[f, 1]",
+      "MessageName[f, 1]",
+      &[
+        "Message::name: Message name MessageName[f, 1] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "MessageName[f, \"a\", 1]",
+      "MessageName[f, a, 1]",
+      &[
+        "Message::name: Message name MessageName[f, a, 1] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "MessageName[\"f\", \"a\"]",
+      "MessageName[f, a]",
+      &[
+        "Message::name: Message name MessageName[f, a] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "MessageName[f, a]",
+      "MessageName[f, a]",
+      &[
+        "Message::name: Message name MessageName[f, a] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check("f::a::b", "MessageName[f, a, b]", &[]);
+    check("Hold[f::a::b]", "Hold[MessageName[f, a, b]]", &[]);
+    check("ToString[f::a::b]", "f::a::b", &[]);
+  }
+
+  #[test]
+  fn replace_part_reps_wording() {
+    check(
+      "ReplacePart[{1}, x]",
+      "ReplacePart[{1}, x]",
+      &[
+        "ReplacePart::reps: x is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+  }
+
+  #[test]
+  fn string_trim_checks_its_pattern() {
+    check(
+      "StringTrim[\"abc\", 2]",
+      "StringTrim[abc, 2]",
+      &[
+        "StringExpression::invld: Element 2 is not a valid string or pattern element in 2.",
+      ],
+    );
+    check(
+      "StringTrim[\"abc\", x]",
+      "StringTrim[abc, x]",
+      &[
+        "StringExpression::invld: Element x is not a valid string or pattern element in x.",
+      ],
+    );
+    check(
+      "StringTrim[\"abc\", {2}]",
+      "StringTrim[abc, {2}]",
+      &[
+        "StringExpression::invld: Element 2 is not a valid string or pattern element in 2.",
+      ],
+    );
+    check(
+      "StringTrim[\"abc\", \"a\" | 2]",
+      "StringTrim[abc, a | 2]",
+      &[
+        "StringExpression::invld: Element a | 2 is not a valid string or pattern element in a | 2.",
+      ],
+    );
+    check("StringTrim[\"xabcx\", \"x\"]", "abc", &[]);
+  }
+
+  #[test]
+  fn morphological_components_of_a_vector() {
+    check(
+      "MorphologicalComponents[{1, 2}, 0]",
+      "MorphologicalComponents[{1, 2}, 0]",
+      &[
+        "MorphologicalComponents::imgvinv: Expecting an image, graphics or video instead of {1, 2}.",
+      ],
+    );
+    check(
+      "MorphologicalComponents[{1, 2}]",
+      "MorphologicalComponents[{1, 2}]",
+      &[
+        "MorphologicalComponents::imgvinv: Expecting an image, graphics or video instead of {1, 2}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn curl_with_numeric_variables() {
+    check(
+      "Curl[{{1, 2}, {3, 4}}, {1}]",
+      "Curl[{{1, 2}, {3, 4}}, {1}]",
+      &[],
+    );
+    check("Curl[{1, 2}, {1}]", "Curl[{1, 2}, {1}]", &[]);
+    check(
+      "Curl[{x, y}, {x}]",
+      "Curl[{x, y}, {x}]",
+      &[
+        "Curl::ndimv: There is no 1-dimensional curl for the 2-dimensional vector {x, y}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn eigen_functions_of_a_list_read_as_a_pencil() {
+    check(
+      "Eigenvalues[{1, 2}]",
+      "Eigenvalues[{1, 2}]",
+      &[
+        "Eigenvalues::matsq: Argument 1 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check("Eigenvalues[{1, 2, 3}]", "Eigenvalues[{1, 2, 3}]", &[]);
+    check(
+      "Eigenvalues[{1, 2, 3, 4}]",
+      "Eigenvalues[{1, 2, 3, 4}]",
+      &[
+        "Eigenvalues::matsq: Argument {1, 2, 3, 4} at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check("Eigenvalues[{x}]", "Eigenvalues[{x}]", &[]);
+    check("Eigenvalues[{x, 2}]", "Eigenvalues[{x, 2}]", &[]);
+    check(
+      "Eigenvalues[{2, x}]",
+      "Eigenvalues[{2, x}]",
+      &[
+        "Eigenvalues::matsq: Argument 2 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Eigenvalues[{1.5}]",
+      "Eigenvalues[{1.5}]",
+      &[
+        "Eigenvalues::matsq: Argument 1.5 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Eigenvalues[{{1}, 2}]",
+      "Eigenvalues[{{1}, 2}]",
+      &[
+        "Eigenvalues::matsq: Argument {{1}, 2} at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Eigenvalues[{{{1}}, 2}]",
+      "Eigenvalues[{{{1}}, 2}]",
+      &[
+        "Eigenvalues::matrix: Argument 2 at position 2 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "Eigenvalues[{{{1, 2}, {3, 4}}, {{1}}}]",
+      "Eigenvalues[{{{1, 2}, {3, 4}}, {{1}}}]",
+      &[
+        "Eigenvalues::nsdims: Matrices {{1, 2}, {3, 4}} and {{1}} must have the same number of rows and columns.",
+      ],
+    );
+    check(
+      "Eigenvalues[{{{1, 2}, {3, 4}}, x}]",
+      "Eigenvalues[{{{1, 2}, {3, 4}}, x}]",
+      &[],
+    );
+    check(
+      "Eigensystem[{1, 2}]",
+      "Eigensystem[{1, 2}]",
+      &[
+        "Eigensystem::matsq: Argument 1 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Eigenvectors[{1, 2}, 1]",
+      "Eigenvectors[{1, 2}, 1]",
+      &[
+        "Eigenvectors::matsq: Argument 1 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check("Eigenvectors[{x, y}, x]", "Eigenvectors[{x, y}, x]", &[]);
+    check(
+      "CharacteristicPolynomial[{1, 2}, x]",
+      "CharacteristicPolynomial[{1, 2}, x]",
+      &[
+        "CharacteristicPolynomial::matsq: Argument 1 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "CharacteristicPolynomial[{1, 2, 3}, x]",
+      "CharacteristicPolynomial[{1, 2, 3}, x]",
+      &[
+        "CharacteristicPolynomial::matsq: Argument {1, 2, 3} at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "CharacteristicPolynomial[{{{1}}, 3}, x]",
+      "CharacteristicPolynomial[{{{1}}, 3}, x]",
+      &[
+        "CharacteristicPolynomial::matrix: Argument 3 at position 2 is not a nonempty rectangular matrix.",
+      ],
+    );
+  }
+
+  #[test]
+  fn nsolve_of_what_is_no_equation() {
+    check("NSolve[\"abc\", 2]", "{}", &[]);
+    check(
+      "NSolve[x -> 1]",
+      "NSolve[x -> 1]",
+      &[
+        "NSolve::naqs: (x -> 1) == 0 is not a quantified system of equations and inequalities.",
+      ],
+    );
+    check(
+      "NSolve[{x -> 1, y -> 2}]",
+      "NSolve[{x -> 1, y -> 2}]",
+      &[
+        "NSolve::naqs: (x -> 1) == 0 && (y -> 2) == 0 is not a quantified system of equations and inequalities.",
+      ],
+    );
+    check("NSolve[x, 2]", "{{x -> 0}}", &[]);
+  }
+
+  #[test]
+  fn interpolation_at_a_point_of_bad_data() {
+    check(
+      "Interpolation[-1, {}]",
+      "Interpolation[-1, {}]",
+      &[
+        "Interpolation::innd: First argument in -1 does not contain a list of data and coordinates.",
+      ],
+    );
+  }
+
+  #[test]
+  fn image_add_stops_at_the_first_bad_pair() {
+    check(
+      "ImageAdd[f[x], x, 2]",
+      "ImageAdd[f[x], x, 2]",
+      &["ImageAdd::imginv: Expecting an image or graphics instead of f[x]."],
+    );
+  }
+
+  #[test]
+  fn chart_given_a_lone_rule() {
+    check(
+      "BarChart[x -> 1]",
+      "BarChart[x -> 1]",
+      &["BarChart::optx: Unknown option x -> 1 in BarChart[x -> 1]."],
+    );
+    check(
+      "PieChart[x :> 1]",
+      "PieChart[x :> 1]",
+      &["PieChart::optx: Unknown option x :> 1 in PieChart[x :> 1]."],
+    );
+    check(
+      "Histogram[x -> 1]",
+      "Histogram[x -> 1]",
+      &["Histogram::optx: Unknown option x -> 1 in Histogram[x -> 1]."],
+    );
+    check(
+      "ListLogPlot[x -> 1]",
+      "ListLogPlot[x -> 1]",
+      &["ListLogPlot::optx: Unknown option x -> 1 in ListLogPlot[x -> 1]."],
+    );
+    check(
+      "BarChart[ChartStyle -> 1]",
+      "BarChart[ChartStyle -> 1]",
+      &[
+        "BarChart::ldata: ChartStyle -> 1 is not a valid dataset or list of datasets.",
+      ],
+    );
+    check(
+      "SmoothHistogram[x -> 1]",
+      "SmoothHistogram[x -> 1]",
+      &[
+        "SmoothHistogram::argb: SmoothHistogram called with 0 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "QuantilePlot[x -> 1]",
+      "QuantilePlot[x -> 1]",
+      &[
+        "QuantilePlot::argt: QuantilePlot called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn paired_charts_need_two_datasets() {
+    check(
+      "PairedBarChart[{1}]",
+      "PairedBarChart[{1}]",
+      &[
+        "PairedBarChart::argr: PairedBarChart called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "PairedBarChart[x -> 1]",
+      "PairedBarChart[x -> 1]",
+      &[
+        "PairedBarChart::argr: PairedBarChart called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "PairedHistogram[{1}]",
+      "PairedHistogram[{1}]",
+      &[
+        "PairedHistogram::argbu: PairedHistogram called with 1 argument; between 2 and 4 arguments are expected.",
+      ],
+    );
+  }
 }

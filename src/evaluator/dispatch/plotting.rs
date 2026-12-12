@@ -2257,6 +2257,27 @@ pub fn dispatch_plotting(
     "BarChart" if !args.is_empty() => {
       Some(crate::functions::chart::bar_chart_ast(args))
     }
+    // A pair of datasets is needed: one alone (or a lone rule) is a count
+    // that is too small, whatever options follow it.
+    "PairedBarChart" | "PairedHistogram"
+      if args
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .count()
+        <= 1
+        && !args.is_empty() =>
+    {
+      crate::emit_message(&if name == "PairedBarChart" {
+        "PairedBarChart::argr: PairedBarChart called with 1 argument; 2 \
+         arguments are expected."
+          .to_string()
+      } else {
+        "PairedHistogram::argbu: PairedHistogram called with 1 argument; \
+         between 2 and 4 arguments are expected."
+          .to_string()
+      });
+      Some(Ok(unevaluated(name, args)))
+    }
     "PairedBarChart" | "PairedHistogram" if args.len() >= 2 => {
       Some(crate::functions::chart::paired_chart_ast(name, args))
     }

@@ -2175,7 +2175,7 @@ pub fn replace_part_heads_ast(
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "ReplacePart::reps: ",
           rule,
-          " is neither a list of replacement rules nor a valid dispatch table, and so cannot be used for replacing.",
+          " is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
         ));
         return Ok(call("ReplacePart", vec![expr.clone(), rule.clone()]));
       }

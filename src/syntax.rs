@@ -7377,7 +7377,19 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
         Expr::Integer(n) => Expr::String(n.to_string()),
         other => other.clone(),
       };
-      call("MessageName", vec![left.clone(), tag])
+      // `f::a::b` is one name with a language: MessageName[f, "a", "b"].
+      match left {
+        Expr::FunctionCall { name, args }
+          if name == "MessageName"
+            && args.len() == 2
+            && matches!(&args[1], Expr::String(_)) =>
+        {
+          let mut parts = args.to_vec();
+          parts.push(tag);
+          call("MessageName", parts)
+        }
+        _ => call("MessageName", vec![left.clone(), tag]),
+      }
     }
     "/;" => call("Condition", vec![left.clone(), right.clone()]),
     "/:" => {
@@ -11348,9 +11360,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       {
         return "-Image3D-".to_string();
       }
+      // (An empty `Graphics[]` is a picture too.)
       if is_output
         && !in_true_input_form()
-        && !args.is_empty()
         && (name == "Graphics" || name == "Graphics3D")
       {
         return if name == "Graphics3D" {
@@ -11544,13 +11556,17 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // through this renderer, so without it `ToString[Hold[f::bar + 1],
       // InputForm]` prints the long head form. The bare script-mode echo
       // keeps that long form (see `IN_TO_STRING`).
-      if in_to_string() && name == "MessageName" && args.len() == 2 {
-        let tag = match &args[1] {
+      if in_to_string()
+        && name == "MessageName"
+        && (args.len() == 2 || args.len() == 3)
+      {
+        let part = |e: &Expr| match e {
           Expr::String(s) => s.clone(),
           Expr::Identifier(s) => s.clone(),
           other => fmt(other),
         };
-        return format!("{}::{}", fmt(&args[0]), tag);
+        let tags: Vec<String> = args[1..].iter().map(part).collect();
+        return format!("{}::{}", fmt(&args[0]), tags.join("::"));
       }
       // Special case: Repeated[x] displays as x.. (or (x).. when x is a
       // Pattern or numeric atom, matching wolframscript's
@@ -17029,15 +17045,17 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     {
       format!("{}<<>>", expr_to_input_form(&args[0]))
     }
-    // MessageName[sym, "tag"]: InputForm shows sym::tag
+    // MessageName[sym, "tag"]: InputForm shows sym::tag. Any other parts
+    // (`MessageName[{}, 1]`, a symbol for the tag) keep the call form.
     Expr::FunctionCall { name, args }
-      if name == "MessageName" && args.len() == 2 =>
+      if name == "MessageName"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::String(_)) =>
     {
       let sym = expr_to_input_form(&args[0]);
-      let tag = match &args[1] {
-        Expr::String(s) => s.clone(),
-        Expr::Identifier(s) => s.clone(),
-        other => expr_to_input_form(other),
+      let Expr::String(tag) = &args[1] else {
+        unreachable!()
       };
       format!("{sym}::{tag}")
     }
@@ -20461,10 +20479,9 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       if name == "MessageName"
         && args.len() == 2
         && matches!(&args[0], Expr::Identifier(_))
-        && matches!(&args[1], Expr::String(_) | Expr::Identifier(_)) =>
+        && matches!(&args[1], Expr::String(_)) =>
     {
-      let (Expr::Identifier(sym), Expr::String(tag) | Expr::Identifier(tag)) =
-        (&args[0], &args[1])
+      let (Expr::Identifier(sym), Expr::String(tag)) = (&args[0], &args[1])
       else {
         unreachable!()
       };

@@ -2667,6 +2667,29 @@ woxi eval 'Sum[x, {x, a, b}]'             # ((1 - a + b)*(a + b))/2
 The two are equal; wolframscript keeps the sign on a factor that begins
 with `-1` and pulls `-1/2` in front.
 
+### `Reduce` with variables to eliminate as its third argument
+
+```sh
+wolframscript -code 'Reduce[x^2 == y && y == 1, x, y]'   # x == -1 || x == 1
+woxi eval 'Reduce[x^2 == y && y == 1, x, y]'             # Reduce::bdomv, unevaluated
+```
+
+A third argument that is no domain is a list of variables to eliminate.
+Woxi gives the same `Reduce::bdomv` warning and handles a variable that does
+not occur (`Reduce[x == 1, x, y]` is `x == 1`), but does not eliminate one
+that does: the call stays unevaluated (verified 2026-12-12).
+
+### `NSolve` of a system that mixes an equation with a non-equation
+
+```sh
+wolframscript -code 'NSolve[{x -> 1, y == 2}]'   # NSolve::naqs, unevaluated
+woxi eval 'NSolve[{x -> 1, y == 2}]'             # {{y -> 2.}}
+```
+
+wolframscript rejects the whole system when one part is not an equation in
+its variables. Woxi solves for the variable it detects in the other parts.
+`NSolve[{x -> 1}]` and `NSolve[{x -> 1, y -> 2}]` conform.
+
 ### `Interpolation` of ragged data
 
 `Interpolation[{{1, 2}, {3}}]` and `Interpolation[{{1, 2}, {2, 3}, {3}}]`

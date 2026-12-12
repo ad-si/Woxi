@@ -647,6 +647,11 @@ pub fn dispatch_polynomial_functions(
         ),
       );
     }
+    "Reduce" | "Resolve"
+      if let Some(result) = reduce_argument_checks(name, args) =>
+    {
+      return Some(result);
+    }
     "Resolve" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::resolve_ast::resolve_ast(args));
     }
@@ -3296,6 +3301,20 @@ fn nsolve_at_precision(
   p: Expr,
 ) -> Result<Expr, InterpreterError> {
   let machine = crate::functions::polynomial_ast::nsolve_ast(positional)?;
+  // No solutions (`NSolve["abc", 2]`) or no solving: nothing to refine.
+  if !matches!(&machine, Expr::List(sols) if !sols.is_empty()) {
+    return Ok(machine);
+  }
+  // `NSolve[x, p]` solves `x == 0`, as the machine solver does.
+  let mut positional = positional.to_vec();
+  if let Some(eqs) =
+    crate::functions::polynomial_ast::solve::equations_from_bare_polynomials(
+      &positional[0],
+    )
+  {
+    positional[0] = eqs;
+  }
+  let positional = positional.as_slice();
   let exact =
     crate::evaluator::evaluate_function_call_ast("Solve", positional)?;
   let Expr::List(exact_sols) = &exact else {
@@ -3406,6 +3425,99 @@ fn is_logical_system(e: &Expr) -> bool {
     },
     _ => false,
   }
+}
+
+/// The domain and variable checks of `Reduce` and `Resolve`
+/// (wolframscript-verified). A domain argument that is none (`Reduce[e, x,
+/// Foo]`) is a variable to eliminate, with a warning; past the domain
+/// position it is refused. A number or a string is no variable.
+fn reduce_argument_checks(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::syntax::format_message_with_expr as with_expr;
+  let positional: Vec<&Expr> = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .collect();
+  let is_domain = |e: &Expr, booleans: bool| {
+    matches!(e, Expr::Identifier(d) if matches!(d.as_str(),
+      "Complexes" | "Reals" | "Algebraics" | "Rationals" | "Integers"
+        | "Primes" | "Automatic") || (booleans && d == "Booleans"))
+  };
+  let domains = |booleans: bool| {
+    if booleans {
+      "Complexes, Reals, Algebraics, Rationals, Integers, Primes, Booleans \
+       or Automatic"
+    } else {
+      "Complexes, Reals, Algebraics, Rationals, Integers, Primes or Automatic"
+    }
+  };
+  let bddom = |domain: &Expr, booleans: bool| {
+    crate::emit_message(&with_expr(
+      &format!("{name}::bddom: Value "),
+      domain,
+      &format!(" of the domain argument should be {}.", domains(booleans)),
+    ));
+    Some(Ok(unevaluated(name, args)))
+  };
+  // The domain position: Reduce[expr, vars, elims, dom] or the third
+  // argument of Resolve.
+  match (name, positional.as_slice()) {
+    ("Reduce", [_, _, _, domain]) if !is_domain(domain, true) => {
+      return bddom(domain, false);
+    }
+    ("Resolve", [_, _, domain]) if !is_domain(domain, true) => {
+      return bddom(domain, true);
+    }
+    _ => {}
+  }
+  let no_variable = |v: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(v)
+      || matches!(v, Expr::String(_))
+  };
+  let candidates = |e: &Expr| -> Vec<Expr> {
+    match e {
+      Expr::List(items) => items.to_vec(),
+      other => vec![other.clone()],
+    }
+  };
+  let mut variables: Vec<Expr> =
+    positional.get(1).map_or_default(|v| candidates(v));
+  if name == "Reduce"
+    && let [_, _, third] = positional.as_slice()
+    && !is_domain(third, true)
+  {
+    crate::emit_message(&with_expr(
+      "Reduce::bdomv: Warning: ",
+      third,
+      " is not a valid domain specification. Assuming it is a variable to \
+       eliminate.",
+    ));
+    variables.extend(candidates(third));
+    if !variables.iter().any(no_variable) {
+      // Nothing of it occurs: there is nothing to eliminate.
+      if !crate::functions::polynomial_ast::contains_var(
+        &args[0],
+        &crate::syntax::expr_to_string(third),
+      ) {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          name,
+          &args[..2],
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
+    }
+  }
+  if let Some(bad) = variables.iter().find(|v| no_variable(v)) {
+    crate::emit_message(&with_expr(
+      &format!("{name}::ivar: "),
+      bad,
+      " is not a valid variable.",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+  None
 }
 
 /// The assumptions among `assumption` (its conjuncts, or the elements of a

@@ -7145,6 +7145,11 @@ fn fold_pointwise(
   let mut acc = args[0].clone();
   for next in &args[1..] {
     acc = pointwise_image_op(&[acc, next.clone()], name, op, op32)?;
+    // A pair that does not combine stops the fold, leaving the call as
+    // written rather than folding the failure into the next argument.
+    if matches!(&acc, Expr::FunctionCall { name: head, .. } if head == name) {
+      return Ok(crate::helpers::unevaluated(name, args));
+    }
   }
   Ok(acc)
 }
