@@ -18335,6 +18335,52 @@ Cell[BoxData[
     );
   }
 
+  /// A bare `{True, False}` domain is drawn as a checkbox even with a
+  /// Manipulator-only `Appearance -> "Labeled"`, which only turns other
+  /// choice lists into stepping sliders. Regression: the Boolean controls
+  /// of a Demonstration's control panel (some written `Control@{…}` with a
+  /// `Tooltip` label and an `Enabled` setting) became two-step sliders.
+  #[test]
+  fn labeled_appearance_keeps_a_boolean_domain_a_checkbox() {
+    let code = "Manipulate[{f, g, h, k}, \
+      {{f, False, \"f\"}, {True, False}, Appearance -> \"Labeled\"}, \
+      Row[{Control@{{g, True, Tooltip[\"g\", \"tip\"]}, {False, True}, \
+        Appearance -> \"Labeled\", ImageSize -> Tiny, Enabled -> !f}}], \
+      {{h, 1, \"h\"}, {0, 1}, Appearance -> \"Labeled\"}, \
+      {{k, \"a\", \"k\"}, {\"a\", \"b\"}, Appearance -> \"Labeled\"}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "body: {:?}", state.error);
+    let controls: Vec<_> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Discrete {
+          name,
+          values,
+          value_labels,
+          slider,
+          ..
+        } => Some((
+          name.clone(),
+          *slider,
+          renders_as_checkbox(values, value_labels),
+        )),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      controls,
+      vec![
+        ("f".to_string(), false, true),
+        ("g".to_string(), false, true),
+        ("h".to_string(), true, true),
+        ("k".to_string(), true, false),
+      ],
+      "only the non-Boolean Labeled lists become sliders"
+    );
+  }
+
   #[test]
   fn nested_disks_manipulate_follows_its_dependent_controls() {
     woxi::interpret(

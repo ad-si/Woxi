@@ -75967,6 +75967,7 @@ fn parse_manipulate_control(
       let forced_checkbox =
         control_type.as_deref() == Some("Checkbox") && values.len() == 2;
       let n_choices = values.len();
+      let boolean_domain = is_bare_boolean_domain(&values, &value_labels);
       return Some(ParsedControl::Visible {
         control: ManipulateControl::Discrete {
           name,
@@ -76000,9 +76001,13 @@ fn parse_manipulate_control(
           // (`Appearance -> "Labeled"` or `"Open"`) makes Wolfram draw
           // the list as a stepping slider rather than a SetterBar or
           // PopupMenu, since neither of those has such an appearance.
+          // A bare `{True, False}` domain is the exception: Wolfram's
+          // automatic control for it is a Checkbox whatever the
+          // `Appearance`, so `{{flag, False}, {True, False}, Appearance ->
+          // "Labeled"}` still draws a checkbox.
           slider: match control_type.as_deref() {
             Some(t) => matches!(t, "Slider" | "VerticalSlider" | "Manipulator"),
-            None => appearance_is_manipulator(items),
+            None => appearance_is_manipulator(items) && !boolean_domain,
           },
           vertical: appearance_vertical,
           bar_grid: appearance_bar_grid(items, n_choices),
@@ -80575,6 +80580,16 @@ fn setterbar_node(
 /// Whether a Manipulate control's `items` carry an `Appearance` setting
 /// only a `Manipulator` has: `"Labeled"` or `"Open"` (string or symbol),
 /// alone or inside a list such as `{"Labeled", "Open"}`.
+/// Whether a discrete domain is the bare two-state `{True, False}` (in
+/// either order, with no relabeled choices), which Wolfram's automatic
+/// control draws as a Checkbox.
+fn is_bare_boolean_domain(values: &[String], value_labels: &[String]) -> bool {
+  values.len() == 2
+    && values.iter().any(|v| v == "True")
+    && values.iter().any(|v| v == "False")
+    && value_labels.iter().zip(values).all(|(label, v)| label == v)
+}
+
 fn appearance_is_manipulator(items: &[Expr]) -> bool {
   fn is_manipulator_style(e: &Expr) -> bool {
     match e {
