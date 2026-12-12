@@ -35119,6 +35119,12 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
         .unwrap_or(s);
+      // Linear syntax inside the string box (`FormBox["\!\(…\)", …]`) is
+      // drawn as the typeset formula, so it is measured as one, the same
+      // way a plain string holding it is.
+      if unquoted.contains(crate::functions::string_ast::BOX_START) {
+        return estimate_display_width(&Expr::String(unquoted.to_string()));
+      }
       unquoted.chars().count() as f64
     }
     Expr::Identifier(s) => s.chars().count() as f64,
