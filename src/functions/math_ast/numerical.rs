@@ -118,26 +118,6 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
-/// `-Log10[Abs[x]]` of a nonzero arbitrary-precision number `x` (whose
-/// machine value is `v`), taken at `x`'s own precision and only then rounded
-/// to a machine number, so the last digit does not depend on the platform's
-/// `f64::log10` (which may be off by an ulp).
-fn magnitude_accuracy(x: &Expr, v: f64) -> f64 {
-  let log = Expr::FunctionCall {
-    name: "Log10".to_string(),
-    args: vec![Expr::FunctionCall {
-      name: "Abs".to_string(),
-      args: vec![x.clone()].into(),
-    }]
-    .into(),
-  };
-  crate::evaluator::evaluate_expr_to_expr(&log)
-    .ok()
-    .and_then(|l| try_eval_to_f64(&l))
-    .filter(|l| l.is_finite())
-    .map_or_else(|| -v.abs().log10(), |l| -l)
-}
-
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -151,7 +131,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), magnitude_accuracy(&e, v))
+            Expr::BigFloat("0".to_string(), neg_log10_magnitude(&e, v))
           }
           _ => e,
         }
@@ -179,6 +159,26 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[e]]` of the arbitrary-precision number `e` (whose machine
+/// value is `v`), rounded once to a machine number. Taking the logarithm of
+/// the machine value would round twice: `-Log10[N[1/3]]` is
+/// 0.4771212547196625, not the correctly rounded 0.47712125471966244.
+fn neg_log10_magnitude(e: &Expr, v: f64) -> f64 {
+  let log = Expr::FunctionCall {
+    name: "Log10".to_string(),
+    args: vec![Expr::FunctionCall {
+      name: "Abs".to_string(),
+      args: vec![e.clone()].into(),
+    }]
+    .into(),
+  };
+  crate::evaluator::evaluate_expr_to_expr(&log)
+    .ok()
+    .and_then(|l| try_eval_to_f64(&l))
+    .filter(|l| l.is_finite())
+    .map_or_else(|| -v.abs().log10(), |l| -l)
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
