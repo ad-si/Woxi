@@ -17478,3 +17478,72 @@ mod locator_pane_part_tests {
     assert!(state.locator_shown.iter().all(Option::is_none));
   }
 }
+
+#[cfg(test)]
+mod transposed_grid_caption_tests {
+  use super::*;
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a matching quiz). Its
+  /// panel is a `Dynamic[Grid[Transpose[{{Control[…], …}, marks = {If[…],
+  /// …}}]]]`: one column of popup menus and, beside each, a verdict that
+  /// the assignment also stores in a hidden variable. Each verdict belongs
+  /// on its control's line, as in Wolfram; it used to get a line of its
+  /// own below the control. This is a self-authored, construct-equivalent
+  /// example.
+  #[test]
+  fn transposed_grid_puts_each_caption_beside_its_control() {
+    // As written in the Input cell, and as the FrontEnd saves it: the
+    // specs numbered with `ControlPlacement -> n` and the grid holding
+    // `Manipulate`Place[n]` in their stead.
+    let written = r#"Manipulate[
+      {p, q},
+      Dynamic[Grid[Transpose[{
+        {Control[{{p, 0, "first"}, {"x", "y", "z"}}],
+         Control[{{q, 0, "second"}, {"x", "y", "z"}}]},
+        marks = {If[p == 0, "?", p == "x"], If[q == 0, "?", q == "y"]}
+      }]]],
+      {marks, {"-", "-"}, ControlType -> None}
+    ]"#;
+    let saved = r#"Manipulate[
+      {p, q},
+      {{p, 0, "first"}, {"x", "y", "z"}, ControlPlacement -> 1},
+      {{q, 0, "second"}, {"x", "y", "z"}, ControlPlacement -> 2},
+      Dynamic[Grid[Transpose[{
+        {Manipulate`Place[1], Manipulate`Place[2]},
+        marks = {If[p == 0, "?", p == "x"], If[q == 0, "?", q == "y"]}
+      }]]],
+      {marks, {"-", "-"}, ControlType -> None}
+    ]"#;
+    for code in [written, saved] {
+      check_captions_beside_controls(code);
+    }
+  }
+
+  fn check_captions_beside_controls(code: &str) {
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let names: Vec<&str> = state
+      .controls
+      .iter()
+      .filter(|c| c.binds_variable())
+      .map(ControlState::name)
+      .collect();
+    assert_eq!(names, vec!["p", "q"], "{code}");
+    assert_eq!(state.displays.len(), 2, "{:?}", state.displays);
+    assert_eq!(state.panel_displays, vec![(0, 1), (1, 2)], "{code}");
+    assert!(
+      (0..2).all(|d| state.display_joins_previous_control(d)),
+      "each verdict should share its control's line: {code}"
+    );
+    state.apply_saved_variables(&[("p".into(), "\"x\"".into())]);
+    let texts: Vec<String> = state
+      .display_trees
+      .iter()
+      .map(|t| format!("{t:?}"))
+      .collect();
+    assert!(texts[0].contains("True"), "{texts:?}");
+    assert!(texts[1].contains('?'), "{texts:?}");
+  }
+}
