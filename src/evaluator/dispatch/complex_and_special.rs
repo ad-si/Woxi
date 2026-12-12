@@ -5509,7 +5509,7 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
           .filter(|f| !symbolic_reciprocal(f))
           .cloned()
           .collect();
-        let (_, den) = match rest.len() {
+        let (num, den) = match rest.len() {
           0 => (Expr::Integer(1), Expr::Integer(1)),
           1 => crate::functions::polynomial_ast::together::extract_num_den(
             &rest[0],
@@ -5519,20 +5519,24 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
           ),
         };
         if !matches!(&den, Expr::Integer(1)) {
-          // The numerator keeps the factors in their canonical order.
+          // The kept powers stay where they stand among the factors; the
+          // rest's numerator takes the place of its first factor. Splitting
+          // the rest as a whole (not factor by factor) leaves no hidden
+          // denominator (`Sqrt[3/(2 Pi)]`) in the numerator to split again.
+          let num_factors: Vec<Expr> = match &num {
+            Expr::Integer(1) => vec![],
+            Expr::FunctionCall { name, args } if name == "Times" => {
+              args.to_vec()
+            }
+            other => vec![other.clone()],
+          };
+          let mut num_factors = Some(num_factors);
           let mut numerators = Vec::new();
           for arg in args {
             if symbolic_reciprocal(arg) {
               numerators.push(arg.clone());
-              continue;
-            }
-            match crate::functions::polynomial_ast::together::extract_num_den(
-              arg,
-            )
-            .0
-            {
-              Expr::Integer(1) => {}
-              other => numerators.push(other),
+            } else if let Some(factors) = num_factors.take() {
+              numerators.extend(factors);
             }
           }
           let numerator = if numerators.len() == 1 {

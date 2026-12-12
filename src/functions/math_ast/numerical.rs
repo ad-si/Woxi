@@ -130,9 +130,10 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
           return e;
         }
         match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
-          }
+          Some(v) if v != 0.0 && v.is_finite() => Expr::BigFloat(
+            "0".to_string(),
+            -precise_log10_abs(&e).unwrap_or_else(|| v.abs().log10()),
+          ),
           _ => e,
         }
       }
@@ -154,6 +155,22 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       },
       _ => e,
     }
+  }
+  // `Log10[Abs[e]]` worked out with guard bits and rounded once to a
+  // machine number, so the accuracy is the correctly rounded one
+  // (`N[1/3, 0]` is `0``0.47712125471966244`) whatever the platform's
+  // `log10` gives.
+  fn precise_log10_abs(e: &Expr) -> Option<f64> {
+    const BITS: usize = 128;
+    let rm = astro_float::RoundingMode::ToEven;
+    let mut cc = astro_float::Consts::new().ok()?;
+    let x = expr_to_bigfloat(e, BITS, rm, &mut cc).ok()?.abs();
+    let ten = astro_float::BigFloat::from_i32(10, BITS);
+    let log = x
+      .ln(BITS, rm, &mut cc)
+      .div(&ten.ln(BITS, rm, &mut cc), BITS, rm);
+    let text = log.format(astro_float::Radix::Dec, rm, &mut cc).ok()?;
+    text.parse::<f64>().ok().filter(|v| v.is_finite())
   }
   // The magnitudes are read off a value of a few more digits than a
   // machine number has.

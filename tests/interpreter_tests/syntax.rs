@@ -11287,6 +11287,11 @@ mod cases {
       r#"ToBoxes[-x y^-n/z]"#,
       r#"RowBox[{"-", FractionBox[RowBox[{"x", " ", SuperscriptBox["y", RowBox[{"-", "n"}]]}], "z"]}]"#,
     );
+    // A factor hiding a denominator of its own must not be split again.
+    assert_case(
+      r#"ToString[Sqrt[3/(2 Pi)] x/(2 y^n), InputForm]"#,
+      r#"(Sqrt[3/(2*Pi)]*x)/(2*y^n)"#,
+    );
     assert_case(
       r#"ToBoxes[a/x^2]"#,
       r#"FractionBox["a", SuperscriptBox["x", "2"]]"#,
