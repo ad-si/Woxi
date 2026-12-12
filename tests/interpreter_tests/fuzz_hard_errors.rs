@@ -9546,4 +9546,451 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_thirteen() {
+    check(
+      "MusicPlot[None, Pi, \"a b\"]",
+      "MusicPlot[None, Pi, a b]",
+      &[
+        "MusicPlot::nonopt: Options expected (instead of a b) beyond position 1 in MusicPlot[None, Pi, a b]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "MapAt[-2.5]",
+      "MapAt[-2.5]",
+      &["MapAt::argr: MapAt called with 1 argument; 3 arguments are expected."],
+    );
+    check(
+      "MapAt[]",
+      "MapAt[]",
+      &[
+        "MapAt::argrx: MapAt called with 0 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "MapAt[1, 2, 3, 4]",
+      "MapAt[1, 2, 3, 4]",
+      &[
+        "MapAt::argrx: MapAt called with 4 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "PolynomialReduce[Infinity]",
+      "PolynomialReduce[Infinity]",
+      &[
+        "PolynomialReduce::argmu: PolynomialReduce called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "PolynomialReduce[]",
+      "PolynomialReduce[]",
+      &[
+        "PolynomialReduce::argm: PolynomialReduce called with 0 arguments; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "FilePrint[]",
+      "FilePrint[]",
+      &[
+        "FilePrint::argt: FilePrint called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "GeoNearest[x]",
+      "GeoNearest[x]",
+      &[
+        "GeoNearest::argbu: GeoNearest called with 1 argument; between 2 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "NotebookGet[1, 2]",
+      "NotebookGet[1, 2]",
+      &[
+        "NotebookGet::argt: NotebookGet called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check("SocketOpen[1, True, 3]", "SocketOpen[1, True, 3]", &[]);
+    check("SocketOpen[]", "SocketOpen[]", &[]);
+    check(
+      "KendallTau[x]",
+      "KendallTau[x]",
+      &[
+        "KendallTau::rctneqln: The arguments to KendallTau are not a pair of vectors or matrices of equal length.",
+      ],
+    );
+    check(
+      "KendallTau[True]",
+      "KendallTau[True]",
+      &[
+        "KendallTau::rctneqln: The arguments to KendallTau are not a pair of vectors or matrices of equal length.",
+      ],
+    );
+    check(
+      "FrobeniusReduce[x]",
+      "FrobeniusReduce[x]",
+      &[
+        "FrobeniusReduce::matsq: Argument x at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "FrobeniusReduce[PlotRange -> All]",
+      "FrobeniusReduce[PlotRange -> All]",
+      &[
+        "FrobeniusReduce::matsq: Argument PlotRange -> All at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "TriangulateMesh[{{{1}}}]",
+      "TriangulateMesh[{{{1}}}]",
+      &[
+        "TriangulateMesh::reg: TriangulateMesh[{{{1}}}] is not a correctly specified region.",
+      ],
+    );
+    check(
+      "TriangulateMesh[\"a\"]",
+      "TriangulateMesh[a]",
+      &[
+        "TriangulateMesh::reg: TriangulateMesh[a] is not a correctly specified region.",
+      ],
+    );
+    check(
+      "TriangulateMesh[1]",
+      "TriangulateMesh[1]",
+      &[
+        "TriangulateMesh::reg: TriangulateMesh[1] is not a correctly specified region.",
+      ],
+    );
+    check("TriangulateMesh[x]", "TriangulateMesh[x]", &[]);
+    check(
+      "QuartileSkewness[1, y]",
+      "QuartileSkewness[1, y]",
+      &[
+        "QuartileSkewness::rectt: Rectangular array expected at position 1 in QuartileSkewness[1, y].",
+      ],
+    );
+    check("QuartileSkewness[x, y]", "QuartileSkewness[x, y]", &[]);
+    check(
+      "QuartileSkewness[{1, 2, 3}, y]",
+      "QuartileSkewness[{1, 2, 3}, y]",
+      &[
+        "QuartileSkewness::parm: The Quantile parameters y should be given as a 2 x 2 matrix of real numbers {{a,b},{c,d}} or as a pair of real plot point parameters {a,b}.",
+      ],
+    );
+    check(
+      "Inactivate[x, \"a\"]",
+      "Inactivate[x, a]",
+      &[
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position 2 in Inactivate[x, a].",
+      ],
+    );
+    check(
+      "Inactivate[x, {a, b}]",
+      "Inactivate[x, {a, b}]",
+      &[
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position 2 in Inactivate[x, {a, b}].",
+      ],
+    );
+    check(
+      "Inactivate[x, f[y]]",
+      "Inactivate[x, f[y]]",
+      &[
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position 2 in Inactivate[x, f[y]].",
+      ],
+    );
+    check(
+      "Inactivate[x, 1]",
+      "Inactivate[x, 1]",
+      &[
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position 2 in Inactivate[x, 1].",
+      ],
+    );
+    check("Inactivate[x, a | b]", "x", &[]);
+    check("Inactivate[x, _Plus]", "x", &[]);
+    check(
+      "WaveletBestBasis[2^100]",
+      "WaveletBestBasis[1267650600228229401496703205376]",
+      &[
+        "WaveletBestBasis::dwd: The first argument 1267650600228229401496703205376 to WaveletBestBasis should be a DiscreteWaveletData object.",
+      ],
+    );
+  }
+
+  #[test]
+  fn graph_functions_check_their_graph_like_wolframscript() {
+    check(
+      "FindGraphIsomorphism[]",
+      "FindGraphIsomorphism[]",
+      &[
+        "FindGraphIsomorphism::argt: FindGraphIsomorphism called with 0 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "FindGraphIsomorphism[1]",
+      "FindGraphIsomorphism[1]",
+      &[
+        "FindGraphIsomorphism::graph: A graph object is expected at position 1 in FindGraphIsomorphism[1].",
+      ],
+    );
+    check(
+      "ConnectedGraphComponents[x, 2, 3, 4, 5]",
+      "ConnectedGraphComponents[x, 2, 3, 4, 5]",
+      &[
+        "ConnectedGraphComponents::graph: A graph object is expected at position 1 in ConnectedGraphComponents[x, 2, 3, 4, 5].",
+      ],
+    );
+    check(
+      "ConnectedGraphComponents[1, 2, 3, 4, 5]",
+      "ConnectedGraphComponents[1, 2, 3, 4, 5]",
+      &[
+        "ConnectedGraphComponents::graph: A graph object is expected at position 1 in ConnectedGraphComponents[1, 2, 3, 4, 5].",
+      ],
+    );
+    check(
+      "GraphHub[1, 2, 3, 4, 5]",
+      "GraphHub[1, 2, 3, 4, 5]",
+      &[
+        "GraphHub::graph: A graph object is expected at position 1 in GraphHub[1, 2, 3, 4, 5].",
+      ],
+    );
+    check("GraphHub[x, 2, 3, 4, 5]", "GraphHub[x, 2, 3, 4, 5]", &[]);
+    check(
+      "GraphHub[]",
+      "GraphHub[]",
+      &[
+        "GraphHub::argt: GraphHub called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "GraphPower[x]",
+      "GraphPower[x, 1]",
+      &[
+        "GraphPower::graph: A graph object is expected at position 1 in GraphPower[x, 1].",
+      ],
+    );
+    check(
+      "GraphPower[1]",
+      "GraphPower[1, 1]",
+      &[
+        "GraphPower::graph: A graph object is expected at position 1 in GraphPower[1, 1].",
+      ],
+    );
+    check(
+      "GraphPower[f[x], 2, 3, 4, 5]",
+      "GraphPower[f[x], 2, 3, 4, 5]",
+      &[
+        "GraphPower::graph: A graph object is expected at position 1 in GraphPower[f[x], 2, 3, 4, 5].",
+      ],
+    );
+    check(
+      "PageRankCentrality[x, 2, 3, 4, 5]",
+      "PageRankCentrality[x, 2, 3, 4, 5]",
+      &[
+        "PageRankCentrality::graph: A graph object is expected at position 1 in PageRankCentrality[x, 2, 3, 4, 5].",
+      ],
+    );
+    check(
+      "MeanGraphDistance[1]",
+      "MeanGraphDistance[1]",
+      &[
+        "MeanGraphDistance::graph: A graph object is expected at position 1 in MeanGraphDistance[1].",
+      ],
+    );
+    check(
+      "MeanGraphDistance[1, 2]",
+      "MeanGraphDistance[1, 2]",
+      &[
+        "MeanGraphDistance::graph: A graph object is expected at position 1 in MeanGraphDistance[1, 2].",
+      ],
+    );
+    check(
+      "MeanGraphDistance[x, 2, 3, 4, 5]",
+      "MeanGraphDistance[x, 2, 3, 4, 5]",
+      &[],
+    );
+    check(
+      "GraphDensity[1]",
+      "GraphDensity[1]",
+      &[
+        "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[1].",
+      ],
+    );
+    check(
+      "GraphDensity[f[x], 2, 3, 4, 5]",
+      "GraphDensity[f[x], 2, 3, 4, 5]",
+      &[
+        "GraphDensity::graph: A graph object is expected at position 1 in GraphDensity[f[x], 2, 3, 4, 5].",
+      ],
+    );
+    check("UndirectedGraph[x]", "UndirectedGraph[x]", &[]);
+    check(
+      "UndirectedGraph[1, 2]",
+      "UndirectedGraph[1, 2]",
+      &[
+        "UndirectedGraph::graph: A graph object is expected at position 1 in UndirectedGraph[1, 2].",
+      ],
+    );
+    check(
+      "UndirectedGraph[f[x], 2, 3, 4, 5]",
+      "UndirectedGraph[f[x], 2, 3, 4, 5]",
+      &[
+        "UndirectedGraph::graph: A graph object is expected at position 1 in UndirectedGraph[f[x], 2, 3, 4, 5].",
+      ],
+    );
+    check(
+      "UndirectedGraph[]",
+      "UndirectedGraph[]",
+      &[
+        "UndirectedGraph::argm: UndirectedGraph called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check("DirectedGraph[x]", "DirectedGraph[x]", &[]);
+    check(
+      "DirectedGraph[1, 2]",
+      "DirectedGraph[1, 2]",
+      &[
+        "DirectedGraph::graph: A graph object is expected at position 1 in DirectedGraph[1, 2].",
+      ],
+    );
+    check(
+      "DirectedGraph[]",
+      "DirectedGraph[]",
+      &[
+        "DirectedGraph::argt: DirectedGraph called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ConnectedComponents[x, 2, 3, 4, 5]",
+      "ConnectedComponents[x, 2, 3, 4, 5]",
+      &[
+        "ConnectedComponents::nonopt: Options expected (instead of 5) beyond position 2 in ConnectedComponents[x, 2, 3, 4, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "GlobalClusteringCoefficient[x, 2, 3, 4, 5]",
+      "GlobalClusteringCoefficient[x, 2, 3, 4, 5]",
+      &[
+        "GlobalClusteringCoefficient::nonopt: Options expected (instead of 5) beyond position 2 in GlobalClusteringCoefficient[x, 2, 3, 4, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "LocalClusteringCoefficient[x, 2, 3, 4, 5]",
+      "LocalClusteringCoefficient[x, 2, 3, 4, 5]",
+      &[
+        "LocalClusteringCoefficient::nonopt: Options expected (instead of 5) beyond position 3 in LocalClusteringCoefficient[x, 2, 3, 4, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "WeaklyConnectedComponents[x, 2, 3, 4, 5]",
+      "WeaklyConnectedComponents[x, 2, 3, 4, 5]",
+      &[
+        "WeaklyConnectedComponents::nonopt: Options expected (instead of 5) beyond position 2 in WeaklyConnectedComponents[x, 2, 3, 4, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "FindShortestTour[x, 2, 3, 4, 5]",
+      "FindShortestTour[x, 2, 3, 4, 5]",
+      &[
+        "FindShortestTour::nonopt: Options expected (instead of 5) beyond position 3 in FindShortestTour[x, 2, 3, 4, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "FindShortestTour[1, 2]",
+      "FindShortestTour[1, 2]",
+      &[
+        "FindShortestTour::argt: FindShortestTour called with 2 arguments; 1 or 3 arguments are expected.",
+      ],
+    );
+    check("Subgraph[1, 2, 3, 4, 5]", "Subgraph[1, 2, 3, 4, 5]", &[]);
+    check(
+      "Subgraph[1, 2]",
+      "Subgraph[1, 2]",
+      &[
+        "Subgraph::graph: A graph object is expected at position 1 in Subgraph[1, 2].",
+      ],
+    );
+    check(
+      "VertexReplace[f[x], 2, 3, 4, 5]",
+      "VertexReplace[f[x], 2, 3, 4, 5]",
+      &[],
+    );
+    check(
+      "VertexReplace[1, 2]",
+      "VertexReplace[1, 2]",
+      &[
+        "VertexReplace::graph: A graph object is expected at position 1 in VertexReplace[1, 2].",
+      ],
+    );
+    check(
+      "GraphEmbedding[]",
+      "$Failed",
+      &[
+        "GraphEmbedding::argb: GraphEmbedding called with 0 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "GraphEmbedding[1, 2, 3, 4, 5, 6]",
+      "$Failed",
+      &[
+        "GraphEmbedding::argb: GraphEmbedding called with 6 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "ReverseGraph[1, 2, 3, 4]",
+      "ReverseGraph[1, 2, 3, 4]",
+      &[
+        "ReverseGraph::graph: A graph object is expected at position 1 in ReverseGraph[1, 2, 3, 4].",
+      ],
+    );
+    check("ReverseGraph[x, 2, 3, 4]", "ReverseGraph[x, 2, 3, 4]", &[]);
+    check(
+      "MeanNeighborDegree[1]",
+      "MeanNeighborDegree[1]",
+      &[
+        "MeanNeighborDegree::graph: A graph object is expected at position 1 in MeanNeighborDegree[1].",
+      ],
+    );
+    check(
+      "MeanNeighborDegree[{1, 2}]",
+      "MeanNeighborDegree[{1, 2}]",
+      &[
+        "MeanNeighborDegree::graph: A graph object is expected at position 1 in MeanNeighborDegree[{1, 2}].",
+      ],
+    );
+    check("MeanNeighborDegree[x]", "MeanNeighborDegree[x]", &[]);
+  }
+
+  #[test]
+  fn string_join_message_names_a_single_argument_call() {
+    check(
+      "StringJoin[0]",
+      "StringJoin[0]",
+      &["StringJoin::string: String expected at position 1 in StringJoin[0]."],
+    );
+    check(
+      "StringJoin[x]",
+      "StringJoin[x]",
+      &["StringJoin::string: String expected at position 1 in StringJoin[x]."],
+    );
+    check(
+      "StringJoin[x, 1]",
+      "StringJoin[x, 1]",
+      &[
+        "StringJoin::string: String expected at position 1 in x<>1.",
+        "StringJoin::string: String expected at position 2 in x<>1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn play_holds_its_arguments() {
+    check("Attributes[Play]", "{HoldAll, Protected}", &[]);
+    check(
+      "Play[x, 1.5, KendallTau[]]",
+      "Play[x, 1.5, KendallTau[]]",
+      &[
+        "Play::nonopt: Options expected (instead of KendallTau[]) beyond position 2 in Play[x, 1.5, KendallTau[]]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
 }

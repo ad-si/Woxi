@@ -2553,6 +2553,7 @@ fn evaluate_function_call_ast_inner(
   // a symbol there waits silently.
   if GRAPH_BEFORE_COUNT.contains(&name) {
     if matches!(args.first(), Some(Expr::Identifier(n) | Expr::Constant(n)) if n != "I")
+      && !SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name)
     {
       return Ok(unevaluated(name, args));
     }
@@ -14352,7 +14353,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       ]));
       return Ok(unevaluated_call);
     }
-    return Ok(call("Sound", vec![unevaluated("Play", args)]));
+    // Play holds its arguments; the sound samples their values.
+    let evaluated = args
+      .iter()
+      .map(crate::evaluator::evaluate_expr_to_expr)
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(call("Sound", vec![unevaluated("Play", &evaluated)]));
   }
 
   // ListPlay[{a1, a2, …}, opts…] plays a list of amplitude levels as a sound.
@@ -18973,9 +18979,19 @@ const EDGE_LIST_AS_GRAPH: &[&str] = &[
 
 /// Graph functions that check their graph before their argument count.
 const GRAPH_BEFORE_COUNT: &[&str] = &[
+  "ConnectedGraphComponents",
+  "DirectedGraph",
   "EdgeConnectivity",
   "EdgeContract",
+  "FindGraphIsomorphism",
+  "GraphDensity",
+  "GraphHub",
+  "GraphPower",
   "MeanClusteringCoefficient",
+  "MeanGraphDistance",
+  "PageRankCentrality",
+  "ReverseGraph",
+  "UndirectedGraph",
   "VertexConnectivity",
   "VertexContract",
 ];
@@ -19024,6 +19040,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "GraphDistanceMatrix",
   "GraphEmbedding",
   "GraphDifference",
+  "GraphDensity",
   "GraphHub",
   "GraphIntersection",
   "GraphAssortativity",
@@ -19041,16 +19058,21 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "LocalClusteringCoefficient",
   "MeanClusteringCoefficient",
   "MeanDegreeConnectivity",
+  "MeanGraphDistance",
+  "MeanNeighborDegree",
   "PageRankCentrality",
   "RadialityCentrality",
   "TopologicalSort",
   "TransitiveClosureGraph",
   "TuttePolynomial",
   "GraphUnion",
+  "ReverseGraph",
+  "UndirectedGraph",
   "VertexAdd",
   "VertexConnectivity",
   "VertexContract",
   "VertexCount",
+  "DirectedGraph",
   "VertexDegree",
   "VertexDelete",
   "VertexEccentricity",
@@ -19088,20 +19110,41 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
     && !(name == "FindMinimumCostFlow"
       && matches!(first, Expr::List(rows)
         if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
-    // FindShortestTour also takes a list of points.
-    && !(name == "FindShortestTour" && matches!(first, Expr::List(_)))
+    // FindShortestTour also takes a list of points, and checks its count
+    // first.
+    && !(name == "FindShortestTour"
+      && (matches!(first, Expr::List(_))
+        || !matches!(
+          args.iter().take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })).count(),
+          1 | 3
+        )))
+    // The converters also take an adjacency matrix; their lists are
+    // checked where they are read.
+    && !(matches!(name, "DirectedGraph" | "UndirectedGraph")
+      && matches!(first, Expr::List(_)))
+    // Subgraph[g, vs, opts] and VertexReplace[g, rules, opts]: surplus
+    // arguments that are no options leave the call alone.
+    && !(matches!(name, "Subgraph" | "VertexReplace")
+      && args.len() > 2
+      && !args[2..].iter().all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })))
     // `I` is a complex number and the infinities are DirectedInfinity
     // expressions, not symbols.
     && (!matches!(first, Expr::Identifier(n) | Expr::Constant(n)
           if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
       || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
   {
+    // GraphPower[g] is GraphPower[g, 1].
+    let shown = if name == "GraphPower" && args.len() == 1 {
+      unevaluated(name, &[first.clone(), Expr::Integer(1)])
+    } else {
+      unevaluated(name, args)
+    };
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::graph: A graph object is expected at position 1 in "),
-      &unevaluated(name, args),
+      &shown,
       ".",
     ));
-    return Some(unevaluated(name, args));
+    return Some(shown);
   }
   None
 }

@@ -1643,9 +1643,9 @@ pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let Some(dwd) = Dwd::from_expr(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invdwd: "),
+      &format!("{fname}::dwd: The first argument "),
       &args[0],
-      " is not a valid DiscreteWaveletData object.",
+      " to WaveletBestBasis should be a DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };

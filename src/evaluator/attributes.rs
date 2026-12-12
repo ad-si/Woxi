@@ -812,7 +812,9 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
     | "FindArgMin" | "FindArgMax"
     // MaxMemoryUsed[expr] measures the evaluation of its held argument.
-    | "MaxMemoryUsed" => A::HoldAll | A::Protected,
+    | "MaxMemoryUsed"
+    // Play samples its held expression over the held range.
+    | "Play" => A::HoldAll | A::Protected,
 
     // HoldAllComplete
     // Assert is the odd one out: wolframscript reports HoldAllComplete and

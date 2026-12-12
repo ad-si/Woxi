@@ -1336,7 +1336,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SokalSneathDissimilarity" => Some((2, 2)),
     "SocketConnect" => Some((1, 2)),
     "SocketListener" => Some((1, 1)),
-    "SocketOpen" => Some((1, 2)),
     "SocketReadMessage" => Some((1, usize::MAX)),
     "SocketReadyQ" => Some((1, 2)),
     "Sockets" => Some((0, 2)),
@@ -1668,6 +1667,13 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ClockGauge" => Some((1, 2)),
     "CommunityGraphPlot" => Some((1, 2)),
     "SelectionMove" => Some((3, 4)),
+    "MusicPlot" => Some((1, 1)),
+    "WebAudioSearch" => Some((1, 3)),
+    "FindGraphIsomorphism" => Some((2, 3)),
+    "PolynomialReduce" => Some((2, usize::MAX)),
+    "FilePrint" => Some((1, 2)),
+    "GeoNearest" => Some((2, 3)),
+    "NotebookGet" => Some((0, 1)),
     "PossibleZeroQ" => Some((1, 1)),
     "ToColor" => Some((2, 2)),
     "MeshRegion" => Some((1, 2)),
@@ -2397,6 +2403,10 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "ConnectedComponents",
+  "GlobalClusteringCoefficient",
+  "LocalClusteringCoefficient",
+  "WeaklyConnectedComponents",
   "PossibleZeroQ",
   "BarabasiAlbertGraphDistribution",
   "BetweennessCentrality",
@@ -2496,6 +2506,7 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "NotebookGet",
   "ArrayPlot",
   "AdjacencyGraph",
   "RegionBounds",
@@ -2891,6 +2902,10 @@ pub(crate) fn check_arg_count_with_message(
     "Lookup" => (2, max),
     "MapThread" => (2, max),
     "KeyMemberQ" | "KeyFreeQ" => (2, max),
+    // MapAt[f, pos] is the operator form; the message counts three.
+    "MapAt" => (3, 3),
+    // DirectedGraph takes any number of arguments, yet names two.
+    "DirectedGraph" => (1, 2),
     "ReplaceRepeated" => (2, 2),
     _ => (min, max),
   };
@@ -3012,7 +3027,7 @@ pub(crate) fn check_arg_count_with_message(
     format!(
       "{name}::{tag}: {name} called with {n} {arg_word}; {min} or more arguments are expected."
     )
-  } else if max - min == 1 {
+  } else if max - min == 1 && !matches!(name, "GeoNearest") {
     // wolframscript uses the *u tag variants when called with one argument
     // (ShearingTransform keeps argt, in the plural).
     let (tag, arg_word) = if PLURAL_ONE.contains(&name) {
@@ -3046,6 +3061,10 @@ pub(crate) fn check_arg_count_with_message(
 
   crate::emit_message(&msg);
 
+  // GraphEmbedding fails outright.
+  if name == "GraphEmbedding" {
+    return Some(Ok(Expr::Identifier("$Failed".to_string())));
+  }
   Some(Ok(unevaluated(name, args)))
 }
 
@@ -4116,6 +4135,47 @@ pub fn check_argument_kind(
         && !matches!(&args[2], Expr::Identifier(s) if s == "Infinity"))
       .then(|| args[2].clone())
     }
+    // A lone non-list cannot pair with anything.
+    "KendallTau" if args.len() == 1 => {
+      (!matches!(&args[0], Expr::List(_))).then(|| args[0].clone())
+    }
+    "TriangulateMesh" if !args.is_empty() => matches!(
+      &args[0],
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+        | Expr::String(_)
+        | Expr::List(_)
+    )
+    .then(|| args[0].clone()),
+    // Inactivate[expr, patt] inactivates the heads patt matches: a symbol
+    // or a pattern for one.
+    "Inactivate" if args.len() == 2 => {
+      let ok = match &args[1] {
+        Expr::Identifier(_) | Expr::Constant(_) | Expr::Pattern { .. } => true,
+        // An option (`Heads -> True`).
+        Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+        Expr::FunctionCall { name, .. } => matches!(
+          name.as_str(),
+          "Alternatives"
+            | "Except"
+            | "Pattern"
+            | "Blank"
+            | "BlankSequence"
+            | "BlankNullSequence"
+            | "PatternTest"
+            | "Condition"
+            | "HoldPattern"
+            | "Verbatim"
+            | "Optional"
+            | "Repeated"
+            | "RepeatedNull"
+        ),
+        _ => false,
+      };
+      (!ok).then(|| args[1].clone())
+    }
     "CoordinateBounds" | "CoordinateBoundingBox" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(_))
@@ -4863,6 +4923,25 @@ pub fn check_argument_kind(
           .to_string(),
       ),
       MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "KendallTau" => vec![MessagePiece::Text(
+      "KendallTau::rctneqln: The arguments to KendallTau are not a pair of \
+       vectors or matrices of equal length."
+        .to_string(),
+    )],
+    "TriangulateMesh" => vec![
+      MessagePiece::Text("TriangulateMesh::reg: ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(" is not a correctly specified region.".to_string()),
+    ],
+    "Inactivate" => vec![
+      MessagePiece::Text(
+        "Inactivate::sympatt: Symbol or symbol pattern expected at position \
+         2 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],
     "WheelGraph" => vec![
