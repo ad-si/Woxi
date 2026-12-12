@@ -22753,6 +22753,38 @@ mod plot3d {
       assert!(svg.contains(">x</text>"), "{svg}");
     }
 
+    /// Regression: a `Graphics` (as `Show[plot, …]` makes) set the inline
+    /// box code of a string `FrameLabel` in StandardForm, so its one-letter
+    /// symbols stayed upright. The graphic's `FormatType` is
+    /// `TraditionalForm`, as a plot's is: the `N` of `N_R` is italic while
+    /// the plain text around it stays upright, for both a bare `Graphics`
+    /// and a `Show` of a `Plot`.
+    #[test]
+    fn graphics_frame_label_box_code_is_traditional_form() {
+      let label = "\"\\!\\(\\*SubscriptBox[\\(N\\), \\(R\\)]\\) or \\!\\(\\*SubscriptBox[\\(N\\), \\(E\\)]\\)\"";
+      for code in [
+        format!(
+          "Graphics[Line[{{{{0, 0}}, {{1, 1}}}}], Frame -> True, \
+           FrameLabel -> {{\"t\", {label}}}]"
+        ),
+        format!(
+          "Show[Plot[x, {{x, 0, 1}}, Frame -> True, \
+           FrameLabel -> {{\"t\", {label}}}], Graphics[Point[{{0, 0}}]]]"
+        ),
+      ] {
+        let svg = export_svg(&code);
+        assert_eq!(
+          svg
+            .matches("<tspan font-style=\"italic\">N</tspan>")
+            .count(),
+          2,
+          "{code}: {svg}"
+        );
+        assert!(svg.contains(" or "), "{svg}");
+        assert!(svg.contains(">t</text>"), "{svg}");
+      }
+    }
+
     /// Regression: a `Spacer[n]` inside a styled `FrameLabel` row kept its
     /// width in points while the plot draws at `RESOLUTION_SCALE` units per
     /// point (its `Style` font size was scaled, the gap was not), so the
