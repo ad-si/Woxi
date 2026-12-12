@@ -783,7 +783,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "PreemptProtect" => A::HoldAllComplete | A::Protected,
 
     // HoldAllComplete + Protected + ReadProtected
-    "InterpretationBox" => {
+    "InterpretationBox" | "ParametricFunction" => {
       A::HoldAllComplete | A::Protected | A::ReadProtected
     }
 
@@ -1115,7 +1115,6 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "Cuboid"
     | "Raster"
     | "InterpolatingFunction"
-    | "ParametricFunction"
     | "BezierFunction"
     | "BSplineFunction"
     | "WignerD" | "PfaffianDet"

@@ -411,7 +411,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "RiemannSiegelTheta" => Some((1, 1)),
     "DirectedInfinity" => Some((0, 1)),
     "DirectoryName" => Some((1, 2)),
-    "NotebookDirectory" => Some((0, 0)),
+    "NotebookDirectory" => Some((0, 1)),
     "ParentDirectory" => Some((0, 2)),
     "DiscreteAsymptotic" => Some((2, 2)),
     "DiscreteHilbertTransform" => Some((1, 1)),
@@ -1074,7 +1074,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Outer" => Some((1, usize::MAX)),
     "PadLeft" => Some((1, 4)),
     "PadRight" => Some((1, 4)),
-    "ParallelCases" => Some((1, 4)),
+    "ParallelCases" => Some((1, usize::MAX)),
     "ParallelSelect" => Some((1, 3)),
     "PalindromeQ" => Some((1, 1)),
     "ParabolicCylinderD" => Some((2, 2)),
@@ -1569,7 +1569,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "TensorProduct" => Some((1, usize::MAX)),
     "TensorContract" => Some((2, 2)),
     "TensorRank" => Some((1, 1)),
-    "Tetrahedron" => Some((0, 2)),
     "Convert`TeX`ExpressionToTeX" => Some((1, 1)),
     "TextCases" => Some((2, 3)),
     "TextSentences" => Some((1, 2)),
@@ -1689,7 +1688,10 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Play" => Some((2, 2)),
     "FindFile" => Some((1, 2)),
     "TorusGraph" => Some((1, 1)),
-    "AddTo" | "SubtractFrom" | "TimesBy" | "DivideBy" => Some((2, 2)),
+    "AddTo" | "SubtractFrom" | "TimesBy" | "DivideBy" | "AssociateTo" => {
+      Some((2, 2))
+    }
+    "Increment" | "Decrement" | "PreIncrement" | "PreDecrement" => Some((1, 1)),
     "Unset" => Some((1, 1)),
     "RunThrough" => Some((2, 2)),
     "WordCounts" => Some((1, 2)),
@@ -2177,6 +2179,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "RSolve" => Some((3, usize::MAX)),
     "RSolveValue" => Some((3, usize::MAX)),
     "RandomGraph" => Some((1, 2)),
+    "ColorSeparate" => Some((1, 2)),
     "RandomPoint" => Some((1, 3)),
     "RandomPrime" => Some((1, 2)),
     "Rasterize" => Some((1, 2)),
@@ -2511,6 +2514,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "NotebookClose",
+  "PlanarGraph",
   "NotebookGet",
   "ArrayPlot",
   "AdjacencyGraph",
@@ -2648,7 +2652,9 @@ fn is_option_arg(e: &Expr) -> bool {
 fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   match name {
     "Area" => Some(&[1, 3, 4]),
-    "EdgeConnectivity" | "VertexConnectivity" => Some(&[1, 3]),
+    "EdgeConnectivity" | "VertexConnectivity" | "FindHamiltonianPath" => {
+      Some(&[1, 3])
+    }
     "Volume" => Some(&[1, 4, 5]),
     "BellY" => Some(&[1, 3]),
     "InverseGammaDistribution" | "GompertzMakehamDistribution" => Some(&[2, 4]),
@@ -2834,7 +2840,11 @@ pub(crate) fn check_arg_count_with_message(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
-  if let Some(counts) = discrete_arg_counts(name) {
+  // FindHamiltonianPath names its forms only for two arguments: none is
+  // `argb` and a fourth a malformed option.
+  if let Some(counts) = discrete_arg_counts(name)
+    .filter(|_| name != "FindHamiltonianPath" || args.len() == 2)
+  {
     // Trailing options (`AccuracyGoal -> 8`, …) are not arguments; an
     // empty list is (`BellY[0, 0, {}]`).
     let n = args.len()
@@ -2932,6 +2942,8 @@ pub(crate) fn check_arg_count_with_message(
     // StableDistribution names only its five-parameter form.
     "StableDistribution" => (5, 5),
     "ReplaceRepeated" => (2, 2),
+    // ParallelCases hands any other count to Cases.
+    "ParallelCases" => (2, 3),
     _ => (min, max),
   };
 
@@ -3052,7 +3064,7 @@ pub(crate) fn check_arg_count_with_message(
     format!(
       "{name}::{tag}: {name} called with {n} {arg_word}; {min} or more arguments are expected."
     )
-  } else if max - min == 1 && !matches!(name, "GeoNearest") {
+  } else if max - min == 1 && !matches!(name, "GeoNearest" | "ParallelCases") {
     // wolframscript uses the *u tag variants when called with one argument
     // (ShearingTransform keeps argt, in the plural).
     let (tag, arg_word) = if PLURAL_ONE.contains(&name) {
@@ -3089,8 +3101,8 @@ pub(crate) fn check_arg_count_with_message(
 
   crate::emit_message(&msg);
 
-  // GraphEmbedding fails outright.
-  if name == "GraphEmbedding" {
+  // GraphEmbedding and ParallelCases fail outright.
+  if matches!(name, "GraphEmbedding" | "ParallelCases") {
     return Some(Ok(Expr::Identifier("$Failed".to_string())));
   }
   Some(Ok(unevaluated(name, args)))
@@ -3399,7 +3411,7 @@ fn list_function_under_compound_head(
 
 /// The definition queries (`DownValues`, `UpValues`, …) of something that
 /// is neither a symbol nor a symbol's name report `::sym` and stay
-/// unevaluated.
+/// unevaluated; without an argument they give `{}`.
 pub fn check_symbol_argument(
   name: &str,
   args: &[Expr],
@@ -3414,12 +3426,17 @@ pub fn check_symbol_argument(
       | "DefaultValues"
       | "FormatValues"
       | "Messages"
-  ) || args.is_empty()
-    || matches!(
-      &args[0],
-      Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
-    )
-  {
+  ) {
+    return None;
+  }
+  // With nothing to query there are no definitions: `DownValues[]` is `{}`.
+  if args.is_empty() {
+    return Some(Ok(Expr::List(vec![].into())));
+  }
+  if matches!(
+    &args[0],
+    Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+  ) {
     return None;
   }
   crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -4188,8 +4205,9 @@ pub fn check_argument_kind(
     }
     // A graph distribution or a vertex and edge count.
     "RandomGraph" if !args.is_empty() => {
-      (!matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. }))
-        .then(|| args[0].clone())
+      (!matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. })
+        || crate::functions::predicate_ast::is_atomic_number(&args[0]))
+      .then(|| args[0].clone())
     }
     "BitLength" if args.len() == 1 => {
       matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))

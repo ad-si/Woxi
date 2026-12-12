@@ -19038,6 +19038,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "EdgeRules",
   "EdgeTags",
   "EigenvectorCentrality",
+  "FindClique",
   "FindCycle",
   "FindGraphCommunities",
   "FindHamiltonianCycle",

@@ -10406,4 +10406,366 @@ mod fuzz_hard_errors {
     check("HeavisidePi[I, x]", "HeavisidePi[I, x]", &[]);
     check("HeavisideLambda[I, x]", "HeavisideLambda[I, x]", &[]);
   }
+
+  #[test]
+  fn random_graph_reports_numbers() {
+    check(
+      "RandomGraph[1 + I]",
+      "RandomGraph[1 + I]",
+      &[
+        "RandomGraph::dist: A graph distribution is expected at position 1 in RandomGraph[1 + I].",
+      ],
+    );
+    check(
+      "RandomGraph[1/2]",
+      "RandomGraph[1/2]",
+      &[
+        "                                                                                 1\nRandomGraph::dist: A graph distribution is expected at position 1 in RandomGraph[-].\n                                                                                 2",
+      ],
+    );
+  }
+
+  #[test]
+  fn notebook_directory_takes_an_optional_notebook() {
+    check(
+      "NotebookDirectory[1, 2]",
+      "NotebookDirectory[1, 2]",
+      &[
+        "NotebookDirectory::argt: NotebookDirectory called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn planar_graph_checks_count_before_options() {
+    check(
+      "PlanarGraph[x + y, E, 1, 2]",
+      "PlanarGraph[x + y, E, 1, 2]",
+      &[
+        "PlanarGraph::argt: PlanarGraph called with 4 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn associate_to_argument_count() {
+    check(
+      "AssociateTo[]",
+      "AssociateTo[]",
+      &[
+        "AssociateTo::argrx: AssociateTo called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "AssociateTo[a]",
+      "AssociateTo[a]",
+      &[
+        "AssociateTo::argr: AssociateTo called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "AssociateTo[a, b, c]",
+      "AssociateTo[a, b, c]",
+      &[
+        "AssociateTo::argrx: AssociateTo called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn increment_family_argument_count() {
+    check(
+      "Increment[1, 2]",
+      "Increment[1, 2]",
+      &[
+        "Increment::argx: Increment called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "Decrement[1, 2, 3]",
+      "Decrement[1, 2, 3]",
+      &[
+        "Decrement::argx: Decrement called with 3 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "PreIncrement[1, 2]",
+      "PreIncrement[1, 2]",
+      &[
+        "PreIncrement::argx: PreIncrement called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "Increment[]",
+      "Increment[]",
+      &[
+        "Increment::argx: Increment called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn color_separate_reports_non_images() {
+    check(
+      "ColorSeparate[-Sqrt[2], Red]",
+      "ColorSeparate[-Sqrt[2], RGBColor[1, 0, 0]]",
+      &[
+        "ColorSeparate::imginv: Expecting an image or graphics instead of -Sqrt[2].",
+      ],
+    );
+    check(
+      "ColorSeparate[x, \"HSB\"]",
+      "ColorSeparate[x, HSB]",
+      &["ColorSeparate::imginv: Expecting an image or graphics instead of x."],
+    );
+    check(
+      "ColorSeparate[x, y, z]",
+      "ColorSeparate[x, y, z]",
+      &[
+        "ColorSeparate::argt: ColorSeparate called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_hamiltonian_path_argument_count() {
+    check(
+      "FindHamiltonianPath[3, f]",
+      "FindHamiltonianPath[3, f]",
+      &[
+        "FindHamiltonianPath::argt: FindHamiltonianPath called with 2 arguments; 1 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "FindHamiltonianPath[]",
+      "FindHamiltonianPath[]",
+      &[
+        "FindHamiltonianPath::argb: FindHamiltonianPath called with 0 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "FindHamiltonianPath[1, 2, 3, 4]",
+      "FindHamiltonianPath[1, 2, 3, 4]",
+      &[
+        "FindHamiltonianPath::nonopt: Options expected (instead of 4) beyond position 3 in FindHamiltonianPath[1, 2, 3, 4]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn definition_queries_without_argument() {
+    check("DownValues[]", "{}", &[]);
+    check("OwnValues[]", "{}", &[]);
+    check("Messages[]", "{}", &[]);
+  }
+
+  #[test]
+  fn wavelet_data_argument_messages() {
+    check(
+      "InverseWaveletTransform[x]",
+      "InverseWaveletTransform[x]",
+      &[
+        "InverseWaveletTransform::dwd: The first argument x to InverseWaveletTransform should be a DiscreteWaveletData object.",
+      ],
+    );
+    check(
+      "WaveletThreshold[x, y]",
+      "WaveletThreshold[x, y]",
+      &["WaveletThreshold::invdwd: Invalid discrete wavelet data object."],
+    );
+    check(
+      "WaveletMapIndexed[f, {1}]",
+      "WaveletMapIndexed[f, {1}]",
+      &[
+        "WaveletMapIndexed::wd: Second argument {1} to WaveletMapIndexed should be a DiscreteWaveletData or ContinuousWaveletData object.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_clique_reports_non_graphs() {
+    check(
+      "FindClique[1]",
+      "FindClique[1]",
+      &[
+        "FindClique::graph: A graph object is expected at position 1 in FindClique[1].",
+      ],
+    );
+    check(
+      "FindClique[{1, 2}]",
+      "FindClique[{1, 2}]",
+      &[
+        "FindClique::graph: A graph object is expected at position 1 in FindClique[{1, 2}].",
+      ],
+    );
+    check("FindClique[x]", "FindClique[x]", &[]);
+  }
+
+  #[test]
+  fn counts_by_reports_non_lists() {
+    check(
+      "CountsBy[\"abc\", f]",
+      "CountsBy[abc, f]",
+      &["CountsBy::list: List expected at position 1 in abc."],
+    );
+    check(
+      "CountsBy[x, f]",
+      "CountsBy[x, f]",
+      &["CountsBy::list: List expected at position 1 in x."],
+    );
+    check(
+      "CountsBy[<|a -> 1, b -> 2|>, f]",
+      "CountsBy[<|a -> 1, b -> 2|>, f]",
+      &["CountsBy::list: List expected at position 1 in <|a -> 1, b -> 2|>."],
+    );
+  }
+
+  #[test]
+  fn successive_differences_and_ratios_messages() {
+    check(
+      "Ratios[x -> 1, 2]",
+      "Ratios[x -> 1, 2]",
+      &[
+        "Ratios::listrp: List, SparseArray object or structured array expected at position 1 in Ratios[x -> 1, 2].",
+      ],
+    );
+    check(
+      "Ratios[{1, 2}, 1.5]",
+      "Ratios[{1, 2}, 1.5]",
+      &[
+        "Ratios::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Ratios[{1, 2}, 1.5].",
+      ],
+    );
+    check(
+      "Ratios[{1, 2, 4}, {}]",
+      "Ratios[{1, 2, 4}, {}]",
+      &[
+        "Ratios::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Ratios[{1, 2, 4}, {}].",
+      ],
+    );
+    check(
+      "Ratios[{1, 2, 4}, {1, 1}]",
+      "Ratios[{1, 2, 4}, {1, 1}]",
+      &[
+        "Ratios::depth: Requested ratios {1, 1} exceeds the array depth, 1, of the input.",
+      ],
+    );
+    check(
+      "Ratios[{1, 2, 4}, 1, x]",
+      "Ratios[{1, 2, 4}, 1, x]",
+      &[
+        "Ratios::ilsm: List of machine-sized integers expected at position 3 in Ratios[{1, 2, 4}, 1, x].",
+      ],
+    );
+    check(
+      "Differences[x -> 1]",
+      "Differences[x -> 1]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[x -> 1].",
+      ],
+    );
+    check(
+      "Differences[{1, 2}, -1]",
+      "Differences[{1, 2}, -1]",
+      &[
+        "Differences::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Differences[{1, 2}, -1].",
+      ],
+    );
+    check(
+      "Differences[{1, 2}, {-1}]",
+      "Differences[{1, 2}, {-1}]",
+      &[
+        "Differences::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of Differences[{1, 2}, {-1}].",
+      ],
+    );
+    check(
+      "Differences[{1, 2, 4}, 1, 1.5]",
+      "Differences[{1, 2, 4}, 1, 1.5]",
+      &[
+        "Differences::ilsm: List of machine-sized integers expected at position 3 in Differences[{1, 2, 4}, 1, 1.5].",
+      ],
+    );
+  }
+
+  #[test]
+  fn successive_differences_and_ratios_specs() {
+    check(
+      "Ratios[{{1, 2, 4}, {3, 9, 27}}, {1, 1}]",
+      "{{3/2, 3/2}}",
+      &[],
+    );
+    check(
+      "Ratios[{{1, 2, 4}, {3, 9, 27}}, {0, 1}]",
+      "{{2, 2}, {3, 3}}",
+      &[],
+    );
+    check("Ratios[{1, 2, 4}, {1}]", "{2, 2}", &[]);
+    check("Ratios[{1, 2, 4}, 1, 0]", "{1, 1, 1}", &[]);
+    check("Ratios[{1, 2, 4, 8}, 1, -1]", "{1/2, 1/2, 1/2}", &[]);
+    check("Differences[{1, 2, 4}, 1, 0]", "{0, 0, 0}", &[]);
+    check("Differences[{1, 2, 4, 8}, 1, -1]", "{-1, -2, -4}", &[]);
+    check(
+      "Differences[{{1, 2, 4}, {3, 9, 27}}, {1, 1}, 1]",
+      "{{5, 16}}",
+      &[],
+    );
+    check("Differences[{1, 2, 4}, 1, {1}]", "{1, 2}", &[]);
+  }
+
+  #[test]
+  fn coefficient_rules_checks_variables() {
+    check(
+      "CoefficientRules[\"a\"]",
+      "CoefficientRules[a]",
+      &["General::ivar: a is not a valid variable."],
+    );
+    check(
+      "CoefficientRules[x^2, {x, \"a\"}]",
+      "CoefficientRules[x^2, {x, a}]",
+      &["General::ivar: a is not a valid variable."],
+    );
+    check(
+      "CoefficientRules[x^2, 1]",
+      "CoefficientRules[x^2, 1]",
+      &["General::ivar: 1 is not a valid variable."],
+    );
+    check("CoefficientRules[x^2, {}]", "{{2} -> 1}", &[]);
+    check(
+      "CoefficientRules[x + 1, \"a\"]",
+      "CoefficientRules[1 + x, a]",
+      &["CoefficientRules::mnmord1: a is not a valid monomial order."],
+    );
+  }
+
+  #[test]
+  fn parallel_cases_argument_count() {
+    check(
+      "ParallelCases[]",
+      "$Failed",
+      &[
+        "ParallelCases::argb: ParallelCases called with 0 arguments; between 2 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "ParallelCases[1, 2, 3, 4]",
+      "{}",
+      &[
+        "ParallelCases::nopar1: Cases[1, 2, 3, 4] cannot be parallelized; proceeding with sequential evaluation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn tetrahedron_takes_any_arguments() {
+    check("Tetrahedron[1, 2, 3]", "Tetrahedron[1, 2, 3]", &[]);
+  }
+
+  #[test]
+  fn parametric_function_holds_all_complete() {
+    check(
+      "Attributes[ParametricFunction]",
+      "{HoldAllComplete, Protected, ReadProtected}",
+      &[],
+    );
+  }
 }

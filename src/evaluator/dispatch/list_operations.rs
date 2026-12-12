@@ -52,6 +52,77 @@ fn listrp_invalid_atom(e: &Expr) -> bool {
   }
 }
 
+/// `Differences` and `Ratios`: a concrete non-list value (a number,
+/// string, association, boolean, rule, or NumericQ atom such as `Sin[2]`)
+/// reports `::listrp`; bare symbols and unknown heads stay unevaluated, as
+/// they may still become lists. The order spec is `n` or `{n1, n2, …}`, the
+/// step `s` or `{s1, s2, …}`.
+fn successive_call(
+  op: list_helpers_ast::Successive,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let name = op.name();
+  let report = |text: String| {
+    let call = unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &text, &call, ".",
+    ));
+    Ok(call)
+  };
+  if listrp_invalid_atom(&args[0])
+    || matches!(&args[0], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  {
+    return report(format!(
+      "{name}::listrp: List, SparseArray object or structured array \
+       expected at position 1 in "
+    ));
+  }
+  if !matches!(&args[0], Expr::List(_)) {
+    return Ok(unevaluated(name, args));
+  }
+  let order =
+    |e: &Expr| expr_to_i128(e).filter(|n| *n >= 0).map(|n| n as usize);
+  let spec: Option<Vec<usize>> = match args.get(1) {
+    None => Some(vec![1]),
+    Some(Expr::List(items)) if !items.is_empty() => {
+      items.iter().map(order).collect()
+    }
+    Some(Expr::List(_)) => None,
+    Some(n) => order(n).map(|n| vec![n]),
+  };
+  let Some(spec) = spec else {
+    return report(format!(
+      "{name}::ilsmn: Single or list of non-negative machine-sized integers \
+       expected at position 2 of "
+    ));
+  };
+  let step = |e: &Expr| expr_to_i128(e).and_then(|s| i64::try_from(s).ok());
+  let steps: Option<Vec<i64>> = match args.get(2) {
+    None => Some(vec![1]),
+    Some(Expr::List(items)) => items.iter().map(step).collect(),
+    Some(s) => step(s).map(|s| vec![s; spec.len()]),
+  };
+  let Some(steps) = steps else {
+    return report(format!(
+      "{name}::ilsm: List of machine-sized integers expected at position 3 \
+       in "
+    ));
+  };
+  // A spec deeper than the array is `::depth` rather than a recursion into
+  // the scalar elements.
+  let depth = array_depth(&args[0]);
+  if spec.len() > depth {
+    let call = unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::depth: Requested {} ", op.noun()),
+      &args[1],
+      &format!(" exceeds the array depth, {depth}, of the input."),
+    ));
+    return Ok(call);
+  }
+  list_helpers_ast::successive_ast(op, &args[0], &spec, &steps)
+}
+
 fn parse_nest_while_m(expr: &Expr) -> Option<list_helpers_ast::NestWhileM> {
   match expr {
     Expr::Identifier(s) if s == "All" => {
@@ -2771,16 +2842,21 @@ pub fn dispatch_list_operations(
       ));
     }
     // ParallelCases is the serial Cases in Woxi (evaluated sequentially).
-    "Cases" | "ParallelCases" if args.len() >= 2 && args.len() <= 5 => {
+    "Cases" if args.len() >= 2 && args.len() <= 5 => {
+      return Some(list_helpers_ast::cases_unified_ast(args));
+    }
+    "ParallelCases" if args.len() == 2 || args.len() == 3 => {
       return Some(list_helpers_ast::cases_unified_ast(args));
     }
     // A call the serial function itself cannot make sense of has nothing to
     // parallelize: wolframscript reports `::nopar1` and hands the arguments
     // to that serial function, which then stays unevaluated.
-    "ParallelCases" | "ParallelSelect" if args.len() == 1 => {
+    "ParallelCases" | "ParallelSelect"
+      if args.len() == 1 || (name == "ParallelCases" && args.len() > 3) =>
+    {
       let serial = name.trim_start_matches("Parallel");
       emit_nopar1(name, serial, args);
-      return Some(Ok(unevaluated(serial, args)));
+      return Some(evaluate_function_call_ast(serial, args));
     }
     // FirstCase[list, pattern] or FirstCase[list, pattern, default]
     // FirstCase[list, pattern :> rhs] or FirstCase[list, pattern :> rhs, default]
@@ -4672,125 +4748,13 @@ pub fn dispatch_list_operations(
     "FindPeaks" if (1..=5).contains(&args.len()) => {
       return Some(list_helpers_ast::find_peaks_ast(args));
     }
-    // A concrete non-list argument (a number, string, association, boolean,
-    // or any NumericQ atom such as Pi or Sin[2]) can never be differenced:
-    // emit Differences::listrp and stay unevaluated, matching wolframscript.
-    // Bare symbols and unknown function heads are left alone (they may still
-    // acquire a list value), so they fall through to the arms below.
-    "Differences"
-      if (1..=3).contains(&args.len()) && listrp_invalid_atom(&args[0]) =>
-    {
-      let call = unevaluated("Differences", args);
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in ",
-        &call,
-        ".",
-      ));
-      return Some(Ok(call));
-    }
-    "Differences" if args.len() == 1 => {
-      return Some(list_helpers_ast::differences_ast(&args[0]));
-    }
-    "Differences" if args.len() == 2 => {
-      if let Some(n) = expr_to_i128(&args[1]) {
-        return Some(list_helpers_ast::differences_n_ast(&args[0], n as usize));
-      }
-      if let Expr::List(spec_items) = &args[1] {
-        let spec: Option<Vec<usize>> = spec_items
-          .iter()
-          .map(|e| expr_to_i128(e).map(|n| n as usize))
-          .collect();
-        if let Some(spec) = spec {
-          // A multi-level spec deeper than the array emits ::depth, mirroring
-          // wolframscript, rather than recursing into scalar elements.
-          let depth = array_depth(&args[0]);
-          if spec.len() > depth {
-            let call = unevaluated("Differences", args);
-            crate::emit_message(&crate::syntax::format_message_with_expr(
-              "Differences::depth: Requested differences ",
-              &args[1],
-              &format!(" exceeds the array depth, {depth}, of the input."),
-            ));
-            return Some(Ok(call));
-          }
-          return Some(list_helpers_ast::differences_spec_ast(&args[0], &spec));
-        }
-      }
-    }
-    "Differences" if args.len() == 3 => {
-      // Differences[list, n, s] — n-th differences with step s.
-      if let (Some(n), Some(s)) =
-        (expr_to_i128(&args[1]), expr_to_i128(&args[2]))
-        && n >= 0
-        && s >= 1
-      {
-        return Some(list_helpers_ast::differences_step_ast(
-          &args[0], n as usize, s as usize,
-        ));
-      }
-    }
-    // Like Differences, a concrete non-list argument is rejected with
-    // Ratios::listrp; bare symbols / unknown heads fall through.
-    "Ratios"
-      if (1..=2).contains(&args.len()) && listrp_invalid_atom(&args[0]) =>
-    {
-      let call = unevaluated("Ratios", args);
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Ratios::listrp: List, SparseArray object or structured array expected at position 1 in ",
-        &call,
-        ".",
-      ));
-      return Some(Ok(call));
-    }
-    "Ratios" if args.len() == 3 => {
-      // Ratios[list, n, s] — n-th successive ratios with step s.
-      if let (Some(n), Some(s)) =
-        (expr_to_i128(&args[1]), expr_to_i128(&args[2]))
-        && n >= 0
-        && s >= 1
-      {
-        return Some(list_helpers_ast::ratios_step_ast(
-          &args[0], n as usize, s as usize,
-        ));
-      }
-    }
-    "Ratios" if args.len() == 1 || args.len() == 2 => {
-      let n = if args.len() == 2 {
-        match expr_to_i128(&args[1]) {
-          Some(n) if n >= 0 => n as usize,
-          _ => {
-            return Some(Ok(unevaluated("Ratios", args)));
-          }
-        }
+    "Differences" | "Ratios" if (1..=3).contains(&args.len()) => {
+      let op = if name == "Ratios" {
+        list_helpers_ast::Successive::Ratios
       } else {
-        1
+        list_helpers_ast::Successive::Differences
       };
-      if let Expr::List(items) = &args[0] {
-        let mut current = items.clone();
-        for _ in 0..n {
-          if current.len() < 2 {
-            return Some(Ok(Expr::List(vec![].into())));
-          }
-          let mut next = Vec::with_capacity(current.len() - 1);
-          for i in 1..current.len() {
-            // Through the `Divide` head, not `a * b^-1`: a zero denominator
-            // has to report `Divide::infy` / `Divide::indet`, which is what
-            // wolframscript's `Ratios` emits. The `Times`/`Power` route
-            // reports `Power::infy` plus `Infinity::indet` instead.
-            let ratio = match evaluate_function_call_ast(
-              "Divide",
-              &[current[i].clone(), current[i - 1].clone()],
-            ) {
-              Ok(v) => v,
-              Err(e) => return Some(Err(e)),
-            };
-            next.push(ratio);
-          }
-          current = next.into();
-        }
-        return Some(Ok(Expr::List(current)));
-      }
-      return Some(Ok(unevaluated("Ratios", args)));
+      return Some(successive_call(op, args));
     }
     "Scan" if args.len() == 2 => {
       return Some(list_helpers_ast::scan_ast(&args[0], &args[1]));
@@ -7604,6 +7568,14 @@ pub fn dispatch_list_operations(
           .collect();
         return Some(Ok(Expr::Association(pairs)));
       }
+      // Anything else is no list, and the message quotes the argument
+      // alone.
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CountsBy::list: List expected at position 1 in ",
+        &args[0],
+        ".",
+      ));
+      return Some(Ok(unevaluated("CountsBy", args)));
     }
     // FoldPair[f, x, {e1, …}] — like Fold, but f[state, ei] returns a pair
     // {emit, newState}; the result is the *last* emitted value. The 4-argument
