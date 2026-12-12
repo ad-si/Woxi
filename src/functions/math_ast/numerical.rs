@@ -2479,7 +2479,7 @@ fn set_precision_exact(expr: &Expr) -> Expr {
 /// 30 digits, a value inside the machine range comes back as a machine
 /// real; a value outside it stays a big number at machine precision, as
 /// in wolframscript (`N[10^400]` is `1.`15.95*^400`).
-fn n_eval_beyond_machine_range(expr: &Expr) -> Option<Expr> {
+pub(crate) fn n_eval_beyond_machine_range(expr: &Expr) -> Option<Expr> {
   let value = n_eval_arbitrary(expr, 30.0).ok()?;
   match &value {
     Expr::BigFloat(digits, _) => match digits.parse::<f64>() {

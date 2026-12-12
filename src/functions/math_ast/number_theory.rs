@@ -793,7 +793,10 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Factorial[x] = Gamma[x+1] for real numbers
     let result = gamma_fn(*f + 1.0);
     if result.is_infinite() {
-      Ok(id_expr("ComplexInfinity"))
+      Ok(
+        super::gamma::gamma_beyond_machine_range(*f, 1)
+          .unwrap_or_else(|| id_expr("ComplexInfinity")),
+      )
     } else {
       Ok(Expr::Real(result))
     }
