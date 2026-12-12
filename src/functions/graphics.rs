@@ -27029,6 +27029,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // TagBox[boxes, tag, opts...] may carry trailing options such as
       // `Editable -> True` (e.g. from TraditionalForm), so accept 2+ args.
       "TagBox" if args.len() >= 2 => layout_box(&args[0], font_size),
+      // TooltipBox[boxes, label, opts...] — only the content is drawn in
+      // place; the label appears on hover.
+      "TooltipBox" if !args.is_empty() => layout_box(&args[0], font_size),
       // FormBox[boxes, TraditionalForm] — the form marker is display-only.
       "FormBox" if !args.is_empty() => layout_box(&args[0], font_size),
       // InterpretationBox[boxes, expr, opts...] — render the boxes; the
@@ -31624,6 +31627,10 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // TagBox[boxes, tag, opts...] → render boxes, ignore tag and options
       "TagBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
 
+      // TooltipBox[boxes, label, opts...] → render boxes; the label is only
+      // shown on hover
+      "TooltipBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+
       // FormBox[boxes, form] → render boxes, ignore the form marker
       "FormBox" if !args.is_empty() => boxes_to_svg(&args[0]),
 
@@ -34804,7 +34811,7 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
       // A `Cell[content, style, opts…]` inside boxes shows only its
       // content; the style name is not drawn.
       "TagBox" | "FormBox" | "StyleBox" | "InterpretationBox" | "FrameBox"
-      | "Cell" => args
+      | "TooltipBox" | "Cell" => args
         .first()
         .map_or_default(|a| box_expr_to_plain_in(a, spaced)),
       // A grid of boxes (a matrix in `TraditionalForm`) is drawn as lines:
@@ -35192,6 +35199,7 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         estimate_box_display_width(&args[0]) + 2.0
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
+      "TooltipBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {

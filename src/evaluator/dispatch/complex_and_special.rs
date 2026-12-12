@@ -5018,6 +5018,32 @@ fn entity_icon_boxes(expr: &Expr) -> Option<Expr> {
   ))
 }
 
+/// The tagged `TooltipBox` that `Tooltip[content, label]` boxes as.
+fn tooltip_box(content: Expr, label: &Expr) -> Expr {
+  let tooltip = call(
+    "TooltipBox",
+    vec![
+      content,
+      expr_to_box_form(label),
+      rule_expr(
+        id_expr("TooltipStyle"),
+        Expr::String("TextStyling".to_string()),
+      ),
+    ],
+  );
+  let annotation = Expr::Function {
+    body: Box::new(call(
+      "Annotation",
+      vec![
+        Expr::Slot(1),
+        label.clone(),
+        Expr::String("Tooltip".to_string()),
+      ],
+    )),
+  };
+  call("TagBox", vec![tooltip, annotation])
+}
+
 pub fn expr_to_box_form(expr: &Expr) -> Expr {
   // A number format around a `Style` typesets as the style around the
   // formatted number (wolframscript's `StyleBox[InterpretationBox[…]]`).
@@ -5899,6 +5925,15 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
     // opts…].
     Expr::FunctionCall { name, args } if name == "Pane" && !args.is_empty() => {
       pane_box(expr_to_box_form(&args[0]), &args[1..])
+    }
+    // `Tooltip[expr, label]` draws only `expr`; the label shows on hover.
+    // As wolframscript writes it: `ToBoxes[Tooltip[x, y]]` is
+    // `TagBox[TooltipBox["x", "y", TooltipStyle -> "TextStyling"],
+    // Annotation[#1, y, "Tooltip"] & ]`.
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && args.len() == 2 =>
+    {
+      tooltip_box(expr_to_box_form(&args[0]), &args[1])
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.

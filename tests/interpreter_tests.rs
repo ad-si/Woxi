@@ -6679,6 +6679,40 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_tooltip_boxes_as_tagged_tooltip_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
+      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
+      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+    );
+  }
+
+  #[test]
+  fn test_typeset_tooltip_draws_only_its_content() {
+    // Regression: a `Tooltip[n, value]` in a typeset result (e.g. a
+    // Manipulate body listing `Framed[Tooltip[…]]` items) was drawn as the
+    // literal `Tooltip[n, value]` source instead of just `n`.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Text[{Framed[Tooltip[2, 1]], Style[Tooltip[4, 7/4], Gray]}]",
+    )
+    .unwrap();
+    let svg = r
+      .output_svg
+      .or(r.graphics)
+      .expect("the result must be typeset");
+    assert!(!svg.contains("Tooltip"), "{svg}");
+    assert!(svg.contains(">2<"), "{svg}");
+    assert!(svg.contains(">4<"), "{svg}");
+    // The hover label is not drawn in place.
+    assert!(!svg.contains(">7<"), "{svg}");
+  }
+
+  #[test]
   fn test_invisible_traditional_boxes_hide_contents() {
     clear_state();
     assert_eq!(
