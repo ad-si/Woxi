@@ -32537,8 +32537,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         line
           .split_once(&format!(" {key}=\""))
           .and_then(|(_, r)| r.split_once('"'))
-          .map(|(v, _)| v.parse().unwrap())
-          .unwrap_or_else(|| panic!("no {key} in {line}"))
+          .map_or_else(
+            || panic!("no {key} in {line}"),
+            |(v, _)| v.parse().unwrap(),
+          )
       };
       // The block starts inside the 2150 units wide picture …
       assert!(attr("x") >= 0.0, "{line}");
