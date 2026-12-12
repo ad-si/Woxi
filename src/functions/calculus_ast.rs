@@ -3367,10 +3367,15 @@ pub(crate) fn canonical_piecewise(
       call("And", parts)
     };
     if let [v] = vars.as_slice() {
-      eval(&call(
-        "Reduce",
-        vec![conj, Expr::Identifier(v.clone()), id_expr("Reals")],
-      ))
+      // Splitting the line at an inexact bound (`t < 0.2`) is internal
+      // bookkeeping here: wolframscript's `D`/`PiecewiseExpand` of such a
+      // `Piecewise` raises no `Reduce::ratnz`.
+      crate::with_messages_dropped(&["Reduce::ratnz"], || {
+        eval(&call(
+          "Reduce",
+          vec![conj, Expr::Identifier(v.clone()), id_expr("Reals")],
+        ))
+      })
     } else {
       eval(&conj)
     }
