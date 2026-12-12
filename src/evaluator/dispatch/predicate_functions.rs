@@ -2125,11 +2125,12 @@ pub fn dispatch_predicate_functions(
         }
         return Some(Ok(Expr::List(matching.into())));
       }
-      let func_name = match &func_arg {
-        Expr::Identifier(name) => name.clone(),
+      let func_name = if let Expr::Identifier(name) = &func_arg {
+        name.clone()
+      } else {
         // Anything else has no options: `Options[5]` is `{}`, and naming
         // one is `optnf` (`Options[5, x]`).
-        _ => {
+        {
           if let Some(opt) = args.get(1) {
             let opt = match evaluate_expr_to_expr(opt) {
               Ok(v) => v,
