@@ -37676,27 +37676,69 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
     }
     (graphics, options)
   };
+  // Nothing at all to show: `Show[{}]`, `Show[{}, {}]`.
   if graphics.is_empty() {
+    if own_options.is_empty()
+      && !original.is_empty()
+      && original
+        .iter()
+        .all(|a| matches!(a, Expr::List(items) if items.is_empty()))
+    {
+      crate::emit_message("Show::shx: No graphical objects to show.");
+      return Some(unevaluated("Show", original));
+    }
     return None;
   }
   let not_graphics = |e: &Expr| {
-    matches!(
+    (matches!(
       e,
       Expr::Identifier(_)
         | Expr::Integer(_)
         | Expr::Real(_)
         | Expr::BigInteger(_)
+        | Expr::BigFloat(..)
         | Expr::String(_)
-    ) && !matches!(e, Expr::Identifier(s) if s == "Null")
+    ) || crate::functions::predicate_ast::is_numeric_q(e)
+      // (Arithmetic is no graphic either: `Show[-x]`, `Show[a + b]`.)
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "DirectedInfinity" | "Plus" | "Times" | "Power"))
+
+      || matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }))
+      && !matches!(e, Expr::Identifier(s) if s == "Null")
   };
-  if graphics.iter().any(|g| not_graphics(g)) {
-    if let [single] = graphics.as_slice() {
-      let head = match single {
-        Expr::Identifier(_) => "Symbol",
-        Expr::Integer(_) | Expr::BigInteger(_) => "Integer",
-        Expr::Real(_) => "Real",
-        _ => "String",
-      };
+  // A lone argument that is no graphic is named by its head; one inside a
+  // list or among others cannot be combined.
+  let lone = original
+    .iter()
+    .filter(|a| !is_option(a))
+    .collect::<Vec<_>>();
+  let lone_call = match (graphics.as_slice(), lone.as_slice()) {
+    ([single], [written]) if !matches!(written, Expr::List(_)) => Some(*single),
+    _ => None,
+  };
+  // A call is a graphic unless it is one of a function of one's own
+  // (`Show[f[x]]`), of a mathematical function (`Show[Sin[x]]`), or a
+  // primitive that is only part of a graphic (`Show[Circle[]]`) — told
+  // apart only when it is shown alone.
+  let call_not_graphics = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name)
+        || crate::functions::predicate_ast::is_numeric_function(name)
+        || matches!(name.as_str(), "Circle" | "Disk" | "Line" | "Point"
+          | "Polygon" | "Rectangle" | "Arrow" | "Text" | "BezierCurve"
+          | "BSplineCurve" | "Sphere" | "Cuboid" | "Cylinder" | "Cone"
+          | "Tube" | "Ball"))
+  };
+  if graphics.iter().any(|g| not_graphics(g))
+    || lone_call.is_some_and(call_not_graphics)
+  {
+    if let Some(single) = lone_call {
+      let head =
+        crate::functions::predicate_ast::head_ast(std::slice::from_ref(single))
+          .map_or_else(
+            |_| "Symbol".to_string(),
+            |h| crate::syntax::expr_to_string(&h),
+          );
       crate::emit_message(&format!(
         "Show::gtype: {head} is not a type of graphics."
       ));
@@ -37723,7 +37765,15 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
     let Expr::FunctionCall { name, args: gargs } = g else {
       return None;
     };
-    if name != head || gargs.is_empty() || wraps_rendered_graphic(&gargs[0]) {
+    // An empty `Graphics[]` draws nothing: its content is `{}`.
+    if gargs.is_empty() {
+      if name != head {
+        return None;
+      }
+      prims.push(Expr::List(Default::default()));
+      continue;
+    }
+    if name != head || wraps_rendered_graphic(&gargs[0]) {
       return None;
     }
     prims.push(gargs[0].clone());
@@ -39192,7 +39242,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if merged_primitives.is_empty() {
-    return Ok(unevaluated("Show", args));
+    return Ok(unevaluated("Show", original_args));
   }
 
   // A plot kept only as a picture that recorded its data frame (a density
@@ -59037,7 +59087,6 @@ pub fn row_with_framed_to_svg(items: &[Expr]) -> Option<String> {
 
 /// KochCurve[n] - returns a Line representing the Koch curve at level n
 pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  use crate::syntax::{ExprForm, format_expr};
   // Trailing options (`DataRange -> …`) are not supported yet.
   if args.len() > 2 || args[1.min(args.len())..].iter().any(is_option_rule) {
     return Ok(unevaluated("KochCurve", args));
@@ -59085,11 +59134,17 @@ pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return Ok(held);
         }
-        crate::emit_message(&format!(
-          "KochCurve::inv: The argument {} in {} is not a valid parameter.",
-          format_expr(spec, ExprForm::Output),
-          format_expr(&held, ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "KochCurve::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(spec),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&held),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid parameter.".to_string(),
+          ),
+        ]));
         return Ok(held);
       }
     }
@@ -61714,10 +61769,13 @@ pub fn animate_to_manipulate(args: &[Expr]) -> Option<Expr> {
       Some(name) if ANIMATE_OPTIONS.contains(&name) => {
         widget_opts.push(arg.clone());
       }
-      Some(_) => crate::emit_message(&format!(
-        "Animate::unknop: {} is not a recognized option.",
-        crate::syntax::expr_to_string(arg)
-      )),
+      Some(_) => crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("Animate::unknop: ".to_string()),
+        crate::syntax::MessagePiece::Expr(arg),
+        crate::syntax::MessagePiece::Text(
+          " is not a recognized option.".to_string(),
+        ),
+      ])),
       None => specs.push(arg.clone()),
     }
   }

@@ -4936,11 +4936,15 @@ pub fn set_delayed_ast(
       }
       return Ok(null_expr());
     }
-    crate::emit_message(&format!(
-      "SetDelayed::shape: Lists {} and {} are not the same shape.",
-      expr_to_string(lhs),
-      expr_to_string(body)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "SetDelayed::shape: Lists ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(lhs),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(body),
+      crate::syntax::MessagePiece::Text(" are not the same shape.".to_string()),
+    ]));
     return Ok(Expr::Identifier("$Failed".to_string()));
   }
   // `N[target, …] := body` is an NValue of the target's symbol; the body
@@ -6645,16 +6649,20 @@ pub fn tag_set_delayed_ast(
   // deeper — `obj /: Set[f[obj], v_] := …`, where `obj` is an argument of
   // an argument — has nowhere to hang the rule, and nothing is defined.
   if !tag_is_reachable(&tag_name, lhs) {
-    crate::emit_message(&format!(
-      "{}::tagpos: Tag {tag_name} in {} is too deep for an assigned rule \
-       to be found.",
-      if evaluate_rhs {
-        "TagSet"
-      } else {
-        "TagSetDelayed"
-      },
-      expr_to_string(lhs)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{}::tagpos: Tag {tag_name} in ",
+        if evaluate_rhs {
+          "TagSet"
+        } else {
+          "TagSetDelayed"
+        }
+      )),
+      crate::syntax::MessagePiece::Expr(lhs),
+      crate::syntax::MessagePiece::Text(
+        " is too deep for an assigned rule to be found.".to_string(),
+      ),
+    ]));
     return Ok(if evaluate_rhs { body } else { fail_expr() });
   }
 
@@ -7148,21 +7156,25 @@ pub fn upset_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   // Normalize parser-level BinaryOp/UnaryOp into FunctionCall so expressions
   // like `a + b ^= 2` (parsed as Plus[a, b] via BinaryOp) can serve as LHS.
   let normalized_lhs = normalize_lhs_for_upset(lhs);
-  let (lhs_head, lhs_args) = if let Expr::FunctionCall { name, args } =
-    &normalized_lhs
-  {
-    (name.clone(), args.clone())
-  } else {
-    // Atomic LHS (e.g. `a ^= 3`): wolframscript emits UpSet::normal and
-    // leaves the call unevaluated. Match that behavior rather than
-    // aborting with an InterpreterError.
-    crate::emit_message(&format!(
-      "UpSet::normal: Nonatomic expression expected at position 1 in {} ^= {}.",
-      expr_to_string(lhs),
-      expr_to_string(rhs)
-    ));
-    return Ok(call("UpSet", vec![lhs.clone(), rhs.clone()]));
-  };
+  let (lhs_head, lhs_args) =
+    if let Expr::FunctionCall { name, args } = &normalized_lhs {
+      (name.clone(), args.clone())
+    } else {
+      // Atomic LHS (e.g. `a ^= 3`): wolframscript emits UpSet::normal and
+      // leaves the call unevaluated. Match that behavior rather than
+      // aborting with an InterpreterError.
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "UpSet::normal: Nonatomic expression expected at position 1 in "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(lhs),
+        crate::syntax::MessagePiece::Text(" ^= ".to_string()),
+        crate::syntax::MessagePiece::Expr(rhs),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
+      return Ok(call("UpSet", vec![lhs.clone(), rhs.clone()]));
+    };
   let lhs = &normalized_lhs;
 
   // Evaluate the RHS
@@ -7225,12 +7237,16 @@ pub fn upset_delayed_ast(
   {
     (name.clone(), args.clone())
   } else {
-    crate::emit_message(&format!(
-      "UpSetDelayed::normal: Nonatomic expression expected at position 1 \
-       in {} ^:= {}.",
-      expr_to_string(lhs),
-      expr_to_string(rhs)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "UpSetDelayed::normal: Nonatomic expression expected at position 1 in "
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(lhs),
+      crate::syntax::MessagePiece::Text(" ^:= ".to_string()),
+      crate::syntax::MessagePiece::Expr(rhs),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return Ok(call("UpSetDelayed", vec![lhs.clone(), rhs.clone()]));
   };
   let lhs = &normalized_lhs;

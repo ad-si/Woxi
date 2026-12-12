@@ -213,6 +213,12 @@ pub fn dispatch_evaluation_control(
     "NoncentralChiSquareDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("NoncentralChiSquareDistribution", args)));
     }
+    "ExponentialPowerDistribution" if args.len() == 1 => {
+      return Some(Ok(unevaluated(
+        "ExponentialPowerDistribution",
+        &[args[0].clone(), Expr::Integer(0), Expr::Integer(1)],
+      )));
+    }
     "ExponentialPowerDistribution" if args.len() == 3 => {
       return Some(Ok(unevaluated("ExponentialPowerDistribution", args)));
     }

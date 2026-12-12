@@ -31,7 +31,31 @@ pub fn get_arg_count_range(name: &str) -> Option<(usize, usize)> {
   range
 }
 
+/// The default parameters of a wavelet family, as wolframscript fills
+/// them in (`BattleLemarieWavelet[]` is `BattleLemarieWavelet[3, 10]`);
+/// a wavelet takes exactly that many.
+pub fn wavelet_defaults(name: &str) -> Option<Vec<Expr>> {
+  let int = |n: i128| Expr::Integer(n);
+  Some(match name {
+    "HaarWavelet" | "MorletWavelet" => vec![],
+    "CoifletWavelet" | "DaubechiesWavelet" | "DGaussianWavelet" => vec![int(2)],
+    "SymletWavelet" | "PaulWavelet" => vec![int(4)],
+    "MexicanHatWavelet" => vec![int(1)],
+    "GaborWavelet" => vec![int(6)],
+    "ShannonWavelet" => vec![int(10)],
+    "BattleLemarieWavelet" | "MeyerWavelet" => vec![int(3), int(10)],
+    "BiorthogonalSplineWavelet" | "ReverseBiorthogonalSplineWavelet" => {
+      vec![int(4), int(2)]
+    }
+    "CDFWavelet" => vec![Expr::String("9/7".to_string())],
+    _ => return None,
+  })
+}
+
 fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
+  if let Some(defaults) = wavelet_defaults(name) {
+    return Some((defaults.len(), defaults.len()));
+  }
   match name {
     "Abs" => Some((1, 1)),
     "AbortProtect" => Some((1, 1)),
@@ -471,7 +495,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Exp" => Some((1, 1)),
     "Expand" => Some((1, 2)),
     "ExpandAll" => Some((1, 2)),
-    "ExpandDenominator" => Some((1, 1)),
+    "ExpandDenominator" => Some((1, 2)),
     "ExpandFileName" => Some((1, 1)),
     "ExpIntegralE" => Some((2, 2)),
     "ExpIntegralEi" => Some((1, 1)),
@@ -656,6 +680,19 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "HypergeometricDistribution" => Some((3, 3)),
     "HypergeometricPFQ" => Some((3, 3)),
     "Hypergeometric1F1Regularized" => Some((3, 3)),
+    "Hypergeometric1F1" => Some((3, 3)),
+    "Hypergeometric2F1" | "Hypergeometric2F1Regularized" => Some((4, 4)),
+    "Goto" => Some((1, 1)),
+    "MaxMemoryUsed" => Some((0, 1)),
+    "MemoryInUse" => Some((0, 1)),
+    "MemoryAvailable" => Some((0, 0)),
+    "EchoLabel" => Some((0, 1)),
+    "FileType" => Some((1, 1)),
+    "EvaluationNotebook" => Some((0, 0)),
+    "Begin" => Some((1, 1)),
+    "BeginPackage" => Some((1, usize::MAX)),
+    "End" | "EndPackage" => Some((0, 0)),
+    "AppendTo" | "PrependTo" => Some((2, 2)),
     "Hypergeometric0F1" | "Hypergeometric0F1Regularized" => Some((2, 2)),
     "Log2" | "ArrayMesh" => Some((1, 1)),
     "HypergeometricPFQRegularized" => Some((3, 3)),
@@ -1035,7 +1072,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Outer" => Some((1, usize::MAX)),
     "PadLeft" => Some((1, 4)),
     "PadRight" => Some((1, 4)),
-    "ParallelArray" => Some((2, 4)),
     "ParallelCases" => Some((1, 4)),
     "ParallelSelect" => Some((1, 3)),
     "PalindromeQ" => Some((1, 1)),
@@ -1155,6 +1191,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "QuantityMagnitude" => Some((1, 2)),
     "QuantityUnit" => Some((1, 1)),
     "Quartiles" => Some((1, 2)),
+    "PercentForm" => Some((1, 2)),
     "Quiet" => Some((1, 3)),
     "Quotient" => Some((2, 3)),
     "QuotientRemainder" => Some((2, 2)),
@@ -1294,14 +1331,11 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SinIntegral" => Some((1, 1)),
     "SinhIntegral" => Some((1, 1)),
     "Skewness" => Some((1, 1)),
-    "SmithDecomposition" => Some((1, 1)),
     // 1-arg Solve[eqns] auto-detects the variables.
     "SolveAlways" => Some((2, 2)),
     "SokalSneathDissimilarity" => Some((2, 2)),
     "SocketConnect" => Some((1, 2)),
-    "SocketListen" => Some((2, 3)),
     "SocketListener" => Some((1, 1)),
-    "SocketObject" => Some((1, 1)),
     "SocketOpen" => Some((1, 2)),
     "SocketReadMessage" => Some((1, usize::MAX)),
     "SocketReadyQ" => Some((1, 2)),
@@ -1327,7 +1361,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PerfectNumberQ" => Some((1, 1)),
     "SquaresR" => Some((2, 2)),
     "SquareWave" => Some((1, 2)),
-    "SSSTriangle" => Some((3, 3)),
     "StandardDeviation" => Some((1, 1)),
     "Standardize" => Some((1, 3)),
     "StreamPosition" => Some((1, 1)),
@@ -1499,10 +1532,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SinghMaddalaDistribution" => Some((3, 3)),
     "WaringYuleDistribution" => Some((1, 2)),
     "Subsequences" => Some((1, 3)),
-    "SubsetCases" => Some((2, 3)),
-    "SubsetCount" => Some((2, 2)),
     "SubsetMap" => Some((2, 3)),
-    "SubsetPosition" => Some((2, 2)),
     "SubsetQ" => Some((2, 2)),
     "Subsets" => Some((1, 3)),
     "Subtract" => Some((2, 2)),
@@ -1584,7 +1614,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Uncompress" => Some((1, 2)),
     "Unequal" => Some((0, usize::MAX)),
     "UnequalTo" => Some((1, 1)),
-    "UniformDistribution" => Some((0, 1)),
+    "UniformDistribution" => Some((1, 1)),
     "CreateUUID" => Some((0, 1)),
     "Unique" => Some((0, 2)),
     "UnitaryMatrixQ" => Some((1, 1)),
@@ -1775,6 +1805,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CorrelationFunction" => Some((2, 3)),
     "CoulombF" => Some((3, 3)),
     "CoulombG" => Some((3, 3)),
+    "CoulombH1" | "CoulombH2" => Some((3, 3)),
     "CoxianDistribution" => Some((2, 2)),
     "CramerVonMisesTest" => Some((1, 3)),
     "CrossingDetect" => Some((1, 2)),
@@ -1787,6 +1818,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Dataset" => Some((1, 3)),
     "DateBounds" => Some((1, 2)),
     "DateDifference" => Some((1, 3)),
+    "DateList" => Some((0, 1)),
     "DateInterval" => Some((1, 6)),
     "DateListLogPlot" => Some((1, 2)),
     "DateListPlot" => Some((1, 2)),
@@ -2117,7 +2149,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Rasterize" => Some((1, 2)),
     "RawArray" => Some((2, 2)),
     "ReImPlot" => Some((2, 2)),
-    "RectangleChart" => Some((1, 1)),
+    "RectangleChart" | "RectangleChart3D" | "BarChart3D" | "PieChart3D"
+    | "SectorChart3D" | "BubbleChart3D" => Some((1, 1)),
     "RecurrenceFilter" => Some((2, 3)),
     "Reduce" => Some((1, 4)),
     "Refresh" => Some((1, 2)),
@@ -2420,6 +2453,7 @@ const ZERO_ARGS_UNCHECKED: &[&str] = &[
   "TimeValue",
   "Transliterate",
   "URLBuild",
+  "UniformDistribution",
   "URLParse",
   "UnitStep",
   "UpValues",
@@ -2452,6 +2486,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "EdgeTaggedGraph",
   "Eliminate",
   "ExpandAll",
+  "ExpandDenominator",
   "ExpandNumerator",
   "ExportString",
   "FindDivisions",
@@ -2471,6 +2506,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "NetGraph",
   "NicholsPlot",
   "NyquistPlot",
+  "PercentForm",
   "Perimeter",
   "PrimeNu",
   "PrimeOmega",
@@ -2534,6 +2570,20 @@ const FUNCTION_PLOTS: &[&str] = &[
   "LineIntegralConvolutionPlot",
 ];
 
+/// Data plots that, like the function plots, take no bare rule as an
+/// argument: `SmoothHistogram[x -> 1]` is called with no arguments.
+const RULES_ARE_OPTIONS: &[&str] = &[
+  "GeoHistogram",
+  "GeoRegionValuePlot",
+  "HistogramList",
+  "JuliaSetPlot",
+  "ProbabilityPlot",
+  "ProbabilityScalePlot",
+  "QuantilePlot",
+  "ReliefPlot",
+  "SmoothHistogram",
+];
+
 /// Whether the built-in `name` takes options at all.
 pub fn takes_options(name: &str) -> bool {
   FUNCTIONS_WITH_OPTIONS.contains(name)
@@ -2560,6 +2610,37 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
     _ => None,
   }
 }
+
+/// Transforms that map over a list first argument before checking their
+/// argument count.
+const MAP_FIRST_LIST_BEFORE_COUNT: &[&str] = &[
+  "ExponentialGeneratingFunction",
+  "FourierTransform",
+  "GeneratingFunction",
+  "InverseZTransform",
+  "ZTransform",
+];
+
+/// Functions whose wrong count is an `argb` quoting the whole call.
+const QUANTILE_FAMILY: &[&str] = &[
+  "InterquartileRange",
+  "Quantile",
+  "QuartileDeviation",
+  "QuartileSkewness",
+  "Quartiles",
+];
+
+/// Distributions given by both of their two parameters or by none.
+const ZERO_OR_TWO_PARAMETERS: &[&str] = &[
+  "CauchyDistribution",
+  "ExtremeValueDistribution",
+  "GumbelDistribution",
+  "LaplaceDistribution",
+  "LogisticDistribution",
+  "MoyalDistribution",
+  "NormalDistribution",
+  "SechDistribution",
+];
 
 /// Functions whose wrong count is always `argrx`, in the plural
 /// (`NotElement[1]` is called with "1 arguments").
@@ -2612,12 +2693,49 @@ pub fn check_arg_count(
   if args.is_empty() && ZERO_ARGS_UNCHECKED.contains(&name) {
     return None;
   }
+  // The standard form of a location-scale distribution names only its shape
+  // (`ExponentialPowerDistribution[k]` is `ExponentialPowerDistribution[k,
+  // 0, 1]`).
+  if args.len() == 1 && name == "ExponentialPowerDistribution" {
+    return None;
+  }
   // `DSolve[eqns]` reads its unknowns from the equations, yet two
   // arguments are one too few for the `DSolve[eqns, u, x]` form.
   if name == "DSolve" && args.len() == 2 {
     crate::emit_message(
       "DSolve::argm: DSolve called with 2 arguments; 3 or more arguments are expected.",
     );
+    return Some(Ok(unevaluated(name, args)));
+  }
+  // A few transforms map over a list of expressions before counting their
+  // arguments, so each element is reported (FourierTransform first reports
+  // the whole call too).
+  if MAP_FIRST_LIST_BEFORE_COUNT.contains(&name)
+    && let Some(Expr::List(items)) = args.first()
+    && let Some((min, max)) = get_arg_count_range(name)
+    && (args.len() < min || args.len() > max)
+  {
+    if name == "FourierTransform" {
+      check_arg_count_with_message(name, args);
+    }
+    let mapped: Result<Vec<Expr>, InterpreterError> = items
+      .iter()
+      .map(|item| {
+        let mut call_args = args.to_vec();
+        call_args[0] = item.clone();
+        crate::evaluator::evaluate_function_call_ast(name, &call_args)
+      })
+      .collect();
+    return Some(mapped.map(|v| Expr::List(v.into())));
+  }
+  // LinearRecurrence checks its arrays before its count.
+  if name == "LinearRecurrence"
+    && args.len() >= 2
+    && args.len() != 3
+    && let Some(message) =
+      crate::functions::math_ast::linear_recurrence_shape_message(args)
+  {
+    crate::emit_message(&message);
     return Some(Ok(unevaluated(name, args)));
   }
   if SILENT_ARG_COUNT.contains(&name) {
@@ -2629,10 +2747,27 @@ pub fn check_arg_count(
   check_arg_count_with_message(name, args)
 }
 
-fn check_arg_count_with_message(
+pub(crate) fn check_arg_count_with_message(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // Location-scale distributions take both parameters or neither (the
+  // standard form); any other count is held against the two.
+  if ZERO_OR_TWO_PARAMETERS.contains(&name) {
+    let n = args.len();
+    if n == 0 || n == 2 {
+      return None;
+    }
+    let (tag, word) = if n == 1 {
+      ("argr", "argument")
+    } else {
+      ("argrx", "arguments")
+    };
+    crate::emit_message(&format!(
+      "{name}::{tag}: {name} called with {n} {word}; 2 arguments are expected."
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   if let Some(counts) = discrete_arg_counts(name) {
     // Trailing options (`AccuracyGoal -> 8`, …) are not arguments; an
     // empty list is (`BellY[0, 0, {}]`).
@@ -2647,6 +2782,13 @@ fn check_arg_count_with_message(
     if counts.contains(&n) {
       return None;
     }
+    // The connectivities name their forms only when called with nothing:
+    // other counts go on to the graph and vertex checks
+    // (`EdgeConnectivity[g, {1}]` is `inv`, `EdgeConnectivity[a, b, c, d]`
+    // stays silently).
+    if matches!(name, "EdgeConnectivity" | "VertexConnectivity") && n != 0 {
+      return None;
+    }
     let (last, rest) = counts.split_last()?;
     let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
     let arg_word = if n == 1 { "argument" } else { "arguments" };
@@ -2659,13 +2801,10 @@ fn check_arg_count_with_message(
   let (min, max) = get_arg_count_range(name)?;
   // A function plot takes no rule as an argument: all its trailing rules
   // are options, and `f, vars ∈ region` stands for the iterators.
+  // (A lone rule is an option too: `Plot[x -> 1]` has no arguments.)
   if FUNCTION_PLOTS.contains(&name) {
-    let n = args.len()
-      - args[1.min(args.len())..]
-        .iter()
-        .rev()
-        .take_while(|a| is_option_arg(a))
-        .count();
+    let n =
+      args.len() - args.iter().rev().take_while(|a| is_option_arg(a)).count();
     let region_form = n == 2
       && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Element");
     if n == min || region_form {
@@ -2676,11 +2815,17 @@ fn check_arg_count_with_message(
   // trailing options, as wolframscript does: `Fit[data, f, x,
   // WorkingPrecision -> 20]` has three arguments.
   let n = if reads_options(name) && FUNCTION_PLOTS.contains(&name) {
+    args.len() - args.iter().rev().take_while(|a| is_option_arg(a)).count()
+  } else if RULES_ARE_OPTIONS.contains(&name) {
+    // Only a bare rule: a list of rules is data (`GeoRegionValuePlot[{e ->
+    // 10}]`), as is `{}`.
     args.len()
-      - args[1.min(args.len())..]
+      - args
         .iter()
         .rev()
-        .take_while(|a| is_option_arg(a))
+        .take_while(|a| {
+          matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        })
         .count()
   } else if reads_options(name) {
     let trailing = args.iter().rev().take_while(|a| is_option_arg(a)).count();
@@ -2733,6 +2878,7 @@ fn check_arg_count_with_message(
   let argct_tag = match name {
     "CharacterRange" => Some("General"),
     "ComplexExpand" => Some("ComplexExpand"),
+    "PercentForm" if n > 0 => Some("PercentForm"),
     _ => None,
   };
   if let Some(tag) = argct_tag {
@@ -2750,6 +2896,36 @@ fn check_arg_count_with_message(
   // - argb: between min and max arguments are expected (max - min > 1)
   let arg_word = if n == 1 { "argument" } else { "arguments" };
 
+  // `DirectedInfinity[]` is ComplexInfinity, but the message names only
+  // the one-argument form.
+  let (min, max) = if name == "DirectedInfinity" {
+    (1, 1)
+  } else if name == "PercentForm" {
+    // With nothing to format, only the lower bound is named.
+    (1, usize::MAX)
+  } else if name == "Extract" && n == 0 {
+    // The operator form `Extract[pos]` goes unnamed.
+    (2, 3)
+  } else if name == "Eliminate" && n < min {
+    // Too few arguments name only the lower bound.
+    (min, usize::MAX)
+  } else {
+    (min, max)
+  };
+  // The quantile family quotes the whole call in `argb`, whatever the
+  // range and count: `Quartiles[] called with 0 arguments; between 1 and
+  // 2 arguments are expected.`
+  if QUANTILE_FAMILY.contains(&name) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::argb: "),
+      &unevaluated(name, args),
+      &format!(
+        " called with {n} arguments; between {min} and {max} arguments \
+         are expected."
+      ),
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   let msg = if min == max && ARGRX_ALWAYS.contains(&name) {
     // A few functions always name the count `argrx`, in the plural.
     format!(
@@ -2772,15 +2948,28 @@ fn check_arg_count_with_message(
     // Variadic with minimum — shouldn't normally reach here since we only
     // check when n < min (max is unlimited)
     // wolframscript uses the `argmu` tag when called with one argument.
-    let tag = if n == 1 { "argmu" } else { "argm" };
+    // FunctionInterpolation names one argument in the plural, `argm`.
+    let (tag, arg_word) = if name == "FunctionInterpolation" {
+      ("argm", "arguments")
+    } else if n == 1 {
+      ("argmu", arg_word)
+    } else {
+      ("argm", arg_word)
+    };
     format!(
       "{name}::{tag}: {name} called with {n} {arg_word}; {min} or more arguments are expected."
     )
   } else if max - min == 1 {
     // wolframscript uses the *u tag variants when called with one argument
     let tag = if n == 1 { "argtu" } else { "argt" };
+    // The rational-part expanders report under General.
+    let symbol = if matches!(name, "ExpandNumerator" | "ExpandDenominator") {
+      "General"
+    } else {
+      name
+    };
     format!(
-      "{name}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
+      "{symbol}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
     )
   } else {
     let tag = if n == 1 { "argbu" } else { "argb" };
@@ -2905,7 +3094,11 @@ pub fn check_atomic_subject(
     _ => return None,
   };
   let subject = &args[pos - 1];
-  if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+  // An image is an atom too (Partition reports it as unpartitionable).
+  let image = matches!(subject, Expr::Image { .. }) && name != "Partition";
+  if !image
+    && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+  {
     return None;
   }
   let call = Expr::FunctionCall {
@@ -3408,6 +3601,76 @@ pub fn check_argument_kind(
       );
       atom.then(|| a.clone())
     }
+    // Data is a list or an association (a lone rule is an option).
+    "Histogram3D" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(
+        a,
+        Expr::List(_)
+          | Expr::Association(_)
+          | Expr::Rule { .. }
+          | Expr::RuleDelayed { .. }
+      ))
+      .then(|| a.clone())
+    }
+    // A list must hold real numbers only, in a vector or a matrix.
+    "TrimmedMean" | "WinsorizedMean" if !args.is_empty() => {
+      fn real_array(e: &Expr) -> bool {
+        match e {
+          Expr::List(items) => items.iter().all(real_array),
+          other => crate::functions::math_ast::try_eval_to_f64(other).is_some(),
+        }
+      }
+      let a = &args[0];
+      (matches!(a, Expr::List(_)) && !real_array(a)).then(|| a.clone())
+    }
+    // A location is a position, a list of them, an entity or another Geo
+    // object.
+    "Latitude" | "Longitude" if args.len() == 1 => {
+      let a = &args[0];
+      let location = match a {
+        Expr::List(_) => true,
+        Expr::FunctionCall { name, .. } => {
+          name.starts_with("Geo") || name.starts_with("Entity")
+        }
+        _ => false,
+      };
+      (!location).then(|| a.clone())
+    }
+    // Dates come as a list or in a temporal data structure.
+    "DateBounds" | "MidDate" if !args.is_empty() => {
+      let a = &args[0];
+      let dated = match a {
+        Expr::List(_) | Expr::Association(_) => true,
+        Expr::FunctionCall { name, .. } => matches!(
+          name.as_str(),
+          "TimeSeries"
+            | "DateObject"
+            | "TemporalData"
+            | "EventSeries"
+            | "DateInterval"
+            | "Dataset"
+            | "Tabular"
+        ),
+        _ => false,
+      };
+      (!dated).then(|| a.clone())
+    }
+    "NumberFieldFundamentalUnits" | "NumberFieldRegulator"
+      if args.len() == 1 =>
+    {
+      let a = &args[0];
+      (!crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "AlgebraicNumber" | "Root")))
+      .then(|| a.clone())
+    }
+    // The level is a non-negative machine integer.
+    "AnyMatch" | "AllMatch" | "NoneMatch" if args.len() == 3 => {
+      let a = &args[2];
+      (!matches!(a, Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_ok()))
+        .then(|| a.clone())
+    }
     _ => return None,
   };
   let bad = bad?;
@@ -3469,6 +3732,47 @@ pub fn check_argument_kind(
       MessagePiece::Text("Transliterate::nas: The argument ".to_string()),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a string.".to_string()),
+    ],
+    "Histogram3D" => vec![
+      MessagePiece::Text("Histogram3D::ldata: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid dataset or list of datasets.".to_string(),
+      ),
+    ],
+    "TrimmedMean" | "WinsorizedMean" => vec![
+      MessagePiece::Text(format!("{name}::arg1: The first argument ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is expected to be a real numeric vector or matrix.".to_string(),
+      ),
+    ],
+    "Latitude" | "Longitude" => vec![
+      MessagePiece::Text(format!("{name}::invloc: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid location specification.".to_string()),
+    ],
+    "DateBounds" | "MidDate" => vec![
+      MessagePiece::Text(format!("{name}::arg: Argument ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a list of date specifications or a recognized data \
+         structure with dates."
+          .to_string(),
+      ),
+    ],
+    "NumberFieldFundamentalUnits" | "NumberFieldRegulator" => vec![
+      MessagePiece::Text(format!("{name}::nalg: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not an explicit algebraic number.".to_string()),
+    ],
+    "AnyMatch" | "AllMatch" | "NoneMatch" => vec![
+      MessagePiece::Text(format!(
+        "{name}::intnm: Non-negative machine-sized integer expected at \
+         position 3 in "
+      )),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
     ],
     "RandomVariate" => vec![
       MessagePiece::Text(

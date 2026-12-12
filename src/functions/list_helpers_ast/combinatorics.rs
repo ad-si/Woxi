@@ -836,14 +836,11 @@ pub fn subsequences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args } => (args, Some(name.as_str())),
     // An atom has no subsequences.
     _ => {
-      crate::emit_message(&format!(
-        "Subsequences::normal: Nonatomic expression expected at position 1 \
-         in {}.",
-        crate::syntax::format_expr(
-          &unevaluated("Subsequences", args),
-          crate::syntax::ExprForm::Output
-        )
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Subsequences::normal: Nonatomic expression expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("Subsequences", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return Ok(unevaluated("Subsequences", args));
     }
   };
@@ -896,16 +893,11 @@ pub fn subsequences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(_) => None,
   };
   let Some((min_len, max_len, step)) = spec else {
-    crate::emit_message(&format!(
-      "Subsequences::nninfseq: Position 2 of {} must be All, Infinity, nmax, \
-       {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a \
-       non-negative integer, nmax is a non-negative integer or Infinity, and \
-       dn is a nonzero integer.",
-      crate::syntax::format_expr(
-        &unevaluated("Subsequences", args),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Subsequences::nninfseq: Position 2 of ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("Subsequences", args)),
+crate::syntax::MessagePiece::Text(" must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.".to_string()),
+]));
     return Ok(unevaluated("Subsequences", args));
   };
   let lengths: Vec<usize> = if step > 0 {

@@ -7,12 +7,13 @@ use super::*;
 /// wolframscript instead of raising a hard evaluation error.
 fn random_array_dims_error(name: &str, args: &[Expr]) -> Expr {
   let call = unevaluated(name, args);
-  crate::emit_message(&format!(
-    "{}::array: The array dimensions {} given in position 2 of {} should be a list of non-negative machine-sized integers giving the dimensions for the result.",
-    name,
-    expr_to_string(&args[1]),
-    expr_to_string(&call)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{name}::array: The array dimensions ")),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(" given in position 2 of ".to_string()),
+crate::syntax::MessagePiece::Expr(&call),
+crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-sized integers giving the dimensions for the result.".to_string()),
+]));
   call
 }
 
@@ -392,11 +393,11 @@ pub fn random_real_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => try_eval_to_f64(other).map(|max| (0.0, max)),
     };
     if bounds.is_none() {
-      crate::emit_message(&format!(
-        "RandomReal::unifr: The endpoints specified by {} for the endpoints \
-         of the uniform distribution range are not real valued.",
-        crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("RandomReal::unifr: The endpoints specified by ".to_string()),
+crate::syntax::MessagePiece::Expr(spec),
+crate::syntax::MessagePiece::Text(" for the endpoints of the uniform distribution range are not real valued.".to_string()),
+]));
     }
     bounds
   };
@@ -893,11 +894,11 @@ pub fn random_color_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(model) = args.first()
     && template_kind(model) == Some(false)
   {
-    crate::emit_message(&format!(
-      "RandomColor::bdmdl: {} is not a valid model specification. Models \
-       can be specified through color directive patterns.",
-      crate::syntax::format_expr(model, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("RandomColor::bdmdl: ".to_string()),
+crate::syntax::MessagePiece::Expr(model),
+crate::syntax::MessagePiece::Text(" is not a valid model specification. Models can be specified through color directive patterns.".to_string()),
+]));
     return Ok(unevaluated("RandomColor", args));
   }
   if let Some(model) = args.first()
@@ -1261,7 +1262,6 @@ pub fn random_time_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// optionally followed by a range argument. This is the legacy wrapper
 /// around RandomReal / RandomInteger / RandomComplex.
 pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  use crate::syntax::{ExprForm, format_expr};
   // Random[] → RandomReal[]
   if args.is_empty() {
     return random_real_ast(&[]);
@@ -1277,12 +1277,17 @@ pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       s.as_str()
     }
     other => {
-      crate::emit_message(&format!(
-        "Random::randt: Type specification {} in {} should be Real, \
-         Integer or Complex.",
-        format_expr(other, ExprForm::Output),
-        format_expr(&held(), ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Random::randt: Type specification ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&held()),
+        crate::syntax::MessagePiece::Text(
+          " should be Real, Integer or Complex.".to_string(),
+        ),
+      ]));
       return Ok(held());
     }
   };
@@ -1297,12 +1302,17 @@ pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       other => number(other),
     };
     if !valid {
-      crate::emit_message(&format!(
-        "Random::randn: Range specification {} in {} is not a valid number \
-         or pair of numbers.",
-        format_expr(range, ExprForm::Output),
-        format_expr(&held(), ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Random::randn: Range specification ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(range),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&held()),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid number or pair of numbers.".to_string(),
+        ),
+      ]));
       return Ok(held());
     }
   }
@@ -1315,11 +1325,11 @@ pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ("Integer", Some(_)) => Ok(held()),
     (_, Some(precision)) => {
       if try_eval_to_f64(precision).is_none() {
-        crate::emit_message(&format!(
-          "Random::precbd: Requested precision {} is not a machine-sized real \
-           number between $MinPrecision and $MaxPrecision.",
-          format_expr(precision, ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Random::precbd: Requested precision ".to_string()),
+crate::syntax::MessagePiece::Expr(precision),
+crate::syntax::MessagePiece::Text(" is not a machine-sized real number between $MinPrecision and $MaxPrecision.".to_string()),
+]));
         return Ok(held());
       }
       // Without a range the default one applies.
@@ -1689,14 +1699,11 @@ pub fn random_sample_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     };
     if n > items.len() {
-      crate::emit_message(&format!(
-        "RandomSample::smplen: RandomSample cannot generate a sample of \
-         length {}, which is greater than the length of the sample set {}. If \
-         you want a choice of possibly repeated elements from the set, use \
-         RandomChoice.",
-        n,
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("RandomSample::smplen: RandomSample cannot generate a sample of length {n}, which is greater than the length of the sample set ")),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(". If you want a choice of possibly repeated elements from the set, use RandomChoice.".to_string()),
+]));
       return Ok(unevaluated("RandomSample", args));
     }
     if let Some(ws) = weights.as_ref() {
@@ -2084,11 +2091,13 @@ fn reject_symbolic_variate_params(dist: &Expr) -> bool {
     other => other,
   };
   let report = |tag: &str, pos: usize, what: &str| {
-    crate::emit_message(&format!(
-      "{head}::{tag}: Parameter {} at position {pos} in {} is expected to be {what}.",
-      expr_to_string(&args[pos - 1]),
-      expr_to_string(dist),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{head}::{tag}: Parameter ")),
+      crate::syntax::MessagePiece::Expr(&args[pos - 1]),
+      crate::syntax::MessagePiece::Text(format!(" at position {pos} in ")),
+      crate::syntax::MessagePiece::Expr(dist),
+      crate::syntax::MessagePiece::Text(format!(" is expected to be {what}.")),
+    ]));
     true
   };
   for &pos in
@@ -2909,11 +2918,20 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
       let posdefprm = || {
         let position = if student && dargs.len() == 2 { 1 } else { 2 };
-        crate::emit_message(&format!(
-          "{name}::posdefprm: The value {} at position {position} in {} is expected to be a symmetric positive definite matrix.",
-          expr_to_string(sigma_expr),
-          expr_to_string(&unevaluated(name, dargs))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "{name}::posdefprm: The value "
+          )),
+          crate::syntax::MessagePiece::Expr(sigma_expr),
+          crate::syntax::MessagePiece::Text(format!(
+            " at position {position} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, dargs)),
+          crate::syntax::MessagePiece::Text(
+            " is expected to be a symmetric positive definite matrix."
+              .to_string(),
+          ),
+        ]));
         Ok(unevaluated("RandomVariate", args))
       };
 
@@ -4067,12 +4085,18 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// stays unevaluated.
 pub(crate) fn seed_random_invalid(args: &[Expr]) -> Expr {
   let call = crate::helpers::unevaluated("SeedRandom", args);
-  crate::emit_message(&format!(
-    "SeedRandom::seed: Argument {} in {} should be an integer, string or \
-     valid RandomGeneratorState expression.",
-    expr_to_string(&args[0]),
-    expr_to_string(&call)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(
+      "SeedRandom::seed: Argument ".to_string(),
+    ),
+    crate::syntax::MessagePiece::Expr(&args[0]),
+    crate::syntax::MessagePiece::Text(" in ".to_string()),
+    crate::syntax::MessagePiece::Expr(&call),
+    crate::syntax::MessagePiece::Text(
+      " should be an integer, string or valid RandomGeneratorState expression."
+        .to_string(),
+    ),
+  ]));
   call
 }
 

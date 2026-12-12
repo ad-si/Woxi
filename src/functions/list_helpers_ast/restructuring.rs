@@ -932,11 +932,13 @@ pub fn reverse_level_ast(
   if !matches!(list, Expr::List(_) | Expr::Association(_))
     && reverse_head_args(list).is_none()
   {
-    crate::emit_message(&format!(
-      "Reverse::normal: Nonatomic expression expected at position 1 in Reverse[{}, {}].",
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(level_spec, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Reverse::normal: Nonatomic expression expected at position 1 in Reverse[".to_string()),
+crate::syntax::MessagePiece::Expr(list),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(level_spec),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
     return Ok(call("Reverse", vec![list.clone(), level_spec.clone()]));
   }
   // The levels to reverse: a positive integer, or a list of them (each

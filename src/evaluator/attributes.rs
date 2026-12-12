@@ -477,18 +477,32 @@ pub fn get_builtin_attributes(name: &str) -> Attributes {
   attrs
 }
 
-/// The attributes wolframscript gives every `System`` symbol in a fresh
-/// kernel, read from `builtin_attributes.txt`.
+/// The attributes wolframscript gives every `System`` symbol, read from
+/// `builtin_attributes.txt`: those of a fresh kernel, and for a symbol that
+/// is only an autoload stub there (`{Protected, ReadProtected}`) also the
+/// evaluation attributes its loaded definition brings, which already apply
+/// to its first call (`NumberExpand` threads, `Plot` holds).
 static WOLFRAM_ATTRIBUTES: LazyLock<rustc_hash::FxHashMap<&'static str, u32>> =
   LazyLock::new(|| {
+    let parse = |attrs: &str| {
+      attrs
+        .split_whitespace()
+        .fold(0, |m, a| m | Attributes::mask(a))
+    };
+    let stub = Attributes::Protected | Attributes::ReadProtected;
     include_str!("builtin_attributes.txt")
       .lines()
       .filter(|l| !l.starts_with('#'))
       .filter_map(|l| {
-        let (name, attrs) = l.split_once('\t')?;
-        let mask = attrs
-          .split_whitespace()
-          .fold(0, |m, a| m | Attributes::mask(a));
+        let mut columns = l.split('\t');
+        let name = columns.next()?;
+        let fresh = parse(columns.next()?);
+        let loaded = columns.next().map_or(fresh, parse);
+        let mask = if fresh == stub {
+          fresh | (loaded & (WOLFRAM_EVALUATION_ATTRIBUTES | N_HOLD_ATTRIBUTES))
+        } else {
+          fresh
+        };
         Some((name, mask))
       })
       .collect()

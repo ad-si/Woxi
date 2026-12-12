@@ -13893,7 +13893,7 @@ mod levi_civita_tensor_arguments {
     assert_eq!(result.warnings, vec![intp("LeviCivitaTensor[0, List]")]);
     assert_eq!(
       interpret("Attributes[LeviCivitaTensor]").unwrap(),
-      "{Protected, ReadProtected}"
+      "{Listable, Protected, ReadProtected}"
     );
   }
 }

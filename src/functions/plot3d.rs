@@ -30646,12 +30646,16 @@ pub fn discrete_plot3d_bad_iterator(args: &[Expr]) -> Option<Expr> {
       && items.len() > 4
     {
       for _ in 0..4 {
-        crate::emit_message(&format!(
-          "DiscretePlot3D::itform: Argument {} at position {} does not have \
-           the correct form for an iterator.",
-          crate::syntax::expr_to_output(spec),
-          i + 2
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "DiscretePlot3D::itform: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(spec),
+          crate::syntax::MessagePiece::Text(format!(
+            " at position {} does not have the correct form for an iterator.",
+            i + 2
+          )),
+        ]));
       }
       return Some(unevaluated("DiscretePlot3D", args));
     }
