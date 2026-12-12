@@ -812,7 +812,9 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
     | "FindArgMin" | "FindArgMax"
     // MaxMemoryUsed[expr] measures the evaluation of its held argument.
-    | "MaxMemoryUsed" => A::HoldAll | A::Protected,
+    | "MaxMemoryUsed"
+    // Play samples its held expression over the held range.
+    | "Play" => A::HoldAll | A::Protected,
 
     // HoldAllComplete
     // Assert is the odd one out: wolframscript reports HoldAllComplete and
@@ -912,7 +914,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // are evaluated like any other option list.
     | "BlockRandom"
     | "Catch" | "Pattern" | "SetAttributes"
-    | "ApplyTo" => A::HoldFirst | A::Protected,
+    | "ApplyTo" | "KnownUnitQ" => A::HoldFirst | A::Protected,
 
     "Set" | "UpSet"
     | "RepeatedTiming" => A::HoldFirst | A::Protected | A::SequenceHold,
@@ -1060,8 +1062,8 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "Piecewise" | "ValueQ"
     // ControlActive evaluates only the form it shows.
     | "ControlActive"
-    // ForAll and Exists have HoldAll in wolframscript, fixing breaks tests.
-    // | "ForAll" | "Exists"
+    // ForAll and Exists evaluate their bodies with the variables blocked.
+    | "ForAll" | "Exists"
     | "ContinuedFractionK" | "GraphPropertyDistribution"
     // Plot3D and Confirm* don't have HoldAll in wolframscript
     | "Plot3D"
