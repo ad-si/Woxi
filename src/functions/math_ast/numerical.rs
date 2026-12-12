@@ -130,8 +130,11 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
           return e;
         }
         match try_eval_to_f64(&e) {
+          // The pure-Rust `libm` keeps the last digit of the accuracy the
+          // same on every platform (the system libm's `log10` of 1/3 is
+          // an ULP off on glibc).
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            Expr::BigFloat("0".to_string(), -libm::log10(v.abs()))
           }
           _ => e,
         }
