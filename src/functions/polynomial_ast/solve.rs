@@ -853,30 +853,29 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::push_quiet();
     let solved = solve_ast(std::slice::from_ref(&evaluated));
     crate::pop_quiet();
-    return match solved? {
-      solved @ Expr::List(_) => nsolve_numerize(&solved),
-      // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
-      // A list of equations is shown as their conjunction.
-      _ => {
-        let shown = match &evaluated {
-          Expr::List(items) if items.len() == 1 => items[0].clone(),
-          Expr::List(items) => Expr::FunctionCall {
-            name: "And".to_string(),
-            args: items.clone(),
-          },
-          other => other.clone(),
-        };
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-          crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
-          crate::syntax::MessagePiece::Expr(&shown),
-          crate::syntax::MessagePiece::Text(
-            " is not a quantified system of equations and inequalities."
-              .to_string(),
-          ),
-        ]));
-        Ok(unevaluated("NSolve", written))
-      }
+    let solved = solved?;
+    if let Expr::List(_) = solved {
+      return nsolve_numerize(&solved);
+    }
+    // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
+    // A list of equations is shown as their conjunction.
+    let shown = match &evaluated {
+      Expr::List(items) if items.len() == 1 => items[0].clone(),
+      Expr::List(items) => Expr::FunctionCall {
+        name: "And".to_string(),
+        args: items.clone(),
+      },
+      other => other.clone(),
     };
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
+      crate::syntax::MessagePiece::Expr(&shown),
+      crate::syntax::MessagePiece::Text(
+        " is not a quantified system of equations and inequalities."
+          .to_string(),
+      ),
+    ]));
+    return Ok(unevaluated("NSolve", written));
   }
   // An unknown that is a call (`f''[0]`, `a[1]`) is solved for as a fresh
   // symbol: numericizing the equations would turn its `0` into `0.`.
@@ -4827,9 +4826,26 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && system.polynomial
     && !system.univariate
   {
+    // A square system is also solved numerically, by homotopy
+    // continuation, which finds every isolated root. The exact route is
+    // preferred where it finds them all; it does not finish for the huge
+    // rationals that rounded coefficients (`0.33333333333333337`) turn
+    // into, and it can lose roots the elimination cannot express.
+    let numeric = numeric_square_system_solutions(&args[0], &args[1]);
+    if let Some(numeric) = &numeric
+      && system.has_huge_rationals()
+    {
+      return Ok(system.announce(numeric.clone()));
+    }
     let solved = system.solve_exact(&args[1])?;
-    if solution_count(&solved) > 0 {
+    let complete = numeric
+      .as_ref()
+      .is_none_or(|n| solution_count(n) == solution_count(&solved));
+    if solution_count(&solved) > 0 && complete {
       return system.numericize(solved);
+    }
+    if let Some(numeric) = numeric {
+      return Ok(system.announce(numeric));
     }
     exact_result = Some(solved);
   }
@@ -4981,19 +4997,23 @@ impl InexactSystem {
     }
     let nonlinear = parts.iter().any(|eq| is_nonlinear_equation(eq, &vars));
     let polynomial = parts.iter().all(|eq| {
-      let difference = match eq {
-        Expr::Comparison { operands, .. } if operands.len() == 2 => {
-          plus(vec![operands[0].clone(), neg(operands[1].clone())])
-        }
-        other => other.clone(),
+      // A chain `a == b == c` is the equations of its neighboring pairs.
+      let differences = match eq {
+        Expr::Comparison { operands, .. } if operands.len() >= 2 => operands
+          .windows(2)
+          .map(|pair| plus(vec![pair[0].clone(), neg(pair[1].clone())]))
+          .collect(),
+        other => vec![other.clone()],
       };
-      matches!(
-        crate::evaluator::evaluate_function_call_ast(
-          "PolynomialQ",
-          &[difference, Expr::List(vars.clone().into())],
-        ),
-        Ok(Expr::Identifier(ref t)) if t == "True"
-      )
+      differences.into_iter().all(|difference| {
+        matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "PolynomialQ",
+            &[difference, Expr::List(vars.clone().into())],
+          ),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        )
+      })
     });
     let univariate = matches!(vars.as_slice(), [Expr::Identifier(v)] if {
       let operands: Vec<Expr> = parts
@@ -5032,6 +5052,12 @@ impl InexactSystem {
 
   /// The exact solutions as machine numbers, announced with Solve::ratnz.
   fn numericize(&self, exact_result: Expr) -> Result<Expr, InterpreterError> {
+    // In the exact solution's order, as wolframscript numericizes it.
+    Ok(self.announce(numericize_exact_solutions(exact_result)?))
+  }
+
+  /// Machine-number solutions, announced with Solve::ratnz.
+  fn announce(&self, solutions: Expr) -> Expr {
     // NSolve answers numerically by design and says nothing about it;
     // neither does Solve for equations with radicals of the unknowns
     // (`Norm[{x, y} - c] == r`), which Wolfram solves another way.
@@ -5040,9 +5066,152 @@ impl InexactSystem {
         "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
       );
     }
-    // In the exact solution's order, as wolframscript numericizes it.
-    numericize_exact_solutions(exact_result)
+    solutions
   }
+
+  /// Whether rationalizing turned some coefficient into a fraction with a
+  /// numerator or denominator beyond twelve digits, as a rounded machine
+  /// number (`0.33333333333333337`) becomes. Eliminating variables with
+  /// such coefficients swells the intermediate polynomials beyond reach.
+  fn has_huge_rationals(&self) -> bool {
+    fn huge(e: &Expr) -> bool {
+      match e {
+        Expr::Integer(n) => n.unsigned_abs() > 1_000_000_000_000,
+        Expr::BigInteger(_) => true,
+        Expr::List(items) => items.iter().any(huge),
+        Expr::FunctionCall { args, .. } => args.iter().any(huge),
+        Expr::BinaryOp { left, right, .. } => huge(left) || huge(right),
+        Expr::UnaryOp { operand, .. } => huge(operand),
+        Expr::Comparison { operands, .. } => operands.iter().any(huge),
+        _ => false,
+      }
+    }
+    huge(&self.exact)
+  }
+}
+
+/// The isolated solutions of a square polynomial system with numeric
+/// coefficients — as many equations as unknowns, all tied together —
+/// found numerically by homotopy continuation, as machine numbers.
+/// `None` when the system is not of that shape or the continuation could
+/// not vouch for having found every solution.
+fn numeric_square_system_solutions(
+  system: &Expr,
+  unknowns: &Expr,
+) -> Option<Expr> {
+  use super::homotopy::{Cx, Poly, solve_square_system};
+  fn differences(e: &Expr, out: &mut Vec<Expr>) -> Option<()> {
+    match e {
+      Expr::List(items) => items.iter().try_for_each(|a| differences(a, out)),
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().try_for_each(|a| differences(a, out))
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => {
+        differences(left, out)?;
+        differences(right, out)
+      }
+      Expr::Comparison {
+        operands,
+        operators,
+      } if operators.iter().all(|op| *op == ComparisonOp::Equal) => {
+        for pair in operands.windows(2) {
+          out.push(expand_and_combine(&minus2(
+            pair[0].clone(),
+            pair[1].clone(),
+          )));
+        }
+        Some(())
+      }
+      _ => None,
+    }
+  }
+  let vars: Vec<String> = match unknowns {
+    Expr::List(vs) => vs
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(name) => Some(name.clone()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  let mut polys = Vec::new();
+  differences(system, &mut polys)?;
+  if vars.len() < 2 || polys.len() != vars.len() {
+    return None;
+  }
+  // Unknowns that no equation ties to the others keep their roots'
+  // multiplicities in Solve, which a set of points cannot carry.
+  if coupled_variables(&polys, &vars).len() != vars.len() {
+    return None;
+  }
+  let var_list =
+    Expr::List(vars.iter().map(|v| Expr::Identifier(v.clone())).collect());
+  let target: Vec<Poly> = polys
+    .iter()
+    .map(|p| {
+      let Ok(Expr::List(ref rules)) =
+        crate::evaluator::evaluate_function_call_ast(
+          "CoefficientRules",
+          &[p.clone(), var_list.clone()],
+        )
+      else {
+        return None;
+      };
+      let terms = rules
+        .iter()
+        .map(|rule| {
+          let Expr::Rule {
+            pattern,
+            replacement,
+          } = rule
+          else {
+            return None;
+          };
+          let Expr::List(exps) = pattern.as_ref() else {
+            return None;
+          };
+          let exps: Vec<u32> = exps
+            .iter()
+            .map(|e| match e {
+              Expr::Integer(k) => u32::try_from(*k).ok(),
+              _ => None,
+            })
+            .collect::<Option<_>>()?;
+          let (re, im) =
+            crate::functions::math_ast::numeric_utils::try_extract_complex_f64(
+              replacement,
+            )?;
+          Some((exps, Cx::new(re, im)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+      Some(Poly { terms })
+    })
+    .collect::<Option<_>>()?;
+  let roots = solve_square_system(&target)?;
+  Some(Expr::List(
+    roots
+      .into_iter()
+      .map(|root| {
+        Expr::List(
+          vars
+            .iter()
+            .zip(root)
+            .map(|(v, value)| {
+              rule_expr(
+                Expr::Identifier(v.clone()),
+                complex_number_expr(value.re, value.im),
+              )
+            })
+            .collect(),
+        )
+      })
+      .collect(),
+  ))
 }
 
 /// Whether some second derivative of `eq` (an equation or expression) in

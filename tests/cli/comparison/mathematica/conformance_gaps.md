@@ -4655,11 +4655,13 @@ Neville theta values are 1–2 ULP off wolframscript on some points.
 
 `MathieuC[1, 2, 0.5]` is `0.26 + 1.17 I` in WL — the Mathieu functions are
 complex for a characteristic value in an unstable region (a complex
-characteristic exponent). Woxi returns a **real** value there. For a stable
-`(a, q)` with a non-integer exponent Woxi takes wolframscript's Floquet
-normalization (unit-norm Fourier coefficients) and agrees; for an integer
-exponent (the periodic `ce`/`se`) it keeps the `y(0) = 1` / `y'(0) = √a`
-scaling.
+characteristic exponent). Woxi returns a **real** value there (and leaves
+`MathieuS` unevaluated there for a negative `a`). For a stable `(a, q)` with a
+non-integer exponent Woxi takes wolframscript's Floquet normalization
+(unit-norm Fourier coefficients) and agrees. At a characteristic value (an
+integer exponent, the periodic `ce`/`se`) it takes the limit of that
+normalization from the stable side, which keeps the functions continuous in
+`q` along `a = a_r(q)`; this limit has not been checked against wolframscript.
 
 ### `SphericalHarmonicY` numericizes exact angles
 
@@ -7126,6 +7128,16 @@ framed plot with a `PlotLabel` therefore has its legend overlapping the
 label in Woxi. The same holds for a plot's legend kept by
 `Show[plot, Graphics[…]]`.
 
+### A plain legend list under a small plot in a `Column`
+
+In a Demonstration snapshot, a `Plot[{{f, g}}, …, ImageSize -> 190,
+PlotLegends -> {Row[…], Row[…]}]` set in a `Column` beside other plots shows
+its two entries in a row centered *below* the plot. Woxi puts them in a
+column to the right, which is where a plain `PlotLegends` list usually goes.
+What makes WL choose `Below` here (the nested function list, the small
+`ImageSize` or the enclosing layout) has not been measured with
+wolframscript.
+
 ### An `AxesLabel` carrying a reciprocal power
 
 A label's `Power[x, -1]` renders as `x⁻¹` in SVG markup where Wolfram stacks it
@@ -7438,18 +7450,20 @@ The outline-fitted ones are `Cylinder`s and `Cuboid`s. It is not known
 whether that difference matters. None of these cases has been checked with
 wolframscript.
 
-A compact unboxed scene with an explicit `PlotRangePadding` is no longer
-sphere-framed. Every `ParametricPlot3D` result carries one, and so does a
+A compact unboxed scene with an explicit `PlotRangePadding` is
+sphere-framed too, by the sphere around its contents (not around its padded
+box). Every `ParametricPlot3D` result carries such a padding, and so does a
 `Show` of such plots under `PlotRange -> All`. A Demonstration's `Show` of
-four unboxed, half-transparent parametric surfaces at
-`ImageSize -> {450, 450}` shows this. In one snapshot the surfaces fill a
-10 × 10 × 15.4 box and are drawn 248 × 401 px. In another they fill an
-18 × 26 × 24.4 box and are drawn 387 × 387 px. The sphere framing gave
-178 × 294 and 229 × 230. Woxi now fits the box (206 × 341 and
-285 × 287), which is still 0.74–0.85 of the snapshots. The fit to the
-contents gives 271 × 447 and 445 × 446, which is 1.11–1.15 of them. No
-rule found so far draws both snapshots at their size. Neither has been
-checked with wolframscript.
+nine (and of 25) unboxed parametric surfaces at `ImageSize -> {500, 450}`
+draws them 386 × 369 px (400 × 405 px). The contents sphere gives
+388 × 373 (400 × 413), the box fit 315 × 303 (326 × 338) and the fit to
+the contents 468 × 450 (435 × 450). Another Demonstration's `Show` of four
+unboxed, half-transparent parametric surfaces at `ImageSize -> {450, 450}`
+was drawn 248 × 401 px in one snapshot (a 10 × 10 × 15.4 box) and
+387 × 387 px in another (an 18 × 26 × 24.4 box). Under the box fit Woxi drew
+them 206 × 341 and 285 × 287, and the box sphere 178 × 294 and 229 × 230.
+They have not been re-measured under the contents sphere. Neither
+Demonstration has been checked with wolframscript.
 
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
@@ -12037,7 +12051,10 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   fraction, stacked `∑`/`∏` limits), as the front end draws it. A `Text[…]`
   shown on its own is still set one script level down (fraction at 0.75),
   which is inconsistent with that; which of the two a bare `Text[a/b]`
-  follows in the front end is not verified.
+  follows in the front end is not verified. A graphics label whose string is
+  only one inline `\!\(\*FractionBox[…]\)` is set at full size, as a
+  Demonstration's snapshot shows; the 0.75 reduction of an inline fraction in
+  a string with running text around it is not verified.
 - A held `Sum`/`Product`/`Integrate` in StandardForm (`ToBoxes[HoldForm[
   Product[f[n], {n, 1, 4}]]]`, a notebook output, a bare `Column` item) is
   typeset as the call `Product[…]`; wolframscript makes the `∏` boxes
@@ -12907,9 +12924,10 @@ face Wolfram uses for a top-level `Grid` of strings is not yet verified.
 ### Studio: Grid `ItemSize` with wider typeset cells
 
 A `Grid` with numeric `ItemSize -> {{w1, w2}}` and a column holding a wide
-`TraditionalForm` formula (for example a `Sqrt` of two stacked fractions)
-renders in Woxi Studio with the formula overflowing its fixed-width column
-and overlapping the neighbouring cell. Woxi also typesets `TraditionalForm`
+`TraditionalForm` formula (for example a `Sqrt` of two stacked fractions,
+or a long sum of subscripted terms) widens that column to the formula's
+width in Woxi; the front end instead breaks a long formula over several
+lines inside the column. Woxi also typesets `TraditionalForm`
 in a monospace face regardless of the grid's `BaseStyle -> {FontFamily ->
 Times}`, which makes such cells roughly a third wider than in Wolfram.
 Not yet verified against the kernel's clipping/wrapping rule for
@@ -13015,13 +13033,18 @@ a label string (the `a` of `"a plot"`) has not been verified against
 
 ### Greek letters of a `Text`-wrapped string in a notebook output
 
-Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
-10]]` above its graphic draw the `θ` of the string in italics. Woxi
-italicizes such a lowercase Greek letter in control captions and choice
-labels (and lone ones in a `PlotLabel` string), but draws the strings of a
-`Text`/`Row` output (and of a graphics `Text` primitive) upright. Not
-verified against `wolframscript`; it is open which forms the front end
-italicizes Greek letters of a string in.
+Saved snapshots of two Manipulates showing `Text[Style[Row[{"θ:", val,
+…}], 10]]` and `Text[Column[{Row[{…, "θ = ", …}], Style["τ", Bold], …}]]`
+draw the lone Greek letters of those strings in italics, and Woxi now sets
+a lowercase Greek letter standing alone as a word of a string inside a
+`Text[…]` display in italics too (strings outside `Text` stay upright).
+A graphics `Text` primitive whose whole label is one lowercase Greek
+letter (`Text["θ", pt]`) is drawn in italics, as a saved snapshot of an
+inclined-plane diagram shows, while a Greek letter inside a longer string
+of a graphics `Text` stays upright. Not verified against `wolframscript`:
+it is open whether the front end does the same for strings outside
+`Text`, for other graphics `Text` labels, and whether
+`SingleLetterItalics -> False` turns it off.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
 
@@ -13560,6 +13583,23 @@ do under their own lights. Woxi therefore writes the default lights
 lights only the other primitives. Whether WL's own symbolic output spells
 those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
 not checked, since no wolframscript was available.
+
+`ParametricPlot3D` is an exception, again from a published Demonstration
+snapshot:
+
+```wolfram
+Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, {t, 0, 2 Pi},
+  {v, 0, 1}, PlotStyle -> FaceForm[{Opacity[.9], Lighter[Brown, .5]}]],
+ Lighting -> "Neutral"]
+```
+
+shades the cone in exactly the proportions of `Lighter[Brown, .5]`
+(`RGBColor[102, 90, 77]/255` on its dark side), which only white light
+gives. So a `ParametricPlot3D` `PlotStyle` color with no lights of its own,
+in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
+relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
+from `ParametricPlot3D` here, or the first snapshot has another cause, was
+not checked.
 
 ## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
 

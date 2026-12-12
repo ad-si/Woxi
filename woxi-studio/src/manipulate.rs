@@ -2463,6 +2463,13 @@ impl ManipulateState {
       let key = woxi::functions::graphics::heading_visibility_key(label);
       return self.column_stacked_controls.contains(&key);
     }
+    // So is a button (with the buttons of its `Row` beside it).
+    if let Some(ControlState::Button { label, action, .. }) =
+      self.controls.get(ctrl_idx)
+    {
+      let key = woxi::functions::graphics::column_button_key(label, action);
+      return self.column_stacked_controls.contains(&key);
+    }
     self
       .controls
       .get(ctrl_idx)
@@ -2471,6 +2478,30 @@ impl ManipulateState {
         !name.is_empty()
           && self.column_stacked_controls.iter().any(|n| n == name)
       })
+  }
+
+  /// Whether the control at `ctrl_idx` shares a row with the control
+  /// before it inside one stacked block of a panel line, because a
+  /// `Column[{…, Row[{Control[…], Control[…]}]}]` places both side by side
+  /// within that column (see
+  /// `woxi::functions::graphics::column_row_joined_key`).
+  pub fn joins_previous_in_stack(&self, ctrl_idx: usize) -> bool {
+    if ctrl_idx == 0 {
+      return false;
+    }
+    let (Some(this), Some(previous)) =
+      (self.controls.get(ctrl_idx), self.controls.get(ctrl_idx - 1))
+    else {
+      return false;
+    };
+    if this.name().is_empty() || previous.name().is_empty() {
+      return false;
+    }
+    let key = woxi::functions::graphics::column_row_joined_key(
+      this.name(),
+      previous.name(),
+    );
+    self.column_stacked_controls.contains(&key)
   }
 
   /// The index of the framed group of the panel (a `Column[{Control[…],
@@ -5005,6 +5036,13 @@ impl ManipulateState {
   /// Move each named continuous control to its freshly resolved bounds and
   /// clamp its value inside them, so a slider range follows the control it
   /// references (dragging Kepler's period `P` widens the time sliders).
+  /// Whether the range of the control `name` follows another variable
+  /// (`{{t, 10}, 0, Dynamic[period]}`): it is only meaningful once the
+  /// body has run and is re-resolved on every evaluation.
+  pub fn has_dynamic_bounds(&self, name: &str) -> bool {
+    self.dynamic_bounds.iter().any(|(n, ..)| n == name)
+  }
+
   /// Stop re-resolving `name`'s range from its source bounds: they could not
   /// be evaluated here, and the range now comes from somewhere else (a
   /// stored widget's own specification).
@@ -5036,7 +5074,8 @@ impl ManipulateState {
         |c| matches!(c, ControlState::Trigger { name: n, .. } if n == name),
       );
       let mut no_direction = false;
-      let (min, max, current, descending) =
+      let mut no_reversal = false;
+      let (min, max, current, descending, reversed) =
         match self.controls.iter_mut().find(|c| {
           matches!(
             c,
@@ -5045,15 +5084,19 @@ impl ManipulateState {
           )
         }) {
           Some(ControlState::Continuous {
-            min, max, current, ..
-          }) => (min, max, current, &mut no_direction),
+            min,
+            max,
+            current,
+            reversed,
+            ..
+          }) => (min, max, current, &mut no_direction, reversed),
           Some(ControlState::Trigger {
             min,
             max,
             current,
             descending,
             ..
-          }) => (min, max, current, descending),
+          }) => (min, max, current, descending, &mut no_reversal),
           _ => continue,
         };
       let was_inside = *min <= *current && *current <= *max;
@@ -5069,8 +5112,23 @@ impl ManipulateState {
         *max = *v;
       }
       *descending = is_trigger && *max < *min;
+      // A slider whose freshly resolved ends cross runs the other way now
+      // (`{{r, 0}, Pi/n, 0}` counts down from a start that follows `n`; an
+      // end that follows a still-unsettled `Dynamic[total]` starts out
+      // below the start and only later rises above it). Each bound's code
+      // moves with the end it now drives, so the next resolution writes it
+      // to the right side of the sorted range.
+      let flipped = !is_trigger && *max < *min;
       if *max < *min {
         std::mem::swap(min, max);
+      }
+      if flipped {
+        *reversed = !*reversed;
+        for (n, min_code, max_code, _) in &mut self.dynamic_bounds {
+          if n == name {
+            std::mem::swap(min_code, max_code);
+          }
+        }
       }
       // A Trigger rests on its declared initial value until it is pressed,
       // even when that value lies outside the sweep (`{{n, 0}, 1, 50, 1,
@@ -6870,6 +6928,65 @@ mod tests {
       ("d".into(), false, false),
     ];
     assert_eq!(layout, expected);
+  }
+
+  /// Two `Column`s of a `Row` whose last entries are rows — a preset
+  /// setter bar beside a slider of the same variable, and a run of buttons —
+  /// stay two blocks side by side: each row stacks below the control above
+  /// it, the row's second control shares its row, and the buttons after the
+  /// first are drawn in its run. Regression: the rows broke the columns up, so each
+  /// control took a line of its own and both controls of the shared
+  /// variable joined the line of the slider above them.
+  #[test]
+  fn rows_inside_columns_of_a_row_stack_within_their_block() {
+    let code = r#"Manipulate[
+      {u, v, on, k},
+      Row[{
+        Column[{
+          Control[{{u, 1, "u"}, 0, 2}],
+          Row[{Control[{{v, 0, ""}, {0, Pi/2, Pi}}],
+            Control[{{v, 0, "v"}, 0, Pi}]}]
+        }, Right],
+        Column[{
+          Control[{{on, True, "on"}, {True, False}}],
+          Row[{Button["a", k = 1], Button["b", k = 2]}]
+        }, Right]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool, bool)> = (0..state.controls.len())
+      .map(|i| {
+        let key = match &state.controls[i] {
+          ControlState::Button { label, .. } => format!("button {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+          state.joins_previous_in_stack(i),
+        )
+      })
+      .collect();
+    let expected: Vec<(String, bool, bool, bool)> = vec![
+      ("u".into(), false, false, false),
+      ("v".into(), false, true, false),
+      ("v".into(), false, true, true),
+      ("on".into(), true, false, false),
+      ("button a".into(), false, true, false),
+      ("button b".into(), false, false, false),
+    ];
+    assert_eq!(layout, expected);
+    // The second button is drawn in the first one's run.
+    assert!(matches!(
+      state.controls[5],
+      ControlState::Button {
+        joins_previous: true,
+        ..
+      }
+    ));
   }
 
   /// Columns of a `Row` that mix captions with their controls (a `"speed"`
@@ -9142,6 +9259,65 @@ mod tests {
       slider_value_at_rail_position(0.0, 2.0, 0.02, false, 0.5),
       0.5
     );
+  }
+
+  /// A high-to-low range whose start follows another control
+  /// (`{{r, 0}, Pi/k, 0}` next to a `k` choice) is a reversed slider over
+  /// `0..Pi/k`, as Wolfram draws it, and keeps following `k` both ways.
+  /// It used to collapse onto the start (`Pi/k..Pi/k`), leaving a slider
+  /// that could not move.
+  #[test]
+  fn reversed_slider_with_start_following_other_control() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{r, k}, {{r, 0}, Pi/k, 0}, {{k, 3}, {2, 3, 4}}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let range = |state: &ManipulateState| match state
+      .controls
+      .iter()
+      .find(|c| c.name() == "r")
+    {
+      Some(ControlState::Continuous {
+        min,
+        max,
+        current,
+        reversed,
+        ..
+      }) => (*min, *max, *current, *reversed),
+      other => panic!("expected a continuous control, got {other:?}"),
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+    let (min, max, current, reversed) = range(&state);
+    assert!(
+      close(min, 0.0) && close(max, std::f64::consts::PI / 3.0),
+      "{min}..{max}"
+    );
+    assert_eq!(current, 0.0);
+    assert!(reversed);
+    // A different polygon moves the start, still on the upper end.
+    let k_idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "k")
+      .expect("k control");
+    assert!(state.select_discrete_index(k_idx, 2));
+    state.reevaluate();
+    let (min, max, _, reversed) = range(&state);
+    assert!(
+      close(min, 0.0) && close(max, std::f64::consts::PI / 4.0),
+      "{min}..{max}"
+    );
+    assert!(reversed);
+    assert!(state.select_discrete_index(k_idx, 0));
+    state.reevaluate();
+    let (min, max, _, reversed) = range(&state);
+    assert!(
+      close(min, 0.0) && close(max, std::f64::consts::PI / 2.0),
+      "{min}..{max}"
+    );
+    assert!(reversed);
   }
 
   /// Checked a randomly-sampled Wolfram Demonstrations Project notebook

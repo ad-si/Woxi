@@ -292,6 +292,9 @@ pub struct PlotSeriesData {
   pub fill_color: Option<(u8, u8, u8)>,
   /// Fill opacity override from `FillingStyle` (`None` = the 0.2 default).
   pub fill_opacity: Option<f64>,
+  /// Fill color of the parts where the curve lies below its fill target,
+  /// from a two-color style `{below, above}` (`None` = one color).
+  pub fill_below_color: Option<(u8, u8, u8)>,
   /// `PlotMarkers` glyph for this series (`None` = plain round points).
   pub marker: Option<PlotMarker>,
   /// Line weight in display pixels from `PlotStyle` (`Thick`, `Thickness[…]`,
@@ -374,6 +377,8 @@ pub struct SeriesFill {
   pub filling: SeriesFilling,
   pub color: Option<(u8, u8, u8)>,
   pub opacity: Option<f64>,
+  /// Color of the parts below the target (two-color `{below, above}`).
+  pub below_color: Option<(u8, u8, u8)>,
 }
 
 impl PlotSeriesData {
@@ -384,6 +389,7 @@ impl PlotSeriesData {
       filling: self.filling,
       color: self.fill_color,
       opacity: self.fill_opacity,
+      below_color: self.fill_below_color,
     };
     std::iter::once(main)
       .filter(|f| f.filling != SeriesFilling::None)
@@ -5354,6 +5360,9 @@ fn parse_expression_inner(
   let mut term_was_implicit_times: Vec<bool> = Vec::new();
   let mut operators: Vec<String> = Vec::new();
   let mut leading_minus = false;
+  // A prefix `+` on the next term: `+x` is `Plus[x]`, a one-argument sum
+  // that only shows inside held code (`HoldForm[+##] & @@ terms`).
+  let mut leading_plus = false;
   // How many prefix `!`s the next term carries (`!!a` is `Not[Not[a]]`).
   let mut leading_not: usize = 0;
   // True iff the *first* term was prefixed by `!`. Survives operator
@@ -5407,7 +5416,9 @@ fn parse_expression_inner(
   for (item_index, item) in inner.into_iter().enumerate() {
     match item.as_rule() {
       Rule::LeadingPlus => {
-        // Unary plus is a no-op: +expr is just expr. Simply skip.
+        // `+x` parses as `Plus[x]` (PrePlus binds like PreMinus), which
+        // evaluates to `x` but keeps the sum head in held expressions.
+        leading_plus = true;
       }
       Rule::LeadingMinus => {
         // Insert synthetic 0 and "NEGATE" operator so that -x^2 becomes 0 - x^2
@@ -5606,6 +5617,20 @@ fn parse_expression_inner(
         leading_not = 0;
       }
       _ => {
+        if leading_plus {
+          // Same placement as the synthetic unary minus below.
+          if operators.last().is_some_and(|o| {
+            operator_precedence(o) > operator_precedence("POSITE")
+          }) {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_POS"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("POSITE".to_string());
+          }
+          leading_plus = false;
+        }
         if leading_minus {
           // When the operator just pushed binds *tighter* than the
           // synthetic 0/NEGATE pair (precedence 40) would on its own,
@@ -6632,7 +6657,7 @@ fn base_operator_precedence(op: &str) -> u8 {
     // `(-a) \[Backslash] b`. Everything tighter (`.`, `**`, `^`, `@@`, …)
     // takes its right operand negated via `op_NEG`, so `-f @@ list` reads
     // as `-(f @@ list)` and `-f /@ list` as `-(f /@ list)`.
-    "NEGATE" => 40,
+    "NEGATE" | "POSITE" => 40,
     "." => 41, // Dot (higher than the ring ops)
     // NonCommutativeMultiply (510) sits between Cross (500) and CircleDot
     // (520): `a ** b \[Cross] c` is `(a ** b) \[Cross] c`.
@@ -7134,6 +7159,12 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       &op_str[..op_str.len() - "_NEG".len()],
       &neg1(right.clone()),
     ),
+    // `op_POS`: like `op_NEG`, for a unary plus after a tighter operator.
+    _ if op_str.ends_with("_POS") => make_binary_op(
+      left,
+      &op_str[..op_str.len() - "_POS".len()],
+      &call1("Plus", right.clone()),
+    ),
     "=." => {
       // Unset (postfix): f[x] =. → Unset[f[x]], right operand is a dummy
       call1("Unset", left.clone())
@@ -7144,6 +7175,7 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     // precedence climb can place it between Times and Power; the node itself
     // is the unary one, so that a held `-x` prints as `-x` and not `0 - x`.
     "NEGATE" => parsed_negation(right.clone()),
+    "POSITE" => call1("Plus", right.clone()),
     "*" => times2(left.clone(), right.clone()),
     // `a × b` and `a ÷ b` are `Times`/`Divide` written with their named
     // characters; a Demonstration's typeset formula uses them where it
