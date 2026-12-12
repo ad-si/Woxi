@@ -9953,6 +9953,64 @@ fn clip_triangles_to_box(
   out
 }
 
+/// The extent of a `Cylinder`'s exact round surface along each axis. Its
+/// facets lie on the circumscribed polygon (see `tessellate_cylinder`), so
+/// they reach a little further than this.
+fn cylinder_extent(
+  p1: &Point3D,
+  p2: &Point3D,
+  radius: f64,
+) -> Option<[(f64, f64); 3]> {
+  let axis = [p2.x - p1.x, p2.y - p1.y, p2.z - p1.z];
+  let len = v_len(axis);
+  if !(len > 0.0) || !radius.is_finite() {
+    return None;
+  }
+  let (a, b) = ([p1.x, p1.y, p1.z], [p2.x, p2.y, p2.z]);
+  Some(std::array::from_fn(|k| {
+    // The end circles reach `radius` times the sine of the angle between
+    // the cylinder's axis and coordinate axis `k` past their centers.
+    let u = axis[k] / len;
+    let reach = radius.abs() * (1.0 - u * u).max(0.0).sqrt();
+    (a[k].min(b[k]) - reach, a[k].max(b[k]) + reach)
+  }))
+}
+
+/// `bounds` with each side that `prim`'s exact surface does not cross moved
+/// out past all of its facets. A `Cylinder` touching a side of the box
+/// (one as wide as the `PlotRange`) is then not cut along it: its facets,
+/// which lie just outside its round surface, would otherwise be sliced off
+/// there into slivers whose seams show through a translucent solid.
+fn uncrossed_sides_opened(
+  prim: &Primitive3D,
+  bounds: &[(f64, f64); 3],
+) -> [(f64, f64); 3] {
+  let Primitive3D::Cylinder { p1, p2, radius, .. } = prim else {
+    return *bounds;
+  };
+  let Some(extent) = cylinder_extent(p1, p2, *radius) else {
+    return *bounds;
+  };
+  std::array::from_fn(|k| {
+    let ((lo, hi), (e_lo, e_hi)) = (bounds[k], extent[k]);
+    let slack = 1e-9 * (hi - lo).abs().max(1.0);
+    // The facets reach less than a radius past the round surface.
+    let margin = radius.abs();
+    (
+      if e_lo >= lo - slack {
+        e_lo - margin
+      } else {
+        lo
+      },
+      if e_hi <= hi + slack {
+        e_hi + margin
+      } else {
+        hi
+      },
+    )
+  })
+}
+
 /// The outlined end circles of a `Cylinder` or `Cone` that the box `bounds`
 /// cuts open, as the line pieces left inside the box. `tris` is the
 /// primitive's tessellation, which for a `Cylinder` was built with the
@@ -19825,6 +19883,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => None,
       };
       let Some(tris) = tris else { continue };
+      // The box sides the solid itself does not cross cut nothing, even
+      // where its facets reach a little past them.
+      let bounds = uncrossed_sides_opened(prim, &bounds);
       let inside = |p: &Point3D| point_in_box(p, &bounds);
       if tris
         .iter()
