@@ -6906,13 +6906,27 @@ pub fn group_element_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated());
   }
-  // The second argument must be a permutation in cycle notation.
+  // The second argument must be a permutation in cycle notation, and the
+  // first a group; both are reported.
+  let mut bad = false;
   if !matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Cycles") {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "GroupElementQ::perm: ",
       &args[1],
       " is not a valid permutation.",
     ));
+    bad = true;
+  }
+  if !matches!(&args[0], Expr::FunctionCall { name, .. } if name.contains("Group"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "GroupElementQ::grp: ",
+      &args[0],
+      " is not a valid group.",
+    ));
+    bad = true;
+  }
+  if bad {
     return Ok(unevaluated());
   }
   // Expand the group into its elements; leave unevaluated if GroupElements

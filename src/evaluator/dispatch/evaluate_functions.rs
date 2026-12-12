@@ -2572,14 +2572,39 @@ fn evaluate_function_call_ast_inner(
         ));
       }
       "UpValues" => return Ok(Expr::List(vec![].into())),
-      "DaubechiesWavelet" => {
-        return Ok(Expr::FunctionCall {
-          name: "DaubechiesWavelet".into(),
-          args: vec![Expr::Integer(2)].into(),
-        });
-      }
       _ => {}
     }
+  }
+  // A wavelet given fewer parameters than it has takes the defaults of the
+  // rest (`SymletWavelet[]` is `SymletWavelet[4]`); more are a count error.
+  if let Some(defaults) = arg_count::wavelet_defaults(name)
+    && args.len() < defaults.len()
+  {
+    let mut filled = args.to_vec();
+    filled.extend(defaults[args.len()..].iter().cloned());
+    return Ok(Expr::FunctionCall {
+      name: name.to_string(),
+      args: filled.into(),
+    });
+  }
+  // A lone argument of RegionConvert that is no region is reported as
+  // such before the count (a region or a symbol is a count error).
+  if name == "RegionConvert"
+    && let [region] = args
+    && !matches!(region, Expr::Identifier(_))
+    && !matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("RegionQ", region.clone())),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("RegionConvert::reg: ".to_string()),
+      crate::syntax::MessagePiece::Expr(region),
+      crate::syntax::MessagePiece::Text(
+        " is not a correctly specified region.".to_string(),
+      ),
+    ]));
+    return Ok(unevaluated(name, args));
   }
   // The symbol of a definition query is checked before its count.
   if let Some(result) = arg_count::check_symbol_argument(name, args) {
@@ -6252,6 +6277,32 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // currently a thin alias for Graph that reuses Woxi's existing graph
   // rendering. LayeredGraphPlot and similar variants forward the same
   // way so they produce a `-Graphics-` placeholder matching wolframscript.
+  // What is no graph, no list of edges and no adjacency matrix is
+  // reported (a symbol waits for a value).
+  if matches!(
+    name,
+    "GraphPlot"
+      | "LayeredGraphPlot"
+      | "GraphPlot3D"
+      | "TreePlot"
+      | "CommunityGraphPlot"
+  ) && let Some(first) = args.first()
+    && !is_graph_argument(first)
+    && !matches!(first, Expr::Identifier(_))
+    && !matches!(first, Expr::List(rows)
+      if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_))))
+    && !matches!(first, Expr::FunctionCall { name, .. }
+      if name == "SparseArray" || name.ends_with("Graph"))
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{name}::graph: A graph object is expected at position 1 in "
+      )),
+      crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
+    return Ok(unevaluated(name, args));
+  }
   if matches!(
     name,
     "GraphPlot" | "LayeredGraphPlot" | "GraphPlot3D" | "TreePlot"
@@ -8299,6 +8350,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let edge_str = expr_to_string(&args[1]);
     let found = edges.iter().any(|e| expr_to_string(e) == edge_str);
     return Ok(bool_expr(found));
+  }
+  // What is no graph has no edges.
+  if name == "EdgeQ"
+    && args.len() == 2
+    && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Graph")
+  {
+    return Ok(bool_expr(false));
   }
 
   // EdgeRules[graph] — the edges as a list of rules (undirected edges
@@ -11488,6 +11546,29 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // FunctionContinuous[f, x] or FunctionContinuous[{f, cond}, x] or FunctionContinuous[f, {x, y, ...}]
+  // A variable is a symbol or an indexed name, never a number, a string or
+  // an arithmetic expression.
+  if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
+    let vars: Vec<&Expr> = match &args[1] {
+      Expr::List(items) => items.iter().collect(),
+      v => vec![v],
+    };
+    if let Some(bad) = vars.into_iter().find(|v| {
+      matches!(
+        v,
+        Expr::String(_) | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+      ) || crate::functions::predicate_ast::is_numeric_q(v)
+        || matches!(v, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FunctionContinuous::isvar: ",
+        bad,
+        " is not a valid scalar variable.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
@@ -12431,6 +12512,38 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
   }
 
+  // DeleteMissing takes only a list or an association, and a depth.
+  if name == "DeleteMissing" && (1..=3).contains(&args.len()) {
+    use crate::syntax::{MessagePiece, format_message_pieces};
+    if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
+      && !matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "Dataset" || name == "Tabular")
+    {
+      crate::emit_message(&format_message_pieces(&[
+        MessagePiece::Text("DeleteMissing::invrp: The argument ".to_string()),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(
+          " is not a valid Association or a list.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+    if let Some(level) = args.get(1)
+      && !matches!(level, Expr::Integer(n) if *n >= 0)
+      && !matches!(level, Expr::Identifier(i) if i == "Infinity")
+    {
+      crate::emit_message(&format_message_pieces(&[
+        MessagePiece::Text(
+          "DeleteMissing::arg2: The second argument ".to_string(),
+        ),
+        MessagePiece::Expr(level),
+        MessagePiece::Text(
+          " is expected to be a positive integer or Infinity.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+  }
   // DeleteMissing[list, levelspec] drops the Missing elements at levels 1
   // through levelspec; DeleteMissing[list, levelspec, n] drops the
   // elements there that contain a Missing at depth up to n within them.
@@ -18753,6 +18866,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "EdgeTags",
   "EigenvectorCentrality",
   "FindCycle",
+  "FindGraphCommunities",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",
@@ -18762,13 +18876,18 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "GraphComplement",
   "GraphDisjointUnion",
   "GraphDistance",
+  "GraphCenter",
+  "GraphDiameter",
   "GraphDistanceMatrix",
   "GraphEmbedding",
   "GraphDifference",
   "GraphHub",
   "GraphIntersection",
+  "GraphAssortativity",
   "GraphLinkEfficiency",
+  "GraphPeriphery",
   "GraphPower",
+  "GraphRadius",
   "GraphReciprocity",
   "IncidenceList",
   "IncidenceMatrix",
@@ -18874,9 +18993,8 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
       | "RegionBounds" | "RegionDimension",
       [region],
     )
-    | ("RegionMeasure", [region] | [region, _])
-    | ("Region", [region, ..])
-    | ("RegionConvert", [region, _]) => region,
+    | ("RegionMeasure" | "RegionConvert", [region] | [region, _])
+    | ("Region", [region, ..]) => region,
     _ => return None,
   };
   fn numeric_array(e: &Expr) -> bool {

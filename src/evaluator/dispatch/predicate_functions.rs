@@ -130,6 +130,18 @@ pub fn dispatch_predicate_functions(
   }
   match name {
     // Inequality[a, Less, b, Less, c, ...] - evaluate chained comparisons
+    // A single operand is a chain with no comparison in it.
+    "Inequality" if args.len() == 1 => {
+      return Some(Ok(Expr::Identifier("True".to_string())));
+    }
+    "Inequality" if args.len().is_multiple_of(2) => {
+      crate::emit_message(&format!(
+        "Inequality::ineq: Inequality called with {} arguments; the number \
+         of arguments is expected to be an odd number >= 3.",
+        args.len()
+      ));
+      return Some(Ok(unevaluated("Inequality", args)));
+    }
     "Inequality" if args.len() >= 3 && args.len() % 2 == 1 => {
       // A single comparison is not a chain: `Inequality[a, Less, b]` is
       // `a < b` (so the pattern `Inequality[_, Less, __]` is `_ < __`).

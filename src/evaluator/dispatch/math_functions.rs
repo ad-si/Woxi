@@ -4509,6 +4509,22 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       }
     }
     // CircleThrough[{p1, p2, p3}] — circumscribed circle through 3 points
+    // Points come as a list of coordinate lists.
+    "CircleThrough"
+      if args.len() == 1
+        && !matches!(&args[0], Expr::List(pts)
+          if pts.iter().all(|p| matches!(p, Expr::List(_)))
+            && !pts.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("CircleThrough::spec: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid CircleThrough specification.".to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated("CircleThrough", args)));
+    }
     "CircleThrough" if args.len() == 1 => {
       if let Expr::List(ref pts) = args[0]
         && pts.len() == 3

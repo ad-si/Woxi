@@ -418,11 +418,29 @@ pub fn key_drop_from_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       Ok(unevaluated("KeyDropFrom", args))
     }
-    other => {
+    // An atom is no variable.
+    other
+      if matches!(
+        other,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+          | Expr::String(_)
+      ) || matches!(other, Expr::FunctionCall { name, .. } if name == "Rational") =>
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "KeyDropFrom::rvalue: ",
         other,
         " is not a variable with a value, so its value cannot be changed.",
+      ));
+      Ok(unevaluated("KeyDropFrom", args))
+    }
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KeyDropFrom::invak: The argument ",
+        other,
+        " is not a valid Association.",
       ));
       Ok(unevaluated("KeyDropFrom", args))
     }

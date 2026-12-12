@@ -5867,4 +5867,594 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn wavelets_fill_in_their_default_parameters() {
+    check("MeyerWavelet[]", "MeyerWavelet[3, 10]", &[]);
+    check("BattleLemarieWavelet[]", "BattleLemarieWavelet[3, 10]", &[]);
+    check("CDFWavelet[]", "CDFWavelet[9/7]", &[]);
+    check("PaulWavelet[]", "PaulWavelet[4]", &[]);
+    check(
+      "HaarWavelet[1]",
+      "HaarWavelet[1]",
+      &[
+        "HaarWavelet::argr: HaarWavelet called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "MeyerWavelet[1, 2, 3]",
+      "MeyerWavelet[1, 2, 3]",
+      &[
+        "MeyerWavelet::argrx: MeyerWavelet called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "GaborWavelet[1, 2]",
+      "GaborWavelet[1, 2]",
+      &[
+        "GaborWavelet::argx: GaborWavelet called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_counts_found_by_fuzzing() {
+    check("ParallelArray[]", "ParallelArray[]", &[]);
+    check("SmithDecomposition[]", "SmithDecomposition[]", &[]);
+    check("SSSTriangle[]", "SSSTriangle[]", &[]);
+    check(
+      "Begin[]",
+      "Begin[]",
+      &["Begin::argx: Begin called with 0 arguments; 1 argument is expected."],
+    );
+    check(
+      "BeginPackage[]",
+      "BeginPackage[]",
+      &[
+        "BeginPackage::argm: BeginPackage called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check(
+      "End[1]",
+      "End[1]",
+      &["End::argr: End called with 1 argument; 0 arguments are expected."],
+    );
+    check(
+      "EndPackage[1]",
+      "EndPackage[1]",
+      &[
+        "EndPackage::argr: EndPackage called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "AppendTo[x]",
+      "AppendTo[x]",
+      &[
+        "AppendTo::argr: AppendTo called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "PrependTo[]",
+      "PrependTo[]",
+      &[
+        "PrependTo::argrx: PrependTo called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Extract[]",
+      "Extract[]",
+      &[
+        "Extract::argt: Extract called with 0 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "CoulombH1[1, 2]",
+      "CoulombH1[1, 2]",
+      &[
+        "CoulombH1::argrx: CoulombH1 called with 2 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "CoulombH2[]",
+      "CoulombH2[]",
+      &[
+        "CoulombH2::argrx: CoulombH2 called with 0 arguments; 3 arguments are expected.",
+      ],
+    );
+    check("SocketListen[1, 2, 3, 4]", "SocketListen[1, 2, 3, 4]", &[]);
+    check(
+      "EchoLabel[1, 2]",
+      "EchoLabel[1, 2]",
+      &[
+        "EchoLabel::argt: EchoLabel called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check(
+      "FunctionInterpolation[x]",
+      "FunctionInterpolation[x]",
+      &[
+        "FunctionInterpolation::argm: FunctionInterpolation called with 1 arguments; 2 or more arguments are expected.",
+      ],
+    );
+    check("UniformDistribution[]", "UniformDistribution[{0, 1}]", &[]);
+    check(
+      "UniformDistribution[1, 2]",
+      "UniformDistribution[1, 2]",
+      &[
+        "UniformDistribution::argx: UniformDistribution called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check("SubsetPosition[x]", "SubsetPosition[x]", &[]);
+    check("SubsetCases[x]", "SubsetCases[x]", &[]);
+    check("SubsetCount[x]", "SubsetCount[x]", &[]);
+    check("SocketObject[1, 2]", "SocketObject[1, 2]", &[]);
+    check(
+      "FileType[]",
+      "FileType[]",
+      &[
+        "FileType::argx: FileType called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "FileType[1, 2]",
+      "FileType[1, 2]",
+      &[
+        "FileType::argx: FileType called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "EvaluationNotebook[1]",
+      "EvaluationNotebook[1]",
+      &[
+        "EvaluationNotebook::argr: EvaluationNotebook called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn inequality_with_an_even_argument_count() {
+    check("Inequality[1]", "True", &[]);
+    check(
+      "Inequality[]",
+      "Inequality[]",
+      &[
+        "Inequality::ineq: Inequality called with 0 arguments; the number of arguments is expected to be an odd number >= 3.",
+      ],
+    );
+    check(
+      "Inequality[1, Less]",
+      "Inequality[1, Less]",
+      &[
+        "Inequality::ineq: Inequality called with 2 arguments; the number of arguments is expected to be an odd number >= 3.",
+      ],
+    );
+    check(
+      "Inequality[1, Less, 2, Less]",
+      "Inequality[1, Less, 2, Less]",
+      &[
+        "Inequality::ineq: Inequality called with 4 arguments; the number of arguments is expected to be an odd number >= 3.",
+      ],
+    );
+  }
+
+  #[test]
+  fn key_member_q_of_rule_lists_and_non_associations() {
+    check("KeyMemberQ[{a -> 1, b -> 2}, b]", "True", &[]);
+    check(
+      "KeyMemberQ[{a -> 1, 5, b -> 2}, b]",
+      "KeyMemberQ[{a -> 1, 5, b -> 2}, b]",
+      &["KeyMemberQ::invrk: The argument 5 is not a valid rule."],
+    );
+    check("KeyMemberQ[{a -> 1}, c]", "False", &[]);
+    check("KeyMemberQ[{}, c]", "False", &[]);
+    check(
+      "KeyMemberQ[a -> 1, a]",
+      "KeyMemberQ[a -> 1, a]",
+      &[
+        "KeyMemberQ::invas: The argument a -> 1 is not a valid Association or rule.",
+      ],
+    );
+    check(
+      "KeyMemberQ[x, a]",
+      "KeyMemberQ[x, a]",
+      &[
+        "KeyMemberQ::invas: The argument x is not a valid Association or rule.",
+      ],
+    );
+  }
+
+  #[test]
+  fn factorial_power_of_a_symbol_at_small_steps() {
+    check("FactorialPower[x, 1]", "x", &[]);
+    check("FactorialPower[x, 0]", "1", &[]);
+    check("FactorialPower[x, -1]", "(1 + x)^(-1)", &[]);
+    check("FactorialPower[x, 0.]", "1.", &[]);
+    check("FactorialPower[x, -1.]", "(1 + x)^(-1.)", &[]);
+  }
+
+  #[test]
+  fn symmetric_reduction_checks_its_variables() {
+    check(
+      "SymmetricReduction[x + y, x]",
+      "SymmetricReduction[x + y, x]",
+      &["SymmetricReduction::nvarl: x is not a list of variables."],
+    );
+    check(
+      "SymmetricReduction[x + y, {x, y}, 1]",
+      "SymmetricReduction[x + y, {x, y}, 1]",
+      &["SymmetricReduction::neql: Lists {x, y} and 1 have different lengths."],
+    );
+    check(
+      "SymmetricReduction[x + y, {x, y}, {a}]",
+      "SymmetricReduction[x + y, {x, y}, {a}]",
+      &[
+        "SymmetricReduction::neql: Lists {x, y} and {a} have different lengths.",
+      ],
+    );
+  }
+
+  #[test]
+  fn delete_missing_checks_its_arguments() {
+    check(
+      "DeleteMissing[x^2 + 1]",
+      "DeleteMissing[1 + x^2]",
+      &[
+        "                                        2\nDeleteMissing::invrp: The argument 1 + x  is not a valid Association or a list.",
+      ],
+    );
+    check(
+      "DeleteMissing[{1, Missing[]}, -1]",
+      "DeleteMissing[{1, Missing[]}, -1]",
+      &[
+        "DeleteMissing::arg2: The second argument -1 is expected to be a positive integer or Infinity.",
+      ],
+    );
+    check(
+      "DeleteMissing[{1, Missing[]}, x]",
+      "DeleteMissing[{1, Missing[]}, x]",
+      &[
+        "DeleteMissing::arg2: The second argument x is expected to be a positive integer or Infinity.",
+      ],
+    );
+  }
+
+  #[test]
+  fn date_plus_calendar_units() {
+    check(
+      "DatePlus[{2020, 1, 1}, {1, \"Quarter\"}]",
+      "{2020, 4, 1}",
+      &[],
+    );
+    check(
+      "DatePlus[{2020, 1, 3}, {1, \"BusinessDay\"}]",
+      "{2020, 1, 6}",
+      &[],
+    );
+    check(
+      "DatePlus[{2020, 1, 1}, {2, \"Decade\"}]",
+      "{2040, 1, 1}",
+      &[],
+    );
+    check(
+      "DatePlus[{2020, 1, 1}, {1, \"Millisecond\"}]",
+      "DatePlus[{2020, 1, 1}, {1, Millisecond}]",
+      &[
+        "DatePlus::inc: Millisecond is not a recognized calendar increment specification for DatePlus.",
+      ],
+    );
+    check(
+      "DatePlus[{2020, 1, 1}, {1, \"Holiday\"}]",
+      "DatePlus[{2020, 1, 1}, {1, Holiday}]",
+      &[
+        "DatePlus::inc: Holiday is not a recognized calendar increment specification for DatePlus.",
+      ],
+    );
+    check(
+      "DatePlus[{2020, 1, 1}, {1, \"Weekend\"}]",
+      "{2020, 1, 4}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn probability_scale_plot_reference_distribution() {
+    check(
+      "ProbabilityScalePlot[{1, 2, 3}, \"Foo\"]",
+      "ProbabilityScalePlot[{1, 2, 3}, Foo]",
+      &[
+        "ProbabilityScalePlot::ref: The reference distribution Foo is not \"Normal\", \"Weibull\", \"Exponential\", \"LogNormal\", \"Rayleigh\", \"Frechet\" or \"Gumbel\".",
+      ],
+    );
+    check(
+      "ProbabilityScalePlot[{1, 2, 3}, True]",
+      "ProbabilityScalePlot[{1, 2, 3}, True]",
+      &[
+        "ProbabilityScalePlot::ref: The reference distribution True is not \"Normal\", \"Weibull\", \"Exponential\", \"LogNormal\", \"Rayleigh\", \"Frechet\" or \"Gumbel\".",
+      ],
+    );
+  }
+
+  #[test]
+  fn graph_functions_of_what_is_no_graph() {
+    check(
+      "GraphPlot[1]",
+      "GraphPlot[1]",
+      &[
+        "GraphPlot::graph: A graph object is expected at position 1 in GraphPlot[1].",
+      ],
+    );
+    check(
+      "LayeredGraphPlot[\"s\"]",
+      "LayeredGraphPlot[s]",
+      &[
+        "LayeredGraphPlot::graph: A graph object is expected at position 1 in LayeredGraphPlot[s].",
+      ],
+    );
+    check(
+      "TreePlot[f[x]]",
+      "TreePlot[f[x]]",
+      &[
+        "TreePlot::graph: A graph object is expected at position 1 in TreePlot[f[x]].",
+      ],
+    );
+    check(
+      "CommunityGraphPlot[1]",
+      "CommunityGraphPlot[1]",
+      &[
+        "CommunityGraphPlot::graph: A graph object is expected at position 1 in CommunityGraphPlot[1].",
+      ],
+    );
+    check(
+      "FindGraphCommunities[f[x]]",
+      "FindGraphCommunities[f[x]]",
+      &[
+        "FindGraphCommunities::graph: A graph object is expected at position 1 in FindGraphCommunities[f[x]].",
+      ],
+    );
+    check(
+      "GraphAssortativity[#]",
+      "GraphAssortativity[#1]",
+      &[
+        "GraphAssortativity::graph: A graph object is expected at position 1 in GraphAssortativity[#1].",
+      ],
+    );
+    check(
+      "GraphDiameter[f[x]]",
+      "GraphDiameter[f[x]]",
+      &[
+        "GraphDiameter::graph: A graph object is expected at position 1 in GraphDiameter[f[x]].",
+      ],
+    );
+    check(
+      "GraphRadius[f[x]]",
+      "GraphRadius[f[x]]",
+      &[
+        "GraphRadius::graph: A graph object is expected at position 1 in GraphRadius[f[x]].",
+      ],
+    );
+    check(
+      "GraphCenter[f[x]]",
+      "GraphCenter[f[x]]",
+      &[
+        "GraphCenter::graph: A graph object is expected at position 1 in GraphCenter[f[x]].",
+      ],
+    );
+    check(
+      "GraphPeriphery[f[x]]",
+      "GraphPeriphery[f[x]]",
+      &[
+        "GraphPeriphery::graph: A graph object is expected at position 1 in GraphPeriphery[f[x]].",
+      ],
+    );
+    check("EdgeQ[1, 2]", "False", &[]);
+    check("EdgeQ[{1 -> 2}, 1 -> 2]", "False", &[]);
+  }
+
+  #[test]
+  fn region_convert_of_a_lone_argument() {
+    check(
+      "RegionConvert[x]",
+      "RegionConvert[x]",
+      &[
+        "RegionConvert::argr: RegionConvert called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "RegionConvert[1]",
+      "RegionConvert[1]",
+      &["RegionConvert::reg: 1 is not a correctly specified region."],
+    );
+    check(
+      "RegionConvert[f[x]]",
+      "RegionConvert[f[x]]",
+      &["RegionConvert::reg: f[x] is not a correctly specified region."],
+    );
+    check(
+      "RegionConvert[Disk[]]",
+      "RegionConvert[Disk[{0, 0}]]",
+      &[
+        "RegionConvert::argr: RegionConvert called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn match_q_family_level_argument() {
+    check(
+      "AnyMatch[{1}, 1, x]",
+      "AnyMatch[{1}, 1, x]",
+      &[
+        "AnyMatch::intnm: Non-negative machine-sized integer expected at position 3 in AnyMatch[{1}, 1, x].",
+      ],
+    );
+    check(
+      "AllMatch[{1}, 1, -1]",
+      "AllMatch[{1}, 1, -1]",
+      &[
+        "AllMatch::intnm: Non-negative machine-sized integer expected at position 3 in AllMatch[{1}, 1, -1].",
+      ],
+    );
+    check(
+      "NoneMatch[{1}, 1, Infinity]",
+      "NoneMatch[{1}, 1, Infinity]",
+      &[
+        "NoneMatch::intnm: Non-negative machine-sized integer expected at position 3 in NoneMatch[{1}, 1, Infinity].",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_kind_messages_found_by_fuzzing() {
+    check(
+      "Histogram3D[1]",
+      "Histogram3D[1]",
+      &["Histogram3D::ldata: 1 is not a valid dataset or list of datasets."],
+    );
+    check(
+      "Histogram3D[\"s\"]",
+      "Histogram3D[s]",
+      &["Histogram3D::ldata: s is not a valid dataset or list of datasets."],
+    );
+    check(
+      "TrimmedMean[{x}]",
+      "TrimmedMean[{x}]",
+      &[
+        "TrimmedMean::arg1: The first argument {x} is expected to be a real numeric vector or matrix.",
+      ],
+    );
+    check(
+      "TrimmedMean[{1, I}]",
+      "TrimmedMean[{1, I}]",
+      &[
+        "TrimmedMean::arg1: The first argument {1, I} is expected to be a real numeric vector or matrix.",
+      ],
+    );
+    check(
+      "Latitude[1]",
+      "Latitude[1]",
+      &["Latitude::invloc: 1 is not a valid location specification."],
+    );
+    check(
+      "Longitude[\"s\"]",
+      "Longitude[s]",
+      &["Longitude::invloc: s is not a valid location specification."],
+    );
+    check(
+      "DateBounds[x]",
+      "DateBounds[x]",
+      &[
+        "DateBounds::arg: Argument x is not a list of date specifications or a recognized data structure with dates.",
+      ],
+    );
+    check(
+      "MidDate[1]",
+      "MidDate[1]",
+      &[
+        "MidDate::arg: Argument 1 is not a list of date specifications or a recognized data structure with dates.",
+      ],
+    );
+    check(
+      "NumberFieldFundamentalUnits[x]",
+      "NumberFieldFundamentalUnits[x]",
+      &[
+        "NumberFieldFundamentalUnits::nalg: x is not an explicit algebraic number.",
+      ],
+    );
+    check(
+      "BaseDecode[1]",
+      "BaseDecode[1]",
+      &["BaseDecode::strx: String expected instead of 1."],
+    );
+    check(
+      "BaseDecode[1, \"Base64\"]",
+      "BaseDecode[1, Base64]",
+      &["BaseDecode::strx: String expected instead of 1."],
+    );
+    check(
+      "KeyDropFrom[1, a]",
+      "KeyDropFrom[1, a]",
+      &[
+        "KeyDropFrom::rvalue: 1 is not a variable with a value, so its value cannot be changed.",
+      ],
+    );
+    check(
+      "KeyDropFrom[{1}, a]",
+      "KeyDropFrom[{1}, a]",
+      &["KeyDropFrom::invak: The argument {1} is not a valid Association."],
+    );
+    check(
+      "KeyDropFrom[f[x], a]",
+      "KeyDropFrom[f[x], a]",
+      &["KeyDropFrom::invak: The argument f[x] is not a valid Association."],
+    );
+    check(
+      "FunctionContinuous[x^2, 3]",
+      "FunctionContinuous[x^2, 3]",
+      &["FunctionContinuous::isvar: 3 is not a valid scalar variable."],
+    );
+    check(
+      "FunctionContinuous[x^2, \"s\"]",
+      "FunctionContinuous[x^2, s]",
+      &["FunctionContinuous::isvar: s is not a valid scalar variable."],
+    );
+    check(
+      "FunctionContinuous[x, {x, 2}]",
+      "FunctionContinuous[x, {x, 2}]",
+      &["FunctionContinuous::isvar: 2 is not a valid scalar variable."],
+    );
+    check(
+      "CircleThrough[1]",
+      "CircleThrough[1]",
+      &["CircleThrough::spec: 1 is not a valid CircleThrough specification."],
+    );
+    check(
+      "CircleThrough[{x}]",
+      "CircleThrough[{x}]",
+      &["CircleThrough::spec: {x} is not a valid CircleThrough specification."],
+    );
+    check(
+      "CircleThrough[{}]",
+      "CircleThrough[{}]",
+      &["CircleThrough::spec: {} is not a valid CircleThrough specification."],
+    );
+    check(
+      "SymmetricPolynomial[x, {a, b}]",
+      "SymmetricPolynomial[x, {a, b}]",
+      &["SymmetricPolynomial::nmint: x is not a non-negative machine integer."],
+    );
+    check(
+      "SymmetricPolynomial[-1, {a, b}]",
+      "SymmetricPolynomial[-1, {a, b}]",
+      &[
+        "SymmetricPolynomial::nmint: -1 is not a non-negative machine integer.",
+      ],
+    );
+    check(
+      "SymmetricPolynomial[3, {a}]",
+      "SymmetricPolynomial[3, {a}]",
+      &[
+        "SymmetricPolynomial::hideg: The degree 3 of an elementary symmetric polynomial cannot be higher than the number of variables {a}.",
+      ],
+    );
+    check(
+      "SymmetricPolynomial[2, x]",
+      "SymmetricPolynomial[2, x]",
+      &["SymmetricPolynomial::nvarl: x is not a list of variables."],
+    );
+    check("SymmetricPolynomial[0, {}]", "1", &[]);
+    check(
+      "GroupElementQ[x, 1]",
+      "GroupElementQ[x, 1]",
+      &[
+        "GroupElementQ::perm: 1 is not a valid permutation.",
+        "GroupElementQ::grp: x is not a valid group.",
+      ],
+    );
+    check(
+      "GroupElementQ[f[x], Cycles[{}]]",
+      "GroupElementQ[f[x], Cycles[{}]]",
+      &["GroupElementQ::grp: f[x] is not a valid group."],
+    );
+    check("GroupElementQ[SymmetricGroup[3], Cycles[{}]]", "True", &[]);
+  }
 }

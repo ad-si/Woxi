@@ -1744,6 +1744,30 @@ pub fn dispatch_plotting(
     "ProbabilityPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::probability_plot_ast(args)
     })),
+    // The reference scale is one of the seven named distributions.
+    "ProbabilityScalePlot"
+      if args.len() >= 2
+        && !matches!(
+          &args[1],
+          Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        )
+        && !matches!(&args[1], Expr::String(d) if matches!(d.as_str(),
+          "Normal" | "Weibull" | "Exponential" | "LogNormal" | "Rayleigh"
+            | "Frechet" | "Gumbel")) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ProbabilityScalePlot::ref: The reference distribution ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " is not \"Normal\", \"Weibull\", \"Exponential\", \"LogNormal\", \
+           \"Rayleigh\", \"Frechet\" or \"Gumbel\"."
+            .to_string(),
+        ),
+      ]));
+      Some(Ok(unevaluated(name, args)))
+    }
     "ProbabilityScalePlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::probability_scale_plot_ast(args)
     })),

@@ -18598,6 +18598,15 @@ pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// BaseDecode["string"] — Base64-decode a string to a ByteArray.
 pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("BaseDecode", args));
+  // The data and the encoding are strings.
+  if let Some(bad) = args.iter().find(|a| !matches!(a, Expr::String(_))) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BaseDecode::strx: String expected instead of ",
+      bad,
+      ".",
+    ));
+    return unevaluated();
+  }
   if args.len() != 1 {
     return unevaluated();
   }

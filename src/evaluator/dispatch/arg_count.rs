@@ -31,7 +31,31 @@ pub fn get_arg_count_range(name: &str) -> Option<(usize, usize)> {
   range
 }
 
+/// The default parameters of a wavelet family, as wolframscript fills
+/// them in (`BattleLemarieWavelet[]` is `BattleLemarieWavelet[3, 10]`);
+/// a wavelet takes exactly that many.
+pub fn wavelet_defaults(name: &str) -> Option<Vec<Expr>> {
+  let int = |n: i128| Expr::Integer(n);
+  Some(match name {
+    "HaarWavelet" | "MorletWavelet" => vec![],
+    "CoifletWavelet" | "DaubechiesWavelet" | "DGaussianWavelet" => vec![int(2)],
+    "SymletWavelet" | "PaulWavelet" => vec![int(4)],
+    "MexicanHatWavelet" => vec![int(1)],
+    "GaborWavelet" => vec![int(6)],
+    "ShannonWavelet" => vec![int(10)],
+    "BattleLemarieWavelet" | "MeyerWavelet" => vec![int(3), int(10)],
+    "BiorthogonalSplineWavelet" | "ReverseBiorthogonalSplineWavelet" => {
+      vec![int(4), int(2)]
+    }
+    "CDFWavelet" => vec![Expr::String("9/7".to_string())],
+    _ => return None,
+  })
+}
+
 fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
+  if let Some(defaults) = wavelet_defaults(name) {
+    return Some((defaults.len(), defaults.len()));
+  }
   match name {
     "Abs" => Some((1, 1)),
     "AbortProtect" => Some((1, 1)),
@@ -662,6 +686,13 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "MaxMemoryUsed" => Some((0, 1)),
     "MemoryInUse" => Some((0, 1)),
     "MemoryAvailable" => Some((0, 0)),
+    "EchoLabel" => Some((0, 1)),
+    "FileType" => Some((1, 1)),
+    "EvaluationNotebook" => Some((0, 0)),
+    "Begin" => Some((1, 1)),
+    "BeginPackage" => Some((1, usize::MAX)),
+    "End" | "EndPackage" => Some((0, 0)),
+    "AppendTo" | "PrependTo" => Some((2, 2)),
     "Hypergeometric0F1" | "Hypergeometric0F1Regularized" => Some((2, 2)),
     "Log2" | "ArrayMesh" => Some((1, 1)),
     "HypergeometricPFQRegularized" => Some((3, 3)),
@@ -1041,7 +1072,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Outer" => Some((1, usize::MAX)),
     "PadLeft" => Some((1, 4)),
     "PadRight" => Some((1, 4)),
-    "ParallelArray" => Some((2, 4)),
     "ParallelCases" => Some((1, 4)),
     "ParallelSelect" => Some((1, 3)),
     "PalindromeQ" => Some((1, 1)),
@@ -1301,14 +1331,11 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SinIntegral" => Some((1, 1)),
     "SinhIntegral" => Some((1, 1)),
     "Skewness" => Some((1, 1)),
-    "SmithDecomposition" => Some((1, 1)),
     // 1-arg Solve[eqns] auto-detects the variables.
     "SolveAlways" => Some((2, 2)),
     "SokalSneathDissimilarity" => Some((2, 2)),
     "SocketConnect" => Some((1, 2)),
-    "SocketListen" => Some((2, 3)),
     "SocketListener" => Some((1, 1)),
-    "SocketObject" => Some((1, 1)),
     "SocketOpen" => Some((1, 2)),
     "SocketReadMessage" => Some((1, usize::MAX)),
     "SocketReadyQ" => Some((1, 2)),
@@ -1334,7 +1361,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PerfectNumberQ" => Some((1, 1)),
     "SquaresR" => Some((2, 2)),
     "SquareWave" => Some((1, 2)),
-    "SSSTriangle" => Some((3, 3)),
     "StandardDeviation" => Some((1, 1)),
     "Standardize" => Some((1, 3)),
     "StreamPosition" => Some((1, 1)),
@@ -1506,10 +1532,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SinghMaddalaDistribution" => Some((3, 3)),
     "WaringYuleDistribution" => Some((1, 2)),
     "Subsequences" => Some((1, 3)),
-    "SubsetCases" => Some((2, 3)),
-    "SubsetCount" => Some((2, 2)),
     "SubsetMap" => Some((2, 3)),
-    "SubsetPosition" => Some((2, 2)),
     "SubsetQ" => Some((2, 2)),
     "Subsets" => Some((1, 3)),
     "Subtract" => Some((2, 2)),
@@ -1591,7 +1614,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Uncompress" => Some((1, 2)),
     "Unequal" => Some((0, usize::MAX)),
     "UnequalTo" => Some((1, 1)),
-    "UniformDistribution" => Some((0, 1)),
+    "UniformDistribution" => Some((1, 1)),
     "CreateUUID" => Some((0, 1)),
     "Unique" => Some((0, 2)),
     "UnitaryMatrixQ" => Some((1, 1)),
@@ -1782,6 +1805,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CorrelationFunction" => Some((2, 3)),
     "CoulombF" => Some((3, 3)),
     "CoulombG" => Some((3, 3)),
+    "CoulombH1" | "CoulombH2" => Some((3, 3)),
     "CoxianDistribution" => Some((2, 2)),
     "CramerVonMisesTest" => Some((1, 3)),
     "CrossingDetect" => Some((1, 2)),
@@ -2429,6 +2453,7 @@ const ZERO_ARGS_UNCHECKED: &[&str] = &[
   "TimeValue",
   "Transliterate",
   "URLBuild",
+  "UniformDistribution",
   "URLParse",
   "UnitStep",
   "UpValues",
@@ -2871,6 +2896,9 @@ pub(crate) fn check_arg_count_with_message(
   } else if name == "PercentForm" {
     // With nothing to format, only the lower bound is named.
     (1, usize::MAX)
+  } else if name == "Extract" && n == 0 {
+    // The operator form `Extract[pos]` goes unnamed.
+    (2, 3)
   } else if name == "Eliminate" && n < min {
     // Too few arguments name only the lower bound.
     (min, usize::MAX)
@@ -2913,7 +2941,14 @@ pub(crate) fn check_arg_count_with_message(
     // Variadic with minimum — shouldn't normally reach here since we only
     // check when n < min (max is unlimited)
     // wolframscript uses the `argmu` tag when called with one argument.
-    let tag = if n == 1 { "argmu" } else { "argm" };
+    // FunctionInterpolation names one argument in the plural, `argm`.
+    let (tag, arg_word) = if name == "FunctionInterpolation" {
+      ("argm", "arguments")
+    } else if n == 1 {
+      ("argmu", arg_word)
+    } else {
+      ("argm", arg_word)
+    };
     format!(
       "{name}::{tag}: {name} called with {n} {arg_word}; {min} or more arguments are expected."
     )
@@ -3549,6 +3584,76 @@ pub fn check_argument_kind(
       );
       atom.then(|| a.clone())
     }
+    // Data is a list or an association (a lone rule is an option).
+    "Histogram3D" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(
+        a,
+        Expr::List(_)
+          | Expr::Association(_)
+          | Expr::Rule { .. }
+          | Expr::RuleDelayed { .. }
+      ))
+      .then(|| a.clone())
+    }
+    // A list must hold real numbers only, in a vector or a matrix.
+    "TrimmedMean" | "WinsorizedMean" if !args.is_empty() => {
+      fn real_array(e: &Expr) -> bool {
+        match e {
+          Expr::List(items) => items.iter().all(real_array),
+          other => crate::functions::math_ast::try_eval_to_f64(other).is_some(),
+        }
+      }
+      let a = &args[0];
+      (matches!(a, Expr::List(_)) && !real_array(a)).then(|| a.clone())
+    }
+    // A location is a position, a list of them, an entity or another Geo
+    // object.
+    "Latitude" | "Longitude" if args.len() == 1 => {
+      let a = &args[0];
+      let location = match a {
+        Expr::List(_) => true,
+        Expr::FunctionCall { name, .. } => {
+          name.starts_with("Geo") || name.starts_with("Entity")
+        }
+        _ => false,
+      };
+      (!location).then(|| a.clone())
+    }
+    // Dates come as a list or in a temporal data structure.
+    "DateBounds" | "MidDate" if !args.is_empty() => {
+      let a = &args[0];
+      let dated = match a {
+        Expr::List(_) | Expr::Association(_) => true,
+        Expr::FunctionCall { name, .. } => matches!(
+          name.as_str(),
+          "TimeSeries"
+            | "DateObject"
+            | "TemporalData"
+            | "EventSeries"
+            | "DateInterval"
+            | "Dataset"
+            | "Tabular"
+        ),
+        _ => false,
+      };
+      (!dated).then(|| a.clone())
+    }
+    "NumberFieldFundamentalUnits" | "NumberFieldRegulator"
+      if args.len() == 1 =>
+    {
+      let a = &args[0];
+      (!crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "AlgebraicNumber" | "Root")))
+      .then(|| a.clone())
+    }
+    // The level is a non-negative machine integer.
+    "AnyMatch" | "AllMatch" | "NoneMatch" if args.len() == 3 => {
+      let a = &args[2];
+      (!matches!(a, Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_ok()))
+        .then(|| a.clone())
+    }
     _ => return None,
   };
   let bad = bad?;
@@ -3610,6 +3715,47 @@ pub fn check_argument_kind(
       MessagePiece::Text("Transliterate::nas: The argument ".to_string()),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a string.".to_string()),
+    ],
+    "Histogram3D" => vec![
+      MessagePiece::Text("Histogram3D::ldata: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid dataset or list of datasets.".to_string(),
+      ),
+    ],
+    "TrimmedMean" | "WinsorizedMean" => vec![
+      MessagePiece::Text(format!("{name}::arg1: The first argument ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is expected to be a real numeric vector or matrix.".to_string(),
+      ),
+    ],
+    "Latitude" | "Longitude" => vec![
+      MessagePiece::Text(format!("{name}::invloc: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid location specification.".to_string()),
+    ],
+    "DateBounds" | "MidDate" => vec![
+      MessagePiece::Text(format!("{name}::arg: Argument ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a list of date specifications or a recognized data \
+         structure with dates."
+          .to_string(),
+      ),
+    ],
+    "NumberFieldFundamentalUnits" | "NumberFieldRegulator" => vec![
+      MessagePiece::Text(format!("{name}::nalg: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not an explicit algebraic number.".to_string()),
+    ],
+    "AnyMatch" | "AllMatch" | "NoneMatch" => vec![
+      MessagePiece::Text(format!(
+        "{name}::intnm: Non-negative machine-sized integer expected at \
+         position 3 in "
+      )),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
     ],
     "RandomVariate" => vec![
       MessagePiece::Text(

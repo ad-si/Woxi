@@ -673,6 +673,28 @@ pub fn dispatch_polynomial_functions(
       );
     }
     "SymmetricReduction" if args.len() == 2 || args.len() == 3 => {
+      use crate::syntax::{MessagePiece, format_message_pieces};
+      let Expr::List(vars) = &args[1] else {
+        crate::emit_message(&format_message_pieces(&[
+          MessagePiece::Text("SymmetricReduction::nvarl: ".to_string()),
+          MessagePiece::Expr(&args[1]),
+          MessagePiece::Text(" is not a list of variables.".to_string()),
+        ]));
+        return Some(Ok(unevaluated(name, args)));
+      };
+      // The names of the symmetric polynomials pair with the variables.
+      if let Some(names) = args.get(2)
+        && !matches!(names, Expr::List(ns) if ns.len() == vars.len())
+      {
+        crate::emit_message(&format_message_pieces(&[
+          MessagePiece::Text("SymmetricReduction::neql: Lists ".to_string()),
+          MessagePiece::Expr(&args[1]),
+          MessagePiece::Text(" and ".to_string()),
+          MessagePiece::Expr(names),
+          MessagePiece::Text(" have different lengths.".to_string()),
+        ]));
+        return Some(Ok(unevaluated(name, args)));
+      }
       return Some(crate::functions::polynomial_ast::symmetric_reduction_ast(
         args,
       ));
@@ -1841,6 +1863,46 @@ pub fn dispatch_polynomial_functions(
           args,
         ),
       );
+    }
+    // The degree is a non-negative machine integer at most the number of
+    // variables.
+    "SymmetricPolynomial"
+      if args.len() == 2
+        && !matches!(&args[0], Expr::Integer(k) if *k >= 0
+          && i64::try_from(*k).is_ok()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SymmetricPolynomial::nmint: ",
+        &args[0],
+        " is not a non-negative machine integer.",
+      ));
+      return Some(Ok(unevaluated("SymmetricPolynomial", args)));
+    }
+    "SymmetricPolynomial"
+      if args.len() == 2
+        && let (Expr::Integer(k), Expr::List(vars)) = (&args[0], &args[1])
+        && *k as usize > vars.len() =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "SymmetricPolynomial::hideg: The degree {k} of an elementary \
+           symmetric polynomial cannot be higher than the number of \
+           variables "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
+      return Some(Ok(unevaluated("SymmetricPolynomial", args)));
+    }
+    "SymmetricPolynomial"
+      if args.len() == 2 && !matches!(&args[1], Expr::List(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SymmetricPolynomial::nvarl: ",
+        &args[1],
+        " is not a list of variables.",
+      ));
+      return Some(Ok(unevaluated("SymmetricPolynomial", args)));
     }
     "SymmetricPolynomial" if args.len() == 2 => {
       // SymmetricPolynomial[k, {x1, x2, ..., xn}] = e_k(x1,...,xn)

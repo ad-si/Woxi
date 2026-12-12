@@ -1896,6 +1896,77 @@ fn date_plus_with_time(
   Expr::List(fields[..len].to_vec().into())
 }
 
+/// The part of a `DatePlus` increment that is none: the unit of an
+/// `{n, unit}` pair that names no calendar unit, or the whole increment
+/// when it is no number, quantity or list of pairs.
+fn unrecognized_increment(delta: &Expr) -> Option<&Expr> {
+  fn calendar_unit(u: &str) -> bool {
+    let u = u.strip_suffix('s').unwrap_or(u);
+    matches!(
+      u,
+      "Year"
+        | "Quarter"
+        | "Month"
+        | "Week"
+        | "Day"
+        | "Hour"
+        | "Minute"
+        | "Second"
+        | "Decade"
+        | "Century"
+        | "Centurie"
+        | "Millennium"
+        | "Millennia"
+        | "BusinessDay"
+        | "Weekday"
+        | "Weekend"
+        | "Monday"
+        | "Tuesday"
+        | "Wednesday"
+        | "Thursday"
+        | "Friday"
+        | "Saturday"
+        | "Sunday"
+    ) || u.starts_with("Year")
+  }
+  // `Some(None)` for a valid pair, `Some(Some(unit))` for a pair with an
+  // unknown unit, `None` for no pair.
+  fn pair(e: &Expr) -> Option<Option<&Expr>> {
+    let Expr::List(p) = e else { return None };
+    let [n, unit] = p.as_slice() else { return None };
+    if !crate::functions::predicate_ast::is_numeric_q(n) {
+      return None;
+    }
+    match unit {
+      Expr::String(u) | Expr::Identifier(u) => {
+        Some((!calendar_unit(u)).then_some(unit))
+      }
+      _ => None,
+    }
+  }
+  match delta {
+    _ if crate::functions::predicate_ast::is_numeric_q(delta) => None,
+    Expr::FunctionCall { name, .. } if name == "Quantity" => None,
+    Expr::List(items) => {
+      if let Some(bad) = pair(delta) {
+        return bad;
+      }
+      for item in items {
+        match item {
+          Expr::FunctionCall { name, .. } if name == "Quantity" => {}
+          _ => match pair(item) {
+            Some(None) => {}
+            Some(Some(bad)) => return Some(bad),
+            None => return Some(delta),
+          },
+        }
+      }
+      None
+    }
+    _ => Some(delta),
+  }
+}
+
 pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated("DatePlus", args));
@@ -1903,6 +1974,18 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let date_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let delta_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
+
+  if let Some(bad) = unrecognized_increment(&delta_arg) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("DatePlus::inc: ".to_string()),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(
+        " is not a recognized calendar increment specification for DatePlus."
+          .to_string(),
+      ),
+    ]));
+    return Ok(unevaluated("DatePlus", args));
+  }
 
   // A date string comes back as a date string, in DateString's form:
   // DatePlus["Jan 1 2012", 3] is "Wed 4 Jan 2012 00:00:00".
@@ -2108,11 +2191,64 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             d = d.min(days_in_month(y, m));
           }
-          "year" => {
-            y += n;
+          "year" | "quarter" | "decade" | "century" | "centurie"
+          | "millennium" | "millennia" => {
+            let lower = unit.to_ascii_lowercase();
+            if lower.starts_with("quarter") {
+              m += 3 * n;
+              y += (m - 1).div_euclid(12);
+              m = (m - 1).rem_euclid(12) + 1;
+            } else {
+              y += n
+                * match lower.chars().next() {
+                  Some('d') => 10,
+                  Some('c') => 100,
+                  Some('m') => 1000,
+                  _ => 1,
+                };
+            }
             d = d.min(days_in_month(y, m));
           }
-          _ => {}
+          // Steps to the next (or previous) day of a kind: a weekday, a
+          // weekend day or a named day of the week.
+          other => {
+            // 2020-01-01 was a Wednesday; Monday is 0.
+            let reference = date_to_absolute_days(2020, 1, 1);
+            let weekday = |abs: i64| (abs - reference + 2).rem_euclid(7);
+            let named = [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday",
+            ]
+            .iter()
+            .position(|day| *day == other);
+            let wanted = |abs: i64| match other {
+              "businessday" | "weekday" => weekday(abs) < 5,
+              "weekend" => weekday(abs) >= 5,
+              _ => named.is_some_and(|k| weekday(abs) == k as i64),
+            };
+            if named.is_none()
+              && !matches!(other, "businessday" | "weekday" | "weekend")
+            {
+              continue;
+            }
+            let mut abs = date_to_absolute_days(y, m, d);
+            let step = n.signum();
+            for _ in 0..n.abs() {
+              abs += step;
+              while !wanted(abs) {
+                abs += step;
+              }
+            }
+            let (ny, nm, nd) = absolute_days_to_date(abs);
+            y = ny;
+            m = nm;
+            d = nd;
+          }
         }
       }
       return Ok(make_date_result(y, m, d, input_len, input_is_date_object));
