@@ -253,7 +253,8 @@ pub enum ControlState {
     /// `{x_min, y_min}` (see `woxi::functions::graphics::ManipulateControl`).
     step: Option<(f64, f64)>,
   },
-  /// A `ControlType -> Trigger` control: a play/pause pair sweeping its
+  /// A `ControlType -> Trigger` control: play, pause and reset buttons
+  /// (or those its `AppearanceElements` name) sweeping its
   /// variable from `min` toward `max` in `step` increments while the
   /// widget is playing. `max` may be infinite (`{time, 0, Infinity, 1}`),
   /// in which case the sweep never wraps.
@@ -273,8 +274,8 @@ pub enum ControlState {
     /// The sweep runs downward, from `max` to `min` (`{u, 0, -10, -1,
     /// Trigger}`, or an end that another control moved below the start).
     descending: bool,
-    /// The buttons `AppearanceElements` asks for, in order (empty for the
-    /// default play/pause toggle).
+    /// The buttons `AppearanceElements` asks for, in order (the default
+    /// trigger, pause and reset buttons when the option is absent).
     elements: Vec<woxi::functions::graphics::TriggerElement>,
     /// The direction button turned the animation around: it runs against
     /// the sweep until the button is pressed again.
@@ -13667,15 +13668,56 @@ mod tests {
     assert!(state.reset_trigger(0));
     assert_eq!(current(&state), 0.0);
     assert!(!state.playing, "reset stops the animation");
-    // A Trigger without the option keeps its default look.
-    let plain = woxi::interpret_to_expr("Manipulate[u, {u, 0, 4, 1, Trigger}]")
-      .expect("parse Manipulate expr");
-    let plain =
-      ManipulateState::from_expr(&plain).expect("build Manipulate widget");
-    assert!(matches!(
-      plain.controls.first(),
-      Some(ControlState::Trigger { elements, .. }) if elements.is_empty()
-    ));
+  }
+
+  /// A Trigger without `AppearanceElements` shows Wolfram's default
+  /// trigger, pause and reset buttons; the separate play and pause names
+  /// stay separate buttons, and `AppearanceElements -> None` shows none.
+  /// Regression: the default was a lone play/pause toggle without reset.
+  #[test]
+  fn trigger_default_appearance_is_play_pause_and_reset() {
+    use woxi::functions::graphics::TriggerElement;
+    let elements_of = |code: &str| {
+      let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+      let state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      match state.controls.first() {
+        Some(ControlState::Trigger { elements, .. }) => elements.clone(),
+        other => panic!("expected a Trigger row, got {other:?}"),
+      }
+    };
+    assert_eq!(
+      elements_of("Manipulate[u, {u, 0, 4, 1, Trigger}]"),
+      [
+        TriggerElement::Play,
+        TriggerElement::Pause,
+        TriggerElement::Reset
+      ]
+    );
+    assert_eq!(
+      elements_of(
+        "Manipulate[u, {{u, 0., \"time\"}, 0., 2, 0.01, \
+          ControlType -> Trigger}]"
+      ),
+      [
+        TriggerElement::Play,
+        TriggerElement::Pause,
+        TriggerElement::Reset
+      ]
+    );
+    assert_eq!(
+      elements_of(
+        "Manipulate[u, {u, 0, 4, 1, Trigger, AppearanceElements -> \
+          {\"PauseButton\", \"TriggerButton\"}}]"
+      ),
+      [TriggerElement::Pause, TriggerElement::Play]
+    );
+    assert!(
+      elements_of(
+        "Manipulate[u, {u, 0, 4, 1, Trigger, AppearanceElements -> None}]"
+      )
+      .is_empty()
+    );
   }
 
   /// A Trigger whose end lies below its start sweeps downward from the

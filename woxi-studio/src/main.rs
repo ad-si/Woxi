@@ -5995,14 +5995,13 @@ fn render_manipulate_widget<'a>(
         name: _,
         label,
         label_runs,
-        current,
         elements,
         backward,
         ..
       } => {
-        // A Trigger control: its own play/pause toggle plus a live readout
-        // of the swept variable (Wolfram's TriggerButton/PauseButton pair),
-        // or the buttons its `AppearanceElements` ask for, in that order.
+        // A Trigger control: the buttons its `AppearanceElements` ask for,
+        // in that order (Wolfram's trigger, pause and reset buttons by
+        // default). Like Wolfram's, it shows no readout of its variable.
         use woxi::functions::graphics::TriggerElement;
         let label_widget =
           manipulate_label_widget(label_runs, label, label_col_width, enabled);
@@ -6012,13 +6011,15 @@ fn render_manipulate_widget<'a>(
             .on_press(if enabled { message } else { Message::Noop })
         };
         let play_symbol = if state.playing { "❚❚" } else { "▶" };
+        // The separate play and pause buttons only start and only stop it.
+        let toggle_unless = |already: bool| {
+          if already {
+            Message::Noop
+          } else {
+            Message::ManipulateTogglePlay(cell_idx)
+          }
+        };
         let mut buttons = Row::new().spacing(2).align_y(Center);
-        if elements.is_empty() {
-          buttons = buttons.push(trigger_button(
-            play_symbol,
-            Message::ManipulateTogglePlay(cell_idx),
-          ));
-        }
         for element in elements {
           buttons = buttons.push(match element {
             TriggerElement::StepLeft => trigger_button(
@@ -6033,6 +6034,12 @@ fn render_manipulate_widget<'a>(
               play_symbol,
               Message::ManipulateTogglePlay(cell_idx),
             ),
+            TriggerElement::Play => {
+              trigger_button("▶", toggle_unless(state.playing))
+            }
+            TriggerElement::Pause => {
+              trigger_button("❚❚", toggle_unless(!state.playing))
+            }
             TriggerElement::Direction => trigger_button(
               if *backward { "←" } else { "→" },
               Message::ManipulateTriggerFlip(cell_idx, ctrl_idx),
@@ -6043,13 +6050,8 @@ fn render_manipulate_widget<'a>(
             ),
           });
         }
-        let value_widget = text(format_manipulate_number(*current))
-          .size(11)
-          .font(Font::MONOSPACE)
-          .width(iced::Length::Fixed(72.0));
-        let control_row = row![label_widget, buttons, value_widget]
-          .align_y(Center)
-          .spacing(8);
+        let control_row =
+          row![label_widget, buttons].align_y(Center).spacing(8);
         controls_col = controls_col.push(control_row);
       }
       manipulate::ControlState::Button { .. } => {
