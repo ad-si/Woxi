@@ -9993,4 +9993,132 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn image_apply_reports_bad_functions_and_options() {
+    check(
+      "ImageApply[3, Image[{{0, 1}, {1, 0}}]]",
+      "ImageApply[3, -Image-]",
+      &[
+        "ImageApply::bdf: Applying 3 to 1. does not yield a number or list of numbers.",
+      ],
+    );
+    check(
+      "ImageApply[f, Image[{{0.1, 0.2}, {0.3, 0.4}}]]",
+      "ImageApply[f, -Image-]",
+      &[
+        "ImageApply::bdf: Applying f to 0.3 does not yield a number or list of numbers.",
+      ],
+    );
+    check(
+      "ImageApply[If[# > 0.4, x, #] &, Image[{{0.3, 0.5}}]]",
+      "ImageApply[If[#1 > 0.4, x, #1] & , -Image-]",
+      &[
+        "ImageApply::bdf: Applying If[#1 > 0.4, x, #1] &  to 0.5 does not yield a number or list of numbers.",
+      ],
+    );
+    check(
+      "ImageApply[f, Image[{{{0.3, 0.5, 0.2}}}]]",
+      "ImageApply[f, -Image-]",
+      &[
+        "ImageApply::bdf: Applying f to {0.3, 0.5, 0.2} does not yield a number or list of numbers.",
+      ],
+    );
+    check(
+      "ImageApply[f, Image[{{0.3, 0.5}}], Interleaving -> False]",
+      "ImageApply[f, -Image-, Interleaving -> False]",
+      &[
+        "ImageApply::bdf: Applying f to 0.3 does not yield a number or list of numbers.",
+      ],
+    );
+    check(
+      "ImageApply[# &, Image[{{0, 1}, {1, 0}}], x -> 1]",
+      "ImageApply[#1 & , -Image-, x -> 1]",
+      &[
+        "ImageApply::optx: Unknown option x in ImageApply[#1 & , -Image-, x -> 1].",
+      ],
+    );
+    check(
+      "ImageData[ImageApply[1 - # &, Image[{{0.1, 0.2}, {0.3, 0.4}}]]]",
+      "{{0.8999999761581421, 0.800000011920929}, {0.699999988079071, 0.6000000238418579}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn standard_distributions_default_their_parameters() {
+    check("MoyalDistribution[]", "MoyalDistribution[0, 1]", &[]);
+    check("SechDistribution[]", "SechDistribution[0, 1]", &[]);
+    check("GumbelDistribution[]", "GumbelDistribution[0, 1]", &[]);
+    check("Mean[GumbelDistribution[]]", "-EulerGamma", &[]);
+    check(
+      "StableDistribution[]",
+      "StableDistribution[]",
+      &[
+        "StableDistribution::argrx: StableDistribution called with 0 arguments; 5 arguments are expected.",
+      ],
+    );
+    check(
+      "StableDistribution[1]",
+      "StableDistribution[1, 1, 0, 0, 1]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_thirteen_b() {
+    check(
+      "Set[]",
+      "Set[]",
+      &[
+        "Set::argm: Set called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check(
+      "ButterworthFilterModel[\"a\"]",
+      "ButterworthFilterModel[a]",
+      &["ButterworthFilterModel::spec: a is not a valid filter specification."],
+    );
+    check(
+      "ButterworthFilterModel[x]",
+      "ButterworthFilterModel[x]",
+      &["ButterworthFilterModel::spec: x is not a valid filter specification."],
+    );
+    check(
+      "ButterworthFilterModel[False, 1]",
+      "ButterworthFilterModel[False, 1]",
+      &[
+        "ButterworthFilterModel::spec: False is not a valid filter specification.",
+      ],
+    );
+    check(
+      "MovingAverage[1, 2]",
+      "MovingAverage[1, 2]",
+      &[
+        "MovingAverage::vecmat: Argument 1 at position 1 is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "MovingAverage[\"a\", 2]",
+      "MovingAverage[a, 2]",
+      &[
+        "MovingAverage::vecmat: Argument a at position 1 is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "MovingAverage[x, 2]",
+      "MovingAverage[x, 2]",
+      &[
+        "MovingAverage::vecmat: Argument x at position 1 is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "MovingAverage[f[x], -1]",
+      "MovingAverage[f[x], -1]",
+      &[
+        "MovingAverage::vecmat: Argument f[x] at position 1 is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check("MovingAverage[{1, 2, 3}, 2]", "{3/2, 5/2}", &[]);
+  }
 }

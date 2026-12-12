@@ -5865,14 +5865,24 @@ pub fn image_apply_ast(
   let mut mask: Option<Vec<bool>> = None;
   let mut interleaving = true;
   for opt in &args[2..] {
+    let unknown_option = |name: &Expr| {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ImageApply::optx: Unknown option ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(name),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated("ImageApply", args)),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
+      Ok(unevaluated("ImageApply", args))
+    };
     let Expr::Rule {
       pattern,
       replacement,
     } = opt
     else {
-      return Err(InterpreterError::EvaluationError(
-        "ImageApply: unsupported option".into(),
-      ));
+      return unknown_option(opt);
     };
     match pattern.as_ref() {
       Expr::Identifier(s) if s == "Masking" => {
@@ -5882,11 +5892,7 @@ pub fn image_apply_ast(
         interleaving =
           !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False");
       }
-      _ => {
-        return Err(InterpreterError::EvaluationError(
-          "ImageApply: unsupported option".into(),
-        ));
-      }
+      other => return unknown_option(other),
     }
   }
   // Without interleaving a pixel's channels are mapped one value at a time.
@@ -5933,12 +5939,42 @@ pub fn image_apply_ast(
     )
   };
 
-  // Probe the first *included* pixel (pixel 0 when there's no mask) to
-  // determine the output channel count. An image masked out everywhere
-  // has nothing to probe, so it keeps the source channel count.
-  let first_included = (0..num_pixels).find(|&i| included(i));
+  // A result that is no number or list of numbers is `bdf`, naming the
+  // pixel value `f` was applied to.
+  let numeric = |r: &Expr| match r {
+    Expr::List(vs) => vs.iter().all(|v| expr_to_f64(v).is_ok()),
+    other => expr_to_f64(other).is_ok(),
+  };
+  let bad_function = |input: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ImageApply::bdf: Applying ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(func),
+      crate::syntax::MessagePiece::Text(" to ".to_string()),
+      crate::syntax::MessagePiece::Expr(input),
+      crate::syntax::MessagePiece::Text(
+        " does not yield a number or list of numbers.".to_string(),
+      ),
+    ]));
+    Ok(unevaluated("ImageApply", args))
+  };
+
+  // Probe the first *included* pixel to determine the output channel
+  // count, scanning from the bottom row up as wolframscript does. An image
+  // masked out everywhere has nothing to probe, so it keeps the source
+  // channel count.
+  let first_included = (0..h)
+    .rev()
+    .flat_map(|r| (0..w).map(move |c| r * w + c))
+    .find(|&i| included(i));
   let first_result =
     first_included.map(|i| apply(pixel_input(i))).transpose()?;
+  if let (Some(i), Some(r)) = (first_included, &first_result)
+    && !numeric(r)
+  {
+    return bad_function(&probe_input(pixel_input(i), interleaving));
+  }
   let out_ch = match &first_result {
     Some(Expr::List(vs)) => vs.len(),
     Some(_) => 1,
@@ -5979,6 +6015,9 @@ pub fn image_apply_ast(
       push_result(first_result.as_ref().unwrap(), &mut new_data)?;
     } else {
       let result = apply(pixel_input(i))?;
+      if !numeric(&result) {
+        return bad_function(&probe_input(pixel_input(i), interleaving));
+      }
       push_result(&result, &mut new_data)?;
     }
   }
@@ -5994,6 +6033,17 @@ pub fn image_apply_ast(
     data: Arc::new(new_data),
     image_type: *image_type,
   })
+}
+
+/// The value `f` was applied to first for a pixel: the pixel itself, or
+/// its first channel value without interleaving.
+fn probe_input(pixel: Expr, interleaving: bool) -> Expr {
+  match &pixel {
+    Expr::List(values) if !interleaving && !values.is_empty() => {
+      values[0].clone()
+    }
+    _ => pixel,
+  }
 }
 
 /// Extract `(r, g, b, optional_alpha)` from a color directive (RGBColor

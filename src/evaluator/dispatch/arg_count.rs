@@ -1674,6 +1674,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FilePrint" => Some((1, 2)),
     "GeoNearest" => Some((2, 3)),
     "NotebookGet" => Some((0, 1)),
+    "StableDistribution" => Some((1, 5)),
     "PossibleZeroQ" => Some((1, 1)),
     "ToColor" => Some((2, 2)),
     "MeshRegion" => Some((1, 2)),
@@ -2906,6 +2907,10 @@ pub(crate) fn check_arg_count_with_message(
     "MapAt" => (3, 3),
     // DirectedGraph takes any number of arguments, yet names two.
     "DirectedGraph" => (1, 2),
+    // Set[] names the one-argument form too.
+    "Set" if n == 0 => (1, usize::MAX),
+    // StableDistribution names only its five-parameter form.
+    "StableDistribution" => (5, 5),
     "ReplaceRepeated" => (2, 2),
     _ => (min, max),
   };
@@ -4135,6 +4140,23 @@ pub fn check_argument_kind(
         && !matches!(&args[2], Expr::Identifier(s) if s == "Infinity"))
       .then(|| args[2].clone())
     }
+    // Atoms, symbols and calls are neither a vector nor a matrix.
+    "MovingAverage" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "TimeSeries"
+            | "TemporalData" | "QuantityArray" | "EventSeries"
+            | "StructuredArray")))
+      .then(|| args[0].clone())
+    }
+    // A filter is specified by its order (a number) or a list; a string or
+    // a symbol is neither.
+    "ButterworthFilterModel" if !args.is_empty() => {
+      (matches!(&args[0], Expr::String(_))
+        || matches!(&args[0], Expr::Identifier(s)
+          if !crate::functions::predicate_ast::is_numeric_q(&Expr::Identifier(s.clone()))))
+      .then(|| args[0].clone())
+    }
     // A lone non-list cannot pair with anything.
     "KendallTau" if args.len() == 1 => {
       (!matches!(&args[0], Expr::List(_))).then(|| args[0].clone())
@@ -4924,6 +4946,19 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(".".to_string()),
+    ],
+    "MovingAverage" => vec![
+      MessagePiece::Text("MovingAverage::vecmat: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is neither a nonempty vector nor a nonempty matrix."
+          .to_string(),
+      ),
+    ],
+    "ButterworthFilterModel" => vec![
+      MessagePiece::Text("ButterworthFilterModel::spec: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid filter specification.".to_string()),
     ],
     "KendallTau" => vec![MessagePiece::Text(
       "KendallTau::rctneqln: The arguments to KendallTau are not a pair of \

@@ -263,6 +263,12 @@ pub fn dispatch_evaluation_control(
         &[args[0].clone(), Expr::Integer(1)],
       )));
     }
+    // The standard forms take location 0 and scale 1.
+    "GumbelDistribution" | "MoyalDistribution" | "SechDistribution"
+      if args.is_empty() =>
+    {
+      return Some(Ok(call(name, vec![Expr::Integer(0), Expr::Integer(1)])));
+    }
     "MarchenkoPasturDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("MarchenkoPasturDistribution", args)));
     }
