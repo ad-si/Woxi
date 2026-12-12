@@ -28547,6 +28547,33 @@ fn contour3d_render(
       })
     };
     let (names_axes, names_ratios) = (names("Axes"), names("BoxRatios"));
+    let (names_range, names_padding) =
+      (names("PlotRange"), names("PlotRangePadding"));
+    // The plot frames the box it was drawn over (the variable ranges,
+    // unless something else was asked for), not just the extent of the
+    // surfaces, so the extracted graphics records that box: a `Show` of it
+    // then frames the scene as the plot itself does, as Wolfram's
+    // `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` makes it.
+    if !names_range {
+      let range = Expr::List(
+        data_range
+          .iter()
+          .map(|&(lo, hi)| {
+            Expr::List(vec![Expr::Real(lo), Expr::Real(hi)].into())
+          })
+          .collect::<Vec<_>>()
+          .into(),
+      );
+      structure_args.push(rule_expr(id_expr("PlotRange"), range));
+      // The automatic padding around a range not given explicitly stays
+      // with it, as the recorded range is explicit from here on.
+      if !explicit_range && !names_padding {
+        structure_args.push(rule_expr(
+          id_expr("PlotRangePadding"),
+          call1("Scaled", Expr::Real(AUTOMATIC_RANGE_PADDING)),
+        ));
+      }
+    }
     if !names_axes {
       structure_args.push(rule_expr(id_expr("Axes"), bool_expr(true)));
     }
