@@ -1215,14 +1215,7 @@ pub fn dispatch_predicate_functions(
         &pos[..1],
       ));
     }
-    "PossibleZeroQ" => {
-      if args.len() != 1 {
-        crate::emit_message(&format!(
-          "PossibleZeroQ::argx: PossibleZeroQ called with {} arguments; 1 argument is expected.",
-          args.len()
-        ));
-        return Some(Ok(unevaluated("PossibleZeroQ", args)));
-      }
+    "PossibleZeroQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::possible_zero_q_ast(args));
     }
     "OptionQ" if args.len() == 1 => {
@@ -1909,9 +1902,8 @@ pub fn dispatch_predicate_functions(
           crate::evaluator::contexts::expand_alias(s)
         }
         Expr::String(s) => s.clone(),
-        _ => {
-          return Some(Ok(unevaluated("Contexts", args)));
-        }
+        // What is no string pattern matches no context.
+        _ => return Some(Ok(Expr::List(Default::default()))),
       };
       // Convert glob (* wildcards) to a simple matcher.
       let glob_match = |name: &str| -> bool {
@@ -2125,11 +2117,11 @@ pub fn dispatch_predicate_functions(
         }
         return Some(Ok(Expr::List(matching.into())));
       }
-      // Anything but a symbol has no options: `Options[5]` is `{}`, and
-      // naming one is `optnf` (`Options[5, x]`).
       let func_name = if let Expr::Identifier(name) = &func_arg {
         name.clone()
       } else {
+        // Anything else has no options: `Options[5]` is `{}`, and naming
+        // one is `optnf` (`Options[5, x]`).
         if let Some(opt) = args.get(1) {
           let opt = match evaluate_expr_to_expr(opt) {
             Ok(v) => v,
