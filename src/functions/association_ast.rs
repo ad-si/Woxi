@@ -1087,6 +1087,41 @@ pub fn key_value_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The entries of an association, or of the association a rule or a list
+/// of rules makes (a later rule for a key replacing an earlier one), as the
+/// key set operations take them.
+fn association_items(e: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  fn rule_pair(e: &Expr) -> Option<(Expr, Expr)> {
+    match e {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => Some((pattern.as_ref().clone(), replacement.as_ref().clone())),
+      _ => None,
+    }
+  }
+  match e {
+    Expr::Association(items) => Some(items.clone()),
+    Expr::List(rules) if rules.iter().all(|r| rule_pair(r).is_some()) => {
+      let mut items: Vec<(Expr, Expr)> = Vec::new();
+      for (k, v) in rules.iter().filter_map(rule_pair) {
+        match items.iter_mut().find(|(k2, _)| {
+          crate::evaluator::pattern_matching::expr_equal(k2, &k)
+        }) {
+          Some(slot) => slot.1 = v,
+          None => items.push((k, v)),
+        }
+      }
+      Some(items)
+    }
+    rule => rule_pair(rule).map(|pair| vec![pair]),
+  }
+}
+
 // ─── KeyUnion ───────────────────────────────────────────────────────
 
 /// KeyUnion[{assoc1, assoc2, ...}] - extends each association with Missing values
@@ -1118,22 +1153,20 @@ pub fn key_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Extract all associations as Vec<Vec<(key, value)>>
   let mut all_assocs: Vec<Vec<(Expr, Expr)>> = Vec::new();
   for assoc in assocs {
-    match assoc {
-      Expr::Association(items) => {
-        all_assocs.push(items.clone());
-      }
-      other => {
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-          crate::syntax::MessagePiece::Text(
-            "KeyUnion::invas: The argument ".to_string(),
-          ),
-          crate::syntax::MessagePiece::Expr(other),
-          crate::syntax::MessagePiece::Text(
-            " is not a valid Association or rule.".to_string(),
-          ),
-        ]));
-        return Ok(unevaluated("KeyUnion", args));
-      }
+    if let Some(items) = association_items(assoc) {
+      all_assocs.push(items);
+    } else {
+      let other = assoc;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "KeyUnion::invas: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid Association or rule.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated("KeyUnion", args));
     }
   }
 
@@ -1165,11 +1198,10 @@ pub fn key_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         let missing = match default_fn {
           Some(func) => {
-            let call = Expr::FunctionCall {
-              name: expr_to_string(func),
-              args: vec![key.clone()].into(),
-            };
-            crate::evaluator::evaluate_expr_to_expr(&call)?
+            crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+              func: Box::new(func.clone()),
+              args: vec![key.clone()],
+            })?
           }
           None => call("Missing", vec![str_expr("KeyAbsent"), key.clone()]),
         };
@@ -1200,8 +1232,8 @@ fn key_set_op_assocs(
   };
   let mut all_assocs: Vec<Vec<(Expr, Expr)>> = Vec::new();
   for assoc in assocs {
-    match assoc {
-      Expr::Association(items) => all_assocs.push(items.clone()),
+    match association_items(assoc) {
+      Some(items) => all_assocs.push(items),
       _ => {
         return Err(invalid_subject_message(
           fname,
