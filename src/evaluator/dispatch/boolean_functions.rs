@@ -144,7 +144,9 @@ pub fn dispatch_boolean_functions(
       return Some(crate::functions::boolean_ast::which_ast(args));
     }
     "While" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::boolean_ast::while_ast(args));
+      return Some(crate::evaluator::core_eval::loop_result(
+        crate::functions::boolean_ast::while_ast(args),
+      ));
     }
     "Equal" => {
       return Some(crate::functions::boolean_ast::equal_ast(args));

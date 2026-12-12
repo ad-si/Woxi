@@ -4121,7 +4121,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       }
       result
     }
-    Rule::ParenExtended => parse_paren_extended(pair),
+    Rule::ParenExtended | Rule::PatternPart => parse_paren_extended(pair),
     // `\[Sqrt]x` / `\[CubeRoot]x`: prefix radicals. `^`, `!` and `[[…]]`
     // bind tighter than the radical, so they are part of the operand.
     Rule::RadicalPrefix => {
@@ -5354,6 +5354,9 @@ fn parse_expression_inner(
   let mut term_was_implicit_times: Vec<bool> = Vec::new();
   let mut operators: Vec<String> = Vec::new();
   let mut leading_minus = false;
+  // A prefix `+` on the next term: `+x` is `Plus[x]`, a one-argument sum
+  // that only shows inside held code (`HoldForm[+##] & @@ terms`).
+  let mut leading_plus = false;
   // How many prefix `!`s the next term carries (`!!a` is `Not[Not[a]]`).
   let mut leading_not: usize = 0;
   // True iff the *first* term was prefixed by `!`. Survives operator
@@ -5407,7 +5410,9 @@ fn parse_expression_inner(
   for (item_index, item) in inner.into_iter().enumerate() {
     match item.as_rule() {
       Rule::LeadingPlus => {
-        // Unary plus is a no-op: +expr is just expr. Simply skip.
+        // `+x` parses as `Plus[x]` (PrePlus binds like PreMinus), which
+        // evaluates to `x` but keeps the sum head in held expressions.
+        leading_plus = true;
       }
       Rule::LeadingMinus => {
         // Insert synthetic 0 and "NEGATE" operator so that -x^2 becomes 0 - x^2
@@ -5606,6 +5611,20 @@ fn parse_expression_inner(
         leading_not = 0;
       }
       _ => {
+        if leading_plus {
+          // Same placement as the synthetic unary minus below.
+          if operators.last().is_some_and(|o| {
+            operator_precedence(o) > operator_precedence("POSITE")
+          }) {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_POS"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("POSITE".to_string());
+          }
+          leading_plus = false;
+        }
         if leading_minus {
           // When the operator just pushed binds *tighter* than the
           // synthetic 0/NEGATE pair (precedence 40) would on its own,
@@ -6632,7 +6651,7 @@ fn base_operator_precedence(op: &str) -> u8 {
     // `(-a) \[Backslash] b`. Everything tighter (`.`, `**`, `^`, `@@`, …)
     // takes its right operand negated via `op_NEG`, so `-f @@ list` reads
     // as `-(f @@ list)` and `-f /@ list` as `-(f /@ list)`.
-    "NEGATE" => 40,
+    "NEGATE" | "POSITE" => 40,
     "." => 41, // Dot (higher than the ring ops)
     // NonCommutativeMultiply (510) sits between Cross (500) and CircleDot
     // (520): `a ** b \[Cross] c` is `(a ** b) \[Cross] c`.
@@ -7134,6 +7153,12 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       &op_str[..op_str.len() - "_NEG".len()],
       &neg1(right.clone()),
     ),
+    // `op_POS`: like `op_NEG`, for a unary plus after a tighter operator.
+    _ if op_str.ends_with("_POS") => make_binary_op(
+      left,
+      &op_str[..op_str.len() - "_POS".len()],
+      &call1("Plus", right.clone()),
+    ),
     "=." => {
       // Unset (postfix): f[x] =. → Unset[f[x]], right operand is a dummy
       call1("Unset", left.clone())
@@ -7144,6 +7169,7 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     // precedence climb can place it between Times and Power; the node itself
     // is the unary one, so that a held `-x` prints as `-x` and not `0 - x`.
     "NEGATE" => parsed_negation(right.clone()),
+    "POSITE" => call1("Plus", right.clone()),
     "*" => times2(left.clone(), right.clone()),
     // `a × b` and `a ÷ b` are `Times`/`Divide` written with their named
     // characters; a Demonstration's typeset formula uses them where it
@@ -7660,9 +7686,25 @@ fn inert_infix_operand(
   let chained = same_head
     && ((grouping == InfixGrouping::Left && position == 0)
       || (grouping == InfixGrouping::Right && position + 1 == count));
+  // A call of an operator head that prints in brackets (too few operands
+  // to print infix) still binds with its operator's precedence.
+  let bracketed_operator_call = matches!(operand, Expr::FunctionCall { name, args }
+    if args.len() < 2
+      && (inert_infix_char(name).is_some()
+        || output_only_infix_char(name).is_some()));
   match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
   {
     Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
+      format!("({text})")
+    }
+    Some(p)
+      if bracketed_operator_call
+        && let Expr::FunctionCall { name, .. } = operand
+        && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|q| q <= p) =>
+    {
       format!("({text})")
     }
     _ => text,
@@ -11512,6 +11554,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && !matches!(&args[1], Expr::String(t)
+          if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
+            .contains(&t.as_str()))
       {
         let dims = numeric_array_dims(&args[0]);
         let dtype = match &args[1] {
@@ -21779,6 +21824,25 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
           crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            // A sparse array shows its count of explicit entries and its
+            // dimensions (`SparseArray[<1>, {1}]`).
+            Expr::FunctionCall { name, args }
+              if name == "SparseArray"
+                && args.len() == 4
+                && matches!(&args[0], Expr::Identifier(a) if a == "Automatic") =>
+            {
+              let entries = match &args[3] {
+                Expr::List(parts) => match parts.get(2) {
+                  Some(Expr::List(values)) => values.len(),
+                  _ => return None,
+                },
+                _ => return None,
+              };
+              Some(Expr::Raw(format!(
+                "SparseArray[<{entries}>, {}]",
+                expr_to_string(&args[1])
+              )))
             }
             // A quantity spells its unit out, as in OutputForm (`1 meter`).
             Expr::FunctionCall { name, args } if name == "Quantity" => {
