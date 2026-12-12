@@ -131,7 +131,14 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            let accuracy = match &e {
+              Expr::BigFloat(digits, _) => neg_log10_abs_of_digits(digits),
+              _ => None,
+            };
+            Expr::BigFloat(
+              "0".to_string(),
+              accuracy.unwrap_or_else(|| -v.abs().log10()),
+            )
           }
           _ => e,
         }
@@ -159,6 +166,25 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[x]]` of the number a digit string stands for, worked out
+/// from all its digits and only then rounded to a machine number. Going
+/// through the `f64` nearest to `x` first can land a unit in the last
+/// place off (`1/3` read as a double gives `0.4771212547196625`, not
+/// `0.47712125471966244`).
+fn neg_log10_abs_of_digits(digits: &str) -> Option<f64> {
+  use astro_float::{BigFloat, Consts, RoundingMode};
+  let bits = 256;
+  let rm = RoundingMode::ToEven;
+  let mut cc = Consts::new().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if x.is_zero() || x.is_nan() || x.is_inf() {
+    return None;
+  }
+  let ln10 = BigFloat::from_i32(10, bits).ln(bits, rm, &mut cc);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln10, bits, rm);
+  bigfloat_to_f64_approx(&log10.neg()).filter(|v| v.is_finite())
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
