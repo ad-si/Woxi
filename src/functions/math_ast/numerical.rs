@@ -129,10 +129,19 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
-          }
+        // Take Log10 of the extended-precision value itself: the machine
+        // number nearest it can sit at a rounding boundary of its log
+        // (1/3 rounds below 1/3, and -Log10 of that rounds above Log10[3]
+        // with some libms).
+        let magnitude = (|| {
+          let abs = crate::functions::math_ast::abs_ast(&[e.clone()]).ok()?;
+          let log =
+            crate::evaluator::evaluate_function_call_ast("Log10", &[abs])
+              .ok()?;
+          try_eval_to_f64(&log)
+        })();
+        match magnitude {
+          Some(l) if l.is_finite() => Expr::BigFloat("0".to_string(), -l),
           _ => e,
         }
       }
