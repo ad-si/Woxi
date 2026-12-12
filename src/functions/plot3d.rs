@@ -9963,7 +9963,7 @@ fn cylinder_extent(
 ) -> Option<[(f64, f64); 3]> {
   let axis = [p2.x - p1.x, p2.y - p1.y, p2.z - p1.z];
   let len = v_len(axis);
-  if !(len > 0.0) || !radius.is_finite() {
+  if len.is_nan() || len <= 0.0 || !radius.is_finite() {
     return None;
   }
   let (a, b) = ([p1.x, p1.y, p1.z], [p2.x, p2.y, p2.z]);
