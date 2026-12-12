@@ -1090,6 +1090,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// larger legend size, and so is a title holding a `Piecewise`, whose cases
 /// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // A plot title is set inline, as Wolfram sets text in a graphic: `∑`,
+  // `∏` and `lim` carry their limits as scripts beside the sign.
+  crate::functions::graphics::with_box_inline_limits(|| {
+    parse_plot_title_label_inline(expr)
+  })
+}
+
+fn parse_plot_title_label_inline(expr: &Expr) -> Option<StyledLabel> {
   // A picture (`Graphics[…]`, possibly styled) titles the plot as itself at
   // its own size. Its primitives are not read as text, which would size the
   // title by the picture's InputForm.
@@ -1099,7 +1107,8 @@ pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
     return Some(picture_label(svg, w, h, ""));
   }
   if let Some((svg, w, h)) =
-    crate::functions::graphics::plot_label_grid_svg(expr)
+    crate::functions::graphics::plot_label_inline_box_string_svg(expr)
+      .or_else(|| crate::functions::graphics::plot_label_grid_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
       .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_piecewise_svg(expr))
@@ -1809,8 +1818,9 @@ pub(crate) fn expr_to_label(e: &Expr) -> Option<String> {
     // The bare symbol `None` always means "no label" for a label option
     // (`AxesLabel`, `FrameLabel`, `ChartLabels`, `PlotLegends`, …) — never
     // the literal text "None". A quoted `"None"` still goes through the
-    // `Expr::String` arm above and prints as-is.
-    Expr::Identifier(s) if s == "None" => None,
+    // `Expr::String` arm above and prints as-is. `Null` displays as nothing,
+    // so it labels nothing either (`FrameLabel -> {{Null, Null}, {x, y}}`).
+    Expr::Identifier(s) if s == "None" || s == "Null" => None,
     // A built-in constant symbol (`Infinity`) is set as its glyph (`∞`), the
     // same way the `Expr::Constant` arm below does.
     Expr::Identifier(s) => Some(

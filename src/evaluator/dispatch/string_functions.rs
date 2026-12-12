@@ -14,8 +14,10 @@ pub fn dispatch_string_functions(
   // The String* family refuses a first argument that is not a string (or a
   // list of strings, where it threads), rather than coercing it to its
   // printed form: `StringDelete[foo, "a"]` is not `"foo"`.
-  if let Some(refused) =
-    crate::functions::string_ast::guard_string_subject(name, args)
+  // (StringRiffle checks its separators first, itself.)
+  if name != "StringRiffle"
+    && let Some(refused) =
+      crate::functions::string_ast::guard_string_subject(name, args)
   {
     return Some(refused);
   }
