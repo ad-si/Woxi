@@ -543,7 +543,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "TuranGraph" => Some((2, 2)),
     "FindInstance" => Some((2, 4)),
     "FindIntegerNullVector" => Some((1, 2)),
-    "FindLinearRecurrence" => Some((1, 1)),
+    "FindLinearRecurrence" => Some((1, 2)),
     "FindMaximum" => Some((2, usize::MAX)),
     "FindMaxValue" => Some((2, usize::MAX)),
     "FindMinimum" => Some((2, usize::MAX)),
@@ -1667,6 +1667,10 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "WhiteNoiseProcess" => Some((0, 1)),
     "ClockGauge" => Some((1, 2)),
     "CommunityGraphPlot" => Some((1, 2)),
+    "MeshRegion" => Some((1, 2)),
+    "WeightedData" => Some((1, 2)),
+    "TimeRemaining" => Some((0, 0)),
+    "ArrayPlot" => Some((0, 1)),
     "FullMoon" | "NewMoon" => Some((0, 1)),
     "DirectoryQ" => Some((1, 1)),
     "Play" => Some((2, 2)),
@@ -2488,6 +2492,7 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "ArrayPlot",
   "AdjacencyGraph",
   "RegionBounds",
   "TorusGraph",
@@ -2880,6 +2885,7 @@ pub(crate) fn check_arg_count_with_message(
   let (min, max) = match name {
     "ReplacePart" => (2, max),
     "Lookup" => (2, max),
+    "MapThread" => (2, max),
     "KeyMemberQ" | "KeyFreeQ" => (2, max),
     "ReplaceRepeated" => (2, 2),
     _ => (min, max),
@@ -4024,6 +4030,59 @@ pub fn check_argument_kind(
           if matches!(name.as_str(), "DateInterval" | "TimeSeries"
             | "EventSeries" | "TemporalData")))
     .then(|| args[0].clone()),
+    // A number or string is no matrix (a symbol may still become one).
+    "SingularValueList" if !args.is_empty() => matches!(
+      &args[0],
+      Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_) | Expr::String(_)
+    )
+    .then(|| args[0].clone()),
+    "FindLinearRecurrence" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::List(items) if !items.is_empty()))
+        .then(|| args[0].clone())
+    }
+    // A padding is an integer, a pair of them or a list of pairs.
+    "ArrayPad" if args.len() >= 2 => {
+      let int = |e: &Expr| matches!(e, Expr::Integer(_));
+      let pair = |e: &Expr| {
+        matches!(e, Expr::List(p)
+          if (1..=2).contains(&p.len()) && p.iter().all(int))
+      };
+      let ok = match &args[1] {
+        Expr::Integer(_) => true,
+        Expr::List(items) => items.iter().all(int) || items.iter().all(pair),
+        _ => false,
+      };
+      (!ok).then(|| args[1].clone())
+    }
+    "SetAlphaChannel" if !args.is_empty() => {
+      let ok = matches!(&args[0], Expr::Image { .. } | Expr::Graphics { .. })
+        || matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Image" | "Image3D" | "Graphics"
+            | "Graphics3D" | "Video" | "RGBColor" | "GrayLevel" | "Hue"
+            | "CMYKColor" | "XYZColor" | "LABColor" | "LCHColor"
+            | "LUVColor"));
+      (!ok).then(|| args[0].clone())
+    }
+    "DiscretizeGraphics" if !args.is_empty() => matches!(
+      &args[0],
+      Expr::Identifier(_)
+        | Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::String(_)
+        | Expr::Rule { .. }
+        | Expr::RuleDelayed { .. }
+    )
+    .then(|| args[0].clone()),
+    "RandomDate" if args.len() == 1 => {
+      let a = &args[0];
+      (matches!(a, Expr::String(_))
+        || matches!(a, Expr::Identifier(n)
+        if !matches!(n.as_str(), "Today" | "Now" | "Yesterday" | "Tomorrow"))
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if !matches!(name.as_str(), "DateObject" | "DateInterval"
+            | "Quantity" | "Interval")))
+      .then(|| a.clone())
+    }
     "CoordinateBounds" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(_))
@@ -4712,6 +4771,50 @@ pub fn check_argument_kind(
         " is not a list of recognized date specifications or a date \
          interval."
           .to_string(),
+      ),
+    ],
+    "SingularValueList" => vec![
+      MessagePiece::Text("SingularValueList::matrix: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty rectangular matrix.".to_string(),
+      ),
+    ],
+    "FindLinearRecurrence" => vec![
+      MessagePiece::Text("FindLinearRecurrence::vector: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty vector.".to_string(),
+      ),
+    ],
+    "ArrayPad" => vec![
+      MessagePiece::Text("ArrayPad::mlens: Padding amount ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be an integer, a pair of integers or a list of pairs of \
+         integers."
+          .to_string(),
+      ),
+    ],
+    "SetAlphaChannel" => vec![
+      MessagePiece::Text(
+        "SetAlphaChannel::imginv: Expecting an image, a video, graphics or \
+         a color directive instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "DiscretizeGraphics" => vec![
+      MessagePiece::Text("DiscretizeGraphics::invsys1: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid graphic.".to_string()),
+    ],
+    "RandomDate" => vec![
+      MessagePiece::Text("RandomDate::unifr: First argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid specification of a time interval.".to_string(),
       ),
     ],
     "CoordinateBounds" => vec![

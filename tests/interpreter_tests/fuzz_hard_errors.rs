@@ -9098,4 +9098,213 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_twelve() {
+    check(
+      "MeshRegion[x, y, z]",
+      "MeshRegion[x, y, z]",
+      &[
+        "MeshRegion::nonopt: Options expected (instead of z) beyond position 2 in MeshRegion[x, y, z]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "MeshRegion[x, y, HeaderLines[-7]]",
+      "MeshRegion[x, y, HeaderLines[-7]]",
+      &[
+        "MeshRegion::nonopt: Options expected (instead of HeaderLines[-7]) beyond position 2 in MeshRegion[x, y, HeaderLines[-7]]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "SingularValueList[-1, 2]",
+      "SingularValueList[-1, 2]",
+      &[
+        "SingularValueList::matrix: Argument -1 at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check("SingularValueList[x]", "SingularValueList[x]", &[]);
+    check(
+      "ArrayPad[{{}}, _, f[x]]",
+      "ArrayPad[{{}}, _, f[x]]",
+      &[
+        "ArrayPad::mlens: Padding amount _ should be an integer, a pair of integers or a list of pairs of integers.",
+      ],
+    );
+    check(
+      "ArrayPad[{1}, x]",
+      "ArrayPad[{1}, x]",
+      &[
+        "ArrayPad::mlens: Padding amount x should be an integer, a pair of integers or a list of pairs of integers.",
+      ],
+    );
+    check(
+      "MapThread[1, 2, 3, 4]",
+      "MapThread[1, 2, 3, 4]",
+      &[
+        "MapThread::argt: MapThread called with 4 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "MapThread[]",
+      "MapThread[]",
+      &[
+        "MapThread::argt: MapThread called with 0 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+    check(
+      "FindLinearRecurrence[x, y]",
+      "FindLinearRecurrence[x, y]",
+      &[
+        "FindLinearRecurrence::vector: Argument x at position 1 is not a nonempty vector.",
+      ],
+    );
+    check(
+      "FindLinearRecurrence[x]",
+      "FindLinearRecurrence[x]",
+      &[
+        "FindLinearRecurrence::vector: Argument x at position 1 is not a nonempty vector.",
+      ],
+    );
+    check(
+      "WeightedData[1/2, a, Null]",
+      "WeightedData[1/2, a, Null]",
+      &[
+        "WeightedData::argt: WeightedData called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "TimeRemaining[1]",
+      "TimeRemaining[1]",
+      &[
+        "TimeRemaining::argr: TimeRemaining called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "SetAlphaChannel[1.5, x]",
+      "SetAlphaChannel[1.5, x]",
+      &[
+        "SetAlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of 1.5.",
+      ],
+    );
+    check(
+      "DiscretizeGraphics[PlotRange -> All, 1]",
+      "DiscretizeGraphics[PlotRange -> All, 1]",
+      &[
+        "DiscretizeGraphics::invsys1: PlotRange -> All is not a valid graphic.",
+      ],
+    );
+    check(
+      "DiscretizeGraphics[x]",
+      "DiscretizeGraphics[x]",
+      &["DiscretizeGraphics::invsys1: x is not a valid graphic."],
+    );
+    check(
+      "GraphLinkEfficiency[f[x]]",
+      "GraphLinkEfficiency[f[x]]",
+      &[
+        "GraphLinkEfficiency::graph: A graph object is expected at position 1 in GraphLinkEfficiency[f[x]].",
+      ],
+    );
+    check(
+      "GraphLinkEfficiency[1]",
+      "GraphLinkEfficiency[1]",
+      &[
+        "GraphLinkEfficiency::graph: A graph object is expected at position 1 in GraphLinkEfficiency[1].",
+      ],
+    );
+    check(
+      "ArrayPlot[<|a -> 1|>, a]",
+      "ArrayPlot[<|a -> 1|>, a]",
+      &[
+        "ArrayPlot::argt: ArrayPlot called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check(
+      "ArrayPlot[{{1}}, a]",
+      "ArrayPlot[{{1}}, a]",
+      &[
+        "ArrayPlot::argt: ArrayPlot called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check(
+      "SingularValueList[{{1, 2}, {3, 4}}]",
+      "{Sqrt[15 + Sqrt[221]], Sqrt[15 - Sqrt[221]]}",
+      &[],
+    );
+    check(
+      "FindLinearRecurrence[{1, 1, 2, 3, 5, 8, 13}]",
+      "{1, 1}",
+      &[],
+    );
+    check("ArrayPad[{1, 2}, {1, 2}]", "{0, 1, 2, 0, 0}", &[]);
+    check("ArrayPad[{{1}}, {{1, 0}, {0, 1}}]", "{{0, 0}, {1, 0}}", &[]);
+    check(
+      "ArrayPad[{1}, 1.5]",
+      "ArrayPad[{1}, 1.5]",
+      &[
+        "ArrayPad::mlens: Padding amount 1.5 should be an integer, a pair of integers or a list of pairs of integers.",
+      ],
+    );
+    check(
+      "SetAlphaChannel[x, 0.5]",
+      "SetAlphaChannel[x, 0.5]",
+      &[
+        "SetAlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of x.",
+      ],
+    );
+    check(
+      "RandomDate[\"2020\"]",
+      "RandomDate[2020]",
+      &[
+        "RandomDate::unifr: First argument 2020 is not a valid specification of a time interval.",
+      ],
+    );
+    check(
+      "ArrayPlot[{{1}}, a, b]",
+      "ArrayPlot[{{1}}, a, b]",
+      &[
+        "ArrayPlot::argt: ArrayPlot called with 3 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check(
+      "SetAlphaChannel[f[x], 0.5]",
+      "SetAlphaChannel[f[x], 0.5]",
+      &[
+        "SetAlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of f[x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn set_alpha_channel_of_color_directives() {
+    check(
+      "SetAlphaChannel[\"a\"]",
+      "SetAlphaChannel[a]",
+      &[
+        "SetAlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of a.",
+      ],
+    );
+    check("SetAlphaChannel[Red, 0.5]", "-Graphics-", &[]);
+    check("SetAlphaChannel[Red]", "-Graphics-", &[]);
+    check("SetAlphaChannel[GrayLevel[0.3], 0.2]", "-Graphics-", &[]);
+    check("SetAlphaChannel[Hue[0.1], 1/2]", "-Graphics-", &[]);
+    check(
+      "SetAlphaChannel[RGBColor[1, 0, 0, 0.3], 0.5]",
+      "-Graphics-",
+      &[],
+    );
+    check(
+      "SetAlphaChannel[Red, x]",
+      "SetAlphaChannel[RGBColor[1, 0, 0], x]",
+      &[
+        "SetAlphaChannel::invalpha2: Expecting a number between 0 and 1 for the alpha channel specification instead of x.",
+      ],
+    );
+    check(
+      "SetAlphaChannel[CMYKColor[0.1, 0.2, 0.3], 0.5]",
+      "CMYKColor[0.1, 0.2, 0.3, 0, 0.5]",
+      &[],
+    );
+    check("SetAlphaChannel[GrayLevel[0.3], 1]", "-Graphics-", &[]);
+  }
 }

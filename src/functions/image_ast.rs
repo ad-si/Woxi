@@ -19096,6 +19096,48 @@ pub fn remove_alpha_channel_ast(
 /// SetAlphaChannel[image, a] one with opacity `a` (a number, or a
 /// grayscale image of the same size). An existing alpha channel is replaced.
 pub fn set_alpha_channel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A color directive takes the opacity as its alpha component (opaque by
+  // default): `SetAlphaChannel[Red, 0.5]` is `RGBColor[1, 0, 0, 0.5]`.
+  if let Expr::FunctionCall { name, args: comps } = &args[0]
+    && let Some((colors, pad)) = match name.as_str() {
+      "RGBColor" => Some((3, 0)),
+      "GrayLevel" => Some((1, 0)),
+      "Hue" => Some((3, 1)),
+      "CMYKColor" => Some((4, 0)),
+      _ => None,
+    }
+    && (1..=colors + 1).contains(&comps.len())
+  {
+    let alpha = match args.get(1) {
+      None => Expr::Integer(1),
+      Some(a) => match crate::functions::math_ast::try_eval_to_f64(a) {
+        Some(v)
+          if (0.0..=1.0).contains(&v)
+            && crate::functions::predicate_ast::is_numeric_q(a) =>
+        {
+          Expr::Real(v)
+        }
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SetAlphaChannel::invalpha2: Expecting a number between 0 and 1 \
+             for the alpha channel specification instead of ",
+            a,
+            ".",
+          ));
+          return Ok(unevaluated("SetAlphaChannel", args));
+        }
+      },
+    };
+    let mut color: Vec<Expr> = comps.iter().take(colors).cloned().collect();
+    while color.len() < colors {
+      color.push(Expr::Integer(pad));
+    }
+    color.push(alpha);
+    return Ok(Expr::FunctionCall {
+      name: name.clone(),
+      args: color.into(),
+    });
+  }
   let Expr::Image {
     width,
     height,
