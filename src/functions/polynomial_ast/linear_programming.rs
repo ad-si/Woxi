@@ -836,13 +836,11 @@ fn parse_domains(dom: &Expr, n: usize) -> Vec<bool> {
     other => single(other).map(|flag| vec![flag; n]),
   };
   parsed.unwrap_or_else(|| {
-    crate::emit_message(&format!(
-      "LinearProgramming::lpdom: Warning: {} is not a valid domain \
-       specification and is ignored. Domain specification must be Reals, \
-       Integers or of the form {{dom1, dom2, ...}}, where dom1, dom2, etc. are \
-       either Reals or Integers.",
-      crate::syntax::format_expr(dom, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("LinearProgramming::lpdom: Warning: ".to_string()),
+crate::syntax::MessagePiece::Expr(dom),
+crate::syntax::MessagePiece::Text(" is not a valid domain specification and is ignored. Domain specification must be Reals, Integers or of the form {dom1, dom2, ...}, where dom1, dom2, etc. are either Reals or Integers.".to_string()),
+]));
     vec![false; n]
   })
 }

@@ -428,12 +428,19 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some((Expr::Identifier(name), value)) = rule_parts(opt) {
         options.push((name.clone(), value));
       } else {
-        crate::emit_message(&format!(
-          "BlockRandom::nonopt: Options expected (instead of {}) beyond \
-           position 1 in {}. An option must be a rule or a list of rules.",
-          expr_to_output(opt),
-          expr_to_output(&unevaluated("BlockRandom", args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "BlockRandom::nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(opt),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 1 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated("BlockRandom", args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("BlockRandom", args));
       }
     }
