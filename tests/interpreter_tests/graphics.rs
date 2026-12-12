@@ -9481,6 +9481,30 @@ mod graphics {
         );
       }
 
+      // A cell holding an `{r, g, b}` triple of numbers is drawn in color:
+      // each channel is shaded on the array's value scale like a gray
+      // level, so larger values are darker (`255 - data` of 0-255 image
+      // pixels shows the picture itself).
+      #[test]
+      fn array_plot_shades_rgb_triples_per_channel() {
+        let svg = export_svg(
+          "ArrayPlot[{{{0, 0, 0}, {255, 0, 0}}, {{0, 255, 0}, \
+           {255, 255, 255}}}, Frame -> None, PixelConstrained -> True]",
+        );
+        let fills: Vec<&str> = svg
+          .split("fill=\"")
+          .skip(2)
+          .filter_map(|rest| rest.split('"').next())
+          .collect();
+        assert_eq!(fills, ["#FFFFFF", "#00FFFF", "#FF00FF", "#000000"]);
+        // A whole picture of reals scales over its own range likewise.
+        let svg = export_svg(
+          "ArrayPlot[{{{0.5, 0.25, 0.}, {1., 1., 1.}}}, Frame -> None, \
+           PixelConstrained -> True]",
+        );
+        assert!(svg.contains("fill=\"#80BFFF\""), "{svg}");
+      }
+
       // An explicit `PlotRange -> {amin, amax}` sets the gray scale of an
       // `ArrayPlot`: white at `amin`, black at `amax` (here 1 is mid-gray).
       #[test]

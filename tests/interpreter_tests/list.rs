@@ -15378,6 +15378,35 @@ mod array_reshape {
 mod sparse_array_list_ops {
   use super::*;
 
+  // The canonical `SparseArray[Automatic, dims, background, {1, {rowptr,
+  // cols}, values}]` form evaluates to itself without complaint, so a
+  // structural operation whose result is rebuilt in that form (Reverse)
+  // reports no `SparseArray::list` message.
+  #[test]
+  fn canonical_form_and_reverse_emit_no_message() {
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(
+      r.result,
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]"
+    );
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{{1, 1} -> 5, {2, 3} -> 7}, {2, 3}]]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{{0, 0, 7}, {5, 0, 0}}");
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{1 -> 2}, {3}], 1]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{0, 0, 2}");
+  }
+
   // A Listable function of a lone SparseArray maps over its stored values
   // and its background, keeping the pattern.
   // Lists of SparseArray blocks flatten like dense arrays.

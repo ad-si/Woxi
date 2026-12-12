@@ -62517,6 +62517,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // variable is promoted to a visible Locator-style control below (with
   // `cb` as its write-back callback).
   let mut body_locators = collect_body_locator_callbacks(&args[0]);
+  // `LocatorPane[Dynamic[var, …], graphic, …]`s drawn by custom control
+  // functions over hidden variables the body draws no locator for: such a
+  // variable is dragged over the pane's own picture (a dial), not over the
+  // picture the body draws.
+  let mut control_function_panes: Vec<(String, Option<Expr>, Expr)> =
+    Vec::new();
   // A custom control function (`{{dummy, Null, ""}, Dynamic[LocatorPane[
   // Dynamic[{a, b}], …] &]}`) can draw the pane over *other* hidden state
   // variables; those are driven interactively exactly like a pane in the body.
@@ -62539,6 +62545,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         for (var, callback) in collect_body_locator_callbacks(body) {
           if !body_locators.iter().any(|(n, _)| *n == var) {
             body_locators.push((var, callback));
+          }
+        }
+        for pane in collect_body_locator_pane_vars(body) {
+          if !control_function_panes.iter().any(|(n, ..)| *n == pane.0) {
+            control_function_panes.push(pane);
           }
         }
       }
@@ -63669,6 +63680,28 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           // range, which overrides the hidden spec's corner bounds (the
           // spec has no widget, so its bounds never constrain anything).
           let pane_corners = body_locator_pane_corners(&args[0], &name);
+          // A pane drawn only by a custom control function.
+          let control_pane = if collect_body_locator_callbacks(&args[0])
+            .iter()
+            .any(|(n, _)| *n == name)
+          {
+            None
+          } else {
+            control_function_panes.iter().find(|(n, ..)| *n == name)
+          };
+          let pane_corners = pane_corners.or_else(|| {
+            control_pane.and_then(|(_, range, _)| match range {
+              Some(Expr::List(corners))
+                if (2..=3).contains(&corners.len())
+                  && corners[..2]
+                    .iter()
+                    .all(|c| matches!(c, Expr::List(xy) if xy.len() == 2)) =>
+              {
+                Some((corners[0].clone(), corners[1].clone()))
+              }
+              _ => None,
+            })
+          });
           let has_pane_corners = pane_corners.is_some();
           let promoted: Vec<Expr> = match pane_corners {
             Some((lo, hi)) => std::iter::once(items[0].clone())
@@ -63726,7 +63759,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               bound_bare_locator_to_picture(
                 &mut c,
                 &Expr::List(vec![items[0].clone(), id_expr("Locator")].into()),
-                args.first(),
+                control_pane.map(|(_, _, graphic)| graphic).or(args.first()),
                 &initial_bindings,
               );
             }
@@ -64948,7 +64981,13 @@ fn custom_control_builder_args(var: &str, preceding: Vec<Expr>) -> Vec<Expr> {
 }
 
 fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
-  fn find(expr: &Expr, var: &str) -> Option<Vec<Expr>> {
+  // A pane drives `var` indirectly only through a `DynamicModule` local of
+  // the control itself (`DynamicModule[{pts = …}, LocatorPane[Dynamic[pts,
+  // f], …]]`). A pane over another Manipulate variable whose setter also
+  // assigns `var` (a dial bound to a hidden `pt` that updates an angle `d`)
+  // is that other variable's control; `var`'s own control is the rest of
+  // the layout the function draws.
+  fn find(expr: &Expr, var: &str, locals: &[String]) -> Option<Vec<Expr>> {
     match expr {
       Expr::FunctionCall { name, args } => {
         if name == "LocatorPane"
@@ -64958,13 +64997,36 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
           }) = args.first()
           && dname == "Dynamic"
           && (matches!(dargs.first(), Some(Expr::Identifier(v)) if v == var)
-            || locator_pane_derived(dargs, var).is_some())
+            || (matches!(dargs.first(), Some(Expr::Identifier(l)) if locals.contains(l))
+              && locator_pane_derived(dargs, var).is_some()))
         {
           return Some(args.to_vec());
         }
-        args.iter().find_map(|a| find(a, var))
+        if name == "DynamicModule"
+          && let Some(Expr::List(decls)) = args.first()
+        {
+          let mut inner = locals.to_vec();
+          inner.extend(decls.iter().filter_map(|d| match d {
+            Expr::Identifier(v) => Some(v.clone()),
+            Expr::Rule { pattern, .. } => match pattern.as_ref() {
+              Expr::Identifier(v) => Some(v.clone()),
+              _ => None,
+            },
+            Expr::FunctionCall { name, args }
+              if name == "Set" && !args.is_empty() =>
+            {
+              match &args[0] {
+                Expr::Identifier(v) => Some(v.clone()),
+                _ => None,
+              }
+            }
+            _ => None,
+          }));
+          return args[1..].iter().find_map(|a| find(a, var, &inner));
+        }
+        args.iter().find_map(|a| find(a, var, locals))
       }
-      Expr::List(items) => items.iter().find_map(|a| find(a, var)),
+      Expr::List(items) => items.iter().find_map(|a| find(a, var, locals)),
       _ => None,
     }
   }
@@ -64979,7 +65041,7 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
     // calls a user-defined helper (`makeDial[#1, …] &`) that builds it.
     // Apply the function to `Dynamic[var]` the way Manipulate does and look
     // for the pane in what it returns.
-    find(body, &var).or_else(|| {
+    find(body, &var, &[]).or_else(|| {
       let applied = call(
         "Apply",
         vec![
@@ -65013,7 +65075,7 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
         } else {
           crate::evaluator::evaluate_expr_to_expr(unwrapped).ok()?
         };
-        find(&built, &var)
+        find(&built, &var, &[])
       })
     })
   })
