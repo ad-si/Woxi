@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Textured 3D polygons: `FaceForm[Texture[img]]` paints faces with the
+    image like a bare `Texture[img]`, exact `VertexTextureCoordinates`
+    (`Sqrt[3]/2`) are accepted, and a textured polygon cut down to the
+    `PlotRange` keeps its texture. Several textured graphics combined in
+    one picture (a `Grid` or `GraphicsRow`) no longer share image and
+    clip ids, which used to cut parts of their faces away.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell

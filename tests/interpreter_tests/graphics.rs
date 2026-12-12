@@ -17281,7 +17281,7 @@ mod plot3d {
       };
       let translucent = face("Opacity[0.3], ");
       assert!(
-        translucent.contains("clip-path=\"url(#tex0c")
+        translucent.contains("clip-path=\"url(#tex")
           && translucent.matches(" opacity=\"0.3\"><use").count() == 2,
         "{translucent}"
       );
@@ -17300,6 +17300,97 @@ mod plot3d {
       };
       assert_eq!(clip_points(&opaque).len(), 2);
       assert_ne!(clip_points(&opaque), clip_points(&translucent));
+    }
+
+    /// A textured unit square in the plane `y = 0.5`, seen from the front.
+    fn textured_square(directive: &str, corners: &str, extra: &str) -> String {
+      export_svg(&format!(
+        "Graphics3D[{{{directive}, Polygon[{corners}, \
+         VertexTextureCoordinates -> {{{{1, 0}}, {{0, 0}}, {{0, 1}}, \
+         {{1, 1}}}}]}}, Boxed -> False, ViewPoint -> {{0.5, 100, 0.5}}{extra}]"
+      ))
+    }
+
+    const TEXTURE_IMAGE: &str = "Image[{{{255, 0, 0}, {0, 255, 0}}, \
+                                 {{0, 0, 255}, {255, 255, 0}}}, \"Byte\"]";
+    const SQUARE_CORNERS: &str =
+      "{{0, 0.5, 0}, {1, 0.5, 0}, {1, 0.5, 1}, {0, 0.5, 1}}";
+
+    /// `FaceForm[Texture[img]]` paints the faces with the image, like a
+    /// bare `Texture[img]` directive. It used to leave them plain.
+    #[test]
+    fn graphics3d_face_form_texture() {
+      let svg = textured_square(
+        &format!("FaceForm[Texture[{TEXTURE_IMAGE}]]"),
+        SQUARE_CORNERS,
+        "",
+      );
+      assert_eq!(svg.matches("<image ").count(), 1, "{svg}");
+      assert_eq!(svg.matches("<use href=").count(), 2, "{svg}");
+    }
+
+    /// Exact `VertexTextureCoordinates` (`Sqrt[3]/2`) are read by their
+    /// value. They used to drop the texture.
+    #[test]
+    fn graphics3d_exact_texture_coordinates() {
+      let svg = export_svg(&format!(
+        "Graphics3D[{{Texture[{TEXTURE_IMAGE}], Polygon[{{{{0, 0.5, 0}}, \
+         {{1, 0.5, 0}}, {{0.5, 0.5, Sqrt[3]/2}}}}, \
+         VertexTextureCoordinates -> {{{{1, 0}}, {{0, 0}}, \
+         {{1/2, Sqrt[3]/2}}}}]}}, Boxed -> False]"
+      ));
+      assert!(svg.contains("<use href="), "{svg}");
+    }
+
+    /// A textured polygon reaching past the `PlotRange` is cut down to it
+    /// with its texture coordinates, keeping the image on the part left.
+    /// It used to lose its texture.
+    #[test]
+    fn graphics3d_clipped_polygon_keeps_texture() {
+      let svg = textured_square(
+        &format!("Texture[{TEXTURE_IMAGE}]"),
+        SQUARE_CORNERS,
+        ", PlotRange -> {{0, 0.6}, {0, 1}, {0, 1}}",
+      );
+      assert!(svg.contains("<use href="), "{svg}");
+    }
+
+    /// Textured graphics combined into one SVG (`GraphicsRow`, a `Grid`
+    /// cell) keep their images and clips apart: the ids used to count
+    /// within each graphic, so `tex0` and its clips named the elements of
+    /// the first graphic in every later one and cut its faces away.
+    #[test]
+    fn graphics3d_texture_ids_unique_when_combined() {
+      let row = |a: &str, b: &str| {
+        export_svg(&format!(
+          "GraphicsRow[{{Graphics3D[{{Texture[{a}], Polygon[{SQUARE_CORNERS}, \
+           VertexTextureCoordinates -> {{{{1, 0}}, {{0, 0}}, {{0, 1}}, \
+           {{1, 1}}}}]}}], Graphics3D[{{Texture[{b}], Polygon[{{{{1, 0.5, 1}}, \
+           {{0, 0.5, 1}}, {{0, 0.5, 0}}, {{1, 0.5, 0}}}}, \
+           VertexTextureCoordinates -> {{{{1, 0}}, {{0, 0}}, {{0, 1}}, \
+           {{1, 1}}}}]}}]}}]"
+        ))
+      };
+      let svg = row(
+        TEXTURE_IMAGE,
+        "Image[{{{0, 0, 0}, {255, 255, 255}}}, \"Byte\"]",
+      );
+      // Every id is defined with a single meaning.
+      let mut defined = std::collections::HashMap::new();
+      for def in svg.split(" id=\"").skip(1) {
+        let id = &def[..def.find('"').unwrap()];
+        let body = &def[..def.find("/>").unwrap_or(def.len())];
+        if let Some(previous) = defined.insert(id.to_string(), body.to_string())
+        {
+          assert_eq!(previous, body, "id {id} names two elements: {svg}");
+        }
+      }
+      // Two distinct images, each referenced.
+      let images: Vec<_> = defined
+        .keys()
+        .filter(|id| svg.contains(&format!("<image id=\"{id}\"")))
+        .collect();
+      assert_eq!(images.len(), 2, "{svg}");
     }
 
     /// `Rotate[Cuboid[...], angle, axis]` used to rotate just the box's two
