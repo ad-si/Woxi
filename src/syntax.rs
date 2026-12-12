@@ -292,6 +292,9 @@ pub struct PlotSeriesData {
   pub fill_color: Option<(u8, u8, u8)>,
   /// Fill opacity override from `FillingStyle` (`None` = the 0.2 default).
   pub fill_opacity: Option<f64>,
+  /// Fill color of the parts where the curve lies below its fill target,
+  /// from a two-color style `{below, above}` (`None` = one color).
+  pub fill_below_color: Option<(u8, u8, u8)>,
   /// `PlotMarkers` glyph for this series (`None` = plain round points).
   pub marker: Option<PlotMarker>,
   /// Line weight in display pixels from `PlotStyle` (`Thick`, `Thickness[…]`,
@@ -374,6 +377,8 @@ pub struct SeriesFill {
   pub filling: SeriesFilling,
   pub color: Option<(u8, u8, u8)>,
   pub opacity: Option<f64>,
+  /// Color of the parts below the target (two-color `{below, above}`).
+  pub below_color: Option<(u8, u8, u8)>,
 }
 
 impl PlotSeriesData {
@@ -384,6 +389,7 @@ impl PlotSeriesData {
       filling: self.filling,
       color: self.fill_color,
       opacity: self.fill_opacity,
+      below_color: self.fill_below_color,
     };
     std::iter::once(main)
       .filter(|f| f.filling != SeriesFilling::None)
