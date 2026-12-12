@@ -21602,6 +21602,20 @@ fn is_open_ended_range_pair(expr: &Expr) -> bool {
     && items.iter().any(|e| expr_to_f64(e).is_some())
 }
 
+/// A bare `PlotRange -> {min, max}` (or a half-open `{min, All}`) rather
+/// than a pair of per-axis specs: on a plot it limits only the vertical
+/// axis.
+fn is_bare_vertical_range_pair(expr: &Expr) -> bool {
+  let Expr::List(items) = expr else {
+    return false;
+  };
+  items.len() == 2
+    && (is_open_ended_range_pair(expr)
+      || (!is_axis_range_spec(&items[0])
+        && !is_axis_range_spec(&items[1])
+        && parse_range_spec(expr).is_some()))
+}
+
 fn parse_plot_range(
   expr: &Expr,
 ) -> (
@@ -38403,6 +38417,26 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   let show_sets_plot_range = own_plot_range.is_some();
+  // A bare `{min, max}` given to `Show` itself limits the vertical axis of
+  // the combined graphic only: horizontally it spans everything shown, not
+  // just the domain of the first plot (that domain is kept only when the
+  // pair is the first plot's own `PlotRange`).
+  let own_plot_range = own_plot_range.map(|range| match &range {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if !plot_sources.is_empty()
+      && is_bare_vertical_range_pair(replacement) =>
+    {
+      Expr::Rule {
+        pattern: pattern.clone(),
+        replacement: Box::new(Expr::List(
+          vec![id_expr("All"), replacement.as_ref().clone()].into(),
+        )),
+      }
+    }
+    _ => range,
+  });
   if let Some(range) = own_plot_range {
     merged_options.retain(|existing| {
       !matches!(option_name_value(existing), Some(("PlotRange", _)))
@@ -39079,12 +39113,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           replacement,
         } = opt
           && option_name(pattern) == Some("PlotRange")
-          && let Expr::List(items) = replacement.as_ref()
-          && items.len() == 2
-          && (is_open_ended_range_pair(replacement)
-            || (!is_axis_range_spec(&items[0])
-              && !is_axis_range_spec(&items[1])
-              && parse_range_spec(replacement).is_some()))
+          && is_bare_vertical_range_pair(replacement)
         {
           // The horizontal extent is the first plot's own domain (what
           // Wolfram reports as `Full`), so a later layer reaching far

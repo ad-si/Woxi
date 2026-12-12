@@ -131,7 +131,24 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // The magnitude is taken from the digits the number carries,
+            // not from its machine rounding: the log of a rounded `1/3` can
+            // be off by one in the last place of the accuracy.
+            let magnitude = crate::evaluator::evaluate_function_call_ast(
+              "Log",
+              &[
+                Expr::Integer(10),
+                Expr::FunctionCall {
+                  name: "Abs".into(),
+                  args: vec![e.clone()].into(),
+                },
+              ],
+            )
+            .ok()
+            .and_then(|l| try_eval_to_f64(&l))
+            .filter(|l| l.is_finite())
+            .unwrap_or_else(|| v.abs().log10());
+            Expr::BigFloat("0".to_string(), -magnitude)
           }
           _ => e,
         }
