@@ -4121,7 +4121,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       }
       result
     }
-    Rule::ParenExtended => parse_paren_extended(pair),
+    Rule::ParenExtended | Rule::PatternPart => parse_paren_extended(pair),
     // `\[Sqrt]x` / `\[CubeRoot]x`: prefix radicals. `^`, `!` and `[[…]]`
     // bind tighter than the radical, so they are part of the operand.
     Rule::RadicalPrefix => {
@@ -7686,9 +7686,25 @@ fn inert_infix_operand(
   let chained = same_head
     && ((grouping == InfixGrouping::Left && position == 0)
       || (grouping == InfixGrouping::Right && position + 1 == count));
+  // A call of an operator head that prints in brackets (too few operands
+  // to print infix) still binds with its operator's precedence.
+  let bracketed_operator_call = matches!(operand, Expr::FunctionCall { name, args }
+    if args.len() < 2
+      && (inert_infix_char(name).is_some()
+        || output_only_infix_char(name).is_some()));
   match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
   {
     Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
+      format!("({text})")
+    }
+    Some(p)
+      if bracketed_operator_call
+        && let Expr::FunctionCall { name, .. } = operand
+        && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|q| q <= p) =>
+    {
       format!("({text})")
     }
     _ => text,
@@ -11538,6 +11554,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && !matches!(&args[1], Expr::String(t)
+          if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
+            .contains(&t.as_str()))
       {
         let dims = numeric_array_dims(&args[0]);
         let dtype = match &args[1] {
@@ -21805,6 +21824,25 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
           crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            // A sparse array shows its count of explicit entries and its
+            // dimensions (`SparseArray[<1>, {1}]`).
+            Expr::FunctionCall { name, args }
+              if name == "SparseArray"
+                && args.len() == 4
+                && matches!(&args[0], Expr::Identifier(a) if a == "Automatic") =>
+            {
+              let entries = match &args[3] {
+                Expr::List(parts) => match parts.get(2) {
+                  Some(Expr::List(values)) => values.len(),
+                  _ => return None,
+                },
+                _ => return None,
+              };
+              Some(Expr::Raw(format!(
+                "SparseArray[<{entries}>, {}]",
+                expr_to_string(&args[1])
+              )))
             }
             // A quantity spells its unit out, as in OutputForm (`1 meter`).
             Expr::FunctionCall { name, args } if name == "Quantity" => {

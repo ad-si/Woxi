@@ -115,9 +115,12 @@ pub fn wavelet_scalogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   } else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invwd: "),
+      &format!("{fname}::wd: First argument "),
       positional[0],
-      " is not a valid DiscreteWaveletData or ContinuousWaveletData object.",
+      &format!(
+        " to {fname} should be a DiscreteWaveletData or \
+         ContinuousWaveletData object."
+      ),
     ));
     return Ok(unevaluated(fname, args));
   }
@@ -354,9 +357,9 @@ pub fn wavelet_list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let Some(dwd) = Dwd::from_expr(positional[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invdwd: "),
+      &format!("{fname}::dwd: The first argument "),
       positional[0],
-      " is not a valid DiscreteWaveletData object.",
+      &format!(" to {fname} should be a DiscreteWaveletData object."),
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -540,9 +543,9 @@ fn matrix_or_image_plot(
   }
   let Some(dwd) = Dwd::from_expr(positional[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invdwd: "),
+      &format!("{fname}::dwd: The first argument "),
       positional[0],
-      " is not a valid DiscreteWaveletData object.",
+      &format!(" to {fname} should be a DiscreteWaveletData object."),
     ));
     return Ok(unevaluated(fname, args));
   };
