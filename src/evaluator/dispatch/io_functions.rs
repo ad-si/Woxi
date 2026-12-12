@@ -9057,6 +9057,21 @@ pub(crate) fn expr_to_svg(expr: &Expr) -> String {
 
 /// [`expr_to_svg`] for an expression whose `StyleForm`s are already
 /// respelled as `Style`.
+/// Whether `expr` is a `Pane[content, …]`, possibly under further
+/// `Style[…, directives…]` wrappers: the directives of each level are merged
+/// onto the pane's content.
+fn is_styled_pane(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Pane" => !args.is_empty(),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      is_styled_pane(&args[0])
+    }
+    _ => false,
+  }
+}
+
 fn styled_expr_to_svg(expr: &Expr) -> String {
   // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
   // it evaluates to.
@@ -9685,8 +9700,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
     // White], FontFamily -> …]`, how a graphic insets a colored grid in its
-    // text face) — a grid (or a typeset
-    // `TraditionalForm` formula) styled at two levels (an outer label size
+    // text face) — a grid (a typeset `TraditionalForm` formula, or a
+    // `Pane`, whose arm above then styles its content inside the box)
+    // styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
     Expr::FunctionCall { name, args }
@@ -9698,7 +9714,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             && (styled_table_core(&inner_args[0])
               || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
-                if tf == "TraditionalForm" && tf_args.len() == 1))) =>
+                if tf == "TraditionalForm" && tf_args.len() == 1)
+              || is_styled_pane(&inner_args[0]))) =>
     {
       let Expr::FunctionCall {
         args: inner_args, ..
