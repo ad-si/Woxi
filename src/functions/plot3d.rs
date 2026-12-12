@@ -771,6 +771,69 @@ fn face_grids_style(opts: &[Expr]) -> (String, f64) {
   )
 }
 
+/// Lifts each line piece `pieces[n]` (`None` for a dot) that runs along an
+/// outline edge piece `outlines[j]` (on the same straight line, overlapping
+/// it over some length) to at least that edge's slot `outline_slots[j]`.
+fn lift_onto_outline_runs(
+  pieces: &[Option<[Point3D; 2]>],
+  slots: &mut [usize],
+  outlines: &[[Point3D; 2]],
+  outline_slots: &[usize],
+) {
+  if outlines.is_empty() {
+    return;
+  }
+  let extent = outlines
+    .iter()
+    .flatten()
+    .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+    .fold(0.0, f64::max)
+    .max(1e-300);
+  let tol = 1e-7 * extent;
+  // The straight line through `a` and `b`: its direction (pointing the
+  // same way whichever end comes first) and its point nearest the origin,
+  // both rounded so the pieces of one line share a key.
+  let line_of = |[a, b]: [Point3D; 2]| {
+    let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+    let len = v_len(v);
+    if !(len > tol) {
+      return None;
+    }
+    let mut d = v_scale(v, 1.0 / len);
+    if let Some(&lead) = d.iter().find(|c| c.abs() > 1e-9)
+      && lead < 0.0
+    {
+      d = v_scale(d, -1.0);
+    }
+    let pa = [a.x, a.y, a.z];
+    let base = v_sub(pa, v_scale(d, v_dot(pa, d)));
+    let q = |x: f64, unit: f64| (x / unit).round() as i64;
+    let key = (d.map(|c| q(c, 1e-6)), base.map(|c| q(c, tol * 10.0)));
+    Some((key, d, [v_dot(pa, d), v_dot([b.x, b.y, b.z], d)]))
+  };
+  let mut by_line: std::collections::HashMap<_, Vec<(usize, [f64; 2])>> =
+    std::collections::HashMap::new();
+  for (j, seg) in outlines.iter().enumerate() {
+    if let Some((key, _, [s0, s1])) = line_of(*seg) {
+      by_line
+        .entry(key)
+        .or_default()
+        .push((j, [s0.min(s1), s0.max(s1)]));
+    }
+  }
+  for (n, piece) in pieces.iter().enumerate() {
+    let Some((key, _, [t0, t1])) = piece.and_then(line_of) else {
+      continue;
+    };
+    let (t0, t1) = (t0.min(t1), t0.max(t1));
+    for &(j, [s0, s1]) in by_line.get(&key).into_iter().flatten() {
+      if t1.min(s1) - t0.max(s0) > tol {
+        slots[n] = slots[n].max(outline_slots[j]);
+      }
+    }
+  }
+}
+
 /// Where each line piece `segs[k]` goes in the draw order of `tris`
 /// (corners `verts`, already back to front): the index just past the last
 /// triangle that covers the piece's midpoint on screen without lying in
@@ -21979,13 +22042,6 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &camera,
       Some(&sorted_edges.iter().map(|e| e.end_zone).collect::<Vec<_>>()),
     );
-    let mut by_slot: Vec<usize> = (0..sorted_edges.len()).collect();
-    by_slot.sort_by_key(|&k| edge_slots[k]);
-    let sorted_edges: Vec<&SceneEdge> =
-      by_slot.iter().map(|&k| &sorted_edges[k]).collect();
-    let edge_slots: Vec<usize> =
-      by_slot.iter().map(|&k| edge_slots[k]).collect();
-    let mut skip_until = 0;
     // The outline edges of the faces go in the same draw order as the
     // line pieces above, not right after their own face: an edge on a
     // curved solid's silhouette (the far rim of a `Cylinder`) would
@@ -22053,6 +22109,49 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map_or(0, |&(slot, _)| slot)
         .max(pos + 1)
     };
+    // A line piece lying along a face's outline edge goes no earlier than
+    // that edge: the pieces of an edge are joined into runs drawn at the
+    // latest slot any of them needs (see `join_outline_pieces`), and a
+    // `Line` traced along the border of a `Polygon` is seen over the
+    // polygon's own edge, as in Wolfram. The run's slot is one where no
+    // face hides that stretch of the edge, so it hides none of the line.
+    let mut run_slots = vec![0usize; outline_segs.len()];
+    for (index, (&first, &pieces)) in
+      outline_index.iter().zip(&outline_pieces).enumerate()
+    {
+      if first == usize::MAX {
+        continue;
+      }
+      let (k, e) = (index / 3, index % 3);
+      if pieces > 1 {
+        for (from, to, slot) in
+          join_outline_pieces(&outline_slots[first..first + pieces])
+        {
+          for run_slot in &mut run_slots[first + from..first + to] {
+            *run_slot = slot.max(k + 1);
+          }
+        }
+      } else {
+        run_slots[first] = outline_slot(k, e);
+      }
+    }
+    let mut edge_slots = edge_slots;
+    lift_onto_outline_runs(
+      &sorted_edges
+        .iter()
+        .map(|e| (e.dot_radius.is_none()).then_some(e.endpoints))
+        .collect::<Vec<_>>(),
+      &mut edge_slots,
+      &outline_segs,
+      &run_slots,
+    );
+    let mut by_slot: Vec<usize> = (0..sorted_edges.len()).collect();
+    by_slot.sort_by_key(|&k| edge_slots[k]);
+    let sorted_edges: Vec<&SceneEdge> =
+      by_slot.iter().map(|&k| &sorted_edges[k]).collect();
+    let edge_slots: Vec<usize> =
+      by_slot.iter().map(|&k| edge_slots[k]).collect();
+    let mut skip_until = 0;
     let mut pending_outlines: std::collections::BinaryHeap<
       std::cmp::Reverse<(usize, usize, String)>,
     > = std::collections::BinaryHeap::new();
@@ -22120,9 +22219,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       while ei < sorted_edges.len() && edge_slots[ei] <= pos {
         ei += 1;
       }
+      // The outlines of the faces drawn so far go first: a line piece in
+      // the same slot lies on or in front of those faces, so it shows over
+      // their edges, as in Wolfram (a `Line` traced along the border of a
+      // `Polygon` is seen in its own color, not the dark default edge).
       let mut behind = String::new();
-      emit_edge_run(&mut behind, &sorted_edges[run_start..ei]);
       flush_outlines(&mut behind, &mut pending_outlines, pos);
+      emit_edge_run(&mut behind, &sorted_edges[run_start..ei]);
       if !behind.is_empty() {
         layer.close(&mut svg);
         svg.push_str(&behind);

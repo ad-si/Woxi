@@ -233,8 +233,8 @@ expression: "export_svg(\"Graphics3D[Cone[]]\")"
 <line x1="86.0" y1="257.1" x2="89.7" y2="248.2" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s2f539eb0f1" gradientUnits="userSpaceOnUse" x1="258.6" y1="205.4" x2="261.9" y2="203.5"><stop stop-color="#c6d9d8"/><stop offset="1" stop-color="#c2d1ca"/></linearGradient>
 <polygon points="189.7,77.8 189.3,78.0 295.5,272.8 296.0,272.5 295.0,263.1 295.5,262.8 190.2,77.6" fill="url(#s2f539eb0f1)" stroke="url(#s2f539eb0f1)" stroke-width="0.5"/>
-<line x1="253.1" y1="190.9" x2="253.8" y2="178.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="292.3" y1="253.9" x2="295.0" y2="263.1" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="253.1" y1="190.9" x2="253.8" y2="178.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s7ce9d634ee" gradientUnits="userSpaceOnUse" x1="117.2" y1="205.6" x2="120.9" y2="207.7"><stop stop-color="#9f4740"/><stop offset="1" stop-color="#a14844"/></linearGradient>
 <polygon points="189.7,77.8 189.3,77.6 83.5,266.1 83.9,266.3 83.6,275.9 84.0,276.1 190.2,78.0" fill="url(#s7ce9d634ee)" stroke="url(#s7ce9d634ee)" stroke-width="0.5"/>
 <line x1="83.9" y1="266.3" x2="86.0" y2="257.1" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
@@ -246,61 +246,61 @@ expression: "export_svg(\"Graphics3D[Cone[]]\")"
 <line x1="83.6" y1="275.9" x2="83.9" y2="266.3" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s29e59c75cf" gradientUnits="userSpaceOnUse" x1="256.0" y1="218.7" x2="262.1" y2="215.7"><stop stop-color="#cde4ed"/><stop offset="1" stop-color="#cae0e4"/></linearGradient>
 <polygon points="189.7,77.8 189.3,78.0 291.8,291.9 292.2,291.7 295.0,282.1 295.5,281.9 190.2,77.6" fill="url(#s29e59c75cf)" stroke="url(#s29e59c75cf)" stroke-width="0.5"/>
+<line x1="295.0" y1="282.1" x2="296.0" y2="272.5" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <line x1="252.3" y1="203.5" x2="253.1" y2="190.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="239.3" y1="173.5" x2="253.8" y2="178.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="295.0" y1="282.1" x2="296.0" y2="272.5" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s6b50fa5ec0" gradientUnits="userSpaceOnUse" x1="117.9" y1="217.8" x2="124.4" y2="221.0"><stop stop-color="#a54c4a"/><stop offset="1" stop-color="#a95450"/></linearGradient>
 <polygon points="189.7,77.8 189.3,77.6 84.7,285.2 85.2,285.4 88.6,294.9 89.1,295.2 190.2,78.0" fill="url(#s6b50fa5ec0)" stroke="url(#s6b50fa5ec0)" stroke-width="0.5"/>
-<line x1="143.5" y1="143.8" x2="156.6" y2="147.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="83.6" y1="275.9" x2="85.2" y2="285.4" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="143.5" y1="143.8" x2="156.6" y2="147.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3bcbcda7ce" gradientUnits="userSpaceOnUse" x1="253.1" y1="225.0" x2="260.5" y2="221.7"><stop stop-color="#cfe7f5"/><stop offset="1" stop-color="#cde4ed"/></linearGradient>
 <polygon points="189.7,77.8 189.3,78.0 287.0,301.2 287.5,301.0 292.2,291.7 292.7,291.4 190.2,77.6" fill="url(#s3bcbcda7ce)" stroke="url(#s3bcbcda7ce)" stroke-width="0.5"/>
-<line x1="251.6" y1="215.8" x2="252.3" y2="203.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="292.2" y1="291.7" x2="295.0" y2="282.1" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="251.6" y1="215.8" x2="252.3" y2="203.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s495ec608cb" gradientUnits="userSpaceOnUse" x1="128.2" y1="227.5" x2="120.3" y2="223.9"><stop stop-color="#ae5c57"/><stop offset="1" stop-color="#a95450"/></linearGradient>
 <polygon points="189.7,77.8 189.3,77.6 88.2,294.7 88.6,294.9 94.0,304.2 94.5,304.3 190.2,78.0" fill="url(#s495ec608cb)" stroke="url(#s495ec608cb)" stroke-width="0.5"/>
 <line x1="85.2" y1="285.4" x2="88.6" y2="294.9" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s0447521742" gradientUnits="userSpaceOnUse" x1="248.5" y1="231.3" x2="257.3" y2="227.7"><stop stop-color="#d1e9fa"/><stop offset="1" stop-color="#cfe7f5"/></linearGradient>
 <polygon points="189.7,77.8 189.3,78.0 280.4,310.1 280.8,309.9 287.5,301.0 288.0,300.8 190.2,77.6" fill="url(#s0447521742)" stroke="url(#s0447521742)" stroke-width="0.5"/>
-<line x1="250.8" y1="227.9" x2="251.6" y2="215.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="287.5" y1="301.0" x2="292.2" y2="291.7" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="250.8" y1="227.9" x2="251.6" y2="215.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s37b355dc84" gradientUnits="userSpaceOnUse" x1="133.3" y1="233.6" x2="124.0" y2="229.8"><stop stop-color="#b2655f"/><stop offset="1" stop-color="#ae5c57"/></linearGradient>
 <polygon points="189.7,77.8 189.3,77.6 93.6,304.0 94.0,304.2 101.4,312.9 101.8,313.1 190.2,78.0" fill="url(#s37b355dc84)" stroke="url(#s37b355dc84)" stroke-width="0.5"/>
 <line x1="88.6" y1="294.9" x2="94.0" y2="304.2" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="sdf3048ba69" gradientUnits="userSpaceOnUse" x1="243.0" y1="237.0" x2="253.2" y2="233.3"><stop stop-color="#d2e8fd"/><stop offset="1" stop-color="#d1e9fa"/></linearGradient>
 <polygon points="189.7,77.8 189.2,78.0 271.9,318.4 272.3,318.2 280.8,309.9 281.3,309.7 190.2,77.6" fill="url(#sdf3048ba69)" stroke="url(#sdf3048ba69)" stroke-width="0.5"/>
+<line x1="280.8" y1="309.9" x2="287.5" y2="301.0" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <line x1="250.1" y1="239.6" x2="250.8" y2="227.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="224.9" y1="169.1" x2="239.3" y2="173.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="280.8" y1="309.9" x2="287.5" y2="301.0" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s715670ea32" gradientUnits="userSpaceOnUse" x1="128.5" y1="235.3" x2="139.1" y2="239.0"><stop stop-color="#b2655f"/><stop offset="1" stop-color="#b77372"/></linearGradient>
 <polygon points="189.7,77.8 189.3,77.6 100.9,312.7 101.4,312.9 110.5,320.9 111.0,321.1 190.2,78.0" fill="url(#s715670ea32)" stroke="url(#s715670ea32)" stroke-width="0.5"/>
 <line x1="94.0" y1="304.2" x2="101.4" y2="312.9" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <polygon points="189.7,77.8 189.2,77.9 261.6,325.8 262.1,325.7 272.3,318.2 272.8,318.1 190.2,77.6" fill="rgb(211,231,253)" stroke="rgb(211,231,253)" stroke-width="0.5"/>
+<line x1="272.3" y1="318.2" x2="280.8" y2="309.9" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <line x1="248.1" y1="273.2" x2="248.8" y2="262.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="248.8" y1="262.3" x2="249.4" y2="251.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="249.4" y1="251.1" x2="250.1" y2="239.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="272.3" y1="318.2" x2="280.8" y2="309.9" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="sfdb8efca8a" gradientUnits="userSpaceOnUse" x1="134.6" y1="240.5" x2="146.5" y2="244.1"><stop stop-color="#b77372"/><stop offset="1" stop-color="#bc8186"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.6 110.0,320.8 110.5,320.9 121.3,328.1 121.8,328.2 190.2,77.9" fill="url(#sfdb8efca8a)" stroke="url(#sfdb8efca8a)" stroke-width="0.5"/>
 <line x1="101.4" y1="312.9" x2="110.5" y2="320.9" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="se3d8ba54d6" gradientUnits="userSpaceOnUse" x1="227.3" y1="247.0" x2="240.0" y2="243.6"><stop stop-color="#d3e1fb"/><stop offset="1" stop-color="#d3e6fd"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.9 249.8,332.3 250.3,332.2 262.1,325.7 262.6,325.6 190.2,77.7" fill="url(#se3d8ba54d6)" stroke="url(#se3d8ba54d6)" stroke-width="0.5"/>
+<line x1="262.1" y1="325.7" x2="272.3" y2="318.2" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <line x1="246.2" y1="304.7" x2="246.8" y2="294.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="246.8" y1="294.4" x2="247.5" y2="283.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="247.5" y1="283.9" x2="248.1" y2="273.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="210.8" y1="164.7" x2="224.9" y2="169.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="262.1" y1="325.7" x2="272.3" y2="318.2" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s0548464176" gradientUnits="userSpaceOnUse" x1="141.8" y1="245.1" x2="154.8" y2="248.3"><stop stop-color="#bc8186"/><stop offset="1" stop-color="#c08f99"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.7 120.8,328.0 121.3,328.1 133.6,334.2 134.1,334.3 190.2,77.9" fill="url(#s0548464176)" stroke="url(#s0548464176)" stroke-width="0.5"/>
-<line x1="156.6" y1="147.8" x2="169.8" y2="152.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="110.5" y1="320.9" x2="121.3" y2="328.1" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="156.6" y1="147.8" x2="169.8" y2="152.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd44abdd09d" gradientUnits="userSpaceOnUse" x1="218.6" y1="250.7" x2="232.3" y2="247.8"><stop stop-color="#d3dbf6"/><stop offset="1" stop-color="#d3e1fb"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.9 236.6,337.6 237.1,337.5 250.3,332.2 250.8,332.1 190.2,77.7" fill="url(#sd44abdd09d)" stroke="url(#sd44abdd09d)" stroke-width="0.5"/>
+<line x1="250.3" y1="332.2" x2="262.1" y2="325.7" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <line x1="243.9" y1="343.6" x2="244.5" y2="334.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="244.5" y1="334.2" x2="245.0" y2="324.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="245.0" y1="324.5" x2="245.6" y2="314.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="245.6" y1="314.7" x2="246.2" y2="304.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="250.3" y1="332.2" x2="262.1" y2="325.7" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s57cc7642c0" gradientUnits="userSpaceOnUse" x1="149.9" y1="249.0" x2="163.9" y2="251.7"><stop stop-color="#c08f99"/><stop offset="1" stop-color="#c49cab"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.7 133.1,334.1 133.6,334.2 147.2,339.1 147.7,339.1 190.2,77.9" fill="url(#s57cc7642c0)" stroke="url(#s57cc7642c0)" stroke-width="0.5"/>
 <line x1="121.3" y1="328.1" x2="133.6" y2="334.2" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
@@ -312,12 +312,12 @@ expression: "export_svg(\"Graphics3D[Cone[]]\")"
 <line x1="133.6" y1="334.2" x2="147.2" y2="339.1" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
 <linearGradient id="s8c47704166" gradientUnits="userSpaceOnUse" x1="199.0" y1="255.2" x2="214.1" y2="253.7"><stop stop-color="#d0cbe5"/><stop offset="1" stop-color="#d2d4ee"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.8 207.4,344.1 207.9,344.1 222.9,341.5 223.4,341.4 190.2,77.7" fill="url(#s8c47704166)" stroke="url(#s8c47704166)" stroke-width="0.5"/>
-<line x1="196.9" y1="160.4" x2="210.8" y2="164.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="222.9" y1="341.5" x2="237.1" y2="337.5" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="196.9" y1="160.4" x2="210.8" y2="164.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sde43c3a4e4" gradientUnits="userSpaceOnUse" x1="168.5" y1="254.4" x2="183.8" y2="255.6"><stop stop-color="#c8a9bb"/><stop offset="1" stop-color="#cbb5cb"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.7 161.2,342.5 161.7,342.6 176.9,344.6 177.4,344.6 190.2,77.8" fill="url(#sde43c3a4e4)" stroke="url(#sde43c3a4e4)" stroke-width="0.5"/>
-<line x1="169.8" y1="152.0" x2="183.3" y2="156.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="147.2" y1="339.1" x2="161.7" y2="342.6" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>
+<line x1="169.8" y1="152.0" x2="183.3" y2="156.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s819f87ec4a" gradientUnits="userSpaceOnUse" x1="188.9" y1="256.0" x2="204.4" y2="255.3"><stop stop-color="#cec1d9"/><stop offset="1" stop-color="#d0cbe5"/></linearGradient>
 <polygon points="189.7,77.8 189.2,77.8 191.9,345.1 192.4,345.1 207.9,344.1 208.4,344.0 190.2,77.8" fill="url(#s819f87ec4a)" stroke="url(#s819f87ec4a)" stroke-width="0.5"/>
 <line x1="207.9" y1="344.1" x2="222.9" y2="341.5" stroke="rgb(64,64,64)" stroke-width="1" stroke-linecap="round"/>

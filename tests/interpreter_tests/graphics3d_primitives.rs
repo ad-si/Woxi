@@ -4896,6 +4896,31 @@ mod coincident_lines {
       tops.len()
     );
   }
+
+  #[test]
+  fn line_along_a_polygon_border_covers_its_edges() {
+    // Regression: the polygon's dark default edges were joined into runs
+    // drawn after the second triangle of the polygon, while the pieces of
+    // a `Line` traced along the same border went right after the first,
+    // so the edges painted over most of the line.
+    for opacity in ["", "Opacity[0.8], "] {
+      let out = svg(&format!(
+        "Graphics3D[{{{{{opacity}Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, \
+         {{1, 1, 0}}, {{-1, 1, 0}}}}]}}, Green, Line[{{{{-1, -1, 0}}, \
+         {{1, -1, 0}}, {{1, 1, 0}}, {{-1, 1, 0}}, {{-1, -1, 0}}}}]}}, \
+         Boxed -> False]"
+      ));
+      let last_edge = out
+        .rfind("stroke=\"rgb(64,64,64)\"")
+        .expect("no polygon edges");
+      let first_line =
+        out.find("stroke=\"rgb(0,255,0)\"").expect("no green line");
+      assert!(
+        last_edge < first_line,
+        "polygon edge drawn over the line ({opacity}): {out}"
+      );
+    }
+  }
 }
 
 mod plot_label {
