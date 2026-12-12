@@ -2900,6 +2900,43 @@ mod graphics {
       }
     }
 
+    /// A graphics `Text` whose label is one lowercase Greek letter (an angle
+    /// marked `θ` in a diagram) is a single-letter variable in the graphic's
+    /// `TraditionalForm`, so it is drawn in italics. A directive that picks
+    /// the slant, a plain-text `Text[…]` wrapper, `π` (the constant), a
+    /// capital letter and a longer string stay upright.
+    #[test]
+    fn a_lone_greek_letter_text_label_is_italic() {
+      let slant = |code: &str| {
+        let svg = export_svg(code);
+        let start = svg.find("<text").expect(&svg);
+        let end = start + svg[start..].find('>').unwrap();
+        let tag = &svg[start..end];
+        tag.contains("font-style=\"italic\"")
+      };
+      for code in [
+        "Graphics[Text[\"θ\", {0, 0}]]",
+        "Graphics[Text[\"α\", {0, 0}]]",
+        "Graphics[Style[Text[\"φ\", {0, 0}], Bold, 12, \"Label\"]]",
+        "Graphics[Text[Style[\"ω\", Red, 14], {0, 0}]]",
+      ] {
+        assert!(slant(code), "{code}");
+      }
+      for code in [
+        "Graphics[Text[Style[\"θ\", Plain], {0, 0}]]",
+        "Graphics[Style[Text[\"θ\", {0, 0}], Plain]]",
+        "Graphics[Text[Style[\"θ\", FontSlant -> \"Plain\"], {0, 0}]]",
+        "Graphics[Text[Text[\"θ\"], {0, 0}]]",
+        "Graphics[Text[Style[\"θ\", SingleLetterItalics -> False], {0, 0}]]",
+        "Graphics[Text[\"π\", {0, 0}]]",
+        "Graphics[Text[\"Θ\", {0, 0}]]",
+        "Graphics[Text[\"θ1\", {0, 0}]]",
+        "Graphics[Text[\"a\", {0, 0}]]",
+      ] {
+        assert!(!slant(code), "{code}");
+      }
+    }
+
     /// A positionless `Text[label]` in a plot's `Epilog` sits at the origin,
     /// as it does in `Graphics`, instead of being dropped.
     #[test]
