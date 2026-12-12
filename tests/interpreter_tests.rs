@@ -7510,6 +7510,42 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_dense_color_function_line_shades_each_step_along_itself() {
+    // A joined ListPlot whose steps are narrower than the stroke used to be
+    // painted with one horizontal gradient, which colors a steep step by
+    // its x position only: an oscillating series came out as vertical
+    // stripes instead of shading from the low to the high color.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListPlot[Table[Mod[k, 2], {k, 0, 399}], Joined -> True, \
+         ColorFunction -> Function[{x, y}, If[y < 1/2, Red, Blue]]], \
+         \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("cfgrad"), "{svg}");
+    // One line per step, each with its own gradient running along it
+    // from the color at its first vertex to the color at its second.
+    assert_eq!(svg.matches("stroke=\"url(#cfseg").count(), 399);
+    let first = svg.split("id=\"cfseg").nth(1).unwrap();
+    let first = first.split("</linearGradient>").next().unwrap();
+    assert!(
+      first.contains("offset=\"0\" stop-color=\"#FF0000\"")
+        && first.contains("offset=\"1\" stop-color=\"#0000FF\""),
+      "{first}"
+    );
+
+    // Sparse steps keep the single horizontal gradient.
+    clear_state();
+    let sparse = interpret(
+      "ExportString[ListPlot[{1, 3, 2, 5, 4}, Joined -> True, \
+         ColorFunction -> Function[{x, y}, Hue[y]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(sparse.contains("stroke=\"url(#cfgrad"), "{sparse}");
+    assert!(!sparse.contains("cfseg"), "{sparse}");
+  }
+
+  #[test]
   fn test_plot_label_string_with_newlines_stacks_lines() {
     clear_state();
     let svg = interpret(
