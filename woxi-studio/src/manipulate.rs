@@ -1141,6 +1141,10 @@ pub struct HandleRegion {
   to_local: resvg::usvg::Transform,
 }
 
+/// A cached slider value readout: the value's bits, whether it binds as a
+/// machine real, and the slider's unit, with the typeset icon.
+type ValueIconEntry = ((u64, bool, SliderUnit), Option<LabelIcon>);
+
 impl HandleRegion {
   fn contains(&self, px: f32, py: f32) -> bool {
     px >= self.x
@@ -1150,6 +1154,8 @@ impl HandleRegion {
   }
 
   /// The picture pixel showing the graphics point `(gx, gy)`.
+  /// Used by the tests and the `dump_manipulate` example, not the app.
+  #[allow(dead_code)]
   pub fn pixel_at(&self, gx: f64, gy: f64) -> Option<(f32, f32)> {
     let (a, b, c, d) = self.handle.map;
     let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(
@@ -2104,8 +2110,7 @@ pub struct ManipulateState {
   /// keyed by the value's bits, whether it binds as a machine real, and the
   /// slider's unit.
   /// Filled lazily from `view`, hence the interior mutability.
-  value_icons:
-    std::cell::RefCell<Vec<((u64, bool, SliderUnit), Option<LabelIcon>)>>,
+  value_icons: std::cell::RefCell<Vec<ValueIconEntry>>,
   /// `(control name, reset code)` for a `LocatorPane` variable promoted from
   /// a body-local `var = expr;` assignment (see
   /// `woxi::functions::graphics::ManipulateSpec::dynamic_locator_defaults`).
@@ -4785,7 +4790,7 @@ impl ManipulateState {
         let explicitly_tracked = self
           .tracked_symbols
           .as_ref()
-          .is_some_and(|t| t.iter().any(|n| *n == name));
+          .is_some_and(|t| t.contains(&name));
         // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
         // `Manipulate` variable it reads outside its inner `Dynamic`s,
         // hidden `ControlType -> None` state included: a body stepping
@@ -4825,7 +4830,7 @@ impl ManipulateState {
       let tracked = self
         .tracked_symbols
         .as_ref()
-        .is_none_or(|t| t.iter().any(|n| *n == name));
+        .is_none_or(|t| t.contains(&name));
       for ctrl in &mut self.controls {
         if ctrl.name() == name {
           let before = ctrl.current_code();

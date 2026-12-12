@@ -3773,8 +3773,8 @@ pub fn check_argument_kind(
     }
     "CrossingDetect" if !args.is_empty() => {
       let a = &args[0];
-      (!matches!(a, Expr::Image { .. })
-        && !(matches!(a, Expr::List(_))
+      (!(matches!(a, Expr::Image { .. })
+        || matches!(a, Expr::List(_))
           && crate::functions::image_ast::is_numeric_array(a)))
       .then(|| a.clone())
     }
@@ -3898,8 +3898,8 @@ pub fn check_argument_kind(
     // An absolute time is a real number of seconds.
     "FromAbsoluteTime" if args.len() == 1 => {
       let a = &args[0];
-      (!real_number(a)
-        && !(crate::functions::predicate_ast::is_numeric_q(a)
+      (!(real_number(a)
+        || crate::functions::predicate_ast::is_numeric_q(a)
           && crate::functions::math_ast::try_eval_to_f64(a).is_some()))
       .then(|| a.clone())
     }
