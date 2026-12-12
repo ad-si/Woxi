@@ -19183,6 +19183,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         call_text()
       ))
     }
+    // `SparseArray[Automatic, dims, default, {1, {rowptr, cols}, vals}]`
+    // is the canonical form an evaluated sparse array prints as, and it
+    // reads back in as the same array.
+    ("SparseArray", [Expr::Identifier(auto), _, _, _])
+      if auto == "Automatic" =>
+    {
+      None
+    }
     ("SparseArray", [data, ..])
       if !matches!(
         data,

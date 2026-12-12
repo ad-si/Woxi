@@ -3164,6 +3164,18 @@ mod fuzz_hard_errors {
       "SparseArray[x]",
       &["SparseArray::list: List expected at position 1 in SparseArray[x]."],
     );
+    // The canonical form an evaluated sparse array prints as reads back
+    // in without a message.
+    check(
+      "Normal[SparseArray[Automatic, {2, 3}, 0, {1, {{0, 1, 2}, {{1}, {3}}}, {5, 7}}]]",
+      "{{5, 0, 0}, {0, 0, 7}}",
+      &[],
+    );
+    check(
+      "s = SparseArray[{{1, 1} -> 5, {2, 3} -> 7}, {2, 3}]; Normal[Map[#^2 &, s]]",
+      "{{25, 0, 0}, {0, 0, 49}}",
+      &[],
+    );
     check(
       "SparseArray[1, {2}]",
       "SparseArray[1, {2}]",
@@ -5222,6 +5234,9 @@ mod fuzz_hard_errors {
       "{0``0, 0``-1., 0``0.47712125471966244, 0``-2., 0``-0.3010299956639812}",
       &[],
     );
+    // The magnitude is read off the value's own digits, so it stays exact
+    // to the last bit and also covers values past the machine range.
+    check("N[10^-400/3, 0]", "0``400.47712125471963", &[]);
     check("N[1 + I, 0]", "0``0 + 0``0*I", &[]);
     check("N[1.5, 0]", "1.5", &[]);
     check("N[1, $MinPrecision]", "0``0", &[]);

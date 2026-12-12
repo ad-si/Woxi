@@ -129,10 +129,19 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
-          }
+        // The magnitude comes from the value's own digits: rounding it to
+        // a machine number first can move its Log10 by an ulp.
+        let magnitude = match &e {
+          Expr::BigFloat(digits, _) => bigfloat_log10_abs(digits),
+          _ => None,
+        }
+        .or_else(|| {
+          try_eval_to_f64(&e)
+            .filter(|v| *v != 0.0 && v.is_finite())
+            .map(|v| v.abs().log10())
+        });
+        match magnitude {
+          Some(m) if m.is_finite() => Expr::BigFloat("0".to_string(), -m),
           _ => e,
         }
       }
@@ -159,6 +168,26 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `Log10[Abs[x]]` of a stored digit string, computed with guard bits and
+/// only then rounded to a machine number. None for a zero.
+fn bigfloat_log10_abs(digits: &str) -> Option<f64> {
+  use astro_float::{BigFloat, RoundingMode};
+  let rm = RoundingMode::ToEven;
+  let bits = 192;
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if x.is_zero() {
+    return None;
+  }
+  let ln10 = BigFloat::from_u8(10, bits).ln(bits, rm, &mut cc);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln10, bits, rm);
+  bigfloat_to_string(&log10, Some(20), rm, &mut cc)
+    .ok()?
+    .replace("*^", "e")
+    .parse()
+    .ok()
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
