@@ -4977,6 +4977,20 @@ mod compress {
     );
   }
 
+  // Symbol names are kept ASCII the same way: `σ` arrives as `\\:03C3` and
+  // must become the same symbol a parsed `σ` is.
+  #[test]
+  fn uncompress_binary_symbol_escapes() {
+    assert_eq!(
+      interpret(
+        "u = Uncompress[\"1:eJxTTMoPSmNiYGAo5gQSwaVJxclFmQUlxWxAXoyVgbGzcSZIFgCwUQg7\"]; \
+         {u === Subscript[σ, 2], SymbolName[First[u]]}"
+      )
+      .unwrap(),
+      "{True, σ}"
+    );
+  }
+
   // wolframscript's binary payload stores an arbitrary-precision real as an
   // `R` token holding its input form.
   #[test]

@@ -870,9 +870,16 @@ fn collect_option_bindings(
   let mut explicit_rules: Vec<Expr> = Vec::new();
   collect_rules(opts_arg, &mut explicit_rules);
 
-  // Override defaults with explicit options
+  // Override defaults with explicit options. The first explicit rule for
+  // a name wins, as `OptionValue` takes the first matching option:
+  // `f[a -> 1, a -> 2]` sees `a` as 1.
+  let mut explicit_keys: Vec<String> = Vec::new();
   for rule in &explicit_rules {
     if let Some((key, val)) = extract_rule_pair(rule) {
+      if explicit_keys.contains(&key) {
+        continue;
+      }
+      explicit_keys.push(key.clone());
       if let Some(existing) = bindings.iter_mut().find(|(k, _)| k == &key) {
         existing.1 = val;
       } else {
@@ -2538,6 +2545,11 @@ fn evaluate_function_call_ast_inner(
     )? {
       return Ok(value);
     }
+  }
+
+  // No user rule applied and no built-in can: the call stays as written.
+  if !crate::evaluator::may_have_builtin_dispatch(name) {
+    return Ok(unknown_call(name, args));
   }
 
   // A numeric function of Indeterminate is Indeterminate, whatever the
@@ -14673,9 +14685,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     crate::capture_unimplemented_call(&call_str);
   }
 
-  // Unknown function - return as symbolic function call. When this is the
-  // call `evaluate_function_call_owned` made, it builds the result from the
-  // arguments it owns; the placeholder returned here is discarded.
+  Ok(unknown_call(name, args))
+}
+
+/// An unknown function: the call stays as written. When this is the call
+/// `evaluate_function_call_owned` made, it builds the result from the
+/// arguments it owns; the placeholder returned here is discarded.
+fn unknown_call(name: &str, args: &[Expr]) -> Expr {
   let key = (
     args.as_ptr() as usize,
     args.len(),
@@ -14684,9 +14700,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   );
   if !args.is_empty() && OWNED_FALLTHROUGH.with(std::cell::Cell::get) == key {
     OWNED_FALLTHROUGH_HIT.with(|c| c.set(true));
-    return Ok(Expr::Integer(0));
+    return Expr::Integer(0);
   }
-  Ok(unevaluated(name, args))
+  unevaluated(name, args)
 }
 
 /// Extract RGB components from a color expression as (numerator, denominator) pairs.
@@ -19276,14 +19292,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     // `SparseArray[Automatic, dims, default, data]` is the canonical form.
     ("SparseArray", [data, ..])
-      if !(matches!(
+      if !matches!(
         data,
         Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
-      ) || (args.len() == 4
-        && matches!(data, Expr::Identifier(a) if a == "Automatic"))
-        || matches!(data, Expr::FunctionCall { name, .. }
+      ) && (args.len() != 4
+        || !matches!(data, Expr::Identifier(a) if a == "Automatic"))
+        && !matches!(data, Expr::FunctionCall { name, .. }
           if matches!(name.as_str(), "SparseArray" | "StructuredArray"
-            | "SymmetrizedArray" | "QuantityArray" | "Rule"))) =>
+            | "SymmetrizedArray" | "QuantityArray" | "Rule")) =>
     {
       Some(format!(
         "SparseArray::list: List expected at position 1 in {}.",

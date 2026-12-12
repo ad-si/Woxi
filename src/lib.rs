@@ -1899,6 +1899,7 @@ pub(crate) fn tabview_drawn_layout(
     })
     .collect();
   let (_, _, content) = functions::graphics::tabview_pane_parts(&items[index]);
+  let content = tabview_full_size_pane(content);
   let tab_row = call(
     "Text",
     vec![call(
@@ -1924,6 +1925,35 @@ pub(crate) fn tabview_drawn_layout(
       Expr::Integer(0),
     ],
   ))
+}
+
+/// The content of a `TabView` pane as the pane shows it. A `TabView`
+/// sizes its panes itself, like a fixed-size `Pane`, so an automatically
+/// sized picture in one is drawn at its own size rather than at the
+/// reduced size of the layout (`Grid`, `Column`, …) the `TabView` sits in:
+/// the picture is set in a `Pane` of its full size.
+pub(crate) fn tabview_full_size_pane(content: &syntax::Expr) -> syntax::Expr {
+  if !evaluator::lays_out_a_graphic(content) {
+    return content.clone();
+  }
+  let svg =
+    functions::container_layout::with_image_size_multiplier(1.0, || {
+      evaluator::expr_to_svg(content)
+    });
+  match functions::graphics::svg_natural_size(&svg) {
+    Some((w, h)) if w > 0.0 && h > 0.0 => syntax::Expr::FunctionCall {
+      name: "Pane".to_string(),
+      args: vec![
+        content.clone(),
+        syntax::Expr::List(
+          vec![syntax::Expr::Real(w.ceil()), syntax::Expr::Real(h.ceil())]
+            .into(),
+        ),
+      ]
+      .into(),
+    },
+    _ => content.clone(),
+  }
 }
 
 /// Find the pane `TabView[{…}, sel]`'s selector currently names: `sel`
@@ -6480,7 +6510,12 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     && let Some(html) = image_display_svg(&expr)
   {
     capture_graphics(&functions::graphics::clip_svg_to_pane_box(
-      &html, w, h, align, false, shrink,
+      &html,
+      w,
+      h,
+      align,
+      functions::graphics::pane_picture_is_auto_sized(&expr),
+      shrink,
     ));
     return helpers::id_expr("-Image-");
   }
@@ -6756,6 +6791,12 @@ pub(crate) fn column_svg_with_rendered_items(
     functions::graphics::base_style_pushed_args("Column", args)
   {
     return column_svg_with_rendered_items(&styled);
+  }
+  // A `Column` that is laid out as a one-column `Grid` (dividers, row
+  // backgrounds, lines aligned on a character) leaves its items to the grid
+  // renderer, which draws them itself and can still see what they show.
+  if let Some(grid_args) = functions::graphics::column_as_grid_args(args) {
+    return functions::graphics::grid_svg_with_gaps(&grid_args, &[]).ok();
   }
   // A `Column` is a container of its own: its automatically sized
   // pictures are drawn at the reduced size of a list, also when the
