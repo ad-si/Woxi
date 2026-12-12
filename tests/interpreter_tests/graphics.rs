@@ -710,6 +710,36 @@ mod graphics {
       }
     }
 
+    // `Texture` given through `FaceForm` (alone, with a back face spec, or
+    // in a `Directive`) paints the faces just like a bare `Texture`, in 2D
+    // and 3D.
+    #[test]
+    fn texture_inside_face_form_is_drawn() {
+      let image = "Image[{{{1, 0, 0}, {0, 1, 0}}, {{0, 0, 1}, {1, 1, 0}}}]";
+      let coords = "{{0, 0}, {1, 0}, {1, 1}, {0, 1}}";
+      for face_form in [
+        format!("FaceForm[Texture[{image}]]"),
+        format!("FaceForm[Texture[{image}], None]"),
+        format!("FaceForm[Directive[Texture[{image}]]]"),
+        format!("EdgeForm[Thin], FaceForm[Texture[{image}]]"),
+      ] {
+        let svg3d = interpret(&format!(
+          "ExportString[Graphics3D[{{{face_form}, Polygon[{{{{0, 0, 0}}, \
+           {{1, 0, 0}}, {{1, 1, 0}}, {{0, 1, 0}}}}, \
+           VertexTextureCoordinates -> {coords}]}}], \"SVG\"]"
+        ))
+        .unwrap();
+        assert!(svg3d.contains("<image"), "3D {face_form}");
+        let svg2d = interpret(&format!(
+          "ExportString[Graphics[{{{face_form}, Polygon[{{{{0, 0}}, {{1, 0}}, \
+           {{1, 1}}, {{0, 1}}}}, VertexTextureCoordinates -> {coords}]}}], \
+           \"SVG\"]"
+        ))
+        .unwrap();
+        assert!(svg2d.contains("<image"), "2D {face_form}");
+      }
+    }
+
     // A facet whose texture coordinates share one line of the image has
     // no image area to show: it takes the image's color there instead of
     // falling back to the plain surface color.
