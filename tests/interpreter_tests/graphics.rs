@@ -960,6 +960,36 @@ mod graphics {
       assert!(tight > 0.99, "got {tight}");
     }
 
+    /// `AspectRatio -> Full` stretches a parametric plot over the whole
+    /// `ImageSize -> {w, h}` instead of keeping the data's proportions,
+    /// which for a tall data range made the image many times too high.
+    #[test]
+    fn parametric_plot_full_aspect_fills_image_size() {
+      clear_state();
+      for curve in ["{t, 50 Sin[t]}", "{Sin[t]/50, t}"] {
+        let svg = export_svg(&format!(
+          "ParametricPlot[{curve}, {{t, 0, 10}}, AspectRatio -> Full, \
+           ImageSize -> {{500, 320}}]"
+        ));
+        assert!(
+          svg.starts_with("<svg width=\"500\" height=\"320\""),
+          "{curve}: {}",
+          &svg[..80]
+        );
+      }
+      // Without an `ImageSize` height it is sized like `Plot` is, not by
+      // the proportions of the data.
+      let head = |svg: String| svg[..svg.find("viewBox").unwrap()].to_string();
+      assert_eq!(
+        head(export_svg(
+          "ParametricPlot[{t, 50 Sin[t]}, {t, 0, 10}, AspectRatio -> Full]"
+        )),
+        head(export_svg(
+          "Plot[50 Sin[t], {t, 0, 10}, AspectRatio -> Full]"
+        ))
+      );
+    }
+
     #[test]
     fn show_pads_explicit_range_by_parametric_plot_padding() {
       // A parametric curve is padded by `Scaled[0.05]` on every side, and
