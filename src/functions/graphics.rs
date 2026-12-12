@@ -72445,9 +72445,10 @@ fn apply_widget_label_style(
   }
 }
 
-/// Set the lone lowercase Greek letters of every control caption and
-/// choice label in italics (see [`italicize_label_greek`]), as the front
-/// end draws a `"θ"` slider caption or a `"r = cos(5θ)"` choice.
+/// Set the lone lowercase Greek letters of every control caption, heading
+/// row and choice label in italics (see [`italicize_label_greek`]), as the
+/// front end draws a `"θ"` slider caption, a `"r = cos(5θ)"` choice or a
+/// `"\!\(\*SubscriptBox[\(μ\), \(1\)]\)"` heading over a slider.
 fn italicize_control_label_greek(controls: &mut [ManipulateControl]) {
   for control in controls {
     match control {
@@ -72463,6 +72464,7 @@ fn italicize_control_label_greek(controls: &mut [ManipulateControl]) {
       | ManipulateControl::VectorSlider { label_runs, .. }
       | ManipulateControl::Slider2D { label_runs, .. }
       | ManipulateControl::Trigger { label_runs, .. }
+      | ManipulateControl::Heading { label_runs, .. }
       | ManipulateControl::Color { label_runs, .. } => {
         italicize_label_greek(label_runs);
       }
