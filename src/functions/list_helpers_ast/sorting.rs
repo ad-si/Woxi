@@ -1912,6 +1912,9 @@ pub fn sort_ast(list: &Expr) -> Result<Expr, InterpreterError> {
         args: sorted,
       })
     }
+    // `Blank[h]` has at most one part, and `Pattern[x, Blank[…]]` already
+    // puts its symbol first: a pattern is its own sorted form.
+    Expr::Pattern { .. } => Ok(list.clone()),
     other => {
       if is_atomic_arg(other) {
         emit_nonatomic_normal_message("Sort", std::slice::from_ref(other));

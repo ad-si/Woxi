@@ -1664,6 +1664,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "TagSet" | "TagSetDelayed" => Some((2, usize::MAX)),
     "Break" | "Continue" => Some((0, 2)),
     "Switch" => Some((1, usize::MAX)),
+    "WhiteNoiseProcess" => Some((0, 1)),
+    "ClockGauge" => Some((1, 2)),
     "Play" => Some((2, 2)),
     "FindFile" => Some((1, 2)),
     "TorusGraph" => Some((1, 1)),
@@ -3984,6 +3986,42 @@ pub fn check_argument_kind(
         && crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
+    "Periodogram" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(_))
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SampledSoundList" | "Audio" | "Sound"
+            | "SparseArray" | "TimeSeries" | "TemporalData" | "NumericArray")))
+      .then(|| a.clone())
+    }
+    "RandomSample" if !args.is_empty() => {
+      let a = &args[0];
+      (matches!(a, Expr::Identifier(_))
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if !matches!(name.as_str(), "SparseArray" | "Association"
+            | "Dataset" | "Tabular" | "NumericArray" | "ByteArray"
+            | "Entity" | "EntityClass")))
+      .then(|| a.clone())
+    }
+    // A symbol may stand for a matrix, but not True or False.
+    "Permanent" if args.len() == 1 => {
+      let a = &args[0];
+      (matches!(a, Expr::Identifier(b) if b == "True" || b == "False")
+        || matches!(a, Expr::String(_)))
+      .then(|| a.clone())
+    }
+    "VectorGreater" | "VectorGreaterEqual" | "VectorLess"
+    | "VectorLessEqual"
+      if args.len() == 1 =>
+    {
+      let a = &args[0];
+      // A call may stand for a vector; an atom or a rule may not.
+      (!matches!(
+        a,
+        Expr::List(_) | Expr::Identifier(_) | Expr::FunctionCall { .. }
+      ))
+      .then(|| a.clone())
+    }
     "Default" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::Identifier(_) | Expr::String(_))).then(|| a.clone())
@@ -4565,6 +4603,39 @@ pub fn check_argument_kind(
          in "
           .to_string(),
       ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Periodogram" => vec![
+      MessagePiece::Text(
+        "Periodogram::data: Expecting a SampledSoundList, a numeric vector or \
+         a numeric matrix instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "RandomSample" => vec![
+      MessagePiece::Text(
+        "RandomSample::lrwl: The set of items to sample from, ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        ", should be a nonempty list or a rule weights -> choices.".to_string(),
+      ),
+    ],
+    "Permanent" => vec![
+      MessagePiece::Text("Permanent::matsq: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty square matrix.".to_string(),
+      ),
+    ],
+    "VectorGreater" | "VectorGreaterEqual" | "VectorLess"
+    | "VectorLessEqual" => vec![
+      MessagePiece::Text(format!(
+        "{name}::list: List expected at position 1 in "
+      )),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],

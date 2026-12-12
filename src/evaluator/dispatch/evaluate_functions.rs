@@ -14079,6 +14079,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   // Neural network layer/model functions return $Failed for invalid arguments
   if matches!(name, "TotalLayer" | "NetEncoder") {
+    // TotalLayer takes no arguments but options.
+    if name == "TotalLayer"
+      && let n @ 1.. = args
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .count()
+    {
+      let word = if n == 1 { "argument" } else { "arguments" };
+      crate::emit_message(&format!(
+        "TotalLayer::argr: TotalLayer called with {n} {word}; 0 arguments \
+         are expected."
+      ));
+    }
     return Ok(fail_expr());
   }
 
@@ -19213,11 +19226,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         call_text()
       ))
     }
+    // `SparseArray[Automatic, dims, default, data]` is the canonical form.
     ("SparseArray", [data, ..])
       if !matches!(
         data,
         Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
-      ) && !matches!(data, Expr::FunctionCall { name, .. }
+      ) && !(args.len() == 4
+        && matches!(data, Expr::Identifier(a) if a == "Automatic"))
+        && !matches!(data, Expr::FunctionCall { name, .. }
           if matches!(name.as_str(), "SparseArray" | "StructuredArray"
             | "SymmetrizedArray" | "QuantityArray" | "Rule")) =>
     {

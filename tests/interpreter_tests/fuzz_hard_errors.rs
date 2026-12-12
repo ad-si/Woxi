@@ -8540,4 +8540,151 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn find_optimizers_report_under_their_own_name() {
+    check(
+      "FindArgMin[__, x]",
+      "FindArgMin[__, x]",
+      &[
+        "FindArgMin::nrnum: The function value __ is not a real number at {x} = {1.}.",
+        "FindArgMin::nrnum: The function value __ is not a real number at {x} = {1.}.",
+        "FindArgMin::nrnum: The function value __ is not a real number at {x} = {1.}.",
+        "General::stop: Further output of FindArgMin::nrnum will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindMinValue[f[x], x]",
+      "FindMinValue[f[x], x]",
+      &[
+        "FindMinValue::nrnum: The function value f[1.] is not a real number at {x} = {1.}.",
+        "FindMinValue::nrnum: The function value f[1.] is not a real number at {x} = {1.}.",
+        "FindMinValue::nrnum: The function value f[1.] is not a real number at {x} = {1.}.",
+        "General::stop: Further output of FindMinValue::nrnum will be suppressed during this calculation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn derivatives_of_patterns() {
+    check("D[__, x]", "0", &[]);
+    check("D[x_, x]", "Derivative[1, 0][Pattern][x, _]", &[]);
+    check("D[y_, x]", "0", &[]);
+  }
+
+  #[test]
+  fn sorting_a_pattern_leaves_it() {
+    check("Sort[_]", "_", &[]);
+    check("Sort[x_]", "x_", &[]);
+  }
+
+  #[test]
+  fn canonical_sparse_arrays_evaluate() {
+    check(
+      "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 1, 2}, {{1}, {2}}}, {3, 4}}] // Normal",
+      "{{3, 0}, {0, 4}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn process_and_distribution_forms_normalize() {
+    check(
+      "WhiteNoiseProcess[]",
+      "WhiteNoiseProcess[NormalDistribution[0, 1]]",
+      &[],
+    );
+    check(
+      "WhiteNoiseProcess[x]",
+      "WhiteNoiseProcess[NormalDistribution[0, x]]",
+      &[],
+    );
+    check(
+      "WhiteNoiseProcess[1, 2]",
+      "WhiteNoiseProcess[1, 2]",
+      &[
+        "WhiteNoiseProcess::argt: WhiteNoiseProcess called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check(
+      "BrownianBridgeProcess[{1, 2}, 5]",
+      "BrownianBridgeProcess[1, {{1, 2}, 0}, {5, 0}]",
+      &[],
+    );
+    check(
+      "BrownianBridgeProcess[a, b]",
+      "BrownianBridgeProcess[1, {a, 0}, {b, 0}]",
+      &[],
+    );
+    check(
+      "StableDistribution[x]",
+      "StableDistribution[1, x, 0, 0, 1]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eleven() {
+    check(
+      "TotalLayer[x]",
+      "$Failed",
+      &[
+        "TotalLayer::argr: TotalLayer called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "ClockGauge[y, Red, x]",
+      "ClockGauge[y, RGBColor[1, 0, 0], x]",
+      &[
+        "ClockGauge::nonopt: Options expected (instead of x) beyond position 2 in ClockGauge[y, RGBColor[1, 0, 0], x]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Periodogram[f[x], 2]",
+      "Periodogram[f[x], 2]",
+      &[
+        "Periodogram::data: Expecting a SampledSoundList, a numeric vector or a numeric matrix instead of f[x].",
+      ],
+    );
+    check(
+      "RandomSample[x, 2]",
+      "RandomSample[x, 2]",
+      &[
+        "RandomSample::lrwl: The set of items to sample from, x, should be a nonempty list or a rule weights -> choices.",
+      ],
+    );
+    check(
+      "Permanent[True]",
+      "Permanent[True]",
+      &[
+        "Permanent::matsq: Argument True at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Permanent[\"s\"]",
+      "Permanent[s]",
+      &[
+        "Permanent::matsq: Argument s at position 1 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "VectorGreater[5]",
+      "VectorGreater[5]",
+      &[
+        "VectorGreater::list: List expected at position 1 in VectorGreater[5].",
+      ],
+    );
+    check(
+      "VectorLess[x -> 1]",
+      "VectorLess[x -> 1]",
+      &["VectorLess::list: List expected at position 1 in VectorLess[x -> 1]."],
+    );
+    check(
+      "ExpandFileName[x]",
+      "$Failed",
+      &[
+        "ExpandFileName::badfile: The specified argument, x, should be a valid string or File object.",
+      ],
+    );
+  }
 }
