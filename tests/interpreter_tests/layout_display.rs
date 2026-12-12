@@ -1386,6 +1386,26 @@ mod layout_display {
     assert!(!svg.contains("<tspan"), "{svg}");
   }
 
+  /// A `FormBox` string holding inline linear syntax is as wide as the
+  /// formula it typesets, like the bare string, not its markup: otherwise a
+  /// grid of such labels (and a `Labeled` under it) comes out far too wide.
+  #[test]
+  fn form_box_linear_syntax_string_measures_its_typeset_width() {
+    let label = "\"\\!\\(\\*SubscriptBox[\\(d\\), \\(opt\\)]\\) = 1\"";
+    let width = |cell: &str| {
+      let svg = svg_of(&format!("Grid[{{{{{cell}, \"b\"}}}}]"));
+      let i = svg.find("width=\"").unwrap() + 7;
+      svg[i..i + svg[i..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    let plain = width(label);
+    for form in ["TraditionalForm", "StandardForm"] {
+      let boxed = width(&format!("DisplayForm[FormBox[{label}, {form}]]"));
+      assert_eq!(boxed, plain, "{form}");
+    }
+  }
+
   /// `Highlighted` defaults to Wolfram's yellow and honors `Background`.
   #[test]
   fn highlighted_background_option() {
