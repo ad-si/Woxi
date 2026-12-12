@@ -2454,6 +2454,13 @@ impl ManipulateState {
       let key = woxi::functions::graphics::heading_visibility_key(label);
       return self.column_stacked_controls.contains(&key);
     }
+    // So is a button (with the buttons of its `Row` beside it).
+    if let Some(ControlState::Button { label, action, .. }) =
+      self.controls.get(ctrl_idx)
+    {
+      let key = woxi::functions::graphics::column_button_key(label, action);
+      return self.column_stacked_controls.contains(&key);
+    }
     self
       .controls
       .get(ctrl_idx)
@@ -2462,6 +2469,30 @@ impl ManipulateState {
         !name.is_empty()
           && self.column_stacked_controls.iter().any(|n| n == name)
       })
+  }
+
+  /// Whether the control at `ctrl_idx` shares a row with the control
+  /// before it inside one stacked block of a panel line, because a
+  /// `Column[{…, Row[{Control[…], Control[…]}]}]` places both side by side
+  /// within that column (see
+  /// `woxi::functions::graphics::column_row_joined_key`).
+  pub fn joins_previous_in_stack(&self, ctrl_idx: usize) -> bool {
+    if ctrl_idx == 0 {
+      return false;
+    }
+    let (Some(this), Some(previous)) =
+      (self.controls.get(ctrl_idx), self.controls.get(ctrl_idx - 1))
+    else {
+      return false;
+    };
+    if this.name().is_empty() || previous.name().is_empty() {
+      return false;
+    }
+    let key = woxi::functions::graphics::column_row_joined_key(
+      this.name(),
+      previous.name(),
+    );
+    self.column_stacked_controls.contains(&key)
   }
 
   /// The index of the framed group of the panel (a `Column[{Control[…],
@@ -6851,6 +6882,65 @@ mod tests {
       ("d".into(), false, false),
     ];
     assert_eq!(layout, expected);
+  }
+
+  /// Two `Column`s of a `Row` whose last entries are rows — a preset
+  /// setter bar beside a slider of the same variable, and a run of buttons —
+  /// stay two blocks side by side: each row stacks below the control above
+  /// it, the row's second control shares its row, and the buttons after the
+  /// first are drawn in its run. Regression: the rows broke the columns up, so each
+  /// control took a line of its own and both controls of the shared
+  /// variable joined the line of the slider above them.
+  #[test]
+  fn rows_inside_columns_of_a_row_stack_within_their_block() {
+    let code = r#"Manipulate[
+      {u, v, on, k},
+      Row[{
+        Column[{
+          Control[{{u, 1, "u"}, 0, 2}],
+          Row[{Control[{{v, 0, ""}, {0, Pi/2, Pi}}],
+            Control[{{v, 0, "v"}, 0, Pi}]}]
+        }, Right],
+        Column[{
+          Control[{{on, True, "on"}, {True, False}}],
+          Row[{Button["a", k = 1], Button["b", k = 2]}]
+        }, Right]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool, bool)> = (0..state.controls.len())
+      .map(|i| {
+        let key = match &state.controls[i] {
+          ControlState::Button { label, .. } => format!("button {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+          state.joins_previous_in_stack(i),
+        )
+      })
+      .collect();
+    let expected: Vec<(String, bool, bool, bool)> = vec![
+      ("u".into(), false, false, false),
+      ("v".into(), false, true, false),
+      ("v".into(), false, true, true),
+      ("on".into(), true, false, false),
+      ("button a".into(), false, true, false),
+      ("button b".into(), false, false, false),
+    ];
+    assert_eq!(layout, expected);
+    // The second button is drawn in the first one's run.
+    assert!(matches!(
+      state.controls[5],
+      ControlState::Button {
+        joins_previous: true,
+        ..
+      }
+    ));
   }
 
   /// Columns of a `Row` that mix captions with their controls (a `"speed"`
