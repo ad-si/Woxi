@@ -2132,8 +2132,10 @@ pub fn get_attributes(expr: &Expr) -> Option<u32> {
 /// Helper for Attributes[f] = value / Attributes[f] := value
 /// Extracts attribute symbols from value, validates, and sets them on the symbol.
 fn set_attributes_from_value(sym_name: &str, rhs_value: &Expr) -> Expr {
-  // Check if symbol is locked
-  let is_locked = crate::func_attrs_contains(sym_name, Attributes::Locked);
+  // A symbol is locked when it was given `Locked` or is a locked built-in.
+  let builtin = get_builtin_attributes(sym_name);
+  let is_locked = crate::func_attrs_contains(sym_name, Attributes::Locked)
+    || builtin.contains(Attributes::Locked);
   if is_locked {
     crate::emit_message(&format!(
       "Attributes::locked: Symbol {sym_name} is locked."
@@ -2145,10 +2147,22 @@ fn set_attributes_from_value(sym_name: &str, rhs_value: &Expr) -> Expr {
     return fail_expr();
   };
 
-  // Replace all user-defined attributes for this symbol
+  // The assignment replaces every attribute, built-in ones included:
+  // `Attributes[PlotRange] = {ReadProtected}` leaves PlotRange with only
+  // ReadProtected. Built-in attributes missing from the new list are
+  // recorded as removed, the way `ClearAttributes` records them.
   let attr = Attributes::new(valid_attrs);
   crate::FUNC_ATTRS.with(|m| {
     m.borrow_mut().insert(sym_name.to_string(), attr);
+  });
+  let dropped = builtin.to_u32() & !valid_attrs;
+  crate::FUNC_ATTRS_REMOVED.with(|m| {
+    let mut removed = m.borrow_mut();
+    if dropped == 0 {
+      removed.remove(sym_name);
+    } else {
+      removed.insert(sym_name.to_string(), Attributes::new(dropped));
+    }
   });
 
   rhs_value.clone()
