@@ -67,6 +67,20 @@ fn quartile_stat_with_params(
   let [data, param] = args else {
     return None;
   };
+  // A symbol may still be data; other atoms are no array.
+  if !matches!(data, Expr::List(_) | Expr::Identifier(_))
+    && !matches!(data, Expr::FunctionCall { .. })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::rectt: Rectangular array expected at position 1 in "),
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if !matches!(data, Expr::List(_)) {
+    return Some(Ok(unevaluated(name, args)));
+  }
   if !is_quantile_param(param) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::parm: The Quantile parameters "),

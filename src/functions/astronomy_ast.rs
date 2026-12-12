@@ -1282,7 +1282,14 @@ fn next_phase_function(name: &str, phase: Phase, all_args: &[Expr]) -> Expr {
     [] => now_jd(),
     [date] => match parse_date_arg(date) {
       Some(jd) => jd,
-      None => return unevaluated(name, all_args),
+      None => {
+        return crate::functions::datetime_ast::date_spec_error(
+          name,
+          all_args,
+          std::slice::from_ref(date),
+        )
+        .unwrap_or_else(|| unevaluated(name, all_args));
+      }
     },
     _ => return unevaluated(name, all_args),
   };

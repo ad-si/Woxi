@@ -2877,6 +2877,41 @@ mod grid_graphics {
     assert!(result.graphics.is_some(), "graphics should be set for Grid");
   }
 
+  /// A `Text[…]` display sets a lowercase Greek letter that stands alone as
+  /// a word of one of its strings in italics, as Wolfram's notebook
+  /// snapshots of such Manipulate outputs show, while Greek letters inside
+  /// a word, `π`, capitals and Latin letters stay upright. As part of a
+  /// scheduled QA routine, Woxi Studio was tested against a randomly
+  /// sampled Wolfram Demonstration notebook whose output was a
+  /// `Text[Column[{Row[{…, "θ = ", …}], …}]]`; its snapshots show the `θ`
+  /// and `τ` italic, Woxi drew them upright. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn text_display_sets_lone_greek_letters_in_italics() {
+    let italic = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    let display = |code: &str| {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      result
+        .graphics
+        .or(result.output_svg)
+        .unwrap_or_else(|| panic!("{code}: no SVG"))
+    };
+    let svg = display("Text[Row[{\"α = \", 5, \" and cos β\"}]]");
+    assert!(svg.contains(&format!("{} = ", italic("α"))), "{svg}");
+    assert!(svg.contains(&format!(" and cos {}", italic("β"))), "{svg}");
+    let svg = display(
+      "Text[Column[{Row[{\"ω = \", 2}], Style[\"λ\", Bold], \
+       \"αβ π Ω a\"}]]",
+    );
+    assert!(svg.contains(&format!("{} = ", italic("ω"))), "{svg}");
+    assert!(svg.contains(&italic("λ")), "{svg}");
+    assert!(svg.contains("αβ π Ω a"), "upright: {svg}");
+    // Outside `Text` the strings stay upright.
+    let svg = display("Row[{\"α = \", 5}]");
+    assert!(!svg.contains(&italic("α")), "{svg}");
+  }
+
   #[test]
   fn grid_stacked_fraction() {
     clear_state();

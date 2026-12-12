@@ -3795,6 +3795,34 @@ pub fn entropy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let Expr::List(items) = list else {
+    // A sparse array has the entropy of its elements, a string that of
+    // its characters.
+    let elements = match list {
+      Expr::FunctionCall { name, .. } if name == "SparseArray" => {
+        Some("Normal")
+      }
+      Expr::String(_) => Some("Characters"),
+      _ => None,
+    };
+    if let Some(f) = elements {
+      let items = crate::evaluator::evaluate_function_call_ast(
+        f,
+        std::slice::from_ref(list),
+      )?;
+      if matches!(items, Expr::List(_)) {
+        let mut new_args = args.to_vec();
+        *new_args.last_mut().unwrap() = items;
+        return entropy_ast(&new_args);
+      }
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Entropy::targ: Argument ",
+      list,
+      &format!(
+        " at position {} should be a list, array or string.",
+        args.len()
+      ),
+    ));
     return Ok(unevaluated("Entropy", args));
   };
 

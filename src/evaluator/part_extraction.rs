@@ -702,12 +702,27 @@ pub fn extract_part_ast(
 
   // A slot outside a function is the compound `Slot[n]`: `#[[1]]` is `1`
   // (so `#[[1]] > 0` is `True` once evaluated), and `#[[2]]` is an
-  // out-of-range part.
-  if matches!(expr, Expr::Slot(_) | Expr::SlotSequence(_))
-    && let Some(call) =
-      crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
+  // out-of-range part. A pattern is likewise `Pattern[x, Blank[…]]`.
+  if matches!(
+    expr,
+    Expr::Slot(_) | Expr::SlotSequence(_) | Expr::Pattern { .. }
+  ) && let Some(call) =
+    crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
   {
     return extract_part_ast(&call, index);
+  }
+  // An unevaluated part (`Hold[{a}[[1]]][[1]]`) is the call `Part[{a}, 1]`.
+  if matches!(expr, Expr::Part { .. })
+    && let Some((head, args)) =
+      crate::functions::list_helpers_ast::expr_to_head_args(expr)
+  {
+    return extract_part_ast(
+      &Expr::FunctionCall {
+        name: head,
+        args: args.into(),
+      },
+      index,
+    );
   }
 
   // No parts at all are the head applied to nothing, for an atom too:
