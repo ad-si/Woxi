@@ -47016,11 +47016,6 @@ impl SpacingSpec {
       other => other,
     }
   }
-
-  /// Whether cells this far apart cover each other.
-  fn overlaps(self) -> bool {
-    matches!(self, Self::Scaled(frac) if frac < 0.0)
-  }
 }
 
 /// The most a negative spacing may pull one cell over the next, as a
@@ -47558,11 +47553,31 @@ fn compute_grid_layout(
     .unwrap_or(1);
 
   // Cells that overlap are set at one even pitch, every column as wide as
-  // the widest cell: a narrow picture between two wide ones must not pull
-  // them onto each other.
+  // the widest cell, when a narrow picture between two others is narrower
+  // than the overlap: it must not let them be pulled onto each other.
+  // Otherwise each keeps its own width (a tall narrow picture beside a
+  // plot, a little over it), as without an overlap.
   // A per-position spec sets each gap after the cell before it, whatever
   // its neighbors' widths.
-  let even_columns = opts.h_spacing.overlaps() && opts.h_gaps.is_empty();
+  let even_columns = opts.h_gaps.is_empty()
+    && match opts.h_spacing {
+      SpacingSpec::Scaled(f) if f < 0.0 => {
+        let widths: Vec<f64> = parsed_rows
+          .iter()
+          .flatten()
+          .map(|(_, _, w, _)| *w)
+          .collect();
+        let avg_w = widths.iter().sum::<f64>() / widths.len().max(1) as f64;
+        let overlap = -f.max(MAX_CELL_OVERLAP) * avg_w;
+        parsed_rows.iter().any(|row| {
+          row.len() > 2
+            && row[1..row.len() - 1]
+              .iter()
+              .any(|(_, _, w, _)| *w <= overlap)
+        })
+      }
+      _ => false,
+    };
   let max_nat_row_w = if even_columns {
     let widest = parsed_rows
       .iter()
@@ -48399,6 +48414,20 @@ fn with_cell_image_size_shaped(
     let scaled = args.iter().find_map(|a| match a {
       Expr::Rule { replacement, .. } if is_size_rule(a) => {
         match replacement.as_ref() {
+          // A 3D picture with an automatic `AspectRatio` draws its
+          // projected content inside the fixed `{w, h}` box; a layout cell
+          // takes the shape of that content, not of the box (a tall
+          // pendulum shown `ImageSize -> {50, 50}` beside a plot gets a
+          // narrow cell), so only the cell width is passed on.
+          Expr::List(dims)
+            if dims.len() == 2
+              && !has_aspect_ratio_option(args)
+              && is_3d_layout_cell(inner) =>
+          {
+            number(&dims[0])
+              .filter(|w| *w > 0.0)
+              .map(|_| Expr::Integer(size))
+          }
           Expr::List(dims) if dims.len() == 2 => {
             let (w, h) = (number(&dims[0])?, number(&dims[1])?);
             (w > 0.0 && h > 0.0).then(|| {
@@ -48430,6 +48459,36 @@ fn with_cell_image_size_shaped(
     }
   }
   with_default_image_size_shaped(expr, size, golden_cells)
+}
+
+/// Whether the options of a graphics call set an `AspectRatio`.
+fn has_aspect_ratio_option(args: &[Expr]) -> bool {
+  args.iter().any(|a| {
+    matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "AspectRatio"))
+  })
+}
+
+/// Whether a layout cell draws a 3D picture: `Graphics3D[…]`, a `…3D`
+/// plot, a rendered 3D picture (possibly held in a variable), or a `Show`
+/// whose first picture is one of those.
+fn is_3d_layout_cell(expr: &Expr) -> bool {
+  match expr {
+    Expr::Graphics { is_3d, .. } => *is_3d,
+    Expr::FunctionCall { name, args } if name == "Show" => match args.first() {
+      Some(Expr::List(items)) => items.first().is_some_and(is_3d_layout_cell),
+      Some(first) => is_3d_layout_cell(first),
+      None => false,
+    },
+    Expr::FunctionCall { name, .. } => {
+      is_graphics_producing_head(name) && name.ends_with("3D")
+    }
+    Expr::Identifier(_) => match evaluate_expr_to_expr(expr) {
+      Ok(Expr::Identifier(_)) | Err(_) => false,
+      Ok(value) => is_3d_layout_cell(&value),
+    },
+    _ => false,
+  }
 }
 
 /// An `Image` cell of a layout shown as large as fits a cell `w` wide (and

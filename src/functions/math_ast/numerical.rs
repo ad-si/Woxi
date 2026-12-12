@@ -131,7 +131,22 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // The logarithm is taken at 30 digits, so the accuracy is the
+            // correctly rounded machine number whatever the platform's
+            // `log10` gives for the rounded value (-Log10 of `1/3` is
+            // `Log10[3]`, not one ulp above it).
+            let log = crate::evaluator::evaluate_expr_to_expr(&call(
+              "N",
+              vec![
+                call("Log10", vec![call("Abs", vec![e.clone()])]),
+                Expr::Integer(30),
+              ],
+            ))
+            .ok()
+            .and_then(|l| try_eval_to_f64(&l))
+            .filter(|l| l.is_finite())
+            .unwrap_or_else(|| v.abs().log10());
+            Expr::BigFloat("0".to_string(), -log)
           }
           _ => e,
         }
@@ -155,9 +170,9 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       _ => e,
     }
   }
-  // The magnitudes are read off a value of a few more digits than a
+  // The magnitudes are read off a value of many more digits than a
   // machine number has.
-  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
+  let value = n_eval_arbitrary_precision_form(expr, 40.0)?;
   Ok(zero(value))
 }
 
