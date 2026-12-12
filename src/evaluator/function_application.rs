@@ -1,36 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// MapAll[f, expr] - apply f to every subexpression in expr (bottom-up)
-pub fn map_all_ast(f: &Expr, expr: &Expr) -> Result<Expr, InterpreterError> {
-  // First, recursively apply to subexpressions
-  let mapped = match expr {
-    Expr::FunctionCall { name, args } => {
-      // Map over the arguments
-      let new_args: Vec<Expr> = args
-        .iter()
-        .map(|a| map_all_ast(f, a))
-        .collect::<Result<Vec<_>, _>>()?;
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: new_args.into(),
-      }
-    }
-    Expr::List(items) => {
-      let new_items: Vec<Expr> = items
-        .iter()
-        .map(|a| map_all_ast(f, a))
-        .collect::<Result<Vec<_>, _>>()?;
-      Expr::List(new_items.into())
-    }
-    // Atoms: just return as-is (will be wrapped by f below)
-    _ => expr.clone(),
-  };
-
-  // Then apply f to the result
-  apply_function_to_arg(f, &mapped)
-}
-
 /// AST-based Distribute implementation
 /// Distribute[f[x1, x2, ...]] distributes f over Plus in the xi
 /// Distribute[expr, g] distributes over g instead of Plus

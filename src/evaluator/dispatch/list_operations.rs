@@ -2177,27 +2177,24 @@ pub fn dispatch_list_operations(
         None => Ok(unevaluated(name, args)),
       });
     }
-    "MapAll" if args.len() == 2 => {
-      return Some(map_all_ast(&args[0], &args[1]));
-    }
-    // MapAll[f, expr, Heads -> h] is Map[f, expr, {0, Infinity}, Heads -> h].
-    "MapAll" if args.len() == 3 => {
-      let heads = match crate::functions::expr_form::rule_parts(&args[2]) {
-        Some((Expr::Identifier(lhs), Expr::Identifier(rhs), _))
+    // MapAll[f, expr] is Map[f, expr, {0, Infinity}], with Heads -> h
+    // passed on.
+    "MapAll" if args.len() == 2 || args.len() == 3 => {
+      let heads = match args.get(2).map(crate::functions::expr_form::rule_parts)
+      {
+        None => false,
+        Some(Some((Expr::Identifier(lhs), Expr::Identifier(rhs), _)))
           if lhs == "Heads" && (rhs == "True" || rhs == "False") =>
         {
           rhs == "True"
         }
         _ => return Some(Ok(unevaluated("MapAll", args))),
       };
-      if !heads {
-        return Some(map_all_ast(&args[0], &args[1]));
-      }
       let levels = Expr::List(
         vec![Expr::Integer(0), Expr::Identifier("Infinity".to_string())].into(),
       );
       return Some(list_helpers_ast::map_with_level_heads_ast(
-        &args[0], &args[1], &levels, true,
+        &args[0], &args[1], &levels, heads,
       ));
     }
     "MapAt" if args.len() == 3 => {

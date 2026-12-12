@@ -18994,6 +18994,8 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "FindGraphCommunities",
   "FindHamiltonianCycle",
   "FindPostmanTour",
+  "FindEulerianCycle",
+  "Subgraph",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",

@@ -8395,4 +8395,149 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn map_all_maps_into_rules() {
+    check("MapAll[f, a -> b]", "f[f[a] -> f[b]]", &[]);
+    check("MapAll[f, {a -> b, c}]", "f[{f[f[a] -> f[b]], f[c]}]", &[]);
+    check(
+      "MapAll[f, {1, {2}}, Heads -> True]",
+      "f[f[List][f[1], f[f[List][f[2]]]]]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn ordering_reports_bad_sequence_specifications() {
+    check(
+      "Ordering[{3, 1}, x]",
+      "Ordering[{3, 1}, x]",
+      &[
+        "Ordering::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in Ordering[{3, 1}, x].",
+      ],
+    );
+    check(
+      "Ordering[{3, 1}, {1, 2, 3, 4}]",
+      "Ordering[{3, 1}, {1, 2, 3, 4}]",
+      &[
+        "Ordering::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in Ordering[{3, 1}, {1, 2, 3, 4}].",
+      ],
+    );
+    check("Ordering[{3, 1, 2}, {2, 3}]", "{3, 1}", &[]);
+    check(
+      "OrderingBy[{3, 1, 2}, Minus, x]",
+      "OrderingBy[{3, 1, 2}, Minus, x]",
+      &[
+        "Ordering::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in Ordering[{-3, -1, -2}, x].",
+        "Ordering::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in Ordering[{{-3, 3}, {-1, 1}, {-2, 2}}, x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_ten_d() {
+    check(
+      "FindEulerianCycle[2, Disk[]]",
+      "FindEulerianCycle[2, Disk[{0, 0}]]",
+      &[
+        "FindEulerianCycle::graph: A graph object is expected at position 1 in FindEulerianCycle[2, Disk[{0, 0}]].",
+      ],
+    );
+    check(
+      "Subgraph[\"\", x]",
+      "Subgraph[, x]",
+      &[
+        "Subgraph::graph: A graph object is expected at position 1 in Subgraph[, x].",
+      ],
+    );
+    check(
+      "Default[{0.1, 0.2}, -1]",
+      "Default[{0.1, 0.2}, -1]",
+      &[
+        "Default::fnsym: The first argument in Default[{0.1, 0.2}, -1] is not a symbol or a string naming a symbol.",
+      ],
+    );
+    check(
+      "Default[1]",
+      "Default[1]",
+      &[
+        "Default::fnsym: The first argument in Default[1] is not a symbol or a string naming a symbol.",
+      ],
+    );
+    check(
+      "AdjacencyGraph[-7, f[x]]",
+      "AdjacencyGraph[-7, f[x]]",
+      &[
+        "AdjacencyGraph::matsq: Argument f[x] at position 2 is not a nonempty square matrix.",
+      ],
+    );
+    check(
+      "Switch[]",
+      "Switch[]",
+      &[
+        "Switch::argm: Switch called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check(
+      "Nearest[None]",
+      "Nearest[None]",
+      &[
+        "Nearest::near1: None is neither a list of real points nor a valid list of rules.",
+      ],
+    );
+    check(
+      "Nearest[\"s\"]",
+      "Nearest[s]",
+      &[
+        "Nearest::near1: s is neither a list of real points nor a valid list of rules.",
+      ],
+    );
+    check(
+      "FromCoefficientRules[x, y]",
+      "FromCoefficientRules[x, y]",
+      &[
+        "FromCoefficientRules::cstruct: The coefficient list x does not have the correct structure.",
+      ],
+    );
+    check(
+      "FromCoefficientRules[{x}, y]",
+      "FromCoefficientRules[{x}, y]",
+      &[
+        "FromCoefficientRules::cstruct: The coefficient list {x} does not have the correct structure.",
+      ],
+    );
+    check(
+      "Fit[x_]",
+      "Fit[x_]",
+      &[
+        "Fit::dmrv: If the number of argument to Fit is fewer than 3, the first argument should be a list {designMatrix, response}.",
+      ],
+    );
+    check(
+      "Fit[{1, 2}]",
+      "Fit[{1, 2}]",
+      &[
+        "Fit::dmrv: If the number of argument to Fit is fewer than 3, the first argument should be a list {designMatrix, response}.",
+      ],
+    );
+    check(
+      "MoonPosition[x, y]",
+      "MoonPosition[x, y]",
+      &[
+        "MoonPosition::locdate: x is not a valid location or date specification.",
+      ],
+    );
+    check(
+      "MoonPosition[GeoPosition[{1, 2}], 5]",
+      "MoonPosition[GeoPosition[{1, 2}], 5]",
+      &["MoonPosition::dtspec: 5 is not a valid date specification."],
+    );
+    check(
+      "SunPosition[f[x], 5]",
+      "SunPosition[f[x], 5]",
+      &[
+        "SunPosition::locdate: f[x] is not a valid location or date specification.",
+      ],
+    );
+  }
 }

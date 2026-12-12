@@ -1663,6 +1663,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "WordCount" => Some((1, 1)),
     "TagSet" | "TagSetDelayed" => Some((2, usize::MAX)),
     "Break" | "Continue" => Some((0, 2)),
+    "Switch" => Some((1, usize::MAX)),
     "Play" => Some((2, 2)),
     "FindFile" => Some((1, 2)),
     "TorusGraph" => Some((1, 1)),
@@ -3983,6 +3984,46 @@ pub fn check_argument_kind(
         && crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
+    "Default" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::Identifier(_) | Expr::String(_))).then(|| a.clone())
+    }
+    "Nearest" if !args.is_empty() => {
+      let a = &args[0];
+      (matches!(a, Expr::Identifier(_) | Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(a)
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if !matches!(name.as_str(), "SparseArray" | "NumericArray"
+            | "Association" | "Rule" | "RuleDelayed" | "Image" | "Graph"
+            | "Dataset" | "Tabular" | "GeoPosition" | "NearestFunction")))
+      .then(|| a.clone())
+    }
+    "FromCoefficientRules" if args.len() == 2 => {
+      let a = &args[0];
+      let rule =
+        |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+      (!rule(a) && !matches!(a, Expr::List(items) if items.iter().all(rule)))
+        .then(|| a.clone())
+    }
+    // Without a list of functions, the data are {design matrix, response}.
+    "Fit" if args.len() < 3 => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(items) if items.len() == 2
+        && matches!(&items[0], Expr::List(_)) && matches!(&items[1], Expr::List(_))))
+      .then(|| a.clone())
+    }
+    "AdjacencyGraph"
+      if args
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .count()
+        == 2 =>
+    {
+      let m = &args[1];
+      (!matches!(m, Expr::List(_))
+        && !matches!(m, Expr::FunctionCall { name, .. } if name == "SparseArray"))
+      .then(|| m.clone())
+    }
     "AudioAmplify" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::FunctionCall { name, .. }
@@ -3992,7 +4033,9 @@ pub fn check_argument_kind(
     }
     // A location (a position, an entity or a list of them) or a date, then
     // a date.
-    "Sunrise" | "Sunset" if !args.is_empty() && args.len() <= 2 => {
+    "Sunrise" | "Sunset" | "SunPosition" | "MoonPosition"
+      if !args.is_empty() && args.len() <= 2 =>
+    {
       let numeric = |e: &Expr| {
         crate::functions::predicate_ast::is_numeric_q(e)
           && crate::functions::math_ast::try_eval_to_f64(e).is_some()
@@ -4525,6 +4568,40 @@ pub fn check_argument_kind(
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],
+    "Default" => vec![
+      MessagePiece::Text("Default::fnsym: The first argument in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        " is not a symbol or a string naming a symbol.".to_string(),
+      ),
+    ],
+    "Nearest" => vec![
+      MessagePiece::Text("Nearest::near1: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is neither a list of real points nor a valid list of rules."
+          .to_string(),
+      ),
+    ],
+    "FromCoefficientRules" => vec![
+      MessagePiece::Text(
+        "FromCoefficientRules::cstruct: The coefficient list ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" does not have the correct structure.".to_string()),
+    ],
+    "Fit" => vec![MessagePiece::Text(
+      "Fit::dmrv: If the number of argument to Fit is fewer than 3, the first \
+       argument should be a list {designMatrix, response}."
+        .to_string(),
+    )],
+    "AdjacencyGraph" => vec![
+      MessagePiece::Text("AdjacencyGraph::matsq: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 2 is not a nonempty square matrix.".to_string(),
+      ),
+    ],
     "AudioAmplify" => vec![
       MessagePiece::Text(
         "AudioAmplify::audio: Expecting an audio object instead of "
@@ -4533,7 +4610,7 @@ pub fn check_argument_kind(
       MessagePiece::Expr(&bad),
       MessagePiece::Text(".".to_string()),
     ],
-    "Sunrise" | "Sunset"
+    "Sunrise" | "Sunset" | "SunPosition" | "MoonPosition"
       if crate::evaluator::pattern_matching::expr_equal(&bad, &args[0]) =>
     {
       vec![
@@ -4544,7 +4621,7 @@ pub fn check_argument_kind(
         ),
       ]
     }
-    "Sunrise" | "Sunset" => vec![
+    "Sunrise" | "Sunset" | "SunPosition" | "MoonPosition" => vec![
       MessagePiece::Text(format!("{name}::dtspec: ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a valid date specification.".to_string()),
