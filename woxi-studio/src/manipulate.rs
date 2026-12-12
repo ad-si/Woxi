@@ -5017,7 +5017,8 @@ impl ManipulateState {
         |c| matches!(c, ControlState::Trigger { name: n, .. } if n == name),
       );
       let mut no_direction = false;
-      let (min, max, current, descending) =
+      let mut no_reversal = false;
+      let (min, max, current, descending, reversed) =
         match self.controls.iter_mut().find(|c| {
           matches!(
             c,
@@ -5026,15 +5027,19 @@ impl ManipulateState {
           )
         }) {
           Some(ControlState::Continuous {
-            min, max, current, ..
-          }) => (min, max, current, &mut no_direction),
+            min,
+            max,
+            current,
+            reversed,
+            ..
+          }) => (min, max, current, &mut no_direction, reversed),
           Some(ControlState::Trigger {
             min,
             max,
             current,
             descending,
             ..
-          }) => (min, max, current, descending),
+          }) => (min, max, current, descending, &mut no_reversal),
           _ => continue,
         };
       let was_inside = *min <= *current && *current <= *max;
@@ -5050,8 +5055,23 @@ impl ManipulateState {
         *max = *v;
       }
       *descending = is_trigger && *max < *min;
+      // A slider whose freshly resolved ends cross runs the other way now
+      // (`{{r, 0}, Pi/n, 0}` counts down from a start that follows `n`; an
+      // end that follows a still-unsettled `Dynamic[total]` starts out
+      // below the start and only later rises above it). Each bound's code
+      // moves with the end it now drives, so the next resolution writes it
+      // to the right side of the sorted range.
+      let flipped = !is_trigger && *max < *min;
       if *max < *min {
         std::mem::swap(min, max);
+      }
+      if flipped {
+        *reversed = !*reversed;
+        for (n, min_code, max_code, _) in &mut self.dynamic_bounds {
+          if n == name {
+            std::mem::swap(min_code, max_code);
+          }
+        }
       }
       // A Trigger rests on its declared initial value until it is pressed,
       // even when that value lies outside the sweep (`{{n, 0}, 1, 50, 1,
@@ -9095,6 +9115,65 @@ mod tests {
       slider_value_at_rail_position(0.0, 2.0, 0.02, false, 0.5),
       0.5
     );
+  }
+
+  /// A high-to-low range whose start follows another control
+  /// (`{{r, 0}, Pi/k, 0}` next to a `k` choice) is a reversed slider over
+  /// `0..Pi/k`, as Wolfram draws it, and keeps following `k` both ways.
+  /// It used to collapse onto the start (`Pi/k..Pi/k`), leaving a slider
+  /// that could not move.
+  #[test]
+  fn reversed_slider_with_start_following_other_control() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{r, k}, {{r, 0}, Pi/k, 0}, {{k, 3}, {2, 3, 4}}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let range = |state: &ManipulateState| match state
+      .controls
+      .iter()
+      .find(|c| c.name() == "r")
+    {
+      Some(ControlState::Continuous {
+        min,
+        max,
+        current,
+        reversed,
+        ..
+      }) => (*min, *max, *current, *reversed),
+      other => panic!("expected a continuous control, got {other:?}"),
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+    let (min, max, current, reversed) = range(&state);
+    assert!(
+      close(min, 0.0) && close(max, std::f64::consts::PI / 3.0),
+      "{min}..{max}"
+    );
+    assert_eq!(current, 0.0);
+    assert!(reversed);
+    // A different polygon moves the start, still on the upper end.
+    let k_idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "k")
+      .expect("k control");
+    assert!(state.select_discrete_index(k_idx, 2));
+    state.reevaluate();
+    let (min, max, _, reversed) = range(&state);
+    assert!(
+      close(min, 0.0) && close(max, std::f64::consts::PI / 4.0),
+      "{min}..{max}"
+    );
+    assert!(reversed);
+    assert!(state.select_discrete_index(k_idx, 0));
+    state.reevaluate();
+    let (min, max, _, reversed) = range(&state);
+    assert!(
+      close(min, 0.0) && close(max, std::f64::consts::PI / 2.0),
+      "{min}..{max}"
+    );
+    assert!(reversed);
   }
 
   /// Checked a randomly-sampled Wolfram Demonstrations Project notebook
