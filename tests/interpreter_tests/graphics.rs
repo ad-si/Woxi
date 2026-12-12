@@ -6315,6 +6315,51 @@ mod graphics {
       );
     }
 
+    /// A subscript in a plot's `PlotLabel` (`x_p = …`) hangs below the
+    /// title's line, so the title band grows by it: the plot starts lower
+    /// and the script clears a tick label at the top of an explicit
+    /// `PlotRange` instead of running into it.
+    #[test]
+    fn plot_label_subscript_clears_top_tick_label() {
+      let y_of = |svg: &str, needle: &str| -> f64 {
+        let at = svg.find(needle).unwrap_or_else(|| panic!("{svg}"));
+        let tag = &svg[svg[..at].rfind("<text").unwrap()..at];
+        let y = tag.split(" y=\"").nth(1).unwrap();
+        y.split('"').next().unwrap().parse().unwrap()
+      };
+      let plot = |label: &str| {
+        export_svg(&format!(
+          "Plot[x/2, {{x, -1, 1}}, PlotRange -> {{0, 0.4}}, PlotLabel -> {label}]"
+        ))
+      };
+      for label in [
+        "Subscript[x, p]",
+        "Row[{Style[\"\\!\\(\\*SubscriptBox[\\(x\\), \\(p\\)]\\)\", Italic], \" = \", 1}]",
+      ] {
+        let svg = plot(label);
+        assert!(svg.contains("baseline-shift=\"sub\""), "{svg}");
+        let title = y_of(&svg, "<tspan font-style=\"italic\">x</tspan>");
+        let tick = y_of(&svg, ">0.4</text>");
+        // The title is 12 pt and the tick labels 10 pt, drawn at ten
+        // render units per point: the script (70% size, shifted a third
+        // of an em down) reaches about 0.48 em below the title's
+        // baseline; a tick label's cap height is about 0.72 em.
+        let script_bottom = title + 0.48 * 120.0;
+        let tick_top = tick - 0.72 * 100.0;
+        assert!(
+          script_bottom < tick_top,
+          "{script_bottom} {tick_top}\n{svg}"
+        );
+      }
+      // A title without scripts keeps its band.
+      let plain = plot("\"abc\"");
+      let sub = plot("Subscript[x, p]");
+      assert!(
+        y_of(&plain, ">0.4</text>") < y_of(&sub, ">0.4</text>"),
+        "{plain}\n{sub}"
+      );
+    }
+
     /// A label holding a `Piecewise` — alone, in a `Row` under
     /// `TraditionalForm`, or as a line of a plot's `Column` title — sets
     /// its cases as a grid behind a stretched brace, in the text face,

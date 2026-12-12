@@ -131,7 +131,12 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            let accuracy = match &e {
+              Expr::BigFloat(digits, _) => neg_log10_abs(digits),
+              _ => None,
+            }
+            .unwrap_or_else(|| -v.abs().log10());
+            Expr::BigFloat("0".to_string(), accuracy)
           }
           _ => e,
         }
@@ -154,6 +159,23 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       },
       _ => e,
     }
+  }
+  /// -Log10 of the absolute value of a stored digit string, worked out
+  /// with guard bits and only then rounded to a machine number: taking
+  /// the logarithm of the value rounded to a machine number first can
+  /// land an ulp off (`N[1/3, 0]` has accuracy Log10[3], not the
+  /// 0.4771212547196625 of `-Log10[0.333…]` in machine arithmetic).
+  fn neg_log10_abs(digits: &str) -> Option<f64> {
+    use astro_float::RoundingMode;
+    const BITS: usize = 192;
+    let rm = RoundingMode::ToEven;
+    let mut cc = astro_consts().ok()?;
+    let x = parse_bigfloat_digits(digits, BITS, rm, &mut cc).abs();
+    if x.is_zero() || x.is_nan() || x.is_inf() {
+      return None;
+    }
+    let log = x.log10(BITS, rm, &mut cc).neg();
+    bigfloat_to_f64_approx(&log).filter(|v| v.is_finite())
   }
   // The magnitudes are read off a value of a few more digits than a
   // machine number has.

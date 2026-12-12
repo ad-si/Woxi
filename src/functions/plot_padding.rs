@@ -1230,7 +1230,17 @@ pub(crate) fn plot_title_band(
         0.0
       };
       let size = plot_title_glyph_font(opts);
-      block_height(lines, size) + frame + stacked_script_room(&sl.text, size)
+      // A subscript (`Subscript[x, p]`) hangs below the line's
+      // descenders; the band grows by it so that the script stays clear
+      // of a tick label at the top of the plotting area.
+      let subscript = size
+        * crate::functions::graphics::subscript_overshoot_em(
+          &sl.svg_scaled_stacked(1.0, 0.0, 0.0),
+        );
+      block_height(lines, size)
+        + frame
+        + stacked_script_room(&sl.text, size)
+        + subscript
     }
     _ => 0.0,
   }
