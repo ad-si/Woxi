@@ -41703,14 +41703,19 @@ fn parse_divider_entry(expr: &Expr) -> Option<DividerLine> {
     }
     _ => Some(parse_color(expr)?),
   };
-  // The thickness and dashing the style asks for. A grid has no plot width
-  // for a relative `Thickness[d]` to be a fraction of, so it is `d` points,
-  // like `AbsoluteThickness[d]`.
+  let (width, dash) = divider_line_shape(expr);
+  Some(DividerLine { color, width, dash })
+}
+
+/// The thickness and dashing a grid line style asks for, each `None` when
+/// the style leaves it to the default. A grid has no plot width for a
+/// relative `Thickness[d]` to be a fraction of, so it is `d` points, like
+/// `AbsoluteThickness[d]`.
+fn divider_line_shape(expr: &Expr) -> (Option<f64>, Option<(f64, f64)>) {
   let style = crate::functions::plot::parse_style_directives(expr);
   let width = style
     .as_ref()
-    .and_then(|s| s.thickness_fraction.or(s.thickness))
-    .unwrap_or(1.0);
+    .and_then(|s| s.thickness_fraction.or(s.thickness));
   let dash = style
     .as_ref()
     .and_then(|s| s.dashing.as_ref())
@@ -41719,7 +41724,7 @@ fn parse_divider_entry(expr: &Expr) -> Option<DividerLine> {
       [on] => Some((*on, *on)),
       [on, off, ..] => Some((*on, *off)),
     });
-  Some(DividerLine { color, width, dash })
+  (width, dash)
 }
 
 /// How one `Grid` divider line is drawn.
@@ -41727,18 +41732,23 @@ fn parse_divider_entry(expr: &Expr) -> Option<DividerLine> {
 struct DividerLine {
   /// `None` draws in the grid's default stroke (`FrameStyle`, else black).
   color: Option<Color>,
-  /// Stroke width in points.
-  width: f64,
-  /// `(on, off)` dash lengths, in `dash_len` units; `None` is solid.
+  /// Stroke width in points; `None` takes the grid's default (the
+  /// `FrameStyle` thickness, else 1).
+  width: Option<f64>,
+  /// `(on, off)` dash lengths, in `dash_len` units; `None` takes the grid's
+  /// default (the `FrameStyle` dashing, else solid).
   dash: Option<(f64, f64)>,
 }
 
 impl DividerLine {
   /// The `stroke-width` (and `stroke-dasharray`) attributes, with a
   /// leading space; a scaled dash is a fraction of `reference` points.
-  fn stroke_attrs(&self, reference: f64) -> String {
-    let mut out = format!(" stroke-width=\"{}\"", self.width);
-    if let Some((on, off)) = self.dash {
+  /// What this line leaves unset comes from `default`, the grid's
+  /// `FrameStyle` line.
+  fn stroke_attrs(&self, reference: f64, default: &DividerLine) -> String {
+    let width = self.width.or(default.width).unwrap_or(1.0);
+    let mut out = format!(" stroke-width=\"{width}\"");
+    if let Some((on, off)) = self.dash.or(default.dash) {
       let len = |v| crate::functions::plot::dash_len(v, reference, 1.0);
       out.push_str(&format!(
         " stroke-dasharray=\"{:.1},{:.1}\"",
@@ -43510,6 +43520,13 @@ fn grid_svg_styled_internal_reporting(
   let mut frame_outer = false; // Frame -> True: outer border only
   let mut frame_all = false; // Frame -> All: all gridlines
   let mut frame_color: Option<Color> = None; // custom frame color
+  // The thickness and dashing `FrameStyle` gives the frame and every
+  // divider that does not set its own.
+  let mut frame_line = DividerLine {
+    color: None,
+    width: None,
+    dash: None,
+  };
   let mut row_headings: Vec<Expr> = Vec::new();
   let mut col_headings: Vec<Expr> = Vec::new();
   let mut spacings_h: Option<f64> = None; // horizontal spacing override
@@ -43659,8 +43676,12 @@ fn grid_svg_styled_internal_reporting(
             }
           }
         },
-        // `FrameStyle -> style` colors the frame and the dividers.
+        // `FrameStyle -> style` colors the frame and the dividers, and
+        // sets the thickness and dashing they are drawn with.
         "FrameStyle" => {
+          let (width, dash) = divider_line_shape(replacement);
+          frame_line.width = width;
+          frame_line.dash = dash;
           if let Some(color) =
             crate::functions::plot::parse_style_directives(replacement)
               .and_then(|st| st.color)
@@ -45394,7 +45415,7 @@ fn grid_svg_styled_internal_reporting(
     for i in 0..=num_rows {
       let is_border = i == 0 || i == num_rows;
       // Check per-position divider spec first, then fall back to boolean flags
-      let plain = " stroke-width=\"1\"".to_string();
+      let plain = frame_line.stroke_attrs(grid_width, &frame_line);
       let (should_draw, stroke, line_attrs) = if has_row_div {
         if let Some(Some(line)) = row_dividers.get(i) {
           (
@@ -45402,7 +45423,7 @@ fn grid_svg_styled_internal_reporting(
             line
               .color
               .map_or_else(|| default_stroke.clone(), Color::to_svg_rgb),
-            line.stroke_attrs(grid_width),
+            line.stroke_attrs(grid_width, &frame_line),
           )
         } else if is_border && draw_outer_h {
           (true, default_stroke.clone(), plain)
@@ -45459,7 +45480,7 @@ fn grid_svg_styled_internal_reporting(
     let mut x_offset: f64 = paren_margin;
     for j in 0..=num_cols {
       let is_border = j == 0 || j == num_cols;
-      let plain = " stroke-width=\"1\"".to_string();
+      let plain = frame_line.stroke_attrs(grid_width, &frame_line);
       let (should_draw, stroke, line_attrs) = if has_col_div {
         if let Some(Some(line)) = col_dividers.get(j) {
           (
@@ -45467,7 +45488,7 @@ fn grid_svg_styled_internal_reporting(
             line
               .color
               .map_or_else(|| default_stroke.clone(), Color::to_svg_rgb),
-            line.stroke_attrs(grid_width),
+            line.stroke_attrs(grid_width, &frame_line),
           )
         } else if is_border && draw_outer_v {
           (true, default_stroke.clone(), plain)
@@ -45524,9 +45545,10 @@ fn grid_svg_styled_internal_reporting(
     let y0 = visual_tops[r0 - 1];
     let y1 = visual_bottoms[r1 - 1];
     svg.push_str(&format!(
-      "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"{default_stroke}\" stroke-width=\"1\"/>\n",
+      "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"{default_stroke}\"{}/>\n",
       x1 - x0,
-      y1 - y0
+      y1 - y0,
+      frame_line.stroke_attrs(grid_width, &frame_line)
     ));
   }
 

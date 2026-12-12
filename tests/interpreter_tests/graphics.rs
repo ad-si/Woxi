@@ -52682,6 +52682,77 @@ mod grid_frame_and_background {
     assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
   }
 
+  /// The thickness and dashing in `FrameStyle` draw the frame and every
+  /// divider that does not set its own; a divider's own color still wins
+  /// and its own thickness overrides the frame's. Regression: `FrameStyle`
+  /// only contributed its color, so `FrameStyle -> Thickness[2]` was drawn
+  /// one point thick.
+  #[test]
+  fn frame_style_thickness_and_dashing_draw_every_line() {
+    let widths = |svg: &str, needle: &str| -> Vec<String> {
+      svg
+        .lines()
+        .filter(|l| l.starts_with("<line") && l.contains(needle))
+        .map(|l| {
+          l.split("stroke-width=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+        })
+        .collect()
+    };
+    for (style, width) in [
+      ("Thickness[2]", "2"),
+      ("Directive[Thickness[2]]", "2"),
+      ("AbsoluteThickness[3]", "3"),
+      ("Directive[Red, AbsoluteThickness[3]]", "3"),
+      ("Thick", "2"),
+    ] {
+      let svg = export_svg(&format!(
+        r#"Grid[{{{{1, 2}}, {{3, 4}}}}, Frame -> All, FrameStyle -> {style}]"#
+      ));
+      let all = widths(&svg, "");
+      assert_eq!(all.len(), 6, "{style}: {svg}");
+      assert!(all.iter().all(|w| w == width), "{style}: {svg}");
+    }
+
+    // `Frame -> True` draws only the four edges, in the frame's thickness.
+    let svg = export_svg(
+      r#"Grid[{{1, 2}, {3, 4}}, Frame -> True, FrameStyle -> Thickness[2]]"#,
+    );
+    assert_eq!(widths(&svg, ""), vec!["2"; 4], "{svg}");
+
+    // Colored per-position dividers keep their colors but take the
+    // frame's thickness; an explicit thickness of their own wins.
+    let svg = export_svg(
+      r#"TextGrid[{{1, 2, 3}, {4, 5, 6}}, Dividers -> {{Black, Blue, AbsoluteThickness[4], Black}, {{True}}}, FrameStyle -> Directive[Thickness[2]]]"#,
+    );
+    assert_eq!(widths(&svg, "rgb(0,0,255)"), vec!["2"], "{svg}");
+    assert_eq!(widths(&svg, "rgb(0,0,0)"), vec!["2", "2"], "{svg}");
+    assert_eq!(widths(&svg, "stroke-width=\"4\""), vec!["4"], "{svg}");
+    // The three row lines plus the thickness-only divider, which keeps
+    // the default color.
+    assert_eq!(
+      widths(&svg, "stroke=\"black\""),
+      vec!["2", "2", "2", "4"],
+      "{svg}"
+    );
+
+    // Dashing in `FrameStyle` dashes every line.
+    let svg = export_svg(
+      r#"Grid[{{1, 2}, {3, 4}}, Frame -> All, FrameStyle -> Dashed]"#,
+    );
+    let lines = svg.lines().filter(|l| l.starts_with("<line"));
+    assert!(
+      lines.clone().count() == 6
+        && lines.into_iter().all(|l| l.contains("stroke-dasharray")),
+      "{svg}"
+    );
+  }
+
   /// `Directive[color, style]` rules the line in that color.
   #[test]
   fn dividers_directive_keeps_its_color() {
