@@ -139,18 +139,19 @@ fn find_search_spec_message(
   if positional.len() < 2 {
     return None;
   }
-  let call = || expr_to_output(&unevaluated(name, args));
-  let show = |e: &Expr| expr_to_output(e);
+  let call_expr = unevaluated(name, args);
   let fdss = |e: &Expr| {
-    format!(
-      "{name}::fdss: Search specification {} should be a list with 1 to 5 elements.",
-      show(e)
+    crate::syntax::format_message_with_expr(
+      &format!("{name}::fdss: Search specification "),
+      e,
+      " should be a list with 1 to 5 elements.",
     )
   };
   let fdssnv = |e: &Expr| {
-    format!(
-      "{name}::fdssnv: Search specification {} without variables should be a list with 1 to 4 elements.",
-      show(e)
+    crate::syntax::format_message_with_expr(
+      &format!("{name}::fdssnv: Search specification "),
+      e,
+      " without variables should be a list with 1 to 4 elements.",
     )
   };
   let is_var = |e: &Expr| match e {
@@ -236,11 +237,17 @@ fn find_search_spec_message(
     };
     let first = two_starts(&specs[0]);
     if let Some(odd) = specs.iter().find(|s| two_starts(s) != first) {
-      return Some(format!(
-        "{name}::fdin: The form of start specification {} in {} is inconsistent with other start specifications.",
-        show(odd),
-        call()
-      ));
+      return Some(crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{name}::fdin: The form of start specification "
+        )),
+        crate::syntax::MessagePiece::Expr(odd),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(
+          " is inconsistent with other start specifications.".to_string(),
+        ),
+      ]));
     }
   }
   if !root
@@ -291,9 +298,12 @@ fn find_search_spec_message(
       _ => true,
     };
     if constraints.iter().any(not_a_constraint) {
-      return Some(format!(
-        "{name}::eqineq: Constraints in {} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
-        show(&Expr::List(constraints.into()))
+      return Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::eqineq: Constraints in "),
+        &Expr::List(constraints.into()),
+        " are not all equality or inequality constraints. With the exception \
+         of integer domain constraints for linear programming, domain \
+         constraints or constraints with Unequal (!=) are not supported.",
       ));
     }
   }
@@ -347,11 +357,17 @@ fn find_search_spec_message(
           && !crate::functions::predicate_ast::is_numeric_q(&items[1])));
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
-      return Some(format!(
-        "{name}::srect: Value {} in search specification {} is not a number or array of numbers.",
-        show(bad),
-        show(&Expr::List(items.to_vec().into()))
-      ));
+      return Some(crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!("{name}::srect: Value ")),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          " in search specification ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&Expr::List(items.to_vec().into())),
+        crate::syntax::MessagePiece::Text(
+          " is not a number or array of numbers.".to_string(),
+        ),
+      ]));
     }
     // The optimizers start from real numbers only (`::fmns`).
     if checked && !root {
@@ -449,27 +465,47 @@ fn find_search_spec_message(
       let value =
         crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&applied));
       if !value.as_ref().is_ok_and(numeric) {
-        let shown_values: Vec<String> = values.iter().map(show).collect();
+        let arguments = Expr::List(values.clone().into());
         return Some(if root {
-          format!(
-            "FindRoot::nlnum1: The function value {{{}}} is not a list of numbers with dimensions {{{}}} when the arguments are {{{}}}.",
-            show(&applied),
-            values.len(),
-            shown_values.join(", ")
-          )
+          crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "FindRoot::nlnum1: The function value ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&Expr::List(
+              vec![applied.clone()].into(),
+            )),
+            crate::syntax::MessagePiece::Text(format!(
+              " is not a list of numbers with dimensions {{{}}} when the \
+               arguments are ",
+              values.len()
+            )),
+            crate::syntax::MessagePiece::Expr(&arguments),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ])
         } else {
-          format!(
-            "{name}::nrnum1: The function value {} is not a real number when the arguments are {{{}}}.",
-            show(&applied),
-            shown_values.join(", ")
-          )
+          crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "{name}::nrnum1: The function value "
+            )),
+            crate::syntax::MessagePiece::Expr(&applied),
+            crate::syntax::MessagePiece::Text(
+              " is not a real number when the arguments are ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&arguments),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ])
         });
       }
     }
   }
   if !root && let [Expr::List(items)] = specs {
-    let ivar =
-      |e: &Expr| format!("{name}::ivar: {} is not a valid variable.", show(e));
+    let ivar = |e: &Expr| {
+      crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        e,
+        " is not a valid variable.",
+      )
+    };
     if items.iter().any(|i| matches!(i, Expr::List(_))) {
       for item in items {
         match item {
@@ -1280,9 +1316,7 @@ pub fn dispatch_polynomial_functions(
           {
             return Some(Ok(result));
           }
-          crate::emit_message(
-            "FindRoot::nlnum: The function value is not a number at the starting point.",
-          );
+          crate::functions::polynomial_ast::emit_find_root_nlnum(args);
           return Some(Ok(unevaluated("FindRoot", args)));
         }
         other => return Some(other),

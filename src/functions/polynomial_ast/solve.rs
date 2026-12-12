@@ -15976,6 +15976,108 @@ fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
 ///
 /// `expr` can be an expression (finds where it equals 0) or an equation `lhs == rhs`.
 /// Returns `{var -> root_value}`.
+/// `FindRoot::nlnum`: the equations of `FindRoot[eqns, spec]` have no
+/// numeric value at the starting point. Shown as wolframscript shows it:
+/// the values as a list, their count, the variables and the point; the
+/// search retries the point, so it is reported until `General::stop`.
+pub(crate) fn emit_find_root_nlnum(args: &[Expr]) {
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let Some(spec) = args.get(1) else { return };
+  // {x, x0, …} or {{x, x0, …}, {y, y0, …}}.
+  let specs: Vec<&[Expr]> = match spec {
+    Expr::List(items) if items.iter().all(|i| matches!(i, Expr::List(_))) => {
+      items
+        .iter()
+        .filter_map(|i| match i {
+          Expr::List(parts) => Some(parts.as_slice()),
+          _ => None,
+        })
+        .collect()
+    }
+    Expr::List(parts) => vec![parts.as_slice()],
+    _ => return,
+  };
+  let mut vars = Vec::new();
+  let mut point = Vec::new();
+  for parts in specs {
+    let [var, start, ..] = parts else { return };
+    let Ok(start) =
+      crate::evaluator::evaluate_expr_to_expr(&call("N", vec![start.clone()]))
+    else {
+      return;
+    };
+    vars.push(var.clone());
+    point.push(start);
+  }
+  let equations: Vec<Expr> = match &args[0] {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  let rules: Vec<Expr> = vars
+    .iter()
+    .zip(&point)
+    .map(|(v, p)| Expr::Rule {
+      pattern: Box::new(v.clone()),
+      replacement: Box::new(p.clone()),
+    })
+    .collect();
+  let residual = |e: &Expr| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() == 2
+      && matches!(
+        operators.as_slice(),
+        [crate::syntax::ComparisonOp::Equal]
+      ) =>
+    {
+      call(
+        "Plus",
+        vec![
+          operands[0].clone(),
+          call("Times", vec![Expr::Integer(-1), operands[1].clone()]),
+        ],
+      )
+    }
+    Expr::FunctionCall { name, args } if name == "Equal" && args.len() == 2 => {
+      call(
+        "Plus",
+        vec![
+          args[0].clone(),
+          call("Times", vec![Expr::Integer(-1), args[1].clone()]),
+        ],
+      )
+    }
+    other => other.clone(),
+  };
+  let values: Vec<Expr> = equations
+    .iter()
+    .map(|e| {
+      let at = call(
+        "ReplaceAll",
+        vec![residual(e), Expr::List(rules.clone().into())],
+      );
+      crate::evaluator::evaluate_expr_to_expr(&call("N", vec![at]))
+        .unwrap_or_else(|_| residual(e))
+    })
+    .collect();
+  let n = values.len();
+  let message = crate::syntax::format_message_pieces(&[
+    T("FindRoot::nlnum: The function value ".to_string()),
+    E(&Expr::List(values.into())),
+    T(format!(
+      " is not a list of numbers with dimensions {{{n}}} at "
+    )),
+    E(&Expr::List(vars.into())),
+    T(" = ".to_string()),
+    E(&Expr::List(point.into())),
+    T(".".to_string()),
+  ]);
+  for _ in 0..4 {
+    crate::emit_message(&message);
+  }
+}
+
 pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
@@ -17128,10 +17230,10 @@ fn complex_secant(
   let (mut x_prev, mut x_curr) = ((a, 0.0), (b, 0.0));
   let (Some(mut f_prev), Some(mut f_curr)) = (eval(x_prev), eval(x_curr))
   else {
-    crate::emit_message(
-      "FindRoot::nlnum: The function value is not a number at the starting point.",
-    );
-    return Ok(unevaluated("FindRoot", &[]));
+    // Reported (FindRoot::nlnum) by the caller, which has the call.
+    return Err(InterpreterError::EvaluationError(
+      "FindRoot: cannot evaluate expression numerically".into(),
+    ));
   };
   for _ in 0..100 {
     if abs(f_curr) < 1e-15 {
@@ -23561,13 +23663,14 @@ fn find_minimum_indexed_variables(
   maximize: bool,
 ) -> Option<Result<Expr, InterpreterError>> {
   let spec_arg_in = &args[1];
+  // (A number such as 1/2 is a starting value, not an indexed variable.)
   let is_var = |e: &Expr| {
     matches!(
       e,
       Expr::Identifier(_)
         | Expr::FunctionCall { .. }
         | Expr::CurriedCall { .. }
-    )
+    ) && !crate::functions::predicate_ast::is_numeric_q(e)
   };
   // `{c[1], c[2]}`: bare variables, no starting values.
   let bare = matches!(spec_arg_in, Expr::List(items)

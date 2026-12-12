@@ -33702,7 +33702,7 @@ mod find_search_specification_checks {
     );
     check(
       "FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}]",
-      "FindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
+      "                                                                             2    2\nFindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x  + y , {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
     );
     check(
       "FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}]",

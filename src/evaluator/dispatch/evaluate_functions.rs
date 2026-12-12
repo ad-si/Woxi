@@ -5163,7 +5163,7 @@ fn evaluate_function_call_ast_inner(
     }
     // Positive machine-sized integers required (intpm); reals, zero, and
     // negative integers warn, symbolic arguments stay silent.
-    let call_str = || expr_to_string(&unevaluated("HararyGraph", args));
+    let call_expr = unevaluated("HararyGraph", args);
     let classify = |e: &Expr| -> Option<Option<i128>> {
       // Some(Some(v)): positive integer; Some(None): invalid numeric
       // (emit intpm); None: symbolic (stay unevaluated silently)
@@ -5176,35 +5176,40 @@ fn evaluate_function_call_ast_inner(
     let unevaluated = unevaluated("HararyGraph", args);
     let (k, n) = match (classify(&args[0]), classify(&args[1])) {
       (Some(None), _) => {
-        crate::emit_message(&format!(
-          "HararyGraph::intpm: Positive machine-sized integer expected at position 1 in {}.",
-          call_str()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("HararyGraph::intpm: Positive machine-sized integer expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return Ok(unevaluated);
       }
       (_, Some(None)) => {
-        crate::emit_message(&format!(
-          "HararyGraph::intpm: Positive machine-sized integer expected at position 2 in {}.",
-          call_str()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("HararyGraph::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return Ok(unevaluated);
       }
       (Some(Some(k)), Some(Some(n))) => (k, n),
       _ => return Ok(unevaluated),
     };
     if k < 2 {
-      crate::emit_message(&format!(
-        "HararyGraph::intg: Integer greater than 1 expected at position 1 in {}.",
-        call_str()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("HararyGraph::intg: Integer greater than 1 expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return Ok(unevaluated);
     }
     if n <= k {
-      crate::emit_message(&format!(
-        "HararyGraph::intg: Integer greater than {} expected at position 2 in {}.",
-        k,
-        call_str()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "HararyGraph::intg: Integer greater than {k} expected at position 2 in "
+        )),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Ok(unevaluated);
     }
     let (k, n) = (k as usize, n as usize);

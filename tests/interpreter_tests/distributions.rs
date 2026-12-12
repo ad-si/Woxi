@@ -8538,7 +8538,7 @@ mod wakeby_distribution {
     .unwrap();
     assert!(r.warnings[0].contains(
       "WakebyDistribution::posprm: Parameter -1 at position 1 in \
-       WakebyDistribution[-1, 2, 3, 1/2, 0] is expected to be positive."
+       WakebyDistribution[-1, 2, 3, -, 0] is expected to be positive."
     ));
 
     clear_state();

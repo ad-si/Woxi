@@ -7939,18 +7939,23 @@ pub fn find_postman_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// do not count; in a directed graph the default counts in-neighbors plus
 /// out-neighbors.
 pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let call_text =
-    || crate::syntax::expr_to_output(&unevaluated("GraphHub", args));
+  let call_expr = unevaluated("GraphHub", args);
   let unevaluated = || Ok(unevaluated("GraphHub", args));
   let mode = match args.get(1) {
     None => "All",
     Some(Expr::String(s)) if s == "In" || s == "Out" => s.as_str(),
     Some(other) => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "GraphHub::inv: The argument ",
-        other,
-        &format!(" in {} is not a valid parameter.", call_text()),
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "GraphHub::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid parameter.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
   };
@@ -7963,10 +7968,14 @@ pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((vertices, raw_edges)) =
     fc_parse_input(&args[0]).filter(|_| graph_given)
   else {
-    crate::emit_message(&format!(
-      "GraphHub::graph: A graph object is expected at position 1 in {}.",
-      call_text()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "GraphHub::graph: A graph object is expected at position 1 in "
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&call_expr),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return unevaluated();
   };
   let mut rank: HashMap<String, usize> = HashMap::new();

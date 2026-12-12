@@ -4949,4 +4949,147 @@ mod fuzz_hard_errors {
     check("Re[x + Sqrt[2]]", "Sqrt[2] + Re[x]", &[]);
     check("Re[x + y]", "Re[x + y]", &[]);
   }
+
+  #[test]
+  fn find_root_nlnum_shows_values_and_point() {
+    check(
+      "FindRoot[x^2 - a, {x, 1}]",
+      "FindRoot[x^2 - a, {x, 1}]",
+      &[
+        "FindRoot::nlnum: The function value {1. - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "FindRoot::nlnum: The function value {1. - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "FindRoot::nlnum: The function value {1. - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "General::stop: Further output of FindRoot::nlnum will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindRoot[{x - a, y - 1}, {{x, 1}, {y, 2}}]",
+      "FindRoot[{x - a, y - 1}, {{x, 1}, {y, 2}}]",
+      &[
+        "FindRoot::nlnum: The function value {1. - 1. a, 1.} is not a list of numbers with dimensions {2} at {x, y} = {1., 2.}.",
+        "FindRoot::nlnum: The function value {1. - 1. a, 1.} is not a list of numbers with dimensions {2} at {x, y} = {1., 2.}.",
+        "FindRoot::nlnum: The function value {1. - 1. a, 1.} is not a list of numbers with dimensions {2} at {x, y} = {1., 2.}.",
+        "General::stop: Further output of FindRoot::nlnum will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindRoot[x^2 == a, {x, 1}]",
+      "FindRoot[x^2 == a, {x, 1}]",
+      &[
+        "FindRoot::nlnum: The function value {1. - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "FindRoot::nlnum: The function value {1. - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "FindRoot::nlnum: The function value {1. - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "General::stop: Further output of FindRoot::nlnum will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FindRoot[Sin[x] - a, {x, 1, 2}]",
+      "FindRoot[Sin[x] - a, {x, 1, 2}]",
+      &[
+        "FindRoot::nlnum: The function value {0.841471 - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "FindRoot::nlnum: The function value {0.841471 - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "FindRoot::nlnum: The function value {0.841471 - 1. a} is not a list of numbers with dimensions {1} at {x} = {1.}.",
+        "General::stop: Further output of FindRoot::nlnum will be suppressed during this calculation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_minimum_rational_start_is_no_variable() {
+    check(
+      "FindMinimum[a x^2, {x, 1/2}]",
+      "FindMinimum[a*x^2, {x, 1/2}]",
+      &[
+        "FindMinimum::nrnum: The function value 0.25 a is not a real number at {x} = {0.5}.",
+        "FindMinimum::nrnum: The function value 0.25 a is not a real number at {x} = {0.5}.",
+        "FindMinimum::nrnum: The function value 0.25 a is not a real number at {x} = {0.5}.",
+        "General::stop: Further output of FindMinimum::nrnum will be suppressed during this calculation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn messages_typeset_in_2d_part_three() {
+    check(
+      "FindMinimum[x^2, {x^2, 1}]",
+      "FindMinimum[x^2, {x^2, 1}]",
+      &[
+        "                           2                           2\nFindMinimum::srect: Value x  in search specification {x , 1} is not a number or array of numbers.",
+      ],
+    );
+    check(
+      "GraphHub[Graph[{1 -> 2}], 1/2]",
+      "GraphHub[Graph[<2>, <1>], 1/2]",
+      &[
+        "                            1                              1\nGraphHub::inv: The argument - in GraphHub[Graph[<2>, <1>], -] is not a valid parameter.\n                            2                              2",
+      ],
+    );
+    check(
+      "FindShortestTour[{{1, 2}}, 1, 2, 1/2]",
+      "FindShortestTour[{{1, 2}}, 1, 2, 1/2]",
+      &[
+        "                                                       1                                                        1\nFindShortestTour::nonopt: Options expected (instead of -) beyond position 3 in FindShortestTour[{{1, 2}}, 1, 2, -]. An option must be a rule or a list of rules.\n                                                       2                                                        2",
+      ],
+    );
+    check(
+      "RandomPoint[Disk[], {1/2}]",
+      "RandomPoint[Disk[{0, 0}], {1/2}]",
+      &[
+        "                                          1                                                    1\nRandomPoint::array: The array dimensions {-} given in position 2 of RandomPoint[Disk[{0, 0}], {-}] should be a list of non-negative machine-sized integers giving the dimensions for the result.\n                                          2                                                    2",
+      ],
+    );
+    check(
+      "DirectoryName[\"a/b\", 1/2]",
+      "DirectoryName[a/b, 1/2]",
+      &[
+        "                                                                                                  1\nDirectoryName::intpm: Positive machine-sized integer expected at position 2 in DirectoryName[a/b, -].\n                                                                                                  2",
+      ],
+    );
+    check(
+      "PDF[HoytDistribution[3/2, 1], x]",
+      "PDF[HoytDistribution[3/2, 1], x]",
+      &[
+        "                                      3                                   3\nHoytDistribution::pprobprm: Parameter - at position 1 in HoytDistribution[-, 1] is expected to be positive and less than or equal to 1.\n                                      2                                   2",
+      ],
+    );
+    check(
+      "PDF[TsallisQGaussianDistribution[0, 1, 7/2], x]",
+      "PDF[TsallisQGaussianDistribution[0, 1, 7/2], x]",
+      &[
+        "                                             7                                                     7\nTsallisQGaussianDistribution::lss: Parameter - at position 3 in TsallisQGaussianDistribution[0, 1, -] is expected to be less than 3.\n                                             2                                                     2",
+      ],
+    );
+    check(
+      "Mean[WishartMatrixDistribution[1/2, {{1, 0}, {0, 1}}]]",
+      "Mean[WishartMatrixDistribution[1/2, {{1, 0}, {0, 1}}]]",
+      &[
+        "                                                                                          1\nWishartMatrixDistribution::bprm: The parameters of distribution WishartMatrixDistribution[-, {{1, 0}, {0, 1}}] are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.\n                                                                                          2",
+      ],
+    );
+    check(
+      "PDF[VarianceGammaDistribution[1, 1/2, 2, 0], x]",
+      "PDF[VarianceGammaDistribution[1, 1/2, 2, 0], x]",
+      &[
+        "                                                                                             1\nVarianceGammaDistribution::bprm: The parameters of distribution VarianceGammaDistribution[1, -, 2, 0] are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.\n                                                                                             2",
+      ],
+    );
+  }
+
+  #[test]
+  fn wakeby_parameter_checks_in_pdf_and_cdf() {
+    check(
+      "PDF[WakebyDistribution[-1/2, 1, 1, 1, 0], x]",
+      "PDF[WakebyDistribution[-1/2, 1, 1, 1, 0], x]",
+      &[
+        "                                        1                                        1\nWakebyDistribution::posprm: Parameter -(-) at position 1 in WakebyDistribution[-(-), 1, 1, 1, 0] is expected to be positive.\n                                        2                                        2",
+      ],
+    );
+    check(
+      "CDF[WakebyDistribution[1, 1, -1, 1, 0], x]",
+      "CDF[WakebyDistribution[1, 1, -1, 1, 0], x]",
+      &[
+        "WakebyDistribution::posprm: Parameter -1 at position 3 in WakebyDistribution[1, 1, -1, 1, 0] is expected to be positive.",
+      ],
+    );
+  }
 }

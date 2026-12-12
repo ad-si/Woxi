@@ -581,8 +581,7 @@ pub(crate) fn file_name_separator(args: &[Expr]) -> char {
 /// lets `DirectoryName[$InputFileName]` find a package's own directory there.
 fn directory_name(args: &[Expr]) -> Expr {
   let call = || unevaluated("DirectoryName", args);
-  let display =
-    || crate::syntax::format_expr(&call(), crate::syntax::ExprForm::Output);
+  let call_expr = call();
 
   let split = args
     .iter()
@@ -629,11 +628,15 @@ fn directory_name(args: &[Expr]) -> Expr {
         }
       }
       other => {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "DirectoryName::optx: Unknown option ",
-          other,
-          &format!(" in {}.", display()),
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "DirectoryName::optx: Unknown option ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&call_expr),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return call();
       }
     }
@@ -650,10 +653,14 @@ fn directory_name(args: &[Expr]) -> Expr {
       s.as_str()
     }
     _ => {
-      crate::emit_message(&format!(
-        "DirectoryName::string: String expected at position 1 in {}.",
-        display()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "DirectoryName::string: String expected at position 1 in "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return call();
     }
   };
@@ -661,11 +668,11 @@ fn directory_name(args: &[Expr]) -> Expr {
     None => 1,
     Some(Expr::Integer(n)) if *n >= 1 && *n <= i64::MAX as i128 => *n as usize,
     Some(_) => {
-      crate::emit_message(&format!(
-        "DirectoryName::intpm: Positive machine-sized integer expected at \
-         position 2 in {}.",
-        display()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("DirectoryName::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return call();
     }
   };
@@ -2860,7 +2867,7 @@ pub fn dispatch_io_functions(
       // $Failed with the matching wolframscript message; a failed file in
       // a file LIST contributes a $Failed element instead.
       let failed = || Some(Ok(fail_expr()));
-      let call_display = || expr_to_output(&unevaluated("FindList", args));
+      let call_expr = unevaluated("FindList", args);
       if args.len() < 2 {
         let (tag, noun) = if args.len() == 1 {
           ("argtu", "1 argument")
@@ -2879,14 +2886,19 @@ pub fn dispatch_io_functions(
             Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
           );
           if !is_opt {
-            crate::emit_message(&crate::syntax::format_message_with_expr(
-              "FindList::nonopt: Options expected (instead of ",
-              extra,
-              &format!(
-                ") beyond position 3 in {}. An option must be a rule or a list of rules.",
-                call_display()
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(
+                "FindList::nonopt: Options expected (instead of ".to_string(),
               ),
-            ));
+              crate::syntax::MessagePiece::Expr(extra),
+              crate::syntax::MessagePiece::Text(
+                ") beyond position 3 in ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(&call_expr),
+              crate::syntax::MessagePiece::Text(
+                ". An option must be a rule or a list of rules.".to_string(),
+              ),
+            ]));
             return failed();
           }
         }
@@ -2904,10 +2916,13 @@ pub fn dispatch_io_functions(
             | "WordSeparators"
         )
       }) {
-        crate::emit_message(&format!(
-          "FindList::optx: Unknown option {unknown} in {}.",
-          call_display()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "FindList::optx: Unknown option {unknown} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&call_expr),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return failed();
       }
       let Some(search) = RecordSearch::parse(&options) else {
@@ -2928,10 +2943,11 @@ pub fn dispatch_io_functions(
             .collect()
         }
         _ => {
-          crate::emit_message(&format!(
-            "FindList::strs: A string or nonempty list of strings is expected at position 2 in {}.",
-            call_display()
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FindList::strs: A string or nonempty list of strings is expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return failed();
         }
       };
@@ -2940,10 +2956,11 @@ pub fn dispatch_io_functions(
         Some(Expr::Rule { .. } | Expr::RuleDelayed { .. }) => usize::MAX,
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
         Some(_) => {
-          crate::emit_message(&format!(
-            "FindList::intnm: Non-negative machine-sized integer expected at position 3 in {}.",
-            call_display()
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FindList::intnm: Non-negative machine-sized integer expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return failed();
         }
       };
