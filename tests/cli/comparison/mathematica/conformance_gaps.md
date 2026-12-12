@@ -7389,18 +7389,20 @@ The outline-fitted ones are `Cylinder`s and `Cuboid`s. It is not known
 whether that difference matters. None of these cases has been checked with
 wolframscript.
 
-A compact unboxed scene with an explicit `PlotRangePadding` is no longer
-sphere-framed. Every `ParametricPlot3D` result carries one, and so does a
+A compact unboxed scene with an explicit `PlotRangePadding` is
+sphere-framed too, by the sphere around its contents (not around its padded
+box). Every `ParametricPlot3D` result carries such a padding, and so does a
 `Show` of such plots under `PlotRange -> All`. A Demonstration's `Show` of
-four unboxed, half-transparent parametric surfaces at
-`ImageSize -> {450, 450}` shows this. In one snapshot the surfaces fill a
-10 × 10 × 15.4 box and are drawn 248 × 401 px. In another they fill an
-18 × 26 × 24.4 box and are drawn 387 × 387 px. The sphere framing gave
-178 × 294 and 229 × 230. Woxi now fits the box (206 × 341 and
-285 × 287), which is still 0.74–0.85 of the snapshots. The fit to the
-contents gives 271 × 447 and 445 × 446, which is 1.11–1.15 of them. No
-rule found so far draws both snapshots at their size. Neither has been
-checked with wolframscript.
+nine (and of 25) unboxed parametric surfaces at `ImageSize -> {500, 450}`
+draws them 386 × 369 px (400 × 405 px). The contents sphere gives
+388 × 373 (400 × 413), the box fit 315 × 303 (326 × 338) and the fit to
+the contents 468 × 450 (435 × 450). Another Demonstration's `Show` of four
+unboxed, half-transparent parametric surfaces at `ImageSize -> {450, 450}`
+was drawn 248 × 401 px in one snapshot (a 10 × 10 × 15.4 box) and
+387 × 387 px in another (an 18 × 26 × 24.4 box). Under the box fit Woxi drew
+them 206 × 341 and 285 × 287, and the box sphere 178 × 294 and 229 × 230.
+They have not been re-measured under the contents sphere. Neither
+Demonstration has been checked with wolframscript.
 
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
