@@ -4572,6 +4572,9 @@ fn color_raster(
 }
 
 pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(narrowed) = narrow_to_plot_window(args) {
+    return density_plot_ast(&narrowed);
+  }
   let (xvar, x_min, x_max) = parse_iterator(&args[1], "DensityPlot")?;
   let (yvar, y_min, y_max) = parse_iterator(&args[2], "DensityPlot")?;
   // `p = a x^2 + b x; RegionPlot[y > p, …]` — the head holds its arguments,
@@ -4583,6 +4586,8 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
   let mut opts = parse_density_contour_options(args, 3);
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
   // Sample grid
   let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
@@ -4752,7 +4757,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
+    opts.axis_padding(),
   );
   let graphic = crate::plot_result_with_structure(svg, structure);
   // `PlotLegends -> Automatic` gives `Legended[plot, Placed[BarLegend[…],
@@ -5204,6 +5209,8 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (yvar, y_min, y_max, y_bounds) =
     parse_dependent_iterator(&args[2], "ContourPlot", &xvar, x_min, x_max)?;
   let mut opts = parse_density_contour_options(args, 3);
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
   // A clipped boundary needs finer sampling than an interior level curve.
   let cells = if opts.region_function.is_some() {
@@ -5345,7 +5352,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
+    opts.axis_padding(),
   );
 
   // Use plotters for axes
@@ -7732,6 +7739,32 @@ fn explicit_plot_window(
   let (x, x_fixed) = clip(&axes[0], x_range);
   let (y, y_fixed) = clip(&axes[1], y_range);
   ((x, y), (x_fixed, y_fixed))
+}
+
+/// Per axis (x, y), whether a density or contour plot over `x_range` ×
+/// `y_range` is drawn without `PlotRangePadding`: an axis the call fixes
+/// with an explicit numeric spatial `PlotRange` (narrower or wider than the
+/// domain) is left unpadded, as `PlotRangePadding -> Automatic` leaves it in
+/// `Plot`; an explicit `PlotRangePadding` of `None` or `0` (for both axes or
+/// per axis) unpads that axis too.
+fn field_plot_unpadded_axes(
+  args: &[Expr],
+  start: usize,
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+) -> (bool, bool) {
+  let opts = &args[start.min(args.len())..];
+  let Some(padding) = option_rule(opts, "PlotRangePadding") else {
+    return explicit_plot_window(args, start, x_range, y_range).1;
+  };
+  let zero = |e: &Expr| match e {
+    Expr::Identifier(n) => n == "None",
+    other => try_eval_to_f64(other) == Some(0.0),
+  };
+  match padding {
+    Expr::List(axes) if axes.len() == 2 => (zero(&axes[0]), zero(&axes[1])),
+    other => (zero(other), zero(other)),
+  }
 }
 
 /// The vector plot of the field `field_at` over the given ranges, sampled
