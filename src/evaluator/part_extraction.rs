@@ -1007,27 +1007,59 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
         // transform and redraw elsewhere, e.g. with
         // `GeometricTransformation`) silently loses the shading.
         for fill in s.fills() {
+          let fill_color = fill.color.unwrap_or(s.color);
+          let opacity = fill.opacity.unwrap_or(0.2);
+          let to_polygon = |points: Vec<(f64, f64)>| {
+            call1(
+              "Polygon",
+              Expr::List(
+                points
+                  .into_iter()
+                  .map(|(x, y)| {
+                    Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
+                  })
+                  .collect(),
+              ),
+            )
+          };
+          // A two-color style `{below, above}`: the area is cut where the
+          // curve crosses its target, each side in its own color.
+          if let Some(below_color) = fill.below_color {
+            let Some(pieces) =
+              series_fill_pieces(s, fill.filling, &source.series)
+            else {
+              continue;
+            };
+            for (color, want_above) in
+              [(fill_color, true), (below_color, false)]
+            {
+              let polygons: Vec<Expr> = pieces
+                .iter()
+                .filter(|(above, _)| *above == want_above)
+                .map(|(_, piece)| to_polygon(piece.clone()))
+                .collect();
+              if polygons.is_empty() {
+                continue;
+              }
+              let mut group = vec![call(
+                "Opacity",
+                vec![Expr::Real(opacity), rgb_expr(color)],
+              )];
+              group.extend(polygons);
+              fills.push(Expr::List(group.into()));
+            }
+            continue;
+          }
           let Some(polygon_points) =
             series_fill_polygon(s, fill.filling, &source.series)
           else {
             continue;
           };
-          let fill_color = fill.color.unwrap_or(s.color);
-          let opacity = fill.opacity.unwrap_or(0.2);
           let styled_fill =
             call("Opacity", vec![Expr::Real(opacity), rgb_expr(fill_color)]);
-          let polygon = call1(
-            "Polygon",
-            Expr::List(
-              polygon_points
-                .into_iter()
-                .map(|(x, y)| {
-                  Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-                })
-                .collect(),
-            ),
-          );
-          fills.push(Expr::List(vec![styled_fill, polygon].into()));
+          fills.push(Expr::List(
+            vec![styled_fill, to_polygon(polygon_points)].into(),
+          ));
         }
         // Scattered points with a `Filling` carry a stem from each point
         // to the fill reference instead of a shaded area.
@@ -1104,6 +1136,47 @@ fn series_fill_polygon(
   filling: crate::syntax::SeriesFilling,
   all_series: &[crate::syntax::PlotSeriesData],
 ) -> Option<Vec<(f64, f64)>> {
+  match series_fill_boundary(s, filling, all_series)? {
+    FillBoundary::Curve(target) => {
+      crate::functions::plot::fill_between_polygon(&s.points, target)
+    }
+    FillBoundary::Level(finite, ref_y) => {
+      let mut polygon = finite.clone();
+      polygon.extend(finite.iter().rev().map(|&(x, _)| (x, ref_y)));
+      Some(polygon)
+    }
+  }
+}
+
+/// The filled region of a series split where the curve crosses its fill
+/// target, each piece tagged `true` when the curve lies above the target.
+fn series_fill_pieces(
+  s: &crate::syntax::PlotSeriesData,
+  filling: crate::syntax::SeriesFilling,
+  all_series: &[crate::syntax::PlotSeriesData],
+) -> Option<Vec<(bool, Vec<(f64, f64)>)>> {
+  let by_side = crate::functions::plot::fill_between_polygons_by_side;
+  Some(match series_fill_boundary(s, filling, all_series)? {
+    FillBoundary::Curve(target) => by_side(&s.points, target),
+    FillBoundary::Level(finite, ref_y) => {
+      let (xa, xb) = (finite[0].0, finite[finite.len() - 1].0);
+      by_side(&finite, &[(xa.min(xb), ref_y), (xa.max(xb), ref_y)])
+    }
+  })
+}
+
+/// What a series' fill reaches to: another curve, or a constant level
+/// (with the series' finite points).
+enum FillBoundary<'a> {
+  Curve(&'a [(f64, f64)]),
+  Level(Vec<(f64, f64)>, f64),
+}
+
+fn series_fill_boundary<'a>(
+  s: &crate::syntax::PlotSeriesData,
+  filling: crate::syntax::SeriesFilling,
+  all_series: &'a [crate::syntax::PlotSeriesData],
+) -> Option<FillBoundary<'a>> {
   if s.is_scatter {
     return None;
   }
@@ -1128,16 +1201,10 @@ fn series_fill_polygon(
     crate::syntax::SeriesFilling::Top => y_max,
     crate::syntax::SeriesFilling::Value(v) => v,
     crate::syntax::SeriesFilling::Series(j) => {
-      let target = all_series.get(j)?;
-      return crate::functions::plot::fill_between_polygon(
-        &s.points,
-        &target.points,
-      );
+      return Some(FillBoundary::Curve(&all_series.get(j)?.points));
     }
   };
-  let mut polygon = finite.clone();
-  polygon.extend(finite.iter().rev().map(|&(x, _)| (x, ref_y)));
-  Some(polygon)
+  Some(FillBoundary::Level(finite, ref_y))
 }
 
 /// A part of `SparseArray[Automatic, dims, background, data]` taken from its

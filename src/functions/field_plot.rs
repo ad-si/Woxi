@@ -5814,6 +5814,7 @@ fn contour_plot_equations(
           filling: crate::syntax::SeriesFilling::None,
           fill_color: None,
           fill_opacity: None,
+          fill_below_color: None,
           marker: None,
           thickness: series_thickness,
           thickness_fraction: style.and_then(|s| s.thickness_fraction),
