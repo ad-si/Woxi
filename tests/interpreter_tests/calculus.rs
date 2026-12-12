@@ -30128,6 +30128,77 @@ mod series_rational_function {
   }
 }
 
+// Polynomials are expanded from their coefficient list: the remainder of a
+// polynomial with no term up to the order starts at its lowest power, however
+// far past the order that is, and unexpanded sums that cancel down to a high
+// power no longer differentiate term by term for minutes.
+mod series_polynomial {
+  use super::*;
+
+  #[test]
+  fn leading_power_far_past_the_order() {
+    for (input, expected) in [
+      ("Series[y^15, {y, 0, 2}]", "SeriesData[y, 0, {}, 15, 15, 1]"),
+      (
+        "Series[a y^20, {y, 0, 1}]",
+        "SeriesData[y, 0, {}, 20, 20, 1]",
+      ),
+      (
+        "Series[(y - 1)^14 y, {y, 1, 0}]",
+        "SeriesData[y, 1, {}, 14, 14, 1]",
+      ),
+      ("SeriesCoefficient[y^15, {y, 0, 2}]", "0"),
+      ("SeriesCoefficient[a y^20, {y, 0, 1}]", "0"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn unexpanded_sums_that_cancel() {
+    let f = "y^15 + 3*(4*y + Sum[(14 - k)*y^k, {k, 2, 13}]) \
+             - 3*(4*y + Sum[(14 - k)*y^k, {k, 2, 13}] + 3*y^14) + 9*y^14";
+    assert_eq!(
+      interpret(&format!(
+        "Table[SeriesCoefficient[{f}, {{y, 0, k}}], {{k, 0, 16}}]"
+      ))
+      .unwrap(),
+      "{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "Series[2 y + 3*(y + y^2) - 3*(y + y^2 + y^3) + y^3, {y, 0, 2}]"
+      )
+      .unwrap(),
+      "SeriesData[y, 0, {2}, 1, 3, 1]"
+    );
+  }
+
+  #[test]
+  fn coefficients_about_a_numeric_point() {
+    assert_eq!(
+      interpret("Series[y^2 + y, {y, 1, 3}]").unwrap(),
+      "SeriesData[y, 1, {2, 3, 1}, 0, 4, 1]"
+    );
+    assert_eq!(
+      interpret("Series[(1 + 2 y)^2/3, {y, 0, 1}]").unwrap(),
+      "SeriesData[y, 0, {1/3, 4/3}, 0, 2, 1]"
+    );
+  }
+
+  #[test]
+  fn constant_after_cancellation() {
+    assert_eq!(
+      interpret("SeriesCoefficient[(1 + y)^2 - y^2 - 2 y, {y, 0, 0}]").unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret("SeriesCoefficient[(1 + y)^2 - y^2 - 2 y, {y, 0, 3}]").unwrap(),
+      "0"
+    );
+  }
+}
+
 // D keeps the signs of the factors it produced: a rational coefficient is
 // not canceled into the denominator (`(-1 + z)` for `(1 - z)`).
 mod d_keeps_factor_signs {

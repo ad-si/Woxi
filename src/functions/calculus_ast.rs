@@ -20928,6 +20928,25 @@ fn empty_series_at_valuation(
   if !crate::functions::polynomial_ast::contains_var(f, var_name) {
     return Ok(Expr::Integer(0));
   }
+  // A polynomial's remainder starts at its lowest power about x0, however
+  // far past the order that is (`Series[y^15, {y, 0, 2}]` is `O[y]^15`).
+  if let Some(coeffs) = polynomial_coefficients_about(f, var_name, x0) {
+    let Some(v) = coeffs.iter().position(|c| !is_zero_coefficient(c)) else {
+      return Ok(Expr::Integer(0));
+    };
+    let v = Expr::Integer(v as i128);
+    return Ok(call(
+      "SeriesData",
+      vec![
+        Expr::Identifier(var_name.to_string()),
+        x0.clone(),
+        Expr::List(vec![].into()),
+        v.clone(),
+        v,
+        Expr::Integer(1),
+      ],
+    ));
+  }
   for higher in (order + 1)..=(order + 12) {
     let deeper = series_ast(&[
       f.clone(),
@@ -20959,6 +20978,91 @@ fn empty_series_at_valuation(
     }
   }
   Ok(Expr::Integer(0))
+}
+
+/// Whether a coefficient produced by `CoefficientList` is exactly zero.
+fn is_zero_coefficient(c: &Expr) -> bool {
+  matches!(c, Expr::Integer(0))
+}
+
+/// The coefficients of `f` in powers of `(var - x0)`, lowest first, when `f`
+/// is a polynomial in `var` and `x0` is free of it; None otherwise.
+fn polynomial_coefficients_about(
+  f: &Expr,
+  var_name: &str,
+  x0: &Expr,
+) -> Option<Vec<Expr>> {
+  let eval = |head: &str, a: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &a).ok()
+  };
+  let var = Expr::Identifier(var_name.to_string());
+  if crate::functions::polynomial_ast::contains_var(x0, var_name)
+    || matches!(x0, Expr::Identifier(s) if s == "Infinity")
+    || !matches!(
+      eval("PolynomialQ", vec![f.clone(), var.clone()]),
+      Some(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    return None;
+  }
+  let shifted = if matches!(x0, Expr::Integer(0)) {
+    f.clone()
+  } else {
+    crate::syntax::substitute_variable(
+      f,
+      var_name,
+      &call("Plus", vec![var.clone(), x0.clone()]),
+    )
+  };
+  let expanded = eval("Expand", vec![shifted])?;
+  match &eval("CoefficientList", vec![expanded, var])? {
+    Expr::List(items) => Some(items.to_vec()),
+    _ => None,
+  }
+}
+
+/// `Series[f, {var, x0, order}]` of a polynomial `f` in `var` whose
+/// coefficients about a numeric `x0` are all numeric, read off its
+/// coefficient list. The generic Taylor path differentiates `f` as written,
+/// which swells exponentially for long unexpanded sums and products.
+fn numeric_polynomial_series(
+  f: &Expr,
+  var_name: &str,
+  x0: &Expr,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let numeric = |e: &Expr| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast("NumericQ", &[e.clone()]),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  if order < 0 || !numeric(x0) {
+    return Ok(None);
+  }
+  let Some(coeffs) = polynomial_coefficients_about(f, var_name, x0) else {
+    return Ok(None);
+  };
+  if !coeffs.iter().all(numeric) {
+    return Ok(None);
+  }
+  let upto = usize::try_from(order + 1).unwrap_or(usize::MAX);
+  let kept = &coeffs[..coeffs.len().min(upto)];
+  let Some(first) = kept.iter().position(|c| !is_zero_coefficient(c)) else {
+    return empty_series_at_valuation(f, var_name, x0, order).map(Some);
+  };
+  let last = kept.iter().rposition(|c| !is_zero_coefficient(c)).unwrap();
+  Ok(Some(call(
+    "SeriesData",
+    vec![
+      Expr::Identifier(var_name.to_string()),
+      x0.clone(),
+      Expr::List(kept[first..=last].to_vec().into()),
+      Expr::Integer(first as i128),
+      Expr::Integer(order + 1),
+      Expr::Integer(1),
+    ],
+  )))
 }
 
 pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -21666,6 +21770,11 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if order >= 0
     && matches!(&x0, Expr::Integer(0))
     && let Some(series) = rational_function_series(&args[0], &var_name, order)
+  {
+    return Ok(series);
+  }
+  if let Some(series) =
+    numeric_polynomial_series(&args[0], &var_name, &x0, order)?
   {
     return Ok(series);
   }
