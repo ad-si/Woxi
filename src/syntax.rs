@@ -3123,7 +3123,6 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           // and Wolfram drops it (output is just `0.`).
           if double {
             let acc: f64 = prec_str.parse().unwrap_or(0.0);
-            let acc = acc.max(1.0);
             Expr::BigFloat("0".to_string(), acc)
           } else {
             Expr::Real(0.0)
@@ -3138,9 +3137,16 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           };
           if double && prec <= 0.0 {
             // An accuracy coarser than the value: a zero of that accuracy.
-            return Expr::BigFloat("0".to_string(), raw_prec.max(1.0));
+            return Expr::BigFloat("0".to_string(), raw_prec);
           }
-          let prec = prec.max(1.0);
+          if prec <= 0.0 {
+            // No digit is known: a zero of the accuracy that precision
+            // leaves (`2.`0` is `0``-0.30…`).
+            return Expr::BigFloat(
+              "0".to_string(),
+              prec - mantissa.abs().log10() - f64::from(exponent),
+            );
+          }
           Expr::BigFloat(scaled_str, prec)
         }
       }
@@ -9102,6 +9108,10 @@ pub fn format_bigfloat(digits: &str, prec: f64) -> String {
   // accuracy α). Wolfram displays the integer 0 followed by a double
   // backtick and the accuracy.
   if digits == "0" {
+    // (An accuracy of exactly 0 is written without its point: `0``0`.)
+    if prec == 0.0 {
+      return "0``0".to_string();
+    }
     return format!("0``{}", format_precision(prec));
   }
   let (is_negative, abs_digits) = if let Some(rest) = digits.strip_prefix('-') {
@@ -13123,7 +13133,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           }
           _ => false,
         };
-        let has_imaginary = args.iter().any(is_i_unit);
+        // (A held product keeps its factors as written: `Hold[b*I]`.)
+        let has_imaginary = args.iter().any(is_i_unit) && !in_held_format();
         if has_imaginary {
           let mut numeric_factors: Vec<&Expr> = Vec::new();
           let mut symbolic_factors: Vec<&Expr> = Vec::new();

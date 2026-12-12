@@ -3690,9 +3690,14 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
                 }
               }
             }
-            let tag_str = syntax::expr_to_string(&tag);
-            emit_message(&format!("Goto::nolabel: Label {tag_str} not found."));
-            helpers::null_expr()
+            // Like an uncaught Throw, a Goto without its Label ends the
+            // whole evaluation with no result (wolframscript-verified).
+            emit_message(&syntax::format_message_with_expr(
+              "Goto::nolabel: Label ",
+              &tag,
+              " not found.",
+            ));
+            return Ok(String::new());
           }
           Err(InterpreterError::ThrowValue(val, tag)) => {
             // An uncaught Throw aborts evaluation at top level.

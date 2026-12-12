@@ -38,49 +38,28 @@ pub fn map_all_ast(f: &Expr, expr: &Expr) -> Result<Expr, InterpreterError> {
 /// Distribute[expr, g, f, gp, fp] writes gp and fp for g and f in the result
 pub fn distribute_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let expr = &args[0];
+  // Any expression is a head here: `Distribute[f[3[a, b]], 3]` splits the
+  // `3[…]` factors. The default inner head is Plus.
+  let plus = Expr::Identifier("Plus".to_string());
+  let distribute_over = args.get(1).unwrap_or(&plus);
 
-  // Determine the inner head to distribute over (default: Plus/addition)
-  let distribute_over = if args.len() >= 2 {
-    match &args[1] {
-      Expr::Identifier(name) => name.clone(),
-      _ => "Plus".to_string(),
-    }
-  } else {
-    "Plus".to_string()
+  // The outer call, or the expression itself when it has no parts.
+  let Some((outer_head, outer_args)) = distribute_head_args(expr) else {
+    return Ok(expr.clone());
   };
 
-  // Get the outer function call (or List)
-  let (outer_name, outer_args) = match expr {
-    Expr::FunctionCall { name, args } => (name.clone(), args.clone()),
-    Expr::List(items) => ("List".to_string(), items.clone()),
-    // Operator forms such as `a -> b` distribute through their canonical
-    // `Head[args…]` shape.
-    _ => match crate::functions::list_helpers_ast::expr_to_head_args(expr) {
-      Some((name, parts)) => (name, parts.into()),
-      // Not a function call - return as-is
-      None => return Ok(expr.clone()),
-    },
-  };
-
-  // If 3 args provided, check that outer head matches
-  if args.len() == 3 {
-    let required_head = match &args[2] {
-      Expr::Identifier(name) => name.clone(),
-      _ => {
-        return Ok(unevaluated("Distribute", args));
-      }
-    };
-    if outer_name != required_head {
-      return Ok(expr.clone());
-    }
+  // Distribute[expr, g, f, …] distributes only an `f[…]`.
+  if let Some(required) = args.get(2)
+    && !distribute_heads_equal(&outer_head, required)
+  {
+    return Ok(expr.clone());
   }
 
   // Split each argument into its parts based on distribute_over head
-  let mut arg_lists: Vec<Vec<Expr>> = Vec::new();
-  for arg in &outer_args {
-    let parts = split_by_head(arg, &distribute_over);
-    arg_lists.push(parts);
-  }
+  let arg_lists: Vec<Vec<Expr>> = outer_args
+    .iter()
+    .map(|arg| split_by_head_expr(arg, distribute_over))
+    .collect();
 
   // Compute cartesian product
   let mut combinations: Vec<Vec<Expr>> = vec![vec![]];
@@ -98,42 +77,63 @@ pub fn distribute_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Distribute[expr, g, f, gp, fp] writes the result with gp in place of g
   // and fp in place of f.
-  let head_arg = |i: usize| match args.get(i) {
-    Some(Expr::Identifier(name)) => Ok(Some(name.clone())),
-    Some(_) => Err(()),
-    None => Ok(None),
-  };
-  let (Ok(new_inner), Ok(new_outer)) = (head_arg(3), head_arg(4)) else {
-    return Ok(unevaluated("Distribute", args));
-  };
-  let outer_name = new_outer.unwrap_or(outer_name);
-  let distribute_over = new_inner.unwrap_or(distribute_over);
+  let outer_head = args.get(4).cloned().unwrap_or(outer_head);
+  let inner_head = args.get(3).unwrap_or(distribute_over);
 
-  // Build result: wrap each combination in outer_name, then combine with distribute_over
   let terms: Vec<Expr> = combinations
     .into_iter()
-    .map(|combo| {
-      if outer_name == "List" {
-        Expr::List(combo.into())
-      } else {
-        Expr::FunctionCall {
-          name: outer_name.clone(),
-          args: combo.into(),
-        }
-      }
-    })
+    .map(|combo| distribute_apply_head(&outer_head, combo))
     .collect();
+  evaluate_expr_to_expr(&distribute_apply_head(inner_head, terms))
+}
 
-  let result = if distribute_over == "List" {
-    Expr::List(terms.into())
-  } else {
-    Expr::FunctionCall {
-      name: distribute_over,
-      args: terms.into(),
+/// The head and the parts of a normal expression; None for an atom.
+fn distribute_head_args(expr: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  match expr {
+    Expr::FunctionCall { name, args } => {
+      Some((Expr::Identifier(name.clone()), args.to_vec()))
     }
-  };
+    Expr::List(items) => {
+      Some((Expr::Identifier("List".to_string()), items.to_vec()))
+    }
+    Expr::CurriedCall { func, args } => Some(((**func).clone(), args.clone())),
+    // Operator forms such as `a -> b` through their `Head[args…]` shape.
+    _ => crate::functions::list_helpers_ast::expr_to_head_args(expr)
+      .map(|(name, parts)| (Expr::Identifier(name), parts.clone())),
+  }
+}
 
-  evaluate_expr_to_expr(&result)
+fn distribute_heads_equal(a: &Expr, b: &Expr) -> bool {
+  match (a, b) {
+    (Expr::Identifier(x), Expr::Identifier(y)) => x == y,
+    _ => crate::syntax::expr_to_string(a) == crate::syntax::expr_to_string(b),
+  }
+}
+
+/// `head[args…]`, with a symbol head as an ordinary call.
+fn distribute_apply_head(head: &Expr, args: Vec<Expr>) -> Expr {
+  match head {
+    Expr::Identifier(name) if name == "List" => Expr::List(args.into()),
+    Expr::Identifier(name) => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.into(),
+    },
+    other => Expr::CurriedCall {
+      func: Box::new(other.clone()),
+      args,
+    },
+  }
+}
+
+/// The parts of `expr` when its head is `head`, else `expr` alone.
+fn split_by_head_expr(expr: &Expr, head: &Expr) -> Vec<Expr> {
+  if let Expr::Identifier(name) = head {
+    return split_by_head(expr, name);
+  }
+  match distribute_head_args(expr) {
+    Some((h, parts)) if distribute_heads_equal(&h, head) => parts,
+    _ => vec![expr.clone()],
+  }
 }
 
 thread_local! {

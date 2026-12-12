@@ -866,6 +866,31 @@ pub fn dispatch_polynomial_functions(
       kept[1] = Expr::Identifier("True".to_string());
       return Some(crate::evaluator::evaluate_function_call_ast(name, &kept));
     }
+    // An assumption that is no condition on anything, such as `x` or
+    // `f[x]`, says that it is True: `Simplify[x + 1, x]` is `1 + True`.
+    "Simplify" | "FullSimplify" | "Refine"
+      if args.len() >= 2
+        && let facts = assumed_facts(&args[1])
+        && facts.iter().any(|f| contains_subexpression(&args[0], f)) =>
+    {
+      let rules: Vec<Expr> = facts
+        .into_iter()
+        .map(|fact| Expr::Rule {
+          pattern: Box::new(fact),
+          replacement: Box::new(Expr::Identifier("True".to_string())),
+        })
+        .collect();
+      let replaced = match crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+        name: "ReplaceAll".to_string(),
+        args: vec![args[0].clone(), Expr::List(rules.into())].into(),
+      }) {
+        Ok(e) => e,
+        Err(e) => return Some(Err(e)),
+      };
+      let mut kept = args.to_vec();
+      kept[0] = replaced;
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &kept));
+    }
     "Simplify" if !args.is_empty() => {
       return Some(reevaluate_simplified(
         args,
@@ -3381,6 +3406,108 @@ fn is_logical_system(e: &Expr) -> bool {
     },
     _ => false,
   }
+}
+
+/// The assumptions among `assumption` (its conjuncts, or the elements of a
+/// list of them) that are no condition — a symbol other than True or False,
+/// or a call of a head that is no relation or connective — and so assert
+/// themselves.
+fn assumed_facts(assumption: &Expr) -> Vec<Expr> {
+  let mut facts = Vec::new();
+  fn walk(e: &Expr, facts: &mut Vec<Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| walk(i, facts)),
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().for_each(|a| walk(a, facts));
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => {
+        walk(left, facts);
+        walk(right, facts);
+      }
+      Expr::Identifier(name)
+        if !matches!(name.as_str(), "True" | "False" | "Null") =>
+      {
+        facts.push(e.clone());
+      }
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "Equal"
+            | "Unequal"
+            | "Less"
+            | "LessEqual"
+            | "Greater"
+            | "GreaterEqual"
+            | "Inequality"
+            | "Element"
+            | "NotElement"
+            | "Or"
+            | "Not"
+            | "Xor"
+            | "Nand"
+            | "Nor"
+            | "Implies"
+            | "Equivalent"
+            | "SameQ"
+            | "UnsameQ"
+            | "Exists"
+            | "ForAll"
+            | "Distributed"
+            | "Rational"
+            | "Complex"
+            | "DirectedInfinity"
+        ) =>
+      {
+        facts.push(e.clone());
+      }
+      _ => {}
+    }
+  }
+  walk(assumption, &mut facts);
+  facts
+}
+
+/// Whether `part` occurs in `expr`, compared as written. (Only a node of
+/// the same kind and head is rendered to compare.)
+fn contains_subexpression(expr: &Expr, part: &Expr) -> bool {
+  fn same(e: &Expr, part: &Expr, target: &str) -> bool {
+    match (e, part) {
+      (Expr::Identifier(a), Expr::Identifier(b)) => a == b,
+      (
+        Expr::FunctionCall { name: a, .. },
+        Expr::FunctionCall { name: b, .. },
+      ) if a == b => crate::syntax::expr_to_string(e) == target,
+      _ => false,
+    }
+  }
+  fn walk(e: &Expr, part: &Expr, target: &str) -> bool {
+    if same(e, part, target) {
+      return true;
+    }
+    let inner = |x: &Expr| walk(x, part, target);
+    match e {
+      Expr::FunctionCall { args, .. } => args.iter().any(inner),
+      Expr::List(items) => items.iter().any(inner),
+      Expr::BinaryOp { left, right, .. } => inner(left) || inner(right),
+      Expr::UnaryOp { operand, .. } => inner(operand),
+      Expr::Comparison { operands, .. } => operands.iter().any(inner),
+      Expr::CurriedCall { func, args } => inner(func) || args.iter().any(inner),
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => inner(pattern) || inner(replacement),
+      _ => false,
+    }
+  }
+  walk(expr, part, &crate::syntax::expr_to_string(part))
 }
 
 /// The number standing in an assumption argument, alone or as an element of

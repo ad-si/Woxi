@@ -5092,4 +5092,200 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn held_product_keeps_imaginary_factor_order() {
+    check("Hold[b I]", "Hold[b*I]", &[]);
+    check("Hold[b Pi I]", "Hold[b*Pi*I]", &[]);
+    check("Hold[(a + b) I]", "Hold[(a + b)*I]", &[]);
+    check("Hold[x 2 I]", "Hold[x*2*I]", &[]);
+    check("HoldForm[b I]", "HoldForm[b*I]", &[]);
+  }
+
+  #[test]
+  fn ndsolve_evaluates_args_when_too_few() {
+    check(
+      "NDSolveValue[a + b I]",
+      "NDSolveValue[a + I*b]",
+      &[
+        "NDSolveValue::argmu: NDSolveValue called with 1 argument; 3 or more arguments are expected.",
+      ],
+    );
+    check(
+      "NDSolve[1 + 1, x]",
+      "NDSolve[2, x]",
+      &[
+        "NDSolve::argm: NDSolve called with 2 arguments; 3 or more arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn distribute_takes_any_expression_as_head() {
+    check("Distribute[f[x], x, 2]", "f[x]", &[]);
+    check("Distribute[f[a + b], 3]", "3[f[a + b]]", &[]);
+    check("Distribute[f[3[a, b], c], 3]", "3[f[a, c], f[b, c]]", &[]);
+    check("Distribute[f[a + b], \"s\"]", "s[f[a + b]]", &[]);
+    check("Distribute[f[a + b], f[1]]", "f[1][f[a + b]]", &[]);
+    check("Distribute[f[a + b, c], Plus, g, h, k]", "f[a + b, c]", &[]);
+    check("Distribute[f[x], x, 2, 3]", "f[x]", &[]);
+  }
+
+  #[test]
+  fn sum_product_trivial_and_indefinite_forms() {
+    check("Sum[{1, 2}, 0]", "{Sum[1, 0], Sum[2, 0]}", &[]);
+    check("Sum[{a, {b}}, 0]", "{Sum[a, 0], {Sum[b, 0]}}", &[]);
+    check(
+      "Sum[{i, 2}, {i, 3}, 0]",
+      "{Sum[i, {i, 3}, 0], Sum[2, {i, 3}, 0]}",
+      &[],
+    );
+    check("Sum[i, 0, {i, 3}]", "Sum[i, 0, {i, 3}]", &[]);
+    check("Sum[2, x]", "2*x", &[]);
+    check("Sum[a b, x]", "a*b*x", &[]);
+    check("Sum[{a, x}, x]", "{a*x, ((-1 + x)*x)/2}", &[]);
+    check("Sum[0, 0]", "0", &[]);
+    check("Product[1, 0]", "1", &[]);
+    check("Product[1, \"s\"]", "1", &[]);
+    check("Product[{1, 2}, 0, 0]", "{1, Product[2, 0, 0]}", &[]);
+    check("Product[a, x]", "a^(-1 + x)", &[]);
+    check("Product[x, x]", "(-1 + x)!", &[]);
+    check("Product[2 x, x]", "2^(-1 + x)*Gamma[x]", &[]);
+    check("Product[x + 1, x]", "Gamma[1 + x]", &[]);
+    check("Product[f[x], x]", "Product[f[x], x]", &[]);
+    check("Product[{x, 2}, x]", "{(-1 + x)!, 2^(-1 + x)}", &[]);
+  }
+
+  #[test]
+  fn part_with_no_parts_is_head_applied_to_nothing() {
+    check("Part[-1, {}]", "Integer[]", &[]);
+    check(
+      "Part[x, {}]",
+      "Symbol[]",
+      &[
+        "Symbol::argx: Symbol called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "Part[1/2, {}]",
+      "Rational[]",
+      &[
+        "Rational::argrx: Rational called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Part[a -> b, {}]",
+      "Rule[]",
+      &["Rule::argrx: Rule called with 0 arguments; 2 arguments are expected."],
+    );
+    check("Part[1.5, {}, 1]", "Real[]", &[]);
+    check("Part[1, {}, {}]", "Integer[]", &[]);
+    check("Part[f[1, 2], {}, 1]", "f[]", &[]);
+    check(
+      "x[[{}, 1]]",
+      "Symbol[]",
+      &[
+        "Symbol::argx: Symbol called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn plain_assumption_asserts_itself() {
+    check("FullSimplify[{x, y}, x]", "{True, y}", &[]);
+    check("Simplify[x && y, x]", "y", &[]);
+    check("Simplify[x, !x]", "x", &[]);
+    check("Simplify[f[x], x]", "f[True]", &[]);
+    check("Refine[{x, !x}, x]", "{True, False}", &[]);
+    check("Simplify[x + 1, x]", "1 + True", &[]);
+    check("Simplify[f[x], f[x]]", "True", &[]);
+  }
+
+  #[test]
+  fn n_precision_zero_and_precsm() {
+    check(
+      "N[1, -1]",
+      "0``0",
+      &[
+        "N::precsm: Requested precision -1 is smaller than $MinPrecision. Using $MinPrecision instead.",
+      ],
+    );
+    check(
+      "N[x, -1]",
+      "x",
+      &[
+        "N::precsm: Requested precision -1 is smaller than $MinPrecision. Using $MinPrecision instead.",
+      ],
+    );
+    check(
+      "N[{1, 10, 1/3, 100, -2}, 0]",
+      "{0``0, 0``-1., 0``0.47712125471966244, 0``-2., 0``-0.3010299956639812}",
+      &[],
+    );
+    check("N[1 + I, 0]", "0``0 + 0``0*I", &[]);
+    check("N[1.5, 0]", "1.5", &[]);
+    check("N[1, $MinPrecision]", "0``0", &[]);
+  }
+
+  #[test]
+  fn zero_accuracy_arithmetic() {
+    check("0``1*0``2", "0``3.", &[]);
+    check("0``0.5 + 1", "1.`0.5", &[]);
+    check("0``1 + 0``3", "0``0.9956786262173575", &[]);
+    check("0``1 x", "0``1.*x", &[]);
+    check("0``1^2", "0``2.", &[]);
+    check("Sqrt[0``1]", "0``0.5", &[]);
+    check(
+      "0``1^0",
+      "Indeterminate",
+      &[
+        "                                         0\nPower::indet: Indeterminate expression 0.  encountered.",
+      ],
+    );
+    check(
+      "0``1^-1",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression -- encountered.\n                                 0.",
+      ],
+    );
+    check("0``1^0.5", "0.", &[]);
+    check("0``1 + x", "0``1. + x", &[]);
+    check("2.`0", "0``-0.3010299956639812", &[]);
+    check("2.``0.2", "2.`0.5010299956639812", &[]);
+    check("2``-1", "0``-1.", &[]);
+    check("1.5``-2", "0``-2.", &[]);
+    check("0``0", "0``0", &[]);
+  }
+
+  #[test]
+  fn plus_orders_by_bigfloat_coefficient_terms() {
+    check("0``0.5 x + x^2", "0``0.5*x + x^2", &[]);
+    check("2.`3 x + x^2", "2.`3.*x + x^2", &[]);
+    check("x + 2.`20 y", "x + 2.`20.*y", &[]);
+  }
+
+  #[test]
+  fn own_values_of_system_constants() {
+    check(
+      "OwnValues[Infinity]",
+      "{HoldPattern[Infinity] :> Infinity}",
+      &[],
+    );
+    check(
+      "OwnValues[$MachinePrecision]",
+      "{HoldPattern[$MachinePrecision] :> 15.954589770191003}",
+      &[],
+    );
+    check(
+      "OwnValues[I]",
+      "$Failed",
+      &["General::readp: Symbol I is read-protected."],
+    );
+    check(
+      "OwnValues[$MaxPrecision]",
+      "{HoldPattern[$MaxPrecision] :> Infinity}",
+      &[],
+    );
+  }
 }

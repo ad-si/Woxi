@@ -1625,6 +1625,27 @@ matches `(Log2[m] + e) Log10[2]` of the binary mantissa and exponent for this
 case, but that formula misses its accuracy of `1.5`20 - 1.5`20` by one unit
 in the last place too, so the rule is not known.
 
+### Last digits of the accuracy of a zero of precision 0
+
+`N[x, 0]` (and `N[x, p]` for `p` below `$MinPrecision`) leaves of each number
+a zero whose accuracy is `-Log10[Abs[x]]`. Woxi computes it correctly
+rounded. wolframscript's differs in the last places for a transcendental
+value, and for an exact one inside a larger expression, and so does the
+accuracy of a product with such a zero:
+
+```sh
+wolframscript -code 'InputForm[N[Pi, 0]]'            # 0``-0.49714987269413446
+woxi eval 'InputForm[N[Pi, 0]]'                      # 0``-0.49714987269413385
+wolframscript -code 'InputForm[N[x^2 + 3 x, 0]]'     # 0``-0.4771212547196619*x + x^2
+woxi eval 'InputForm[N[x^2 + 3 x, 0]]'               # 0``-0.47712125471966244*x + x^2
+wolframscript -code 'InputForm[0``1 * 3.`20]'        # 0``0.5228787452803381
+woxi eval 'InputForm[0``1 * 3.`20]'                  # 0``0.5228787452803376
+```
+
+A lone exact number agrees (`N[1/3, 0]` is `0``0.47712125471966244` on both
+sides). wolframscript also shows `0``-0.5` read back as
+`0``-0.500000000000001`.
+
 ### High-multiplicity roots of a machine-coefficient polynomial
 
 A root of multiplicity `m` of a polynomial with machine coefficients is only

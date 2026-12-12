@@ -1246,6 +1246,35 @@ pub fn dispatch_predicate_functions(
             };
           return Some(Ok(Expr::List(values.into_iter().map(rule).collect())));
         }
+        // The system symbols whose value is an own value
+        // (wolframscript-verified); `I` keeps its value read-protected.
+        if matches!(
+          name.as_str(),
+          "Infinity"
+            | "ComplexInfinity"
+            | "$MachinePrecision"
+            | "$MaxMachineNumber"
+            | "$MinMachineNumber"
+            | "$MachineEpsilon"
+            | "$MinPrecision"
+            | "$MaxPrecision"
+        ) {
+          let value = match crate::evaluator::evaluate_expr_to_expr(&args[0]) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+          };
+          return Some(Ok(Expr::List(
+            vec![rule_delayed_expr(
+              call1("HoldPattern", Expr::Identifier(name.clone())),
+              value,
+            )]
+            .into(),
+          )));
+        }
+        if name == "I" {
+          crate::emit_message("General::readp: Symbol I is read-protected.");
+          return Some(Ok(Expr::Identifier("$Failed".to_string())));
+        }
       }
       return Some(Ok(Expr::List(vec![].into())));
     }

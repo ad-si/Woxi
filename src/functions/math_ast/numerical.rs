@@ -60,11 +60,30 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {
+        let (min_precision, _) = crate::precision_bounds();
         if let Some(v) = try_eval_to_f64(other)
           && v.is_finite()
           && v > 0.0
         {
           v
+        } else if let Some(v) = try_eval_to_f64(other)
+          && v.is_finite()
+          && v <= min_precision.max(0.0)
+        {
+          // A precision below $MinPrecision is raised to it (`N::precsm`);
+          // precision 0 leaves of each number only its magnitude.
+          if v < min_precision {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "N::precsm: Requested precision ",
+              other,
+              " is smaller than $MinPrecision. Using $MinPrecision instead.",
+            ));
+          }
+          if min_precision > 0.0 {
+            min_precision
+          } else {
+            return n_zero_precision(&args[0]);
+          }
         } else {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "N::precbd: Requested precision ",
@@ -97,6 +116,49 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
     return n_eval_arbitrary_precision_form(&args[0], precision_f64);
   }
   n_eval(&args[0])
+}
+
+/// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
+/// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
+/// ``0``-0.497…``). An exact zero stays exact.
+fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
+  fn zero(e: Expr) -> Expr {
+    match &e {
+      Expr::BigFloat(..) | Expr::Real(_) => {
+        // A machine number is not raised to a precision: N[1.5, 0] is 1.5.
+        if matches!(e, Expr::Real(_)) {
+          return e;
+        }
+        match try_eval_to_f64(&e) {
+          Some(v) if v != 0.0 && v.is_finite() => {
+            Expr::BigFloat("0".to_string(), -v.abs().log10())
+          }
+          _ => e,
+        }
+      }
+      Expr::List(items) => {
+        Expr::List(items.iter().cloned().map(zero).collect::<Vec<_>>().into())
+      }
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().cloned().map(zero).collect::<Vec<_>>().into(),
+      },
+      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+        op: *op,
+        left: Box::new(zero((**left).clone())),
+        right: Box::new(zero((**right).clone())),
+      },
+      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(zero((**operand).clone())),
+      },
+      _ => e,
+    }
+  }
+  // The magnitudes are read off a value of a few more digits than a
+  // machine number has.
+  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
+  Ok(zero(value))
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
