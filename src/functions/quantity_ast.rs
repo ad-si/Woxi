@@ -2178,10 +2178,12 @@ pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   let mut units = Vec::new();
-  args.iter().for_each(|a| collect(a, &mut units));
+  for a in args {
+    collect(a, &mut units);
+  }
   let result = match units.split_first() {
-    Some((first, rest)) if rest.is_empty() => {
-      // A lone unit string must be a known unit.
+    // A lone unit string must be a known unit.
+    Some((first, [])) => {
       !matches!(first, Expr::String(_)) || units_compatible(first, first)
     }
     Some((first, rest)) => rest.iter().all(|u| units_compatible(first, u)),
