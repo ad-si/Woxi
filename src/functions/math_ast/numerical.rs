@@ -131,7 +131,20 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // Take the logarithm of the arbitrary-precision value rather
+            // than of its machine rounding: the platform's `f64::log10`
+            // of an inexact `1/3` differs in the last bit between libms.
+            let accuracy = crate::evaluator::evaluate_function_call_ast(
+              "Log10",
+              &[Expr::FunctionCall {
+                name: "Abs".to_string(),
+                args: vec![e.clone()].into(),
+              }],
+            )
+            .ok()
+            .and_then(|l| try_eval_to_f64(&l))
+            .map_or_else(|| -v.abs().log10(), |l| -l);
+            Expr::BigFloat("0".to_string(), accuracy)
           }
           _ => e,
         }
