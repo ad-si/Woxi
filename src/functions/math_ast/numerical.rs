@@ -131,7 +131,16 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // Taken from all the digits: the logarithm of the value rounded
+            // to a machine number can miss the correctly rounded result.
+            let log = match &e {
+              Expr::BigFloat(digits, _) => abs_log10(digits),
+              _ => None,
+            };
+            Expr::BigFloat(
+              "0".to_string(),
+              -log.unwrap_or_else(|| v.abs().log10()),
+            )
           }
           _ => e,
         }
@@ -154,6 +163,24 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       },
       _ => e,
     }
+  }
+  /// Log10 of the absolute value of the number with decimal `digits`,
+  /// computed in high precision and rounded once to a machine number.
+  fn abs_log10(digits: &str) -> Option<f64> {
+    use astro_float::{BigFloat, RoundingMode};
+    let rm = RoundingMode::ToEven;
+    let bits = 192;
+    let mut cc = astro_consts().ok()?;
+    let x =
+      parse_bigfloat_digits(digits.trim_start_matches('-'), bits, rm, &mut cc);
+    if x.is_zero() || x.is_nan() || x.is_inf() {
+      return None;
+    }
+    let ten = BigFloat::from_u8(10, bits);
+    let log = x
+      .ln(bits, rm, &mut cc)
+      .div(&ten.ln(bits, rm, &mut cc), bits, rm);
+    bigfloat_to_f64_approx(&log).filter(|v| v.is_finite())
   }
   // The magnitudes are read off a value of a few more digits than a
   // machine number has.
