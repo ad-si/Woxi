@@ -129,8 +129,18 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
+        // The accuracy is read off the digits themselves: a machine-number
+        // log10 of the value rounded to a double can land one unit in the
+        // last place off (`N[1/3, 0]` is ``0``0.47712125471966244``).
+        let accuracy = match &e {
+          Expr::BigFloat(digits, _) => {
+            bigfloat_digits_log10(digits.trim_start_matches('-')).map(|l| -l)
+          }
+          _ => None,
+        };
+        match (accuracy, try_eval_to_f64(&e)) {
+          (Some(a), _) if a.is_finite() => Expr::BigFloat("0".to_string(), a),
+          (_, Some(v)) if v != 0.0 && v.is_finite() => {
             Expr::BigFloat("0".to_string(), -v.abs().log10())
           }
           _ => e,
@@ -159,6 +169,31 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `Log10` of a positive precision-tagged number given by its digits,
+/// computed in extended precision and only then rounded to a machine real.
+/// `None` for a zero or digits that don't parse.
+fn bigfloat_digits_log10(digits: &str) -> Option<f64> {
+  use astro_float::RoundingMode;
+  let mantissa =
+    split_compact_digits(digits).map_or(digits, |(mantissa, _)| mantissa);
+  if digits.starts_with('-')
+    || !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
+  {
+    return None;
+  }
+  const BITS: usize = 192;
+  let rm = RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, BITS, rm, &mut cc);
+  let ln10 = cc.ln_10(BITS, rm);
+  let log10 = x.ln(BITS, rm, &mut cc).div(&ln10, BITS, rm);
+  bigfloat_to_string(&log10, Some(25), rm, &mut cc)
+    .ok()?
+    .replace("*^", "e")
+    .parse()
+    .ok()
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the

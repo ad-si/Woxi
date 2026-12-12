@@ -44863,6 +44863,37 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // An `Appearance` picture with `ImageSize -> n` is `n` pixels across
+    // however the pane's `PlotRange` is spelled: a lone `r` means `{-r, r}`
+    // on both axes, the same as writing both pairs out. Regression: the lone
+    // form was not read, so the marker was drawn several times too small.
+    #[test]
+    fn locator_pane_sized_appearance_follows_a_scalar_plot_range() {
+      let marker_radius = |range: &str| -> f64 {
+        let svg = woxi::interpret_with_stdout(&format!(
+          "LocatorPane[Dynamic[{{{{0.5, 0.5}}}}], \
+           Graphics[{{Circle[]}}, PlotRange -> {range}], \
+           Appearance -> Graphics[{{Blue, Disk[]}}, ImageSize -> 10]]"
+        ))
+        .unwrap()
+        .graphics
+        .expect("a picture");
+        let blue = svg
+          .split('<')
+          .find(|e| e.contains("fill=\"rgb(0,0,255)\""))
+          .unwrap_or_else(|| panic!("a blue marker: {svg}"));
+        let start = blue.find("rx=\"").or_else(|| blue.find("r=\"")).unwrap();
+        let value = &blue[start..];
+        let value = &value[value.find('"').unwrap() + 1..];
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      let scalar = marker_radius("2.1");
+      let pairs = marker_radius("{{-2.1, 2.1}, {-2.1, 2.1}}");
+      assert!((scalar - pairs).abs() < 0.01, "{scalar} vs {pairs}");
+      // About half of the 10 pixels the appearance asks for.
+      assert!(scalar > 4.0 && scalar < 6.0, "radius {scalar}");
+    }
+
     // A visual host shows the picture an interactive pane wraps even when
     // the pane is the whole result — a Manipulate body that *is* a
     // `ClickPane` rendered as a strip of source text.
