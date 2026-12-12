@@ -68,7 +68,11 @@ fn write_source_names() {
       }
     }
   }
-  let body: String = names.iter().map(|n| format!("  {n:?},\n")).collect();
+  let body = names.iter().fold(String::new(), |mut body, n| {
+    use std::fmt::Write;
+    let _ = writeln!(body, "  {n:?},");
+    body
+  });
   let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap())
     .join("source_names.rs");
   std::fs::write(out, format!("&[\n{body}]\n")).unwrap();

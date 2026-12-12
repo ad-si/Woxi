@@ -2539,7 +2539,7 @@ fn evaluate_function_call_ast_inner(
 
   // No user rule applied and no built-in can: the call stays as written.
   if !crate::evaluator::may_have_builtin_dispatch(name) {
-    return unknown_call(name, args);
+    return Ok(unknown_call(name, args));
   }
 
   // A numeric function of Indeterminate is Indeterminate, whatever the
@@ -14581,13 +14581,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     crate::capture_unimplemented_call(&call_str);
   }
 
-  unknown_call(name, args)
+  Ok(unknown_call(name, args))
 }
 
 /// An unknown function: the call stays as written. When this is the call
 /// `evaluate_function_call_owned` made, it builds the result from the
 /// arguments it owns; the placeholder returned here is discarded.
-fn unknown_call(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
+fn unknown_call(name: &str, args: &[Expr]) -> Expr {
   let key = (
     args.as_ptr() as usize,
     args.len(),
@@ -14596,9 +14596,9 @@ fn unknown_call(name: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   if !args.is_empty() && OWNED_FALLTHROUGH.with(std::cell::Cell::get) == key {
     OWNED_FALLTHROUGH_HIT.with(|c| c.set(true));
-    return Ok(Expr::Integer(0));
+    return Expr::Integer(0);
   }
-  Ok(unevaluated(name, args))
+  unevaluated(name, args)
 }
 
 /// Extract RGB components from a color expression as (numerator, denominator) pairs.
@@ -19046,15 +19046,15 @@ fn is_graph_argument(e: &Expr) -> bool {
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
 fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
-  let region = match (name, args) {
-    (
-      "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
-      | "RegionBounds" | "RegionDimension",
-      [region],
-    )
-    | ("RegionMeasure" | "RegionConvert", [region] | [region, _])
-    | ("Region", [region, ..]) => region,
-    _ => return None,
+  let ((
+    "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
+    | "RegionBounds" | "RegionDimension",
+    [region],
+  )
+  | ("RegionMeasure" | "RegionConvert", [region] | [region, _])
+  | ("Region", [region, ..])) = (name, args)
+  else {
+    return None;
   };
   fn numeric_array(e: &Expr) -> bool {
     match e {
