@@ -13286,6 +13286,39 @@ mod linear_programming {
 mod find_root {
   use super::*;
 
+  // A multivariate Newton step is first cut back to 10 times the norm of
+  // the current point (`"MaxRelativeStepSize" -> 10`) and then shortened
+  // by the quadratic/cubic backtracking line search; a trial whose
+  // residual overflows shrinks the step by the minimum factor 1/10. An
+  // uncapped first step from this poor start of a ternary NRTL
+  // liquid-liquid split (water/DMSO/THF at 20 °C) jumped to mole
+  // fractions of ~30 and stalled in a spurious minimum of the merit
+  // function, returning the start point unchanged. wolframscript reaches
+  // the split heavy {0.514, 0.063} / light {0.171, 0.009} phases.
+  #[test]
+  fn multivariate_line_search_caps_the_newton_step() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "tau = {{0, -173.01, 71.45}, {-1031.42, 0, 473.31}, \
+         {556.49, -402.56, 0}}/293.15; g = Exp[-0.2 tau]; \
+         lnGamma[x_] := Table[Sum[tau[[j, i]] g[[j, i]] x[[j]], {j, 3}]/\
+         Sum[g[[k, i]] x[[k]], {k, 3}] + Sum[x[[j]] g[[i, j]]/\
+         Sum[g[[k, j]] x[[k]], {k, 3}] (tau[[i, j]] - Sum[x[[m]] tau[[m, j]] \
+         g[[m, j]], {m, 3}]/Sum[g[[k, j]] x[[k]], {k, 3}]), {j, 3}], {i, 3}]; \
+         heavy = {a1, a2, 1 - a1 - a2}; light = {b1, b2, 1 - b1 - b2}; \
+         eqs = Join[Thread[heavy Exp[lnGamma[heavy]] == \
+         light Exp[lnGamma[light]]], {p + q == 1, a1 p + b1 q == 3/4, \
+         a2 p + b2 q == 1/10}]; \
+         sol = FindRoot[eqs, {a2, 0.1}, {a1, 0.2}, {b2, 0.8}, {b1, 0.1}, \
+         {p, 0.05}, {q, 0.5}]; \
+         Round[1000 {a1, a2, b1, b2, p} /. sol]"
+      )
+      .unwrap(),
+      "{514, 63, 171, 9, 1689}"
+    );
+  }
+
   // In a search region a Newton step is cut back to the region's edge
   // and then shortened by a quadratic/cubic line search, so no point
   // outside the region is evaluated
