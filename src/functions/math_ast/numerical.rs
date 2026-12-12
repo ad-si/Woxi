@@ -118,6 +118,20 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// `Log10` of the absolute value of the decimal number `digits`, computed
+/// with extra bits and rounded once to the nearest machine number.
+fn bigfloat_log10_abs(digits: &str) -> Option<f64> {
+  let rm = astro_float::RoundingMode::ToEven;
+  let bits = 192;
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if x.is_zero() || x.is_nan() || x.is_inf() {
+    return None;
+  }
+  let log = x.log10(bits, rm, &mut cc);
+  bigfloat_to_f64_approx(&log).filter(|v| v.is_finite())
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -131,7 +145,15 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // The magnitude comes from the number's own digits: rounding it
+            // to a machine number first (`1/3` to 0.333…31) can move its
+            // Log10 by an ulp.
+            let accuracy = match &e {
+              Expr::BigFloat(digits, _) => bigfloat_log10_abs(digits),
+              _ => None,
+            }
+            .unwrap_or_else(|| v.abs().log10());
+            Expr::BigFloat("0".to_string(), -accuracy)
           }
           _ => e,
         }
