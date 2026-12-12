@@ -96742,3 +96742,29 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+/// Regression: a `Grid` caption (in `Text` or `Inset`, possibly under a
+/// `Style`) whose cell holds a root typesets that cell two-dimensionally,
+/// a radical sign over the radicand, rather than printing `Sqrt[3]` as text.
+#[test]
+fn grid_caption_typesets_a_root_in_a_cell() {
+  for label in [
+    "Text[Grid[{{\"top\"}, {Sqrt[3]}}]]",
+    "Inset[Style[Grid[{{\"count of\"}, {Row[{\"length < \", Sqrt[3], \
+     \": \", 7}]}}], 10], {0, -1}]",
+  ] {
+    let svg = export_svg(&format!("Graphics[{{Circle[], {label}}}]"));
+    assert!(!svg.contains("Sqrt["), "{label}: {svg}");
+    // The radical sign is drawn as a path.
+    assert!(svg.contains("<path"), "{label}: {svg}");
+  }
+  // A quotient in a cell stacks too.
+  let svg = export_svg("Graphics[{Text[Grid[{{\"half\", 1/2}}], {1, 1}]}]");
+  assert!(!svg.contains("1/2"), "{svg}");
+  // A grid of plain text stays text lines.
+  let svg = export_svg("Graphics[{Text[Grid[{{\"a\"}, {\"b\"}}]]}]");
+  assert!(
+    svg.contains(">a</tspan>") && svg.contains(">b</tspan>"),
+    "{svg}"
+  );
+}

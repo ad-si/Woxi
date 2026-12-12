@@ -40281,6 +40281,18 @@ pub(crate) fn label_typesets_fraction(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Row" && !args.is_empty() => {
       matches!(&args[0], Expr::List(items) if items.iter().any(row_item_typesets_fraction))
     }
+    // A `Grid` caption sets each cell in its own place, so a root or a
+    // quotient in any cell (`Grid[{{"length"}, {Row[{"≤ ", Sqrt[3]}]}}]`)
+    // is drawn two-dimensionally like the lone label.
+    Expr::FunctionCall { name, args } if name == "Grid" && !args.is_empty() => {
+      fn any_cell(e: &Expr) -> bool {
+        match e {
+          Expr::List(items) => items.iter().any(any_cell),
+          other => row_item_typesets_fraction(other),
+        }
+      }
+      any_cell(&args[0])
+    }
     Expr::FunctionCall { name, args }
       if is_style_wrapper(name) && !args.is_empty() =>
     {
@@ -60407,6 +60419,12 @@ pub enum ManipulateControl {
     /// such a value as given (`a = 2`, not `2.`) until the slider is first
     /// moved, even when `is_real` makes every later position machine-real.
     exact_initial: bool,
+    /// The InputForm of an exactly written initial value that is neither an
+    /// integer nor a rational (`Sqrt[3]`, `E`, `Pi/4`), which the slider's
+    /// `f64` position cannot reproduce: Wolfram binds the variable to that
+    /// exact number (a caption reads `√3`, not `1.73205`) until the slider
+    /// is first moved.
+    exact_initial_code: Option<String>,
     /// `ControlType -> VerticalSlider`: draw the slider running bottom-to-top
     /// instead of Wolfram's default left-to-right rail.
     orientation: ControlOrientation,
@@ -65310,6 +65328,7 @@ fn locator_coordinate_slider(
     // though an exact starting value stays bound as written.
     is_real: true,
     exact_initial: matches!(value, Expr::Integer(_)),
+    exact_initial_code: None,
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
     reversed: false,
@@ -71105,6 +71124,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }],
     is_real: false,
     exact_initial: false,
+    exact_initial_code: None,
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
     reversed: false,
@@ -71318,6 +71338,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }],
     is_real,
     exact_initial: false,
+    exact_initial_code: None,
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
     reversed: false,
@@ -71894,6 +71915,29 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
 /// unevaluated form if evaluation fails. Used to freeze a hidden control's
 /// initial value (e.g. `RandomInteger[…]`) to a concrete literal so it does
 /// not change on every re-evaluation.
+/// The InputForm of a slider's exact value when it is a real number that is
+/// neither an integer nor a rational (`Sqrt[3]`, `E/2`): the exact form its
+/// `f64` position loses (see
+/// `ManipulateControl::Continuous::exact_initial_code`).
+pub fn exact_irrational_value_code(init: &Expr) -> Option<String> {
+  let evaluated = crate::evaluator::evaluate_expr_to_expr(init).ok()?;
+  match evaluated {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_) => None,
+    Expr::FunctionCall { ref name, .. } if name == "Rational" => None,
+    ref e
+      if crate::functions::math_ast::try_eval_to_f64(e)
+        .is_some_and(f64::is_finite) =>
+    {
+      Some(crate::syntax::expr_to_source_form(e))
+    }
+    _ => None,
+  }
+}
+
 fn manipulate_value_to_input_form(expr: &Expr) -> String {
   match crate::evaluator::evaluate_expr_to_expr(expr) {
     // A rendered graphic inside the result (e.g. a saved
@@ -76535,6 +76579,10 @@ fn parse_manipulate_control(
     (min_code, max_code)
   };
 
+  let exact_initial_code = explicit_initial
+    .as_ref()
+    .filter(|_| exact_initial && unit == SliderUnit::Plain)
+    .and_then(exact_irrational_value_code);
   Some(ParsedControl::Visible {
     control: ManipulateControl::Continuous {
       name,
@@ -76546,6 +76594,7 @@ fn parse_manipulate_control(
       label_runs,
       is_real,
       exact_initial,
+      exact_initial_code,
       orientation,
       unit,
       reversed,
@@ -76665,6 +76714,7 @@ fn parse_list_element_manipulator(
       label_runs: label_runs.to_vec(),
       is_real,
       exact_initial: false,
+      exact_initial_code: None,
       orientation: ControlOrientation::Horizontal,
       unit: SliderUnit::Plain,
       reversed,
@@ -77239,11 +77289,14 @@ pub fn manipulate_initial_bindings(
         initial,
         is_real,
         exact_initial,
+        exact_initial_code,
         unit,
         ..
       } => Some((
         name.clone(),
-        continuous_binding_code(*initial, *is_real && !*exact_initial, *unit),
+        exact_initial_code.clone().unwrap_or_else(|| {
+          continuous_binding_code(*initial, *is_real && !*exact_initial, *unit)
+        }),
       )),
       ManipulateControl::Trigger { name, initial, .. } => {
         Some((name.clone(), format_f64_input(*initial)))
@@ -77363,8 +77416,15 @@ pub fn continuous_value_label_svg(
   if is_real {
     return None;
   }
-  let code = continuous_binding_code(value, false, unit);
-  let expr = crate::syntax::string_to_expr(&code).ok()?;
+  exact_value_label_svg(&continuous_binding_code(value, false, unit))
+}
+
+/// The typeset slider readout of the exact value `code` (InputForm), as
+/// [`continuous_value_label_svg`] draws it: a slider still on its exactly
+/// written initial value `Sqrt[3]` reads a radical `√3`. `None` for a plain
+/// integer or machine real, which stays text.
+pub fn exact_value_label_svg(code: &str) -> Option<String> {
+  let expr = crate::syntax::string_to_expr(code).ok()?;
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&expr).ok()?;
   match evaluated {
     Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => None,
