@@ -13034,6 +13034,46 @@ mod plot3d {
         assert_eq!(out, "{True, True}");
       }
 
+      /// Nand, Nor, Implies, Xor and Equivalent are drawn as smooth level
+      /// surfaces, exactly like their And/Or/Not rewrites. Regression: they
+      /// fell back to a voxel staircase, so a cylindrical hole cut with
+      /// `Nand` came out as stacked cubes.
+      #[test]
+      fn other_logical_connectives_match_their_and_or_not_forms() {
+        let out = interpret(
+          "SetAttributes[f, HoldAll]; \
+           f[c_] := First[RegionPlot3D[c, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}]]; \
+           {f[Nand[x^2 + y^2 < 1, z < 1/2]] === \
+           f[!(x^2 + y^2 < 1 && z < 1/2)], \
+           f[Nor[x^2 + y^2 < 1, z < 1/2]] === \
+           f[!(x^2 + y^2 < 1 || z < 1/2)], \
+           f[Implies[x^2 + y^2 < 1, z < 1/2]] === \
+           f[!(x^2 + y^2 < 1) || z < 1/2], \
+           f[Xor[x^2 + y^2 < 1, z < 1/2]] === \
+           f[(x^2 + y^2 < 1 && !(z < 1/2)) || \
+           (!(x^2 + y^2 < 1) && z < 1/2)], \
+           f[Equivalent[x^2 + y^2 < 1, z < 1/2]] === \
+           f[(x^2 + y^2 < 1 && z < 1/2) || \
+           (!(x^2 + y^2 < 1) && !(z < 1/2))]}",
+        )
+        .unwrap();
+        assert_eq!(out, "{True, True, True, True, True}");
+      }
+
+      #[test]
+      fn nand_hole_wall_stays_on_the_cylinder() {
+        let out = interpret(
+          "pts = First[First[RegionPlot3D[Nand[x^2 + y^2 < 1, z < 2], \
+           {x, -3/2, 3/2}, {y, -3/2, 3/2}, {z, 0, 1}]]]; \
+           wall = Select[pts, Abs[#[[1]]] < 1.4 && Abs[#[[2]]] < 1.4 && \
+           0.05 < #[[3]] < 0.95 &]; \
+           {Length[wall] > 100, Max[Abs[Norm[Most[#]] - 1] & /@ wall] < 0.02}",
+        )
+        .unwrap();
+        assert_eq!(out, "{True, True}");
+      }
+
       #[test]
       fn empty_region_draws_the_empty_box() {
         assert_eq!(

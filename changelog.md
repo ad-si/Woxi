@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `RegionPlot3D` draws regions combined with `Nand`, `Nor`, `Implies`,
+    `Xor` or `Equivalent` as smooth surfaces, like `And`, `Or` and `Not`.
+    They used to fall back to a staircase of voxel faces, so a
+    cylindrical hole cut with `Nand` came out as stacked cubes.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
