@@ -7658,6 +7658,31 @@ mod graphics {
       assert!(named.contains("Courier"), "{named}");
     }
 
+    /// A `Column` title one of whose lines shows a matrix sets it the way
+    /// `TraditionalForm` does, as a bracketed grid of its entries, in 2D
+    /// and 3D graphics alike. Regression: the line was flattened into text
+    /// (`{{1, 0}, {0, 1}}` in a 3D title, tab-separated rows in a 2D one).
+    #[test]
+    fn column_plot_label_line_with_matrix_is_a_bracketed_grid() {
+      for graphic in [
+        "Graphics[Circle[]",
+        "Show[Plot3D[x y, {x, 0, 1}, {y, 0, 1}]",
+      ] {
+        let svg = export_svg(&format!(
+          "{graphic}, PlotLabel -> Column[{{Row[{{\"q: \", x}}], \
+           Row[{{\"m: \", {{{{NumberForm[1, {{3, 2}}], 0}}, {{0, 1}}}}}}]}}]]"
+        ));
+        assert!(!svg.contains("{{1, 0}"), "{graphic}: {svg}");
+        assert!(!svg.contains("(1\t"), "{graphic}: {svg}");
+        // The two bracket curves of the matrix.
+        assert_eq!(
+          svg.matches("fill=\"none\" stroke=\"currentColor\"").count(),
+          2,
+          "{graphic}: {svg}"
+        );
+      }
+    }
+
     #[test]
     fn graphics_text_matrix_form_with_options_is_laid_out() {
       // Regression: a `MatrixForm` carrying options (`TableSpacing -> 3`)
@@ -13062,6 +13087,35 @@ mod plot3d {
         insta::assert_snapshot!(export_svg(
           "RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, Mesh -> None]"
         ));
+      }
+
+      /// `MeshFunctions -> {#3 &}` draws only the lines of constant z, in
+      /// one mesh group. Regression: the option was ignored, so the
+      /// surface kept its default x, y and z grid.
+      #[test]
+      fn mesh_functions_pick_the_mesh_lines() {
+        let out = interpret(
+          "g = RegionPlot3D[a b >= c^2, {a, 0, 1}, {b, 0, 1}, {c, -1, 1}, \
+           MeshFunctions -> {#3 &}, Mesh -> 3]; \
+           {Count[g, _Line, Infinity], Union[Round[Flatten[Cases[g, \
+           Line[l_] :> l[[All, All, 3]], Infinity]], 0.001]]}",
+        )
+        .unwrap();
+        assert_eq!(out, "{1, {-0.5, 0., 0.5}}");
+      }
+
+      /// A mesh function that is no coordinate is cut where it takes its
+      /// levels: every segment of the `x + y` mesh lies on `x + y == 0`.
+      #[test]
+      fn mesh_functions_of_several_coordinates() {
+        let out = interpret(
+          "g = RegionPlot3D[x^2 + y^2 + z^2 <= 1, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, MeshFunctions -> {#1 + #2 &}, Mesh -> {{0}}]; \
+           pts = Flatten[Cases[g, Line[l_] :> l, Infinity], 2]; \
+           {Length[pts] > 100, Max[Abs[#[[1]] + #[[2]]] & /@ pts] < 10^-9}",
+        )
+        .unwrap();
+        assert_eq!(out, "{True, True}");
       }
 
       #[test]
