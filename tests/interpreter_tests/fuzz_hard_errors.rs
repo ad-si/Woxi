@@ -8785,4 +8785,129 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn construct_with_a_non_symbol_head() {
+    check("Construct[\"1\", Real]", "1[Real]", &[]);
+    check("Construct[f[], a]", "f[][a]", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eleven_c() {
+    check("KnownUnitQ[RotateLeft[]]", "False", &[]);
+    check(
+      "TrimmedMean[x, f[x]]",
+      "TrimmedMean[x, f[x]]",
+      &[
+        "TrimmedMean::arg2: The second argument f[x] is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.",
+      ],
+    );
+    check(
+      "SequencePosition[{1, 2}, f[x]]",
+      "SequencePosition[{1, 2}, f[x]]",
+      &[
+        "SequencePosition::lstpat: List or pattern matching a list expected at position 2 in SequencePosition[{1, 2}, f[x]].",
+      ],
+    );
+    check(
+      "SequencePosition[{1, 2}, x]",
+      "SequencePosition[{1, 2}, x]",
+      &[
+        "SequencePosition::lstpat: List or pattern matching a list expected at position 2 in SequencePosition[{1, 2}, x].",
+      ],
+    );
+    check("SequencePosition[{1, 2, 1}, {1, _}]", "{{1, 2}}", &[]);
+    check(
+      "RegionSymmetricDifference[HoldCompleteForm[], 1]",
+      "RegionSymmetricDifference[HoldCompleteForm[], 1]",
+      &[
+        "RegionSymmetricDifference::reg: HoldCompleteForm[] is not a correctly specified region.",
+      ],
+    );
+    check(
+      "RegionSymmetricDifference[x, y]",
+      "RegionSymmetricDifference[x, y]",
+      &[],
+    );
+    check(
+      "CoordinateBounds[Red]",
+      "CoordinateBounds[RGBColor[1, 0, 0]]",
+      &[
+        "CoordinateBounds::listrp: List, SparseArray object or structured array expected at position 1 in CoordinateBounds[RGBColor[1, 0, 0]].",
+      ],
+    );
+    check(
+      "CoordinateBounds[x]",
+      "CoordinateBounds[x]",
+      &[
+        "CoordinateBounds::listrp: List, SparseArray object or structured array expected at position 1 in CoordinateBounds[x].",
+      ],
+    );
+    check(
+      "DiskMatrix[1, x]",
+      "DiskMatrix[1, x]",
+      &[
+        "DiskMatrix::ilsmp: Single or list of positive machine-sized integers expected at position 2 of x.",
+      ],
+    );
+    check(
+      "FileSize[{\"/nonexistent/q\", 1}]",
+      "{FileSize[/nonexistent/q], FileSize[1]}",
+      &[
+        "FileSize::fdnfnd: Directory or file \"/nonexistent/q\" not found.",
+        "FileSize::badfile: The specified argument, 1, should be a valid string or File object.",
+      ],
+    );
+    check(
+      "DateSelect[1, 2, 3, 4]",
+      "DateSelect[1, 2, 3, 4]",
+      &[
+        "DateSelect::argb: DateSelect called with 4 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "DirectoryQ[1, 2]",
+      "DirectoryQ[1, 2]",
+      &[
+        "DirectoryQ::argx: DirectoryQ called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "BiweightMidvariance[{x, 1}]",
+      "BiweightMidvariance[{x, 1}]",
+      &[
+        "BiweightMidvariance::arg1: The first argument {x, 1} is expected to be a real numeric vector or matrix.",
+      ],
+    );
+    check(
+      "BiweightMidvariance[x]",
+      "BiweightMidvariance[x]",
+      &[
+        "BiweightMidvariance::arg1: The first argument x is expected to be a real numeric vector or matrix.",
+      ],
+    );
+    check(
+      "FindGraphIsomorphism[-7, 2]",
+      "FindGraphIsomorphism[-7, 2]",
+      &[
+        "FindGraphIsomorphism::graph: A graph object is expected at position 1 in FindGraphIsomorphism[-7, 2].",
+      ],
+    );
+    check("TrimmedMean[x, 0.1]", "TrimmedMean[x, 0.1]", &[]);
+    check("RegionUnion[x, y]", "RegionUnion[x, y]", &[]);
+    check("RegionUnion[x, x]", "RegionUnion[x, x]", &[]);
+  }
+
+  #[test]
+  fn entropy_of_strings_and_sparse_arrays() {
+    check("Entropy[SparseArray[{1 -> 1}]]", "0", &[]);
+    check(
+      "Entropy[x]",
+      "Entropy[x]",
+      &[
+        "Entropy::targ: Argument x at position 1 should be a list, array or string.",
+      ],
+    );
+    check("Entropy[\"aab\"]", "(-2*Log[2])/3 + Log[3]", &[]);
+  }
 }

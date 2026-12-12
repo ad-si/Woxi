@@ -20757,8 +20757,33 @@ fn compute_region_set_op(
     ));
     return echo();
   }
+  // An operand that is neither a region nor a symbol is reported.
+  // (Only atoms and held expressions are surely no region.)
+  if let Some(bad) = args.iter().find(|a| {
+    matches!(
+      a,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    ) || matches!(a, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
+        | "HoldCompleteForm" | "Rational" | "Complex"))
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      bad,
+      " is not a correctly specified region.",
+    ));
+    return echo();
+  }
   if args.len() == 1 {
     return Ok(args[0].clone());
+  }
+  // A symbol may stand for any region.
+  if args.iter().any(|a| matches!(a, Expr::Identifier(_))) {
+    return echo();
   }
 
   let dimension = |r: &Expr| -> Option<i128> {

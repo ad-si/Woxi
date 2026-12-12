@@ -1667,6 +1667,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "WhiteNoiseProcess" => Some((0, 1)),
     "ClockGauge" => Some((1, 2)),
     "CommunityGraphPlot" => Some((1, 2)),
+    "DirectoryQ" => Some((1, 1)),
     "Play" => Some((2, 2)),
     "FindFile" => Some((1, 2)),
     "TorusGraph" => Some((1, 1)),
@@ -2338,7 +2339,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BitSet" => Some((2, 2)),
     "CForm" => Some((1, 1)),
     "CoplanarPoints" => Some((1, 2)),
-    "DateSelect" => Some((1, 2)),
+    "DateSelect" => Some((1, 3)),
     "DrazinInverse" => Some((1, 1)),
     "EffectiveInterest" => Some((1, 2)),
     "ExpandNumerator" => Some((1, 2)),
@@ -3987,6 +3988,47 @@ pub fn check_argument_kind(
         && crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
+    "CoordinateBounds" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(_))
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "QuantityArray" | "NumericArray")))
+      .then(|| a.clone())
+    }
+    // A sequence is a list or a pattern for one.
+    "SequencePosition"
+      if args.len() >= 2 && matches!(&args[0], Expr::List(_)) =>
+    {
+      let p = &args[1];
+      (matches!(p, Expr::Identifier(_) | Expr::String(_)
+        | Expr::Integer(_) | Expr::Real(_))
+        || matches!(p, Expr::FunctionCall { name, .. }
+          if !matches!(name.as_str(), "Alternatives" | "Pattern" | "Blank"
+            | "BlankSequence" | "BlankNullSequence" | "PatternTest"
+            | "Condition" | "Except" | "Repeated" | "RepeatedNull"
+            | "Optional" | "HoldPattern" | "Verbatim" | "OrderlessPatternSequence"
+            | "PatternSequence" | "Longest" | "Shortest")))
+      .then(|| p.clone())
+    }
+    "DiskMatrix" if args.len() == 2 => {
+      let d = &args[1];
+      let positive = |e: &Expr| matches!(e, Expr::Integer(n) if *n > 0);
+      (!positive(d)
+        && !matches!(d, Expr::List(items) if !items.is_empty() && items.iter().all(positive)))
+      .then(|| d.clone())
+    }
+    "BiweightMidvariance" if !args.is_empty() => {
+      let a = &args[0];
+      let real = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      };
+      let vector = |e: &Expr| matches!(e, Expr::List(items) if !items.is_empty() && items.iter().all(real));
+      (!vector(a)
+        && !matches!(a, Expr::List(rows) if !rows.is_empty() && rows.iter().all(vector)))
+      .then(|| a.clone())
+    }
     "Periodogram" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(_))
@@ -4606,6 +4648,42 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
+    ],
+    "CoordinateBounds" => vec![
+      MessagePiece::Text(
+        "CoordinateBounds::listrp: List, SparseArray object or structured \
+         array expected at position 1 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "SequencePosition" => vec![
+      MessagePiece::Text(
+        "SequencePosition::lstpat: List or pattern matching a list expected \
+         at position 2 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "DiskMatrix" => vec![
+      MessagePiece::Text(
+        "DiskMatrix::ilsmp: Single or list of positive machine-sized \
+         integers expected at position 2 of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "BiweightMidvariance" => vec![
+      MessagePiece::Text(
+        "BiweightMidvariance::arg1: The first argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is expected to be a real numeric vector or matrix.".to_string(),
+      ),
     ],
     "Periodogram" => vec![
       MessagePiece::Text(

@@ -4661,6 +4661,24 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // ::fdnfnd for a missing path, ::fdir for a directory, ::badfile for a
     // non-string argument. A File["…"] wrapper is accepted.
     #[cfg(not(target_arch = "wasm32"))]
+    // FileSize maps over a list of files.
+    "FileSize" if matches!(args, [Expr::List(_)]) => {
+      let Expr::List(files) = &args[0] else {
+        unreachable!()
+      };
+      return Some(
+        files
+          .iter()
+          .map(|f| {
+            crate::evaluator::evaluate_function_call_ast(
+              "FileSize",
+              std::slice::from_ref(f),
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|sizes| Expr::List(sizes.into())),
+      );
+    }
     "FileSize" if args.len() == 1 => {
       let unevaluated = || Some(Ok(unevaluated("FileSize", args)));
       let name = match &args[0] {

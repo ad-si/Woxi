@@ -912,7 +912,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // are evaluated like any other option list.
     | "BlockRandom"
     | "Catch" | "Pattern" | "SetAttributes"
-    | "ApplyTo" => A::HoldFirst | A::Protected,
+    | "ApplyTo" | "KnownUnitQ" => A::HoldFirst | A::Protected,
 
     "Set" | "UpSet"
     | "RepeatedTiming" => A::HoldFirst | A::Protected | A::SequenceHold,

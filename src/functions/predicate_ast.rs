@@ -2999,21 +2999,16 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let head = &args[0];
   let func_args = &args[1..];
 
-  // Build the function name from the head expression
-  let head_name = match head {
-    Expr::Identifier(name) => name.clone(),
-    Expr::FunctionCall {
-      name,
-      args: inner_args,
-    } if inner_args.is_empty() => name.clone(),
-    // If head is already a function call like f[a], we need to use it as string for nested application
-    _ => expr_to_string(head),
-  };
-
-  // Construct[f, a, b, c] => f[a, b, c]
-  Ok(Expr::FunctionCall {
-    name: head_name,
-    args: func_args.to_vec().into(),
+  // Construct[f, a, b, c] => f[a, b, c]; any other head h gives h[a, b, c].
+  Ok(match head {
+    Expr::Identifier(name) => Expr::FunctionCall {
+      name: name.clone(),
+      args: func_args.to_vec().into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(head.clone()),
+      args: func_args.to_vec(),
+    },
   })
 }
 
