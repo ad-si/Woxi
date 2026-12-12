@@ -41819,6 +41819,11 @@ fn divider_position_rule(expr: &Expr) -> Option<(i64, Option<DividerLine>)> {
   Some((i64::try_from(*pos).ok()?, parse_divider_entry(replacement)))
 }
 
+/// A `Grid` block outlined by a frame — `((first_row, last_row),
+/// (first_col, last_col))`, 1-indexed — and the color of its outline when
+/// that is not the grid's own frame color.
+type GridCellFrame = (((usize, usize), (usize, usize)), Option<Color>);
+
 /// Parse a color from a Background list entry, treating "None" as None.
 fn parse_bg_color(expr: &Expr) -> Option<Color> {
   if let Expr::Identifier(n) = expr
@@ -43415,7 +43420,7 @@ fn grid_svg_styled_internal_reporting(
   let mut item_aligns: Vec<((usize, usize), &'static str)> = Vec::new();
   let mut item_v_aligns: Vec<((usize, usize), VAlign)> = Vec::new();
   let mut item_backgrounds: Vec<((usize, usize), Color)> = Vec::new();
-  let mut item_frames: Vec<((usize, usize), (usize, usize))> = Vec::new();
+  let mut item_frames: Vec<GridCellFrame> = Vec::new();
   for (i, row) in rows.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       let Expr::FunctionCall { name, args } = cell else {
@@ -43424,6 +43429,10 @@ fn grid_svg_styled_internal_reporting(
       if name != "Item" || args.is_empty() {
         continue;
       }
+      // `Frame -> True` or `Frame -> color` outlines the cell, in the
+      // `FrameStyle` color when one is given.
+      let mut framed = false;
+      let mut item_frame_color: Option<Color> = None;
       for (key, value) in args[1..].iter().filter_map(option_kv) {
         match key {
           "Alignment" => {
@@ -43445,11 +43454,28 @@ fn grid_svg_styled_internal_reporting(
               item_backgrounds.push(((i + 1, j + 1), c));
             }
           }
-          "Frame" if matches!(value, Expr::Identifier(v) if v == "True") => {
-            item_frames.push(((i + 1, i + 1), (j + 1, j + 1)));
+          "Frame" => match value {
+            Expr::Identifier(v) if v == "True" => framed = true,
+            other => {
+              if let Some(color) = parse_bg_color(other) {
+                framed = true;
+                item_frame_color.get_or_insert(color);
+              }
+            }
+          },
+          "FrameStyle" => {
+            if let Some(color) =
+              crate::functions::plot::parse_style_directives(value)
+                .and_then(|st| st.color)
+            {
+              item_frame_color = Some(color);
+            }
           }
           _ => {}
         }
+      }
+      if framed {
+        item_frames.push((((i + 1, i + 1), (j + 1, j + 1)), item_frame_color));
       }
     }
   }
@@ -43630,7 +43656,7 @@ fn grid_svg_styled_internal_reporting(
   // per-cell overrides (1-indexed, matching the source), highest priority.
   let mut cell_backgrounds: Vec<((usize, usize), Color)> = Vec::new();
   // `Frame -> {cols, rows, {{rows, cols} -> True, ...}}`: blocks outlined.
-  let mut cell_frames: Vec<((usize, usize), (usize, usize))> = Vec::new();
+  let mut cell_frames: Vec<GridCellFrame> = Vec::new();
   // For WL repeating-list patterns like {first, {repeat1, repeat2}, last}
   let mut row_bg_explicit_start: Vec<Option<Color>> = Vec::new();
   let mut row_bg_repeating: Vec<Option<Color>> = Vec::new();
@@ -43696,7 +43722,7 @@ fn grid_svg_styled_internal_reporting(
                   && matches!(flag.as_ref(), Expr::Identifier(v) if v == "True")
                   && let Some(block) = grid_rule_block(pattern)
                 {
-                  cell_frames.push(block);
+                  cell_frames.push((block, None));
                 }
               }
             }
@@ -45564,7 +45590,7 @@ fn grid_svg_styled_internal_reporting(
   }
 
   // Per-block frames: outline each `{rows, cols}` block named in `Frame`.
-  for &((r0, r1), (c0, c1)) in &cell_frames {
+  for &(((r0, r1), (c0, c1)), color) in &cell_frames {
     if r0 > num_rows || c0 > num_cols {
       continue;
     }
@@ -45573,8 +45599,12 @@ fn grid_svg_styled_internal_reporting(
     let x1 = paren_margin + col_widths[..c1].iter().sum::<f64>();
     let y0 = visual_tops[r0 - 1];
     let y1 = visual_bottoms[r1 - 1];
+    let stroke = match color {
+      Some(c) => c.to_svg_rgb(),
+      None => default_stroke.clone(),
+    };
     svg.push_str(&format!(
-      "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"{default_stroke}\" stroke-width=\"1\"/>\n",
+      "<rect x=\"{x0:.1}\" y=\"{y0:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"1\"/>\n",
       x1 - x0,
       y1 - y0
     ));
