@@ -836,17 +836,24 @@ impl ControlState {
           && let Some(new_points) =
             items.iter().map(as_pair).collect::<Option<Vec<_>>>()
         {
-          if *single {
-            *points = new_points.into_iter().take(1).collect();
-          } else {
-            *points = new_points;
-            // A point list written from code is kept as written (`p =
-            // Table[{-10, 0}, {35}]` binds exact zeros) until dragged.
-            *exact = items
-              .iter()
-              .map(woxi::functions::graphics::exact_pair_components)
-              .collect();
+          // Clearing a single-point Locator (`p = {}`) keeps it single.
+          if *single && new_points.is_empty() {
+            points.clear();
+            exact.clear();
+            return;
           }
+          // A list of points written to a Locator that started out empty
+          // (`{{pts, {}}, …, Locator}` filled by the body) makes it a
+          // multi-point Locator: the variable then holds the whole list,
+          // as the value written decides, not the empty initial one.
+          *single = false;
+          *points = new_points;
+          // A point list written from code is kept as written (`p =
+          // Table[{-10, 0}, {35}]` binds exact zeros) until dragged.
+          *exact = items
+            .iter()
+            .map(woxi::functions::graphics::exact_pair_components)
+            .collect();
         }
         // As for a 2D slider: a locator can sit anywhere in the picture, so
         // points written from code (a button, a restored value) outside the
@@ -1150,6 +1157,8 @@ impl HandleRegion {
   }
 
   /// The picture pixel showing the graphics point `(gx, gy)`.
+  // Used by tests and the `dump_manipulate` example, not the app itself.
+  #[allow(dead_code)]
   pub fn pixel_at(&self, gx: f64, gy: f64) -> Option<(f32, f32)> {
     let (a, b, c, d) = self.handle.map;
     let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(
@@ -3632,7 +3641,8 @@ impl ManipulateState {
     if self.slider2d_held != Some(ctrl_idx) {
       self.slider2d_held = Some(ctrl_idx);
       if let Some(start) = &stages.start {
-        self.run_drag_stage(start, candidate);
+        let code = self.drag_point_code(ctrl_idx, candidate);
+        self.run_drag_stage(start, &code);
       }
     }
     let callback = stages.drag;
@@ -3644,11 +3654,7 @@ impl ManipulateState {
         // Bindings still hold the previous point, so the callback's
         // validation (e.g. a degenerate-triangle check) sees the old state.
         let bindings = self.bindings();
-        let value_code = format!(
-          "{{{}, {}}}",
-          format_f64(candidate.0),
-          format_f64(candidate.1)
-        );
+        let value_code = self.drag_point_code(ctrl_idx, candidate);
         woxi::functions::graphics::apply_manipulate_callback(
           &bindings,
           &cb,
@@ -3699,19 +3705,32 @@ impl ManipulateState {
     else {
       return false;
     };
-    self.run_drag_stage(&end, point);
+    let code = self.drag_point_code(ctrl_idx, point);
+    self.run_drag_stage(&end, &code);
     true
   }
 
   /// Run a `Dynamic` drag-stage function on `point` like a button action,
   /// so every variable it assigns is kept.
-  fn run_drag_stage(&mut self, function: &str, point: (f64, f64)) {
-    let action = format!(
-      "({function})[{{{}, {}}}]",
-      format_f64(point.0),
-      format_f64(point.1)
-    );
+  fn run_drag_stage(&mut self, function: &str, point_code: &str) {
+    let action = format!("({function})[{point_code}]");
     self.apply_button_action(&action);
+  }
+
+  /// The point a drag of the 2D control at `ctrl_idx` hands its `Dynamic`
+  /// functions: a real-valued pad (a `Locator` or `LocatorPane` point)
+  /// yields machine reals even at whole positions (`{0., 1.}`), as in
+  /// Wolfram; an integer pad yields integers.
+  fn drag_point_code(&self, ctrl_idx: usize, point: (f64, f64)) -> String {
+    let real = matches!(
+      self.controls.get(ctrl_idx),
+      Some(ControlState::Slider2D { real: true, .. })
+    );
+    if real {
+      woxi::functions::graphics::point_list_binding_real(point.0, point.1)
+    } else {
+      format!("{{{}, {}}}", format_f64(point.0), format_f64(point.1))
+    }
   }
 
   /// Move a ColorSlider/ColorSetter handle to a new hue `position`
@@ -5017,6 +5036,13 @@ impl ManipulateState {
   /// Move each named continuous control to its freshly resolved bounds and
   /// clamp its value inside them, so a slider range follows the control it
   /// references (dragging Kepler's period `P` widens the time sliders).
+  /// Whether the range of the control `name` follows another variable
+  /// (`{{t, 10}, 0, Dynamic[period]}`): it is only meaningful once the
+  /// body has run and is re-resolved on every evaluation.
+  pub fn has_dynamic_bounds(&self, name: &str) -> bool {
+    self.dynamic_bounds.iter().any(|(n, ..)| n == name)
+  }
+
   /// Stop re-resolving `name`'s range from its source bounds: they could not
   /// be evaluated here, and the range now comes from somewhere else (a
   /// stored widget's own specification).
@@ -7531,6 +7557,34 @@ mod tests {
     assert!(state.displays[0].contains("Switch"), "{:?}", state.displays);
   }
 
+  /// Two buttons written one after another with no comma between them
+  /// (`Row[{Dynamic[Button["zeta", …]] Dynamic[Button["alpha", …]]}]`)
+  /// form an implicit product. Wolfram evaluates that `Times` before laying
+  /// out the controls, so the buttons appear in canonical order ("alpha"
+  /// before "zeta"), not in source order.
+  /// Regression: the panel kept the source order of the factors.
+  #[test]
+  fn implicit_product_of_buttons_lists_factors_in_canonical_order() {
+    let code = r#"Manipulate[
+      Plot[a x, {x, 0, 1}],
+      Grid[{{
+        Control[{{a, 1, "slope"}, 0, 2}],
+        Row[{Dynamic[Button["zeta", Print[a]]] Dynamic[Button["alpha", Print[a]]]}]
+      }}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let alpha = state.displays.iter().position(|d| d.contains("\"alpha\""));
+    let zeta = state.displays.iter().position(|d| d.contains("\"zeta\""));
+    assert!(
+      matches!((alpha, zeta), (Some(a), Some(z)) if a < z),
+      "the \"alpha\" button must come before \"zeta\", got {:?}",
+      state.displays
+    );
+  }
+
   /// A key-number Manipulate: a `Pane` around a `Grid` with `SpanFromLeft`,
   /// a `Setter` control whose choices are a `Dynamic[…]` list of numbers
   /// computed from a helper function defined in `Initialization`, a note
@@ -9898,6 +9952,50 @@ mod tests {
       "the builder call must stay a live display, got {:?}",
       state.displays
     );
+  }
+
+  /// A custom control whose builder is a choice widget bound through
+  /// `Dynamic[v, setter]` (`SetterBar[Dynamic[m, (m = #; h = Min[h, m]) &],
+  /// Range[4, 7]] &`) draws that row of setters, and picking one runs the
+  /// setter. Regression: the control was dropped from the panel.
+  #[test]
+  fn custom_setter_bar_builder_is_a_setter_row_running_its_setter() {
+    let code = r#"Manipulate[{h, m},
+      {{h, 6, "h"}, 0, m},
+      Control[{{m, 7, Row[{"max"}]},
+        SetterBar[Dynamic[m, (m = #; h = Min[h, m]) &], Range[4, 7]] &}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let setter = state
+      .controls
+      .iter()
+      .position(|c| {
+        matches!(c, ControlState::Discrete { name, setter_bar: true, .. }
+          if name == "m")
+      })
+      .expect("a SetterBar row for m");
+    let ControlState::Discrete {
+      values,
+      current_index,
+      ..
+    } = &state.controls[setter]
+    else {
+      unreachable!()
+    };
+    assert_eq!(values, &["4", "5", "6", "7"]);
+    assert_eq!(*current_index, 3);
+    let slider = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Continuous { .. }))
+      .expect("the h slider");
+    assert!(state.select_discrete(setter, "4"));
+    state.apply_tracking(setter);
+    state.reevaluate();
+    assert_eq!(state.controls[setter].current_code(), "4");
+    assert_eq!(state.controls[slider].current_code(), "4");
   }
 
   /// A custom control moved below the output (`ControlPlacement ->
@@ -14758,6 +14856,61 @@ mod mapped_layout_tests {
     assert_eq!(state.controls[idx].current_code(), "{-5., -5.}");
   }
 
+  /// A `Locator` that starts out empty (`{{pts, {}}, …}` with
+  /// `LocatorAutoCreate -> False`) and whose body fills it with a list of
+  /// points binds that whole list on the next run: the body's comparison
+  /// against its own copy (`old != pts`) must not see a lone point.
+  #[test]
+  fn empty_locator_filled_with_point_list_by_body_keeps_every_point() {
+    let code = r#"Manipulate[
+      If[init, pts = {{1, 1}, {2, 3}, {4, 2}}; old = pts; init = False];
+      If[old != pts, pts = Floor[pts + 0.5]; moved = moved + 1; old = pts];
+      Graphics[Point[pts], PlotRange -> {{0, 5}, {0, 5}}],
+      {{pts, {}}, {0, 0}, {5, 5}, ControlType -> Locator,
+        LocatorAutoCreate -> False, Appearance -> None},
+      {{init, True}, ControlType -> None},
+      {{old, {}}, ControlType -> None},
+      {{moved, 0}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.reevaluate();
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pts")
+      .unwrap();
+    assert_eq!(
+      state.controls[idx].current_code(),
+      "{{1, 1}, {2, 3}, {4, 2}}"
+    );
+    let moved = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "moved")
+      .map(|(_, v)| v.clone());
+    assert_eq!(moved.as_deref(), Some("0"));
+    // Dragging one token moves only it; the body snaps it to the grid.
+    assert!(state.controls[idx].move_locator_point(1, 0, 2.8));
+    assert!(state.controls[idx].move_locator_point(1, 1, 4.1));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[idx].current_code(),
+      "{{1, 1}, {3, 4}, {4, 2}}"
+    );
+    let moved = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "moved")
+      .map(|(_, v)| v.clone());
+    assert_eq!(moved.as_deref(), Some("1"));
+    // Clearing it again from code leaves no points placed.
+    state.controls[idx].set_current_from_code("{}");
+    assert_eq!(state.controls[idx].current_code(), "{}");
+  }
+
   /// A multi-point `Locator` whose corners are written in hidden variables
   /// that only the body sets (from the points it places on its first run)
   /// takes its range from those corners once they are set, not from the
@@ -14891,6 +15044,51 @@ mod mapped_layout_tests {
     };
     points[1] = (3.5, 0.5);
     state.reevaluate();
+    assert_ne!(picture(&state), before);
+  }
+
+  /// A user-defined builder drawing a dial as `LocatorPane[Dynamic[pt, f],
+  /// picture]` over a single `{x, y}` point shows the dial in the panel next
+  /// to its 2D slider, and the dial's hand follows the point.
+  #[test]
+  fn single_point_locator_pane_builder_shows_its_dial() {
+    woxi::interpret(
+      r#"dialCtl[Dynamic[pt_], col_] := LocatorPane[
+        Dynamic[pt, (pt = Normalize[#]) &],
+        Graphics[{Circle[], col,
+          Line[{{0, 0}, Dynamic[pt]}]}, PlotRange -> 1.1]]"#,
+    )
+    .expect("define builder");
+    let code = r#"Manipulate[ArcTan @@ q,
+      {{a, 1}, 0, 2},
+      {{q, {1, 0}, "angle"}, (dialCtl[#1, Blue] &)},
+      ControlPlacement -> Left]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let q = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "q")
+      .expect("q control");
+    assert!(
+      matches!(state.controls[q], ControlState::Slider2D { .. }),
+      "{:?}",
+      state.controls[q]
+    );
+    assert_eq!(state.panel_displays, vec![(0, q)]);
+    assert_eq!(state.control_pictures, vec![0]);
+    assert_eq!(state.placement_of(q), ControlPlacement::Left);
+    let picture = |state: &ManipulateState| match &state.display_trees[0] {
+      DisplayNode::Static { svg: Some(svg), .. } => svg.clone(),
+      other => panic!("expected a picture, got {other:?}"),
+    };
+    let before = picture(&state);
+    assert!(before.contains("<polyline") || before.contains("<line"));
+    state.slider2d_change(q, 0, 0.0);
+    state.slider2d_change(q, 1, 1.0);
+    state.reevaluate();
+    assert_eq!(state.controls[q].current_code(), "{0., 1.}");
     assert_ne!(picture(&state), before);
   }
 
