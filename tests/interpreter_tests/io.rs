@@ -12355,10 +12355,8 @@ mod to_expression_graphics_box {
     ] {
       let boxes = image_boxes("{{0, 255}, {128, 64}}", rect, tag);
       assert_eq!(
-        interpret(&format!(
-          "ImageData[ToExpression[{boxes}], \"Byte\"]"
-        ))
-        .unwrap(),
+        interpret(&format!("ImageData[ToExpression[{boxes}], \"Byte\"]"))
+          .unwrap(),
         rows
       );
     }
