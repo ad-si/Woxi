@@ -124,9 +124,14 @@ pub fn dispatch_complex_and_special(
     "UnitBox" | "UnitTriangle" | "HeavisidePi" | "HeavisideLambda"
       if args.len() > 1 =>
     {
-      let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) = args
-        .iter()
-        .partition(|x| crate::functions::predicate_ast::is_numeric_q(x));
+      // Only UnitBox splits off a complex number; the others keep it in
+      // the call.
+      let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) =
+        args.iter().partition(|x| {
+          crate::functions::predicate_ast::is_numeric_q(x)
+            && (name == "UnitBox"
+              || crate::functions::math_ast::try_eval_to_f64(x).is_some())
+        });
       if numeric.is_empty() {
         return Some(Ok(unevaluated(name, args)));
       }
@@ -2230,6 +2235,10 @@ pub fn dispatch_complex_and_special(
         .collect();
       return Some(results.map(|r| Expr::List(r.into())));
     }
+    // An infinite or indeterminate value has no uncertainty to carry.
+    "Around" if args.len() == 2 && infinite_value(&args[0]) => {
+      return Some(Ok(args[0].clone()));
+    }
     "Around" if args.len() >= 2 => {
       let mut new_args = args.to_vec();
       // Around[x, Scaled[s]] → Around[x, x*s] when both numeric.
@@ -4245,13 +4254,18 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
       }
       let mut probe = vec![v.clone()];
       probe.extend(args[1..].iter().cloned());
-      match &option_number_form_box(name, &probe)? {
-        Expr::FunctionCall {
-          name: tag,
-          args: inner,
-        } if tag == "TagBox" && !inner.is_empty() => Some(inner[0].clone()),
-        _ => None,
+      if let Some(boxed) = option_number_form_box(name, &probe) {
+        return Some(strip_number_display_tag(boxed));
       }
+      // An entry that is no plain number (a complex number, a symbol, a
+      // sum, …) has its numbers set in the form, as on its own; a string
+      // is shown as it is.
+      if let Expr::String(_) = v
+        && parts_for(&Expr::Real(1.5)).is_some()
+      {
+        return Some(expr_to_box_form(v));
+      }
+      symbolic_number_display_box(name, &probe).map(strip_number_display_tag)
     };
     let inner_boxes = number_display_list_boxes(items, &elem_box)?;
     return Some(wrap_list_number_display_box(inner_boxes, name, &args[1..]));
@@ -4436,6 +4450,19 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       number_display_tag(name, &args[1..]),
     ],
   ))
+}
+
+/// The display boxes of a number-display form without the outer
+/// `TagBox[…, head]`, so they can sit inside a larger row or grid.
+fn strip_number_display_tag(boxed: Expr) -> Expr {
+  match boxed {
+    Expr::FunctionCall { ref name, ref args }
+      if name == "TagBox" && !args.is_empty() =>
+    {
+      args[0].clone()
+    }
+    other => other,
+  }
 }
 
 /// Per-element display boxes of a (possibly nested) list argument: a nested
@@ -8834,17 +8861,10 @@ fn tf_number_display_matrix(name: &str, args: &[Expr]) -> Option<Expr> {
   let cell_box = |value: &Expr| -> Option<Expr> {
     let mut cell_args = args.to_vec();
     cell_args[0] = value.clone();
-    let boxed = number_display_form_box(name, &cell_args)?;
-    if let Expr::FunctionCall {
-      name: tag,
-      args: inner,
-    } = &boxed
-      && tag == "TagBox"
-      && !inner.is_empty()
-    {
-      return Some(inner[0].clone());
-    }
-    Some(boxed)
+    // A complex or symbolic entry has its numbers set in the form.
+    let boxed = number_display_form_box(name, &cell_args)
+      .or_else(|| symbolic_number_display_box(name, &cell_args))?;
+    Some(strip_number_display_tag(boxed))
   };
   let grid_rows = rows
     .iter()
@@ -19403,9 +19423,13 @@ fn compute_circular_arc_through(
   // Only planar points, and at least two of them, describe an arc.
   let mut coords: Vec<Vec<Expr>> = Vec::with_capacity(points.len());
   for point in points {
+    // Points that are not coordinate lists are left alone.
     let Expr::List(c) = point else {
-      return indep();
+      return uneval();
     };
+    if c.is_empty() {
+      return uneval();
+    }
     if c.len() != 2 {
       return indep();
     }
@@ -20747,6 +20771,31 @@ fn compute_region_set_op(
     crate::emit_message(&format!(
       "{name}::{tag}: {name} called with {n} {plural}; 2 arguments are expected."
     ));
+    return echo();
+  }
+  // An operand that is neither a region nor a symbol is reported.
+  // (Only atoms and held expressions are surely no region.)
+  if let Some(bad) = args.iter().find(|a| {
+    matches!(
+      a,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    ) || matches!(a, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
+        | "HoldCompleteForm" | "Rational" | "Complex"))
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      bad,
+      " is not a correctly specified region.",
+    ));
+    return echo();
+  }
+  // A symbol may stand for any region.
+  if args.iter().any(|a| matches!(a, Expr::Identifier(_))) {
     return echo();
   }
   if args.len() == 1 {
@@ -22573,4 +22622,37 @@ fn region_flat_line_intersection(a: &Expr, b: &Expr) -> Option<Expr> {
   );
   // The crossings come in the order of the line's segments.
   Some(call1("Point", list))
+}
+
+/// An infinite or indeterminate quantity, possibly with a numeric factor
+/// (`-Infinity`).
+fn infinite_value(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(v) => {
+      matches!(v.as_str(), "ComplexInfinity" | "Indeterminate" | "Infinity")
+    }
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "DirectedInfinity" => args.len() == 1,
+      "Times" => {
+        args.iter().any(infinite_value)
+          && args.iter().all(|a| {
+            infinite_value(a)
+              || crate::functions::predicate_ast::is_numeric_q(a)
+          })
+      }
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Times,
+      left,
+      right,
+    } => {
+      (infinite_value(left) || infinite_value(right))
+        && [left, right].iter().all(|a| {
+          infinite_value(a) || crate::functions::predicate_ast::is_numeric_q(a)
+        })
+    }
+    Expr::UnaryOp { operand, .. } => infinite_value(operand),
+    _ => false,
+  }
 }
