@@ -1716,10 +1716,11 @@ pub fn logical_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let expr = evaluate_expr_to_expr(&args[0])?;
   if let Some(list) = unexpandable_list(&expr, true) {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "LogicalExpand::elist: List encountered during logical expansion of \
-       {}.",
-      crate::syntax::expr_to_string(list)
+       ",
+      list,
+      ".",
     ));
     return Ok(unevaluated("LogicalExpand", args));
   }
@@ -3927,12 +3928,10 @@ pub fn boolean_function_rules_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanFunction::bspec: {} is not a valid BooleanFunction specification.",
-      crate::syntax::format_expr(
-        &unevaluated("BooleanFunction", args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanFunction::bspec: ",
+      &unevaluated("BooleanFunction", args),
+      " is not a valid BooleanFunction specification.",
     ));
     Ok(unevaluated("BooleanFunction", args))
   };
@@ -4037,10 +4036,11 @@ pub fn boolean_minimize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [expr, cond] => (expr, "DNF".to_string(), Some(cond)),
     [expr, Expr::String(form), cond] => (expr, form.to_uppercase(), Some(cond)),
     [_, form, _] => {
-      crate::emit_message(&format!(
-        "BooleanMinimize::bform: {} is not a valid Boolean expression form \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BooleanMinimize::bform: ",
+        form,
+        " is not a valid Boolean expression form \
          specification.",
-        crate::syntax::expr_to_string(form)
       ));
       return Ok(unevaluated("BooleanMinimize", args));
     }
@@ -4401,10 +4401,11 @@ pub fn boolean_counting_function_ast(
   if let Some(width) = width
     && parse_counting_spec(&args[0], width).is_none()
   {
-    crate::emit_message(&format!(
-      "BooleanCountingFunction::bspec: {} is not a valid \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanCountingFunction::bspec: ",
+      &unevaluated("BooleanCountingFunction", args),
+      " is not a valid \
        BooleanCountingFunction specification.",
-      expr_to_output(&unevaluated("BooleanCountingFunction", args))
     ));
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
@@ -5103,11 +5104,17 @@ pub fn satisfiable_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .collect::<Vec<_>>()
             .into(),
         );
-        crate::emit_message(&format!(
-          "SatisfiableQ::boolv: {} is not Boolean valued at {}.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "SatisfiableQ::boolv: ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " is not Boolean valued at ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&shown),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return Ok(unevaluated());
       }
     }
@@ -5227,6 +5234,38 @@ pub fn satisfiability_instances_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("SatisfiabilityInstances", args);
+  // SatisfiabilityInstances[f]: f is a pure Boolean function, solved over
+  // as many variables as it takes.
+  if let [f] = args {
+    let arity = match f {
+      Expr::Function { body } => {
+        crate::evaluator::function_application::max_slot_index(body)
+      }
+      Expr::NamedFunction { params, .. } => params.len(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SatisfiabilityInstances::bfun: ",
+          f,
+          " is not a Boolean-valued pure function.",
+        ));
+        return Ok(unevaluated());
+      }
+    };
+    let vars: Vec<Expr> = (1..=arity)
+      .map(|k| Expr::Identifier(format!("SatisfiabilityInstances`v{k}")))
+      .collect();
+    let body = evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(f.clone()),
+      args: vars.clone(),
+    })?;
+    let result =
+      satisfiability_instances_ast(&[body, Expr::List(vars.into())])?;
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "SatisfiabilityInstances")
+    {
+      return Ok(unevaluated());
+    }
+    return Ok(result);
+  }
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated());
   }
@@ -5247,11 +5286,17 @@ pub fn satisfiability_instances_ast(
     )),
     Some(Err(assignment)) => {
       let shown = Expr::List(assignment.into_iter().map(bool_expr).collect());
-      crate::emit_message(&format!(
-        "SatisfiabilityInstances::boolv: {} is not Boolean valued at {}.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SatisfiabilityInstances::boolv: ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not Boolean valued at ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&shown),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       Ok(unevaluated())
     }
   }
@@ -5342,12 +5387,10 @@ fn boolean_terms_object(
     return None;
   };
   let bspec = || {
-    crate::emit_message(&format!(
-      "{head}::bspec: {} is not a valid {head} specification.",
-      crate::syntax::format_expr(
-        &unevaluated(head, args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::bspec: "),
+      &unevaluated(head, args),
+      &format!(" is not a valid {head} specification."),
     ));
     Ok(unevaluated(head, args))
   };
@@ -5397,12 +5440,10 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let unevaluated = || unevaluated("BooleanMinterms", args);
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanMinterms::bspec: {} is not a valid BooleanMinterms specification.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanMinterms::bspec: ",
+      &unevaluated(),
+      " is not a valid BooleanMinterms specification.",
     ));
   };
   let vars = match &args[1] {
@@ -5549,7 +5590,13 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .filter_map(|s| vars.iter().position(|v| key(v) == key(s)))
       .collect(),
-    Some(_) => return unevaluated(),
+    // A single variable; anything that is none of the function's variables
+    // selects nothing to test (`UnateQ[Xor[x, y], 0]` is True).
+    Some(single) => vars
+      .iter()
+      .position(|v| key(v) == key(single))
+      .into_iter()
+      .collect(),
   };
 
   // Direct truth table via ReplaceAll so opaque variables (like `x + y`,
@@ -5603,12 +5650,10 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return object;
   }
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanMaxterms::bspec: {} is not a valid BooleanMaxterms specification.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanMaxterms::bspec: ",
+      &unevaluated(),
+      " is not a valid BooleanMaxterms specification.",
     ));
   };
   let vars = match &args[1] {

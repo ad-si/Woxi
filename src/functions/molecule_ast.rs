@@ -1046,9 +1046,10 @@ pub fn connected_molecule_components_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let Some(graph) = graph_from_molecule_arg(&args[0]) else {
-    crate::emit_message(&format!(
-      "ConnectedMoleculeComponents::mol: Argument {} is not a valid molecule.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ConnectedMoleculeComponents::mol: Argument ",
+      &args[0],
+      " is not a valid molecule.",
     ));
     return Ok(unevaluated("ConnectedMoleculeComponents", args));
   };

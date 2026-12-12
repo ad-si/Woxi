@@ -1,5 +1,4 @@
 use super::*;
-use crate::syntax::ExprForm;
 
 /// Check if an expression is known to be non-negative without assumptions.
 /// Used for simplifications like Sqrt[x^2] → x (only valid when x >= 0).
@@ -1789,9 +1788,10 @@ pub fn surd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Surd[x, 0] → Surd::indet, Indeterminate (for any x, including symbolic).
   if is_literal_zero(degree) {
-    crate::emit_message(&format!(
-      "Surd::indet: Indeterminate expression Surd[{}, 0] encountered.",
-      expr_to_string(base)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Surd::indet: Indeterminate expression Surd[",
+      base,
+      ", 0] encountered.",
     ));
     return Ok(id_expr("Indeterminate"));
   }
@@ -2004,9 +2004,10 @@ pub fn numeric_real_sign(expr: &Expr) -> Option<NumericSign> {
   {
     return Some(NumericSign::Known(0));
   }
-  crate::emit_message(&format!(
-    "N::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating {}.",
-    crate::syntax::expr_to_output(expr)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "N::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating ",
+    expr,
+    ".",
   ));
   Some(NumericSign::Undecidable)
 }
@@ -3407,9 +3408,10 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Emit the IntegerExponent::ibase message for an invalid base `b`.
 fn emit_integer_exponent_ibase(b: &Expr) {
-  crate::emit_message(&format!(
-    "IntegerExponent::ibase: Base {} is not an integer greater than 1.",
-    crate::syntax::format_expr(b, ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "IntegerExponent::ibase: Base ",
+    b,
+    " is not an integer greater than 1.",
   ));
 }
 
@@ -3872,11 +3874,15 @@ pub fn chop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ if is_infinity(&args[1]) => f64::INFINITY,
       // Anything but a non-negative number (or Infinity) is no tolerance.
       _ => {
-        crate::emit_message(&format!(
-          "Chop::tolnn: Tolerance specification {} must be a non-negative \
-           number.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Chop::tolnn: Tolerance specification ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            " must be a non-negative number.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("Chop", args));
       }
     }

@@ -775,14 +775,18 @@ fn map_at_rebuilt(
     );
   };
   let psl = || {
-    crate::emit_message(&format!(
-      "{caller}::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-      crate::syntax::format_expr(pos_spec, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{caller}::psl: Position specification "
+      )),
+      crate::syntax::MessagePiece::Expr(pos_spec),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a machine-sized integer or a list of machine-sized integers."
+          .to_string(),
+      ),
+    ]));
   };
 
   // Association: integer-position MapAt transforms the value at that position.
@@ -826,11 +830,13 @@ fn map_at_rebuilt(
       return Ok(Expr::Association(new_pairs));
     }
     // Key not present: emit partw and leave unevaluated.
-    crate::emit_message(&format!(
-      "{caller}::partw: Part {} of {} does not exist.",
-      crate::syntax::format_expr(pos_spec, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{caller}::partw: Part ")),
+      crate::syntax::MessagePiece::Expr(pos_spec),
+      crate::syntax::MessagePiece::Text(" of ".to_string()),
+      crate::syntax::MessagePiece::Expr(list),
+      crate::syntax::MessagePiece::Text(" does not exist.".to_string()),
+    ]));
     return Ok(unevaluated());
   }
 

@@ -55,6 +55,7 @@ DateObject	name	CalendarType,DateFormat,DateGranularity,TimeSystem,TimeZone
 DatePlus	name	CalendarType,HolidayCalendar,Method
 DateString	name	TimeZone
 Decompose	name	Modulus
+DefaultValues	name	Sort
 DegreeGraphDistribution	name	DirectedEdges,SelfLoops
 DeleteSmallComponents	name	CornerNeighbors,Method
 Dendrogram	name	AlignmentPoint,AspectRatio,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BaselinePosition,BaseStyle,ClusterDissimilarityFunction,ColorOutput,ContentSelectable,CoordinatesToolOptions,DataDissimilarityMatrix,DisplayFunction,DistanceCombiner,DistanceFunction,Epilog,FeatureExtractor,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,ImageMargins,ImagePadding,ImageSize,ImageSizeRaw,LabelStyle,Method,PlotInteractivity,PlotLabel,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,PreserveImageOptions,Prolog,RotateLabel,Ticks,TicksStyle
@@ -76,6 +77,7 @@ DistributionFitTest	name	Method,SignificanceLevel
 DivideSides	name	Assumptions,GenerateConditions,TimeConstraint
 Divisors	name	GaussianIntegers
 DominantColors	name	ColorCoverage,DistanceFunction,Masking,Method,MinColorDistance
+DownValues	name	Sort
 Dt	name	Constants
 Eigensystem	name	Cubics,Method,Quartics,ZeroTest
 Eigenvalues	name	Cubics,Method,Quartics
@@ -100,6 +102,7 @@ FindShortestPath	name	Method,WorkingPrecision
 FindThreshold	name	Method
 FisherRatioTest	name	AlternativeHypothesis,Method,SignificanceLevel,VerifyTestAssumptions
 Fit	name	FitRegularization,NormFunction,WorkingPrecision
+FormatValues	name	Sort
 Fourier	name	FourierParameters
 FourierDCTMatrix	name	TargetStructure,WorkingPrecision
 FourierMatrix	name	FourierParameters,TargetStructure,WorkingPrecision
@@ -178,6 +181,7 @@ MatrixExp	name	Method,Parameter
 MatrixLog	name	Method
 MatrixRank	name	Method,Modulus,Tolerance,ZeroTest
 MaxDetect	name	CornerNeighbors,Padding
+Messages	name	Sort
 MidDate	name	CalendarType,DateFormat,DateGranularity,Method,TimeSystem,TimeZone
 MinDetect	name	CornerNeighbors,Padding
 MinimalPolynomial	name	Extension
@@ -189,6 +193,7 @@ MorphologicalGraph	name	AlignmentPoint,AnnotationRules,AspectRatio,Axes,AxesLabe
 MorphologicalPerimeter	name	CornerNeighbors,Padding
 NSolve	name	MaxRoots,Method,RandomSeeding,VerifySolutions,WorkingPrecision
 NSolveValues	name	MaxRoots,Method,RandomSeeding,VerifySolutions,WorkingPrecision
+NValues	name	Sort
 NameQ	name	ResolveContextAliases
 Nearest	name	DistanceFunction,Method,WorkingPrecision
 NearestTo	name	DistanceFunction,Method,WorkingPrecision
@@ -200,6 +205,7 @@ Numerator	name	Modulus,Trig
 NumeratorDenominator	name	Modulus,Trig
 NyquistPlot	rule	AlignmentPoint,AspectRatio,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BaselinePosition,BaseStyle,ColorFunction,ColorFunctionScaling,ColorOutput,ContentSelectable,CoordinatesToolOptions,DisplayFunction,Epilog,EvaluationMonitor,Exclusions,ExclusionsStyle,FeedbackSector,FeedbackSectorStyle,FeedbackType,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,ImageMargins,ImagePadding,ImageSize,ImageSizeRaw,LabelStyle,MaxRecursion,Mesh,MeshFunctions,MeshShading,MeshStyle,Method,NyquistGridLines,PerformanceGoal,PlotHighlighting,PlotInteractivity,PlotLabel,PlotLegends,PlotPoints,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,PlotStyle,PlotTheme,PreserveImageOptions,Prolog,RegionFunction,RotateLabel,SamplingPeriod,StabilityMargins,StabilityMarginsStyle,Ticks,TicksStyle,WorkingPrecision
 Orthogonalize	name	Method,Tolerance
+OwnValues	name	Sort
 PairedBarChart	rule	AlignmentPoint,AspectRatio,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BarOrigin,BarSpacing,BaselinePosition,BaseStyle,ChartBaseStyle,ChartElementFunction,ChartElements,ChartLabels,ChartLayout,ChartLegends,ChartStyle,ColorFunction,ColorFunctionScaling,ColorOutput,ContentSelectable,CoordinatesToolOptions,DisplayFunction,Epilog,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,ImageMargins,ImagePadding,ImageSize,ImageSizeRaw,Joined,LabelingFunction,LabelingSize,LabelStyle,LegendAppearance,Method,PerformanceGoal,PlotInteractivity,PlotLabel,PlotLabels,PlotLayout,PlotLegends,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,PlotStyle,PlotTheme,PreserveImageOptions,Prolog,RotateLabel,ScalingFunctions,TargetUnits,Ticks,TicksStyle
 PairedHistogram	rule	AlignmentPoint,AspectRatio,Axes,AxesLabel,AxesOrigin,AxesStyle,Background,BarOrigin,BarSpacing,BaselinePosition,BaseStyle,ChartBaseStyle,ChartElementFunction,ChartElements,ChartLabels,ChartLayout,ChartLegends,ChartStyle,ColorFunction,ColorFunctionScaling,ColorOutput,ContentSelectable,CoordinatesToolOptions,DisplayFunction,Epilog,FormatType,Frame,FrameLabel,FrameStyle,FrameTicks,FrameTicksStyle,GridLines,GridLinesStyle,ImageMargins,ImagePadding,ImageSize,ImageSizeRaw,LabelingFunction,LabelStyle,LegendAppearance,Method,PerformanceGoal,PlotInteractivity,PlotLabel,PlotLabels,PlotLayout,PlotLegends,PlotRange,PlotRangeClipping,PlotRangePadding,PlotRegion,PlotStyle,PlotTheme,PreserveImageOptions,Prolog,RotateLabel,ScalingFunctions,TargetUnits,Ticks,TicksStyle
 PauliMatrix	name	TargetStructure,WorkingPrecision
@@ -279,6 +285,7 @@ StringFreeQ	name	IgnoreCase,MetaCharacters
 StringMatchQ	name	IgnoreCase,SpellingCorrection
 StringPosition	name	IgnoreCase,MetaCharacters,Overlaps
 StringStartsQ	name	IgnoreCase,MetaCharacters
+SubValues	name	Sort
 TakeLargest	name	ExcludedForms
 TakeSmallest	name	ExcludedForms
 TautologyQ	name	Method
@@ -305,6 +312,7 @@ TreeExpression	name	Heads
 TreePosition	name	TreeTraversalOrder
 TreeSelect	name	TreeTraversalOrder
 UnitVector	name	WorkingPrecision
+UpValues	name	Sort
 UpperTriangularMatrix	name	TargetStructure
 UpperTriangularize	name	TargetStructure
 VandermondeMatrix	name	TargetStructure
