@@ -4615,11 +4615,13 @@ Neville theta values are 1–2 ULP off wolframscript on some points.
 
 `MathieuC[1, 2, 0.5]` is `0.26 + 1.17 I` in WL — the Mathieu functions are
 complex for a characteristic value in an unstable region (a complex
-characteristic exponent). Woxi returns a **real** value there. For a stable
-`(a, q)` with a non-integer exponent Woxi takes wolframscript's Floquet
-normalization (unit-norm Fourier coefficients) and agrees; for an integer
-exponent (the periodic `ce`/`se`) it keeps the `y(0) = 1` / `y'(0) = √a`
-scaling.
+characteristic exponent). Woxi returns a **real** value there (and leaves
+`MathieuS` unevaluated there for a negative `a`). For a stable `(a, q)` with a
+non-integer exponent Woxi takes wolframscript's Floquet normalization
+(unit-norm Fourier coefficients) and agrees. At a characteristic value (an
+integer exponent, the periodic `ce`/`se`) it takes the limit of that
+normalization from the stable side, which keeps the functions continuous in
+`q` along `a = a_r(q)`; this limit has not been checked against wolframscript.
 
 ### `SphericalHarmonicY` numericizes exact angles
 

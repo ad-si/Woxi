@@ -6,27 +6,44 @@
 //! y'(0) = √a` for the S family) and then scaled to wolframscript's
 //! normalization where the characteristic exponent ν is real and not an
 //! integer: the Floquet solution `Σ c_k e^{i(ν+2k)z}` with `Σ c_k² = 1` (see
-//! `wolfram_normalization`). For an integer ν (the periodic `ce`/`se`
-//! functions) or an unstable `(a, q)` the boundary-anchored scaling is kept,
-//! which differs from wolframscript's by an `(a, q)`-dependent factor.
+//! `wolfram_normalization`). The periodic `ce`/`se` functions (an integer
+//! ν, at a characteristic value) take the limit of that normalization. For
+//! an unstable `(a, q)` the boundary-anchored scaling is kept, which differs
+//! from wolframscript's by an `(a, q)`-dependent factor.
 
 #[allow(unused_imports)]
 use super::*;
 
+/// The machine value of a real numeric argument: a number, or an exact
+/// numeric expression such as `Pi/3` (the angles a `Table` over
+/// `{t, 0, 2 Pi, 2 Pi/30}` produces). Complex numbers are not real here,
+/// even with a zero imaginary part.
 fn try_real_f64(e: &Expr) -> Option<f64> {
   match e {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(r) => Some(*r),
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
+    _ if try_extract_complex_f64(e).is_some_and(|(_, im)| im != 0.0)
+      || is_complex_typed(e) =>
     {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        Some(*n as f64 / *d as f64)
-      } else {
-        None
-      }
+      None
     }
-    _ => None,
+    _ => try_eval_to_f64(e).filter(|v| v.is_finite()),
+  }
+}
+
+/// Whether `e` is a complex number (or a sum or product with `I`), as
+/// `I*0.` is: its imaginary part is zero, yet it is not a real number.
+fn is_complex_typed(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(name) => name == "I",
+    Expr::FunctionCall { name, args } => {
+      name == "Complex" || args.iter().any(is_complex_typed)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      is_complex_typed(left) || is_complex_typed(right)
+    }
+    Expr::UnaryOp { operand, .. } => is_complex_typed(operand),
+    _ => false,
   }
 }
 
@@ -185,26 +202,121 @@ fn pure_imaginary_f64(e: &Expr) -> Option<f64> {
     return None;
   }
   let (re, im) = try_extract_complex_f64(e)?;
-  (re == 0.0 && im != 0.0).then_some(im)
+  // `I*0.` is a complex zero: the imaginary-axis value at t = 0.
+  (re == 0.0 && (im != 0.0 || is_complex_typed(e))).then_some(im)
 }
 
-/// The factor taking the boundary-anchored solution (`y(0) = 1` for C,
-/// `y'(0) = √a` for S) to wolframscript's normalization for a stable,
-/// non-integer characteristic exponent ν: the Floquet solution
+/// The value at the origin (`MathieuC`) or slope there (`MathieuS`) of
+/// wolframscript's normalization for a stable characteristic exponent ν,
+/// that is the factor taking the solution with `y(0) = 1` (C) or
+/// `y'(0) = 1` (S) to it: the Floquet solution
 /// `Σ c_k e^{i(ν+2k)z}` with `c_0 > 0` and `Σ c_k² = 1`, so
 /// `MathieuC(0) = Σ c_k` and `MathieuS'(0) = Σ (ν + 2k) c_k`
 /// (`MathieuC[1.5, 0.5, 0.]` is `1.3027092577566124`). The coefficients come
 /// from the three-term recurrence `(a - (ν + 2k)²) c_k = q (c_{k-1} + c_{k+1})`
-/// by continued fractions outward from `c_0 = 1`. 1 where this does not
-/// apply (an integer or complex ν, q = 0).
-fn wolfram_normalization(a: f64, q: f64, odd: bool) -> f64 {
+/// by continued fractions outward from `c_0 = 1`. None where this does not
+/// apply (a complex ν, q = 0); see `mathieu_c_start` and `mathieu_s_slope`
+/// for the boundary-anchored scaling used there.
+///
+/// At a characteristic value (`a = a_r(q)` or `b_r(q)`) ν is the integer
+/// `r` and the Floquet solution is the periodic `ce_r`/`se_r`; the same
+/// coefficients then give the limit of the stable-side normalization, so
+/// the function stays continuous across the band edge. Such an `a` is
+/// recognized from the characteristic values themselves
+/// (`characteristic_order`); otherwise the computed exponent is used, and
+/// one within its integration error of an integer (a few `1e-7` at a
+/// moderate `q`, on either side of the edge, sometimes with a tiny
+/// imaginary part) is taken as that integer. The factor is cached per
+/// `(a, q, odd)`: computing ν integrates the ODE over many periods, which
+/// would otherwise dominate every evaluation.
+fn wolfram_normalization(a: f64, q: f64, odd: bool) -> Option<f64> {
   if q == 0.0 {
-    return 1.0;
+    return None;
   }
-  let (nu, im) = mathieu_characteristic_exponent(a, q);
-  if im != 0.0 || (nu - nu.round()).abs() < 1e-9 || !nu.is_finite() {
-    return 1.0;
+  thread_local! {
+    static CACHE: std::cell::RefCell<std::collections::HashMap<(u64, u64, bool), Option<f64>>> =
+      std::cell::RefCell::new(std::collections::HashMap::new());
   }
+  let key = (a.to_bits(), q.to_bits(), odd);
+  if let Some(f) = CACHE.with(|c| c.borrow().get(&key).copied()) {
+    return f;
+  }
+  let factor = wolfram_normalization_uncached(a, q, odd);
+  CACHE.with(|c| {
+    let mut c = c.borrow_mut();
+    if c.len() > 1024 {
+      c.clear();
+    }
+    c.insert(key, factor);
+  });
+  factor
+}
+
+/// How close (in real and imaginary part) a computed characteristic
+/// exponent must be to an integer to count as one (see
+/// `wolfram_normalization`).
+const MATHIEU_INTEGER_EXPONENT_TOL: f64 = 1e-5;
+
+/// The order `r` when `a` is the characteristic value `a_r(q)` or `b_r(q)`
+/// (to within rounding): the exponent is then exactly the integer `r`.
+/// The Hill-matrix eigenvalues are far more accurate than an exponent
+/// integrated over a period, which at a band edge is off by ~1e-5 for
+/// `q ≈ 15` and worse beyond (`ν = 0.47` for `b_1(80)` instead of 1), so a
+/// characteristic value is recognized from them. Both sequences increase
+/// with `r`, so the scan stops once they have passed `a`. For a large `q`
+/// the pairs `a_r`, `b_{r+1}` draw exponentially close (`b_1(40) - a_0(40)`
+/// is ~1e-9), so the closest value wins, and of two equally close ones the
+/// family of the function asked for (`b` for the odd `MathieuS`).
+fn characteristic_order(a: f64, q: f64, odd: bool) -> Option<usize> {
+  let tol = 1e-9 * a.abs().max(1.0);
+  // (distance, prefers the other family, order)
+  let mut best: Option<(f64, bool, usize)> = None;
+  let mut consider = |value: f64, sine: bool, r: usize| {
+    let d = (a - value).abs();
+    let candidate = (d, sine != odd, r);
+    if d <= tol && best.is_none_or(|b| (candidate.0, candidate.1) < (b.0, b.1))
+    {
+      best = Some(candidate);
+    }
+  };
+  for r in 0..=MAX_CHARACTERISTIC_ORDER_SCAN {
+    let cos_value = mathieu_characteristic(r, q, false);
+    let sin_value = (r >= 1).then(|| mathieu_characteristic(r, q, true));
+    consider(cos_value, false, r);
+    if let Some(v) = sin_value {
+      consider(v, true, r);
+    }
+    if cos_value > a + tol && sin_value.is_none_or(|v| v > a + tol) {
+      break;
+    }
+  }
+  best.map(|(_, _, r)| r)
+}
+
+/// How many orders `characteristic_order` scans: `a_r(q) ≈ r²` for a large
+/// `r`, so this covers `a` up to about 10^4 (and any `a` below `a_0(q)`
+/// ends the scan at once).
+const MAX_CHARACTERISTIC_ORDER_SCAN: usize = 100;
+
+fn wolfram_normalization_uncached(a: f64, q: f64, odd: bool) -> Option<f64> {
+  let nu = if let Some(r) = characteristic_order(a, q, odd) {
+    r as f64
+  } else {
+    let (nu, im) = mathieu_characteristic_exponent(a, q);
+    if !nu.is_finite() {
+      return None;
+    }
+    let r = nu.round();
+    if (nu - r).abs() < MATHIEU_INTEGER_EXPONENT_TOL
+      && im.abs() < MATHIEU_INTEGER_EXPONENT_TOL
+    {
+      r
+    } else if im != 0.0 {
+      return None;
+    } else {
+      nu
+    }
+  };
   const K: i32 = 40;
   // Ratios c_k / c_{k-1} (upward) and c_{-k} / c_{-k+1} (downward).
   let ratios = |sign: f64| -> Vec<f64> {
@@ -231,20 +343,27 @@ fn wolfram_normalization(a: f64, q: f64, odd: bool) -> f64 {
   }
   let norm = sum_sq.sqrt();
   if !norm.is_finite() || norm == 0.0 {
-    return 1.0;
+    return None;
   }
-  if odd {
-    if a <= 0.0 {
-      return 1.0;
-    }
-    sum_weighted / norm / a.sqrt()
-  } else {
-    sum / norm
-  }
+  Some(if odd { sum_weighted } else { sum } / norm)
 }
 
-/// MathieuS[a, q, z] — odd Mathieu function, normalized to match
-/// `sin(√a · z)` at q = 0 (BC `y(0) = 0`, `y'(0) = √a`).
+/// `MathieuC(0)`: wolframscript's normalization where it applies, else the
+/// `q → 0` limit's `cos(√a z)` value 1.
+fn mathieu_c_start(a: f64, q: f64) -> f64 {
+  wolfram_normalization(a, q, false).unwrap_or(1.0)
+}
+
+/// `MathieuS'(0)`: wolframscript's normalization where it applies, else the
+/// `q → 0` limit's `sin(√a z)` slope `√a`. That fallback is real only for
+/// `a ≥ 0`; a negative `a` is fine wherever the Floquet normalization
+/// applies (the characteristic value `b_1(q)` is negative for `q ≳ 1.6`).
+fn mathieu_s_slope(a: f64, q: f64) -> Option<f64> {
+  wolfram_normalization(a, q, true).or_else(|| (a >= 0.0).then(|| a.sqrt()))
+}
+
+/// MathieuS[a, q, z] — odd Mathieu function: `y(0) = 0` and the slope
+/// `y'(0)` of `mathieu_s_slope` (`sin(√a · z)` at q = 0).
 pub fn mathieu_s_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("MathieuS", args));
@@ -253,14 +372,18 @@ pub fn mathieu_s_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     try_real_f64(&args[0]),
     try_real_f64(&args[1]),
     pure_imaginary_f64(&args[2]),
-  ) && a >= 0.0
+  ) && let Some(slope) = mathieu_s_slope(a, q)
   {
-    // y(i·t) = Y(t) with Y(0) = 0 and Y'(0) = i·√a, so Y = i·(real solution).
-    let (y, _) = integrate_mathieu_imaginary(a, q, t, 0.0, a.sqrt());
-    return Ok(build_complex_float_expr(
-      0.0,
-      y * wolfram_normalization(a, q, true),
-    ));
+    // y(i·t) = Y(t) with Y(0) = 0 and Y'(0) = i·slope, so
+    // Y = i·(real solution).
+    let (y, _) = integrate_mathieu_imaginary(a, q, t, 0.0, slope);
+    // The odd function vanishes at the origin: a machine zero (at `I*0.`),
+    // not the exact 0 a zero imaginary part would otherwise collapse to.
+    return Ok(if y == 0.0 {
+      Expr::Real(0.0)
+    } else {
+      build_complex_float_expr(0.0, y)
+    });
   }
   let (Some(a), Some(q), Some(z)) = (
     try_real_f64(&args[0]),
@@ -269,12 +392,11 @@ pub fn mathieu_s_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ) else {
     return Ok(unevaluated("MathieuS", args));
   };
-  if a < 0.0 {
+  let Some(slope) = mathieu_s_slope(a, q) else {
     return Ok(unevaluated("MathieuS", args));
-  }
-  let yp0 = a.sqrt();
-  let (y, _) = integrate_mathieu(a, q, z, 0.0, yp0);
-  Ok(Expr::Real(y * wolfram_normalization(a, q, true)))
+  };
+  let (y, _) = integrate_mathieu(a, q, z, 0.0, slope);
+  Ok(Expr::Real(y))
 }
 
 /// MathieuSPrime[a, q, z] — derivative of MathieuS w.r.t. z.
@@ -289,16 +411,15 @@ pub fn mathieu_s_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ) else {
     return Ok(unevaluated("MathieuSPrime", args));
   };
-  if a < 0.0 {
+  let Some(slope) = mathieu_s_slope(a, q) else {
     return Ok(unevaluated("MathieuSPrime", args));
-  }
-  let yp0 = a.sqrt();
-  let (_, yp) = integrate_mathieu(a, q, z, 0.0, yp0);
-  Ok(Expr::Real(yp * wolfram_normalization(a, q, true)))
+  };
+  let (_, yp) = integrate_mathieu(a, q, z, 0.0, slope);
+  Ok(Expr::Real(yp))
 }
 
-/// MathieuC[a, q, z] — even Mathieu function, normalized to match
-/// `cos(√a · z)` at q = 0 (BC `y(0) = 1`, `y'(0) = 0`).
+/// MathieuC[a, q, z] — even Mathieu function: `y'(0) = 0` and the value
+/// `y(0)` of `mathieu_c_start` (`cos(√a · z)` at q = 0).
 pub fn mathieu_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("MathieuC", args));
@@ -309,7 +430,7 @@ pub fn mathieu_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     pure_imaginary_f64(&args[2]),
   ) {
     let (y, _) = integrate_mathieu_imaginary(a, q, t, 1.0, 0.0);
-    return Ok(Expr::Real(y * wolfram_normalization(a, q, false)));
+    return Ok(Expr::Real(y * mathieu_c_start(a, q)));
   }
   let (Some(a), Some(q), Some(z)) = (
     try_real_f64(&args[0]),
@@ -321,7 +442,7 @@ pub fn mathieu_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Unlike MathieuS, the y(0) = 1, y'(0) = 0 boundary condition is real for
   // any real `a` (it never involves `√a`), so negative `a` is fine here.
   let (y, _) = integrate_mathieu(a, q, z, 1.0, 0.0);
-  Ok(Expr::Real(y * wolfram_normalization(a, q, false)))
+  Ok(Expr::Real(y * mathieu_c_start(a, q)))
 }
 
 /// MathieuCPrime[a, q, z] — derivative of MathieuC w.r.t. z.
@@ -338,7 +459,7 @@ pub fn mathieu_c_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // Same real boundary condition as MathieuC, so negative `a` is fine here.
   let (_, yp) = integrate_mathieu(a, q, z, 1.0, 0.0);
-  Ok(Expr::Real(yp * wolfram_normalization(a, q, false)))
+  Ok(Expr::Real(yp * mathieu_c_start(a, q)))
 }
 
 /// Number of eigenvalues below `x` of the symmetric tridiagonal matrix with
@@ -535,7 +656,18 @@ pub fn mathieu_characteristic_exponent(a: f64, q: f64) -> (f64, f64) {
   let half_trace = mathieu_half_trace(a, q);
   if half_trace.abs() <= 1.0 {
     let theta = half_trace.acos() / pi;
-    let gap = theta.min(1.0 - theta).max(1e-3);
+    // The rotation number only has to tell the candidates 2m ± θ apart,
+    // which are 2θ (or 2 − 2θ) apart. At a band edge (θ within the
+    // integer-exponent tolerance of 0 or 1) the close pair coincides as far
+    // as anything downstream can tell, and the others are ~2 away, so a few
+    // periods do: integrating hundreds there made every Mathieu function at
+    // a characteristic value cost millions of RK4 steps.
+    let raw_gap = theta.min(1.0 - theta);
+    let gap = if raw_gap < MATHIEU_INTEGER_EXPONENT_TOL {
+      1.0
+    } else {
+      raw_gap.max(1e-3)
+    };
     let periods = ((4.0 / gap).ceil() as usize).clamp(8, 400);
     let estimate = mathieu_rotation_number(a, q, periods);
     // Candidates 2m ± θ around the estimate.

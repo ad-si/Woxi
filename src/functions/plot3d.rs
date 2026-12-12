@@ -23415,7 +23415,7 @@ fn resample_tensor_grid(points: &[(f64, f64, f64)]) -> Option<Vec<Vec<f64>>> {
 /// their x/y extent (`grid[i][j]`, `i` along x): the surface linearly
 /// interpolated over the Delaunay triangulation of their positions, `NaN`
 /// outside its convex hull. `None` when the points span no area.
-fn resample_scattered(
+pub(crate) fn resample_scattered(
   points: &[(f64, f64, f64)],
   n: usize,
 ) -> Option<Vec<Vec<f64>>> {

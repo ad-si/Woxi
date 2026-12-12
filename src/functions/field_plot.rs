@@ -4,7 +4,8 @@ use super::*;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::graphics::{Color as GfxColor, parse_color};
 use crate::functions::math_ast::{
-  build_complex_float_expr, try_eval_to_f64, try_extract_complex_f64,
+  build_complex_float_expr, try_eval_to_f64, try_eval_to_f64_lenient,
+  try_extract_complex_f64,
 };
 use crate::functions::plot::{
   DEFAULT_WIDTH, RESOLUTION_SCALE, evaluate_at_xy, parse_image_size,
@@ -1244,6 +1245,17 @@ impl DensityContourOptions {
     if self.contour_styles.is_empty() {
       return vec![self.contour_stroke(); levels.len()];
     }
+    self
+      .level_style_indices(levels)
+      .into_iter()
+      .map(|index| self.contour_stroke_for(self.style_for_contour(index)))
+      .collect()
+  }
+
+  /// The position in a cyclic `ContourStyle` list of each level's style:
+  /// a level's rank among explicitly given `Contours -> {…}` (sorted), else
+  /// its rank among the levels drawn.
+  fn level_style_indices(&self, levels: &[f64]) -> Vec<usize> {
     let spec_levels: Option<Vec<f64>> = match &self.contours {
       ContourSpec::Levels(ls) => {
         let mut ls = ls.clone();
@@ -1259,11 +1271,10 @@ impl DensityContourOptions {
       .iter()
       .enumerate()
       .map(|(i, level)| {
-        let index = spec_levels
+        spec_levels
           .as_ref()
           .and_then(|ls| ls.iter().position(|v| v == level))
-          .unwrap_or(i);
-        self.contour_stroke_for(self.style_for_contour(index))
+          .unwrap_or(i)
       })
       .collect()
   }
@@ -4179,7 +4190,7 @@ fn contour_structure_items(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   opts: &DensityContourOptions,
-  style: Vec<Expr>,
+  style: &[Expr],
   mesh: Vec<Expr>,
 ) -> Vec<Expr> {
   let mut structure_items: Vec<Expr> = Vec::new();
@@ -4204,7 +4215,18 @@ fn contour_structure_items(
   // Mesh lines next, in their own list so their gray does not leak onto
   // the contours drawn after them.
   structure_items.extend(mesh);
-  structure_items.extend(style);
+  // A list of several `ContourStyle`s cycles over the levels, as in the
+  // rendering: the lines then form one group per style, headed by it and
+  // holding the lines of every level that style falls to (a flat list
+  // would draw every line in the last one). A single style heads all the
+  // lines.
+  let per_level = style.len() > 1;
+  let mut style_groups: Vec<Vec<Expr>> =
+    style.iter().map(|s| vec![s.clone()]).collect();
+  let level_styles = opts.level_style_indices(levels);
+  if !per_level {
+    structure_items.extend(style.iter().cloned());
+  }
   let cols = grid.len();
   let rows = grid.first().map_or(0, Vec::len);
   if cols < 2 || rows < 2 {
@@ -4215,19 +4237,35 @@ fn contour_structure_items(
   // Endpoint snapping must stay proportional to each axis's range (the
   // pixel callers use 16.0 on a ~400px canvas).
   let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
-  for &level in levels {
+  for (&level, &style_index) in levels.iter().zip(&level_styles) {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
     let segments =
       marching_squares_segments(grid, level, x_min, y_max, step_x, -step_y);
-    for chain in chain_segments_scaled(&segments, key_scale) {
-      let points: Vec<Expr> = chain
-        .iter()
-        .map(|(x, y)| Expr::List(vec![Expr::Real(*x), Expr::Real(*y)].into()))
-        .collect();
-      structure_items.push(call1("Line", Expr::List(points.into())));
+    let lines =
+      chain_segments_scaled(&segments, key_scale)
+        .into_iter()
+        .map(|chain| {
+          let points: Vec<Expr> = chain
+            .iter()
+            .map(|(x, y)| {
+              Expr::List(vec![Expr::Real(*x), Expr::Real(*y)].into())
+            })
+            .collect();
+          call1("Line", Expr::List(points.into()))
+        });
+    if per_level {
+      style_groups[style_index % style.len()].extend(lines);
+    } else {
+      structure_items.extend(lines);
     }
   }
+  structure_items.extend(
+    style_groups
+      .into_iter()
+      .filter(|group| per_level && group.len() > 1)
+      .map(|group| Expr::List(group.into())),
+  );
   // The level labels travel with the plot, so a `Show` that layers
   // other graphics over it keeps them.
   if opts.contour_labels {
@@ -5331,7 +5369,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     &opts,
-    contour_style_directives(args, 3),
+    &contour_style_directives(args, 3),
     mesh_items.into_iter().collect(),
   );
   // `ContourPlot` lists its `GraphicsComplex` with an empty group after it:
@@ -9585,7 +9623,7 @@ fn is_triples_data(rows: &[Expr]) -> bool {
     {
       return items.iter().all(|item| {
         let v = evaluate_expr_to_expr(item).unwrap_or(item.clone());
-        try_eval_to_f64(&v).is_some()
+        try_eval_to_f64_lenient(&v).is_some()
       });
     }
     false
@@ -9596,7 +9634,7 @@ fn is_triples_data(rows: &[Expr]) -> bool {
           .iter()
           .filter_map(|item| {
             let v = evaluate_expr_to_expr(item).unwrap_or(item.clone());
-            try_eval_to_f64(&v)
+            try_eval_to_f64_lenient(&v)
           })
           .collect::<Vec<_>>()
       } else {
@@ -9607,12 +9645,12 @@ fn is_triples_data(rows: &[Expr]) -> bool {
         let mut ys = std::collections::HashSet::new();
         for r in rows {
           if let Expr::List(items) = r {
-            if let Some(x) = try_eval_to_f64(
+            if let Some(x) = try_eval_to_f64_lenient(
               &evaluate_expr_to_expr(&items[0]).unwrap_or(items[0].clone()),
             ) {
               xs.insert(x.to_bits());
             }
-            if let Some(y) = try_eval_to_f64(
+            if let Some(y) = try_eval_to_f64_lenient(
               &evaluate_expr_to_expr(&items[1]).unwrap_or(items[1].clone()),
             ) {
               ys.insert(y.to_bits());
@@ -9649,7 +9687,7 @@ fn parse_matrix_to_grid(
         .iter()
         .map(|item| {
           let v = evaluate_expr_to_expr(item).unwrap_or(item.clone());
-          try_eval_to_f64(&v).unwrap_or(f64::NAN)
+          try_eval_to_f64_lenient(&v).unwrap_or(f64::NAN)
         })
         .collect();
       for &v in &vals {
@@ -9694,7 +9732,6 @@ fn parse_matrix_to_grid(
   )
 }
 
-/// Parse {x,y,z} triples into a grid using inverse distance weighting
 /// The `grid[col][row]` of values (row 0 at the bottom) that `{x, y, z}`
 /// samples form when they cover every node of an evenly spaced grid of at
 /// least 2 × 2 nodes exactly once; None for scattered data.
@@ -9732,7 +9769,9 @@ fn regular_triples_grid(points: &[(f64, f64, f64)]) -> Option<Vec<Vec<f64>>> {
   Some(grid)
 }
 
-/// The finite `{x, y, z}` samples of triples data.
+/// The finite `{x, y, z}` samples of triples data. Like the other list
+/// data readers here it takes a machine complex number with a zero
+/// imaginary part (`I*(2. I)` is `-2. + 0. I`) as the real number it is.
 fn parse_triple_points(rows: &[Expr]) -> Vec<(f64, f64, f64)> {
   let mut points: Vec<(f64, f64, f64)> = Vec::new();
 
@@ -9740,13 +9779,13 @@ fn parse_triple_points(rows: &[Expr]) -> Vec<(f64, f64, f64)> {
     if let Expr::List(items) = row
       && items.len() == 3
     {
-      let x = try_eval_to_f64(
+      let x = try_eval_to_f64_lenient(
         &evaluate_expr_to_expr(&items[0]).unwrap_or(items[0].clone()),
       );
-      let y = try_eval_to_f64(
+      let y = try_eval_to_f64_lenient(
         &evaluate_expr_to_expr(&items[1]).unwrap_or(items[1].clone()),
       );
-      let z = try_eval_to_f64(
+      let z = try_eval_to_f64_lenient(
         &evaluate_expr_to_expr(&items[2]).unwrap_or(items[2].clone()),
       );
       if let (Some(x), Some(y), Some(z)) = (x, y, z)
@@ -9762,6 +9801,7 @@ fn parse_triple_points(rows: &[Expr]) -> Vec<(f64, f64, f64)> {
   points
 }
 
+/// Parse `{x, y, z}` triples into a value grid (`grid[col][row]`).
 fn parse_triples_to_grid(
   rows: &[Expr],
   _func_name: &str,
@@ -9798,6 +9838,21 @@ fn parse_triples_to_grid(
     let (n_cols, n_rows) = (grid.len(), grid[0].len());
     return (
       grid, x_min, x_max, y_min, y_max, z_min, z_max, n_rows, n_cols,
+    );
+  }
+
+  // Scattered samples are interpolated linearly over their Delaunay
+  // triangulation, as Wolfram does, and nothing is drawn outside its
+  // convex hull: samples filling an ellipse give contours inside the
+  // ellipse only, rather than ones spread over the bounding rectangle by
+  // distance weighting. Collinear samples, which span no triangle, fall
+  // back to the weighting below.
+  if !nearest
+    && let Some(grid) =
+      crate::functions::plot3d::resample_scattered(&points, FIELD_GRID)
+  {
+    return (
+      grid, x_min, x_max, y_min, y_max, z_min, z_max, FIELD_GRID, FIELD_GRID,
     );
   }
 
@@ -10448,7 +10503,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     &opts,
-    contour_style_directives(args, 1),
+    &contour_style_directives(args, 1),
     Vec::new(),
   );
   let structure = field_plot_structure(

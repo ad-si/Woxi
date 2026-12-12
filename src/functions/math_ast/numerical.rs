@@ -131,7 +131,25 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // The logarithm is taken at the value's own (20-digit)
+            // precision and rounded once: the machine log10 of the value
+            // already rounded to a machine number is off in the last digit
+            // (and differs between libm versions), e.g. for 1/3, whose
+            // accuracy is Log10[3] = 0.47712125471966244.
+            let log =
+              crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+                name: "Log10".to_string(),
+                args: vec![Expr::FunctionCall {
+                  name: "Abs".to_string(),
+                  args: vec![e.clone()].into(),
+                }]
+                .into(),
+              })
+              .ok()
+              .and_then(|l| try_eval_to_f64(&l))
+              .filter(|l| l.is_finite())
+              .unwrap_or_else(|| v.abs().log10());
+            Expr::BigFloat("0".to_string(), -log)
           }
           _ => e,
         }

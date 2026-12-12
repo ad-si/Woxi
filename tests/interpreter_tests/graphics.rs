@@ -43495,6 +43495,68 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // Scattered triples are interpolated linearly over their Delaunay
+    // triangulation, with nothing outside its convex hull: samples on a
+    // disk give contours inside the disk only (inverse-distance weighting
+    // spread them over the whole bounding square), and a linear function
+    // gets straight contours.
+    #[test]
+    fn list_contour_plot_scattered_triples_stay_in_the_hull() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "pts = Flatten[Table[{r Cos[t], r Sin[t], r Cos[t] + 2 r Sin[t]}, \
+           {r, 0.1, 1, 0.1}, {t, 0, 2 Pi - 0.1, 2 Pi/24}], 1]; \
+           lines = Cases[Normal[ListContourPlot[pts, Contours -> 5]], \
+           Line[q_] :> q, Infinity]; \
+           {Length[lines] > 0, Max[Norm /@ Flatten[lines, 1]] <= 1.0001, \
+           Max[(Max[#] - Min[#]) & /@ \
+           Map[#[[1]] + 2 #[[2]] &, lines, {2}]] < 0.05}"
+        )
+        .unwrap(),
+        "{True, True, True}"
+      );
+    }
+
+    // A list of several `ContourStyle`s cycles over the levels in the
+    // symbolic plot too, so a `Show` of it draws each level in its own
+    // style instead of every line in the last directive.
+    #[test]
+    fn list_contour_plot_contour_styles_survive_show() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "p = ListContourPlot[Flatten[Table[{x, y, x}, {x, 0, 1, 0.25}, \
+           {y, 0, 1, 0.25}], 1], Contours -> {0.3, 0.6}, \
+           ContourShading -> None, ContourStyle -> {Blue, Red}]; \
+           s = ExportString[Show[p], \"SVG\"]; \
+           {StringContainsQ[s, \"rgb(0,0,255)\"], \
+           StringContainsQ[s, \"rgb(255,0,0)\"], \
+           Cases[p, {c_RGBColor, __Line} :> c, Infinity]}"
+        )
+        .unwrap(),
+        "{True, True, {RGBColor[0, 0, 1], RGBColor[1, 0, 0]}}"
+      );
+    }
+
+    // A machine complex value with a zero imaginary part (`I (2. I)` is
+    // `-2. + 0. I`) is the real number it equals, as in Wolfram's plots.
+    #[test]
+    fn list_contour_plot_complex_values_with_zero_imaginary_part() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "data = Flatten[Table[{x, y, I ((x + y) I)}, {x, 0, 1, 0.25}, \
+           {y, 0, 1, 0.25}], 1]; \
+           {Head[data[[2, 3]]], \
+           Length[Cases[Normal[ListContourPlot[data, Contours -> {-1}]], \
+           _Line, Infinity]]}"
+        )
+        .unwrap(),
+        "{Complex, 1}"
+      );
+    }
+
     // `RegionFunction -> f` leaves blank every part of the plane where
     // `f[x, y, z]` is not `True`: the bands of {x, y, x + y} triples cut
     // at x < 2 stop at x = 2.
