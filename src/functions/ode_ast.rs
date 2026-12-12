@@ -18144,6 +18144,16 @@ pub(crate) fn is_exact_number(e: &Expr) -> bool {
   }
 }
 
+/// The `"DerivativeOrder"` property: `0` for the function itself,
+/// `Derivative[k]` for its k-th derivative.
+fn derivative_order_property(derivative_order: usize) -> Expr {
+  if derivative_order == 0 {
+    Expr::Integer(0)
+  } else {
+    call("Derivative", vec![Expr::Integer(derivative_order as i128)])
+  }
+}
+
 /// Answer an `InterpolatingFunction[…]["property"]` query from the stored
 /// `{x, y}` grid data. Returns `None` for unrecognized properties so the call
 /// stays unevaluated.
@@ -18187,11 +18197,7 @@ fn interpolating_function_property(
     "InterpolationOrder" => Some(list1(vec![Expr::Integer(order as i128)])),
     // wolframscript reports a differentiated interpolating function's order
     // as the Derivative operator itself, and a plain one's as 0.
-    "DerivativeOrder" => Some(if derivative_order == 0 {
-      Expr::Integer(0)
-    } else {
-      call("Derivative", vec![Expr::Integer(derivative_order as i128)])
-    }),
+    "DerivativeOrder" => Some(derivative_order_property(derivative_order)),
     _ => None,
   }
 }
@@ -18306,12 +18312,37 @@ pub(crate) fn kernel_grid_interpolating_function(
     }
     other => strip(other, n)?,
   };
-  Some(vec![
+  let mut native = vec![
     domain.clone(),
     values,
     Expr::List(orders.into()),
     Expr::List(grids.clone()),
-  ])
+  ];
+  let derivative = kernel_derivative_orders(info, n)?;
+  if derivative.iter().any(|&k| k != 0) {
+    native.push(Expr::List(
+      derivative.into_iter().map(Expr::Integer).collect(),
+    ));
+  }
+  Some(native)
+}
+
+/// The partial derivative orders a kernel-layout `InterpolatingFunction`
+/// stands for, from the sixth entry of its header: `0` for the function
+/// itself, `{k1, …, kn}` for `Derivative[k1, …, kn]` of it (as a stored
+/// `NDSolve` solution holds `y'` next to `y`). `None` for anything else.
+fn kernel_derivative_orders(info: &[Expr], dims: usize) -> Option<Vec<i128>> {
+  match info.get(5) {
+    None | Some(Expr::Integer(0)) => Some(vec![0; dims]),
+    Some(Expr::List(orders)) if orders.len() == dims => orders
+      .iter()
+      .map(|o| match o {
+        Expr::Integer(k) if *k >= 0 => Some(*k),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
+  }
 }
 
 /// A kernel-layout spline `InterpolatingFunction` (`Method -> "Spline"`,
@@ -18339,12 +18370,26 @@ fn kernel_spline_interpolating_function(
 pub(crate) fn kernel_interpolating_function_to_native(
   func_args: &[Expr],
 ) -> Option<Vec<Expr>> {
-  if let Some(native) = kernel_spline_interpolating_function(func_args) {
-    return Some(native);
+  let Expr::List(info) = &func_args.get(1)? else {
+    return None;
+  };
+  let [derivative] = kernel_derivative_orders(info, 1)?[..] else {
+    return None;
+  };
+  let mut native =
+    if let Some(native) = kernel_spline_interpolating_function(func_args) {
+      native
+    } else {
+      let mut pairs = kernel_interpolating_function_to_pairs(func_args)?;
+      let order = pairs.pop()?;
+      vec![func_args[0].clone(), Expr::List(pairs.into()), order]
+    };
+  // The derivative order follows the interpolation order, as
+  // `Derivative[k][f]` of a native function leaves it.
+  if derivative != 0 {
+    native.push(Expr::Integer(derivative));
   }
-  let mut pairs = kernel_interpolating_function_to_pairs(func_args)?;
-  let order = pairs.pop()?;
-  Some(vec![func_args[0].clone(), Expr::List(pairs.into()), order])
+  Some(native)
 }
 
 /// A kernel InterpolatingFunction fitted to complex data stores every value
@@ -18639,18 +18684,9 @@ pub fn evaluate_interpolating_function(
     return evaluate_interpolating_function(&native, call_args);
   }
   if func_args.len() == 5
-    && let Some(native) = kernel_spline_interpolating_function(func_args)
+    && let Some(native) = kernel_interpolating_function_to_native(func_args)
   {
     return evaluate_interpolating_function(&native, call_args);
-  }
-  if func_args.len() == 5
-    && let Some(mut pairs) = kernel_interpolating_function_to_pairs(func_args)
-  {
-    let order = pairs.pop().unwrap_or(Expr::Integer(3));
-    return evaluate_interpolating_function(
-      &[func_args[0].clone(), Expr::List(pairs.into()), order],
-      call_args,
-    );
   }
 
   if !(2..=4).contains(&func_args.len()) || call_args.len() != 1 {
@@ -18872,6 +18908,9 @@ fn evaluate_interpolating_function_values(
   {
     use crate::functions::hermite_interpolation as hermite;
     if let Expr::String(prop) = &call_args[0] {
+      if prop == "DerivativeOrder" {
+        return Ok(derivative_order_property(derivative_order));
+      }
       if let Some(result) = hermite::property(&rows, order, prop) {
         return Ok(result);
       }

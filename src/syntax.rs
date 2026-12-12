@@ -4345,6 +4345,18 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           if let Some(base) = factors.pop() {
             factors.push(apply_part_index_suffix(base, inners[i].clone()));
           }
+        } else if inners[i].as_rule() == Rule::DerivativePrime {
+          // A derivative of a part: `2 s[[2]]'[x]` ->
+          // Times[2, Derivative[1][s[[2]]][x]]
+          if let Some(base) = factors.pop() {
+            factors.push(Expr::CurriedCall {
+              func: Box::new(call(
+                "Derivative",
+                vec![Expr::Integer(inners[i].as_str().len() as i128)],
+              )),
+              args: vec![base],
+            });
+          }
         } else if inners[i].as_rule() == Rule::BracketArgs {
           // A call on a part: `2 s[[2]][x]` -> Times[2, s[[2]][x]]
           if let Some(base) = factors.pop() {
