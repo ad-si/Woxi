@@ -1123,6 +1123,39 @@ mod compile {
     );
   }
 
+  // Notebooks saved by older Mathematica versions hold a six-part
+  // `CompiledFunction[specs, …, bytecode, Function[…], Evaluate]` instead
+  // of today's eight parts. Calling it must run the embedded function
+  // without an argument-count message.
+  #[test]
+  fn six_part_serialized_compiled_function() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "cnt = CompiledFunction[{{Blank[Real], 1}, {Blank[Real], 1}}, \
+       {{3, 1, 0}, {3, 1, 1}, {2, 0, 0}}, {1, 0, 0, 0, 2}, {{1, 5}}, \
+       Function[{v, w}, Count[v, 1.] + Length[w]], Evaluate]; \
+       cnt[{1., 2., 1.}, {3., 4.}]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "4");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+  }
+
+  // Woxi's own `CompiledFunction[specs, body]` re-evaluates when a stored
+  // compiled function is called, and must not be reported as a call with
+  // the wrong number of arguments either.
+  #[test]
+  fn stored_compiled_function_keeps_working() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "sq = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}]; \
+       sq[{1., 2.}]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{1., 4.}");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+  }
+
   #[test]
   fn compile_with_typed_specs() {
     clear_state();
