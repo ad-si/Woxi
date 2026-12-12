@@ -1271,12 +1271,13 @@ mod layout_display {
   /// Regression: a graphic wider than the column a fixed `ItemSize` sets
   /// was drawn at its full size, hanging past both sides of the column and
   /// cropped by the grid (a plot legend lost its end tick labels). The front
-  /// end shrinks the graphic to the column's width, keeping its shape.
+  /// end shrinks an automatically sized graphic to the column's width,
+  /// keeping its shape.
   #[test]
   fn grid_item_size_shrinks_a_wider_graphic_to_fit() {
     let svg = svg_of(
-      "Grid[{{Graphics[Disk[], ImageSize -> 300]}, \
-       {Graphics[Rectangle[{0, 0}, {4, 1}], ImageSize -> 400]}, \
+      "Grid[{{Graphics[Disk[]]}, \
+       {Graphics[Rectangle[{0, 0}, {4, 1}]]}, \
        {Graphics[Circle[], ImageSize -> 50]}}, ItemSize -> {{10, 3}, Automatic}]",
     );
     let attr = |tag: &str, name: &str| -> f64 {
@@ -1317,6 +1318,71 @@ mod layout_display {
     assert!((h2 / w2 - natural_ratio(tags[2])).abs() < 0.01, "{cells:?}");
     // A graphic narrower than the column keeps its own size.
     assert!((cells[2].1 - 50.0).abs() < 0.5, "{cells:?}");
+  }
+
+  /// Regression: a graphic with its own width (`ImageSize -> Medium`, a
+  /// number or `{w}`) in a narrower fixed `ItemSize` column was shrunk to
+  /// the column. The front end keeps its size and widens the column, so a
+  /// `Medium` plot beside a side panel stays 360 points wide.
+  #[test]
+  fn grid_item_size_keeps_an_explicitly_sized_graphic() {
+    for size in ["Medium", "360", "{360}"] {
+      let svg = svg_of(&format!(
+        "Grid[{{{{ArrayPlot[{{{{0, 1}}, {{1, 0}}}}, ImageSize -> {size}], \
+         Graphics[Disk[], ImageSize -> 200]}}}}, \
+         ItemSize -> {{{{30, 10}}, Automatic}}]"
+      ));
+      let widths: Vec<f64> = svg
+        .match_indices("<svg x=")
+        .map(|(i, _)| {
+          let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+          let j = tag.find(" width=\"").unwrap() + 8;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        })
+        .collect();
+      assert_eq!(widths.len(), 2, "{size}: {svg}");
+      assert!((widths[0] - 360.0).abs() < 0.5, "{size}: {widths:?}");
+      assert!((widths[1] - 200.0).abs() < 0.5, "{size}: {widths:?}");
+      // The columns grow to hold them, so the pictures do not overlap.
+      let outer = &svg[..svg.find('>').unwrap()];
+      let j = outer.find(" width=\"").unwrap() + 8;
+      let outer_w: f64 =
+        outer[j..j + outer[j..].find('"').unwrap()].parse().unwrap();
+      assert!(outer_w >= 560.0, "{size}: {outer_w}");
+    }
+  }
+
+  /// Regression: a nested `Grid` (a side panel of captions and small
+  /// pictures) wider than its fixed `ItemSize` column was scaled down,
+  /// shrinking its text. The front end never scales typeset layouts: the
+  /// column grows to hold the panel at its own size.
+  #[test]
+  fn grid_item_size_keeps_a_nested_layout_unscaled() {
+    let svg = svg_of(
+      "Grid[{{Graphics[Disk[], ImageSize -> 50], \
+       Grid[{{\"a long caption for the panel\"}, \
+       {Graphics[Disk[], ImageSize -> 20] -> Graphics[Circle[], ImageSize -> 20]}}]}}, \
+       ItemSize -> {{5, 3}, Automatic}]",
+    );
+    // Every nested picture is drawn 1:1: its viewBox matches its size.
+    for (i, _) in svg.match_indices("<svg x=") {
+      let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+      let attr = |name: &str| -> String {
+        let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[j..j + tag[j..].find('"').unwrap()].to_string()
+      };
+      if !tag.contains("viewBox=\"0 0 ") {
+        continue;
+      }
+      let vb: Vec<f64> = attr("viewBox")
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+      let w: f64 = attr("width").parse().unwrap();
+      if vb[2] > 100.0 {
+        assert!((w - vb[2]).abs() < 0.5, "{tag}\n{svg}");
+      }
+    }
   }
 
   /// A flat `ItemSize -> {w, h, …}` with more than two entries still reads
@@ -1440,6 +1506,34 @@ mod layout_display {
     assert!(x < 40.0, "text should sit at the left: {svg}");
   }
 
+  /// Regression: content wider than a centered `Pane` was pinned to the
+  /// pane's left edge, so only its right side was cut off. The alignment
+  /// places it along the overflowing axis too: a centered pane loses equal
+  /// strips on both sides, a right-aligned one only on the left.
+  #[test]
+  fn pane_aligns_content_wider_than_its_box() {
+    let shift = |align: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Pane[Grid[{{{{Graphics[Disk[], ImageSize -> {{200, 100}}], \
+         Graphics[Disk[], ImageSize -> {{200, 100}}]}}}}], {{300, 100}}, \
+         Alignment -> {{{align}, Center}}]"
+      ));
+      let tag = "<g transform=\"translate(";
+      match svg.find(tag) {
+        Some(i) => {
+          let rest = &svg[i + tag.len()..];
+          rest[..rest.find(' ').unwrap()].parse().unwrap()
+        }
+        None => 0.0,
+      }
+    };
+    let (left, center, right) =
+      (shift("Left"), shift("Center"), shift("Right"));
+    assert!(left.abs() < 0.5, "{left}");
+    assert!(center < -20.0, "{center}");
+    assert!((right - 2.0 * center).abs() < 1.0, "{right} vs {center}");
+  }
+
   /// `Pane[text, w]` / `Pane[text, ImageSize -> w]` sets a width alone:
   /// the box is exactly `w` wide, its text wraps there, and the height
   /// follows the lines. Regression: a framed width-only pane was one line
@@ -1497,6 +1591,52 @@ mod layout_display {
     );
     assert!(svg.contains(">Colors<"), "{svg}");
     assert!(svg.contains("stroke-opacity=\"0.3\""), "{svg}");
+  }
+
+  /// The `x` and `text-anchor` of the `<text>` showing `label` in `svg`.
+  fn text_position(svg: &str, label: &str) -> (f64, String) {
+    let end = svg.find(&format!(">{label}</text>")).unwrap();
+    let start = svg[..end].rfind("<text ").unwrap();
+    let tag = &svg[start..end];
+    let attr = |name: &str| -> String {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()].to_string()
+    };
+    (attr("x").parse().unwrap(), attr("text-anchor"))
+  }
+
+  /// `Column[…, Alignment -> "="]` lines up the `=` of its items, as a
+  /// one-column `Grid` does: the shorter item starts further right. A
+  /// `Row` of plain text parts reads as the one string it shows, also when
+  /// the column is styled.
+  #[test]
+  fn column_aligned_on_a_character() {
+    for code in [
+      "Column[{\"reactor 1 = 0.25\", \"total = 0.5\"}, Alignment -> \"=\"]",
+      "Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\", Frame -> All]",
+      "Style[Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\"], 17]",
+    ] {
+      let svg = svg_of(code);
+      let (long_x, long_anchor) = text_position(&svg, "reactor 1 = 0.25");
+      let (short_x, short_anchor) = text_position(&svg, "total = 0.5");
+      assert_eq!((&*long_anchor, &*short_anchor), ("start", "start"), "{svg}");
+      assert!(short_x > long_x + 10.0, "{code}: {svg}");
+    }
+  }
+
+  /// Regression: a column aligned on a character in which no item reads as
+  /// plain text (each is styled) collapsed to the width of its padding.
+  #[test]
+  fn char_aligned_column_of_styled_items_keeps_its_width() {
+    let svg = svg_of(
+      "Grid[{{Style[\"a = 1\", Bold]}, {Style[\"bb = 2\", Bold]}}, \
+              Alignment -> \"=\"]",
+    );
+    let j = svg.find("width=\"").unwrap() + 7;
+    let width: f64 = svg[j..j + svg[j..].find('"').unwrap()].parse().unwrap();
+    assert!(width > 30.0, "{svg}");
   }
 
   /// `Column[…, Frame -> All]` rules a line between its items, in black.
@@ -2956,10 +3096,11 @@ fn fixed_pane_in_grid_sizes_its_plot_to_the_box() {
       "{code}: pane box not 300x350: {}",
       &svg[..svg.len().min(200)]
     );
-    // The plot itself (its 3600-wide canvas) is drawn 300 wide.
+    // The plot itself is redrawn 300 wide (a 3000-wide canvas in tenths
+    // of a point), so its labels keep their font size.
     let plot = svg
       .split("<svg")
-      .find(|s| s.contains("viewBox=\"0 0 3600"))
+      .find(|s| s.contains("viewBox=\"0 0 3000 "))
       .unwrap_or_else(|| panic!("{code}: no plot in output"));
     assert!(
       plot.contains("width=\"300"),

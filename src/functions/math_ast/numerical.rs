@@ -129,18 +129,11 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        let magnitude = match &e {
-          Expr::BigFloat(digits, _) => big_magnitude_log10(digits),
-          _ => None,
-        }
-        .or_else(|| {
-          try_eval_to_f64(&e)
-            .filter(|v| *v != 0.0 && v.is_finite())
-            .map(|v| v.abs().log10())
-        });
-        match magnitude {
-          Some(m) => Expr::BigFloat("0".to_string(), -m),
-          None => e,
+        match try_eval_to_f64(&e) {
+          Some(v) if v != 0.0 && v.is_finite() => {
+            Expr::BigFloat("0".to_string(), neg_log10_magnitude(&e, v))
+          }
+          _ => e,
         }
       }
       Expr::List(items) => {
@@ -168,24 +161,24 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(zero(value))
 }
 
-/// `Log10` of the absolute value of a stored digit string, worked out
-/// with guard bits and rounded once to a machine number — so it does not
-/// depend on the platform's `log10`, which may be an ulp off for a value
-/// like 1/3. `None` for a zero.
-fn big_magnitude_log10(digits: &str) -> Option<f64> {
-  use astro_float::{BigFloat, RoundingMode};
-  const BITS: usize = 192;
-  let rm = RoundingMode::ToEven;
-  let mut cc = astro_consts().ok()?;
-  let abs = digits.strip_prefix('-').unwrap_or(digits);
-  let x = parse_bigfloat_digits(abs, BITS, rm, &mut cc);
-  if x.is_zero() || x.is_nan() || x.is_inf() {
-    return None;
-  }
-  let ln10 = BigFloat::from_i32(10, BITS).ln(BITS, rm, &mut cc);
-  let log10 = x.ln(BITS, rm, &mut cc).div(&ln10, BITS, rm);
-  let text = bigfloat_to_string(&log10, Some(30), rm, &mut cc).ok()?;
-  text.parse::<f64>().ok().filter(|v| v.is_finite())
+/// `-Log10[Abs[e]]` of the arbitrary-precision number `e` (whose machine
+/// value is `v`), rounded once to a machine number. Taking the logarithm of
+/// the machine value would round twice: `-Log10[N[1/3]]` is
+/// 0.4771212547196625, not the correctly rounded 0.47712125471966244.
+fn neg_log10_magnitude(e: &Expr, v: f64) -> f64 {
+  let log = Expr::FunctionCall {
+    name: "Log10".to_string(),
+    args: vec![Expr::FunctionCall {
+      name: "Abs".to_string(),
+      args: vec![e.clone()].into(),
+    }]
+    .into(),
+  };
+  crate::evaluator::evaluate_expr_to_expr(&log)
+    .ok()
+    .and_then(|l| try_eval_to_f64(&l))
+    .filter(|l| l.is_finite())
+    .map_or_else(|| -v.abs().log10(), |l| -l)
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
@@ -4931,25 +4924,24 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
-        let a = args[0].clone();
-        let at = call1("Transpose", a.clone());
-        let ata = call("Dot", vec![at, a]);
-        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix can pick
-        // up complex round-off that Max cannot compare; the largest
-        // singular value is then taken from the SVD directly.
-        if let Expr::List(ref values) = eig
-          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
-          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+        // A machine matrix's norm is its largest singular value, taken from
+        // the SVD directly: the eigenvalues of the Gram matrix
+        // Transpose[A].A square the condition number and lose digits.
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
               std::slice::from_ref(&args[0]),
             )?
           && let Some(largest) = singular.first()
+          && matches!(largest, Expr::Real(_))
         {
           return Ok(largest.clone());
         }
+        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
+        let a = args[0].clone();
+        let at = call1("Transpose", a.clone());
+        let ata = call("Dot", vec![at, a]);
+        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything

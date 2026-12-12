@@ -43,7 +43,11 @@ fn listrp_invalid_atom(e: &Expr) -> bool {
   match e {
     Expr::List(_) => false,
     Expr::String(_) | Expr::Association(_) => true,
-    Expr::Identifier(s) if s == "True" || s == "False" => true,
+    Expr::Identifier(s)
+      if matches!(s.as_str(), "True" | "False" | "ComplexInfinity") =>
+    {
+      true
+    }
     _ => crate::functions::predicate_ast::is_numeric_q(e),
   }
 }
@@ -2177,27 +2181,24 @@ pub fn dispatch_list_operations(
         None => Ok(unevaluated(name, args)),
       });
     }
-    "MapAll" if args.len() == 2 => {
-      return Some(map_all_ast(&args[0], &args[1]));
-    }
-    // MapAll[f, expr, Heads -> h] is Map[f, expr, {0, Infinity}, Heads -> h].
-    "MapAll" if args.len() == 3 => {
-      let heads = match crate::functions::expr_form::rule_parts(&args[2]) {
-        Some((Expr::Identifier(lhs), Expr::Identifier(rhs), _))
+    // MapAll[f, expr] is Map[f, expr, {0, Infinity}], with Heads -> h
+    // passed on.
+    "MapAll" if args.len() == 2 || args.len() == 3 => {
+      let heads = match args.get(2).map(crate::functions::expr_form::rule_parts)
+      {
+        None => false,
+        Some(Some((Expr::Identifier(lhs), Expr::Identifier(rhs), _)))
           if lhs == "Heads" && (rhs == "True" || rhs == "False") =>
         {
           rhs == "True"
         }
         _ => return Some(Ok(unevaluated("MapAll", args))),
       };
-      if !heads {
-        return Some(map_all_ast(&args[0], &args[1]));
-      }
       let levels = Expr::List(
         vec![Expr::Integer(0), Expr::Identifier("Infinity".to_string())].into(),
       );
       return Some(list_helpers_ast::map_with_level_heads_ast(
-        &args[0], &args[1], &levels, true,
+        &args[0], &args[1], &levels, heads,
       ));
     }
     "MapAt" if args.len() == 3 => {
@@ -5076,6 +5077,33 @@ pub fn dispatch_list_operations(
         },
       );
     }
+    // A symbolic tensor keeps the transposition, written out with the
+    // default {2, 1}; the identity permutation leaves it alone.
+    "TensorTranspose"
+      if (args.len() == 1
+        || (args.len() == 2
+          && matches!(&args[1], Expr::List(p)
+            if p.iter().all(|i| matches!(i, Expr::Integer(_))))))
+        && matches!(
+          &args[0],
+          Expr::Identifier(_) | Expr::FunctionCall { .. }
+        )
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "NumericArray")) =>
+    {
+      let perm = args.get(1).cloned().unwrap_or_else(|| {
+        Expr::List(vec![Expr::Integer(2), Expr::Integer(1)].into())
+      });
+      let identity = matches!(&perm, Expr::List(p)
+        if p.iter().enumerate().all(|(i, e)| matches!(e, Expr::Integer(k) if *k == i as i128 + 1)));
+      return Some(Ok(if identity {
+        args[0].clone()
+      } else {
+        unevaluated("TensorTranspose", &[args[0].clone(), perm])
+      }));
+    }
     "TensorTranspose" if args.len() == 1 || args.len() == 2 => {
       use list_helpers_ast::TensorTransposeResult;
       let perm: Option<Vec<Expr>> = if args.len() == 2 {
@@ -6676,23 +6704,29 @@ pub fn dispatch_list_operations(
         }
         let mut lowered = vec![args[0].clone()];
         lowered.extend(iters);
-        return Some(if lowered.len() == 2 {
-          list_helpers_ast::do_ast(&lowered[0], &lowered[1])
-        } else {
-          list_helpers_ast::do_multi_ast(&lowered[0], &lowered[1..])
-        });
+        return Some(crate::evaluator::core_eval::loop_result(
+          if lowered.len() == 2 {
+            list_helpers_ast::do_ast(&lowered[0], &lowered[1])
+          } else {
+            list_helpers_ast::do_multi_ast(&lowered[0], &lowered[1..])
+          },
+        ));
       }
       if args.len() == 2 {
-        return Some(list_helpers_ast::do_ast(&args[0], &args[1]));
+        return Some(crate::evaluator::core_eval::loop_result(
+          list_helpers_ast::do_ast(&args[0], &args[1]),
+        ));
       }
       // Multi-iterator Do: Do[body, {i, ...}, {j, ...}, ...] is a single
       // construct in Wolfram. Break[] and Return[] exit the entire Do, not
       // just the innermost iterator, so we cannot lower it to nested Do
       // calls (each of which would catch Break/Return at its own level).
-      return Some(list_helpers_ast::do_multi_ast(&args[0], &args[1..]));
+      return Some(crate::evaluator::core_eval::loop_result(
+        list_helpers_ast::do_multi_ast(&args[0], &args[1..]),
+      ));
     }
     "For" if args.len() == 3 || args.len() == 4 => {
-      return Some(for_ast(args));
+      return Some(crate::evaluator::core_eval::loop_result(for_ast(args)));
     }
     "DeleteCases" if args.len() >= 2 && args.len() <= 5 => {
       return Some(
@@ -8991,22 +9025,26 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
       }
     }
-    // KeyMemberQ[assoc, key] — True if key exists in association
-    "KeyMemberQ" if args.len() == 2 => {
+    // KeyMemberQ[assoc, pattern] — True if some key matches the pattern;
+    // KeyFreeQ is its negation.
+    "KeyMemberQ" | "KeyFreeQ" if args.len() == 2 => {
       use crate::syntax::{MessagePiece, format_message_pieces};
-      let key_str = expr_to_string(&args[1]);
+      let member = name == "KeyMemberQ";
+      let matches = |k: &Expr| {
+        crate::functions::list_helpers_ast::matches_pattern_ast(k, &args[1])
+      };
       let message = |tag: &str, text: &str, e: &Expr| {
         crate::emit_message(&format_message_pieces(&[
-          MessagePiece::Text(format!("KeyMemberQ::{tag}: The argument ")),
+          MessagePiece::Text(format!("{name}::{tag}: The argument ")),
           MessagePiece::Expr(e),
           MessagePiece::Text(text.to_string()),
         ]));
-        Some(Ok(unevaluated("KeyMemberQ", args)))
+        Some(Ok(unevaluated(name, args)))
       };
       match &args[0] {
         Expr::Association(pairs) => {
-          let found = pairs.iter().any(|(k, _)| expr_to_string(k) == key_str);
-          return Some(Ok(bool_expr(found)));
+          let found = pairs.iter().any(|(k, _)| matches(k));
+          return Some(Ok(bool_expr(found == member)));
         }
         // A list of rules is searched in order, up to the first part that
         // is no rule.
@@ -9015,8 +9053,8 @@ crate::syntax::MessagePiece::Text("].".to_string()),
             match item {
               Expr::Rule { pattern, .. }
               | Expr::RuleDelayed { pattern, .. } => {
-                if expr_to_string(pattern) == key_str {
-                  return Some(Ok(bool_expr(true)));
+                if matches(pattern) {
+                  return Some(Ok(bool_expr(member)));
                 }
               }
               other => {
@@ -9024,7 +9062,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
               }
             }
           }
-          return Some(Ok(bool_expr(false)));
+          return Some(Ok(bool_expr(!member)));
         }
         other => {
           return message(
