@@ -12798,9 +12798,10 @@ face Wolfram uses for a top-level `Grid` of strings is not yet verified.
 ### Studio: Grid `ItemSize` with wider typeset cells
 
 A `Grid` with numeric `ItemSize -> {{w1, w2}}` and a column holding a wide
-`TraditionalForm` formula (for example a `Sqrt` of two stacked fractions)
-renders in Woxi Studio with the formula overflowing its fixed-width column
-and overlapping the neighbouring cell. Woxi also typesets `TraditionalForm`
+`TraditionalForm` formula (for example a `Sqrt` of two stacked fractions,
+or a long sum of subscripted terms) widens that column to the formula's
+width in Woxi; the front end instead breaks a long formula over several
+lines inside the column. Woxi also typesets `TraditionalForm`
 in a monospace face regardless of the grid's `BaseStyle -> {FontFamily ->
 Times}`, which makes such cells roughly a third wider than in Wolfram.
 Not yet verified against the kernel's clipping/wrapping rule for

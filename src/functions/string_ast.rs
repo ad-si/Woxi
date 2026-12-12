@@ -11174,6 +11174,20 @@ pub fn to_expression_ast_as(
     }
     return Ok(interpreted);
   }
+  // An image's typeset boxes read back as the `Image` they show. The
+  // pixel data is taken as it is, never written out as text: a raster
+  // read from a notebook holds a `NumericArray`, whose text form is only
+  // a summary of its dimensions.
+  if let Some(image) = image_box_to_expr(&args[0]) {
+    let image = match args.get(2) {
+      Some(h) => crate::evaluator::pattern_matching::rebuild_call_with_head(
+        h.clone(),
+        vec![image],
+      ),
+      None => image,
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&image);
+  }
   // ToExpression[GraphicsBox[…]] reads the drawing boxes back as the
   // `Graphics` they typeset (CircleBox → Circle, LineBox → Line, …), and
   // a `Graphics3DBox` as its `Graphics3D` (SphereBox → Sphere, …).
@@ -11271,6 +11285,102 @@ pub(crate) fn box_input_head(name: &str) -> bool {
 /// The input text a box expression stands for: `SqrtBox["x"]` is
 /// `Sqrt[(x)]`, `SuperscriptBox["x", "3"]` is `Power[(x),(3)]`, and a
 /// `RowBox` joins its parts. `None` for a box this does not read.
+/// The unevaluated `Image[data, type, opts…]` that the typeset boxes of an
+/// image stand for: `GraphicsBox[TagBox[RasterBox[data, rect, …],
+/// BoxForm`ImageTag[type, opts…], …], …]`. `None` for any other box.
+fn image_box_to_expr(e: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "GraphicsBox" {
+    return None;
+  }
+  let Some(Expr::FunctionCall {
+    name: tag_head,
+    args: tag_args,
+  }) = args.first()
+  else {
+    return None;
+  };
+  if tag_head != "TagBox" {
+    return None;
+  }
+  let (image_type, image_opts) =
+    tag_args.iter().skip(1).find_map(|t| match t {
+      Expr::FunctionCall { name, args } if name == "BoxForm`ImageTag" => {
+        args.split_first()
+      }
+      _ => None,
+    })?;
+  let Some(Expr::FunctionCall {
+    name: raster_head,
+    args: raster_args,
+  }) = tag_args.first()
+  else {
+    return None;
+  };
+  if raster_head != "RasterBox" {
+    return None;
+  }
+  let mut data = raster_args.first()?.clone();
+  // An image is typeset with its rectangle's y axis flipped
+  // (`{{0, h}, {w, 0}}`), so its rows are stored top to bottom as `Image`
+  // reads them; a rectangle the usual way up stores them bottom to top.
+  let corner_y = |c: &Expr| match c {
+    Expr::List(p) if p.len() == 2 => {
+      crate::functions::graphics::expr_to_f64(&p[1])
+    }
+    _ => None,
+  };
+  if let Some(Expr::List(corners)) = raster_args.get(1)
+    && corners.len() == 2
+    && let (Some(y0), Some(y1)) = (corner_y(&corners[0]), corner_y(&corners[1]))
+    && y0 < y1
+  {
+    data = Expr::FunctionCall {
+      name: "Reverse".into(),
+      args: vec![data].into(),
+    };
+  }
+  // The raster is always interleaved (`{h, w, c}`); under the tag's
+  // `Interleaving -> False` the constructor reads channels first.
+  let channel_first = image_opts.iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Interleaving")
+        && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False"))
+  });
+  if channel_first {
+    let rank3 = match &data {
+      Expr::List(rows) => matches!(rows.first(),
+        Some(Expr::List(cols)) if matches!(cols.first(), Some(Expr::List(_)))),
+      _ => true,
+    };
+    if rank3 {
+      data = Expr::FunctionCall {
+        name: "Transpose".into(),
+        args: vec![
+          data,
+          Expr::List(
+            vec![Expr::Integer(2), Expr::Integer(3), Expr::Integer(1)].into(),
+          ),
+        ]
+        .into(),
+      };
+    }
+  }
+  let mut image_args = vec![data, image_type.clone()];
+  image_args.extend(
+    image_opts
+      .iter()
+      .filter(|o| matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+      .cloned(),
+  );
+  Some(Expr::FunctionCall {
+    name: "Image".into(),
+    args: image_args.into(),
+  })
+}
+
 /// The input text of a `GraphicsBox[…]`/`Graphics3DBox[…]`: the
 /// `Graphics`/`Graphics3D` expression its drawing boxes typeset.
 fn graphics_box_to_input(e: &Expr) -> Option<String> {

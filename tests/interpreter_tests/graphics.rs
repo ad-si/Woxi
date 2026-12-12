@@ -96742,3 +96742,63 @@ fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
   assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
   assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }
+
+mod grid_rows_with_a_picture {
+  use super::*;
+
+  fn grid_svg(code: &str) -> String {
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `y` of the first `<text …>` element of an SVG.
+  fn first_text_y(svg: &str) -> f64 {
+    let text = &svg[svg.find("<text ").expect("no text")..];
+    let y = &text[text.find(" y=\"").unwrap() + 4..];
+    y[..y.find('"').unwrap()].parse().unwrap()
+  }
+
+  /// A picture's baseline is its middle: a label broken over two lines
+  /// beside it starts on that middle, as in the front end, instead of at
+  /// the top of the row.
+  #[test]
+  fn multi_line_label_starts_on_the_pictures_middle() {
+    let svg = grid_svg(
+      "Text@Grid[{{\"first line\\nsecond line\", \
+       Graphics[Disk[], ImageSize -> 200]}}, Frame -> All, \
+       ItemSize -> {{10, 20}}]",
+    );
+    let y = first_text_y(&svg);
+    assert!((95.0..=106.0).contains(&y), "first line at {y}: {svg}");
+  }
+
+  /// Without a picture the lines of a row still start at its top.
+  #[test]
+  fn multi_line_label_beside_text_starts_at_the_top() {
+    let svg = grid_svg(
+      "Text@Grid[{{\"first line\\nsecond line\", \"x\"}}, Frame -> All]",
+    );
+    let y = first_text_y(&svg);
+    assert!(y < 15.0, "first line at {y}: {svg}");
+  }
+
+  /// A typeset formula wider than the column its `ItemSize` fixes is text,
+  /// not a picture: it keeps its size and widens the column instead of
+  /// being scaled down.
+  #[test]
+  fn wide_formula_is_not_shrunk_to_item_size() {
+    let svg = grid_svg(
+      "Grid[{{\"a\", TraditionalForm[Sum[Subscript[f, j + k] k, \
+       {k, 1, 12}]]}}, Frame -> All, ItemSize -> {{3, 5}}]",
+    );
+    // The formula is nested at the size its own canvas has.
+    let nested = &svg[svg[1..].find("<svg ").expect("no formula") + 1..];
+    let attr = |name: &str| -> String {
+      let at = nested.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      nested[at..at + nested[at..].find('"').unwrap()].to_string()
+    };
+    let width: f64 = attr("width").parse().unwrap();
+    let canvas_width: f64 =
+      attr("viewBox").split(' ').nth(2).unwrap().parse().unwrap();
+    assert!((width - canvas_width).abs() < 1.0, "{svg}");
+  }
+}
