@@ -1111,6 +1111,15 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
+  // Lists of the same length compare element by element: one pair known to
+  // differ decides False (`{15 Degree, x} == {Infinity, y}`), and every pair
+  // known equal decides True.
+  if args.len() == 2
+    && let Some(verdict) = lists_elementwise_equal(&args[0], &args[1])?
+  {
+    return Ok(bool_expr(verdict));
+  }
+
   // Graphs are equal only when they are the same graph.
   let is_graph =
     |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Graph");
@@ -1244,6 +1253,32 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Decides `a == b` for two lists of the same length from their elements,
+/// as Wolfram does: `Some(false)` as soon as one pair of corresponding
+/// elements is known to differ, `Some(true)` when every pair is known to be
+/// equal, and `None` when the lists are not comparable this way or some pair
+/// stays undecided.
+pub fn lists_elementwise_equal(
+  a: &Expr,
+  b: &Expr,
+) -> Result<Option<bool>, InterpreterError> {
+  let (Expr::List(xs), Expr::List(ys)) = (a, b) else {
+    return Ok(None);
+  };
+  if xs.len() != ys.len() {
+    return Ok(None);
+  }
+  let mut all_true = true;
+  for (x, y) in xs.iter().zip(ys) {
+    match equal_ast(&[x.clone(), y.clone()])? {
+      Expr::Identifier(ref s) if s == "False" => return Ok(Some(false)),
+      Expr::Identifier(ref s) if s == "True" => {}
+      _ => all_true = false,
+    }
+  }
+  Ok(all_true.then_some(true))
+}
+
 /// Unequal[a, b] or a != b - Tests for inequality
 /// Returns False if any args are identical, True if all are numeric and pairwise different,
 /// or stays symbolic (unevaluated) if args contain symbols and aren't identical.
@@ -1351,6 +1386,12 @@ pub fn unequal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if args.len() == 2
     && let Some(equal) = complex_constants_equal(args)
+  {
+    return Ok(bool_expr(!equal));
+  }
+
+  if args.len() == 2
+    && let Some(equal) = lists_elementwise_equal(&args[0], &args[1])?
   {
     return Ok(bool_expr(!equal));
   }

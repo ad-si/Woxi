@@ -70,3 +70,17 @@ comes back:
 $ wo '2 > 1 == True'
 1 == True
 ```
+
+Lists of the same length are compared element by element, so a single pair
+that is known to differ settles the comparison, even if other elements are
+symbolic:
+
+```scrut
+$ wo '{15 Degree, x} == {Infinity, y}'
+False
+```
+
+```scrut
+$ wo '{x, 1} == {y, 1}'
+{x, 1} == {y, 1}
+```
