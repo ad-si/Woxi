@@ -1090,6 +1090,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// larger legend size, and so is a title holding a `Piecewise`, whose cases
 /// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // A plot title is set inline, as Wolfram sets text in a graphic: `∑`,
+  // `∏` and `lim` carry their limits as scripts beside the sign.
+  crate::functions::graphics::with_box_inline_limits(|| {
+    parse_plot_title_label_inline(expr)
+  })
+}
+
+fn parse_plot_title_label_inline(expr: &Expr) -> Option<StyledLabel> {
   // A picture (`Graphics[…]`, possibly styled) titles the plot as itself at
   // its own size. Its primitives are not read as text, which would size the
   // title by the picture's InputForm.
