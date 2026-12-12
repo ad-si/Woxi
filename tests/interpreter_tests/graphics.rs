@@ -10448,6 +10448,55 @@ mod graphics {
       ));
     }
 
+    // A color with an alpha channel is an opacity directive too: the later
+    // of it and an `Opacity[…]` sets the opacity, instead of the two
+    // compounding (a checkbox-driven `Opacity[0]` followed by
+    // `RGBColor[r, g, b, a]` still draws the shape at `a`).
+    #[test]
+    fn later_color_alpha_or_opacity_wins() {
+      let fill_opacity = |expr: &str| -> Option<String> {
+        let svg = export_svg(expr);
+        let tag = svg
+          .split("<rect ")
+          .find(|t| t.contains("fill=\"rgb("))
+          .expect(expr);
+        tag
+          .split("fill-opacity=\"")
+          .nth(1)
+          .map(|rest| rest[..rest.find('"').unwrap()].to_string())
+      };
+      for (expr, expected) in [
+        (
+          "Graphics[{Opacity[0], RGBColor[1, 0, 0, 0.4], Rectangle[]}]",
+          Some("0.4"),
+        ),
+        (
+          "Graphics[{RGBColor[1, 0, 0, 0.4], Opacity[0.7], Rectangle[]}]",
+          Some("0.7"),
+        ),
+        (
+          "Graphics[{Opacity[0.2], GrayLevel[0.3, 0.8], Rectangle[]}]",
+          Some("0.8"),
+        ),
+        (
+          "Graphics[{Opacity[0.2], Hue[0, 1, 1, 0.6], Rectangle[]}]",
+          Some("0.6"),
+        ),
+        (
+          "Graphics[{Opacity[0.5, RGBColor[1, 0, 0, 0.2]], Rectangle[]}]",
+          Some("0.5"),
+        ),
+        // A color without an alpha keeps the opacity in force.
+        ("Graphics[{Opacity[0.5], Red, Rectangle[]}]", Some("0.5")),
+        (
+          "Graphics[{Opacity[0.3], RGBColor[1, 0, 0, 1], Rectangle[]}]",
+          None,
+        ),
+      ] {
+        assert_eq!(fill_opacity(expr).as_deref(), expected, "{expr}");
+      }
+    }
+
     #[test]
     fn separate_fill_and_stroke_opacity() {
       insta::assert_snapshot!(export_svg(

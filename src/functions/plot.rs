@@ -18868,6 +18868,12 @@ fn frame_label_entry(e: &Expr) -> String {
   if matches!(e, Expr::Identifier(s) if s == "None" || s == "False") {
     return String::new();
   }
+  // An empty string is still a label: a blank line that keeps its room
+  // beside the frame (`FrameLabel -> {"", "y"}` leaves the space below the
+  // frame that `{"x", "y"}` takes), unlike `None`.
+  if matches!(e, Expr::String(s) if s.is_empty()) {
+    return " ".to_string();
+  }
   // A frame label is typeset like an axis label: a mathematical entry
   // (`i`, `Subscript[q, i][t]`) in TraditionalForm italics.
   let text =
