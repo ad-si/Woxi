@@ -2208,12 +2208,23 @@ pub(crate) fn bar_legend_svg(
   let scaling = option("ColorFunctionScaling")
     .is_some_and(|v| matches!(&*v, Expr::Identifier(s) if s == "True"));
   // `LegendLayout -> "Row"` lays the bar flat, `"Column"` upright,
-  // whatever side of a plot it is placed on.
-  let horizontal = match option("LegendLayout").as_deref() {
-    Some(Expr::String(layout)) if layout == "Row" => true,
-    Some(Expr::String(layout)) if layout == "Column" => false,
-    _ => horizontal,
+  // whatever side of a plot it is placed on. `"ReversedRow"` and
+  // `"ReversedColumn"` run the values the other way: high on the left, or
+  // high at the bottom.
+  let layout = option("LegendLayout");
+  let (horizontal, reversed) = match layout.as_deref() {
+    Some(Expr::String(l) | Expr::Identifier(l)) => match l.as_str() {
+      "Row" => (true, false),
+      "Column" => (false, false),
+      "ReversedRow" => (true, true),
+      "ReversedColumn" => (false, true),
+      _ => (horizontal, false),
+    },
+    _ => (horizontal, false),
   };
+  // Where along the bar (0 at its left or bottom end) the fraction `f` of
+  // the value range lies.
+  let along = |f: f64| if reversed { 1.0 - f } else { f };
   let name = color_function_scheme_name(colors);
   let color_at = |t: f64| match (&name, colors) {
     (Some(name), _) => apply_named_color_function(name, t),
@@ -2392,15 +2403,19 @@ pub(crate) fn bar_legend_svg(
   };
   let title_w = if label_on_top { label_len } else { 0.0 };
   // The bar runs from `left` (rightward or upward from the bottom).
+  // The labels at the bar's left (or bottom) and right (or top) ends.
+  let (first_label, last_label) = if reversed {
+    (labels.last(), labels.first())
+  } else {
+    (labels.first(), labels.last())
+  };
   let left = if horizontal {
-    labels
-      .first()
-      .map_or(9.6, |l| (label_chars(l) / 2.0 + 2.0).max(9.6))
+    first_label.map_or(9.6, |l| (label_chars(l) / 2.0 + 2.0).max(9.6))
   } else {
     9.6
   };
   let (width, height) = if horizontal {
-    let last_half = labels.last().map_or(0.0, |l| label_chars(l) / 2.0);
+    let last_half = last_label.map_or(0.0, |l| label_chars(l) / 2.0);
     (
       (left + bar_len + last_half + 4.0).max(left + title_w + 4.0),
       top + bar_w + 7.0 + font + 4.0,
@@ -2432,8 +2447,9 @@ pub(crate) fn bar_legend_svg(
     ),
     _ => (left, width, height),
   };
-  // The bar's rectangle from fraction `a` to `b` of its length.
+  // The bar's rectangle from fraction `a` to `b` of the value range.
   let bar_rect = |a: f64, b: f64| -> (f64, f64, f64, f64) {
+    let (a, b) = if reversed { (1.0 - b, 1.0 - a) } else { (a, b) };
     if horizontal {
       (left + bar_len * a, top, bar_len * (b - a), bar_w)
     } else {
@@ -2519,10 +2535,12 @@ pub(crate) fn bar_legend_svg(
     stops.hash(&mut hash);
     horizontal.hash(&mut hash);
     let id = format!("woxiLegendGradient{:x}", hash.finish());
-    let direction = if horizontal {
-      "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\""
-    } else {
-      "x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\""
+    reversed.hash(&mut hash);
+    let direction = match (horizontal, reversed) {
+      (true, false) => "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"",
+      (true, true) => "x1=\"1\" y1=\"0\" x2=\"0\" y2=\"0\"",
+      (false, false) => "x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\"",
+      (false, true) => "x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"",
     };
     let (x, y, w, h) = bar_rect(0.0, 1.0);
     svg.push_str(&format!("<defs><linearGradient id=\"{id}\" {direction}>{stops}</linearGradient></defs>"));
@@ -2534,6 +2552,7 @@ pub(crate) fn bar_legend_svg(
   ));
   // A tick of `len` points at fraction `f`, out from the labeled side.
   let tick = |f: f64, len: f64| -> String {
+    let f = along(f);
     let (x1, y1, x2, y2) = if horizontal {
       let x = left + bar_len * f;
       (x, top + bar_w, x, top + bar_w + len)
@@ -2561,6 +2580,7 @@ pub(crate) fn bar_legend_svg(
   for (k, (v, text)) in majors.iter().zip(&labels).enumerate() {
     let f = major_frac(k, *v);
     svg.push_str(&tick(f, 4.0));
+    let f = along(f);
     if k < label_offset || (k - label_offset) % label_every != 0 {
       continue;
     }
@@ -4581,6 +4601,9 @@ fn color_raster(
 }
 
 pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(narrowed) = narrow_to_plot_window(args) {
+    return density_plot_ast(&narrowed);
+  }
   let (xvar, x_min, x_max) = parse_iterator(&args[1], "DensityPlot")?;
   let (yvar, y_min, y_max) = parse_iterator(&args[2], "DensityPlot")?;
   // `p = a x^2 + b x; RegionPlot[y > p, …]` — the head holds its arguments,
@@ -4592,6 +4615,8 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
   let mut opts = parse_density_contour_options(args, 3);
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
   // Sample grid
   let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
@@ -4761,7 +4786,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
+    opts.axis_padding(),
   );
   let graphic = crate::plot_result_with_structure(svg, structure);
   // `PlotLegends -> Automatic` gives `Legended[plot, Placed[BarLegend[…],
@@ -5213,6 +5238,8 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (yvar, y_min, y_max, y_bounds) =
     parse_dependent_iterator(&args[2], "ContourPlot", &xvar, x_min, x_max)?;
   let mut opts = parse_density_contour_options(args, 3);
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
   // A clipped boundary needs finer sampling than an interior level curve.
   let cells = if opts.region_function.is_some() {
@@ -5354,7 +5381,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
+    opts.axis_padding(),
   );
 
   // Use plotters for axes
@@ -7741,6 +7768,32 @@ fn explicit_plot_window(
   let (x, x_fixed) = clip(&axes[0], x_range);
   let (y, y_fixed) = clip(&axes[1], y_range);
   ((x, y), (x_fixed, y_fixed))
+}
+
+/// Per axis (x, y), whether a density or contour plot over `x_range` ×
+/// `y_range` is drawn without `PlotRangePadding`: an axis the call fixes
+/// with an explicit numeric spatial `PlotRange` (narrower or wider than the
+/// domain) is left unpadded, as `PlotRangePadding -> Automatic` leaves it in
+/// `Plot`; an explicit `PlotRangePadding` of `None` or `0` (for both axes or
+/// per axis) unpads that axis too.
+fn field_plot_unpadded_axes(
+  args: &[Expr],
+  start: usize,
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+) -> (bool, bool) {
+  let opts = &args[start.min(args.len())..];
+  let Some(padding) = option_rule(opts, "PlotRangePadding") else {
+    return explicit_plot_window(args, start, x_range, y_range).1;
+  };
+  let zero = |e: &Expr| match e {
+    Expr::Identifier(n) => n == "None",
+    other => try_eval_to_f64(other) == Some(0.0),
+  };
+  match padding {
+    Expr::List(axes) if axes.len() == 2 => (zero(&axes[0]), zero(&axes[1])),
+    other => (zero(other), zero(other)),
+  }
 }
 
 /// The vector plot of the field `field_at` over the given ranges, sampled
@@ -10782,9 +10835,10 @@ pub fn array_plot_argument_error(head: &str, args: &[Expr]) -> Option<Expr> {
   if array_plot_matrix(data).is_some() {
     return None;
   }
-  crate::emit_message(&format!(
-    "{head}::mat: Argument {} at position 1 is not a list of lists.",
-    crate::syntax::format_expr(data, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::mat: Argument "),
+    data,
+    " at position 1 is not a list of lists.",
   ));
   Some(crate::helpers::unevaluated(head, args))
 }
@@ -11334,6 +11388,12 @@ fn array_plot_ast_inset(
   // rows), fitted inside the `ImageSize` box — an explicit `{w, h}` is a
   // bounding box, not the picture's own size.
   let aspect = aspect_ratio.unwrap_or(total_rows / total_cols);
+  // The length of a cell's side in graphics coordinates. A pixel-constrained
+  // array is laid out in pixels: each cell spans its `k` pixels, so an
+  // `Epilog` (or a pointer read through `MousePosition["Graphics"]`) puts
+  // the center of the cell at 1-indexed (row, col) at
+  // `({col, n_rows - row + 1} - 1/2) k`.
+  let mut cell_unit = 1.0;
   let (svg_width, svg_height) = if let Some(per_cell) = pixel_constrained {
     let (cols, rows) = (n_cols as u32, n_rows as u32);
     let k = per_cell.unwrap_or_else(|| {
@@ -11341,6 +11401,7 @@ fn array_plot_ast_inset(
         .min(svg_height / rows.max(1))
         .max(1)
     });
+    cell_unit = f64::from(k);
     (cols.saturating_mul(k).max(1), rows.saturating_mul(k).max(1))
   } else {
     let (w, h) = (svg_width as f64, svg_height as f64);
@@ -11668,10 +11729,10 @@ fn array_plot_ast_inset(
       y0: 0.0,
       w: render_width as f64,
       h: render_height as f64,
-      x_min: -pad_l,
-      x_max: n_cols as f64 + pad_r,
-      y_min: -pad_b,
-      y_max: n_rows as f64 + pad_t,
+      x_min: -pad_l * cell_unit,
+      x_max: (n_cols as f64 + pad_r) * cell_unit,
+      y_min: -pad_b * cell_unit,
+      y_max: (n_rows as f64 + pad_t) * cell_unit,
       scale: RESOLUTION_SCALE as f64,
       image_w: render_width as f64,
     };
@@ -11687,10 +11748,16 @@ fn array_plot_ast_inset(
   // coordinates (`MousePosition["Graphics"]` in an `EventHandler`): record
   // the drawing area with the coordinates at its edges, where a cell at
   // 1-indexed (row, col) spans `{col - 1, col} x {n_rows - row,
-  // n_rows - row + 1}`, as for the `Epilog` above.
+  // n_rows - row + 1}` (times the cell's side in pixels when the array is
+  // pixel-constrained), as for the `Epilog` above.
   if let Some(pos) = buf.rfind("</svg>") {
     let marker = crate::functions::graphics::plot_frame_marker_for_range(
-      (-pad_l, -pad_b, n_cols as f64 + pad_r, n_rows as f64 + pad_t),
+      (
+        -pad_l * cell_unit,
+        -pad_b * cell_unit,
+        (n_cols as f64 + pad_r) * cell_unit,
+        (n_rows as f64 + pad_t) * cell_unit,
+      ),
       (0.0, 0.0, render_width as f64, render_height as f64),
     );
     buf.insert_str(pos, &marker);
