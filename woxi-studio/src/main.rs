@@ -7770,16 +7770,16 @@ fn instantiate_stored_manipulate(
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
     {
-      // A symbol the notebook's own cells already define keeps those
-      // definitions: the stored copy can hold stale ones from the author's
-      // session that would be added beside them.
+      // A rule the notebook's own cells already make keeps their version:
+      // the stored copy can hold a stale one from the author's session.
       let saved =
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already = woxi::functions::graphics::symbols_already_defined(&saved);
-      for (sym, def) in saved {
-        if already.contains(&sym) {
+      let already =
+        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      for (_, def) in saved {
+        if woxi::functions::graphics::is_among(&def, &already) {
           continue;
         }
         manipulate::trace_evaluation(&woxi::syntax::expr_to_string(&def));
@@ -19003,6 +19003,42 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
           value_label_svgs.iter().all(Option::is_some),
           "every TraditionalForm choice must carry a rendered icon: {value_label_svgs:?}"
         );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  #[test]
+  fn row_wrapped_stacked_traditional_form_labels_render_as_typeset_svg() {
+    // Regression: a RadioButtonBar choice label padding a TraditionalForm
+    // formula in a `Row` (`Row[{TraditionalForm[1/k], "  "}]`) was set as
+    // flat text, so the fraction read `k⁻¹` instead of a stacked 1 over k.
+    // A formula that does not stack (`k`, `k^2`) stays text.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[w, \
+       {{w, 2, \"pick\"}, \
+        {1 -> Row[{TraditionalForm[k], \"  \"}], \
+         2 -> Row[{TraditionalForm[1/k], \"  \"}], \
+         3 -> Row[{TraditionalForm[Sqrt[k + 1]], \"  \"}], \
+         4 -> Row[{TraditionalForm[k^2], \"  \"}]}, \
+        ControlType -> RadioButtonBar}]",
+    )
+    .unwrap();
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Row-labeled RadioButtonBar must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    match &state.controls[0] {
+      manipulate::ControlState::Discrete {
+        values,
+        value_label_svgs,
+        radio,
+        ..
+      } => {
+        assert!(*radio);
+        assert_eq!(values, &["1", "2", "3", "4"]);
+        let icons: Vec<bool> =
+          value_label_svgs.iter().map(Option::is_some).collect();
+        assert_eq!(icons, [false, true, true, false], "{value_label_svgs:?}");
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }

@@ -633,7 +633,7 @@ Specularity,"Specifies the specular highlight of 3D surfaces",✅,pure,6.0,576
 Minimize,"Global symbolic minimization of a function over variables with optional constraints and an optional Reals or Integers domain",✅,pure,5.0,577
 Begin,"Switches $Context so names read afterwards belong to that context",✅,effectful,1.0,578
 RepeatedTiming,"Time expression evaluation with repeated sampling",✅,effectful,10.1,579
-GraphData,"Self-contained slice of the named-graph knowledge base: named entities (incl. the skeletons of PolyhedronData solids) and the parametrized specs {Complete n} {Cycle n} {Path n} {Star n} {Wheel n} {CompleteBipartite {m k}} {MoebiusLadder n} {Prism n} {Antiprism n} plus tabulated members such as {Heptahedral 6} with structural properties and classes (Polyhedral/Bipartite/Planar/...) -- not the full Wolfram Knowledgebase graph atlas",✅,pure,6.0,580
+GraphData,"Self-contained slice of the named-graph knowledge base: named entities (incl. the skeletons of PolyhedronData solids) and the parametrized specs {Complete n} {Cycle n} {Path n} {Star n} {Wheel n} {CompleteBipartite {m k}} {MoebiusLadder n} {Prism n} {Antiprism n} plus tabulated members such as {Heptahedral 6} with structural properties (incl. AutomorphismCount and LabeledImage) and classes (Polyhedral/Bipartite/Planar/...) -- not the full Wolfram Knowledgebase graph atlas",✅,pure,6.0,580
 FileNameJoin,"Join file path components",✅,pure,7.0,582
 ToFileName,"Join directory path components into a file name string",✅,pure,1.0,
 InverseFunction,"Represents the inverse of a function or geometric transform",✅,pure,2.0,584
@@ -650,7 +650,7 @@ PlotLabels,"Option for labeling plot curves",✅,none,10.4,597
 Scale,"Scales a graphics object",✅,pure,6.0,597
 Log10,"Returns the base-10 logarithm of a number",✅,pure,7.0,598
 EndPackage,"Ends a package and puts its context on $ContextPath so its exports become visible",✅,effectful,1.0,599
-PolyhedronData,"Properties of named polyhedra (PolyhedronData[] and PolyhedronData[n] or PolyhedronData[i;;j] list entities) including the vertex-edge skeleton graph and the unfolded planar net (NetFaces; NetCoordinates and NetFaceIndices) and the dual solid (Dual) and pictures (Image; SkeletonImage; NetImage) (Platonic solids; the golden rhombohedra and rhombic icosahedron; the Bilinski dodecahedron; the icosahedral and cubic Archimedean solids (including the cuboctahedron) and their duals; the great and small stellated dodecahedra and rhombic hexecontahedron stellations; the triangular orthobicupola; the gyroelongated square dipyramid; MathematicaSpikey also named Spikey; and the stella octangula; the right n-gonal prisms and uniform n-gonal antiprisms; the unit-edge square and pentagonal pyramids; and the triangular or square or pentagonal dipyramids)",🚧,pure,6.0,601
+PolyhedronData,"Properties of named polyhedra (PolyhedronData[] and PolyhedronData[n] or PolyhedronData[i;;j] list entities) including the vertex-edge skeleton graph and the unfolded planar net (NetFaces; NetCoordinates and NetFaceIndices) and the dual solid (Dual) and pictures (Image; SkeletonImage; NetImage) (Platonic solids; the golden rhombohedra and rhombic icosahedron; the Bilinski dodecahedron; the elongated dodecahedron and rhombic enneacontahedron; the cube-octahedron and dodecahedron-icosahedron dual compounds; the icosahedral and cubic Archimedean solids (including the cuboctahedron) and their duals; the great and small stellated dodecahedra and rhombic hexecontahedron stellations; the triangular orthobicupola; the gyroelongated square dipyramid; MathematicaSpikey also named Spikey; and the stella octangula; the right n-gonal prisms and uniform n-gonal antiprisms; the unit-edge square and pentagonal pyramids; and the triangular or square or pentagonal dipyramids)",🚧,pure,6.0,601
 PolyhedronOperations`Truncate,"Corner-cuts each Polygon face of a graphics expression to a ratio (default 3/10) of its edge length; resolves Rotate/Translate-wrapped faces first",✅,pure,3.0,
 PolyhedronOperations`Stellate,"Replaces each Polygon face of a graphics expression with a pyramid to a ratio (default 2) of the face's centroid distance; resolves Rotate/Translate-wrapped faces first",✅,pure,3.0,
 PolyhedronOperations`OpenTruncate,"Corner-cuts each Polygon face of a graphics expression to a ratio (default 3/10) of its edge length without capping the cut-off corners; resolves Rotate/Translate-wrapped faces first",✅,pure,3.0,
@@ -986,7 +986,7 @@ FontTracking,"",🚫,,3.0,935
 MeshRegion,"Mesh region built from coordinates and cells; measured and read like any other region",✅,pure,10.0,935
 ScalingFunctions,"",🚫,,8.0,936
 ChartElementFunction,"Selects a sector's 3D shape in SectorChart3D (CylindricalSector3D/ProfileSector3D/TorusSector3D)",✅,none,7.0,937
-ComponentMeasurements,"Measure labeled components of a label matrix (Count Area Label)",✅,pure,8.0,938
+ComponentMeasurements,"Measure labeled components of a label matrix or image (Count Area Label Centroid)",✅,pure,8.0,938
 PolynomialMod,"Reduces a polynomial modulo m (a number reduces the coefficients; a polynomial divides and leaves the remainder; a list reduces modulo the ideal they generate)",✅,pure,2.0,939
 RegionMember,"Tests whether a point lies in a region (Disk/Ball/Circle/Sphere/Rectangle/Triangle/Polygon)",✅,pure,10.0,940
 Cycles,"Permutation cycle notation wrapper",✅,none,8.0,941
@@ -2783,7 +2783,7 @@ CreateFile,"Creates a file with a name or a random file in the default area for 
 DesignMatrix,"Constructs a design matrix by evaluating basis functions at data points",✅,pure,7.0,2786
 IntervalUnion,"Computes the union of intervals",✅,pure,3.0,2786
 LinkClose,"",🚫,,3.0,2786
-ListSliceContourPlot3D,"",🚫,,10.2,2786
+ListSliceContourPlot3D,"Contour bands of a 3D array of samples on slice surfaces through its box",✅,pure,10.2,2786
 Locked,"Attribute preventing modification of a symbol",✅,pure,1.0,2786
 MeshCellLabel,"",🚫,,10.0,2786
 StartOfLine,"string pattern for start of line",✅,Symbolic,5.1,2786
@@ -2907,7 +2907,7 @@ FindMaximumFlow,"Find the maximum flow between two vertices in a graph",✅,pure
 HodgeDual,"",🚫,,9.0,2911
 JohnsonDistribution,"Johnson system of distributions with four families (SB/SL/SN/SU)",✅,pure,8.0,2911
 LeaderSize,"",🚫,,11.0,2911
-ListDensityPlot3D,"",🚫,,10.2,2911
+ListDensityPlot3D,"Volumetric density plot of a 3D array of samples as a Raster3D",✅,pure,10.2,2911
 ShortRightArrow,"",🚫,,3.0,2911
 ColumnLines,"",🚫,,3.0,2914
 DatedUnit,"Associates a unit with a specific date for time-aware calculations",✅,pure,10.0,2914
@@ -3033,7 +3033,7 @@ EvaluationBox,"",,,10.0,3048
 ExponentialPowerDistribution,"Generalized normal (exponential power) distribution",✅,pure,8.0,3048
 FourierDST,"Discrete sine transform of a real or complex array of any rank (DST types 1-4; default type 2)",✅,pure,6.0,3048
 JulianDate,"Julian date of a date list or the current instant",✅,impure,10.2,3048
-ListSliceDensityPlot3D,"",🚫,,10.2,3048
+ListSliceDensityPlot3D,"Density of a 3D array of samples on slice surfaces through its box",✅,pure,10.2,3048
 LongestCommonSubsequence,"Returns the longest contiguous subsequence common to two strings or lists",✅,pure,7.0,3048
 NotebookDynamicExpression,"",🚫,,8.0,3048
 RangeFilter,"",🚫,,8.0,3048
