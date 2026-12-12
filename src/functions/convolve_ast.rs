@@ -10,6 +10,11 @@
 //!   of a (possibly shifted, possibly scaled) Gaussian matches — a bare
 //!   `E^(-a x^2)`, `PDF[NormalDistribution[mu, sigma], x]`, etc.
 //! - E^(-a x) UnitStep[x] ⊛ E^(-a x) UnitStep[x]  →  y E^(-a y) UnitStep[y]
+//! - UnitBox[x] ⊛ g  →  Integrate[g(y - x), {x, -1/2, 1/2}] for a smooth `g`
+//!   whose integral has a closed form (e.g. a Gaussian or a Fresnel phase)
+//!
+//! Options (`Assumptions -> …`, `GenerateConditions -> …`) after the four
+//! positional arguments are passed on to that `Integrate`.
 //!
 //! Results are constructed to match wolframscript's printed forms
 //! (e.g. Sqrt[Pi/2]/E^(y^2/2), (y*UnitStep[y])/E^(2*y)).
@@ -34,16 +39,26 @@ fn frac_to_expr(f: Frac) -> Expr {
 
 pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Convolve", args);
-  if args.len() != 4 {
+  if args.len() < 4 {
     return Ok(unevaluated(args));
   }
+  let options = &args[4..];
+  if !options.iter().all(|o| {
+    matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+      || matches!(o, Expr::FunctionCall { name, .. }
+        if name == "Rule" || name == "RuleDelayed")
+  }) {
+    return Ok(unevaluated(args));
+  }
+  let full_args = args;
+  let args = &args[..4];
   let x_var = match &args[2] {
     Expr::Identifier(v) => v.clone(),
-    _ => return Ok(unevaluated(args)),
+    _ => return Ok(unevaluated(full_args)),
   };
   let y = match &args[3] {
     y @ Expr::Identifier(_) => y.clone(),
-    _ => return Ok(unevaluated(args)),
+    _ => return Ok(unevaluated(full_args)),
   };
 
   let is_call_on_x = |e: &Expr, head: &str| {
@@ -115,7 +130,55 @@ pub fn convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  Ok(unevaluated(args))
+  // UnitBox[x] ⊛ g → ∫_{-1/2}^{1/2} g(y - x) dx for a smooth g.
+  for (f, g) in [(&args[0], &args[1]), (&args[1], &args[0])] {
+    if !is_call_on_x(f, "UnitBox") {
+      continue;
+    }
+    const NON_SMOOTH: [&str; 9] = [
+      "UnitBox",
+      "UnitStep",
+      "HeavisideTheta",
+      "DiracDelta",
+      "Piecewise",
+      "UnitTriangle",
+      "Abs",
+      "Sign",
+      "Integrate",
+    ];
+    if NON_SMOOTH.iter().any(|h| {
+      crate::functions::math_ast::numeric_utils::expr_contains_head(g, h)
+    }) {
+      continue;
+    }
+    let shifted = crate::syntax::substitute_variable(
+      g,
+      &x_var,
+      &plus(vec![
+        y.clone(),
+        times(vec![Expr::Integer(-1), id_expr(&x_var)]),
+      ]),
+    );
+    let half = frac_to_expr((1, 2));
+    let mut integrate_args = vec![
+      shifted,
+      Expr::List(vec![id_expr(&x_var), frac_to_expr((-1, 2)), half].into()),
+    ];
+    integrate_args.extend(options.iter().cloned());
+    let result = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Integrate",
+      integrate_args,
+    ))?;
+    if crate::functions::math_ast::numeric_utils::expr_contains_head(
+      &result,
+      "Integrate",
+    ) {
+      break;
+    }
+    return Ok(result);
+  }
+
+  Ok(unevaluated(full_args))
 }
 
 /// `a - b` in whichever of its two signs wolframscript prints where the sign

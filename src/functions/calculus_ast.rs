@@ -12055,6 +12055,81 @@ fn try_integrate_rational_times_sqrt_quadratic(
 fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
   integrate_by_rules(expr, var)
     .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
+    .or_else(|| try_integrate_exp_quadratic(expr, var))
+}
+
+/// ∫ E^(a x^2 + b x + c) dx for coefficients free of `x`, by completing the
+/// square: with u = x + b/(2 a) the integrand is E^(c - b^2/(4 a)) E^(a u^2),
+/// whose primitive is the Gaussian (`Erf`/`Erfi`) one in `u`. Covers shifted
+/// Gaussians such as `E^(-(x - y)^2)` and Fresnel-type phases `E^(I k (x - y)^2)`.
+fn try_integrate_exp_quadratic(expr: &Expr, var: &str) -> Option<Expr> {
+  let exponent = match expr {
+    Expr::FunctionCall { name, args } if name == "Exp" && args.len() == 1 => {
+      &args[0]
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Power"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Constant(c) if c == "E") =>
+    {
+      &args[1]
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if matches!(left.as_ref(), Expr::Constant(c) if c == "E") => {
+      right.as_ref()
+    }
+    _ => return None,
+  };
+  if is_constant_wrt(exponent, var)
+    || !crate::functions::polynomial_ast::is_polynomial(exponent, var)
+  {
+    return None;
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let coeffs = eval(&call(
+    "CoefficientList",
+    vec![exponent.clone(), id_expr(var)],
+  ))?;
+  let Expr::List(coeffs) = &coeffs else {
+    return None;
+  };
+  let [c, b, a] = coeffs.as_slice() else {
+    return None;
+  };
+  if !coeffs.iter().all(|k| is_constant_wrt(k, var))
+    || matches!(a, Expr::Integer(0))
+  {
+    return None;
+  }
+  // The unshifted, constant-free case is the base Gaussian rule's job.
+  if matches!(b, Expr::Integer(0)) && matches!(c, Expr::Integer(0)) {
+    return None;
+  }
+  let w = "$GaussianShiftVariable";
+  let base = eval(&pow2(
+    const_expr("E"),
+    times(vec![a.clone(), pow2(id_expr(w), Expr::Integer(2))]),
+  ))?;
+  let primitive = integrate_by_rules(&base, w)?;
+  if expr_contains_head(&primitive, "Integrate") {
+    return None;
+  }
+  let two_a = times(vec![Expr::Integer(2), a.clone()]);
+  let shift = eval(&times(vec![b.clone(), pow2(two_a, Expr::Integer(-1))]))?;
+  let u = eval(&plus(vec![id_expr(var), shift]))?;
+  let offset = eval(&plus(vec![
+    c.clone(),
+    times(vec![
+      Expr::Integer(-1),
+      pow2(b.clone(), Expr::Integer(2)),
+      pow2(times(vec![Expr::Integer(4), a.clone()]), Expr::Integer(-1)),
+    ]),
+  ]))?;
+  let shifted = crate::syntax::substitute_variable(&primitive, w, &u);
+  eval(&times(vec![pow2(const_expr("E"), offset), shifted]))
 }
 
 /// ∫ R(x) (a + b x^2)^(n/2) dx for a rational `R`, then

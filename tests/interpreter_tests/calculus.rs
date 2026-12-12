@@ -1324,6 +1324,50 @@ mod integrate_with_sum {
   }
 }
 
+mod integrate_exp_of_quadratic {
+  use super::*;
+
+  #[test]
+  fn shifted_gaussian() {
+    assert_eq!(
+      interpret("Integrate[Exp[-(x - y)^2], y]").unwrap(),
+      "-1/2*(Sqrt[Pi]*Erf[x - y])"
+    );
+    assert_eq!(
+      interpret("Integrate[3 Exp[-(y - 1)^2], y]").unwrap(),
+      "(-3*Sqrt[Pi]*Erf[1 - y])/2"
+    );
+  }
+
+  #[test]
+  fn completes_the_square() {
+    assert_eq!(
+      interpret("Integrate[Exp[-y^2 + y], y]").unwrap(),
+      "-1/2*(E^(1/4)*Sqrt[Pi]*Erf[1/2 - y])"
+    );
+    assert_eq!(
+      interpret("Integrate[Exp[-y^2 + 2 y + 1], y]").unwrap(),
+      "-1/2*(E^2*Sqrt[Pi]*Erf[1 - y])"
+    );
+  }
+
+  #[test]
+  fn shifted_quadratic_phase_differentiates_back() {
+    assert_eq!(
+      interpret("Simplify[D[Integrate[Exp[I (x - y)^2/t], y], y]]").unwrap(),
+      "E^((I*(x - y)^2)/t)"
+    );
+  }
+
+  #[test]
+  fn definite_shifted_gaussian() {
+    assert_eq!(
+      interpret("Integrate[Exp[-(x - y)^2], {y, -1/2, 1/2}]").unwrap(),
+      "(Sqrt[Pi]*Erf[1/2 - x])/2 + (Sqrt[Pi]*Erf[1/2 + x])/2"
+    );
+  }
+}
+
 mod definite_integrals {
   use super::*;
 
@@ -23076,6 +23120,51 @@ mod inverse_z_transform {
 
 mod convolve {
   use super::*;
+
+  #[test]
+  fn unit_box_with_smooth_function() {
+    // UnitBox ⊛ g integrates g(y - x) over the box's support.
+    assert_eq!(
+      interpret("Convolve[UnitBox[x], x^2, x, y]").unwrap(),
+      "1/12 + y^2"
+    );
+    assert_eq!(
+      interpret("Convolve[UnitBox[x], E^(-x^2), x, y]").unwrap(),
+      "(Sqrt[Pi]*Erf[1/2 - y])/2 + (Sqrt[Pi]*Erf[1/2 + y])/2"
+    );
+    // Either argument may be the box.
+    assert_eq!(
+      interpret("Convolve[x^2, UnitBox[x], x, y]").unwrap(),
+      "1/12 + y^2"
+    );
+  }
+
+  #[test]
+  fn unit_box_with_fresnel_phase_and_options() {
+    // A quadratic-phase (Fresnel) kernel, with an Assumptions option: the
+    // closed form agrees with direct numerical integration.
+    let r = interpret(
+      "k[s_, t_] := E^(I Pi s^2/t)/Sqrt[t]; \
+       u[y_, t_] = Convolve[UnitBox[x], k[x, t], x, y, Assumptions -> t > 0]; \
+       {FreeQ[u[y, t], Convolve], \
+        Chop[N[u[3/10, 2]] - NIntegrate[k[3/10 - x, 2], {x, -1/2, 1/2}], \
+          10^-8]}",
+    )
+    .unwrap();
+    assert_eq!(r, "{True, 0}");
+  }
+
+  #[test]
+  fn unit_box_with_non_smooth_function_stays_unevaluated() {
+    assert_eq!(
+      interpret("Convolve[UnitBox[x], UnitStep[x], x, y]").unwrap(),
+      "Convolve[UnitBox[x], UnitStep[x], x, y]"
+    );
+    assert_eq!(
+      interpret("Convolve[f[x], g[x], x, y, Assumptions -> y > 0]").unwrap(),
+      "Convolve[f[x], g[x], x, y, Assumptions -> y > 0]"
+    );
+  }
 
   #[test]
   fn gaussian_pairs() {
