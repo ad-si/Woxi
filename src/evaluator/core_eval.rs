@@ -3867,6 +3867,10 @@ fn evaluate_expr_to_expr_uncached(
             | "ConfirmQuiet"
         ) && !args.is_empty()
           && args.len() <= 3
+          // ConfirmBy and ConfirmMatch need their test: a lone value is a
+          // wrong count.
+          && (args.len() >= 2
+            || !matches!(name.as_str(), "ConfirmBy" | "ConfirmMatch"))
         {
           use crate::functions::confirm_ast;
           if !confirm_ast::inside_enclose() {

@@ -2395,6 +2395,8 @@ crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-siz
         Expr::Integer(0) => id_expr("EulerGamma"),
         Expr::Integer(n) if *n >= 1 => unevaluated,
         Expr::Identifier(n) if n != "I" => unevaluated,
+        // A symbolic expression may still become an order.
+        other if is_symbolic_compound(other) => unevaluated,
         other => {
           crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[".to_string()),
@@ -2424,6 +2426,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
         Expr::Integer(n) if *n >= 1 => unevaluated,
         Expr::Identifier(n) if n != "I" => unevaluated,
+        other if is_symbolic_compound(other) => unevaluated,
         _ => {
           crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in ".to_string()),
@@ -10104,4 +10107,12 @@ fn smallest_primitive_root(
     g += 1;
   }
   None
+}
+
+/// A compound expression that is not numeric, such as `f[x]` or `x + 1`.
+fn is_symbolic_compound(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+  ) && !crate::functions::predicate_ast::is_numeric_q(e)
 }

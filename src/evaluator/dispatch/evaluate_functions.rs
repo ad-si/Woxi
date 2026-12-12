@@ -4482,6 +4482,13 @@ fn evaluate_function_call_ast_inner(
         return Ok(rebuild(result));
       }
     }
+    if is_plain_atom(&args[0]) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Permute::normal: Nonatomic expression expected at position 1 in ",
+        &unevaluated(name, args),
+        ".",
+      ));
+    }
     return Ok(unevaluated(name, args));
   }
 
@@ -8707,6 +8714,15 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && args.len() == 1
   {
     return crate::functions::graph::weighted_kind_q_ast(name, args);
+  }
+  // Symbols, numbers and strings carry no annotations.
+  if name == "AnnotationValue" && args.len() == 2 && is_plain_atom(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnnotationValue::pvobj: ",
+      &args[0],
+      " is not an object with annotations.",
+    ));
+    return Ok(unevaluated(name, args));
   }
   if matches!(name, "AnnotationValue" | "PropertyValue") && args.len() == 2 {
     return crate::functions::graph::graph_annotation_ast(name, args);
@@ -19762,4 +19778,18 @@ fn is_color_or_image(e: &Expr) -> bool {
     ),
     _ => false,
   }
+}
+
+/// A symbol, number or string: an atom that is no packed-array object.
+fn is_plain_atom(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+      | Expr::Identifier(_)
+      | Expr::Constant(_)
+  ) || crate::functions::predicate_ast::is_atomic_number(e)
 }

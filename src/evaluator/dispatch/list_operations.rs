@@ -5660,9 +5660,15 @@ pub fn dispatch_list_operations(
     }
     // TreeRules[tree] gives the nested-rule representation of a tree.
     "TreeRules" if args.len() == 1 => {
-      return Some(Ok(
-        tree_rules(&args[0]).unwrap_or_else(|| unevaluated("TreeRules", args)),
+      if let Some(rules) = tree_rules(&args[0]) {
+        return Some(Ok(rules));
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "TreeRules::tree: Tree expected at position 1 in ",
+        &unevaluated(name, args),
+        ".",
       ));
+      return Some(Ok(unevaluated(name, args)));
     }
     // RootTree[tree] gives the root truncated to level 0; RootTree[tree, n]
     // keeps the tree down to level n (n a non-negative integer or Infinity).

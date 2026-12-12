@@ -835,7 +835,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "LambertW" => Some((1, 2)),
     "Laplacian" => Some((2, 3)),
     "Last" => Some((1, 2)),
-    "Latitude" => Some((1, 1)),
+    "Latitude" => Some((0, 2)),
     "LatitudeLongitude" => Some((1, 1)),
     "LatticeReduce" => Some((1, 1)),
     "LeafCount" => Some((1, 1)),
@@ -913,7 +913,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "LongestCommonSequencePositions" => Some((2, 2)),
     "LongestCommonSubsequence" => Some((2, 2)),
     "LongestCommonSubsequencePositions" => Some((2, 2)),
-    "Longitude" => Some((1, 1)),
+    "Longitude" => Some((0, 2)),
     "Lookup" => Some((1, 4)),
     "LowerCaseQ" => Some((1, 1)),
     "PrintableASCIIQ" => Some((1, 1)),
@@ -1937,6 +1937,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FourierTransform" => Some((3, usize::MAX)),
     "FrenetSerretSystem" => Some((2, 3)),
     "FrobeniusReduce" => Some((1, 1)),
+    "FileDate" => Some((1, 2)),
     "FromAbsoluteTime" => Some((1, 1)),
     "FromDateString" => Some((1, 2)),
     "FromUnixTime" => Some((1, 1)),
@@ -2048,7 +2049,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ListLogLinearPlot" => Some((1, 1)),
     "ListLogLogPlot" => Some((1, 1)),
     "ListLogPlot" => Some((1, 1)),
-    "ListPlay" => Some((1, usize::MAX)),
+    "ListPlay" => Some((1, 1)),
     "ListPlot" => Some((1, 1)),
     "ListPolarPlot" => Some((1, 1)),
     "ListStepPlot" => Some((1, 2)),
@@ -2958,6 +2959,19 @@ pub(crate) fn check_arg_count_with_message(
   {
     use crate::syntax::MessagePiece;
     let held = unevaluated(name, args);
+    // The matrix functions report a non-square matrix first.
+    if matches!(name, "FrobeniusReduce" | "MatrixMinimalPolynomial")
+      && !matches!(&args[0], Expr::List(rows) if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(c) if c.len() == rows.len())))
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(format!("{name}::matsq: Argument ")),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(
+          " at position 1 is not a nonempty square matrix.".to_string(),
+        ),
+      ]));
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!(
         "{name}::nonopt: Options expected (instead of "

@@ -14111,3 +14111,37 @@ x[[1]][[2]]
            1
   Woxi:    1
 ```
+
+## `CylindricalDecomposition` beyond one-variable rational formulas
+
+Found by fuzzing (2026-12-12). Woxi checks the input as Wolfram does
+(`nrtpi` for non-formulas, free parameters, inexact numbers, transcendental
+functions and domain statements; `ivar` for numbers and strings named as
+variables), but leaves several valid inputs unevaluated that Wolfram
+decomposes:
+
+```text
+CylindricalDecomposition[x^2 + y^2 < 1, {x, y}]
+  Wolfram: Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]
+  Woxi:    CylindricalDecomposition[x^2 + y^2 < 1, {x, y}]
+CylindricalDecomposition[Exists[y, x > y^2], x]
+  Wolfram: x > 0
+  Woxi:    CylindricalDecomposition[Exists[y, x > y^2], x]
+CylindricalDecomposition[I x > 0, x]
+  Wolfram: x < 0
+  Woxi:    CylindricalDecomposition[I*x > 0, x]
+```
+
+## `Element` inside a message prints as `∈`
+
+Found by fuzzing (2026-12-12). wolframscript prints a result's `Element`
+in call form, but writes it as an infix `∈` when the expression is quoted
+inside a message. Woxi uses call form in both places:
+
+```text
+CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+  Wolfram: CylindricalDecomposition::nrtpi: x > 0 && x ∈ Integers is not a logical formula …
+           CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+  Woxi:    CylindricalDecomposition::nrtpi: x > 0 && Element[x, Integers] is not a logical formula …
+           CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+```

@@ -10768,4 +10768,223 @@ mod fuzz_hard_errors {
       &[],
     );
   }
+
+  #[test]
+  fn tree_rules_reports_non_trees() {
+    check(
+      "TreeRules[a]",
+      "TreeRules[a]",
+      &["TreeRules::tree: Tree expected at position 1 in TreeRules[a]."],
+    );
+    check(
+      "TreeRules[{1}]",
+      "TreeRules[{1}]",
+      &["TreeRules::tree: Tree expected at position 1 in TreeRules[{1}]."],
+    );
+  }
+
+  #[test]
+  fn annotation_value_reports_atoms() {
+    check(
+      "AnnotationValue[Indeterminate, x]",
+      "AnnotationValue[Indeterminate, x]",
+      &[
+        "AnnotationValue::pvobj: Indeterminate is not an object with annotations.",
+      ],
+    );
+    check(
+      "AnnotationValue[1, y]",
+      "AnnotationValue[1, y]",
+      &["AnnotationValue::pvobj: 1 is not an object with annotations."],
+    );
+  }
+
+  #[test]
+  fn latitude_longitude_argument_count() {
+    check(
+      "Latitude[1, 2, 3]",
+      "Latitude[1, 2, 3]",
+      &[
+        "Latitude::argb: Latitude called with 3 arguments; between 0 and 2 arguments are expected.",
+      ],
+    );
+    check(
+      "Longitude[1, 2, 3]",
+      "Longitude[1, 2, 3]",
+      &[
+        "Longitude::argb: Longitude called with 3 arguments; between 0 and 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn matrix_functions_report_matsq_before_nonopt() {
+    check(
+      "FrobeniusReduce[x_, x + y]",
+      "FrobeniusReduce[x_, x + y]",
+      &[
+        "FrobeniusReduce::matsq: Argument x_ at position 1 is not a nonempty square matrix.",
+        "FrobeniusReduce::nonopt: Options expected (instead of x + y) beyond position 1 in FrobeniusReduce[x_, x + y]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "MatrixMinimalPolynomial[x, y, z]",
+      "MatrixMinimalPolynomial[x, y, z]",
+      &[
+        "MatrixMinimalPolynomial::matsq: Argument x at position 1 is not a nonempty square matrix.",
+        "MatrixMinimalPolynomial::nonopt: Options expected (instead of z) beyond position 2 in MatrixMinimalPolynomial[x, y, z]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn list_play_reports_nonopt() {
+    check(
+      "ListPlay[x, y]",
+      "ListPlay[x, y]",
+      &[
+        "ListPlay::nonopt: Options expected (instead of y) beyond position 1 in ListPlay[x, y]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn stieltjes_gamma_order_messages() {
+    check("StieltjesGamma[f[], 0]", "StieltjesGamma[f[], 0]", &[]);
+    check(
+      "StieltjesGamma[1.5, 0]",
+      "StieltjesGamma[1.5, 0]",
+      &[
+        "StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[1.5, 0].",
+      ],
+    );
+  }
+
+  #[test]
+  fn permute_reports_atoms() {
+    check(
+      "Permute[1.5, x]",
+      "Permute[1.5, x]",
+      &[
+        "Permute::normal: Nonatomic expression expected at position 1 in Permute[1.5, x].",
+      ],
+    );
+    check(
+      "Permute[x, y]",
+      "Permute[x, y]",
+      &[
+        "Permute::normal: Nonatomic expression expected at position 1 in Permute[x, y].",
+      ],
+    );
+  }
+
+  #[test]
+  fn file_date_checks_count_first() {
+    check(
+      "FileDate[{{1, 2}, {3}}, x, y, z]",
+      "FileDate[{{1, 2}, {3}}, x, y, z]",
+      &[
+        "FileDate::argt: FileDate called with 4 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn cylindrical_decomposition_checks_input() {
+    check(
+      "CylindricalDecomposition[x, x]",
+      "CylindricalDecomposition[x, x]",
+      &[
+        "CylindricalDecomposition::nrtpi: x is not a logical formula consisting of polynomial equations and inequalities in x with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[1, {x, y}]",
+      "CylindricalDecomposition[1, {x, y}]",
+      &[
+        "CylindricalDecomposition::nrtpi: 1 is not a logical formula consisting of polynomial equations and inequalities in {x, y} with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[x^2 + 1, x]",
+      "CylindricalDecomposition[1 + x^2, x]",
+      &[
+        "                                      2\nCylindricalDecomposition::nrtpi: 1 + x  is not a logical formula consisting of polynomial equations and inequalities in x with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[Sin[x] > 0, x]",
+      "CylindricalDecomposition[Sin[x] > 0, x]",
+      &[
+        "CylindricalDecomposition::nrtpi: Sin[x] > 0 is not a logical formula consisting of polynomial equations and inequalities in x with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[0.5 x > 0, x]",
+      "CylindricalDecomposition[0.5*x > 0, x]",
+      &[
+        "CylindricalDecomposition::nrtpi: 0.5 x > 0 is not a logical formula consisting of polynomial equations and inequalities in x with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[a x > 0, x]",
+      "CylindricalDecomposition[a*x > 0, x]",
+      &[
+        "CylindricalDecomposition::nrtpi: a x > 0 is not a logical formula consisting of polynomial equations and inequalities in x with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[x == 1 + I, x]",
+      "CylindricalDecomposition[x == 1 + I, x]",
+      &[
+        "CylindricalDecomposition::nrtpi: x == 1 + I is not a logical formula consisting of polynomial equations and inequalities in x with rational number coefficients.",
+      ],
+    );
+    check(
+      "CylindricalDecomposition[x > 0, 1]",
+      "CylindricalDecomposition[x > 0, 1]",
+      &["CylindricalDecomposition::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "CylindricalDecomposition[x > 0, \"x\"]",
+      "CylindricalDecomposition[x > 0, x]",
+      &["CylindricalDecomposition::ivar: x is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn cylindrical_decomposition_accepts_algebraic_formulas() {
+    check("CylindricalDecomposition[Sqrt[2] x > 0, x]", "x > 0", &[]);
+    check(
+      "CylindricalDecomposition[Abs[x] > 1, x]",
+      "x < -1 || x > 1",
+      &[],
+    );
+    check(
+      "CylindricalDecomposition[x^2 < 1 || x > 3, x]",
+      "Inequality[-1, Less, x, Less, 1] || x > 3",
+      &[],
+    );
+  }
+
+  // A lone value to ConfirmBy or ConfirmMatch is a wrong count, inside an
+  // Enclose too, rather than a test read past the arguments.
+  #[test]
+  fn confirm_by_and_match_need_their_test() {
+    check(
+      "Enclose[ConfirmMatch[1]]",
+      "ConfirmMatch[1]",
+      &[
+        "ConfirmMatch::argbu: ConfirmMatch called with 1 argument; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "Enclose[ConfirmBy[1]]",
+      "ConfirmBy[1]",
+      &[
+        "ConfirmBy::argbu: ConfirmBy called with 1 argument; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check("Enclose[ConfirmBy[1, IntegerQ, 2]]", "1", &[]);
+  }
 }
