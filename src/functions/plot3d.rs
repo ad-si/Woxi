@@ -4014,6 +4014,66 @@ fn list_valued_surface_body(
   }
 }
 
+/// `ScalingFunctions -> s` (or `{sx, sy, s}`) draws the vertical axis
+/// scaled by `s`, as in the Wolfram Language: the surface of `s[f]` with
+/// ticks at the scaled positions labeled with the original values. Returns
+/// the arguments of that plot, or `None` when the vertical axis is not
+/// scaled. (Scaled horizontal axes are not drawn yet.)
+fn scale_vertical_axis(args: &[Expr]) -> Option<Vec<Expr>> {
+  use crate::functions::plot_scaling::Scaling;
+  let pos = 3
+    + args[3..].iter().position(|opt| {
+      crate::functions::graphics::option_name_value(opt)
+        .is_some_and(|(name, _)| name == "ScalingFunctions")
+    })?;
+  let (_, spec) = crate::functions::graphics::option_name_value(&args[pos])?;
+  let spec = evaluate_expr_to_expr(&spec).unwrap_or_else(|_| spec.into_owned());
+  let z_spec = match &spec {
+    Expr::List(items) if items.len() == 3 => items[2].clone(),
+    other => other.clone(),
+  };
+  let mut rest: Vec<Expr> = args.to_vec();
+  rest.remove(pos);
+  let Some(Some(scaling)) = Scaling::parse_axis(&z_spec) else {
+    // An unscaled vertical axis: the plot without the option.
+    return Some(rest);
+  };
+  let forward = scaling.forward_expr();
+  let apply = |f: &Expr| Expr::CurriedCall {
+    func: Box::new(forward.clone()),
+    args: vec![f.clone()],
+  };
+  rest[0] = match &args[0] {
+    Expr::List(items) => Expr::List(items.iter().map(apply).collect()),
+    other => apply(other),
+  };
+  let has_ticks = rest[3..].iter().any(|opt| {
+    crate::functions::graphics::option_name_value(opt)
+      .is_some_and(|(name, _)| name == "Ticks")
+  });
+  if !has_ticks {
+    let automatic = Expr::Identifier("Automatic".to_string());
+    rest.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("Ticks".to_string())),
+      replacement: Box::new(Expr::List(
+        vec![
+          automatic.clone(),
+          automatic,
+          Expr::FunctionCall {
+            name: "Charting`ScaledTicks".to_string(),
+            args: vec![Expr::List(
+              vec![forward.clone(), scaling.inverse_expr()].into(),
+            )]
+            .into(),
+          },
+        ]
+        .into(),
+      )),
+    });
+  }
+  Some(rest)
+}
+
 pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 3 {
     return Err(InterpreterError::EvaluationError(
@@ -4024,6 +4084,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if let Some(compact) = compactify_infinite_iterators(args) {
     return plot3d_ast(&compact);
+  }
+  if let Some(scaled) = scale_vertical_axis(args) {
+    return plot3d_ast(&scaled);
   }
   let body = &args[0];
 
@@ -5947,10 +6010,25 @@ fn generate_svg(
         pattern,
         replacement,
       } if matches!(&**pattern,Expr::Identifier(name) if name=="Ticks") => {
-        Some(parse_ticks_3d(
-          &evaluate_expr_to_expr(replacement)
-            .unwrap_or_else(|_| (**replacement).clone()),
-        ))
+        let value = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| (**replacement).clone());
+        // A scaled axis (`ScalingFunctions`) carries its ticks as
+        // `Charting`ScaledTicks[{f, f⁻¹}]`, laid out over the axis' range.
+        let value = match &value {
+          Expr::List(axes) if axes.len() == 3 => Expr::List(
+            axes
+              .iter()
+              .zip([x_range, y_range, z_range])
+              .map(|(axis, range)| {
+                crate::functions::plot_scaling::resolve_scaled_ticks(
+                  axis, range,
+                )
+              })
+              .collect(),
+          ),
+          other => other.clone(),
+        };
+        Some(parse_ticks_3d(&value))
       }
       _ => None,
     })

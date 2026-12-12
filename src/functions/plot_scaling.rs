@@ -21,84 +21,7 @@ pub(crate) fn resolve_charting_frame_ticks(
   x: (f64, f64),
   y: (f64, f64),
 ) -> Expr {
-  fn edge(spec: &Expr, range: (f64, f64)) -> Expr {
-    let Expr::FunctionCall { name, args } = spec else {
-      return spec.clone();
-    };
-    if !matches!(
-      name.as_str(),
-      "Charting`ScaledTicks" | "Charting`ScaledFrameTicks"
-    ) || args.len() != 1
-    {
-      return spec.clone();
-    }
-    let labeled = name == "Charting`ScaledTicks";
-    let Expr::List(pair) = &args[0] else {
-      return spec.clone();
-    };
-    if pair.len() != 2 {
-      return spec.clone();
-    }
-    let ticks = if matches!(&pair[0], Expr::String(s) if s == "NormalY" || s == "WeibullY")
-    {
-      [1, 5, 10, 25, 50, 75, 90, 95, 99]
-        .into_iter()
-        .filter_map(|pct| {
-          let p = pct as f64 / 100.0;
-          let pos = if matches!(&pair[0], Expr::String(s) if s == "WeibullY") {
-            (-(1.0 - p).ln()).ln()
-          } else {
-            let dist = crate::helpers::call(
-              "NormalDistribution",
-              vec![Expr::Integer(0), Expr::Integer(1)],
-            );
-            let z = crate::evaluator::evaluate_function_call_ast(
-              "InverseCDF",
-              &[dist, Expr::Real(p)],
-            )
-            .ok()?;
-            1.0 + crate::functions::math_ast::try_eval_to_f64(&z)?
-          };
-          Some(Expr::List(
-            vec![
-              Expr::Real(pos),
-              if labeled {
-                Expr::Integer(pct)
-              } else {
-                Expr::String(String::new())
-              },
-            ]
-            .into(),
-          ))
-        })
-        .collect()
-    } else if let Some(Some(scale)) = Scaling::parse_axis(&args[0]) {
-      let ticks = scale.ticks(range.0, range.1);
-      ticks
-        .majors
-        .into_iter()
-        .map(|(pos, label)| {
-          Expr::List(
-            vec![
-              Expr::Real(pos),
-              if labeled {
-                tick_label_expr(&label)
-              } else {
-                Expr::String(String::new())
-              },
-            ]
-            .into(),
-          )
-        })
-        .chain(ticks.minors.into_iter().map(|pos| {
-          Expr::List(vec![Expr::Real(pos), Expr::String(String::new())].into())
-        }))
-        .collect()
-    } else {
-      return spec.clone();
-    };
-    Expr::List(ticks)
-  }
+  let edge = resolve_scaled_ticks;
   match spec {
     Expr::List(sides)
       if sides.len() == 2
@@ -128,6 +51,88 @@ pub(crate) fn resolve_charting_frame_ticks(
   }
 }
 
+/// The explicit ticks a `Charting`ScaledTicks[{f, f⁻¹}]` (or
+/// `Charting`ScaledFrameTicks`) axis spec stands for over the scaled range
+/// `range`; any other spec is returned as it is.
+pub(crate) fn resolve_scaled_ticks(spec: &Expr, range: (f64, f64)) -> Expr {
+  let Expr::FunctionCall { name, args } = spec else {
+    return spec.clone();
+  };
+  if !matches!(
+    name.as_str(),
+    "Charting`ScaledTicks" | "Charting`ScaledFrameTicks"
+  ) || args.len() != 1
+  {
+    return spec.clone();
+  }
+  let labeled = name == "Charting`ScaledTicks";
+  let Expr::List(pair) = &args[0] else {
+    return spec.clone();
+  };
+  if pair.len() != 2 {
+    return spec.clone();
+  }
+  let ticks = if matches!(&pair[0], Expr::String(s) if s == "NormalY" || s == "WeibullY")
+  {
+    [1, 5, 10, 25, 50, 75, 90, 95, 99]
+      .into_iter()
+      .filter_map(|pct| {
+        let p = pct as f64 / 100.0;
+        let pos = if matches!(&pair[0], Expr::String(s) if s == "WeibullY") {
+          (-(1.0 - p).ln()).ln()
+        } else {
+          let dist = crate::helpers::call(
+            "NormalDistribution",
+            vec![Expr::Integer(0), Expr::Integer(1)],
+          );
+          let z = crate::evaluator::evaluate_function_call_ast(
+            "InverseCDF",
+            &[dist, Expr::Real(p)],
+          )
+          .ok()?;
+          1.0 + crate::functions::math_ast::try_eval_to_f64(&z)?
+        };
+        Some(Expr::List(
+          vec![
+            Expr::Real(pos),
+            if labeled {
+              Expr::Integer(pct)
+            } else {
+              Expr::String(String::new())
+            },
+          ]
+          .into(),
+        ))
+      })
+      .collect()
+  } else if let Some(Some(scale)) = Scaling::parse_axis(&args[0]) {
+    let ticks = scale.ticks(range.0, range.1);
+    ticks
+      .majors
+      .into_iter()
+      .map(|(pos, label)| {
+        Expr::List(
+          vec![
+            Expr::Real(pos),
+            if labeled {
+              tick_label_expr(&label)
+            } else {
+              Expr::String(String::new())
+            },
+          ]
+          .into(),
+        )
+      })
+      .chain(ticks.minors.into_iter().map(|pos| {
+        Expr::List(vec![Expr::Real(pos), Expr::String(String::new())].into())
+      }))
+      .collect()
+  } else {
+    return spec.clone();
+  };
+  Expr::List(ticks)
+}
+
 /// The transform of one scaled axis.
 #[derive(Clone, Debug)]
 pub(crate) enum Scaling {
@@ -154,7 +159,7 @@ fn apply_numeric(f: &Expr, v: f64) -> Option<f64> {
 impl Scaling {
   /// One axis' `ScalingFunctions` entry: `Some(None)` for an unscaled axis
   /// (`None`, `Identity`, `"Linear"`), `None` when it is no scaling at all.
-  fn parse_axis(e: &Expr) -> Option<Option<Scaling>> {
+  pub(crate) fn parse_axis(e: &Expr) -> Option<Option<Scaling>> {
     match e {
       Expr::Identifier(s) if s == "None" || s == "Identity" => Some(None),
       Expr::String(s) => match s.as_str() {

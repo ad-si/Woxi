@@ -1861,7 +1861,36 @@ pub fn dispatch_plotting(
           body,
         ],
       );
-      let modulus = call1("Abs", body);
+      // A mesh function of ComplexPlot3D takes the point z and the value
+      // f[z], not Plot3D's {x, y, |f|}.
+      let mesh_body = body.clone();
+      let (mesh_x, mesh_y) = (xv.clone(), yv.clone());
+      let complex_mesh_function = move |g: &Expr| {
+        call(
+          "Function",
+          vec![
+            Expr::List(
+              vec![
+                Expr::Identifier(mesh_x.clone()),
+                Expr::Identifier(mesh_y.clone()),
+                Expr::Identifier("ComplexPlot3D`h".to_string()),
+              ]
+              .into(),
+            ),
+            Expr::CurriedCall {
+              func: Box::new(g.clone()),
+              args: vec![
+                plus2(
+                  Expr::Identifier(mesh_x.clone()),
+                  times2(id_expr("I"), Expr::Identifier(mesh_y.clone())),
+                ),
+                mesh_body.clone(),
+              ],
+            },
+          ],
+        )
+      };
+      let modulus = call1("Abs", body.clone());
       // Plot ranges: Re(zmin)..Re(zmax) and Im(zmin)..Im(zmax).
       // Evaluate them to concrete numbers so Plot3D's iterator parser
       // accepts them.
@@ -1917,6 +1946,21 @@ pub fn dispatch_plotting(
             "ColorFunction" => {
               default_colors = matches!(&**replacement,
                 Expr::Identifier(v) if v == "Automatic");
+            }
+            "MeshFunctions" => {
+              let value = crate::evaluator::evaluate_expr_to_expr(replacement)
+                .unwrap_or_else(|_| (**replacement).clone());
+              let fns = match &value {
+                Expr::List(items) => {
+                  items.iter().map(&complex_mesh_function).collect()
+                }
+                other => vec![complex_mesh_function(other)],
+              };
+              plot_args.push(Expr::Rule {
+                pattern: pattern.clone(),
+                replacement: Box::new(Expr::List(fns.into())),
+              });
+              continue;
             }
             _ => {}
           }
