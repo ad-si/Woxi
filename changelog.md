@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- Textured 3D polygons: `FaceForm[Texture[img]]` paints faces with the
+    image like a bare `Texture[img]`, exact `VertexTextureCoordinates`
+    (`Sqrt[3]/2`) are accepted, and a textured polygon cut down to the
+    `PlotRange` keeps its texture. Several textured graphics combined in
+    one picture (a `Grid` or `GraphicsRow`) no longer share image and
+    clip ids, which used to cut parts of their faces away.
 - A `Plot3D` surface drawn without a mesh (`Mesh -> None` or
     `Mesh -> False`) keeps its black `BoundaryStyle` outline when shown
     with other graphics (`Show[{Plot3D[…], Graphics3D[…]}]`), as in
