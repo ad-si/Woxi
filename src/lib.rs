@@ -3063,6 +3063,22 @@ fn is_single_brace_group(s: &str) -> bool {
   depth == 0
 }
 
+/// Whether `s` is spaced exactly as `OutputForm` prints a list: one space
+/// after each comma and no other whitespace.
+///
+/// The list fast path echoes its input, so anything else must be evaluated
+/// and printed: `{1,2}` prints as `{1, 2}`, and whitespace between two
+/// operands (`{2 x}`, `{x {1, 2}, 3}`) is an implicit multiplication.
+fn has_output_form_list_spacing(s: &str) -> bool {
+  let bytes = s.as_bytes();
+  bytes.iter().enumerate().all(|(i, &b)| match b {
+    b',' => bytes.get(i + 1) == Some(&b' '),
+    b' ' => i > 0 && bytes[i - 1] == b',' && bytes.get(i + 1) != Some(&b' '),
+    b'\t' | b'\n' | b'\r' => false,
+    _ => true,
+  })
+}
+
 /// Render a bare machine-real literal for the `interpret` fast path, applying
 /// the REPL's OutputForm rounding (see [`to_display_precision`]) so a typed-in
 /// `492.44000000000005` echoes as `492.44` there but stays exact in `eval`.
@@ -3210,6 +3226,7 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
   if trimmed.starts_with('{')
     && trimmed.ends_with('}')
     && is_single_brace_group(trimmed)
+    && has_output_form_list_spacing(trimmed)
   {
     // Check if it's a simple list (no operators that need evaluation)
     if !trimmed.contains("->")
