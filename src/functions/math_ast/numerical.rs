@@ -133,18 +133,19 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
           Some(v) if v != 0.0 && v.is_finite() => {
             // Taken from the number's own digits: the logarithm of its
             // machine rounding can be an ulp off (`N[1/3, 0]`).
-            let log = crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
-              name: "Log10".to_string(),
-              args: vec![Expr::FunctionCall {
-                name: "Abs".to_string(),
-                args: vec![e.clone()].into(),
-              }]
-              .into(),
-            })
-            .ok()
-            .and_then(|l| try_eval_to_f64(&l))
-            .filter(|l| l.is_finite())
-            .unwrap_or_else(|| v.abs().log10());
+            let log =
+              crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+                name: "Log10".to_string(),
+                args: vec![Expr::FunctionCall {
+                  name: "Abs".to_string(),
+                  args: vec![e.clone()].into(),
+                }]
+                .into(),
+              })
+              .ok()
+              .and_then(|l| try_eval_to_f64(&l))
+              .filter(|l| l.is_finite())
+              .unwrap_or_else(|| v.abs().log10());
             Expr::BigFloat("0".to_string(), -log)
           }
           _ => e,
