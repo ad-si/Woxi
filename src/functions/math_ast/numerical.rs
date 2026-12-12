@@ -60,15 +60,35 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {
+        let (min_precision, _) = crate::precision_bounds();
         if let Some(v) = try_eval_to_f64(other)
           && v.is_finite()
           && v > 0.0
         {
           v
+        } else if let Some(v) = try_eval_to_f64(other)
+          && v.is_finite()
+          && v <= min_precision.max(0.0)
+        {
+          // A precision below $MinPrecision is raised to it (`N::precsm`);
+          // precision 0 leaves of each number only its magnitude.
+          if v < min_precision {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "N::precsm: Requested precision ",
+              other,
+              " is smaller than $MinPrecision. Using $MinPrecision instead.",
+            ));
+          }
+          if min_precision > 0.0 {
+            min_precision
+          } else {
+            return n_zero_precision(&args[0]);
+          }
         } else {
-          crate::emit_message(&format!(
-            "N::precbd: Requested precision {} is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "N::precbd: Requested precision ",
+            other,
+            " is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
           ));
           return Ok(unevaluated("N", args));
         }
@@ -77,13 +97,13 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A precision past `$MaxPrecision` is lowered to it.
     let (_, max_precision) = crate::precision_bounds();
     let precision_f64 = if precision_f64 > max_precision {
-      crate::emit_message(&format!(
-        "N::preclg: Requested precision {} is larger than $MaxPrecision. \
-         Using current $MaxPrecision of {} instead. $MaxPrecision = \
-         Infinity specifies that any precision should be allowed.",
-        expr_to_string(&args[1]),
-        expr_to_string(&Expr::Real(max_precision))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("N::preclg: Requested precision ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(" is larger than $MaxPrecision. Using current $MaxPrecision of ".to_string()),
+crate::syntax::MessagePiece::Expr(&Expr::Real(max_precision)),
+crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies that any precision should be allowed.".to_string()),
+]));
       max_precision
     } else {
       precision_f64
@@ -96,6 +116,49 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return n_eval_arbitrary_precision_form(&args[0], precision_f64);
   }
   n_eval(&args[0])
+}
+
+/// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
+/// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
+/// ``0``-0.497…``). An exact zero stays exact.
+fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
+  fn zero(e: Expr) -> Expr {
+    match &e {
+      Expr::BigFloat(..) | Expr::Real(_) => {
+        // A machine number is not raised to a precision: N[1.5, 0] is 1.5.
+        if matches!(e, Expr::Real(_)) {
+          return e;
+        }
+        match try_eval_to_f64(&e) {
+          Some(v) if v != 0.0 && v.is_finite() => {
+            Expr::BigFloat("0".to_string(), -v.abs().log10())
+          }
+          _ => e,
+        }
+      }
+      Expr::List(items) => {
+        Expr::List(items.iter().cloned().map(zero).collect::<Vec<_>>().into())
+      }
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().cloned().map(zero).collect::<Vec<_>>().into(),
+      },
+      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+        op: *op,
+        left: Box::new(zero((**left).clone())),
+        right: Box::new(zero((**right).clone())),
+      },
+      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(zero((**operand).clone())),
+      },
+      _ => e,
+    }
+  }
+  // The magnitudes are read off a value of a few more digits than a
+  // machine number has.
+  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
+  Ok(zero(value))
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
@@ -1930,6 +1993,19 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if matches!(target, Expr::Identifier(s) if s == "MachinePrecision") {
     return set_precision_machine(expr);
+  }
+  // A precision is a real number.
+  if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
+    && !matches!(target, Expr::List(_))
+    && !crate::functions::predicate_ast::is_numeric_q(target)
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SetPrecision::precbd: Requested precision ",
+      target,
+      " is not a machine-sized real number between $MinPrecision and \
+       $MaxPrecision.",
+    ));
+    return Ok(unevaluated("SetPrecision", args));
   }
   if matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
   {
@@ -4712,9 +4788,10 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // "Frobenius"} value for a matrix).
   let ptype = || {
     if let Some(p) = &p_expr {
-      crate::emit_message(&format!(
-        "Norm::ptype: The second argument of Norm, {}, should be a symbol, Infinity or an integer or real number not less than 1 for vector p-norms; or 1, 2, Infinity or \"Frobenius\" for matrix norms.",
-        expr_to_string(p)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Norm::ptype: The second argument of Norm, ",
+        p,
+        ", should be a symbol, Infinity or an integer or real number not less than 1 for vector p-norms; or 1, 2, Infinity or \"Frobenius\" for matrix norms.",
       ));
     }
     Ok(unevaluated("Norm", args))
@@ -4827,25 +4904,24 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
-        let a = args[0].clone();
-        let at = call1("Transpose", a.clone());
-        let ata = call("Dot", vec![at, a]);
-        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix can pick
-        // up complex round-off that Max cannot compare; the largest
-        // singular value is then taken from the SVD directly.
-        if let Expr::List(ref values) = eig
-          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
-          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+        // A machine matrix's norm is its largest singular value, taken from
+        // the SVD directly: the eigenvalues of the Gram matrix
+        // Transpose[A].A square the condition number and lose digits.
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
               std::slice::from_ref(&args[0]),
             )?
           && let Some(largest) = singular.first()
+          && matches!(largest, Expr::Real(_))
         {
           return Ok(largest.clone());
         }
+        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
+        let a = args[0].clone();
+        let at = call1("Transpose", a.clone());
+        let ata = call("Dot", vec![at, a]);
+        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything
@@ -5939,6 +6015,61 @@ fn collect_power_variables(
   }
 }
 
+/// What is wrong with the kernel and initial values of a
+/// `LinearRecurrence` call, checked before its argument count: either is
+/// no rectangular array (`rectt`), or they do not fit together (`invd`).
+/// The kernel holds scalars, or square matrices that act (by `Dot`) on
+/// initial values whose first dimension matches; it must not be longer
+/// than the initial values.
+pub(crate) fn linear_recurrence_shape_message(args: &[Expr]) -> Option<String> {
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let call = unevaluated("LinearRecurrence", args);
+  // A ragged array has fewer dimensions than levels of lists.
+  fn list_depth(e: &Expr) -> usize {
+    match e {
+      Expr::List(items) => 1 + items.iter().map(list_depth).max().unwrap_or(0),
+      _ => 0,
+    }
+  }
+  let rectangular = |e: &Expr| {
+    matches!(e, Expr::List(_))
+      && matches!(
+        crate::functions::list_helpers_ast::dimensions_ast(
+          std::slice::from_ref(e)
+        ),
+        Ok(Expr::List(ref dims)) if dims.len() == list_depth(e)
+      )
+  };
+  for (i, arg) in args.iter().take(2).enumerate() {
+    if !rectangular(arg) {
+      return Some(crate::syntax::format_message_pieces(&[
+        T(format!(
+          "LinearRecurrence::rectt: Rectangular array expected at position \
+           {} in ",
+          i + 1
+        )),
+        E(&call),
+        T(".".to_string()),
+      ]));
+    }
+  }
+  let (Expr::List(kernel), Expr::List(init)) = (&args[0], &args[1]) else {
+    return None;
+  };
+  if linear_recurrence_kernel_kind(kernel, init).is_none() {
+    return Some(crate::syntax::format_message_pieces(&[
+      T("LinearRecurrence::invd: The arguments ".to_string()),
+      E(&args[0]),
+      T(" and ".to_string()),
+      E(&args[1]),
+      T(" in ".to_string()),
+      E(&call),
+      T(" have incompatible dimensions.".to_string()),
+    ]));
+  }
+  None
+}
+
 /// LinearRecurrence[ker, init, n] - generates a linear recurrence sequence of length n.
 /// LinearRecurrence[ker, init, {nmin, nmax}] - returns elements nmin through nmax.
 /// LinearRecurrence[ker, init, {n}] - returns the list containing only the nth element.
@@ -5946,34 +6077,15 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("LinearRecurrence", args));
   }
-
-  let kernel = match &args[0] {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(unevaluated("LinearRecurrence", args));
-    }
-  };
-
-  let init = match &args[1] {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(unevaluated("LinearRecurrence", args));
-    }
-  };
-
-  // The kernel holds scalars, or square matrices that act (by `Dot`) on
-  // initial values whose first dimension matches; it must not be longer
-  // than the initial values. Anything else is LinearRecurrence::invd.
-  let Some(matrix_kernel) = linear_recurrence_kernel_kind(&kernel, &init)
-  else {
-    crate::emit_message(&format!(
-      "LinearRecurrence::invd: The arguments {} and {} in {} have incompatible dimensions.",
-      expr_to_output(&args[0]),
-      expr_to_output(&args[1]),
-      expr_to_output(&unevaluated("LinearRecurrence", args))
-    ));
+  if let Some(message) = linear_recurrence_shape_message(args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated("LinearRecurrence", args));
+  }
+  let (Expr::List(kernel), Expr::List(init)) = (&args[0], &args[1]) else {
     return Ok(unevaluated("LinearRecurrence", args));
   };
+  let matrix_kernel = linear_recurrence_kernel_kind(kernel, init) == Some(true);
+  let (kernel, init) = (kernel.clone(), init.clone());
   let apply = |coeff: &Expr, value: &Expr| {
     if matrix_kernel {
       Expr::FunctionCall {
@@ -6245,11 +6357,11 @@ pub fn warping_correspondence_ast(
         && items.iter().all(|x| try_eval_to_f64(x).is_some()))
     };
     if let Some(bad) = args.iter().find(|a| !is_numeric_vec(a)) {
-      crate::emit_message(&format!(
-        "WarpingCorrespondence::invarg: Expecting a real-valued numeric or \
-         Boolean vector or matrix instead of {}.",
-        crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("WarpingCorrespondence::invarg: Expecting a real-valued numeric or Boolean vector or matrix instead of ".to_string()),
+crate::syntax::MessagePiece::Expr(bad),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
     }
     unevaluated()
   }
@@ -6267,11 +6379,11 @@ pub fn warping_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && items.iter().all(|x| try_eval_to_f64(x).is_some()))
     };
     if let Some(bad) = args.iter().find(|a| !is_numeric_vec(a)) {
-      crate::emit_message(&format!(
-        "WarpingDistance::invarg: Expecting a real-valued numeric or Boolean \
-         vector or matrix instead of {}.",
-        crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("WarpingDistance::invarg: Expecting a real-valued numeric or Boolean vector or matrix instead of ".to_string()),
+crate::syntax::MessagePiece::Expr(bad),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
     }
   }
   Ok(unevaluated("WarpingDistance", args))
@@ -6648,10 +6760,10 @@ fn fourier_impl(
   let items = match &args[0] {
     Expr::List(items) if !items.is_empty() => items,
     _ => {
-      crate::emit_message(&format!(
-        "{}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-        func_name,
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::fftl: Argument "),
+        &args[0],
+        " is not a nonempty list or rectangular array of numeric quantities.",
       ));
       return Ok(unevaluated(func_name, args));
     }
@@ -6664,11 +6776,11 @@ fn fourier_impl(
         if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FourierParameters"))
     })
   {
-    crate::emit_message(&format!(
-      "{func_name}::fpopt: The value of the option {} should be a length-2 \
-       list.",
-      expr_to_string(rule)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{func_name}::fpopt: The value of the option ")),
+crate::syntax::MessagePiece::Expr(rule),
+crate::syntax::MessagePiece::Text(" should be a length-2 list.".to_string()),
+]));
     return Ok(unevaluated(func_name, args));
   }
 
@@ -6683,10 +6795,10 @@ fn fourier_impl(
     if let Some((re, im)) = try_extract_complex_float(item) {
       data.push((re, im));
     } else {
-      crate::emit_message(&format!(
-        "{}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-        func_name,
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::fftl: Argument "),
+        &args[0],
+        " is not a nonempty list or rectangular array of numeric quantities.",
       ));
       return Ok(unevaluated(func_name, args));
     }
@@ -6717,10 +6829,10 @@ fn fourier_array_impl(
   inverse: bool,
 ) -> Result<Expr, InterpreterError> {
   let bad = || {
-    crate::emit_message(&format!(
-      "{}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-      func_name,
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{func_name}::fftl: Argument "),
+      &args[0],
+      " is not a nonempty list or rectangular array of numeric quantities.",
     ));
     Ok(unevaluated(func_name, args))
   };
@@ -6895,9 +7007,10 @@ fn fourier_trig_transform(
   core: fn(&[f64], i64) -> Vec<f64>,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || {
-    crate::emit_message(&format!(
-      "{name}::fftl: Argument {} is not a nonempty list or rectangular array of numeric quantities.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::fftl: Argument "),
+      &args[0],
+      " is not a nonempty list or rectangular array of numeric quantities.",
     ));
     Ok(unevaluated(name, args))
   };
@@ -7031,9 +7144,10 @@ pub fn discrete_hilbert_transform_ast(
   // Emit the ::data message and leave the expression unevaluated, matching
   // wolframscript's handling of empty or non-real arguments.
   let data_err = || {
-    crate::emit_message(&format!(
-      "DiscreteHilbertTransform::data: {} is empty or not a real valued numerical array.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DiscreteHilbertTransform::data: ",
+      &args[0],
+      " is empty or not a real valued numerical array.",
     ));
     unevaluated()
   };
@@ -11540,9 +11654,10 @@ pub fn cosine_sum_window_ast(
 pub fn list_z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("ListZTransform", args));
   let Expr::List(items) = &args[0] else {
-    crate::emit_message(&format!(
-      "ListZTransform::arg1: Expected a numeric array instead of {}.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ListZTransform::arg1: Expected a numeric array instead of ",
+      &args[0],
+      ".",
     ));
     return uneval();
   };
@@ -11583,9 +11698,10 @@ pub fn discrete_hadamard_transform_ast(
     return uneval();
   }
   let data_err = || {
-    crate::emit_message(&format!(
-      "DiscreteHadamardTransform::data: {} is not a numerical array.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DiscreteHadamardTransform::data: ",
+      &args[0],
+      " is not a numerical array.",
     ));
     Ok(unevaluated("DiscreteHadamardTransform", args))
   };

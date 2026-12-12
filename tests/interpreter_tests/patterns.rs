@@ -105,6 +105,40 @@ mod pattern_matching {
     }
 
     #[test]
+    fn verbatim_keeps_hold_pattern_literal() {
+      // A `HoldPattern` inside `Verbatim` is part of the literal expression,
+      // not a pattern wrapper to strip.
+      assert_eq!(
+        interpret("MatchQ[HoldPattern[a], Verbatim[HoldPattern[a]]]").unwrap(),
+        "True"
+      );
+      assert_eq!(
+        interpret("MatchQ[a, Verbatim[HoldPattern[a]]]").unwrap(),
+        "False"
+      );
+      assert_eq!(
+        interpret("Cases[{HoldPattern[a], a}, Verbatim[HoldPattern[a]]]")
+          .unwrap(),
+        "{HoldPattern[a]}"
+      );
+    }
+
+    #[test]
+    fn verbatim_finds_down_value_lhs() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g[x_] := x; g[x_, y_] := x y; \
+           {MemberQ[First /@ DownValues[g], Verbatim[HoldPattern[g[x_]]]], \
+            MemberQ[First /@ DownValues[g], Verbatim[HoldPattern[g[y_]]]], \
+            MemberQ[First /@ DownValues[g], Verbatim[HoldPattern[g[x_, z_]]]]}"
+        )
+        .unwrap(),
+        "{True, False, False}"
+      );
+    }
+
+    #[test]
     fn blank_pattern_matches_any_expr_as_rule_lhs() {
       // `_ -> t` used as a rule matches any expression, so `x /. _->t` → t.
       assert_eq!(interpret("x /. _->t").unwrap(), "t");
@@ -1860,6 +1894,31 @@ mod filter_rules {
     assert_eq!(
       interpret("FilterRules[{x -> 1, y -> 2}, {a, b}]").unwrap(),
       "{}"
+    );
+  }
+
+  /// `Except[keys]` keeps the rules whose names are not among `keys`.
+  /// Regression: `Except[{name}]` kept every rule.
+  #[test]
+  fn except_key_list() {
+    assert_eq!(
+      interpret("FilterRules[{x -> 1, y -> 2, z :> 3}, Except[{x, z}]]")
+        .unwrap(),
+      "{y -> 2}"
+    );
+  }
+
+  #[test]
+  fn except_single_key_and_pattern() {
+    assert_eq!(
+      interpret(
+        "{FilterRules[{x -> 1, y -> 2}, Except[x]], \
+         FilterRules[{x -> 1, y -> 2}, Except[x | y]], \
+         FilterRules[{x -> 1, \"y\" -> 2}, Except[{\"x\", y}]], \
+         FilterRules[{x -> 1, y -> 2}, Except[{x -> 0}]]}"
+      )
+      .unwrap(),
+      "{{y -> 2}, {}, {}, {y -> 2}}"
     );
   }
 }
