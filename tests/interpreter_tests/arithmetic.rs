@@ -118,6 +118,17 @@ mod arithmetic {
   mod float {
     use super::*;
 
+    // A machine real times `Degree`, `Pi` or `E` takes the constant's
+    // machine value, beside symbols and imaginary factors too.
+    #[test]
+    fn times_real_constants() {
+      assert_eq!(interpret("60. Degree").unwrap(), "1.0471975511965976");
+      assert_eq!(interpret("2.5 Pi").unwrap(), "7.853981633974483");
+      assert_eq!(interpret("1.5 E").unwrap(), "4.077422742688568");
+      assert_eq!(interpret("2 x 30. Degree").unwrap(), "1.0471975511965976*x");
+      assert_eq!(interpret("2. E I").unwrap(), "0. + 5.43656365691809*I");
+    }
+
     #[test]
     fn addition() {
       assert_eq!(interpret("1.5 + 2.7").unwrap(), "4.2");

@@ -7411,3 +7411,115 @@ mod list_pattern_with_sequence_before_blank {
     );
   }
 }
+
+// Calls whose head is neither a built-in nor named anywhere in Woxi skip the
+// built-in dispatchers once no user rule applies (see
+// `may_have_builtin_dispatch`). Everything the evaluator does for such a
+// head before that point must still happen.
+mod inert_user_heads {
+  use super::*;
+
+  #[test]
+  fn stay_unevaluated() {
+    clear_state();
+    assert_eq!(interpret("Glyph[1, x]").unwrap(), "Glyph[1, x]");
+    assert_eq!(interpret("step[0.5, 2]").unwrap(), "step[0.5, 2]");
+  }
+
+  #[test]
+  fn flat_attribute_flattens() {
+    clear_state();
+    assert_eq!(
+      interpret("SetAttributes[Trail, Flat]; Trail[a, Trail[b, c], d]")
+        .unwrap(),
+      "Trail[a, b, c, d]"
+    );
+  }
+
+  #[test]
+  fn orderless_attribute_sorts() {
+    clear_state();
+    assert_eq!(
+      interpret("SetAttributes[Bag, Orderless]; Bag[c, a, b]").unwrap(),
+      "Bag[a, b, c]"
+    );
+  }
+
+  #[test]
+  fn listable_attribute_threads() {
+    clear_state();
+    assert_eq!(
+      interpret("SetAttributes[Wrap, Listable]; Wrap[{1, 2}, x]").unwrap(),
+      "{Wrap[1, x], Wrap[2, x]}"
+    );
+  }
+
+  #[test]
+  fn flat_one_identity() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "SetAttributes[Strand, {Flat, OneIdentity}]; Strand[Strand[a]]"
+      )
+      .unwrap(),
+      "Strand[a]"
+    );
+  }
+
+  #[test]
+  fn sequence_splices() {
+    clear_state();
+    assert_eq!(
+      interpret("Holder[Sequence[1, 2], 3]").unwrap(),
+      "Holder[1, 2, 3]"
+    );
+  }
+
+  #[test]
+  fn unevaluated_wrapper_kept() {
+    clear_state();
+    assert_eq!(
+      interpret("Holder[Unevaluated[1 + 2]]").unwrap(),
+      "Holder[Unevaluated[1 + 2]]"
+    );
+  }
+
+  #[test]
+  fn up_value_applies() {
+    clear_state();
+    assert_eq!(
+      interpret("Piece /: k_?NumericQ Piece[len_] := Piece[k len]; 3 Piece[2]")
+        .unwrap(),
+      "Piece[6]"
+    );
+  }
+
+  #[test]
+  fn unmatched_down_value_leaves_call() {
+    clear_state();
+    assert_eq!(
+      interpret("Grow[n_Integer] := n + 1; {Grow[1], Grow[x]}").unwrap(),
+      "{2, Grow[x]}"
+    );
+  }
+
+  // A turtle path built from inert heads: scaled by an upvalue, spliced by
+  // a Flat head and replaced level by level, as curve-rewriting programs do.
+  #[test]
+  fn rewritten_turtle_path() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "SetAttributes[Trail, Flat]; \
+         Trail /: k_ p_Trail := (k # &) /@ p; \
+         Fwd /: k_ Fwd[d_] := Fwd[k d]; \
+         Rot /: _ Rot[a_] := Rot[a]; \
+         rule = Trail[Fwd[1/2], Rot[90], Fwd[1/2]]; \
+         p = Nest[# /. Fwd[d_] :> d rule &, Trail[Fwd[1]], 2]; \
+         {Length[p], Count[p, _Fwd], First[p]}"
+      )
+      .unwrap(),
+      "{7, 4, Fwd[1/4]}"
+    );
+  }
+}

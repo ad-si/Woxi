@@ -5201,6 +5201,17 @@ mod fuzz_hard_errors {
     check("Simplify[f[x], f[x]]", "True", &[]);
   }
 
+  // The accuracy of each zero is Log10 of the magnitude rounded once, not
+  // the machine log10 of an already rounded number.
+  #[test]
+  fn n_precision_zero_accuracy_rounding() {
+    check(
+      "N[{1/7, Pi, 2/3}, 0]",
+      "{0``0.8450980400142568, 0``-0.49714987269413385, 0``0.17609125905568124}",
+      &[],
+    );
+  }
+
   #[test]
   fn n_precision_zero_and_precsm() {
     check(

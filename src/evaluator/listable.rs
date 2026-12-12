@@ -1915,10 +1915,6 @@ pub fn flatten_sequences<'a>(
   name: &str,
   args: &'a [Expr],
 ) -> std::borrow::Cow<'a, [Expr]> {
-  if has_sequence_hold(name) {
-    return std::borrow::Cow::Borrowed(args);
-  }
-
   // Common case: no arg is a Sequence/Splice — return the borrowed slice
   // unchanged so the caller never pays for an O(N) Vec clone of the
   // arguments. Tight user-defined recursion (parseLevel in
@@ -1937,7 +1933,9 @@ pub fn flatten_sequences<'a>(
     }
     _ => false,
   });
-  if !needs_flatten {
+  // The attribute lookups cost more than the scan, so they wait for an
+  // argument that would splice.
+  if !needs_flatten || has_sequence_hold(name) {
     return std::borrow::Cow::Borrowed(args);
   }
 
