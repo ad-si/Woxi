@@ -1678,6 +1678,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ListLinePlot3D" => Some((1, 1)),
     "ListPlot3D" => Some((1, 1)),
     "ListPointPlot3D" => Some((1, 1)),
+    "ListSurfacePlot3D" => Some((1, 1)),
     "ListStreamPlot" => Some((1, 1)),
     "ListVectorPlot" => Some((1, 1)),
     "KochCurve" => Some((1, 2)),
@@ -2859,7 +2860,11 @@ pub(crate) fn check_arg_count_with_message(
 
   // ReplacePart's operator form takes one argument, yet the message counts
   // from two.
-  let min = if name == "ReplacePart" { 2 } else { min };
+  let (min, max) = match name {
+    "ReplacePart" => (2, max),
+    "ReplaceRepeated" => (2, 2),
+    _ => (min, max),
+  };
 
   // Too many arguments to a function that takes options: wolframscript
   // reads the surplus as a malformed option and names the last argument
@@ -2980,7 +2985,14 @@ pub(crate) fn check_arg_count_with_message(
     )
   } else if max - min == 1 {
     // wolframscript uses the *u tag variants when called with one argument
-    let tag = if n == 1 { "argtu" } else { "argt" };
+    // (ShearingTransform keeps argt, in the plural).
+    let (tag, arg_word) = if name == "ShearingTransform" {
+      ("argt", "arguments")
+    } else if n == 1 {
+      ("argtu", arg_word)
+    } else {
+      ("argt", arg_word)
+    };
     // The rational-part expanders report under General.
     let symbol = if matches!(name, "ExpandNumerator" | "ExpandDenominator") {
       "General"
@@ -3849,7 +3861,7 @@ pub fn check_argument_kind(
           if matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_))))
       .then(|| a.clone())
     }
-    "GroupOrbits" if !args.is_empty() => {
+    "GroupOrbits" | "GroupElements" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::FunctionCall { name, .. } if name.contains("Group")))
         .then(|| a.clone())
@@ -3869,6 +3881,32 @@ pub fn check_argument_kind(
         Ok(Expr::Identifier(ref t)) if t == "True"
       ))
       .then(|| a.clone())
+    }
+    "DelaunayMesh" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(items) if !items.is_empty() && items.iter().all(is_list)))
+        .then(|| a.clone())
+    }
+    "FourierMatrix" if args.len() == 1 => {
+      let a = &args[0];
+      (!matches!(a, Expr::Integer(n) if *n > 0)).then(|| a.clone())
+    }
+    "PowerModList" if args.len() == 3 => {
+      let a = &args[0];
+      (!matches!(a, Expr::Integer(_) | Expr::BigInteger(_))).then(|| a.clone())
+    }
+    // An absolute time is a real number of seconds.
+    "FromAbsoluteTime" if args.len() == 1 => {
+      let a = &args[0];
+      (!real_number(a)
+        && !(crate::functions::predicate_ast::is_numeric_q(a)
+          && crate::functions::math_ast::try_eval_to_f64(a).is_some()))
+      .then(|| a.clone())
+    }
+    "FunctionDomain" if args.len() == 3 => {
+      let a = &args[2];
+      (!matches!(a, Expr::Identifier(s) if s == "Reals" || s == "Complexes"))
+        .then(|| a.clone())
     }
     "WordCount" if args.len() == 1 => {
       let a = &args[0];
@@ -4233,8 +4271,8 @@ pub fn check_argument_kind(
           .to_string(),
       ),
     ],
-    "GroupOrbits" => vec![
-      MessagePiece::Text("GroupOrbits::grp: ".to_string()),
+    "GroupOrbits" | "GroupElements" => vec![
+      MessagePiece::Text(format!("{name}::grp: ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a valid group.".to_string()),
     ],
@@ -4253,6 +4291,35 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
+    ],
+    "DelaunayMesh" => vec![
+      MessagePiece::Text("DelaunayMesh::pts: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" should be a nonempty list of points.".to_string()),
+    ],
+    "FourierMatrix" => vec![
+      MessagePiece::Text("FourierMatrix::arg1: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a positive machine integer.".to_string()),
+    ],
+    "PowerModList" => vec![
+      MessagePiece::Text("PowerModList::arg1: The first argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" of PowerModList is not an integer.".to_string()),
+    ],
+    "FromAbsoluteTime" => vec![
+      MessagePiece::Text("FromAbsoluteTime::arg: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " cannot be interpreted as an absolute time input.".to_string(),
+      ),
+    ],
+    "FunctionDomain" => vec![
+      MessagePiece::Text(
+        "FunctionDomain::bdom: Domain specification ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" should be Reals or Complexes.".to_string()),
     ],
     "WordCount" => vec![MessagePiece::Text(
       "WordCount::arg1: String or list of strings expected in position 1."

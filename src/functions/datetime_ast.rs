@@ -1499,26 +1499,43 @@ pub fn time_zone_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
-  let Expr::FunctionCall {
-    name: dname,
-    args: dargs,
-  } = &args[0]
-  else {
+  // A zone is an offset or a zone name; a symbol or a complex number is
+  // neither. Both arguments are reported before giving up.
+  let bad_zone = args.get(1).filter(|tz| {
+    !matches!(tz, Expr::String(_))
+      && !matches!(tz, Expr::Identifier(s) if s == "Automatic")
+      && !matches!(
+        crate::functions::math_ast::try_eval_to_f64(tz),
+        Some(v) if v.is_finite()
+      )
+      && (matches!(tz, Expr::Identifier(_))
+        || crate::functions::predicate_ast::is_numeric_q(tz))
+  });
+  let date = match &args[0] {
+    Expr::FunctionCall { name, args: dargs }
+      if name == "DateObject" && !dargs.is_empty() =>
+    {
+      Some(dargs)
+    }
+    _ => None,
+  };
+  if date.is_none() {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "TimeZoneConvert::nodobj: First argument ",
       &args[0],
       " in TimeZoneConvert is not a DateObject.",
     ));
+  }
+  if let Some(tz) = bad_zone {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TimeZoneConvert::notz: Argument ",
+      tz,
+      " in TimeZoneConvert is not a valid TimeZone specification.",
+    ));
+  }
+  let Some(dargs) = date.filter(|_| bad_zone.is_none()) else {
     return unevaluated();
   };
-  if dname != "DateObject" || dargs.is_empty() {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "TimeZoneConvert::nodobj: First argument ",
-      &args[0],
-      " in TimeZoneConvert is not a DateObject.",
-    ));
-    return unevaluated();
-  }
   let Expr::List(components) = &dargs[0] else {
     return unevaluated();
   };

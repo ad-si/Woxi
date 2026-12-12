@@ -10686,8 +10686,8 @@ pub fn watershed_components_ast(
   }
   let Some((w, h, gray)) = image_gray_plane(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "WatershedComponents::imginv: Expecting an image or graphics instead \
-       of ",
+      "WatershedComponents::imgvinv: Expecting an image, graphics or video \
+       instead of ",
       &args[0],
       ".",
     ));

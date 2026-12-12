@@ -7874,4 +7874,149 @@ mod fuzz_hard_errors {
       &["Cos::argx: Cos called with 2 arguments; 1 argument is expected."],
     );
   }
+
+  #[test]
+  fn key_set_operations_take_rules() {
+    check("KeyIntersection[{a -> 1, b -> 2}]", "{<||>, <||>}", &[]);
+    check(
+      "KeyIntersection[{{a -> 1, b -> 3}, {b -> 2, a -> 5}}]",
+      "{<|a -> 1, b -> 3|>, <|a -> 5, b -> 2|>}",
+      &[],
+    );
+    check(
+      "KeyUnion[{a -> 1, b -> 2}]",
+      "{<|a -> 1, b -> Missing[KeyAbsent, b]|>, <|a -> Missing[KeyAbsent, a], b -> 2|>}",
+      &[],
+    );
+    check("KeyComplement[{a -> 1, b -> 2}]", "<|a -> 1|>", &[]);
+    check(
+      "KeyUnion[{<|a -> 1|>, <|b -> 2|>}, #^2 &]",
+      "{<|a -> 1, b -> b^2|>, <|a -> a^2, b -> 2|>}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_ten() {
+    check(
+      "DelaunayMesh[None]",
+      "DelaunayMesh[None]",
+      &["DelaunayMesh::pts: None should be a nonempty list of points."],
+    );
+    check(
+      "DelaunayMesh[{1, 2}]",
+      "DelaunayMesh[{1, 2}]",
+      &["DelaunayMesh::pts: {1, 2} should be a nonempty list of points."],
+    );
+    check(
+      "GroupElements[Sqrt[2]]",
+      "GroupElements[Sqrt[2]]",
+      &["GroupElements::grp: Sqrt[2] is not a valid group."],
+    );
+    check(
+      "TimeZoneConvert[1 + I, Complex[1, 2]]",
+      "TimeZoneConvert[1 + I, 1 + 2*I]",
+      &[
+        "TimeZoneConvert::nodobj: First argument 1 + I in TimeZoneConvert is not a DateObject.",
+        "TimeZoneConvert::notz: Argument 1 + 2 I in TimeZoneConvert is not a valid TimeZone specification.",
+      ],
+    );
+    check(
+      "TimeZoneConvert[DateObject[{2020}], x]",
+      "TimeZoneConvert[DateObject[{2020}, Year], x]",
+      &[
+        "TimeZoneConvert::notz: Argument x in TimeZoneConvert is not a valid TimeZone specification.",
+      ],
+    );
+    check(
+      "ReplaceRepeated[]",
+      "ReplaceRepeated[]",
+      &[
+        "ReplaceRepeated::argrx: ReplaceRepeated called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ReplaceAll[]",
+      "ReplaceAll[]",
+      &[
+        "ReplaceAll::argt: ReplaceAll called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ReplacePart[]",
+      "ReplacePart[]",
+      &[
+        "ReplacePart::argb: ReplacePart called with 0 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check("Update[]", "\0", &[]);
+    check("Update[x]", "\0", &[]);
+    check(
+      "FourierMatrix[x]",
+      "FourierMatrix[x]",
+      &["FourierMatrix::arg1: x is not a positive machine integer."],
+    );
+    check(
+      "FourierMatrix[0]",
+      "FourierMatrix[0]",
+      &["FourierMatrix::arg1: 0 is not a positive machine integer."],
+    );
+    check(
+      "FromAbsoluteTime[{{1, 2}, {3, 4}}]",
+      "FromAbsoluteTime[{{1, 2}, {3, 4}}]",
+      &[
+        "FromAbsoluteTime::arg: Argument {{1, 2}, {3, 4}} cannot be interpreted as an absolute time input.",
+      ],
+    );
+    check(
+      "FromAbsoluteTime[\"s\"]",
+      "FromAbsoluteTime[s]",
+      &[
+        "FromAbsoluteTime::arg: Argument s cannot be interpreted as an absolute time input.",
+      ],
+    );
+    check(
+      "FunctionDomain[x, x, Disk[]]",
+      "FunctionDomain[x, x, Disk[{0, 0}]]",
+      &[
+        "FunctionDomain::bdom: Domain specification Disk[{0, 0}] should be Reals or Complexes.",
+      ],
+    );
+    check("FunctionDomain[1/x, x, Reals]", "x < 0 || x > 0", &[]);
+    check(
+      "ListSurfacePlot3D[1, Pi, x]",
+      "ListSurfacePlot3D[1, Pi, x]",
+      &[
+        "ListSurfacePlot3D::nonopt: Options expected (instead of x) beyond position 1 in ListSurfacePlot3D[1, Pi, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "WatershedComponents[x_]",
+      "WatershedComponents[x_]",
+      &[
+        "WatershedComponents::imgvinv: Expecting an image, graphics or video instead of x_.",
+      ],
+    );
+    check(
+      "ShearingTransform[x]",
+      "ShearingTransform[x]",
+      &[
+        "ShearingTransform::argt: ShearingTransform called with 1 arguments; 3 or 4 arguments are expected.",
+      ],
+    );
+    check(
+      "FindPostmanTour[{1, 2, 3}]",
+      "FindPostmanTour[{1, 2, 3}]",
+      &[
+        "FindPostmanTour::graph: A graph object is expected at position 1 in FindPostmanTour[{1, 2, 3}].",
+      ],
+    );
+    check(
+      "PowerModList[Integer, 2, 3]",
+      "PowerModList[Integer, 2, 3]",
+      &[
+        "PowerModList::arg1: The first argument Integer of PowerModList is not an integer.",
+      ],
+    );
+  }
 }

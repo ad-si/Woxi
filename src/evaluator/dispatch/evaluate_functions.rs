@@ -4181,6 +4181,11 @@ fn evaluate_function_call_ast_inner(
     });
   }
 
+  // Without a front end there is nothing to update.
+  if name == "Update" {
+    return Ok(Expr::Identifier("Null".to_string()));
+  }
+
   if matches!(name, "Exists" | "ForAll") && (2..=3).contains(&args.len()) {
     return crate::functions::resolve_ast::evaluate_quantifier(name, args);
   }
@@ -18966,6 +18971,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "FindCycle",
   "FindGraphCommunities",
   "FindHamiltonianCycle",
+  "FindPostmanTour",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",
