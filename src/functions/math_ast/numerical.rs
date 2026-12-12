@@ -131,7 +131,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            Expr::BigFloat("0".to_string(), -magnitude_log10(&e, v))
           }
           _ => e,
         }
@@ -154,6 +154,27 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       },
       _ => e,
     }
+  }
+  /// Log10 of the absolute value of `e` (whose machine value is `v`),
+  /// correctly rounded from all of its digits: rounding `e` to a machine
+  /// number first can be one unit in the last place off (`N[1/3, 0]` is
+  /// ``0``0.47712125471966244``, not ``…6625``).
+  fn magnitude_log10(e: &Expr, v: f64) -> f64 {
+    use astro_float::RoundingMode;
+    let Expr::BigFloat(digits, _) = e else {
+      return v.abs().log10();
+    };
+    let bits = 192;
+    let rm = RoundingMode::ToEven;
+    with_astro_consts(|cc| {
+      let x = parse_bigfloat_digits(digits, bits, rm, cc).abs();
+      crate::functions::math_ast::zeta_functions::bigfloat_to_f64_nearest(
+        &x.log10(bits, rm, cc),
+      )
+    })
+    .ok()
+    .filter(|l| l.is_finite())
+    .unwrap_or_else(|| v.abs().log10())
   }
   // The magnitudes are read off a value of a few more digits than a
   // machine number has.

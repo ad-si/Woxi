@@ -8034,13 +8034,16 @@ fn evaluate_cell_statements(
         }
         all_warnings.extend(result.warnings);
 
-        // Detect a top-level Manipulate[…] result by re-parsing the
-        // statement to inspect the held Expr. Each new Manipulate in
-        // the cell replaces any previous one so only the final
-        // statement's interactive widget is shown.
-        if result.result != "\0"
-          && let Ok(expr) = woxi::interpret_to_expr(stmt)
-          && let Some(state) = manipulate::ManipulateState::from_expr(&expr)
+        // Detect a top-level Manipulate[…] result by inspecting the held
+        // Expr the evaluation returned (evaluating the statement again
+        // would repeat its side effects: `pos = Drop[pos, …]` would drop
+        // twice, `x = RandomReal[]` would store another number than the
+        // one shown). Each new Manipulate in the cell replaces any
+        // previous one so only the final statement's interactive widget
+        // is shown.
+        let expr = result.expr.as_ref().filter(|_| result.result != "\0");
+        if let Some(expr) = expr
+          && let Some(state) = manipulate::ManipulateState::from_expr(expr)
         {
           last_manipulate = Some((result.result.clone(), state));
           // Skip adding to outputs / graphics — the interactive widget
@@ -8051,9 +8054,8 @@ fn evaluate_cell_statements(
 
         // Detect a top-level Hyperlink[…] result so the cell can
         // render a clickable link button instead of plain text.
-        if result.result != "\0"
-          && let Ok(expr) = woxi::interpret_to_expr(stmt)
-          && let Some((label, uri)) = extract_hyperlink(&expr)
+        if let Some(expr) = expr
+          && let Some((label, uri)) = extract_hyperlink(expr)
         {
           hyperlinks.push((label, uri));
           continue;
@@ -22115,6 +22117,25 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     assert!(editor.output_svgs[0].contains('\u{00d7}'));
     // The raw text is still kept (for saving to the notebook).
     assert_eq!(editor.output.as_deref(), Some("1.\u{00d7}10^10"));
+  }
+
+  #[test]
+  fn visible_result_statement_is_evaluated_once() {
+    // Inspecting a shown result for a Manipulate or Hyperlink must not
+    // evaluate its statement again: the side effects would happen twice
+    // and the stored value would differ from the displayed one.
+    let fontdb = Arc::new(resvg::usvg::fontdb::Database::new());
+    let mut editor = blank_editor();
+    woxi::interpret("onceCounter = 0; onceList = {1, 2, 3, 4, 5}").unwrap();
+    evaluate_cell_statements(
+      &mut editor,
+      "onceCounter = onceCounter + 1\nonceList = Drop[onceList, {1, -1, 2}]",
+      false,
+      1.0,
+      &fontdb,
+    );
+    assert_eq!(woxi::interpret("onceCounter").unwrap(), "1");
+    assert_eq!(woxi::interpret("onceList").unwrap(), "{2, 4}");
   }
 
   #[test]

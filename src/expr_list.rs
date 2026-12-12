@@ -64,11 +64,13 @@ struct EvalMark {
   epoch: AtomicU64,
   protected_epoch: AtomicU64,
   own_value_seq: AtomicU64,
+  head: AtomicU64,
 }
 
 impl EvalMark {
-  fn store(&self, epoch: u64) {
+  fn store(&self, epoch: u64, head: u64) {
     self.epoch.store(epoch, Ordering::Relaxed);
+    self.head.store(head, Ordering::Relaxed);
     self
       .protected_epoch
       .store(crate::epoch::current_protected_epoch(), Ordering::Relaxed);
@@ -82,8 +84,20 @@ impl EvalMark {
       epoch: self.epoch.load(Ordering::Relaxed),
       protected_epoch: self.protected_epoch.load(Ordering::Relaxed),
       own_value_seq: self.own_value_seq.load(Ordering::Relaxed),
+      head: self.head.load(Ordering::Relaxed),
     }
   }
+}
+
+/// The tag of the expression that owns a list as its elements (`None`, a
+/// `List`) or as its arguments (`Some(head)`), recorded with an evaluated
+/// mark: the storage of `{a, b}` is shared by `f[a, b]` built from it, and
+/// that `{a, b}` evaluates to itself says nothing about `f[a, b]`.
+pub fn owner_head_tag(head: Option<&str>) -> u64 {
+  use std::hash::{Hash, Hasher};
+  let mut hasher = std::hash::DefaultHasher::new();
+  head.hash(&mut hasher);
+  hasher.finish()
 }
 
 /// A snapshot of a list's evaluated mark (see `ExprList::evaluated_mark`).
@@ -95,6 +109,8 @@ pub struct EvaluatedMark {
   pub protected_epoch: u64,
   /// The own-value sequence number current when the mark was set.
   pub own_value_seq: u64,
+  /// The `owner_head_tag` of the expression the mark was set for.
+  pub head: u64,
 }
 
 #[derive(Debug)]
@@ -291,6 +307,13 @@ impl ExprList {
     self.evaluated_mark().epoch
   }
 
+  /// Like `evaluated_at`, but 0 unless the mark was set for the
+  /// expression with head tag `head` (see `owner_head_tag`).
+  pub fn evaluated_at_for(&self, head: u64) -> u64 {
+    let mark = self.evaluated_mark();
+    if mark.head == head { mark.epoch } else { 0 }
+  }
+
   /// The full mark behind `evaluated_at`.
   pub fn evaluated_mark(&self) -> EvaluatedMark {
     match &self.inner {
@@ -300,17 +323,19 @@ impl ExprList {
         epoch: 0,
         protected_epoch: 0,
         own_value_seq: 0,
+        head: 0,
       },
     }
   }
 
-  /// Record that the expression holding this list evaluated to itself at
-  /// `epoch`. Every clone of a shared or tree-backed list sees the mark; it
-  /// is dropped by the next mutation. No-op for a plain `Vec` list.
-  pub fn mark_evaluated(&self, epoch: u64) {
+  /// Record that the expression holding this list, with head tag `head`
+  /// (see `owner_head_tag`), evaluated to itself at `epoch`. Every clone of
+  /// a shared or tree-backed list sees the mark; it is dropped by the next
+  /// mutation. No-op for a plain `Vec` list.
+  pub fn mark_evaluated(&self, epoch: u64, head: u64) {
     match &self.inner {
-      Inner::Shared(s) => s.evaluated_at.store(epoch),
-      Inner::Tree(t) => t.evaluated_at.store(epoch),
+      Inner::Shared(s) => s.evaluated_at.store(epoch, head),
+      Inner::Tree(t) => t.evaluated_at.store(epoch, head),
       Inner::Vec(_) => {}
     }
   }

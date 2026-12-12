@@ -8121,6 +8121,25 @@ mod min_max_identity {
   }
 
   #[test]
+  fn min_max_of_stored_list() {
+    // The stored list was marked as evaluating to itself; `Min[…]` and
+    // `Max[…]` built from the same elements must still be evaluated.
+    assert_eq!(interpret("x = {3, 1, 2}; MinMax[x]").unwrap(), "{1, 3}");
+    assert_eq!(
+      interpret("x = {0., 1.5, -2.}; MinMax[x]").unwrap(),
+      "{-2., 1.5}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; f[l_] := MinMax[l]; f[x]").unwrap(),
+      "{1, 3}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; {MinMax[x, 1], MinMax[x]}").unwrap(),
+      "{{0, 4}, {1, 3}}"
+    );
+  }
+
+  #[test]
   fn min_max_with_integer_expansion() {
     assert_eq!(
       interpret("MinMax[{3, 1, 4, 1, 5, 9, 2, 6}, 1]").unwrap(),
