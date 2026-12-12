@@ -20882,11 +20882,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // only as thick as the range Wolfram makes up for it (a planar net of
   // dots at `ImageSize -> {350, 400}` reaches the picture's edges).
   // An explicit `PlotRangePadding` (which every `ParametricPlot3D` result
-  // carries, and so a `Show` of them under `PlotRange -> All`) keeps the
-  // fit to the box as well: a Demonstration's `Show` of four unboxed
-  // parametric surfaces (a 10 × 10 × 15 box) at `ImageSize -> {450, 450}`
-  // draws them about 0.89 of the frame tall, where this sphere framing
-  // gave 0.65 (the box fit gives 0.76; see `conformance_gaps.md`).
+  // carries, and so a `Show` of them under `PlotRange -> All`) does not
+  // change this, and the sphere is still the one around the contents, not
+  // around the padded box: Wolfram's snapshots of a `Show` of n² unboxed
+  // parametric surfaces at `ImageSize -> {500, 450}` draw them 386 × 369
+  // px (a 2.4 × 2.4 × 3.5 box) and 400 × 405 px (2.8 × 2.8 × 3.6), where
+  // the fit to their box gave 315 × 303 and 326 × 338 px, and the sphere
+  // around their contents gives 388 × 373 and 400 × 413 px.
   let view_box_shortest_side =
     (x3_max - x3_min).min(y3_max - y3_min).min(z3_max - z3_min);
   let compact_sphere_framed = !spherical_region
@@ -20900,7 +20902,6 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && view_angle.is_none()
       && plot_range.is_none()
       && partial_range.is_none()
-      && range_padding.is_none()
       && !primitives_extent(&prims).into_iter().any(range_is_flat)
       && view_box_shortest_side > 0.0
       && view_box_side <= COMPACT_BOX_MAX_SIDE_RATIO * view_box_shortest_side);
@@ -21177,10 +21178,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // box-sphere framing, which the contents sphere reproduces to within
     // 1 %. Contents filling the box (a cuboid, a long cylinder) reach its
     // corners, so both spheres nearly agree there. A pinned `PlotRange` (or an
-    // explicit `PlotRangePadding`) keeps the sphere around its box. The
+    // explicit `PlotRangePadding` under an explicit `SphericalRegion`) keeps
+    // the sphere around its box; a compact unboxed scene framed by default
+    // uses the contents sphere whatever its padding. The
     // contents sphere is widened by 2 %, which fits those snapshots best
     // (unwidened it draws them 2.3 % too large).
-    let contents_radius = (plot_range.is_none() && range_padding.is_none())
+    let contents_radius = (plot_range.is_none()
+      && (range_padding.is_none() || compact_sphere_framed))
       .then(|| {
         CONTENTS_SPHERE_PADDING
           * contents_sphere_radius(&triangle_vertices, &prims, center)

@@ -18907,40 +18907,59 @@ mod plot3d {
 
     /// A compact unboxed scene that carries an explicit `PlotRangePadding`
     /// (as every `ParametricPlot3D` result does, and so a `Show` of such
-    /// plots under `PlotRange -> All`) keeps the fit to its box instead of
-    /// the sphere framing of hand-built compact scenes. A Demonstration's
-    /// `Show` of four unboxed parametric surfaces (a 10 × 10 × 15 box) at
-    /// `ImageSize -> {450, 450}` draws them about 0.89 of the frame tall,
-    /// where the sphere framing gave 0.65.
+    /// plots under `PlotRange -> All`) is framed by the sphere around its
+    /// contents like any other compact scene: the padding changes nothing.
+    /// An explicit `SphericalRegion -> True` keeps the sphere around the
+    /// padded box, which is much smaller.
     #[test]
-    fn a_padded_compact_unboxed_surface_is_not_sphere_framed() {
+    fn a_padded_compact_unboxed_surface_is_framed_by_its_contents_sphere() {
+      let surface = "ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], \
+                     3/2 Cos[v]}, {u, 0, 2 Pi}, {v, 0, Pi}, Mesh -> None]";
       let scene = |opts: &str| {
         drawn_extent(&format!(
-          "Show[ParametricPlot3D[{{Cos[u] Sin[v], Sin[u] Sin[v], 3/2 Cos[v]}}, \
-           {{u, 0, 2 Pi}}, {{v, 0, Pi}}, Mesh -> None], PlotRange -> All, \
-           Boxed -> False, Axes -> False, ImageSize -> {{300, 300}}{opts}]"
+          "Show[{surface}, PlotRange -> All, Boxed -> False, Axes -> False, \
+           ImageSize -> {{300, 300}}{opts}]"
         ))
       };
       let auto = scene("");
       let sphere = scene(", SphericalRegion -> True");
       assert!(
-        auto.1 > 1.1 * sphere.1,
-        "expected the surface larger than its sphere framing, got {auto:?} \
-         vs {sphere:?}"
+        auto.1 > 1.3 * sphere.1,
+        "expected the surface larger than its box-sphere framing, got \
+         {auto:?} vs {sphere:?}"
       );
-      // The same scene without the padding is still sphere-framed.
-      let unpadded = drawn_extent(
-        "Graphics3D[Sphere[{0, 0, 0}, {1, 1, 3/2}], Boxed -> False, \
-         ImageSize -> {300, 300}]",
-      );
-      let unpadded_sphere = drawn_extent(
-        "Graphics3D[Sphere[{0, 0, 0}, {1, 1, 3/2}], Boxed -> False, \
-         ImageSize -> {300, 300}, SphericalRegion -> True]",
-      );
+      // The same polygons without the padding are framed alike.
+      let unpadded = drawn_extent(&format!(
+        "Graphics3D[First[{surface}], Boxed -> False, ImageSize -> {{300, 300}}]"
+      ));
       assert_eq!(
-        (unpadded.0.round(), unpadded.1.round()),
-        (unpadded_sphere.0.round(), unpadded_sphere.1.round())
+        (auto.0.round(), auto.1.round()),
+        (unpadded.0.round(), unpadded.1.round())
       );
+      // `SphericalRegion -> False` asks for the fit to the frame.
+      let fitted = scene(", SphericalRegion -> False");
+      assert!(fitted.1 > 290.0, "got {fitted:?}");
+    }
+
+    /// Wolfram's snapshot of a `Show` of the nine unboxed complex Fermat
+    /// cubic patches (`x^3 + y^3 = 1` with `x = ω^j Cosh[s + I t]^(2/3)`,
+    /// `y = ω^k Sinh[s + I t]^(2/3)`, projected to 3D) under
+    /// `PlotRange -> All` at `ImageSize -> {500, 450}` draws them 386 × 369
+    /// px. Woxi fitted their padded 2.4 × 2.4 × 3.5 box and drew them only
+    /// 315 × 303 px.
+    #[test]
+    fn a_show_of_padded_parametric_surfaces_fills_its_sphere() {
+      let (w, h) = drawn_extent(
+        "z[f_, j_, s_, t_] := Exp[2 Pi I j/3] f[s + I t]^(2/3); \
+         Show[Table[ParametricPlot3D[{Re[z[Cosh, j, s, t]], \
+         Re[z[Sinh, k, s, t]], \
+         (Im[z[Cosh, j, s, t]] + Im[z[Sinh, k, s, t]])/Sqrt[2]}, \
+         {s, -1, 1}, {t, 0, Pi/2}, Mesh -> None, PlotPoints -> 10, \
+         MaxRecursion -> 0], {j, 0, 2}, {k, 0, 2}], PlotRange -> All, \
+         Boxed -> False, Axes -> False, ImageSize -> {500, 450}]",
+      );
+      assert!((w / 386.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      assert!((h / 369.0 - 1.0).abs() < 0.03, "got {w} x {h}");
     }
 
     /// An unboxed scene with depth in a picture of fixed width and height
