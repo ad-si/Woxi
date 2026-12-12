@@ -8687,4 +8687,102 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn disjoint_q_names_the_association_head() {
+    check(
+      "DisjointQ[f, <||>]",
+      "DisjointQ[f, <||>]",
+      &[
+        "DisjointQ::heads: Heads Symbol and Association at positions 1 and 2 are expected to be the same.",
+      ],
+    );
+    check("DisjointQ[{1}, <|a -> 1|>]", "False", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eleven_b() {
+    check("BaseForm[-1, <||>]", "BaseForm[-1, <||>]", &[]);
+    check("BaseForm[5, x]", "BaseForm[5, x]", &[]);
+    check(
+      "DynamicModule[1, x]",
+      "DynamicModule[1, x]",
+      &["DynamicModule::lvlist: Local variable specification 1 is not a List."],
+    );
+    check(
+      "CircularArcThrough[{{}}, -3/4]",
+      "CircularArcThrough[{{}}, -3/4]",
+      &[],
+    );
+    check(
+      "CommunityGraphPlot[]",
+      "CommunityGraphPlot[]",
+      &[
+        "CommunityGraphPlot::argt: CommunityGraphPlot called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "NumberDigit[_, I]",
+      "NumberDigit[_, I]",
+      &["NumberDigit::num: Argument _ should be a number."],
+    );
+    check(
+      "NumberDigit[\"1\", x]",
+      "NumberDigit[1, x]",
+      &["NumberDigit::num: Argument 1 should be a number."],
+    );
+    check(
+      "NumberDigit[x, 1]",
+      "NumberDigit[x, 1]",
+      &["NumberDigit::num: Argument x should be a number."],
+    );
+    check(
+      "NearestTo[{{1, 2}, {3, 4}}]",
+      "NearestTo[{{1, 2}, {3, 4}}]",
+      &[],
+    );
+    check("NearestTo[x]", "NearestTo[x]", &[]);
+    check(
+      "Differences[ComplexInfinity]",
+      "Differences[ComplexInfinity]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[ComplexInfinity].",
+      ],
+    );
+    check(
+      "Differences[Pi]",
+      "Differences[Pi]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[Pi].",
+      ],
+    );
+    check(
+      "ThermometerGauge[1, {0, 2}, 5]",
+      "ThermometerGauge[1, {0, 2}, 5]",
+      &[
+        "ThermometerGauge::nonopt: Options expected (instead of 5) beyond position 2 in ThermometerGauge[1, {0, 2}, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn wavelet_filter_coefficients_rejects_non_wavelets() {
+    check(
+      "WaveletFilterCoefficients[E]",
+      "WaveletFilterCoefficients[E]",
+      &[],
+    );
+    check(
+      "WaveletFilterCoefficients[f[x]]",
+      "WaveletFilterCoefficients[f[x]]",
+      &[
+        "WaveletFilterCoefficients::bbdwave: The specification f[x] is not a valid wavelet specification recognized by the system.",
+      ],
+    );
+    check(
+      "WaveletFilterCoefficients[x]",
+      "WaveletFilterCoefficients[x]",
+      &[],
+    );
+  }
 }

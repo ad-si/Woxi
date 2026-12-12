@@ -19411,6 +19411,9 @@ fn compute_circular_arc_through(
     let Expr::List(c) = point else {
       return uneval();
     };
+    if c.is_empty() {
+      return uneval();
+    }
     if c.len() != 2 {
       return indep();
     }

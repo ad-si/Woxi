@@ -43,7 +43,11 @@ fn listrp_invalid_atom(e: &Expr) -> bool {
   match e {
     Expr::List(_) => false,
     Expr::String(_) | Expr::Association(_) => true,
-    Expr::Identifier(s) if s == "True" || s == "False" => true,
+    Expr::Identifier(s)
+      if matches!(s.as_str(), "True" | "False" | "ComplexInfinity") =>
+    {
+      true
+    }
     _ => crate::functions::predicate_ast::is_numeric_q(e),
   }
 }
