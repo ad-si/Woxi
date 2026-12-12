@@ -4121,7 +4121,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       }
       result
     }
-    Rule::ParenExtended => parse_paren_extended(pair),
+    Rule::ParenExtended | Rule::PatternPart => parse_paren_extended(pair),
     // `\[Sqrt]x` / `\[CubeRoot]x`: prefix radicals. `^`, `!` and `[[…]]`
     // bind tighter than the radical, so they are part of the operand.
     Rule::RadicalPrefix => {

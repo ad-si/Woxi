@@ -1667,6 +1667,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "WhiteNoiseProcess" => Some((0, 1)),
     "ClockGauge" => Some((1, 2)),
     "CommunityGraphPlot" => Some((1, 2)),
+    "ToColor" => Some((2, 2)),
     "MeshRegion" => Some((1, 2)),
     "WeightedData" => Some((1, 2)),
     "TimeRemaining" => Some((0, 0)),
@@ -4083,7 +4084,16 @@ pub fn check_argument_kind(
             | "Quantity" | "Interval")))
       .then(|| a.clone())
     }
-    "CoordinateBounds" if !args.is_empty() => {
+    "SyntaxQ" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::String(_))).then(|| args[0].clone())
+    }
+    // Music objects are the `Music…` heads (MusicNote, MusicScore, …).
+    "MusicPlot" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name.starts_with("Music") || name == "Sound"))
+      .then(|| args[0].clone())
+    }
+    "CoordinateBounds" | "CoordinateBoundingBox" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(_))
         && !matches!(a, Expr::FunctionCall { name, .. }
@@ -4817,12 +4827,26 @@ pub fn check_argument_kind(
         " is not a valid specification of a time interval.".to_string(),
       ),
     ],
-    "CoordinateBounds" => vec![
+    "SyntaxQ" => vec![
       MessagePiece::Text(
-        "CoordinateBounds::listrp: List, SparseArray object or structured \
-         array expected at position 1 in "
+        "SyntaxQ::string: String expected at position 1 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "MusicPlot" => vec![
+      MessagePiece::Text(
+        "MusicPlot::music: Expecting a valid music object instead of "
           .to_string(),
       ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "CoordinateBounds" | "CoordinateBoundingBox" => vec![
+      MessagePiece::Text(format!(
+        "{name}::listrp: List, SparseArray object or structured array \
+         expected at position 1 in "
+      )),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],

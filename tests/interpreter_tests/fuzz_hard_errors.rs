@@ -9307,4 +9307,96 @@ mod fuzz_hard_errors {
     );
     check("SetAlphaChannel[GrayLevel[0.3], 1]", "-Graphics-", &[]);
   }
+
+  #[test]
+  fn patterns_are_compound_expressions() {
+    check("Prepend[_, 1 + 2 I]", "Blank[1 + 2*I]", &[]);
+    check("Append[x_, 1]", "Pattern[x, _, 1]", &[]);
+    check("First[_Integer]", "Integer", &[]);
+    check("Apply[List, x_]", "{x, _}", &[]);
+    check("Apply[f, _Integer]", "f[Integer]", &[]);
+    check("x_[[1]]", "x", &[]);
+    check("x_Integer[[1]]", "x", &[]);
+    check("x_Integer[[2, 1]]", "Integer", &[]);
+    check("__[[0]]", "BlankSequence", &[]);
+    check("x_[[2]][y]", "_[y]", &[]);
+    check(
+      "Append[a -> b, c]",
+      "Rule[a, b, c]",
+      &["Rule::argrx: Rule called with 3 arguments; 2 arguments are expected."],
+    );
+    check("Append[#1, 2]", "Slot[1, 2]", &[]);
+  }
+
+  #[test]
+  fn parts_of_held_part_expressions() {
+    check("Hold[x_[[1]]]", "Hold[(x_)[[1]]]", &[]);
+    check("Hold[x_[[1]]][[1, 0]]", "Part", &[]);
+    check("Hold[f[x][[1]]][[1, 0]]", "Part", &[]);
+    check("Hold[{a}[[1]]][[1, 1]]", "{a}", &[]);
+    check("Hold[{a}[[1]]][[1, 2]]", "1", &[]);
+    check(
+      "Hold[{a}[[1]]][[1, 3]]",
+      "Hold[{a}[[1]]][[1,3]]",
+      &["Part::partw: Part 3 of {a}[[1]] does not exist."],
+    );
+    check("Dynamic[x[[2]]][[1, 1]]", "x", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_twelve_b() {
+    check(
+      "ToColor[]",
+      "ToColor[]",
+      &[
+        "ToColor::argrx: ToColor called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "CoordinateBoundingBox[0, 1]",
+      "CoordinateBoundingBox[0, 1]",
+      &[
+        "CoordinateBoundingBox::listrp: List, SparseArray object or structured array expected at position 1 in CoordinateBoundingBox[0, 1].",
+      ],
+    );
+    check(
+      "CoordinateBoundingBox[x]",
+      "CoordinateBoundingBox[x]",
+      &[
+        "CoordinateBoundingBox::listrp: List, SparseArray object or structured array expected at position 1 in CoordinateBoundingBox[x].",
+      ],
+    );
+    check(
+      "SyntaxQ[f[x]]",
+      "SyntaxQ[f[x]]",
+      &["SyntaxQ::string: String expected at position 1 in SyntaxQ[f[x]]."],
+    );
+    check(
+      "SyntaxQ[1]",
+      "SyntaxQ[1]",
+      &["SyntaxQ::string: String expected at position 1 in SyntaxQ[1]."],
+    );
+    check(
+      "SyntaxQ[x]",
+      "SyntaxQ[x]",
+      &["SyntaxQ::string: String expected at position 1 in SyntaxQ[x]."],
+    );
+    check(
+      "MusicPlot[-Infinity]",
+      "MusicPlot[-Infinity]",
+      &[
+        "MusicPlot::music: Expecting a valid music object instead of -Infinity.",
+      ],
+    );
+    check(
+      "MusicPlot[1]",
+      "MusicPlot[1]",
+      &["MusicPlot::music: Expecting a valid music object instead of 1."],
+    );
+    check(
+      "MusicPlot[x]",
+      "MusicPlot[x]",
+      &["MusicPlot::music: Expecting a valid music object instead of x."],
+    );
+  }
 }

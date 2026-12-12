@@ -5908,10 +5908,6 @@ fn evaluate_expr_to_expr_uncached(
             if part_too_deep {
               break;
             }
-            if let Expr::Part { .. } = &result {
-              part_too_deep = true;
-              break;
-            }
             // An atom has no parts — except part 0, its head:
             // `{k}[[1, 0]]` is `Symbol`.
             if (matches!(
