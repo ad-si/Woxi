@@ -2,6 +2,16 @@
 
 # Unreleased
 
+- A compiled function read back from its source form
+    (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
+    `Manipulate` variable holding one) stays the same callable value
+    instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` custom control whose builder draws a choice
+    widget bound to its variable (`{{k, 1, "pick"}, choices,
+    PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
+    level or as a `Control[…]` in a `Grid` layout, is drawn as that menu and
+    runs the builder's setter when a choice is picked. It used to be
+    dropped, leaving no way to change the variable.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell

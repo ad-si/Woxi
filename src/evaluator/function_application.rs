@@ -388,6 +388,14 @@ fn serialized_vm_signature<'a>(
   Some((params, &fargs[1], real_arg))
 }
 
+/// Whether `CompiledFunction[args…]` is Woxi's own form of a compiled
+/// function: the argument specs and the body, optionally followed by a
+/// runtime attribute (`Listable`), as `Compile` returns it.
+pub(crate) fn is_own_compiled_function_form(args: &[Expr]) -> bool {
+  args.len() == 2
+    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
+}
+
 /// The machine program of a `CompiledFunction[…]` value (Woxi's own
 /// two-part form or one saved in a notebook), for compiled numerics that
 /// call it at every sample point.
@@ -400,9 +408,7 @@ pub(crate) fn compiled_function_program(
   if name != "CompiledFunction" {
     return None;
   }
-  if args.len() == 2
-    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
-  {
+  if is_own_compiled_function_form(args) {
     let specs: Vec<&Expr> = match &args[0] {
       Expr::List(items) => items.iter().collect(),
       other => vec![other],

@@ -5733,6 +5733,54 @@ mod tests {
     }
   }
 
+  /// A custom control whose builder draws a choice widget bound to the
+  /// variable (`PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…]&`, the
+  /// choices handed over as `#2`) becomes that menu, both as a top-level
+  /// spec and as a `Control[…]` placed in a `Grid` control layout, and
+  /// picking a choice runs the builder's setter. Regression: the builder
+  /// was dropped, leaving no way to change the variable.
+  #[test]
+  fn custom_builder_choice_widget_becomes_a_menu() {
+    let builder = r#"{{k, 1, "pick"}, {1 -> "one", 2 -> "two", 3 -> "three"},
+      PopupMenu[Dynamic[k, (hits = hits + 1; k = #) &], Sequence @@ #2,
+        Enabled -> True] &}"#;
+    for code in [
+      format!("Manipulate[{{k, hits}}, {builder}, {{{{hits, 0}}, None}}]"),
+      format!(
+        "Manipulate[{{k, hits}}, Grid[{{{{Control[{builder}]}}, \
+         {{Control[{{{{w, 2, \"width\"}}, {{1, 2, 3}}}}]}}}}], \
+         {{{{hits, 0}}, None}}]"
+      ),
+    ] {
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == "k")
+        .unwrap_or_else(|| panic!("a menu for k in {code}"));
+      match &state.controls[idx] {
+        ControlState::Discrete {
+          value_labels,
+          popup,
+          ..
+        } => {
+          assert_eq!(value_labels, &["one", "two", "three"]);
+          assert!(*popup, "drawn as a PopupMenu");
+        }
+        other => panic!("expected a Discrete control, got {other:?}"),
+      }
+      assert_eq!(state.check_render().unwrap().result, "{1, 0}");
+      assert!(state.select_discrete(idx, "three"));
+      state.apply_tracking(idx);
+      if state.request_reeval(idx) {
+        state.run_scheduled_reeval();
+      }
+      assert_eq!(state.check_render().unwrap().result, "{3, 1}", "{code}");
+    }
+  }
+
   /// A control left out of `TrackedSymbols` does not re-run the body, but a
   /// `Dynamic[…]` inside the body that reads it still refreshes: picking an
   /// answer updates the feedback line while the (random) question drawn by
