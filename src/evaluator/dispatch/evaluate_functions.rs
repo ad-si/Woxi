@@ -2547,6 +2547,11 @@ fn evaluate_function_call_ast_inner(
     }
   }
 
+  // No user rule applied and no built-in can: the call stays as written.
+  if !crate::evaluator::may_have_builtin_dispatch(name) {
+    return Ok(unknown_call(name, args));
+  }
+
   // A numeric function of Indeterminate is Indeterminate, whatever the
   // other arguments and however many there are (`Gamma[Indeterminate]`,
   // `Quotient[1, Indeterminate]`, `Sin[x, Indeterminate]`).
@@ -14680,9 +14685,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     crate::capture_unimplemented_call(&call_str);
   }
 
-  // Unknown function - return as symbolic function call. When this is the
-  // call `evaluate_function_call_owned` made, it builds the result from the
-  // arguments it owns; the placeholder returned here is discarded.
+  Ok(unknown_call(name, args))
+}
+
+/// An unknown function: the call stays as written. When this is the call
+/// `evaluate_function_call_owned` made, it builds the result from the
+/// arguments it owns; the placeholder returned here is discarded.
+fn unknown_call(name: &str, args: &[Expr]) -> Expr {
   let key = (
     args.as_ptr() as usize,
     args.len(),
@@ -14691,9 +14700,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   );
   if !args.is_empty() && OWNED_FALLTHROUGH.with(std::cell::Cell::get) == key {
     OWNED_FALLTHROUGH_HIT.with(|c| c.set(true));
-    return Ok(Expr::Integer(0));
+    return Expr::Integer(0);
   }
-  Ok(unevaluated(name, args))
+  unevaluated(name, args)
 }
 
 /// Extract RGB components from a color expression as (numerator, denominator) pairs.
@@ -19281,18 +19290,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         call_text()
       ))
     }
-    // `SparseArray[Automatic, dims, default, data]` is the canonical form
-    // an evaluated sparse array prints as, and it reads back in.
-    ("SparseArray", [Expr::Identifier(auto), _, _, _])
-      if auto == "Automatic" =>
-    {
-      None
-    }
+    // `SparseArray[Automatic, dims, default, data]` is the canonical form.
     ("SparseArray", [data, ..])
       if !matches!(
         data,
         Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
-      ) && !matches!(data, Expr::FunctionCall { name, .. }
+      ) && (args.len() != 4
+        || !matches!(data, Expr::Identifier(a) if a == "Automatic"))
+        && !matches!(data, Expr::FunctionCall { name, .. }
           if matches!(name.as_str(), "SparseArray" | "StructuredArray"
             | "SymmetrizedArray" | "QuantityArray" | "Rule")) =>
     {

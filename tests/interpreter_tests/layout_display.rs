@@ -937,6 +937,34 @@ mod layout_display {
     );
   }
 
+  /// `Item[…, Frame -> color]` outlines its cell in that color, and
+  /// `FrameStyle` colors an `Item`'s `Frame -> True` outline; a plain
+  /// `Frame -> True` keeps the default stroke.
+  #[test]
+  fn grid_item_frame_colors() {
+    let svg = svg_of(
+      "Grid[{{Item[1, Frame -> Blue], Item[2, Frame -> True, FrameStyle -> Red]}, \
+       {Item[3, Frame -> RGBColor[0, 1, 0]], Item[4, Frame -> True]}}]",
+    );
+    let outlines: Vec<_> = rects(&svg)
+      .into_iter()
+      .filter(|r| r.contains("fill=\"none\""))
+      .collect();
+    assert_eq!(outlines.len(), 4, "{svg}");
+    for color in ["rgb(0,0,255)", "rgb(255,0,0)", "rgb(0,255,0)"] {
+      assert!(
+        outlines
+          .iter()
+          .any(|r| r.contains(&format!("stroke=\"{color}\""))),
+        "{color}: {svg}"
+      );
+    }
+    assert!(
+      outlines.iter().any(|r| r.contains("stroke=\"black\"")),
+      "{svg}"
+    );
+  }
+
   /// `ItemSize -> {{w…}, {h…}}` fixes column widths (wrapping wider text)
   /// and gives rows their height.
   #[test]
