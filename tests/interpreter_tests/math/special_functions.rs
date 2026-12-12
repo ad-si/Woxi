@@ -13058,6 +13058,92 @@ mod mathieu_far_arguments {
       "{True, True}"
     );
   }
+
+  // At a characteristic value the computed exponent is an integer only up
+  // to the integration error, on either side of the band edge. It used to
+  // flip between the Floquet and the boundary-anchored scaling from one q
+  // to the next, a jump by a factor of ~6.4 here.
+  #[test]
+  fn continuous_at_characteristic_values() {
+    assert_eq!(
+      interpret(
+        "{Max[Abs[Differences[Table[MathieuC[MathieuCharacteristicA[2, q], \
+           q, 0.3], {q, 13.487, 13.4885, 0.0001}]]]] < 10^-4, \
+          Max[Abs[Differences[Table[MathieuC[MathieuCharacteristicA[2, q], \
+           q, 1.1 I], {q, 13.487, 13.4885, 0.0001}]]]] < 10^-4, \
+          Max[Abs[Differences[Table[Im[MathieuS[MathieuCharacteristicB[1, \
+           q], q, 0.9 I]], {q, 4.5, 4.5005, 0.0001}]]]] < 10^-3}"
+      )
+      .unwrap(),
+      "{True, True, True}"
+    );
+  }
+
+  // The periodic function is the limit of the stable-band values next to
+  // the characteristic value (a_1(q) is the lower edge of its band).
+  #[test]
+  fn characteristic_value_is_limit_of_stable_band() {
+    assert_eq!(
+      interpret(
+        "With[{a1 = MathieuCharacteristicA[1, 0.5]}, \
+          Abs[MathieuC[a1, 0.5, 0.3] - MathieuC[a1 + 10^-8, 0.5, 0.3]] < \
+          10^-3]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Newton's method on a Mathieu function of the characteristic value
+  // (the Dirichlet eigenvalues of an ellipse) converges instead of
+  // stalling at the normalization jumps.
+  #[test]
+  fn find_root_through_characteristic_values() {
+    assert_eq!(
+      interpret(
+        "With[{r = FindRoot[MathieuC[MathieuCharacteristicA[2, 0.1 l], \
+           0.1 l, 1.1 I], {l, 50}]}, \
+          {Abs[(l /. r) - 74.0256] < 0.001, \
+           Abs[MathieuC[MathieuCharacteristicA[2, 0.1 l], 0.1 l, 1.1 I] /. r] \
+           < 10^-8}]"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  // An exact numeric argument (a `Table` over multiples of `Pi`) is
+  // evaluated like its machine value, and `I*0.` is the imaginary-axis
+  // value at 0.
+  #[test]
+  fn exact_numeric_and_complex_zero_arguments() {
+    assert_eq!(
+      interpret(
+        "{MathieuC[1.5, 0.5, Pi/3] == MathieuC[1.5, 0.5, N[Pi/3]], \
+          MathieuS[1.5, 0.5, 2 Pi/3] == MathieuS[1.5, 0.5, N[2 Pi/3]], \
+          MathieuCPrime[1.5, 0.5, Pi/3] == MathieuCPrime[1.5, 0.5, N[Pi/3]], \
+          MathieuC[1.5, 0.5, I 0.] == MathieuC[1.5, 0.5, 0.]}"
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+    assert_eq!(interpret("MathieuS[1.5, 0.5, I 0.]").unwrap(), "0.");
+    // A negative characteristic value (b_1(4.5) ≈ -5.02) has no real √a
+    // slope, but the Floquet normalization applies there.
+    assert_eq!(
+      interpret(
+        "With[{b = MathieuCharacteristicB[1, 4.5]}, {b < 0, \
+          Head[MathieuS[b, 4.5, 0.7]], Head[MathieuSPrime[b, 4.5, 0.7]], \
+          Head[Im[MathieuS[b, 4.5, 0.7 I]]]}]"
+      )
+      .unwrap(),
+      "{True, Real, Real, Real}"
+    );
+    assert_eq!(
+      interpret("MathieuC[1.5, 0.5, x]").unwrap(),
+      "MathieuC[1.5, 0.5, x]"
+    );
+  }
 }
 
 mod weierstrass_lattice_functions {
