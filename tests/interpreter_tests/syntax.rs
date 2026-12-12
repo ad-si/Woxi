@@ -11266,6 +11266,33 @@ mod cases {
       r#"SuperscriptBox["x", RowBox[{"-", "a"}]]"#,
     );
   }
+  /// A power with a symbolic negative exponent stays a superscript in a
+  /// product (`E^-x x`, `-n x^(-1 - n)`); only a negative number as
+  /// exponent puts it under the fraction bar.
+  #[test]
+  fn to_boxes_symbolic_negative_exponent_in_product() {
+    assert_case(
+      r#"ToBoxes[x Exp[-x]]"#,
+      r#"RowBox[{SuperscriptBox["ⅇ", RowBox[{"-", "x"}]], " ", "x"}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[a/x^n]"#,
+      r#"RowBox[{"a", " ", SuperscriptBox["x", RowBox[{"-", "n"}]]}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[x^-n/y]"#,
+      r#"FractionBox[SuperscriptBox["x", RowBox[{"-", "n"}]], "y"]"#,
+    );
+    assert_case(
+      r#"ToBoxes[-x y^-n/z]"#,
+      r#"RowBox[{"-", FractionBox[RowBox[{"x", " ", SuperscriptBox["y", RowBox[{"-", "n"}]]}], "z"]}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[a/x^2]"#,
+      r#"FractionBox["a", SuperscriptBox["x", "2"]]"#,
+    );
+  }
+
   #[test]
   fn to_boxes_power_base_parenthesized() {
     assert_case(

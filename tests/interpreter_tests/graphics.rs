@@ -60410,9 +60410,10 @@ mod manipulate {
       assert!(svg.starts_with("<svg"), "choice {i}: {svg:?}");
       assert!(svg.contains("<line"), "fraction bar for choice {i}: {svg}");
     }
-    // Labels are typeset in TraditionalForm: `BesselJ[1, k Pi]` is `J₁(π k)`.
+    // Labels are typeset in StandardForm, as the FrontEnd shows a value:
+    // `BesselJ[1, k π]`, not TraditionalForm's `J₁(π k)`.
     let bessel = value_label_svgs[0].as_deref().unwrap();
-    assert!(bessel.contains(">J</text>"), "{bessel}");
+    assert!(bessel.contains(">BesselJ</text>"), "{bessel}");
     for i in [3, 4] {
       assert!(value_label_svgs[i].is_none(), "choice {i} stays text");
     }
