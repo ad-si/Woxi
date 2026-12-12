@@ -25573,9 +25573,11 @@ thread_local! {
   static BOX_INLINE_TEXT_MATH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Run `f` with [`BOX_INLINE_TEXT_MATH`] set, restoring it after.
+/// Run `f` with [`BOX_INLINE_TEXT_MATH`] set, restoring it after: the
+/// scope of the content of a `Text[expr]` display, whose strings also set
+/// a lone lowercase Greek letter in italics (see [`TEXT_GREEK_ITALICS`]).
 pub(crate) fn with_inline_text_math<R>(f: impl FnOnce() -> R) -> R {
-  with_inline_text_math_set(true, f)
+  with_text_greek_italics(|| with_inline_text_math_set(true, f))
 }
 
 /// Run `f` with [`BOX_INLINE_TEXT_MATH`] set to `on`, restoring it after.
@@ -31270,19 +31272,47 @@ pub(crate) fn strip_single_letter_italics_off(e: &Expr) -> Option<Expr> {
 /// including box code nested in strings, restoring the previous state
 /// afterwards.
 pub(crate) fn without_single_letter_italics<R>(f: impl FnOnce() -> R) -> R {
-  struct Restore(bool, bool, bool);
+  // The saved states of single-letter italics being off, single-letter
+  // italics, label Greek italics and text Greek italics, in that order.
+  struct Restore([bool; 4]);
   impl Drop for Restore {
     fn drop(&mut self) {
-      SINGLE_LETTER_ITALICS_OFF.with(|c| c.set(self.0));
-      SINGLE_LETTER_ITALICS.with(|c| c.set(self.1));
-      LABEL_GREEK_ITALICS.with(|c| c.set(self.2));
+      let [off, single, label, text] = self.0;
+      SINGLE_LETTER_ITALICS_OFF.with(|c| c.set(off));
+      SINGLE_LETTER_ITALICS.with(|c| c.set(single));
+      LABEL_GREEK_ITALICS.with(|c| c.set(label));
+      TEXT_GREEK_ITALICS.with(|c| c.set(text));
     }
   }
-  let _restore = Restore(
+  let _restore = Restore([
     SINGLE_LETTER_ITALICS_OFF.with(|c| c.replace(true)),
     SINGLE_LETTER_ITALICS.with(|c| c.replace(false)),
     LABEL_GREEK_ITALICS.with(|c| c.replace(false)),
-  );
+    TEXT_GREEK_ITALICS.with(|c| c.replace(false)),
+  ]);
+  f()
+}
+
+thread_local! {
+  /// Drawing the content of a `Text[expr]` display outside graphics: a
+  /// lowercase Greek letter standing alone as a word of one of its strings
+  /// (`"θ = "`, `" sin θ = "`, `Style["τ", Bold]`) is drawn in italics, as
+  /// Wolfram's notebook snapshots show, while the rest of the text — and
+  /// the box code the strings carry — keeps its usual form.
+  static TEXT_GREEK_ITALICS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with [`TEXT_GREEK_ITALICS`] on, restoring it afterwards.
+fn with_text_greek_italics<R>(f: impl FnOnce() -> R) -> R {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      TEXT_GREEK_ITALICS.with(|c| c.set(self.0));
+    }
+  }
+  let on = !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get);
+  let _restore = Restore(TEXT_GREEK_ITALICS.with(|c| c.replace(on)));
   f()
 }
 
@@ -31450,7 +31480,8 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           svg_escape(unquoted)
         );
       }
-      if LABEL_GREEK_ITALICS.with(std::cell::Cell::get)
+      if (LABEL_GREEK_ITALICS.with(std::cell::Cell::get)
+        || TEXT_GREEK_ITALICS.with(std::cell::Cell::get))
         && !export_upright_letters()
       {
         return svg_escape_label_greek_italics(unquoted);
@@ -37770,7 +37801,7 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       if name != head {
         return None;
       }
-      prims.push(Expr::List(Default::default()));
+      prims.push(Expr::List(crate::expr_list::ExprList::default()));
       continue;
     }
     if name != head || wraps_rendered_graphic(&gargs[0]) {
