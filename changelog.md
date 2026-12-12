@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `ComplexExpand` expands a fractional power of a negative rational into
+    its real and imaginary parts (`ComplexExpand[(-1)^(1/3)]` is
+    `1/2 + I/2*Sqrt[3]`), so the roots `Solve` returns for `x^n == 1`
+    expand as well. They used to be left unchanged.
 - Textured 3D polygons: `FaceForm[Texture[img]]` paints faces with the
     image like a bare `Texture[img]`, exact `VertexTextureCoordinates`
     (`Sqrt[3]/2`) are accepted, and a textured polygon cut down to the
