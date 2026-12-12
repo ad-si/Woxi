@@ -108,6 +108,11 @@ pub enum ControlState {
     /// exact number (`2`, not `2.`) even on an `is_real` slider. Cleared once
     /// the user moves the slider.
     exact_value: Option<f64>,
+    /// The InputForm of an exact initial value its `f64` position cannot
+    /// reproduce (`Sqrt[3]`, see
+    /// `ManipulateControl::Continuous::exact_initial_code`), bound while
+    /// the slider still sits on `exact_value`.
+    exact_code: Option<String>,
     /// `ControlType -> VerticalSlider`: rendered with `vertical_slider`
     /// instead of the default horizontal `slider`.
     orientation: ControlOrientation,
@@ -616,13 +621,17 @@ impl ControlState {
         current,
         is_real,
         exact_value,
+        exact_code,
         unit,
         ..
-      } => woxi::functions::graphics::continuous_binding_code(
-        *current,
-        *is_real && *exact_value != Some(*current),
-        *unit,
-      ),
+      } => match exact_code {
+        Some(code) if *exact_value == Some(*current) => code.clone(),
+        _ => woxi::functions::graphics::continuous_binding_code(
+          *current,
+          *is_real && *exact_value != Some(*current),
+          *unit,
+        ),
+      },
       ControlState::Trigger { current, .. } => format_f64(*current),
       ControlState::Discrete {
         values,
@@ -700,12 +709,20 @@ impl ControlState {
         current,
         is_real,
         exact_value,
+        exact_code,
         step,
         min,
         max,
         unit,
         ..
       } => {
+        // An exact irrational value (`Sqrt[3]`, read back from the body's
+        // binding or written by a button) keeps binding exactly.
+        *exact_code = (*unit == SliderUnit::Plain)
+          .then(|| {
+            woxi::functions::graphics::exact_irrational_value_code(&expr)
+          })
+          .flatten();
         // A slider counting degrees takes an angle (`96 Degree`, or the
         // radians of a machine real) as that many degrees.
         if *unit == SliderUnit::Degree {
@@ -2101,11 +2118,13 @@ pub struct ManipulateState {
   /// `(control name, icon)`. Re-rendered with the captions on every change.
   pub label_svgs: Vec<(String, LabelIcon)>,
   /// Typeset slider value readouts (see [`Self::continuous_value_icon`]),
-  /// keyed by the value's bits, whether it binds as a machine real, and the
-  /// slider's unit.
+  /// keyed by the value's bits, whether it binds as a machine real, the
+  /// slider's unit and the exact code it binds instead, if any.
   /// Filled lazily from `view`, hence the interior mutability.
-  value_icons:
-    std::cell::RefCell<Vec<((u64, bool, SliderUnit), Option<LabelIcon>)>>,
+  #[allow(clippy::type_complexity)]
+  value_icons: std::cell::RefCell<
+    Vec<((u64, bool, SliderUnit, Option<String>), Option<LabelIcon>)>,
+  >,
   /// `(control name, reset code)` for a `LocatorPane` variable promoted from
   /// a body-local `var = expr;` assignment (see
   /// `woxi::functions::graphics::ManipulateSpec::dynamic_locator_defaults`).
@@ -2256,6 +2275,7 @@ impl ManipulateState {
       current,
       is_real,
       exact_value,
+      exact_code,
       unit,
       ..
     } = ctrl
@@ -2263,15 +2283,21 @@ impl ManipulateState {
       return None;
     };
     let real = *is_real && *exact_value != Some(*current);
-    let key = (current.to_bits(), real, *unit);
+    let exact_code = exact_code
+      .as_ref()
+      .filter(|_| !real && *exact_value == Some(*current));
+    let key = (current.to_bits(), real, *unit, exact_code.cloned());
     if let Some((_, icon)) =
       self.value_icons.borrow().iter().find(|(k, _)| *k == key)
     {
       return icon.clone();
     }
-    let icon = woxi::functions::graphics::continuous_value_label_svg(
-      *current, real, *unit,
-    )
+    let icon = match exact_code {
+      Some(code) => woxi::functions::graphics::exact_value_label_svg(code),
+      None => woxi::functions::graphics::continuous_value_label_svg(
+        *current, real, *unit,
+      ),
+    }
     .map(LabelIcon::from_svg);
     let mut cache = self.value_icons.borrow_mut();
     // A dragged slider visits many values; keep the cache bounded.
@@ -5323,6 +5349,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         initial,
         is_real,
         exact_initial,
+        exact_initial_code,
         orientation,
         unit,
         reversed,
@@ -5341,6 +5368,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
           current: *initial,
           is_real: *is_real,
           exact_value: exact_initial.then_some(*initial),
+          exact_code: exact_initial_code.clone(),
           orientation: *orientation,
           unit: *unit,
           reversed: *reversed,
@@ -8038,6 +8066,41 @@ mod tests {
   /// written exactly (`2`) binds that exact value until it is moved, as
   /// Wolfram does: a caption showing `a^x` reads `2^x`, not `2.^x`. Once
   /// moved, the slider binds machine reals, even back on a round value.
+  /// Regression: an irrational exact initial value (`{{x, Sqrt[3]}, 0.1,
+  /// 2, 0.1}`) binds as written — a caption reads `√3`, as in Wolfram —
+  /// rather than as the slider's machine-real position `1.7320508…`, and
+  /// its readout is typeset; once moved the slider binds machine reals.
+  #[test]
+  fn irrational_exact_initial_value_binds_exactly_until_moved() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[ToString[{x, y}, InputForm], {{x, Sqrt[3]}, 0.1, 2, 0.1}, \
+       {{y, E/2}, 0, 3}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(
+      state.text_output.as_deref(),
+      Some("{Sqrt[3], E/2}"),
+      "{:?}",
+      state.error
+    );
+    assert_eq!(state.controls[0].current_code(), "Sqrt[3]");
+    let icon = state.continuous_value_icon(&state.controls[0].clone());
+    assert!(icon.is_some());
+    assert!(state.slide_continuous(0, 1.5));
+    assert_eq!(state.controls[0].current_code(), "1.5");
+    assert!(
+      state
+        .continuous_value_icon(&state.controls[0].clone())
+        .is_none()
+    );
+    // A rational initial value keeps its existing exact binding.
+    let expr = woxi::interpret_to_expr("Manipulate[x, {{x, 1/2}, 0.1, 2}]")
+      .expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.controls[0].current_code(), "1/2");
+  }
+
   #[test]
   fn exact_initial_value_on_real_slider_binds_exactly_until_moved() {
     let expr = woxi::interpret_to_expr(
