@@ -797,6 +797,20 @@ pub fn dispatch_calculus_functions(
               return Some(Ok(Expr::Integer(0)));
             }
           }
+          // A series free of x (an `f` that cancels to a constant) has
+          // only its zeroth coefficient.
+          Ok(ref constant)
+            if matches!(&spec[0], Expr::Identifier(v)
+              if !crate::functions::polynomial_ast::contains_var(constant, v))
+              && !matches!(constant, Expr::FunctionCall { name, .. }
+                if name == "Series") =>
+          {
+            return Some(Ok(if n == 0 {
+              constant.clone()
+            } else {
+              Expr::Integer(0)
+            }));
+          }
           Ok(_) => {}
           Err(e) => return Some(Err(e)),
         }

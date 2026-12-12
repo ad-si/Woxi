@@ -353,8 +353,8 @@ fn find_search_spec_message(
       || (items.len() == 2
         && !is_var(&items[1])
         // (Any non-numeric symbol counts, `Infinity` included.)
-        && !(matches!(items[1], Expr::Identifier(_))
-          && !crate::functions::predicate_ast::is_numeric_q(&items[1])));
+        && (!matches!(items[1], Expr::Identifier(_))
+          || crate::functions::predicate_ast::is_numeric_q(&items[1])));
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
