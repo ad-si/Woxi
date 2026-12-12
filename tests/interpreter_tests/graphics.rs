@@ -62218,6 +62218,22 @@ mod manipulate {
   }
 
   #[test]
+  fn controller_linked_spec_is_not_vsform() {
+    // `"X1" -> {spec}` links a control to a game-controller axis; it is a
+    // variable specification, kept with its key.
+    let result = woxi::interpret_with_stdout(
+      "Manipulate[x, \"X1\" -> {{x, 1, \"speed\"}, 0, 2}]",
+    )
+    .unwrap();
+    assert!(
+      !result.warnings.iter().any(|w| w.contains("vsform")),
+      "no vsform expected, got {:?}",
+      result.warnings
+    );
+    assert_eq!(result.result, "Manipulate[x, X1 -> {{x, 1, speed}, 0, 2}]");
+  }
+
+  #[test]
   fn row_control_and_button_args_are_not_vsform() {
     // wolframscript shows control objects and layout wrappers in the
     // control area without a Manipulate::vsform message.

@@ -59470,13 +59470,28 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let sibling_names: Vec<String> = args
     .iter()
     .skip(1)
-    .filter_map(|spec| match spec {
+    .filter_map(|spec| match controller_linked_spec(spec).unwrap_or(spec) {
       Expr::List(items) if !items.is_empty() => manipulate_spec_var_name(items),
       _ => None,
     })
     .collect();
 
   for spec in args.iter().skip(1) {
+    // `"X1" -> {u, …}` links the control to a game-controller axis; the
+    // wrapped specification is processed like a bare one and the link key
+    // is kept.
+    if let Some(Expr::List(items)) = controller_linked_spec(spec)
+      && !items.is_empty()
+      && let Expr::Rule { pattern, .. } = spec
+    {
+      out_args.push(Expr::Rule {
+        pattern: pattern.clone(),
+        replacement: Box::new(bare_control_type_as_option(
+          process_manipulate_var_spec(items, &sibling_names),
+        )),
+      });
+      continue;
+    }
     match spec {
       Expr::List(items) if !items.is_empty() => {
         out_args.push(bare_control_type_as_option(
@@ -59616,6 +59631,49 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(call("Manipulate", out_args))
+}
+
+/// The variable specification inside a controller-linked Manipulate
+/// argument `"X1" -> {u, …}`: a string key naming the game-controller axis
+/// or button (`"X1"`, `"Y1Cyclic"`, `"B2"`, …) that drives the control,
+/// wrapped around an ordinary variable specification. Returns `None` for
+/// anything else.
+fn controller_linked_spec(spec: &Expr) -> Option<&Expr> {
+  match spec {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::String(_))
+      && matches!(replacement.as_ref(), Expr::List(_)) =>
+    {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  }
+}
+
+/// `Manipulate` arguments with every controller link (`"X1" -> spec`)
+/// replaced by its bare variable specification — the link only binds a
+/// game controller and doesn't change the control drawn. `None` when no
+/// argument is linked.
+fn strip_controller_links(args: &[Expr]) -> Option<Vec<Expr>> {
+  if !args
+    .iter()
+    .skip(1)
+    .any(|a| controller_linked_spec(a).is_some())
+  {
+    return None;
+  }
+  Some(
+    args
+      .iter()
+      .enumerate()
+      .map(|(i, a)| match controller_linked_spec(a) {
+        Some(inner) if i > 0 => inner.clone(),
+        _ => a.clone(),
+      })
+      .collect(),
+  )
 }
 
 /// The variable name a Manipulate spec list declares — `{u, ...}` or
@@ -62312,6 +62370,12 @@ fn scoped_control_button(spec: &Expr) -> Option<Expr> {
 
 pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let expr = peel_manipulate_wrapper(expr);
+  if let Expr::FunctionCall { name, args } = expr
+    && (name == "Manipulate" || name == "Animate")
+    && let Some(new_args) = strip_controller_links(args)
+  {
+    return extract_manipulate_spec(&call(name.as_str(), new_args));
+  }
   if let Expr::FunctionCall { name, args } = expr
     && name == "Manipulate"
     && let Some(new_args) = add_selectors_to_bare_tabviews(args)
@@ -82936,6 +83000,27 @@ mod manipulate_dynamic_control_list_tests {
 
   fn names(spec: &ManipulateSpec) -> Vec<&str> {
     spec.controls.iter().map(ManipulateControl::name).collect()
+  }
+
+  /// A controller-linked specification (`"X1" -> {{u, 1, "a"}, 1, 10}`)
+  /// draws the same control as the bare specification inside it.
+  #[test]
+  fn controller_linked_specs_become_plain_controls() {
+    let linked = spec(
+      "Manipulate[{u, w}, \"X1\" -> {{u, 2, \"first\"}, 1, 10, \
+       Appearance -> \"Labeled\"}, \"Y1Cyclic\" -> {{w, 1, \"second\"}, \
+       0, 2 Pi}, {v, 0, 1}]",
+    );
+    let bare = spec(
+      "Manipulate[{u, w}, {{u, 2, \"first\"}, 1, 10, \
+       Appearance -> \"Labeled\"}, {{w, 1, \"second\"}, 0, 2 Pi}, \
+       {v, 0, 1}]",
+    );
+    assert_eq!(names(&linked), vec!["u", "w", "v"]);
+    assert_eq!(
+      manipulate_spec_to_json(&linked),
+      manipulate_spec_to_json(&bare)
+    );
   }
 
   /// `ContinuousAction` settings travel as condition code: a control's
