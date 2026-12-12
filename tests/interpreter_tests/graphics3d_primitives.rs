@@ -4111,6 +4111,25 @@ mod smooth_shading {
     }
   }
 
+  // A face a few ten-thousandths of the scene in front of a later face and
+  // tilted against it by a fraction of a thousandth of a radian (a solid rotated by
+  // `Pi/2 + 0.001`, scaled onto the faces of another one) still counts as
+  // lying in its plane: Wolfram's depth buffer cannot tell them apart and
+  // draws the later face over all of the earlier one.
+  #[test]
+  fn faces_a_hair_in_front_and_tilted_draw_in_order() {
+    let s = svg(
+      "Graphics3D[{Red, Rotate[Polygon[{{-1, -1, 0.0002}, {1, -1, 0.0002}, \
+       {1, 1, 0.0002}, {-1, 1, 0.0002}}], 0.0005, {1, 0, 0}], Blue, \
+       Polygon[{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}]}, \
+       Lighting -> {{\"Ambient\", White}}]",
+    );
+    let colors = fill_colors(&s);
+    let last_red = colors.iter().rposition(|c| c.0 > c.2).unwrap();
+    let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
+    assert!(last_red < first_blue, "{colors:?}");
+  }
+
   // A face behind a nearly coplanar pair, sharing an edge with the earlier
   // face of the pair, does not tangle the pair's order: the later face of
   // the pair still covers the earlier one everywhere.
@@ -5031,6 +5050,31 @@ mod coincident_lines {
       tops.iter().filter(|c| *c == "rgb(0,0,255)").count(),
       tops.len()
     );
+  }
+
+  #[test]
+  fn line_along_a_polygon_border_covers_its_edges() {
+    // Regression: the polygon's dark default edges were joined into runs
+    // drawn after the second triangle of the polygon, while the pieces of
+    // a `Line` traced along the same border went right after the first,
+    // so the edges painted over most of the line.
+    for opacity in ["", "Opacity[0.8], "] {
+      let out = svg(&format!(
+        "Graphics3D[{{{{{opacity}Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, \
+         {{1, 1, 0}}, {{-1, 1, 0}}}}]}}, Green, Line[{{{{-1, -1, 0}}, \
+         {{1, -1, 0}}, {{1, 1, 0}}, {{-1, 1, 0}}, {{-1, -1, 0}}}}]}}, \
+         Boxed -> False]"
+      ));
+      let last_edge = out
+        .rfind("stroke=\"rgb(64,64,64)\"")
+        .expect("no polygon edges");
+      let first_line =
+        out.find("stroke=\"rgb(0,255,0)\"").expect("no green line");
+      assert!(
+        last_edge < first_line,
+        "polygon edge drawn over the line ({opacity}): {out}"
+      );
+    }
   }
 }
 

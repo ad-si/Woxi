@@ -131,25 +131,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            // The magnitude is read off the extra-digit value itself, not
-            // its machine rounding: Log10 of the double nearest 1/3 is one
-            // ulp away from Log10[1/3] (0.47712125471966244).
-            let log = crate::evaluator::evaluate_function_call_ast(
-              "Log",
-              &[
-                Expr::Integer(10),
-                crate::evaluator::evaluate_function_call_ast(
-                  "Abs",
-                  std::slice::from_ref(&e),
-                )
-                .unwrap_or_else(|_| e.clone()),
-              ],
-            )
-            .ok()
-            .and_then(|l| try_eval_to_f64(&l))
-            .filter(|l| l.is_finite())
-            .unwrap_or_else(|| v.abs().log10());
-            Expr::BigFloat("0".to_string(), -log)
+            Expr::BigFloat("0".to_string(), neg_log10_magnitude(&e, v))
           }
           _ => e,
         }
@@ -177,6 +159,26 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[e]]` of the arbitrary-precision number `e` (whose machine
+/// value is `v`), rounded once to a machine number. Taking the logarithm of
+/// the machine value would round twice: `-Log10[N[1/3]]` is
+/// 0.4771212547196625, not the correctly rounded 0.47712125471966244.
+fn neg_log10_magnitude(e: &Expr, v: f64) -> f64 {
+  let log = Expr::FunctionCall {
+    name: "Log10".to_string(),
+    args: vec![Expr::FunctionCall {
+      name: "Abs".to_string(),
+      args: vec![e.clone()].into(),
+    }]
+    .into(),
+  };
+  crate::evaluator::evaluate_expr_to_expr(&log)
+    .ok()
+    .and_then(|l| try_eval_to_f64(&l))
+    .filter(|l| l.is_finite())
+    .map_or_else(|| -v.abs().log10(), |l| -l)
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
