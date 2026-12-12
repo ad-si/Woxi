@@ -37774,7 +37774,7 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       if name != head {
         return None;
       }
-      prims.push(Expr::List(Default::default()));
+      prims.push(Expr::List(crate::expr_list::ExprList::default()));
       continue;
     }
     if name != head || wraps_rendered_graphic(&gargs[0]) {
