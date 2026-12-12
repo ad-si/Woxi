@@ -8205,4 +8205,194 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn break_with_a_value_leaves_its_loop_with_it() {
+    check("While[True, Break[5]]", "5", &[]);
+    check("For[i = 0, i < 3, i++, Break[7]]", "7", &[]);
+    check("Do[Break[x], {i, 3}, {j, 2}]", "x", &[]);
+    check("Do[If[i == 2, Break[{i}]], {i, 5}]", "{2}", &[]);
+    check("Do[Break[1, Do], {3}]", "1", &[]);
+    check("Do[Continue[x], {3}]", "\0", &[]);
+    check(
+      "Table[Break[2], {3}]",
+      "",
+      &[
+        "Break::nofwd: No enclosing For, While, Until or Do found for Break[2].",
+      ],
+    );
+    check(
+      "Break[0.]; 5",
+      "",
+      &[
+        "Break::nofwd: No enclosing For, While, Until or Do found for Break[0.].",
+      ],
+    );
+    check(
+      "Continue[x]",
+      "",
+      &[
+        "Continue::nofwd: No enclosing For, While, Until or Do found for Continue[x].",
+      ],
+    );
+    check(
+      "Break[1, 2, 3]",
+      "Break[1, 2, 3]",
+      &[
+        "Break::argb: Break called with 3 arguments; between 0 and 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn around_an_infinite_value_is_that_value() {
+    check("Around[I Infinity, {1, 2}]", "DirectedInfinity[I]", &[]);
+    check("Around[-Infinity, 2]", "-Infinity", &[]);
+    check("Around[Indeterminate, 1]", "Indeterminate", &[]);
+  }
+
+  #[test]
+  fn alpha_channel_of_color_directives() {
+    check("AlphaChannel[Hue[0.5]]", "1.", &[]);
+    check("AlphaChannel[RGBColor[1, 0, 0, 0.3]]", "0.3", &[]);
+    check("AlphaChannel[CMYKColor[0, 0, 0, 0, 0.7]]", "0.7", &[]);
+    check(
+      "AlphaChannel[Opacity[0.4]]",
+      "AlphaChannel[Opacity[0.4]]",
+      &[
+        "AlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of Opacity[0.4].",
+      ],
+    );
+    check(
+      "AlphaChannel[{1, 2}]",
+      "AlphaChannel[{1, 2}]",
+      &[
+        "AlphaChannel::imginv: Expecting an image, a video, graphics or a color directive instead of {1, 2}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn tensors_without_symmetry_give_an_empty_list() {
+    check("TensorSymmetry[{x, 0, 1}]", "{}", &[]);
+    check("TensorSymmetry[{{1, 2, 3}, {4, 5, 6}}]", "{}", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_ten_c() {
+    check(
+      "CircularArcThrough[{x, y}, 1]",
+      "CircularArcThrough[{x, y}, 1]",
+      &[],
+    );
+    check(
+      "WaveletImagePlot[Sqrt[2], 1]",
+      "WaveletImagePlot[Sqrt[2], 1]",
+      &[
+        "WaveletImagePlot::dwd: The first argument Sqrt[2] to WaveletImagePlot should be a DiscreteWaveletData object.",
+      ],
+    );
+    check(
+      "WaveletListPlot[x]",
+      "WaveletListPlot[x]",
+      &[
+        "WaveletListPlot::dwd: The first argument x to WaveletListPlot should be a DiscreteWaveletData object.",
+      ],
+    );
+    check(
+      "WaveletScalogram[x]",
+      "WaveletScalogram[x]",
+      &[
+        "WaveletScalogram::wd: First argument x to WaveletScalogram should be a DiscreteWaveletData or ContinuousWaveletData object.",
+      ],
+    );
+    check(
+      "Sunrise[x, y]",
+      "Sunrise[x, y]",
+      &["Sunrise::locdate: x is not a valid location or date specification."],
+    );
+    check(
+      "Sunrise[{1, 2}, 5]",
+      "Sunrise[{1, 2}, 5]",
+      &["Sunrise::dtspec: 5 is not a valid date specification."],
+    );
+    check(
+      "Sunset[f[x]]",
+      "Sunset[f[x]]",
+      &["Sunset::locdate: f[x] is not a valid location or date specification."],
+    );
+    check(
+      "AsymptoticSolve[True, 1, {x, 0}]",
+      "AsymptoticSolve[True, 1, {x, 0}]",
+      &[
+        "AsymptoticSolve::arg3: The third argument to AsymptoticSolve should be a list of three elements or a rule.",
+      ],
+    );
+    check(
+      "AsymptoticSolve[True, 1, x -> 0]",
+      "AsymptoticSolve[True, 1, x -> 0]",
+      &["AsymptoticSolve::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "RegionBounds[x, y]",
+      "RegionBounds[x, y]",
+      &[
+        "RegionBounds::btp: The second argument y of RegionBounds should be \"Minimal\", \"Sufficient\" or \"Finite\".",
+      ],
+    );
+    check(
+      "RegionBounds[Disk[], \"Minimal\", y]",
+      "RegionBounds[Disk[{0, 0}], Minimal, y]",
+      &[
+        "RegionBounds::argt: RegionBounds called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "AudioAmplify[x, 2]",
+      "AudioAmplify[x, 2]",
+      &["AudioAmplify::audio: Expecting an audio object instead of x."],
+    );
+  }
+
+  #[test]
+  fn dates_that_cannot_be_read_are_reported() {
+    check(
+      "UnixTime[1 + I]",
+      "UnixTime[1 + I]",
+      &[
+        "AbsoluteTime::arg: Argument 1 + I cannot be interpreted as a date or time input.",
+        "UnixTime::arg: Argument 1 + I cannot be interpreted as a date or time input.",
+      ],
+    );
+    check(
+      "UnixTime[\"s\"]",
+      "UnixTime[s]",
+      &[
+        "UnixTime::arg: Argument s cannot be interpreted as a date or time input.",
+      ],
+    );
+    check(
+      "AbsoluteTime[\"s\"]",
+      "AbsoluteTime[s]",
+      &[
+        "AbsoluteTime::str: String s cannot be interpreted as a date in format Automatic.",
+      ],
+    );
+    check(
+      "AbsoluteTime[x]",
+      "AbsoluteTime[x]",
+      &[
+        "AbsoluteTime::arg: Argument x cannot be interpreted as a date or time input.",
+      ],
+    );
+    check("DayRound[5]", "-Graphics-", &[]);
+    check("DayRound[{1, 2}]", "-Graphics-", &[]);
+    check(
+      "DayRound[Sqrt[2]]",
+      "DayRound[Sqrt[2]]",
+      &[
+        "DayRound::date: Expression Sqrt[2] cannot be interpreted as a date specification.",
+      ],
+    );
+  }
 }

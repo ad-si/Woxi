@@ -1662,6 +1662,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "With" => Some((2, usize::MAX)),
     "WordCount" => Some((1, 1)),
     "TagSet" | "TagSetDelayed" => Some((2, usize::MAX)),
+    "Break" | "Continue" => Some((0, 2)),
     "Play" => Some((2, 2)),
     "FindFile" => Some((1, 2)),
     "TorusGraph" => Some((1, 1)),
@@ -2482,6 +2483,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "AdjacencyGraph",
+  "RegionBounds",
   "TorusGraph",
   "ArcLength",
   "Area",
@@ -3981,6 +3983,73 @@ pub fn check_argument_kind(
         && crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
+    "AudioAmplify" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Audio" | "Sound" | "SampledSoundList"
+          | "SampledSoundFunction")))
+      .then(|| a.clone())
+    }
+    // A location (a position, an entity or a list of them) or a date, then
+    // a date.
+    "Sunrise" | "Sunset" if !args.is_empty() && args.len() <= 2 => {
+      let numeric = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      };
+      let point = |e: &Expr| matches!(e, Expr::List(c) if c.len() == 2 && c.iter().all(numeric));
+      let date_call = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, .. }
+          if name == "DateObject" || name == "TimeObject")
+      };
+      let place = |e: &Expr| {
+        point(e)
+          || matches!(e, Expr::FunctionCall { name, .. }
+            if name.starts_with("Geo") || name == "Entity"
+              || name == "Interpretation" || name == "Dated")
+      };
+      let a = &args[0];
+      let location = place(a)
+        || date_call(a)
+        || matches!(a, Expr::List(items)
+          if !items.is_empty() && items.iter().all(|i| place(i) || date_call(i)));
+      if location {
+        args.get(1).filter(|d| {
+          !date_call(d)
+            && !matches!(d, Expr::List(c)
+              if !c.is_empty() && c.len() <= 6 && c.iter().all(numeric))
+            && !matches!(d, Expr::Identifier(i)
+              if matches!(i.as_str(), "Now" | "Today" | "Tomorrow" | "Yesterday"))
+            && !matches!(d, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            && !matches!(d, Expr::FunctionCall { name, .. }
+              if name == "DateInterval" || name == "Dated")
+        })
+        .cloned()
+      } else {
+        Some(a.clone())
+      }
+    }
+    // A series specification is {x, x0, n} or a rule; the function is a
+    // variable.
+    "AsymptoticSolve" if args.len() == 3 => {
+      let spec = &args[2];
+      let valid_spec = matches!(spec, Expr::List(items) if items.len() == 3)
+        || matches!(spec, Expr::Rule { .. });
+      if valid_spec {
+        let y = &args[1];
+        (crate::functions::predicate_ast::is_numeric_q(y)
+          || matches!(y, Expr::String(_)))
+        .then(|| y.clone())
+      } else {
+        Some(spec.clone())
+      }
+    }
+    "RegionBounds" if args.len() == 2 => {
+      let b = &args[1];
+      (!matches!(b, Expr::String(s)
+        if matches!(s.as_str(), "Minimal" | "Sufficient" | "Finite")))
+      .then(|| b.clone())
+    }
     "WordCount" if args.len() == 1 => {
       let a = &args[0];
       (!is_string(a) && !strings(a)).then(|| a.clone())
@@ -4455,6 +4524,53 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
+    ],
+    "AudioAmplify" => vec![
+      MessagePiece::Text(
+        "AudioAmplify::audio: Expecting an audio object instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Sunrise" | "Sunset"
+      if crate::evaluator::pattern_matching::expr_equal(&bad, &args[0]) =>
+    {
+      vec![
+        MessagePiece::Text(format!("{name}::locdate: ")),
+        MessagePiece::Expr(&bad),
+        MessagePiece::Text(
+          " is not a valid location or date specification.".to_string(),
+        ),
+      ]
+    }
+    "Sunrise" | "Sunset" => vec![
+      MessagePiece::Text(format!("{name}::dtspec: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid date specification.".to_string()),
+    ],
+    "AsymptoticSolve"
+      if crate::evaluator::pattern_matching::expr_equal(&bad, &args[2]) =>
+    {
+      vec![MessagePiece::Text(
+        "AsymptoticSolve::arg3: The third argument to AsymptoticSolve \
+         should be a list of three elements or a rule."
+          .to_string(),
+      )]
+    }
+    "AsymptoticSolve" => vec![
+      MessagePiece::Text("AsymptoticSolve::ivar: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid variable.".to_string()),
+    ],
+    "RegionBounds" => vec![
+      MessagePiece::Text("RegionBounds::btp: The second argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " of RegionBounds should be \"Minimal\", \"Sufficient\" or \
+         \"Finite\"."
+          .to_string(),
+      ),
     ],
     "WordCount" => vec![MessagePiece::Text(
       "WordCount::arg1: String or list of strings expected in position 1."

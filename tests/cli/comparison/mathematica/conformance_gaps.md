@@ -13954,3 +13954,16 @@ Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
   Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
   Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
 ```
+
+## `Break` and `Continue` aimed at a head that is not a loop
+
+Found by fuzzing (2026-12-12). `Break[val]` and `Break[val, Do]` leave the
+nearest loop with `val`, as in Wolfram. With a second argument that names no
+enclosing loop, Wolfram unwinds the whole statement with `nofunc`; Woxi
+leaves the call unevaluated:
+
+```text
+Do[Break[1, f], {3}]
+  Wolfram: Break::nofunc: Function f not found enclosing Break[1, f].
+  Woxi:    Null
+```

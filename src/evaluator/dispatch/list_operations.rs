@@ -6703,23 +6703,29 @@ pub fn dispatch_list_operations(
         }
         let mut lowered = vec![args[0].clone()];
         lowered.extend(iters);
-        return Some(if lowered.len() == 2 {
-          list_helpers_ast::do_ast(&lowered[0], &lowered[1])
-        } else {
-          list_helpers_ast::do_multi_ast(&lowered[0], &lowered[1..])
-        });
+        return Some(crate::evaluator::core_eval::loop_result(
+          if lowered.len() == 2 {
+            list_helpers_ast::do_ast(&lowered[0], &lowered[1])
+          } else {
+            list_helpers_ast::do_multi_ast(&lowered[0], &lowered[1..])
+          },
+        ));
       }
       if args.len() == 2 {
-        return Some(list_helpers_ast::do_ast(&args[0], &args[1]));
+        return Some(crate::evaluator::core_eval::loop_result(
+          list_helpers_ast::do_ast(&args[0], &args[1]),
+        ));
       }
       // Multi-iterator Do: Do[body, {i, ...}, {j, ...}, ...] is a single
       // construct in Wolfram. Break[] and Return[] exit the entire Do, not
       // just the innermost iterator, so we cannot lower it to nested Do
       // calls (each of which would catch Break/Return at its own level).
-      return Some(list_helpers_ast::do_multi_ast(&args[0], &args[1..]));
+      return Some(crate::evaluator::core_eval::loop_result(
+        list_helpers_ast::do_multi_ast(&args[0], &args[1..]),
+      ));
     }
     "For" if args.len() == 3 || args.len() == 4 => {
-      return Some(for_ast(args));
+      return Some(crate::evaluator::core_eval::loop_result(for_ast(args)));
     }
     "DeleteCases" if args.len() >= 2 && args.len() <= 5 => {
       return Some(

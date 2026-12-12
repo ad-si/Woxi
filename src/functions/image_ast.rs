@@ -18963,6 +18963,44 @@ fn has_alpha_channel(channels: u8, space: Option<&str>) -> bool {
   color_space_channels(space).is_some_and(|n| channels == n + 1)
 }
 
+/// AlphaChannel of something other than an image: a color directive gives
+/// its opacity (1 when it has none), graphics and videos stay as they are,
+/// and anything else is reported.
+fn alpha_of_non_image(args: &[Expr]) -> Expr {
+  let a = &args[0];
+  // The channel count of each color directive without its opacity.
+  let opaque_channels = match a {
+    Expr::FunctionCall { name, .. } => match name.as_str() {
+      "GrayLevel" => Some(1),
+      "RGBColor" | "Hue" | "XYZColor" | "LABColor" | "LCHColor"
+      | "LUVColor" => Some(3),
+      "CMYKColor" => Some(4),
+      _ => None,
+    },
+    _ => None,
+  };
+  if let (Some(n), Expr::FunctionCall { args: c, .. }) = (opaque_channels, a) {
+    let alpha = c.get(n).cloned().unwrap_or(Expr::Integer(1));
+    let numeric =
+      crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+        name: "N".to_string(),
+        args: vec![alpha].into(),
+      });
+    return numeric.unwrap_or_else(|_| unevaluated("AlphaChannel", args));
+  }
+  if !matches!(a, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Image3D" | "Video"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AlphaChannel::imginv: Expecting an image, a video, graphics or a \
+       color directive instead of ",
+      a,
+      ".",
+    ));
+  }
+  unevaluated("AlphaChannel", args)
+}
+
 /// AlphaChannel[image]: the opacity of each pixel as a one-channel image
 /// (all ones for an image without an alpha channel).
 pub fn alpha_channel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -18975,7 +19013,7 @@ pub fn alpha_channel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = &args[0]
   else {
-    return Ok(unevaluated("AlphaChannel", args));
+    return Ok(alpha_of_non_image(args));
   };
   let ch = *channels as usize;
   let n = (*width as usize) * (*height as usize);
