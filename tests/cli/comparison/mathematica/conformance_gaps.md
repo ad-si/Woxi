@@ -13018,16 +13018,18 @@ a label string (the `a` of `"a plot"`) has not been verified against
 
 ### Greek letters of a `Text`-wrapped string in a notebook output
 
-Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
-10]]` above its graphic draw the `θ` of the string in italics. Woxi
-italicizes such a lowercase Greek letter in control captions and choice
-labels (and lone ones in a `PlotLabel` string), but draws the strings of a
-`Text`/`Row` output upright. A graphics `Text` primitive whose whole label
-is one lowercase Greek letter (`Text["θ", pt]`) is drawn in italics, as a
-saved snapshot of an inclined-plane diagram shows, while a Greek letter
-inside a longer string of a graphics `Text` stays upright. Not verified
-against `wolframscript`; it is open which other forms the front end
-italicizes Greek letters of a string in.
+Saved snapshots of two Manipulates showing `Text[Style[Row[{"θ:", val,
+…}], 10]]` and `Text[Column[{Row[{…, "θ = ", …}], Style["τ", Bold], …}]]`
+draw the lone Greek letters of those strings in italics, and Woxi now sets
+a lowercase Greek letter standing alone as a word of a string inside a
+`Text[…]` display in italics too (strings outside `Text` stay upright).
+A graphics `Text` primitive whose whole label is one lowercase Greek
+letter (`Text["θ", pt]`) is drawn in italics, as a saved snapshot of an
+inclined-plane diagram shows, while a Greek letter inside a longer string
+of a graphics `Text` stays upright. Not verified against `wolframscript`:
+it is open whether the front end does the same for strings outside
+`Text`, for other graphics `Text` labels, and whether
+`SingleLetterItalics -> False` turns it off.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
 
