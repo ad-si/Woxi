@@ -853,11 +853,13 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::push_quiet();
     let solved = solve_ast(std::slice::from_ref(&evaluated));
     crate::pop_quiet();
-    return match solved? {
-      solved @ Expr::List(_) => nsolve_numerize(&solved),
-      // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
-      // A list of equations is shown as their conjunction.
-      _ => {
+    let solved = solved?;
+    // Nothing to solve for, and no truth either (`NSolve[x -> 1]`): a list
+    // of equations is shown as their conjunction.
+    return if matches!(solved, Expr::List(_)) {
+      nsolve_numerize(&solved)
+    } else {
+      {
         let shown = match &evaluated {
           Expr::List(items) if items.len() == 1 => items[0].clone(),
           Expr::List(items) => Expr::FunctionCall {
