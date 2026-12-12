@@ -85941,6 +85941,45 @@ mod field_plot_conformance {
   }
 
   #[test]
+  fn discrete_plot_extent_steps_draw_markers_and_color_function() {
+    // Regression: `PlotMarkers` and `ColorFunction` were passed on to the
+    // `Graphics` of `ExtentSize` steps unread, so no marker was drawn and
+    // every step kept the series color.
+    let plot = "DiscretePlot[n, {n, -1, 1}, ExtentSize -> Full, \
+                PlotMarkers -> Automatic, \
+                ColorFunction -> Function[{x, y}, If[x < 0.5, Blue, Red]]]";
+    assert_eq!(
+      interpret(&format!("FreeQ[{plot}, PlotMarkers | ColorFunction]"))
+        .unwrap(),
+      "True"
+    );
+    // One automatic marker (a disk for the first series) on every value.
+    assert_eq!(
+      interpret(&format!("Length[Cases[{plot}, _Disk, Infinity]]")).unwrap(),
+      "3"
+    );
+    // Each value's step, fill and marker take the color of its scaled x.
+    assert_eq!(
+      interpret(&format!(
+        "Count[{plot}, RGBColor[0., 0., 1.], Infinity] -> \
+         Count[{plot}, RGBColor[1., 0., 0.], Infinity]"
+      ))
+      .unwrap(),
+      "3 -> 6"
+    );
+    // A glyph marker draws one per value of each series.
+    assert_eq!(
+      interpret(
+        "Length[Cases[DiscretePlot[{n, 2 n}, {n, 1, 4}, ExtentSize -> Full, \
+         PlotMarkers -> Style[\"\\[FilledDiamond]\", FontSize -> 10]], \
+         _Polygon, Infinity]]"
+      )
+      .unwrap(),
+      "8"
+    );
+  }
+
+  #[test]
   fn discrete_plot_extent_steps_honor_plot_style() {
     // Regression: `PlotStyle` was dropped for `ExtentSize` steps, which
     // stayed in the default palette.

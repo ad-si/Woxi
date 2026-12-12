@@ -4108,7 +4108,36 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // cycle through.
     let plot_style = option("PlotStyle")
       .map(|value| evaluate_expr_to_expr(&value).unwrap_or(value));
+    // `PlotMarkers` draws each series' glyph on the middle of every step.
+    let markers = option("PlotMarkers").map_or_default(|value| {
+      crate::functions::plot::parse_plot_markers(&value)
+    });
+    // `ColorFunction` colors each value's step, the area under it and its
+    // marker on their own, scaled over the sampled values.
+    let (y_lo_all, y_hi_all) = all_series
+      .iter()
+      .flatten()
+      .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(_, y)| {
+        (lo.min(y), hi.max(y))
+      });
+    let x_extent: Vec<(f64, f64)> = vec![(n_min, y_lo_all), (n_max, y_hi_all)];
+    let rgb_expr = |(r, g, b): (u8, u8, u8)| Expr::FunctionCall {
+      name: "RGBColor".to_string(),
+      args: vec![
+        Expr::Real(r as f64 / 255.0),
+        Expr::Real(g as f64 / 255.0),
+        Expr::Real(b as f64 / 255.0),
+      ]
+      .into(),
+    };
     for (k, points) in all_series.iter().enumerate() {
+      // The x scaling spans every sampled value, not only this series'.
+      let point_colors = crate::functions::plot::scatter_point_colors(
+        &args[2..],
+        &[x_extent.as_slice(), points.as_slice()].concat(),
+        (y_lo_all, y_hi_all),
+      )
+      .map(|colors| colors[x_extent.len()..].to_vec());
       let (r, g, b) = palette[k % palette.len()];
       let color = Expr::FunctionCall {
         name: "RGBColor".to_string(),
@@ -4158,6 +4187,7 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .into(),
             }
           });
+        let fill_color_given = fill_color.is_some();
         let mut group = vec![style(
           vec![Expr::FunctionCall {
             name: "Opacity".to_string(),
@@ -4165,10 +4195,16 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }],
           fill_color.unwrap_or_else(|| color.clone()),
         )];
-        group.extend(points.iter().map(|&(n, y)| Expr::FunctionCall {
-          name: "Rectangle".to_string(),
-          args: vec![point(n + left, 0.0), point(n + right, y)].into(),
-        }));
+        for (i, &(n, y)) in points.iter().enumerate() {
+          // A `FillingStyle` color wins over the color function.
+          if !fill_color_given && let Some(colors) = &point_colors {
+            group.push(rgb_expr(colors[i]));
+          }
+          group.push(Expr::FunctionCall {
+            name: "Rectangle".to_string(),
+            args: vec![point(n + left, 0.0), point(n + right, y)].into(),
+          });
+        }
         items.push(Expr::List(group.into()));
       }
       let steps: Vec<Expr> = points
@@ -4185,16 +4221,43 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         directives.extend(style_directives);
         *args = directives.into();
       }
-      items.push(Expr::List(
-        vec![
-          line_style,
-          Expr::FunctionCall {
-            name: "Line".to_string(),
-            args: vec![Expr::List(steps.into())].into(),
-          },
-        ]
-        .into(),
-      ));
+      let line = |segments: Vec<Expr>| Expr::FunctionCall {
+        name: "Line".to_string(),
+        args: vec![Expr::List(segments.into())].into(),
+      };
+      let mut line_group = vec![line_style];
+      match &point_colors {
+        // Each step in its own color.
+        Some(colors) => {
+          for (step, &c) in steps.into_iter().zip(colors) {
+            line_group.push(rgb_expr(c));
+            line_group.push(line(vec![step]));
+          }
+        }
+        None => line_group.push(line(steps)),
+      }
+      items.push(Expr::List(line_group.into()));
+      if let Some(marker) = crate::functions::plot::series_marker(&markers, k) {
+        let mut marker_prims = vec![color.clone()];
+        match &point_colors {
+          Some(colors) => {
+            for (&p, &c) in points.iter().zip(colors) {
+              marker_prims.push(rgb_expr(c));
+              crate::functions::graphics::push_marker_primitives(
+                &mut marker_prims,
+                marker,
+                &[p],
+              );
+            }
+          }
+          None => crate::functions::graphics::push_marker_primitives(
+            &mut marker_prims,
+            marker,
+            points,
+          ),
+        }
+        items.push(Expr::List(marker_prims.into()));
+      }
     }
     let scaled = |f: f64| Expr::FunctionCall {
       name: "Scaled".to_string(),
@@ -4203,7 +4266,10 @@ pub fn discrete_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let pair = |a: Expr, b: Expr| Expr::List(vec![a, b].into());
     let mut graphics_args = vec![Expr::List(items.into())];
     graphics_args.extend(passed_options(&[
+      "ColorFunction",
+      "ColorFunctionScaling",
       "ExtentSize",
+      "PlotMarkers",
       "Filling",
       "FillingStyle",
       "PlotLegends",
