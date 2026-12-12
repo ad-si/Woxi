@@ -19067,6 +19067,7 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
       [region],
     )
     | ("RegionMeasure" | "RegionConvert", [region] | [region, _])
+    | ("RegionMoment", [region, _])
     | ("Region", [region, ..]) => region,
     _ => return None,
   };
@@ -19304,9 +19305,10 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     ("MinLimit" | "MaxLimit", [_, spec, ..])
       if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
     {
-      Some(format!(
-        "{name}::lim: Limit specification {} is not of the form x -> x0.",
-        shown(spec)
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::lim: Limit specification "),
+        spec,
+        " is not of the form x -> x0.",
       ))
     }
     ("Pruning" | "Thinning", [first, ..])

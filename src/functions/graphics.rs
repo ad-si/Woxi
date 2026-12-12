@@ -37689,7 +37689,11 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
     }
     return None;
   }
-  let not_graphics = |e: &Expr| {
+  fn not_graphics(e: &Expr) -> bool {
+    // (A nested list holding something that is no graphic is none either.)
+    if let Expr::List(items) = e {
+      return items.iter().any(not_graphics);
+    }
     (matches!(
       e,
       Expr::Identifier(_)
@@ -37705,7 +37709,7 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
 
       || matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }))
       && !matches!(e, Expr::Identifier(s) if s == "Null")
-  };
+  }
   // A lone argument that is no graphic is named by its head; one inside a
   // list or among others cannot be combined.
   let lone = original

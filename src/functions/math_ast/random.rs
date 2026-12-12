@@ -3233,8 +3233,14 @@ pub fn random_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ));
             return uneval();
           }
-          // A symbolic bound stays unevaluated (no message), matching WL.
-          _ => return uneval(),
+          other => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "RandomPrime::intp: ",
+              other,
+              " is not a positive integer.",
+            ));
+            return uneval();
+          }
         }
       }
       if let (Expr::Integer(a), Expr::Integer(b)) = (&items[0], &items[1]) {

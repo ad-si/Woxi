@@ -2649,7 +2649,8 @@ const ZERO_OR_TWO_PARAMETERS: &[&str] = &[
 
 /// Functions whose wrong count is always `argrx`, in the plural
 /// (`NotElement[1]` is called with "1 arguments").
-const ARGRX_ALWAYS: &[&str] = &["DifferenceRoot", "Element", "NotElement"];
+const ARGRX_ALWAYS: &[&str] =
+  &["DifferenceRoot", "Element", "NotElement", "WriteLine"];
 
 /// Functions wolframscript leaves unevaluated without a message when the
 /// argument count is wrong (`HalfLine[1, 2, 3]`, `BitGet[x]`).
@@ -3783,6 +3784,68 @@ pub fn check_argument_kind(
       (!matches!(a, Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_ok()))
         .then(|| a.clone())
     }
+    // The number of points is a non-negative real.
+    "CirclePoints" if !args.is_empty() => {
+      let a = &args[args.len() - 1];
+      let nonneg = matches!(
+        crate::evaluator::evaluate_function_call_ast("NonNegative", std::slice::from_ref(a)),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      );
+      (crate::functions::predicate_ast::is_numeric_q(a) && !nonneg)
+        .then(|| a.clone())
+    }
+    "CoordinateTransform" if args.len() == 2 => {
+      let a = &args[1];
+      (crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        || matches!(a, Expr::Identifier(_)))
+      .then(|| a.clone())
+    }
+    // A group is a natural number (a symmetric group), a group object or
+    // a list of generators.
+    "RandomPermutation" if !args.is_empty() => {
+      let a = &args[0];
+      let valid = matches!(a, Expr::Integer(n) if *n >= 0)
+        || matches!(a, Expr::BigInteger(_) | Expr::List(_))
+        || matches!(a, Expr::FunctionCall { name, .. } if name.contains("Group"));
+      (!valid).then(|| a.clone())
+    }
+    // An alphabet is named by a string or an entity.
+    "Alphabet" if args.len() == 1 => {
+      let a = &args[0];
+      (!is_string(a)
+        && !matches!(a, Expr::FunctionCall { name, .. } if name == "Entity"))
+      .then(|| a.clone())
+    }
+    "WienerFilter" if args.len() == 3 => {
+      let a = &args[2];
+      let valid = matches!(a, Expr::Identifier(s) if s == "Automatic")
+        || (real_number(a)
+          && matches!(
+            crate::evaluator::evaluate_function_call_ast("NonNegative", std::slice::from_ref(a)),
+            Ok(Expr::Identifier(ref t)) if t == "True"
+          ));
+      (!valid).then(|| a.clone())
+    }
+    "AudioMeasurements" if !args.is_empty() => {
+      let audio = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Audio" | "Sound" | "SampledSoundList"
+            | "SampledSoundFunction"))
+      };
+      let a = &args[0];
+      (!audio(a)
+        && !matches!(a, Expr::List(items)
+        if !items.is_empty() && items.iter().all(audio)))
+      .then(|| a.clone())
+    }
+    // A data type is a string; a rule is an option.
+    "Audio" if args.len() >= 2 => {
+      let a = &args[1];
+      (!is_string(a)
+        && !matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+          if matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_))))
+      .then(|| a.clone())
+    }
     "WordCount" if args.len() == 1 => {
       let a = &args[0];
       (!is_string(a) && !strings(a)).then(|| a.clone())
@@ -4092,6 +4155,59 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a valid distribution.".to_string()),
+    ],
+    "CirclePoints" => vec![
+      MessagePiece::Text("CirclePoints::noneg: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" should be a real non-negative number.".to_string()),
+    ],
+    "CoordinateTransform" => vec![
+      MessagePiece::Text(
+        "CoordinateTransform::rectt: Rectangular array expected at position \
+         2 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "RandomPermutation" => vec![
+      MessagePiece::Text("RandomPermutation::grp: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid group.".to_string()),
+    ],
+    "Alphabet" => vec![
+      MessagePiece::Text("Alphabet::noalpha: The alphabet ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not known or not available.".to_string()),
+    ],
+    "WienerFilter" => vec![
+      MessagePiece::Text(
+        "WienerFilter::nsinv: Expecting a non-negative real number or \
+         Automatic instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "AudioMeasurements" => vec![
+      MessagePiece::Text(
+        "AudioMeasurements::audiol: Expecting an Audio object or a list of \
+         Audio objects instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Audio" => vec![
+      MessagePiece::Text(
+        "Audio::audiodtype: The specified data type ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be \"SignedInteger8\", \"SignedInteger16\", \
+         \"SignedInteger32\", \"Real32\" or \"Real64\"."
+          .to_string(),
+      ),
     ],
     "WordCount" => vec![MessagePiece::Text(
       "WordCount::arg1: String or list of strings expected in position 1."

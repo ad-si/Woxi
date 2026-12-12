@@ -3177,6 +3177,17 @@ fn same_head_elements<'a>(
         crate::emit_message(&format!(
           "{fname}::heads: Heads {h1} and {h2} at positions 1 and 2 are expected to be the same."
         ));
+        // An atom other than a symbol is no set at all.
+        if let Some(atom) = args.iter().find(|a| {
+          !matches!(a, Expr::Identifier(_))
+            && crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        }) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{fname}::lsa: List or association expected instead of "),
+            atom,
+            ".",
+          ));
+        }
         return Err(unevaluated(fname, args));
       }
       Ok(None)

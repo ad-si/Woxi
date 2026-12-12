@@ -7497,4 +7497,189 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_eight_part_three() {
+    check(
+      "CirclePoints[{{}}, 0.5 + 0.5 I]",
+      "CirclePoints[{{}}, 0.5 + 0.5*I]",
+      &[
+        "CirclePoints::noneg: Argument 0.5 + 0.5 I should be a real non-negative number.",
+      ],
+    );
+    check(
+      "CirclePoints[3, -1]",
+      "CirclePoints[3, -1]",
+      &[
+        "CirclePoints::noneg: Argument -1 should be a real non-negative number.",
+      ],
+    );
+    check(
+      "CirclePoints[I]",
+      "CirclePoints[I]",
+      &[
+        "CirclePoints::noneg: Argument I should be a real non-negative number.",
+      ],
+    );
+    check("CirclePoints[3, x]", "CirclePoints[3, x]", &[]);
+    check(
+      "CoordinateTransform[Sqrt[2], Indeterminate]",
+      "CoordinateTransform[Sqrt[2], Indeterminate]",
+      &[
+        "CoordinateTransform::rectt: Rectangular array expected at position 2 in CoordinateTransform[Sqrt[2], Indeterminate].",
+      ],
+    );
+    check(
+      "CoordinateTransform[x, \"s\"]",
+      "CoordinateTransform[x, s]",
+      &[
+        "CoordinateTransform::rectt: Rectangular array expected at position 2 in CoordinateTransform[x, s].",
+      ],
+    );
+    check(
+      "RegionMoment[HankelMatrix[2], 1]",
+      "RegionMoment[{{1, 2}, {2, 0}}, 1]",
+      &[
+        "RegionMoment::reg: {{1, 2}, {2, 0}} is not a correctly specified region.",
+      ],
+    );
+    check(
+      "RandomPermutation[__]",
+      "RandomPermutation[__]",
+      &["RandomPermutation::grp: __ is not a valid group."],
+    );
+    check(
+      "RandomPermutation[1.5]",
+      "RandomPermutation[1.5]",
+      &["RandomPermutation::grp: 1.5 is not a valid group."],
+    );
+    check(
+      "RandomPrime[{x, 5}]",
+      "RandomPrime[{x, 5}]",
+      &["RandomPrime::intp: x is not a positive integer."],
+    );
+    check(
+      "RandomPrime[{2, f[x]}]",
+      "RandomPrime[{2, f[x]}]",
+      &["RandomPrime::intp: f[x] is not a positive integer."],
+    );
+    check(
+      "WriteLine[1]",
+      "WriteLine[1]",
+      &[
+        "WriteLine::argrx: WriteLine called with 1 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "WienerFilter[Range[5], 1, x]",
+      "WienerFilter[{1, 2, 3, 4, 5}, 1, x]",
+      &[
+        "WienerFilter::nsinv: Expecting a non-negative real number or Automatic instead of x.",
+      ],
+    );
+    check(
+      "WienerFilter[Range[5], 1, -1]",
+      "WienerFilter[{1, 2, 3, 4, 5}, 1, -1]",
+      &[
+        "WienerFilter::nsinv: Expecting a non-negative real number or Automatic instead of -1.",
+      ],
+    );
+    check(
+      "AudioMeasurements[Hold[x], {{}}]",
+      "AudioMeasurements[Hold[x], {{}}]",
+      &[
+        "AudioMeasurements::audiol: Expecting an Audio object or a list of Audio objects instead of Hold[x].",
+      ],
+    );
+    check(
+      "AudioMeasurements[{1}, \"Max\"]",
+      "AudioMeasurements[{1}, Max]",
+      &[
+        "AudioMeasurements::audiol: Expecting an Audio object or a list of Audio objects instead of {1}.",
+      ],
+    );
+    check(
+      "Audio[x, {1, 2} -> {3, 4}]",
+      "Audio[x, {1, 2} -> {3, 4}]",
+      &[
+        "Audio::audiodtype: The specified data type {1, 2} -> {3, 4} should be \"SignedInteger8\", \"SignedInteger16\", \"SignedInteger32\", \"Real32\" or \"Real64\".",
+      ],
+    );
+    check(
+      "Audio[x, 1]",
+      "Audio[x, 1]",
+      &[
+        "Audio::audiodtype: The specified data type 1 should be \"SignedInteger8\", \"SignedInteger16\", \"SignedInteger32\", \"Real32\" or \"Real64\".",
+      ],
+    );
+    check(
+      "Alphabet[x]",
+      "Alphabet[x]",
+      &["Alphabet::noalpha: The alphabet x is not known or not available."],
+    );
+    check(
+      "Alphabet[{\"a\"}]",
+      "Alphabet[{a}]",
+      &["Alphabet::noalpha: The alphabet {a} is not known or not available."],
+    );
+    check(
+      "Show[{{1, 0}, {0, 1}}]",
+      "Show[{{1, 0}, {0, 1}}]",
+      &[
+        "Show::gcomb: Could not combine the graphics objects in Show[{{1, 0}, {0, 1}}].",
+      ],
+    );
+    check(
+      "Show[{{1}}]",
+      "Show[{{1}}]",
+      &["Show::gcomb: Could not combine the graphics objects in Show[{{1}}]."],
+    );
+    check(
+      "RandomPermutation[-1]",
+      "RandomPermutation[-1]",
+      &["RandomPermutation::grp: -1 is not a valid group."],
+    );
+  }
+
+  #[test]
+  fn set_predicates_of_an_atom_report_it() {
+    check(
+      "DisjointQ[{a}, 5]",
+      "DisjointQ[{a}, 5]",
+      &[
+        "DisjointQ::heads: Heads List and Integer at positions 1 and 2 are expected to be the same.",
+        "DisjointQ::lsa: List or association expected instead of 5.",
+      ],
+    );
+    check(
+      "DisjointQ[\"s\", {a}]",
+      "DisjointQ[s, {a}]",
+      &[
+        "DisjointQ::heads: Heads String and List at positions 1 and 2 are expected to be the same.",
+        "DisjointQ::lsa: List or association expected instead of s.",
+      ],
+    );
+    check(
+      "SubsetQ[{a}, 5]",
+      "SubsetQ[{a}, 5]",
+      &[
+        "SubsetQ::heads: Heads List and Integer at positions 1 and 2 are expected to be the same.",
+        "SubsetQ::lsa: List or association expected instead of 5.",
+      ],
+    );
+    check(
+      "DisjointQ[{a}, x]",
+      "DisjointQ[{a}, x]",
+      &[
+        "DisjointQ::heads: Heads List and Symbol at positions 1 and 2 are expected to be the same.",
+      ],
+    );
+  }
+
+  #[test]
+  fn circle_times_of_one_operand_is_a_prefix() {
+    check("CircleTimes[a]", "⊗a", &[]);
+    check("CircleTimes[a + b]", "⊗(a + b)", &[]);
+    check("CircleTimes[2 a]", "⊗(2*a)", &[]);
+  }
 }
