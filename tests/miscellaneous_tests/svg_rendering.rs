@@ -3663,12 +3663,47 @@ mod tests {
          None, None}]",
       );
       assert!(
-        svg.contains("m/s<tspan baseline-shift=\"super\""),
+        svg.contains(
+          "m/<tspan font-style=\"italic\">s</tspan>\
+<tspan baseline-shift=\"super\""
+        ),
         "expected a typeset exponent: {svg}"
       );
       assert!(
         !svg.contains("SuperscriptBox"),
         "the box source must not be drawn: {svg}"
+      );
+    }
+
+    #[test]
+    fn plot3d_axes_label_box_code_is_set_in_traditional_form() {
+      // A 3-D axis label is set in `TraditionalForm`, like a 2-D one: the
+      // one-letter symbols of the box code a string embeds are italic,
+      // script included, and so is a lone Greek letter of its plain text.
+      let svg = svg_of(
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> \
+         {\"\\!\\(\\*SubscriptBox[\\(k\\), \\(x\\)]\\)\", \
+         \"\\!\\(\\*SubscriptBox[\\(k\\), \\(max\\)]\\)\", \
+         \"\u{3BC} in units\"}]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">k</tspan><tspan \
+baseline-shift=\"sub\" font-size=\"70%\"><tspan \
+font-style=\"italic\">x</tspan></tspan>"
+        ),
+        "expected an italic k with an italic x script: {svg}"
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">k</tspan><tspan \
+baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
+        ),
+        "a longer script stays upright: {svg}"
+      );
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">\u{3BC}</tspan> in units"),
+        "expected an italic lone Greek letter: {svg}"
       );
     }
 

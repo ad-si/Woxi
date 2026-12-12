@@ -131,7 +131,14 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            let accuracy = match &e {
+              Expr::BigFloat(digits, _) => neg_log10_abs_digits(digits),
+              _ => None,
+            };
+            Expr::BigFloat(
+              "0".to_string(),
+              accuracy.unwrap_or_else(|| -v.abs().log10()),
+            )
           }
           _ => e,
         }
@@ -159,6 +166,23 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[x]]` of the number a stored digit string spells, rounded
+/// once to the nearest `f64`. Taking the logarithm at a few hundred bits
+/// keeps the last bit independent of the platform's `f64::log10`, which
+/// need not be correctly rounded (`N[1/3, 0]` has accuracy
+/// 0.47712125471966244, not …6625).
+fn neg_log10_abs_digits(digits: &str) -> Option<f64> {
+  let bits = 256;
+  let rm = astro_float::RoundingMode::ToEven;
+  let mut cc = astro_consts().ok()?;
+  let value = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if value.is_zero() || value.is_nan() || value.is_inf() {
+    return None;
+  }
+  let log = value.log10(bits, rm, &mut cc).neg();
+  bigfloat_to_f64_approx(&log).filter(|v| v.is_finite())
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the

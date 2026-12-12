@@ -22827,8 +22827,19 @@ fn parse_axes_labels(
 /// label renderer, so a label written in the FrontEnd as linear syntax
 /// (`"\!\(\*FractionBox[\(d\[Theta]\), \(dt\)]\) (rad/s)"`) draws as the
 /// fraction it stands for. A non-string expression is typeset in
-/// `TraditionalForm`, as on a 2-D plot (`x[t]` reads x(t)).
+/// `TraditionalForm`, as on a 2-D plot (`x[t]` reads x(t)); so is the box
+/// code a string embeds (`"\!\(\*SubscriptBox[\(k\), \(x\)]\)"` sets an
+/// italic k with an italic x below it).
 fn axis_label_markup(expr: &Expr, default: Option<&str>) -> Option<String> {
+  crate::functions::graphics::with_label_greek_italics(|| {
+    axis_label_markup_traditional(expr, default)
+  })
+}
+
+fn axis_label_markup_traditional(
+  expr: &Expr,
+  default: Option<&str>,
+) -> Option<String> {
   match expr {
     Expr::Identifier(s) if s == "None" => None,
     // `Automatic` asks for the plot's default label: the variable's name
