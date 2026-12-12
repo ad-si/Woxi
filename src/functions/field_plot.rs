@@ -12002,7 +12002,7 @@ fn array_plot_ast_inset(
   for opt in &args[1..] {
     if let Expr::Rule { pattern, .. } = opt
       && let Expr::Identifier(name) = pattern.as_ref()
-      && (matches!(name.as_str(), "PlotLabel" | "FrameStyle")
+      && (matches!(name.as_str(), "PlotLabel" | "FrameStyle" | "ImageMargins")
         || (name == "PlotRangePadding" && !ticks_present))
     {
       structure_args.push(opt.clone());
@@ -12040,7 +12040,35 @@ fn array_plot_ast_inset(
     },
     _ => buf,
   };
+  // `ImageMargins -> m`: blank room around the whole picture, outside its
+  // `ImageSize` box, as for any `Graphics`.
+  let buf = match image_margins_option(args, 1) {
+    Some(margins) => {
+      crate::functions::graphics::with_image_margins(buf, margins)
+    }
+    None => buf,
+  };
   Ok(crate::graphics_result_with_structure(buf, structure))
+}
+
+/// The `[left, right, bottom, top]` of the first `ImageMargins` option
+/// among `args[start..]`.
+fn image_margins_option(args: &[Expr], start: usize) -> Option<[f64; 4]> {
+  args.iter().skip(start).find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageMargins") => {
+      let value = evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| (**replacement).clone());
+      crate::functions::plot::parse_image_padding(&value)
+    }
+    _ => None,
+  })
 }
 
 /// The height bound of a named `ImageSize -> Tiny`/`Small`/`Medium`/`Large`
