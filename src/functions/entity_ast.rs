@@ -276,9 +276,10 @@ fn parse_entity_type_data(data: &Expr) -> Option<EntityTypeData> {
 /// Returns a list of type names that were registered.
 /// `EntityRegister::invstore`, leaving the call unevaluated.
 fn invalid_store(args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "EntityRegister::invstore: {} is not a valid entity store.",
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "EntityRegister::invstore: ",
+    &args[0],
+    " is not a valid entity store.",
   ));
   unevaluated("EntityRegister", args)
 }

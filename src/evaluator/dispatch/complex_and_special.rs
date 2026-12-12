@@ -124,9 +124,14 @@ pub fn dispatch_complex_and_special(
     "UnitBox" | "UnitTriangle" | "HeavisidePi" | "HeavisideLambda"
       if args.len() > 1 =>
     {
-      let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) = args
-        .iter()
-        .partition(|x| crate::functions::predicate_ast::is_numeric_q(x));
+      // Only UnitBox splits off a complex number; the others keep it in
+      // the call.
+      let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) =
+        args.iter().partition(|x| {
+          crate::functions::predicate_ast::is_numeric_q(x)
+            && (name == "UnitBox"
+              || crate::functions::math_ast::try_eval_to_f64(x).is_some())
+        });
       if numeric.is_empty() {
         return Some(Ok(unevaluated(name, args)));
       }
@@ -540,10 +545,11 @@ pub fn dispatch_complex_and_special(
         _ => None,
       };
       let Some(budget) = budget else {
-        crate::emit_message(&format!(
+        crate::emit_message(&crate::syntax::format_message_with_expr(
           "MemoryConstrained::ipnfm: Positive machine-sized integer or \
-           Infinity expected at position 2 in {}.",
-          expr_to_output(&unevaluated("MemoryConstrained", args))
+           Infinity expected at position 2 in ",
+          &unevaluated("MemoryConstrained", args),
+          ".",
         ));
         return Some(Ok(unevaluated("MemoryConstrained", args)));
       };
@@ -606,9 +612,10 @@ pub fn dispatch_complex_and_special(
           .filter(|t| !t.is_nan())
       };
       let Some(secs) = secs else {
-        crate::emit_message(&format!(
-          "TimeConstrained::timspc: {} is not a valid time specification.",
-          expr_to_output(&limit)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "TimeConstrained::timspc: ",
+          &limit,
+          " is not a valid time specification.",
         ));
         return Some(Ok(unevaluated("TimeConstrained", args)));
       };
@@ -1996,12 +2003,10 @@ pub fn dispatch_complex_and_special(
     // function so it composes with Map etc.
     "FindSequenceFunction" if args.len() == 1 => {
       if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&format!(
-          "FindSequenceFunction::list: List expected at position 1 in {}.",
-          crate::syntax::expr_to_output(&unevaluated(
-            "FindSequenceFunction",
-            args
-          ))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FindSequenceFunction::list: List expected at position 1 in ",
+          &unevaluated("FindSequenceFunction", args),
+          ".",
         ));
         return Some(Ok(unevaluated("FindSequenceFunction", args)));
       }
@@ -2229,6 +2234,10 @@ pub fn dispatch_complex_and_special(
         })
         .collect();
       return Some(results.map(|r| Expr::List(r.into())));
+    }
+    // An infinite or indeterminate value has no uncertainty to carry.
+    "Around" if args.len() == 2 && infinite_value(&args[0]) => {
+      return Some(Ok(args[0].clone()));
     }
     "Around" if args.len() >= 2 => {
       let mut new_args = args.to_vec();
@@ -4245,13 +4254,18 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
       }
       let mut probe = vec![v.clone()];
       probe.extend(args[1..].iter().cloned());
-      match &option_number_form_box(name, &probe)? {
-        Expr::FunctionCall {
-          name: tag,
-          args: inner,
-        } if tag == "TagBox" && !inner.is_empty() => Some(inner[0].clone()),
-        _ => None,
+      if let Some(boxed) = option_number_form_box(name, &probe) {
+        return Some(strip_number_display_tag(boxed));
       }
+      // An entry that is no plain number (a complex number, a symbol, a
+      // sum, …) has its numbers set in the form, as on its own; a string
+      // is shown as it is.
+      if let Expr::String(_) = v
+        && parts_for(&Expr::Real(1.5)).is_some()
+      {
+        return Some(expr_to_box_form(v));
+      }
+      symbolic_number_display_box(name, &probe).map(strip_number_display_tag)
     };
     let inner_boxes = number_display_list_boxes(items, &elem_box)?;
     return Some(wrap_list_number_display_box(inner_boxes, name, &args[1..]));
@@ -4436,6 +4450,19 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       number_display_tag(name, &args[1..]),
     ],
   ))
+}
+
+/// The display boxes of a number-display form without the outer
+/// `TagBox[…, head]`, so they can sit inside a larger row or grid.
+fn strip_number_display_tag(boxed: Expr) -> Expr {
+  match boxed {
+    Expr::FunctionCall { ref name, ref args }
+      if name == "TagBox" && !args.is_empty() =>
+    {
+      args[0].clone()
+    }
+    other => other,
+  }
 }
 
 /// Per-element display boxes of a (possibly nested) list argument: a nested
@@ -8834,17 +8861,10 @@ fn tf_number_display_matrix(name: &str, args: &[Expr]) -> Option<Expr> {
   let cell_box = |value: &Expr| -> Option<Expr> {
     let mut cell_args = args.to_vec();
     cell_args[0] = value.clone();
-    let boxed = number_display_form_box(name, &cell_args)?;
-    if let Expr::FunctionCall {
-      name: tag,
-      args: inner,
-    } = &boxed
-      && tag == "TagBox"
-      && !inner.is_empty()
-    {
-      return Some(inner[0].clone());
-    }
-    Some(boxed)
+    // A complex or symbolic entry has its numbers set in the form.
+    let boxed = number_display_form_box(name, &cell_args)
+      .or_else(|| symbolic_number_display_box(name, &cell_args))?;
+    Some(strip_number_display_tag(boxed))
   };
   let grid_rows = rows
     .iter()
@@ -17340,12 +17360,13 @@ fn find_sequence_function(
     Expr::List(items) if items.len() >= 2 => items,
     Expr::List(_) => return Ok(unevaluated_call()),
     other => {
-      crate::emit_message(&format!(
-        "FindSequenceFunction::list: List expected at position 1 in {}.",
-        crate::syntax::expr_to_output(&call(
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindSequenceFunction::list: List expected at position 1 in ",
+        &call(
           "FindSequenceFunction",
           vec![other.clone(), var_expr.clone()],
-        ))
+        ),
+        ".",
       ));
       return Ok(unevaluated_call());
     }
@@ -19047,9 +19068,10 @@ fn compute_circumscribed_ball(expr: &Expr) -> Result<Expr, InterpreterError> {
     // unbounded one) stays unevaluated silently, like wolframscript; anything
     // that is not a region at all is reported.
     if !is_region_head(expr) {
-      crate::emit_message(&format!(
-        "CircumscribedBall::spec: {} is not a valid CircumscribedBall specification.",
-        expr_to_string(expr)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CircumscribedBall::spec: ",
+        expr,
+        " is not a valid CircumscribedBall specification.",
       ));
     }
     return uneval();
@@ -19086,9 +19108,10 @@ fn compute_bounding_region(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // structurally-valid list of equal-length coordinate vectors. It is checked
   // before the type specification.
   let Some(coords) = region_point_list(&args[0], true) else {
-    crate::emit_message(&format!(
-      "BoundingRegion::regl: The argument {} should be a region or a list of points.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BoundingRegion::regl: The argument ",
+      &args[0],
+      " should be a region or a list of points.",
     ));
     return uneval();
   };
@@ -19379,9 +19402,10 @@ fn compute_circular_arc_through(
 ) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("CircularArcThrough", args));
   let indep = || {
-    crate::emit_message(&format!(
-      "CircularArcThrough::indep: CircularArcThrough does not exist for {}.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CircularArcThrough::indep: CircularArcThrough does not exist for ",
+      &args[0],
+      ".",
     ));
     uneval()
   };
@@ -19389,18 +19413,23 @@ fn compute_circular_arc_through(
     return uneval();
   };
   if points.is_empty() {
-    crate::emit_message(&format!(
-      "CircularArcThrough::spec: {} is not a valid CircularArcThrough specification.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CircularArcThrough::spec: ",
+      &args[0],
+      " is not a valid CircularArcThrough specification.",
     ));
     return uneval();
   }
   // Only planar points, and at least two of them, describe an arc.
   let mut coords: Vec<Vec<Expr>> = Vec::with_capacity(points.len());
   for point in points {
+    // Points that are not coordinate lists are left alone.
     let Expr::List(c) = point else {
-      return indep();
+      return uneval();
     };
+    if c.is_empty() {
+      return uneval();
+    }
     if c.len() != 2 {
       return indep();
     }
@@ -19517,9 +19546,10 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
             ),
           ))?;
           if !matches!(off, Expr::Integer(0)) {
-            crate::emit_message(&format!(
-              "Circumsphere::indep: Circumsphere does not exist for {}.",
-              expr_to_string(expr)
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Circumsphere::indep: Circumsphere does not exist for ",
+              expr,
+              ".",
             ));
             return uneval();
           }
@@ -19742,9 +19772,10 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
           _ => (None, Expr::Integer(0), &Expr::Integer(0)),
         };
         if !matches!(sides, Expr::Integer(k) if *k >= 3) {
-          crate::emit_message(&format!(
-            "Insphere::indep: Insphere does not exist for {}.",
-            expr_to_string(expr)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Insphere::indep: Insphere does not exist for ",
+            expr,
+            ".",
           ));
           return Ok(call1("Insphere", expr.clone()));
         }
@@ -19856,9 +19887,10 @@ fn compute_insphere(expr: &Expr) -> Result<Expr, InterpreterError> {
         } else {
           expr.clone()
         };
-        crate::emit_message(&format!(
-          "Insphere::indep: Insphere does not exist for {}.",
-          expr_to_string(&normalized)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Insphere::indep: Insphere does not exist for ",
+          &normalized,
+          ".",
         ));
         Ok(call1("Insphere", normalized))
       }
@@ -20741,6 +20773,31 @@ fn compute_region_set_op(
     ));
     return echo();
   }
+  // An operand that is neither a region nor a symbol is reported.
+  // (Only atoms and held expressions are surely no region.)
+  if let Some(bad) = args.iter().find(|a| {
+    matches!(
+      a,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    ) || matches!(a, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
+        | "HoldCompleteForm" | "Rational" | "Complex"))
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      bad,
+      " is not a correctly specified region.",
+    ));
+    return echo();
+  }
+  // A symbol may stand for any region.
+  if args.iter().any(|a| matches!(a, Expr::Identifier(_))) {
+    return echo();
+  }
   if args.len() == 1 {
     return Ok(args[0].clone());
   }
@@ -21347,9 +21404,10 @@ fn compute_region_product(args: &[Expr]) -> Expr {
     let is_region =
       crate::evaluator::evaluate_expr_to_expr(&call1("RegionQ", arg.clone()));
     if !matches!(is_region, Ok(Expr::Identifier(ref s)) if s == "True") {
-      crate::emit_message(&format!(
-        "RegionProduct::reg: {} is not a correctly specified region.",
-        expr_to_string(arg)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RegionProduct::reg: ",
+        arg,
+        " is not a correctly specified region.",
       ));
       return unevaluated("RegionProduct", args);
     }
@@ -22564,4 +22622,37 @@ fn region_flat_line_intersection(a: &Expr, b: &Expr) -> Option<Expr> {
   );
   // The crossings come in the order of the line's segments.
   Some(call1("Point", list))
+}
+
+/// An infinite or indeterminate quantity, possibly with a numeric factor
+/// (`-Infinity`).
+fn infinite_value(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(v) => {
+      matches!(v.as_str(), "ComplexInfinity" | "Indeterminate" | "Infinity")
+    }
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "DirectedInfinity" => args.len() == 1,
+      "Times" => {
+        args.iter().any(infinite_value)
+          && args.iter().all(|a| {
+            infinite_value(a)
+              || crate::functions::predicate_ast::is_numeric_q(a)
+          })
+      }
+      _ => false,
+    },
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Times,
+      left,
+      right,
+    } => {
+      (infinite_value(left) || infinite_value(right))
+        && [left, right].iter().all(|a| {
+          infinite_value(a) || crate::functions::predicate_ast::is_numeric_q(a)
+        })
+    }
+    Expr::UnaryOp { operand, .. } => infinite_value(operand),
+    _ => false,
+  }
 }

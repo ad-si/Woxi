@@ -177,6 +177,42 @@ mod image_core {
     }
   }
 
+  // Regression: an image larger than its fixed-size `Pane` was cut off at
+  // the pane's edges. With no `ImageSize` of its own it shrinks to the
+  // largest size that fits the box (keeping its aspect ratio), and is then
+  // placed by the pane's `Alignment`.
+  #[test]
+  fn pane_shrinks_an_oversized_image_to_fit() {
+    clear_state();
+    for (code, size, translate) in [
+      (
+        // Taller than wide: the height limits the scale (100/150).
+        "Pane[Image[ConstantArray[0.5, {150, 60}]], {100, 100}, \
+         Alignment -> Center]",
+        "width=\"40.0\" height=\"100.0\"",
+        "translate(30.0 0.0)",
+      ),
+      (
+        // Wider than tall: the width limits it (80/200).
+        "Pane[Image[ConstantArray[0.5, {50, 200}]], ImageSize -> {80, 60}, \
+         Alignment -> {Left, Bottom}]",
+        "width=\"80.0\" height=\"20.0\"",
+        "translate(0.0 40.0)",
+      ),
+    ] {
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      let svg = r.graphics.expect("expected the image as graphics output");
+      assert!(svg.contains("<image"), "{code}: {svg}");
+      assert!(!svg.contains("clipPath"), "{code}: {svg}");
+      assert!(svg.contains(size), "{code}: {svg}");
+      assert!(svg.contains(translate), "{code}: {svg}");
+      let exported =
+        interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(exported.contains(size), "{code}: {exported}");
+      assert!(exported.contains(translate), "{code}: {exported}");
+    }
+  }
+
   // Regression: `Magnify[image, s]` showed no picture at all (only the
   // `Magnify[-Image-, s]` echo), also inside a fixed-size `Pane` — the way a
   // Manipulate body switches to an archived photograph. The image is shown
@@ -1640,7 +1676,7 @@ mod image_processing {
       interpret_with_stdout(r#"ImageResize["hello", {10, 10}]"#).unwrap();
     assert!(
       result.warnings[0].contains(
-        r#"ImageResize::imginv: Expecting an image or graphics instead of "hello"."#
+        "ImageResize::imginv: Expecting an image or graphics instead of hello."
       ),
       "unexpected warnings: {:?}",
       result.warnings
@@ -4090,12 +4126,21 @@ mod image_processing {
     assert_eq!(center, "0.699999988079071");
   }
 
-  // An unrecognized third argument reports rather than silently
-  // ignoring the option.
+  // An unknown option is `optx`, and the call stays unevaluated.
   #[test]
   fn image_apply_unsupported_option_errors() {
     clear_state();
-    assert!(interpret("ImageApply[1-#&, Image[{{0.5}}], Foo -> 1]").is_err());
+    assert_eq!(
+      interpret("ImageApply[1-#&, Image[{{0.5}}], Foo -> 1]").unwrap(),
+      "ImageApply[1 - #1 & , -Image-, Foo -> 1]"
+    );
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains(
+        "ImageApply::optx: Unknown option Foo in ImageApply[1 - #1 & , -Image-, Foo -> 1]."
+      )),
+      "{msgs:?}"
+    );
   }
 
   // ImageCollage on same-shape images lays them out as a near-square
@@ -8100,6 +8145,29 @@ mod component_measurements {
     );
   }
 
+  // "Centroid": the mean pixel center in the standard image coordinate
+  // system (pixel {i, j} is centered at {j - 1/2, height - i + 1/2}).
+  #[test]
+  fn centroid() {
+    assert_eq!(
+      interpret(
+        "ComponentMeasurements[{{1,1,0,0},{1,1,0,2},{0,0,0,2},{3,0,0,2}}, \"Centroid\"]"
+      )
+      .unwrap(),
+      "{1 -> {1., 3.}, 2 -> {3.5, 1.5}, 3 -> {0.5, 0.5}}"
+    );
+    // Images are measured through their morphological components, and a
+    // property list gives a tuple per component.
+    assert_eq!(
+      interpret(
+        "ComponentMeasurements[Image[{{0,0,0,0,0},{0,1,1,0,0},{0,1,1,0,1}}], \
+         {\"Centroid\", \"Count\"}][[All, 2, 1]]"
+      )
+      .unwrap(),
+      "{{2., 1.}, {4.5, 0.5}}"
+    );
+  }
+
   // Each distinct nonzero value is a component; "Count" gives the pixel count
   // per label as a label -> count rule list.
   #[test]
@@ -10414,6 +10482,30 @@ mod rasterize_any_expression {
 
   // A drawing fitted into a wider ImageSize box keeps its aspect ratio
   // and is centered: the disk's left and right edges stay white.
+  // A `Graphics3D` scene is rasterized as the 3D picture it draws; it used
+  // to go through the 2D renderer, which left a blank white raster.
+  #[test]
+  fn rasterized_graphics3d_draws_the_scene() {
+    assert_eq!(
+      interpret(
+        "r = Rasterize[Graphics3D[{RGBColor[0, 0.3, 1], \
+         Cylinder[{{0, 0, 0}, {0, 0, 5}}, 4]}, Boxed -> False, \
+         ViewPoint -> Front, Lighting -> {{\"Ambient\", White}}]]; \
+         {ImageData[r, \"Byte\"][[1, 1]], ImageData[r, \"Byte\"][[180, 180]]}"
+      )
+      .unwrap(),
+      "{{255, 255, 255}, {0, 77, 255}}"
+    );
+    assert_eq!(
+      interpret(
+        "ImageDimensions[Rasterize[Graphics3D[Sphere[]], \
+         ImageSize -> {105, 250}]]"
+      )
+      .unwrap(),
+      "{105, 250}"
+    );
+  }
+
   #[test]
   fn image_size_box_fits_the_drawing_without_stretching() {
     assert_eq!(

@@ -41,12 +41,12 @@ fn filter_count_limit(
   if is_atomic_arg(list) {
     emit_nonatomic_normal_message(name, &args);
   } else {
-    crate::emit_message(&format!(
-      "{name}::innf: Non-negative integer or Infinity expected at position 3 in {}.",
-      crate::syntax::format_expr(
-        &call(name, args.clone()),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::innf: Non-negative integer or Infinity expected at position 3 in "
+      ),
+      &call(name, args.clone()),
+      ".",
     ));
   }
   Err(call(name, args))
@@ -139,16 +139,22 @@ pub fn select_ast(
     }
   }
 
-  // Preserve the original head, then evaluate the rebuilt expression so a
-  // head with its own rules reduces (e.g. Select[a + b + 2, NumberQ] keeps
-  // Plus[2], which evaluates to 2). Inert heads stay symbolic.
+  // Preserve the original head; the evaluator evaluates the rebuilt
+  // expression (once) so a head with its own rules reduces (e.g.
+  // Select[a + b + 2, NumberQ] keeps Plus[2], which evaluates to 2).
+  // A rebuilt `Function[…]` is left alone by the evaluator, so it is
+  // evaluated here (an empty one reports Function::argb).
   match head_name {
-    Some(name) => {
+    Some(name) if name == "Function" => {
       crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
         name,
         args: kept.into(),
       })
     }
+    Some(name) => Ok(Expr::FunctionCall {
+      name,
+      args: kept.into(),
+    }),
     None => Ok(Expr::List(kept.into())),
   }
 }
@@ -2321,9 +2327,10 @@ pub fn commonest_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
   let Expr::List(items) = &args[0] else {
-    crate::emit_message(&format!(
-      "CommonestFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CommonestFilter::arg1: The first argument ",
+      &args[0],
+      " should be a rectangular array, image or video.",
     ));
     return Ok(unevaluated(args));
   };
@@ -2374,9 +2381,10 @@ pub fn commonest_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     let width = rows[0].len();
     if rows.iter().any(|row| row.len() != width) {
-      crate::emit_message(&format!(
-        "CommonestFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CommonestFilter::arg1: The first argument ",
+        &args[0],
+        " should be a rectangular array, image or video.",
       ));
       return Ok(unevaluated(args));
     }

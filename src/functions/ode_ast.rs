@@ -68,12 +68,17 @@ pub fn dsolve_ast_with_head(
        first argument."
         .to_string()
     } else {
-      format!(
-        "{head}::deqn: Equation or list of equations expected instead of {} \
-         in the first argument {}.",
-        crate::syntax::expr_to_string(bad),
-        crate::syntax::expr_to_string(&args[0])
-      )
+      crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::deqn: Equation or list of equations expected instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          " in the first argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ])
     });
     return Ok(unevaluated(head, args));
   }
@@ -9549,11 +9554,11 @@ fn integrate_leg(
         // The steps ran into a singularity: the leg ends there, as the
         // grid's does.
         LegEnd::Failed if progressed => {
-          crate::emit_message(&format!(
-            "NDSolve::ndsz: At {x_name} == {}, step size is effectively zero; \
-             singularity or stiff system suspected.",
-            crate::syntax::expr_to_string(&Expr::Real(lx))
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(lx)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
           return Ok(Some(done));
         }
         LegEnd::Failed => break,
@@ -9651,11 +9656,11 @@ fn integrate_leg(
           done.extend(leg.into_iter().skip(skip));
           if !stopped {
             let lx = done.last().map_or(from_x, |p| p.0);
-            crate::emit_message(&format!(
-              "NDSolve::ndsz: At {x_name} == {}, step size is effectively \
-               zero; singularity or stiff system suspected.",
-              crate::syntax::expr_to_string(&Expr::Real(lx))
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(lx)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
           }
           return Ok(Some(done));
         }
@@ -9705,11 +9710,11 @@ fn integrate_leg(
       if points.len() > 1 {
         // Named by the independent variable (`At t == 1.002`), as Wolfram
         // reports it.
-        crate::emit_message(&format!(
-          "NDSolve::ndsz: At {x_name} == {}, step size is effectively zero; \
-           singularity or stiff system suspected.",
-          crate::syntax::expr_to_string(&Expr::Real(x))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(x)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
       }
       return Ok(if points.len() > 1 { Some(points) } else { None });
     };
@@ -16574,12 +16579,10 @@ pub fn interpolation_ast(
     // A non-list first argument is not interpolatable. wolframscript emits
     // this message tagged `Interpolation` (regardless of the actual head)
     // and keeps the call unevaluated.
-    crate::emit_message(&format!(
-      "Interpolation::innd: First argument in {} does not contain a list of data and coordinates.",
-      crate::syntax::format_expr(
-        &data_evaluated,
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Interpolation::innd: First argument in ",
+      &data_evaluated,
+      " does not contain a list of data and coordinates.",
     ));
     return Ok(unevaluated(head, args));
   };
@@ -16595,14 +16598,15 @@ pub fn interpolation_ast(
     }
   }
   if !data_list.iter().any(has_atom) {
-    crate::emit_message(&format!(
-      "{head}::innd: First argument in {} does not contain a list of data \
-       and coordinates.",
-      crate::syntax::format_expr(
-        &data_evaluated,
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{head}::innd: First argument in "
+      )),
+      crate::syntax::MessagePiece::Expr(&data_evaluated),
+      crate::syntax::MessagePiece::Text(
+        " does not contain a list of data and coordinates.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated(head, args));
   }
   if data_list
