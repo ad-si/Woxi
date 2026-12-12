@@ -1625,6 +1625,27 @@ matches `(Log2[m] + e) Log10[2]` of the binary mantissa and exponent for this
 case, but that formula misses its accuracy of `1.5`20 - 1.5`20` by one unit
 in the last place too, so the rule is not known.
 
+### Last digits of the accuracy of a zero of precision 0
+
+`N[x, 0]` (and `N[x, p]` for `p` below `$MinPrecision`) leaves of each number
+a zero whose accuracy is `-Log10[Abs[x]]`. Woxi computes it correctly
+rounded. wolframscript's differs in the last places for a transcendental
+value, and for an exact one inside a larger expression, and so does the
+accuracy of a product with such a zero:
+
+```sh
+wolframscript -code 'InputForm[N[Pi, 0]]'            # 0``-0.49714987269413446
+woxi eval 'InputForm[N[Pi, 0]]'                      # 0``-0.49714987269413385
+wolframscript -code 'InputForm[N[x^2 + 3 x, 0]]'     # 0``-0.4771212547196619*x + x^2
+woxi eval 'InputForm[N[x^2 + 3 x, 0]]'               # 0``-0.47712125471966244*x + x^2
+wolframscript -code 'InputForm[0``1 * 3.`20]'        # 0``0.5228787452803381
+woxi eval 'InputForm[0``1 * 3.`20]'                  # 0``0.5228787452803376
+```
+
+A lone exact number agrees (`N[1/3, 0]` is `0``0.47712125471966244` on both
+sides). wolframscript also shows `0``-0.5` read back as
+`0``-0.500000000000001`.
+
 ### High-multiplicity roots of a machine-coefficient polynomial
 
 A root of multiplicity `m` of a polynomial with machine coefficients is only
@@ -2646,6 +2667,29 @@ woxi eval 'Sum[x, {x, a, b}]'             # ((1 - a + b)*(a + b))/2
 The two are equal; wolframscript keeps the sign on a factor that begins
 with `-1` and pulls `-1/2` in front.
 
+### `Reduce` with variables to eliminate as its third argument
+
+```sh
+wolframscript -code 'Reduce[x^2 == y && y == 1, x, y]'   # x == -1 || x == 1
+woxi eval 'Reduce[x^2 == y && y == 1, x, y]'             # Reduce::bdomv, unevaluated
+```
+
+A third argument that is no domain is a list of variables to eliminate.
+Woxi gives the same `Reduce::bdomv` warning and handles a variable that does
+not occur (`Reduce[x == 1, x, y]` is `x == 1`), but does not eliminate one
+that does: the call stays unevaluated (verified 2026-12-12).
+
+### `NSolve` of a system that mixes an equation with a non-equation
+
+```sh
+wolframscript -code 'NSolve[{x -> 1, y == 2}]'   # NSolve::naqs, unevaluated
+woxi eval 'NSolve[{x -> 1, y == 2}]'             # {{y -> 2.}}
+```
+
+wolframscript rejects the whole system when one part is not an equation in
+its variables. Woxi solves for the variable it detects in the other parts.
+`NSolve[{x -> 1}]` and `NSolve[{x -> 1, y -> 2}]` conform.
+
 ### `Interpolation` of ragged data
 
 `Interpolation[{{1, 2}, {3}}]` and `Interpolation[{{1, 2}, {2, 3}, {3}}]`
@@ -3556,7 +3600,10 @@ That file is generated from a fresh kernel by
   `DigitCount`) shows only `{Protected, ReadProtected}` in a fresh kernel
   and gains its attributes when it is first used. Woxi always shows the
   loaded attributes, because its evaluator applies them from the first
-  call.
+  call, as wolframscript's does. The table's third column records them
+  (with `Listable`, `NumericFunction`, `Flat`, `OneIdentity`, `Orderless`
+  and `NHold*` taken for every autoload stub, so `NumberExpand` and
+  `Transliterate` thread).
 - Woxi's implementations of `Lookup`, `Check`, `CheckAbort`, `Once`,
   `Refresh`, `Reap`, `Inactive`, `ForAll`, `Exists`, `NSum`,
   `ImplicitRegion`, `ParametricRegion`, `Quantity` and a few others are
@@ -7807,6 +7854,17 @@ caps the `n` in the estimate somewhere between about 400 and 1,300, and the
 other switches to Sturges' rule for large samples. Without a `wolframscript`
 run on deterministic large data, there is not enough evidence to choose
 between them.
+
+Very small samples differ too, and not by a rounding rule Woxi could
+copy. Wolfram's `InterquartileRange` interpolates (`3/2` for `{1, 2, 3}`),
+and with it the estimate for `{1, 2, 3}` is 2.08, for `{1, 2, 4}` 3.12 and
+for `{1, 5, 9}` 8.32. Wolfram bins them with widths 1, 5 and 5, Woxi with
+2, 5 and 10:
+
+```sh
+wolframscript -code 'HistogramList[{1, 2, 3}]'  # {{0.5, 1.5, 2.5, 3.5}, {1, 1, 1}}
+woxi eval 'HistogramList[{1, 2, 3}]'            # {{0, 2, 4}, {1, 2}}
+```
 
 ### Curve meshes: remaining differences
 

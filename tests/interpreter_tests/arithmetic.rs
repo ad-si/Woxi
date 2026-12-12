@@ -8651,8 +8651,10 @@ mod real_digits_base {
       "RealDigits[1/7, 10, x]"
     );
     assert!(woxi::get_captured_warnings().iter().any(|w| w
-      == "RealDigits::intnm: Non-negative machine-sized integer expected at \
-          position 3 in RealDigits[1/7, 10, x]."));
+      == "                                                                                           1\n\
+          RealDigits::intnm: Non-negative machine-sized integer expected at \
+          position 3 in RealDigits[-, 10, x].\n\
+          \x20                                                                                          7"));
   }
 
   #[test]

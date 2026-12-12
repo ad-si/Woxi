@@ -23,8 +23,7 @@ pub fn find_shortest_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_option =
     |a: &Expr| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. });
   let n_positional = args.iter().take_while(|a| !is_option(a)).count();
-  let call_str =
-    || crate::syntax::expr_to_string(&unevaluated("FindShortestTour", args));
+  let call_expr = unevaluated("FindShortestTour", args);
   match n_positional {
     0 => {
       crate::emit_message(&format!(
@@ -43,14 +42,19 @@ pub fn find_shortest_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let max_positional = if n_positional == 1 { 1 } else { 3 };
   if let Some(extra) = args[max_positional..].iter().find(|a| !is_option(a)) {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      "FindShortestTour::nonopt: Options expected (instead of ",
-      extra,
-      &format!(
-        ") beyond position {max_positional} in {}. An option must be a rule or a list of rules.",
-        call_str()
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "FindShortestTour::nonopt: Options expected (instead of ".to_string(),
       ),
-    ));
+      crate::syntax::MessagePiece::Expr(extra),
+      crate::syntax::MessagePiece::Text(format!(
+        ") beyond position {max_positional} in "
+      )),
+      crate::syntax::MessagePiece::Expr(&call_expr),
+      crate::syntax::MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("FindShortestTour", args));
   }
   let positional = &args[..max_positional];

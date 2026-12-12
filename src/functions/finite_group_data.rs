@@ -483,11 +483,11 @@ pub fn finite_group_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(spec) = args.first()
       && is_unknown_point_group(spec)
     {
-      crate::emit_message(&format!(
-        "FiniteGroupData::notent: {} is not a known entity, class or tag \
-         for FiniteGroupData. Use FiniteGroupData[] for a list of entities.",
-        crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FiniteGroupData::notent: ".to_string()),
+crate::syntax::MessagePiece::Expr(spec),
+crate::syntax::MessagePiece::Text(" is not a known entity, class or tag for FiniteGroupData. Use FiniteGroupData[] for a list of entities.".to_string()),
+]));
     }
     return unevaluated();
   };

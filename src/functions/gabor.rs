@@ -28,7 +28,8 @@ fn radius_spec(spec: &Expr) -> Option<(usize, f64)> {
 
 fn wave_vector(k: &Expr) -> Option<Vec<f64>> {
   let Expr::List(items) = k else { return None };
-  if items.is_empty() || items.len() > 2 {
+  // Its length is the rank of the kernel.
+  if items.is_empty() {
     return None;
   }
   items.iter().map(try_eval_to_f64).collect()

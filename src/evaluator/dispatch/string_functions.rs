@@ -515,6 +515,25 @@ pub fn dispatch_string_functions(
       }
     }
     "TextWords" if args.len() == 1 || args.len() == 2 => {
+      // Each malformed argument is reported, the text first.
+      let bad_text = !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "ContentObject");
+      let bad_count =
+        args.len() == 2 && !matches!(&args[1], Expr::Integer(n) if *n >= 1);
+      if bad_text || bad_count {
+        if bad_text {
+          crate::emit_message(
+            "TextWords::arg1: String or ContentObject expected at position 1.",
+          );
+        }
+        if bad_count {
+          crate::emit_message(
+            "TextWords::arg2: Positive integer expected at position 2.",
+          );
+        }
+        return Some(Ok(unevaluated("TextWords", args)));
+      }
       if let Expr::String(s) = &args[0] {
         // Tokenize like WordCounts: surrounding punctuation is trimmed but
         // internal hyphens/apostrophes are kept ("YT-1300", "don't").
@@ -698,7 +717,7 @@ pub fn dispatch_string_functions(
     "BaseEncode" if args.len() == 1 => {
       return Some(crate::functions::string_ast::base_encode_ast(args));
     }
-    "BaseDecode" if args.len() == 1 => {
+    "BaseDecode" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::string_ast::base_decode_ast(args));
     }
     _ => {}

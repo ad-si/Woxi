@@ -2241,13 +2241,13 @@ pub fn dispatch_math_functions(
           name: "RandomReal".into(),
           args: vec![range, count.clone()].into(),
         };
-        crate::emit_message(&format!(
-          "RandomReal::array: The array dimensions {} given in position 2 \
-           of {} should be a list of non-negative machine-sized integers \
-           giving the dimensions for the result.",
-          crate::syntax::expr_to_string(count),
-          crate::syntax::expr_to_string(&random_real)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("RandomReal::array: The array dimensions ".to_string()),
+crate::syntax::MessagePiece::Expr(count),
+crate::syntax::MessagePiece::Text(" given in position 2 of ".to_string()),
+crate::syntax::MessagePiece::Expr(&random_real),
+crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-sized integers giving the dimensions for the result.".to_string()),
+]));
       }
       return Some(Ok(unevaluated(name, args)));
     }
@@ -2382,11 +2382,11 @@ pub fn dispatch_math_functions(
         Expr::Integer(n) if *n >= 1 => unevaluated,
         Expr::Identifier(n) if n != "I" => unevaluated,
         other => {
-          crate::emit_message(&format!(
-            "StieltjesGamma::intnm: Non-negative machine-sized integer \
-             expected at position 1 in StieltjesGamma[{}].",
-            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[".to_string()),
+crate::syntax::MessagePiece::Expr(other),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
           unevaluated
         }
       }));
@@ -2411,14 +2411,11 @@ pub fn dispatch_math_functions(
         Expr::Integer(n) if *n >= 1 => unevaluated,
         Expr::Identifier(n) if n != "I" => unevaluated,
         _ => {
-          crate::emit_message(&format!(
-            "StieltjesGamma::intnm: Non-negative machine-sized integer \
-             expected at position 1 in {}.",
-            crate::syntax::format_expr(
-              &unevaluated,
-              crate::syntax::ExprForm::Output
-            )
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           unevaluated
         }
       }));
@@ -2562,17 +2559,15 @@ pub fn dispatch_math_functions(
         if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method") {
           method = Some(replacement.as_ref());
         } else {
-          crate::emit_message(&format!(
-            "SeedRandom::optx: Unknown option {} in {}.",
-            crate::syntax::format_expr(
-              pattern,
-              crate::syntax::ExprForm::Output
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "SeedRandom::optx: Unknown option ".to_string(),
             ),
-            crate::syntax::format_expr(
-              &unevaluated("SeedRandom", args),
-              crate::syntax::ExprForm::Output
-            )
-          ));
+            crate::syntax::MessagePiece::Expr(pattern),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated("SeedRandom", args)),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return Some(Ok(unevaluated("SeedRandom", args)));
         }
       }
@@ -3607,11 +3602,13 @@ pub fn dispatch_math_functions(
         Some(d) if d >= 0 => d,
         Some(_) => {
           // A negative (or otherwise invalid) integer: message + unevaluated.
-          crate::emit_message(&format!(
-            "CardinalBSplineBasis::intnm: Non-negative machine-sized integer expected at position 1 in CardinalBSplineBasis[{}, {}].",
-            expr_to_string(&args[0]),
-            expr_to_string(&args[1]),
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CardinalBSplineBasis::intnm: Non-negative machine-sized integer expected at position 1 in CardinalBSplineBasis[".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
           return Some(Ok(unevaluated()));
         }
         None => return Some(Ok(unevaluated())),
@@ -3710,12 +3707,15 @@ pub fn dispatch_math_functions(
       };
       // Out-of-range index keeps the expression unevaluated (with a message).
       if n < 0 {
-        crate::emit_message(&format!(
-          "BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 2 in BernsteinBasis[{}, {}, {}].",
-          expr_to_string(&args[0]),
-          expr_to_string(&args[1]),
-          expr_to_string(&args[2]),
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 2 in BernsteinBasis[".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[2]),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
         return Some(Ok(unevaluated()));
       }
       if n > d {
@@ -4509,6 +4509,22 @@ pub fn dispatch_math_functions(
       }
     }
     // CircleThrough[{p1, p2, p3}] — circumscribed circle through 3 points
+    // Points come as a list of coordinate lists.
+    "CircleThrough"
+      if args.len() == 1
+        && !matches!(&args[0], Expr::List(pts)
+          if pts.iter().all(|p| matches!(p, Expr::List(_)))
+            && !pts.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("CircleThrough::spec: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid CircleThrough specification.".to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated("CircleThrough", args)));
+    }
     "CircleThrough" if args.len() == 1 => {
       if let Expr::List(ref pts) = args[0]
         && pts.len() == 3
@@ -5263,11 +5279,19 @@ pub fn dispatch_math_functions(
         let is_zero = matches!(&vpp, Expr::Integer(0))
           || matches!(&vpp, Expr::Real(r) if *r == 0.0);
         if is_zero {
-          crate::emit_message(&format!(
-            "ShearingMatrix::proj: The projection of {} onto the plane defined by {} has zero magnitude.",
-            expr_to_string(&args[1]),
-            expr_to_string(&args[2]),
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "ShearingMatrix::proj: The projection of ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[1]),
+            crate::syntax::MessagePiece::Text(
+              " onto the plane defined by ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[2]),
+            crate::syntax::MessagePiece::Text(
+              " has zero magnitude.".to_string(),
+            ),
+          ]));
           return Some(Ok(unevaluated("ShearingMatrix", args)));
         }
 

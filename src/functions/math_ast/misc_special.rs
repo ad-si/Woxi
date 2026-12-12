@@ -985,12 +985,17 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let upper_ok = matches!(&args[0], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
   let lower_ok = matches!(&args[1], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
   if !upper_ok || !lower_ok {
-    crate::emit_message(&format!(
-      "MeijerG::hdiv: MeijerG[{}, {}, {}] does not exist. Arguments are not consistent.",
-      expr_to_string(&args[0]),
-      expr_to_string(&args[1]),
-      expr_to_string(&args[2])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("MeijerG::hdiv: MeijerG[".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(", ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(", ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[2]),
+      crate::syntax::MessagePiece::Text(
+        "] does not exist. Arguments are not consistent.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("MeijerG", args));
   }
 
