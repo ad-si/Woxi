@@ -24570,6 +24570,108 @@ pub(crate) fn in_text_face(content: &Expr) -> Expr {
   }
 }
 
+/// `expr` with every `TraditionalForm[Text[content]]` in it wrapped in
+/// `Style[…, SingleLetterItalics -> False]`. A `Text` inside a
+/// `TraditionalForm` sets its content as text: still laid out by the form
+/// (rows, scripts, `-∞`) and in the text face, but its single-letter
+/// symbols stay upright rather than being set in italics as math variables
+/// (the `x` of `TraditionalForm[Text[Row[{"{", x, " | ", x, " < 1}"}]]]`).
+/// An explicit `Style[…, Italic]` inside still slants its part. Pictures are
+/// left alone (their `Text` primitives are labels). `None` when there is no
+/// such `TraditionalForm[Text[…]]` left to wrap.
+pub(crate) fn text_in_traditional_form_upright(expr: &Expr) -> Option<Expr> {
+  let is_traditional_text = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "TraditionalForm"
+        && args.len() == 1
+        && matches!(&args[0], Expr::FunctionCall { name: text, args: a }
+          if text == "Text" && a.len() == 1))
+  };
+  // The content of a `TraditionalForm[Text[content]]`, rewritten.
+  let rewrite_content = |e: &Expr| -> Option<Expr> {
+    let Expr::FunctionCall { args, .. } = e else {
+      return None;
+    };
+    let Expr::FunctionCall {
+      args: text_args, ..
+    } = &args[0]
+    else {
+      return None;
+    };
+    let content = text_in_traditional_form_upright(&text_args[0])?;
+    Some(call1("TraditionalForm", call1("Text", content)))
+  };
+  let upright = || Expr::Rule {
+    pattern: Box::new(Expr::Identifier("SingleLetterItalics".to_string())),
+    replacement: Box::new(Expr::Identifier("False".to_string())),
+  };
+  match expr {
+    // A `Style` around the form takes the option among its directives;
+    // once it has it, only the content can hold more.
+    Expr::FunctionCall { name, args }
+      if name == "Style"
+        && !args.is_empty()
+        && is_traditional_text(&args[0]) =>
+    {
+      let content = rewrite_content(&args[0]);
+      let has_upright = disables_single_letter_italics(&args[1..]);
+      if content.is_none() && has_upright {
+        return None;
+      }
+      let mut new_args = args.to_vec();
+      if let Some(content) = content {
+        new_args[0] = content;
+      }
+      if !has_upright {
+        new_args.push(upright());
+      }
+      Some(call("Style", new_args))
+    }
+    _ if is_traditional_text(expr) => Some(call(
+      "Style",
+      vec![
+        rewrite_content(expr).unwrap_or_else(|| expr.clone()),
+        upright(),
+      ],
+    )),
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D") =>
+    {
+      None
+    }
+    Expr::FunctionCall { name, args } => {
+      let new_args = rewrite_items(args, text_in_traditional_form_upright)?;
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args.into(),
+      })
+    }
+    Expr::List(items) => Some(Expr::List(
+      rewrite_items(items, text_in_traditional_form_upright)?.into(),
+    )),
+    _ => None,
+  }
+}
+
+/// `items` with `rewrite` applied to each, or `None` when it changes none.
+fn rewrite_items(
+  items: &[Expr],
+  rewrite: fn(&Expr) -> Option<Expr>,
+) -> Option<Vec<Expr>> {
+  let mut changed = false;
+  let new_items: Vec<Expr> = items
+    .iter()
+    .map(|item| match rewrite(item) {
+      Some(new_item) => {
+        changed = true;
+        new_item
+      }
+      None => item.clone(),
+    })
+    .collect();
+  changed.then_some(new_items)
+}
+
 /// `Style[…[Text[expr]]…]` or `TraditionalForm[Text[expr]]` (any chain of
 /// `Style`, `TraditionalForm` and `StandardForm` wrappers around a one-argument
 /// `Text`) rewritten as `Text[wrappers[expr]]`, so the text face covers the

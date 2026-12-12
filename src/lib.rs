@@ -6272,6 +6272,13 @@ fn render_flip_view_if_needed(expr: syntax::Expr) -> syntax::Expr {
 /// fraction in it is drawn at the reduced size of a nested one — the
 /// `Text` itself is gone by the time the layout renderers see the content.
 fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
+  // `TraditionalForm[Text[…]]` sets its content as upright text; spell it
+  // the way the passes below draw that (see the function).
+  if let Some(upright) =
+    functions::graphics::text_in_traditional_form_upright(expr)
+  {
+    return render_visual_display_pipeline(&upright);
+  }
   // A `Pane` with a `BaseStyle` sets what it shows in the style's
   // directives, and a `Background` among them fills the whole pane box.
   // The passes below peel the pane off, so the style is put on its
