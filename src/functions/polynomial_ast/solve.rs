@@ -22783,13 +22783,37 @@ fn trust_region_step(
   Some(best)
 }
 
+thread_local! {
+  /// The head a FindMinimum search reports under, when it runs for
+  /// FindArgMin, FindMinValue or their maximizing kin.
+  static FIND_HEAD: std::cell::RefCell<Option<&'static str>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Run a FindMinimum/FindMaximum search whose messages name `head`.
+pub fn find_minimum_as(
+  head: &'static str,
+  args: &[Expr],
+  maximize: bool,
+) -> Result<Expr, InterpreterError> {
+  let previous = FIND_HEAD.with(|h| h.replace(Some(head)));
+  let result = find_minimum_ast(args, maximize);
+  FIND_HEAD.with(|h| *h.borrow_mut() = previous);
+  result
+}
+
 /// FindMinValue / FindMaxValue — like FindMinimum / FindMaximum, but
 /// return only the extremum value (first element of the result pair).
 pub fn find_min_value_ast(
   args: &[Expr],
   maximize: bool,
 ) -> Result<Expr, InterpreterError> {
-  match find_minimum_ast(args, maximize)? {
+  let head = if maximize {
+    "FindMaxValue"
+  } else {
+    "FindMinValue"
+  };
+  match find_minimum_as(head, args, maximize)? {
     Expr::List(ref items) if items.len() == 2 => Ok(items[0].clone()),
     _ => Ok(call(
       if maximize {
@@ -24354,6 +24378,13 @@ fn find_minimum_inner(
       for var in &vars {
         let deriv =
           crate::functions::calculus_ast::differentiate_expr(f, var).ok()?;
+        // A derivative left unevaluated (of a pattern, say) is none: its
+        // value at a point would differentiate by a number.
+        if crate::functions::math_ast::numeric_utils::expr_contains_head(
+          &deriv, "D",
+        ) {
+          return None;
+        }
         grad_exprs.push(simplify(deriv));
       }
       // The symbolic Hessian has n² entries, each differentiating an already
@@ -24451,11 +24482,11 @@ fn find_minimum_inner(
   // number ends the search with FindMinimum::nrnum / FindMaximum::nrnum
   // and the last point reached. FindMaximum minimizes the negated
   // objective and reports that value (`-0.841471 q`).
-  let head = if maximize {
+  let head = FIND_HEAD.with(|h| *h.borrow()).unwrap_or(if maximize {
     "FindMaximum"
   } else {
     "FindMinimum"
-  };
+  });
   let report_nonreal = |point: &[f64]| {
     let mut e = if maximize { neg1(f.clone()) } else { f.clone() };
     for (i, var) in vars.iter().enumerate() {

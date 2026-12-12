@@ -3728,8 +3728,13 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
             } else {
               "Continue"
             };
+            let shown = crate::evaluator::core_eval::loop_signal_call()
+              .map_or_else(
+                || format!("{head}[]"),
+                |c| crate::syntax::expr_to_string(&c),
+              );
             emit_message(&format!(
-              "{head}::nofwd: No enclosing For, While, Until or Do found for {head}[]."
+              "{head}::nofwd: No enclosing For, While, Until or Do found for {shown}."
             ));
             return Ok(String::new());
           }

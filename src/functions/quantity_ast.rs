@@ -2182,8 +2182,8 @@ pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     collect(a, &mut units);
   }
   let result = match units.split_first() {
-    // A lone unit string must be a known unit.
     Some((first, [])) => {
+      // A lone unit string must be a known unit.
       !matches!(first, Expr::String(_)) || units_compatible(first, first)
     }
     Some((first, rest)) => rest.iter().all(|u| units_compatible(first, u)),

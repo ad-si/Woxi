@@ -7735,6 +7735,16 @@ side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
 (`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
 so only the layout and `L` differ.
 
+### `VectorPlot3D` draws line arrows under `VectorScale`
+
+With `VectorScale -> s` Woxi switches to thin line arrows with flat heads,
+while Wolfram keeps its default solid arrows (a tube with a cone head) and
+only resizes them (seen in a Mathematica 14.1 rendering of
+`VectorPlot3D[…, VectorPoints -> 4, VectorScale -> 0.2]`). Several unit
+tests still pin the line-arrow look (`VectorStyle` thickness, `Show`
+merging), so moving `VectorScale` to the solid renderer needs its exact
+length rule checked against `wolframscript` first.
+
 ### `StreamPlot3D` picks different extra seeds past the coarse lattice
 
 `StreamPlot3D[…, StreamPoints -> n]` seeds a `k`×`k`×`k` lattice over the
@@ -8924,6 +8934,17 @@ the β-delayed multi-step modes have no single Q-value and give
 Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
+
+### `ElementData` heats: precision of the tabulated values is unverified
+
+`ElementData[…, "SpecificHeat"]`, `…, "FusionHeat"` and
+`…, "VaporizationHeat"` return the values Wolfram's element data tabulates
+(J/(kg K) and kJ/mol, `Missing["NotAvailable"]` where none is listed), tagged
+with the number of digits as written as their precision
+(`Quantity[705.`3., "Joules"/("Kelvins" "Kilograms")]`). This mirrors the
+precision rule of the other `ElementData` quantities but has not been checked
+against `wolframscript`, whose tags may differ for values with trailing zeros
+(`14300.`5.` for hydrogen's specific heat).
 
 ## Geometry and regions
 
@@ -13953,4 +13974,30 @@ Roots[x^3 == 8, x]
 Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
   Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
   Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
+```
+
+## `Break` and `Continue` aimed at a head that is not a loop
+
+Found by fuzzing (2026-12-12). `Break[val]` and `Break[val, Do]` leave the
+nearest loop with `val`, as in Wolfram. With a second argument that names no
+enclosing loop, Wolfram unwinds the whole statement with `nofunc`; Woxi
+leaves the call unevaluated:
+
+```text
+Do[Break[1, f], {3}]
+  Wolfram: Break::nofunc: Function f not found enclosing Break[1, f].
+  Woxi:    Null
+```
+
+## A failed inner `Part` in a chain of bracket groups stays silent
+
+Found by fuzzing (2026-12-12). `x[[1]][[2]]` takes part 2 of the unevaluated
+`x[[1]]`, which Wolfram first reports with `partd`. Woxi gives the same
+result, but suppresses the inner message while the outer `Part` is pending:
+
+```text
+x[[1]][[2]]
+  Wolfram: Part::partd: Part specification x[[1]] is longer than depth of object.
+           1
+  Woxi:    1
 ```

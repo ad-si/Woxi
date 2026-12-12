@@ -848,6 +848,12 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect::<Vec<_>>()
       .join("<>");
+    // A single leaf has no infix form.
+    let infix = if leaves.len() == 1 {
+      format!("StringJoin[{infix}]")
+    } else {
+      infix
+    };
     for pos in non_string {
       crate::emit_message(&format!(
         "StringJoin::string: String expected at position {pos} in {infix}."
