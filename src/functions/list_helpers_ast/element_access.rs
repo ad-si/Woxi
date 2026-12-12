@@ -142,7 +142,7 @@ pub fn expr_to_head_args(expr: &Expr) -> Option<(String, Vec<Expr>)> {
         crate::functions::expr_form::ExprForm::Composite { head, children } => {
           Some((head, children))
         }
-        _ => None,
+        crate::functions::expr_form::ExprForm::Atom(_) => None,
       }
     }
     _ => None,

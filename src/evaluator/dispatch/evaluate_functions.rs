@@ -19177,25 +19177,25 @@ fn is_graph_argument(e: &Expr) -> bool {
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
 fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
-  let region = match (name, args) {
-    (
-      "Area"
-      | "Volume"
-      | "Perimeter"
-      | "ArcLength"
-      | "RegionCentroid"
-      | "RegionBounds"
-      | "RegionDimension"
-      | "RegionEmbeddingDimension",
-      [region],
-    )
-    | (
-      "RegionMeasure" | "RegionConvert" | "SignedRegionDistance",
-      [region] | [region, _],
-    )
-    | ("RegionMoment", [region, _])
-    | ("Region", [region, ..]) => region,
-    _ => return None,
+  let ((
+    "Area"
+    | "Volume"
+    | "Perimeter"
+    | "ArcLength"
+    | "RegionCentroid"
+    | "RegionBounds"
+    | "RegionDimension"
+    | "RegionEmbeddingDimension",
+    [region],
+  )
+  | (
+    "RegionMeasure" | "RegionConvert" | "SignedRegionDistance",
+    [region] | [region, _],
+  )
+  | ("RegionMoment", [region, _])
+  | ("Region", [region, ..])) = (name, args)
+  else {
+    return None;
   };
   fn numeric_array(e: &Expr) -> bool {
     match e {
@@ -19276,14 +19276,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     // `SparseArray[Automatic, dims, default, data]` is the canonical form.
     ("SparseArray", [data, ..])
-      if !matches!(
+      if !(matches!(
         data,
         Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
-      ) && !(args.len() == 4
+      ) || (args.len() == 4
         && matches!(data, Expr::Identifier(a) if a == "Automatic"))
-        && !matches!(data, Expr::FunctionCall { name, .. }
+        || matches!(data, Expr::FunctionCall { name, .. }
           if matches!(name.as_str(), "SparseArray" | "StructuredArray"
-            | "SymmetrizedArray" | "QuantityArray" | "Rule")) =>
+            | "SymmetrizedArray" | "QuantityArray" | "Rule"))) =>
     {
       Some(format!(
         "SparseArray::list: List expected at position 1 in {}.",
