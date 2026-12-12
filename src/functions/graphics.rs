@@ -3353,6 +3353,13 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
           })
           .collect();
         let args = &flat[..];
+        // `FaceForm[Texture[img]]` fills the polygons that follow with the
+        // image, as a bare `Texture` does.
+        for a in args {
+          if matches!(a, Expr::FunctionCall { name, .. } if name == "Texture") {
+            apply_directive(a, style);
+          }
+        }
         // `FaceForm[Opacity[a, color]]` sets the fill color as well as its
         // opacity.
         let mut opacity_color = None;
@@ -37770,7 +37777,7 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       if name != head {
         return None;
       }
-      prims.push(Expr::List(Default::default()));
+      prims.push(Expr::List(crate::expr_list::ExprList::default()));
       continue;
     }
     if name != head || wraps_rendered_graphic(&gargs[0]) {

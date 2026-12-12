@@ -2125,30 +2125,29 @@ pub fn dispatch_predicate_functions(
         }
         return Some(Ok(Expr::List(matching.into())));
       }
-      let func_name = match &func_arg {
-        Expr::Identifier(name) => name.clone(),
-        // Anything else has no options: `Options[5]` is `{}`, and naming
-        // one is `optnf` (`Options[5, x]`).
-        _ => {
-          if let Some(opt) = args.get(1) {
-            let opt = match evaluate_expr_to_expr(opt) {
-              Ok(v) => v,
-              Err(e) => return Some(Err(e)),
-            };
-            if let Some(names) = requested_option_names(&opt) {
-              for opt_name in names {
-                crate::emit_message(&crate::syntax::format_message_pieces(&[
-                  crate::syntax::MessagePiece::Text(format!(
-                    "Options::optnf: {opt_name} is not a known option for "
-                  )),
-                  crate::syntax::MessagePiece::Expr(&func_arg),
-                  crate::syntax::MessagePiece::Text(".".into()),
-                ]));
-              }
+      // Anything else has no options: `Options[5]` is `{}`, and naming
+      // one is `optnf` (`Options[5, x]`).
+      let func_name = if let Expr::Identifier(name) = &func_arg {
+        name.clone()
+      } else {
+        if let Some(opt) = args.get(1) {
+          let opt = match evaluate_expr_to_expr(opt) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+          };
+          if let Some(names) = requested_option_names(&opt) {
+            for opt_name in names {
+              crate::emit_message(&crate::syntax::format_message_pieces(&[
+                crate::syntax::MessagePiece::Text(format!(
+                  "Options::optnf: {opt_name} is not a known option for "
+                )),
+                crate::syntax::MessagePiece::Expr(&func_arg),
+                crate::syntax::MessagePiece::Text(".".into()),
+              ]));
             }
           }
-          return Some(Ok(Expr::List(vec![].into())));
         }
+        return Some(Ok(Expr::List(vec![].into())));
       };
       let stored =
         crate::FUNC_OPTIONS.with(|m| m.borrow().get(&func_name).cloned());

@@ -11207,6 +11207,11 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
       None => (style.color, style.opacity),
     };
     let face_opacity = (!front.opacity.is_nan()).then_some(front.opacity);
+    // `FaceForm[Texture[img]]` (alone or in a `Directive`) paints the
+    // faces that follow with the image, as a bare `Texture` does.
+    if front.texture.is_some() {
+      style.texture = front.texture;
+    }
     style.faces = true;
     style.color = front.color.or(base_color);
     style.opacity = face_opacity.unwrap_or(base_opacity);
