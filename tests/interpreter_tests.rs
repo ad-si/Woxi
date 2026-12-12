@@ -6942,6 +6942,47 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_text_tooltip_displays_only_its_expression() {
+    // A notebook shows `Tooltip[expr, tip, opts]` as `expr`, whatever it
+    // is; the tip only appears on hover. Regression: a `Tooltip` around
+    // text (rather than a picture) was drawn as its source text, options
+    // and all.
+    clear_state();
+    for code in [
+      "ExportString[Tooltip[\"Hx\", \"tip text\"], \"SVG\"]",
+      "ExportString[Tooltip[Style[Row[{Superscript[\"\", 3], \"Hx\"}], \
+       Blue], Text[Column[{\"tip text\"}]], Background -> False], \"SVG\"]",
+      "ExportString[Tooltip[\"Hx\"], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(svg.contains("Hx"), "{code}: {svg}");
+      assert!(!svg.contains("Tooltip"), "{code}: {svg}");
+      assert!(!svg.contains("tip text"), "{code}: {svg}");
+      assert!(!svg.contains("Background"), "{code}: {svg}");
+    }
+  }
+
+  #[test]
+  fn test_grid_of_text_tooltips_is_not_reflowed_as_source_text() {
+    // A grid of tooltipped labels is narrow enough for a content area, so
+    // fitting it to that width must not touch it. Regression: each cell
+    // was measured as the source text of its `Tooltip[…]` call, found too
+    // wide and broken into lines of that source text.
+    clear_state();
+    let grid = woxi::interpret_to_expr(
+      "Grid[Table[Tooltip[Style[\"Hx\", Blue], Text[Column[{Row[{\"n: \", \
+       i, \"  \", \"Z: \", j}], Grid[{{\"electron emission\", \
+       \"18.591 keV\", \"100%\"}}, Alignment -> Left]}]], Background -> \
+       False], {i, 3}, {j, 3}], Spacings -> 0, ItemSize -> 3.25]",
+    )
+    .unwrap();
+    assert!(
+      woxi::functions::graphics::wrap_wide_text_to_width(&grid, 530.0)
+        .is_none()
+    );
+  }
+
+  #[test]
   fn test_inset_mouseover_graphic_embeds_picture() {
     clear_state();
     let svg = interpret(

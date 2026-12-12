@@ -5228,6 +5228,23 @@ mod fuzz_hard_errors {
   }
 
   #[test]
+  fn n_precision_zero_accuracy_is_read_off_the_digits() {
+    // The accuracy is -Log10 of the magnitude, rounded once from an
+    // extended-precision value (not from the platform's `log10` of a
+    // rounded machine number), and a magnitude past the machine range
+    // still gives its zero.
+    check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
+    check("N[1/3, 0]", "0``0.47712125471966244", &[]);
+    check("N[10^400, 0]", "0``-400.", &[]);
+    clear_state();
+    let acc: f64 = interpret("Accuracy[N[8/7 10^-400, 0]]")
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!((acc - 399.942_008_053_022_3).abs() < 1e-9, "{acc}");
+  }
+
+  #[test]
   fn zero_accuracy_arithmetic() {
     check("0``1*0``2", "0``3.", &[]);
     check("0``0.5 + 1", "1.`0.5", &[]);

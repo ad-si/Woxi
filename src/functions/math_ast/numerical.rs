@@ -129,6 +129,13 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
+        // Read off the digits themselves: a magnitude past the machine
+        // range (10^-400) has no machine value to take the logarithm of.
+        if let Expr::BigFloat(digits, _) = &e
+          && let Some(accuracy) = neg_log10_of_digits(digits)
+        {
+          return Expr::BigFloat("0".to_string(), accuracy);
+        }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
             Expr::BigFloat("0".to_string(), -v.abs().log10())
@@ -159,6 +166,29 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[x]]` of the arbitrary-precision number spelled `digits`,
+/// worked out past machine precision and only then rounded to a machine
+/// number, so the result is the correctly rounded value rather than one
+/// that depends on the platform's `log10` of an already rounded argument.
+fn neg_log10_of_digits(digits: &str) -> Option<f64> {
+  use astro_float::{BigFloat, RoundingMode};
+  let rm = RoundingMode::ToEven;
+  let bits = 256;
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if x.is_zero() {
+    return None;
+  }
+  let ln10 = BigFloat::from_i32(10, bits).ln(bits, rm, &mut cc);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln10, bits, rm).neg();
+  let text = bigfloat_to_string(&log10, Some(30), rm, &mut cc).ok()?;
+  text
+    .replace("*^", "e")
+    .parse::<f64>()
+    .ok()
+    .filter(|v| v.is_finite())
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
