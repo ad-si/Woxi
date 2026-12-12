@@ -1871,7 +1871,7 @@ BeckmannDistribution,"Beckmann distribution (numeric PDF and CDF and bisected Qu
 CoordinateTransformData,"Mapping and Jacobian of the Polar/Spherical/Cylindrical/Cartesian coordinate transforms",✅,pure,9.0,1849
 FirstCase,"First element matching a pattern",✅,pure,10.0,1849
 EndOfFile,"Symbol returned by Read at end of file",✅,pure,1.0,1852
-MathieuC,"Even Mathieu function (also for imaginary z; Floquet ODE integration; Woxi's q-to-zero normalization differs from wolframscript's for q != 0)",✅,pure,3.0,1852
+MathieuC,"Even Mathieu function (also for imaginary z; Floquet ODE integration with wolframscript's unit-norm Floquet normalization, also at characteristic values)",✅,pure,3.0,1852
 WeierstrassSigma,"Weierstrass sigma function (numeric for machine arguments incl. complex)",✅,pure,3.0,1852
 StringReplacePart,"Replace a span of a string — a bare index means the span from the start and an unavailable span reports ::repart",✅,pure,3.0,1853
 KeyMap,"Maps a function over the keys of an association; supports the operator form KeyMap[f][assoc]",✅,pure,10.0,1855
@@ -1983,7 +1983,7 @@ MultinomialDistribution,"Multivariate discrete distribution for modeling outcome
 NonConstants,"Option for Simplify specifying which symbols are not constants",✅,pure,1.0,1954
 BooleanFunction,"Integer-indexed Boolean function; BooleanFunction[k n] is the opaque BooleanFunction[""BDD"" -> ...] object and BooleanFunction[k n vars] writes it out in those variables; BooleanFunction[{lhs -> v ...}] builds one from rules",✅,pure,7.0,1956
 ViewVector,"3D graphics option placing a perspective camera at a position and optionally its target",✅,pure,6.0,1956
-MathieuS,"Odd Mathieu function (also for imaginary z; Floquet ODE integration; Woxi's q-to-zero normalization differs from wolframscript's for q != 0)",✅,pure,3.0,1960
+MathieuS,"Odd Mathieu function (also for imaginary z and negative characteristic values; Floquet ODE integration with wolframscript's unit-norm Floquet normalization)",✅,pure,3.0,1960
 NumberFormat,"Option for NumberForm specifying how mantissa/base/exponent are assembled",🚫,,2.0,1960
 OneIdentity,"Attribute indicating f[x] is identical to x for matching",✅,pure,1.0,1960
 Subfactorial,"Returns the subfactorial (number of derangements)",✅,pure,6.0,1960

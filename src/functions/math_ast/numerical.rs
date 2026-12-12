@@ -171,7 +171,9 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
 }
 
 /// `Log10[Abs[x]]` of a stored digit string, computed with guard bits and
-/// only then rounded to a machine number. None for a zero.
+/// only then rounded to a machine number, so it is rounded once:
+/// `-Log10[N[1/3]]` would give 0.4771212547196625, not the correctly
+/// rounded 0.47712125471966244. None for a zero.
 fn bigfloat_log10_abs(digits: &str) -> Option<f64> {
   use astro_float::{BigFloat, RoundingMode};
   let rm = RoundingMode::ToEven;
