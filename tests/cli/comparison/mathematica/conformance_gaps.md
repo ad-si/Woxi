@@ -1508,6 +1508,13 @@ the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.
 
+A further hint, also **not verified** with wolframscript: a Demonstration
+takes `NSolve[D[f[x], x] == 0, x][[1, 1, 2]]` for a rational `f = 6 (x - 1)
+(x - 2) … (x - 5)/x^6` as its maximum, and its stored snapshot shows the
+largest root (≈ 18.77, rounded to 19) where Woxi lists the smallest
+(≈ 1.13) first. The snapshot may predate the current kernel, so the order
+was left ascending.
+
 ### `NSolve` of a univariate radical equation with an irrational constant
 
 ```sh

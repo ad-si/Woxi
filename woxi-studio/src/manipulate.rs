@@ -15448,6 +15448,51 @@ mod repeated_option_tests {
     );
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (estimating a count
+  /// from draws with replacement). Its output is a styled `Text@Column`
+  /// whose items are a fixed-size `Pane` and a centered `Column` of a
+  /// picture and a sentence of prose far wider than the `ContentSize`
+  /// area. Measuring the styled pane used to recurse without end, and the
+  /// sentence ran off in one line because neither a plain string nor a
+  /// nested `Column` was ever broken. The FrontEnd sets prose at the width
+  /// of the area, breaking between its words.
+  #[test]
+  fn content_size_width_breaks_prose_in_a_nested_column() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[\
+         Style[Text@Column[{Pane[\"\", ImageSize -> {250, 30}], \
+           Column[{Graphics[Disk[], ImageSize -> 100], \"\", \
+             StringRiffle[Table[\"word\" <> ToString[i], {i, n}], \" \"]}, \
+             Alignment -> Center]}, Alignment -> Left], 16], \
+         {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
+    );
+    // Every word is kept, the first and last on different lines.
+    assert!(svg.contains("word1 "), "{svg}");
+    assert!(svg.contains("word40"), "{svg}");
+    let lines = svg.matches(">word").count();
+    assert!(lines > 3, "the sentence spans too few lines: {svg}");
+  }
+
+  /// A bare string and a `Row` of running text in a `Column` break between
+  /// their words at the `ContentSize` width, keeping a styled value inline.
+  #[test]
+  fn content_size_width_breaks_a_string_and_a_text_row() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[\
+         Text@Column[{\
+           StringRiffle[Table[\"alpha\" <> ToString[i], {i, n}], \" \"], \
+           Row[{\"value \", Style[n, Bold], \" \", \
+             StringRiffle[Table[\"beta\" <> ToString[i], {i, n}], \" \"]}]}], \
+         {{n, 30}, 1, 50, 1}, ContentSize -> {300, 200}]",
+    );
+    assert!(svg.contains("alpha30"), "{svg}");
+    assert!(svg.contains("beta30"), "{svg}");
+    assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+    assert!(svg.matches(">alpha").count() > 2, "{svg}");
+    assert!(svg.matches(">beta").count() > 2, "{svg}");
+  }
+
   /// The caption of a `Labeled` plot that fits the content area is left on
   /// its one line.
   #[test]

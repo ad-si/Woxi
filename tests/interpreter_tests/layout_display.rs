@@ -2840,6 +2840,37 @@ mod text_in_fixed_panes {
       vec![4.0]
     );
   }
+
+  /// A fixed-size `Pane` styled at several levels (an item size inside a
+  /// color, or the text face a `Text` row hands its items) takes all the
+  /// directives onto its content. It used to recurse without end: the
+  /// styled-text path drew the item as a row, whose item renderer handed
+  /// the same styled pane straight back.
+  #[test]
+  fn nested_styles_around_a_fixed_size_pane_style_its_content() {
+    let direct = svg_of(r#"Pane[Style["a", 16, Red], {420, 30}]"#);
+    assert_eq!(root_size(&direct), ("420".to_string(), "30".to_string()));
+    for nested in [
+      r#"Style[Style[Pane["a", {420, 30}], 16], Red]"#,
+      r#"Style[Style[Style[Pane["a", {420, 30}], 16], Red], Bold]"#,
+    ] {
+      let svg = svg_of(nested);
+      assert_eq!(root_size(&svg), root_size(&direct), "{nested}");
+      let text = body(&svg);
+      let end = text.find(">a</text>").expect("the content is drawn");
+      let tag = &text[text[..end].rfind("<text").unwrap()..end];
+      assert!(tag.contains("font-size=\"16\""), "{nested}: {svg}");
+      assert!(tag.contains("fill=\"rgb(255,0,0)\""), "{nested}: {svg}");
+    }
+    // As the item of a text row or column, the pane keeps its box.
+    for laid_out in [
+      r#"Text[Row[{Style[Pane["a", {420, 30}], 16]}]]"#,
+      r#"Text[Column[{Style[Pane["", ImageSize -> {420, 30}], 16]}]]"#,
+    ] {
+      let svg = svg_of(laid_out);
+      assert!(svg.contains("width=\"420"), "{laid_out}: {svg}");
+    }
+  }
 }
 
 /// The `(x, y)` positions and contents of an SVG's `<text>` labels.
