@@ -9276,6 +9276,31 @@ font-size=\"90%\">i</tspan>"
     assert_eq!(interpret("+x").unwrap(), "x");
     assert_eq!(interpret("1 + +2").unwrap(), "3");
     assert_eq!(interpret("+x^2").unwrap(), "x^2");
+    assert_eq!(interpret("2^+3").unwrap(), "8");
+  }
+
+  #[test]
+  fn test_unary_plus_parses_as_plus() {
+    clear_state();
+    // `+x` is `Plus[x]`: invisible once evaluated, but kept in held code.
+    assert_eq!(interpret("Hold[+a] /. Plus -> f").unwrap(), "Hold[f[a]]");
+    assert_eq!(
+      interpret("Hold[a + +b] /. Plus -> f").unwrap(),
+      "Hold[f[a, f[b]]]"
+    );
+    assert_eq!(
+      interpret("Hold[+a^2, +a*b, 2^+c, g@+d] /. Plus -> f").unwrap(),
+      "Hold[f[a^2], f[a]*b, 2^f[c], g[f[d]]]"
+    );
+    // The idiom for an unevaluated sum in a chosen term order.
+    assert_eq!(
+      interpret("HoldForm[+##] & @@ {y^2, x y, 2 y}").unwrap(),
+      "HoldForm[y^2 + x*y + 2*y]"
+    );
+    assert_eq!(
+      interpret("ReleaseHold[HoldForm[+##] & @@ {x^3, 1, x}]").unwrap(),
+      "1 + x + x^3"
+    );
   }
 
   #[test]

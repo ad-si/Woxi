@@ -118,6 +118,22 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// `-Log10[Abs[x]]` of a nonzero number, computed in 128 bits and rounded
+/// once to the nearest `f64`.
+fn high_precision_neg_log10(x: &Expr) -> Option<f64> {
+  let rm = astro_float::RoundingMode::ToEven;
+  let bits = 128;
+  with_astro_consts(|cc| {
+    let value = expr_to_bigfloat(x, bits, rm, cc).ok()?.abs();
+    if value.is_zero() {
+      return None;
+    }
+    bigfloat_to_f64_approx(&value.log10(bits, rm, cc).neg())
+  })
+  .ok()
+  .flatten()
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -131,7 +147,11 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // Log10 of the value's own digits, not of its rounded f64:
+            // `N[1/3, 0]` has accuracy Log10[3] = 0.47712125471966244.
+            let accuracy =
+              high_precision_neg_log10(&e).unwrap_or_else(|| -v.abs().log10());
+            Expr::BigFloat("0".to_string(), accuracy)
           }
           _ => e,
         }
