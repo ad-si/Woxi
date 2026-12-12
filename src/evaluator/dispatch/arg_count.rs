@@ -216,6 +216,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CDF" => Some((1, 2)),
     "Ceiling" => Some((1, 2)),
     "CellularAutomaton" => Some((1, 4)),
+    "SelectedNotebook" => Some((0, 0)),
+    "RepeatedTiming" => Some((1, 2)),
     "CenterArray" => Some((1, 4)),
     "CentralMoment" => Some((1, 2)),
     "CharacteristicFunction" => Some((2, 2)),
@@ -2375,7 +2377,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "InsertLinebreaks" => Some((1, 2)),
     "NCache" => Some((2, 2)),
     "Once" => Some((1, 2)),
-    "ParallelDo" => Some((2, usize::MAX)),
+    "ParallelDo" => Some((1, usize::MAX)),
     "PatternTest" => Some((2, 2)),
     "PermutationGroup" => Some((1, 1)),
     "Precedence" => Some((1, 1)),
@@ -2943,6 +2945,8 @@ pub(crate) fn check_arg_count_with_message(
     // StableDistribution names only its five-parameter form.
     "StableDistribution" => (5, 5),
     "ReplaceRepeated" => (2, 2),
+    // CellularAutomaton names its three-argument form.
+    "CellularAutomaton" => (1, 3),
     // ParallelCases hands any other count to Cases.
     "ParallelCases" => (2, 3),
     _ => (min, max),
@@ -2990,6 +2994,7 @@ pub(crate) fn check_arg_count_with_message(
   // under their own name or `General`.
   let argct_tag = match name {
     "CharacterRange" => Some("General"),
+    "Streams" => Some("Streams"),
     "ComplexExpand" => Some("ComplexExpand"),
     "PercentForm" if n > 0 => Some("PercentForm"),
     _ => None,
@@ -3362,6 +3367,17 @@ pub fn list_function_on_call_form(
   Some(match result {
     Ok(r) if matches!(&r, Expr::FunctionCall { name: n, .. } if n == name) => {
       Ok(unevaluated(name, args))
+    }
+    // A subject that came back as it was is evaluated already (evaluating
+    // it again would repeat its messages).
+    Ok(r) if crate::evaluator::pattern_matching::expr_equal(&r, subject) => {
+      Ok(r)
+    }
+    // These evaluate the expression they rebuild themselves.
+    Ok(r)
+      if matches!(name, "RotateLeft" | "RotateRight" | "DeleteDuplicates") =>
+    {
+      Ok(r)
     }
     Ok(r) => crate::evaluator::evaluate_expr_to_expr(&r),
     Err(e) => Err(e),
@@ -3789,8 +3805,16 @@ pub fn check_argument_kind(
       };
       (!location).then(|| a.clone())
     }
-    // Dates come as a list or in a temporal data structure.
-    "DateBounds" | "MidDate" if !args.is_empty() => {
+    // Dates come as a list or in a temporal data structure (MidDate
+    // reports a fraction outside [0, 1] first).
+    "DateBounds" | "MidDate"
+      if !args.is_empty()
+        && !(name == "MidDate"
+          && args.get(2).is_some_and(|x| {
+            crate::functions::math_ast::try_eval_to_f64(x)
+              .is_some_and(|v| !(0.0..=1.0).contains(&v))
+          })) =>
+    {
       let a = &args[0];
       let dated = match a {
         Expr::List(_) | Expr::Association(_) => true,
@@ -4572,6 +4596,85 @@ pub fn check_argument_kind(
       };
       (!valid).then(|| a.clone())
     }
+    // A timing spec is a positive number or Automatic.
+    "RepeatedTiming" if args.len() == 2 => {
+      let a = &args[1];
+      let valid = matches!(a, Expr::Identifier(s) if s == "Automatic")
+        || (real_number(a)
+          && crate::functions::math_ast::try_eval_to_f64(a)
+            .is_some_and(|v| v > 0.0));
+      (!valid).then(|| a.clone())
+    }
+    // The root index of Surd is an integer; a symbol may become one.
+    "Surd" if args.len() == 2 => {
+      let a = &args[1];
+      (crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::Integer(_) | Expr::BigInteger(_)))
+      .then(|| a.clone())
+    }
+    // A symbol, number or string is no list of colors; a string reads as
+    // `$Failed`.
+    "Blend" if args.len() == 1 => match &args[0] {
+      Expr::String(_) => Some(Expr::Identifier("$Failed".to_string())),
+      a @ (Expr::Identifier(_)
+      | Expr::Constant(_)
+      | Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)) => Some(a.clone()),
+      _ => None,
+    },
+    // A symbol that is no number is no Unix time.
+    "FromUnixTime" if args.len() == 1 => {
+      let a = &args[0];
+      (matches!(a, Expr::Identifier(_) | Expr::Constant(_))
+        && !crate::functions::predicate_ast::is_numeric_q(a))
+      .then(|| a.clone())
+    }
+    // A single argument is a matrix, or no vector of five or fewer.
+    "HoeffdingD" if args.len() == 1 => {
+      let a = &args[0];
+      let short = match a {
+        Expr::List(items) => {
+          items.len() <= 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
+        }
+        _ => true,
+      };
+      short.then(|| a.clone())
+    }
+    // The variable, alone or first in `{x, a, b}`, is a symbol; a constant
+    // has no roots in anything.
+    "CountRoots"
+      if args.len() == 2
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0]) =>
+    {
+      let var = match &args[1] {
+        Expr::List(items) if !items.is_empty() => &items[0],
+        v => v,
+      };
+      (!matches!(var, Expr::Identifier(_))).then(|| var.clone())
+    }
+    // Numbers and strings are no variables.
+    "FilledPolarCurve" if args.len() == 2 => {
+      let var = match &args[1] {
+        Expr::List(items) if !items.is_empty() => &items[0],
+        v => v,
+      };
+      (matches!(var, Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(var))
+      .then(|| var.clone())
+    }
+    // The coefficients come as a list of rules.
+    "DiscreteWaveletData" if args.len() >= 2 => {
+      (!is_list(&args[0])).then(|| args[0].clone())
+    }
+    // Without a list to rescale, the range is a list of two bounds.
+    "Rescale" if args.len() == 3 => {
+      (!matches!(&args[0], Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
+        && !is_list(&args[1]))
+      .then(|| args[1].clone())
+    }
     _ => return None,
   };
   let bad = bad?;
@@ -5324,6 +5427,78 @@ pub fn check_argument_kind(
       MessagePiece::Text(
         " should be one of rectangular array of any depth, image, sound \
          or sampled sound list."
+          .to_string(),
+      ),
+    ],
+    "RepeatedTiming" => vec![
+      MessagePiece::Text(
+        "RepeatedTiming::tspec: The second argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be a positive number or Automatic.".to_string(),
+      ),
+    ],
+    "Surd" => vec![
+      MessagePiece::Text(
+        "Surd::int: Integer expected at position 2 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Blend" => vec![
+      MessagePiece::Text("Blend::arg: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid list of colors or images, or pairs of a real number \
+         and a color or an image."
+          .to_string(),
+      ),
+    ],
+    "FromUnixTime" => vec![
+      MessagePiece::Text("FromUnixTime::arg: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " cannot be interpreted as a Unix time input.".to_string(),
+      ),
+    ],
+    "HoeffdingD" => vec![
+      MessagePiece::Text("HoeffdingD::dtlnth: The argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is expected to have length greater than 5.".to_string(),
+      ),
+    ],
+    "CountRoots" => vec![
+      MessagePiece::Text("CountRoots::nuniv: ".to_string()),
+      MessagePiece::Expr(&args[0]),
+      MessagePiece::Text(" is not a univariate function of ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "FilledPolarCurve" => vec![
+      MessagePiece::Text("FilledPolarCurve::ivar: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid variable.".to_string()),
+    ],
+    "DiscreteWaveletData" => vec![
+      MessagePiece::Text(
+        "DiscreteWaveletData::wrule: The first argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be a list of rules of the form {wind->coef...}, where wind \
+         is the wavelet index specification and coef is a rectangular array \
+         of any depth, image, sound or sampled sound list."
+          .to_string(),
+      ),
+    ],
+    "Rescale" => vec![
+      MessagePiece::Text("Rescale::rtwo: The argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 2 is expected to be a list of a lower bound and an \
+         upper bound."
           .to_string(),
       ),
     ],

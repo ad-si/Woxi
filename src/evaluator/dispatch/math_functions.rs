@@ -5374,8 +5374,9 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // DMSList[degrees] — convert decimal degrees to {d, m, s}.
     // DMSList[{d, m, s}] — re-normalize an unnormalized DMS triple.
     "DMSList" if args.len() == 1 => {
-      let val =
-        evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+      // The argument is evaluated already; evaluating it again would repeat
+      // its messages.
+      let val = args[0].clone();
       // An angle Quantity or a DMS string stands for its decimal degrees.
       let degrees = match &val {
         Expr::String(s) => crate::functions::geo_math::dms_string_degrees(s),

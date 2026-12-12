@@ -4660,10 +4660,13 @@ pub fn dispatch_list_operations(
       }
       // ReverseSort[list] sorts then reverses
       // ReverseSort[list, p] sorts by p then reverses
-      let mut sorted = match evaluate_expr_to_expr(&unevaluated("Sort", args)) {
-        Ok(v) => v,
-        Err(e) => return Some(Err(e)),
-      };
+      // (The arguments are evaluated already; evaluating them again would
+      // repeat their messages.)
+      let mut sorted =
+        match crate::evaluator::evaluate_function_call_ast("Sort", args) {
+          Ok(v) => v,
+          Err(e) => return Some(Err(e)),
+        };
       if let Expr::List(ref mut items) = sorted {
         items.reverse();
         return Some(Ok(Expr::List(std::mem::take(items))));

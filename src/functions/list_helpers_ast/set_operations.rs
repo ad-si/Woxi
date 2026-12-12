@@ -22,7 +22,8 @@ pub fn tally_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   let Expr::List(items) = list else {
     let call = call1("Tally", list.clone());
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "Tally::list: List expected at position 1 in ",
+      "Tally::listrp: List, SparseArray object or structured array expected \
+       at position 1 in ",
       &call,
       ".",
     ));

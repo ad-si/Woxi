@@ -14145,3 +14145,28 @@ CylindricalDecomposition[x > 0 && Element[x, Integers], x]
   Woxi:    CylindricalDecomposition::nrtpi: x > 0 && Element[x, Integers] is not a logical formula …
            CylindricalDecomposition[x > 0 && Element[x, Integers], x]
 ```
+
+## Messages of an argument repeated by numeric probes
+
+Found by fuzzing (2026-12-12). Woxi has no "already evaluated" mark, so an
+unevaluated argument that emitted a message (`Sin[1, 2]`) emits it again
+whenever an implementation evaluates it once more. The plain re-evaluations
+are gone (`Times`, `Plus`, `Power`, `Sort`, `Reverse`, `TrueQ`,
+`Join`, `Together`, …), and a numeric function called with an argument
+count it refuses is no longer evaluated numerically. Two kinds remain:
+
+- Wolfram's sign and magnitude functions (`Abs`, `Sign`, `Positive`,
+  `Conjugate`, `Clip`, `UnitBox`, …) evaluate a numeric argument with `N`
+  once more and repeat its message; Woxi does not.
+- Many other Woxi functions still re-evaluate their argument while working
+  out a result (plots, charts, `Expand`, `Simplify`, `Apart`, dates, window
+  functions, …) and repeat its message where Wolfram does not.
+
+```text
+Abs[Sin[1, 2]]
+  Wolfram: Sin::argx (twice), Abs[Sin[1, 2]]
+  Woxi:    Sin::argx (once),  Abs[Sin[1, 2]]
+Simplify[Sin[1, 2]]
+  Wolfram: Sin::argx (once),  Sin[1, 2]
+  Woxi:    Sin::argx (repeated), Sin[1, 2]
+```

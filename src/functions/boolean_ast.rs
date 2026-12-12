@@ -1402,9 +1402,10 @@ pub fn true_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let evaluated = evaluate_expr_to_expr(&args[0])?;
+  // The argument is evaluated already (evaluating it again would repeat
+  // its messages).
   Ok(bool_expr(
-    matches!(&evaluated, Expr::Identifier(s) if s == "True"),
+    matches!(&args[0], Expr::Identifier(s) if s == "True"),
   ))
 }
 

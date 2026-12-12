@@ -2799,7 +2799,11 @@ fn evaluate_function_call_ast_inner(
     Some(spec) => Some(spec.clone()),
     None => None,
   };
+  // A surplus argument after the level is a malformed option, reported
+  // first.
   if let Some(spec) = evaluated_level.as_ref()
+    && level_position
+      .is_none_or(|p| args.iter().skip(p + 1).all(&is_option))
     && !is_option(spec)
     // `{}` is an empty list of options everywhere but in Level.
     && !matches!(spec, Expr::List(items) if items.iter().all(is_option)
@@ -14118,9 +14122,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
         .count()
     {
-      let word = if n == 1 { "argument" } else { "arguments" };
+      let (tag, word) = if n == 1 {
+        ("argr", "argument")
+      } else {
+        ("argrx", "arguments")
+      };
       crate::emit_message(&format!(
-        "TotalLayer::argr: TotalLayer called with {n} {word}; 0 arguments \
+        "TotalLayer::{tag}: TotalLayer called with {n} {word}; 0 arguments \
          are expected."
       ));
     }
@@ -19245,8 +19253,10 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     }
     // (An undefined function's call is no region either.)
     Expr::FunctionCall { name, .. } => {
-      matches!(name.as_str(), "Plus" | "Times" | "Power" | "Missing")
-        || !crate::evaluator::functions::is_builtin_symbol(name)
+      matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Missing" | "Text"
+      ) || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,
     Expr::UnaryOp { .. } => true,

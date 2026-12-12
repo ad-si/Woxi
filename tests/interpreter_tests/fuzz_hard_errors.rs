@@ -10987,4 +10987,471 @@ mod fuzz_hard_errors {
     );
     check("Enclose[ConfirmBy[1, IntegerQ, 2]]", "1", &[]);
   }
+
+  #[test]
+  fn repeated_timing_checks_count_and_spec() {
+    check(
+      "RepeatedTiming[]",
+      "RepeatedTiming[]",
+      &[
+        "RepeatedTiming::argt: RepeatedTiming called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "RepeatedTiming[1, x]",
+      "RepeatedTiming[1, x]",
+      &[
+        "RepeatedTiming::tspec: The second argument x should be a positive number or Automatic.",
+      ],
+    );
+    check(
+      "RepeatedTiming[1, -1]",
+      "RepeatedTiming[1, -1]",
+      &[
+        "RepeatedTiming::tspec: The second argument -1 should be a positive number or Automatic.",
+      ],
+    );
+  }
+
+  #[test]
+  fn surd_reports_non_integer_index() {
+    check(
+      "Surd[x, E]",
+      "Surd[x, E]",
+      &["Surd::int: Integer expected at position 2 in Surd[x, E]."],
+    );
+    check("Surd[8, x]", "Surd[8, x]", &[]);
+  }
+
+  #[test]
+  fn arc_length_reports_text() {
+    check(
+      "ArcLength[Text[f]]",
+      "ArcLength[Text[f]]",
+      &["ArcLength::reg: Text[f] is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn blend_reports_atoms() {
+    check(
+      "Blend[f]",
+      "Blend[f]",
+      &[
+        "Blend::arg: f is not a valid list of colors or images, or pairs of a real number and a color or an image.",
+      ],
+    );
+    check(
+      "Blend[1]",
+      "Blend[1]",
+      &[
+        "Blend::arg: 1 is not a valid list of colors or images, or pairs of a real number and a color or an image.",
+      ],
+    );
+    check(
+      "Blend[\"a\"]",
+      "Blend[a]",
+      &[
+        "Blend::arg: $Failed is not a valid list of colors or images, or pairs of a real number and a color or an image.",
+      ],
+    );
+  }
+
+  #[test]
+  fn parallel_do_of_one_argument() {
+    check("ParallelDo[1]", "\0", &[]);
+  }
+
+  #[test]
+  fn argumentless_functions_argument_count() {
+    check(
+      "TotalLayer[1]",
+      "$Failed",
+      &[
+        "TotalLayer::argr: TotalLayer called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "TotalLayer[1, 2, 3, 4]",
+      "$Failed",
+      &[
+        "TotalLayer::argrx: TotalLayer called with 4 arguments; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "SelectedNotebook[1]",
+      "SelectedNotebook[1]",
+      &[
+        "SelectedNotebook::argr: SelectedNotebook called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "SelectedNotebook[1, 2, 3]",
+      "SelectedNotebook[1, 2, 3]",
+      &[
+        "SelectedNotebook::argrx: SelectedNotebook called with 3 arguments; 0 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn rescale_argument_messages() {
+    check(
+      "Rescale[-7, x, y]",
+      "Rescale[-7, x, y]",
+      &[
+        "Rescale::rtwo: The argument x at position 2 is expected to be a list of a lower bound and an upper bound.",
+      ],
+    );
+    check(
+      "Rescale[-3/4]",
+      "Rescale[-3/4]",
+      &[
+        "Rescale::nargs: If the first argument is not a list or a SparseArray, two or three arguments are expected.",
+      ],
+    );
+    check(
+      "Rescale[x]",
+      "Rescale[x]",
+      &[
+        "Rescale::nargs: If the first argument is not a list or a SparseArray, two or three arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn cellular_automaton_names_three_arguments() {
+    check(
+      "CellularAutomaton[]",
+      "CellularAutomaton[]",
+      &[
+        "CellularAutomaton::argb: CellularAutomaton called with 0 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn streams_argct() {
+    check(
+      "Streams[1, 2]",
+      "Streams[1, 2]",
+      &["Streams::argct: Streams called with 2 arguments."],
+    );
+  }
+
+  #[test]
+  fn tally_reports_listrp() {
+    check(
+      "Tally[False]",
+      "Tally[False]",
+      &[
+        "Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[False].",
+      ],
+    );
+    check(
+      "Tally[x]",
+      "Tally[x]",
+      &[
+        "Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn discrete_wavelet_data_reports_wrule() {
+    check(
+      "DiscreteWaveletData[<||>, {-1, 1}]",
+      "DiscreteWaveletData[<||>, {-1, 1}]",
+      &[
+        "DiscreteWaveletData::wrule: The first argument <||> should be a list of rules of the form {wind->coef...}, where wind is the wavelet index specification and coef is a rectangular array of any depth, image, sound or sampled sound list.",
+      ],
+    );
+    check(
+      "DiscreteWaveletData[1, 2]",
+      "DiscreteWaveletData[1, 2]",
+      &[
+        "DiscreteWaveletData::wrule: The first argument 1 should be a list of rules of the form {wind->coef...}, where wind is the wavelet index specification and coef is a rectangular array of any depth, image, sound or sampled sound list.",
+      ],
+    );
+  }
+
+  #[test]
+  fn surplus_argument_after_level_is_nonopt() {
+    check(
+      "Total[x, Indeterminate, y]",
+      "Total[x, Indeterminate, y]",
+      &[
+        "Total::nonopt: Options expected (instead of y) beyond position 2 in Total[x, Indeterminate, y]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Map[f, {1}, x, y]",
+      "Map[f, {1}, x, y]",
+      &[
+        "Map::nonopt: Options expected (instead of y) beyond position 3 in Map[f, {1}, x, y]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn continuous_wavelet_transform_checks_wavelet_first() {
+    check(
+      "ContinuousWaveletTransform[x, y]",
+      "ContinuousWaveletTransform[x, y]",
+      &[],
+    );
+    check(
+      "ContinuousWaveletTransform[x, f[y]]",
+      "ContinuousWaveletTransform[x, f[y]]",
+      &[
+        "ContinuousWaveletTransform::bbdwave: The specification f[y] is not a valid wavelet specification recognized by the system.",
+      ],
+    );
+  }
+
+  #[test]
+  fn from_unix_time_reports_symbols() {
+    check(
+      "FromUnixTime[Automatic]",
+      "FromUnixTime[Automatic]",
+      &[
+        "FromUnixTime::arg: Argument Automatic cannot be interpreted as a Unix time input.",
+      ],
+    );
+    check(
+      "FromUnixTime[x]",
+      "FromUnixTime[x]",
+      &[
+        "FromUnixTime::arg: Argument x cannot be interpreted as a Unix time input.",
+      ],
+    );
+  }
+
+  #[test]
+  fn hoeffding_d_reports_short_data() {
+    check(
+      "HoeffdingD[x]",
+      "HoeffdingD[x]",
+      &[
+        "HoeffdingD::dtlnth: The argument x at position 1 is expected to have length greater than 5.",
+      ],
+    );
+    check(
+      "HoeffdingD[{1, 2}]",
+      "HoeffdingD[{1, 2}]",
+      &[
+        "HoeffdingD::dtlnth: The argument {1, 2} at position 1 is expected to have length greater than 5.",
+      ],
+    );
+  }
+
+  #[test]
+  fn count_roots_reports_non_symbol_variable() {
+    check(
+      "CountRoots[{{1, 2}, {3, 4}}, {1, 2, 3}]",
+      "CountRoots[{{1, 2}, {3, 4}}, {1, 2, 3}]",
+      &[
+        "CountRoots::nuniv: {{1, 2}, {3, 4}} is not a univariate function of 1.",
+      ],
+    );
+    check(
+      "CountRoots[x, 1]",
+      "CountRoots[x, 1]",
+      &["CountRoots::nuniv: x is not a univariate function of 1."],
+    );
+  }
+
+  #[test]
+  fn filled_polar_curve_reports_invalid_variable() {
+    check(
+      "FilledPolarCurve[1, \"\"]",
+      "FilledPolarCurve[1, ]",
+      &["FilledPolarCurve::ivar:  is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn letter_counts_reports_third_argument() {
+    check(
+      "LetterCounts[1, 2, 3]",
+      "LetterCounts[1, 2, 3]",
+      &[
+        "LetterCounts::arg1: String or list of strings expected in position 1.",
+        "LetterCounts::arg3: List of characters expected in position 3.",
+      ],
+    );
+    check(
+      "LetterCounts[\"abc\", 2, x]",
+      "LetterCounts[abc, 2, x]",
+      &["LetterCounts::arg3: List of characters expected in position 3."],
+    );
+  }
+
+  #[test]
+  fn template_apply_keeps_slotless_expressions() {
+    check(
+      "TemplateApply[NumberFieldClassNumber[]]",
+      "NumberFieldClassNumber[]",
+      &[
+        "NumberFieldClassNumber::argx: NumberFieldClassNumber called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn mid_date_reports_fraction_outside_unit_interval() {
+    check(
+      "MidDate[2.5, 1, 2]",
+      "MidDate[2.5, 1, 2]",
+      &[
+        "MidDate::nquan: The fraction specification 2 should be a number between 0 and 1.",
+      ],
+    );
+    check(
+      "MidDate[{2020}, \"Day\", -1]",
+      "MidDate[{2020}, Day, -1]",
+      &[
+        "MidDate::nquan: The fraction specification -1 should be a number between 0 and 1.",
+      ],
+    );
+    check(
+      "MidDate[{2020}, \"Day\", 3/2]",
+      "MidDate[{2020}, Day, 3/2]",
+      &[
+        "                                           3\nMidDate::nquan: The fraction specification - should be a number between 0 and 1.\n                                           2",
+      ],
+    );
+  }
+
+  #[test]
+  fn reps_message_shows_numbers_in_output_form() {
+    check(
+      "Replace[x, 2.5`20]",
+      "Replace[x, 2.5`20.]",
+      &[
+        "Replace::reps: {2.5000000000000000000} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    check(
+      "x /. {a, 1.23456789}",
+      "x /. {a, 1.23456789}",
+      &[
+        "ReplaceAll::reps: {a, 1.23457} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+    check(
+      "x /. {a -> b, c}",
+      "x /. {a -> b, c}",
+      &[
+        "ReplaceAll::reps: {a -> b, c} is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
+      ],
+    );
+  }
+
+  #[test]
+  fn unevaluated_argument_messages_appear_once() {
+    check(
+      "Times[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Plus[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Exp[Sin[1, 2]]",
+      "E^Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "x^Sin[1, 2]",
+      "x^Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "ArcCos[Sin[1, 2]]",
+      "ArcCos[Sin[1, 2]]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Max[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Hue[Sin[1, 2]]",
+      "Hue[Sin[1, 2]]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Sort[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Sort[Sin[2, 1]]",
+      "Sin[1, 2]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "Reverse[Sin[1, 2]]",
+      "Sin[2, 1]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "RotateLeft[Sin[1, 2]]",
+      "Sin[2, 1]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "ReverseSort[Sin[1, 2]]",
+      "Sin[2, 1]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "DeleteDuplicates[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "TrueQ[Sin[1, 2]]",
+      "False",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Join[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Together[Sin[1, 2]]",
+      "Sin[1, 2]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Log[Sin[1, 2]]",
+      "Log[Sin[1, 2]]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
 }

@@ -15071,15 +15071,28 @@ pub fn letter_counts_ngram_ast(
 ) -> Result<Expr, InterpreterError> {
   // An n-gram length that is no positive integer refuses the call before
   // any threading; anything but a single string is then refused too.
-  if expr_to_int(&args[1]).ok().is_none_or(|n| n < 1) {
+  // So does a third argument that is no list of single characters.
+  let bad_length = expr_to_int(&args[1]).ok().is_none_or(|n| n < 1);
+  let bad_letters = args.get(2).is_some_and(|c| {
+    !matches!(c, Expr::List(items) if items.iter().all(
+      |i| matches!(i, Expr::String(s) if s.chars().count() == 1)))
+  });
+  if bad_length || bad_letters {
     if !matches!(&args[0], Expr::String(_)) {
       crate::emit_message(
         "LetterCounts::arg1: String or list of strings expected in position 1.",
       );
     }
-    crate::emit_message(
-      "LetterCounts::arg2: Positive integer expected in position 2.",
-    );
+    if bad_length {
+      crate::emit_message(
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      );
+    }
+    if bad_letters {
+      crate::emit_message(
+        "LetterCounts::arg3: List of characters expected in position 3.",
+      );
+    }
     return Ok(unevaluated("LetterCounts", args));
   }
   // Thread over a list of strings: each string gets its own n-gram counts.
@@ -17569,6 +17582,36 @@ fn template_insertion_text(v: &Expr) -> String {
   }
 }
 
+/// Whether `e` holds a `TemplateSlot`, `TemplateExpression`, `TemplateIf`
+/// or another of the template heads that applying a template fills.
+fn contains_template_part(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      name.starts_with("Template") || args.iter().any(contains_template_part)
+    }
+    Expr::List(items) => items.iter().any(contains_template_part),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .any(|(k, v)| contains_template_part(k) || contains_template_part(v)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => contains_template_part(pattern) || contains_template_part(replacement),
+    Expr::BinaryOp { left, right, .. } => {
+      contains_template_part(left) || contains_template_part(right)
+    }
+    Expr::UnaryOp { operand, .. } => contains_template_part(operand),
+    Expr::Comparison { operands, .. } => {
+      operands.iter().any(contains_template_part)
+    }
+    _ => false,
+  }
+}
+
 /// TemplateApply[template, args] - Apply arguments to a string template.
 /// Replaces `n` with the nth argument (1-indexed) from a list,
 /// or `key` with the value from an association.
@@ -17648,6 +17691,9 @@ pub fn template_apply_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // and expanding TemplateIf / TemplateSequence.
     // The filled-in template is then evaluated, so
     // `Mean[{TemplateSlot[1], 50, 30}]` applied to 100 gives 60.
+    // Without template parts there is nothing to fill: the expression,
+    // already evaluated, comes back as it is.
+    other if !contains_template_part(other) => return Ok(other.clone()),
     other => {
       let parts = expand_template_parts(other, &args[1])?
         .iter()

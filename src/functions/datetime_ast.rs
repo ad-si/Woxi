@@ -4833,6 +4833,19 @@ pub fn mid_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
+  // A fraction outside [0, 1] is reported before anything else.
+  if let Some(x) = args.get(2)
+    && let Some(v) = crate::functions::math_ast::try_eval_to_f64(x)
+    && !(0.0..=1.0).contains(&v)
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MidDate::nquan: The fraction specification ",
+      x,
+      " should be a number between 0 and 1.",
+    ));
+    return unevaluated();
+  }
+
   let out_gran: Option<String> = match args.get(1) {
     None => None,
     Some(g) => match &crate::evaluator::evaluate_expr_to_expr(g)? {

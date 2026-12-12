@@ -1468,12 +1468,14 @@ pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
     return false;
   }
   let shown = match rules {
-    Expr::List(_) => expr_to_output(rules),
-    _ => format!("{{{}}}", expr_to_output(rules)),
+    Expr::List(_) => rules.clone(),
+    _ => Expr::List(vec![rules.clone()].into()),
   };
-  crate::emit_message(&format!(
-    "{head}::reps: {shown} is neither a list of replacement rules nor a \
-     valid dispatch table and so cannot be used for replacing."
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::reps: "),
+    &shown,
+    " is neither a list of replacement rules nor a valid dispatch table and \
+     so cannot be used for replacing.",
   ));
   true
 }

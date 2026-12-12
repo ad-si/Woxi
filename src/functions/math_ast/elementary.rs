@@ -2733,8 +2733,11 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     try_extract_complex_float(&args[0]).or_else(|| {
       // Algebraic numbers such as complex `Root` objects only reveal their
       // complex value through `N`.
-      let n =
-        crate::evaluator::evaluate_function_call_ast("N", &args[..1]).ok()?;
+      // (A probe: what it says about the argument is no message of Round.)
+      let n = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast("N", &args[..1])
+      })
+      .ok()?;
       try_extract_complex_float(&n)
     })
     && re.is_finite()
