@@ -7597,6 +7597,21 @@ fn rewrite_to_targets(expr: &Expr, targets: &[String]) -> Expr {
 
 /// w^p for a non-integer rational p and a w with a nonzero imaginary part:
 /// (re^2 + im^2)^(p/2) Cos[p Arg[w]] + I (re^2 + im^2)^(p/2) Sin[p Arg[w]].
+/// True for an explicit negative Integer or Rational.
+fn is_negative_exact_rational(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(n) => *n < 0,
+    Expr::BigInteger(n) => n.sign() == num_bigint::Sign::Minus,
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      matches!(&args[0], Expr::Integer(n) if *n < 0)
+        || matches!(&args[0], Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Minus)
+    }
+    _ => false,
+  }
+}
+
 fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = exp else {
     return None;
@@ -7605,7 +7620,9 @@ fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
     return None;
   }
   let (re, im) = split_real_imag(base)?;
-  if matches!(im, Expr::Integer(0)) {
+  // A real base only expands when it is an explicit negative rational,
+  // whose argument is Pi: ComplexExpand[(-1)^(1/3)] = 1/2 + I Sqrt[3]/2.
+  if matches!(im, Expr::Integer(0)) && !is_negative_exact_rational(base) {
     return None;
   }
   let modulus = pow2(

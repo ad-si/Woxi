@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `ComplexExpand` expands a fractional power of a negative rational into
+    its real and imaginary parts (`ComplexExpand[(-1)^(1/3)]` is
+    `1/2 + I/2*Sqrt[3]`), so the roots `Solve` returns for `x^n == 1`
+    expand as well. They used to be left unchanged.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell

@@ -5222,6 +5222,13 @@ mod fuzz_hard_errors {
       "{0``0, 0``-1., 0``0.47712125471966244, 0``-2., 0``-0.3010299956639812}",
       &[],
     );
+    // The accuracies are the correctly rounded -Log10 of each magnitude,
+    // independent of the platform's machine log10.
+    check(
+      "N[{1/7, Pi, 3/7}, 0]",
+      "{0``0.8450980400142568, 0``-0.49714987269413385, 0``0.3679767852945944}",
+      &[],
+    );
     check("N[1 + I, 0]", "0``0 + 0``0*I", &[]);
     check("N[1.5, 0]", "1.5", &[]);
     check("N[1, $MinPrecision]", "0``0", &[]);
