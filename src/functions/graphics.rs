@@ -37770,7 +37770,7 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       if name != head {
         return None;
       }
-      prims.push(Expr::List(Default::default()));
+      prims.push(Expr::List(crate::ExprList::default()));
       continue;
     }
     if name != head || wraps_rendered_graphic(&gargs[0]) {
@@ -60797,6 +60797,26 @@ pub fn heading_visibility_key(label: &str) -> String {
   format!("\u{1}heading:{label}")
 }
 
+/// The `column_stacked_controls` entry of a button stacked below the
+/// control before it in a `Column` of a panel line (`Column[{Control[…],
+/// Row[{Button[…], Button[…]}]}]`). Buttons have no variable, so they are
+/// told apart by label and action. The leading control character keeps it
+/// from ever colliding with a variable.
+pub fn column_button_key(label: &str, action: &str) -> String {
+  format!("\u{3}button:{label}\u{3}{action}")
+}
+
+/// The `column_stacked_controls` entry of a control that shares a row with
+/// the control before it inside one stacked block of a panel line: the
+/// second control of `Column[{Control[…], Row[{Control[…], Control[…]}]}]`.
+/// It is keyed by both variables, as the two controls of such a row may
+/// drive the same variable (a setter bar of preset phases beside a phase
+/// slider). The leading control character keeps it from ever colliding
+/// with a variable.
+pub fn column_row_joined_key(var: &str, previous: &str) -> String {
+  format!("\u{2}row:{var}\u{2}{previous}")
+}
+
 /// The `row_joined_controls` entry of the panel display with index
 /// `display`: a live caption written after a control in one `Row`
 /// (`Row[{Control[…], " of ", Dynamic[r]}]`), which stays on that control's
@@ -68092,6 +68112,19 @@ fn column_stack_keys(
         }
         vars.extend(slot.iter().cloned());
       }
+      // A button stacks as a row of its own.
+      Expr::FunctionCall { name, args: b }
+        if name == "Button" && b.len() >= 2 =>
+      {
+        vars.push(stacked_button_key(b));
+      }
+      // A row of controls (or of buttons) is one stacked row of the block:
+      // its first item stacks below the row before it, and the others share
+      // its row (buttons after it already do, see
+      // `collect_row_joined_buttons`).
+      Expr::FunctionCall { name, args: r } if name == "Row" => {
+        vars.extend(column_row_keys(r)?);
+      }
       // A caption is a heading row of the stack.
       Expr::String(_) => vars.push(caption_heading_key(item)),
       Expr::FunctionCall { name, .. }
@@ -68104,6 +68137,54 @@ fn column_stack_keys(
     }
   }
   (!vars.is_empty()).then_some(vars)
+}
+
+/// The `column_button_key` of a `Button[label, action, …]` given its
+/// arguments.
+fn stacked_button_key(args: &[Expr]) -> String {
+  let label = flatten_label_runs(&manipulate_label_runs(&args[0], false));
+  let action = crate::syntax::expr_to_source_form(&args[1]);
+  column_button_key(&label, &action)
+}
+
+/// The `column_stack_keys` of a `Row[{…}]` written as one row of a
+/// `Column` of controls: the key of its first control or button, followed
+/// by a `column_row_joined_key` for each later control. Spacers are
+/// skipped; any other item (a caption, a picture) makes the row something
+/// other than a plain row of controls, so `None` is returned.
+fn column_row_keys(args: &[Expr]) -> Option<Vec<String>> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  let mut keys = Vec::new();
+  // The variable of the last control on the row, if the last item was one.
+  let mut previous: Option<String> = None;
+  for item in items {
+    match item {
+      Expr::FunctionCall { name, .. } if name == "Spacer" => {}
+      Expr::FunctionCall { name, args: c }
+        if name == "Control" && !c.is_empty() =>
+      {
+        let var = control_spec_variable(&c[0])?;
+        if keys.is_empty() {
+          keys.push(var.clone());
+        } else {
+          keys.push(column_row_joined_key(&var, previous.as_deref()?));
+        }
+        previous = Some(var);
+      }
+      Expr::FunctionCall { name, args: b }
+        if name == "Button" && b.len() >= 2 =>
+      {
+        if keys.is_empty() {
+          keys.push(stacked_button_key(b));
+        }
+        previous = None;
+      }
+      _ => return None,
+    }
+  }
+  (!keys.is_empty()).then_some(keys)
 }
 
 /// The `heading_visibility_key` of the heading row a caption piece
@@ -84875,6 +84956,39 @@ mod manipulate_control_placement_tests {
         ("a".to_string(), ControlPlacement::Left),
         ("b".to_string(), ControlPlacement::Right),
         ("c".to_string(), ControlPlacement::Bottom),
+      ]
+    );
+  }
+
+  /// A `Row` of two `Column`s of controls whose last entries are rows (two
+  /// controls of one variable, a run of buttons) lays out as two stacked
+  /// blocks side by side: each row stacks below the control before it, and
+  /// its later controls share that row. Regression: the rows made the
+  /// columns unrecognized, so every control took a line of its own and the
+  /// row's second control joined the line of the column's first.
+  #[test]
+  fn column_rows_of_controls_and_buttons_stack_in_their_block() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{u, v, k, on}, \
+       Row[{\
+         Column[{Control[{{u, 1}, 0, 2}], \
+           Row[{Control[{{v, 0}, {0, 1, 2}}], Spacer[5], \
+             Control[{{v, 0}, 0, 2}]}]}, Right], \
+         Column[{Control[{{on, True}, {True, False}}], \
+           Row[{Button[\"a\", k = 1], Button[\"b\", k = 2]}]}]}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["u", "v", "v", "on", "", ""]);
+    assert_eq!(spec.row_joined_controls, vec!["on"]);
+    assert_eq!(
+      spec.column_stacked_controls,
+      vec![
+        "v".to_string(),
+        column_row_joined_key("v", "v"),
+        column_button_key("a", "k = 1"),
       ]
     );
   }

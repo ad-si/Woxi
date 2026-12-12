@@ -4958,6 +4958,24 @@ fn close_line_item<'a>(
   }
 }
 
+/// End a row of controls drawn side by side inside a stacked line item
+/// (see `ManipulateState::joins_previous_in_stack`): the columns drawn for
+/// it, the current one included, become one row of the item's column.
+fn close_stack_row<'a>(
+  controls_col: &mut Column<'a, Message>,
+  outer: &mut Option<Column<'a, Message>>,
+  row: &mut Vec<Element<'a, Message>>,
+) {
+  if let Some(item) = outer.take() {
+    let last = std::mem::replace(controls_col, item);
+    row.push(last.into());
+    let items = std::mem::take(row);
+    let item = std::mem::replace(controls_col, Column::new());
+    *controls_col =
+      item.push(Row::with_children(items).spacing(12).align_y(Center));
+  }
+}
+
 /// Add the queued controls of one panel line to `controls_col`: a single
 /// control as its own row, several side by side.
 fn flush_control_line<'a>(
@@ -5093,20 +5111,40 @@ fn render_manipulate_widget<'a>(
   let mut line_outer: Option<Column<'a, Message>> = None;
   // The framed group whose rows are being drawn, if any.
   let mut frame: Option<OpenControlFrame<'a>> = None;
+  // Controls sharing one row inside a stacked line item (see
+  // `ManipulateState::joins_previous_in_stack`): `stack_row` holds the
+  // columns drawn so far and `stack_row_outer` the line item's column while
+  // `controls_col` stands in for the current control's own column.
+  let mut stack_row: Vec<Element<'a, Message>> = Vec::new();
+  let mut stack_row_outer: Option<Column<'a, Message>> = None;
   for (ctrl_idx, ctrl) in visible_controls.iter().enumerate() {
+    // The buttons sharing a line with the one before them were drawn with
+    // it.
+    if joined_through.is_some_and(|last| ctrl_idx <= last) {
+      continue;
+    }
+    let joins_in_stack =
+      stack_row_outer.is_some() && state.joins_previous_in_stack(ctrl_idx);
+    if joins_in_stack {
+      let done = std::mem::replace(&mut controls_col, Column::new().spacing(6));
+      stack_row.push(done.into());
+    } else {
+      close_stack_row(&mut controls_col, &mut stack_row_outer, &mut stack_row);
+    }
     // A control stacked below the one before it (a `Column` of controls
     // inside a `Row`, see `ManipulateState::stacks_under_previous_control`)
     // is drawn into that control's still-open line item instead of
     // starting an item or a line of its own.
-    let stacks = line_outer.is_some()
-      && state.stacks_under_previous_control(ctrl_idx)
-      && state
-        .control_is_visible
-        .get(ctrl_idx)
-        .copied()
-        .unwrap_or(true)
-      && placement_slot(state.placement_of(ctrl_idx)) == current_slot
-      && panel_trees_at(ctrl_idx).next().is_none();
+    let stacks = joins_in_stack
+      || (line_outer.is_some()
+        && state.stacks_under_previous_control(ctrl_idx)
+        && state
+          .control_is_visible
+          .get(ctrl_idx)
+          .copied()
+          .unwrap_or(true)
+        && placement_slot(state.placement_of(ctrl_idx)) == current_slot
+        && panel_trees_at(ctrl_idx).next().is_none());
     let group = state.framed_group_of(ctrl_idx);
     // A group drawn inside a line item ends with that item, or where a
     // control of another group stacks below it.
@@ -5118,9 +5156,6 @@ fn render_manipulate_widget<'a>(
     }
     if !stacks {
       close_line_item(&mut controls_col, &mut line_outer, &mut line);
-    }
-    if joined_through.is_some_and(|last| ctrl_idx <= last) {
-      continue;
     }
     // Each such display starts a line of its own; the control after it may
     // join that line (a live caption written in one `Row` with the control,
@@ -5221,6 +5256,17 @@ fn render_manipulate_widget<'a>(
         outer: std::mem::replace(&mut controls_col, Column::new().spacing(6)),
         in_item: true,
       });
+    }
+    // The controls after this one on its row of a stacked line item are
+    // drawn beside it, each into a column of its own.
+    if !joins_in_stack
+      && line_outer.is_some()
+      && state.joins_previous_in_stack(ctrl_idx + 1)
+    {
+      stack_row_outer = Some(std::mem::replace(
+        &mut controls_col,
+        Column::new().spacing(6),
+      ));
     }
     let label_col_width = label_width_of(ctrl_idx, ctrl.name());
     // A control whose `Enabled` condition currently evaluates to `False` is
@@ -6156,6 +6202,7 @@ fn render_manipulate_widget<'a>(
       }
     }
   }
+  close_stack_row(&mut controls_col, &mut stack_row_outer, &mut stack_row);
   if frame.as_ref().is_some_and(|f| f.in_item) {
     close_control_frame(&mut controls_col, &mut frame);
   }
