@@ -12266,6 +12266,26 @@ mod ndsolve {
     assert!(start.elapsed() < std::time::Duration::from_secs(60));
   }
 
+  /// A stiff banded system (a discretized heat equation with a scaled time
+  /// derivative) is integrated without dense factorizations, so it finishes
+  /// quickly and reaches its steady state.
+  #[test]
+  fn ndsolve_stiff_banded_system_reaches_steady_state() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 300; s = NDSolve[Join[Table[1/n^2 u[k]'[t] == \
+         If[k > 1, u[k - 1][t], 1] - 2 u[k][t] + If[k < n, u[k + 1][t], 0], \
+         {k, n}], Table[u[k][0] == 0, {k, n}]], Table[u[k], {k, n}], \
+         {t, 0, 10}]; Abs[u[150][10] - (1 - 150/(n + 1)) /. First[s]] < 10^-4"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
+  }
+
   /// A time range shorter than 10^-9 keeps its end instead of collapsing
   /// onto its start, and the solution over a femtosecond span follows the
   /// exact solution between its steps, not only at them.

@@ -10670,6 +10670,12 @@ fn constant_mass_matrix(
 pub(crate) struct MassLu {
   lu: Vec<Vec<f64>>,
   pivots: Vec<usize>,
+  /// Per row, the first column of its multipliers (below the diagonal)
+  /// and one past the last nonzero column of its `U` part: the solves
+  /// skip the zeros outside, so a banded or diagonal matrix (a
+  /// discretized PDE, a scaled identity) is solved in linear time.
+  lower_start: Vec<usize>,
+  upper_end: Vec<usize>,
   /// The factor each row was divided by before elimination.
   scales: Vec<f64>,
   /// The residuals and the names of their variables, from which the
@@ -10708,17 +10714,37 @@ impl MassLu {
       }
       m.swap(col, pivot_row);
       pivots.push(pivot_row);
-      for row in col + 1..n {
-        let factor = m[row][col] / m[col][col];
-        for k in col + 1..n {
-          m[row][k] -= factor * m[col][k];
+      // Only the pivot row's nonzero columns change the rows below, and
+      // only rows with a nonzero in this column are changed at all.
+      let end = nonzero_end(&m[col], col + 1);
+      let (top, rest) = m.split_at_mut(col + 1);
+      let pivot = &top[col];
+      for row in rest.iter_mut() {
+        if row[col] == 0.0 {
+          continue;
         }
-        m[row][col] = factor;
+        let factor = row[col] / pivot[col];
+        for k in col + 1..end {
+          row[k] -= factor * pivot[k];
+        }
+        row[col] = factor;
       }
     }
+    let lower_start = m
+      .iter()
+      .enumerate()
+      .map(|(i, row)| row[..i].iter().position(|v| *v != 0.0).unwrap_or(i))
+      .collect();
+    let upper_end = m
+      .iter()
+      .enumerate()
+      .map(|(i, row)| nonzero_end(row, i + 1))
+      .collect();
     Some(Self {
       lu: m,
       pivots,
+      lower_start,
+      upper_end,
       scales,
       jacobian_source: None,
       state_jacobian: std::cell::OnceCell::new(),
@@ -10802,21 +10828,32 @@ impl MassLu {
     for (col, &pivot) in self.pivots.iter().enumerate() {
       rhs.swap(col, pivot);
     }
-    for col in 0..n {
-      for row in col + 1..n {
+    // Row by row, each row's terms subtracted in column order — the same
+    // operations, in the same order, as eliminating column by column.
+    for row in 0..n {
+      for col in self.lower_start[row]..row {
         rhs[row] -= m[row][col] * rhs[col];
       }
     }
     let mut sol = vec![0.0; n];
     for row in (0..n).rev() {
       let mut acc = rhs[row];
-      for k in row + 1..n {
+      for k in row + 1..self.upper_end[row] {
         acc -= m[row][k] * sol[k];
       }
       sol[row] = acc / m[row][row];
     }
     sol
   }
+}
+
+/// One past the last nonzero entry of `row` from `from` on (`from` when
+/// there is none).
+fn nonzero_end(row: &[f64], from: usize) -> usize {
+  row[from.min(row.len())..]
+    .iter()
+    .rposition(|v| *v != 0.0)
+    .map_or(from, |p| from + p + 1)
 }
 
 /// The coefficient of each highest-derivative placeholder (`names`, at
