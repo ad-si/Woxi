@@ -3742,6 +3742,35 @@ fn triangulation_outline(triangles: &[[[f64; 3]; 3]]) -> Vec<[[f64; 3]; 2]> {
     .collect()
 }
 
+/// A `MeshFunctions` entry of a `ContourPlot3D`/`RegionPlot3D` surface:
+/// `#1 &`, `#2 &` and `#3 &` are the coordinates themselves (cut by the
+/// sampling grid's planes by default); anything else is applied to
+/// `(x, y, z)`.
+enum Contour3dMeshFn {
+  Coord(usize),
+  Func(Expr),
+}
+
+impl Contour3dMeshFn {
+  fn of(f: &Expr) -> Contour3dMeshFn {
+    if let Expr::Function { body } = f
+      && let Expr::Slot(k @ 1..=3) = body.as_ref()
+    {
+      return Contour3dMeshFn::Coord(k - 1);
+    }
+    Contour3dMeshFn::Func(f.clone())
+  }
+
+  fn eval(&self, p: [f64; 3]) -> f64 {
+    match self {
+      Contour3dMeshFn::Coord(axis) => p[*axis],
+      Contour3dMeshFn::Func(f) => {
+        eval_mesh_function(f, p[0], p[1], p[2]).unwrap_or(f64::NAN)
+      }
+    }
+  }
+}
+
 fn eval_mesh_function(f: &Expr, x: f64, y: f64, z: f64) -> Option<f64> {
   let call = Expr::CurriedCall {
     func: Box::new(f.clone()),
@@ -27472,6 +27501,9 @@ fn contour3d_render(
   // lines); `MeshStyle -> None` hides the mesh.
   let mut mesh_styles: Vec<Expr> = Vec::new();
   let mut mesh_style_none = false;
+  // `MeshFunctions -> {f1, …}`: the mesh lines are where each `f[x, y, z]`
+  // crosses its levels; `None` keeps the default coordinate planes.
+  let mut mesh_functions: Option<Vec<Expr>> = None;
   // `RegionFunction -> f`: only the parts of the surfaces where
   // `f[x, y, z]` is True are drawn, cut cleanly along the region's edge.
   let mut region_function: Option<Expr> = None;
@@ -27563,6 +27595,14 @@ fn contour3d_render(
             Vec::new()
           } else {
             plot_style_items(&value, 3)
+          };
+        }
+        Expr::Identifier(name) if name == "MeshFunctions" => {
+          // A lone function stands for a list of one.
+          mesh_functions = match replacement.as_ref() {
+            Expr::Identifier(n) if n == "Automatic" => None,
+            Expr::List(items) => Some(items.to_vec()),
+            other => Some(vec![other.clone()]),
           };
         }
         Expr::Identifier(name) if name == "Contours" => {
@@ -28280,90 +28320,128 @@ fn contour3d_render(
       .unwrap_or(std::cmp::Ordering::Equal)
   });
 
-  // The mesh: where planes of constant x, y and z cut the surfaces. By
-  // default those are the planes of the initial sampling grid (those on
-  // the box faces trace the surfaces' rims); `Mesh -> n` puts `n` planes
-  // per axis evenly across the surfaces' extent (its ends excluded), and
-  // explicit values put them there.
+  // The mesh: where the `MeshFunctions` (by default the coordinates
+  // `{#1 &, #2 &, #3 &}`) cross their levels on the surfaces. For a
+  // coordinate those are by default the planes of the initial sampling grid
+  // (those on the box faces trace the surfaces' rims); `Mesh -> n` puts `n`
+  // levels per function evenly across its values on the surfaces (its ends
+  // excluded), and explicit values put them there. Any other function is
+  // drawn at 15 such levels unless `Mesh` says otherwise.
   let mut mesh_lines: Vec<MeshLine> = Vec::new();
-  // The same segments in plot coordinates, per axis, for the structure.
-  let mut mesh_world: [Vec<[[f64; 3]; 2]>; 3] = Default::default();
+  // The same segments in plot coordinates, per mesh function, for the
+  // structure.
+  let mesh_fns: Vec<Contour3dMeshFn> = match &mesh_functions {
+    Some(fns) => fns.iter().map(Contour3dMeshFn::of).collect(),
+    None => (0..3).map(Contour3dMeshFn::Coord).collect(),
+  };
+  let mut mesh_world: Vec<Vec<[[f64; 3]; 2]>> =
+    vec![Vec::new(); mesh_fns.len()];
   if !mesh_none && !mesh_all && !mesh_style_none {
     let to_norm = |p: [f64; 3]| Point3D {
       x: nx(p[0]),
       y: ny(p[1]),
       z: nz(p[2]),
     };
-    let planes: [Vec<f64>; 3] = std::array::from_fn(|axis| {
-      let (lo, step) =
-        [(x_min, x_step), (y_min, y_step), (z_min, z_step)][axis];
-      let Some(levels) = &mesh_levels else {
-        return (0..=cells[axis]).map(|i| lo + i as f64 * step).collect();
-      };
-      let spec = if levels.len() == 1 {
-        levels.first()
-      } else {
-        levels.get(axis)
-      };
-      match spec {
-        Some(MeshLevels::Count(n)) => {
-          let (lo, hi) = world_triangles
-            .iter()
-            .flat_map(|(t, _)| t.iter())
-            .map(|p| [p.x, p.y, p.z][axis])
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
-              (lo.min(v), hi.max(v))
-            });
-          if lo < hi {
-            (1..=*n)
-              .map(|k| lo + (hi - lo) * k as f64 / (*n + 1) as f64)
-              .collect()
+    // Each mesh function's value at the corners of every triangle.
+    let values: Vec<Vec<[f64; 3]>> = mesh_fns
+      .iter()
+      .map(|f| {
+        world_triangles
+          .iter()
+          .map(|(t, _)| t.map(|p| f.eval([p.x, p.y, p.z])))
+          .collect()
+      })
+      .collect();
+    let levels: Vec<Vec<f64>> = mesh_fns
+      .iter()
+      .enumerate()
+      .map(|(k, f)| {
+        let spec = mesh_levels.as_ref().and_then(|levels| {
+          if levels.len() == 1 {
+            levels.first()
           } else {
-            Vec::new()
+            levels.get(k)
+          }
+        });
+        match (f, spec) {
+          (Contour3dMeshFn::Coord(axis), None) if mesh_levels.is_none() => {
+            let (lo, step) =
+              [(x_min, x_step), (y_min, y_step), (z_min, z_step)][*axis];
+            (0..=cells[*axis]).map(|i| lo + i as f64 * step).collect()
+          }
+          (Contour3dMeshFn::Coord(_), None) => Vec::new(),
+          (_, spec) => {
+            let flat: Vec<f64> = values[k].iter().flatten().copied().collect();
+            mesh_level_values(spec, &flat)
           }
         }
-        Some(MeshLevels::Values(values)) => {
-          values.iter().map(|l| l.value).collect()
-        }
-        None => Vec::new(),
-      }
-    });
-    let axis_styles: [Option<StyleState3D>; 3] = std::array::from_fn(|axis| {
-      (!mesh_styles.is_empty()).then(|| {
-        let mut style = StyleState3D::default();
-        apply_3d_directive(&mesh_styles[axis % mesh_styles.len()], &mut style);
-        style
       })
-    });
-    // A plane through an edge two triangles share cuts both along it; the
+      .collect();
+    let fn_styles: Vec<Option<StyleState3D>> = (0..mesh_fns.len())
+      .map(|k| {
+        (!mesh_styles.is_empty()).then(|| {
+          let mut style = StyleState3D::default();
+          apply_3d_directive(&mesh_styles[k % mesh_styles.len()], &mut style);
+          style
+        })
+      })
+      .collect();
+    // A level through an edge two triangles share cuts both along it; the
     // segment is drawn once, or its translucent stroke shows darker.
     let mut seen: std::collections::HashSet<[[u64; 3]; 2]> =
       std::collections::HashSet::new();
-    for (tri, _) in &world_triangles {
+    // Each function's tolerance for a value on a level, and for corners
+    // that are one point in plot coordinates.
+    let tols: Vec<(f64, f64)> = values
+      .iter()
+      .zip(&mesh_fns)
+      .map(|(vals, f)| {
+        let (vmin, vmax) = vals
+          .iter()
+          .flatten()
+          .filter(|v| v.is_finite())
+          .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
+            (a.min(v), b.max(v))
+          });
+        match f {
+          Contour3dMeshFn::Coord(axis) => {
+            let span = [x_max - x_min, y_max - y_min, z_max - z_min][*axis];
+            (1e-9 * span.abs(), 1e-9 * span.abs())
+          }
+          Contour3dMeshFn::Func(_) => (
+            1e-9 * (vmax - vmin).abs(),
+            1e-9 * (x_max - x_min).max(y_max - y_min).max(z_max - z_min).abs(),
+          ),
+        }
+      })
+      .collect();
+    for (ti, (tri, _)) in world_triangles.iter().enumerate() {
       let t = tri.map(|p| [p.x, p.y, p.z]);
-      for (axis, values) in planes.iter().enumerate() {
-        if values.is_empty() {
+      for (k, levels) in levels.iter().enumerate() {
+        let vals = values[k][ti];
+        if levels.is_empty() || vals.iter().any(|v| !v.is_finite()) {
           continue;
         }
-        let lo = t.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
-        let hi = t.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max);
-        let span = [x_max - x_min, y_max - y_min, z_max - z_min][axis];
-        let tol = 1e-9 * span.abs();
-        for &c in values.iter().filter(|&&c| c >= lo - tol && c <= hi + tol) {
-          // The corners on the plane, and where edges cross it.
+        let (tol, point_tol) = tols[k];
+        let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        for &c in levels.iter().filter(|&&c| c >= lo - tol && c <= hi + tol) {
+          // The corners on the level, and where edges cross it.
           let mut ends: Vec<[f64; 3]> = Vec::new();
           for e in 0..3 {
             let (a, b) = (t[e], t[(e + 1) % 3]);
-            let (da, db) = (a[axis] - c, b[axis] - c);
+            let (da, db) = (vals[e] - c, vals[(e + 1) % 3] - c);
             if da.abs() <= tol {
               ends.push(a);
             } else if (da < -tol && db > tol) || (da > tol && db < -tol) {
               let u = da / (da - db);
-              ends.push([0, 1, 2].map(|k| a[k] + u * (b[k] - a[k])));
+              ends.push([0, 1, 2].map(|d| a[d] + u * (b[d] - a[d])));
             }
           }
           ends.dedup_by(|a, b| {
-            a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() <= tol)
+            a.iter()
+              .zip(b.iter())
+              .all(|(x, y)| (x - y).abs() <= point_tol)
           });
           if ends.len() == 2 {
             let mut key = [ends[0], ends[1]].map(|p| p.map(f64::to_bits));
@@ -28372,7 +28450,7 @@ fn contour3d_render(
               continue;
             }
             let (p0, p1) = (to_norm(ends[0]), to_norm(ends[1]));
-            mesh_lines.push(match &axis_styles[axis] {
+            mesh_lines.push(match &fn_styles[k] {
               Some(style) => styled_mesh_segment(
                 p0,
                 p1,
@@ -28382,7 +28460,7 @@ fn contour3d_render(
               ),
               None => mesh_segment(p0, p1, &camera),
             });
-            mesh_world[axis].push([ends[0], ends[1]]);
+            mesh_world[k].push([ends[0], ends[1]]);
           }
         }
       }

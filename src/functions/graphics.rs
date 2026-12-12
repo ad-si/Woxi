@@ -33547,10 +33547,39 @@ pub(crate) fn plot_label_formula_column_svg(
   let Some(Expr::List(items)) = args.first() else {
     return None;
   };
-  if !items.iter().any(label_part_stacks) {
+  if !items
+    .iter()
+    .any(|item| label_part_stacks(item) || label_line_holds_matrix(item))
+  {
     return None;
   }
   inline_frame_layout(expr)
+}
+
+/// Whether a line of a `Column` title shows a matrix: a rectangular list of
+/// lists (or a `MatrixForm`), on its own or as a part of a `Row` or `Style`.
+/// A graphic's labels are set in `TraditionalForm`, where such a list is a
+/// bracketed grid of its entries, not one line of text.
+fn label_line_holds_matrix(line: &Expr) -> bool {
+  match peel_style_wrapper(line) {
+    Expr::List(rows) => {
+      let width = match rows.first() {
+        Some(Expr::List(first)) if !first.is_empty() => first.len(),
+        _ => return false,
+      };
+      rows
+        .iter()
+        .all(|row| matches!(row, Expr::List(r) if r.len() == width))
+    }
+    Expr::FunctionCall { name, args } if name == "MatrixForm" => {
+      !args.is_empty()
+    }
+    Expr::FunctionCall { name, args } if name == "Row" => {
+      matches!(args.first(), Some(Expr::List(parts))
+        if parts.iter().any(label_line_holds_matrix))
+    }
+    _ => false,
+  }
 }
 
 pub(crate) fn label_sets_one_picture(expr: &Expr) -> bool {
