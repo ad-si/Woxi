@@ -6007,6 +6007,24 @@ mod expand_threading {
     );
   }
 
+  /// Regression: a machine matrix's 2-norm came from the Gram matrix's
+  /// eigenvalues, which lose digits; it is the SVD's largest singular value.
+  #[test]
+  fn norm_machine_matrix_matches_singular_value_list() {
+    for m in [
+      "{{1., 2.}, {3., 4.}}",
+      "{{2., -1., 0.}, {-1., 2., -1.}, {0., -1., 2.}}",
+      "{{1.5, 0.25, 3.}, {0.5, 2., 1.}}",
+    ] {
+      assert_eq!(
+        interpret(&format!("Norm[{m}] === First[SingularValueList[{m}]]"))
+          .unwrap(),
+        "True",
+        "Norm[{m}]"
+      );
+    }
+  }
+
   #[test]
   fn norm_matrix_one_is_max_column_sum() {
     assert_eq!(interpret("Norm[{{1, 2}, {3, 4}}, 1]").unwrap(), "6");
@@ -8128,6 +8146,25 @@ mod min_max_identity {
     assert_eq!(
       interpret("MinMax[{3, 1, 4, 1, 5, 9, 2, 6}]").unwrap(),
       "{1, 9}"
+    );
+  }
+
+  #[test]
+  fn min_max_of_stored_list() {
+    // The stored list was marked as evaluating to itself; `Min[…]` and
+    // `Max[…]` built from the same elements must still be evaluated.
+    assert_eq!(interpret("x = {3, 1, 2}; MinMax[x]").unwrap(), "{1, 3}");
+    assert_eq!(
+      interpret("x = {0., 1.5, -2.}; MinMax[x]").unwrap(),
+      "{-2., 1.5}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; f[l_] := MinMax[l]; f[x]").unwrap(),
+      "{1, 3}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; {MinMax[x, 1], MinMax[x]}").unwrap(),
+      "{{0, 4}, {1, 3}}"
     );
   }
 

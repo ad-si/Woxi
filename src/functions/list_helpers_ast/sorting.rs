@@ -226,6 +226,27 @@ pub(crate) fn slot_as_call(e: &Expr) -> Option<Expr> {
       indices.reverse();
       Some(call("Part", indices))
     }
+    // A pattern orders as its full form: `x_Integer` is
+    // `Pattern[x, Blank[Integer]]`, `_` is `Blank[]`.
+    Expr::Pattern {
+      name,
+      head,
+      blank_type,
+    } => {
+      let blank = call(
+        match blank_type {
+          2 => "BlankSequence",
+          3 => "BlankNullSequence",
+          _ => "Blank",
+        },
+        head.iter().map(|h| Expr::Identifier(h.clone())).collect(),
+      );
+      Some(if name.is_empty() {
+        blank
+      } else {
+        call("Pattern", vec![Expr::Identifier(name.clone()), blank])
+      })
+    }
     _ => None,
   }
 }
@@ -1276,8 +1297,12 @@ fn keep_extreme_groups(
 /// Asking for more positions than exist is a `Take` failure in wolframscript,
 /// reported against the ordering itself rather than the original list, after
 /// which the whole call is left unevaluated.
+/// The positions `ordering` limited by the sequence specification `count`;
+/// a specification that is none is reported in each of `shown` (calls to
+/// `Ordering` with it in position 2).
 fn limit_ordering(
   count: Option<&Expr>,
+  shown: &[Expr],
   ordering: Vec<Expr>,
 ) -> Option<Vec<Expr>> {
   let Some(count) = count else {
@@ -1285,6 +1310,27 @@ fn limit_ordering(
   };
   if matches!(count, Expr::Identifier(n) if n == "All") {
     return Some(ordering);
+  }
+  // Anything but a count, UpTo[n] or {n}, {m, n}, {m, n, s} is no sequence
+  // specification.
+  let integer = |e: &Expr| matches!(e, Expr::Integer(_) | Expr::BigInteger(_));
+  let valid = integer(count)
+    || matches!(count, Expr::List(items)
+      if (1..=3).contains(&items.len()) && items.iter().all(integer))
+    || matches!(count, Expr::FunctionCall { name, .. } if name == "UpTo");
+  if !valid {
+    for call in shown {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Ordering::seqs: Sequence specification (+n, -n, {+n}, {-n}, \
+           {m, n} or {m, n, s}) expected at position 2 in "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(call),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
+    }
+    return None;
   }
   // A sequence specification `{m, n}` / `{m, n, s}` is Take's.
   if matches!(count, Expr::List(_)) {
@@ -1431,7 +1477,7 @@ pub fn ordering_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The second argument, if present and not the symbol `All`, limits the
   // number of positions returned.
-  match limit_ordering(args.get(1), result) {
+  match limit_ordering(args.get(1), &[unevaluated("Ordering", args)], result) {
     Some(result) => Ok(Expr::List(result.into())),
     None => Ok(unevaluated("Ordering", args)),
   }
@@ -1470,6 +1516,7 @@ pub fn ordering_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (i, item) in items.iter().enumerate() {
     keyed.push((i, apply_func_ast(func, item)?));
   }
+  let keys_in_order: Vec<Expr> = keyed.iter().map(|(_, k)| k.clone()).collect();
 
   // The optional 4th argument is an ordering function `p` applied to the
   // *keys* (the f-values), mirroring Ordering's 3-arg comparator: keys a and b
@@ -1520,7 +1567,23 @@ pub fn ordering_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The 3rd argument, if present and not `All`, limits how many positions are
   // returned: positive keeps the first n, negative the last |n|.
-  match limit_ordering(args.get(2), result) {
+  // OrderingBy orders the keys, then the {key, element} pairs, and reports a
+  // bad specification for both.
+  let shown: Vec<Expr> = args.get(2).map_or_default(|count| {
+    let pairs = keys_in_order
+      .iter()
+      .zip(items.iter())
+      .map(|(k, v)| Expr::List(vec![k.clone(), v.clone()].into()))
+      .collect::<Vec<_>>();
+    vec![
+      unevaluated(
+        "Ordering",
+        &[Expr::List(keys_in_order.clone().into()), count.clone()],
+      ),
+      unevaluated("Ordering", &[Expr::List(pairs.into()), count.clone()]),
+    ]
+  });
+  match limit_ordering(args.get(2), &shown, result) {
     Some(result) => Ok(Expr::List(result.into())),
     None => Ok(unevaluated("OrderingBy", args)),
   }
@@ -1870,6 +1933,9 @@ pub fn sort_ast(list: &Expr) -> Result<Expr, InterpreterError> {
         args: sorted,
       })
     }
+    // `Blank[h]` has at most one part, and `Pattern[x, Blank[…]]` already
+    // puts its symbol first: a pattern is its own sorted form.
+    Expr::Pattern { .. } => Ok(list.clone()),
     other => {
       if is_atomic_arg(other) {
         emit_nonatomic_normal_message("Sort", std::slice::from_ref(other));
