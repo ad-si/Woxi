@@ -1016,6 +1016,24 @@ Wolfram returns `-1/5 + Sqrt[3/5]` (verified 2026-11-06). The original
 common-radical numerator case from that run now uses the same radical
 extraction as a standalone sum; this rational-radical redisplay remains.
 
+### Radicals of numeric sums that split again
+
+WL merges square roots of positive numeric sums with other numeric
+radicals into one radical. Woxi does so when the merged radical stands as
+written (`Sqrt[2] Sqrt[1 + Sqrt[5]]` is `Sqrt[2 (1 + Sqrt[5])]` in both),
+but keeps the factors apart when its power would split them again: a
+reciprocal radical, a quotient of radicals, or a radicand whose terms share
+a square factor.
+
+```sh
+wolframscript -code 'InputForm[{1/(Sqrt[2] Sqrt[1 + Sqrt[5]]), Sqrt[2] (1 + Sqrt[5])^(-1/2), Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]}]'
+woxi eval 'InputForm[{1/(Sqrt[2] Sqrt[1 + Sqrt[5]]), Sqrt[2] (1 + Sqrt[5])^(-1/2), Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]}]'
+```
+
+WL gives `1/Sqrt[2 (1 + Sqrt[5])]`, `Sqrt[2/(1 + Sqrt[5])]` and
+`Sqrt[2 (9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2)]`; Woxi leaves all three as
+products of two radicals.
+
 ### `Sqrt[1/(2 Pi)]` and constants outside a radical
 
 `Sqrt[1/(2 Pi)]` stays as written instead of `1/Sqrt[2 Pi]`, and a constant

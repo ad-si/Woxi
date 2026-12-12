@@ -4709,7 +4709,7 @@ DimensionalMeshComponents,"",,,10.0,4881
 EarthImpactData,"",🚫,,10.0,4881
 ExcludedLines,"",,,10.0,4881
 FischerGroupFi23,"",,,8.0,4881
-FourierDSTMatrix,"",,,9.0,4881
+FourierDSTMatrix,"Discrete sine transform matrix of size n (DST types 1-4; default type 2)",✅,pure,9.0,4881
 GeoArraySize,"",🚫,,12.0,4881
 GeodesicErosion,"",🚫,,7.0,4881
 HeatRadiationValue,"",,,12.2,4881

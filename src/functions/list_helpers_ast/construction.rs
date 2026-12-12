@@ -1195,11 +1195,20 @@ pub fn power_range_ast(
   use crate::functions::predicate_ast::is_numeric_q;
   let unevaluated_call = || unevaluated("PowerRange", call_args);
   let range_message = || {
+    // A written pair of bounds that is not numeric is reported with the
+    // default factor 10.
+    let shown = if call_args.len() == 2 && !call_args.iter().all(is_numeric_q) {
+      let mut full = call_args.to_vec();
+      full.push(Expr::Integer(10));
+      unevaluated("PowerRange", &full)
+    } else {
+      unevaluated_call()
+    };
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
         "PowerRange::range: Range specification in ".to_string(),
       ),
-      crate::syntax::MessagePiece::Expr(&unevaluated_call()),
+      crate::syntax::MessagePiece::Expr(&shown),
       crate::syntax::MessagePiece::Text(
         " does not have appropriate bounds.".to_string(),
       ),

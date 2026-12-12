@@ -9662,6 +9662,12 @@ fn is_numeric_like(expr: &Expr) -> bool {
   }
 }
 
+thread_local! {
+  /// Set while a radical merged with a numeric sum is being built.
+  static SUM_RADICAL_MERGE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
 /// x → (x, 1), x^n → (x, n), Sqrt[x] → (x, 1/2)
 /// Power[Sqrt[x], n] → (x, n/2), Power[x^a, b] → (x, a*b)
 fn extract_base_exponent(expr: &Expr) -> (Expr, Expr) {
@@ -10677,7 +10683,17 @@ fn combine_like_bases_depth(
     }
     // Only combine bases that are numeric-like (integers, constants, or products thereof)
     // This avoids combining purely symbolic expressions like Sqrt[x]*Sqrt[y]
+    // A positive numeric sum (`1 + Sqrt[5]`) joins a radical too:
+    // Sqrt[2] Sqrt[1 + Sqrt[5]] is Sqrt[2 (1 + Sqrt[5])].
+    // (Not while such a merge is being built: its radical may split again.)
+    fn positive_numeric_sum(e: &Expr) -> bool {
+      !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
+        && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+        && crate::functions::predicate_ast::is_numeric_q(e)
+        && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
+    }
     let is_combinable_base = is_numeric_like(&base_i)
+      || positive_numeric_sum(&base_i)
       || (is_negative_exp && numeric_like_with_idents(&base_i));
     let is_rational_exp = matches!(
       exp_i.as_ref(),
@@ -10757,12 +10773,14 @@ fn combine_like_bases_depth(
       usize::from(negative_number_magnitude(&base_i).is_some());
     let exp_i = exp_i.into_owned();
     let mut bases_to_multiply = vec![base_i.into_owned()];
+    let mut merged_js: Vec<usize> = Vec::new();
     for j in (i + 1)..result.len() {
       if used[j] {
         continue;
       }
       let (base_j, exp_j) = extract_base_exponent(&result[j]);
       let combinable_j = is_numeric_like(&base_j)
+        || positive_numeric_sum(&base_j)
         || (is_negative_exp && numeric_like_with_idents(&base_j));
       if combinable_j && expr_to_string(&exp_j) == exp_key {
         if negative_number_magnitude(&base_j).is_some() {
@@ -10773,6 +10791,7 @@ fn combine_like_bases_depth(
         }
         bases_to_multiply.push(base_j);
         used[j] = true;
+        merged_js.push(j);
       }
     }
     if bases_to_multiply.len() == 1 {
@@ -10899,6 +10918,31 @@ fn combine_like_bases_depth(
       match (extracted, merged_negative) {
         (Some(e), _) => combined.push(e),
         (None, Some(e)) => combined.push(e),
+        (None, None)
+          if bases_to_multiply.iter().any(
+            |b| matches!(b, Expr::FunctionCall { name, .. } if name == "Plus"),
+          ) =>
+        {
+          // A merged sum stands only as one radical of the product; when
+          // the power splits it again, the factors stay as they were.
+          SUM_RADICAL_MERGE.with(|m| m.set(true));
+          let merged = power_two(&product, &exp_i);
+          SUM_RADICAL_MERGE.with(|m| m.set(false));
+          let merged = merged?;
+          let (merged_base, merged_exp) = extract_base_exponent_ref(&merged);
+          if crate::evaluator::pattern_matching::expr_equal(
+            &merged_base,
+            &product,
+          ) && crate::evaluator::pattern_matching::expr_equal(
+            &merged_exp,
+            &exp_i,
+          ) {
+            combined.push(merged);
+          } else {
+            combined.push(result[i].clone());
+            combined.extend(merged_js.iter().map(|&j| result[j].clone()));
+          }
+        }
         (None, None) => combined.push(power_two(&product, &exp_i)?),
       }
     }
