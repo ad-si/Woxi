@@ -131,7 +131,13 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // The logarithm is taken at high precision and only then
+            // rounded, so the accuracy is the correctly rounded
+            // -Log10[|v|] rather than whatever a machine log10 of the
+            // already-rounded v gives.
+            let accuracy =
+              bigfloat_neg_log10_abs(&e).unwrap_or(-v.abs().log10());
+            Expr::BigFloat("0".to_string(), accuracy)
           }
           _ => e,
         }
@@ -159,6 +165,22 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[x]]` of a numeric `x`, computed at 128 bits and rounded
+/// to the nearest machine number.
+fn bigfloat_neg_log10_abs(x: &Expr) -> Option<f64> {
+  let bits = 128;
+  let rm = astro_float::RoundingMode::ToEven;
+  with_astro_consts(|cc| {
+    let bf = expr_to_bigfloat(x, bits, rm, cc).ok()?;
+    if bf.is_zero() || bf.is_nan() || bf.is_inf() {
+      return None;
+    }
+    bigfloat_to_f64_approx(&bf.abs().log10(bits, rm, cc).neg())
+  })
+  .ok()
+  .flatten()
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
