@@ -1060,8 +1060,8 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "Piecewise" | "ValueQ"
     // ControlActive evaluates only the form it shows.
     | "ControlActive"
-    // ForAll and Exists have HoldAll in wolframscript, fixing breaks tests.
-    // | "ForAll" | "Exists"
+    // ForAll and Exists evaluate their bodies with the variables blocked.
+    | "ForAll" | "Exists"
     | "ContinuedFractionK" | "GraphPropertyDistribution"
     // Plot3D and Confirm* don't have HoldAll in wolframscript
     | "Plot3D"
