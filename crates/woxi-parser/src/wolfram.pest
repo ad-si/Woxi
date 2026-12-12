@@ -137,20 +137,21 @@ UnsignedReal = @{
 // Integer-form is also accepted: `0`` and `0`3` parse as 0. with the
 // given precision tag (Wolfram allows trailing-backtick on integers).
 // Double-backtick `n``a` is the accuracy form: n with accuracy a digits.
-// In Wolfram, `n``a` ≡ `n`(a + log10(|n|))` for n ≠ 0; for n == 0 it
+// In Wolfram, `n``a` ≡ `n`(a + log10(|n|))` for n ≠ 0 (an accuracy may be
+// negative: `1.5``-2` is a zero of accuracy -2); for n == 0 it
 // produces a Real(0.) with the accuracy spec preserved on display.
 // A precision-tagged literal may still carry a `*^` exponent after the tag:
 // `1.5`*^-16` is how the Wolfram Language writes a tiny machine real in
 // InputForm, and Demonstrations' coordinate lists are full of them.
 UnsignedPrecisionReal = @{
     (ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* | "." ~ ASCII_DIGIT+ | ASCII_DIGIT+)
-    ~ ("``" | "`")
+    ~ ("``" ~ "-"? | "`")
     ~ (ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT*)? | "." ~ ASCII_DIGIT+)?
     ~ ("*^" ~ ExponentSign? ~ ASCII_DIGIT+)?
 }
 PrecisionRealBody = _{
     (ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* | "." ~ ASCII_DIGIT+ | ASCII_DIGIT+)
-    ~ ("``" | "`")
+    ~ ("``" ~ "-"? | "`")
     ~ (ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT*)? | "." ~ ASCII_DIGIT+)?
     ~ ("*^" ~ ExponentSign? ~ ASCII_DIGIT+)?
 }

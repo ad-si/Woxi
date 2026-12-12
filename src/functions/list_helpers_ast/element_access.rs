@@ -1544,14 +1544,13 @@ pub fn insert_ast(
             return Ok(unevaluated());
           }
           _ => {
-            crate::emit_message(&format!(
-              "Insert::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-              crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-              crate::syntax::format_expr(
-                &unevaluated(),
-                crate::syntax::ExprForm::Output
-              )
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
+crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Text(" in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
+]));
             return Ok(unevaluated());
           }
         }
@@ -1566,26 +1565,24 @@ pub fn insert_ast(
       {
         vec![p]
       } else {
-        crate::emit_message(&format!(
-          "Insert::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-          crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(
-            &unevaluated(),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
+crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Text(" in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
+]));
         return Ok(unevaluated());
       }
     }
     _ => {
-      crate::emit_message(&format!(
-        "Insert::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-        crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(
-          &unevaluated(),
-          crate::syntax::ExprForm::Output
-        )
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
+crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Text(" in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
+]));
       return Ok(unevaluated());
     }
   };
@@ -2043,14 +2040,18 @@ pub fn replace_part_positional_ast(
     _ => None,
   };
   let Some(paths) = paths else {
-    crate::emit_message(&format!(
-      "ReplacePart::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-      crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ReplacePart::psl: Position specification ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a machine-sized integer or a list of machine-sized integers."
+          .to_string(),
+      ),
+    ]));
     return Ok(unevaluated());
   };
 
@@ -2174,7 +2175,7 @@ pub fn replace_part_heads_ast(
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "ReplacePart::reps: ",
           rule,
-          " is neither a list of replacement rules nor a valid dispatch table, and so cannot be used for replacing.",
+          " is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
         ));
         return Ok(call("ReplacePart", vec![expr.clone(), rule.clone()]));
       }
@@ -2724,11 +2725,17 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     _ => {
-      crate::emit_message(&format!(
-        "Delete::pkspec: The expression {} cannot be used as a part specification. Use Key[{}] instead.",
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Delete::pkspec: The expression ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " cannot be used as a part specification. Use Key[".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text("] instead.".to_string()),
+      ]));
     }
   }
 

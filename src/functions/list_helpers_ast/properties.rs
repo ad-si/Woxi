@@ -860,13 +860,20 @@ pub fn to_packed_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() > options_start {
     let extras = &args[options_start..];
     if let Some(offender) = extras.iter().rev().find(|e| !is_option_like(e)) {
-      crate::emit_message(&format!(
-        "Developer`ToPackedArray::nonopt: Options expected (instead of {}) \
-         beyond position 2 in {}. An option must be a rule or a list of \
-         rules.",
-        expr_to_output(offender),
-        expr_to_output(&unevaluated_call())
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Developer`ToPackedArray::nonopt: Options expected (instead of "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(offender),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 2 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated_call()),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return Ok(unevaluated_call());
     }
     if let Some(name) = extras.iter().find_map(first_option_name) {
@@ -1013,14 +1020,11 @@ pub fn dimensions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None
       }
       other => {
-        crate::emit_message(&format!(
-          "Dimensions::innf: Non-negative integer or Infinity expected at \
-           position 2 in {}.",
-          crate::syntax::format_expr(
-            &unevaluated("Dimensions", args),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Dimensions::innf: Non-negative integer or Infinity expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("Dimensions", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         let _ = other;
         return Ok(unevaluated("Dimensions", args));
       }

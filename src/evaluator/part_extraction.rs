@@ -358,6 +358,13 @@ pub fn try_apply_part_indices(
   if indices.is_empty() {
     return Ok(Ok(expr.clone()));
   }
+  // No parts of an atom or a call are its head applied to nothing, which
+  // has no parts left for the later indices: `1.5[[{}, 1]]` is `Real[]`.
+  if matches!(&indices[0], Expr::List(items) if items.is_empty())
+    && !matches!(expr, Expr::List(_) | Expr::Association(_))
+  {
+    return extract_part_ast(expr, &indices[0]).map(Ok);
+  }
   // A NumericArray indexes the array it stands for (see
   // `extract_part_ast_rest`), with every index — `All` included — applied
   // to that array rather than to the wrapper's arguments.
@@ -701,6 +708,21 @@ pub fn extract_part_ast(
       crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
   {
     return extract_part_ast(&call, index);
+  }
+
+  // No parts at all are the head applied to nothing, for an atom too:
+  // `(-1)[[{}]]` is `Integer[]` and `(a -> b)[[{}]]` is `Rule[]`.
+  if matches!(index, Expr::List(items) if items.is_empty())
+    && !matches!(expr, Expr::List(_) | Expr::Association(_))
+    && crate::functions::dataset_ast::dataset_contents(expr).is_none()
+  {
+    let head =
+      crate::functions::predicate_ast::head_ast(std::slice::from_ref(expr))?;
+    // (Evaluated here, once: `Symbol[]` reports its missing argument.)
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+      name: "Apply".to_string(),
+      args: vec![head, Expr::List(vec![].into())].into(),
+    });
   }
 
   // A Dataset indexes the data it wraps, not its `Dataset[data, type,

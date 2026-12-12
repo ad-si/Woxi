@@ -981,11 +981,15 @@ pub fn commonest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
       other => {
-        crate::emit_message(&format!(
-          "Commonest::arg2: The second argument {} is expected to be a \
-           non-negative integer.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Commonest::arg2: The second argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " is expected to be a non-negative integer.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("Commonest", args));
       }
     }
@@ -1184,11 +1188,15 @@ pub fn symmetric_difference_ast(
     !matches!(l, Expr::Rule { .. })
       && crate::functions::list_helpers_ast::sorting::is_atomic_arg(l)
   }) {
-    crate::emit_message(&format!(
-      "SymmetricDifference::notnorm: Argument {} must be a nonatomic \
-       expression.",
-      crate::syntax::format_expr(atom, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "SymmetricDifference::notnorm: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(atom),
+      crate::syntax::MessagePiece::Text(
+        " must be a nonatomic expression.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("SymmetricDifference", lists));
   }
 

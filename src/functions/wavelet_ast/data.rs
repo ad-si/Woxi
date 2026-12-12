@@ -518,6 +518,18 @@ pub fn wavelet_transform_ast(
     ));
     return Ok(unevaluated(fname, args));
   }
+  // The refinement is checked before the data.
+  if let Some(spec) = positional.get(2)
+    && !matches!(spec, Expr::Identifier(a) if a == "Automatic" || a == "Full")
+    && !matches!(spec, Expr::Integer(n) if *n >= 1 && i64::try_from(*n).is_ok())
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::refine: The refinement specification "),
+      spec,
+      " must be Automatic, Full or a nonzero positive machine integer.",
+    ));
+    return Ok(unevaluated(fname, args));
+  }
   let image_matrix = image_to_matrix(positional[0]);
   let is_image = image_matrix.is_some();
   let Some(data) = parse_data(
@@ -578,15 +590,9 @@ pub fn wavelet_transform_ast(
     Some(Expr::Identifier(f)) if f == "Full" => {
       ((min_dim as f64).log2() + 0.5).floor().max(1.0) as usize
     }
-    Some(Expr::Integer(n)) if *n >= 1 => *n as usize,
-    Some(other) => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        &format!("{fname}::invr: The refinement level "),
-        other,
-        " is not a positive integer.",
-      ));
-      return Ok(unevaluated(fname, args));
-    }
+    Some(Expr::Integer(n)) => *n as usize,
+    // (Checked above.)
+    Some(_) => return Ok(unevaluated(fname, args)),
   };
   // Sanity cap: the coarsest level must still hold data.
   let max_r = ((min_dim as f64).log2() + 0.5).floor().max(1.0) as usize;

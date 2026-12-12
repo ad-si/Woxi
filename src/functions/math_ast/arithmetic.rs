@@ -968,12 +968,13 @@ pub fn try_threaded_op(
           .iter()
           .position(|a| as_threaded(a).is_some())
           .map_or(0, |i| i + 1);
-        crate::emit_message(&format!(
-          "Threaded::thrdts: The level specified for threading the argument \
-           at position {} in {} is too shallow.",
-          pos,
-          expr_to_string(&folded)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Threaded::thrdts: The level specified for threading the argument at position {pos} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&folded),
+          crate::syntax::MessagePiece::Text(" is too shallow.".to_string()),
+        ]));
         return Some(Ok(folded));
       }
       Err(e) => return Some(Err(e)),
@@ -4359,6 +4360,38 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return std::cmp::Ordering::Greater;
     }
     _ => {}
+  }
+  // An arbitrary-precision coefficient (`2.`30*x`, `0``0.5*x`) is a
+  // coefficient like any other number: the terms order by what it
+  // multiplies first (`2.`30*x + x^2`).
+  let strip_bigfloat = |e: &Expr| -> Option<Expr> {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() >= 2
+          && matches!(args[0], Expr::BigFloat(..)) =>
+      {
+        Some(if args.len() == 2 {
+          args[1].clone()
+        } else {
+          Expr::FunctionCall {
+            name: "Times".to_string(),
+            args: args[1..].to_vec().into(),
+          }
+        })
+      }
+      _ => None,
+    }
+  };
+  let (stripped_a, stripped_b) = (strip_bigfloat(a), strip_bigfloat(b));
+  if stripped_a.is_some() || stripped_b.is_some() {
+    let order = compare_plus_terms(
+      stripped_a.as_ref().unwrap_or(a),
+      stripped_b.as_ref().unwrap_or(b),
+    );
+    if order != std::cmp::Ordering::Equal {
+      return order;
+    }
   }
   // A product containing a function-valued sum compares through that
   // compound factor, just as Sort does. Looking only for bare call
@@ -15694,8 +15727,32 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // No reciprocal of an arbitrary-precision zero either: the zero rules
   // below, before the arbitrary-precision power (which has no value to
   // give).
+  // A positive power of a zero of accuracy a is a zero of accuracy a·n
+  // (`0``1^2` is `0``2.`), a machine exponent gives the machine zero, and
+  // the zeroth power is indeterminate.
+  if let Expr::BigFloat(_, accuracy) = base
+    && is_big_zero(base)
+  {
+    if matches!(exp, Expr::Real(_)) {
+      if expr_to_num(exp).is_some_and(|e| e > 0.0) {
+        return Ok(Expr::Real(0.0));
+      }
+    } else if let Some(n) = expr_to_num(exp)
+      && matches!(exp, Expr::Integer(_))
+        | matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      if n > 0.0 {
+        return Ok(Expr::BigFloat("0".to_string(), accuracy * n));
+      }
+      if n == 0.0 {
+        emit_power_indet("Power", "0.", "0");
+        return Ok(id_expr("Indeterminate"));
+      }
+    }
+  }
   if is_big_zero(base) && expr_to_num(exp).is_some_and(|e| e < 0.0) {
-    let base_str = expr_to_string(base);
+    // (A zero of any accuracy is typeset `0.` in the message.)
+    let base_str = "0.".to_string();
     if expr_to_num(exp) == Some(-1.0) {
       crate::emit_message(&format_infy_fraction_2d(
         "Power::infy: Infinite expression ",
@@ -19153,10 +19210,14 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
       _ => continue,
     };
     let Some((m, k)) = *part else { continue };
-    if m == 0.0 || !m.is_finite() {
+    // A zero of accuracy a errs by 10^-a.
+    let term = if m == 0.0 && is_big_zero(arg) {
+      -prec - scale as f64
+    } else if m == 0.0 || !m.is_finite() {
       continue;
-    }
-    let term = m.abs().log10() + (k - scale) as f64 - prec;
+    } else {
+      m.abs().log10() + (k - scale) as f64 - prec
+    };
     let (hi, lo) = (log_error.max(term), log_error.min(term));
     log_error = hi + (1.0 + 10f64.powf(lo - hi)).log10();
   }
@@ -19180,7 +19241,8 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
     crate::clamp_to_precision_bounds(if !log_v.is_finite() || !has_error {
       min_prec()
     } else {
-      (log_v - log_error).max(1.0)
+      // (A sum below its error is a zero, decided before this.)
+      (log_v - log_error).max(f64::MIN_POSITIVE)
     })
   };
   let log_abs = |v: f64| v.abs().log10();
@@ -19579,6 +19641,27 @@ fn bigfloat_negative_base_power(
 /// `1/p_result = sum 1/p_i`.
 fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use astro_float::{BigFloat, RoundingMode};
+
+  // A zero of accuracy a times anything is a zero: its error 10^-a scales
+  // with the other factors (`0``1 * 3.`20` is `0``0.52…`), and two zeros
+  // multiply their errors (`0``1 * 0``2` is `0``3.`).
+  if args.iter().any(is_big_zero) {
+    let mut accuracy = 0.0;
+    for arg in args {
+      match arg {
+        Expr::BigFloat(_, a) if is_big_zero(arg) => accuracy += a,
+        other => match crate::functions::math_ast::try_eval_to_f64(other) {
+          Some(v) if v != 0.0 && v.is_finite() => accuracy -= v.abs().log10(),
+          _ => {
+            return Err(InterpreterError::EvaluationError(
+              "bigfloat_times: no magnitude for a factor of a zero".into(),
+            ));
+          }
+        },
+      }
+    }
+    return Ok(Expr::BigFloat("0".to_string(), accuracy));
+  }
 
   // Combine per-factor relative errors. Each finite-precision factor
   // contributes `10^(-p)` to the result's total relative error; the

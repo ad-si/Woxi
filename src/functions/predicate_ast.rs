@@ -2158,11 +2158,15 @@ pub fn palindrome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// unevaluated.
 fn divisible_by_zero(a: &Expr, b: &Expr) -> Expr {
   let call = unevaluated("Divisible", &[a.clone(), b.clone()]);
-  crate::emit_message(&format!(
-    "Divisible::divz: The argument {} in {} should be nonzero.",
-    crate::syntax::format_expr(b, crate::syntax::ExprForm::Output),
-    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(
+      "Divisible::divz: The argument ".to_string(),
+    ),
+    crate::syntax::MessagePiece::Expr(b),
+    crate::syntax::MessagePiece::Text(" in ".to_string()),
+    crate::syntax::MessagePiece::Expr(&call),
+    crate::syntax::MessagePiece::Text(" should be nonzero.".to_string()),
+  ]));
   call
 }
 
@@ -2242,11 +2246,15 @@ pub fn divisible_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let exact_message = |e: &Expr| {
-    crate::emit_message(&format!(
-      "Divisible::exact: Argument {} in {} is not an exact number.",
-      expr_to_output(e),
-      expr_to_output(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "Divisible::exact: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(e),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
   };
 
   // Gaussian rationals: Divisible[a, b] is True iff a/b is a Gaussian integer.

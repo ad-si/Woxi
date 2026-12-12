@@ -496,11 +496,17 @@ pub fn non_numeric_limit_is_plln(
       if crate::functions::math_ast::try_eval_to_f64(&value).is_none() {
         let spec_shown = crate::evaluator::evaluate_expr_to_expr(spec)
           .unwrap_or_else(|_| spec.clone());
-        crate::emit_message(&format!(
-          "{name}::plln: Limiting value {} in {} is not a machine-sized real number.",
-          expr_to_string(&value),
-          expr_to_string(&spec_shown)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "{name}::plln: Limiting value "
+          )),
+          crate::syntax::MessagePiece::Expr(&value),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&spec_shown),
+          crate::syntax::MessagePiece::Text(
+            " is not a machine-sized real number.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
     }
@@ -1738,6 +1744,30 @@ pub fn dispatch_plotting(
     "ProbabilityPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::probability_plot_ast(args)
     })),
+    // The reference scale is one of the seven named distributions.
+    "ProbabilityScalePlot"
+      if args.len() >= 2
+        && !matches!(
+          &args[1],
+          Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        )
+        && !matches!(&args[1], Expr::String(d) if matches!(d.as_str(),
+          "Normal" | "Weibull" | "Exponential" | "LogNormal" | "Rayleigh"
+            | "Frechet" | "Gumbel")) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ProbabilityScalePlot::ref: The reference distribution ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " is not \"Normal\", \"Weibull\", \"Exponential\", \"LogNormal\", \
+           \"Rayleigh\", \"Frechet\" or \"Gumbel\"."
+            .to_string(),
+        ),
+      ]));
+      Some(Ok(unevaluated(name, args)))
+    }
     "ProbabilityScalePlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::probability_scale_plot_ast(args)
     })),
@@ -1971,11 +2001,15 @@ pub fn dispatch_plotting(
           .filter(|(re, im)| re.is_finite() && im.is_finite())
         };
         let plld = |shown: &Expr| {
-          crate::emit_message(&format!(
-            "ComplexRegionPlot::plld: Corners for {} in {spec} must have \
-             distinct machine-precision real and imaginary parts.",
-            crate::syntax::format_expr(shown, crate::syntax::ExprForm::Output)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "ComplexRegionPlot::plld: Corners for ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(shown),
+            crate::syntax::MessagePiece::Text(format!(
+              " in {spec} must have distinct machine-precision real and imaginary parts."
+            )),
+          ]));
           Some(Ok(unevaluated(name, args)))
         };
         if items.len() == 3 {
@@ -1984,14 +2018,15 @@ pub fn dispatch_plotting(
             if let Some(c) = parts(limit) {
               corners.push(c);
             } else {
-              crate::emit_message(&format!(
-                "ComplexRegionPlot::plln: Limiting value {} in {spec} is \
-                 not a machine-sized complex number.",
-                crate::syntax::format_expr(
-                  limit,
-                  crate::syntax::ExprForm::Output
-                )
-              ));
+              crate::emit_message(&crate::syntax::format_message_pieces(&[
+                crate::syntax::MessagePiece::Text(
+                  "ComplexRegionPlot::plln: Limiting value ".to_string(),
+                ),
+                crate::syntax::MessagePiece::Expr(limit),
+                crate::syntax::MessagePiece::Text(format!(
+                  " in {spec} is not a machine-sized complex number."
+                )),
+              ]));
               return Some(Ok(unevaluated(name, args)));
             }
           }
@@ -2246,12 +2281,55 @@ pub fn dispatch_plotting(
     "BarChart" if !args.is_empty() => {
       Some(crate::functions::chart::bar_chart_ast(args))
     }
+    // A pair of datasets is needed: one alone (or a lone rule) is a count
+    // that is too small, whatever options follow it.
+    "PairedBarChart" | "PairedHistogram"
+      if args
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .count()
+        <= 1
+        && !args.is_empty() =>
+    {
+      crate::emit_message(&if name == "PairedBarChart" {
+        "PairedBarChart::argr: PairedBarChart called with 1 argument; 2 \
+         arguments are expected."
+          .to_string()
+      } else {
+        "PairedHistogram::argbu: PairedHistogram called with 1 argument; \
+         between 2 and 4 arguments are expected."
+          .to_string()
+      });
+      Some(Ok(unevaluated(name, args)))
+    }
     "PairedBarChart" | "PairedHistogram" if args.len() >= 2 => {
       Some(crate::functions::chart::paired_chart_ast(name, args))
     }
-    "DensityHistogram" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::density_histogram::density_histogram_ast(args)
-    })),
+    "DensityHistogram" if !args.is_empty() => {
+      // A bare count or rule name for both axes is checked (and reported)
+      // outside the quieted drawing; a list may give one per axis.
+      let mut args = args.to_vec();
+      if let Some(spec) = args.get(1)
+        && !matches!(spec, Expr::List(_) | Expr::Rule { .. })
+      {
+        use crate::functions::list_helpers_ast::BinCheck;
+        match crate::functions::list_helpers_ast::check_bin_spec_2d(
+          "DensityHistogram",
+          spec,
+        ) {
+          BinCheck::Rejected => {
+            return Some(Ok(unevaluated("DensityHistogram", &args)));
+          }
+          BinCheck::Automatic => {
+            args[1] = Expr::Identifier("Automatic".to_string());
+          }
+          BinCheck::Valid => {}
+        }
+      }
+      Some(quiet_plot(|| {
+        crate::functions::density_histogram::density_histogram_ast(&args)
+      }))
+    }
     "PairedSmoothHistogram" if args.len() >= 2 => Some(quiet_plot(|| {
       crate::functions::chart::paired_smooth_histogram_ast(args)
     })),
@@ -2287,9 +2365,31 @@ pub fn dispatch_plotting(
     "PieChart3D" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::chart::pie_chart_3d_ast(args)
     })),
-    "Histogram3D" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::chart::histogram_3d_ast(args)
-    })),
+    "Histogram3D" if !args.is_empty() => {
+      // As for DensityHistogram: a bare bin specification is checked
+      // outside the quieted drawing.
+      let mut args = args.to_vec();
+      if let Some(spec) = args.get(1)
+        && !matches!(spec, Expr::List(_) | Expr::Rule { .. })
+      {
+        use crate::functions::list_helpers_ast::BinCheck;
+        match crate::functions::list_helpers_ast::check_bin_spec_2d(
+          "Histogram3D",
+          spec,
+        ) {
+          BinCheck::Rejected => {
+            return Some(Ok(unevaluated("Histogram3D", &args)));
+          }
+          BinCheck::Automatic => {
+            args[1] = Expr::Identifier("Automatic".to_string());
+          }
+          BinCheck::Valid => {}
+        }
+      }
+      Some(quiet_plot(|| {
+        crate::functions::chart::histogram_3d_ast(&args)
+      }))
+    }
     "Histogram" if !args.is_empty() => {
       Some(crate::functions::chart::histogram_ast(args))
     }

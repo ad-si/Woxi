@@ -1195,14 +1195,15 @@ pub fn power_range_ast(
   use crate::functions::predicate_ast::is_numeric_q;
   let unevaluated_call = || unevaluated("PowerRange", call_args);
   let range_message = || {
-    crate::emit_message(&format!(
-      "PowerRange::range: Range specification in {} does not have \
-       appropriate bounds.",
-      crate::syntax::format_expr(
-        &unevaluated_call(),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "PowerRange::range: Range specification in ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&unevaluated_call()),
+      crate::syntax::MessagePiece::Text(
+        " does not have appropriate bounds.".to_string(),
+      ),
+    ]));
     Ok(unevaluated_call())
   };
   if args.len() < 2 || args.len() > 3 {
@@ -2480,23 +2481,15 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
               args: vec![ints(&start), ints(&end), ints(&vec![1; start.len()])]
                 .into(),
             };
-            crate::emit_message(&format!(
-              "SparseArray::bndtr: There are insufficient positions available \
-               in the {} to fit all the values {} so some of the values will \
-               be omitted in the specification {}.",
-              crate::syntax::format_expr(
-                &band,
-                crate::syntax::ExprForm::Output
-              ),
-              crate::syntax::format_expr(
-                block,
-                crate::syntax::ExprForm::Output
-              ),
-              crate::syntax::format_expr(
-                &rule_expr(band.clone(), (*block).clone()),
-                crate::syntax::ExprForm::Output
-              ),
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("SparseArray::bndtr: There are insufficient positions available in the ".to_string()),
+crate::syntax::MessagePiece::Expr(&band),
+crate::syntax::MessagePiece::Text(" to fit all the values ".to_string()),
+crate::syntax::MessagePiece::Expr(block),
+crate::syntax::MessagePiece::Text(" so some of the values will be omitted in the specification ".to_string()),
+crate::syntax::MessagePiece::Expr(&rule_expr(band.clone(), (*block).clone())),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           }
           let mut entries = Vec::new();
           collect_dense_rules(block, &mut Vec::new(), &mut entries, "\u{0}");

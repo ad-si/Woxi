@@ -1959,6 +1959,89 @@ fn place_bins(
 
 /// True for the names of the bin-width rules a Histogram `bspec` string can
 /// select.
+/// How a histogram takes a bin specification `bspec`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BinCheck {
+  /// A specification it bins by.
+  Valid,
+  /// Reported (`hbins`) and replaced by automatic binning: a count that is
+  /// no integer, an unknown rule name, a symbol.
+  Automatic,
+  /// Reported (`hbins`), leaving the call unevaluated: a count below 1, a
+  /// width that is not positive, a malformed list.
+  Rejected,
+}
+
+/// Classify the bin specification `spec` of `head` (`Histogram`,
+/// `HistogramList`, …) as wolframscript does, reporting `hbins` for one it
+/// cannot use.
+pub(crate) fn check_bin_spec(head: &str, spec: &Expr) -> BinCheck {
+  let check = classify_bin_spec(spec);
+  if check != BinCheck::Valid {
+    report_bin_spec(head, spec);
+  }
+  check
+}
+
+/// `check_bin_spec` for a bivariate histogram given one bare `spec` for
+/// both axes: one it falls back from is quoted per axis (`{x, x}`).
+pub(crate) fn check_bin_spec_2d(head: &str, spec: &Expr) -> BinCheck {
+  let check = classify_bin_spec(spec);
+  match check {
+    BinCheck::Valid => {}
+    BinCheck::Automatic => report_bin_spec(
+      head,
+      &Expr::List(vec![spec.clone(), spec.clone()].into()),
+    ),
+    BinCheck::Rejected => report_bin_spec(head, spec),
+  }
+  check
+}
+
+fn report_bin_spec(head: &str, shown: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::hbins: The bin specification "),
+    shown,
+    " cannot be used to determine either how many or which bins to use.",
+  ));
+}
+
+fn classify_bin_spec(spec: &Expr) -> BinCheck {
+  let number = |e: &Expr| {
+    crate::functions::math_ast::try_eval_to_f64(e)
+      .filter(|_| crate::functions::predicate_ast::is_numeric_q(e))
+  };
+  match spec {
+    Expr::Integer(n) if *n >= 1 => BinCheck::Valid,
+    Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Plus => {
+      BinCheck::Valid
+    }
+    Expr::Integer(_) | Expr::BigInteger(_) => BinCheck::Rejected,
+    Expr::Identifier(name) if name == "Automatic" => BinCheck::Valid,
+    Expr::String(name) if is_binning_method(name) => BinCheck::Valid,
+    Expr::List(items) => match items.as_slice() {
+      // Explicit bin edges, a bin-delimiter rule ({"Raw", n}, {"Log", n}).
+      [Expr::List(_)] | [Expr::String(_), ..] => BinCheck::Valid,
+      [width] if number(width).is_some_and(|w| w > 0.0) => BinCheck::Valid,
+      [lo, hi, width]
+        if matches!(
+          (number(lo), number(hi), number(width)),
+          (Some(lo), Some(hi), Some(w)) if w > 0.0 && hi > lo
+        ) =>
+      {
+        BinCheck::Valid
+      }
+      _ => BinCheck::Rejected,
+    },
+    // A bin-delimiter function.
+    Expr::Function { .. } | Expr::NamedFunction { .. } => BinCheck::Valid,
+    other => match number(other) {
+      Some(v) if v < 0.0 => BinCheck::Rejected,
+      _ => BinCheck::Automatic,
+    },
+  }
+}
+
 pub(crate) fn is_binning_method(name: &str) -> bool {
   matches!(
     name,
@@ -2453,77 +2536,70 @@ pub fn histogram_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `force_real_edges` is set when the bins are centered on commensurate data:
   // wolframscript then reports the edges as reals (e.g. `{0.5, 1.5, 2.5}` and
   // `{1., 3., 5.}`) even when they are integer-valued.
-  let (min_val, max_val, dx, force_real_edges) = if args.len() == 1 {
-    // Auto-binning: Freedman-Diaconis rule with nice number rounding
-    wl_bin_spec(&values, None)
-  } else if args.len() == 2 {
-    match &args[1] {
-      // HistogramList[data, n] — target bin count
-      Expr::Integer(n) if *n >= 1 => {
-        let Some(bins) = wl_user_binning_n(&values, *n) else {
-          return Ok(unevaluated("HistogramList", args));
-        };
-        let counts = count_into_edges(&values, &bins.f64s);
-        return Ok(Expr::List(
-          vec![
-            Expr::List(bins.exprs.into()),
-            Expr::List(counts.into_iter().map(Expr::Integer).collect()),
-          ]
-          .into(),
-        ));
-      }
-      // Invalid bare bin counts emit ::hbins; a positive Real then falls
-      // back to automatic binning, everything else stays unevaluated.
-      Expr::Integer(_) | Expr::Real(_) => {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "HistogramList::hbins: The bin specification ",
-          &args[1],
-          " cannot be used to determine either how many or which bins to use.",
-        ));
-        if matches!(&args[1], Expr::Real(v) if *v > 0.0) {
-          wl_bin_spec(&values, None)
-        } else {
+  let bins = args
+    .get(1)
+    .map(|spec| check_bin_spec("HistogramList", spec));
+  if bins == Some(BinCheck::Rejected) {
+    return Ok(unevaluated("HistogramList", args));
+  }
+  let (min_val, max_val, dx, force_real_edges) =
+    if args.len() == 1 || bins == Some(BinCheck::Automatic) {
+      // Auto-binning: Freedman-Diaconis rule with nice number rounding
+      wl_bin_spec(&values, None)
+    } else if args.len() == 2 {
+      match &args[1] {
+        // HistogramList[data, n] — target bin count
+        Expr::Integer(n) if *n >= 1 => {
+          let Some(bins) = wl_user_binning_n(&values, *n) else {
+            return Ok(unevaluated("HistogramList", args));
+          };
+          let counts = count_into_edges(&values, &bins.f64s);
+          return Ok(Expr::List(
+            vec![
+              Expr::List(bins.exprs.into()),
+              Expr::List(counts.into_iter().map(Expr::Integer).collect()),
+            ]
+            .into(),
+          ));
+        }
+        // HistogramList[data, "Scott"] etc. — a named bin-width rule
+        Expr::String(method) => match wl_named_bin_spec(&values, method) {
+          Some(spec) => spec,
+          None => return Ok(unevaluated("HistogramList", args)),
+        },
+        // HistogramList[data, {dx}]
+        Expr::List(spec) if spec.len() == 1 => {
+          let dx = match numeric_expr_to_f64(&spec[0]) {
+            Some(v) if v > 0.0 => v,
+            _ => {
+              return Ok(unevaluated("HistogramList", args));
+            }
+          };
+          wl_bin_spec(&values, Some(dx))
+        }
+        // HistogramList[data, {min, max, dx}]
+        Expr::List(spec) if spec.len() == 3 => {
+          let Some(min_v) = numeric_expr_to_f64(&spec[0]) else {
+            return Ok(unevaluated("HistogramList", args));
+          };
+          let Some(max_v) = numeric_expr_to_f64(&spec[1]) else {
+            return Ok(unevaluated("HistogramList", args));
+          };
+          let dx = match numeric_expr_to_f64(&spec[2]) {
+            Some(v) if v > 0.0 => v,
+            _ => {
+              return Ok(unevaluated("HistogramList", args));
+            }
+          };
+          (min_v, max_v, dx, false)
+        }
+        _ => {
           return Ok(unevaluated("HistogramList", args));
         }
       }
-      // HistogramList[data, "Scott"] etc. — a named bin-width rule
-      Expr::String(method) => match wl_named_bin_spec(&values, method) {
-        Some(spec) => spec,
-        None => return Ok(unevaluated("HistogramList", args)),
-      },
-      // HistogramList[data, {dx}]
-      Expr::List(spec) if spec.len() == 1 => {
-        let dx = match numeric_expr_to_f64(&spec[0]) {
-          Some(v) if v > 0.0 => v,
-          _ => {
-            return Ok(unevaluated("HistogramList", args));
-          }
-        };
-        wl_bin_spec(&values, Some(dx))
-      }
-      // HistogramList[data, {min, max, dx}]
-      Expr::List(spec) if spec.len() == 3 => {
-        let Some(min_v) = numeric_expr_to_f64(&spec[0]) else {
-          return Ok(unevaluated("HistogramList", args));
-        };
-        let Some(max_v) = numeric_expr_to_f64(&spec[1]) else {
-          return Ok(unevaluated("HistogramList", args));
-        };
-        let dx = match numeric_expr_to_f64(&spec[2]) {
-          Some(v) if v > 0.0 => v,
-          _ => {
-            return Ok(unevaluated("HistogramList", args));
-          }
-        };
-        (min_v, max_v, dx, false)
-      }
-      _ => {
-        return Ok(unevaluated("HistogramList", args));
-      }
-    }
-  } else {
-    return Ok(unevaluated("HistogramList", args));
-  };
+    } else {
+      return Ok(unevaluated("HistogramList", args));
+    };
 
   if dx <= 0.0 {
     return Err(InterpreterError::EvaluationError(

@@ -69,6 +69,52 @@ fn option_name(rule: &Expr) -> Option<&str> {
   }
 }
 
+/// The charts and list plots that read a lone rule (`BarChart[x -> 1]`) as
+/// an option given without data: one they do not have is `optx`, shown as
+/// the whole rule.
+const SOLE_RULE_IS_OPTION: &[&str] = &[
+  "BarChart",
+  "BarChart3D",
+  "BarLegend",
+  "BoxWhiskerChart",
+  "BubbleChart",
+  "BubbleChart3D",
+  "BubbleHistogram",
+  "CandlestickChart",
+  "ComplexListPlot",
+  "DateListLogPlot",
+  "DateListPlot",
+  "DensityHistogram",
+  "Histogram",
+  "Histogram3D",
+  "ListContourPlot",
+  "ListContourPlot3D",
+  "ListDensityPlot",
+  "ListFitPlot",
+  "ListLinePlot3D",
+  "ListLogLinearPlot",
+  "ListLogLogPlot",
+  "ListLogPlot",
+  "ListPlot3D",
+  "ListPointPlot3D",
+  "ListPolarPlot",
+  "ListStepPlot",
+  "ListStreamPlot",
+  "ListSurfacePlot3D",
+  "ListVectorPlot",
+  "PieChart",
+  "PieChart3D",
+  "PlotGrid",
+  "RectangleChart",
+  "RectangleChart3D",
+  "SectorChart",
+  "SectorChart3D",
+  "StackedDateListPlot",
+  "StackedListPlot",
+  "TernaryListPlot",
+  "TimelinePlot",
+];
+
 /// `f::optx` and the unevaluated call when a trailing option of `f[args]`
 /// (one past the arguments `f` needs) is none of `f`'s options.
 pub(super) fn check_unknown_options(
@@ -76,6 +122,24 @@ pub(super) fn check_unknown_options(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let known = table().get(name)?;
+  if let [rule @ (Expr::Rule { .. } | Expr::RuleDelayed { .. })] = args
+    && SOLE_RULE_IS_OPTION.contains(&name)
+    && let Some(option) = option_name(rule)
+    && !known.names.contains(option)
+  {
+    let call = Expr::FunctionCall {
+      name: name.to_string(),
+      args: args.to_vec().into(),
+    };
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::optx: Unknown option ")),
+      MessagePiece::Expr(rule),
+      MessagePiece::Text(" in ".into()),
+      MessagePiece::Expr(&call),
+      MessagePiece::Text(".".into()),
+    ]));
+    return Some(Ok(call));
+  }
   let min =
     super::arg_count::get_arg_count_range(name).map_or(1, |(min, _)| min);
   let trailing = args
