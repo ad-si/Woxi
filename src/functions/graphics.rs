@@ -5492,6 +5492,18 @@ fn shifted_line_segments(arg: &Expr) -> Option<Vec<Vec<ShiftedPoint>>> {
     .then_some(segments)
 }
 
+/// A line's `VertexColors` matched to its `n` points, one per point in
+/// order: surplus trailing colors are ignored, while too few colors can't
+/// be mapped and leave the ordinary single-color stroke.
+fn line_vertex_colors(
+  colors: Option<Vec<Color>>,
+  n: usize,
+) -> Option<Vec<Color>> {
+  let mut colors = colors.filter(|c| c.len() >= n)?;
+  colors.truncate(n);
+  Some(colors)
+}
+
 fn parse_line(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   let vertex_colors = parse_vertex_colors(&args[1..]);
   if let Some(segments) = shifted_line_segments(&args[0]) {
@@ -5503,9 +5515,7 @@ fn parse_line(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   }
   // Line[{{x1,y1},{x2,y2},...}] or Line[{seg1, seg2, ...}] for multiple segments
   if let Some(pts) = expr_to_point_list(&args[0]) {
-    // A vertex-color count that doesn't match the point count can't be
-    // mapped 1:1, so fall back to the ordinary single-color stroke.
-    let vertex_colors = vertex_colors.filter(|c| c.len() == pts.len());
+    let vertex_colors = line_vertex_colors(vertex_colors, pts.len());
     prims.push(Primitive::Line {
       segments: vec![pts],
       vertex_colors,
@@ -5521,7 +5531,7 @@ fn parse_line(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     }
     if !segments.is_empty() {
       let total_points: usize = segments.iter().map(Vec::len).sum();
-      let vertex_colors = vertex_colors.filter(|c| c.len() == total_points);
+      let vertex_colors = line_vertex_colors(vertex_colors, total_points);
       prims.push(Primitive::Line {
         segments,
         vertex_colors,

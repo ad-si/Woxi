@@ -5854,10 +5854,9 @@ mod graphics {
         assert!(svg.contains("stroke=\"rgb(255,0,0)\""));
       }
 
-      /// A `VertexColors` list whose length doesn't match the point count
-      /// can't be mapped one-to-one, so it's ignored and the line falls
-      /// back to its ordinary single-color stroke rather than panicking or
-      /// silently drawing a truncated gradient.
+      /// A `VertexColors` list with fewer colors than points can't color
+      /// every point, so it's ignored and the line falls back to its
+      /// ordinary single-color stroke rather than panicking.
       #[test]
       fn mismatched_color_count_falls_back_to_solid_stroke() {
         let svg = export_svg(
@@ -5867,6 +5866,45 @@ mod graphics {
         assert!(!svg.contains("<linearGradient"));
         assert!(svg.contains("<polyline"));
         assert!(svg.contains("stroke=\"rgb(255,0,0)\""));
+      }
+
+      /// Surplus trailing `VertexColors` are ignored: each point still
+      /// takes the color at its own position, so a list one longer than
+      /// the points (e.g. built with `Table[…, {i, 0, n}]`) colors the line.
+      #[test]
+      fn surplus_colors_are_ignored() {
+        let svg = export_svg(
+          "Graphics[{Line[{{0, 0}, {1, 1}, {2, 0}}, \
+           VertexColors -> {Red, Green, Blue, Yellow}]}]",
+        );
+        assert_eq!(svg.matches("<linearGradient").count(), 2);
+        assert!(svg.contains("stop-color=\"rgb(0,0,255)\""));
+        assert!(!svg.contains("rgb(255,255,0)"));
+        assert!(!svg.contains("<polyline"));
+      }
+
+      /// A uniform surplus list draws every edge in that solid color.
+      #[test]
+      fn surplus_uniform_colors_draw_solid_edges() {
+        let svg = export_svg(
+          "Graphics[{Line[{{0, 0}, {1, 1}, {2, 0}}, \
+           VertexColors -> Table[Blue, {4}]]}]",
+        );
+        assert_eq!(svg.matches("stroke=\"rgb(0,0,255)\"").count(), 2);
+        assert!(!svg.contains("rgb(0,0,0)\""));
+      }
+
+      /// Surplus colors on a multi-segment line are ignored after the last
+      /// point of the last segment.
+      #[test]
+      fn multi_segment_line_ignores_surplus_colors() {
+        let svg = export_svg(
+          "Graphics[{Line[{{{0, 0}, {1, 0}}, {{2, 0}, {3, 0}}}, \
+           VertexColors -> {Red, Red, Blue, Blue, Green}]}]",
+        );
+        assert!(svg.contains("stroke=\"rgb(255,0,0)\""));
+        assert!(svg.contains("stroke=\"rgb(0,0,255)\""));
+        assert!(!svg.contains("rgb(0,255,0)"));
       }
 
       /// `VertexColors` accepts any color expression `Line` colors
