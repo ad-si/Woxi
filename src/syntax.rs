@@ -3123,7 +3123,6 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           // and Wolfram drops it (output is just `0.`).
           if double {
             let acc: f64 = prec_str.parse().unwrap_or(0.0);
-            let acc = acc.max(1.0);
             Expr::BigFloat("0".to_string(), acc)
           } else {
             Expr::Real(0.0)
@@ -3138,9 +3137,16 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           };
           if double && prec <= 0.0 {
             // An accuracy coarser than the value: a zero of that accuracy.
-            return Expr::BigFloat("0".to_string(), raw_prec.max(1.0));
+            return Expr::BigFloat("0".to_string(), raw_prec);
           }
-          let prec = prec.max(1.0);
+          if prec <= 0.0 {
+            // No digit is known: a zero of the accuracy that precision
+            // leaves (`2.`0` is `0``-0.30…`).
+            return Expr::BigFloat(
+              "0".to_string(),
+              prec - mantissa.abs().log10() - f64::from(exponent),
+            );
+          }
           Expr::BigFloat(scaled_str, prec)
         }
       }
@@ -4115,7 +4121,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       }
       result
     }
-    Rule::ParenExtended => parse_paren_extended(pair),
+    Rule::ParenExtended | Rule::PatternPart => parse_paren_extended(pair),
     // `\[Sqrt]x` / `\[CubeRoot]x`: prefix radicals. `^`, `!` and `[[…]]`
     // bind tighter than the radical, so they are part of the operand.
     Rule::RadicalPrefix => {
@@ -7371,7 +7377,19 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
         Expr::Integer(n) => Expr::String(n.to_string()),
         other => other.clone(),
       };
-      call("MessageName", vec![left.clone(), tag])
+      // `f::a::b` is one name with a language: MessageName[f, "a", "b"].
+      match left {
+        Expr::FunctionCall { name, args }
+          if name == "MessageName"
+            && args.len() == 2
+            && matches!(&args[1], Expr::String(_)) =>
+        {
+          let mut parts = args.to_vec();
+          parts.push(tag);
+          call("MessageName", parts)
+        }
+        _ => call("MessageName", vec![left.clone(), tag]),
+      }
     }
     "/;" => call("Condition", vec![left.clone(), right.clone()]),
     "/:" => {
@@ -7642,9 +7660,25 @@ fn inert_infix_operand(
   let chained = same_head
     && ((grouping == InfixGrouping::Left && position == 0)
       || (grouping == InfixGrouping::Right && position + 1 == count));
+  // A call of an operator head that prints in brackets (too few operands
+  // to print infix) still binds with its operator's precedence.
+  let bracketed_operator_call = matches!(operand, Expr::FunctionCall { name, args }
+    if args.len() < 2
+      && (inert_infix_char(name).is_some()
+        || output_only_infix_char(name).is_some()));
   match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
   {
     Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
+      format!("({text})")
+    }
+    Some(p)
+      if bracketed_operator_call
+        && let Expr::FunctionCall { name, .. } = operand
+        && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|q| q <= p) =>
+    {
       format!("({text})")
     }
     _ => text,
@@ -9102,6 +9136,10 @@ pub fn format_bigfloat(digits: &str, prec: f64) -> String {
   // accuracy α). Wolfram displays the integer 0 followed by a double
   // backtick and the accuracy.
   if digits == "0" {
+    // (An accuracy of exactly 0 is written without its point: `0``0`.)
+    if prec == 0.0 {
+      return "0``0".to_string();
+    }
     return format!("0``{}", format_precision(prec));
   }
   let (is_negative, abs_digits) = if let Some(rest) = digits.strip_prefix('-') {
@@ -11338,9 +11376,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       {
         return "-Image3D-".to_string();
       }
+      // (An empty `Graphics[]` is a picture too.)
       if is_output
         && !in_true_input_form()
-        && !args.is_empty()
         && (name == "Graphics" || name == "Graphics3D")
       {
         return if name == "Graphics3D" {
@@ -11357,7 +11395,12 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // renderer recurses into list structure, percent-formatting only the
       // real leaves (PercentForm[{1/4, 0.5, 2}] -> {1/4, 50%, 2}). The head
       // is preserved; only the rendering differs.
-      if name == "PercentForm" && args.len() == 1 {
+      // The digit specification of `PercentForm[x, n]` does not change
+      // the printed output (`PercentForm[0.123456, 2]` prints 12.3456%).
+      if name == "PercentForm"
+        && (args.len() == 1
+          || args.len() == 2 && matches!(&args[1], Expr::Integer(n) if *n > 0))
+      {
         return format_percent_form(&args[0], form);
       }
       // Graph[vertices, edges, opts...] — wolframscript prints the
@@ -11485,6 +11528,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && !matches!(&args[1], Expr::String(t)
+          if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
+            .contains(&t.as_str()))
       {
         let dims = numeric_array_dims(&args[0]);
         let dtype = match &args[1] {
@@ -11529,13 +11575,17 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // through this renderer, so without it `ToString[Hold[f::bar + 1],
       // InputForm]` prints the long head form. The bare script-mode echo
       // keeps that long form (see `IN_TO_STRING`).
-      if in_to_string() && name == "MessageName" && args.len() == 2 {
-        let tag = match &args[1] {
+      if in_to_string()
+        && name == "MessageName"
+        && (args.len() == 2 || args.len() == 3)
+      {
+        let part = |e: &Expr| match e {
           Expr::String(s) => s.clone(),
           Expr::Identifier(s) => s.clone(),
           other => fmt(other),
         };
-        return format!("{}::{}", fmt(&args[0]), tag);
+        let tags: Vec<String> = args[1..].iter().map(part).collect();
+        return format!("{}::{}", fmt(&args[0]), tags.join("::"));
       }
       // Special case: Repeated[x] displays as x.. (or (x).. when x is a
       // Pattern or numeric atom, matching wolframscript's
@@ -12305,6 +12355,15 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           let parts: Vec<String> = args.iter().map(&fmt).collect();
           return parts.join(" \u{2213} ");
         }
+      }
+      // A lone CircleTimes[a] is the prefix ⊗a.
+      if name == "CircleTimes" && args.len() == 1 {
+        let s = fmt(&args[0]);
+        return if ring_operand_needs_parens(&args[0]) {
+          format!("\u{2297}({s})")
+        } else {
+          format!("\u{2297}{s}")
+        };
       }
       // CircleTimes[a, b, ...] displays as a ⊗ b ⊗ ...
       if name == "CircleTimes" && args.len() >= 2 {
@@ -13118,7 +13177,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           }
           _ => false,
         };
-        let has_imaginary = args.iter().any(is_i_unit);
+        // (A held product keeps its factors as written: `Hold[b*I]`.)
+        let has_imaginary = args.iter().any(is_i_unit) && !in_held_format();
         if has_imaginary {
           let mut numeric_factors: Vec<&Expr> = Vec::new();
           let mut symbolic_factors: Vec<&Expr> = Vec::new();
@@ -17013,15 +17073,17 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     {
       format!("{}<<>>", expr_to_input_form(&args[0]))
     }
-    // MessageName[sym, "tag"]: InputForm shows sym::tag
+    // MessageName[sym, "tag"]: InputForm shows sym::tag. Any other parts
+    // (`MessageName[{}, 1]`, a symbol for the tag) keep the call form.
     Expr::FunctionCall { name, args }
-      if name == "MessageName" && args.len() == 2 =>
+      if name == "MessageName"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::String(_)) =>
     {
       let sym = expr_to_input_form(&args[0]);
-      let tag = match &args[1] {
-        Expr::String(s) => s.clone(),
-        Expr::Identifier(s) => s.clone(),
-        other => expr_to_input_form(other),
+      let Expr::String(tag) = &args[1] else {
+        unreachable!()
       };
       format!("{sym}::{tag}")
     }
@@ -20439,9 +20501,28 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     }
 
     // Power[base, 1/2] → Sqrt[base] display
+    // MessageName[sym, "tag"] is typeset as sym::tag, as under ToString
+    // (`Quiet[1/0, Power::infy, x]` quotes it so in Quiet::anmlist).
+    Expr::FunctionCall { name, args }
+      if name == "MessageName"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::String(_)) =>
+    {
+      let (Expr::Identifier(sym), Expr::String(tag)) = (&args[0], &args[1])
+      else {
+        unreachable!()
+      };
+      TextBox::atom(&format!("{sym}::{tag}"))
+    }
+    // with its argument typeset in 2D (`Sqrt[x²]`, `Sqrt[1/x]` stacked).
     expr if crate::functions::is_sqrt(expr).is_some() => {
       let sqrt_arg = crate::functions::is_sqrt(expr).unwrap();
-      TextBox::atom(&format!("Sqrt[{}]", expr_to_string(sqrt_arg)))
+      TextBox::hconcat(&[
+        TextBox::atom("Sqrt["),
+        expr_to_textbox(sqrt_arg),
+        TextBox::atom("]"),
+      ])
     }
 
     // A standalone Power with exponent -1 or -1/2 renders as a fraction
@@ -21717,6 +21798,30 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
           crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            // A sparse array shows its count of explicit entries and its
+            // dimensions (`SparseArray[<1>, {1}]`).
+            Expr::FunctionCall { name, args }
+              if name == "SparseArray"
+                && args.len() == 4
+                && matches!(&args[0], Expr::Identifier(a) if a == "Automatic") =>
+            {
+              let entries = match &args[3] {
+                Expr::List(parts) => match parts.get(2) {
+                  Some(Expr::List(values)) => values.len(),
+                  _ => return None,
+                },
+                _ => return None,
+              };
+              Some(Expr::Raw(format!(
+                "SparseArray[<{entries}>, {}]",
+                expr_to_string(&args[1])
+              )))
+            }
+            // A quantity spells its unit out, as in OutputForm (`1 meter`).
+            Expr::FunctionCall { name, args } if name == "Quantity" => {
+              crate::functions::string_ast::quantity_to_text(args, false)
+                .map(Expr::Raw)
             }
             _ => None,
           });

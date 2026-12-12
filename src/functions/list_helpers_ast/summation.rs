@@ -1002,10 +1002,62 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
 }
 
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) = trivial_iteration(args, "Product")? {
+    return Ok(result);
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return product_ast(&expanded);
   }
   product_ast_expanded(args)
+}
+
+/// An iterator of a multiple Sum or Product: a list or a variable. With one
+/// of another form (`Sum[i, {i, 3}, 0]`) the whole call stays as written.
+fn is_iterator_form(spec: &Expr) -> bool {
+  matches!(spec, Expr::List(_) | Expr::Identifier(_))
+}
+
+/// What Sum and Product make of their summand before reading the
+/// iterators (wolframscript-verified): a sum of 0 is 0 and a product of 1 is
+/// 1 whatever the iterators are, and a summand written as a list gives the
+/// list of the sums of its elements (`Sum[{1, 2}, 0]` is
+/// `{Sum[1, 0], Sum[2, 0]}`) unless a string iterator cannot be localized.
+fn trivial_iteration(
+  args: &[Expr],
+  head: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let [body, specs @ ..] = args else {
+    return Ok(None);
+  };
+  if specs.is_empty() {
+    return Ok(None);
+  }
+  let identity = i128::from(head != "Sum");
+  if matches!(body, Expr::Integer(n) if *n == identity) {
+    return Ok(Some(Expr::Integer(identity)));
+  }
+  let Expr::List(items) = body else {
+    return Ok(None);
+  };
+  if specs.iter().any(|spec| match spec {
+    Expr::String(_) => true,
+    Expr::List(parts) => matches!(parts.first(), Some(Expr::String(_))),
+    _ => false,
+  }) {
+    return Ok(None);
+  }
+  let mut results = Vec::with_capacity(items.len());
+  for item in items {
+    let mut call_args = Vec::with_capacity(args.len());
+    call_args.push(item.clone());
+    call_args.extend_from_slice(specs);
+    results.push(if head == "Sum" {
+      sum_ast(&call_args)?
+    } else {
+      product_ast(&call_args)?
+    });
+  }
+  Ok(Some(Expr::List(results.into())))
 }
 
 /// [`product_ast`] for a call whose factor already had its index-dependent
@@ -1043,6 +1095,9 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Product[Product[expr, {j,...}], {i,...}] (the rightmost iterator is
   // innermost), mirroring multi-index Sum.
   if args.len() > 2 {
+    if args[1..].iter().any(|spec| !is_iterator_form(spec)) {
+      return Ok(unevaluated("Product", args));
+    }
     // See `outer_iteration_values`: enumerate outermost-first when possible.
     if let Some((var, values)) = outer_iteration_values(&args[1..]) {
       let mut acc = Expr::Integer(1);
@@ -1068,6 +1123,26 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut new_args = vec![inner_product];
     new_args.extend_from_slice(&args[1..args.len() - 1]);
     return product_ast(&new_args);
+  }
+
+  // Indefinite product: Product[f[x], x] is the product of f[k] for k from
+  // 1 to x - 1, as wolframscript gives it (`Product[x, x]` is `(-1 + x)!`).
+  // One that does not close stays as written.
+  if args.len() == 2
+    && let Expr::Identifier(var_name) = &args[1]
+  {
+    let fresh_name = format!("$product_indef_{var_name}_$");
+    let fresh = Expr::Identifier(fresh_name.clone());
+    let body =
+      crate::syntax::substitute_index_variable(&args[0], var_name, &fresh);
+    let upper =
+      plus(vec![Expr::Integer(-1), Expr::Identifier(var_name.clone())]);
+    let spec = Expr::List(vec![fresh, Expr::Integer(1), upper].into());
+    let product = product_ast(&[body, spec])?;
+    if crate::functions::polynomial_ast::contains_var(&product, &fresh_name) {
+      return Ok(unevaluated("Product", args));
+    }
+    return Ok(product);
   }
 
   if args.len() == 2 {
@@ -2301,6 +2376,9 @@ fn expand_index_dependent_symbols(args: &[Expr]) -> Option<Vec<Expr>> {
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) = trivial_iteration(args, "Sum")? {
+    return Ok(result);
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);
   }
@@ -2424,6 +2502,14 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 2
     && let Expr::Identifier(var_name) = &args[1]
   {
+    // A summand free of the variable is added var times: `Sum[a, x]` is
+    // `a*x`.
+    if !crate::functions::polynomial_ast::contains_var(&args[0], var_name) {
+      return crate::functions::math_ast::times_ast(&[
+        crate::evaluator::evaluate_expr_to_expr(&args[0])?,
+        args[1].clone(),
+      ]);
+    }
     let fresh_name = format!("$sum_indef_{var_name}_$");
     let fresh = Expr::Identifier(fresh_name.clone());
     let body_in_fresh =
@@ -2479,6 +2565,9 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Multi-dimensional Sum: Sum[expr, {i,...}, {j,...}, ...] => Sum[Sum[expr, {j,...}], {i,...}]
   if args.len() > 2 {
+    if args[1..].iter().any(|spec| !is_iterator_form(spec)) {
+      return Ok(unevaluated("Sum", args));
+    }
     // Enumerate outermost-first when possible (see `outer_iteration_values`),
     // matching Wolfram's `HoldAll` substitution order.
     if let Some((var, values)) = outer_iteration_values(&args[1..]) {

@@ -661,12 +661,13 @@ fn legacy_offset_form(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => None,
   };
   let (Some(t), Some(mut offs)) = (t, offs) else {
-    crate::emit_message(&format!(
-      "CellularAutomaton::offg4: Since four arguments are used, the third argument {} must be a non-negative machine integer, and the fourth argument {} must be an integer or {{offt, offx1, offx2, ... offxk}}, where offt is present and k does not exceed {}, the number of spatial dimensions. Note that the four-argument form of CellularAutomaton is being discontinued.",
-      expr_to_string(&args[2]),
-      expr_to_string(&args[3]),
-      space_dims
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CellularAutomaton::offg4: Since four arguments are used, the third argument ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[2]),
+crate::syntax::MessagePiece::Text(" must be a non-negative machine integer, and the fourth argument ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[3]),
+crate::syntax::MessagePiece::Text(format!(" must be an integer or {{offt, offx1, offx2, ... offxk}}, where offt is present and k does not exceed {space_dims}, the number of spatial dimensions. Note that the four-argument form of CellularAutomaton is being discontinued.")),
+]));
     return unevaluated();
   };
   match resolve_legacy_tspec(&offs[0], t) {

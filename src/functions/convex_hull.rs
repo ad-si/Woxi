@@ -22,15 +22,26 @@ use crate::functions::math_ast::try_eval_to_f64;
 /// so a renderer can style the mesh's faces/edges.
 ///
 /// Higher dimensions are left unevaluated.
+/// `ConvexHullMesh::pts` for what is no nonempty list of points.
+fn points_message(args: &[Expr]) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ConvexHullMesh::pts: ",
+    &args[0],
+    " should be a nonempty list of points.",
+  ));
+  unevaluated("ConvexHullMesh", args)
+}
+
 pub fn convex_hull_mesh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated("ConvexHullMesh", args));
   }
+  // The points are a nonempty list of coordinate lists.
   let Expr::List(pts) = &args[0] else {
-    return Ok(unevaluated("ConvexHullMesh", args));
+    return Ok(points_message(args));
   };
-  if pts.is_empty() {
-    return Ok(unevaluated("ConvexHullMesh", args));
+  if pts.is_empty() || !pts.iter().all(|p| matches!(p, Expr::List(_))) {
+    return Ok(points_message(args));
   }
   let opts = &args[1..];
   if !opts.iter().all(|o| matches!(o, Expr::Rule { .. })) {

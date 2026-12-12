@@ -1494,7 +1494,18 @@ fn graph_render(
       // Parallel edges fan out by a fraction of their length: under
       // `MultiedgeStyle -> d` each curve bulges out by about `d` times the
       // length from its neighbor, so the control points sit `2 d` apart.
-      let spacing = multiedge_spread.map_or(clen * 0.15, |d| 2.0 * d * clen);
+      // Without an explicit spread, a large bundle of parallel edges (a
+      // multigraph from an integer adjacency matrix) is squeezed so its
+      // outermost curves stay within a lens around the straight edge
+      // instead of fanning out without bound.
+      let spacing = multiedge_spread.map_or_else(
+        || {
+          let max_outer = clen * 0.3;
+          let outer = (total as f64 - 1.0) / 2.0;
+          (clen * 0.15).min(max_outer / outer.max(1.0))
+        },
+        |d| 2.0 * d * clen,
+      );
       // A `LinearEmbedding` edge always arcs, with a height proportional to
       // how far apart its endpoints are (so a long-range pairing nests
       // visibly outside the shorter arcs it encloses) rather than the small
@@ -7345,11 +7356,20 @@ pub fn find_hamiltonian_cycle_ast(
     [_, Expr::Identifier(all)] if all == "All" => usize::MAX,
     [_, Expr::Identifier(inf)] if inf == "Infinity" => usize::MAX,
     [_, other] => {
-      crate::emit_message(&format!(
-        "FindHamiltonianCycle::inv: The argument {} in {} is not a valid parameter.",
-        expr_to_string(other),
-        expr_to_string(&call("FindHamiltonianCycle", args.to_vec()))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "FindHamiltonianCycle::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call(
+          "FindHamiltonianCycle",
+          args.to_vec(),
+        )),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid parameter.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
     _ => return unevaluated(),
@@ -7930,18 +7950,23 @@ pub fn find_postman_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// do not count; in a directed graph the default counts in-neighbors plus
 /// out-neighbors.
 pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let call_text =
-    || crate::syntax::expr_to_output(&unevaluated("GraphHub", args));
+  let call_expr = unevaluated("GraphHub", args);
   let unevaluated = || Ok(unevaluated("GraphHub", args));
   let mode = match args.get(1) {
     None => "All",
     Some(Expr::String(s)) if s == "In" || s == "Out" => s.as_str(),
     Some(other) => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "GraphHub::inv: The argument ",
-        other,
-        &format!(" in {} is not a valid parameter.", call_text()),
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "GraphHub::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid parameter.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
   };
@@ -7954,10 +7979,14 @@ pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((vertices, raw_edges)) =
     fc_parse_input(&args[0]).filter(|_| graph_given)
   else {
-    crate::emit_message(&format!(
-      "GraphHub::graph: A graph object is expected at position 1 in {}.",
-      call_text()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "GraphHub::graph: A graph object is expected at position 1 in "
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&call_expr),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return unevaluated();
   };
   let mut rank: HashMap<String, usize> = HashMap::new();
@@ -8425,14 +8454,15 @@ pub fn find_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       &args[2]
     };
-    crate::emit_message(&format!(
-      "FindPath::inv: The argument {} in {} is not a valid vertex.",
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated("FindPath", args),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "FindPath::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("FindPath", args)),
+      crate::syntax::MessagePiece::Text(" is not a valid vertex.".to_string()),
+    ]));
     return inert();
   };
   let as_count = |e: &Expr| match e {
@@ -9903,7 +9933,8 @@ fn weighted_adjacency_graph_core(
 }
 
 /// AdjacencyGraph[matrix, opts...] / AdjacencyGraph[vertices, matrix, opts...]
-/// — graph from a 0/1 adjacency matrix. Symmetric matrices give undirected
+/// — graph from an adjacency matrix, where a positive integer entry `k`
+/// gives `k` parallel edges. Symmetric matrices give undirected
 /// edges (upper triangle, row-major); anything else gives directed edges in
 /// row-major order. Trailing `option -> value` rules are carried over to
 /// the resulting `Graph`.
@@ -9980,10 +10011,17 @@ pub fn adjacency_matrix_to_graph(
         continue;
       }
       if is_edge(&rows[i][j]) {
-        edges.push(call(
+        // A positive integer entry `k` joins the two vertices by `k`
+        // parallel edges, making the graph a multigraph.
+        let multiplicity = match &rows[i][j] {
+          Expr::Integer(k) if *k > 1 => usize::try_from(*k).unwrap_or(1),
+          _ => 1,
+        };
+        let edge = call(
           edge_head(!symmetric),
           vec![verts[i].clone(), verts[j].clone()],
-        ));
+        );
+        edges.extend(std::iter::repeat_n(edge, multiplicity));
       }
     }
   }
@@ -11360,11 +11398,17 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let invalid = || {
-    crate::emit_message(&format!(
-      "KirchhoffGraph::inv: The argument {} in {} is not a valid Kirchhoff matrix.",
-      expr_to_output(matrix_expr),
-      expr_to_string(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "KirchhoffGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(matrix_expr),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid Kirchhoff matrix.".to_string(),
+      ),
+    ]));
     Ok(unevaluated())
   };
   let Expr::List(rows) = matrix_expr else {
@@ -11457,11 +11501,17 @@ pub fn incidence_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let invalid = || {
-    crate::emit_message(&format!(
-      "IncidenceGraph::inv: The argument {} in {} is not a valid incidence matrix.",
-      expr_to_output(matrix_expr),
-      expr_to_string(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "IncidenceGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(matrix_expr),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid incidence matrix.".to_string(),
+      ),
+    ]));
     Ok(unevaluated())
   };
   let Expr::List(rows) = matrix_expr else {
@@ -13139,16 +13189,13 @@ pub fn graph_accessor_ast(
     }
   }
   let inv = |what: &str, arg: &Expr| {
-    crate::emit_message(&format!(
-      "{}::inv: The argument {} in {} is not a valid {}.",
-      name,
-      crate::syntax::format_expr(arg, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      ),
-      what
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::inv: The argument ")),
+      crate::syntax::MessagePiece::Expr(arg),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(format!(" is not a valid {what}.")),
+    ]));
   };
   // Neighbors of one vertex, in vertex-list order, deduplicated
   let neighbors = |v: usize| -> Vec<usize> {
@@ -14112,9 +14159,14 @@ pub fn graph_annotation_keys_ast(
     other => (other, None),
   };
   let Some((vertices, edges, options)) = graph_parts(graph) else {
+    // Of a list `{obj, item}` the object is the one reported.
+    let object = match &args[0] {
+      Expr::List(parts) if !parts.is_empty() => &parts[0],
+      other => other,
+    };
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "AnnotationKeys::pvobj: ",
-      &args[0],
+      object,
       " is not an object with annotations.",
     ));
     return Ok(original());

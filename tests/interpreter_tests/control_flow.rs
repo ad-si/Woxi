@@ -2540,10 +2540,13 @@ mod goto_label {
   }
 
   #[test]
-  fn goto_no_label_returns_null() {
+  fn goto_no_label_ends_the_evaluation() {
     clear_state();
-    // Goto with no matching label returns Null (with stderr message)
-    assert_eq!(interpret("Goto[x]").unwrap(), "\0");
+    // Like an uncaught Throw, a Goto without its Label ends the whole
+    // evaluation with Goto::nolabel and no result (wolframscript-verified).
+    let r = interpret_with_stdout("Goto[x]; 5").unwrap();
+    assert_eq!(r.result, "");
+    assert_eq!(r.warnings, vec!["Goto::nolabel: Label x not found."]);
   }
 
   #[test]

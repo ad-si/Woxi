@@ -968,12 +968,13 @@ pub fn try_threaded_op(
           .iter()
           .position(|a| as_threaded(a).is_some())
           .map_or(0, |i| i + 1);
-        crate::emit_message(&format!(
-          "Threaded::thrdts: The level specified for threading the argument \
-           at position {} in {} is too shallow.",
-          pos,
-          expr_to_string(&folded)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Threaded::thrdts: The level specified for threading the argument at position {pos} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&folded),
+          crate::syntax::MessagePiece::Text(" is too shallow.".to_string()),
+        ]));
         return Some(Ok(folded));
       }
       Err(e) => return Some(Err(e)),
@@ -4360,6 +4361,38 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     _ => {}
   }
+  // An arbitrary-precision coefficient (`2.`30*x`, `0``0.5*x`) is a
+  // coefficient like any other number: the terms order by what it
+  // multiplies first (`2.`30*x + x^2`).
+  let strip_bigfloat = |e: &Expr| -> Option<Expr> {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() >= 2
+          && matches!(args[0], Expr::BigFloat(..)) =>
+      {
+        Some(if args.len() == 2 {
+          args[1].clone()
+        } else {
+          Expr::FunctionCall {
+            name: "Times".to_string(),
+            args: args[1..].to_vec().into(),
+          }
+        })
+      }
+      _ => None,
+    }
+  };
+  let (stripped_a, stripped_b) = (strip_bigfloat(a), strip_bigfloat(b));
+  if stripped_a.is_some() || stripped_b.is_some() {
+    let order = compare_plus_terms(
+      stripped_a.as_ref().unwrap_or(a),
+      stripped_b.as_ref().unwrap_or(b),
+    );
+    if order != std::cmp::Ordering::Equal {
+      return order;
+    }
+  }
   // A product containing a function-valued sum compares through that
   // compound factor, just as Sort does. Looking only for bare call
   // factors misses expressions such as x*(Sin[x] + Sec[x]^2).
@@ -7400,6 +7433,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // head name. Return the implied head when `e` is a pattern-like atom.
   fn pattern_compound_head(e: &Expr) -> Option<&'static str> {
     match e {
+      // An anonymous pattern is the bare blank (`_` is `Blank[]`).
+      Expr::Pattern {
+        name, blank_type, ..
+      } if name.is_empty() => Some(match blank_type {
+        2 => "BlankSequence",
+        3 => "BlankNullSequence",
+        _ => "Blank",
+      }),
       Expr::Pattern { .. } => Some("Pattern"),
       Expr::PatternOptional { .. } => Some("Optional"),
       Expr::PatternTest { .. } => Some("PatternTest"),
@@ -7440,15 +7481,17 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       _ => None,
     }
   };
+  // Heads compare as Wolfram orders symbol names (`f` < `Pattern`).
+  let head_cmp = call_head_cmp;
   match (pattern_compound_head(a), pattern_compound_head(b)) {
     (Some(ha), None) => {
       if let Some(hb) = cross_head(b) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: nb, .. } = b {
-        let cmp = ha.cmp(nb.as_str());
+        let cmp = head_cmp(ha, nb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -7456,12 +7499,12 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (None, Some(hb)) => {
       if let Some(ha) = cross_head(a) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: na, .. } = a {
-        let cmp = na.as_str().cmp(hb);
+        let cmp = head_cmp(na, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -8597,6 +8640,7 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       Expr::Slot(_)
       | Expr::SlotSequence(_)
       | Expr::Part { .. }
+      | Expr::Pattern { .. }
       | Expr::Rule { .. }
       | Expr::RuleDelayed { .. }
       | Expr::Comparison { .. } => true,
@@ -9629,6 +9673,12 @@ fn is_numeric_like(expr: &Expr) -> bool {
   }
 }
 
+thread_local! {
+  /// Set while a radical merged with a numeric sum is being built.
+  static SUM_RADICAL_MERGE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
 /// x → (x, 1), x^n → (x, n), Sqrt[x] → (x, 1/2)
 /// Power[Sqrt[x], n] → (x, n/2), Power[x^a, b] → (x, a*b)
 fn extract_base_exponent(expr: &Expr) -> (Expr, Expr) {
@@ -10644,7 +10694,17 @@ fn combine_like_bases_depth(
     }
     // Only combine bases that are numeric-like (integers, constants, or products thereof)
     // This avoids combining purely symbolic expressions like Sqrt[x]*Sqrt[y]
+    // A positive numeric sum (`1 + Sqrt[5]`) joins a radical too:
+    // Sqrt[2] Sqrt[1 + Sqrt[5]] is Sqrt[2 (1 + Sqrt[5])].
+    // (Not while such a merge is being built: its radical may split again.)
+    fn positive_numeric_sum(e: &Expr) -> bool {
+      !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
+        && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+        && crate::functions::predicate_ast::is_numeric_q(e)
+        && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
+    }
     let is_combinable_base = is_numeric_like(&base_i)
+      || positive_numeric_sum(&base_i)
       || (is_negative_exp && numeric_like_with_idents(&base_i));
     let is_rational_exp = matches!(
       exp_i.as_ref(),
@@ -10724,12 +10784,14 @@ fn combine_like_bases_depth(
       usize::from(negative_number_magnitude(&base_i).is_some());
     let exp_i = exp_i.into_owned();
     let mut bases_to_multiply = vec![base_i.into_owned()];
+    let mut merged_js: Vec<usize> = Vec::new();
     for j in (i + 1)..result.len() {
       if used[j] {
         continue;
       }
       let (base_j, exp_j) = extract_base_exponent(&result[j]);
       let combinable_j = is_numeric_like(&base_j)
+        || positive_numeric_sum(&base_j)
         || (is_negative_exp && numeric_like_with_idents(&base_j));
       if combinable_j && expr_to_string(&exp_j) == exp_key {
         if negative_number_magnitude(&base_j).is_some() {
@@ -10740,6 +10802,7 @@ fn combine_like_bases_depth(
         }
         bases_to_multiply.push(base_j);
         used[j] = true;
+        merged_js.push(j);
       }
     }
     if bases_to_multiply.len() == 1 {
@@ -10866,6 +10929,31 @@ fn combine_like_bases_depth(
       match (extracted, merged_negative) {
         (Some(e), _) => combined.push(e),
         (None, Some(e)) => combined.push(e),
+        (None, None)
+          if bases_to_multiply.iter().any(
+            |b| matches!(b, Expr::FunctionCall { name, .. } if name == "Plus"),
+          ) =>
+        {
+          // A merged sum stands only as one radical of the product; when
+          // the power splits it again, the factors stay as they were.
+          SUM_RADICAL_MERGE.with(|m| m.set(true));
+          let merged = power_two(&product, &exp_i);
+          SUM_RADICAL_MERGE.with(|m| m.set(false));
+          let merged = merged?;
+          let (merged_base, merged_exp) = extract_base_exponent_ref(&merged);
+          if crate::evaluator::pattern_matching::expr_equal(
+            &merged_base,
+            &product,
+          ) && crate::evaluator::pattern_matching::expr_equal(
+            &merged_exp,
+            &exp_i,
+          ) {
+            combined.push(merged);
+          } else {
+            combined.push(result[i].clone());
+            combined.extend(merged_js.iter().map(|&j| result[j].clone()));
+          }
+        }
         (None, None) => combined.push(power_two(&product, &exp_i)?),
       }
     }
@@ -15694,8 +15782,32 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // No reciprocal of an arbitrary-precision zero either: the zero rules
   // below, before the arbitrary-precision power (which has no value to
   // give).
+  // A positive power of a zero of accuracy a is a zero of accuracy a·n
+  // (`0``1^2` is `0``2.`), a machine exponent gives the machine zero, and
+  // the zeroth power is indeterminate.
+  if let Expr::BigFloat(_, accuracy) = base
+    && is_big_zero(base)
+  {
+    if matches!(exp, Expr::Real(_)) {
+      if expr_to_num(exp).is_some_and(|e| e > 0.0) {
+        return Ok(Expr::Real(0.0));
+      }
+    } else if let Some(n) = expr_to_num(exp)
+      && matches!(exp, Expr::Integer(_))
+        | matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      if n > 0.0 {
+        return Ok(Expr::BigFloat("0".to_string(), accuracy * n));
+      }
+      if n == 0.0 {
+        emit_power_indet("Power", "0.", "0");
+        return Ok(id_expr("Indeterminate"));
+      }
+    }
+  }
   if is_big_zero(base) && expr_to_num(exp).is_some_and(|e| e < 0.0) {
-    let base_str = expr_to_string(base);
+    // (A zero of any accuracy is typeset `0.` in the message.)
+    let base_str = "0.".to_string();
     if expr_to_num(exp) == Some(-1.0) {
       crate::emit_message(&format_infy_fraction_2d(
         "Power::infy: Infinite expression ",
@@ -19153,10 +19265,14 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
       _ => continue,
     };
     let Some((m, k)) = *part else { continue };
-    if m == 0.0 || !m.is_finite() {
+    // A zero of accuracy a errs by 10^-a.
+    let term = if m == 0.0 && is_big_zero(arg) {
+      -prec - scale as f64
+    } else if m == 0.0 || !m.is_finite() {
       continue;
-    }
-    let term = m.abs().log10() + (k - scale) as f64 - prec;
+    } else {
+      m.abs().log10() + (k - scale) as f64 - prec
+    };
     let (hi, lo) = (log_error.max(term), log_error.min(term));
     log_error = hi + (1.0 + 10f64.powf(lo - hi)).log10();
   }
@@ -19180,7 +19296,8 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
     crate::clamp_to_precision_bounds(if !log_v.is_finite() || !has_error {
       min_prec()
     } else {
-      (log_v - log_error).max(1.0)
+      // (A sum below its error is a zero, decided before this.)
+      (log_v - log_error).max(f64::MIN_POSITIVE)
     })
   };
   let log_abs = |v: f64| v.abs().log10();
@@ -19579,6 +19696,27 @@ fn bigfloat_negative_base_power(
 /// `1/p_result = sum 1/p_i`.
 fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use astro_float::{BigFloat, RoundingMode};
+
+  // A zero of accuracy a times anything is a zero: its error 10^-a scales
+  // with the other factors (`0``1 * 3.`20` is `0``0.52…`), and two zeros
+  // multiply their errors (`0``1 * 0``2` is `0``3.`).
+  if args.iter().any(is_big_zero) {
+    let mut accuracy = 0.0;
+    for arg in args {
+      match arg {
+        Expr::BigFloat(_, a) if is_big_zero(arg) => accuracy += a,
+        other => match crate::functions::math_ast::try_eval_to_f64(other) {
+          Some(v) if v != 0.0 && v.is_finite() => accuracy -= v.abs().log10(),
+          _ => {
+            return Err(InterpreterError::EvaluationError(
+              "bigfloat_times: no magnitude for a factor of a zero".into(),
+            ));
+          }
+        },
+      }
+    }
+    return Ok(Expr::BigFloat("0".to_string(), accuracy));
+  }
 
   // Combine per-factor relative errors. Each finite-precision factor
   // contributes `10^(-p)` to the result's total relative error; the

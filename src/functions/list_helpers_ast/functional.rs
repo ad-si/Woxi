@@ -1284,6 +1284,11 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
     Expr::Slot(n) | Expr::SlotSequence(n) => {
       Some(vec![Expr::Integer(*n as i128)])
     }
+    // `x_h` is `Pattern[x, Blank[h]]`.
+    Expr::Pattern { .. } => {
+      crate::functions::list_helpers_ast::expr_to_head_args(expr)
+        .map(|(_, args)| args)
+    }
     // Atomic expressions have no children
     _ => None,
   }
@@ -2076,12 +2081,15 @@ pub fn inner_ast(
   };
   let (h1, h2) = (head(list1), head(list2));
   if crate::syntax::expr_to_string(&h1) != crate::syntax::expr_to_string(&h2) {
-    crate::emit_message(&format!(
-      "Inner::heads: Heads {} and {} at positions 3 and 2 are expected to \
-       be the same.",
-      crate::syntax::expr_to_string(&h2),
-      crate::syntax::expr_to_string(&h1)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Inner::heads: Heads ".to_string()),
+      crate::syntax::MessagePiece::Expr(&h2),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(&h1),
+      crate::syntax::MessagePiece::Text(
+        " at positions 3 and 2 are expected to be the same.".to_string(),
+      ),
+    ]));
     return Ok(call(
       "Inner",
       vec![f.clone(), list1.clone(), list2.clone(), g.clone()],

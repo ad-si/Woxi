@@ -477,18 +477,32 @@ pub fn get_builtin_attributes(name: &str) -> Attributes {
   attrs
 }
 
-/// The attributes wolframscript gives every `System`` symbol in a fresh
-/// kernel, read from `builtin_attributes.txt`.
+/// The attributes wolframscript gives every `System`` symbol, read from
+/// `builtin_attributes.txt`: those of a fresh kernel, and for a symbol that
+/// is only an autoload stub there (`{Protected, ReadProtected}`) also the
+/// evaluation attributes its loaded definition brings, which already apply
+/// to its first call (`NumberExpand` threads, `Plot` holds).
 static WOLFRAM_ATTRIBUTES: LazyLock<rustc_hash::FxHashMap<&'static str, u32>> =
   LazyLock::new(|| {
+    let parse = |attrs: &str| {
+      attrs
+        .split_whitespace()
+        .fold(0, |m, a| m | Attributes::mask(a))
+    };
+    let stub = Attributes::Protected | Attributes::ReadProtected;
     include_str!("builtin_attributes.txt")
       .lines()
       .filter(|l| !l.starts_with('#'))
       .filter_map(|l| {
-        let (name, attrs) = l.split_once('\t')?;
-        let mask = attrs
-          .split_whitespace()
-          .fold(0, |m, a| m | Attributes::mask(a));
+        let mut columns = l.split('\t');
+        let name = columns.next()?;
+        let fresh = parse(columns.next()?);
+        let loaded = columns.next().map_or(fresh, parse);
+        let mask = if fresh == stub {
+          fresh | (loaded & (WOLFRAM_EVALUATION_ATTRIBUTES | N_HOLD_ATTRIBUTES))
+        } else {
+          fresh
+        };
         Some((name, mask))
       })
       .collect()
@@ -798,7 +812,9 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
     | "FindArgMin" | "FindArgMax"
     // MaxMemoryUsed[expr] measures the evaluation of its held argument.
-    | "MaxMemoryUsed" => A::HoldAll | A::Protected,
+    | "MaxMemoryUsed"
+    // Play samples its held expression over the held range.
+    | "Play" => A::HoldAll | A::Protected,
 
     // HoldAllComplete
     // Assert is the odd one out: wolframscript reports HoldAllComplete and
@@ -898,7 +914,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // are evaluated like any other option list.
     | "BlockRandom"
     | "Catch" | "Pattern" | "SetAttributes"
-    | "ApplyTo" => A::HoldFirst | A::Protected,
+    | "ApplyTo" | "KnownUnitQ" => A::HoldFirst | A::Protected,
 
     "Set" | "UpSet"
     | "RepeatedTiming" => A::HoldFirst | A::Protected | A::SequenceHold,
@@ -1046,8 +1062,8 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     | "Piecewise" | "ValueQ"
     // ControlActive evaluates only the form it shows.
     | "ControlActive"
-    // ForAll and Exists have HoldAll in wolframscript, fixing breaks tests.
-    // | "ForAll" | "Exists"
+    // ForAll and Exists evaluate their bodies with the variables blocked.
+    | "ForAll" | "Exists"
     | "ContinuedFractionK" | "GraphPropertyDistribution"
     // Plot3D and Confirm* don't have HoldAll in wolframscript
     | "Plot3D"

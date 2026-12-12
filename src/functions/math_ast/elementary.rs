@@ -3874,11 +3874,15 @@ pub fn chop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ if is_infinity(&args[1]) => f64::INFINITY,
       // Anything but a non-negative number (or Infinity) is no tolerance.
       _ => {
-        crate::emit_message(&format!(
-          "Chop::tolnn: Tolerance specification {} must be a non-negative \
-           number.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Chop::tolnn: Tolerance specification ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            " must be a non-negative number.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("Chop", args));
       }
     }

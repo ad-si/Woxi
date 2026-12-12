@@ -7,7 +7,11 @@
 //!   slice surfaces `surf`.
 //! - `SliceContourPlot3D[f, surf, …]` — `f`'s contour bands on them.
 //!
-//! All three return symbolic `Graphics3D` (so `Part`, `Cases` and `Show`
+//! `ListDensityPlot3D`, `ListSliceDensityPlot3D` and `ListSliceContourPlot3D`
+//! draw a 3D array of samples the same ways, interpolating it linearly
+//! between its grid points.
+//!
+//! All of them return symbolic `Graphics3D` (so `Part`, `Cases` and `Show`
 //! see the primitives), which the ordinary `Graphics3D` renderer draws.
 
 use std::collections::HashMap;
@@ -59,6 +63,110 @@ struct Volume {
   vars: [String; 3],
   lo: [f64; 3],
   hi: [f64; 3],
+  /// The `RegionFunction` (called with `x, y, z, f`) that the plotted
+  /// values must satisfy.
+  region: Option<Expr>,
+}
+
+/// A 3D array of samples spanning a `Volume`: `values[(k * ny + j) * nx +
+/// i]` is `array[[k + 1, j + 1, i + 1]]`, at the `i`-th x, `j`-th y and
+/// `k`-th z grid coordinate (the layout of Wolfram's list plots and of
+/// `Raster3D`). Entries that are not numbers are `NaN`.
+struct Grid {
+  /// The number of samples along x, y and z.
+  dims: [usize; 3],
+  values: Vec<f64>,
+}
+
+impl Grid {
+  /// A rectangular array of depth 3 with at least two samples along each
+  /// axis, or `None`.
+  fn parse(data: &Expr) -> Option<Grid> {
+    let Expr::List(planes) = data else {
+      return None;
+    };
+    let mut values = Vec::new();
+    let mut dims = [0usize, 0, planes.len()];
+    for (k, plane) in planes.iter().enumerate() {
+      let Expr::List(rows) = plane else {
+        return None;
+      };
+      for (j, row) in rows.iter().enumerate() {
+        let Expr::List(items) = row else {
+          return None;
+        };
+        if k == 0 && j == 0 {
+          dims[0] = items.len();
+        } else if items.len() != dims[0] {
+          return None;
+        }
+        values.extend(
+          items
+            .iter()
+            .map(|v| try_eval_to_f64(v).filter(|v| v.is_finite()))
+            .map(|v| v.unwrap_or(f64::NAN)),
+        );
+      }
+      if k == 0 {
+        dims[1] = rows.len();
+      } else if rows.len() != dims[1] {
+        return None;
+      }
+    }
+    dims
+      .iter()
+      .all(|&n| n >= 2)
+      .then_some(Grid { dims, values })
+  }
+
+  fn at(&self, i: usize, j: usize, k: usize) -> f64 {
+    self.values[(k * self.dims[1] + j) * self.dims[0] + i]
+  }
+
+  /// The trilinear interpolation of the samples at the point `p` of `vol`,
+  /// when the samples around it are all numbers.
+  fn interpolate(&self, vol: &Volume, p: [f64; 3]) -> Option<f64> {
+    let mut base = [0usize; 3];
+    let mut frac = [0.0; 3];
+    for d in 0..3 {
+      let last = (self.dims[d] - 1) as f64;
+      let u =
+        ((p[d] - vol.lo[d]) / (vol.hi[d] - vol.lo[d]) * last).clamp(0.0, last);
+      let b = (u.floor() as usize).min(self.dims[d] - 2);
+      base[d] = b;
+      frac[d] = u - b as f64;
+    }
+    let mut value = 0.0;
+    for corner in 0..8 {
+      let offset = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
+      let weight: f64 = (0..3)
+        .map(|d| {
+          if offset[d] == 1 {
+            frac[d]
+          } else {
+            1.0 - frac[d]
+          }
+        })
+        .product();
+      if weight == 0.0 {
+        continue;
+      }
+      value += weight
+        * self.at(
+          base[0] + offset[0],
+          base[1] + offset[1],
+          base[2] + offset[2],
+        );
+    }
+    value.is_finite().then_some(value)
+  }
+}
+
+/// What a volume plot draws: a function of the box's variables, or a 3D
+/// array of samples spanning the box.
+enum Source<'a> {
+  Function(&'a Expr),
+  Data(&'a Grid),
 }
 
 impl Volume {
@@ -77,15 +185,65 @@ impl Volume {
       lo[k] = a;
       hi[k] = b;
     }
-    Ok(Volume { vars, lo, hi })
+    Ok(Volume {
+      vars,
+      lo,
+      hi,
+      region: None,
+    })
+  }
+
+  /// The box of a list plot: `DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}`,
+  /// or the samples' positions `1 … n` along each axis.
+  fn of_data(grid: &Grid, data_range: Option<[(f64, f64); 3]>) -> Volume {
+    let mut lo = [1.0; 3];
+    let mut hi = grid.dims.map(|n| n as f64);
+    if let Some(ranges) = data_range {
+      for d in 0..3 {
+        (lo[d], hi[d]) = ranges[d];
+      }
+    }
+    Volume {
+      vars: ["x", "y", "z"].map(String::from),
+      lo,
+      hi,
+      region: None,
+    }
   }
 
   fn var_names(&self) -> [&str; 3] {
     [&self.vars[0], &self.vars[1], &self.vars[2]]
   }
 
+  /// What `source` plots at the point `p`: a finite number that the
+  /// `RegionFunction` (if any) accepts there.
+  fn value(&self, source: &Source, p: [f64; 3]) -> Option<f64> {
+    let v = match source {
+      Source::Function(body) => self.eval(body, p)?,
+      Source::Data(grid) => grid.interpolate(self, p)?,
+    };
+    self.admits(p, v).then_some(v)
+  }
+
+  /// Whether the `RegionFunction` (if any) accepts the value `v` at `p`.
+  fn admits(&self, p: [f64; 3], v: f64) -> bool {
+    let Some(region) = &self.region else {
+      return true;
+    };
+    let test = Expr::CurriedCall {
+      func: Box::new(region.clone()),
+      args: vec![
+        Expr::Real(p[0]),
+        Expr::Real(p[1]),
+        Expr::Real(p[2]),
+        Expr::Real(v),
+      ],
+    };
+    matches!(evaluate_expr_to_expr(&test), Ok(Expr::Identifier(ref s)) if s == "True")
+  }
+
   /// `body` at the point `p`, when it is a finite number.
-  fn value(&self, body: &Expr, p: [f64; 3]) -> Option<f64> {
+  fn eval(&self, body: &Expr, p: [f64; 3]) -> Option<f64> {
     evaluate_scalar_3d(
       body,
       &self.vars[0],
@@ -190,6 +348,8 @@ struct PlotOptions {
   opacity_scaling: bool,
   contours: ContourSpec,
   legend: bool,
+  /// The `RegionFunction`, unless it is `None` or `True &`.
+  region: Option<Expr>,
   graphics: Vec<Expr>,
 }
 
@@ -203,6 +363,7 @@ impl PlotOptions {
       opacity_scaling: true,
       contours: ContourSpec::Automatic,
       legend: false,
+      region: None,
       graphics: Vec::new(),
     };
     let mut color_function = None;
@@ -280,13 +441,26 @@ impl PlotOptions {
         "PlotLegends" => {
           opts.legend = !matches!(value, Expr::Identifier(v) if v == "None");
         }
+        "RegionFunction" => {
+          let function =
+            evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+          let everywhere = match &function {
+            Expr::Identifier(name) => name == "None",
+            Expr::Function { body } => {
+              matches!(body.as_ref(), Expr::Identifier(t) if t == "True")
+            }
+            _ => false,
+          };
+          opts.region = (!everywhere).then_some(function);
+        }
         // Sampling and styling controls with no counterpart in the
         // Graphics3D the plot returns.
         "PerformanceGoal" | "MaxRecursion" | "BoundaryStyle"
         | "ContourStyle" | "ContourShading" | "Mesh" | "MeshStyle"
-        | "MeshFunctions" | "RegionFunction" | "EvaluationMonitor"
-        | "Exclusions" | "ExclusionsStyle" | "ClippingStyle" | "PlotTheme"
-        | "WorkingPrecision" | "Method" | "PlotRange" => {}
+        | "MeshFunctions" | "EvaluationMonitor" | "Exclusions"
+        | "ExclusionsStyle" | "ClippingStyle" | "PlotTheme"
+        | "WorkingPrecision" | "Method" | "PlotRange" | "DataRange"
+        | "InterpolationOrder" => {}
         _ => opts.graphics.push(opt.clone()),
       }
     }
@@ -349,7 +523,7 @@ struct Facet {
 /// The axis-aligned plane `axis == c`, as a grid of `n × n` samples.
 fn plane_facets(
   vol: &Volume,
-  body: &Expr,
+  source: &Source,
   axis: usize,
   c: f64,
   n: usize,
@@ -371,7 +545,7 @@ fn plane_facets(
     p
   };
   let values: Vec<Vec<Option<f64>>> = (0..n)
-    .map(|i| (0..n).map(|j| vol.value(body, point(i, j))).collect())
+    .map(|i| (0..n).map(|j| vol.value(source, point(i, j))).collect())
     .collect();
   for i in 0..n - 1 {
     for j in 0..n - 1 {
@@ -392,7 +566,7 @@ fn plane_facets(
 /// tetrahedra over an `n × n × n` grid.
 fn implicit_facets(
   vol: &Volume,
-  body: &Expr,
+  source: &Source,
   g: &Expr,
   n: usize,
   out: &mut Vec<Facet>,
@@ -410,11 +584,11 @@ fn implicit_facets(
   let field: Vec<f64> = (0..n * n * n)
     .map(|idx| {
       let (i, j, k) = (idx / (n * n), (idx / n) % n, idx % n);
-      vol.value(g, at(i, j, k)).unwrap_or(f64::NAN)
+      vol.eval(g, at(i, j, k)).unwrap_or(f64::NAN)
     })
     .collect();
   let f_at = |i: usize, j: usize, k: usize| field[(i * n + j) * n + k];
-  let surface_field = |p: Point3D| vol.value(g, [p.x, p.y, p.z]);
+  let surface_field = |p: Point3D| vol.eval(g, [p.x, p.y, p.z]);
   let crossings = EdgeCrossings::new(&surface_field);
   let mut triangles: Vec<[Point3D; 3]> = Vec::new();
   for i in 0..n - 1 {
@@ -456,7 +630,7 @@ fn implicit_facets(
       .map(|p| {
         *cache
           .entry(p.map(f64::to_bits))
-          .or_insert_with(|| vol.value(body, *p))
+          .or_insert_with(|| vol.value(source, *p))
       })
       .collect();
     if let Some(values) = values {
@@ -503,7 +677,7 @@ fn stacked_axis(name: &str) -> Option<usize> {
 /// for a specification this module does not know.
 fn slice_facets(
   vol: &Volume,
-  body: &Expr,
+  source: &Source,
   spec: &Expr,
   n: usize,
   out: &mut Vec<Facet>,
@@ -512,21 +686,21 @@ fn slice_facets(
   match spec {
     Expr::String(s) if s == "CenterPlanes" => {
       for k in 0..3 {
-        plane_facets(vol, body, k, mid(k), n, out);
+        plane_facets(vol, source, k, mid(k), n, out);
       }
       true
     }
     // The three faces furthest from the default viewpoint.
     Expr::String(s) if s == "BackPlanes" => {
-      plane_facets(vol, body, 0, vol.lo[0], n, out);
-      plane_facets(vol, body, 1, vol.hi[1], n, out);
-      plane_facets(vol, body, 2, vol.lo[2], n, out);
+      plane_facets(vol, source, 0, vol.lo[0], n, out);
+      plane_facets(vol, source, 1, vol.hi[1], n, out);
+      plane_facets(vol, source, 2, vol.lo[2], n, out);
       true
     }
     Expr::String(s) if stacked_axis(s).is_some() => {
       let axis = stacked_axis(s).unwrap();
       for c in stacked_positions(vol, axis, None) {
-        plane_facets(vol, body, axis, c, n, out);
+        plane_facets(vol, source, axis, c, n, out);
       }
       true
     }
@@ -540,13 +714,13 @@ fn slice_facets(
       };
       let axis = stacked_axis(s).unwrap();
       for c in stacked_positions(vol, axis, Some(&items[1])) {
-        plane_facets(vol, body, axis, c, n, out);
+        plane_facets(vol, source, axis, c, n, out);
       }
       true
     }
     Expr::List(items) => items
       .iter()
-      .all(|item| slice_facets(vol, body, item, n, out)),
+      .all(|item| slice_facets(vol, source, item, n, out)),
     Expr::Comparison {
       operands,
       operators,
@@ -560,7 +734,7 @@ fn slice_facets(
       for (a, b) in [(&operands[0], &operands[1]), (&operands[1], &operands[0])]
       {
         if let (Some(axis), Some(c)) = (axis_of(a), try_eval_to_f64(b)) {
-          plane_facets(vol, body, axis, c, n, out);
+          plane_facets(vol, source, axis, c, n, out);
           return true;
         }
       }
@@ -572,7 +746,7 @@ fn slice_facets(
         ],
       );
       reset_scalar_3d_cache();
-      implicit_facets(vol, body, &g, n, out);
+      implicit_facets(vol, source, &g, n, out);
       true
     }
     _ => false,
@@ -635,6 +809,21 @@ impl Vertices {
   }
 }
 
+/// The facets of the slice surfaces `surf` (in the box's variables)
+/// through `source`, or `None` for a specification this module does not
+/// know.
+fn slices(
+  vol: &Volume,
+  source: &Source,
+  surf: &Expr,
+  n: usize,
+) -> Option<Vec<Facet>> {
+  let spec =
+    crate::functions::plot::eval_body_vars_symbolic(surf, &vol.var_names());
+  let mut facets = Vec::new();
+  slice_facets(vol, source, &spec, n, &mut facets).then_some(facets)
+}
+
 /// Parse `head[f, surf, {x, …}, {y, …}, {z, …}, opts…]` into the slice
 /// facets, or `None` when the call is not of that shape.
 fn slice_setup(
@@ -645,19 +834,73 @@ fn slice_setup(
     return Ok(None);
   }
   reset_scalar_3d_cache();
-  let vol = Volume::parse(&args[2..5], head)?;
+  let mut vol = Volume::parse(&args[2..5], head)?;
   let opts = PlotOptions::parse(&args[5..]);
+  vol.region.clone_from(&opts.region);
   let names = vol.var_names();
   let body =
     crate::functions::plot::resolve_indirect_plot_body(&args[0], &names)
       .unwrap_or_else(|| args[0].clone());
-  let spec = crate::functions::plot::eval_body_vars_symbolic(&args[1], &names);
-  let mut facets = Vec::new();
   let n = opts.plot_points.unwrap_or(33);
-  if !slice_facets(&vol, &body, &spec, n, &mut facets) {
-    return Ok(None);
+  Ok(
+    slices(&vol, &Source::Function(&body), &args[1], n)
+      .map(|facets| (vol, opts, facets)),
+  )
+}
+
+fn is_option(e: &Expr) -> bool {
+  matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+}
+
+/// Parse `head[array, opts…]` (with `slices`, `head[array, surf, opts…]`)
+/// into the sample grid, its box and the options, and the slice surfaces
+/// (`"CenterPlanes"` when none are given). `None` when `array` is not a 3D
+/// array of at least two samples along each axis.
+fn list_setup(
+  args: &[Expr],
+  slices: bool,
+) -> Option<(Grid, Volume, PlotOptions, Expr)> {
+  let grid = Grid::parse(args.first()?)?;
+  let mut rest = &args[1..];
+  let mut surf = Expr::String("CenterPlanes".into());
+  if slices && let Some(first) = rest.first().filter(|a| !is_option(a)) {
+    surf = first.clone();
+    rest = &rest[1..];
   }
-  Ok(Some((vol, opts, facets)))
+  if !rest.iter().all(is_option) {
+    return None;
+  }
+  let opts = PlotOptions::parse(rest);
+  let data_range = rest.iter().rev().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "DataRange") => {
+      crate::functions::plot3d::parse_axis_ranges(replacement)
+    }
+    _ => None,
+  });
+  let mut vol = Volume::of_data(&grid, data_range);
+  vol.region.clone_from(&opts.region);
+  Some((grid, vol, opts, surf))
+}
+
+/// Parse `head[array, surf, opts…]` into the slice facets, sampled as
+/// finely as the array along its longest axis unless `PlotPoints` says
+/// otherwise.
+fn list_slice_setup(
+  args: &[Expr],
+) -> Option<(Volume, PlotOptions, Vec<Facet>)> {
+  let (grid, vol, opts, surf) = list_setup(args, true)?;
+  let n = opts
+    .plot_points
+    .unwrap_or_else(|| grid.dims.into_iter().max().unwrap_or(2))
+    .clamp(2, 101);
+  slices(&vol, &Source::Data(&grid), &surf, n).map(|facets| (vol, opts, facets))
 }
 
 /// Wrap a plot in `Legended[…, Placed[BarLegend[{colors, {lo, hi}}], After]]`
@@ -711,14 +954,33 @@ fn graphics3d(content: Vec<Expr>, options: Vec<Expr>) -> Expr {
 pub fn slice_density_plot3d_ast(
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
-  let Some((vol, opts, facets)) = slice_setup("SliceDensityPlot3D", args)?
-  else {
-    return Ok(None);
-  };
-  let (lo, hi) = value_range(&facets).unwrap_or((0.0, 1.0));
+  match slice_setup("SliceDensityPlot3D", args)? {
+    Some((vol, opts, facets)) => slice_density(&vol, &opts, &facets).map(Some),
+    None => Ok(None),
+  }
+}
+
+/// `ListSliceDensityPlot3D[array, surf]`: the array's values, interpolated
+/// linearly, colored on the slice surfaces `surf` (by default the three
+/// center planes).
+pub fn list_slice_density_plot3d_ast(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  match list_slice_setup(args) {
+    Some((vol, opts, facets)) => slice_density(&vol, &opts, &facets).map(Some),
+    None => Ok(None),
+  }
+}
+
+fn slice_density(
+  vol: &Volume,
+  opts: &PlotOptions,
+  facets: &[Facet],
+) -> Result<Expr, InterpreterError> {
+  let (lo, hi) = value_range(facets).unwrap_or((0.0, 1.0));
   let mut vertices = Vertices::default();
   let mut primitives = Vec::with_capacity(facets.len());
-  for facet in &facets {
+  for facet in facets {
     let colors: Vec<Expr> = facet
       .values
       .iter()
@@ -752,10 +1014,10 @@ pub fn slice_density_plot3d_ast(
   }
   let plot = graphics3d(
     vec![vertices.complex(primitives)],
-    opts.graphics_options(&vol, true),
+    opts.graphics_options(vol, true),
   );
   let plot = evaluate_expr_to_expr(&plot)?;
-  Ok(Some(with_legend(plot, &opts, (lo, hi), None)))
+  Ok(with_legend(plot, opts, (lo, hi), None))
 }
 
 /// The part of the convex polygon `poly` (with values) where the value is
@@ -786,11 +1048,30 @@ fn clip(
 pub fn slice_contour_plot3d_ast(
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
-  let Some((vol, opts, facets)) = slice_setup("SliceContourPlot3D", args)?
-  else {
-    return Ok(None);
-  };
-  let (lo, hi) = value_range(&facets).unwrap_or((0.0, 1.0));
+  match slice_setup("SliceContourPlot3D", args)? {
+    Some((vol, opts, facets)) => slice_contour(&vol, &opts, &facets).map(Some),
+    None => Ok(None),
+  }
+}
+
+/// `ListSliceContourPlot3D[array, surf]`: the contour bands of the array's
+/// values, interpolated linearly, on the slice surfaces `surf` (by default
+/// the three center planes).
+pub fn list_slice_contour_plot3d_ast(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  match list_slice_setup(args) {
+    Some((vol, opts, facets)) => slice_contour(&vol, &opts, &facets).map(Some),
+    None => Ok(None),
+  }
+}
+
+fn slice_contour(
+  vol: &Volume,
+  opts: &PlotOptions,
+  facets: &[Facet],
+) -> Result<Expr, InterpreterError> {
+  let (lo, hi) = value_range(facets).unwrap_or((0.0, 1.0));
   let levels = resolve_contour_levels(&opts.contours, lo, hi);
   let mut bounds = vec![lo];
   bounds.extend(levels.iter().copied());
@@ -798,7 +1079,7 @@ pub fn slice_contour_plot3d_ast(
   let band_of =
     |v: f64| bounds[1..bounds.len() - 1].partition_point(|&l| l <= v);
   let mut bands: Vec<Vec<Vec<[f64; 3]>>> = vec![Vec::new(); bounds.len() - 1];
-  for facet in &facets {
+  for facet in facets {
     let first = band_of(facet.values[0]);
     if facet.values.iter().all(|&v| band_of(v) == first) {
       bands[first].push(facet.points.clone());
@@ -852,22 +1133,19 @@ pub fn slice_contour_plot3d_ast(
   }
   let plot = graphics3d(
     vec![vertices.complex(primitives)],
-    opts.graphics_options(&vol, true),
+    opts.graphics_options(vol, true),
   );
   let plot = evaluate_expr_to_expr(&plot)?;
-  Ok(Some(with_legend(
+  Ok(with_legend(
     plot,
-    &opts,
+    opts,
     (lo, hi),
     Some((&levels, band_colors)),
-  )))
+  ))
 }
 
-/// `DensityPlot3D[f, {x, …}, {y, …}, {z, …}]`: the values sampled on an
-/// `n × n × n` grid (51 per side by default), mapped to `[1/2, 1]` and
-/// stored, `z`-layer by `y`-row, in a `Raster3D` spanning the box. Its
-/// `ColorFunction` shows the upper half of that scale through the plot's
-/// color function and leaves the lower half transparent.
+/// The histogram bins (`(start, end, bin count)` runs of 20-ish bins)
+/// that the automatic `OpacityFunction` makes nearly transparent.
 fn automatic_opacity_bands(values: &[f64]) -> Vec<(usize, usize, usize)> {
   let finite: Vec<f64> =
     values.iter().copied().filter(|v| v.is_finite()).collect();
@@ -917,6 +1195,11 @@ fn automatic_opacity_bands(values: &[f64]) -> Vec<(usize, usize, usize)> {
   bands
 }
 
+/// `DensityPlot3D[f, {x, …}, {y, …}, {z, …}]`: the values sampled on an
+/// `n × n × n` grid (51 per side by default), mapped to `[1/2, 1]` and
+/// stored, `z`-layer by `y`-row, in a `Raster3D` spanning the box. Its
+/// `ColorFunction` shows the upper half of that scale through the plot's
+/// color function and leaves the lower half transparent.
 pub fn density_plot3d_ast(
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
@@ -937,28 +1220,70 @@ pub fn density_plot3d_ast(
     return Ok(None);
   }
   reset_scalar_3d_cache();
-  let vol = Volume::parse(&args[1..4], "DensityPlot3D")?;
+  let mut vol = Volume::parse(&args[1..4], "DensityPlot3D")?;
   let opts = PlotOptions::parse(&args[4..]);
+  vol.region.clone_from(&opts.region);
   let names = vol.var_names();
   let body =
     crate::functions::plot::resolve_indirect_plot_body(&args[0], &names)
       .unwrap_or_else(|| args[0].clone());
   let n = opts.plot_points.unwrap_or(51).min(101);
-  let mut values = vec![f64::NAN; n * n * n];
-  for k in 0..n {
-    for j in 0..n {
-      for i in 0..n {
+  let source = Source::Function(&body);
+  let values = sample_volume(&vol, &source, [n; 3]);
+  density(&vol, &opts, [n; 3], &values).map(Some)
+}
+
+/// `ListDensityPlot3D[array]`: the array's values (resampled linearly
+/// when `PlotPoints` asks for another resolution) drawn as `DensityPlot3D`
+/// draws its samples.
+pub fn list_density_plot3d_ast(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some((grid, vol, opts, _)) = list_setup(args, false) else {
+    return Ok(None);
+  };
+  let dims = match opts.plot_points {
+    Some(n) => [n.min(101); 3],
+    None => grid.dims,
+  };
+  let values = if dims == grid.dims && vol.region.is_none() {
+    grid.values.clone()
+  } else {
+    sample_volume(&vol, &Source::Data(&grid), dims)
+  };
+  density(&vol, &opts, dims, &values).map(Some)
+}
+
+/// `source` on the evenly spaced `nx × ny × nz` grid spanning the box,
+/// laid out as a `Grid`'s values (`NaN` where there is no value).
+fn sample_volume(vol: &Volume, source: &Source, dims: [usize; 3]) -> Vec<f64> {
+  let [nx, ny, nz] = dims;
+  let mut values = vec![f64::NAN; nx * ny * nz];
+  for k in 0..nz {
+    for j in 0..ny {
+      for i in 0..nx {
         let p = [
-          vol.sample(0, i, n),
-          vol.sample(1, j, n),
-          vol.sample(2, k, n),
+          vol.sample(0, i, nx),
+          vol.sample(1, j, ny),
+          vol.sample(2, k, nz),
         ];
-        if let Some(v) = vol.value(&body, p) {
-          values[(k * n + j) * n + i] = v;
+        if let Some(v) = vol.value(source, p) {
+          values[(k * ny + j) * nx + i] = v;
         }
       }
     }
   }
+  values
+}
+
+/// The `Raster3D` picture of `values`, sampled on the `dims` grid spanning
+/// the box.
+fn density(
+  vol: &Volume,
+  opts: &PlotOptions,
+  [nx, ny, nz]: [usize; 3],
+  values: &[f64],
+) -> Result<Expr, InterpreterError> {
   let (lo, hi) = values
     .iter()
     .filter(|v| v.is_finite())
@@ -975,14 +1300,14 @@ pub fn density_plot3d_ast(
     }
   };
   let data = Expr::List(
-    (0..n)
+    (0..nz)
       .map(|k| {
         Expr::List(
-          (0..n)
+          (0..ny)
             .map(|j| {
               Expr::List(
-                (0..n)
-                  .map(|i| Expr::Real(mapped(values[(k * n + j) * n + i])))
+                (0..nx)
+                  .map(|i| Expr::Real(mapped(values[(k * ny + j) * nx + i])))
                   .collect(),
               )
             })
@@ -1022,7 +1347,7 @@ pub fn density_plot3d_ast(
   } else {
     // Wolfram makes the most populated histogram bins transparent until
     // they cover at least 80% of the samples; sparse bands form the shell.
-    let bands = automatic_opacity_bands(&values)
+    let bands = automatic_opacity_bands(values)
       .into_iter()
       .map(|(lo, hi, n)| {
         let ratio = |i| {
@@ -1082,14 +1407,14 @@ pub fn density_plot3d_ast(
       rule("ColorFunction", color_function),
     ],
   );
-  let mut graphics_opts = opts.graphics_options(&vol, false);
+  let mut graphics_opts = opts.graphics_options(vol, false);
   graphics_opts.retain(|o| {
     !matches!(o, Expr::Rule { pattern, .. }
       if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Lighting"))
   });
   let plot = graphics3d(vec![raster, Expr::List(vec![].into())], graphics_opts);
   let plot = evaluate_expr_to_expr(&plot)?;
-  Ok(Some(with_legend(plot, &opts, (lo, hi), None)))
+  Ok(with_legend(plot, opts, (lo, hi), None))
 }
 
 #[cfg(test)]

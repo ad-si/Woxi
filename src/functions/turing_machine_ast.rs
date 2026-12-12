@@ -44,11 +44,15 @@ pub fn turing_machine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if !matches!(&args[1], Expr::List(items) if items.len() == 2) {
-    crate::emit_message(&format!(
-      "TuringMachine::init: The initial condition {} must take the form \
-       {{statespec, tapespec}}.",
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "TuringMachine::init: The initial condition ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        " must take the form {statespec, tapespec}.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("TuringMachine", args));
   }
 
@@ -199,11 +203,17 @@ impl MachineRule {
     } = self
       && !matches!(state, Expr::Integer(s) if *s >= 1 && *s as usize <= *num_states)
     {
-      crate::emit_message(&format!(
-        "TuringMachine::ninits: Warning: in the initial state {}, the state {} is not an integer in the range 1 <= state <= {num_states} indicated by the rule {{{rule_num}, {num_states}, {num_colors}, 1}}.",
-        expr_to_string(init),
-        expr_to_string(state)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "TuringMachine::ninits: Warning: in the initial state ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(init),
+        crate::syntax::MessagePiece::Text(", the state ".to_string()),
+        crate::syntax::MessagePiece::Expr(state),
+        crate::syntax::MessagePiece::Text(format!(
+          " is not an integer in the range 1 <= state <= {num_states} indicated by the rule {{{rule_num}, {num_states}, {num_colors}, 1}}."
+        )),
+      ]));
     }
   }
 }
@@ -258,13 +268,11 @@ fn parse_rule_spec(expr: &Expr) -> Option<(u64, usize, usize)> {
     other => int(other).map(|n| (n, 2, 2)),
   };
   if parsed.is_none() {
-    crate::emit_message(&format!(
-      "TuringMachine::nspec: The rule specification {} must be a list of \
-       rules of the form {{si, ai}} -> {{sn, kn, off}} or of the form n, \
-       {{n}}, {{n, s}}, {{n, s, k}} or {{n, s, k, r}} where n, s and k are \
-       integers and r is an integer, list of integers or list of offsets.",
-      expr_to_string(expr)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("TuringMachine::nspec: The rule specification ".to_string()),
+crate::syntax::MessagePiece::Expr(expr),
+crate::syntax::MessagePiece::Text(" must be a list of rules of the form {si, ai} -> {sn, kn, off} or of the form n, {n}, {n, s}, {n, s, k} or {n, s, k, r} where n, s and k are integers and r is an integer, list of integers or list of offsets.".to_string()),
+]));
   }
   parsed
 }

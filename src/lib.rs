@@ -1899,6 +1899,7 @@ pub(crate) fn tabview_drawn_layout(
     })
     .collect();
   let (_, _, content) = functions::graphics::tabview_pane_parts(&items[index]);
+  let content = tabview_full_size_pane(content);
   let tab_row = call(
     "Text",
     vec![call(
@@ -1924,6 +1925,35 @@ pub(crate) fn tabview_drawn_layout(
       Expr::Integer(0),
     ],
   ))
+}
+
+/// The content of a `TabView` pane as the pane shows it. A `TabView`
+/// sizes its panes itself, like a fixed-size `Pane`, so an automatically
+/// sized picture in one is drawn at its own size rather than at the
+/// reduced size of the layout (`Grid`, `Column`, …) the `TabView` sits in:
+/// the picture is set in a `Pane` of its full size.
+pub(crate) fn tabview_full_size_pane(content: &syntax::Expr) -> syntax::Expr {
+  if !evaluator::lays_out_a_graphic(content) {
+    return content.clone();
+  }
+  let svg =
+    functions::container_layout::with_image_size_multiplier(1.0, || {
+      evaluator::expr_to_svg(content)
+    });
+  match functions::graphics::svg_natural_size(&svg) {
+    Some((w, h)) if w > 0.0 && h > 0.0 => syntax::Expr::FunctionCall {
+      name: "Pane".to_string(),
+      args: vec![
+        content.clone(),
+        syntax::Expr::List(
+          vec![syntax::Expr::Real(w.ceil()), syntax::Expr::Real(h.ceil())]
+            .into(),
+        ),
+      ]
+      .into(),
+    },
+    _ => content.clone(),
+  }
 }
 
 /// Find the pane `TabView[{…}, sel]`'s selector currently names: `sel`
@@ -3690,9 +3720,14 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
                 }
               }
             }
-            let tag_str = syntax::expr_to_string(&tag);
-            emit_message(&format!("Goto::nolabel: Label {tag_str} not found."));
-            helpers::null_expr()
+            // Like an uncaught Throw, a Goto without its Label ends the
+            // whole evaluation with no result (wolframscript-verified).
+            emit_message(&syntax::format_message_with_expr(
+              "Goto::nolabel: Label ",
+              &tag,
+              " not found.",
+            ));
+            return Ok(String::new());
           }
           Err(InterpreterError::ThrowValue(val, tag)) => {
             // An uncaught Throw aborts evaluation at top level.
@@ -3723,8 +3758,13 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
             } else {
               "Continue"
             };
+            let shown = crate::evaluator::core_eval::loop_signal_call()
+              .map_or_else(
+                || format!("{head}[]"),
+                |c| crate::syntax::expr_to_string(&c),
+              );
             emit_message(&format!(
-              "{head}::nofwd: No enclosing For, While, Until or Do found for {head}[]."
+              "{head}::nofwd: No enclosing For, While, Until or Do found for {shown}."
             ));
             return Ok(String::new());
           }
@@ -6470,7 +6510,12 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     && let Some(html) = image_display_svg(&expr)
   {
     capture_graphics(&functions::graphics::clip_svg_to_pane_box(
-      &html, w, h, align, false, shrink,
+      &html,
+      w,
+      h,
+      align,
+      functions::graphics::pane_picture_is_auto_sized(&expr),
+      shrink,
     ));
     return helpers::id_expr("-Image-");
   }

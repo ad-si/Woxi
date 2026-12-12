@@ -1603,13 +1603,16 @@ mod tensor_symmetry {
   }
 
   #[test]
-  fn non_matrix_stays_symbolic() {
-    // 1-D vector — no rank-2 symmetry classification.
-    let result = interpret("TensorSymmetry[{1, 2, 3}]").unwrap();
-    assert!(
-      result.contains("TensorSymmetry"),
-      "expected unevaluated, got {result}"
+  fn tensors_without_symmetry() {
+    // A vector, a number and a non-square matrix have no slots to exchange.
+    assert_eq!(interpret("TensorSymmetry[{1, 2, 3}]").unwrap(), "{}");
+    assert_eq!(interpret("TensorSymmetry[5]").unwrap(), "{}");
+    assert_eq!(
+      interpret("TensorSymmetry[{{1, 2, 3}, {4, 5, 6}}]").unwrap(),
+      "{}"
     );
+    // A symbol may stand for any tensor.
+    assert_eq!(interpret("TensorSymmetry[x]").unwrap(), "TensorSymmetry[x]");
   }
 }
 
@@ -20807,7 +20810,7 @@ mod replace_part_rules_and_patterns {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "ReplacePart::reps: x is neither a list of replacement rules nor a valid dispatch table, and so cannot be used for replacing."
+        "ReplacePart::reps: x is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing."
       )),
       "expected reps message, got {msgs:?}"
     );
@@ -27849,6 +27852,17 @@ mod argument_checks_2026_12 {
 mod subject_kind_messages {
   use super::*;
 
+  // Transliterate is Listable once loaded, so a list threads.
+  #[test]
+  fn transliterate_threads_over_a_list() {
+    let r = interpret_with_stdout("Transliterate[{1}, \"Greek\"]").unwrap();
+    assert_eq!(r.result, "{Transliterate[1, Greek]}");
+    assert_eq!(
+      r.warnings,
+      vec!["Transliterate::nas: The argument 1 is not a string.".to_string()]
+    );
+  }
+
   fn check(code: &str, message: &str) {
     let r = interpret_with_stdout(code).unwrap();
     assert_eq!(r.result, code.replace('"', ""), "{code}");
@@ -27893,10 +27907,6 @@ mod subject_kind_messages {
     check(
       "WordFrequency[5, \"a\"]",
       "WordFrequency::arg1: The first argument is expected to be a string or list of strings.",
-    );
-    check(
-      "Transliterate[{1}, \"Greek\"]",
-      "Transliterate::nas: The argument 1 is not a string.",
     );
     check(
       "DivideSides[5, 2]",
