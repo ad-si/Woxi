@@ -61,7 +61,10 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
     let call_str = || output(&unevaluated(name, args));
     for (i, a) in args[..2].iter().enumerate() {
-      let ok = matches!(a, Expr::Identifier(_))
+      // A symbol or a pattern may still stand for one.
+      let ok = matches!(a, Expr::Identifier(_) | Expr::Pattern { .. })
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Blank" | "BlankSequence" | "BlankNullSequence" | "Pattern"))
         || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
       if !ok {
         return Some(format!(
@@ -19073,6 +19076,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "VertexContract",
   "VertexCount",
   "DirectedGraph",
+  "SimpleGraph",
   "VertexDegree",
   "VertexDelete",
   "VertexEccentricity",
@@ -19348,9 +19352,12 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     )),
     ("Lighter" | "Darker", [color, ..])
       if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
-        || (is_atomic_arg(color) && !matches!(color, Expr::String(_)))
+        || is_atomic_arg(color)
         || matches!(color, Expr::FunctionCall { name, .. }
-          if name == "DirectedInfinity") =>
+          if name == "DirectedInfinity")
+        // A list of anything but colors and images.
+        || matches!(color, Expr::List(items)
+          if items.iter().any(|i| !is_color_or_image(i))) =>
     {
       Some(format!(
         "{name}::arg: {} should be a valid color directive, an image, a \
@@ -19710,4 +19717,32 @@ pub(crate) fn orderless_sorted(args: &[Expr]) -> Vec<Expr> {
     },
   );
   sorted_args
+}
+
+/// A color directive or an image (or a list of them), as the color
+/// adjusters take.
+fn is_color_or_image(e: &Expr) -> bool {
+  match e {
+    Expr::Image { .. } => true,
+    Expr::List(items) => items.iter().all(is_color_or_image),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "RGBColor"
+        | "GrayLevel"
+        | "Hue"
+        | "CMYKColor"
+        | "XYZColor"
+        | "LABColor"
+        | "LUVColor"
+        | "LCHColor"
+        | "Image"
+        | "Image3D"
+        | "Graphics"
+        | "Graphics3D"
+        | "Video"
+        | "Opacity"
+        | "Directive"
+    ),
+    _ => false,
+  }
 }

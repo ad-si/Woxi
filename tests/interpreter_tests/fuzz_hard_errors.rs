@@ -10121,4 +10121,289 @@ mod fuzz_hard_errors {
     );
     check("MovingAverage[{1, 2, 3}, 2]", "{3/2, 5/2}", &[]);
   }
+
+  #[test]
+  fn messages_show_strings_without_quotes() {
+    check(
+      "AudioData[f[\"a\"]]",
+      "AudioData[f[a]]",
+      &["AudioData::audio: Expecting an audio object instead of f[a]."],
+    );
+    check(
+      "AudioData[StandardRed[\"a\"]]",
+      "AudioData[RGBColor[0.93, 0.27, 0.27][a]]",
+      &[
+        "AudioData::audio: Expecting an audio object instead of RGBColor[0.93, 0.27, 0.27][a].",
+      ],
+    );
+    check(
+      "ListDeconvolve[\"a\", {1, 2}]",
+      "ListDeconvolve[a, {1, 2}]",
+      &[
+        "ListDeconvolve::arginv: Expecting a nonempty real numeric array instead of a.",
+      ],
+    );
+    check(
+      "ListDeconvolve[{1}, {1, 2}, \"x\"]",
+      "ListDeconvolve[{1}, {1, 2}, x]",
+      &[
+        "ListDeconvolve::nonopt: Options expected (instead of x) beyond position 2 in ListDeconvolve[{1}, {1, 2}, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "DSolve[\"a\", y, x]",
+      "DSolve[a, y, x]",
+      &[
+        "DSolve::deqn: Equation or list of equations expected instead of a in the first argument a.",
+      ],
+    );
+    check(
+      "DSolve[{y[x] == 1, \"b\"}, y, x]",
+      "DSolve[{y[x] == 1, b}, y, x]",
+      &[
+        "DSolve::deqn: Equation or list of equations expected instead of b in the first argument {y[x] == 1, b}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn message_name_evaluates_its_tag() {
+    check(
+      "MessageName[Delimiters[], UpperTriangularMatrixQ[]]",
+      "MessageName[Delimiters[], UpperTriangularMatrixQ[]]",
+      &[
+        "UpperTriangularMatrixQ::argt: UpperTriangularMatrixQ called with 0 arguments; 1 or 2 arguments are expected.",
+        "Message::name: Message name MessageName[Delimiters[], UpperTriangularMatrixQ[]] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check("x = \"s\"; MessageName[a, x]", "MessageName[a, s]", &[]);
+    check("x = \"s\"; Head[MessageName[a, x]]", "MessageName", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_fourteen() {
+    check(
+      "Lighter[\"a\"]",
+      "Lighter[a]",
+      &[
+        "Lighter::arg: a should be a valid color directive, an image, a video or a list of them.",
+      ],
+    );
+    check(
+      "Lighter[{\"a\", 1, x}]",
+      "Lighter[{a, 1, x}]",
+      &[
+        "Lighter::arg: {a, 1, x} should be a valid color directive, an image, a video or a list of them.",
+      ],
+    );
+    check(
+      "Lighter[{x}]",
+      "Lighter[{x}]",
+      &[
+        "Lighter::arg: {x} should be a valid color directive, an image, a video or a list of them.",
+      ],
+    );
+    check("Lighter[{Red, Blue}]", "-Graphics-", &[]);
+    check(
+      "InverseSeries[]",
+      "InverseSeries[]",
+      &[
+        "General::argt: InverseSeries called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "InverseSeries[1, 2, 3]",
+      "InverseSeries[1, 2, 3]",
+      &[
+        "General::argt: InverseSeries called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "StreamPosition[x -> 1]",
+      "StreamPosition[x -> 1]",
+      &[
+        "StreamPosition::stream: x -> 1 is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ],
+    );
+    check(
+      "StreamPosition[x]",
+      "StreamPosition[x]",
+      &[
+        "StreamPosition::stream: x is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ],
+    );
+    check(
+      "StreamPosition[1]",
+      "StreamPosition[1]",
+      &[
+        "StreamPosition::stream: 1 is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ],
+    );
+    check(
+      "FullDefinition[]",
+      "FullDefinition[]",
+      &[
+        "FullDefinition::argm: FullDefinition called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check(
+      "MedianDeviation[<||>]",
+      "MedianDeviation[<||>]",
+      &[
+        "MedianDeviation::vecmat1: Argument <||> is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "MedianDeviation[1]",
+      "MedianDeviation[1]",
+      &[
+        "MedianDeviation::rectt: Rectangular array expected at position 1 in MedianDeviation[1].",
+      ],
+    );
+    check("MedianDeviation[x]", "MedianDeviation[x]", &[]);
+    check(
+      "RandomGraph[E]",
+      "RandomGraph[E]",
+      &[
+        "RandomGraph::dist: A graph distribution is expected at position 1 in RandomGraph[E].",
+      ],
+    );
+    check(
+      "RandomGraph[x]",
+      "RandomGraph[x]",
+      &[
+        "RandomGraph::dist: A graph distribution is expected at position 1 in RandomGraph[x].",
+      ],
+    );
+    check(
+      "RandomGraph[1]",
+      "RandomGraph[1]",
+      &[
+        "RandomGraph::dist: A graph distribution is expected at position 1 in RandomGraph[1].",
+      ],
+    );
+    check(
+      "BitLength[0.]",
+      "BitLength[0.]",
+      &["BitLength::int: Integer expected at position 1 in BitLength[0.]."],
+    );
+    check("BitLength[x]", "BitLength[x]", &[]);
+    check(
+      "DensityPlot3D[]",
+      "DensityPlot3D[]",
+      &[
+        "DensityPlot3D::argb: DensityPlot3D called with 0 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "StationaryWaveletTransform[Disk[]]",
+      "StationaryWaveletTransform[Disk[{0, 0}]]",
+      &[
+        "StationaryWaveletTransform::wlist: Argument Disk[{0, 0}] should be one of rectangular array of any depth, image, sound or sampled sound list.",
+      ],
+    );
+    check(
+      "StationaryWaveletTransform[x]",
+      "StationaryWaveletTransform[x]",
+      &[
+        "StationaryWaveletTransform::wlist: Argument x should be one of rectangular array of any depth, image, sound or sampled sound list.",
+      ],
+    );
+    check(
+      "NotebookClose[1, 2]",
+      "NotebookClose[1, 2]",
+      &[
+        "NotebookClose::argt: NotebookClose called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+    check(
+      "PrimeOmega[Quantity[1, \"Meters\"]]",
+      "PrimeOmega[Quantity[1, Meters]]",
+      &[],
+    );
+    check(
+      "PrimeNu[Quantity[1, \"Meters\"]]",
+      "PrimeNu[Quantity[1, Meters]]",
+      &[],
+    );
+    check("PrimeOmega[x]", "PrimeOmega[x]", &[]);
+    check(
+      "GeometricBrownianMotionProcess[1, 2]",
+      "GeometricBrownianMotionProcess[1, 2]",
+      &[
+        "GeometricBrownianMotionProcess::argrx: GeometricBrownianMotionProcess called with 2 arguments; 3 arguments are expected.",
+      ],
+    );
+    check(
+      "GeometricBrownianMotionProcess[]",
+      "GeometricBrownianMotionProcess[0, 1, 1]",
+      &[],
+    );
+    check(
+      "SimpleGraph[{{}}, {{1, 0}, {0, 1}}]",
+      "SimpleGraph[{{}}, {{1, 0}, {0, 1}}]",
+      &[
+        "SimpleGraph::graph: A graph object is expected at position 1 in SimpleGraph[{{}}, {{1, 0}, {0, 1}}].",
+      ],
+    );
+    check(
+      "SimpleGraph[1]",
+      "SimpleGraph[1]",
+      &[
+        "SimpleGraph::graph: A graph object is expected at position 1 in SimpleGraph[1].",
+      ],
+    );
+    check("DeBruijnGraph[1, _]", "DeBruijnGraph[1, _]", &[]);
+    check(
+      "DeBruijnGraph[1, 0]",
+      "DeBruijnGraph[1, 0]",
+      &[
+        "DeBruijnGraph::intpm: Positive machine-sized integer expected at position 2 in DeBruijnGraph[1, 0].",
+      ],
+    );
+  }
+
+  #[test]
+  fn operator_calls_in_brackets_are_parenthesized_as_operands() {
+    check(
+      "LeftDownTeeVector[x, SmallCircle[], y]",
+      "x ⥡ (SmallCircle[]) ⥡ y",
+      &[],
+    );
+    check(
+      "LeftDownTeeVector[x, SmallCircle[a], y]",
+      "x ⥡ (SmallCircle[a]) ⥡ y",
+      &[],
+    );
+    check(
+      "LeftDownTeeVector[x, CircleTimes[], y]",
+      "x ⥡ (CircleTimes[]) ⥡ y",
+      &[],
+    );
+    check(
+      "CupCap[Pi, {{{1}}}, DoubleRightArrow[]]",
+      "Pi ≍ {{{1}}} ≍ (DoubleRightArrow[])",
+      &[],
+    );
+  }
+
+  #[test]
+  fn heaviside_lambda_keeps_complex_arguments() {
+    check("HeavisideLambda[I, \"a\"]", "HeavisideLambda[I, a]", &[]);
+    check("HeavisideLambda[x, 1/2]", "HeavisideLambda[x]/2", &[]);
+  }
+
+  #[test]
+  fn contexts_of_a_non_string_is_empty() {
+    check("Contexts[1]", "{}", &[]);
+    check("Contexts[x]", "{}", &[]);
+  }
+
+  #[test]
+  fn step_functions_keep_complex_arguments_except_unit_box() {
+    check("UnitBox[2 + I, x]", "UnitBox[2 + I]*UnitBox[x]", &[]);
+    check("UnitTriangle[I, x]", "UnitTriangle[I, x]", &[]);
+    check("HeavisidePi[I, x]", "HeavisidePi[I, x]", &[]);
+    check("HeavisideLambda[I, x]", "HeavisideLambda[I, x]", &[]);
+  }
 }

@@ -536,6 +536,21 @@ pub fn wavelet_transform_ast(
     image_matrix.as_ref().unwrap_or(positional[0]),
     exact_requested,
   ) else {
+    // What is no list at all is `wlist` for these two.
+    if matches!(
+      fname,
+      "DiscreteWaveletTransform" | "StationaryWaveletTransform"
+    ) && !is_image
+      && !matches!(positional[0], Expr::List(_))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::wlist: Argument "),
+        positional[0],
+        " should be one of rectangular array of any depth, image, sound or \
+         sampled sound list.",
+      ));
+      return Ok(unevaluated(fname, args));
+    }
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{fname}::invdata: The data "),
       positional[0],

@@ -1056,6 +1056,15 @@ fn evaluate_expr_to_expr_early_dispatch(
         }
         return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
       }
+      // MessageName holds only its symbol: the tag and language evaluate.
+      if name == "MessageName" && args.len() > 1 {
+        let mut evaluated = Vec::with_capacity(args.len());
+        evaluated.push(args[0].clone());
+        for a in &args[1..] {
+          evaluated.push(evaluate_expr_to_expr(a)?);
+        }
+        return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
+      }
       return Ok(Some(evaluate_function_call_ast(name, args)?));
     }
     #[cfg(not(target_arch = "wasm32"))]

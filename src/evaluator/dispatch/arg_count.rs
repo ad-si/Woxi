@@ -179,6 +179,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Binomial" => Some((2, 2)),
     "PascalBinomial" => Some((2, 2)),
     "BitLength" => Some((1, 1)),
+    "InverseSeries" => Some((1, 2)),
+    "DensityPlot3D" => Some((2, 4)),
     "BitNot" => Some((1, 1)),
     "BitShiftLeft" => Some((1, 2)),
     "BitShiftRight" => Some((1, 2)),
@@ -601,7 +603,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FromDMS" => Some((1, 1)),
     "FromPolarCoordinates" => Some((1, 1)),
     "FromSphericalCoordinates" => Some((1, 1)),
-    "FullDefinition" => Some((1, 1)),
+    "FullDefinition" => Some((1, usize::MAX)),
     "FullSimplify" => Some((1, 2)),
     // Function[body], Function[params, body], Function[params, body, attrs]
     "Function" => Some((1, 3)),
@@ -1674,6 +1676,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FilePrint" => Some((1, 2)),
     "GeoNearest" => Some((2, 3)),
     "NotebookGet" => Some((0, 1)),
+    "NotebookClose" => Some((0, 1)),
     "StableDistribution" => Some((1, 5)),
     "PossibleZeroQ" => Some((1, 1)),
     "ToColor" => Some((2, 2)),
@@ -2507,6 +2510,7 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "NotebookClose",
   "NotebookGet",
   "ArrayPlot",
   "AdjacencyGraph",
@@ -2797,6 +2801,22 @@ pub(crate) fn check_arg_count_with_message(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // GeometricBrownianMotionProcess takes its three parameters or none.
+  if name == "GeometricBrownianMotionProcess" {
+    let n = args.len();
+    if n == 0 || n == 3 {
+      return None;
+    }
+    let (tag, word) = if n == 1 {
+      ("argr", "argument")
+    } else {
+      ("argrx", "arguments")
+    };
+    crate::emit_message(&format!(
+      "{name}::{tag}: {name} called with {n} {word}; 3 arguments are expected."
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   // Location-scale distributions take both parameters or neither (the
   // standard form); any other count is held against the two.
   if ZERO_OR_TWO_PARAMETERS.contains(&name) {
@@ -3043,7 +3063,10 @@ pub(crate) fn check_arg_count_with_message(
       ("argt", arg_word)
     };
     // The rational-part expanders report under General.
-    let symbol = if matches!(name, "ExpandNumerator" | "ExpandDenominator") {
+    let symbol = if matches!(
+      name,
+      "ExpandNumerator" | "ExpandDenominator" | "InverseSeries"
+    ) {
       "General"
     } else {
       name
@@ -4157,6 +4180,34 @@ pub fn check_argument_kind(
           if !crate::functions::predicate_ast::is_numeric_q(&Expr::Identifier(s.clone()))))
       .then(|| args[0].clone())
     }
+    "StreamPosition" if args.len() == 1 => {
+      (!matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "InputStream" | "OutputStream" | "SocketObject")))
+      .then(|| args[0].clone())
+    }
+    // A graph distribution or a vertex and edge count.
+    "RandomGraph" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. }))
+        .then(|| args[0].clone())
+    }
+    "BitLength" if args.len() == 1 => {
+      matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+        .then(|| args[0].clone())
+    }
+    // An association is no array; other atoms are not rectangular.
+    "MedianDeviation" if args.len() == 1 => {
+      (matches!(&args[0], Expr::Association(_))
+        || matches!(
+          &args[0],
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+            | Expr::String(_)
+        ))
+      .then(|| args[0].clone())
+    }
     // A lone non-list cannot pair with anything.
     "KendallTau" if args.len() == 1 => {
       (!matches!(&args[0], Expr::List(_))).then(|| args[0].clone())
@@ -4945,6 +4996,46 @@ pub fn check_argument_kind(
           .to_string(),
       ),
       MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "StreamPosition" => vec![
+      MessagePiece::Text("StreamPosition::stream: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+          .to_string(),
+      ),
+    ],
+    "RandomGraph" => vec![
+      MessagePiece::Text(
+        "RandomGraph::dist: A graph distribution is expected at position 1 \
+         in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "BitLength" => vec![
+      MessagePiece::Text(
+        "BitLength::int: Integer expected at position 1 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "MedianDeviation" if matches!(bad, Expr::Association(_)) => vec![
+      MessagePiece::Text("MedianDeviation::vecmat1: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is neither a nonempty vector nor a nonempty matrix.".to_string(),
+      ),
+    ],
+    "MedianDeviation" => vec![
+      MessagePiece::Text(
+        "MedianDeviation::rectt: Rectangular array expected at position 1 \
+         in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],
     "MovingAverage" => vec![

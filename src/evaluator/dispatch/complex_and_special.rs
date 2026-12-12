@@ -124,9 +124,14 @@ pub fn dispatch_complex_and_special(
     "UnitBox" | "UnitTriangle" | "HeavisidePi" | "HeavisideLambda"
       if args.len() > 1 =>
     {
-      let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) = args
-        .iter()
-        .partition(|x| crate::functions::predicate_ast::is_numeric_q(x));
+      // Only UnitBox splits off a complex number; the others keep it in
+      // the call.
+      let (numeric, symbolic): (Vec<&Expr>, Vec<&Expr>) =
+        args.iter().partition(|x| {
+          crate::functions::predicate_ast::is_numeric_q(x)
+            && (name == "UnitBox"
+              || crate::functions::math_ast::try_eval_to_f64(x).is_some())
+        });
       if numeric.is_empty() {
         return Some(Ok(unevaluated(name, args)));
       }

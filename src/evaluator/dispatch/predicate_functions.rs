@@ -1902,9 +1902,8 @@ pub fn dispatch_predicate_functions(
           crate::evaluator::contexts::expand_alias(s)
         }
         Expr::String(s) => s.clone(),
-        _ => {
-          return Some(Ok(unevaluated("Contexts", args)));
-        }
+        // What is no string pattern matches no context.
+        _ => return Some(Ok(Expr::List(Default::default()))),
       };
       // Convert glob (* wildcards) to a simple matcher.
       let glob_match = |name: &str| -> bool {
