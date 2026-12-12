@@ -12839,6 +12839,37 @@ mod sparse_array_negative_positions {
       "{{-s, s, 0}, {0, -s, s}, {s, 0, -s}}"
     );
   }
+
+  /// A band whose condition also excludes some positions (`Mod[j, n] != 0`)
+  /// and reads a symbol's value is filled at exactly the positions the
+  /// whole condition holds, without trying every position of the array.
+  #[test]
+  fn pattern_rules_with_a_gapped_band_condition() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "n = 3; Normal[SparseArray[{{i_, i_} -> -4, \
+         {i_, j_} /; (i - j == 1 && Mod[j, n] != 0) -> 1, \
+         {i_, j_} /; (Mod[i, n] != 0 && i - j == -1) -> 2, \
+         {i_, j_} /; i - j == n -> 3}, {6, 6}]]"
+      )
+      .unwrap(),
+      "{{-4, 2, 0, 0, 0, 0}, {1, -4, 2, 0, 0, 0}, {0, 1, -4, 0, 0, 0}, \
+       {3, 0, 0, -4, 2, 0}, {0, 3, 0, 1, -4, 2}, {0, 0, 3, 0, 1, -4}}"
+    );
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 40; a = SparseArray[{{i_, i_} -> -4., \
+         {i_, j_} /; (i - j == 1 && Mod[j, n] != 0) -> 1., \
+         {i_, j_} /; i - j == n -> 1.}, {n n, n n}]; \
+         {Length[a[\"NonzeroValues\"]], Total[a, 2]}"
+      )
+      .unwrap(),
+      "{4720, -3280.}"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+  }
 }
 
 mod matrix_exp_sparse {

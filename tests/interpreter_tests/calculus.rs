@@ -12230,6 +12230,42 @@ mod ndsolve {
     );
   }
 
+  /// The derivatives of a solution whose equations scale the derivatives
+  /// (a constant, non-identity mass matrix) are read off the system.
+  #[test]
+  fn ndsolve_derivatives_with_scaled_derivative_terms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{2 y'[t] == -y[t], z'[t] == y[t] - z[t], y[0] == 1, \
+         z[0] == 0}, {y, z}, {t, 0, 1}]; \
+         Abs[{y'[1], z'[1]} /. First[s]] - {Exp[-1/2]/2, \
+         2 Exp[-1] - Exp[-1/2]} // Abs // Max // # < 10^-5 &"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  /// A large linear system with a constant mass matrix factors it once,
+  /// so the derivatives at every grid point cost a back substitution.
+  #[test]
+  fn ndsolve_large_linear_system_with_scaled_derivatives() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 200; s = NDSolve[Join[Table[3 u[k]'[t] == \
+         If[k > 1, u[k - 1][t], 1] - u[k][t], {k, n}], \
+         Table[u[k][0] == 0, {k, n}]], Table[u[k], {k, n}], {t, 0, 2}]; \
+         Abs[u[1][2] /. First[s]] - (1 - Exp[-2/3]) // Abs // # < 10^-5 &"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
+  }
+
   /// A time range shorter than 10^-9 keeps its end instead of collapsing
   /// onto its start, and the solution over a femtosecond span follows the
   /// exact solution between its steps, not only at them.

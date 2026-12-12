@@ -7481,6 +7481,13 @@ fn ndsolve_system(
       })
       .collect(),
   );
+  // The mass matrix, when constant, factored once and shared by the
+  // integration and by the derivatives recovered at every grid point.
+  let mut cached_mass_matrix = constant_mass_matrix(
+    &residual_exprs,
+    residuals.len(),
+    &var_names[1 + n_state..],
+  );
   let mut points: Vec<(f64, Vec<f64>)> = match kind {
     ProblemKind::Initial { .. } => {
       // Initial state.
@@ -7503,11 +7510,6 @@ fn ndsolve_system(
         // run's stage evaluations is a large constant-factor speedup with
         // no change to the result: the linear solve at each stage is
         // unaffected, only where its matrix comes from.
-        let mut cached_mass_matrix = constant_mass_matrix(
-          &residual_exprs,
-          residuals.len(),
-          &var_names[1 + n_state..],
-        );
         if let Some(m) = cached_mass_matrix.as_mut()
           && delay_found.borrow().is_empty()
         {
@@ -7638,14 +7640,9 @@ fn ndsolve_system(
           start_guess.push(guess);
         }
       }
-      let constant_mass = constant_mass_matrix(
-        &residual_exprs,
-        residuals.len(),
-        &var_names[1 + n_state..],
-      );
       let Some(points) = solve_bvp_shooting(
         &residuals,
-        constant_mass.as_ref(),
+        cached_mass_matrix.as_ref(),
         &funcs,
         &state_offset,
         n_state,
@@ -7725,7 +7722,7 @@ fn ndsolve_system(
               funcs.len(),
               x,
               &s[..n_state],
-              None,
+              cached_mass_matrix.as_ref(),
             )
           })
           .collect()
