@@ -118,6 +118,24 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// `-Log10[Abs[x]]` of the arbitrary-precision number `x` (whose machine
+/// value is `v`), taken at the digits `x` carries rather than from `v`: the
+/// logarithm of the rounded machine value can be one ulp off (`1/3` read
+/// as a machine number gives `0.4771212547196625` for `Log10[3]`).
+fn magnitude_accuracy(x: &Expr, v: f64) -> f64 {
+  use astro_float::RoundingMode;
+  let rm = RoundingMode::ToEven;
+  let bits = nominal_bits(40);
+  with_astro_consts(|cc| {
+    let big = expr_to_bigfloat(x, bits, rm, cc).ok()?;
+    let log = big.abs().log10(bits, rm, cc);
+    bigfloat_to_f64_approx(&log).filter(|l| l.is_finite())
+  })
+  .ok()
+  .flatten()
+  .map_or_else(|| -v.abs().log10(), |l| -l)
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -131,7 +149,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            Expr::BigFloat("0".to_string(), magnitude_accuracy(&e, v))
           }
           _ => e,
         }
