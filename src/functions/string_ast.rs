@@ -18819,7 +18819,10 @@ fn contains_quantity(expr: &Expr) -> bool {
 /// Render `Quantity[magnitude, unit]` as text. `abbreviated` picks the
 /// `TextString` form (which also applies the TextString number rules to the
 /// magnitude); otherwise the unit is spelled out, as `ToString` writes it.
-fn quantity_to_text(args: &[Expr], abbreviated: bool) -> Option<String> {
+pub(crate) fn quantity_to_text(
+  args: &[Expr],
+  abbreviated: bool,
+) -> Option<String> {
   if args.len() != 2 {
     return None;
   }

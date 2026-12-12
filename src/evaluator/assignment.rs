@@ -1965,6 +1965,33 @@ fn is_call_pattern(p: &Expr) -> bool {
   )) && crate::evaluator::pattern_matching::contains_pattern(p)
 }
 
+/// A definition's left-hand side as wolframscript quotes it when the head
+/// refuses the definition: its arguments evaluated, except those the head
+/// holds and those holding patterns (`Sin[Range[2]] := 1` names
+/// `Sin[{1, 2}]`).
+fn lhs_with_evaluated_args(lhs: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = lhs else {
+    return lhs.clone();
+  };
+  let args: Vec<Expr> = args
+    .iter()
+    .enumerate()
+    .map(|(i, a)| {
+      if lhs_slot_is_held(name, i)
+        || crate::evaluator::pattern_matching::contains_pattern(a)
+      {
+        a.clone()
+      } else {
+        evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone())
+      }
+    })
+    .collect();
+  Expr::FunctionCall {
+    name: name.clone(),
+    args: args.into(),
+  }
+}
+
 pub(crate) fn lhs_slot_is_held(head: &str, index: usize) -> bool {
   use crate::evaluator::Attributes as A;
   let has = |attr: u32| {
@@ -4415,7 +4442,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       emit_part_message(&format!(
         "Set::write: Tag {} in {} is Protected.",
         func_name,
-        expr_to_string(lhs)
+        expr_to_string(&lhs_with_evaluated_args(lhs))
       ));
       return Ok(rhs_value);
     }
@@ -4828,7 +4855,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       format!(
         "Set::write: Tag {} in {} is Protected.",
         head,
-        expr_to_string(lhs)
+        expr_to_string(&lhs_with_evaluated_args(lhs))
       )
     });
     return Ok(rhs_value);
@@ -5245,7 +5272,7 @@ pub fn set_delayed_ast(
     // Messages, Format rules, …) are exempt — see
     // `is_value_redirect_head`.
     if is_downvalue_head_protected(func_name) {
-      let lhs_str = expr_to_string(lhs);
+      let lhs_str = expr_to_string(&lhs_with_evaluated_args(lhs));
       crate::emit_message(&format!(
         "SetDelayed::write: Tag {func_name} in {lhs_str} is Protected."
       ));

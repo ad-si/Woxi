@@ -21780,6 +21780,11 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
             }
+            // A quantity spells its unit out, as in OutputForm (`1 meter`).
+            Expr::FunctionCall { name, args } if name == "Quantity" => {
+              crate::functions::string_ast::quantity_to_text(args, false)
+                .map(Expr::Raw)
+            }
             _ => None,
           });
         with_display_names(&shown, |e| with_complex_display(e, expr_to_textbox))

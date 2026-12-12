@@ -7820,4 +7820,58 @@ mod fuzz_hard_errors {
     check("HeavisideTheta[]", "1", &[]);
     check("DiracDelta[]", "DiracDelta[]", &[]);
   }
+
+  #[test]
+  fn protected_definitions_quote_evaluated_arguments() {
+    check(
+      "TreeCases[x, Range[5], 0] := 1",
+      "$Failed",
+      &[
+        "SetDelayed::write: Tag TreeCases in TreeCases[x, {1, 2, 3, 4, 5}, 0] is Protected.",
+      ],
+    );
+    check(
+      "TreeCases[x, Range[5], 0] = 1",
+      "1",
+      &[
+        "Set::write: Tag TreeCases in TreeCases[x, {1, 2, 3, 4, 5}, 0] is Protected.",
+      ],
+    );
+    check(
+      "Sin[Range[2]] := 1",
+      "$Failed",
+      &["SetDelayed::write: Tag Sin in Sin[{1, 2}] is Protected."],
+    );
+    check(
+      "Sin[Range[2]] = 1",
+      "1",
+      &["Set::write: Tag Sin in Sin[{1, 2}] is Protected."],
+    );
+    check(
+      "Hold[Range[2]] := 1",
+      "$Failed",
+      &["SetDelayed::write: Tag Hold in Hold[Range[2]] is Protected."],
+    );
+  }
+
+  #[test]
+  fn messages_spell_out_quantities() {
+    check(
+      "Cancel[Quantity[1, \"Meters\"], 1]",
+      "Cancel[Quantity[1, Meters], 1]",
+      &[
+        "Cancel::nonopt: Options expected (instead of 1) beyond position 1 in Cancel[1 meter, 1]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Sin[Quantity[2, \"Feet\"], 1]",
+      "Sin[Quantity[2, Feet], 1]",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Cos[Quantity[3, \"Seconds\"], x]",
+      "Cos[Quantity[3, Seconds], x]",
+      &["Cos::argx: Cos called with 2 arguments; 1 argument is expected."],
+    );
+  }
 }
