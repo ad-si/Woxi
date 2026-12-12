@@ -12337,6 +12337,15 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           return parts.join(" \u{2213} ");
         }
       }
+      // A lone CircleTimes[a] is the prefix ⊗a.
+      if name == "CircleTimes" && args.len() == 1 {
+        let s = fmt(&args[0]);
+        return if ring_operand_needs_parens(&args[0]) {
+          format!("\u{2297}({s})")
+        } else {
+          format!("\u{2297}{s}")
+        };
+      }
       // CircleTimes[a, b, ...] displays as a ⊗ b ⊗ ...
       if name == "CircleTimes" && args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
@@ -21770,6 +21779,11 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
           crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            // A quantity spells its unit out, as in OutputForm (`1 meter`).
+            Expr::FunctionCall { name, args } if name == "Quantity" => {
+              crate::functions::string_ast::quantity_to_text(args, false)
+                .map(Expr::Raw)
             }
             _ => None,
           });
