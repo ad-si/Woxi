@@ -18848,6 +18848,9 @@ pub(crate) struct FrameLabels {
   /// `<svg>`) — drawn in place of the edge's inline text by the renderers
   /// that can embed one.
   pub pictures: [Option<String>; 4],
+  /// The bottom, left, top and right labels given as an empty string —
+  /// blank labels, which a plot still makes room for, unlike `None`.
+  pub blank: [bool; 4],
 }
 
 impl FrameLabels {
@@ -18867,12 +18870,6 @@ impl FrameLabels {
 fn frame_label_entry(e: &Expr) -> String {
   if matches!(e, Expr::Identifier(s) if s == "None" || s == "False") {
     return String::new();
-  }
-  // An empty string is still a label: a blank line that keeps its room
-  // beside the frame (`FrameLabel -> {"", "y"}` leaves the space below the
-  // frame that `{"x", "y"}` takes), unlike `None`.
-  if matches!(e, Expr::String(s) if s.is_empty()) {
-    return " ".to_string();
   }
   // A frame label is typeset like an axis label: a mathematical entry
   // (`i`, `Subscript[q, i][t]`) in TraditionalForm italics.
@@ -19604,7 +19601,18 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   let fl = parse_frame_label(value);
   // A stacked-fraction label is kept as its picture markup, which the
   // label drawing and padding recognize (`axes_label_picture_size`).
-  let [bottom, left, top, right] = std::array::from_fn(|edge| fl.markup(edge));
+  // A blank (`""`) label is drawn as a space, so the plot keeps the room
+  // of a label line beside that edge: `FrameLabel -> {"", "y"}` leaves the
+  // same frame as `{"x", "y"}`, and stacked plots with and without a
+  // bottom label line up.
+  let [bottom, left, top, right] = std::array::from_fn(|edge| {
+    let markup = fl.markup(edge);
+    if markup.is_empty() && fl.blank[edge] {
+      " ".to_string()
+    } else {
+      markup
+    }
+  });
   if !bottom.is_empty() {
     opts.frame_label_bottom = Some(bottom);
   }
@@ -19640,6 +19648,11 @@ pub(crate) fn parse_frame_label(value: &Expr) -> FrameLabels {
   out
 }
 
+/// Whether a `FrameLabel` entry is the empty string.
+fn is_blank_label(e: &Expr) -> bool {
+  matches!(e, Expr::String(s) if s.is_empty())
+}
+
 fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   let mut out = FrameLabels::default();
@@ -19651,20 +19664,24 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
       if let Some(e) = lr.first() {
         out.left = frame_label_entry(e);
         out.pictures[1] = frame_label_picture(e);
+        out.blank[1] = is_blank_label(e);
       }
       if let Some(e) = lr.get(1) {
         out.right = frame_label_entry(e);
         out.pictures[3] = frame_label_picture(e);
+        out.blank[3] = is_blank_label(e);
       }
       if let Some(e) = bt.first() {
         out.bottom = frame_label_entry(e);
         out.bottom_graphic = frame_label_graphic(e);
         out.pictures[0] = frame_label_picture(e);
+        out.blank[0] = is_blank_label(e);
       }
       if let Some(e) = bt.get(1) {
         out.top = frame_label_entry(e);
         out.top_graphic = frame_label_graphic(e);
         out.pictures[2] = frame_label_picture(e);
+        out.blank[2] = is_blank_label(e);
       }
       return out;
     }
@@ -19673,26 +19690,31 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
       out.bottom = frame_label_entry(e);
       out.bottom_graphic = frame_label_graphic(e);
       out.pictures[0] = frame_label_picture(e);
+      out.blank[0] = is_blank_label(e);
     }
     if let Some(e) = items.get(1) {
       out.left = frame_label_entry(e);
       out.pictures[1] = frame_label_picture(e);
+      out.blank[1] = is_blank_label(e);
     }
     // Flat 4-element form `{bottom, left, top, right}`.
     if let Some(e) = items.get(2) {
       out.top = frame_label_entry(e);
       out.top_graphic = frame_label_graphic(e);
       out.pictures[2] = frame_label_picture(e);
+      out.blank[2] = is_blank_label(e);
     }
     if let Some(e) = items.get(3) {
       out.right = frame_label_entry(e);
       out.pictures[3] = frame_label_picture(e);
+      out.blank[3] = is_blank_label(e);
     }
   } else {
     // A bare label labels the bottom edge.
     out.bottom = frame_label_entry(&val);
     out.bottom_graphic = frame_label_graphic(&val);
     out.pictures[0] = frame_label_picture(&val);
+    out.blank[0] = is_blank_label(&val);
   }
   out
 }
