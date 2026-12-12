@@ -3442,7 +3442,80 @@ pub fn complex_list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       replacement: Box::new(Expr::Identifier("Automatic".into())),
     });
   }
+  if let Some(axes) =
+    crate::functions::parametric_plot::PolarAxesSpec::from_options(&args[1..])
+  {
+    add_polar_axes(&mut new_args, &axes);
+  }
   list_plot_ast(&new_args)
+}
+
+/// `PolarAxes`: the plane gets the polar axes of `PolarPlot` instead of
+/// the Cartesian ones, sized to the point farthest from the origin. The
+/// grid goes under the points (before any `Prolog` of the call's own), the
+/// axes over them (before its `Epilog`), and an automatic plot range is
+/// the square holding the axes with their labels.
+fn add_polar_axes(
+  args: &mut Vec<Expr>,
+  axes: &crate::functions::parametric_plot::PolarAxesSpec,
+) {
+  fn farthest(e: &Expr) -> f64 {
+    match e {
+      Expr::List(items) => {
+        if let [x, y] = items.as_slice()
+          && let (Some(x), Some(y)) = (try_eval_to_f64(x), try_eval_to_f64(y))
+        {
+          return x.hypot(y);
+        }
+        items.iter().map(farthest).fold(0.0, f64::max)
+      }
+      Expr::FunctionCall { args, .. } if !args.is_empty() => farthest(&args[0]),
+      _ => 0.0,
+    }
+  }
+  let data =
+    evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+  let r_max = farthest(&data);
+  let r_max = if r_max.is_finite() && r_max > 0.0 {
+    r_max
+  } else {
+    1.0
+  };
+  let (grid, overlay, extent) = axes.primitives(r_max);
+  let rule = |name: &str, value: Expr| Expr::Rule {
+    pattern: Box::new(Expr::Identifier(name.to_string())),
+    replacement: Box::new(value),
+  };
+  // Take out an option of the call's own, returning its value.
+  let take = |args: &mut Vec<Expr>, name: &str| -> Option<Expr> {
+    let pos = args.iter().skip(1).position(|a| {
+      crate::functions::graphics::option_name_value(a)
+        .is_some_and(|(n, _)| n == name)
+    })?
+      + 1;
+    let removed = args.remove(pos);
+    let value = crate::functions::graphics::option_name_value(&removed)?
+      .1
+      .into_owned();
+    Some(value)
+  };
+  let mut prolog = grid;
+  prolog.extend(take(args, "Prolog"));
+  let mut epilog = overlay;
+  epilog.extend(take(args, "Epilog"));
+  let range = take(args, "PlotRange").unwrap_or_else(|| {
+    let span = Expr::List(vec![Expr::Real(-extent), Expr::Real(extent)].into());
+    Expr::List(vec![span.clone(), span].into())
+  });
+  take(args, "Axes");
+  // The axis labels stick out of the axis circle, past the plot range.
+  let clipping = take(args, "PlotRangeClipping")
+    .unwrap_or_else(|| Expr::Identifier("False".into()));
+  args.push(rule("PlotRangeClipping", clipping));
+  args.push(rule("PlotRange", range));
+  args.push(rule("Prolog", Expr::List(prolog.into())));
+  args.push(rule("Epilog", Expr::List(epilog.into())));
+  args.push(rule("Axes", Expr::Identifier("False".to_string())));
 }
 
 /// Whether the first `Joined` option among the plot options `args[1..]`

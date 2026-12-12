@@ -27593,6 +27593,55 @@ mod plot3d {
       );
     }
 
+    /// `PolarAxes` replaces the Cartesian axes of a ComplexListPlot with
+    /// the polar axes PolarPlot draws: explicit angular and radial
+    /// `PolarTicks` label only the given positions, and `PolarAxesOrigin`
+    /// puts the angular axis' circle at the radius it names.
+    #[test]
+    fn complex_list_plot_polar_axes() {
+      let svg = export_svg(
+        "ComplexListPlot[{0.5, -0.5}, PolarAxes -> True, \
+         PolarTicks -> {{0, Pi/2, Pi}, {0, 0.5, 1}}, \
+         PolarAxesOrigin -> {0, 1}]",
+      );
+      for label in [">π<", ">2<", ">0.5<", ">1<"] {
+        assert!(svg.contains(label), "missing {label}: {svg}");
+      }
+      // Two zeros: the angle 0 and the radius 0. No Cartesian tick labels.
+      assert_eq!(svg.matches(">0<").count(), 2, "{svg}");
+      assert!(!svg.contains(">-0.5<") && !svg.contains(">0.4<"), "{svg}");
+      // The plain plot keeps its Cartesian axes.
+      assert!(export_svg("ComplexListPlot[{0.5, -0.5}]").contains(">-0.4<"));
+    }
+
+    /// The polar grid of a ComplexListPlot lies under the points, and an
+    /// explicit `PlotRange` of the call's own is kept.
+    #[test]
+    fn complex_list_plot_polar_grid_and_plot_range() {
+      let with_grid = export_svg(
+        "ComplexListPlot[{1 + I}, PolarAxes -> True, \
+         PolarGridLines -> Automatic]",
+      );
+      let without = export_svg("ComplexListPlot[{1 + I}, PolarAxes -> True]");
+      // The grid's spokes and circles.
+      assert!(
+        with_grid.matches("<polyline").count()
+          > without.matches("<polyline").count(),
+        "the grid adds spokes"
+      );
+      assert!(
+        with_grid.matches("<ellipse").count()
+          > without.matches("<ellipse").count(),
+        "the grid adds circles"
+      );
+      assert_ne!(
+        export_svg(
+          "ComplexListPlot[{1 + I}, PolarAxes -> True, PlotRange -> 5]"
+        ),
+        without
+      );
+    }
+
     // Regression: exporting a list of plots to SVG must draw the plots
     // inline (as `{g1, g2}`), not dump `GraphicsBox[]` placeholder text.
     #[test]
@@ -57402,6 +57451,69 @@ mod complex_plot_3d {
       )
       .unwrap(),
       "{Legended, Graphics3D}"
+    );
+  }
+
+  /// The mesh functions of ComplexPlot3D take the point z and the value
+  /// f[z] (not Plot3D's x, y and height): `Abs[#1] &` traces |z| = 1.
+  #[test]
+  fn mesh_functions_take_z_and_value() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    assert_eq!(
+      svg(
+        "ComplexPlot3D[z, {z, -2 - 2 I, 2 + 2 I}, \
+         MeshFunctions -> {Abs[#1] &}, Mesh -> {{1.}}]"
+      ),
+      svg(
+        "Plot3D[Abs[x + I y], {x, -2, 2}, {y, -2, 2}, \
+         MeshFunctions -> {Abs[#1 + I #2] &}, Mesh -> {{1.}}]"
+      )
+    );
+    assert_eq!(
+      svg(
+        "ComplexPlot3D[z, {z, -2 - 2 I, 2 + 2 I}, \
+         MeshFunctions -> {Re[#2] &}, Mesh -> {{0.5}}]"
+      ),
+      svg(
+        "Plot3D[Abs[x + I y], {x, -2, 2}, {y, -2, 2}, \
+         MeshFunctions -> {#1 &}, Mesh -> {{0.5}}]"
+      )
+    );
+  }
+
+  /// `ScalingFunctions -> "Log"` draws the vertical axis of Plot3D (and
+  /// so of ComplexPlot3D) on a log scale: the surface of Log[f] with
+  /// ticks labeled with the original values.
+  #[test]
+  fn plot3d_log_scaled_vertical_axis() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    let scaled =
+      svg("Plot3D[Exp[x], {x, 0, 3}, {y, 0, 1}, ScalingFunctions -> \"Log\"]");
+    assert_eq!(
+      scaled,
+      svg(
+        "Plot3D[x, {x, 0, 3}, {y, 0, 1}, Ticks -> {Automatic, Automatic, \
+         Charting`ScaledTicks[{Log, Exp}]}]"
+      )
+    );
+    for label in [">1<", ">2<", ">5<", ">10<", ">20<"] {
+      assert!(scaled.contains(label), "missing {label}");
+    }
+    // A three-part spec scales the third (vertical) axis; `None` none.
+    assert_eq!(
+      svg(
+        "Plot3D[Exp[x], {x, 0, 3}, {y, 0, 1}, \
+         ScalingFunctions -> {None, None, \"Log\"}]"
+      ),
+      scaled
+    );
+    assert_eq!(
+      svg("Plot3D[Exp[x], {x, 0, 3}, {y, 0, 1}, ScalingFunctions -> None]"),
+      svg("Plot3D[Exp[x], {x, 0, 3}, {y, 0, 1}]")
     );
   }
 

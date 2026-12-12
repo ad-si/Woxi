@@ -2827,7 +2827,7 @@ fn explicit_angular_ticks(spec: &Expr) -> Option<Vec<(f64, Expr)>> {
 /// draw: a circular angular axis with an optional radial axis, instead of the
 /// Cartesian axes. Both two-part options are `{angular, radial}`.
 #[allow(clippy::struct_excessive_bools)]
-struct PolarAxesSpec {
+pub(crate) struct PolarAxesSpec {
   angular_grid: bool,
   radial_grid: bool,
   degree_labels: bool,
@@ -2835,11 +2835,18 @@ struct PolarAxesSpec {
   /// Explicit angular ticks (`PolarTicks -> {{θ1, label1}, …}` or
   /// `{θ1, θ2, …}`) as angle and label; `None` for the automatic ones.
   angular_ticks: Option<Vec<(f64, Expr)>>,
+  /// Explicit radial ticks (`PolarTicks -> {_, {r1, r2, …}}`), each with
+  /// its label; `None` for the automatic ones.
+  radial_ticks: Option<Vec<(f64, Expr)>>,
+  /// `PolarAxesOrigin -> {θ, r}`: the angle the radial axis runs along
+  /// and the radius of the angular axis' circle (`None` for automatic).
+  origin_angle: Option<f64>,
+  origin_radius: Option<f64>,
 }
 
 impl PolarAxesSpec {
   /// `None` unless `PolarAxes` turns the polar axes on.
-  fn from_options(opts: &[Expr]) -> Option<Self> {
+  pub(crate) fn from_options(opts: &[Expr]) -> Option<Self> {
     let value_of = |wanted: &str| {
       opts.iter().find_map(|opt| {
         let (name, value) = crate::functions::graphics::option_name_value(opt)?;
@@ -2872,6 +2879,16 @@ impl PolarAxesSpec {
     let none = Expr::Identifier("None".to_string());
     let (grid_angular, grid_radial) = pair("PolarGridLines", none);
     let (ticks_angular, ticks_radial) = pair("PolarTicks", auto);
+    // `PolarAxesOrigin -> {θ, r}`; `Automatic` (or a non-numeric part)
+    // leaves that part to the plot.
+    let (origin_angle, origin_radius) = match &value_of("PolarAxesOrigin") {
+      Some(Expr::List(items)) if items.len() == 2 => (
+        crate::functions::math_ast::try_eval_to_f64(&items[0]),
+        crate::functions::math_ast::try_eval_to_f64(&items[1])
+          .filter(|r| r.is_finite() && *r > 0.0),
+      ),
+      _ => (None, None),
+    };
     Some(Self {
       angular_grid: !is_off(&grid_angular),
       radial_grid: !is_off(&grid_radial),
@@ -2881,6 +2898,9 @@ impl PolarAxesSpec {
       ),
       radial_labels: !is_off(&ticks_radial),
       angular_ticks: explicit_angular_ticks(&ticks_angular),
+      radial_ticks: explicit_angular_ticks(&ticks_radial),
+      origin_angle,
+      origin_radius,
     })
   }
 
@@ -2895,7 +2915,7 @@ impl PolarAxesSpec {
   /// and a circle at every radial tick inside the axis; and the radial
   /// axis runs up from the origin with ticks every major and fifth of a
   /// major on its right, labeled at the majors.
-  fn primitives(&self, r_max: f64) -> (Vec<Expr>, Vec<Expr>, f64) {
+  pub(crate) fn primitives(&self, r_max: f64) -> (Vec<Expr>, Vec<Expr>, f64) {
     use crate::functions::plot_axes::{AxisScale, AxisTicks};
     use std::f64::consts::PI;
     let ticks = AxisTicks::new(
@@ -2912,8 +2932,9 @@ impl PolarAxesSpec {
       _ => crate::functions::plot::nice_step(r_max.max(1e-9), 5),
     };
     let steps = (r_max / step - 1e-9).ceil().max(1.0) as usize;
-    let radius = step * steps as f64;
-    let extent = radius * 1.15;
+    // `PolarAxesOrigin -> {θ, r}` puts the angular axis at radius `r`.
+    let radius = self.origin_radius.unwrap_or(step * steps as f64);
+    let extent = radius.max(r_max) * 1.15;
     // Tick lengths are fractions of the plot range's width.
     let width = 2.0 * extent;
     let point =
@@ -2933,19 +2954,31 @@ impl PolarAxesSpec {
     );
     let mut items: Vec<Expr> = Vec::new();
 
+    // The radial tick positions with their labels: explicit ones, or a
+    // major every `step` out to the axis circle.
+    let radial_majors: Vec<(f64, Expr)> = match &self.radial_ticks {
+      Some(given) => given.clone(),
+      None => (0..=steps)
+        .map(|k| (step * k as f64, Expr::Real(step * k as f64)))
+        .collect(),
+    };
+    // The grid follows the major ticks: a spoke at every angular one and a
+    // circle at every radial one inside the angular axis.
     let mut grid = vec![grid_style];
     if self.angular_grid {
-      for k in 0..24 {
-        let a = PI / 12.0 * k as f64;
+      let angles: Vec<f64> = match &self.angular_ticks {
+        Some(given) => given.iter().map(|(a, _)| *a).collect(),
+        None => (0..24).map(|k| PI / 12.0 * k as f64).collect(),
+      };
+      for a in angles {
         grid.push(line((0.0, 0.0), (radius * a.cos(), radius * a.sin())));
       }
     }
     if self.radial_grid {
-      for k in 1..steps {
-        grid.push(call(
-          "Circle",
-          vec![point(0.0, 0.0), Expr::Real(step * k as f64)],
-        ));
+      for (r, _) in &radial_majors {
+        if *r > 1e-12 && *r < radius * (1.0 - 1e-9) {
+          grid.push(call("Circle", vec![point(0.0, 0.0), Expr::Real(*r)]));
+        }
       }
     }
     let under = vec![Expr::List(grid.into())];
@@ -3006,22 +3039,38 @@ impl PolarAxesSpec {
     }
     items.push(Expr::List(axis.into()));
 
-    // The radial axis, up the positive y axis.
+    // The radial axis, up the positive y axis unless `PolarAxesOrigin`
+    // names its angle, with its ticks and labels on its clockwise side.
     if self.radial_labels {
-      let mut radial = vec![line((0.0, 0.0), (0.0, radius))];
-      for k in 0..=steps * 5 {
-        let r = step * k as f64 / 5.0;
-        let len = if k % 5 == 0 { 0.006 } else { 0.003 } * width;
-        radial.push(line((0.0, r), (len, r)));
+      let angle = self.origin_angle.unwrap_or(PI / 2.0);
+      // Exact zeros along the coordinate axes, so the default vertical axis
+      // carries no rounding residue into its offsets.
+      let snap = |v: f64| if v.abs() < 1e-12 { 0.0 } else { v };
+      let (dx, dy) = (snap(angle.cos()), snap(angle.sin()));
+      // `0.0 - v` rather than `-v`, which would leave a negative zero.
+      let (nx, ny) = (dy, 0.0 - dx);
+      let at = |r: f64, off: f64| (r * dx + off * nx, r * dy + off * ny);
+      let mut radial = vec![line((0.0, 0.0), at(radius, 0.0))];
+      let marks: Vec<(f64, f64)> = match &self.radial_ticks {
+        Some(given) => given.iter().map(|(r, _)| (*r, 0.006)).collect(),
+        None => (0..=steps * 5)
+          .map(|k| {
+            let r = step * k as f64 / 5.0;
+            (r, if k % 5 == 0 { 0.006 } else { 0.003 })
+          })
+          .collect(),
+      };
+      for (r, len) in marks {
+        radial.push(line(at(r, 0.0), at(r, len * width)));
       }
-      for k in 0..=steps {
-        let r = step * k as f64;
+      for (r, text) in radial_majors {
+        let (lx, ly) = at(r, 0.006 * width);
         radial.push(call(
           "Text",
           vec![
-            call("Style", vec![Expr::Real(r), Expr::Integer(10)]),
-            call("Offset", vec![point(8.0, 0.0), point(0.006 * width, r)]),
-            point(-1.0, 0.0),
+            call("Style", vec![text, Expr::Integer(10)]),
+            call("Offset", vec![point(8.0 * nx, 8.0 * ny), point(lx, ly)]),
+            point(0.0 - nx, 0.0 - ny),
           ],
         ));
       }
