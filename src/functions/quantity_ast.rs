@@ -2170,17 +2170,20 @@ pub fn known_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   fn collect<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     match e {
-      Expr::List(items) => items.iter().for_each(|i| collect(i, out)),
-      _ => out.push(match is_quantity(e) {
-        Some((_m, u)) => u,
-        None => e,
-      }),
+      Expr::List(items) => {
+        for i in items {
+          collect(i, out);
+        }
+      }
+      _ => out.push(is_quantity(e).map_or(e, |(_m, u)| u)),
     }
   }
   let mut units = Vec::new();
-  args.iter().for_each(|a| collect(a, &mut units));
+  for a in args {
+    collect(a, &mut units);
+  }
   let result = match units.split_first() {
-    Some((first, rest)) if rest.is_empty() => {
+    Some((first, [])) => {
       // A lone unit string must be a known unit.
       !matches!(first, Expr::String(_)) || units_compatible(first, first)
     }
