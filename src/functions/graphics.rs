@@ -22538,7 +22538,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || !fl.top.is_empty()
             || !fl.right.is_empty()
           {
-            // A stacked-fraction label is drawn as its picture.
+            // A stacked-fraction label is drawn as its picture. Any other
+            // is set in the graphic's `TraditionalForm`, like a plot's
+            // frame labels: a one-letter symbol in a string's box code
+            // (`"\!\(\*SubscriptBox[\(N\), \(R\)]\)"`) is italic.
             let markup = |edge: usize, text: &str| {
               fl.pictures[edge]
                 .clone()
