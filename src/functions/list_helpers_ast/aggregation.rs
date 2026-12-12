@@ -1631,8 +1631,8 @@ fn dimension_bins(
   // More bins than a machine integer counts leaves the call unevaluated
   // (`BinCounts[{1, 10^20}]`); fewer that cannot fit in memory fail like
   // any other allocation.
-  // (`n` is never NaN: `max` turns one into 0.)
-  if n >= i64::MAX as f64 {
+  // (A NaN count is too many as well.)
+  if n.partial_cmp(&(i64::MAX as f64)) != Some(std::cmp::Ordering::Less) {
     return None;
   }
   crate::evaluator::reserve_memory(
