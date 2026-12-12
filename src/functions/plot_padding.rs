@@ -356,6 +356,24 @@ fn sized_visible_chars(markup: &str) -> Vec<(char, f64)> {
   out
 }
 
+/// Width of a line of plain text (or SVG label markup) set in Times at
+/// `size` points: each glyph advances by its Times width, a script
+/// (`<tspan font-size="70%">`) by that share of it. A multi-line text
+/// measures its widest line.
+pub(crate) fn times_text_width(markup: &str, size: f64) -> f64 {
+  markup
+    .split('\n')
+    .map(|line| {
+      let glyphs: f64 = sized_visible_chars(line)
+        .into_iter()
+        .map(|(c, scale)| times_width_em(c) * scale)
+        .sum();
+      (glyphs + tspan_shift_em(line)) * size * weight_scale(markup)
+        + spacer_gaps_points(line)
+    })
+    .fold(0.0, f64::max)
+}
+
 /// Width of a line of plain text (or SVG label markup) at `size` points.
 /// A multi-line text measures its widest line.
 pub(crate) fn text_width(markup: &str, size: f64) -> f64 {
