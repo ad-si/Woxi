@@ -1009,6 +1009,37 @@ mod layout_display {
     );
   }
 
+  /// Regression: text in a Times face was measured by the wider Arial
+  /// advances, so a row that fits a fixed-width `ItemSize` column in
+  /// Times seemed to overflow it and was broken onto a second line.
+  #[test]
+  fn times_row_that_fits_fixed_grid_column_stays_on_one_line() {
+    let width = |svg: &str| -> f64 {
+      let i = svg.find("width=\"").unwrap() + 7;
+      svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap()
+    };
+    // Twelve letters `ab` set in Times at 14 pt: 6 * (0.444 + 0.5) * 14
+    // = 79.3 px, where the Arial advances made it 93.4 px.
+    let word = svg_of(
+      "Style[\"abababababab\", FontFamily -> \"Times\", FontSize -> 14]",
+    );
+    assert!((width(&word) - 79.3).abs() < 2.0, "{word}");
+    // A script (`AX` with a subscript `42`) advances by 70% of its glyphs.
+    let row = "Row[{\"|\\!\\(\\*SubscriptBox[\\(AX\\), \\(42\\)]\\)|\", \
+               \" = \", 9.90168}]";
+    let grid = svg_of(&format!(
+      "Grid[{{{{{row}, \"x\"}}}}, ItemSize -> {{{{8, 10}}}}, Frame -> All, \
+       BaseStyle -> {{FontFamily -> \"Times\", FontSize -> 14}}]"
+    ));
+    let height = |svg: &str| -> f64 {
+      let i = svg.find("height=\"").unwrap() + 8;
+      svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap()
+    };
+    // One line of 14 pt text with a script; two lines were 47 px tall.
+    assert!(height(&grid) < 30.0, "{grid}");
+    assert_eq!(texts(&grid).len(), 4, "{grid}");
+  }
+
   /// Regression: in a column aligned on a character (`Alignment -> "."`)
   /// that `ItemSize` makes wider than its entries, entries without the
   /// character sat flush left. They carry the character at their right

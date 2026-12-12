@@ -55960,6 +55960,12 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         .1 + crate::functions::plot_padding::tspan_shift_em(&markup)
           * st.font_size)
           * bold
+      } else if st.font_family.to_ascii_lowercase().contains("times") {
+        // Times is measured by its own advances: the Arial ones run about
+        // 15% wider, so a row that fits a fixed-width grid column would
+        // seem to overflow it and be broken onto a second line.
+        crate::functions::plot_padding::times_text_width(&markup, st.font_size)
+          * bold
       } else if proportional_family_scale(&st.font_family) < 1.0 {
         per_char * bold
       } else {
