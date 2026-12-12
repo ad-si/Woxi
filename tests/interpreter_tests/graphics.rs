@@ -28647,6 +28647,60 @@ mod plot3d {
       assert!(svg.contains("fill=\"#0000FF\""), "{svg}");
     }
 
+    /// A two-color fill keeps both colors once `Show` combines the plot
+    /// with other graphics or plots: the area is cut where the curve
+    /// crosses its target, the parts below it in the first color. It used
+    /// to become one polygon in the second color only.
+    #[test]
+    fn show_keeps_two_color_filling() {
+      let pieces = |plot: &str| {
+        interpret(&format!(
+          "Cases[Show[{plot}, Graphics[Point[{{1, 1}}]]], \
+           {{Opacity[_], c_RGBColor, p__Polygon}} :> {{c, Length[{{p}}]}}, \
+           Infinity]"
+        ))
+        .unwrap()
+      };
+      // Cos is above the axis on [0, Pi/2] and [3 Pi/2, 5], below between.
+      assert_eq!(
+        pieces("Plot[Cos[x], {x, 0, 5}, Filling -> {1 -> {0, {Red, Blue}}}]"),
+        "{{RGBColor[0., 0., 1.], 2}, {RGBColor[1., 0., 0.], 1}}"
+      );
+      assert_eq!(
+        pieces(
+          "Plot[Cos[x], {x, 0, 5}, Filling -> Axis, \
+           FillingStyle -> {Red, Blue}]"
+        ),
+        "{{RGBColor[0., 0., 1.], 2}, {RGBColor[1., 0., 0.], 1}}"
+      );
+      // Sin is below Cos before Pi/4 and after 5 Pi/4.
+      assert_eq!(
+        pieces(
+          "Plot[{Sin[x], Cos[x]}, {x, 0, 5}, \
+           Filling -> {1 -> {{2}, {Red, Blue}}}]"
+        ),
+        "{{RGBColor[0., 0., 1.], 1}, {RGBColor[1., 0., 0.], 2}}"
+      );
+      // The primitives `First` takes out of the plot are split the same way.
+      assert_eq!(
+        interpret(
+          "Cases[First[Plot[Cos[x], {x, 0, 5}, \
+           Filling -> {1 -> {0, {Red, Blue}}}]], \
+           {s_Opacity, p__Polygon} :> {s, Length[{p}]}, Infinity]"
+        )
+        .unwrap(),
+        "{{Opacity[1., RGBColor[0., 0., 1.]], 2}, \
+         {Opacity[1., RGBColor[1., 0., 0.]], 1}}"
+      );
+      // Merging two plots redraws the fill in both colors as well.
+      let svg = export_svg(
+        "Show[{Plot[Sin[x], {x, 0, 5}], \
+         Plot[Cos[x], {x, 0, 5}, Filling -> {1 -> {0, {Red, Blue}}}]}]",
+      );
+      assert!(svg.contains("fill=\"#FF0000\""), "{svg}");
+      assert!(svg.contains("fill=\"#0000FF\""), "{svg}");
+    }
+
     /// Several rules may name the same curve: `{1 -> {{2}, c1}, 1 -> {Top,
     /// c2}}` shades between curves 1 and 2 in `c1` *and* from curve 1 up to
     /// the top in `c2`. Only one fill per curve used to survive, with the

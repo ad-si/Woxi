@@ -4162,7 +4162,7 @@ pub(crate) fn fill_between_polygon(
 /// tagged `true` when the source curve lies above the target there. Pieces
 /// share the interpolated crossing points, so they tile the full
 /// `fill_between_polygon` region.
-fn fill_between_polygons_by_side(
+pub(crate) fn fill_between_polygons_by_side(
   source: &[(f64, f64)],
   target: &[(f64, f64)],
 ) -> Vec<(bool, Vec<(f64, f64)>)> {
@@ -9909,9 +9909,9 @@ pub(crate) fn build_plot_source(
   options: Vec<Expr>,
 ) -> crate::syntax::PlotSource {
   let series_filling = filling.to_series_filling();
-  let (fill_color, fill_opacity) = match filling_style {
-    Some(fs) => (fs.color, fs.effective_opacity()),
-    None => (None, None),
+  let (fill_color, fill_opacity, fill_below_color) = match filling_style {
+    Some(fs) => (fs.color, fs.effective_opacity(), fs.below_color),
+    None => (None, None, None),
   };
   // The renderer rescales `ColorFunction` arguments over the extents of
   // all the plot's sampled data; keep those with each curve.
@@ -9961,6 +9961,7 @@ pub(crate) fn build_plot_source(
         filling: series_filling,
         fill_color,
         fill_opacity,
+        fill_below_color,
         marker: None,
         thickness,
         thickness_fraction,
@@ -10802,6 +10803,7 @@ pub(crate) fn line_legend_plot_source(
         filling: crate::syntax::SeriesFilling::None,
         fill_color: None,
         fill_opacity: None,
+        fill_below_color: None,
         marker: None,
         thickness: parsed.thickness,
         thickness_fraction: parsed.thickness_fraction,
@@ -11058,15 +11060,16 @@ pub(crate) fn render_merged_plot_source(
           crate::syntax::SeriesFilling::Series(j) => FillTarget::Series(j),
           other => FillTarget::Level(series_filling_to_filling(other)?),
         };
-        let style = (fill.color.is_some() || fill.opacity.is_some()).then_some(
-          FillStyle {
-            color: fill.color,
-            opacity: fill.opacity,
-            below_color: None,
-            dashing: None,
-            thickness: None,
-          },
-        );
+        let style = (fill.color.is_some()
+          || fill.opacity.is_some()
+          || fill.below_color.is_some())
+        .then_some(FillStyle {
+          color: fill.color,
+          opacity: fill.opacity,
+          below_color: fill.below_color,
+          dashing: None,
+          thickness: None,
+        });
         Some((i, target, style))
       })
     })
@@ -15575,6 +15578,7 @@ pub(crate) fn histogram_plot_source(
       filling: crate::syntax::SeriesFilling::Axis,
       fill_color: Some(color),
       fill_opacity: Some(if datasets.len() > 1 { 0.7 } else { 1.0 }),
+      fill_below_color: None,
       marker: None,
       thickness: Some(0.5),
       thickness_fraction: None,
@@ -22272,16 +22276,19 @@ pub(crate) fn apply_filling_rules_to_source(
             },
             color: style.and_then(|fs| fs.color),
             opacity: style.and_then(|fs| fs.effective_opacity()),
+            below_color: style.and_then(|fs| fs.below_color),
           }
         });
       let main = fills.next().unwrap_or(crate::syntax::SeriesFill {
         filling: crate::syntax::SeriesFilling::None,
         color: s.fill_color,
         opacity: s.fill_opacity,
+        below_color: s.fill_below_color,
       });
       s.filling = main.filling;
       s.fill_color = main.color.or(s.fill_color);
       s.fill_opacity = main.opacity.or(s.fill_opacity);
+      s.fill_below_color = main.below_color.or(s.fill_below_color);
       s.extra_fills = fills.collect();
     }
   }

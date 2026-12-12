@@ -36422,6 +36422,63 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
           fill_layer.push(Expr::List(tinted_prims.into()));
           continue;
         }
+        // A two-color style `{below, above}` paints the parts of the area
+        // under the reference level in the first color: the fill is cut
+        // where the curve crosses the level, each piece in its own color.
+        if let Some((br, bg, bb)) = fill.below_color {
+          let rgb = |(r, g, b): (u8, u8, u8)| {
+            call(
+              "RGBColor",
+              vec![
+                Expr::Real(f64::from(r) / 255.0),
+                Expr::Real(f64::from(g) / 255.0),
+                Expr::Real(f64::from(b) / 255.0),
+              ],
+            )
+          };
+          let opacity =
+            call1("Opacity", Expr::Real(fill.opacity.unwrap_or(0.2)));
+          let mut above_prims = vec![opacity.clone(), rgb((fr, fg, fb))];
+          let mut below_prims = vec![opacity, rgb((br, bg, bb))];
+          let by_side = crate::functions::plot::fill_between_polygons_by_side;
+          let pieces: Vec<(bool, Vec<(f64, f64)>)> = match fill.filling {
+            // Between two curves: cut where they cross.
+            crate::syntax::SeriesFilling::Series(j) if between.is_some() => ps
+              .series
+              .get(j)
+              .map_or_default(|t| by_side(&sd.points, &t.points)),
+            _ => segments
+              .iter()
+              .filter(|seg| seg.len() >= 2)
+              .flat_map(|seg| {
+                let (xa, xb) = (seg[0].0, seg[seg.len() - 1].0);
+                by_side(seg, &[(xa.min(xb), ref_y), (xa.max(xb), ref_y)])
+              })
+              .collect(),
+          };
+          {
+            for (is_above, piece) in pieces {
+              let coords: Vec<Expr> = piece
+                .iter()
+                .map(|&(x, y)| {
+                  Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
+                })
+                .collect();
+              let polygon = call1("Polygon", Expr::List(coords.into()));
+              if is_above {
+                above_prims.push(polygon);
+              } else {
+                below_prims.push(polygon);
+              }
+            }
+          }
+          for prims in [above_prims, below_prims] {
+            if prims.len() > 2 {
+              fill_layer.push(Expr::List(prims.into()));
+            }
+          }
+          continue;
+        }
         for seg in &segments {
           if seg.len() < 2 {
             continue;
