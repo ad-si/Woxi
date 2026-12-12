@@ -50980,6 +50980,52 @@ mod graphics_grid {
     }
   }
 
+  /// A `Text[…]` inside a `TraditionalForm[…]` sets its content as text,
+  /// so a single-letter symbol in it stays upright (the `x` of a set-builder
+  /// `{x | x < 1}` line), alone and as a `Column` item, while an explicit
+  /// `Style[…, Italic]` still slants its part. Without the `Text` the form
+  /// sets the letter in italics as usual.
+  #[test]
+  fn traditional_form_text_keeps_single_letters_upright() {
+    clear_state();
+    let letter_tag = |svg: &str, letter: &str| -> String {
+      let end = svg
+        .find(&format!(">{letter}</text>"))
+        .unwrap_or_else(|| panic!("{letter}: {svg}"));
+      let start = svg[..end].rfind("<text").unwrap();
+      svg[start..end].to_string()
+    };
+    for code in [
+      "Style[TraditionalForm[Text[Row[{Style[\"I\", Italic], \" = {\", x, \
+       \" | \", x, \" < 1}\"}]]], 17]",
+      "Column[{Graphics[Disk[]], Style[TraditionalForm[Text[Row[{Style[\"I\", \
+       Italic], \" = {\", x, \" | \", x, \" < 1}\"}]]], 17]}, Center]",
+      "Column[{Graphics[Disk[]], TraditionalForm[Text[x]]}]",
+    ] {
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      assert!(
+        !letter_tag(&svg, "x").contains("italic"),
+        "x in {code} should be upright, got: {svg}"
+      );
+      if code.contains("\"I\"") {
+        assert!(
+          letter_tag(&svg, "I").contains("italic"),
+          "Style[\"I\", Italic] in {code} should stay italic, got: {svg}"
+        );
+      }
+    }
+    let svg = interpret_with_stdout(
+      "Column[{Graphics[Disk[]], TraditionalForm[Row[{\"{\", x, \"}\"}]]}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(
+      letter_tag(&svg, "x").contains("italic"),
+      "x without Text should be italic, got: {svg}"
+    );
+  }
+
   /// `Text[expr]` displays `expr` in plain text format, so in a `Row` or
   /// `Column` it is set in the proportional text face (and measured as
   /// such), while bare strings keep the layout's monospace default.
