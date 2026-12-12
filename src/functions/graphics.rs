@@ -60107,25 +60107,38 @@ pub enum TriggerElement {
   StepLeft,
   /// `"StepRightButton"`: one step along the sweep.
   StepRight,
-  /// `"PlayPauseButton"` (also the separate play and pause buttons).
+  /// `"PlayPauseButton"`: one button that starts and stops the sweep.
   PlayPause,
+  /// `"TriggerButton"` (or `"PlayButton"`): starts the sweep.
+  Play,
+  /// `"PauseButton"`: stops the sweep where it is.
+  Pause,
   /// `"DirectionButton"`: turn the running direction around.
   Direction,
   /// `"ResetButton"`: back to the start of the sweep.
   Reset,
 }
 
+/// The buttons a `Trigger` control shows when its spec sets no
+/// `AppearanceElements`: Wolfram's trigger, pause and reset buttons.
+pub const DEFAULT_TRIGGER_ELEMENTS: [TriggerElement; 3] = [
+  TriggerElement::Play,
+  TriggerElement::Pause,
+  TriggerElement::Reset,
+];
+
 /// The buttons a `Trigger` control spec asks for with `AppearanceElements`
-/// (one name or a list of names), in the order given. Empty when the
-/// option is absent or names none of them, which leaves the default look.
+/// (one name or a list of names), in the order given. Without the option
+/// they are the default trigger, pause and reset buttons; an option that
+/// names none of them (`AppearanceElements -> None`) leaves no buttons.
 fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
   let element = |e: &Expr| match e {
     Expr::String(s) => match s.as_str() {
       "StepLeftButton" => Some(TriggerElement::StepLeft),
       "StepRightButton" => Some(TriggerElement::StepRight),
-      "PlayPauseButton" | "PlayButton" | "PauseButton" | "TriggerButton" => {
-        Some(TriggerElement::PlayPause)
-      }
+      "PlayPauseButton" => Some(TriggerElement::PlayPause),
+      "TriggerButton" | "PlayButton" => Some(TriggerElement::Play),
+      "PauseButton" => Some(TriggerElement::Pause),
       "DirectionButton" => Some(TriggerElement::Direction),
       "ResetButton" | "ResetPlayButton" => Some(TriggerElement::Reset),
       _ => None,
@@ -60133,6 +60146,7 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
     _ => None,
   };
   let mut out = Vec::new();
+  let mut given = false;
   for it in items {
     let (Expr::Rule {
       pattern,
@@ -60149,6 +60163,7 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
     {
       continue;
     }
+    given = true;
     let found: Vec<TriggerElement> = match replacement.as_ref() {
       Expr::List(elems) => elems.iter().filter_map(element).collect(),
       other => element(other).into_iter().collect(),
@@ -60158,6 +60173,9 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
         out.push(e);
       }
     }
+  }
+  if !given {
+    out = DEFAULT_TRIGGER_ELEMENTS.to_vec();
   }
   out
 }
@@ -60612,8 +60630,8 @@ pub enum ManipulateControl {
     /// the trigger stops by itself. `None` (the default, `Infinity`) loops
     /// forever.
     repetitions: Option<TriggerRepetitions>,
-    /// The buttons `AppearanceElements` asks for, in order (empty for the
-    /// default look).
+    /// The buttons `AppearanceElements` asks for, in order (the default
+    /// trigger, pause and reset buttons when the option is absent).
     elements: Vec<TriggerElement>,
     /// The units per second the sweep moves at when the spec sets no
     /// `AnimationRate`: Wolfram runs a Trigger from `min` to `max` over its
