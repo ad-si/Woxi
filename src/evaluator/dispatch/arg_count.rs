@@ -495,7 +495,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Exp" => Some((1, 1)),
     "Expand" => Some((1, 2)),
     "ExpandAll" => Some((1, 2)),
-    "ExpandDenominator" => Some((1, 1)),
+    "ExpandDenominator" => Some((1, 2)),
     "ExpandFileName" => Some((1, 1)),
     "ExpIntegralE" => Some((2, 2)),
     "ExpIntegralEi" => Some((1, 1)),
@@ -2486,6 +2486,7 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "EdgeTaggedGraph",
   "Eliminate",
   "ExpandAll",
+  "ExpandDenominator",
   "ExpandNumerator",
   "ExportString",
   "FindDivisions",
@@ -2690,6 +2691,12 @@ pub fn check_arg_count(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   if args.is_empty() && ZERO_ARGS_UNCHECKED.contains(&name) {
+    return None;
+  }
+  // The standard form of a location-scale distribution names only its shape
+  // (`ExponentialPowerDistribution[k]` is `ExponentialPowerDistribution[k,
+  // 0, 1]`).
+  if args.len() == 1 && name == "ExponentialPowerDistribution" {
     return None;
   }
   // `DSolve[eqns]` reads its unknowns from the equations, yet two
@@ -2955,8 +2962,14 @@ pub(crate) fn check_arg_count_with_message(
   } else if max - min == 1 {
     // wolframscript uses the *u tag variants when called with one argument
     let tag = if n == 1 { "argtu" } else { "argt" };
+    // The rational-part expanders report under General.
+    let symbol = if matches!(name, "ExpandNumerator" | "ExpandDenominator") {
+      "General"
+    } else {
+      name
+    };
     format!(
-      "{name}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
+      "{symbol}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
     )
   } else {
     let tag = if n == 1 { "argbu" } else { "argb" };
@@ -3081,7 +3094,11 @@ pub fn check_atomic_subject(
     _ => return None,
   };
   let subject = &args[pos - 1];
-  if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+  // An image is an atom too (Partition reports it as unpartitionable).
+  let image = matches!(subject, Expr::Image { .. }) && name != "Partition";
+  if !image
+    && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+  {
     return None;
   }
   let call = Expr::FunctionCall {

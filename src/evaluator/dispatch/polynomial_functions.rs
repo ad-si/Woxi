@@ -1768,6 +1768,33 @@ pub fn dispatch_polynomial_functions(
     {
       return Some(rational_parts_with_options(name, &args[0], &args[1..]));
     }
+    // ExpandNumerator[expr, patt] / ExpandDenominator[expr, patt] expand
+    // only the terms of a sum that contain `patt`.
+    "ExpandNumerator" | "ExpandDenominator" if args.len() == 2 => {
+      let expand_term = |t: &Expr| -> Result<Expr, InterpreterError> {
+        let free = crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+          name: "FreeQ".to_string(),
+          args: vec![t.clone(), args[1].clone()].into(),
+        })?;
+        if matches!(&free, Expr::Identifier(b) if b == "True") {
+          return Ok(t.clone());
+        }
+        crate::evaluator::evaluate_function_call_ast(name, std::slice::from_ref(t))
+      };
+      let result = match &args[0] {
+        Expr::FunctionCall { name: plus, args: terms } if plus == "Plus" => {
+          terms
+            .iter()
+            .map(expand_term)
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|terms| {
+              crate::evaluator::evaluate_function_call_ast("Plus", &terms)
+            })
+        }
+        other => expand_term(other),
+      };
+      return Some(result);
+    }
     "ExpandNumerator" if args.len() == 1 => {
       return Some(crate::functions::polynomial_ast::expand_numerator_ast(
         args,

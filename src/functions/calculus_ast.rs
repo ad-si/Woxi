@@ -26989,6 +26989,23 @@ pub fn div_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return divergence_curvilinear(funcs, &var_names, &scales);
   }
 
+  // A vector has a divergence only in its own dimension.
+  if funcs.iter().all(|f| !matches!(f, Expr::List(_)))
+    && funcs.len() != vars.len()
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Div::ndimv: There is no {}-dimensional divergence for the \
+         {}-dimensional vector ",
+        vars.len(),
+        funcs.len()
+      ),
+      &args[0],
+      ".",
+    ));
+    return unevaluated();
+  }
+
   // Div contracts the LAST index of the field with the derivative variables.
   // For a rank-1 vector field f this is the scalar Σ_j ∂f_j/∂x_j; for an
   // array field it recurses over the outer structure, so a rank-2 tensor T

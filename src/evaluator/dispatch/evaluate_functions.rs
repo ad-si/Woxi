@@ -2589,6 +2589,13 @@ fn evaluate_function_call_ast_inner(
   }
   // A lone argument of RegionConvert that is no region is reported as
   // such before the count (a region or a symbol is a count error).
+  // (A pattern stays silently.)
+  if name == "RegionConvert"
+    && let [region] = args
+    && crate::evaluator::pattern_matching::contains_pattern(region)
+  {
+    return Ok(unevaluated(name, args));
+  }
   if name == "RegionConvert"
     && let [region] = args
     && !matches!(region, Expr::Identifier(_))
@@ -4051,6 +4058,26 @@ fn evaluate_function_call_ast_inner(
   // BezierFunction[degree, knots, {n}, {points, {}}, {0}, MachinePrecision, "Unevaluated"].
   // Already-structured (multi-arg) calls and `BezierFunction[points][t]` (handled
   // at function-application time) fall through unchanged.
+  // The control points are a rectangular array of numbers of dimensions
+  // greater than 1.
+  if name == "BezierFunction" && args.len() == 1 {
+    let valid = match &args[0] {
+      Expr::List(points) => {
+        !points.is_empty()
+          && crate::functions::math_ast::array_dimensions(&args[0]).is_some()
+      }
+      _ => false,
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BezierFunction::invcpts: ",
+        &args[0],
+        " should be a rectangular array of machine-sized real numbers of any \
+         depth whose dimensions are greater than 1.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "BezierFunction"
     && args.len() == 1
     && let Expr::List(points) = &args[0]
@@ -7488,6 +7515,29 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   // The domains `Vectors[n]` and `Matrices[{m, n}]` default to Complexes,
   // and a matrix domain carries its (empty) symmetry list.
+  // A vector dimension is a positive integer, a symbol or a list of one.
+  if name == "Vectors" && args.len() == 1 {
+    if let Expr::List(dims) = &args[0]
+      && dims.len() != 1
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Vectors::rankl: The list ",
+        &args[0],
+        " of dimensions for a vector must have length 1.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+    if crate::functions::predicate_ast::is_numeric_q(&args[0])
+      && !matches!(&args[0], Expr::Integer(n) if *n > 0)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Vectors::nodim: Invalid dimension specification ",
+        &args[0],
+        ".",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "Vectors" && args.len() == 1 {
     return Ok(call(
       "Vectors",
@@ -19246,6 +19296,11 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       | "MinDetect",
       [first, ..],
     ) => image_argument_message(name, first),
+    ("GradientFilter" | "LaplacianFilter", [first, _, ..])
+      if !matches!(first, Expr::List(_)) =>
+    {
+      image_argument_message(name, first)
+    }
     ("FourierDCT" | "FourierDST", [_, kind])
       if !matches!(kind, Expr::Integer(1..=4))
         && !matches!(kind, Expr::String(t)

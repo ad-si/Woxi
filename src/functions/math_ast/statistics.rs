@@ -20,7 +20,7 @@ pub fn emit_rectt_if_numeric(name: &str, args: &[Expr]) {
 
 /// Dimensions of a rectangular nested-list array, or `None` if the list is
 /// ragged or of mixed depth. Scalars have empty dimensions.
-fn array_dimensions(e: &Expr) -> Option<Vec<usize>> {
+pub(crate) fn array_dimensions(e: &Expr) -> Option<Vec<usize>> {
   match e {
     Expr::List(items) => {
       if items.is_empty() {
@@ -1896,6 +1896,20 @@ pub fn geometric_mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return geometric_mean_ast(&[dense]);
   }
+  // A number or a ragged list is no rectangular array.
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && !matches!(&args[0], Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "GeometricMean::rectt: Rectangular array expected at position 1 in ",
+      &unevaluated("GeometricMean", args),
+      ".",
+    ));
+    return Ok(unevaluated("GeometricMean", args));
+  }
+  if let Some(held) = rectt_if_ragged("GeometricMean", args) {
+    return Ok(held);
+  }
   match &args[0] {
     Expr::List(items) => {
       // An empty list stays unevaluated (matching wolframscript) rather than
@@ -1994,6 +2008,23 @@ pub fn harmonic_mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::list_helpers_ast::densify_sparse_array(&args[0])
   {
     return harmonic_mean_ast(&[dense]);
+  }
+  // The data is a nonempty vector or matrix.
+  let vector_or_matrix = match &args[0] {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().all(|i| !matches!(i, Expr::List(_)))
+        || (items.iter().all(|i| matches!(i, Expr::List(_)))
+          && is_rectangular_array(&args[0]))
+    }
+    _ => false,
+  };
+  if !vector_or_matrix {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "HarmonicMean::vecmat1: Argument ",
+      &args[0],
+      " is neither a nonempty vector nor a nonempty matrix.",
+    ));
+    return Ok(unevaluated("HarmonicMean", args));
   }
   match &args[0] {
     Expr::List(items) => {

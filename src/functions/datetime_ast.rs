@@ -5122,12 +5122,16 @@ pub fn date_within_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       " is not a valid date object expression.",
     ));
   };
-  let Some((s1, e1)) = span(&args[0]) else {
+  // Both arguments are reported.
+  let first = span(&args[0]);
+  let second = span(&args[1]);
+  if first.is_none() {
     arg_error(&args[0]);
-    return unevaluated();
-  };
-  let Some((s2, e2)) = span(&args[1]) else {
+  }
+  if second.is_none() {
     arg_error(&args[1]);
+  }
+  let (Some((s1, e1)), Some((s2, e2))) = (first, second) else {
     return unevaluated();
   };
   // An instant container is a point; wolframscript leaves those calls

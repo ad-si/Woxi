@@ -6457,4 +6457,334 @@ mod fuzz_hard_errors {
     );
     check("GroupElementQ[SymmetricGroup[3], Cycles[{}]]", "True", &[]);
   }
+
+  #[test]
+  fn expand_numerator_and_denominator_of_terms_with_a_pattern() {
+    check(
+      "ExpandNumerator[(x + 1)^2/y + (z + 1)^2, x]",
+      "(1 + 2*x + x^2)/y + (1 + z)^2",
+      &[],
+    );
+    check(
+      "ExpandDenominator[a/(x + 1)^2 + 1/(y + 1)^2, x]",
+      "a/(1 + 2*x + x^2) + (1 + y)^(-2)",
+      &[],
+    );
+    check("ExpandDenominator[1/(x + 1)^2, y]", "(1 + x)^(-2)", &[]);
+    check(
+      "ExpandDenominator[x, y, z]",
+      "ExpandDenominator[x, y, z]",
+      &[
+        "General::argt: ExpandDenominator called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ExpandNumerator[x, y, z]",
+      "ExpandNumerator[x, y, z]",
+      &[
+        "General::argt: ExpandNumerator called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ExpandDenominator[]",
+      "ExpandDenominator[]",
+      &[
+        "General::argt: ExpandDenominator called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_seven() {
+    check(
+      "ConvexHullMesh[x]",
+      "ConvexHullMesh[x]",
+      &["ConvexHullMesh::pts: x should be a nonempty list of points."],
+    );
+    check(
+      "ConvexHullMesh[{}]",
+      "ConvexHullMesh[{}]",
+      &["ConvexHullMesh::pts: {} should be a nonempty list of points."],
+    );
+    check(
+      "ConvexHullMesh[{1, 2}]",
+      "ConvexHullMesh[{1, 2}]",
+      &["ConvexHullMesh::pts: {1, 2} should be a nonempty list of points."],
+    );
+    check(
+      "ConvexHullMesh[{{1, 2}, 3}]",
+      "ConvexHullMesh[{{1, 2}, 3}]",
+      &[
+        "ConvexHullMesh::pts: {{1, 2}, 3} should be a nonempty list of points.",
+      ],
+    );
+    check(
+      "Div[x, {x, y}]",
+      "Div[x, {x, y}]",
+      &["Div::sclr: The scalar expression x does not have a divergence."],
+    );
+    check(
+      "Div[f[x], {x}]",
+      "Div[f[x], {x}]",
+      &["Div::sclr: The scalar expression f[x] does not have a divergence."],
+    );
+    check(
+      "Div[{x, y}, {x}]",
+      "Div[{x, y}, {x}]",
+      &[
+        "Div::ndimv: There is no 1-dimensional divergence for the 2-dimensional vector {x, y}.",
+      ],
+    );
+    check(
+      "BezierFunction[True]",
+      "BezierFunction[True]",
+      &[
+        "BezierFunction::invcpts: True should be a rectangular array of machine-sized real numbers of any depth whose dimensions are greater than 1.",
+      ],
+    );
+    check(
+      "BezierFunction[{}]",
+      "BezierFunction[{}]",
+      &[
+        "BezierFunction::invcpts: {} should be a rectangular array of machine-sized real numbers of any depth whose dimensions are greater than 1.",
+      ],
+    );
+    check(
+      "VectorGreater[-7]",
+      "VectorGreater[-7]",
+      &[
+        "VectorGreater::list: List expected at position 1 in VectorGreater[-7].",
+      ],
+    );
+    check(
+      "VectorLess[\"s\"]",
+      "VectorLess[s]",
+      &["VectorLess::list: List expected at position 1 in VectorLess[s]."],
+    );
+    check("VectorGreater[x]", "VectorGreater[x]", &[]);
+    check("VectorLess[f[x]]", "VectorLess[f[x]]", &[]);
+    check(
+      "DateWithinQ[x, All]",
+      "DateWithinQ[x, All]",
+      &[
+        "DateWithinQ::arg: Argument x is not a valid date object expression.",
+        "DateWithinQ::arg: Argument All is not a valid date object expression.",
+      ],
+    );
+    check(
+      "DateWithinQ[DateObject[{2020}], x]",
+      "DateWithinQ[DateObject[{2020}, Year], x]",
+      &["DateWithinQ::arg: Argument x is not a valid date object expression."],
+    );
+    check("RegionConvert[_]", "RegionConvert[_]", &[]);
+    check(
+      "TransferFunctionModel[x, a b]",
+      "TransferFunctionModel[x, a*b]",
+      &["TransferFunctionModel::ivar: a b is not a valid variable."],
+    );
+    check(
+      "TransferFunctionModel[x, 1]",
+      "TransferFunctionModel[x, 1]",
+      &["TransferFunctionModel::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "TransferFunctionModel[x, s]",
+      "TransferFunctionModel[{{{x}}, 1}, s]",
+      &[],
+    );
+    check(
+      "LaplacianFilter[11, 2]",
+      "LaplacianFilter[11, 2]",
+      &[
+        "LaplacianFilter::arg1: The first argument 11 should be a rectangular array, image or video.",
+      ],
+    );
+    check(
+      "GradientFilter[1, 1]",
+      "GradientFilter[1, 1]",
+      &[
+        "GradientFilter::arg1: The first argument 1 should be a rectangular array, image or video.",
+      ],
+    );
+    check(
+      "Vectors[1/2]",
+      "Vectors[1/2]",
+      &[
+        "                                                1\nVectors::nodim: Invalid dimension specification -.\n                                                2",
+      ],
+    );
+    check(
+      "Vectors[0]",
+      "Vectors[0]",
+      &["Vectors::nodim: Invalid dimension specification 0."],
+    );
+    check(
+      "Vectors[2.5]",
+      "Vectors[2.5]",
+      &["Vectors::nodim: Invalid dimension specification 2.5."],
+    );
+    check(
+      "Vectors[{2, x}]",
+      "Vectors[{2, x}]",
+      &[
+        "Vectors::rankl: The list {2, x} of dimensions for a vector must have length 1.",
+      ],
+    );
+    check("Vectors[x]", "Vectors[x, Complexes]", &[]);
+    check(
+      "Div[{x, y, z}, {x, y}]",
+      "Div[{x, y, z}, {x, y}]",
+      &[
+        "Div::ndimv: There is no 2-dimensional divergence for the 3-dimensional vector {x, y, z}.",
+      ],
+    );
+    check(
+      "Div[{x}, {x, y}]",
+      "Div[{x}, {x, y}]",
+      &[
+        "Div::ndimv: There is no 2-dimensional divergence for the 1-dimensional vector {x}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn harmonic_and_geometric_mean_of_what_is_no_array() {
+    check(
+      "HarmonicMean[1]",
+      "HarmonicMean[1]",
+      &[
+        "HarmonicMean::vecmat1: Argument 1 is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "HarmonicMean[{}]",
+      "HarmonicMean[{}]",
+      &[
+        "HarmonicMean::vecmat1: Argument {} is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "HarmonicMean[{1, {2}}]",
+      "HarmonicMean[{1, {2}}]",
+      &[
+        "HarmonicMean::vecmat1: Argument {1, {2}} is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check(
+      "HarmonicMean[{{1}, {2, 3}}]",
+      "HarmonicMean[{{1}, {2, 3}}]",
+      &[
+        "HarmonicMean::vecmat1: Argument {{1}, {2, 3}} is neither a nonempty vector nor a nonempty matrix.",
+      ],
+    );
+    check("HarmonicMean[{x, 1}]", "2/(1 + x^(-1))", &[]);
+    check(
+      "GeometricMean[{1, {2}}]",
+      "GeometricMean[{1, {2}}]",
+      &[
+        "GeometricMean::rectt: Rectangular array expected at position 1 in GeometricMean[{1, {2}}].",
+      ],
+    );
+    check(
+      "GeometricMean[1]",
+      "GeometricMean[1]",
+      &[
+        "GeometricMean::rectt: Rectangular array expected at position 1 in GeometricMean[1].",
+      ],
+    );
+    check("GeometricMean[x]", "GeometricMean[x]", &[]);
+    check(
+      "GeometricMean[{{1}, {2, 3}}]",
+      "GeometricMean[{{1}, {2, 3}}]",
+      &[
+        "GeometricMean::rectt: Rectangular array expected at position 1 in GeometricMean[{{1}, {2, 3}}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn parallel_do_of_a_nonlist_iterator() {
+    check(
+      "ParallelDo[1, x > 0]",
+      "Do[1, x > 0]",
+      &[
+        "ParallelDo::nopar1: ParallelDo[1, x > 0] cannot be parallelized; proceeding with sequential evaluation.",
+        "Do::nliter: Nonlist iterator x > 0 at position 2 does not evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "ParallelDo[1, x > 0, True]",
+      "Do[1, x > 0, True]",
+      &[
+        "ParallelDo::nliter: Nonlist iterator x > 0 at position 1 does not evaluate to a real numeric value.",
+        "ParallelDo::nopar1: ParallelDo[1, x > 0, True] cannot be parallelized; proceeding with sequential evaluation.",
+        "Do::nliter: Nonlist iterator x > 0 at position 2 does not evaluate to a real numeric value.",
+      ],
+    );
+  }
+
+  #[test]
+  fn list_functions_of_an_image() {
+    check(
+      "FoldList[Sin, Image[{{0, 1}}]]",
+      "FoldList[Sin, -Image-]",
+      &[
+        "FoldList::normal: Nonatomic expression expected at position 2 in FoldList[Sin, -Image-].",
+      ],
+    );
+    check(
+      "Fold[f, Image[{{0, 1}}]]",
+      "Fold[f, -Image-]",
+      &[
+        "Fold::normal: Nonatomic expression expected at position 2 in Fold[f, -Image-].",
+      ],
+    );
+    check(
+      "Select[Image[{{0, 1}}], EvenQ]",
+      "Select[-Image-, EvenQ]",
+      &[
+        "Select::normal: Nonatomic expression expected at position 1 in Select[-Image-, EvenQ].",
+      ],
+    );
+    check(
+      "Partition[Image[{{0, 1}}], 1]",
+      "Partition[-Image-, 1]",
+      &["Partition::npart: The expression -Image- cannot be partitioned."],
+    );
+  }
+
+  #[test]
+  fn discrete_wavelet_transform_checks_refinement_first() {
+    check(
+      "DiscreteWaveletTransform[a, x, {1}]",
+      "DiscreteWaveletTransform[a, x, {1}]",
+      &[
+        "DiscreteWaveletTransform::refine: The refinement specification {1} must be Automatic, Full or a nonzero positive machine integer.",
+      ],
+    );
+    check(
+      "DiscreteWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 0]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 0]",
+      &[
+        "DiscreteWaveletTransform::refine: The refinement specification 0 must be Automatic, Full or a nonzero positive machine integer.",
+      ],
+    );
+  }
+
+  #[test]
+  fn exponential_power_distribution_of_a_shape() {
+    check(
+      "ExponentialPowerDistribution[a]",
+      "ExponentialPowerDistribution[a, 0, 1]",
+      &[],
+    );
+    check(
+      "ExponentialPowerDistribution[]",
+      "ExponentialPowerDistribution[]",
+      &[
+        "ExponentialPowerDistribution::argrx: ExponentialPowerDistribution called with 0 arguments; 3 arguments are expected.",
+      ],
+    );
+    check("Mean[ExponentialPowerDistribution[2]]", "0", &[]);
+  }
 }

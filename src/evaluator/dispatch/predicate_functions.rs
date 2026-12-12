@@ -2462,6 +2462,17 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
     _ => "LessEqual",
   };
   let Expr::List(vecs) = arg else {
+    // A number or a string is no list; a symbol or a call may yet become
+    // one.
+    if !matches!(arg, Expr::Identifier(_) | Expr::Constant(_))
+      && crate::functions::list_helpers_ast::sorting::is_atomic_arg(arg)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::list: List expected at position 1 in "),
+        &call1(name, arg.clone()),
+        ".",
+      ));
+    }
     return unevaluated();
   };
   if vecs.len() < 2 {

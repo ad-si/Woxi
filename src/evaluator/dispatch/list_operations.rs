@@ -6642,7 +6642,19 @@ pub fn dispatch_list_operations(
           }));
         }
         if failure.is_some() {
-          crate::emit_message(&msg);
+          // ParallelDo counts a nonlist iterator among the iterators, and
+          // leaves a lone one to the serial loop.
+          if name == "ParallelDo" && msg.contains("::nliter:") {
+            if args.len() > 2 {
+              crate::emit_message(&msg.replacen(
+                " at position 2 ",
+                " at position 1 ",
+                1,
+              ));
+            }
+          } else {
+            crate::emit_message(&msg);
+          }
           // A parallel loop that cannot run falls back to the serial one,
           // which reports the iterator again.
           if name == "ParallelDo" {

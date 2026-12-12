@@ -2012,6 +2012,21 @@ pub fn dispatch_linear_algebra_functions(
     "NDEigenvalues" if args.len() >= 4 => {
       return Some(crate::functions::nd_eigen::nd_eigenvalues_ast(args));
     }
+    // The variable is a symbol, never a number or an expression.
+    "TransferFunctionModel"
+      if args.len() == 2
+        && (crate::functions::predicate_ast::is_numeric_q(&args[1])
+          || matches!(&args[1], Expr::String(_) | Expr::BinaryOp { .. })
+          || matches!(&args[1], Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times" | "Power"))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "TransferFunctionModel::ivar: ",
+        &args[1],
+        " is not a valid variable.",
+      ));
+      return Some(Ok(unevaluated("TransferFunctionModel", args)));
+    }
     "TransferFunctionModel" if args.len() >= 2 => {
       return Some(
         crate::functions::control_systems::transfer_function_model_ast(args),

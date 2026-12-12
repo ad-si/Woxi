@@ -540,6 +540,22 @@ pub fn dispatch_calculus_functions(
     "Laplacian" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::laplacian_ast(args));
     }
+    // A scalar (what is no list) has no divergence over a list of
+    // variables.
+    "Div"
+      if args.len() == 2
+        && matches!(&args[1], Expr::List(_))
+        && !matches!(&args[0], Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SparseArray") =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Div::sclr: The scalar expression ",
+        &args[0],
+        " does not have a divergence.",
+      ));
+      return Some(Ok(unevaluated("Div", args)));
+    }
     "Div" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::div_ast(args));
     }
