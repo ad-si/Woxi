@@ -131,7 +131,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            Expr::BigFloat("0".to_string(), neg_log10_abs(&e, v))
           }
           _ => e,
         }
@@ -159,6 +159,28 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[x]]` of the inexact number `e` (whose machine value is `v`),
+/// correctly rounded: worked out from the digits of a `BigFloat` in 128
+/// bits rather than from `v`, whose own rounding (`1/3` as
+/// `0.333…331`) can move the machine logarithm by an ulp.
+fn neg_log10_abs(e: &Expr, v: f64) -> f64 {
+  let Expr::BigFloat(digits, _) = e else {
+    return -v.abs().log10();
+  };
+  let bits = 192;
+  let rm = astro_float::RoundingMode::ToEven;
+  let Ok(mut cc) = astro_float::Consts::new() else {
+    return -v.abs().log10();
+  };
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  let ten = astro_float::BigFloat::from_i32(10, bits);
+  let log = x
+    .ln(bits, rm, &mut cc)
+    .div(&ten.ln(bits, rm, &mut cc), bits, rm);
+  let r = crate::functions::math_ast::bigfloat_to_f64_nearest(&log);
+  if r.is_finite() { -r } else { -v.abs().log10() }
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the

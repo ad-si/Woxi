@@ -7471,9 +7471,12 @@ A Demonstration's snapshots of a `Graphics3D` with `BoxRatios -> {2, 1, 1}`,
 the default `ViewPoint`, `PlotRange -> {All, {-5, 5}, {-5, 5}}` and
 `ImageSize -> {500, 400}` put the y axis on the upper-left box edge
 (x low, z high) and the z axis on the left vertical edge (x low, y low).
-Woxi's `AxesEdge -> Automatic` takes the exposed edge nearest the viewer,
-which for this box is the lower-right y edge and the right vertical z edge;
-it matches Wolfram for a cube and for a `{1, 1, 0.4}` box. The same snapshots
+Woxi's `AxesEdge -> Automatic` takes the exposed edge longest on screen
+(ties going to the one nearest the viewer), which for this box is, by a
+hair, the lower-right y edge and the right vertical z edge; it matches
+Wolfram for a cube and for a `{1, 1, 0.4}` box, and for a cube seen
+nearly face-on from `ViewPoint -> {1, -3.4, 2}`, where Wolfram puts the y
+axis on the longer lower-right edge although the upper-left one is nearer. The same snapshots
 label the two short axes `-5, 0, 5`, where Woxi steps by 2.5 (`-5.0, -2.5,
 …`), so Wolfram seems to thin the ticks of a short box side. One box shape
 doesn't pin down either rule, so both stay as they are. (A Demonstration

@@ -88856,7 +88856,7 @@ mod column_text_label_fractions {
 }
 
 /// `AxesEdge -> Automatic` puts each 3-D axis on the exposed (silhouette)
-/// box edge nearest the viewer. For a cube seen from the default
+/// box edge longest on screen (usually the one nearest the viewer). For a cube seen from the default
 /// `ViewPoint` that is the upper-left edge for the y axis; for a flat box
 /// it is the lower-right one. The x axis, along the front face, stays on
 /// the bottom edge even of a tall box.
@@ -88909,6 +88909,27 @@ mod automatic_axes_edge_3d {
     assert_eq!(
       tall(""),
       tall(", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}")
+    );
+  }
+
+  #[test]
+  fn nearly_frontal_view_puts_y_axis_on_longer_edge() {
+    // Seen nearly face-on, the upper-left y edge of a cube is nearer the
+    // eye but more foreshortened than the lower-right one; Wolfram takes
+    // the longer one on screen.
+    let frontal = |extra: &str| {
+      export_svg(&format!(
+        "Graphics3D[Cuboid[], Axes -> True, ViewPoint -> {{1, -3.4, 2}}, \
+         PlotRange -> {{{{-2, 2}}, {{-2, 2}}, {{-2, 2}}}}{extra}]"
+      ))
+    };
+    assert_eq!(
+      frontal(""),
+      frontal(", AxesEdge -> {{-1, -1}, {1, -1}, {-1, -1}}")
+    );
+    assert_ne!(
+      frontal(""),
+      frontal(", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}")
     );
   }
 
