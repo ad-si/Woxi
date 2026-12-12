@@ -11844,6 +11844,72 @@ mod plot3d {
       assert_eq!(top_view_fractions("", "<polygon", gray), [] as [f64; 0]);
     }
 
+    /// The surface's `BoundaryStyle` rim is part of the plot's symbolic
+    /// structure, so a `Show` of a surface drawn without a mesh still
+    /// outlines it, as the standalone plot does.
+    #[test]
+    fn plot3d_structure_keeps_boundary_without_mesh() {
+      // Black hairline by default, along the four sides of the domain.
+      assert_eq!(
+        interpret(
+          "e = Cases[Plot3D[x + y, {x, 0, 1}, {y, 0, 1}, Mesh -> None], \
+           {AbsoluteThickness[t_], s_, Line[l_]} :> {t, s, l}, Infinity]; \
+           {Length[e], e[[1, 1]], e[[1, 2]], \
+           AllTrue[Flatten[e[[1, 3]], 1], \
+           MemberQ[{0., 1.}, #[[1]]] || MemberQ[{0., 1.}, #[[2]]] &]}"
+        )
+        .unwrap(),
+        "{1, 0.75, GrayLevel[0], True}"
+      );
+      // `Mesh -> False` keeps it too, in the style given.
+      assert_eq!(
+        interpret(
+          "Cases[Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> False, \
+           BoundaryStyle -> {Red, Dashed}], \
+           {_AbsoluteThickness, s_, _Line} :> s, Infinity]"
+        )
+        .unwrap(),
+        "{Directive[RGBColor[1, 0, 0], Dashing[{Small, Small}]]}"
+      );
+      // `BoundaryStyle -> None` drops it.
+      assert_eq!(
+        interpret(
+          "Count[Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> None, \
+           BoundaryStyle -> None], _Line, Infinity]"
+        )
+        .unwrap(),
+        "0"
+      );
+      // Where the surface leaves the vertical range the rim is cut off at
+      // it rather than drawn outside the box.
+      assert_eq!(
+        interpret(
+          "z = Flatten[Cases[Plot3D[x^2, {x, -2, 2}, {y, 0, 1}, \
+           Mesh -> None, PlotRange -> {0, 1}], \
+           {_AbsoluteThickness, _, Line[l_]} :> l, Infinity], 2][[All, 3]]; \
+           {Length[z] > 0, Min[z] >= 0, Max[z] <= 1}"
+        )
+        .unwrap(),
+        "{True, True, True}"
+      );
+    }
+
+    /// Shown together with another `Graphics3D`, a mesh-less surface keeps
+    /// its black outline.
+    #[test]
+    fn plot3d_show_draws_boundary_without_mesh() {
+      let svg = export_svg(
+        "Show[{Plot3D[x + y, {x, 0, 1}, {y, 0, 1}, Mesh -> False], \
+         Graphics3D[Point[{0, 0, 0}]]}, Axes -> False]",
+      );
+      assert!(svg.contains("stroke=\"rgb(0,0,0)\""), "missing outline");
+      let svg = export_svg(
+        "Show[{Plot3D[x + y, {x, 0, 1}, {y, 0, 1}, Mesh -> False, \
+         BoundaryStyle -> None], Graphics3D[Point[{0, 0, 0}]]}, Axes -> False]",
+      );
+      assert!(!svg.contains("stroke=\"rgb(0,0,0)\""), "unexpected outline");
+    }
+
     /// `ClippingStyle -> None` leaves the cut open, and a color fills it
     /// with that color instead of the gray.
     #[test]
@@ -11965,10 +12031,11 @@ mod plot3d {
     fn explicit_mesh_levels_travel_into_show() {
       let plot = "g = Plot3D[x y, {x, 0, 10}, {y, 0, 10}, \
                   Mesh -> {{{-1}}, {{3, Yellow}}}]";
+      // The yellow mesh line and the surface's black rim.
       assert_eq!(
         interpret(&format!("{plot}; Length[Cases[g, _Line, Infinity]]"))
           .unwrap(),
-        "1"
+        "2"
       );
       // Every segment of the yellow line lies on y == 3.
       assert_eq!(
@@ -11984,14 +12051,15 @@ mod plot3d {
         &plot[4..]
       ));
       assert!(svg.contains("rgb(255,255,0)"), "no yellow mesh in Show");
-      // Any explicit spec replaces the default mesh in the expression form.
+      // Any explicit spec replaces the default mesh in the expression form
+      // (the second line is the surface's rim).
       assert_eq!(
         interpret(
           "Length[Cases[Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> {{0.5}, None}], \
            _Line, Infinity]]"
         )
         .unwrap(),
-        "1"
+        "2"
       );
     }
 
