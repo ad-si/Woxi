@@ -13286,6 +13286,39 @@ mod linear_programming {
 mod find_root {
   use super::*;
 
+  // A multivariate Newton step is first cut back to 10 times the norm of
+  // the current point (`"MaxRelativeStepSize" -> 10`) and then shortened
+  // by the quadratic/cubic backtracking line search; a trial whose
+  // residual overflows shrinks the step by the minimum factor 1/10. An
+  // uncapped first step from this poor start of a ternary NRTL
+  // liquid-liquid split (water/DMSO/THF at 20 °C) jumped to mole
+  // fractions of ~30 and stalled in a spurious minimum of the merit
+  // function, returning the start point unchanged. wolframscript reaches
+  // the split heavy {0.514, 0.063} / light {0.171, 0.009} phases.
+  #[test]
+  fn multivariate_line_search_caps_the_newton_step() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "tau = {{0, -173.01, 71.45}, {-1031.42, 0, 473.31}, \
+         {556.49, -402.56, 0}}/293.15; g = Exp[-0.2 tau]; \
+         lnGamma[x_] := Table[Sum[tau[[j, i]] g[[j, i]] x[[j]], {j, 3}]/\
+         Sum[g[[k, i]] x[[k]], {k, 3}] + Sum[x[[j]] g[[i, j]]/\
+         Sum[g[[k, j]] x[[k]], {k, 3}] (tau[[i, j]] - Sum[x[[m]] tau[[m, j]] \
+         g[[m, j]], {m, 3}]/Sum[g[[k, j]] x[[k]], {k, 3}]), {j, 3}], {i, 3}]; \
+         heavy = {a1, a2, 1 - a1 - a2}; light = {b1, b2, 1 - b1 - b2}; \
+         eqs = Join[Thread[heavy Exp[lnGamma[heavy]] == \
+         light Exp[lnGamma[light]]], {p + q == 1, a1 p + b1 q == 3/4, \
+         a2 p + b2 q == 1/10}]; \
+         sol = FindRoot[eqs, {a2, 0.1}, {a1, 0.2}, {b2, 0.8}, {b1, 0.1}, \
+         {p, 0.05}, {q, 0.5}]; \
+         Round[1000 {a1, a2, b1, b2, p} /. sol]"
+      )
+      .unwrap(),
+      "{514, 63, 171, 9, 1689}"
+    );
+  }
+
   // In a search region a Newton step is cut back to the region's edge
   // and then shortened by a quadratic/cubic line search, so no point
   // outside the region is evaluated
@@ -30248,6 +30281,71 @@ mod roots_and_solve_values_messages {
       vec![
         "SolveValues::bdomv: Warning: Foo is not a valid domain specification. Assuming it is a variable to eliminate."
       ]
+    );
+  }
+}
+
+// A square polynomial system with machine coefficients is solved for all
+// its isolated roots (numerically, by homotopy continuation, where the
+// rationalized system is beyond exact elimination). Regressions: a
+// coefficient off by rounding (`0.1 + 0.2`) rationalized to a fraction
+// with a 17-digit denominator, whose exact elimination did not finish or
+// lost roots, and a chained equation `a == b == c` was not recognized as
+// polynomial, so the inexact elimination dropped roots (or found none).
+mod solve_inexact_square_polynomial_systems {
+  use super::*;
+
+  /// The roots, each rounded to six decimals (as integers).
+  fn rounded(system: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "Round[10^6 ({{x, y, z}} /. Solve[{system}, {{x, y, z}}])]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn rounded_coefficient_keeps_every_root() {
+    // The roots at x == 0, where every term of x (x - y) vanishes, were
+    // the ones lost.
+    assert_eq!(
+      rounded(
+        "x (x - y) == 0 && z^2 - (0.1 + 0.2) x == 1 && \
+         x^2 + y^2 + z^2 == 2.7"
+      ),
+      "{{-1000000, -1000000, -836660}, {-1000000, -1000000, 836660}, \
+       {0, -1303840, -1000000}, {0, -1303840, 1000000}, \
+       {0, 1303840, -1000000}, {0, 1303840, 1000000}, \
+       {850000, 850000, -1120268}, {850000, 850000, 1120268}}"
+    );
+    let messages = woxi::get_captured_messages_raw();
+    assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
+  }
+
+  /// Directions `v` along which a triangle's vertices, projected onto
+  /// the plane through its centroid orthogonal to `v`, form an
+  /// equilateral triangle. Rounding makes the chained system's
+  /// coefficients noisy; the elimination found no solution at all.
+  #[test]
+  fn equilateral_projection_directions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "onto[p_, g_] := p + ((g - p) . {x, y, z}) {x, y, z}; \
+         d2[p_, q_, g_] := Total[(onto[p, g] - onto[q, g])^2]; \
+         c = N[{-1/3, 4/5, 0}]; a = {0, 0, 0}; b = {1, 0, 0}; \
+         g = (a + b + c)/3; \
+         s = Solve[d2[a, b, g] == d2[a, c, g] == d2[b, c, g] && \
+         x^2 + y^2 + z^2 == 1, {x, y, z}]; \
+         {Length[s], Round[10^6 Cases[{x, y, z} /. s, {__Real}]], \
+         Max[Abs[{d2[a, b, g] - d2[a, c, g], d2[a, c, g] - d2[b, c, g], \
+         x^2 + y^2 + z^2 - 1} /. s]] < 10^-12}"
+      )
+      .unwrap(),
+      // The two antipodal pairs of real directions, then four complex
+      // solutions.
+      "{8, {{-805302, 454654, -380497}, {-805302, 454654, 380497}, \
+       {805302, -454654, -380497}, {805302, -454654, 380497}}, True}"
     );
   }
 }

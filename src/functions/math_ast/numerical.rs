@@ -131,16 +131,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            // Taken from all the digits: the logarithm of the value rounded
-            // to a machine number can miss the correctly rounded result.
-            let log = match &e {
-              Expr::BigFloat(digits, _) => abs_log10(digits),
-              _ => None,
-            };
-            Expr::BigFloat(
-              "0".to_string(),
-              -log.unwrap_or_else(|| v.abs().log10()),
-            )
+            Expr::BigFloat("0".to_string(), neg_log10_magnitude(&e, v))
           }
           _ => e,
         }
@@ -164,28 +155,30 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       _ => e,
     }
   }
-  /// Log10 of the absolute value of the number with decimal `digits`,
-  /// computed in high precision and rounded once to a machine number.
-  fn abs_log10(digits: &str) -> Option<f64> {
-    use astro_float::{BigFloat, RoundingMode};
-    let rm = RoundingMode::ToEven;
-    let bits = 192;
-    let mut cc = astro_consts().ok()?;
-    let x =
-      parse_bigfloat_digits(digits.trim_start_matches('-'), bits, rm, &mut cc);
-    if x.is_zero() || x.is_nan() || x.is_inf() {
-      return None;
-    }
-    let ten = BigFloat::from_u8(10, bits);
-    let log = x
-      .ln(bits, rm, &mut cc)
-      .div(&ten.ln(bits, rm, &mut cc), bits, rm);
-    bigfloat_to_f64_approx(&log).filter(|v| v.is_finite())
-  }
   // The magnitudes are read off a value of a few more digits than a
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `-Log10[Abs[e]]` of the arbitrary-precision number `e` (whose machine
+/// value is `v`), rounded once to a machine number. Taking the logarithm of
+/// the machine value would round twice: `-Log10[N[1/3]]` is
+/// 0.4771212547196625, not the correctly rounded 0.47712125471966244.
+fn neg_log10_magnitude(e: &Expr, v: f64) -> f64 {
+  let log = Expr::FunctionCall {
+    name: "Log10".to_string(),
+    args: vec![Expr::FunctionCall {
+      name: "Abs".to_string(),
+      args: vec![e.clone()].into(),
+    }]
+    .into(),
+  };
+  crate::evaluator::evaluate_expr_to_expr(&log)
+    .ok()
+    .and_then(|l| try_eval_to_f64(&l))
+    .filter(|l| l.is_finite())
+    .map_or_else(|| -v.abs().log10(), |l| -l)
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
@@ -2020,6 +2013,19 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if matches!(target, Expr::Identifier(s) if s == "MachinePrecision") {
     return set_precision_machine(expr);
+  }
+  // A precision is a real number.
+  if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
+    && !matches!(target, Expr::List(_))
+    && !crate::functions::predicate_ast::is_numeric_q(target)
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SetPrecision::precbd: Requested precision ",
+      target,
+      " is not a machine-sized real number between $MinPrecision and \
+       $MaxPrecision.",
+    ));
+    return Ok(unevaluated("SetPrecision", args));
   }
   if matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
   {
@@ -4918,25 +4924,24 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
-        let a = args[0].clone();
-        let at = call1("Transpose", a.clone());
-        let ata = call("Dot", vec![at, a]);
-        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix can pick
-        // up complex round-off that Max cannot compare; the largest
-        // singular value is then taken from the SVD directly.
-        if let Expr::List(ref values) = eig
-          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
-          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+        // A machine matrix's norm is its largest singular value, taken from
+        // the SVD directly: the eigenvalues of the Gram matrix
+        // Transpose[A].A square the condition number and lose digits.
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
               std::slice::from_ref(&args[0]),
             )?
           && let Some(largest) = singular.first()
+          && matches!(largest, Expr::Real(_))
         {
           return Ok(largest.clone());
         }
+        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
+        let a = args[0].clone();
+        let at = call1("Transpose", a.clone());
+        let ata = call("Dot", vec![at, a]);
+        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything
