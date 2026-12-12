@@ -31760,6 +31760,109 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(xs[2], xs[0], "{xs:?}");
     }
 
+    /// The `Epilog` of the first plot of a `Show` is drawn over the points
+    /// of a `ListPlot` shown after a `ListLinePlot`, as over every other
+    /// curve shown, and their color does not reach the `Epilog`.
+    #[test]
+    fn show_epilog_covers_scatter_points_of_later_plots() {
+      let svg = export_svg(
+        "Show[ListLinePlot[{1, 2, 3}, Epilog -> {Disk[{2, 2}, 0.3]}], \
+         ListPlot[{2, 2, 2}, PlotStyle -> Blue]]",
+      );
+      let disk = svg.find("<ellipse").unwrap_or_else(|| panic!("{svg}"));
+      let last_point = svg
+        .rfind("fill=\"rgb(0,0,255)\"")
+        .unwrap_or_else(|| panic!("{svg}"));
+      assert!(last_point < disk, "{svg}");
+      let ellipse = &svg[disk..];
+      let ellipse = &ellipse[..ellipse.find("/>").unwrap()];
+      assert!(!ellipse.contains("rgb(0,0,255)"), "{ellipse}");
+    }
+
+    /// The rows of a `Column` nested in a `Column` title line up at the
+    /// same left edge as the outer items (both columns are flush left by
+    /// default), while a centered inner column still centers its rows on
+    /// its widest one.
+    #[test]
+    fn plot_label_nested_column_rows_line_up_at_the_edge() {
+      let xs = |inner_rest: &str| -> Vec<f64> {
+        let svg = export_svg(&format!(
+          "ListLinePlot[{{1, 2, 3}}, ImageSize -> 300, PlotLabel -> \
+           Column[{{\"aaa\", Column[{{\"bbbbbbbbbbbbbbbbbbbb\", \"cc\"}}{inner_rest}]}}]]"
+        ));
+        let line = svg
+          .lines()
+          .find(|l| l.contains("aaa"))
+          .unwrap_or_else(|| panic!("no stacked title: {svg}"));
+        line
+          .split(" x=\"")
+          .skip(1)
+          .map(|r| r.split_once('"').unwrap().0.parse().unwrap())
+          .collect()
+      };
+      let left = xs("");
+      assert_eq!(left.len(), 3, "{left:?}");
+      assert_eq!(left[1], left[0], "{left:?}");
+      assert_eq!(left[2], left[0], "{left:?}");
+      let centered = xs(", Alignment -> Center");
+      assert!(centered[2] > centered[0] + 50.0, "{centered:?}");
+    }
+
+    /// A `BaseStyle` on a `Row` or `Column` title styles every item it
+    /// lays out, as `Style[Row[…], s…]` does.
+    #[test]
+    fn plot_label_layout_base_style_styles_its_items() {
+      let row = export_svg(
+        "ListLinePlot[{1, 2, 3}, PlotLabel -> \
+         Row[{\"a\", \"b\"}, BaseStyle -> {10, Italic}]]",
+      );
+      let title = row
+        .lines()
+        .find(|l| l.contains(">ab</text>"))
+        .unwrap_or_else(|| panic!("no title: {row}"));
+      assert!(title.contains("font-style=\"italic\""), "{title}");
+      assert!(title.contains("font-size=\"100\""), "{title}");
+      let column = export_svg(
+        "ListLinePlot[{1, 2, 3}, PlotLabel -> Column[{\"top\", \
+         Column[{\"one\", \"two\"}, BaseStyle -> {Italic, Red}]}]]",
+      );
+      for item in ["one", "two"] {
+        assert!(
+          column.contains(&format!(
+            "<tspan font-style=\"italic\" fill=\"rgb(255,0,0)\">{item}</tspan>"
+          )),
+          "{item}: {column}"
+        );
+      }
+    }
+
+    /// A title line holding one large glyph (`Style["—", 17]` before 11 pt
+    /// text) is measured run by run: it is not sized as if the whole line
+    /// were set at the glyph's size, which shrank the title and pushed a
+    /// flush-left block past the picture's left edge.
+    #[test]
+    fn plot_label_line_with_a_large_glyph_is_measured_per_run() {
+      let svg = export_svg(
+        "ListLinePlot[{1, 2, 3}, ImageSize -> {215, 142}, PlotLabel -> \
+         Column[{Row[{Style[\"\\[LongDash]\", 17], \" a kernel, long words\"}, BaseStyle -> 11], \"second line\"}]]",
+      );
+      let line = svg
+        .lines()
+        .find(|l| l.contains("second line"))
+        .unwrap_or_else(|| panic!("no stacked title: {svg}"));
+      let attr = |key: &str| -> f64 {
+        line
+          .split_once(&format!(" {key}=\""))
+          .and_then(|(_, r)| r.split_once('"'))
+          .map(|(v, _)| v.parse().unwrap())
+          .unwrap_or_else(|| panic!("no {key} in {line}"))
+      };
+      // The block starts inside the 2150 units wide picture …
+      assert!(attr("x") >= 0.0, "{line}");
+      // … and the title keeps its 12 pt size, which fits.
+      assert_eq!(attr("font-size"), 120.0, "{line}");
+    }
+
     /// `Underlined` (and `Struckthrough`) inside a `Row` title draws its
     /// line under the styled part alone.
     #[test]

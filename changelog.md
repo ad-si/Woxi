@@ -2,6 +2,21 @@
 
 # Unreleased
 
+- A `BaseStyle` on a `Row` or `Column` in a plot label
+    (`Row[{…}, BaseStyle -> {11, Italic}]`) styles the items it lays out,
+    as `Style[Row[{…}], 11, Italic]` does. It used to be ignored.
+- The rows of a `Column` nested in a `Column` plot label line up at the
+    outer column's edge instead of centering on the inner column's widest
+    row, and a label line holding one large glyph (`Style["—", 17]` before
+    11 pt text) is measured run by run, so it is no longer shrunk and
+    pushed past the picture's left edge.
+- The `Epilog` of the first plot of a `Show` is drawn over the points of
+    a `ListPlot` shown after a `ListLinePlot`, as over every other curve.
+    The points used to cover it (an `Inset` legend, say).
+- In Woxi Studio, the tab labels of a `TabView` driven by a hidden
+    control show the other controls' current values
+    (`Row[{p, "th percentile"}]` reads "95th percentile") and follow
+    them as they change.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell

@@ -24286,6 +24286,51 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k2$$ = 0}, \"\\[Ellipsis]\"]"], "Ou
     assert_ne!(flat, folded, "the sliders must fold the net");
   }
 
+  /// The tab labels of a hidden-selector `TabView` that show another
+  /// control's value (a "95th percentile" tab next to a percentile setter)
+  /// are typeset with that control's value and follow it as it changes.
+  ///
+  /// Regression: the labels were typeset with the control still unbound,
+  /// reading "nth" (the symbol's name and the `Switch` fallback) instead
+  /// of "3rd", and never changed afterwards.
+  #[test]
+  fn hidden_selector_tab_labels_follow_other_controls() {
+    let code = "Manipulate[\n\
+      TabView[{{1, Row[{n, Switch[n, 1, \"st\", 3, \"rd\", _, \"th\"], \
+                       \" curve\"}] -> Plot[n x, {x, 0, 1}]}, \
+               {2, \"flat\" -> Plot[1, {x, 0, 1}]}}, Dynamic[tab]],\n\
+      {{n, 3}, {1, 2, 3}, ControlType -> Setter},\n\
+      {{tab, 1}, {1, 2}, ControlType -> None}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the TabView Manipulate must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let labels = |state: &manipulate::ManipulateState| match state
+      .controls
+      .iter()
+      .find(|c| c.name() == "tab")
+    {
+      Some(manipulate::ControlState::Discrete { value_labels, .. }) => {
+        value_labels.clone()
+      }
+      other => panic!("expected a Discrete tab selector, got {other:?}"),
+    };
+    assert_eq!(labels(&state), ["3rd curve", "flat"]);
+    let n_idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "n")
+      .expect("the n setter");
+    match &mut state.controls[n_idx] {
+      manipulate::ControlState::Discrete { current_index, .. } => {
+        *current_index = 0;
+      }
+      other => panic!("expected a Discrete setter, got {other:?}"),
+    }
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(labels(&state), ["1st curve", "flat"]);
+  }
+
   /// A `TabView` whose selector is a hidden `ControlType -> None` variable
   /// (rather than the `TabView`'s own clickable tab strip) picks its
   /// displayed pane by that variable's live value, matching each pane's
