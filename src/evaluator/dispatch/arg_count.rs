@@ -2612,6 +2612,23 @@ pub fn check_arg_count(
   if args.is_empty() && ZERO_ARGS_UNCHECKED.contains(&name) {
     return None;
   }
+  // `Compile` yields Woxi's own `CompiledFunction[specs, body]` (plus a
+  // trailing `Listable` marker for `RuntimeAttributes -> {Listable}`),
+  // and notebooks saved by older Mathematica versions hold serialized
+  // forms with fewer parts than today's eight (`CompiledFunction[specs,
+  // …, bytecode, Function[…], Evaluate]`). Both run through their
+  // embedded body, so they must pass through unchanged instead of being
+  // reported as a wrong argument count.
+  if name == "CompiledFunction"
+    && (args.len() == 2
+      || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
+      || args.iter().any(|a| {
+        matches!(a, Expr::FunctionCall { name, .. } if name == "Function")
+          || matches!(a, Expr::NamedFunction { .. } | Expr::Function { .. })
+      }))
+  {
+    return None;
+  }
   // `DSolve[eqns]` reads its unknowns from the equations, yet two
   // arguments are one too few for the `DSolve[eqns, u, x]` form.
   if name == "DSolve" && args.len() == 2 {
