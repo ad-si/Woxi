@@ -796,7 +796,7 @@ fn lift_onto_outline_runs(
   let line_of = |[a, b]: [Point3D; 2]| {
     let v = [b.x - a.x, b.y - a.y, b.z - a.z];
     let len = v_len(v);
-    if !(len > tol) {
+    if len.is_nan() || len <= tol {
       return None;
     }
     let mut d = v_scale(v, 1.0 / len);
