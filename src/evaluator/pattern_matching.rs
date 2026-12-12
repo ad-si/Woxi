@@ -3788,10 +3788,10 @@ pub fn apply_replace_repeated_ast_with_max(
     // result that is already a fixed point at the boundary stays quiet.
     let next = apply_replace_all_ast(&current, rules)?;
     if !expr_equal(&next, &current) {
-      crate::emit_message(&format!(
-        "ReplaceRepeated::rrlim: Exiting after {} scanned {} times.",
-        expr_to_string(expr),
-        max_iterations
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplaceRepeated::rrlim: Exiting after ",
+        expr,
+        &format!(" scanned {max_iterations} times."),
       ));
     }
   }
@@ -5264,6 +5264,10 @@ fn canonicalize_pattern(pattern: &Expr) -> Expr {
     return canonicalize_pattern(&symbolic);
   }
   match pattern {
+    // `Verbatim[expr]` matches `expr` literally, so nothing inside it is
+    // rewritten: `Verbatim[HoldPattern[f[x_]]]` must still match the
+    // `HoldPattern[f[x_]]` a `DownValues` rule holds.
+    Expr::FunctionCall { name, .. } if name == "Verbatim" => pattern.clone(),
     Expr::FunctionCall { name, args }
       if name == "HoldPattern" && args.len() == 1 =>
     {
@@ -5355,6 +5359,7 @@ fn rendered_graphics_pattern(pattern: &Expr) -> Option<Expr> {
 /// Checked first so the common case avoids rebuilding the whole tree.
 fn needs_canonicalization(pattern: &Expr) -> bool {
   match pattern {
+    Expr::FunctionCall { name, .. } if name == "Verbatim" => false,
     Expr::FunctionCall { name, args } => {
       matches!(
         name.as_str(),

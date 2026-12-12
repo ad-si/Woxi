@@ -16,6 +16,14 @@ recorded so they are not investigated twice.
 
 ## Output form, ordering and rendering
 
+### `Multicolumn` with a count beyond the machine integers
+
+`Multicolumn[{1, 2, 3}, 10^20]` fails inside wolframscript's own layout code:
+`PadRight::normal`, `PadRight::ilsm` and `Partition::ilsmp` messages, and a
+`Grid[Transpose[PadRight[…]], …]` or `Grid[Transpose[Partition[…]], …]` whose
+form depends on which count is too large. Woxi leaves the call unevaluated
+without a message.
+
 ### StandardForm boxes of `Piecewise` are its plain call
 
 `ToBoxes[Piecewise[{{a, b}, {c, d}}, 0]]` is
@@ -1008,6 +1016,24 @@ Wolfram returns `-1/5 + Sqrt[3/5]` (verified 2026-11-06). The original
 common-radical numerator case from that run now uses the same radical
 extraction as a standalone sum; this rational-radical redisplay remains.
 
+### Radicals of numeric sums that split again
+
+WL merges square roots of positive numeric sums with other numeric
+radicals into one radical. Woxi does so when the merged radical stands as
+written (`Sqrt[2] Sqrt[1 + Sqrt[5]]` is `Sqrt[2 (1 + Sqrt[5])]` in both),
+but keeps the factors apart when its power would split them again: a
+reciprocal radical, a quotient of radicals, or a radicand whose terms share
+a square factor.
+
+```sh
+wolframscript -code 'InputForm[{1/(Sqrt[2] Sqrt[1 + Sqrt[5]]), Sqrt[2] (1 + Sqrt[5])^(-1/2), Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]}]'
+woxi eval 'InputForm[{1/(Sqrt[2] Sqrt[1 + Sqrt[5]]), Sqrt[2] (1 + Sqrt[5])^(-1/2), Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]}]'
+```
+
+WL gives `1/Sqrt[2 (1 + Sqrt[5])]`, `Sqrt[2/(1 + Sqrt[5])]` and
+`Sqrt[2 (9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2)]`; Woxi leaves all three as
+products of two radicals.
+
 ### `Sqrt[1/(2 Pi)]` and constants outside a radical
 
 `Sqrt[1/(2 Pi)]` stays as written instead of `1/Sqrt[2 Pi]`, and a constant
@@ -1617,6 +1643,27 @@ matches `(Log2[m] + e) Log10[2]` of the binary mantissa and exponent for this
 case, but that formula misses its accuracy of `1.5`20 - 1.5`20` by one unit
 in the last place too, so the rule is not known.
 
+### Last digits of the accuracy of a zero of precision 0
+
+`N[x, 0]` (and `N[x, p]` for `p` below `$MinPrecision`) leaves of each number
+a zero whose accuracy is `-Log10[Abs[x]]`. Woxi computes it correctly
+rounded. wolframscript's differs in the last places for a transcendental
+value, and for an exact one inside a larger expression, and so does the
+accuracy of a product with such a zero:
+
+```sh
+wolframscript -code 'InputForm[N[Pi, 0]]'            # 0``-0.49714987269413446
+woxi eval 'InputForm[N[Pi, 0]]'                      # 0``-0.49714987269413385
+wolframscript -code 'InputForm[N[x^2 + 3 x, 0]]'     # 0``-0.4771212547196619*x + x^2
+woxi eval 'InputForm[N[x^2 + 3 x, 0]]'               # 0``-0.47712125471966244*x + x^2
+wolframscript -code 'InputForm[0``1 * 3.`20]'        # 0``0.5228787452803381
+woxi eval 'InputForm[0``1 * 3.`20]'                  # 0``0.5228787452803376
+```
+
+A lone exact number agrees (`N[1/3, 0]` is `0``0.47712125471966244` on both
+sides). wolframscript also shows `0``-0.5` read back as
+`0``-0.500000000000001`.
+
 ### High-multiplicity roots of a machine-coefficient polynomial
 
 A root of multiplicity `m` of a polynomial with machine coefficients is only
@@ -1796,6 +1843,13 @@ data (built on the sample standard deviation). **Not reproducible.**
 
 `PageRankCentrality[CycleGraph[4]]` is `{0.25000000000000006, …}` against WL's
 clean `{0.25, …}` — power-iteration noise in the same class.
+
+The other way round on a directed graph with a cycle: Woxi solves the linear
+system exactly, while wolframscript stops its own iteration early.
+`PageRankCentrality[Graph[{1 -> 2, 2 -> 3, 3 -> 1, 3 -> 4}]]` is
+`{0.21376215024616993, …}` in WL and the exact `{0.2137621540762902, …}` in
+Woxi. Power iteration from the uniform vector converges to the exact values
+without passing through WL's, so its method is not reproduced.
 
 ### FresnelF and FresnelG lose accuracy through composition
 
@@ -2149,6 +2203,19 @@ counted after the condition) and the order of the pieces (the `Sort` order
 of their values) are fitted to wolframscript's results for intervals
 linear in one parameter. Nonlinear bounds (`u <= v^(1/3) - 1`) give
 `Root` objects in WL and radicals in Woxi.
+
+### Indefinite piecewise integrals at symbolic breakpoints
+
+```sh
+wolframscript -code 'Integrate[Piecewise[{{1, x > a}}, 0], x]'  # Piecewise[{{x, a - x < 0}}, 0]
+woxi eval 'Integrate[Piecewise[{{1, x > a}}, 0], x]'            # Piecewise[{{x, x > a}}, 0]
+```
+
+With numeric breakpoints Woxi gives wolframscript's continuous
+antiderivative (`Piecewise[{{0, x <= 0}}, x]` for `x > 0`). At a symbolic
+breakpoint WL cannot order the pieces and integrates each one on its own,
+rewriting the condition as `a - x < 0`; Woxi keeps the condition as
+written.
 
 ### Isolated powers of a linear expression
 
@@ -2607,6 +2674,56 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 
 ## Algebra and calculus
+
+### `Sum` of the summation variable over symbolic bounds: form
+
+```sh
+wolframscript -code 'Sum[x, {x, a, b}]'   # -1/2*((-1 + a - b)*(a + b))
+woxi eval 'Sum[x, {x, a, b}]'             # ((1 - a + b)*(a + b))/2
+```
+
+The two are equal; wolframscript keeps the sign on a factor that begins
+with `-1` and pulls `-1/2` in front.
+
+### `Reduce` with variables to eliminate as its third argument
+
+```sh
+wolframscript -code 'Reduce[x^2 == y && y == 1, x, y]'   # x == -1 || x == 1
+woxi eval 'Reduce[x^2 == y && y == 1, x, y]'             # Reduce::bdomv, unevaluated
+```
+
+A third argument that is no domain is a list of variables to eliminate.
+Woxi gives the same `Reduce::bdomv` warning and handles a variable that does
+not occur (`Reduce[x == 1, x, y]` is `x == 1`), but does not eliminate one
+that does: the call stays unevaluated (verified 2026-12-12).
+
+### `NSolve` of a system that mixes an equation with a non-equation
+
+```sh
+wolframscript -code 'NSolve[{x -> 1, y == 2}]'   # NSolve::naqs, unevaluated
+woxi eval 'NSolve[{x -> 1, y == 2}]'             # {{y -> 2.}}
+```
+
+wolframscript rejects the whole system when one part is not an equation in
+its variables. Woxi solves for the variable it detects in the other parts.
+`NSolve[{x -> 1}]` and `NSolve[{x -> 1, y -> 2}]` conform.
+
+### `Interpolation` of ragged data
+
+`Interpolation[{{1, 2}, {3}}]` and `Interpolation[{{1, 2}, {2, 3}, {3}}]`
+read the data as values at 1, 2, … (lists of different lengths included),
+reduce the order with `Interpolation::inhr` and return an
+`InterpolatingFunction`. `Interpolation[{{1, 2}, {2, {}}}]` does the same with
+`{}` as a value. Woxi stops with a hard error ("invalid data point format",
+"cannot convert {} to a numeric value").
+
+### Symbolic values in an interpolation of order 2 or more: form
+
+`Interpolation[{1, x, 3}][1.5]` is `0. + 0.75*x` in Woxi, the value of the
+interpolating polynomial expanded. wolframscript keeps its divided-difference
+nesting, `-0.5*(0.5*(1. + 1.*(1 - x)) - 1.*(1 - x)) + x`. The two are equal;
+only the form differs. Order 1 (`Interpolation[{1, x}][1.25]`, `0.75*(1 - x) +
+x`) matches.
 
 ### `Order` of a sum-times-symbol against a monomial disagrees with `Sort`
 
@@ -3478,6 +3595,74 @@ Also `Limit[LogGamma[n]/n]` (WL `Infinity`, Woxi 0) and `Limit[(2n)!/n!]`
 `Log[g]/n → 0` shortcut that only holds for polynomial growth. This is the one
 place in `Limit` that returns a **wrong value** rather than an unevaluated
 call — everything else below only fails to evaluate.
+
+### `Attributes` of autoloaded symbols and of a few holding heads
+
+```sh
+wolframscript -code 'Attributes[Plot]'    # {Protected, ReadProtected}
+woxi eval 'Attributes[Plot]'              # {HoldAll, Protected, ReadProtected}
+
+wolframscript -code 'Attributes[Lookup]'  # {HoldAll, Protected}
+woxi eval 'Attributes[Lookup]'            # {Protected}
+```
+
+Woxi takes the informational attributes of every `System`` symbol
+(`Protected`, `ReadProtected`, `Locked`, `Constant`, `NonThreadable`) and
+the missing `Listable`, `NumericFunction`, `Flat`, `OneIdentity`,
+`Orderless` and `NHold*` ones from `src/evaluator/builtin_attributes.txt`.
+That file is generated from a fresh kernel by
+`scripts/builtin_attributes.wls`. Two kinds of difference remain:
+
+- A symbol whose definition autoloads (`Plot` and the other plots,
+  `Defer`, `DynamicModule`, the `Confirm` family, `AiryAiZero`,
+  `DigitCount`) shows only `{Protected, ReadProtected}` in a fresh kernel
+  and gains its attributes when it is first used. Woxi always shows the
+  loaded attributes, because its evaluator applies them from the first
+  call, as wolframscript's does. The table's third column records them
+  (with `Listable`, `NumericFunction`, `Flat`, `OneIdentity`, `Orderless`
+  and `NHold*` taken for every autoload stub, so `NumberExpand` and
+  `Transliterate` thread).
+- Woxi's implementations of `Lookup`, `Check`, `CheckAbort`, `Once`,
+  `Refresh`, `Reap`, `Inactive`, `ForAll`, `Exists`, `NSum`,
+  `ImplicitRegion`, `ParametricRegion`, `Quantity` and a few others are
+  written to receive evaluated arguments, so these heads lack wolframscript's
+  `HoldAll`, `HoldFirst` or `HoldRest`. A few heads that thread or are numeric
+  in wolframscript without the attribute (`NextPrime`, `DigitSum`,
+  `ProductLog`, `BitAnd`) carry `Listable` or `NumericFunction` in Woxi.
+
+### Parametric limits of powers give no `ConditionalExpression`
+
+```sh
+wolframscript -code 'Limit[x^n, n -> Infinity]'
+# ConditionalExpression[0, Log[x] < 0]
+woxi eval 'Limit[x^n, n -> Infinity]'
+# Limit[x^n, n -> Infinity]
+
+wolframscript -code 'Limit[Exp[-a t], t -> Infinity]'
+# ConditionalExpression[0, a > 0]
+woxi eval 'Limit[Exp[-a t], t -> Infinity]'
+# Limit[E^(-(a*t)), t -> Infinity]
+```
+
+When the exponent grows and the base holds a parameter, the limit depends on
+the size of that parameter. wolframscript returns the branch that tends to 0
+(or to `Infinity`) under a condition. Woxi does not split on parameters, so it
+leaves the limit unevaluated, which is better than the earlier `x^Infinity`.
+
+### A rule below the minimum argument count is an option
+
+```sh
+wolframscript -code 'RelationGraph[x -> 1]'
+# RelationGraph::argt: RelationGraph called with 0 arguments; 2 or 3 …
+woxi eval 'RelationGraph[x -> 1]'
+# RelationGraph::argtu: RelationGraph called with 1 argument; 2 or 3 …
+```
+
+A function that takes options does not count a trailing rule as an
+argument, even when that leaves it short of the minimum. Woxi counts such a
+rule as an argument, because for other functions (`ReplaceAll`-style ones,
+data rules) a rule is positional. Telling the two apart needs a list of the
+heads that never take a rule argument.
 
 ### Three `Limit` shapes at infinity stay unevaluated
 
@@ -4749,6 +4934,42 @@ a `UniformDistribution[{0, 2}]` component gives the PDF piece
 
 ## Linear algebra
 
+### `TensorWedge` of vectors is a `SymmetrizedArray` in wolframscript
+
+`TensorWedge[{1, 2}, {3, 4}]` is a `SymmetrizedArray` in wolframscript (its
+structured data: dimensions `{2, 2}`, the single entry `{1, 2} -> -2` and
+`Antisymmetric[{1, 2}]`), shown as such. Woxi returns the
+dense antisymmetric matrix `{{0, -2}, {2, 0}}`, which is what `Normal` of the
+wolframscript result gives.
+
+### `FindIntegerNullVector` and `RootApproximant` of large machine numbers
+
+```sh
+wolframscript -code 'FindIntegerNullVector[{1., 2.5, 1.*^19}]'
+# {-1379310344827586048, -3448275862068965568, 1}
+woxi eval 'FindIntegerNullVector[{1., 2.5, 1.*^19}]'   # {5, -2, 0}
+wolframscript -code 'RootApproximant[1.*^15 + 0.5]'
+# (2000000000000001 + Sqrt[4000000000000002400000000000001])/4
+woxi eval 'RootApproximant[1.*^15 + 0.5]'   # 2000000000000001/2
+```
+
+Both of Woxi's answers are exact (`5 - 2*2.5 == 0`, and `1.*^15 + 0.5` is
+`2000000000000001/2`). wolframscript's lattice reduction weighs the entries
+differently and finds other relations.
+
+Woxi's lattice holds 128-bit integers, so it scales values far apart less
+and misses a relation among the small ones: `FindIntegerNullVector[{1, 2,
+10^30}]` is `{2, -1, 0}` in wolframscript and `FindIntegerNullVector::rnfu`
+in Woxi. (Integers with a common factor are divided by it first, so
+`{3 10^35, 10^35}` gives `{1, -3}` in both.)
+
+### `FindIntegerNullVector`: sign of the relation
+
+Woxi makes the first nonzero coefficient positive. wolframscript returns
+the vector its reduction ends with: `FindIntegerNullVector[{10, 4}]` is
+`{-2, 5}` there and `{2, -5}` in Woxi; `{6, 4}` is `{-2, 3}` there and
+`{2, -3}` in Woxi; `{3, 2}` is `{2, -3}` in both.
+
 ### Machine-real `ReflectionMatrix` last digits
 
 `ReflectionMatrix[{1., 2}]` is `{{0.6000000000000001, -0.7999999999999998},
@@ -5558,7 +5779,29 @@ own directory. `DumpSave` is unimplemented, so a paclet's MX fast-load path
 can never work.
 
 
+### A written `Derivative[n, f]` is read as `Derivative[n][f]`
+
+Woxi stores an evaluated `Derivative[n][f]` flattened as `Derivative[n, f]`,
+so a call written with several arguments is taken for that form, while
+wolframscript leaves it as written:
+
+```sh
+wolframscript -code 'Derivative[1, a]'
+# Derivative[1, a]
+woxi eval 'Derivative[1, a]'
+# Derivative[1][a]
+```
+
+The same goes for `Derivative[{1, 2, 3}, Foo -> 1]`, which Woxi prints as
+`Derivative[{1, 2, 3}][Foo -> 1]`.
+
 ## Lists, associations and structured objects
+
+### `BinCounts` with more bins than fit in memory
+
+`BinCounts[{1, 2}, {0, 10, 10^-10}]` asks for 10^11 bins. wolframscript
+allocates them; Woxi reports `General::nomem` and `Throw::sysexc` before
+allocating, as it does for other allocations too large for the machine.
 
 ### `AssociationThread` of a key with no values
 
@@ -6554,14 +6797,6 @@ instruction number has no counterpart in Woxi.
 
 ## Graphics and plotting
 
-### A plot variable that is a number
-
-`LogPlot`, `LogLinearPlot`, `LogLogPlot` and `PolarPlot` with a number as
-the variable (`LogPlot[f, {1, 2, 3}]`) print wolframscript's internal
-`StringForm::sfr` and ``Internal`LocalizedBlock::novar`` messages before
-returning `$Failed`; Woxi returns `$Failed` silently, as `Plot` and
-`ParametricPlot` do in both.
-
 ### `Attributes[GraphicsComplex]` (unverified)
 
 Woxi gives `GraphicsComplex` `NHoldRest`, so `N` leaves the primitives'
@@ -6573,19 +6808,24 @@ Woxi renders its own SVG; `wolframscript` prints `-Graphics-` and exports
 cairo-rendered SVG, so pixel or markup equality is never the goal. What follows
 is where the *drawn* result differs.
 
-### Plot ranges whose variable is no symbol
+### `SphericalPlot3D` with a range whose variable is no symbol
 
-Where a range of a plot has a number in place of its variable
-(`SphericalPlot3D[1, 5, 6]`, `Plot3D[x, {1, 0, 1}, {y, 0, 1}]`,
-`VectorPlot[{x, y}, {1, 0, 1}, {y, 0, 1}]`, `PolarPlot[f, {1, 2, 3}]`),
-wolframscript fails inside its own code: `StringForm::sfr`, then
-the message `` Internal`LocalizedBlock::novar ``, and for `SphericalPlot3D`
-a run of `Show::gcomb` messages around `$Failed` and symbols of the
-internal context `` Graphics`SphericalPlot3DDump` ``. Woxi reports
-`head::pllim` (`SphericalPlot3D`) or a hard error and leaves the call
-unevaluated. `RegionPlot3D` with a fourth argument that is no range
-returns the internal `` System`SampledPlotsDump`iRegionPlot3D[…] ``;
-Woxi gives a hard error.
+Woxi reports a number or a string in place of a range's variable the way
+wolframscript reports it for the other plots that localize their variables
+(`StringForm::sfr`, `` Internal`LocalizedBlock::novar ``, then `$Failed`).
+For `SphericalPlot3D` wolframscript then goes on: `Show::gtype`,
+`Options::optnf`, `General::prng`, `Set::shape` and `Show::gcomb` messages,
+and a result of `Show[Show[$Failed, …], -Graphics3D-, …]` that holds symbols
+of the internal context `` Graphics`SphericalPlot3DDump` ``. Woxi stops at
+`$Failed`. With a range that is no list at all (`SphericalPlot3D[1, 5, 6]`)
+Woxi reports `SphericalPlot3D::pllim` and wolframscript the same cascade.
+
+### `LogLogPlot` over a range with no positive value: internal variable
+
+`LogLogPlot[x, {x, -1, 0}]` reports `plln` for the internal iterator the plot
+samples in, whose variable is a fresh symbol `pvar$N` of the private
+charting context. Woxi reports it the same way, but the number `N` differs
+from wolframscript's.
 
 ### Products inside picture-label scripts keep an explicit `*`
 
@@ -7495,6 +7735,16 @@ side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
 (`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
 so only the layout and `L` differ.
 
+### `VectorPlot3D` draws line arrows under `VectorScale`
+
+With `VectorScale -> s` Woxi switches to thin line arrows with flat heads,
+while Wolfram keeps its default solid arrows (a tube with a cone head) and
+only resizes them (seen in a Mathematica 14.1 rendering of
+`VectorPlot3D[…, VectorPoints -> 4, VectorScale -> 0.2]`). Several unit
+tests still pin the line-arrow look (`VectorStyle` thickness, `Show`
+merging), so moving `VectorScale` to the solid renderer needs its exact
+length rule checked against `wolframscript` first.
+
 ### `StreamPlot3D` picks different extra seeds past the coarse lattice
 
 `StreamPlot3D[…, StreamPoints -> n]` seeds a `k`×`k`×`k` lattice over the
@@ -7632,6 +7882,17 @@ caps the `n` in the estimate somewhere between about 400 and 1,300, and the
 other switches to Sturges' rule for large samples. Without a `wolframscript`
 run on deterministic large data, there is not enough evidence to choose
 between them.
+
+Very small samples differ too, and not by a rounding rule Woxi could
+copy. Wolfram's `InterquartileRange` interpolates (`3/2` for `{1, 2, 3}`),
+and with it the estimate for `{1, 2, 3}` is 2.08, for `{1, 2, 4}` 3.12 and
+for `{1, 5, 9}` 8.32. Wolfram bins them with widths 1, 5 and 5, Woxi with
+2, 5 and 10:
+
+```sh
+wolframscript -code 'HistogramList[{1, 2, 3}]'  # {{0.5, 1.5, 2.5, 3.5}, {1, 1, 1}}
+woxi eval 'HistogramList[{1, 2, 3}]'            # {{0, 2, 4}, {1, 2}}
+```
 
 ### Curve meshes: remaining differences
 
@@ -8674,7 +8935,33 @@ Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
 
+### `ElementData` heats: precision of the tabulated values is unverified
+
+`ElementData[…, "SpecificHeat"]`, `…, "FusionHeat"` and
+`…, "VaporizationHeat"` return the values Wolfram's element data tabulates
+(J/(kg K) and kJ/mol, `Missing["NotAvailable"]` where none is listed), tagged
+with the number of digits as written as their precision
+(`Quantity[705.`3., "Joules"/("Kelvins" "Kilograms")]`). This mirrors the
+precision rule of the other `ElementData` quantities but has not been checked
+against `wolframscript`, whose tags may differ for values with trailing zeros
+(`14300.`5.` for hydrogen's specific heat).
+
 ## Geometry and regions
+
+### Mesh regions of three-dimensional cells
+
+`CantorMesh[n, 3]` builds the same `MeshRegion[…, {Hexahedron[…]}]` as
+wolframscript, but Woxi's mesh functions (`MeshCells`, `Volume`,
+`RegionMeasure`, …) read only meshes of points, lines and polygons and leave
+one of hexahedra unevaluated.
+
+### `CantorMesh` with a step beyond the machine integers
+
+`CantorMesh[10^20]` fails inside wolframscript's own code (`Nest::intnm`,
+then `MeshRegion::bdcoord` about an unevaluated `Nest[…]` of symbols
+of its internal mesh constructor context). Woxi reports
+`CantorMesh::intnm`, as wolframscript does for `CantorMesh[1.*^300]`, and
+leaves the call unevaluated.
 
 ### `MeshRegion` keeps its input cells; Wolfram canonicalizes them
 
@@ -13687,4 +13974,30 @@ Roots[x^3 == 8, x]
 Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
   Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
   Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
+```
+
+## `Break` and `Continue` aimed at a head that is not a loop
+
+Found by fuzzing (2026-12-12). `Break[val]` and `Break[val, Do]` leave the
+nearest loop with `val`, as in Wolfram. With a second argument that names no
+enclosing loop, Wolfram unwinds the whole statement with `nofunc`; Woxi
+leaves the call unevaluated:
+
+```text
+Do[Break[1, f], {3}]
+  Wolfram: Break::nofunc: Function f not found enclosing Break[1, f].
+  Woxi:    Null
+```
+
+## A failed inner `Part` in a chain of bracket groups stays silent
+
+Found by fuzzing (2026-12-12). `x[[1]][[2]]` takes part 2 of the unevaluated
+`x[[1]]`, which Wolfram first reports with `partd`. Woxi gives the same
+result, but suppresses the inner message while the outer `Part` is pending:
+
+```text
+x[[1]][[2]]
+  Wolfram: Part::partd: Part specification x[[1]] is longer than depth of object.
+           1
+  Woxi:    1
 ```

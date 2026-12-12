@@ -8,7 +8,7 @@ pub(crate) mod calculus_functions;
 pub mod complex_and_special;
 mod datetime_functions;
 pub(crate) mod evaluate_functions;
-mod evaluation_control;
+pub(crate) mod evaluation_control;
 mod image_functions;
 mod interval_functions;
 pub(crate) mod io_functions;
@@ -24,6 +24,7 @@ mod quantity_functions;
 mod string_functions;
 mod structural;
 mod timeseries_functions;
+mod unknown_options;
 mod wavelet_functions;
 
 pub use association_functions::*;

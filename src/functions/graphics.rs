@@ -4373,6 +4373,12 @@ fn collect_primitives(
           }
         }
         "Text" if !args.is_empty() => {
+          // `Text[Button[l, act], pos]` is the pressable button
+          // `Button[Text[l, pos], act]` (likewise a `Tooltip` label).
+          if let Some(hoisted) = hoist_text_label_wrapper(args) {
+            collect_primitives(&hoisted, style, prims, errors);
+            return;
+          }
           // A `Dynamic[x]` inside the label (`Row[{"n = ", Dynamic[n]}]`)
           // shows the current value of `x`, not the held call.
           let released;
@@ -7603,6 +7609,44 @@ pub(crate) fn is_typeset_grid_item(expr: &Expr) -> bool {
   )
 }
 
+/// `Text[Button[l, action, …], pos, …]`, `Text[Tooltip[l, tip], pos, …]`
+/// and `Text[Mouseover[l, over], pos, …]` set the label `l` at the anchor,
+/// and the wrapper's interaction belongs to that drawn label. Rewrite such
+/// a `Text` with the wrapper moved outside — `Button[Text[l, pos, …],
+/// action, …]` — so the wrapper's own primitive draws it (pressable, with
+/// its tip on hover) instead of the label printing as `Button[…]`. A
+/// button's label is set in the button face's black, whatever color the
+/// graphic's directives give its text. `None` for any other `Text`.
+pub(crate) fn hoist_text_label_wrapper(text_args: &[Expr]) -> Option<Expr> {
+  use crate::helpers::call;
+  let Some(Expr::FunctionCall { name, args }) = text_args.first() else {
+    return None;
+  };
+  let label = args.first()?;
+  let text = {
+    let mut inner = text_args.to_vec();
+    inner[0] = label.clone();
+    call("Text", inner)
+  };
+  let mut wrapper_args = args.to_vec();
+  match name.as_str() {
+    "Button" => {
+      wrapper_args[0] = call(
+        "Style",
+        vec![text, call("GrayLevel", vec![Expr::Integer(0)])],
+      );
+      Some(call("Button", wrapper_args))
+    }
+    "Tooltip" => {
+      wrapper_args[0] = text;
+      Some(call("Tooltip", wrapper_args))
+    }
+    // The hover appearance shows only while the pointer is over the label.
+    "Mouseover" => Some(text),
+    _ => None,
+  }
+}
+
 /// A `Button[label, action, …]`, which is drawn as its button.
 fn is_drawn_button(expr: &Expr) -> bool {
   matches!(
@@ -8975,16 +9019,15 @@ fn button_plate_svg_lines(
 const BUTTON_PRESSED_FILL: &str = "#EDEDED";
 
 /// Whether a `Button[label, action, opts…]` can be pressed: always, unless
-/// its `Enabled` option evaluates to `False`. The option value is held with
+/// its `Enabled` option evaluates to `False` or `Null` (see
+/// [`enabled_result_disables`]). The option value is held with
 /// the rest of the button, and a `Dynamic[…]` anywhere in it stands for its
 /// current value (`Enabled -> Dynamic[s != ""] && ready`).
 fn button_is_enabled(button_args: &[Expr]) -> bool {
   !button_args.iter().skip(2).any(|o| {
     matches!(option_kv(o), Some(("Enabled", value))
-    if matches!(
-      evaluate_expr_to_expr(&release_dynamics(value)),
-      Ok(Expr::Identifier(ref v)) if v == "False"
-    ))
+    if evaluate_expr_to_expr(&release_dynamics(value))
+      .is_ok_and(|r| enabled_result_disables(&r)))
   })
 }
 
@@ -9220,7 +9263,7 @@ pub(crate) fn checkbox_bar_choices(
           matches!(v, Expr::String(s) | Expr::Identifier(s) if s == "Vertical");
       }
       "Enabled" => {
-        enabled = !matches!(v, Expr::Identifier(s) if s == "False");
+        enabled = !enabled_result_disables(v);
       }
       _ => {}
     }
@@ -9266,9 +9309,10 @@ pub(crate) fn checkbox_cell_svg(args: &[Expr]) -> String {
       args.get(1..).unwrap_or_default(),
     ),
   };
-  let enabled = !opts.iter().filter_map(option_kv).any(|(k, v)| {
-    k == "Enabled" && matches!(v, Expr::Identifier(s) if s == "False")
-  });
+  let enabled = !opts
+    .iter()
+    .filter_map(option_kv)
+    .any(|(k, v)| k == "Enabled" && enabled_result_disables(v));
   let source = |e: &Expr| crate::syntax::expr_to_source_form(e);
   let current = args.first().map(dynamic_current_value);
   let checked = current.is_some_and(|c| source(&c) == source(&on));
@@ -37678,34 +37722,81 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
     }
     (graphics, options)
   };
+  // Nothing at all to show: `Show[{}]`, `Show[{}, {}]`.
   if graphics.is_empty() {
+    if own_options.is_empty()
+      && !original.is_empty()
+      && original
+        .iter()
+        .all(|a| matches!(a, Expr::List(items) if items.is_empty()))
+    {
+      crate::emit_message("Show::shx: No graphical objects to show.");
+      return Some(unevaluated("Show", original));
+    }
     return None;
   }
-  let not_graphics = |e: &Expr| {
-    matches!(
+  fn not_graphics(e: &Expr) -> bool {
+    // (A nested list holding something that is no graphic is none either.)
+    if let Expr::List(items) = e {
+      return items.iter().any(not_graphics);
+    }
+    (matches!(
       e,
       Expr::Identifier(_)
         | Expr::Integer(_)
         | Expr::Real(_)
         | Expr::BigInteger(_)
+        | Expr::BigFloat(..)
         | Expr::String(_)
-    ) && !matches!(e, Expr::Identifier(s) if s == "Null")
+    ) || crate::functions::predicate_ast::is_numeric_q(e)
+      // (Arithmetic is no graphic either: `Show[-x]`, `Show[a + b]`.)
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "DirectedInfinity" | "Plus" | "Times" | "Power"))
+
+      || matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }))
+      && !matches!(e, Expr::Identifier(s) if s == "Null")
+  }
+  // A lone argument that is no graphic is named by its head; one inside a
+  // list or among others cannot be combined.
+  let lone = original
+    .iter()
+    .filter(|a| !is_option(a))
+    .collect::<Vec<_>>();
+  let lone_call = match (graphics.as_slice(), lone.as_slice()) {
+    ([single], [written]) if !matches!(written, Expr::List(_)) => Some(*single),
+    _ => None,
   };
-  if graphics.iter().any(|g| not_graphics(g)) {
-    if let [single] = graphics.as_slice() {
-      let head = match single {
-        Expr::Identifier(_) => "Symbol",
-        Expr::Integer(_) | Expr::BigInteger(_) => "Integer",
-        Expr::Real(_) => "Real",
-        _ => "String",
-      };
+  // A call is a graphic unless it is one of a function of one's own
+  // (`Show[f[x]]`), of a mathematical function (`Show[Sin[x]]`), or a
+  // primitive that is only part of a graphic (`Show[Circle[]]`) — told
+  // apart only when it is shown alone.
+  let call_not_graphics = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name)
+        || crate::functions::predicate_ast::is_numeric_function(name)
+        || matches!(name.as_str(), "Circle" | "Disk" | "Line" | "Point"
+          | "Polygon" | "Rectangle" | "Arrow" | "Text" | "BezierCurve"
+          | "BSplineCurve" | "Sphere" | "Cuboid" | "Cylinder" | "Cone"
+          | "Tube" | "Ball"))
+  };
+  if graphics.iter().any(|g| not_graphics(g))
+    || lone_call.is_some_and(call_not_graphics)
+  {
+    if let Some(single) = lone_call {
+      let head =
+        crate::functions::predicate_ast::head_ast(std::slice::from_ref(single))
+          .map_or_else(
+            |_| "Symbol".to_string(),
+            |h| crate::syntax::expr_to_string(&h),
+          );
       crate::emit_message(&format!(
         "Show::gtype: {head} is not a type of graphics."
       ));
     } else {
-      crate::emit_message(&format!(
-        "Show::gcomb: Could not combine the graphics objects in {}.",
-        crate::syntax::expr_to_output(&unevaluated("Show", original))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Show::gcomb: Could not combine the graphics objects in ",
+        &unevaluated("Show", original),
+        ".",
       ));
     }
     return Some(unevaluated("Show", original));
@@ -37724,7 +37815,15 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
     let Expr::FunctionCall { name, args: gargs } = g else {
       return None;
     };
-    if name != head || gargs.is_empty() || wraps_rendered_graphic(&gargs[0]) {
+    // An empty `Graphics[]` draws nothing: its content is `{}`.
+    if gargs.is_empty() {
+      if name != head {
+        return None;
+      }
+      prims.push(Expr::List(Default::default()));
+      continue;
+    }
+    if name != head || wraps_rendered_graphic(&gargs[0]) {
       return None;
     }
     prims.push(gargs[0].clone());
@@ -39193,7 +39292,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if merged_primitives.is_empty() {
-    return Ok(unevaluated("Show", args));
+    return Ok(unevaluated("Show", original_args));
   }
 
   // A plot kept only as a picture that recorded its data frame (a density
@@ -50560,20 +50659,25 @@ pub fn plot_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // atomic row.
     let padded: Vec<Expr> = rows
       .iter()
-      .map(|r| if let Expr::List(_) = r { r.clone() } else {
-        let pad = crate::helpers::unevaluated(
-          "PadRight",
-          &[
-            r.clone(),
-            Expr::Integer(0),
-            crate::helpers::unevaluated("Missing", &[]),
-          ],
-        );
-        crate::emit_message(&format!(
-          "PadRight::normal: Nonatomic expression expected at position 1 in {}.",
-          crate::syntax::format_expr(&pad, crate::syntax::ExprForm::Output)
-        ));
-        pad
+      .map(|r| {
+        if let Expr::List(_) = r {
+          r.clone()
+        } else {
+          let pad = crate::helpers::unevaluated(
+            "PadRight",
+            &[
+              r.clone(),
+              Expr::Integer(0),
+              crate::helpers::unevaluated("Missing", &[]),
+            ],
+          );
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PadRight::normal: Nonatomic expression expected at position 1 in ",
+            &pad,
+            ".",
+          ));
+          pad
+        }
       })
       .collect();
     emit_not_list_of_lists("PlotGrid", &Expr::List(padded.into()));
@@ -50599,9 +50703,10 @@ fn too_many_layout_positionals(args: &[Expr], max: usize) -> bool {
 /// `head::list`, wolframscript's message for a grid that is no list of
 /// lists.
 fn emit_not_list_of_lists(head: &str, grid: &Expr) {
-  crate::emit_message(&format!(
-    "{head}::list: {} is not a list of lists.",
-    crate::syntax::format_expr(grid, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::list: "),
+    grid,
+    " is not a list of lists.",
   ));
 }
 
@@ -59032,7 +59137,6 @@ pub fn row_with_framed_to_svg(items: &[Expr]) -> Option<String> {
 
 /// KochCurve[n] - returns a Line representing the Koch curve at level n
 pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  use crate::syntax::{ExprForm, format_expr};
   // Trailing options (`DataRange -> …`) are not supported yet.
   if args.len() > 2 || args[1.min(args.len())..].iter().any(is_option_rule) {
     return Ok(unevaluated("KochCurve", args));
@@ -59041,9 +59145,10 @@ pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
     _ => {
-      crate::emit_message(&format!(
-        "KochCurve::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
-        format_expr(&held, ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KochCurve::intnm: Non-negative machine-sized integer expected at position 1 in ",
+        &held,
+        ".",
       ));
       return Ok(held);
     }
@@ -59079,11 +59184,17 @@ pub fn koch_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return Ok(held);
         }
-        crate::emit_message(&format!(
-          "KochCurve::inv: The argument {} in {} is not a valid parameter.",
-          format_expr(spec, ExprForm::Output),
-          format_expr(&held, ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "KochCurve::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(spec),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&held),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid parameter.".to_string(),
+          ),
+        ]));
         return Ok(held);
       }
     }
@@ -59540,9 +59651,10 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Non-list variable specification: emit Manipulate::vsform
         // message but still return the expression unchanged, matching
         // wolframscript's behavior.
-        crate::emit_message(&format!(
-          "Manipulate::vsform: Manipulate argument {} does not have the correct form for a variable specification.",
-          expr_to_string(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Manipulate::vsform: Manipulate argument ",
+          spec,
+          " does not have the correct form for a variable specification.",
         ));
         out_args.push(spec.clone());
       }
@@ -61463,41 +61575,104 @@ pub fn symbol_has_definitions(sym: &str) -> bool {
   .is_ok_and(|r| r == "True")
 }
 
-/// Of the saved `definitions` (symbol, definition), the symbols the session
-/// already defines. Decided up front for all of them: a symbol's first saved
-/// rule must not make its second one look like an existing definition.
-pub fn symbols_already_defined(definitions: &[(String, Expr)]) -> Vec<String> {
-  let mut already: Vec<String> = Vec::new();
-  for (sym, _) in definitions {
-    if !already.contains(sym) && symbol_has_definitions(sym) {
-      already.push(sym.clone());
+/// The left-hand side a definition statement (`Set`, `SetDelayed`, …) assigns.
+fn definition_lhs(def: &Expr) -> Option<&Expr> {
+  match def {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Set" | "SetDelayed") && args.len() >= 2 =>
+    {
+      Some(&args[0])
     }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "TagSet" | "TagSetDelayed")
+        && args.len() >= 3 =>
+    {
+      Some(&args[1])
+    }
+    _ => None,
   }
-  already
 }
 
-/// Saved initialization code with the definitions of `skip` symbols left
-/// out: each such `Set`/`SetDelayed` in its `CompoundExpression` or list
-/// becomes `Null`, so everything else still runs in its original order.
-fn without_definitions_of(code: &Expr, skip: &[String]) -> Expr {
+/// Whether the session already holds a down value of `sym` for exactly
+/// the left-hand side `lhs` (`f[x_]`, compared literally, patterns and all).
+fn session_has_down_value_for(sym: &str, lhs: &Expr) -> bool {
+  crate::interpret(&format!(
+    "MemberQ[First /@ DownValues[{sym}], Verbatim[HoldPattern[{}]]]",
+    crate::syntax::expr_to_string(lhs)
+  ))
+  .is_ok_and(|r| r == "True")
+}
+
+/// Of the saved `definitions` (symbol, definition), the ones the session
+/// already makes. Decided up front for all of them: a symbol's first saved
+/// rule must not make its second one look like an existing definition.
+///
+/// A plain down value (`f[x_] := …`) counts as made only when the session
+/// holds a rule for that same left-hand side: the saved copy can carry
+/// further rules of the symbol (`f[x_, op_] := …`) that the author's
+/// session had beside the ones the notebook's cells define, and those
+/// would otherwise be missing. Any other definition (an own value, an
+/// up value, options, …) counts as made once the symbol has definitions.
+pub fn saved_definitions_already_made(
+  definitions: &[(String, Expr)],
+) -> Vec<Expr> {
+  let mut defined: Vec<(String, bool)> = Vec::new();
+  let mut made: Vec<Expr> = Vec::new();
+  for (sym, def) in definitions {
+    let has_definitions =
+      if let Some((_, has)) = defined.iter().find(|(s, _)| s == sym) {
+        *has
+      } else {
+        let has = symbol_has_definitions(sym);
+        defined.push((sym.clone(), has));
+        has
+      };
+    if !has_definitions {
+      continue;
+    }
+    let already = match definition_lhs(def) {
+      Some(lhs @ Expr::FunctionCall { name, .. }) if name == sym => {
+        session_has_down_value_for(sym, lhs)
+      }
+      _ => true,
+    };
+    if already {
+      made.push(def.clone());
+    }
+  }
+  made
+}
+
+/// Whether `def` is one of `defs` (compared by their rendered form).
+pub fn is_among(def: &Expr, defs: &[Expr]) -> bool {
+  let rendered = crate::syntax::expr_to_string(def);
+  defs
+    .iter()
+    .any(|d| crate::syntax::expr_to_string(d) == rendered)
+}
+
+/// Saved initialization code with the definitions in `skip` left out: each
+/// such `Set`/`SetDelayed` in its `CompoundExpression` or list becomes
+/// `Null`, so everything else still runs in its original order.
+fn without_definitions(code: &Expr, skip: &[Expr]) -> Expr {
   match code {
     Expr::CompoundExpr(items) => Expr::CompoundExpr(
       items
         .iter()
-        .map(|item| without_definitions_of(item, skip))
+        .map(|item| without_definitions(item, skip))
         .collect(),
     ),
     Expr::List(items) => Expr::List(
       items
         .iter()
-        .map(|item| without_definitions_of(item, skip))
+        .map(|item| without_definitions(item, skip))
         .collect::<Vec<_>>()
         .into(),
     ),
     _ => {
       let mut found = Vec::new();
       definitions_in(code, &mut found);
-      if found.iter().any(|(sym, _)| skip.contains(sym)) {
+      if found.iter().any(|(_, def)| is_among(def, skip)) {
         Expr::Identifier("Null".to_string())
       } else {
         code.clone()
@@ -61511,7 +61686,8 @@ fn without_definitions_of(code: &Expr, skip: &[String]) -> Expr {
 /// keeping any definition the notebook's own, already evaluated cells made:
 /// those cells are the source the saved copy was taken from, and the copy
 /// can hold a stale or damaged version of it (e.g. a pure-function slot
-/// saved as a string) that would replace the working one.
+/// saved as a string) that would replace the working one. Saved rules for
+/// left-hand sides the cells never define are still added.
 pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
   let Ok(stored) = crate::parse_to_expr(init) else {
     let _ = crate::interpret(init);
@@ -61519,11 +61695,11 @@ pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
   };
   let mut saved = Vec::new();
   definitions_in(&stored, &mut saved);
-  let already = symbols_already_defined(&saved);
+  let already = saved_definitions_already_made(&saved);
   if already.is_empty() {
     let _ = crate::interpret(init);
   } else {
-    let _ = evaluate_expr_to_expr(&without_definitions_of(&stored, &already));
+    let _ = evaluate_expr_to_expr(&without_definitions(&stored, &already));
   }
 }
 
@@ -61707,10 +61883,13 @@ pub fn animate_to_manipulate(args: &[Expr]) -> Option<Expr> {
       Some(name) if ANIMATE_OPTIONS.contains(&name) => {
         widget_opts.push(arg.clone());
       }
-      Some(_) => crate::emit_message(&format!(
-        "Animate::unknop: {} is not a recognized option.",
-        crate::syntax::expr_to_string(arg)
-      )),
+      Some(_) => crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("Animate::unknop: ".to_string()),
+        crate::syntax::MessagePiece::Expr(arg),
+        crate::syntax::MessagePiece::Text(
+          " is not a recognized option.".to_string(),
+        ),
+      ])),
       None => specs.push(arg.clone()),
     }
   }
@@ -72976,8 +73155,12 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       // reads "initial condition".
       "Graphics" | "Graphics3D" | "Image" | "Image3D" | "Graphics3DBox"
       | "GraphicsBox" | "RasterBox" => vec![],
+      // `Mouseover[label, over]` shows `label` until the pointer is over
+      // it (a month setter's "Jan" for "January"); `StatusArea[label, text]`
+      // shows `label` as it is.
       "Text" | "Item" | "DisplayForm" | "TraditionalForm" | "Tooltip"
-      | "Framed" | "Dynamic" | "HoldForm" | "Defer" | "Pane" | "Panel" => args
+      | "Mouseover" | "StatusArea" | "Framed" | "Dynamic" | "HoldForm"
+      | "Defer" | "Pane" | "Panel" => args
         .first()
         .map_or_default(|a| manipulate_label_runs(a, italic)),
       // `Labeled[content, label, …]` draws its label alongside the content
@@ -77573,14 +77756,24 @@ pub fn shield_control_rebinding_rules(
 /// should be interactive. The condition is a boolean expression in the
 /// Manipulate variables; it is evaluated against whatever bindings are
 /// currently installed as globals (the caller wraps this in
-/// [`crate::with_scoped_globals`]). The control is disabled only when the
-/// condition evaluates to the literal `False`; a symbolic or errored result
-/// fails open (enabled) so a control never becomes permanently stuck.
+/// [`crate::with_scoped_globals`]). The control is disabled when the
+/// condition evaluates to `False`, or to `Null` (what an `If`, `Which` or
+/// `Switch` without a matching branch gives, as in
+/// `Enabled -> If[mode == 2, True]`, which the frontend greys out for every
+/// other mode); a symbolic or errored result fails open (enabled) so a
+/// control never becomes permanently stuck.
 pub fn manipulate_condition_enabled(condition: &str) -> bool {
   match crate::interpret(condition) {
-    Ok(result) => result.trim() != "False",
+    // `interpret` reports the `Null` symbol as its "\0" sentinel.
+    Ok(result) => !matches!(result.trim(), "False" | "\0"),
     Err(_) => true,
   }
+}
+
+/// Whether an evaluated `Enabled` value turns its control off: `False`, or
+/// `Null` (a conditional with no branch taken).
+pub(crate) fn enabled_result_disables(result: &Expr) -> bool {
+  matches!(result, Expr::Identifier(s) if s == "False" || s == "Null")
 }
 
 /// Evaluate each condition against the given bindings and return one flag per
@@ -80981,15 +81174,13 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 
 /// Whether a display element's trailing options leave it enabled: its
 /// `Enabled -> cond` is evaluated against the live bindings, and anything but
-/// a `False` result (including a failed evaluation, or no option at all)
-/// keeps it enabled, matching `manipulate_condition_enabled`'s lenient
+/// a `False` or `Null` result (including a failed evaluation, or no option at
+/// all) keeps it enabled, matching `manipulate_condition_enabled`'s lenient
 /// default for top-level controls.
 pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
-    !matches!(
-      crate::evaluator::evaluate_expr_to_expr(cond),
-      Ok(Expr::Identifier(ref s)) if s == "False"
-    )
+    !crate::evaluator::evaluate_expr_to_expr(cond)
+      .is_ok_and(|r| enabled_result_disables(&r))
   })
 }
 
@@ -81114,12 +81305,7 @@ fn slider_node(
     .filter(|v| v.is_finite())
     .unwrap_or(min)
     .clamp(min.min(max), max.max(min));
-  let enabled = extract_enabled_condition(&args[2..]).is_none_or(|cond| {
-    !matches!(
-      crate::evaluator::evaluate_expr_to_expr(cond),
-      Ok(Expr::Identifier(ref s)) if s == "False"
-    )
-  });
+  let enabled = display_option_enabled(&args[2..]);
   Some(DisplayNode::Slider {
     target,
     min,
@@ -82146,11 +82332,12 @@ fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   match args.first() {
     Some(Expr::Integer(n)) if *n >= 1 && *n <= max_n => Some(*n),
     Some(other) => {
-      crate::emit_message(&format!(
-        "{}::intpm: Positive machine-sized integer expected at position 1 in {}[{}].",
-        name,
-        name,
-        expr_to_output(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intpm: Positive machine-sized integer expected at position 1 in {name}["
+        ),
+        other,
+        "].",
       ));
       None
     }
@@ -86376,6 +86563,29 @@ mod manipulate_traditional_form_choice_svg_tests {
         assert_eq!(value_label_runs[0][0].color, Some((0.0, 0.0, 1.0)));
         assert_eq!(value_label_runs[1][0].color, Some((0.0, 0.0, 1.0)));
         assert_eq!(value_label_runs[0][0].background, None);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  /// A setter whose choices are `value -> Mouseover[label, over]` shows
+  /// `label` (the hover text replaces it only under the pointer), not the
+  /// `Mouseover[…]` call.
+  #[test]
+  fn mouseover_choice_labels_show_their_first_argument() {
+    let control = discrete_control(
+      "Manipulate[k, {{k, 2, \"\"}, \
+       {1 -> Mouseover[\"Lo\", \"Lowest\"], 2 -> Mouseover[\"Hi\", \"Highest\"]}, \
+       ControlType -> SetterBar}]",
+    );
+    match &control {
+      ManipulateControl::Discrete {
+        values,
+        value_labels,
+        ..
+      } => {
+        assert_eq!(values, &["1", "2"]);
+        assert_eq!(value_labels, &["Lo", "Hi"]);
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }

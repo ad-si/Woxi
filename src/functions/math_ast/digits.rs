@@ -2066,12 +2066,10 @@ pub fn real_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let numeric = crate::functions::predicate_ast::is_numeric_q(&args[1]);
         let above_one = try_eval_to_f64(&args[1]).is_some_and(|b| b > 1.0);
         if numeric && !above_one {
-          crate::emit_message(&format!(
-            "RealDigits::rbase: Base {} is not a real number greater than 1.",
-            crate::syntax::format_expr(
-              &args[1],
-              crate::syntax::ExprForm::Output
-            )
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "RealDigits::rbase: Base ",
+            &args[1],
+            " is not a real number greater than 1.",
           ));
         }
         if numeric
@@ -2105,14 +2103,11 @@ pub fn real_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Some(n) if n > 0 => n as usize,
       _ => {
-        crate::emit_message(&format!(
-          "RealDigits::intnm: Non-negative machine-sized integer expected at \
-           position 3 in {}.",
-          crate::syntax::format_expr(
-            &unevaluated("RealDigits", args),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("RealDigits::intnm: Non-negative machine-sized integer expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("RealDigits", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return unevaluated_call();
       }
     }
@@ -2904,14 +2899,11 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(b) if b >= 2 => b,
       Some(_) => {
         // wolframscript says "at position 2 of", not "in".
-        crate::emit_message(&format!(
-          "IntegerReverse::ibmr: Positive integer greater than 1 or mixed \
-           radix specification expected at position 2 of {}.",
-          crate::syntax::format_expr(
-            &unevaluated("IntegerReverse", args),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("IntegerReverse::ibmr: Positive integer greater than 1 or mixed radix specification expected at position 2 of ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("IntegerReverse", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return uneval();
       }
       None => return uneval(),
@@ -2925,9 +2917,10 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match expr_to_i128(&args[2]) {
       Some(l) if l >= 0 => Some(l),
       Some(_) => {
-        crate::emit_message(&format!(
-          "IntegerReverse::intpm: Positive machine-sized integer expected at position 3 in {}.",
-          expr_to_string(&unevaluated("IntegerReverse", args))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "IntegerReverse::intpm: Positive machine-sized integer expected at position 3 in ",
+          &unevaluated("IntegerReverse", args),
+          ".",
         ));
         return uneval();
       }
@@ -3903,6 +3896,15 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()
       .map(|v| Expr::List(v.into()));
   }
+  // A string or pattern is no number, whatever the position asks for.
+  if matches!(&args[0], Expr::String(_) | Expr::Pattern { .. }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NumberDigit::num: Argument ",
+      &args[0],
+      " should be a number.",
+    ));
+    return Ok(unevaluated());
+  }
   // Base (default 10); integers below 2 emit ::rbase
   let base: u32 = if args.len() == 3 {
     match &args[2] {
@@ -3935,9 +3937,10 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .collect()
     }
     other => {
-      crate::emit_message(&format!(
-        "NumberDigit::badspec: Argument {} at position 2 should be an integer or a list of integers.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NumberDigit::badspec: Argument ",
+        other,
+        " at position 2 should be an integer or a list of integers.",
       ));
       return Ok(unevaluated());
     }
@@ -4058,9 +4061,10 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       } else {
-        crate::emit_message(&format!(
-          "NumberDigit::num: Argument {} should be a number.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "NumberDigit::num: Argument ",
+          &args[0],
+          " should be a number.",
         ));
         return Ok(unevaluated());
       }
@@ -4277,9 +4281,10 @@ pub fn number_decompose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && x.is_finite()
   {
     if !(us.iter().all(|u| *u > 0.0) && us.windows(2).all(|w| w[0] >= w[1])) {
-      crate::emit_message(&format!(
-        "NumberDecompose::psv: {} is not a list of nonincreasing positive numbers.",
-        expr_to_string(&args[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NumberDecompose::psv: ",
+        &args[1],
+        " is not a list of nonincreasing positive numbers.",
       ));
       return Ok(unevaluated(args));
     }
@@ -4311,9 +4316,10 @@ pub fn number_decompose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   let psv = |args: &[Expr]| {
-    crate::emit_message(&format!(
-      "NumberDecompose::psv: {} is not a list of nonincreasing positive numbers.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NumberDecompose::psv: ",
+      &args[1],
+      " is not a list of nonincreasing positive numbers.",
     ));
     Ok(unevaluated(args))
   };
@@ -4401,11 +4407,17 @@ pub fn number_compose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The coefficient list cannot be longer than the unit list. This is checked
   // before the unit list is validated (matching wolframscript).
   if coeff_exprs.len() > unit_exprs.len() {
-    crate::emit_message(&format!(
-      "NumberCompose::ulen: List {} of coefficients cannot be longer than list {} of units.",
-      expr_to_string(&args[0]),
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "NumberCompose::ulen: List ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(
+        " of coefficients cannot be longer than list ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(" of units.".to_string()),
+    ]));
     return Ok(unevaluated(args));
   }
 
@@ -4429,9 +4441,10 @@ pub fn number_compose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   let psv = |args: &[Expr]| {
-    crate::emit_message(&format!(
-      "NumberCompose::psv: {} is not a list of nonincreasing positive numbers.",
-      expr_to_string(&args[1])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NumberCompose::psv: ",
+      &args[1],
+      " is not a list of nonincreasing positive numbers.",
     ));
     Ok(unevaluated(args))
   };
@@ -4682,9 +4695,10 @@ pub fn from_roman_numeral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Ok(Expr::List(results.into()))
     }
     _ => {
-      crate::emit_message(&format!(
-        "FromRomanNumeral::string: String expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FromRomanNumeral::string: String expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       Ok(unevaluated(args))
     }
@@ -4715,12 +4729,17 @@ pub fn thue_morse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if matches!(&args[0], Expr::Real(_))
       || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
     {
-      crate::emit_message(&format!(
-        "ThueMorse::nnintprm: Parameter {} at position 1 in {} is expected \
-         to be a non-negative integer.",
-        expr_to_string(&args[0]),
-        expr_to_string(&unevaluated(args))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ThueMorse::nnintprm: Parameter ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" at position 1 in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated(args)),
+        crate::syntax::MessagePiece::Text(
+          " is expected to be a non-negative integer.".to_string(),
+        ),
+      ]));
     }
     Ok(unevaluated(args))
   }
@@ -4746,12 +4765,17 @@ pub fn rudin_shapiro_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if matches!(&args[0], Expr::Real(_))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
       {
-        crate::emit_message(&format!(
-          "RudinShapiro::nnintprm: Parameter {} at position 1 in {} is \
-           expected to be a non-negative integer.",
-          expr_to_string(&args[0]),
-          expr_to_string(&unevaluated(args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "RudinShapiro::nnintprm: Parameter ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(" at position 1 in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(args)),
+          crate::syntax::MessagePiece::Text(
+            " is expected to be a non-negative integer.".to_string(),
+          ),
+        ]));
       }
       Ok(unevaluated(args))
     }

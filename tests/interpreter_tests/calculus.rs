@@ -33702,7 +33702,7 @@ mod find_search_specification_checks {
     );
     check(
       "FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}]",
-      "FindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
+      "                                                                             2    2\nFindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x  + y , {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
     );
     check(
       "FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}]",
@@ -33752,9 +33752,19 @@ mod find_search_specification_checks {
       "FindRoot[x^2 - 2, {x}]",
       "FindRoot::srect: Value x in search specification {x} is not a number or array of numbers.",
     );
-    check(
-      "FindRoot[x^2 - 2, {x, a}]",
-      "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+    // A start that is no number is reported on each attempt when the
+    // specification names a variable.
+    let result = interpret_with_stdout("FindRoot[x^2 - 2, {x, a}]").unwrap();
+    assert_eq!(result.result, "FindRoot[x^2 - 2, {x, a}]");
+    let srect = "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.";
+    assert_eq!(
+      result.warnings,
+      vec![
+        srect,
+        srect,
+        srect,
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ]
     );
     check(
       "FindRoot[x^2 - 2, {0}]",

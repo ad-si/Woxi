@@ -3234,7 +3234,7 @@ mod cases {
 
   #[test]
   fn directed_edge() {
-    assert_case(r#"DirectedEdge[x, y, z]"#, r#"DirectedEdge[x, y, z]"#);
+    assert_case(r#"DirectedEdge[x, y, z]"#, "x \u{F3D5} y \u{F3D5} z");
   }
   #[test]
   fn expr() {
@@ -3242,7 +3242,7 @@ mod cases {
   }
   #[test]
   fn undirected_edge() {
-    assert_case(r#"UndirectedEdge[x, y, z]"#, r#"UndirectedEdge[x, y, z]"#);
+    assert_case(r#"UndirectedEdge[x, y, z]"#, "x \u{F3D4} y \u{F3D4} z");
   }
   #[test]
   fn less() {

@@ -1150,6 +1150,8 @@ impl HandleRegion {
   }
 
   /// The picture pixel showing the graphics point `(gx, gy)`.
+  // Used by tests and the `dump_manipulate` example, not the app itself.
+  #[allow(dead_code)]
   pub fn pixel_at(&self, gx: f64, gy: f64) -> Option<(f32, f32)> {
     let (a, b, c, d) = self.handle.map;
     let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(

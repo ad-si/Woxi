@@ -68,12 +68,17 @@ pub fn dsolve_ast_with_head(
        first argument."
         .to_string()
     } else {
-      format!(
-        "{head}::deqn: Equation or list of equations expected instead of {} \
-         in the first argument {}.",
-        crate::syntax::expr_to_string(bad),
-        crate::syntax::expr_to_string(&args[0])
-      )
+      crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::deqn: Equation or list of equations expected instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          " in the first argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ])
     });
     return Ok(unevaluated(head, args));
   }
@@ -9549,11 +9554,11 @@ fn integrate_leg(
         // The steps ran into a singularity: the leg ends there, as the
         // grid's does.
         LegEnd::Failed if progressed => {
-          crate::emit_message(&format!(
-            "NDSolve::ndsz: At {x_name} == {}, step size is effectively zero; \
-             singularity or stiff system suspected.",
-            crate::syntax::expr_to_string(&Expr::Real(lx))
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(lx)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
           return Ok(Some(done));
         }
         LegEnd::Failed => break,
@@ -9651,11 +9656,11 @@ fn integrate_leg(
           done.extend(leg.into_iter().skip(skip));
           if !stopped {
             let lx = done.last().map_or(from_x, |p| p.0);
-            crate::emit_message(&format!(
-              "NDSolve::ndsz: At {x_name} == {}, step size is effectively \
-               zero; singularity or stiff system suspected.",
-              crate::syntax::expr_to_string(&Expr::Real(lx))
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(lx)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
           }
           return Ok(Some(done));
         }
@@ -9705,11 +9710,11 @@ fn integrate_leg(
       if points.len() > 1 {
         // Named by the independent variable (`At t == 1.002`), as Wolfram
         // reports it.
-        crate::emit_message(&format!(
-          "NDSolve::ndsz: At {x_name} == {}, step size is effectively zero; \
-           singularity or stiff system suspected.",
-          crate::syntax::expr_to_string(&Expr::Real(x))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(x)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
       }
       return Ok(if points.len() > 1 { Some(points) } else { None });
     };
@@ -16221,7 +16226,12 @@ fn symbolic_value_interpolation(
   };
   // A list of values alone stands at the coordinates 1, 2, ….
   let indexed: Vec<Expr>;
-  let rows: &[Expr] = if given.iter().all(|v| !matches!(v, Expr::List(_))) {
+  let values_only = given.iter().all(|v| !matches!(v, Expr::List(_)));
+  // ListInterpolation's rows are grid rows, not `{x, y}` pairs.
+  if head == "ListInterpolation" && !values_only {
+    return Ok(None);
+  }
+  let rows: &[Expr] = if values_only {
     indexed = given
       .iter()
       .enumerate()
@@ -16243,13 +16253,20 @@ fn symbolic_value_interpolation(
   {
     return Ok(None);
   }
-  let zeros: Vec<Expr> = rows
-    .iter()
-    .map(|r| match r {
-      Expr::List(p) => Expr::List(vec![p[0].clone(), Expr::Integer(0)].into()),
-      other => other.clone(),
-    })
-    .collect();
+  // ListInterpolation takes the values alone: pairs would be a grid.
+  let zeros: Vec<Expr> = if head == "ListInterpolation" {
+    vec![Expr::Integer(0); rows.len()]
+  } else {
+    rows
+      .iter()
+      .map(|r| match r {
+        Expr::List(p) => {
+          Expr::List(vec![p[0].clone(), Expr::Integer(0)].into())
+        }
+        other => other.clone(),
+      })
+      .collect()
+  };
   let mut zero_args = args.to_vec();
   zero_args[0] = Expr::List(zeros.into());
   let function = interpolation_ast(&zero_args, head)?;
@@ -16271,11 +16288,19 @@ fn symbolic_value_interpolation(
       _ => None,
     })
   };
+  // Values alone keep their order on any domain (`{{xmin, xmax}}` moves
+  // the coordinates off 1, 2, …), so they go back by position.
   let restored: Option<Vec<Expr>> = sorted
     .iter()
-    .map(|r| match r {
+    .enumerate()
+    .map(|(i, r)| match r {
       Expr::List(p) if p.len() == 2 => {
-        value_at(&p[0]).map(|y| Expr::List(vec![p[0].clone(), y].into()))
+        let y = if values_only {
+          given.get(i).cloned()
+        } else {
+          value_at(&p[0])
+        };
+        y.map(|y| Expr::List(vec![p[0].clone(), y].into()))
       }
       _ => None,
     })
@@ -16554,25 +16579,43 @@ pub fn interpolation_ast(
     // A non-list first argument is not interpolatable. wolframscript emits
     // this message tagged `Interpolation` (regardless of the actual head)
     // and keeps the call unevaluated.
-    crate::emit_message(&format!(
-      "Interpolation::innd: First argument in {} does not contain a list of data and coordinates.",
-      crate::syntax::format_expr(
-        &data_evaluated,
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Interpolation::innd: First argument in ",
+      &data_evaluated,
+      " does not contain a list of data and coordinates.",
     ));
     return Ok(unevaluated(head, args));
   };
 
-  if data_list.is_empty() {
-    // An empty data list is not interpolatable: emit innd and stay
-    // unevaluated (wolframscript parity) rather than raising a hard error.
+  // A list with no data at all, however deeply nested (`{}`, `{{}, {}}`),
+  // is not interpolatable: innd under the function's own head. A list
+  // holding some data but an empty point (`{1, {}, 3}`) omits a value:
+  // inauto.
+  fn has_atom(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().any(has_atom),
+      _ => true,
+    }
+  }
+  if !data_list.iter().any(has_atom) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{head}::innd: First argument in "
+      )),
+      crate::syntax::MessagePiece::Expr(&data_evaluated),
+      crate::syntax::MessagePiece::Text(
+        " does not contain a list of data and coordinates.".to_string(),
+      ),
+    ]));
+    return Ok(unevaluated(head, args));
+  }
+  if data_list
+    .iter()
+    .any(|e| matches!(e, Expr::List(items) if items.is_empty()))
+  {
     crate::emit_message(&format!(
-      "Interpolation::innd: First argument in {} does not contain a list of data and coordinates.",
-      crate::syntax::format_expr(
-        &data_evaluated,
-        crate::syntax::ExprForm::Output
-      )
+      "{head}::inauto: The function value at each grid point must be \
+       specified. It cannot be omitted or given as \"Automatic\"."
     ));
     return Ok(unevaluated(head, args));
   }

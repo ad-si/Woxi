@@ -1640,7 +1640,7 @@ mod image_processing {
       interpret_with_stdout(r#"ImageResize["hello", {10, 10}]"#).unwrap();
     assert!(
       result.warnings[0].contains(
-        r#"ImageResize::imginv: Expecting an image or graphics instead of "hello"."#
+        "ImageResize::imginv: Expecting an image or graphics instead of hello."
       ),
       "unexpected warnings: {:?}",
       result.warnings
@@ -4090,12 +4090,21 @@ mod image_processing {
     assert_eq!(center, "0.699999988079071");
   }
 
-  // An unrecognized third argument reports rather than silently
-  // ignoring the option.
+  // An unknown option is `optx`, and the call stays unevaluated.
   #[test]
   fn image_apply_unsupported_option_errors() {
     clear_state();
-    assert!(interpret("ImageApply[1-#&, Image[{{0.5}}], Foo -> 1]").is_err());
+    assert_eq!(
+      interpret("ImageApply[1-#&, Image[{{0.5}}], Foo -> 1]").unwrap(),
+      "ImageApply[1 - #1 & , -Image-, Foo -> 1]"
+    );
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains(
+        "ImageApply::optx: Unknown option Foo in ImageApply[1 - #1 & , -Image-, Foo -> 1]."
+      )),
+      "{msgs:?}"
+    );
   }
 
   // ImageCollage on same-shape images lays them out as a near-square
@@ -9870,14 +9879,11 @@ mod demonstration_image_filters {
       .unwrap(),
       "{{{10, 0, 0}}}"
     );
-    // The two-color spelling means the same thing.
+    // Two colors as separate arguments are no valid spelling (nonopt).
     assert_eq!(
-      interpret(
-        "ImageData[ColorBalance[Image[{{{0., 1., 0.}}}], Green, Red]] == \
-         ImageData[ColorBalance[Image[{{{0., 1., 0.}}}], Green -> Red]]"
-      )
-      .unwrap(),
-      "True"
+      interpret("Head[ColorBalance[Image[{{{0., 1., 0.}}}], Green, Red]]")
+        .unwrap(),
+      "ColorBalance"
     );
   }
 
@@ -10417,6 +10423,30 @@ mod rasterize_any_expression {
 
   // A drawing fitted into a wider ImageSize box keeps its aspect ratio
   // and is centered: the disk's left and right edges stay white.
+  // A `Graphics3D` scene is rasterized as the 3D picture it draws; it used
+  // to go through the 2D renderer, which left a blank white raster.
+  #[test]
+  fn rasterized_graphics3d_draws_the_scene() {
+    assert_eq!(
+      interpret(
+        "r = Rasterize[Graphics3D[{RGBColor[0, 0.3, 1], \
+         Cylinder[{{0, 0, 0}, {0, 0, 5}}, 4]}, Boxed -> False, \
+         ViewPoint -> Front, Lighting -> {{\"Ambient\", White}}]]; \
+         {ImageData[r, \"Byte\"][[1, 1]], ImageData[r, \"Byte\"][[180, 180]]}"
+      )
+      .unwrap(),
+      "{{255, 255, 255}, {0, 77, 255}}"
+    );
+    assert_eq!(
+      interpret(
+        "ImageDimensions[Rasterize[Graphics3D[Sphere[]], \
+         ImageSize -> {105, 250}]]"
+      )
+      .unwrap(),
+      "{105, 250}"
+    );
+  }
+
   #[test]
   fn image_size_box_fits_the_drawing_without_stretching() {
     assert_eq!(

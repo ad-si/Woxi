@@ -33,7 +33,25 @@ pub fn dispatch_datetime_functions(
       return Some(Ok(Expr::Real(unix_secs + 2_208_988_800.0 + tz * 3600.0)));
     }
     "AbsoluteTime" => {
-      return Some(crate::functions::datetime_ast::absolute_time_ast(args));
+      let result = crate::functions::datetime_ast::absolute_time_ast(args);
+      // A date that could not be read is reported.
+      if let ([date], Ok(Expr::FunctionCall { name: h, .. })) =
+        (args, &result)
+        && h == "AbsoluteTime"
+      {
+        crate::emit_message(&match date {
+          Expr::String(text) => format!(
+            "AbsoluteTime::str: String {text} cannot be interpreted as a \
+             date in format Automatic."
+          ),
+          _ => crate::syntax::format_message_with_expr(
+            "AbsoluteTime::arg: Argument ",
+            date,
+            " cannot be interpreted as a date or time input.",
+          ),
+        });
+      }
+      return Some(result);
     }
     "DateList" => {
       return Some(crate::functions::datetime_ast::date_list_ast(args));
@@ -240,10 +258,11 @@ pub fn dispatch_datetime_functions(
         } else if numeric(zone) {
           zones.push(zone.clone());
         } else {
-          crate::emit_message(&format!(
-            "TimeZoneOffset::zone: Time zone specification {} should be a real number, integer or time zone string.",
-            expr_to_output(zone)
-          ));
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+  "TimeZoneOffset::zone: Time zone specification ",
+  zone,
+  " should be a real number, integer or time zone string.",
+));
           return unevaluated();
         }
       }
@@ -293,10 +312,11 @@ pub fn dispatch_datetime_functions(
           )));
         }
       }
-      crate::emit_message(&format!(
-        "DateInterval::arg: Argument {} cannot be interpreted as a date or time input.",
-        expr_to_string(&args[0])
-      ));
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+  "DateInterval::arg: Argument ",
+  &args[0],
+  " cannot be interpreted as a date or time input.",
+));
       return Some(Ok(unevaluated("DateInterval", args)));
     }
     // DateObjectQ[expr] — True iff expr is a well-formed DateObject: the
@@ -559,7 +579,8 @@ pub fn dispatch_datetime_functions(
       {
         return Some(Ok(unevaluated));
       }
-      // Use DateDifference which returns Quantity[n, "Days"]
+      // The days between the dates (DateDifference's Quantity[n, "Days"]),
+      // in either order, rounded to a whole number.
       let result = crate::functions::datetime_ast::date_difference_ast(args);
       if let Ok(Expr::FunctionCall {
         name: ref qname,
@@ -568,9 +589,12 @@ pub fn dispatch_datetime_functions(
         && qname == "Quantity"
         && qargs.len() == 2
       {
-        return Some(Ok(qargs[0].clone()));
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Round",
+          vec![call("Abs", vec![qargs[0].clone()])],
+        )));
       }
-      return Some(result);
+      return Some(Ok(unevaluated("DayCount", args)));
     }
     "UnixTime" if args.is_empty() => {
       use web_time::{SystemTime, UNIX_EPOCH};
@@ -612,6 +636,18 @@ pub fn dispatch_datetime_functions(
         let unix = abs_secs - WOLFRAM_EPOCH_TO_UNIX - tz * 3600.0;
         return Some(Ok(Expr::Integer(unix.round() as i128)));
       }
+      let date_message = |head: &str| {
+        crate::syntax::format_message_with_expr(
+          &format!("{head}::arg: Argument "),
+          &args[0],
+          " cannot be interpreted as a date or time input.",
+        )
+      };
+      // A complex number reaches AbsoluteTime, which reports it too.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&date_message("AbsoluteTime"));
+      }
+      crate::emit_message(&date_message("UnixTime"));
       return Some(Ok(unevaluated("UnixTime", args)));
     }
     // FromUnixTime[n] / FromUnixTime[n, TimeZone -> tz] — the instant `n`

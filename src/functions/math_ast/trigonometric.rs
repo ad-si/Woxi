@@ -259,6 +259,33 @@ fn collect_plus_terms(e: &Expr, out: &mut Vec<Expr>) {
 
 /// Whether a canonical Plus term carries a negative leading sign
 /// (a negative number, `-x`, or a product with a negative coefficient).
+/// A sum whose leading canonical term is negative, negated term by term:
+/// `-1 + x^2` gives `1 - x^2` and `-a + b` gives `a - b`. An odd or even
+/// function takes the sign out of such an argument the way it does out of
+/// `-x` (`Erf[-1 + x^2]` is `-Erf[1 - x^2]`, `Sin[a - b]` stays).
+pub(crate) fn negated_leading_negative_sum(e: &Expr) -> Option<Expr> {
+  let is_sum = matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    );
+  if !is_sum {
+    return None;
+  }
+  let mut terms = Vec::new();
+  collect_plus_terms(e, &mut terms);
+  if !terms.first().is_some_and(term_is_negative) {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(
+    terms.into_iter().map(negate_expr).collect(),
+  ))
+  .ok()
+}
+
 pub(crate) fn term_is_negative(e: &Expr) -> bool {
   match e {
     Expr::Integer(n) => *n < 0,
@@ -2567,10 +2594,11 @@ pub(crate) fn emit_machine_underflow(expr: &Expr) {
   if crate::machine_underflow_is_silent() {
     return;
   }
-  crate::emit_message(&format!(
-    "General::munfl: {} is too small to represent as a normalized machine \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "General::munfl: ",
+    expr,
+    " is too small to represent as a normalized machine \
      number; precision may be lost.",
-    expr_to_string(expr)
   ));
 }
 

@@ -835,6 +835,19 @@ mod time_constrained_symbolic {
     assert!(start.elapsed().as_secs_f64() < 3.0);
   }
 
+  // `f[f[…]]` never settles; the iteration builds calls without passing
+  // through the evaluator's own checkpoint.
+  #[test]
+  fn fixed_point_of_an_undefined_function_is_aborted() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("TimeConstrained[FixedPoint[f, 1], 0.2, \"to\"]").unwrap(),
+      "to"
+    );
+    assert!(start.elapsed().as_secs_f64() < 3.0);
+  }
+
   #[test]
   fn simplify_gives_up_promptly() {
     clear_state();

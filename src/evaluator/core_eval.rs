@@ -5,12 +5,14 @@ use super::*;
 /// cannot be changed.` The target renders in OutputForm, so a string shows
 /// without its quotes, as wolframscript does.
 fn emit_rvalue(fname: &str, target: &Expr) {
-  crate::emit_message(&format!(
-    "{}::rvalue: {} is not a variable with a value, so its value cannot be \
-     changed.",
-    fname,
-    expr_to_output(target)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!("{fname}::rvalue: ")),
+    crate::syntax::MessagePiece::Expr(target),
+    crate::syntax::MessagePiece::Text(
+      " is not a variable with a value, so its value cannot be changed."
+        .to_string(),
+    ),
+  ]));
 }
 
 /// A compound-assignment call target with its arguments evaluated:
@@ -1054,6 +1056,15 @@ fn evaluate_expr_to_expr_early_dispatch(
         }
         return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
       }
+      // MessageName holds only its symbol: the tag and language evaluate.
+      if name == "MessageName" && args.len() > 1 {
+        let mut evaluated = Vec::with_capacity(args.len());
+        evaluated.push(args[0].clone());
+        for a in &args[1..] {
+          evaluated.push(evaluate_expr_to_expr(a)?);
+        }
+        return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
+      }
       return Ok(Some(evaluate_function_call_ast(name, args)?));
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1160,6 +1171,18 @@ fn evaluate_expr_to_expr_early_dispatch(
         vec![Expr::Real(median), last_result].into(),
       )));
     }
+    // The parallel forms hand their loop to Table: an inner iterator that
+    // fails there is reported as Table's on each attempt, and the call
+    // fails.
+    "ParallelSum" | "ParallelProduct"
+      if args.len() >= 3
+        && let Some(reports) = parallel_inner_iterator_failure(args) =>
+    {
+      for message in reports {
+        crate::emit_message(&message);
+      }
+      return Ok(Some(Expr::Identifier("$Failed".into())));
+    }
     "Sum" | "Product" | "NSum" | "NProduct"
       if let Some(result) = malformed_sum_iterators(name, args) =>
     {
@@ -1217,6 +1240,20 @@ fn evaluate_expr_to_expr_early_dispatch(
     _ => {}
   }
   Ok(None)
+}
+
+/// The messages for an inner iterator of `ParallelSum`/`ParallelProduct`
+/// that fails in the `Table` they hand their loop to (one per attempt).
+fn parallel_inner_iterator_failure(args: &[Expr]) -> Option<Vec<String>> {
+  use crate::functions::list_helpers_ast as lh;
+  let iters =
+    lh::table_counted_iterators(lh::table_evaluate_iterators(&args[1..]));
+  let (msg, idx) = lh::table_iterator_failure("Table", &iters)?;
+  if idx == 0 {
+    return None;
+  }
+  let reports = lh::iterator_failure_reports(&iters, idx, &msg)?;
+  Some(vec![msg; reports])
 }
 
 /// `Sum[expr, {n}]` and `Product[expr, {n}]` add or multiply `n` copies of
@@ -2676,10 +2713,10 @@ fn evaluate_expr_to_expr_uncached(
             {
               // No value stored for `x[a]`: same rvalue failure as an
               // unset symbol.
-              crate::emit_message(&format!(
-                "{}::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-                name,
-                expr_to_string(&args[0])
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                &format!("{name}::rvalue: "),
+                &args[0],
+                " is not a variable with a value, so its value cannot be changed.",
               ));
               return Ok(Expr::FunctionCall {
                 name: name.clone(),
@@ -2704,10 +2741,10 @@ fn evaluate_expr_to_expr_uncached(
           // Match wolframscript: emit an rvalue message and leave the call
           // unevaluated — e.g. `--5` → "PreDecrement::rvalue: 5 is not a
           // variable...".
-          crate::emit_message(&format!(
-            "{}::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-            name,
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{name}::rvalue: "),
+            &args[0],
+            " is not a variable with a value, so its value cannot be changed.",
           ));
           return Ok(Expr::FunctionCall {
             name: name.clone(),
@@ -2996,9 +3033,10 @@ fn evaluate_expr_to_expr_uncached(
               return Ok(new_val);
             }
           }
-          crate::emit_message(&format!(
-            "ApplyTo::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ApplyTo::rvalue: ",
+            &args[0],
+            " is not a variable with a value, so its value cannot be changed.",
           ));
           return Ok(Expr::FunctionCall {
             name: name.clone(),
@@ -3019,6 +3057,35 @@ fn evaluate_expr_to_expr_uncached(
             "DivideBy" => BinaryOperator::Divide,
             _ => unreachable!(),
           };
+          // A rule or a written fraction has a protected head: the new
+          // value is computed, but cannot be stored.
+          let protected_head = match &args[0] {
+            Expr::Rule { .. } => Some("Rule"),
+            Expr::RuleDelayed { .. } => Some("RuleDelayed"),
+            Expr::FunctionCall { name: h, .. }
+              if h == "Rational" || h == "Times" =>
+            {
+              Some("Times")
+            }
+            Expr::BinaryOp {
+              op: BinaryOperator::Divide | BinaryOperator::Times,
+              ..
+            } => Some("Times"),
+            _ => None,
+          };
+          if let Some(head) = protected_head {
+            let current_val = evaluate_expr_to_expr(&args[0])?;
+            let rhs = evaluate_expr_to_expr(&args[1])?;
+            let new_val = evaluate_expr_to_expr(&binop(op, current_val, rhs))?;
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(format!(
+                "Set::write: Tag {head} in "
+              )),
+              crate::syntax::MessagePiece::Expr(&args[0]),
+              crate::syntax::MessagePiece::Text(" is Protected.".to_string()),
+            ]));
+            return Ok(new_val);
+          }
           if !matches!(
             &args[0],
             Expr::Identifier(_)
@@ -3037,6 +3104,14 @@ fn evaluate_expr_to_expr_uncached(
           // read, combined, and assigned back element by element.
           if let Expr::List(_) = &args[0] {
             let current_val = evaluate_expr_to_expr(&args[0])?;
+            // A list of what holds no value is no target.
+            if expr_to_string(&current_val) == expr_to_string(&args[0]) {
+              emit_rvalue(name, &args[0]);
+              return Ok(Expr::FunctionCall {
+                name: name.clone(),
+                args: args.clone(),
+              });
+            }
             let rhs = evaluate_expr_to_expr(&args[1])?;
             let new_val = evaluate_expr_to_expr(&binop(op, current_val, rhs))?;
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
@@ -3144,12 +3219,13 @@ fn evaluate_expr_to_expr_uncached(
               // The Part location holds an atom, which cannot be extended.
               // wolframscript reports it against the original Part
               // expression rather than against the value it found.
-              crate::emit_message(&format!(
-                "{}::normal: Nonatomic expression expected at position 1 in \
-                 {}.",
-                name,
-                expr_to_output(&unevaluated(name, args))
-              ));
+              crate::emit_message(&crate::syntax::format_message_pieces(&[
+                crate::syntax::MessagePiece::Text(format!(
+                  "{name}::normal: Nonatomic expression expected at position 1 in "
+                )),
+                crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+                crate::syntax::MessagePiece::Text(".".to_string()),
+              ]));
               return Ok(unevaluated(name, args));
             }
           };
@@ -3197,18 +3273,45 @@ fn evaluate_expr_to_expr_uncached(
                 }
               }
               _ => {
-                crate::emit_message(&format!(
-                  "{}::normal: Nonatomic expression expected at position 1 \
-                   in {}.",
-                  name,
-                  expr_to_output(&unevaluated(name, args))
-                ));
+                crate::emit_message(&crate::syntax::format_message_pieces(&[
+                  crate::syntax::MessagePiece::Text(format!(
+                    "{name}::normal: Nonatomic expression expected at position 1 in "
+                  )),
+                  crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+                  crate::syntax::MessagePiece::Text(".".to_string()),
+                ]));
                 return Ok(unevaluated(name, args));
               }
             };
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
             return Ok(new_val);
           }
+        }
+        // A rule has a protected head: the extended rule is built, but
+        // cannot be stored.
+        if (name == "AppendTo" || name == "PrependTo")
+          && args.len() == 2
+          && matches!(&args[0], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        {
+          let head = if matches!(&args[0], Expr::Rule { .. }) {
+            "Rule"
+          } else {
+            "RuleDelayed"
+          };
+          let base = if name == "AppendTo" {
+            "Append"
+          } else {
+            "Prepend"
+          };
+          let new_val = evaluate_function_call_ast(base, args)?;
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "Set::write: Tag {head} in "
+            )),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(" is Protected.".to_string()),
+          ]));
+          return Ok(new_val);
         }
         // A target that is neither a symbol nor a Part cannot hold a value.
         if (name == "AppendTo" || name == "PrependTo")
@@ -3555,13 +3658,32 @@ fn evaluate_expr_to_expr_uncached(
           };
           return Err(InterpreterError::ReturnValue(Box::new(val)));
         }
-        // Special handling for Break[] - raises BreakSignal
-        if name == "Break" && args.is_empty() {
-          return Err(InterpreterError::BreakSignal);
-        }
-        // Special handling for Continue[] - raises ContinueSignal
-        if name == "Continue" && args.is_empty() {
-          return Err(InterpreterError::ContinueSignal);
+        // Break[] and Continue[] raise their loop signals; Break[val] (or
+        // Break[val, loop]) also makes `val` the value of the loop it
+        // leaves.
+        if (name == "Break" || name == "Continue")
+          && (args.len() < 2
+            || matches!(&args[1], Expr::Identifier(h)
+              if matches!(h.as_str(), "Do" | "For" | "While")))
+        {
+          let value = match args.first() {
+            Some(a) => Some(evaluate_expr_to_expr(a)?),
+            None => None,
+          };
+          let mut shown = value.clone().into_iter().collect::<Vec<_>>();
+          shown.extend(args.iter().skip(1).cloned());
+          set_loop_signal(
+            Some(Expr::FunctionCall {
+              name: name.clone(),
+              args: shown.into(),
+            }),
+            if name == "Break" { value } else { None },
+          );
+          return Err(if name == "Break" {
+            InterpreterError::BreakSignal
+          } else {
+            InterpreterError::ContinueSignal
+          });
         }
         // Label[tag] is not evaluated — it stays symbolic.
         // CompoundExpression handles it via find_label_index on the AST.
@@ -4189,7 +4311,12 @@ fn evaluate_expr_to_expr_uncached(
         }
         // Special handling for Table, Do, With - don't evaluate args (body needs iteration/bindings)
         // These functions take unevaluated expressions as first argument
-        if holds_arguments_by_name(name) {
+        // (NDSolve and NDSolveValue hold only what they solve: with fewer
+        // than 3 arguments they evaluate them, as Wolfram does.)
+        if holds_arguments_by_name(name)
+          && !(matches!(name.as_str(), "NDSolve" | "NDSolveValue")
+            && args.len() < 3)
+        {
           // Show/GraphicsRow/GraphicsColumn/GraphicsGrid/PlotGrid/
           // BooleanTable aren't actually HoldAll in Wolfram Language, so a
           // `Sequence @@ list` argument must reduce to `Sequence[…]` before
@@ -5767,7 +5894,10 @@ fn evaluate_expr_to_expr_uncached(
         let mut result = extract_part_ast(&base_val, &indices[0])?;
         // A piece of a symbol that has had a Part assignment may still be
         // unevaluated, and the next index addresses what it evaluates to.
-        if let Expr::Identifier(var_name) = base_expr {
+        // (A single index is followed by the evaluation further down.)
+        if let Expr::Identifier(var_name) = base_expr
+          && indices.len() > 1
+        {
           result =
             part_extraction::evaluate_if_part_assigned(var_name, result)?;
         }
@@ -5785,10 +5915,6 @@ fn evaluate_expr_to_expr_uncached(
           }
           for idx in &indices[1..] {
             if part_too_deep {
-              break;
-            }
-            if let Expr::Part { .. } = &result {
-              part_too_deep = true;
               break;
             }
             // An atom has no parts — except part 0, its head:
@@ -5865,8 +5991,13 @@ fn evaluate_expr_to_expr_uncached(
       // it, so a piece taken out of a symbol that has had one is evaluated
       // here — `a = {sC f[x]}; a[[1,1]] = 1` leaves `Times[1, f[x]]` inside
       // the list, and `a[[1]]` is the `f[x]` it stands for.
+      // (No parts at all are evaluated already: `x[[{}]]` is `Symbol[]`.)
       let result = match base_expr {
-        Expr::Identifier(var_name) => {
+        Expr::Identifier(var_name)
+          if !indices
+            .iter()
+            .any(|i| matches!(i, Expr::List(items) if items.is_empty())) =>
+        {
           part_extraction::evaluate_if_part_assigned(var_name, result)?
         }
         _ => result,
@@ -6936,4 +7067,33 @@ fn associate_to_non_symbol(
     }
   }
   Ok(unevaluated_call())
+}
+
+thread_local! {
+  /// The `Break[…]`/`Continue[…]` call behind the loop signal in flight,
+  /// and the value a `Break[val]` gives the loop it leaves.
+  static LOOP_SIGNAL: std::cell::RefCell<(Option<Expr>, Option<Expr>)> =
+    const { std::cell::RefCell::new((None, None)) };
+}
+
+fn set_loop_signal(call: Option<Expr>, value: Option<Expr>) {
+  LOOP_SIGNAL.with(|s| *s.borrow_mut() = (call, value));
+}
+
+/// The `Break[…]` or `Continue[…]` call that raised the loop signal now
+/// reaching the top level, for its `nofwd` message.
+pub fn loop_signal_call() -> Option<Expr> {
+  LOOP_SIGNAL.with(|s| s.borrow().0.clone())
+}
+
+/// The result of a loop that has finished: one left by `Break[val]` gives
+/// `val` in place of `Null`.
+pub fn loop_result(
+  result: Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let value = LOOP_SIGNAL.with(|s| s.borrow_mut().1.take());
+  match (&result, value) {
+    (Ok(Expr::Identifier(n)), Some(v)) if n == "Null" => Ok(v),
+    _ => result,
+  }
 }

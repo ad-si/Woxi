@@ -783,6 +783,13 @@ fn face_grids_style(opts: &[Expr]) -> (String, f64) {
 /// (as fractions of its length) away from the ends of the line it was cut
 /// from: samples before `lo` or after `hi` lie so close to an end of that
 /// line that a face there only touches it (see `line_draw_bounds`).
+///
+/// `lifts[k]`, when given, is how far (along the line of sight) a face
+/// must lie in front of piece `k` before it hides it. The Wolfram front
+/// end draws `Line` primitives with such a depth offset toward the
+/// viewer, so a curve running along a surface, or dipping just under it
+/// (a profile curve through the stack of disks approximating its solid
+/// of revolution), stays drawn on top of it.
 fn line_draw_slots(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -790,8 +797,9 @@ fn line_draw_slots(
   dots: &[Option<f64>],
   camera: &Camera,
   end_zones: Option<&[[f64; 2]]>,
+  lifts: Option<&[f64]>,
 ) -> Vec<usize> {
-  line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, 0.0)
+  line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, lifts, 0.0)
     .into_iter()
     .map(|(slot, _)| slot)
     .collect()
@@ -819,14 +827,24 @@ fn outline_draw_slots(
   camera: &Camera,
   halo: f64,
 ) -> Vec<(usize, usize)> {
-  line_draw_bounds(verts, tris, segs, &[], camera, Some(owners), None, halo)
-    .into_iter()
-    .zip(owners)
-    .map(|((slot, first_front), &owner)| {
-      let slot = slot.min(first_front).max(owner + 1);
-      (slot, first_front.max(slot))
-    })
-    .collect()
+  line_draw_bounds(
+    verts,
+    tris,
+    segs,
+    &[],
+    camera,
+    Some(owners),
+    None,
+    None,
+    halo,
+  )
+  .into_iter()
+  .zip(owners)
+  .map(|((slot, first_front), &owner)| {
+    let slot = slot.min(first_front).max(owner + 1);
+    (slot, first_front.max(slot))
+  })
+  .collect()
 }
 
 /// Which outline edges of the faces `verts` (edge `e` of face `k` at
@@ -947,6 +965,14 @@ fn join_outline_pieces(
 /// band it is widened by plus half the hairline it is stroked with.
 const OUTLINE_HALO_PX: f64 = 0.75;
 
+/// The depth offset toward the viewer that `Line` primitives of a
+/// `Graphics3D` are drawn with, as a fraction of the diagonal of the
+/// plot box (see `line_draw_slots`). A profile curve through a stack of
+/// disks approximating its solid of revolution is drawn whole by the
+/// Wolfram front end wherever it lies less than about this far inside the
+/// disks, and hidden where it lies deeper.
+const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
+
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
 /// front of it. That first face is only looked for when `owners` gives
@@ -960,6 +986,7 @@ fn line_draw_bounds(
   camera: &Camera,
   owners: Option<&[usize]>,
   end_zones: Option<&[[f64; 2]]>,
+  lifts: Option<&[f64]>,
   halo: f64,
 ) -> Vec<(usize, usize)> {
   if tris.is_empty() || verts.len() != tris.len() {
@@ -1052,6 +1079,7 @@ fn line_draw_bounds(
       let mut center_front = usize::MAX;
       const SAMPLES: [f64; 5] = [0.02, 0.25, 0.5, 0.75, 0.98];
       let [zone_lo, zone_hi] = end_zones.map_or([0.0, 1.0], |z| z[n]);
+      let lift = lifts.map_or(0.0, |l| l[n]);
       let mut samples: Vec<(Point3D, bool, bool)> = SAMPLES
         .into_iter()
         .enumerate()
@@ -1123,8 +1151,13 @@ fn line_draw_bounds(
             })
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
-          // Whether the face lies clearly in front of the sample.
-          let in_front = d < -in_front_tolerance(size, scene_extent);
+          // Whether the face lies clearly in front of the sample: past the
+          // tolerance of a curved surface's facets and, for a lifted line,
+          // by more than its lift along the line of sight (the distance
+          // `d` off the face's (unit-normal) plane, divided by the cosine
+          // between that normal and the line of sight).
+          let in_front = d < -in_front_tolerance(size, scene_extent)
+            && (lift <= 0.0 || d * v_len(view) < -lift * v_dot(n, view).abs());
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
           // `widen_across_internal_cuts`) that would nibble at the edge's
@@ -2677,6 +2710,78 @@ fn clip_mesh_lines_to_box(
 /// style sets its own: a hairline, thinner than a default 3D `Line`.
 const SURFACE_BOUNDARY_THICKNESS: f64 = 0.75;
 
+/// Append `primitive` to the primitives of the last `GraphicsComplex` in
+/// `content` (a complex, or nested lists holding one), so the plot's first
+/// part stays its complex; without one, `primitive` goes beside `content`.
+/// Explicit coordinates in `primitive` are left alone by the complex.
+fn push_into_last_complex(content: &mut Expr, primitive: Expr) {
+  fn insert(expr: &mut Expr, primitive: &mut Option<Expr>) {
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "GraphicsComplex" && args.len() >= 2 =>
+      {
+        let Some(p) = primitive.take() else { return };
+        let mut items = match &args[1] {
+          Expr::List(prims) => prims.to_vec(),
+          other => vec![other.clone()],
+        };
+        items.push(p);
+        args[1] = Expr::List(items.into());
+      }
+      Expr::List(items) => {
+        let mut items_vec = items.to_vec();
+        for item in items_vec.iter_mut().rev() {
+          insert(item, primitive);
+          if primitive.is_none() {
+            *items = items_vec.into();
+            return;
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  let mut pending = Some(primitive);
+  insert(content, &mut pending);
+  if let Some(p) = pending {
+    let surface = std::mem::replace(content, Expr::List(vec![].into()));
+    *content = Expr::List(vec![surface, p].into());
+  }
+}
+
+/// The part of the segment `a`–`b` lying within the heights `lo..=hi`, or
+/// `None` when it lies wholly above or below them.
+fn clip_segment_to_heights(
+  a: [f64; 3],
+  b: [f64; 3],
+  lo: f64,
+  hi: f64,
+) -> Option<[[f64; 3]; 2]> {
+  let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+  let dz = b[2] - a[2];
+  for (bound, keep_above) in [(lo, true), (hi, false)] {
+    let inside = |z: f64| if keep_above { z >= bound } else { z <= bound };
+    if dz == 0.0 {
+      if !inside(a[2]) {
+        return None;
+      }
+      continue;
+    }
+    let t = (bound - a[2]) / dz;
+    // Entering the half-space at `t` when moving towards it.
+    if (dz > 0.0) == keep_above {
+      t0 = t0.max(t);
+    } else {
+      t1 = t1.min(t);
+    }
+  }
+  if t0 >= t1 {
+    return None;
+  }
+  let at = |t: f64| std::array::from_fn(|d| a[d] + t * (b[d] - a[d]));
+  Some([at(t0), at(t1)])
+}
+
 /// The `AbsoluteThickness` a surface's extracted outline (`plot[[1]]`)
 /// carries ahead of its style, so the outline keeps its hairline width when
 /// drawn by `Graphics3D` (whose bare lines are thicker) while a thickness
@@ -4078,6 +4183,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     color: Some((0, 0, 0)),
     ..StyleState3D::default()
   });
+  // The `BoundaryStyle` as given, for the outline the plot's symbolic
+  // structure carries into `Show` (`None` while it is the default black).
+  let mut boundary_style_expr: Option<Expr> = None;
 
   // The half-extents of the box the surface is normalized into: x and y
   // span ±1 by default and z the flatter ±`Z_SCALE`; `BoxRatios` reshapes
@@ -4162,12 +4270,23 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "BoundaryStyle" => {
           boundary_style = match replacement.as_ref() {
             Expr::Identifier(n) if n == "None" => None,
+            Expr::Identifier(n) if n == "Automatic" => {
+              boundary_style_expr = None;
+              Some(StyleState3D {
+                color: Some((0, 0, 0)),
+                ..StyleState3D::default()
+              })
+            }
             other => {
               let mut style = StyleState3D {
                 color: Some((0, 0, 0)),
                 ..StyleState3D::default()
               };
               apply_3d_directive(other, &mut style);
+              boundary_style_expr = Some(match other {
+                Expr::List(items) => call("Directive", items.to_vec()),
+                _ => other.clone(),
+              });
               Some(style)
             }
           };
@@ -5508,6 +5627,33 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ("rgb(0,0,0)", SURFACE_BOUNDARY_THICKNESS),
       ));
     }
+    // The outline travels with the surface into `Show` as well, in data
+    // coordinates and cut to the vertical range, so a shown surface keeps
+    // its rim also when it draws no mesh (`Mesh -> None`).
+    let point = |p: [f64; 3]| {
+      Expr::List(p.iter().map(|&c| Expr::Real(c)).collect::<Vec<_>>().into())
+    };
+    let lines: Vec<Expr> = boundary_segments
+      .iter()
+      .filter_map(|&[a, b]| clip_segment_to_heights(a, b, cut_lo, cut_hi))
+      .map(|[a, b]| Expr::List(vec![point(a), point(b)].into()))
+      .collect();
+    if !lines.is_empty()
+      && let Expr::FunctionCall { args: sargs, .. } = &mut structure
+      && let Some(content) = sargs.first_mut()
+    {
+      let outline = Expr::List(
+        vec![
+          boundary_thickness_expr(),
+          boundary_style_expr
+            .clone()
+            .unwrap_or_else(|| call1("GrayLevel", Expr::Integer(0))),
+          call1("Line", Expr::List(lines.into())),
+        ]
+        .into(),
+      );
+      push_into_last_complex(content, outline);
+    }
   }
 
   // Painter's algorithm: sort back-to-front (largest depth first)
@@ -6275,7 +6421,7 @@ fn generate_svg(
   let mesh_slots = worlds.map(|worlds| {
     let endpoints: Vec<_> =
       sorted_mesh.iter().map(|line| line.endpoints).collect();
-    line_draw_slots(worlds, triangles, &endpoints, &[], camera, None)
+    line_draw_slots(worlds, triangles, &endpoints, &[], camera, None, None)
   });
   let mut ordered_slots: Vec<_> = sorted_mesh.drain(..).enumerate().collect();
   ordered_slots.sort_by(|(a, x), (b, y)| match &mesh_slots {
@@ -8457,6 +8603,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_scale: Option<f64> = None;
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
+  let mut vector_color_function_given = false;
   let mut color_scaling = true;
   let mut vector_styles: Vec<Option<VecStyleSpec>> = vec![None; bodies.len()];
   let mut style_directives: Vec<Vec<Expr>> = vec![Vec::new(); bodies.len()];
@@ -8507,16 +8654,29 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         // `VectorColorFunction -> f`: colors a single field's arrows by their
         // magnitude, scaled to 0–1 (a named gradient or a pure function).
-        "VectorColorFunction" => {
-          if let Some(s) =
+        // `ColorFunction -> f` is its older name, which still colors the
+        // arrows when no `VectorColorFunction` is given.
+        "VectorColorFunction" | "ColorFunction" => {
+          let primary = name == "VectorColorFunction";
+          if !primary && vector_color_function_given {
+            continue;
+          }
+          let parsed = if let Some(s) =
             crate::functions::field_plot::color_function_scheme_name(
               replacement,
-            )
-          {
-            color_function = Some(ColorFn::Named(s));
+            ) {
+            Some(ColorFn::Named(s))
           } else if !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "Automatic" || v == "None")
           {
-            color_function = Some(ColorFn::Expr((**replacement).clone()));
+            Some(ColorFn::Expr((**replacement).clone()))
+          } else {
+            None
+          };
+          if primary {
+            vector_color_function_given = true;
+            color_function = parsed;
+          } else if parsed.is_some() {
+            color_function = parsed;
           }
         }
         // `VectorColorFunctionScaling -> False`: the function gets the
@@ -17749,7 +17909,11 @@ fn tessellate_cylinder(
   let dy = p2.y - p1.y;
   let dz = p2.z - p1.z;
   let len = (dx * dx + dy * dy + dz * dz).sqrt();
-  if len < 1e-15 {
+  // A solid of radius zero (a stack of disks of radii `Sin[i Pi/n]`
+  // reaching `Sin[Pi] = 0` at the last one) has no area: Wolfram draws
+  // nothing for it, where its facets would be stroked as a hairline
+  // along its axis.
+  if len < 1e-15 || radius == 0.0 {
     return vec![];
   }
   let ax = dx / len;
@@ -18306,7 +18470,11 @@ fn tessellate_cone(
   let dy = tip.y - base.y;
   let dz = tip.z - base.z;
   let len = (dx * dx + dy * dy + dz * dz).sqrt();
-  if len < 1e-15 {
+  // A solid of radius zero (a stack of disks of radii `Sin[i Pi/n]`
+  // reaching `Sin[Pi] = 0` at the last one) has no area: Wolfram draws
+  // nothing for it, where its facets would be stroked as a hairline
+  // along its axis.
+  if len < 1e-15 || radius == 0.0 {
     return vec![];
   }
   let ax = dx / len;
@@ -21484,6 +21652,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// The part of the piece away from the ends of the segment it was cut
     /// from (see `line_draw_slots`); `[0, 1]` for a whole edge.
     end_zone: [f64; 2],
+    /// How far a face must lie in front of the piece, along the line of
+    /// sight, to hide it (see `line_draw_slots`): the Wolfram front end's
+    /// depth offset for `Line` primitives. Zero for box edges and dots.
+    lift: f64,
   }
 
   // Build depth-sorted segments: the bounding-box edges plus all Line
@@ -21562,6 +21734,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           piece_of: None,
           arrow_head: false,
           end_zone: [0.0, 1.0],
+          lift: 0.0,
         });
       }
     }
@@ -21601,6 +21774,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           piece_of: None,
           arrow_head: false,
           end_zone: [0.0, 1.0],
+          lift: 0.0,
         });
       }
     }
@@ -21617,6 +21791,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // toward the viewer by a fraction of the scene size: a face's own
     // outline stays visible while lines behind other faces are hidden.
     let bias = depth_quantum;
+    // The Wolfram front end draws lines with a depth offset toward the
+    // viewer of about this fraction of the scene: a curve dipping a
+    // little under the surfaces around it (by up to about a hundredth of
+    // the box diagonal) is still drawn over them.
+    let line_lift = depth_quantum * 1e3 * LINE_DEPTH_OFFSET;
     const LINE_SUBDIVISIONS: usize = 8;
     // The on-screen length (px) a segment's pieces are cut to (shorter
     // segments are not cut), and the most pieces one segment is cut into.
@@ -21681,6 +21860,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             piece_of: None,
             arrow_head: true,
             end_zone: [0.0, 1.0],
+            lift: line_lift,
           });
         }
       }
@@ -21737,6 +21917,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 (LINE_END_REACH - t0) / (t1 - t0),
                 (1.0 - LINE_END_REACH - t0) / (t1 - t0),
               ],
+              lift: line_lift,
             });
             piece_index += 1;
           }
@@ -21766,6 +21947,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           piece_of: None,
           arrow_head: false,
           end_zone: [0.0, 1.0],
+          lift: 0.0,
         });
       }
     }
@@ -21978,6 +22160,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .collect::<Vec<_>>(),
       &camera,
       Some(&sorted_edges.iter().map(|e| e.end_zone).collect::<Vec<_>>()),
+      Some(&sorted_edges.iter().map(|e| e.lift).collect::<Vec<_>>()),
     );
     let mut by_slot: Vec<usize> = (0..sorted_edges.len()).collect();
     by_slot.sort_by_key(|&k| edge_slots[k]);
@@ -28547,6 +28730,33 @@ fn contour3d_render(
       })
     };
     let (names_axes, names_ratios) = (names("Axes"), names("BoxRatios"));
+    let (names_range, names_padding) =
+      (names("PlotRange"), names("PlotRangePadding"));
+    // The plot frames the box it was drawn over (the variable ranges,
+    // unless something else was asked for), not just the extent of the
+    // surfaces, so the extracted graphics records that box: a `Show` of it
+    // then frames the scene as the plot itself does, as Wolfram's
+    // `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` makes it.
+    if !names_range {
+      let range = Expr::List(
+        data_range
+          .iter()
+          .map(|&(lo, hi)| {
+            Expr::List(vec![Expr::Real(lo), Expr::Real(hi)].into())
+          })
+          .collect::<Vec<_>>()
+          .into(),
+      );
+      structure_args.push(rule_expr(id_expr("PlotRange"), range));
+      // The automatic padding around a range not given explicitly stays
+      // with it, as the recorded range is explicit from here on.
+      if !explicit_range && !names_padding {
+        structure_args.push(rule_expr(
+          id_expr("PlotRangePadding"),
+          call1("Scaled", Expr::Real(AUTOMATIC_RANGE_PADDING)),
+        ));
+      }
+    }
     if !names_axes {
       structure_args.push(rule_expr(id_expr("Axes"), bool_expr(true)));
     }
@@ -30646,12 +30856,16 @@ pub fn discrete_plot3d_bad_iterator(args: &[Expr]) -> Option<Expr> {
       && items.len() > 4
     {
       for _ in 0..4 {
-        crate::emit_message(&format!(
-          "DiscretePlot3D::itform: Argument {} at position {} does not have \
-           the correct form for an iterator.",
-          crate::syntax::expr_to_output(spec),
-          i + 2
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "DiscretePlot3D::itform: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(spec),
+          crate::syntax::MessagePiece::Text(format!(
+            " at position {} does not have the correct form for an iterator.",
+            i + 2
+          )),
+        ]));
       }
       return Some(unevaluated("DiscretePlot3D", args));
     }
@@ -30665,9 +30879,10 @@ pub fn discrete_plot3d_bad_iterator(args: &[Expr]) -> Option<Expr> {
             if vals.iter().all(|v| try_eval_to_f64(v).is_some()))
       })
     {
-      crate::emit_message(&format!(
-        "DiscretePlot3D::iterb: Iterator {} does not have appropriate bounds.",
-        crate::syntax::expr_to_output(spec)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DiscretePlot3D::iterb: Iterator ",
+        spec,
+        " does not have appropriate bounds.",
       ));
       return Some(unevaluated("DiscretePlot3D", args));
     }

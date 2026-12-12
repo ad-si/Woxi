@@ -58,10 +58,11 @@ fn pattern_matches(test: &Expr, pattern: &Expr, _test_str: &str) -> bool {
 /// `{value, condition}` pairs; the call stays unevaluated, with that
 /// argument evaluated.
 fn piecewise_not_pairs(args: &[Expr], first: &Expr) -> Expr {
-  crate::emit_message(&format!(
-    "Piecewise::pairs: The first argument {} of Piecewise is not a list of \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Piecewise::pairs: The first argument ",
+    first,
+    " of Piecewise is not a list of \
      pairs.",
-    expr_to_string(first)
   ));
   let mut out = args.to_vec();
   out[0] = first.clone();
@@ -218,6 +219,85 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Parse the message-off specification for Quiet.
 /// Returns None for All (suppress everything), Some(vec) for specific messages.
 /// Each message is a (symbol, tag) pair like ("Power", "infy").
+/// The message groups of `$MessageGroups`.
+const MESSAGE_GROUPS: &[&str] = &[
+  "Compiler",
+  "CompilerWarnings",
+  "Graphics",
+  "Obsolete",
+  "Packing",
+  "Spelling",
+  "Symbolics",
+];
+
+/// Checks the message specifications of `Quiet[expr, moff, mon]`, issuing
+/// the message wolframscript gives for the first bad one: `anmlist` for
+/// something that is no specification at all, `mgre` for a string that
+/// names no message group, `Message::name` for a list element that is no
+/// message name.
+fn quiet_specs_valid(args: &[Expr]) -> bool {
+  let is_name = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "MessageName" && (2..=3).contains(&args.len()))
+  };
+  let group = |s: &str| {
+    if MESSAGE_GROUPS.contains(&s) {
+      return true;
+    }
+    crate::emit_message(&format!(
+      "Quiet::mgre: Message group {s} was not resolved to a list of \
+       messages of the form symbol::name or symbol::name::language."
+    ));
+    false
+  };
+  for (i, spec) in args.iter().enumerate().skip(1) {
+    let ok = match spec {
+      Expr::Identifier(s) if s == "All" || s == "None" => true,
+      e if is_name(e) => true,
+      Expr::String(s) => group(s),
+      Expr::List(items) => items.iter().all(|item| match item {
+        e if is_name(e) => true,
+        Expr::String(s) => group(s),
+        other => {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "Message::name: Message name ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(other),
+            crate::syntax::MessagePiece::Text(
+              " is not of the form symbol::name or symbol::name::language."
+                .to_string(),
+            ),
+          ]));
+          false
+        }
+      }),
+      _ => {
+        let call = Expr::FunctionCall {
+          name: "Quiet".into(),
+          args: args.to_vec().into(),
+        };
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Quiet::anmlist: Argument {} of ",
+            i + 1
+          )),
+          crate::syntax::MessagePiece::Expr(&call),
+          crate::syntax::MessagePiece::Text(
+            " should be All, None, a message name or a list of message names."
+              .to_string(),
+          ),
+        ]));
+        false
+      }
+    };
+    if !ok {
+      return false;
+    }
+  }
+  true
+}
+
 fn parse_quiet_spec(spec: &Expr) -> Option<Vec<(String, String)>> {
   match spec {
     Expr::Identifier(s) if s == "All" => None,
@@ -274,6 +354,12 @@ fn parse_message_name(expr: &Expr) -> Option<(String, String)> {
 /// Quiet[expr, None] — suppress nothing
 /// Quiet[expr, moff, mon] — suppress moff, enable mon
 pub fn quiet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if !quiet_specs_valid(args) {
+    return Ok(Expr::FunctionCall {
+      name: "Quiet".into(),
+      args: args.to_vec().into(),
+    });
+  }
   // Parse the message specification
   let suppress_spec = if args.len() == 1 {
     // Quiet[expr] — suppress all

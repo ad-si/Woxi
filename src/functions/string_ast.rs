@@ -137,9 +137,10 @@ pub fn string_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(s.chars().count() as i128));
   }
   // Non-string argument: emit message and return unevaluated (matches wolframscript).
-  crate::emit_message(&format!(
-    "StringLength::string: String expected at position 1 in {}.",
-    expr_to_string(&unevaluated("StringLength", args))
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "StringLength::string: String expected at position 1 in ",
+    &unevaluated("StringLength", args),
+    ".",
   ));
   Ok(unevaluated("StringLength", args))
 }
@@ -161,15 +162,13 @@ fn string_take_drop_message(fname: &str, from: i128, to: i128, s: &str) {
 /// Emit the `<fname>::seqs: Sequence specification … expected at position 2`
 /// message, rendering the call in OutputForm.
 fn emit_seqs(fname: &str, args: &[Expr]) {
-  crate::emit_message(&format!(
-    "{}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, {{m, n}} or \
-     {{m, n, s}}) expected at position 2 in {}.",
-    fname,
-    crate::syntax::format_expr(
-      &unevaluated(fname, args),
-      crate::syntax::ExprForm::Output
-    )
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!(
+      "{fname}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, {{m, n}} or {{m, n, s}}) expected at position 2 in "
+    )),
+    crate::syntax::MessagePiece::Expr(&unevaluated(fname, args)),
+    crate::syntax::MessagePiece::Text(".".to_string()),
+  ]));
 }
 
 fn emit_ambgsntx(fname: &str) {
@@ -212,13 +211,12 @@ fn list_of_specs(
 /// Emit the `<fname>::strse: A string or list of strings is expected at
 /// position 1 in <call>.` message, rendering the call in OutputForm.
 fn emit_strse(fname: &str, args: &[Expr]) {
-  crate::emit_message(&format!(
-    "{}::strse: A string or list of strings is expected at position 1 in {}.",
-    fname,
-    crate::syntax::format_expr(
-      &unevaluated(fname, args),
-      crate::syntax::ExprForm::Output
-    )
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!(
+      "{fname}::strse: A string or list of strings is expected at position 1 in "
+    ),
+    &unevaluated(fname, args),
+    ".",
   ));
 }
 
@@ -250,7 +248,7 @@ fn string_subject_kind(name: &str, argc: usize) -> Option<StringSubject> {
   Some(match name {
     "StringCases" | "StringCount" | "StringDelete" | "StringPadLeft"
     | "StringPadRight" | "StringPart" | "StringPosition"
-    | "StringReplaceList"
+    | "StringReplaceList" | "StringReplace" | "StringSplit"
       if argc >= 2 =>
     {
       Threaded
@@ -306,14 +304,10 @@ pub fn guard_string_subject(
   if ok {
     return None;
   }
-  crate::emit_message(&format!(
-    "{}::{} in {}.",
-    name,
-    message,
-    crate::syntax::format_expr(
-      &unevaluated(name, args),
-      crate::syntax::ExprForm::Output
-    )
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::{message} in "),
+    &unevaluated(name, args),
+    ".",
   ));
   Some(Ok(unevaluated(name, args)))
 }
@@ -339,6 +333,7 @@ pub fn guard_string_pattern(
       | "StringDelete"
       | "StringReplace"
       | "StringReplaceList"
+      | "StringTrim"
   ) {
     return None;
   }
@@ -853,6 +848,12 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect::<Vec<_>>()
       .join("<>");
+    // A single leaf has no infix form.
+    let infix = if leaves.len() == 1 {
+      format!("StringJoin[{infix}]")
+    } else {
+      infix
+    };
     for pos in non_string {
       crate::emit_message(&format!(
         "StringJoin::string: String expected at position {pos} in {infix}."
@@ -1133,9 +1134,10 @@ pub fn string_split_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // leaves it unevaluated, rather than coercing the value to a string.
   if !matches!(&args[0], Expr::String(_)) {
     let unevaluated = unevaluated("StringSplit", args);
-    crate::emit_message(&format!(
-      "StringSplit::strse: A string or list of strings is expected at position 1 in {}.",
-      crate::syntax::format_expr(&unevaluated, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringSplit::strse: A string or list of strings is expected at position 1 in ",
+      &unevaluated,
+      ".",
     ));
     return Ok(unevaluated);
   }
@@ -1637,9 +1639,10 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rule => (!is_rule(rule)).then_some(rule),
   };
   if let Some(bad) = bad_rule {
-    crate::emit_message(&format!(
-      "StringReplace::srep: {} is not a valid string replacement rule.",
-      expr_to_string(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringReplace::srep: ",
+      bad,
+      " is not a valid string replacement rule.",
     ));
     return Ok(unevaluated("StringReplace", args));
   }
@@ -2103,11 +2106,11 @@ pub fn string_replace_list_ast(
     Some(Expr::Identifier(id)) if id == "Infinity" => {}
     Some(Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)) => {}
     Some(_) => {
-      crate::emit_message(&format!(
-        "StringReplaceList::innf: Non-negative integer or Infinity expected \
-         at position 3 in {}.",
-        crate::syntax::format_expr(&call(), crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StringReplaceList::innf: Non-negative integer or Infinity expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call()),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return Ok(call());
     }
   }
@@ -2138,9 +2141,10 @@ pub fn string_replace_list_ast(
     _ => None,
   };
   if let Some(offender) = offender {
-    crate::emit_message(&format!(
-      "StringReplaceList::srep: {} is not a valid string replacement rule.",
-      crate::syntax::format_expr(offender, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringReplaceList::srep: ",
+      offender,
+      " is not a valid string replacement rule.",
     ));
     return Ok(call());
   }
@@ -2269,6 +2273,28 @@ pub fn string_riffle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // The separators are strings or {left, separator, right} triples of
+  // them, checked before the list.
+  for (i, sep) in args.iter().enumerate().skip(1) {
+    let valid = match sep {
+      Expr::String(_) => true,
+      Expr::List(parts) => {
+        parts.len() == 3 && parts.iter().all(|p| matches!(p, Expr::String(_)))
+      }
+      _ => false,
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "StringRiffle::string: String expected at position {} in ",
+          i + 1
+        ),
+        &crate::helpers::unevaluated("StringRiffle", args),
+        ".",
+      ));
+      return Ok(crate::helpers::unevaluated("StringRiffle", args));
+    }
+  }
   // A non-list first argument reports StringRiffle::list and stays
   // unevaluated (see guard_string_subject); aborting the evaluation here
   // would kill the whole script.
@@ -2719,9 +2745,10 @@ pub fn string_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::String(s.chars().rev().collect()));
   }
   let unevaluated = unevaluated("StringReverse", args);
-  crate::emit_message(&format!(
-    "StringReverse::string: String expected at position 1 in {}.",
-    crate::syntax::format_expr(&unevaluated, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "StringReverse::string: String expected at position 1 in ",
+    &unevaluated,
+    ".",
   ));
   Ok(unevaluated)
 }
@@ -5552,9 +5579,10 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let valid = matches!(&args[1], Expr::Identifier(f) if FORMAT_TYPES.contains(&f.as_str()));
     if !valid {
-      crate::emit_message(&format!(
-        "ToString::fmtval: {} is not a valid format type.",
-        expr_to_output(&args[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ToString::fmtval: ",
+        &args[1],
+        " is not a valid format type.",
       ));
       return Ok(unevaluated("ToString", args));
     }
@@ -11548,10 +11576,10 @@ fn string_pad_one_arg(args: &[Expr]) -> PadOneArg {
 /// of strings, and return the unevaluated call.
 fn string_pad_strlist(name: &str, args: &[Expr]) -> Expr {
   let call = unevaluated(name, args);
-  crate::emit_message(&format!(
-    "{}::strlist: List of strings expected at position 1 in {}.",
-    name,
-    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::strlist: List of strings expected at position 1 in "),
+    &call,
+    ".",
   ));
   call
 }
@@ -11565,10 +11593,12 @@ fn string_pad_length(name: &str, args: &[Expr]) -> Result<usize, Expr> {
     Expr::Integer(n) if *n >= 0 => Ok(*n as usize),
     _ => {
       let call = unevaluated(name, args);
-      crate::emit_message(&format!(
-        "{}::intnm: Non-negative machine-sized integer expected at position 2 in {}.",
-        name,
-        crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intnm: Non-negative machine-sized integer expected at position 2 in "
+        ),
+        &call,
+        ".",
       ));
       Err(call)
     }
@@ -11596,11 +11626,11 @@ pub fn string_pad_left_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // pure truncation, so validate before threading or padding.
   if args.len() == 3 && !matches!(&args[2], Expr::String(p) if !p.is_empty()) {
     let call = unevaluated("StringPadLeft", args);
-    crate::emit_message(&format!(
-      "StringPadLeft::stringnz: String of non-zero length expected at \
-       position 3 in {}.",
-      crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StringPadLeft::stringnz: String of non-zero length expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
     return Ok(call);
   }
 
@@ -11673,11 +11703,11 @@ pub fn string_pad_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // pure truncation, so validate before threading or padding.
   if args.len() == 3 && !matches!(&args[2], Expr::String(p) if !p.is_empty()) {
     let call = unevaluated("StringPadRight", args);
-    crate::emit_message(&format!(
-      "StringPadRight::stringnz: String of non-zero length expected at \
-       position 3 in {}.",
-      crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StringPadRight::stringnz: String of non-zero length expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
     return Ok(call);
   }
 
@@ -11985,10 +12015,11 @@ pub fn to_character_code_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // ToCharacterCode::strse warning and the call returns unevaluated.
   if let Expr::List(items) = &args[0] {
     if !items.iter().all(|i| matches!(i, Expr::String(_))) {
-      crate::emit_message(&format!(
+      crate::emit_message(&crate::syntax::format_message_with_expr(
         "ToCharacterCode::strse: A string or list of strings is \
-         expected at position 1 in {}.",
-        expr_to_string(&unevaluated("ToCharacterCode", args))
+         expected at position 1 in ",
+        &unevaluated("ToCharacterCode", args),
+        ".",
       ));
       return Ok(unevaluated("ToCharacterCode", args));
     }
@@ -12002,10 +12033,11 @@ pub fn to_character_code_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Single-argument form: only accept actual strings; everything else
   // returns unevaluated with the strse warning.
   if !matches!(&args[0], Expr::String(_)) {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "ToCharacterCode::strse: A string or list of strings is \
-       expected at position 1 in {}.",
-      expr_to_string(&unevaluated("ToCharacterCode", args))
+       expected at position 1 in ",
+      &unevaluated("ToCharacterCode", args),
+      ".",
     ));
     return Ok(unevaluated("ToCharacterCode", args));
   }
@@ -12043,12 +12075,13 @@ pub fn from_character_code_ast(
       .ok_or(true)
   };
   let not_unicode = |position: usize, list: &Expr| {
-    crate::emit_message(&format!(
-      "FromCharacterCode::notunicode: A character code, which should be a \
-       non-negative integer less than 1114112, is expected at position \
-       {position} in {}.",
-      crate::syntax::expr_to_string(list)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "FromCharacterCode::notunicode: A character code, which should be a non-negative integer less than 1114112, is expected at position {position} in "
+      )),
+      crate::syntax::MessagePiece::Expr(list),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
   };
 
   match &args[0] {
@@ -12060,10 +12093,11 @@ pub fn from_character_code_ast(
         if machine_non_negative {
           not_unicode(1, &Expr::List(vec![single.clone()].into()));
         } else {
-          crate::emit_message(&format!(
+          crate::emit_message(&crate::syntax::format_message_with_expr(
             "FromCharacterCode::intnm: Non-negative machine-sized integer \
-           expected at position 1 in FromCharacterCode[{}].",
-            crate::syntax::expr_to_string(single)
+           expected at position 1 in FromCharacterCode[",
+            single,
+            "].",
           ));
         }
         held()
@@ -12186,12 +12220,13 @@ pub fn character_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// `CharacterRange::argtype`, and the call left unevaluated.
 fn character_range_argtype(args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "CharacterRange::argtype: Arguments {} and {} of CharacterRange should \
-     be either non-negative integers or one-character strings.",
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-    crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CharacterRange::argtype: Arguments ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(" and ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(" of CharacterRange should be either non-negative integers or one-character strings.".to_string()),
+]));
   unevaluated("CharacterRange", args)
 }
 
@@ -12522,7 +12557,9 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     return match &args[0] {
       Expr::Integer(n) => Ok(from_index(*n)),
-      Expr::List(items) => {
+      Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+      {
         let results: Vec<Expr> = items
           .iter()
           .map(|item| match item {
@@ -12552,17 +12589,35 @@ pub fn from_letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   match &args[0] {
     Expr::Integer(n) => Ok(letter_from_int(*n)),
-    Expr::List(items) => {
-      let results: Result<Vec<Expr>, InterpreterError> = items
-        .iter()
-        .map(|item| match item {
-          Expr::Integer(n) => Ok(letter_from_int(*n)),
-          _ => Ok(call1("FromLetterNumber", item.clone())),
-        })
-        .collect();
-      Ok(Expr::List(results?.into()))
+    Expr::List(items)
+      if items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+    {
+      Ok(Expr::List(
+        items
+          .iter()
+          .map(|item| match item {
+            Expr::Integer(n) => letter_from_int(*n),
+            _ => unreachable!(),
+          })
+          .collect::<Vec<_>>()
+          .into(),
+      ))
     }
-    _ => Ok(unevaluated("FromLetterNumber", args)),
+    // Anything else is reported (twice, as Wolfram does) and the call is
+    // left with its default alphabet filled in.
+    other => {
+      let message = format!(
+        "FromLetterNumber::nlst: The argument {} is not an integer or a list \
+         of integers.",
+        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      );
+      crate::emit_message(&message);
+      crate::emit_message(&message);
+      Ok(unevaluated(
+        "FromLetterNumber",
+        &[other.clone(), Expr::String("English".into())],
+      ))
+    }
   }
 }
 
@@ -12857,12 +12912,10 @@ pub fn lower_case_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn printable_ascii_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("PrintableASCIIQ", args);
   let strse = || {
-    crate::emit_message(&format!(
-      "PrintableASCIIQ::strse: A string or list of strings is expected at position 1 in {}.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PrintableASCIIQ::strse: A string or list of strings is expected at position 1 in ",
+      &unevaluated(),
+      ".",
     ));
   };
   let is_printable =
@@ -12908,10 +12961,10 @@ fn string_insert_index(n: i128, len: i128) -> Option<usize> {
 /// Emit `StringInsert::ins` for an out-of-range position and return the
 /// unevaluated call, matching wolframscript.
 fn string_insert_invalid(args: &[Expr], pos: i128) -> Expr {
-  crate::emit_message(&format!(
-    "StringInsert::ins: Cannot insert at position {} in {}.",
-    pos,
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("StringInsert::ins: Cannot insert at position {pos} in "),
+    &args[0],
+    ".",
   ));
   unevaluated("StringInsert", args)
 }
@@ -12929,9 +12982,10 @@ pub fn string_insert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // form, so the message reports the whole original call).
   if !matches!(&args[1], Expr::String(_)) {
     let call = unevaluated("StringInsert", args);
-    crate::emit_message(&format!(
-      "StringInsert::string: String expected at position 2 in {}.",
-      crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringInsert::string: String expected at position 2 in ",
+      &call,
+      ".",
     ));
     return Ok(call);
   }
@@ -13274,9 +13328,10 @@ pub fn capitalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // "TitleCase" depends on part-of-speech data we do not model; any
       // other value is invalid (Capitalize::nform). Leave unevaluated.
       if kind != "TitleCase" {
-        crate::emit_message(&format!(
-          "Capitalize::nform: Argument {} is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Capitalize::nform: Argument ",
+          &args[1],
+          " is not \"AllWords\", \"FirstWord\", \"LongWords\" or \"TitleCase\".",
         ));
       }
       return Ok(unevaluated("Capitalize", args));
@@ -14229,10 +14284,10 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // evaluation abort). The message shows the offending position spec —
   // the single index, or the whole list when any of its entries is bad.
   let partw_unevaluated = || {
-    crate::emit_message(&format!(
-      "StringPart::partw: Part {} of {} does not exist.",
-      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
-      s
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringPart::partw: Part ",
+      &args[1],
+      &format!(" of {s} does not exist."),
     ));
     unevaluated("StringPart", args)
   };
@@ -14240,11 +14295,15 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A specification that is not a position at all -- a symbol, a real --
   // is a different complaint from one that is simply out of range.
   let pkspec1_unevaluated = || {
-    crate::emit_message(&format!(
-      "StringPart::pkspec1: The expression {} cannot be used as a part \
-       specification.",
-      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "StringPart::pkspec1: The expression ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        " cannot be used as a part specification.".to_string(),
+      ),
+    ]));
     unevaluated("StringPart", args)
   };
 
@@ -14309,11 +14368,17 @@ pub fn hamming_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
     )
   }) {
-    crate::emit_message(&format!(
-      "HammingDistance::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-      expr_to_string(extra),
-      expr_to_string(&unevaluated("HammingDistance", args))
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "HammingDistance::nonopt: Options expected (instead of ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(extra),
+      crate::syntax::MessagePiece::Text(") beyond position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("HammingDistance", args)),
+      crate::syntax::MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("HammingDistance", args));
   }
   // Two strings compare characters (IgnoreCase applies); two vectors compare
@@ -14594,9 +14659,10 @@ fn is_stopword(word: &str) -> bool {
 pub fn delete_stopwords_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   fn strse(args: &[Expr]) -> Expr {
     let call = unevaluated("DeleteStopwords", args);
-    crate::emit_message_to_stdout(&format!(
-      "DeleteStopwords::strse: A string or list of strings is expected at position 1 in {}.",
-      crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "DeleteStopwords::strse: A string or list of strings is expected at position 1 in ",
+      &call,
+      ".",
     ));
     call
   }
@@ -15113,12 +15179,10 @@ pub fn string_rotate_left_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Ok(n) = expr_to_int(&args[1]) {
       n
     } else {
-      crate::emit_message(&format!(
-        "StringRotateLeft::int: Integer expected at position 2 in {}.",
-        crate::syntax::format_expr(
-          &unevaluated("StringRotateLeft", args),
-          crate::syntax::ExprForm::Output
-        )
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "StringRotateLeft::int: Integer expected at position 2 in ",
+        &unevaluated("StringRotateLeft", args),
+        ".",
       ));
       return Ok(unevaluated("StringRotateLeft", args));
     }
@@ -15153,12 +15217,10 @@ pub fn string_rotate_right_ast(
     if let Ok(n) = expr_to_int(&args[1]) {
       n
     } else {
-      crate::emit_message(&format!(
-        "StringRotateRight::int: Integer expected at position 2 in {}.",
-        crate::syntax::format_expr(
-          &unevaluated("StringRotateRight", args),
-          crate::syntax::ExprForm::Output
-        )
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "StringRotateRight::int: Integer expected at position 2 in ",
+        &unevaluated("StringRotateRight", args),
+        ".",
       ));
       return Ok(unevaluated("StringRotateRight", args));
     }
@@ -15725,8 +15787,24 @@ pub fn compressed_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   match &evaluated {
-    Expr::String(s) => decompress_to_expr(s),
-    _ => Ok(call1("CompressedData", evaluated)),
+    Expr::String(s) => match decompress_to_expr(s) {
+      Err(e) if is_corrupt_compressed(&e) => {
+        crate::emit_message(&format!(
+          "CompressedData::corrupt: Compressed data \"{s}\" is corrupt and \
+           does not represent an expression."
+        ));
+        Ok(unevaluated("CompressedData", args))
+      }
+      other => other,
+    },
+    other => {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CompressedData::string: String expected at position 1 in CompressedData[".to_string()),
+crate::syntax::MessagePiece::Expr(other),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
+      Ok(call1("CompressedData", evaluated))
+    }
   }
 }
 
@@ -16097,16 +16175,18 @@ pub(crate) fn report_read_format(caller: &str, spec: &Expr) -> bool {
   match check_read_format(spec) {
     None => false,
     Some(ReadFormatError::Invalid(leaf)) => {
-      crate::emit_message(&format!(
-        "{caller}::readf: {} is not a valid format specification.",
-        crate::syntax::expr_to_output(&leaf)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{caller}::readf: "),
+        &leaf,
+        " is not a valid format specification.",
       ));
       true
     }
     Some(ReadFormatError::Empty) => {
-      crate::emit_message(&format!(
-        "{caller}::readx: {} reads no entries.",
-        crate::syntax::expr_to_output(spec)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{caller}::readx: "),
+        spec,
+        " reads no entries.",
       ));
       true
     }
@@ -16170,9 +16250,10 @@ pub fn read_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   };
   if !is_source {
-    crate::emit_message(&format!(
-      "ReadList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-      crate::syntax::expr_to_output(&positional[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ReadList::stream: ",
+      &positional[0],
+      " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
     ));
     return Ok(unevaluated("ReadList", args));
   }
@@ -17602,12 +17683,10 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[1] {
     Expr::Integer(n) if *n > 0 => *n as usize,
     _ => {
-      crate::emit_message(&format!(
-        "StringPartition::intpm: Positive machine-sized integer expected at position 2 in {}.",
-        crate::syntax::format_expr(
-          &unevaluated(),
-          crate::syntax::ExprForm::Output
-        )
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "StringPartition::intpm: Positive machine-sized integer expected at position 2 in ",
+        &unevaluated(),
+        ".",
       ));
       return Ok(unevaluated());
     }
@@ -17618,12 +17697,10 @@ pub fn string_partition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match &args[2] {
       Expr::Integer(d) if *d > 0 => *d as usize,
       _ => {
-        crate::emit_message(&format!(
-          "StringPartition::intp: Positive integer expected at position 3 in {}.",
-          crate::syntax::format_expr(
-            &unevaluated(),
-            crate::syntax::ExprForm::Output
-          )
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "StringPartition::intp: Positive integer expected at position 3 in ",
+          &unevaluated(),
+          ".",
         ));
         return Ok(unevaluated());
       }
@@ -17736,11 +17813,16 @@ pub fn dictionary_lookup_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("DictionaryLookup", args));
   }
   let novalid = |e: &Expr| {
-    crate::emit_message(&format!(
-      "DictionaryLookup::novalid: Element {} is not a valid string or \
-       pattern element in DictionaryLookup[]",
-      crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "DictionaryLookup::novalid: Element ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(e),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid string or pattern element in DictionaryLookup[]"
+          .to_string(),
+      ),
+    ]));
     Ok(unevaluated("DictionaryLookup", args))
   };
   // A {"language", patt} pair names the dictionary; only English is here.
@@ -18489,9 +18571,10 @@ pub fn byte_array_to_string_ast(
     };
     return Ok(Expr::String(charset.decode_reporting(&bytes)));
   }
-  crate::emit_message(&format!(
-    "ByteArrayToString::barray: {} is not a ByteArray object or {{}}.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "ByteArrayToString::barray: ",
+    &args[0],
+    " is not a ByteArray object or {}.",
   ));
   Ok(unevaluated("ByteArrayToString", args))
 }
@@ -18531,9 +18614,10 @@ pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(Expr::String(b64))
   } else {
-    crate::emit_message(&format!(
-      "BaseEncode::barray: {} is not a ByteArray object.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BaseEncode::barray: ",
+      &args[0],
+      " is not a ByteArray object.",
     ));
     unevaluated()
   }
@@ -18542,6 +18626,15 @@ pub fn base_encode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// BaseDecode["string"] — Base64-decode a string to a ByteArray.
 pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("BaseDecode", args));
+  // The data and the encoding are strings.
+  if let Some(bad) = args.iter().find(|a| !matches!(a, Expr::String(_))) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BaseDecode::strx: String expected instead of ",
+      bad,
+      ".",
+    ));
+    return unevaluated();
+  }
   if args.len() != 1 {
     return unevaluated();
   }
@@ -18558,9 +18651,10 @@ pub fn base_decode_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     other => {
-      crate::emit_message(&format!(
-        "BaseDecode::strx: String expected instead of {}.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BaseDecode::strx: String expected instead of ",
+        other,
+        ".",
       ));
       unevaluated()
     }
@@ -18731,7 +18825,10 @@ fn contains_quantity(expr: &Expr) -> bool {
 /// Render `Quantity[magnitude, unit]` as text. `abbreviated` picks the
 /// `TextString` form (which also applies the TextString number rules to the
 /// magnitude); otherwise the unit is spelled out, as `ToString` writes it.
-fn quantity_to_text(args: &[Expr], abbreviated: bool) -> Option<String> {
+pub(crate) fn quantity_to_text(
+  args: &[Expr],
+  abbreviated: bool,
+) -> Option<String> {
   if args.len() != 2 {
     return None;
   }
@@ -20279,12 +20376,10 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let s = if let Expr::String(s) = &args[0] {
     s.clone()
   } else {
-    crate::emit_message(&format!(
-      "StringExtract::strse: A string or list of strings is expected at position 1 in {}.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "StringExtract::strse: A string or list of strings is expected at position 1 in ",
+      &unevaluated(),
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -20352,18 +20447,20 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let delim = if let Expr::String(d) = pattern.as_ref() {
           d.clone()
         } else {
-          crate::emit_message(&format!(
-            "StringExtract::patt: {} is not a valid extraction specification.",
-            crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "StringExtract::patt: ",
+            spec,
+            " is not a valid extraction specification.",
           ));
           return Ok(unevaluated());
         };
         if let Some(p) = parse_pos(replacement) {
           steps.push((Some(delim), p));
         } else {
-          crate::emit_message(&format!(
-            "StringExtract::patt: {} is not a valid extraction specification.",
-            crate::syntax::format_expr(spec, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "StringExtract::patt: ",
+            spec,
+            " is not a valid extraction specification.",
           ));
           return Ok(unevaluated());
         }
@@ -20372,9 +20469,10 @@ pub fn string_extract_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if let Some(p) = parse_pos(other) {
           steps.push((None, p));
         } else {
-          crate::emit_message(&format!(
-            "StringExtract::patt: {} is not a valid extraction specification.",
-            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "StringExtract::patt: ",
+            other,
+            " is not a valid extraction specification.",
           ));
           return Ok(unevaluated());
         }
@@ -20753,9 +20851,10 @@ pub fn snippet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if matches!(spec, Expr::Identifier(s) if s == "All") {
           return Ok(original());
         }
-        crate::emit_message(&format!(
-          "Snippet::invspec: Specification {} should be an integer or Span.",
-          expr_to_output(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Snippet::invspec: Specification ",
+          spec,
+          " should be an integer or Span.",
         ));
         return Ok(fail_expr());
       }

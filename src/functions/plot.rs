@@ -2332,6 +2332,11 @@ pub(crate) fn tick_step_below(range: f64, max_intervals: f64) -> f64 {
     return 1.0;
   }
   let mut mag = 10_f64.powf((range / max_intervals).log10().floor());
+  // A subnormal range underflows the power of ten to 0, which would never
+  // grow.
+  if mag == 0.0 {
+    mag = f64::MIN_POSITIVE;
+  }
   loop {
     for m in [1.0, 2.0, 5.0] {
       let step = m * mag;
@@ -2612,11 +2617,15 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
       if y > start_y {
         y -= n;
       }
+      let mut last = f64::NEG_INFINITY;
       loop {
         let t = date_to_absolute_seconds(y, 1, 1, 0, 0, 0.0);
-        if t > x_max {
+        // A year that does not advance the time (beyond the resolution of
+        // a machine real) ends the walk.
+        if t > x_max || t <= last {
           break;
         }
+        last = t;
         if t >= x_min {
           ticks.push(t);
         }
@@ -2626,11 +2635,13 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
     DateStep::Months(n) => {
       let mut y = start_y;
       let mut m = ((start_m - 1) / n) * n + 1;
+      let mut last = f64::NEG_INFINITY;
       loop {
         let t = date_to_absolute_seconds(y, m, 1, 0, 0, 0.0);
-        if t > x_max {
+        if t > x_max || t <= last {
           break;
         }
+        last = t;
         if t >= x_min {
           ticks.push(t);
         }
@@ -2654,8 +2665,12 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
         if t >= x_min {
           ticks.push(t);
         }
-        // Advance by n days and normalize
+        // Advance by n days and normalize. Far from the epoch a day is
+        // below the resolution of a machine real, and time stands still.
         let next_t = t + (n as f64) * 86400.0;
+        if next_t <= t {
+          break;
+        }
         let (ny, nm, nd, _, _, _) = absolute_seconds_to_date(next_t);
         y = ny;
         m = nm;
@@ -15408,12 +15423,15 @@ pub(crate) fn histogram_bin_edges(
     ) {
       return bins.f64s;
     }
+    // (Bounded: a count beyond any drawable number of bars would only
+    // exhaust memory.)
+    let c = (*c).min(1_000_000);
     let bin_width = if (d_max - d_min).abs() < f64::EPSILON {
       1.0
     } else {
-      (d_max - d_min) / *c as f64
+      (d_max - d_min) / c as f64
     };
-    return (0..=*c).map(|i| d_min + i as f64 * bin_width).collect();
+    return (0..=c).map(|i| d_min + i as f64 * bin_width).collect();
   }
   if all_values.is_empty() {
     return vec![0.0, 1.0];
@@ -19508,7 +19526,10 @@ pub(crate) fn simple_ticks(min: f64, max: f64) -> Vec<(f64, String)> {
   }
   let count =
     |step: f64| ((max / step).floor() - (min / step).ceil()) as i64 + 1;
-  let mut mag = 10_f64.powf((span / 6.0).log10().floor() - 1.0);
+  // A subnormal span underflows the power of ten to 0, which never grows.
+  let mut mag = 10_f64
+    .powf((span / 6.0).log10().floor() - 1.0)
+    .max(f64::MIN_POSITIVE);
   let step = 'search: loop {
     for m in [1.0, 2.0, 5.0] {
       if count(m * mag) <= 6 {
@@ -21492,6 +21513,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A logarithmic axis over a range from zero or below starts just above
   // zero, as wolframscript's sampling does (`{x, 0, 1}` from 1/1024).
+  // (A reversed range `{x, 1, 0}` is the same range.)
+  let (x_min, x_max) = match &scaling.0 {
+    Some(sx) if sx.is_log() && x_min > x_max => (x_max, x_min),
+    _ => (x_min, x_max),
+  };
   let x_min = match &scaling.0 {
     Some(sx) if sx.is_log() && x_min <= 0.0 && x_max > 0.0 => x_max / 1024.0,
     _ => x_min,

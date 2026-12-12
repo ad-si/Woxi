@@ -4428,9 +4428,10 @@ pub(crate) fn format_chart_value(v: f64) -> String {
 /// `head::ldata` for a first argument that is no dataset (`BarChart[x]`);
 /// the call stays unevaluated, as in wolframscript.
 pub(crate) fn invalid_dataset(head: &str, args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "{head}::ldata: {} is not a valid dataset or list of datasets.",
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::ldata: "),
+    &args[0],
+    " is not a valid dataset or list of datasets.",
   ));
   unevaluated(head, args)
 }
@@ -5888,7 +5889,10 @@ fn paired_value_step(span: f64) -> f64 {
   if !(span.is_finite() && span > 0.0) {
     return 1.0;
   }
-  let mut mag = 10_f64.powf((span / 6.0).log10().floor());
+  // A subnormal span underflows the power of ten to 0, which never grows.
+  let mut mag = 10_f64
+    .powf((span / 6.0).log10().floor())
+    .max(f64::MIN_POSITIVE);
   loop {
     for m in [1.0, 2.0, 5.0] {
       if span / (m * mag) < 6.0 * (1.0 - 1e-12) {
@@ -9162,16 +9166,31 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => None,
   });
-  let (datasets, bin_spec) = match &log_bins {
-    Some(spec) => (
+  let (datasets, bin_spec) = if let Some(spec) = &log_bins {
+    (
       datasets
         .iter()
         .map(|d| d.iter().filter(|v| **v > 0.0).map(|v| v.log10()).collect())
         .collect::<Vec<Vec<f64>>>(),
       // `{"Log", n}` and `{"Log", {dx}}` bin the base-10 logarithms.
       spec.as_ref().and_then(parse_bin_spec),
-    ),
-    None => (datasets, positional.first().and_then(|e| parse_bin_spec(e))),
+    )
+  } else {
+    use crate::functions::list_helpers_ast::BinCheck;
+    let spec = match positional.first() {
+      Some(spec) => {
+        match crate::functions::list_helpers_ast::check_bin_spec(
+          "Histogram",
+          spec,
+        ) {
+          BinCheck::Rejected => return Ok(unevaluated("Histogram", args)),
+          BinCheck::Automatic => None,
+          BinCheck::Valid => parse_bin_spec(spec),
+        }
+      }
+      None => None,
+    };
+    (datasets, spec)
   };
   let height = positional
     .get(1)
