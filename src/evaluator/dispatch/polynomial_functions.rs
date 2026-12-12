@@ -347,14 +347,16 @@ fn find_search_spec_message(
     // `{x, y}` names two variables for the optimizers; a start that is no
     // variable (`{x, -Infinity}`), or any value of a longer spec, is
     // checked.
+    // (Any non-numeric symbol counts, `Infinity` included.)
+    let symbolic_start = |e: &Expr| {
+      is_var(e)
+        || (matches!(e, Expr::Identifier(_))
+          && !crate::functions::predicate_ast::is_numeric_q(e))
+    };
     let checked = no_variable
       || root
       || items.len() >= 3
-      || (items.len() == 2
-        && !is_var(&items[1])
-        // (Any non-numeric symbol counts, `Infinity` included.)
-        && !(matches!(items[1], Expr::Identifier(_))
-          && !crate::functions::predicate_ast::is_numeric_q(&items[1])));
+      || (items.len() == 2 && !symbolic_start(&items[1]));
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
