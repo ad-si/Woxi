@@ -30411,6 +30411,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(four, slots);
     }
 
+    /// Regression: the constant-color runs of a `ColorFunction` parametric
+    /// curve only met end to end, so their butt-capped strokes left a notch
+    /// at every join where the curve bends (a jagged, "hairy" outline on a
+    /// thick, tightly sampled curve). Like `Plot`'s, each run now reaches
+    /// one step into the next one, which is drawn over it.
+    #[test]
+    fn parametric_curve_color_runs_overlap_at_their_joins() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 3}, \
+         ColorFunction -> (Hue[#3] &), Axes -> False]",
+      );
+      let runs: Vec<Vec<&str>> = svg
+        .split("<polyline")
+        .skip(1)
+        .filter_map(|el| {
+          let pts = el.split("points=\"").nth(1)?.split('"').next()?;
+          Some(pts.split_whitespace().collect())
+        })
+        .collect();
+      assert!(runs.len() > 10, "{svg}");
+      for pair in runs.windows(2) {
+        assert!(pair[0].len() >= 3, "{:?}", pair[0]);
+        // The run ends where the next one's first step does.
+        assert_eq!(pair[0].last(), pair[1].get(1), "{pair:?}");
+      }
+    }
+
     /// Regression: `ColorFunctionScaling` rescaled a parametric curve's `x`
     /// over the explicit `PlotRange`, so a curve filling only part of a wide
     /// plot never reached either end of the gradient. Like `Plot`, the
