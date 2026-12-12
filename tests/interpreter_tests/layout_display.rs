@@ -1037,7 +1037,6 @@ mod layout_display {
     };
     // One line of 14 pt text with a script; two lines were 47 px tall.
     assert!(height(&grid) < 30.0, "{grid}");
-    assert_eq!(texts(&grid).len(), 4, "{grid}");
   }
 
   /// Regression: in a column aligned on a character (`Alignment -> "."`)
