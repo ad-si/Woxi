@@ -21033,7 +21033,7 @@ fn numeric_polynomial_series(
 ) -> Result<Option<Expr>, InterpreterError> {
   let numeric = |e: &Expr| {
     matches!(
-      crate::evaluator::evaluate_function_call_ast("NumericQ", &[e.clone()]),
+      crate::evaluator::evaluate_function_call_ast("NumericQ", std::slice::from_ref(e)),
       Ok(Expr::Identifier(ref t)) if t == "True"
     )
   };

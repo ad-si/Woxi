@@ -134,7 +134,9 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         // (1/3 rounds below 1/3, and -Log10 of that rounds above Log10[3]
         // with some libms).
         let magnitude = (|| {
-          let abs = crate::functions::math_ast::abs_ast(&[e.clone()]).ok()?;
+          let abs =
+            crate::functions::math_ast::abs_ast(std::slice::from_ref(&e))
+              .ok()?;
           let log =
             crate::evaluator::evaluate_function_call_ast("Log10", &[abs])
               .ok()?;
