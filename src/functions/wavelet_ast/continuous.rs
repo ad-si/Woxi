@@ -477,9 +477,9 @@ pub fn inverse_continuous_wavelet_transform_ast(
   }
   let Some(cwd) = Cwd::from_expr(positional[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invcwd: "),
+      &format!("{fname}::cwd: The first argument "),
       positional[0],
-      " is not a valid ContinuousWaveletData object.",
+      &format!(" to {fname} should be a ContinuousWaveletData object."),
     ));
     return Ok(unevaluated(fname, args));
   };

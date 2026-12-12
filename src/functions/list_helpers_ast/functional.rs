@@ -1284,6 +1284,11 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
     Expr::Slot(n) | Expr::SlotSequence(n) => {
       Some(vec![Expr::Integer(*n as i128)])
     }
+    // `x_h` is `Pattern[x, Blank[h]]`.
+    Expr::Pattern { .. } => {
+      crate::functions::list_helpers_ast::expr_to_head_args(expr)
+        .map(|(_, args)| args)
+    }
     // Atomic expressions have no children
     _ => None,
   }
