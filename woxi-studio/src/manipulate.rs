@@ -14912,6 +14912,38 @@ mod bare_tabview_tests {
     assert!(state.body.contains("Dynamic[tab]"), "{}", state.body);
   }
 
+  /// A selector-less `TabView[{pane1, pane2, …}]` of plain panes (no
+  /// `label -> pane` rules) labels its tab selector 1, 2, … as Wolfram
+  /// numbers such tabs. Regression: a pane was its own tab label, so one
+  /// holding an assignment showed its source (`m = k^2 …`) on its button.
+  #[test]
+  fn plain_pane_tabview_selector_is_numbered() {
+    let code = r#"Manipulate[
+      TabView[{Labeled[Plot[k x, {x, 0, 1}], "line", Top],
+               Labeled[m = k^2, "square", Top],
+               Labeled[Row[{k, m}], "both", Top]}],
+      {{k, 2, "k"}, 1, 5, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let tab = state
+      .controls
+      .iter()
+      .find(|c| c.name() == "tab")
+      .expect("a tab selector control");
+    match tab {
+      ControlState::Discrete {
+        values,
+        value_labels,
+        ..
+      } => {
+        assert_eq!(values, &["1", "2", "3"]);
+        assert_eq!(value_labels, &["1", "2", "3"]);
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+  }
+
   /// A `TabView[panes, n]` with a literal tab only picks the pane the front
   /// end's tab strip starts on; the reader can still click the others.
   /// Studio has no tab strip, so it now gets a visible tab selector that

@@ -1874,12 +1874,12 @@ pub(crate) fn tabview_drawn_layout(
     .iter()
     .enumerate()
     .map(|(i, pane)| {
-      let (_, label, _) = functions::graphics::tabview_pane_parts(pane);
+      let label = functions::graphics::tabview_pane_label(pane, i);
       let selected = i == index;
       call(
         "Framed",
         vec![
-          label.clone(),
+          label,
           rule("RoundingRadius", Expr::Integer(4)),
           rule("FrameStyle", gray(if selected { 0.7 } else { 0.8 })),
           rule(
