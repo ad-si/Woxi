@@ -9842,24 +9842,27 @@ fn apply_arrow_setbacks_3d(
 }
 
 /// Clip a convex polygon against the half space `n · x <= d`
-/// (Sutherland–Hodgman).
-fn clip_polygon_to_halfspace(
-  poly: &[[f64; 3]],
+/// (Sutherland–Hodgman). Each corner is its position `x, y, z` followed by
+/// any further values (texture coordinates), which a cut interpolates
+/// along with the position.
+fn clip_polygon_to_halfspace<const N: usize>(
+  poly: &[[f64; N]],
   n: [f64; 3],
   d: f64,
-) -> Vec<[f64; 3]> {
-  let mut out: Vec<[f64; 3]> = Vec::new();
+) -> Vec<[f64; N]> {
+  let side = |p: &[f64; N]| n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d;
+  let mut out: Vec<[f64; N]> = Vec::new();
   for i in 0..poly.len() {
     let a = poly[i];
     let b = poly[(i + 1) % poly.len()];
-    let da = v_dot(n, a) - d;
-    let db = v_dot(n, b) - d;
+    let da = side(&a);
+    let db = side(&b);
     if da <= 0.0 {
       out.push(a);
     }
     if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
       let t = da / (da - db);
-      out.push(v_add(a, v_scale(v_sub(b, a), t)));
+      out.push(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t));
     }
   }
   out
@@ -11208,6 +11211,11 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
     };
     let face_opacity = (!front.opacity.is_nan()).then_some(front.opacity);
     style.faces = true;
+    // `FaceForm[Texture[img]]` paints the faces with the image, just as a
+    // bare `Texture[img]` directive does.
+    if front.texture.is_some() {
+      style.texture = front.texture;
+    }
     style.color = front.color.or(base_color);
     style.opacity = face_opacity.unwrap_or(base_opacity);
     style.face_form = Some(FaceFormOverride {
@@ -12108,12 +12116,11 @@ fn parse_texture_coords3d(opts: &[Expr]) -> Option<Vec<(f64, f64)>> {
       items
         .iter()
         .map(|p| match p {
-          Expr::List(xy) if xy.len() == 2 => {
-            Some((
-              crate::functions::math_ast::expr_to_f64(&xy[0])?,
-              crate::functions::math_ast::expr_to_f64(&xy[1])?,
-            ))
-          }
+          // Exact coordinates (`Sqrt[3]/2`) are read by their value.
+          Expr::List(xy) if xy.len() == 2 => Some((
+            crate::functions::math_ast::try_eval_to_f64(&xy[0])?,
+            crate::functions::math_ast::try_eval_to_f64(&xy[1])?,
+          )),
           _ => None,
         })
         .collect()
@@ -12234,15 +12241,18 @@ fn emit_textured_triangle(
   // group clipped to its exact outline.
   let translucent = opacity < 1.0;
   if translucent {
-    let clip = format!("texp{}", svg.len());
-    svg.push_str(&format!(
-      "<clipPath id=\"{clip}\"><polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/></clipPath>\n<g clip-path=\"url(#{clip})\" opacity=\"{opacity}\">\n",
+    let points = format!(
+      "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
       corners[0].0,
       corners[0].1,
       corners[1].0,
       corners[1].1,
       corners[2].0,
       corners[2].1
+    );
+    let clip = crate::functions::graphics::content_svg_id("texp", &points);
+    svg.push_str(&format!(
+      "<clipPath id=\"{clip}\"><polygon points=\"{points}\"/></clipPath>\n<g clip-path=\"url(#{clip})\" opacity=\"{opacity}\">\n"
     ));
   }
   let mut drawn = true;
@@ -12423,12 +12433,12 @@ fn emit_affine_textured_triangle(
     {
       return false;
     }
-    let id = format!("tex{}", ids.len());
+    let png = base64::engine::general_purpose::STANDARD.encode(&png);
+    let id = crate::functions::graphics::content_svg_id("tex", &png);
     svg.push_str(&format!(
-      "<defs><image id=\"{id}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{}\"/></defs>\n",
+      "<defs><image id=\"{id}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{png}\"/></defs>\n",
       tex.image.width(),
       tex.image.height(),
-      base64::engine::general_purpose::STANDARD.encode(&png)
     ));
     ids.push((key, id.clone()));
     id
@@ -12443,7 +12453,17 @@ fn emit_affine_textured_triangle(
   } else {
     grow_triangle(corners, 0.5)
   };
-  let clip = format!("{id}c{}", svg.len());
+  let clip_points = format!(
+    "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+    clip_corners[0].0,
+    clip_corners[0].1,
+    clip_corners[1].0,
+    clip_corners[1].1,
+    clip_corners[2].0,
+    clip_corners[2].1
+  );
+  let clip =
+    crate::functions::graphics::content_svg_id(&format!("{id}c"), &clip_points);
   let opacity_attr = if opacity < 1.0 {
     format!(" opacity=\"{opacity}\"")
   } else {
@@ -12481,13 +12501,7 @@ fn emit_affine_textured_triangle(
     }
   }
   svg.push_str(&format!(
-    "<clipPath id=\"{clip}\"><polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/></clipPath>\n<g clip-path=\"url(#{clip})\"{filter_attr}{opacity_attr}>{copies}</g>\n",
-    clip_corners[0].0,
-    clip_corners[0].1,
-    clip_corners[1].0,
-    clip_corners[1].1,
-    clip_corners[2].0,
-    clip_corners[2].1
+    "<clipPath id=\"{clip}\"><polygon points=\"{clip_points}\"/></clipPath>\n<g clip-path=\"url(#{clip})\"{filter_attr}{opacity_attr}>{copies}</g>\n"
   ));
   true
 }
@@ -19776,13 +19790,29 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Likewise a polygon is cut down to the part inside the box, and
     // dropped when nothing of it is left (a large translucent plane shown
     // in a small range).
+    // A textured polygon's texture coordinates are cut along with its
+    // corners, so the image stays where it was on the part left.
     for prim in &mut prims {
-      if let Primitive3D::Polygon3D { points, holes, .. } = prim
+      if let Primitive3D::Polygon3D {
+        points,
+        holes,
+        style,
+      } = prim
         && holes.is_empty()
         && points.iter().any(|p| !point_in_box(p, &bounds))
       {
-        let mut poly: Vec<[f64; 3]> =
-          points.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let coords = style
+          .texture_coords
+          .as_ref()
+          .filter(|c| c.len() == points.len());
+        let mut poly: Vec<[f64; 5]> = points
+          .iter()
+          .enumerate()
+          .map(|(i, p)| {
+            let (u, v) = coords.map_or((0.0, 0.0), |c| c[i]);
+            [p.x, p.y, p.z, u, v]
+          })
+          .collect();
         for axis in 0..3 {
           let mut n = [0.0; 3];
           n[axis] = 1.0;
@@ -19790,9 +19820,14 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           n[axis] = -1.0;
           poly = clip_polygon_to_halfspace(&poly, n, -bounds[axis].0);
         }
+        if coords.is_some() {
+          style.texture_coords = Some(std::sync::Arc::new(
+            poly.iter().map(|c| (c[3], c[4])).collect(),
+          ));
+        }
         *points = poly
           .into_iter()
-          .map(|[x, y, z]| Point3D { x, y, z })
+          .map(|[x, y, z, ..]| Point3D { x, y, z })
           .collect();
       }
     }

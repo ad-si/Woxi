@@ -16396,10 +16396,10 @@ fn emit_textured_polygon(
       "<use href=\"#{tex_id}\" transform=\"matrix({a:.6} {b:.6} {c:.6} {d:.6} {e:.4} {f:.4})\"/>"
     ));
   }
-  let clip_id = format!("{tex_id}c{}", out.len());
+  let points = screen_pts.join(" ");
+  let clip_id = content_svg_id(&format!("{tex_id}c"), &points);
   out.push_str(&format!(
-    "<clipPath id=\"{clip_id}\"><polygon points=\"{}\"/></clipPath>\n<g clip-path=\"url(#{clip_id})\">{uses}</g>\n",
-    screen_pts.join(" ")
+    "<clipPath id=\"{clip_id}\"><polygon points=\"{points}\"/></clipPath>\n<g clip-path=\"url(#{clip_id})\">{uses}</g>\n"
   ));
   if !stroke_attr.is_empty() {
     out.push_str(&format!(
@@ -46590,6 +46590,18 @@ fn overlay_rendered_graphics_svgs(graphics: &[Expr]) -> Option<String> {
   }
   out.push_str("</svg>");
   Some(out)
+}
+
+/// An SVG element id named after what it defines. Graphics rendered on
+/// their own are often combined into one SVG (a `Grid`, a `GraphicsRow`,
+/// a notebook cell), where an id that counted elements within one graphic
+/// would name a different clip or image in its neighbor. Equal content
+/// sharing one id is harmless, as both definitions are the same.
+pub(crate) fn content_svg_id(prefix: &str, content: &str) -> String {
+  use std::hash::{Hash, Hasher};
+  let mut hasher = std::collections::hash_map::DefaultHasher::new();
+  content.hash(&mut hasher);
+  format!("{prefix}{:x}", hasher.finish())
 }
 
 /// Combine multiple SVG strings arranged as rows of cells into a single SVG.
