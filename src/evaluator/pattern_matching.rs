@@ -4341,7 +4341,9 @@ fn match_options_pattern(pat: &Expr) -> Option<Vec<Expr>> {
 }
 
 /// Merge `OptionsPattern[{defaults}]` defaults with explicit rules (the
-/// explicit rules win on collisions). Returns the merged list as a plain
+/// explicit rules win on collisions). Among the explicit rules the first one
+/// for a name wins, as `OptionValue` takes the first matching option:
+/// `f[a -> 1, a -> 2]` sees `a` as 1. Returns the merged list as a plain
 /// `Vec<Expr>` of `Rule[…]` / `RuleDelayed[…]` nodes.
 fn merge_option_rules(defaults: &[Expr], explicit: &[Expr]) -> Vec<Expr> {
   fn rule_key(rule: &Expr) -> Option<String> {
@@ -4357,15 +4359,27 @@ fn merge_option_rules(defaults: &[Expr], explicit: &[Expr]) -> Vec<Expr> {
     }
   }
   let mut result: Vec<Expr> = Vec::new();
-  for rule in defaults.iter().chain(explicit.iter()) {
+  let mut explicit_keys: Vec<String> = Vec::new();
+  let tagged = defaults
+    .iter()
+    .map(|r| (r, false))
+    .chain(explicit.iter().map(|r| (r, true)));
+  for (rule, is_explicit) in tagged {
     let key = rule_key(rule);
-    if let Some(k) = key
-      && let Some(slot) = result
+    if let Some(k) = key {
+      if explicit_keys.contains(&k) {
+        continue;
+      }
+      if is_explicit {
+        explicit_keys.push(k.clone());
+      }
+      if let Some(slot) = result
         .iter_mut()
         .find(|r| rule_key(r).as_deref() == Some(&k))
-    {
-      *slot = rule.clone();
-      continue;
+      {
+        *slot = rule.clone();
+        continue;
+      }
     }
     result.push(rule.clone());
   }
