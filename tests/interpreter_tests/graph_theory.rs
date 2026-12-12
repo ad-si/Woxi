@@ -681,6 +681,21 @@ mod kirchhoff_matrix {
 mod adjacency_graph_from_matrix {
   use super::*;
 
+  /// An integer entry `k` greater than one gives `k` parallel edges, so
+  /// the matrix describes a multigraph.
+  #[test]
+  fn integer_entries_give_parallel_edges() {
+    assert_eq!(
+      interpret("EdgeList[AdjacencyGraph[{{0, 2, 1}, {2, 0, 0}, {1, 0, 0}}]]")
+        .unwrap(),
+      "{1  2, 1  2, 1  3}"
+    );
+    assert_eq!(
+      interpret("EdgeCount[AdjacencyGraph[{{0, 3}, {0, 0}}]]").unwrap(),
+      "3"
+    );
+  }
+
   #[test]
   fn undirected_symmetric() {
     assert_eq!(
@@ -1174,6 +1189,46 @@ mod graph_plot_from_matrix {
       .unwrap(),
       "Graphics"
     );
+  }
+
+  /// A positive integer entry `k` of the matrix joins its two vertices by
+  /// `k` parallel edges, which `MultiedgeStyle` fans out.
+  #[test]
+  fn integer_entries_draw_parallel_edges() {
+    for (matrix, edges) in [
+      ("{{0, 3, 0}, {0, 0, 1}, {0, 0, 0}}", 4),
+      ("{{0, 2, 1}, {2, 0, 0}, {1, 0, 0}}", 3),
+    ] {
+      let svg = interpret(&format!(
+        "ExportString[GraphPlot[{matrix}, MultiedgeStyle -> All, \
+         VertexLabeling -> True], \"SVG\"]"
+      ))
+      .unwrap();
+      assert_eq!(svg.matches("<polyline").count(), edges, "{matrix}: {svg}");
+    }
+  }
+
+  /// A large bundle of parallel edges stays close to the straight edge
+  /// instead of fanning out far beyond the vertices.
+  #[test]
+  fn many_parallel_edges_stay_within_the_plot() {
+    let svg = interpret(
+      "ExportString[GraphPlot[{{0, 40}, {0, 0}}, MultiedgeStyle -> All], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("<polyline").count(), 40, "{svg}");
+    let tag = &svg[..svg.find('>').unwrap()];
+    assert!(tag.contains("width=\"360"), "{tag}");
+    // The two vertices sit side by side, so the drawing stays wide and
+    // flat rather than growing tall around a fan of huge arcs.
+    let height: f64 = tag
+      .split("height=\"")
+      .nth(1)
+      .and_then(|h| h.split('"').next())
+      .and_then(|h| h.parse().ok())
+      .unwrap();
+    assert!(height < 200.0, "{tag}");
   }
 
   /// AdjacencyGraph itself must keep working after the shared matrix

@@ -2928,10 +2928,11 @@ fn fixed_pane_in_grid_sizes_its_plot_to_the_box() {
       "{code}: pane box not 300x350: {}",
       &svg[..svg.len().min(200)]
     );
-    // The plot itself (its 3600-wide canvas) is drawn 300 wide.
+    // The plot itself is redrawn 300 wide (a 3000-wide canvas in tenths
+    // of a point), so its labels keep their font size.
     let plot = svg
       .split("<svg")
-      .find(|s| s.contains("viewBox=\"0 0 3600"))
+      .find(|s| s.contains("viewBox=\"0 0 3000 "))
       .unwrap_or_else(|| panic!("{code}: no plot in output"));
     assert!(
       plot.contains("width=\"300"),
