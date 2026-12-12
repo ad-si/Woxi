@@ -8536,15 +8536,19 @@ fn tf_unquoted(s: &str) -> &str {
 }
 
 /// Calls `f` on the exponent of every `SuperscriptBox[base, e, …]` in a box
-/// whose base mentions `eb`: a bare `x^2` as well as a parenthesized
-/// `(x - 1)^2`, so powers of a shifted variable rank by their degree.
+/// whose base mentions `eb`: a bare `x^2` or a subscripted `x_n^2`, but not
+/// a parenthesized `(x - 1)^3`, whose exponent is no power of `x` — so
+/// Wolfram sets `-t^2/2 + (t - π)^3 + π^3` with `t^2` first.
 fn tf_superscripts_of(b: &Expr, eb: &str, f: &mut impl FnMut(&Expr)) {
   match b {
     Expr::FunctionCall { name, args } => {
       if name == "SuperscriptBox" && args.len() >= 2 && {
-        let mut found = false;
-        tf_visit_strings(&args[0], &mut |s| found |= tf_unquoted(s) == eb);
-        found
+        let (mut found, mut grouped) = (false, false);
+        tf_visit_strings(&args[0], &mut |s| {
+          found |= tf_unquoted(s) == eb;
+          grouped |= s == "(";
+        });
+        found && !grouped
       } {
         f(&args[1]);
       }
