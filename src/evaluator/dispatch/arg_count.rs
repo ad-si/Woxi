@@ -1661,6 +1661,10 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // each scoped inside the ones before it.
     "With" => Some((2, usize::MAX)),
     "WordCount" => Some((1, 1)),
+    "TagSet" | "TagSetDelayed" => Some((2, usize::MAX)),
+    "Play" => Some((2, 2)),
+    "FindFile" => Some((1, 2)),
+    "TorusGraph" => Some((1, 1)),
     "AddTo" | "SubtractFrom" | "TimesBy" | "DivideBy" => Some((2, 2)),
     "Unset" => Some((1, 1)),
     "RunThrough" => Some((2, 2)),
@@ -2478,6 +2482,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "AdjacencyGraph",
+  "TorusGraph",
   "ArcLength",
   "Area",
   "ArrayMesh",
@@ -2648,6 +2653,10 @@ const ZERO_OR_TWO_PARAMETERS: &[&str] = &[
   "NormalDistribution",
   "SechDistribution",
 ];
+
+/// Functions that report one argument with the plain tag, in the plural
+/// (`ShearingTransform[x]` is called with "1 arguments").
+const PLURAL_ONE: &[&str] = &["NDEigensystem", "ShearingTransform"];
 
 /// Functions whose wrong count is always `argrx`, in the plural
 /// (`NotElement[1]` is called with "1 arguments").
@@ -2986,7 +2995,7 @@ pub(crate) fn check_arg_count_with_message(
   } else if max - min == 1 {
     // wolframscript uses the *u tag variants when called with one argument
     // (ShearingTransform keeps argt, in the plural).
-    let (tag, arg_word) = if name == "ShearingTransform" {
+    let (tag, arg_word) = if PLURAL_ONE.contains(&name) {
       ("argt", "arguments")
     } else if n == 1 {
       ("argtu", arg_word)
@@ -3003,7 +3012,13 @@ pub(crate) fn check_arg_count_with_message(
       "{symbol}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
     )
   } else {
-    let tag = if n == 1 { "argbu" } else { "argb" };
+    let (tag, arg_word) = if PLURAL_ONE.contains(&name) {
+      ("argb", "arguments")
+    } else if n == 1 {
+      ("argbu", arg_word)
+    } else {
+      ("argb", arg_word)
+    };
     format!(
       "{name}::{tag}: {name} called with {n} {arg_word}; between {min} and {max} arguments are expected."
     )
@@ -3853,13 +3868,21 @@ pub fn check_argument_kind(
         if !items.is_empty() && items.iter().all(audio)))
       .then(|| a.clone())
     }
-    // A data type is a string; a rule is an option.
-    "Audio" if args.len() >= 2 => {
-      let a = &args[1];
-      (!is_string(a)
-        && !matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-          if matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_))))
-      .then(|| a.clone())
+    // A data type is a string (a rule is an option), checked before the
+    // data: an array, a resource string or a sound.
+    "Audio" if !args.is_empty() => {
+      let bad_type = args.get(1).filter(|a| {
+        !is_string(a)
+          && !matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_)))
+      });
+      let a = &args[0];
+      let bad_data = matches!(a, Expr::Identifier(_))
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if !matches!(name.as_str(), "Audio" | "Sound" | "Video" | "VideoStream"
+            | "SampledSoundList" | "SampledSoundFunction" | "File" | "URL"
+            | "SparseArray" | "NumericArray" | "ByteArray"));
+      bad_type.or(bad_data.then_some(a)).cloned()
     }
     "GroupOrbits" | "GroupElements" if !args.is_empty() => {
       let a = &args[0];
@@ -3907,6 +3930,56 @@ pub fn check_argument_kind(
       let a = &args[2];
       (!matches!(a, Expr::Identifier(s) if s == "Reals" || s == "Complexes"))
         .then(|| a.clone())
+    }
+    "Spectrogram" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(_))
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Audio" | "Sound" | "SampledSoundList"
+            | "SparseArray" | "TimeSeries")))
+      .then(|| a.clone())
+    }
+    "DeleteSmallComponents" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(_) | Expr::Image { .. })
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Image" | "Image3D" | "SparseArray")))
+      .then(|| a.clone())
+    }
+    // Rectangular data or rules all of one rank.
+    "SymmetrizedArray" if !args.is_empty() => {
+      let a = &args[0];
+      let ragged = matches!(a, Expr::List(items)
+        if items.iter().any(is_list)
+          && !items.iter().all(|i| matches!((i, &items[0]),
+            (Expr::List(x), Expr::List(y)) if x.len() == y.len())));
+      ragged.then(|| a.clone())
+    }
+    // A radius is a real number or a nonempty list of them, alone or first
+    // in {r, sigma}.
+    "GaussianMatrix" if !args.is_empty() => {
+      let real = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      };
+      let radius = |e: &Expr| {
+        real(e)
+          || matches!(e, Expr::List(items)
+            if !items.is_empty() && items.iter().all(real))
+      };
+      match &args[0] {
+        Expr::List(items) if items.is_empty() => None,
+        Expr::List(items) if items.iter().all(real) => None,
+        Expr::List(items) => (!radius(&items[0])).then(|| items[0].clone()),
+        a => (!real(a)).then(|| a.clone()),
+      }
+    }
+    // A number is no data set.
+    "QuartileDeviation" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::List(_))
+        && crate::functions::predicate_ast::is_numeric_q(a))
+      .then(|| a.clone())
     }
     "WordCount" if args.len() == 1 => {
       let a = &args[0];
@@ -4260,6 +4333,25 @@ pub fn check_argument_kind(
       MessagePiece::Expr(&bad),
       MessagePiece::Text(".".to_string()),
     ],
+    "Audio"
+      if crate::evaluator::pattern_matching::expr_equal(&bad, &args[0])
+        && !args.get(1).is_some_and(|t| {
+          crate::evaluator::pattern_matching::expr_equal(&bad, t)
+        }) =>
+    {
+      vec![
+        MessagePiece::Text(
+          "Audio::audioin: The specified argument ".to_string(),
+        ),
+        MessagePiece::Expr(&bad),
+        MessagePiece::Text(
+          " should be an array of rank 1 or 2 with machine-sized numbers; a \
+         string representing a local or remote audio resource; or a Sound, \
+         Audio, Video or VideoStream object."
+            .to_string(),
+        ),
+      ]
+    }
     "Audio" => vec![
       MessagePiece::Text(
         "Audio::audiodtype: The specified data type ".to_string(),
@@ -4320,6 +4412,49 @@ pub fn check_argument_kind(
       ),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" should be Reals or Complexes.".to_string()),
+    ],
+    "Spectrogram" => vec![
+      MessagePiece::Text("Spectrogram::data: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a real-valued vector.".to_string()),
+    ],
+    "DeleteSmallComponents" => vec![
+      MessagePiece::Text(
+        "DeleteSmallComponents::arg1: Expecting an image or a label matrix \
+         instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "SymmetrizedArray" => vec![
+      MessagePiece::Text(
+        "SymmetrizedArray::rect: Rectangular array or list of rules of \
+         homogeneous rank expected instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "GaussianMatrix" => vec![
+      MessagePiece::Text(
+        "GaussianMatrix::bdrad: The radius specification ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " must be a non-complex number or a nonempty list of non-complex \
+         numbers."
+          .to_string(),
+      ),
+    ],
+    "QuartileDeviation" => vec![
+      MessagePiece::Text(
+        "QuartileDeviation::rectt: Rectangular array expected at position 1 \
+         in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
     ],
     "WordCount" => vec![MessagePiece::Text(
       "WordCount::arg1: String or list of strings expected in position 1."

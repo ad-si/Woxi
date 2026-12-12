@@ -5076,6 +5076,33 @@ pub fn dispatch_list_operations(
         },
       );
     }
+    // A symbolic tensor keeps the transposition, written out with the
+    // default {2, 1}; the identity permutation leaves it alone.
+    "TensorTranspose"
+      if (args.len() == 1
+        || (args.len() == 2
+          && matches!(&args[1], Expr::List(p)
+            if p.iter().all(|i| matches!(i, Expr::Integer(_))))))
+        && matches!(
+          &args[0],
+          Expr::Identifier(_) | Expr::FunctionCall { .. }
+        )
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "NumericArray")) =>
+    {
+      let perm = args.get(1).cloned().unwrap_or_else(|| {
+        Expr::List(vec![Expr::Integer(2), Expr::Integer(1)].into())
+      });
+      let identity = matches!(&perm, Expr::List(p)
+        if p.iter().enumerate().all(|(i, e)| matches!(e, Expr::Integer(k) if *k == i as i128 + 1)));
+      return Some(Ok(if identity {
+        args[0].clone()
+      } else {
+        unevaluated("TensorTranspose", &[args[0].clone(), perm])
+      }));
+    }
     "TensorTranspose" if args.len() == 1 || args.len() == 2 => {
       use list_helpers_ast::TensorTransposeResult;
       let perm: Option<Vec<Expr>> = if args.len() == 2 {

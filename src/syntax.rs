@@ -21780,6 +21780,25 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
             }
+            // A sparse array shows its count of explicit entries and its
+            // dimensions (`SparseArray[<1>, {1}]`).
+            Expr::FunctionCall { name, args }
+              if name == "SparseArray"
+                && args.len() == 4
+                && matches!(&args[0], Expr::Identifier(a) if a == "Automatic") =>
+            {
+              let entries = match &args[3] {
+                Expr::List(parts) => match parts.get(2) {
+                  Some(Expr::List(values)) => values.len(),
+                  _ => return None,
+                },
+                _ => return None,
+              };
+              Some(Expr::Raw(format!(
+                "SparseArray[<{entries}>, {}]",
+                expr_to_string(&args[1])
+              )))
+            }
             // A quantity spells its unit out, as in OutputForm (`1 meter`).
             Expr::FunctionCall { name, args } if name == "Quantity" => {
               crate::functions::string_ast::quantity_to_text(args, false)

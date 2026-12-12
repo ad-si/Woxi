@@ -8019,4 +8019,190 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn on_off_report_bad_message_names() {
+    check(
+      "On[{{1, 2}}, x]",
+      "\0",
+      &[
+        "Message::name: Message name {{1, 2}} is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Off[f[x], \"s\"]",
+      "\0",
+      &[
+        "Off::mgre: Message group s was not resolved to a list of messages of the form symbol::name or symbol::name::language.",
+        "Message::name: Message name f[x] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Off[\"s\"]",
+      "\0",
+      &[
+        "Off::mgre: Message group s was not resolved to a list of messages of the form symbol::name or symbol::name::language.",
+      ],
+    );
+  }
+
+  #[test]
+  fn tensor_transpose_of_a_symbolic_tensor() {
+    check("TensorTranspose[x]", "TensorTranspose[x, {2, 1}]", &[]);
+    check("TensorTranspose[f[x], {1, 2}]", "f[x]", &[]);
+    check(
+      "TensorTranspose[f[x], {3, 1, 2}]",
+      "TensorTranspose[f[x], {3, 1, 2}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn wavelet_functions_reject_non_wavelets() {
+    check(
+      "WaveletPhi[f[x], 1]",
+      "WaveletPhi[f[x], 1]",
+      &[
+        "WaveletPhi::bbdwave: The specification f[x] is not a valid wavelet specification recognized by the system.",
+      ],
+    );
+    check(
+      "WaveletPsi[f[x], 1]",
+      "WaveletPsi[f[x], 1]",
+      &[
+        "WaveletPsi::bbdwave: The specification f[x] is not a valid wavelet specification recognized by the system.",
+      ],
+    );
+    check("WaveletPhi[x, 1]", "WaveletPhi[x, 1]", &[]);
+  }
+
+  #[test]
+  fn argument_checks_found_by_fuzzing_sample_ten_b() {
+    check(
+      "TorusGraph[]",
+      "TorusGraph[]",
+      &[
+        "TorusGraph::argx: TorusGraph called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "Play[f]",
+      "Play[f]",
+      &["Play::argr: Play called with 1 argument; 2 arguments are expected."],
+    );
+    check(
+      "FindFile[]",
+      "FindFile[]",
+      &[
+        "FindFile::argt: FindFile called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "TagSet[x]",
+      "TagSet[x]",
+      &[
+        "TagSet::argmu: TagSet called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "TagSetDelayed[x]",
+      "TagSetDelayed[x]",
+      &[
+        "TagSetDelayed::argmu: TagSetDelayed called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    check(
+      "NDEigensystem[x]",
+      "NDEigensystem[x]",
+      &[
+        "NDEigensystem::argb: NDEigensystem called with 1 arguments; between 4 and 7 arguments are expected.",
+      ],
+    );
+    check(
+      "ShearingTransform[x]",
+      "ShearingTransform[x]",
+      &[
+        "ShearingTransform::argt: ShearingTransform called with 1 arguments; 3 or 4 arguments are expected.",
+      ],
+    );
+    check(
+      "Spectrogram[x > 0, -1]",
+      "Spectrogram[x > 0, -1]",
+      &["Spectrogram::data: x > 0 is not a real-valued vector."],
+    );
+    check(
+      "DeleteSmallComponents[\"s\", y]",
+      "DeleteSmallComponents[s, y]",
+      &[
+        "DeleteSmallComponents::arg1: Expecting an image or a label matrix instead of s.",
+      ],
+    );
+    check(
+      "SymmetrizedArray[{1, {2, {3}}}, -5/3]",
+      "SymmetrizedArray[{1, {2, {3}}}, -5/3]",
+      &[
+        "SymmetrizedArray::rect: Rectangular array or list of rules of homogeneous rank expected instead of {1, {2, {3}}}.",
+      ],
+    );
+    check(
+      "GaussianMatrix[{{{1}}}, Sin]",
+      "GaussianMatrix[{{{1}}}, Sin]",
+      &[
+        "GaussianMatrix::bdrad: The radius specification {{1}} must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+    check(
+      "GaussianMatrix[x]",
+      "GaussianMatrix[x]",
+      &[
+        "GaussianMatrix::bdrad: The radius specification x must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+    check(
+      "Audio[f[x]]",
+      "Audio[f[x]]",
+      &[
+        "Audio::audioin: The specified argument f[x] should be an array of rank 1 or 2 with machine-sized numbers; a string representing a local or remote audio resource; or a Sound, Audio, Video or VideoStream object.",
+      ],
+    );
+    check(
+      "Audio[x]",
+      "Audio[x]",
+      &[
+        "Audio::audioin: The specified argument x should be an array of rank 1 or 2 with machine-sized numbers; a string representing a local or remote audio resource; or a Sound, Audio, Video or VideoStream object.",
+      ],
+    );
+    check(
+      "QuartileDeviation[-Sqrt[2]]",
+      "QuartileDeviation[-Sqrt[2]]",
+      &[
+        "QuartileDeviation::rectt: Rectangular array expected at position 1 in QuartileDeviation[-Sqrt[2]].",
+      ],
+    );
+    check(
+      "RegionEmbeddingDimension[-1]",
+      "RegionEmbeddingDimension[-1]",
+      &[
+        "RegionEmbeddingDimension::reg: -1 is not a correctly specified region.",
+      ],
+    );
+    check(
+      "GaussianMatrix[{{1, {2}}}]",
+      "GaussianMatrix[{{1, {2}}}]",
+      &[
+        "GaussianMatrix::bdrad: The radius specification {1, {2}} must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+  }
+
+  #[test]
+  fn sparse_arrays_in_messages_are_abbreviated() {
+    check(
+      "HermiteDecomposition[x, SparseArray[{1 -> 1}]]",
+      "HermiteDecomposition[x, SparseArray[Automatic, {1}, 0, {1, {{0, 1}, {{1}}}, {1}}]]",
+      &[
+        "HermiteDecomposition::nonopt: Options expected (instead of SparseArray[<1>, {1}]) beyond position 1 in HermiteDecomposition[x, SparseArray[<1>, {1}]]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
 }

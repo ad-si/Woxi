@@ -3596,6 +3596,28 @@ fn evaluate_function_call_ast_inner(
   // Off[Head::tag, ...] / On[Head::tag, ...] — toggle message suppression.
   // Each argument is expected to be `MessageName[Head, "tag"]`.
   if name == "Off" || name == "On" {
+    // A string names a message group (none is known here); anything but a
+    // symbol or `symbol::name` is no message name. Groups are reported
+    // first.
+    for a in args {
+      if let Expr::String(group) = a {
+        crate::emit_message(&format!(
+          "{name}::mgre: Message group {group} was not resolved to a list of \
+           messages of the form symbol::name or symbol::name::language."
+        ));
+      }
+    }
+    for a in args {
+      if !matches!(a, Expr::Identifier(_) | Expr::String(_))
+        && !matches!(a, Expr::FunctionCall { name: mn, .. } if mn == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          a,
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+      }
+    }
     for a in args {
       if let Expr::FunctionCall { name: mn, args: ma } = a
         && mn == "MessageName"
@@ -19094,8 +19116,14 @@ fn is_graph_argument(e: &Expr) -> bool {
 fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
   let region = match (name, args) {
     (
-      "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionCentroid"
-      | "RegionBounds" | "RegionDimension",
+      "Area"
+      | "Volume"
+      | "Perimeter"
+      | "ArcLength"
+      | "RegionCentroid"
+      | "RegionBounds"
+      | "RegionDimension"
+      | "RegionEmbeddingDimension",
       [region],
     )
     | (
