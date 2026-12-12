@@ -6,6 +6,12 @@ pub fn dispatch_interval_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   match name {
+    // A lone argument that is no interval is its own union or
+    // intersection.
+    "IntervalUnion" | "IntervalIntersection" if matches!(args, [only] if !matches!(only, Expr::FunctionCall { name, .. } if name == "Interval")) =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
     "Interval" => {
       return Some(crate::functions::interval_ast::interval_ast(args));
     }

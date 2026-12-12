@@ -95,6 +95,7 @@ pub(crate) fn positive_param_positions_for(
 ) -> &'static [usize] {
   match name {
     "StudentTDistribution" if arity == 3 => &[2, 3],
+    "WakebyDistribution" if arity == 5 => &[1, 3],
     "BetaDistribution" | "GammaDistribution" | "WeibullDistribution" => &[1, 2],
     "NormalDistribution" | "LogNormalDistribution" | "CauchyDistribution" => {
       &[2]
@@ -129,15 +130,41 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
     if v > 0.0 {
       continue;
     }
-    crate::emit_message(&format!(
-      "{name}::posprm: Parameter {} at position {pos} in {} is expected to \
-       be positive.",
-      expr_to_string(arg),
-      expr_to_string(dist),
-    ));
+    emit_posprm(dist, pos);
     return true;
   }
   false
+}
+
+/// `posprm`: the parameter at (1-based) position `pos` of the distribution
+/// `dist` is not positive.
+pub(crate) fn emit_posprm(dist: &Expr, pos: usize) {
+  emit_parameter_message(dist, "posprm", pos, "be positive");
+}
+
+/// `dist::tag: Parameter p at position pos in dist is expected to
+/// requirement.`, the form of a distribution's parameter checks.
+pub(crate) fn emit_parameter_message(
+  dist: &Expr,
+  tag: &str,
+  pos: usize,
+  requirement: &str,
+) {
+  let Expr::FunctionCall { name, args } = dist else {
+    return;
+  };
+  let Some(arg) = args.get(pos - 1) else {
+    return;
+  };
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!("{name}::{tag}: Parameter ")),
+    crate::syntax::MessagePiece::Expr(arg),
+    crate::syntax::MessagePiece::Text(format!(" at position {pos} in ")),
+    crate::syntax::MessagePiece::Expr(dist),
+    crate::syntax::MessagePiece::Text(format!(
+      " is expected to {requirement}."
+    )),
+  ]));
 }
 
 /// `ReliabilityDistribution[formula, {{var1, dist1}, {var2, dist2}, …}]` is
@@ -2923,11 +2950,20 @@ fn cdf_multinormal(dargs: &[Expr], x: &Expr) -> Result<Expr, InterpreterError> {
   // A numeric covariance matrix that isn't symmetric positive definite
   // describes no distribution at all.
   if matrix_symmetric_positive_definite(sigma) == Some(false) {
-    crate::emit_message(&format!(
-      "MultinormalDistribution::posdefprm: The value {} at position 2 in {} is expected to be a symmetric positive definite matrix.",
-      expr_to_string(sigma_expr),
-      expr_to_string(&unevaluated("MultinormalDistribution", dargs))
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "MultinormalDistribution::posdefprm: The value ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(sigma_expr),
+      crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated(
+        "MultinormalDistribution",
+        dargs,
+      )),
+      crate::syntax::MessagePiece::Text(
+        " is expected to be a symmetric positive definite matrix.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated_call());
   }
 
@@ -3932,6 +3968,10 @@ pub fn probability_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return unevaluated();
     }
   };
+  // A symbol or number in place of the distribution has no CDF to read.
+  if !matches!(dist, Expr::List(_)) && !names_distribution(dist) {
+    return unevaluated();
+  }
 
   // Empirical (data-list) distribution:
   //   Probability[event, x \[Distributed] {d1, …, dn}]
@@ -4489,6 +4529,45 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let dist_spec = &args[1];
   let unevaluated = || Ok(unevaluated("Expectation", args));
 
+  // E[f | cond] = E[f Boole[cond]] / P[cond].
+  if let Expr::FunctionCall { name, args: cargs } = expr
+    && name == "Conditioned"
+    && cargs.len() == 2
+  {
+    let weighted = eval(&call(
+      "Expectation",
+      vec![
+        times2(cargs[0].clone(), call1("Boole", cargs[1].clone())),
+        dist_spec.clone(),
+      ],
+    ))?;
+    let probability = eval(&call(
+      "Probability",
+      vec![cargs[1].clone(), dist_spec.clone()],
+    ))?;
+    if expr_contains_head(&weighted, "Expectation")
+      || expr_contains_head(&probability, "Probability")
+    {
+      return unevaluated();
+    }
+    return eval(&div2(weighted, probability));
+  }
+
+  // Independent random variables, each with its own distribution: the
+  // expectation over one after another.
+  if let Expr::List(specs) = dist_spec
+    && !specs.is_empty()
+  {
+    let mut result = expr.clone();
+    for spec in specs {
+      result = eval(&call("Expectation", vec![result, spec.clone()]))?;
+      if expr_contains_head(&result, "Expectation") {
+        return unevaluated();
+      }
+    }
+    return Ok(result);
+  }
+
   // Parse Distributed[vars, dist] — vars may be a single Identifier or a List
   // (for multivariate distributions such as ProbabilityDistribution[..., {x,…}, {y,…}]).
   let (vars, dist) = match dist_spec {
@@ -4697,6 +4776,16 @@ pub fn expectation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let prob = call("Probability", vec![bargs[0].clone(), dist_spec.clone()]);
     return crate::evaluator::evaluate_expr_to_expr(&prob);
+  }
+
+  // An indicator or piecewise integrand: integrate (or sum) it against the
+  // density exactly, rather than by quadrature.
+  if (expr_contains_head(expr, "Boole")
+    || expr_contains_head(expr, "Piecewise"))
+    && let Some(result) =
+      indicator_expectation(expr, &var_name, dist, dist_name, dargs)
+  {
+    return Ok(result);
   }
 
   // Try exact symbolic integration E[g(x)] = ∫ g(x) f(x) dx over the support
@@ -5086,6 +5175,74 @@ fn n_probability_by_integration(
     Ok(r @ Expr::Real(_)) => Some(r),
     _ => None,
   })
+}
+
+/// Whether `d`, the right side of `x \[Distributed] d`, names a
+/// distribution or a random process (rather than a symbol or a number,
+/// which leave the call unevaluated).
+fn names_distribution(d: &Expr) -> bool {
+  matches!(d, Expr::FunctionCall { name, .. }
+    if name.ends_with("Distribution") || name.ends_with("Process"))
+}
+
+/// The argument checks `Probability`, `Expectation`, `NProbability` and
+/// `NExpectation` share: an argument after the second that is no option is
+/// `nonopt` (and for `NExpectation` also `input`), and a second argument
+/// that is no specification of random variables is `input`. Returns the
+/// call to leave unevaluated, or `None` when the arguments are well formed.
+pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let held = unevaluated(head, args);
+  let is_option = |e: &Expr| match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::List(items) => items
+      .iter()
+      .all(|i| matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. })),
+    _ => false,
+  };
+  let input = || crate::emit_message(&format!("{head}::input: Invalid input."));
+  if let Some(culprit) = args[2..].iter().find(|a| !is_option(a)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T(format!("{head}::nonopt: Options expected (instead of ")),
+      E(culprit),
+      T(") beyond position 2 in ".into()),
+      E(&held),
+      T(". An option must be a rule or a list of rules.".into()),
+    ]));
+    if head == "NExpectation" {
+      input();
+    }
+    return Some(held);
+  }
+  // The second argument names the random variables and their
+  // distributions, possibly conditioned or joined with `&&`. The numeric
+  // forms need an actual distribution (NProbability also takes a data
+  // list).
+  fn spec(e: &Expr, head: &str) -> bool {
+    match e {
+      Expr::List(items) => {
+        !items.is_empty() && items.iter().all(|i| spec(i, head))
+      }
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "Distributed" if args.len() == 2 => match head {
+          "NProbability" => {
+            names_distribution(&args[1]) || matches!(&args[1], Expr::List(_))
+          }
+          "NExpectation" => names_distribution(&args[1]),
+          _ => true,
+        },
+        "Conditioned" => args.len() == 2 && spec(&args[1], head),
+        "And" => args.iter().all(|a| spec(a, head)),
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+  if !spec(&args[1], head) {
+    input();
+    return Some(held);
+  }
+  None
 }
 
 /// Numerical wrapper for `Expectation` — returns `N[Expectation[…]]`.
@@ -7159,10 +7316,14 @@ fn expectation_numerical(
 
     // Evaluate f(x)
     let fx_sub = substitute_var(expr, var, &x_expr);
-    let fx_val = evaluate_expr_to_expr(&fx_sub)
+    // An integrand with no numeric value at a point (`f[x]`, `x > 1`)
+    // has no expectation to compute.
+    let Some(fx_val) = evaluate_expr_to_expr(&fx_sub)
       .ok()
       .and_then(|e| try_eval_to_f64(&e))
-      .unwrap_or(0.0);
+    else {
+      return unevaluated_result();
+    };
 
     // Evaluate pdf(x)
     let pdf_val = pdf_ast(&[dist_expr.clone(), x_expr])
@@ -9130,15 +9291,9 @@ fn wakeby_checked(dargs: &[Expr]) -> Option<()> {
     return None;
   }
   let num = try_eval_to_f64;
-  let dist = || expr_to_string(&unevaluated("WakebyDistribution", dargs));
   for pos in [0usize, 2] {
     if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      crate::emit_message(&format!(
-        "WakebyDistribution::posprm: Parameter {} at position {} in {} is expected to be positive.",
-        expr_to_string(&dargs[pos]),
-        pos + 1,
-        dist()
-      ));
+      emit_posprm(&unevaluated("WakebyDistribution", dargs), pos + 1);
       return None;
     }
   }
@@ -9334,14 +9489,9 @@ fn compound_poisson_mean_variance(
     return bail();
   }
   let num = try_eval_to_f64;
-  let dist_str =
-    || expr_to_string(&unevaluated("CompoundPoissonDistribution", dargs));
+  let dist_call = unevaluated("CompoundPoissonDistribution", dargs);
   if num(&dargs[0]).is_some_and(|v| v <= 0.0) {
-    crate::emit_message(&format!(
-      "CompoundPoissonDistribution::posprm: Parameter {} at position 1 in {} is expected to be positive.",
-      expr_to_string(&dargs[0]),
-      dist_str()
-    ));
+    emit_posprm(&unevaluated("CompoundPoissonDistribution", dargs), 1);
     return bail();
   }
   let Expr::FunctionCall {
@@ -9351,21 +9501,33 @@ fn compound_poisson_mean_variance(
   else {
     // wolframscript's own message template is missing here; it prints
     // the raw fallback, which we replicate verbatim.
-    crate::emit_message(&format!(
-      "CompoundPoissonDistribution::univ: -- Message text not found -- ({}) ({}) ({})",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&dargs[0]),
-      dist_str()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "CompoundPoissonDistribution::univ: -- Message text not found -- ("
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&dargs[1]),
+      crate::syntax::MessagePiece::Text(") (".to_string()),
+      crate::syntax::MessagePiece::Expr(&dargs[0]),
+      crate::syntax::MessagePiece::Text(") (".to_string()),
+      crate::syntax::MessagePiece::Expr(&dist_call),
+      crate::syntax::MessagePiece::Text(")".to_string()),
+    ]));
     return bail();
   };
   if !inner_name.ends_with("Distribution") {
-    crate::emit_message(&format!(
-      "CompoundPoissonDistribution::univ: -- Message text not found -- ({}) ({}) ({})",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&dargs[0]),
-      dist_str()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "CompoundPoissonDistribution::univ: -- Message text not found -- ("
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&dargs[1]),
+      crate::syntax::MessagePiece::Text(") (".to_string()),
+      crate::syntax::MessagePiece::Expr(&dargs[0]),
+      crate::syntax::MessagePiece::Text(") (".to_string()),
+      crate::syntax::MessagePiece::Expr(&dist_call),
+      crate::syntax::MessagePiece::Text(")".to_string()),
+    ]));
     return bail();
   }
   // Unknown inner distributions bail silently to an unevaluated echo.
@@ -9393,21 +9555,17 @@ fn hoyt_checked(dargs: &[Expr]) -> Option<()> {
     return None;
   }
   let num = try_eval_to_f64;
-  let dist = || expr_to_string(&unevaluated("HoytDistribution", dargs));
   if num(&dargs[0]).is_some_and(|v| !(v > 0.0 && v <= 1.0)) {
-    crate::emit_message(&format!(
-      "HoytDistribution::pprobprm: Parameter {} at position 1 in {} is expected to be positive and less than or equal to 1.",
-      expr_to_string(&dargs[0]),
-      dist()
-    ));
+    emit_parameter_message(
+      &unevaluated("HoytDistribution", dargs),
+      "pprobprm",
+      1,
+      "be positive and less than or equal to 1",
+    );
     return None;
   }
   if num(&dargs[1]).is_some_and(|v| v <= 0.0) {
-    crate::emit_message(&format!(
-      "HoytDistribution::posprm: Parameter {} at position 2 in {} is expected to be positive.",
-      expr_to_string(&dargs[1]),
-      dist()
-    ));
+    emit_posprm(&unevaluated("HoytDistribution", dargs), 2);
     return None;
   }
   Some(())
@@ -9510,25 +9668,20 @@ fn variance_gamma_checked(dargs: &[Expr]) -> Option<()> {
     return None;
   }
   let num = try_eval_to_f64;
-  let dist =
-    || expr_to_string(&unevaluated("VarianceGammaDistribution", dargs));
   for pos in 0..2 {
     if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      crate::emit_message(&format!(
-        "VarianceGammaDistribution::posprm: Parameter {} at position {} in {} is expected to be positive.",
-        expr_to_string(&dargs[pos]),
-        pos + 1,
-        dist()
-      ));
+      emit_posprm(&unevaluated("VarianceGammaDistribution", dargs), pos + 1);
       return None;
     }
   }
   if let (Some(a), Some(b)) = (num(&dargs[1]), num(&dargs[2]))
     && b.abs() >= a
   {
-    crate::emit_message(&format!(
-      "VarianceGammaDistribution::bprm: The parameters of distribution {} are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.",
-      dist()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "VarianceGammaDistribution::bprm: The parameters of distribution ",
+      &unevaluated("VarianceGammaDistribution", dargs),
+      " are not valid. Use DistributionParameterAssumptions to obtain the \
+       parameter assumptions.",
     ));
     return None;
   }
@@ -9673,22 +9826,17 @@ fn tsallis_checked(dargs: &[Expr]) -> Option<()> {
     return None;
   }
   let num = try_eval_to_f64;
-  let dist =
-    || expr_to_string(&unevaluated("TsallisQGaussianDistribution", dargs));
   if num(&dargs[1]).is_some_and(|v| v <= 0.0) {
-    crate::emit_message(&format!(
-      "TsallisQGaussianDistribution::posprm: Parameter {} at position 2 in {} is expected to be positive.",
-      expr_to_string(&dargs[1]),
-      dist()
-    ));
+    emit_posprm(&unevaluated("TsallisQGaussianDistribution", dargs), 2);
     return None;
   }
   if num(&dargs[2]).is_some_and(|v| v >= 3.0) {
-    crate::emit_message(&format!(
-      "TsallisQGaussianDistribution::lss: Parameter {} at position 3 in {} is expected to be less than 3.",
-      expr_to_string(&dargs[2]),
-      dist()
-    ));
+    emit_parameter_message(
+      &unevaluated("TsallisQGaussianDistribution", dargs),
+      "lss",
+      3,
+      "be less than 3",
+    );
     return None;
   }
   Some(())
@@ -10216,12 +10364,7 @@ fn hotelling_checked(dargs: &[Expr]) -> Option<()> {
   let num = try_eval_to_f64;
   for pos in 0..2 {
     if num(&dargs[pos]).is_some_and(|v| v <= 0.0) {
-      crate::emit_message(&format!(
-        "HotellingTSquareDistribution::posprm: Parameter {} at position {} in {} is expected to be positive.",
-        expr_to_string(&dargs[pos]),
-        pos + 1,
-        expr_to_string(&unevaluated("HotellingTSquareDistribution", dargs))
-      ));
+      emit_posprm(&unevaluated("HotellingTSquareDistribution", dargs), pos + 1);
       return None;
     }
   }
@@ -10442,24 +10585,19 @@ fn benini_checked(dargs: &[Expr]) -> Option<()> {
     return None;
   }
   let num = try_eval_to_f64;
-  let dist = || expr_to_string(&unevaluated("BeniniDistribution", dargs));
   for pos in 0..2 {
     if num(&dargs[pos]).is_some_and(|v| v < 0.0) {
-      crate::emit_message(&format!(
-        "BeniniDistribution::nnegprm: Parameter {} at position {} in {} is expected to be non-negative.",
-        expr_to_string(&dargs[pos]),
+      emit_parameter_message(
+        &unevaluated("BeniniDistribution", dargs),
+        "nnegprm",
         pos + 1,
-        dist()
-      ));
+        "be non-negative",
+      );
       return None;
     }
   }
   if num(&dargs[2]).is_some_and(|v| v <= 0.0) {
-    crate::emit_message(&format!(
-      "BeniniDistribution::posprm: Parameter {} at position 3 in {} is expected to be positive.",
-      expr_to_string(&dargs[2]),
-      dist()
-    ));
+    emit_posprm(&unevaluated("BeniniDistribution", dargs), 3);
     return None;
   }
   Some(())
@@ -10621,11 +10759,20 @@ fn vonmises_checked(dargs: &[Expr]) -> Option<()> {
   }
   let num = try_eval_to_f64;
   if num(&dargs[1]).is_some_and(|v| v < 0.0) {
-    crate::emit_message(&format!(
-      "VonMisesDistribution::nnegprm: Parameter {} at position 2 in {} is expected to be non-negative.",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&unevaluated("VonMisesDistribution", dargs))
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "VonMisesDistribution::nnegprm: Parameter ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&dargs[1]),
+      crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated(
+        "VonMisesDistribution",
+        dargs,
+      )),
+      crate::syntax::MessagePiece::Text(
+        " is expected to be non-negative.".to_string(),
+      ),
+    ]));
     return None;
   }
   Some(())
@@ -10671,15 +10818,21 @@ fn hyperexponential_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
   let [Expr::List(probs), Expr::List(rates)] = dargs else {
     return None;
   };
-  let dist =
-    || expr_to_string(&unevaluated("HyperexponentialDistribution", dargs));
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let dist = unevaluated("HyperexponentialDistribution", dargs);
+  let emit = |pieces: &[crate::syntax::MessagePiece]| {
+    crate::emit_message(&crate::syntax::format_message_pieces(pieces));
+  };
   if probs.len() != rates.len() {
-    crate::emit_message(&format!(
-      "HyperexponentialDistribution::eqln: The values {} and {} at positions 1 and 2 in {} are expected to have the same length.",
-      expr_to_string(&dargs[0]),
-      expr_to_string(&dargs[1]),
-      dist()
-    ));
+    emit(&[
+      T("HyperexponentialDistribution::eqln: The values ".into()),
+      E(&dargs[0]),
+      T(" and ".into()),
+      E(&dargs[1]),
+      T(" at positions 1 and 2 in ".into()),
+      E(&dist),
+      T(" are expected to have the same length.".into()),
+    ]);
     return None;
   }
   let num = try_eval_to_f64;
@@ -10688,19 +10841,26 @@ fn hyperexponential_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
   let bad_sum = vals.iter().all(std::option::Option::is_some)
     && (vals.iter().map(|v| v.unwrap()).sum::<f64>() - 1.0).abs() > 1e-13;
   if negative || bad_sum {
-    crate::emit_message(&format!(
-      "HyperexponentialDistribution::vprobprm: The value {} at position 1 in {} is expected to be a list of non-negative numbers summing to 1.",
-      expr_to_string(&dargs[0]),
-      dist()
-    ));
+    emit(&[
+      T("HyperexponentialDistribution::vprobprm: The value ".into()),
+      E(&dargs[0]),
+      T(" at position 1 in ".into()),
+      E(&dist),
+      T(
+        " is expected to be a list of non-negative numbers summing to 1."
+          .into(),
+      ),
+    ]);
     return None;
   }
   if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
-    crate::emit_message(&format!(
-      "HyperexponentialDistribution::vrpos: The value {} at position 2 in {} is expected to be a list of positive numbers.",
-      expr_to_string(&dargs[1]),
-      dist()
-    ));
+    emit(&[
+      T("HyperexponentialDistribution::vrpos: The value ".into()),
+      E(&dargs[1]),
+      T(" at position 2 in ".into()),
+      E(&dist),
+      T(" is expected to be a list of positive numbers.".into()),
+    ]);
     return None;
   }
   Some((probs.to_vec(), rates.to_vec()))
@@ -10850,14 +11010,18 @@ fn coxian_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
   let [Expr::List(alphas), Expr::List(rates)] = dargs else {
     return None;
   };
-  let dist = || expr_to_string(&unevaluated("CoxianDistribution", dargs));
+  use crate::syntax::MessagePiece::{Expr as E, Text as T};
+  let dist = unevaluated("CoxianDistribution", dargs);
   if rates.len() != alphas.len() + 1 {
-    crate::emit_message(&format!(
-      "CoxianDistribution::eqln2: The length of {} at position 2 should be 1 more than the length of {} at position 1 in {}.",
-      expr_to_string(&dargs[1]),
-      expr_to_string(&dargs[0]),
-      dist()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T("CoxianDistribution::eqln2: The length of ".to_string()),
+      E(&dargs[1]),
+      T(" at position 2 should be 1 more than the length of ".to_string()),
+      E(&dargs[0]),
+      T(" at position 1 in ".to_string()),
+      E(&dist),
+      T(".".to_string()),
+    ]));
     return None;
   }
   let num = try_eval_to_f64;
@@ -10865,19 +11029,26 @@ fn coxian_checked(dargs: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
     .iter()
     .any(|a| num(a).is_some_and(|v| !(0.0..=1.0).contains(&v)))
   {
-    crate::emit_message(&format!(
-      "CoxianDistribution::vprobprm2: The value {} at position 1 in {} is expected to be a list of numbers between 0 and 1, inclusive.",
-      expr_to_string(&dargs[0]),
-      dist()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T("CoxianDistribution::vprobprm2: The value ".to_string()),
+      E(&dargs[0]),
+      T(" at position 1 in ".to_string()),
+      E(&dist),
+      T(
+        " is expected to be a list of numbers between 0 and 1, inclusive."
+          .to_string(),
+      ),
+    ]));
     return None;
   }
   if rates.iter().any(|r| num(r).is_some_and(|v| v <= 0.0)) {
-    crate::emit_message(&format!(
-      "CoxianDistribution::vrpos: The value {} at position 2 in {} is expected to be a list of positive numbers.",
-      expr_to_string(&dargs[1]),
-      dist()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      T("CoxianDistribution::vrpos: The value ".to_string()),
+      E(&dargs[1]),
+      T(" at position 2 in ".to_string()),
+      E(&dist),
+      T(" is expected to be a list of positive numbers.".to_string()),
+    ]));
     return None;
   }
   Some((alphas.to_vec(), rates.to_vec()))
@@ -11656,8 +11827,7 @@ pub fn negative_multinomial_covariance(
 pub fn wishart_mean_variance(
   dargs: &[Expr],
 ) -> Result<(Expr, Expr), InterpreterError> {
-  let dist_str =
-    || expr_to_string(&unevaluated("WishartMatrixDistribution", dargs));
+  let dist_call = unevaluated("WishartMatrixDistribution", dargs);
   let fail = |msg: String| -> Result<(Expr, Expr), InterpreterError> {
     crate::emit_message(&msg);
     Err(InterpreterError::EvaluationError(
@@ -11673,11 +11843,17 @@ pub fn wishart_mean_variance(
 
   // Σ: square, numeric, symmetric, positive definite.
   let posdefprm = |s: &Expr| {
-    format!(
-      "WishartMatrixDistribution::posdefprm: The value {} at position 2 in {} is expected to be a symmetric positive definite matrix.",
-      expr_to_string(s),
-      dist_str()
-    )
+    crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "WishartMatrixDistribution::posdefprm: The value ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(s),
+      crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&dist_call),
+      crate::syntax::MessagePiece::Text(
+        " is expected to be a symmetric positive definite matrix.".to_string(),
+      ),
+    ])
   };
   let Expr::List(rows) = sigma else {
     return fail(posdefprm(sigma));
@@ -11698,9 +11874,11 @@ pub fn wishart_mean_variance(
 
   // ν: numeric with ν > p - 1.
   let bprm = || {
-    format!(
-      "WishartMatrixDistribution::bprm: The parameters of distribution {} are not valid. Use DistributionParameterAssumptions to obtain the parameter assumptions.",
-      dist_str()
+    crate::syntax::format_message_with_expr(
+      "WishartMatrixDistribution::bprm: The parameters of distribution ",
+      &dist_call,
+      " are not valid. Use DistributionParameterAssumptions to obtain the \
+       parameter assumptions.",
     )
   };
   let Some(nu_f) = try_eval_to_f64(nu) else {
@@ -17400,12 +17578,19 @@ fn benktander_valid(
     if bv > bound {
       let bound_expr =
         eval(&div2(times2(a.clone(), plus2(a.clone(), int(1))), int(2)))?;
-      crate::emit_message(&format!(
-        "BenktanderGibratDistribution::lsseq: Parameter {} at position 2 in {} is expected to be less than or equal to {}.",
-        expr_to_string(b),
-        expr_to_string(context),
-        expr_to_string(&bound_expr)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "BenktanderGibratDistribution::lsseq: Parameter ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(b),
+        crate::syntax::MessagePiece::Text(" at position 2 in ".to_string()),
+        crate::syntax::MessagePiece::Expr(context),
+        crate::syntax::MessagePiece::Text(
+          " is expected to be less than or equal to ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&bound_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Ok(false);
     }
   }
@@ -20053,4 +20238,165 @@ fn fisher_z_mean_variance(dargs: &[Expr]) -> Option<(Expr, Expr)> {
     raw2,
   );
   Some((eval(&mean).ok()?, eval(&var).ok()?))
+}
+
+/// E[g(x)] for an integrand built from `Boole` or `Piecewise`: the sum of
+/// `g PDF` over the support of a discrete distribution, or its integral over
+/// the real line for a continuous one; `None` if that does not evaluate.
+fn indicator_expectation(
+  expr: &Expr,
+  var: &str,
+  dist: &Expr,
+  dist_name: &str,
+  dargs: &[Expr],
+) -> Option<Expr> {
+  let x = id_expr(var);
+  let density = eval(&call("PDF", vec![dist.clone(), x.clone()])).ok()?;
+  if expr_contains_head(&density, "PDF") {
+    return None;
+  }
+  if let Some((lo, _)) = discrete_support(dist_name, dargs)
+    && let Some(result) = discrete_indicator_expectation(expr, var, dist, lo)
+  {
+    return Some(result);
+  }
+  let summand = times2(expr.clone(), density);
+  let result = if let Some((lo, hi)) = discrete_support(dist_name, dargs) {
+    let hi = hi.map_or(id_expr("Infinity"), int);
+    eval(&call(
+      "Sum",
+      vec![summand, Expr::List(vec![x, int(lo), hi].into())],
+    ))
+    .ok()?
+  } else if CONTINUOUS_DISTRIBUTIONS.contains(&dist_name) {
+    eval(&call(
+      "Integrate",
+      vec![
+        summand,
+        Expr::List(
+          vec![x, neg(id_expr("Infinity")), id_expr("Infinity")].into(),
+        ),
+      ],
+    ))
+    .ok()?
+  } else {
+    return None;
+  };
+  if expr_contains_head(&result, "Integrate")
+    || expr_contains_head(&result, "Sum")
+  {
+    return None;
+  }
+  Some(result)
+}
+
+/// Univariate distributions with a density on the real line.
+const CONTINUOUS_DISTRIBUTIONS: &[&str] = &[
+  "ArcSinDistribution",
+  "BetaDistribution",
+  "CauchyDistribution",
+  "ChiDistribution",
+  "ChiSquareDistribution",
+  "ErlangDistribution",
+  "ExponentialDistribution",
+  "ExtremeValueDistribution",
+  "FRatioDistribution",
+  "FrechetDistribution",
+  "GammaDistribution",
+  "GumbelDistribution",
+  "HalfNormalDistribution",
+  "InverseGammaDistribution",
+  "InverseGaussianDistribution",
+  "LaplaceDistribution",
+  "LevyDistribution",
+  "LogNormalDistribution",
+  "LogisticDistribution",
+  "MaxwellDistribution",
+  "NakagamiDistribution",
+  "NormalDistribution",
+  "ParetoDistribution",
+  "RayleighDistribution",
+  "StudentTDistribution",
+  "TriangularDistribution",
+  "UniformDistribution",
+  "WeibullDistribution",
+];
+
+/// E[g Boole[c]] over a discrete distribution whose support starts at `lo`,
+/// when `c` compares the variable with constants: past its last cut the
+/// condition no longer changes, so only finitely many support points differ
+/// from E[g] (or, if the condition fails there, contribute at all).
+fn discrete_indicator_expectation(
+  expr: &Expr,
+  var: &str,
+  dist: &Expr,
+  lo: i128,
+) -> Option<Expr> {
+  let factors: Vec<Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let is_indicator = |f: &Expr| {
+    matches!(f, Expr::FunctionCall { name, args }
+      if name == "Boole" && args.len() == 1)
+  };
+  let (indicators, rest): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(is_indicator);
+  let [Expr::FunctionCall { args: cond, .. }] = indicators.as_slice() else {
+    return None;
+  };
+  let cond = &cond[0];
+  let mut cuts = Vec::new();
+  if !crate::functions::calculus_ast::piecewise_condition_cuts(
+    cond, var, &mut cuts,
+  ) {
+    return None;
+  }
+  let mut last = lo;
+  for c in &cuts {
+    let v = crate::functions::math_ast::try_eval_to_f64(c)?;
+    if !v.is_finite() {
+      return None;
+    }
+    last = last.max(v.ceil() as i128 + 1);
+  }
+  let g = match rest.len() {
+    0 => int(1),
+    1 => rest[0].clone(),
+    _ => times(rest),
+  };
+  let holds_at = |k: i128| -> Option<bool> {
+    match &eval(&crate::syntax::substitute_variable(cond, var, &int(k))).ok()? {
+      Expr::Identifier(t) if t == "True" => Some(true),
+      Expr::Identifier(f) if f == "False" => Some(false),
+      _ => None,
+    }
+  };
+  let tail_holds = holds_at(last + 1)?;
+  // The support points up to `last` where the condition differs from the
+  // tail, weighted by g and the mass there.
+  let mut terms: Vec<Expr> = Vec::new();
+  for k in lo..=last {
+    if holds_at(k)? != tail_holds {
+      let point =
+        |e: &Expr| crate::syntax::substitute_variable(e, var, &int(k));
+      let mass = call("PDF", vec![dist.clone(), int(k)]);
+      terms.push(times2(point(&g), mass));
+    }
+  }
+  let finite = eval(&call("Plus", terms)).ok()?;
+  let result = if tail_holds {
+    let whole = eval(&call(
+      "Expectation",
+      vec![g, call("Distributed", vec![id_expr(var), dist.clone()])],
+    ))
+    .ok()?;
+    if expr_contains_head(&whole, "Expectation") {
+      return None;
+    }
+    eval(&minus2(whole, finite)).ok()?
+  } else {
+    finite
+  };
+  eval(&call1("Together", result)).ok()
 }
