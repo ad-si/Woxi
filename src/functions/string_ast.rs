@@ -2267,6 +2267,28 @@ pub fn string_riffle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // The separators are strings or {left, separator, right} triples of
+  // them, checked before the list.
+  for (i, sep) in args.iter().enumerate().skip(1) {
+    let valid = match sep {
+      Expr::String(_) => true,
+      Expr::List(parts) => {
+        parts.len() == 3 && parts.iter().all(|p| matches!(p, Expr::String(_)))
+      }
+      _ => false,
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "StringRiffle::string: String expected at position {} in ",
+          i + 1
+        ),
+        &crate::helpers::unevaluated("StringRiffle", args),
+        ".",
+      ));
+      return Ok(crate::helpers::unevaluated("StringRiffle", args));
+    }
+  }
   // A non-list first argument reports StringRiffle::list and stays
   // unevaluated (see guard_string_subject); aborting the evaluation here
   // would kill the whole script.

@@ -582,7 +582,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "TotalVariationFilter" => Some((1, 2)),
     "Fourier" => Some((1, 2)),
     "FourierDCT" => Some((1, 2)),
-    "FourierDCTMatrix" => Some((1, 2)),
+    "FourierDCTMatrix" | "FourierDSTMatrix" => Some((1, 2)),
     "FourierDST" => Some((1, 2)),
     "FourierMatrix" => Some((1, 1)),
     "FractionalPart" => Some((1, 1)),
@@ -1487,7 +1487,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "MixedGraphQ" => Some((1, 1)),
     "MultigraphQ" => Some((1, 1)),
     "PageRankCentrality" => Some((1, 3)),
-    "RadialityCentrality" => Some((1, 2)),
     "TopologicalSort" => Some((1, 1)),
     "TreeGraphQ" => Some((1, 1)),
     "TuttePolynomial" => Some((1, 2)),
@@ -1887,6 +1886,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FindGeometricTransform" => Some((1, 2)),
     "FindGraphCommunities" => Some((1, 1)),
     "FindHamiltonianCycle" => Some((1, 2)),
+    "RadialityCentrality" => Some((1, 2)),
     "FindPostmanTour" => Some((1, 2)),
     "FindSequenceFunction" => Some((1, usize::MAX)),
     "FindShortestPath" => Some((1, 3)),
@@ -2377,6 +2377,7 @@ const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
   "BarabasiAlbertGraphDistribution",
   "BetweennessCentrality",
   "ClosenessCentrality",
+  "RadialityCentrality",
   "ColorReplace",
   "EccentricityCentrality",
   "EdgeBetweennessCentrality",
@@ -2607,6 +2608,7 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
     "EdgeConnectivity" | "VertexConnectivity" => Some(&[1, 3]),
     "Volume" => Some(&[1, 4, 5]),
     "BellY" => Some(&[1, 3]),
+    "InverseGammaDistribution" => Some(&[2, 4]),
     _ => None,
   }
 }
@@ -2933,8 +2935,14 @@ pub(crate) fn check_arg_count_with_message(
     )
   } else if min == max {
     if min == 1 {
+      // DeleteStopwords hands its count to an internal function.
+      let shown = if name == "DeleteStopwords" {
+        "TextProcessing`TextModificationDump`DeleteStopWords"
+      } else {
+        name
+      };
       format!(
-        "{name}::argx: {name} called with {n} {arg_word}; 1 argument is expected."
+        "{shown}::argx: {shown} called with {n} {arg_word}; 1 argument is expected."
       )
     } else {
       // wolframscript uses the `argr` tag when called with exactly one
@@ -3366,7 +3374,15 @@ pub fn check_machine_int_args(
   // A matrix order or a vector length counts from 1.
   let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
     && matches!(arg, Expr::Integer(n) if *n < 1);
-  if !non_machine && !negative_length && !bad_size && !below_one {
+  // A transform matrix size is a positive integer, never a symbol.
+  let not_positive = matches!(name, "FourierDCTMatrix" | "FourierDSTMatrix")
+    && !matches!(arg, Expr::Integer(n) if *n >= 1);
+  if !non_machine
+    && !negative_length
+    && !bad_size
+    && !below_one
+    && !not_positive
+  {
     return None;
   }
   // The call and the value are laid out two-dimensionally (a Real like
@@ -3665,6 +3681,95 @@ pub fn check_argument_kind(
           if matches!(name.as_str(), "AlgebraicNumber" | "Root")))
       .then(|| a.clone())
     }
+    // Boxes are made in a form of $BoxForms.
+    "ToBoxes" if args.len() == 2 => {
+      let a = &args[1];
+      (!matches!(a, Expr::Identifier(f)
+        if f == "StandardForm" || f == "TraditionalForm"))
+      .then(|| a.clone())
+    }
+    "CenteredInterval" if args.len() == 2 => {
+      let a = &args[1];
+      (!crate::functions::predicate_ast::is_numeric_q(a)
+        && !matches!(a, Expr::List(_)))
+      .then(|| a.clone())
+    }
+    "ToContinuousTimeModel" | "ToDiscreteTimeModel" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::FunctionCall { name, .. } if matches!(
+        name.as_str(),
+        "TransferFunctionModel"
+          | "StateSpaceModel"
+          | "AffineStateSpaceModel"
+          | "NonlinearStateSpaceModel"
+      )))
+      .then(|| a.clone())
+    }
+    // A count, a list of dimensions or a color directive pattern.
+    "RandomColor" if !args.is_empty() => {
+      let a = &args[0];
+      let count = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 1);
+      let valid = match a {
+        Expr::List(items) => items.iter().all(count),
+        Expr::FunctionCall { .. } => true,
+        e => count(e),
+      };
+      (!valid).then(|| a.clone())
+    }
+    "ShortTimeFourier" if !args.is_empty() => {
+      let a = &args[0];
+      let real_vector = matches!(a, Expr::List(items)
+      if items.iter().all(|e| {
+        !matches!(e, Expr::List(_))
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      }));
+      let sound = matches!(a, Expr::FunctionCall { name, .. }
+        if name == "Audio" || name == "Sound");
+      (!real_vector && !sound).then(|| a.clone())
+    }
+    "TreeFold" if args.len() >= 2 => {
+      let a = &args[1];
+      (!matches!(a, Expr::FunctionCall { name, .. } if name == "Tree"))
+        .then(|| a.clone())
+    }
+    "MatrixMinimalPolynomial" if !args.is_empty() => {
+      let a = &args[0];
+      let square = matches!(a, Expr::List(rows) if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(c) if c.len() == rows.len())));
+      (!square).then(|| a.clone())
+    }
+    // A file is named by a string or a File object.
+    "FileDate" | "FileByteCount" | "FileType" | "FilePrint" | "FileFormat"
+      if !args.is_empty() =>
+    {
+      let a = &args[0];
+      (!matches!(a, Expr::String(_))
+        && !matches!(a, Expr::FunctionCall { name, .. }
+          if name == "File" || (name == "URL" && args.len() == 1)))
+      .then(|| a.clone())
+    }
+    "CrossingDetect" if !args.is_empty() => {
+      let a = &args[0];
+      (!matches!(a, Expr::Image { .. })
+        && !(matches!(a, Expr::List(_))
+          && crate::functions::image_ast::is_numeric_array(a)))
+      .then(|| a.clone())
+    }
+    // A rule is a number, a list {n, k, size} or a list of rules.
+    "SubstitutionSystem" if !args.is_empty() => {
+      let a = &args[0];
+      let valid = match a {
+        Expr::Integer(n) => *n >= 0,
+        Expr::List(items) => {
+          items
+            .iter()
+            .all(|r| matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+            || (items.len() == 3 && matches!(items[0], Expr::Integer(_)))
+        }
+        _ => false,
+      };
+      (!valid).then(|| a.clone())
+    }
     // The level is a non-negative machine integer.
     "AnyMatch" | "AllMatch" | "NoneMatch" if args.len() == 3 => {
       let a = &args[2];
@@ -3732,6 +3837,101 @@ pub fn check_argument_kind(
       MessagePiece::Text("Transliterate::nas: The argument ".to_string()),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a string.".to_string()),
+    ],
+    "ToBoxes" => vec![
+      MessagePiece::Text("ToBoxes::boxfmt: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        " is not a box formatting type. A box formatting type is any member \
+         of $BoxForms."
+          .to_string(),
+      ),
+    ],
+    "CenteredInterval" => vec![
+      MessagePiece::Text("CenteredInterval::rad: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid specification of interval radius.".to_string(),
+      ),
+    ],
+    "ToContinuousTimeModel" | "ToDiscreteTimeModel" => vec![
+      MessagePiece::Text(format!("{name}::invsys: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid TransferFunctionModel, StateSpaceModel, \
+         AffineStateSpaceModel or NonlinearStateSpaceModel."
+          .to_string(),
+      ),
+    ],
+    "RandomColor" => vec![
+      MessagePiece::Text("RandomColor::bdmdl: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid model specification. Models can be specified \
+         through color directive patterns."
+          .to_string(),
+      ),
+    ],
+    "ShortTimeFourier" => vec![
+      MessagePiece::Text("ShortTimeFourier::data: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a real-valued vector.".to_string()),
+    ],
+    "TreeFold" => vec![
+      MessagePiece::Text(
+        "TreeFold::tree: Tree expected at position 2 in ".to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "MatrixMinimalPolynomial" => vec![
+      MessagePiece::Text(
+        "MatrixMinimalPolynomial::matsq: Argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty square matrix.".to_string(),
+      ),
+    ],
+    "FileFormat" => vec![
+      MessagePiece::Text("FileFormat::chtype: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is not a valid file or URL specification.".to_string(),
+      ),
+    ],
+    "FileDate" | "FileByteCount" | "FileType" | "FilePrint" => vec![
+      MessagePiece::Text(format!("{name}::badfile: The specified argument, ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        ", should be a valid string or File object.".to_string(),
+      ),
+    ],
+    "CrossingDetect" => vec![
+      MessagePiece::Text(
+        "CrossingDetect::arg1: The specified argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be either an image or an array of rank 1, 2 or 3 with \
+         machine-sized numbers."
+          .to_string(),
+      ),
+    ],
+    "SubstitutionSystem" => vec![
+      MessagePiece::Text(
+        "SubstitutionSystem::rlsa: The rule specification ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be a rule number; a list {rule number, colors, size}; a \
+         list {rule number, colors, {size1, ..., sized}} specifying the size \
+         in each dimension; or an explicit rule list specifying the \
+         replacement for each color."
+          .to_string(),
+      ),
     ],
     "Histogram3D" => vec![
       MessagePiece::Text("Histogram3D::ldata: ".to_string()),

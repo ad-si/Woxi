@@ -6627,8 +6627,10 @@ pub fn tag_set_delayed_ast(
     } else {
       "TagSetDelayed"
     };
-    crate::emit_message(&format!(
-      "{head}::sym: Argument 1 at position 1 is expected to be a symbol."
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::sym: Argument "),
+      tag,
+      " at position 1 is expected to be a symbol.",
     ));
     return Ok(crate::helpers::unevaluated(
       head,

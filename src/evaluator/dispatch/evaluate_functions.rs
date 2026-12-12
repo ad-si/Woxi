@@ -12329,6 +12329,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let exists = crate::vfs::exists(path);
     return Ok(bool_expr(exists));
   }
+  // What is no file name names no file.
+  if name == "FileExistsQ"
+    && args.len() == 1
+    && !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if name == "File" || name == "URL")
+  {
+    return Ok(bool_expr(false));
+  }
 
   // FileInformation[path] — wolframscript returns `{}` when the file does
   // not exist; a populated list of properties when it does. Match the
@@ -18917,6 +18925,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "EigenvectorCentrality",
   "FindCycle",
   "FindGraphCommunities",
+  "FindHamiltonianCycle",
   "FindIndependentEdgeSet",
   "FindIndependentVertexSet",
   "FindMinimumCostFlow",
@@ -19060,8 +19069,10 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     Expr::List(_) => {
       matches!(name, "RegionCentroid" | "RegionBounds") || numeric_array(region)
     }
+    // (An undefined function's call is no region either.)
     Expr::FunctionCall { name, .. } => {
       matches!(name.as_str(), "Plus" | "Times" | "Power")
+        || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,
     Expr::UnaryOp { .. } => true,
@@ -19296,11 +19307,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       | "MinDetect",
       [first, ..],
     ) => image_argument_message(name, first),
-    ("GradientFilter" | "LaplacianFilter", [first, _, ..])
-      if !matches!(first, Expr::List(_)) =>
-    {
-      image_argument_message(name, first)
-    }
+    (
+      "GradientFilter"
+      | "LaplacianFilter"
+      | "GaussianFilter"
+      | "GeometricMeanFilter"
+      | "HarmonicMeanFilter",
+      [first, _, ..],
+    ) if !matches!(first, Expr::List(_)) => image_argument_message(name, first),
     ("FourierDCT" | "FourierDST", [_, kind])
       if !matches!(kind, Expr::Integer(1..=4))
         && !matches!(kind, Expr::String(t)
@@ -19490,7 +19504,7 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
   use crate::functions::image_ast::{is_label_array, is_numeric_array};
   if matches!(first, Expr::Image { .. })
     || matches!(first, Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video"))
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video" | "Image3D"))
   {
     return None;
   }
