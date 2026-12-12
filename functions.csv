@@ -2783,7 +2783,7 @@ CreateFile,"Creates a file with a name or a random file in the default area for 
 DesignMatrix,"Constructs a design matrix by evaluating basis functions at data points",✅,pure,7.0,2786
 IntervalUnion,"Computes the union of intervals",✅,pure,3.0,2786
 LinkClose,"",🚫,,3.0,2786
-ListSliceContourPlot3D,"",🚫,,10.2,2786
+ListSliceContourPlot3D,"Contour bands of a 3D array of samples on slice surfaces through its box",✅,pure,10.2,2786
 Locked,"Attribute preventing modification of a symbol",✅,pure,1.0,2786
 MeshCellLabel,"",🚫,,10.0,2786
 StartOfLine,"string pattern for start of line",✅,Symbolic,5.1,2786
@@ -2907,7 +2907,7 @@ FindMaximumFlow,"Find the maximum flow between two vertices in a graph",✅,pure
 HodgeDual,"",🚫,,9.0,2911
 JohnsonDistribution,"Johnson system of distributions with four families (SB/SL/SN/SU)",✅,pure,8.0,2911
 LeaderSize,"",🚫,,11.0,2911
-ListDensityPlot3D,"",🚫,,10.2,2911
+ListDensityPlot3D,"Volumetric density plot of a 3D array of samples as a Raster3D",✅,pure,10.2,2911
 ShortRightArrow,"",🚫,,3.0,2911
 ColumnLines,"",🚫,,3.0,2914
 DatedUnit,"Associates a unit with a specific date for time-aware calculations",✅,pure,10.0,2914
@@ -3033,7 +3033,7 @@ EvaluationBox,"",,,10.0,3048
 ExponentialPowerDistribution,"Generalized normal (exponential power) distribution",✅,pure,8.0,3048
 FourierDST,"Discrete sine transform of a real or complex array of any rank (DST types 1-4; default type 2)",✅,pure,6.0,3048
 JulianDate,"Julian date of a date list or the current instant",✅,impure,10.2,3048
-ListSliceDensityPlot3D,"",🚫,,10.2,3048
+ListSliceDensityPlot3D,"Density of a 3D array of samples on slice surfaces through its box",✅,pure,10.2,3048
 LongestCommonSubsequence,"Returns the longest contiguous subsequence common to two strings or lists",✅,pure,7.0,3048
 NotebookDynamicExpression,"",🚫,,8.0,3048
 RangeFilter,"",🚫,,8.0,3048
