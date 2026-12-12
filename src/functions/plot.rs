@@ -4469,8 +4469,8 @@ pub(crate) enum LegendPosition {
   Bottom,
   /// `Placed[…, Before | Left]`: beside the plot on the left.
   Left,
-  /// `Placed[…, {x, y}]`: inside the image, centered at this scaled
-  /// position (fractions of its width and height, from the bottom left).
+  /// `Placed[…, {x, y}]`: centered at this scaled position (fractions of
+  /// the plot region's width and height, from its bottom left).
   Inside(f64, f64),
   /// `Placed[…, {Right, Top}]` and the like: inside the image, the
   /// legend's own named point on the image's (fractions from the bottom
@@ -15231,10 +15231,15 @@ fn inject_legend(
           LegendPosition::Left => {
             (legend_padding * 0.5, (vb_h - legend_total_h) / 2.0)
           }
-          LegendPosition::Inside(fx, fy) => (
-            fx * vb_w - (legend_width - legend_padding) / 2.0,
-            (1.0 - fy) * vb_h - legend_total_h / 2.0,
-          ),
+          // Scaled coordinates are fractions of the plot region (inside
+          // the `ImagePadding`), not of the whole image.
+          LegendPosition::Inside(fx, fy) => {
+            let (area_x0, area_top, area_w, area_h) = plot_area;
+            (
+              area_x0 + fx * area_w - (legend_width - legend_padding) / 2.0,
+              area_top + (1.0 - fy) * area_h - legend_total_h / 2.0,
+            )
+          }
           // Named positions align the legend inside the plot's frame (not
           // the whole image, whose margins hold the frame labels), inset
           // a little from its edges.
