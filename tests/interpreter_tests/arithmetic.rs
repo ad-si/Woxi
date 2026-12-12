@@ -18972,3 +18972,59 @@ mod zero_to_numeric_powers {
     );
   }
 }
+
+mod equal_compares_lists_element_by_element {
+  use super::*;
+
+  #[test]
+  fn one_differing_pair_decides_false_despite_symbolic_elements() {
+    clear_state();
+    assert_eq!(
+      interpret("{15 Degree, -30 Degree} == {Infinity, Infinity}").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("{15 Degree, -30 Degree} != {Infinity, Infinity}").unwrap(),
+      "True"
+    );
+    assert_eq!(interpret("{Degree, x} == {Infinity, y}").unwrap(), "False");
+    assert_eq!(
+      interpret("Equal[{2 Pi, x}, {Infinity, y}]").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("Unequal[{2 Pi, x}, {Infinity, y}]").unwrap(),
+      "True"
+    );
+    assert_eq!(interpret("{x, 1} != {y, 2}").unwrap(), "True");
+    assert_eq!(interpret("{{1, x}} == {{2, y}}").unwrap(), "False");
+  }
+
+  #[test]
+  fn every_pair_equal_decides_true() {
+    clear_state();
+    assert_eq!(interpret("{x, 1} == {x, 1.}").unwrap(), "True");
+    assert_eq!(interpret("{x, 1} != {x, 1.}").unwrap(), "False");
+  }
+
+  #[test]
+  fn undecided_pairs_without_a_difference_stay_symbolic() {
+    clear_state();
+    assert_eq!(interpret("{x, 1} == {y, 1}").unwrap(), "{x, 1} == {y, 1}");
+    assert_eq!(interpret("{a, b} != {c, d}").unwrap(), "{a, b} != {c, d}");
+  }
+
+  #[test]
+  fn a_guard_on_symbolic_angles_selects_its_branch() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g[p : {_, _}] := If[Nor[p == {Infinity, Infinity}, \
+         p == {0, Infinity}], \"finite\", \"pole\"]; \
+         g[{15 Degree, -30 Degree}]"
+      )
+      .unwrap(),
+      "finite"
+    );
+  }
+}
