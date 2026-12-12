@@ -130,8 +130,10 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
           return e;
         }
         match try_eval_to_f64(&e) {
+          // `libm`'s correctly rounded log10, not the platform's, which
+          // can be an ULP off (`N[1/3, 0]` must print ``0``0.47712125471966244``).
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            Expr::BigFloat("0".to_string(), -libm::log10(v.abs()))
           }
           _ => e,
         }

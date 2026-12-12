@@ -60112,6 +60112,36 @@ mod manipulate {
     assert_eq!(result, "10");
   }
 
+  /// Regression: an `Initialization` that sizes an array by hidden
+  /// `ControlType -> None` controls runs with those controls at their
+  /// starting values (a DynamicModule sets its variables before its
+  /// Initialization), instead of reporting `RandomInteger::array` for the
+  /// bare control symbols. The controls themselves stay unbound afterwards.
+  #[test]
+  fn initialization_sees_control_starting_values() {
+    let out = woxi::interpret_with_stdout(
+      "Manipulate[m, {{rows, 3}, ControlType -> None}, \
+       {{cols, 4}, ControlType -> None}, {k, 2, 5}, \
+       Initialization :> {m = RandomInteger[{-9, 9}, {rows, cols}]; \
+       len = k + Length[m]}]; {Dimensions[m], len, rows, cols, k}",
+    )
+    .unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert_eq!(out.result, "{{3, 4}, 5, rows, cols, k}");
+  }
+
+  /// Regression: an `Initialization` defining a helper with a pattern
+  /// variable named like a control keeps that variable a pattern.
+  #[test]
+  fn initialization_pattern_variable_named_like_control() {
+    let result = interpret(
+      "Manipulate[g[t], {{t, 2}, 0, 5}, \
+       Initialization :> (g[t_] := t^2)]; g[x]",
+    )
+    .unwrap();
+    assert_eq!(result, "x^2");
+  }
+
   /// Regression: a variable spec's bound (`Length[func]`) that references a
   /// symbol only `Initialization :> …` defines must still resolve, even
   /// though the spec appears earlier in the argument list than the
