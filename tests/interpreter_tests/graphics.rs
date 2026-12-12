@@ -56620,6 +56620,35 @@ mod log_linear_plot {
 mod contour_plot_3d {
   use super::*;
 
+  // `MaxRecursion -> r` halves the cells a curved surface bends across up
+  // to `r` times, and the default mesh follows the halved cells' faces,
+  // so a sphere's x mesh planes get twice as dense per level. A flat
+  // surface needs no halving and keeps the initial grid's planes.
+  #[test]
+  fn max_recursion_refines_curved_surfaces_and_their_mesh() {
+    clear_state();
+    let x_planes = |surface: &str, opts: &str| {
+      interpret(&format!(
+        "g = ContourPlot3D[{surface}, {{x, -2, 2}}, {{y, -2, 2}}, \
+         {{z, -2, 2}}, PlotPoints -> 5{opts}]; \
+         Union[Flatten[First[Cases[g, Line[_], Infinity]][[1, All, All, 1]]]]"
+      ))
+      .unwrap()
+    };
+    let sphere = "x^2 + y^2 + z^2 == 1";
+    assert_eq!(x_planes(sphere, ""), "{0.}");
+    assert_eq!(x_planes(sphere, ", MaxRecursion -> 0"), "{0.}");
+    assert_eq!(x_planes(sphere, ", MaxRecursion -> 1"), "{-0.5, 0., 0.5}");
+    assert_eq!(
+      x_planes(sphere, ", MaxRecursion -> 2"),
+      "{-0.75, -0.5, -0.25, 0., 0.25, 0.5, 0.75}"
+    );
+    assert_eq!(
+      x_planes("x + y + z == 1", ", MaxRecursion -> 2"),
+      "{-2., -1., 0., 1., 2.}"
+    );
+  }
+
   // An equation no point of the box satisfies still gives a picture: the
   // empty box with its axes and labels, as Wolfram draws it. It used to be
   // an error, which left a `Manipulate` blank whenever its controls picked

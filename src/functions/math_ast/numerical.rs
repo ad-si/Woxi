@@ -118,6 +118,21 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
   n_eval(&args[0])
 }
 
+/// Log10 of the absolute value of a stored digit string, computed with
+/// guard bits and rounded once to the nearest machine number.
+fn bigfloat_digits_log10(digits: &str) -> Option<f64> {
+  let rm = astro_float::RoundingMode::ToEven;
+  let bits = 256;
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(digits, bits, rm, &mut cc).abs();
+  if x.is_zero() {
+    return None;
+  }
+  let ln10 = astro_float::BigFloat::from_i32(10, bits).ln(bits, rm, &mut cc);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln10, bits, rm);
+  bigfloat_to_f64_approx(&log10).filter(|v| v.is_finite())
+}
+
 /// `N[expr, 0]`: every inexact number of `expr` keeps only its magnitude, as
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
@@ -131,7 +146,17 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         }
         match try_eval_to_f64(&e) {
           Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
+            // Log10 of the number's own digits, not of its machine
+            // rounding: that may differ in the last bit (N[1/3, 0] has
+            // accuracy Log10[3], 0.47712125471966244).
+            let log10 = match &e {
+              Expr::BigFloat(digits, _) => bigfloat_digits_log10(digits),
+              _ => None,
+            };
+            Expr::BigFloat(
+              "0".to_string(),
+              -log10.unwrap_or_else(|| v.abs().log10()),
+            )
           }
           _ => e,
         }
