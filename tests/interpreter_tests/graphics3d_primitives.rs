@@ -3975,6 +3975,25 @@ mod smooth_shading {
     }
   }
 
+  // A face a few ten-thousandths of the scene in front of a later face and
+  // tilted against it by a fraction of a thousandth of a radian (a solid rotated by
+  // `Pi/2 + 0.001`, scaled onto the faces of another one) still counts as
+  // lying in its plane: Wolfram's depth buffer cannot tell them apart and
+  // draws the later face over all of the earlier one.
+  #[test]
+  fn faces_a_hair_in_front_and_tilted_draw_in_order() {
+    let s = svg(
+      "Graphics3D[{Red, Rotate[Polygon[{{-1, -1, 0.0002}, {1, -1, 0.0002}, \
+       {1, 1, 0.0002}, {-1, 1, 0.0002}}], 0.0005, {1, 0, 0}], Blue, \
+       Polygon[{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}]}, \
+       Lighting -> {{\"Ambient\", White}}]",
+    );
+    let colors = fill_colors(&s);
+    let last_red = colors.iter().rposition(|c| c.0 > c.2).unwrap();
+    let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
+    assert!(last_red < first_blue, "{colors:?}");
+  }
+
   // A face behind a nearly coplanar pair, sharing an edge with the earlier
   // face of the pair, does not tangle the pair's order: the later face of
   // the pair still covers the earlier one everywhere.
