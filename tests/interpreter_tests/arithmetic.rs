@@ -3337,6 +3337,45 @@ mod infinity_arithmetic {
     );
   }
 
+  #[test]
+  fn machine_gamma_overflow_promotes_to_arbitrary_precision() {
+    // Gamma and Factorial of a machine real past the machine range continue
+    // as arbitrary-precision numbers at machine precision, like Exp, instead
+    // of ComplexInfinity.
+    for input in ["Gamma[201.]", "200.!", "Factorial[200.]"] {
+      assert_eq!(
+        interpret(input).unwrap(),
+        "7.886578673647905035523632139`15.954589770191005*^374",
+        "{input}"
+      );
+      assert_eq!(
+        interpret(&format!("Precision[{input}]")).unwrap(),
+        "15.954589770191005",
+        "{input}"
+      );
+    }
+    assert_eq!(interpret("N[Gamma[401/2]/Gamma[200.5]]").unwrap(), "1.");
+    assert_eq!(
+      interpret("Factorial[999.5] == Gamma[1000.5]").unwrap(),
+      "True"
+    );
+    // Within the machine range the result stays a machine real.
+    assert_eq!(interpret("Head[Gamma[171.5]]").unwrap(), "Real");
+  }
+
+  #[test]
+  fn machine_gamma_far_past_range_overflows() {
+    for input in ["Gamma[1.*^15]", "Factorial[1.*^15]"] {
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, "Overflow[]", "{input}");
+      assert!(
+        result.warnings.iter().any(|w| w.contains("General::ovfl")),
+        "{input}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
   fn assert_munfl(input: &str, expected: &str, culprit: &str) {
     let result = woxi::interpret_with_stdout(input).unwrap();
     assert_eq!(result.result, expected, "{input}");

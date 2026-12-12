@@ -231,6 +231,26 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated(args))
 }
 
+/// `Gamma[x + shift]` of a machine real `x` whose value overflows the
+/// machine range. Like wolframscript, the value continues as an
+/// arbitrary-precision number at machine precision (`Gamma[201.]` is
+/// `7.886578673647905*^374`), computed from the exact binary value of `x`.
+///
+/// For arguments beyond wolframscript's overflow band (around `10^14`) it
+/// emits `General::ovfl` and returns `Overflow[]`, as wolframscript does.
+pub(super) fn gamma_beyond_machine_range(x: f64, shift: i64) -> Option<Expr> {
+  if x + shift as f64 >= 1.0e14 {
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    return Some(call0("Overflow"));
+  }
+  let (num, den) = super::complex::f64_exact_ratio(x)?;
+  let arg = super::number_theory::make_rational_expr(
+    &(num + &den * BigInt::from(shift)),
+    &den,
+  );
+  super::numerical::n_eval_beyond_machine_range(&call1("Gamma", arg))
+}
+
 /// Gamma[n] - Gamma function: Gamma[n] = (n-1)! for positive integers
 pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 3 {
@@ -334,19 +354,14 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         return Ok(Expr::Real(result.to_f64().unwrap_or(f64::INFINITY)));
       }
-      // For arguments beyond Wolfram's machine-precision overflow band
-      // (around 1e14), wolframscript emits General::ovfl and returns
-      // Overflow[]. Match that behavior — f64 can't represent values
-      // out here anyway.
-      if f >= 1.0e14 {
-        crate::emit_message("General::ovfl: Overflow occurred in computation.");
-        return Ok(call0("Overflow"));
-      }
       // Use Stirling's approximation via the standard library's tgamma equivalent
       // Rust doesn't have tgamma in std, but we can compute via the Lanczos approximation
       let result = gamma_fn(f);
       if result.is_infinite() {
-        Ok(id_expr("ComplexInfinity"))
+        Ok(
+          gamma_beyond_machine_range(f, 0)
+            .unwrap_or_else(|| id_expr("ComplexInfinity")),
+        )
       } else {
         Ok(Expr::Real(result))
       }
