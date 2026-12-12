@@ -6976,6 +6976,11 @@ draw the same surfaces, but the primitive tree differs from wolframscript's:
 - `ContourPlot3D` meshes its `PlotPoints` grid only, while wolframscript
   refines it adaptively (`MaxRecursion`): with `PlotPoints -> 15` an
   ellipsoid shows a 2–3× finer mesh in wolframscript.
+- `ContourPlot3D` halves the grid cells that may hide a sheet thinner than
+  themselves (a narrow neck such as `v^2/2 - 1/Sqrt[x^2 + y^2] == -0.53`
+  near its axis) but not their neighbors, so the surface traced in a halved
+  cell does not meet the one in the cell beside it: a thin slit shows where
+  they adjoin. wolframscript's surface is closed there.
 - `RevolutionPlot3D` samples a hair inside the parameter range
   (`1.0000001428…`), and an explicit `RevolutionAxis -> {0, 0, 1}` gives a
   different (rotated) mesh than the default axis.
