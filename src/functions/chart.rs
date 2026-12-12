@@ -624,6 +624,7 @@ impl StyledLabel {
     &self,
     alignment: ColumnAlignment,
     base: f64,
+    size_scale: f64,
     width_scale: f64,
   ) -> Vec<f64> {
     let count = 1 + self.extra_lines.len();
@@ -637,9 +638,10 @@ impl StyledLabel {
     }
     let widths: Vec<f64> = std::iter::once(self.svg())
       .chain(self.extra_lines.iter().cloned())
-      .zip(self.line_font_sizes(base, 1.0))
-      .map(|(line, size)| {
-        crate::functions::plot_padding::text_width(&line, size) * width_scale
+      .map(|line| {
+        crate::functions::plot_padding::sized_text_width(
+          &line, base, size_scale,
+        ) * width_scale
       })
       .collect();
     let mut shifts = Vec::with_capacity(count);
@@ -667,14 +669,28 @@ impl StyledLabel {
   /// The width of the widest line of this label, each line measured at
   /// the size [`Self::line_font_sizes`] gives it (same units as `base`).
   pub(crate) fn widest_line_width(&self, base: f64, scale: f64) -> f64 {
-    let sizes = self.line_font_sizes(base, scale);
     std::iter::once(self.svg())
       .chain(self.extra_lines.iter().cloned())
-      .zip(sizes)
-      .map(|(line, size)| {
-        crate::functions::plot_padding::text_width(&line, size)
+      .map(|line| {
+        crate::functions::plot_padding::sized_text_width(&line, base, scale)
       })
       .fold(0.0, f64::max)
+  }
+
+  /// How much wider than at `base` its widest line comes out once the parts
+  /// that set their own size are measured at that size: 1 for a label
+  /// without such parts.
+  pub(crate) fn widest_size_ratio(&self, base: f64) -> f64 {
+    std::iter::once(self.svg())
+      .chain(self.extra_lines.iter().cloned())
+      .filter_map(|line| {
+        let plain = crate::functions::plot_padding::text_width(&line, base);
+        (plain > 0.0).then(|| {
+          crate::functions::plot_padding::sized_text_width(&line, base, 1.0)
+            / plain
+        })
+      })
+      .fold(1.0, f64::max)
   }
 
   /// The baseline-to-baseline distance from each line to the next: the
@@ -1071,6 +1087,20 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
 /// How the lines of a stacked title line up: a `Column` sets them flush
 /// left unless its second argument (`Column[{…}, Center]`) or its
 /// `Alignment -> …` option says otherwise; anything else centers each line.
+/// `expr` without the `Style[…]`/`Text[…]` wrappers and `BaseStyle` that
+/// only style what they hold.
+fn peel_label_styles(expr: &Expr) -> &Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if (name == "Style" || (name == "Text" && args.len() == 1))
+        && !args.is_empty() =>
+    {
+      peel_label_styles(&args[0])
+    }
+    _ => expr,
+  }
+}
+
 pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
   match expr {
     Expr::FunctionCall { name, args } if name == "Column" => {
@@ -1136,6 +1166,10 @@ pub(crate) fn parse_styled_label(expr: &Expr) -> Option<StyledLabel> {
 }
 
 fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
+  // `Row[…, BaseStyle -> s]` is set as `Style[Row[…], s…]`.
+  if let Some(styled) = crate::functions::graphics::base_styles_as_style(expr) {
+    return parse_styled_label(&styled);
+  }
   // A `Dynamic[x]` label reads as the value `x` currently has.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Dynamic"
@@ -1243,13 +1277,21 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
     let line_groups = match expr {
       Expr::FunctionCall { name, args } if name == "Column" => match &args[0] {
         Expr::List(items) => {
+          // A nested `Column` lines its own rows up at the same edge as
+          // the outer one, so each of its rows is an item of its own.
+          let outer = column_line_alignment(expr);
           let groups: Vec<usize> = items
             .iter()
-            .map(|item| {
-              crate::functions::graphics::expr_to_svg_markup_lines(
+            .flat_map(|item| {
+              let n = crate::functions::graphics::expr_to_svg_markup_lines(
                 &traditional_sums(item),
               )
-              .len()
+              .len();
+              if column_line_alignment(peel_label_styles(item)) == outer {
+                vec![1; n]
+              } else {
+                vec![n]
+              }
             })
             .collect();
           if groups.iter().sum::<usize>() == lines.len()

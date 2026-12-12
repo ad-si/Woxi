@@ -6304,8 +6304,9 @@ pub(crate) fn plot_labels_svg(
     // measured at that size and shrink along with the rest.
     let glyph_ratio = plot_padding::plot_title_glyph_font(opts) / title_pt;
     let widest = sl.max_line_chars() as f64;
+    let size_ratio = sl.widest_size_ratio(title_pt);
     let fit = if widest > 0.0 && sl.frame.is_none() {
-      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs * glyph_ratio)).min(1.0)
+      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs * size_ratio)).min(1.0)
     } else {
       1.0
     };
@@ -6405,12 +6406,12 @@ pub(crate) fn plot_labels_svg(
     {
       cx
     } else {
-      let w = sl.widest_line_width(fs / sf, 1.0) * sf * bold;
+      let w = sl.widest_line_width(fs / sf, fit) * sf * bold;
       alignment.anchor_x(cx, w)
     };
     // The lines of one item of a `Column` center on that item.
     let line_xs: Vec<f64> = sl
-      .line_group_shifts(alignment, fs / sf, sf * bold)
+      .line_group_shifts(alignment, fs / sf, fit, sf * bold)
       .iter()
       .map(|shift| tx + shift)
       .collect();
@@ -11071,16 +11072,21 @@ pub(crate) fn render_merged_plot_source(
       })
     })
     .collect();
-  opts.epilog.extend(
-    source
-      .series
-      .iter()
-      .enumerate()
-      .filter(|(_, s)| s.is_scatter != all_scatter)
-      .flat_map(|(i, _)| {
-        scatter_overlay_primitives(&source.series, i, y_range)
-      }),
-  );
+  // They belong to the plots shown, so the `Epilog` of the first plot is
+  // drawn over them, as over every other curve (the points of a `ListPlot`
+  // shown after a `ListLinePlot` do not cover an `Inset` legend in its
+  // `Epilog`). A list of their own keeps their styles from reaching the
+  // `Epilog`.
+  let overlay: Vec<Expr> = source
+    .series
+    .iter()
+    .enumerate()
+    .filter(|(_, s)| s.is_scatter != all_scatter)
+    .flat_map(|(i, _)| scatter_overlay_primitives(&source.series, i, y_range))
+    .collect();
+  if !overlay.is_empty() {
+    opts.epilog.insert(0, Expr::List(overlay.into()));
+  }
 
   let points: Vec<Vec<(f64, f64)>> =
     drawn.iter().map(|s| s.points.clone()).collect();

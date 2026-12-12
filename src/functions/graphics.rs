@@ -28892,7 +28892,75 @@ pub(crate) fn shallow_for_display(expr: &Expr, spec: Option<&Expr>) -> Expr {
 /// label, passes no display entry point that would have respelled it.
 /// `None` when none applies.
 fn normalize_display_style(expr: &Expr) -> Option<Expr> {
-  style_forms_as_style(expr).or_else(|| hoist_style_out_of_number_form(expr))
+  style_forms_as_style(expr)
+    .or_else(|| hoist_style_out_of_number_form(expr))
+    .or_else(|| base_styles_as_style(expr))
+}
+
+/// `expr` with every `Row[…, BaseStyle -> s]` / `Column[…, BaseStyle -> s]`
+/// respelled as the `Style[Row[…], s…]` it typesets as, or `None` when it
+/// holds none. The base style reaches every item the layout sets (the
+/// size, slant and color of `Row[{"a", "b"}, BaseStyle -> {10, Italic}]`),
+/// so a label runs this once and no layout path needs its own case.
+/// Named styles (`"Label"`) carry no directive a label draws and are
+/// dropped.
+pub(crate) fn base_styles_as_style(expr: &Expr) -> Option<Expr> {
+  fn base_style_of(args: &[Expr]) -> Option<usize> {
+    args.iter().skip(1).position(|a| {
+      matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "BaseStyle"))
+    })
+    .map(|i| i + 1)
+  }
+  fn holds(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        ((name == "Row" || name == "Column") && base_style_of(args).is_some())
+          || args.iter().any(holds)
+      }
+      Expr::List(items) => items.iter().any(holds),
+      _ => false,
+    }
+  }
+  fn respell(e: &Expr) -> Option<Expr> {
+    let Expr::FunctionCall { name, args } = e else {
+      return None;
+    };
+    if name != "Row" && name != "Column" {
+      return None;
+    }
+    let at = base_style_of(args)?;
+    let value = match &args[at] {
+      Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } => replacement.as_ref().clone(),
+      _ => return None,
+    };
+    let inner = Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at)
+        .map(|(_, a)| crate::functions::string_ast::map_expr_tree(a, &respell))
+        .collect(),
+    };
+    let directives: Vec<Expr> = match &value {
+      Expr::List(items) => items.to_vec(),
+      other => vec![other.clone()],
+    }
+    .into_iter()
+    .filter(|d| !matches!(d, Expr::String(_)))
+    .collect();
+    if directives.is_empty() {
+      return Some(inner);
+    }
+    Some(Expr::FunctionCall {
+      name: "Style".to_string(),
+      args: std::iter::once(inner).chain(directives).collect(),
+    })
+  }
+  holds(expr)
+    .then(|| crate::functions::string_ast::map_expr_tree(expr, &respell))
 }
 
 /// `Style[expr, …, "TraditionalForm", …]` names the TraditionalForm style
@@ -63897,9 +63965,20 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             ]
             .into(),
           );
-          if let Some(ParsedControl::Visible { control: c, .. }) =
-            parse_manipulate_control(&promoted, &[])
-          {
+          // Tab labels may show other controls' values (a "95th
+          // percentile" tab following a percentile setter): they are typeset
+          // against the initial bindings and, when they name a sibling
+          // control, re-typeset whenever it changes.
+          if let Some(ParsedControl::Visible {
+            control: c,
+            values_code,
+            ..
+          }) = crate::with_scoped_globals(&initial_bindings, || {
+            parse_manipulate_control(&promoted, &sibling_names)
+          }) {
+            if let Some(code) = values_code {
+              dynamic_values.push((c.name().to_string(), code));
+            }
             controls.push(c);
             continue;
           }
