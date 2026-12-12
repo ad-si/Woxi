@@ -464,6 +464,30 @@ pub fn thread_listable(
             MessagePiece::Expr(&call),
             MessagePiece::Text(" cannot be combined.".into()),
           ]));
+          // The call is then evaluated unthreaded, so a wrong argument
+          // count is still reported (`PrimeQ[{{1, 2}, {3, 4}}, {1}]` is
+          // also PrimeQ::nonopt).
+          if !crate::evaluator::core_eval::has_user_rules(name) {
+            let _ =
+              crate::evaluator::dispatch::arg_count::check_arg_count_with_message(
+                name, args,
+              );
+          }
+          // An Orderless head still sorts the arguments it keeps.
+          if is_builtin_orderless(name)
+            || crate::func_attrs_contains(
+              name,
+              crate::evaluator::attributes::Attributes::Orderless,
+            )
+          {
+            return Ok(Some(Expr::FunctionCall {
+              name: name.to_string(),
+              args: crate::evaluator::dispatch::evaluate_functions::orderless_sorted(
+                args,
+              )
+              .into(),
+            }));
+          }
           return Ok(Some(call));
         }
         _ => {}
@@ -851,8 +875,14 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
         // The entry is the `sym::tag` message name itself, held — parsing it
         // keeps it the very expression `sym::tag` writes, so releasing the
         // hold yields the message text as it does in wolframscript.
-        .filter_map(|name| crate::syntax::string_to_expr(name).ok())
-        .map(|message_name| call1("HoldForm", message_name))
+        .filter_map(|name| {
+          match name.strip_prefix(crate::MESSAGE_LIST_RAW_ENTRY) {
+            Some(raw) => crate::syntax::string_to_expr(raw).ok(),
+            None => crate::syntax::string_to_expr(name)
+              .ok()
+              .map(|message_name| call1("HoldForm", message_name)),
+          }
+        })
         .collect::<Vec<_>>()
         .into(),
     )),

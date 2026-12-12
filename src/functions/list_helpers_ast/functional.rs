@@ -404,20 +404,21 @@ pub fn find_peaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let list = &args[0];
   let unevaluated = || unevaluated("FindPeaks", all_args);
   let refuse = |tag: &str, what: &str, value: &Expr, position: usize| {
-    crate::emit_message(&format!(
-      "FindPeaks::{}: The {} {} at position {} should be {}.",
-      tag,
-      what,
-      crate::syntax::format_expr(value, crate::syntax::ExprForm::Output),
-      position,
-      match tag {
-        "scale" => "a non-negative real number",
-        "shrpn" =>
-          "a non-negative real number or a list of a non-negative real number \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("FindPeaks::{tag}: The {what} "),
+      value,
+      &format!(
+        " at position {} should be {}.",
+        position,
+        match tag {
+          "scale" => "a non-negative real number",
+          "shrpn" =>
+            "a non-negative real number or a list of a non-negative real number \
            and a scale",
-        _ =>
-          "a real number or a list of a real number and a non-negative scale",
-      }
+          _ =>
+            "a real number or a list of a real number and a non-negative scale",
+        }
+      ),
     ));
     Ok(unevaluated())
   };
@@ -450,9 +451,10 @@ pub fn find_peaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Anything that is not a consistent list of real values emits FindPeaks::arg
   // and stays unevaluated, matching wolframscript.
   let bail = || {
-    crate::emit_message(&format!(
-      "FindPeaks::arg: The argument {} at position 1 is not a consistent list of real values.",
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindPeaks::arg: The argument ",
+      list,
+      " at position 1 is not a consistent list of real values.",
     ));
     Ok(unevaluated())
   };
@@ -686,9 +688,10 @@ pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(first) = row_lengths.next()
     && row_lengths.any(|len| len != first)
   {
-    crate::emit_message(&format!(
-      "Accumulate::tdlen: Objects of unequal length in {} cannot be added.",
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Accumulate::tdlen: Objects of unequal length in ",
+      list,
+      " cannot be added.",
     ));
     return Ok(call1("Accumulate", list.clone()));
   }
@@ -939,9 +942,10 @@ fn sequence_fold_invl(fname: &str, args: &[Expr]) -> Option<Expr> {
     if let Some(arg) = args.get(idx)
       && !matches!(arg, Expr::List(_))
     {
-      crate::emit_message(&format!(
-        "{fname}::invl: The argument {} is not a list.",
-        crate::syntax::format_expr(arg, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::invl: The argument "),
+        arg,
+        " is not a list.",
       ));
       return Some(unevaluated(fname, args));
     }
@@ -1279,6 +1283,11 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
     // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`.
     Expr::Slot(n) | Expr::SlotSequence(n) => {
       Some(vec![Expr::Integer(*n as i128)])
+    }
+    // `x_h` is `Pattern[x, Blank[h]]`.
+    Expr::Pattern { .. } => {
+      crate::functions::list_helpers_ast::expr_to_head_args(expr)
+        .map(|(_, args)| args)
     }
     // Atomic expressions have no children
     _ => None,
@@ -2072,12 +2081,15 @@ pub fn inner_ast(
   };
   let (h1, h2) = (head(list1), head(list2));
   if crate::syntax::expr_to_string(&h1) != crate::syntax::expr_to_string(&h2) {
-    crate::emit_message(&format!(
-      "Inner::heads: Heads {} and {} at positions 3 and 2 are expected to \
-       be the same.",
-      crate::syntax::expr_to_string(&h2),
-      crate::syntax::expr_to_string(&h1)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Inner::heads: Heads ".to_string()),
+      crate::syntax::MessagePiece::Expr(&h2),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(&h1),
+      crate::syntax::MessagePiece::Text(
+        " at positions 3 and 2 are expected to be the same.".to_string(),
+      ),
+    ]));
     return Ok(call(
       "Inner",
       vec![f.clone(), list1.clone(), list2.clone(), g.clone()],
@@ -2515,9 +2527,10 @@ pub fn find_repeat_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let Some(elems) = repeat_elements(arg, test) else {
-    crate::emit_message(&format!(
-      "FindRepeat::arg1: The first argument {} to FindRepeat is expected to be a list, an association or a string.",
-      expr_to_string(arg)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindRepeat::arg1: The first argument ",
+      arg,
+      " to FindRepeat is expected to be a list, an association or a string.",
     ));
     return Ok(unevaluated("FindRepeat", all_args));
   };
@@ -2583,9 +2596,10 @@ pub fn find_transient_repeat_ast(
   let n: i128 = match expr_to_i128(&args[1]) {
     Some(n) if n >= 1 => n,
     _ => {
-      crate::emit_message(&format!(
-        "FindTransientRepeat::intp: Positive integer expected at position 2 in {}.",
-        expr_to_string(&unevaluated())
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindTransientRepeat::intp: Positive integer expected at position 2 in ",
+        &unevaluated(),
+        ".",
       ));
       return Ok(unevaluated());
     }

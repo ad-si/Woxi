@@ -67,10 +67,25 @@ fn quartile_stat_with_params(
   let [data, param] = args else {
     return None;
   };
+  // A symbol may still be data; other atoms are no array.
+  if !matches!(data, Expr::List(_) | Expr::Identifier(_))
+    && !matches!(data, Expr::FunctionCall { .. })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::rectt: Rectangular array expected at position 1 in "),
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if !matches!(data, Expr::List(_)) {
+    return Some(Ok(unevaluated(name, args)));
+  }
   if !is_quantile_param(param) {
-    crate::emit_message(&format!(
-      "{name}::parm: The Quantile parameters {} should be given as a 2 x 2 matrix of real numbers {{{{a,b}},{{c,d}}}} or as a pair of real plot point parameters {{a,b}}.",
-      crate::syntax::format_expr(param, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::parm: The Quantile parameters "),
+      param,
+      " should be given as a 2 x 2 matrix of real numbers {{a,b},{c,d}} or as a pair of real plot point parameters {a,b}.",
     ));
     return Some(Ok(unevaluated(name, args)));
   }
@@ -1959,6 +1974,30 @@ pub fn dispatch_math_functions(
     "EllipticTheta" if args.len() == 3 => {
       return Some(crate::functions::math_ast::elliptic_theta_ast(args));
     }
+    // The Weierstrass functions thread over a list of arguments, though
+    // not over their invariants or half-periods.
+    "WeierstrassP" | "WeierstrassPPrime" | "WeierstrassZeta"
+    | "WeierstrassSigma"
+      if args.len() == 2
+        && matches!(args[0], Expr::List(_))
+        && matches!(args[1], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      return Some(
+        items
+          .iter()
+          .map(|item| {
+            crate::evaluator::evaluate_function_call_ast(
+              name,
+              &[item.clone(), args[1].clone()],
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|items| Expr::List(items.into())),
+      );
+    }
     "WeierstrassP" if args.len() == 2 => {
       return Some(crate::functions::math_ast::weierstrass_p_ast(args));
     }
@@ -2216,13 +2255,13 @@ pub fn dispatch_math_functions(
           name: "RandomReal".into(),
           args: vec![range, count.clone()].into(),
         };
-        crate::emit_message(&format!(
-          "RandomReal::array: The array dimensions {} given in position 2 \
-           of {} should be a list of non-negative machine-sized integers \
-           giving the dimensions for the result.",
-          crate::syntax::expr_to_string(count),
-          crate::syntax::expr_to_string(&random_real)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("RandomReal::array: The array dimensions ".to_string()),
+crate::syntax::MessagePiece::Expr(count),
+crate::syntax::MessagePiece::Text(" given in position 2 of ".to_string()),
+crate::syntax::MessagePiece::Expr(&random_real),
+crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-sized integers giving the dimensions for the result.".to_string()),
+]));
       }
       return Some(Ok(unevaluated(name, args)));
     }
@@ -2355,13 +2394,13 @@ pub fn dispatch_math_functions(
       return Some(Ok(match &args[0] {
         Expr::Integer(0) => id_expr("EulerGamma"),
         Expr::Integer(n) if *n >= 1 => unevaluated,
-        Expr::Identifier(_) => unevaluated,
+        Expr::Identifier(n) if n != "I" => unevaluated,
         other => {
-          crate::emit_message(&format!(
-            "StieltjesGamma::intnm: Non-negative machine-sized integer \
-             expected at position 1 in StieltjesGamma[{}].",
-            expr_to_string(other)
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[".to_string()),
+crate::syntax::MessagePiece::Expr(other),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
           unevaluated
         }
       }));
@@ -2384,13 +2423,13 @@ pub fn dispatch_math_functions(
           crate::evaluator::evaluate_expr_to_expr(&expr).unwrap_or(unevaluated)
         }
         Expr::Integer(n) if *n >= 1 => unevaluated,
-        Expr::Identifier(_) => unevaluated,
-        other => {
-          crate::emit_message(&format!(
-            "StieltjesGamma::intnm: Non-negative machine-sized integer \
-             expected at position 1 in StieltjesGamma[{}].",
-            expr_to_string(other)
-          ));
+        Expr::Identifier(n) if n != "I" => unevaluated,
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           unevaluated
         }
       }));
@@ -2441,19 +2480,35 @@ pub fn dispatch_math_functions(
       }
       return Some(Ok(unevaluated("InverseSurvivalFunction", args)));
     }
-    "Probability" if args.len() == 2 || args.len() == 3 => {
-      // The optional third argument is `Assumptions -> …`, which we
-      // currently ignore — pass through only the event and distribution.
-      return Some(crate::functions::math_ast::probability_ast(&args[..2]));
-    }
-    "Expectation" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::math_ast::expectation_ast(&args[..2]));
-    }
-    "NProbability" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::math_ast::n_probability_ast(&args[..2]));
-    }
-    "NExpectation" if args.len() == 2 || args.len() == 3 => {
-      return Some(crate::functions::math_ast::n_expectation_ast(&args[..2]));
+    "Probability" | "Expectation" | "NProbability" | "NExpectation"
+      if args.len() >= 2 =>
+    {
+      if let Some(held) =
+        crate::functions::math_ast::probability_family_arguments(name, args)
+      {
+        return Some(Ok(held));
+      }
+      // The options (`Assumptions -> …`, `Method -> …`) are currently
+      // ignored: only the event and the distribution are passed on.
+      let result = match name {
+        "Probability" => {
+          crate::functions::math_ast::probability_ast(&args[..2])
+        }
+        "Expectation" => {
+          crate::functions::math_ast::expectation_ast(&args[..2])
+        }
+        "NProbability" => {
+          crate::functions::math_ast::n_probability_ast(&args[..2])
+        }
+        _ => crate::functions::math_ast::n_expectation_ast(&args[..2]),
+      };
+      // Left unevaluated, the call keeps its options.
+      return Some(result.map(|r| match &r {
+        Expr::FunctionCall { name: h, .. } if h == name && args.len() > 2 => {
+          unevaluated(name, args)
+        }
+        _ => r,
+      }));
     }
     "SeedRandom" if args.len() <= 2 => {
       // `Method -> m` selects the generator, whose stream the seed picks.
@@ -2518,17 +2573,15 @@ pub fn dispatch_math_functions(
         if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method") {
           method = Some(replacement.as_ref());
         } else {
-          crate::emit_message(&format!(
-            "SeedRandom::optx: Unknown option {} in {}.",
-            crate::syntax::format_expr(
-              pattern,
-              crate::syntax::ExprForm::Output
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "SeedRandom::optx: Unknown option ".to_string(),
             ),
-            crate::syntax::format_expr(
-              &unevaluated("SeedRandom", args),
-              crate::syntax::ExprForm::Output
-            )
-          ));
+            crate::syntax::MessagePiece::Expr(pattern),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated("SeedRandom", args)),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return Some(Ok(unevaluated("SeedRandom", args)));
         }
       }
@@ -3563,11 +3616,13 @@ pub fn dispatch_math_functions(
         Some(d) if d >= 0 => d,
         Some(_) => {
           // A negative (or otherwise invalid) integer: message + unevaluated.
-          crate::emit_message(&format!(
-            "CardinalBSplineBasis::intnm: Non-negative machine-sized integer expected at position 1 in CardinalBSplineBasis[{}, {}].",
-            expr_to_string(&args[0]),
-            expr_to_string(&args[1]),
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CardinalBSplineBasis::intnm: Non-negative machine-sized integer expected at position 1 in CardinalBSplineBasis[".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
           return Some(Ok(unevaluated()));
         }
         None => return Some(Ok(unevaluated())),
@@ -3666,12 +3721,15 @@ pub fn dispatch_math_functions(
       };
       // Out-of-range index keeps the expression unevaluated (with a message).
       if n < 0 {
-        crate::emit_message(&format!(
-          "BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 2 in BernsteinBasis[{}, {}, {}].",
-          expr_to_string(&args[0]),
-          expr_to_string(&args[1]),
-          expr_to_string(&args[2]),
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("BernsteinBasis::intnm: Non-negative machine-sized integer expected at position 2 in BernsteinBasis[".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[2]),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
         return Some(Ok(unevaluated()));
       }
       if n > d {
@@ -4387,46 +4445,8 @@ pub fn dispatch_math_functions(
     "SASTriangle" if args.len() == 3 => {
       return Some(crate::functions::math_ast::sas_triangle_ast(args));
     }
-    // SSSTriangle[a, b, c] — triangle from three side lengths
     "SSSTriangle" if args.len() == 3 => {
-      // Place A at origin, B at (c, 0), find C via law of cosines
-      let a = &args[0];
-      let b = &args[1];
-      let c = &args[2];
-      // cos(A) = (b^2 + c^2 - a^2) / (2*b*c)
-      let cos_a = div2(
-        minus2(
-          plus2(
-            pow2(b.clone(), Expr::Integer(2)),
-            pow2(c.clone(), Expr::Integer(2)),
-          ),
-          pow2(a.clone(), Expr::Integer(2)),
-        ),
-        times2(Expr::Integer(2), times2(b.clone(), c.clone())),
-      );
-      // cx = b * cos(A)
-      let cx = times2(b.clone(), cos_a.clone());
-      // cy = b * sin(A) = b * sqrt(1 - cos(A)^2)
-      let cy = times2(
-        b.clone(),
-        make_sqrt(minus2(Expr::Integer(1), pow2(cos_a, Expr::Integer(2)))),
-      );
-      let cx_eval = crate::evaluator::evaluate_expr_to_expr(&cx).unwrap_or(cx);
-      let cy_eval = crate::evaluator::evaluate_expr_to_expr(&cy).unwrap_or(cy);
-      let c_eval = crate::evaluator::evaluate_expr_to_expr(c)
-        .unwrap_or_else(|_| c.clone());
-      let triangle = call1(
-        "Triangle",
-        Expr::List(
-          vec![
-            Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()),
-            Expr::List(vec![c_eval, Expr::Integer(0)].into()),
-            Expr::List(vec![cx_eval, cy_eval].into()),
-          ]
-          .into(),
-        ),
-      );
-      return Some(Ok(triangle));
+      return Some(crate::functions::math_ast::sss_triangle_ast(args));
     }
     // ExponentialMovingAverage[list, alpha]
     "ExponentialMovingAverage" if args.len() == 2 => {
@@ -4503,6 +4523,22 @@ pub fn dispatch_math_functions(
       }
     }
     // CircleThrough[{p1, p2, p3}] — circumscribed circle through 3 points
+    // Points come as a list of coordinate lists.
+    "CircleThrough"
+      if args.len() == 1
+        && !matches!(&args[0], Expr::List(pts)
+          if pts.iter().all(|p| matches!(p, Expr::List(_)))
+            && !pts.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("CircleThrough::spec: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid CircleThrough specification.".to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated("CircleThrough", args)));
+    }
     "CircleThrough" if args.len() == 1 => {
       if let Expr::List(ref pts) = args[0]
         && pts.len() == 3
@@ -5257,11 +5293,19 @@ pub fn dispatch_math_functions(
         let is_zero = matches!(&vpp, Expr::Integer(0))
           || matches!(&vpp, Expr::Real(r) if *r == 0.0);
         if is_zero {
-          crate::emit_message(&format!(
-            "ShearingMatrix::proj: The projection of {} onto the plane defined by {} has zero magnitude.",
-            expr_to_string(&args[1]),
-            expr_to_string(&args[2]),
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "ShearingMatrix::proj: The projection of ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[1]),
+            crate::syntax::MessagePiece::Text(
+              " onto the plane defined by ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[2]),
+            crate::syntax::MessagePiece::Text(
+              " has zero magnitude.".to_string(),
+            ),
+          ]));
           return Some(Ok(unevaluated("ShearingMatrix", args)));
         }
 
@@ -5843,9 +5887,10 @@ pub fn dispatch_math_functions(
       // ArrayResample[array, {n1, n2, …}] gives each axis its own count.
       // A count that is not a positive integer names no array.
       let nodim = || {
-        crate::emit_message(&format!(
-          "ArrayResample::nodim: Invalid dimension specification {}.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ArrayResample::nodim: Invalid dimension specification ",
+          &args[1],
+          ".",
         ));
         Some(Ok(unevaluated("ArrayResample", args)))
       };
@@ -5962,9 +6007,10 @@ pub fn dispatch_math_functions(
         if !valid
           && crate::functions::math_ast::try_eval_to_f64(first).is_some()
         {
-          crate::emit_message(&format!(
-            "ChampernowneNumber::ibase: Base {} is not an integer greater than 1.",
-            expr_to_output(first)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ChampernowneNumber::ibase: Base ",
+            first,
+            " is not an integer greater than 1.",
           ));
         }
       }
@@ -9285,9 +9331,10 @@ fn standardize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Standardize", args));
   }
   if args.len() == 1 && items.len() < 2 {
-    crate::emit_message(&format!(
-      "Standardize::shlen: The argument {} should have at least two elements.",
-      expr_to_string(data),
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Standardize::shlen: The argument ",
+      data,
+      " should have at least two elements.",
     ));
     return Ok(unevaluated("Standardize", args));
   }
@@ -9364,9 +9411,12 @@ fn standardize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       "scale"
     };
-    crate::emit_message(&format!(
-      "Standardize::{kind}{tag_suffix}: The {function_kind} function {} evaluated to {problem}{suffix}.",
-      expr_to_string(function),
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Standardize::{kind}{tag_suffix}: The {function_kind} function "
+      ),
+      function,
+      &format!(" evaluated to {problem}{suffix}."),
     ));
     return Ok(unevaluated("Standardize", args));
   }
@@ -9726,6 +9776,40 @@ fn parity_reflection(
       1,
     ) => (0, true),
     ("CosDegrees" | "SecDegrees" | "KelvinBer" | "KelvinBei", 1) => (0, false),
+    ("NevilleThetaS" | "EllipticF" | "EllipticE", 2) => (0, true),
+    ("NevilleThetaC" | "NevilleThetaD" | "NevilleThetaN", 2) => (0, false),
+    // Heads whose own code takes the sign out of `-x`: only a sum with a
+    // leading negative term is reflected here.
+    (
+      "ArcSin" | "ArcTan" | "ArcCot" | "ArcCsc" | "ArcSinh" | "ArcTanh"
+      | "ArcCoth" | "ArcCsch" | "Erf" | "Erfi" | "Gudermannian" | "SinIntegral"
+      | "SinhIntegral" | "Round" | "IntegerPart" | "FractionalPart"
+      | "ArcSinDegrees" | "ArcTanDegrees",
+      1,
+    ) if crate::functions::math_ast::negated_leading_negative_sum(&args[0])
+      .is_some() =>
+    {
+      (0, true)
+    }
+    ("Sinc" | "Haversine", 1)
+      if crate::functions::math_ast::negated_leading_negative_sum(&args[0])
+        .is_some() =>
+    {
+      (0, false)
+    }
+    // H_n(-z) = (-1)^(n+1) H_n(z), and the same for L_n.
+    ("StruveH" | "StruveL", 2) if int_arg(&args[0]).is_some() => {
+      (1, int_arg(&args[0]).unwrap() % 2 == 0)
+    }
+    ("BesselJ" | "BesselI", 2)
+      if int_arg(&args[0]).is_some()
+        && crate::functions::math_ast::negated_leading_negative_sum(
+          &args[1],
+        )
+        .is_some() =>
+    {
+      (1, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
     // (Not at 0, where only the negative orders are poles.)
     ("KelvinBer" | "KelvinBei" | "KelvinKer" | "KelvinKei", 2)
       if int_arg(&args[0]).is_some_and(|n| n < 0)
@@ -9744,7 +9828,9 @@ fn parity_reflection(
   if crate::syntax::contains_inexact(arg) {
     return None;
   }
-  let pos = crate::functions::math_ast::strip_negation(arg)?;
+  let pos = crate::functions::math_ast::strip_negation(arg).or_else(|| {
+    crate::functions::math_ast::negated_leading_negative_sum(arg)
+  })?;
   let mut new_args = args.to_vec();
   new_args[idx] = pos;
   let inner =

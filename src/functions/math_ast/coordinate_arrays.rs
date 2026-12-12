@@ -348,16 +348,18 @@ pub fn coordinate_bounds_array_ast(
     _ => None,
   };
   let Some(ranges) = ranges else {
-    crate::emit_message(&format!(
-      "CoordinateBoundsArray::bound: Invalid bounds specification {}.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CoordinateBoundsArray::bound: Invalid bounds specification ",
+      &args[0],
+      ".",
     ));
     return unevaluated();
   };
   match build_array(&ranges, args.get(1), args.get(2), args.get(3), &|off| {
-    crate::emit_message(&format!(
-      "CoordinateBoundsArray::offs: Invalid offset specification {}.",
-      expr_to_output(off)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CoordinateBoundsArray::offs: Invalid offset specification ",
+      off,
+      ".",
     ));
   }) {
     Some(result) => Ok(result),
@@ -391,16 +393,18 @@ pub fn coordinate_bounding_box_array_ast(
     _ => None,
   };
   let Some(ranges) = ranges else {
-    crate::emit_message(&format!(
-      "CoordinateBoundingBoxArray::bbox: Invalid bounding box specification {}.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CoordinateBoundingBoxArray::bbox: Invalid bounding box specification ",
+      &args[0],
+      ".",
     ));
     return unevaluated();
   };
   match build_array(&ranges, args.get(1), args.get(2), args.get(3), &|off| {
-    crate::emit_message(&format!(
-      "CoordinateBoundingBoxArray::offs: Invalid offset specification {}.",
-      expr_to_output(off)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CoordinateBoundingBoxArray::offs: Invalid offset specification ",
+      off,
+      ".",
     ));
   }) {
     Some(result) => Ok(result),

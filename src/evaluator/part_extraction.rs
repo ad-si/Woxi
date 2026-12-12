@@ -358,6 +358,13 @@ pub fn try_apply_part_indices(
   if indices.is_empty() {
     return Ok(Ok(expr.clone()));
   }
+  // No parts of an atom or a call are its head applied to nothing, which
+  // has no parts left for the later indices: `1.5[[{}, 1]]` is `Real[]`.
+  if matches!(&indices[0], Expr::List(items) if items.is_empty())
+    && !matches!(expr, Expr::List(_) | Expr::Association(_))
+  {
+    return extract_part_ast(expr, &indices[0]).map(Ok);
+  }
   // A NumericArray indexes the array it stands for (see
   // `extract_part_ast_rest`), with every index — `All` included — applied
   // to that array rather than to the wrapper's arguments.
@@ -675,9 +682,10 @@ pub fn push_part_index(indices: &mut Vec<Expr>, evaluated: Expr) {
 
 /// Emit Part::pkspec1 for `index`.
 pub fn emit_pkspec1(index: &Expr) {
-  crate::emit_message_to_stdout(&format!(
-    "Part::pkspec1: The expression {} cannot be used as a part specification.",
-    crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+  crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+    "Part::pkspec1: The expression ",
+    index,
+    " cannot be used as a part specification.",
   ));
 }
 
@@ -694,12 +702,42 @@ pub fn extract_part_ast(
 
   // A slot outside a function is the compound `Slot[n]`: `#[[1]]` is `1`
   // (so `#[[1]] > 0` is `True` once evaluated), and `#[[2]]` is an
-  // out-of-range part.
-  if matches!(expr, Expr::Slot(_) | Expr::SlotSequence(_))
-    && let Some(call) =
-      crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
+  // out-of-range part. A pattern is likewise `Pattern[x, Blank[…]]`.
+  if matches!(
+    expr,
+    Expr::Slot(_) | Expr::SlotSequence(_) | Expr::Pattern { .. }
+  ) && let Some(call) =
+    crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
   {
     return extract_part_ast(&call, index);
+  }
+  // An unevaluated part (`Hold[{a}[[1]]][[1]]`) is the call `Part[{a}, 1]`.
+  if matches!(expr, Expr::Part { .. })
+    && let Some((head, args)) =
+      crate::functions::list_helpers_ast::expr_to_head_args(expr)
+  {
+    return extract_part_ast(
+      &Expr::FunctionCall {
+        name: head,
+        args: args.into(),
+      },
+      index,
+    );
+  }
+
+  // No parts at all are the head applied to nothing, for an atom too:
+  // `(-1)[[{}]]` is `Integer[]` and `(a -> b)[[{}]]` is `Rule[]`.
+  if matches!(index, Expr::List(items) if items.is_empty())
+    && !matches!(expr, Expr::List(_) | Expr::Association(_))
+    && crate::functions::dataset_ast::dataset_contents(expr).is_none()
+  {
+    let head =
+      crate::functions::predicate_ast::head_ast(std::slice::from_ref(expr))?;
+    // (Evaluated here, once: `Symbol[]` reports its missing argument.)
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+      name: "Apply".to_string(),
+      args: vec![head, Expr::List(vec![].into())].into(),
+    });
   }
 
   // A Dataset indexes the data it wraps, not its `Dataset[data, type,
@@ -1452,9 +1490,10 @@ fn extract_part_ast_rest(
   if let Expr::FunctionCall { name, .. } = index
     && name == "UpTo"
   {
-    crate::emit_message_to_stdout(&format!(
-      "Part::pkspec1: The expression {} cannot be used as a part specification.",
-      crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "Part::pkspec1: The expression ",
+      index,
+      " cannot be used as a part specification.",
     ));
     return Ok(part_take_unevaluated(expr, index));
   }
@@ -1576,10 +1615,13 @@ fn extract_part_ast_rest(
               }
             }
             _ => {
-              crate::emit_message_to_stdout(&format!(
-                "Part::pkspec1: The expression {} cannot be used as a part specification.",
-                crate::syntax::format_expr(ix, crate::syntax::ExprForm::Output)
-              ));
+              crate::emit_message_to_stdout(
+                &crate::syntax::format_message_with_expr(
+                  "Part::pkspec1: The expression ",
+                  ix,
+                  " cannot be used as a part specification.",
+                ),
+              );
               return Ok(part_take_unevaluated(expr, index));
             }
           }
@@ -1588,10 +1630,13 @@ fn extract_part_ast_rest(
       }
       // Anything else is not a valid association part specification
       _ => {
-        crate::emit_message_to_stdout(&format!(
-          "Part::pkspec1: The expression {} cannot be used as a part specification.",
-          crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message_to_stdout(
+          &crate::syntax::format_message_with_expr(
+            "Part::pkspec1: The expression ",
+            index,
+            " cannot be used as a part specification.",
+          ),
+        );
         return Ok(part_take_unevaluated(expr, index));
       }
     }
@@ -1649,18 +1694,20 @@ fn extract_part_ast_rest(
     // (matching wolframscript), rather than silently truncating 1.5 -> 1.
     Expr::Real(f) if f.is_finite() && f.fract() == 0.0 => *f as i64,
     Expr::Real(_) => {
-      crate::emit_message_to_stdout(&format!(
-        "Part::pkspec1: The expression {} cannot be used as a part specification.",
-        crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+      crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+        "Part::pkspec1: The expression ",
+        index,
+        " cannot be used as a part specification.",
       ));
       return Ok(part_take_unevaluated(expr, index));
     }
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
-      crate::emit_message_to_stdout(&format!(
-        "Part::pkspec1: The expression {} cannot be used as a part specification.",
-        crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
+      crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+        "Part::pkspec1: The expression ",
+        index,
+        " cannot be used as a part specification.",
       ));
       return Ok(part_take_unevaluated(expr, index));
     }
@@ -1675,10 +1722,13 @@ fn extract_part_ast_rest(
       // A key only addresses an association (handled above), so a string
       // among the positions fails the whole spec here.
       if indices.iter().any(|i| matches!(i, Expr::String(_))) {
-        crate::emit_message_to_stdout(&format!(
-          "Part::pspec1: Part specification {} is not applicable.",
-          crate::syntax::format_expr(index, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message_to_stdout(
+          &crate::syntax::format_message_with_expr(
+            "Part::pspec1: Part specification ",
+            index,
+            " is not applicable.",
+          ),
+        );
         return Ok(part_take_unevaluated(expr, index));
       }
       if let Some(len) = positional_length(expr) {

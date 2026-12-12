@@ -3546,6 +3546,49 @@ mod series {
     );
   }
 
+  // Regression test: a nested composition with machine coefficients (an
+  // iterated generating function) used to be expanded by repeated
+  // differentiation, whose cost grows exponentially with the nesting depth
+  // and the order — order 100 of six nested exponentials never finished.
+  #[test]
+  fn series_nested_exp_machine_high_order() {
+    assert_eq!(
+      interpret(
+        "c = CoefficientList[Series[Nest[Exp[1.4 (# - 1)] &, z, 6], \
+         {z, 0, 100}], z]; {Length[c], Round[10^6 c[[;;4]]], \
+         Round[10^6 Total[c]]}"
+      )
+      .unwrap(),
+      "{101, {464248, 23570, 28077, 28977}, 999960}"
+    );
+  }
+
+  #[test]
+  fn series_nested_reciprocal_machine_high_order() {
+    assert_eq!(
+      interpret(
+        "c = CoefficientList[Series[Nest[(0.48 - 0.07 #)/(1 - 0.59 #) &, \
+         z, 6], {z, 0, 100}], z]; {Length[c], Round[10^6 c[[;;4]]]}"
+      )
+      .unwrap(),
+      "{101, {768262, 12903, 12184, 11506}}"
+    );
+  }
+
+  #[test]
+  fn series_machine_composition_low_order() {
+    assert_eq!(
+      interpret("Series[1/(1 + 0.5 Exp[x]), {x, 0, 3}]").unwrap(),
+      "SeriesData[x, 0, {0.6666666666666666, -0.2222222222222222, \
+       -0.037037037037037035, 0.012345679012345678}, 0, 4, 1]"
+    );
+    assert_eq!(
+      interpret("Series[Exp[0.5 x^2 + 0.25 Exp[x]], {x, 0, 2}]").unwrap(),
+      "SeriesData[x, 0, {1.2840254166877414, 0.32100635417193535, \
+       0.8426416797013303}, 0, 3, 1]"
+    );
+  }
+
   // Regression test: the Taylor-coefficient loop divided by k! computed with
   // a fixed-width i128 accumulator, which overflows once k reaches the mid
   // 30s (34! already exceeds i128::MAX). A high-order `Series` call used to
@@ -14000,6 +14043,26 @@ mod ndsolve {
       );
       assert_eq!(interpret(&code).unwrap(), "True", "a={a}, b={b}");
     }
+  }
+
+  /// A grid point on a jump of a piecewise diffusion coefficient reads its
+  /// row on both halves of its cell, so a source confined to one material
+  /// heats only that half. The steady state of `u_t = c u_xx + q` with `c`
+  /// 1 then 4 and `q` 1 then 0 across `x == 1/2` (insulated at 0, held at 0
+  /// at 1) is `3/16 - x^2/2` then `(1 - x)/8`; reading the inner source
+  /// over the whole cell gave `0.18875` at `x == 0`.
+  #[test]
+  fn ndsolve_piecewise_coefficient_interface_source() {
+    let result = interpret(
+      "f = NDSolveValue[{D[u[x, t], t] - If[x <= 1/2, 1, 4] \
+       D[u[x, t], x, x] - If[x <= 1/2, 1, 0] == NeumannValue[0, x == 0], \
+       DirichletCondition[u[x, t] == 0, x == 1], u[x, 0] == 0}, u, \
+       {x, 0, 1}, {t, 0, 30}, Method -> {\"MethodOfLines\", \
+       \"SpatialDiscretization\" -> \"FiniteElement\"}]; \
+       Round[10^5 {f[0, 30], f[1/2, 30], f[3/4, 30]}]",
+    )
+    .unwrap();
+    assert_eq!(result, "{18750, 6250, 3125}");
   }
 
   /// A stationary radial operator `-(1/r) ∂r(r ∂r u)` on a range symmetric
@@ -33702,7 +33765,7 @@ mod find_search_specification_checks {
     );
     check(
       "FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}]",
-      "FindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
+      "                                                                             2    2\nFindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x  + y , {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
     );
     check(
       "FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}]",
