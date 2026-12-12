@@ -939,6 +939,46 @@ mod default_values {
 mod compile {
   use super::*;
 
+  // Compiled code that meets a singularity or overflows stops with a
+  // numerical error and reruns uncompiled, so the result is the exact
+  // symbolic value rather than a machine infinity that passes as `_Real`.
+  #[test]
+  fn non_finite_machine_results_fall_back_to_uncompiled_evaluation() {
+    clear_state();
+    assert_eq!(
+      interpret("Compile[{x}, Cot[x]][0.]").unwrap(),
+      "ComplexInfinity"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Tan[x] + Csc[x]][0.]").unwrap(),
+      "ComplexInfinity"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Log[x]][0.]").unwrap(),
+      "Indeterminate"
+    );
+    assert_eq!(
+      interpret("Head[Compile[{x}, x^2][1.*^300]]").unwrap(),
+      "Real"
+    );
+    assert_eq!(
+      interpret("MachineNumberQ[Compile[{x}, x*x][1.*^200]]").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[Quiet[Compile[{{n, _Integer}, a}, \
+         Table[{k, Cot[a k]}, {k, n}]][2, 0.]], {_, _Real}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
+      "0.6420926159343306"
+    );
+  }
+
   // A compiled function that calls itself (through the global symbol that
   // holds it) recurses with its arguments bound at their declared types:
   // integer arrays stay integer arrays and a real signature gives reals.
