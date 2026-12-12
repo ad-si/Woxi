@@ -177,6 +177,42 @@ mod image_core {
     }
   }
 
+  // Regression: an image larger than its fixed-size `Pane` was cut off at
+  // the pane's edges. With no `ImageSize` of its own it shrinks to the
+  // largest size that fits the box (keeping its aspect ratio), and is then
+  // placed by the pane's `Alignment`.
+  #[test]
+  fn pane_shrinks_an_oversized_image_to_fit() {
+    clear_state();
+    for (code, size, translate) in [
+      (
+        // Taller than wide: the height limits the scale (100/150).
+        "Pane[Image[ConstantArray[0.5, {150, 60}]], {100, 100}, \
+         Alignment -> Center]",
+        "width=\"40.0\" height=\"100.0\"",
+        "translate(30.0 0.0)",
+      ),
+      (
+        // Wider than tall: the width limits it (80/200).
+        "Pane[Image[ConstantArray[0.5, {50, 200}]], ImageSize -> {80, 60}, \
+         Alignment -> {Left, Bottom}]",
+        "width=\"80.0\" height=\"20.0\"",
+        "translate(0.0 40.0)",
+      ),
+    ] {
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      let svg = r.graphics.expect("expected the image as graphics output");
+      assert!(svg.contains("<image"), "{code}: {svg}");
+      assert!(!svg.contains("clipPath"), "{code}: {svg}");
+      assert!(svg.contains(size), "{code}: {svg}");
+      assert!(svg.contains(translate), "{code}: {svg}");
+      let exported =
+        interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(exported.contains(size), "{code}: {exported}");
+      assert!(exported.contains(translate), "{code}: {exported}");
+    }
+  }
+
   // Regression: `Magnify[image, s]` showed no picture at all (only the
   // `Magnify[-Image-, s]` echo), also inside a fixed-size `Pane` — the way a
   // Manipulate body switches to an archived photograph. The image is shown
