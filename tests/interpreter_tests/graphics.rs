@@ -78823,13 +78823,14 @@ fn pane_keeps_alignment_on_the_axis_that_still_fits() {
   );
   assert!(svg.contains("paneClip"), "{svg}");
   assert!(svg.contains("translate(100.0 0.0)"), "{svg}");
-  // Overflowing in both directions keeps the content at the origin.
+  // Overflowing in both directions centers the content on the pane too,
+  // cutting equal strips off opposite sides.
   let both = export_svg(
     "Pane[Graphics[Circle[], ImageSize -> {400, 400}], {300, 200}, \
      Alignment -> {Center, Center}]",
   );
   assert!(both.contains("paneClip"), "{both}");
-  assert!(!both.contains("translate("), "{both}");
+  assert!(both.contains("translate(-50.0 -100.0)"), "{both}");
 }
 
 #[test]

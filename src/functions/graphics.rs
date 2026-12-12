@@ -44603,7 +44603,10 @@ fn grid_svg_styled_internal_reporting(
   }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the
   // column's width, keeping its shape, as the front end resizes graphics to
-  // fit their container rather than cropping them.
+  // fit their container rather than cropping them. A graphic whose
+  // `ImageSize -> {w, h}` pins both sides is the exception: it keeps its
+  // size and its column widens to hold it (two 200×200 clock faces in
+  // 15-em columns stay 200 px wide in the front end).
   let fixed_content_w: Vec<Option<f64>> = (0..num_cols)
     .map(|j| {
       item_size_at(&item_size_w, j, num_cols).map(|w| w * item_em * font_size)
@@ -44613,7 +44616,12 @@ fn grid_svg_styled_internal_reporting(
     |row: &[Expr], j: usize, cell: &Expr| -> Option<(String, f64, f64)> {
       let (svg, w, h) = grid_cell_graphic(cell)?;
       match fixed_content_w.get(j).copied().flatten() {
-        Some(avail) if span_width(row, j) == 1 && avail > 0.0 && w > avail => {
+        Some(avail)
+          if span_width(row, j) == 1
+            && avail > 0.0
+            && w > avail
+            && own_image_dims(cell).is_none() =>
+        {
           Some((svg, avail, h * avail / w))
         }
         _ => Some((svg, w, h)),
@@ -58880,21 +58888,16 @@ pub(crate) fn clip_svg_to_pane_box(
   }
   let inner = strip_svg_wrapper(svg);
   let clip_id = format!("paneClip_{width:.0}x{height:.0}");
-  // The alignment still applies along an axis the content fits in: a table
-  // taller than its Pane stays horizontally centered under
-  // `Alignment -> {Center, Top}`, and only the overflowing axis is pinned
-  // to the Pane's origin.
+  // The alignment places the content along both axes, also one it
+  // overflows: a table taller than its Pane stays horizontally centered
+  // under `Alignment -> {Center, Top}`, and a grid wider than a centered
+  // Pane loses equal strips on its left and right instead of only on its
+  // right.
   let align = align.unwrap_or((0.0, 0.0));
-  let x = if natural_w < width {
-    (width - natural_w) * align.0
-  } else {
-    0.0
-  };
-  let y = if natural_h < height {
-    (height - natural_h) * align.1
-  } else {
-    0.0
-  };
+  // (`+ 0.0` turns a `-0.0` into `0.0`, so no `translate(… -0.0)` is
+  // written for content pinned to an edge.)
+  let x = (width - natural_w) * align.0 + 0.0;
+  let y = (height - natural_h) * align.1 + 0.0;
   let inner = if x == 0.0 && y == 0.0 {
     inner.to_string()
   } else {
@@ -58922,8 +58925,10 @@ fn place_in_pane_box(
   if natural_w == width && natural_h == height {
     return svg.to_string();
   }
-  let x = (width - natural_w) * align.0;
-  let y = (height - natural_h) * align.1;
+  // (`+ 0.0` turns a `-0.0` into `0.0`, so no `translate(… -0.0)` is
+  // written for content pinned to an edge.)
+  let x = (width - natural_w) * align.0 + 0.0;
+  let y = (height - natural_h) * align.1 + 0.0;
   let root = svg.find("<svg").unwrap_or(0);
   // Text running past the picture's own edges (a wide caption in a
   // picture shrunk to the box) is still drawn; the box clips it.
