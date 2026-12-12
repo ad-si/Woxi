@@ -853,29 +853,29 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::push_quiet();
     let solved = solve_ast(std::slice::from_ref(&evaluated));
     crate::pop_quiet();
-    return match solved? {
-      solved @ Expr::List(_) => nsolve_numerize(&solved),
-      // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
-      // A list of equations is shown as their conjunction.
-      _ => {
-        let shown = match &evaluated {
-          Expr::List(items) if items.len() == 1 => items[0].clone(),
-          Expr::List(items) => Expr::FunctionCall {
-            name: "And".to_string(),
-            args: items.clone(),
-          },
-          other => other.clone(),
-        };
-        crate::emit_message(&crate::syntax::format_message_pieces(&[
-          crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
-          crate::syntax::MessagePiece::Expr(&shown),
-          crate::syntax::MessagePiece::Text(
-            " is not a quantified system of equations and inequalities."
-              .to_string(),
-          ),
-        ]));
-        Ok(unevaluated("NSolve", written))
-      }
+    let solved = solved?;
+    // Nothing to solve for, and no truth either (`NSolve[x -> 1]`).
+    // A list of equations is shown as their conjunction.
+    return if matches!(solved, Expr::List(_)) {
+      nsolve_numerize(&solved)
+    } else {
+      let shown = match &evaluated {
+        Expr::List(items) if items.len() == 1 => items[0].clone(),
+        Expr::List(items) => Expr::FunctionCall {
+          name: "And".to_string(),
+          args: items.clone(),
+        },
+        other => other.clone(),
+      };
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("NSolve::naqs: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&shown),
+        crate::syntax::MessagePiece::Text(
+          " is not a quantified system of equations and inequalities."
+            .to_string(),
+        ),
+      ]));
+      Ok(unevaluated("NSolve", written))
     };
   }
   // An unknown that is a call (`f''[0]`, `a[1]`) is solved for as a fresh
