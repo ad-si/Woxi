@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Integrate` handles the exponential of any quadratic by completing the
+    square, so shifted Gaussians (`E^(-(x - y)^2)`) and quadratic phases
+    (`E^(I k (x - y)^2)`) integrate to `Erf`/`Erfi` forms.
+- `Convolve[UnitBox[x], g, x, y]` evaluates for a smooth `g` with a closed
+    form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
+    options such as `Assumptions -> t > 0`, which used to leave it
+    unevaluated.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
