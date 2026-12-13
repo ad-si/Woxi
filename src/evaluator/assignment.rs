@@ -2533,7 +2533,7 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
     .into_owned();
   // `f[Sequence[a__]]` is `f[a__]`: the left-hand side is evaluated far
   // enough to splice sequences into its head's arguments.
-  match &lhs {
+  let lhs = match &lhs {
     Expr::FunctionCall { name, args }
       if args.iter().any(
         |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Sequence"),
@@ -2557,7 +2557,71 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
       }
     }
     _ => lhs,
+  };
+  evaluate_lhs_head(lhs)
+}
+
+/// The head of an assignment's left-hand side is evaluated: with `g = f`,
+/// `g[x_] := x^2` defines `f[x_]`, and with `g = h[1]` it defines the
+/// SubValue `h[1][x_]`. A head that is bound to anything else (a number, an
+/// association, …) is left as written for the later checks to report.
+/// A `Condition` wrapper (`g[x_] /; test := …`) is looked through.
+fn evaluate_lhs_head(lhs: Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = &lhs else {
+    return lhs;
+  };
+  if name == "Condition" && args.len() == 2 {
+    let target = evaluate_lhs_head(args[0].clone());
+    return call("Condition", vec![target, args[1].clone()]);
   }
+  match resolve_head_value(name) {
+    Some(Expr::Identifier(ref head)) if head != name => Expr::FunctionCall {
+      name: head.clone(),
+      args: args.clone(),
+    },
+    Some(head @ (Expr::FunctionCall { .. } | Expr::CurriedCall { .. }))
+      if !matches!(&head, Expr::FunctionCall { name: h, .. }
+        if get_builtin_attributes(h).contains(Attributes::Protected)) =>
+    {
+      Expr::CurriedCall {
+        func: Box::new(head),
+        args: args.iter().cloned().collect(),
+      }
+    }
+    _ => lhs,
+  }
+}
+
+/// Does an assignment `name[…] := …` define a rule on some other head,
+/// because `name` itself is bound to a symbol or a call?
+pub fn lhs_head_is_rebound(name: &str) -> bool {
+  let probe = Expr::FunctionCall {
+    name: name.to_string(),
+    args: Vec::new().into(),
+  };
+  !matches!(&evaluate_lhs_head(probe),
+    Expr::FunctionCall { name: n, .. } if n == name)
+}
+
+/// Follow a chain of symbol-to-symbol values (`g = f`, `f = k`) from `name`
+/// to the expression it finally stands for. `None` when `name` has no value.
+fn resolve_head_value(name: &str) -> Option<Expr> {
+  let mut current = crate::variable_value(name)?;
+  // A bounded walk guards against a cycle of symbols bound to each other.
+  for _ in 0..64 {
+    match &current {
+      Expr::Identifier(next) if next != name => {
+        match crate::variable_value(next) {
+          Some(value) if !matches!(&value, Expr::Identifier(v) if v == next) => {
+            current = value;
+          }
+          _ => return Some(current),
+        }
+      }
+      _ => return Some(current),
+    }
+  }
+  Some(current)
 }
 
 /// Split `a : f[x_]` into the alias `a` and the call `f[x_]` it names.
@@ -4118,6 +4182,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
           } else {
             crate::epoch::current_epoch()
           },
+          crate::evaluator::core_eval::owner_tag(&rhs_value),
         );
       }
     } else {
@@ -4585,6 +4650,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
             } else {
               crate::epoch::current_epoch()
             },
+            crate::evaluator::core_eval::owner_tag(&rhs_value),
           );
         }
         return Ok(rhs_value);

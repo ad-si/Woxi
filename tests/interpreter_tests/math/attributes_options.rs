@@ -458,6 +458,36 @@ mod options_pattern {
 mod option_value {
   use super::*;
 
+  /// When an option is given twice, the first setting wins, wherever the
+  /// rules sit in the (possibly nested) option sequence. Regression: the
+  /// last one won.
+  #[test]
+  fn first_of_repeated_options_wins() {
+    assert_eq!(
+      interpret(
+        "fRep[x_, OptionsPattern[{a -> 0, b -> 0}]] := \
+           {OptionValue[a], OptionValue[b]}; \
+         {fRep[1, a -> 1, a -> 2], fRep[1, a -> 1, {a -> 2, b -> 3}], \
+          fRep[1, {b -> 4, b -> 5}, a -> 6], fRep[1]}"
+      )
+      .unwrap(),
+      "{{1, 0}, {1, 3}, {6, 4}, {0, 0}}"
+    );
+  }
+
+  #[test]
+  fn first_of_repeated_options_wins_in_rules() {
+    assert_eq!(
+      interpret(
+        "{Cases[{p[a -> 1, a -> 2]}, p[OptionsPattern[{a -> 0}]] :> \
+           OptionValue[a]], \
+          q[a -> 3, a -> 4] /. q[OptionsPattern[]] :> OptionValue[a]}"
+      )
+      .unwrap(),
+      "{{1}, 3}"
+    );
+  }
+
   #[test]
   fn basic_with_explicit_option() {
     assert_eq!(
