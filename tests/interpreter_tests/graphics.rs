@@ -2332,6 +2332,30 @@ mod graphics {
     }
 
     #[test]
+    fn bspline_curve_long_spline_samples_every_span() {
+      // A spline with many control points has many polynomial spans; each
+      // must be drawn smoothly, not as a couple of straight chords. A cubic
+      // spline on n points has n - 3 spans.
+      let pts: Vec<String> = (0..100)
+        .map(|i| format!("{{{}, {}}}", i, (i * 7) % 10))
+        .collect();
+      let svg = export_svg(&format!(
+        "Graphics[{{BSplineCurve[{{{}}}]}}]",
+        pts.join(", ")
+      ));
+      let poly = svg.split("<polyline points=\"").nth(1).unwrap();
+      let vertices = poly[..poly.find('"').unwrap()].split_whitespace().count();
+      assert!(vertices >= 97 * 16, "only {vertices} vertices");
+      // Short splines keep their sampling.
+      let short = export_svg(
+        "Graphics[{BSplineCurve[{{0, 0}, {1, 2}, {2, 0}, {3, 1}}]}]",
+      );
+      let poly = short.split("<polyline points=\"").nth(1).unwrap();
+      let vertices = poly[..poly.find('"').unwrap()].split_whitespace().count();
+      assert_eq!(vertices, 200);
+    }
+
+    #[test]
     fn bspline_curve_spline_degree_1_is_polyline() {
       // A degree-1 uniform B-spline is piecewise-linear interpolation
       // through its control points, so it must pass exactly through

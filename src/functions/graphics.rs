@@ -13702,16 +13702,36 @@ fn parse_bspline(
     && pts.len() >= 2
   {
     let control: Vec<Vec<f64>> = pts.iter().map(|&(x, y)| vec![x, y]).collect();
-    let sampled = sample_bspline_curve(&control, &args[1..], 200)
-      .into_iter()
-      .map(|p| (p[0], p[1]))
-      .collect();
+    let sampled = sample_bspline_curve(
+      &control,
+      &args[1..],
+      bspline_2d_samples(&control, &args[1..]),
+    )
+    .into_iter()
+    .map(|p| (p[0], p[1]))
+    .collect();
     prims.push(Primitive::Line {
       segments: vec![sampled],
       vertex_colors: None,
       style: style.clone(),
     });
   }
+}
+
+/// How many parameter samples a 2-D `BSplineCurve` is drawn with: at least
+/// 200, and enough that every polynomial span of the spline gets a smooth
+/// run of points. A fixed count spread over a long spline (one with a
+/// hundred control points has nearly a hundred spans) leaves each span
+/// only a couple of straight chords.
+fn bspline_2d_samples(control: &[Vec<f64>], opts: &[Expr]) -> usize {
+  const SAMPLES_PER_SPAN: usize = 32;
+  let n = control.len();
+  let spans = if spline_closed(opts) {
+    n
+  } else {
+    n.saturating_sub(spline_degree_from_args(opts, n)).max(1)
+  };
+  (spans * SAMPLES_PER_SPAN + 1).max(200)
 }
 
 /// Sample the curve a `BSplineCurve[control, opts…]` stands for at
