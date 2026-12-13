@@ -19,6 +19,28 @@ fn strip_default_domain<'a>(
   {
     return std::borrow::Cow::Owned(args[..2].to_vec());
   }
+  // The numerical optimizers read `{x, a, b}` as the one variable `x`
+  // searched over [a, b], as `{{x, a, b}}`.
+  if args.len() == 2
+    && matches!(
+      name,
+      "NMinimize"
+        | "NMaximize"
+        | "NMinValue"
+        | "NMaxValue"
+        | "NArgMin"
+        | "NArgMax"
+    )
+    && let Expr::List(items) = &args[1]
+    && let [Expr::Identifier(_), a, b] = items.as_slice()
+    && crate::functions::predicate_ast::is_numeric_q(a)
+    && crate::functions::predicate_ast::is_numeric_q(b)
+  {
+    return std::borrow::Cow::Owned(vec![
+      args[0].clone(),
+      Expr::List(vec![args[1].clone()].into()),
+    ]);
+  }
   std::borrow::Cow::Borrowed(args)
 }
 
@@ -186,9 +208,14 @@ fn reject_invalid_constraints(
   } else {
     &args[1]
   };
-  if crate::functions::polynomial_ast::solve::minimize_first_invalid_var(vars)
-    .is_some()
-  {
+  let invalid = if numerical {
+    crate::functions::polynomial_ast::solve::numeric_minimize_first_invalid_var(
+      vars,
+    )
+  } else {
+    crate::functions::polynomial_ast::solve::minimize_first_invalid_var(vars)
+  };
+  if invalid.is_some() {
     return None;
   }
   let constraints = optimization_constraints(name, args);
@@ -1987,7 +2014,7 @@ pub fn dispatch_polynomial_functions(
     "NMaxValue" | "NMinValue" | "NArgMax" | "NArgMin"
       if args.len() == 2
         && let Some(bad) =
-          crate::functions::polynomial_ast::solve::minimize_first_invalid_var(
+          crate::functions::polynomial_ast::solve::numeric_minimize_first_invalid_var(
             &args[1],
           ) =>
     {
@@ -2019,6 +2046,11 @@ pub fn dispatch_polynomial_functions(
       {
         return Some(Ok(result));
       }
+      if matches!(name, "NMaxValue" | "NMinValue")
+        && let Some(value) = numeric_optimum_value(name, args)
+      {
+        return Some(Ok(value));
+      }
     }
     // Single-variable constrained arg-optimization: `NArgMax[{f, cons}, x]`.
     // Return the *location* of the optimum (as a machine real), mirroring the
@@ -2046,6 +2078,15 @@ pub fn dispatch_polynomial_functions(
     // already had their chance.
     "NArgMin" | "NArgMax" if args.len() == 2 => {
       return numeric_arg_extremum(name, args).map(Ok);
+    }
+    // A list of variables (or of variables with their search regions) is
+    // the NMinimize problem, whose optimum value this is.
+    "NMinValue" | "NMaxValue"
+      if args.len() == 2 && matches!(&args[1], Expr::List(_)) =>
+    {
+      if let Some(value) = numeric_optimum_value(name, args) {
+        return Some(Ok(value));
+      }
     }
     "NMinValue" if args.len() == 2 => {
       // NMinValue[f, x] => calls FindMinimum[f, {x, 0}] and extracts the value
@@ -3305,6 +3346,21 @@ fn sinusoid_extremum(expr: &Expr, var: &str, maximize: bool) -> Option<Expr> {
 /// `NArgMin[f, vars]` / `NArgMax[…]` in general: solve the (possibly
 /// constrained) problem with the numeric optimizer and report where the
 /// optimum sits — one value for a single variable, a list for several.
+/// The optimum value of `NMinValue`/`NMaxValue`: that of the NMinimize
+/// (NMaximize) problem.
+fn numeric_optimum_value(name: &str, args: &[Expr]) -> Option<Expr> {
+  let solved = crate::quietly(|| {
+    crate::functions::polynomial_ast::nminimize_ast(args, name == "NMaxValue")
+  });
+  match &solved {
+    Ok(Expr::List(parts)) => match parts.as_slice() {
+      [value, Expr::List(_)] => Some(value.clone()),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 fn numeric_arg_extremum(name: &str, args: &[Expr]) -> Option<Expr> {
   let maximize = name == "NArgMax" || name == "FindArgMax";
   let vars =

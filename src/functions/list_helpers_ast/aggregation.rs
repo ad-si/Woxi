@@ -2903,6 +2903,16 @@ pub fn clustering_components_n_ast(
   list: &Expr,
   n_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // Data that is no list is reported before the count is looked at.
+  if !matches!(list, Expr::List(_)) {
+    crate::emit_message(
+      "ClusteringComponents::nosup: This type of data is not supported.",
+    );
+    return Ok(call(
+      "ClusteringComponents",
+      vec![list.clone(), n_expr.clone()],
+    ));
+  }
   let n = match n_expr {
     Expr::Integer(k) if *k >= 1 => *k as usize,
     _ => {

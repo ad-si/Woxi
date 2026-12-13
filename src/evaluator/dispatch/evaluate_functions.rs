@@ -19419,7 +19419,11 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     [region],
   )
   | (
-    "RegionMeasure" | "RegionConvert" | "SignedRegionDistance" | "RegionBounds",
+    "RegionMeasure"
+    | "RegionConvert"
+    | "SignedRegionDistance"
+    | "RegionDistance"
+    | "RegionBounds",
     [region] | [region, _],
   )
   | ("RegionMoment", [region, _])
@@ -19442,7 +19446,8 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     Expr::Comparison { .. } => true,
     // (Region takes no empty point lists: `Region[{}]`, `Region[{{}}]`.)
     Expr::List(items) => {
-      matches!(name, "RegionCentroid" | "RegionBounds")
+      items.is_empty()
+        || matches!(name, "RegionCentroid" | "RegionBounds")
         || numeric_array(region)
         || (name == "Region"
           && items

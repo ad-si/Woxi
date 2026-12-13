@@ -10614,6 +10614,28 @@ pub fn candlestick_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashMap;
 
+  // A mask is an image, a graphic, a region, Automatic or None.
+  if let Some(mask) = args.get(1)
+    && !matches!(mask, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+    && !matches!(mask, Expr::Image { .. } | Expr::Graphics { .. })
+    && !matches!(mask, Expr::Identifier(s) if s == "Automatic" || s == "None")
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "RegionQ",
+        std::slice::from_ref(mask)
+      ),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WordCloud::invmsk: ",
+      mask,
+      " is not a valid mask specification. Expecting an Image, a Graphics, \
+       a Region, Automatic or None.",
+    ));
+    return Ok(unevaluated("WordCloud", args));
+  }
+
   // (Evaluated already: its messages are not repeated.)
   let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A string is the text its words come from, stopwords deleted; any other

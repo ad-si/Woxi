@@ -12831,7 +12831,29 @@ fn alphabet_position(ch: char, alphabet: &str) -> i128 {
 pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let alphabet = match args.get(1) {
     Some(Expr::String(s)) => s.clone(),
-    Some(_) => {
+    // A list of alphabets is threaded over.
+    Some(Expr::List(alphabets)) => {
+      return alphabets
+        .iter()
+        .map(|a| letter_number_ast(&[args[0].clone(), a.clone()]))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| Expr::List(v.into()));
+    }
+    // No alphabet: the argument is checked first, then the alphabet.
+    Some(other) => {
+      if matches!(&args[0], Expr::String(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LetterNumber::nalph: The alphabet ",
+          other,
+          " is not known or not available.",
+        ));
+      } else if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LetterNumber::nas: The argument ",
+          &args[0],
+          " is not a string.",
+        ));
+      }
       return Ok(unevaluated("LetterNumber", args));
     }
     None => "English".to_string(),

@@ -22066,6 +22066,12 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
               crate::functions::string_ast::quantity_to_text(args, false)
                 .map(Expr::Raw)
             }
+            // A tree is summarized, as an image is.
+            Expr::FunctionCall { name, args }
+              if name == "Tree" && (2..=3).contains(&args.len()) =>
+            {
+              Some(Expr::Raw("-Tree-".to_string()))
+            }
             _ => None,
           });
         with_display_names(&shown, |e| with_complex_display(e, expr_to_textbox))

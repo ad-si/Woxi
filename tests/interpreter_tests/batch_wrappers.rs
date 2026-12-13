@@ -2437,7 +2437,8 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn timeline_plot() {
-    assert_eq!(interpret("TimelinePlot[x]").unwrap(), "TimelinePlot[x]");
+    // Data without dates gives an empty timeline.
+    assert_eq!(interpret("TimelinePlot[x]").unwrap(), "-Graphics-");
   }
   #[test]
   fn pass_events_down() {

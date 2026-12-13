@@ -14360,3 +14360,44 @@ Apply[List, x (-Infinity)]
   Wolfram: {x, -Infinity}
   Woxi:    {-1, x, Infinity}
 ```
+
+## `TensorWedge` of one vector and `PolarCurve` with a symbolic variable
+
+Found by fuzzing (2026-12-13). Both evaluate to objects Woxi does not model.
+`TensorWedge[v]` is a `SymmetrizedArray` (Woxi gives the vector itself), and
+`PolarCurve[r, x]` becomes a parametric `Region` (Woxi leaves it unevaluated).
+
+```text
+TensorWedge[{1, 2}]
+  Wolfram: SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]
+  Woxi:    {1, 2}
+PolarCurve[r, x]
+  Wolfram: Region[ParametricRegion[{{r*Cos[x], r*Sin[x]}, 0 <= x <= 2*Pi}, {x}]]
+  Woxi:    PolarCurve[r, x]
+```
+
+## Free variables of a constrained `NMinimize`
+
+Found by fuzzing (2026-12-13). Without constraints a variable the objective
+does not depend on stays at 0 in both. With constraints, Wolfram's search
+moves such variables (and finishes the others inexactly); Woxi solves
+exactly and leaves them at the edge of its search box.
+
+```text
+NMinimize[{x^2, y > 3}, {x, y, z}]
+  Wolfram: {5.626021699738615*^-17, {x -> 7.500681102232393*^-9, y -> 103.90812366996701, z -> 10.}}
+  Woxi:    {0., {x -> 0., y -> 3., z -> -10.}}
+```
+
+## `RegionDistance` of a point list
+
+Found by fuzzing (2026-12-13). Wolfram asks `RegionEmbeddingDimension` of
+each coordinate before it rejects the list, so a matrix of points also prints
+`RegionEmbeddingDimension::reg` for its entries; Woxi reports only
+`RegionDistance::reg`.
+
+```text
+RegionDistance[{1, 2}, {3, 0}]
+  Wolfram: RegionEmbeddingDimension::reg (for 1 and for 2), RegionDistance::reg
+  Woxi:    RegionDistance::reg
+```

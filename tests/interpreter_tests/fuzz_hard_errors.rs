@@ -15278,4 +15278,513 @@ mod fuzz_hard_errors {
     check("WordCloud[f[x]]", "-Graphics-", &[]);
     check("WordCloud[x]", "-Graphics-", &[]);
   }
+
+  #[test]
+  fn array_flatten_vector_blocks_are_scalars() {
+    check("ArrayFlatten[{{{1}}}]", "{{{1}}}", &[]);
+    check("ArrayFlatten[{{{1, 2}}}]", "{{{1, 2}}}", &[]);
+    check("ArrayFlatten[{{{1, 2}, {{3}}}}]", "{{{1, 2}, 3}}", &[]);
+    check("ArrayFlatten[{{1, {2}}}]", "{{1, {2}}}", &[]);
+  }
+
+  #[test]
+  fn join_across_counts_arguments() {
+    check(
+      "JoinAcross[1]",
+      "JoinAcross[1]",
+      &[
+        "JoinAcross::argtu: JoinAcross called with 1 argument; 3 or 4 arguments are expected.",
+      ],
+    );
+    check(
+      "JoinAcross[1, 2, 3, 4, 5]",
+      "JoinAcross[1, 2, 3, 4, 5]",
+      &[
+        "JoinAcross::nonopt: Options expected (instead of 5) beyond position 4 in JoinAcross[1, 2, 3, 4, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn clustering_components_needs_list_data() {
+    check(
+      "ClusteringComponents[f[x], 2, 3]",
+      "ClusteringComponents[f[x], 2, 3]",
+      &["ClusteringComponents::nosup: This type of data is not supported."],
+    );
+  }
+
+  #[test]
+  fn word_cloud_checks_mask() {
+    check(
+      "WordCloud[f[x], g[y]]",
+      "WordCloud[f[x], g[y]]",
+      &[
+        "WordCloud::invmsk: g[y] is not a valid mask specification. Expecting an Image, a Graphics, a Region, Automatic or None.",
+      ],
+    );
+    check(
+      "WordCloud[{a, b}, g[y]]",
+      "WordCloud[{a, b}, g[y]]",
+      &[
+        "WordCloud::invmsk: g[y] is not a valid mask specification. Expecting an Image, a Graphics, a Region, Automatic or None.",
+      ],
+    );
+    check(
+      "WordCloud[{a, b}, 2]",
+      "WordCloud[{a, b}, 2]",
+      &[
+        "WordCloud::invmsk: 2 is not a valid mask specification. Expecting an Image, a Graphics, a Region, Automatic or None.",
+      ],
+    );
+  }
+
+  #[test]
+  fn curry_checks_arity_structure() {
+    check(
+      "Curry[f, {{{1}}}]",
+      "Curry[f, {{{1}}}]",
+      &["Curry::cst: Invalid Curry arity structure {{{1}}}."],
+    );
+    check(
+      "Curry[f, 2.5]",
+      "Curry[f, 2.5]",
+      &["Curry::cst: Invalid Curry arity structure 2.5."],
+    );
+  }
+
+  #[test]
+  fn find_minimum_messages_name_variables_as_written() {
+    check(
+      "FindMinimum[x, f[x]]",
+      "FindMinimum[x, f[x]]",
+      &[
+        "FindMinimum::nrnum: The function value x is not a real number at {f[x]} = {1.}.",
+        "FindMinimum::nrnum: The function value x is not a real number at {f[x]} = {1.}.",
+        "FindMinimum::nrnum: The function value x is not a real number at {f[x]} = {1.}.",
+        "General::stop: Further output of FindMinimum::nrnum will be suppressed during this calculation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn inverse_cwt_checks_first_argument_as_written() {
+    check(
+      "InverseContinuousWaveletTransform[a -> 1, 2]",
+      "InverseContinuousWaveletTransform[a -> 1, 2]",
+      &[
+        "InverseContinuousWaveletTransform::cwd: The first argument a -> 1 to InverseContinuousWaveletTransform should be a ContinuousWaveletData object.",
+      ],
+    );
+  }
+
+  #[test]
+  fn root_number_must_be_integer() {
+    check(
+      "Root[#^2 - 2 &, x]",
+      "Root[#1^2 - 2 & , x]",
+      &["Root::rnum: x is not a valid root number."],
+    );
+    check(
+      "Root[#^2 - 2 &, 1.5]",
+      "Root[#1^2 - 2 & , 1.5]",
+      &["Root::rnum: 1.5 is not a valid root number."],
+    );
+    check(
+      "Root[Real, x]",
+      "Root[Real, x]",
+      &["Root::rnum: x is not a valid root number."],
+    );
+    check(
+      "TautologyQ[Root[Real, x]]",
+      "False",
+      &["Root::rnum: x is not a valid root number."],
+    );
+  }
+
+  #[test]
+  fn unit_convert_of_pure_number() {
+    check("UnitConvert[2, Pi]", "2", &[]);
+    check("UnitConvert[2, 3]", "2", &[]);
+    check("UnitConvert[2, \"Percent\"]", "200 Percent", &[]);
+    check("UnitConvert[2, \"DimensionlessUnit\"]", "2", &[]);
+    check("UnitConvert[2, \"Meters\"]", "$Failed", &[]);
+  }
+
+  #[test]
+  fn delaunay_mesh_counts_before_options() {
+    check(
+      "DelaunayMesh[{{0, 0}, {1, 0}, {0, 1}}, 2]",
+      "DelaunayMesh[{{0, 0}, {1, 0}, {0, 1}}, 2]",
+      &[
+        "DelaunayMesh::argx: DelaunayMesh called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn to_file_name_message_lays_out_call() {
+    check(
+      "ToFileName[1/2, 2, 3]",
+      "ToFileName[1/2, 2, 3]",
+      &[
+        "                             1\nToFileName::argt: ToFileName[-, 2, 3] called with 3 arguments; 1 or 2 arguments are expected.\n                             2",
+      ],
+    );
+  }
+
+  #[test]
+  fn letter_number_threads_over_alphabets() {
+    check(
+      "LetterNumber[\"a\", {0, 0}]",
+      "{LetterNumber[a, 0], LetterNumber[a, 0]}",
+      &[
+        "LetterNumber::nalph: The alphabet 0 is not known or not available.",
+        "LetterNumber::nalph: The alphabet 0 is not known or not available.",
+      ],
+    );
+    check(
+      "LetterNumber[x, {0, 0}]",
+      "{LetterNumber[x, 0], LetterNumber[x, 0]}",
+      &[
+        "LetterNumber::nas: The argument x is not a string.",
+        "LetterNumber::nas: The argument x is not a string.",
+      ],
+    );
+  }
+
+  #[test]
+  fn vectors_checks_dimension_and_domain() {
+    check(
+      "Vectors[2.5, -5/3]",
+      "Vectors[2.5, -5/3]",
+      &["Vectors::nodim: Invalid dimension specification 2.5."],
+    );
+    check(
+      "Vectors[2, x]",
+      "Vectors[2, x]",
+      &["Vectors::nodom: Invalid domain specification x."],
+    );
+  }
+
+  #[test]
+  fn example_data_reports_non_string_collection() {
+    check(
+      "ExampleData[foo, bar]",
+      "ExampleData[foo, bar]",
+      &[
+        "ExampleData::notcoll: foo is not a known collection for ExampleData. Use ExampleData[] for a list of collections.",
+      ],
+    );
+    check(
+      "ExampleData[f[x], 1]",
+      "ExampleData[f[x], 1]",
+      &[
+        "ExampleData::notcoll: f[x] is not a known collection for ExampleData. Use ExampleData[] for a list of collections.",
+      ],
+    );
+  }
+
+  #[test]
+  fn formula_lookup_reports_non_string_entity() {
+    check(
+      "FormulaLookup[{x, y}, 1]",
+      "FormulaLookup[{x, y}, 1]",
+      &[
+        "FormulaLookup::notent: {x, y} is not a known entity, class or tag for FormulaLookup. Use FormulaLookup[] for a list of entities.",
+      ],
+    );
+  }
+
+  #[test]
+  fn graphics_reports_option_messages_once() {
+    check(
+      "Graphics[x, ColorRules[BipartiteGraphQ[1, 2]]]",
+      "-Graphics-",
+      &[
+        "BipartiteGraphQ::argx: BipartiteGraphQ called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn timeline_plot_reports_messages_once() {
+    check(
+      "TimelinePlot[FrobeniusNumber[1, 2]]",
+      "-Graphics-",
+      &[
+        "FrobeniusNumber::argx: FrobeniusNumber called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn numerical_optimizers_read_ranges_and_unused_variables() {
+    check("NMinimize[(x - 1/2)^2, {x, 0, 1}]", "{0., {x -> 0.5}}", &[]);
+    check("NMinValue[(x - 1/2)^2, {x, 0, 1}]", "0.", &[]);
+    check(
+      "NMinimize[x^2, {x, y, z}]",
+      "{0., {x -> 0., y -> 0., z -> 0.}}",
+      &[],
+    );
+    check("NMinimize[x^2, {x, y}]", "{0., {x -> 0., y -> 0.}}", &[]);
+    check(
+      "NMinimize[(x - 1)^2, {x, y}]",
+      "{0., {x -> 1., y -> 0.}}",
+      &[],
+    );
+    check("NMaximize[-x^2, {x, y}]", "{0., {x -> 0., y -> 0.}}", &[]);
+    check(
+      "NMinimize[x^2 + 1, {x, y, z, w}]",
+      "{1., {x -> 0., y -> 0., z -> 0., w -> 0.}}",
+      &[],
+    );
+    check(
+      "NMinValue[x, {{1, 0, 1}}]",
+      "NMinValue[x, {{1, 0, 1}}]",
+      &["NMinValue::ivar: 1 is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn take_list_checks_specifications() {
+    check(
+      "TakeList[a, {x, 0, 1}, b, c]",
+      "TakeList[a, {x, 0, 1}, b, c]",
+      &[
+        "TakeList::normal: Nonatomic expression expected at position 1 in TakeList[a, {x, 0, 1}, b, c].",
+      ],
+    );
+    check(
+      "TakeList[{1, 2}, {1}, b]",
+      "TakeList[{1, 2}, {1}, b]",
+      &["TakeList::splist: b is not a list of sequence specifications."],
+    );
+    check(
+      "TakeList[{1, 2}, b]",
+      "TakeList[{1, 2}, b]",
+      &["TakeList::splist: b is not a list of sequence specifications."],
+    );
+    check(
+      "TakeList[{1, 2}, 1]",
+      "TakeList[{1, 2}, 1]",
+      &["TakeList::splist: 1 is not a list of sequence specifications."],
+    );
+  }
+
+  #[test]
+  fn region_set_operations_check_operands() {
+    check(
+      "RegionIntersection[#]",
+      "RegionIntersection[#1]",
+      &["RegionIntersection::reg: #1 is not a correctly specified region."],
+    );
+    check(
+      "RegionIntersection[{}]",
+      "RegionIntersection[]",
+      &[
+        "RegionIntersection::argm: RegionIntersection called with 0 arguments; 1 or more arguments are expected.",
+      ],
+    );
+    check(
+      "RegionUnion[#]",
+      "RegionUnion[#1]",
+      &["RegionUnion::reg: #1 is not a correctly specified region."],
+    );
+    check(
+      "RegionDifference[#, x]",
+      "RegionDifference[#1, x]",
+      &["RegionDifference::reg: #1 is not a correctly specified region."],
+    );
+    check("RegionUnion[{x, y}]", "RegionUnion[x, y]", &[]);
+    check(
+      "RegionUnion[{{1, 2}, {3, 4}}]",
+      "RegionUnion[{1, 2}, {3, 4}]",
+      &["RegionUnion::reg: {1, 2} is not a correctly specified region."],
+    );
+    check("RegionIntersection[{Disk[], Disk[]}]", "Disk[{0, 0}]", &[]);
+  }
+
+  #[test]
+  fn polar_curve_checks_variable() {
+    check(
+      "PolarCurve[{{}}, 0.5]",
+      "PolarCurve[{{}}, 0.5]",
+      &["PolarCurve::ivar: 0.5 is not a valid variable."],
+    );
+    check(
+      "PolarCurve[r, 2]",
+      "PolarCurve[r, 2]",
+      &["PolarCurve::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "PolarCurve[r, 2.5]",
+      "PolarCurve[r, 2.5]",
+      &["PolarCurve::ivar: 2.5 is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn shell_regions_take_single_radius() {
+    check(
+      "SphericalShell[{0, 0}, r]",
+      "SphericalShell[{0, 0}, {r/2, r}]",
+      &[],
+    );
+    check(
+      "SphericalShell[{0, 0}, 2]",
+      "SphericalShell[{0, 0}, {1, 2}]",
+      &[],
+    );
+    check(
+      "SphericalShell[{0, 0, 0}, x]",
+      "SphericalShell[{0, 0, 0}, {x/2, x}]",
+      &[],
+    );
+    check("Annulus[{0, 0}, 2]", "Annulus[{0, 0}, {1, 2}]", &[]);
+    check("Annulus[{0, 0}, r]", "Annulus[{0, 0}, {r/2, r}]", &[]);
+    check("Torus[{0, 0, 0}, 2]", "Torus[{0, 0, 0}, {1, 2}]", &[]);
+  }
+
+  #[test]
+  fn probability_checks_random_variables_first() {
+    check(
+      "Probability[]",
+      "Probability[]",
+      &[
+        "Probability::argm: Probability called with 0 arguments; 2 or more arguments are expected.",
+        "Probability::input: Invalid input.",
+      ],
+    );
+    check(
+      "Probability[x]",
+      "Probability[x]",
+      &[
+        "Probability::argmu: Probability called with 1 argument; 2 or more arguments are expected.",
+        "Probability::input: Invalid input.",
+      ],
+    );
+    check(
+      "Probability[Hold[x], 1, -5/3]",
+      "Probability[Hold[x], 1, -5/3]",
+      &["Probability::input: Invalid input."],
+    );
+  }
+
+  #[test]
+  fn convex_hull_mesh_checks_points_before_count() {
+    check(
+      "ConvexHullMesh[-2.5, 1, 2]",
+      "ConvexHullMesh[-2.5, 1, 2]",
+      &["ConvexHullMesh::pts: -2.5 should be a nonempty list of points."],
+    );
+  }
+
+  #[test]
+  fn tensor_wedge_of_one_or_no_factor() {
+    check("TensorWedge[x]", "TensorWedge[x]", &[]);
+    check("TensorWedge[f[x]]", "TensorWedge[f[x]]", &[]);
+    check("TensorWedge[]", "1", &[]);
+  }
+
+  #[test]
+  fn exact_optimizers_reject_ranges() {
+    check(
+      "Minimize[x^2, {{x, 0, 1}}]",
+      "Minimize[x^2, {{x, 0, 1}}]",
+      &["Minimize::ivar: {x, 0, 1} is not a valid variable."],
+    );
+    check(
+      "MinValue[x^2, {{x, 0, 1}}]",
+      "MinValue[x^2, {{x, 0, 1}}]",
+      &["MinValue::ivar: {x, 0, 1} is not a valid variable."],
+    );
+    check(
+      "ArgMin[x^2, {{x, 0, 1}}]",
+      "ArgMin[x^2, {{x, 0, 1}}]",
+      &["ArgMin::ivar: {x, 0, 1} is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn region_distance_rejects_empty_list() {
+    check(
+      "SignedRegionDistance[{}, x > 0]",
+      "SignedRegionDistance[{}, x > 0]",
+      &["SignedRegionDistance::reg: {} is not a correctly specified region."],
+    );
+    check(
+      "SignedRegionDistance[{}]",
+      "SignedRegionDistance[{}]",
+      &["SignedRegionDistance::reg: {} is not a correctly specified region."],
+    );
+    check(
+      "RegionDistance[{}, 1]",
+      "RegionDistance[{}, 1]",
+      &["RegionDistance::reg: {} is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn up_set_on_list_names_protected_tag() {
+    check(
+      "UpSet[{a -> 1, b -> 2}, 3]",
+      "3",
+      &["UpSet::write: Tag Rule in {a -> 1, b -> 2} is Protected."],
+    );
+  }
+
+  #[test]
+  fn delaunay_mesh_checks_points_before_count() {
+    check(
+      "DelaunayMesh[x + y, {{0, 0}}]",
+      "DelaunayMesh[x + y, {{0, 0}}]",
+      &["DelaunayMesh::pts: x + y should be a nonempty list of points."],
+    );
+  }
+
+  #[test]
+  fn messages_abbreviate_trees() {
+    check(
+      "ToFileName[Tree[1, {}], 2, 3]",
+      "ToFileName[Tree[1, {}], 2, 3]",
+      &[
+        "ToFileName::argt: ToFileName[-Tree-, 2, 3] called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "TreeDepth[Tree[1, {}], 2, 3]",
+      "TreeDepth[Tree[1, {}], 2, 3]",
+      &[
+        "TreeDepth::argt: TreeDepth called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn clustering_components_two_arguments_need_list() {
+    check(
+      "ClusteringComponents[x, 2]",
+      "ClusteringComponents[x, 2]",
+      &["ClusteringComponents::nosup: This type of data is not supported."],
+    );
+  }
+
+  #[test]
+  fn fit_checks_coordinate_count() {
+    check(
+      "Fit[{{}}, {1, x}, x]",
+      "Fit[{{}}, {1, x}, x]",
+      &[
+        "Fit::fitc: The number of coordinates (-1) is not equal to the number of variables (1).",
+      ],
+    );
+    check(
+      "Fit[{{1, 2, 3}, {2, 3, 4}}, {1, x}, x]",
+      "Fit[{{1, 2, 3}, {2, 3, 4}}, {1, x}, x]",
+      &[
+        "Fit::fitc: The number of coordinates (2) is not equal to the number of variables (1).",
+      ],
+    );
+  }
 }

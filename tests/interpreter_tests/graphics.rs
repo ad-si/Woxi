@@ -61678,9 +61678,13 @@ mod timeline_plot {
   }
 
   #[test]
-  fn empty_returns_unevaluated() {
-    // No interpretable dates: Wolfram leaves the expression unevaluated.
-    assert_eq!(interpret("TimelinePlot[{}]").unwrap(), "TimelinePlot[{}]");
+  fn without_dates_is_empty_timeline() {
+    for data in ["{}", "x", "f[1]", "{x, y}", "FrobeniusNumber[1, 2]"] {
+      assert_eq!(
+        interpret(&format!("TimelinePlot[{data}]")).unwrap(),
+        "-Graphics-"
+      );
+    }
   }
 }
 

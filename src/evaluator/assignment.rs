@@ -7156,6 +7156,8 @@ fn normalize_lhs_for_upset(lhs: &Expr) -> Expr {
       };
       call(head, vec![(**left).clone(), right_expr])
     }
+    // A list is a `List[…]` call, whose elements give the tags.
+    Expr::List(items) => call("List", items.to_vec()),
     _ => lhs.clone(),
   }
 }
@@ -7196,7 +7198,9 @@ fn upvalue_tags(lhs_args: &[Expr]) -> Vec<String> {
         | Expr::Real(_)
         | Expr::BigFloat(..)
         | Expr::String(_)
-        | Expr::List(_)) => {
+        | Expr::List(_)
+        | Expr::Rule { .. }
+        | Expr::RuleDelayed { .. }) => {
           Some(crate::evaluator::pattern_matching::get_expr_head(atom))
         }
         _ => None,

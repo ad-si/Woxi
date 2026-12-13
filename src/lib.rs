@@ -7445,9 +7445,12 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
       // Inside a layout an automatically sized picture takes the layout's
       // reduced `ImageSize`; what it holds is drawn at its own size.
       let sized = functions::container_layout::symbolic_graphics_args(args);
+      // (Evaluated already: its messages are not repeated.)
       if let Ok(rendered) =
         functions::container_layout::with_image_size_multiplier(1.0, || {
-          functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+          quietly(|| {
+            functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+          })
         })
       {
         rendered
@@ -7461,7 +7464,9 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
       let sized = functions::container_layout::symbolic_graphics_args(args);
       if let Ok(rendered) =
         functions::container_layout::with_image_size_multiplier(1.0, || {
-          functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+          quietly(|| {
+            functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+          })
         })
       {
         rendered

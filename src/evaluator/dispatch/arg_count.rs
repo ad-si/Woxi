@@ -2537,6 +2537,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "Cells",
+  "DelaunayMesh",
   "SunPosition",
   "NotebookClose",
   "PlanarGraph",
@@ -2689,6 +2690,8 @@ fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
 
 /// Transforms that map over a list first argument before checking their
 /// argument count.
+const KIND_BEFORE_COUNT: &[&str] = &["ConvexHullMesh", "DelaunayMesh"];
+
 const MAP_FIRST_LIST_BEFORE_COUNT: &[&str] = &[
   "ExponentialGeneratingFunction",
   "FourierTransform",
@@ -2810,6 +2813,13 @@ pub fn check_arg_count(
     );
     return Some(Ok(unevaluated(name, args)));
   }
+  // A few functions check the kind of their first argument before
+  // counting their arguments.
+  if KIND_BEFORE_COUNT.contains(&name)
+    && let Some(result) = check_argument_kind(name, args)
+  {
+    return Some(result);
+  }
   // A few transforms map over a list of expressions before counting their
   // arguments, so each element is reported (FourierTransform first reports
   // the whole call too).
@@ -2841,7 +2851,10 @@ pub fn check_arg_count(
     crate::emit_message(&message);
     return Some(Ok(unevaluated(name, args)));
   }
-  if SILENT_ARG_COUNT.contains(&name) {
+  // JoinAcross waits silently with two arguments only.
+  if SILENT_ARG_COUNT.contains(&name)
+    && !(name == "JoinAcross" && args.len() != 2)
+  {
     crate::push_quiet();
     let result = check_arg_count_with_message(name, args);
     crate::pop_quiet();
@@ -3168,18 +3181,20 @@ pub(crate) fn check_arg_count_with_message(
     } else {
       name
     };
-    // ToFileName names the whole call.
-    let who = if name == "ToFileName" {
-      crate::syntax::format_expr(
+    // ToFileName names the whole call, laid out with the text.
+    if name == "ToFileName" {
+      crate::syntax::format_message_with_expr(
+        &format!("{symbol}::{tag}: "),
         &unevaluated(name, args),
-        crate::syntax::ExprForm::Output,
+        &format!(
+          " called with {n} {arg_word}; {min} or {max} arguments are expected."
+        ),
       )
     } else {
-      name.to_string()
-    };
-    format!(
-      "{symbol}::{tag}: {who} called with {n} {arg_word}; {min} or {max} arguments are expected."
-    )
+      format!(
+        "{symbol}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
+      )
+    }
   } else {
     let (tag, arg_word) = if PLURAL_ONE.contains(&name) {
       ("argb", "arguments")
@@ -3194,6 +3209,10 @@ pub(crate) fn check_arg_count_with_message(
   };
 
   crate::emit_message(&msg);
+  // Probability finds no random variables in too few arguments.
+  if name == "Probability" && args.len() < 2 {
+    crate::emit_message("Probability::input: Invalid input.");
+  }
 
   // GraphEmbedding, ParallelCases and NetGraph fail outright.
   if matches!(name, "GraphEmbedding" | "ParallelCases" | "NetGraph") {
@@ -4001,7 +4020,89 @@ pub fn check_argument_kind(
           || !crate::functions::image_ast::is_numeric_array(a)))
       .then(|| a.clone())
     }
-    // A permutation list is a list (or a symbol standing for one).
+    // A dimension is a count, and a domain one of the number domains.
+    "Vectors" if !args.is_empty() => {
+      if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+        || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+      {
+        return {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Vectors::nodim: Invalid dimension specification ",
+            &args[0],
+            ".",
+          ));
+          Some(Ok(call()))
+        };
+      }
+      match args.get(1) {
+        Some(Expr::Identifier(d))
+          if !matches!(
+            d.as_str(),
+            "Reals"
+              | "Complexes"
+              | "Integers"
+              | "Rationals"
+              | "Algebraics"
+              | "Primes"
+              | "Booleans"
+              | "PositiveReals"
+              | "NonNegativeReals"
+              | "NegativeReals"
+              | "NonPositiveReals"
+              | "PositiveIntegers"
+              | "NonNegativeIntegers"
+              | "NegativeIntegers"
+              | "NonPositiveIntegers"
+              | "PositiveRationals"
+              | "NonNegativeRationals"
+              | "NegativeRationals"
+              | "NonPositiveRationals"
+          ) =>
+        {
+          return {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Vectors::nodom: Invalid domain specification ",
+              &args[1],
+              ".",
+            ));
+            Some(Ok(call()))
+          };
+        }
+        _ => None,
+      }
+    }
+    // The angle variable of a polar curve is no number.
+    "PolarCurve"
+      if args.len() == 2
+        && crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+    {
+      return {
+        crate::functions::calculus_ast::emit_invalid_variable(name, &args[1]);
+        Some(Ok(call()))
+      };
+    }
+    // A formula is looked up by its name.
+    "FormulaLookup" if !args.is_empty() && !is_string(&args[0]) => {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FormulaLookup::notent: ",
+          &args[0],
+          " is not a known entity, class or tag for FormulaLookup. Use \
+           FormulaLookup[] for a list of entities.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Clustering needs data in a list, whatever else is given.
+    "ClusteringComponents" if !args.is_empty() && !is_list(&args[0]) => {
+      return {
+        crate::emit_message(
+          "ClusteringComponents::nosup: This type of data is not supported.",
+        );
+        Some(Ok(call()))
+      };
+    }
+    // A permutation list is a list.
     "PermutationList" if !args.is_empty() => {
       if matches!(&args[0], Expr::List(_))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Cycles")
@@ -4239,7 +4340,7 @@ pub fn check_argument_kind(
       ))
       .then(|| a.clone())
     }
-    "DelaunayMesh" if !args.is_empty() => {
+    "ConvexHullMesh" | "DelaunayMesh" if !args.is_empty() => {
       let a = &args[0];
       (!matches!(a, Expr::List(items) if !items.is_empty() && items.iter().all(is_list)))
         .then(|| a.clone())
@@ -4941,7 +5042,7 @@ pub fn check_argument_kind(
         | Expr::BigFloat(..)
     )
     .then(|| args[0].clone()),
-    "TakeList" if args.len() == 1 || args.len() == 2 => (!matches!(
+    "TakeList" if !args.is_empty() => (!matches!(
       &args[0],
       Expr::List(_) | Expr::FunctionCall { .. } | Expr::Association(_)
     ))
@@ -5054,13 +5155,18 @@ pub fn check_argument_kind(
         .then(|| args[0].clone())
     }
     // An arity is a count or a list of counts.
-    "Curry" if args.len() == 2 => (!matches!(
-      &args[1],
-      Expr::Integer(_) | Expr::List(_)
-    ))
+    // An arity is a count or a list of positions.
+    "Curry" if args.len() == 2 => (!matches!(&args[1], Expr::Integer(_))
+      && !matches!(&args[1], Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::Integer(n) if *n > 0))))
     .then(|| args[1].clone()),
     // A root number is a single count.
-    "Root" if args.len() == 2 && is_list(&args[1]) => Some(args[1].clone()),
+    "Root"
+      if args.len() == 2
+        && !matches!(&args[1], Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      Some(args[1].clone())
+    }
     // The filter is a pair of coefficient vectors or a transfer function.
     "RecurrenceFilter" if !args.is_empty() => (!is_list(&args[0])
       && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "TransferFunctionModel"))
@@ -5502,8 +5608,8 @@ pub fn check_argument_kind(
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],
-    "DelaunayMesh" => vec![
-      MessagePiece::Text("DelaunayMesh::pts: ".to_string()),
+    "ConvexHullMesh" | "DelaunayMesh" => vec![
+      MessagePiece::Text(format!("{name}::pts: ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" should be a nonempty list of points.".to_string()),
     ],

@@ -1835,6 +1835,12 @@ pub fn dispatch_complex_and_special(
     | "RegionUnion"
     | "RegionDifference"
     | "RegionSymmetricDifference" => {
+      // A union or intersection of a list of regions is that of the regions.
+      if matches!(name, "RegionIntersection" | "RegionUnion")
+        && let [Expr::List(regions)] = args
+      {
+        return Some(compute_region_set_op(name, regions));
+      }
       return Some(compute_region_set_op(name, args));
     }
     "RegionProduct" => {
@@ -12121,7 +12127,10 @@ fn disjoint_shapes_intersect(a: &DisjointShape, b: &DisjointShape) -> bool {
 /// held expression or a call of an undefined function. (A symbol may stand
 /// for one.)
 fn surely_no_region(e: &Expr) -> bool {
-  matches!(e, Expr::FunctionCall { name, .. }
+  // (A list of numbers is a point, no region.)
+  matches!(e, Expr::List(items) if !items.is_empty()
+    && items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+    || matches!(e, Expr::FunctionCall { name, .. }
     if !crate::evaluator::functions::is_builtin_symbol(name))
     || matches!(
       e,
@@ -12130,6 +12139,8 @@ fn surely_no_region(e: &Expr) -> bool {
         | Expr::Real(_)
         | Expr::BigFloat(_, _)
         | Expr::String(_)
+        | Expr::Slot(_)
+        | Expr::SlotSequence(_)
     )
     || matches!(e, Expr::Identifier(s)
     if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))

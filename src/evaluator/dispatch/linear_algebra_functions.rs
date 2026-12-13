@@ -2132,7 +2132,7 @@ pub fn dispatch_linear_algebra_functions(
     // CoordinatesToCartesian, CoordinatesFromCartesian — are deliberately
     // left unevaluated to match wolframscript's `-code` behavior, which
     // does not load that legacy package.
-    "TensorWedge" if !args.is_empty() => {
+    "TensorWedge" => {
       return Some(crate::functions::linear_algebra_ast::tensor_wedge_ast(
         args,
       ));

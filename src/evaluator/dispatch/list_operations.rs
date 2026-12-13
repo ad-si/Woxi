@@ -2341,6 +2341,19 @@ pub fn dispatch_list_operations(
     // TakeList[list, seqs1, seqs2, ...] — split at level 1 by seqs1, then
     // split every group at level 2 by seqs2, ...: result[[i, j, …]] is the
     // block of the rows in chunk i restricted to the columns of chunk j, ….
+    // The specifications of each level are a list.
+    "TakeList"
+      if let Some(bad) = args.get(1..).and_then(|specs| {
+        specs.iter().find(|a| !matches!(a, Expr::List(_)))
+      }) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "TakeList::splist: ",
+        bad,
+        " is not a list of sequence specifications.",
+      ));
+      return Some(Ok(unevaluated("TakeList", args)));
+    }
     "TakeList" if args.len() > 2 => {
       let outer = match evaluate_function_call_ast(
         "TakeList",
@@ -10665,7 +10678,8 @@ fn array_flatten_ast(arg: &Expr, call_args: &[Expr]) -> Expr {
     let mut parsed_blocks: Vec<Vec<Vec<Expr>>> = Vec::new();
     for (j, block) in row.iter().enumerate() {
       let matrix = match block {
-        Expr::List(rows) => {
+        // (A vector is no block: it fills its place as a scalar does.)
+        Expr::List(rows) if block_dims(block).is_some() => {
           let mut m: Vec<Vec<Expr>> = Vec::new();
           for r in rows {
             match r {
