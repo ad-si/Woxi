@@ -343,6 +343,24 @@ pub fn continuous_wavelet_transform_ast(
     ));
     return Ok(unevaluated(fname, args));
   }
+  // The wavelet is checked before the data: a symbol may still become
+  // one, anything else that is no wavelet is reported.
+  match positional.get(1) {
+    Some(Expr::Identifier(a)) if a != "Automatic" => {
+      return Ok(unevaluated(fname, args));
+    }
+    Some(w @ Expr::FunctionCall { .. })
+      if parse_continuous_wavelet(w).is_none() =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::bbdwave: The specification "),
+        w,
+        " is not a valid wavelet specification recognized by the system.",
+      ));
+      return Ok(unevaluated(fname, args));
+    }
+    _ => {}
+  }
   // Data: 1D numeric list.
   let data: Vec<f64> = if let Expr::List(items) = positional[0] {
     let vals: Option<Vec<f64>> = items.iter().map(num).collect();
