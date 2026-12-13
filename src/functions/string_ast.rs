@@ -11461,6 +11461,25 @@ fn graphics_box_to_input(e: &Expr) -> Option<String> {
   }
 }
 
+/// Joins the input text of a `RowBox`'s elements. Each element is a token
+/// of its own, so two that would run together into one name (`"#"` next to
+/// `SuperscriptBox[…]`, `"x"` next to `"2"`) are kept apart by a space:
+/// the juxtaposition is a product, not the slot `#Power` or the symbol `x2`.
+fn join_row_box_tokens(parts: &[String]) -> String {
+  let word_end = |c: char| c.is_alphanumeric() || matches!(c, '$' | '#' | '`');
+  let word_start = |c: char| c.is_alphanumeric() || matches!(c, '$' | '`');
+  let mut out = String::new();
+  for part in parts {
+    if out.chars().next_back().is_some_and(word_end)
+      && part.chars().next().is_some_and(word_start)
+    {
+      out.push(' ');
+    }
+    out.push_str(part);
+  }
+  out
+}
+
 pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
   // A picture typed into an input line (`x = <picture>` stores it as
   // `RowBox[{"x", "=", Graphics3DBox[…]}]`) reads as the graphics it shows.
@@ -11487,11 +11506,11 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
       let [Expr::List(items)] = args.as_slice() else {
         return None;
       };
-      return items
+      let parts = items
         .iter()
         .map(boxes_to_input)
-        .collect::<Option<Vec<_>>>()
-        .map(|p| p.concat());
+        .collect::<Option<Vec<_>>>()?;
+      return Some(join_row_box_tokens(&parts));
     }
     // Styling inside a row (a bold word, a comment set in a plain font)
     // reads as the boxes it styles; the style options are no input.

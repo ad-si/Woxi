@@ -7219,6 +7219,29 @@ mod scoping_capture_avoidance {
       "{a[1], a, {a, 1}, a}"
     );
   }
+
+  // Regression: a symbol inside a pure function applied within the value
+  // (`(q[t] &)[#] &`) went unseen, so the local `t` captured it.
+  #[test]
+  fn locals_do_not_capture_symbols_of_applied_functions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "h[x_] := Module[{t}, Hold[x, t]]; \
+         First[h[(q[t] &)[#] &]] === Hold[(q[t] &)[#] &][[1]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "p[{f_, r_}] := Module[{t}, Table[f[t], {t, r}]]; \
+         p[{((t = 2 #; t) &)[#] &, 2}]; t"
+      )
+      .unwrap(),
+      "4"
+    );
+  }
 }
 
 mod upvalue_argument_patterns {
