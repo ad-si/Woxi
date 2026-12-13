@@ -20059,6 +20059,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut svg_width = DEFAULT_SIZE;
   let mut svg_height = DEFAULT_SIZE;
   let mut explicit_height = false;
+  // Whether `ImageSize` gives the picture's size at all (a bare width
+  // counts), rather than leaving it at the default.
+  let mut explicit_size = false;
   let mut full_width = false;
   let mut show_box = true;
   // `Boxed -> {Left, Bottom, Back}`: only the edges of these faces of the
@@ -20160,6 +20163,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             svg_width = w;
             svg_height = h;
             full_width = fw;
+            explicit_size = true;
             // Only `{w, h}` pins the height; a bare width leaves it to
             // follow the projected box.
             explicit_height = fw
@@ -21701,7 +21705,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // An invisible box of compact shape (no side much longer than another)
   // around an automatic range is sphere-framed in a picture of fixed width
-  // and height, even with the default camera: Wolfram's snapshots of the
+  // and height, even with the default camera, and inside a `Manipulate`
+  // frame also in a picture given only a width: a Demonstration's unboxed,
+  // half-transparent dodecahedron at `ImageSize -> 200` (a cell of a `Row`
+  // in its `Manipulate`) is drawn 188 × 191 px in all three snapshots, as
+  // the contents sphere gives, where the fit to its box outline gives
+  // 131 × 133. Outside a frame such a picture keeps the box fit, and so
+  // does one left at the default size. Wolfram's snapshots of the
   // five Platonic solids, each an unboxed `Graphics3D` at
   // `ImageSize -> {80, 80}`, draw a unit cube 0.82 × 0.89 of the frame
   // and a tetrahedron 0.61 × 0.53, off center, as the sphere around the
@@ -21725,7 +21735,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && (!spherical_region_off
       && !show_box
       && !show_axes
-      && explicit_height
+      && (explicit_height || (explicit_size && manipulate_frame))
       && !full_width
       && !aspect_full
       && aspect_ratio.is_none()
