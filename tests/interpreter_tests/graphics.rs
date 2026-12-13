@@ -381,6 +381,70 @@ pub(crate) fn without_italics(svg: &str) -> String {
   out
 }
 
+/// The corners of each filled `<polygon>` in an SVG.
+fn svg_polygons(svg: &str) -> Vec<Vec<(f64, f64)>> {
+  svg
+    .split("<polygon points=\"")
+    .skip(1)
+    .map(|chunk| {
+      chunk
+        .split('"')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The area the filled `<polygon>`s of an SVG cover together, sampled on a
+/// grid of quarter pixels (pieces that overlap, as the halves of a face
+/// do across their internal cut, count once), and their bounding box
+/// `(min_x, min_y, max_x, max_y)`.
+fn svg_polygon_coverage(svg: &str) -> (f64, (f64, f64, f64, f64)) {
+  let polygons = svg_polygons(svg);
+  let mut bbox = (
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+  );
+  for &(x, y) in polygons.iter().flatten() {
+    bbox = (bbox.0.min(x), bbox.1.min(y), bbox.2.max(x), bbox.3.max(y));
+  }
+  let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+    let mut odd = false;
+    for i in 0..poly.len() {
+      let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+      if (a.1 > y) != (b.1 > y)
+        && x < a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)
+      {
+        odd = !odd;
+      }
+    }
+    odd
+  };
+  const STEP: f64 = 0.5;
+  let mut covered = 0usize;
+  // Offsets keep the samples off the rounded corner coordinates.
+  let mut y = bbox.1.floor() + 0.137;
+  while y < bbox.3 {
+    let mut x = bbox.0.floor() + 0.291;
+    while x < bbox.2 {
+      if polygons.iter().any(|p| inside(p, (x, y))) {
+        covered += 1;
+      }
+      x += STEP;
+    }
+    y += STEP;
+  }
+  (covered as f64 * STEP * STEP, bbox)
+}
+
 fn strip_font_style(svg: &str) -> String {
   const OPEN: &str = "\n<defs><style type=\"text/css\">";
   const CLOSE: &str = "</style></defs>";
@@ -1926,33 +1990,6 @@ mod graphics {
       assert_eq!(listed, single);
     }
 
-    /// Total area of the filled `<polygon>`s in an SVG, and the largest x
-    /// coordinate any of them reaches.
-    fn svg_polygon_area_and_max_x(svg: &str) -> (f64, f64) {
-      let mut total = 0.0;
-      let mut max_x = f64::NEG_INFINITY;
-      for chunk in svg.split("<polygon points=\"").skip(1) {
-        let pts: Vec<(f64, f64)> = chunk
-          .split('"')
-          .next()
-          .unwrap()
-          .split_whitespace()
-          .map(|p| {
-            let (x, y) = p.split_once(',').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-          })
-          .collect();
-        let mut acc = 0.0;
-        for i in 0..pts.len() {
-          let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-          acc += a.0 * b.1 - b.0 * a.1;
-          max_x = max_x.max(a.0);
-        }
-        total += acc.abs() / 2.0;
-      }
-      (total, max_x)
-    }
-
     /// A 3D `Polygon[outer -> hole]` whose hole reaches past the outline
     /// is filled by the even-odd rule, as in `Graphics`: the part of the
     /// hole inside the outline is cut out, and the part sticking out of it
@@ -1963,8 +2000,6 @@ mod graphics {
       let opts = "Boxed -> False, Lighting -> {{\"Ambient\", White}}, \
                   ViewPoint -> {0, 0, 10}, \
                   PlotRange -> {{-2, 2}, {-2, 2}, {-1, 1}}";
-      // Without edges no fan triangle widens across its cut, so the
-      // areas add up exactly.
       let crossing = export_svg(&format!(
         "Graphics3D[{{EdgeForm[], Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, \
          {{-1, 1, 0}}}} -> {{{{0.5, -0.25, 0}}, {{1.5, -0.25, 0}}, \
@@ -1974,8 +2009,9 @@ mod graphics {
         "Graphics3D[{{EdgeForm[], Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, \
          {{-1, 1, 0}}}}]}}, {opts}]"
       ));
-      let (crossing_area, crossing_x) = svg_polygon_area_and_max_x(&crossing);
-      let (solid_area, solid_x) = svg_polygon_area_and_max_x(&solid);
+      let (crossing_area, (.., crossing_x, _)) =
+        svg_polygon_coverage(&crossing);
+      let (solid_area, (.., solid_x, _)) = svg_polygon_coverage(&solid);
       assert!(
         (crossing_area - solid_area).abs() < 0.01 * solid_area,
         "{crossing_area} vs {solid_area}\n{crossing}"
@@ -16570,27 +16606,18 @@ mod plot3d {
     }
 
     /// A plane cuts a quadrilateral out of the box. Comparing the whole
-    /// SVG would compare the triangle fan's starting corner too, so this
-    /// checks the drawn corners as a set. Without edges the fan halves do
-    /// not widen across their cut, so only true corners are drawn.
+    /// SVG would compare the triangle fan's starting corner too (and the
+    /// bands its halves reach across their cut with), so this checks the
+    /// area the face covers and where it reaches.
     #[test]
     fn unbounded_planes_fill_their_cross_section_of_the_box() {
-      let corners = |code: &str| -> Vec<String> {
+      let coverage = |code: &str| {
         let svg = export_svg(&format!(
           "Graphics3D[{{EdgeForm[], {code}}}, PlotRange -> 10]"
         ));
-        let mut pts: Vec<String> = svg
-          .split("<polygon points=\"")
-          .skip(1)
-          .filter_map(|t| t.split_once('"'))
-          .flat_map(|(pts, _)| {
-            pts.split(' ').map(str::to_string).collect::<Vec<_>>()
-          })
-          .collect();
-        pts.sort();
-        pts.dedup();
-        assert!(!pts.is_empty(), "{code} drew nothing");
-        pts
+        let (area, bbox) = svg_polygon_coverage(&svg);
+        assert!(area > 0.0, "{code} drew nothing");
+        (area, bbox)
       };
       for (unbounded, finite) in [
         (
@@ -16612,11 +16639,14 @@ mod plot3d {
           "Polygon[{{-10, 0, 0}, {10, 0, 0}, {10, -10, 0}, {-10, -10, 0}}]",
         ),
       ] {
-        assert_eq!(
-          corners(unbounded),
-          corners(finite),
-          "{unbounded} should cover the same area as {finite}"
+        let (area, bbox) = coverage(unbounded);
+        let (finite_area, finite_bbox) = coverage(finite);
+        assert!(
+          (area - finite_area).abs() < 0.005 * finite_area,
+          "{unbounded} should cover the same area as {finite}: \
+           {area} vs {finite_area}"
         );
+        assert_eq!(bbox, finite_bbox, "{unbounded} vs {finite}");
       }
     }
 
