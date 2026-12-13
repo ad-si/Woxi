@@ -2767,7 +2767,10 @@ struct GraphTheme {
 impl GraphTheme {
   fn named(name: &str) -> Option<Self> {
     let rgb = |r: f64, g: f64, b: f64| {
-      call("RGBColor", vec![Expr::Real(r), Expr::Real(g), Expr::Real(b)])
+      call(
+        "RGBColor",
+        vec![Expr::Real(r), Expr::Real(g), Expr::Real(b)],
+      )
     };
     match name {
       // Gold rounded squares of a fixed size, with the vertex name in
@@ -2816,10 +2819,16 @@ impl GraphTheme {
 /// A vertex marker `half` printer's points from its center to each side,
 /// whatever the scale of the layout: the named shape's square, its corners
 /// rounded for the `"Rounded…"` shapes.
-fn fixed_vertex_primitive(name: Option<&str>, x: f64, y: f64, half: f64) -> Expr {
+fn fixed_vertex_primitive(
+  name: Option<&str>,
+  x: f64,
+  y: f64,
+  half: f64,
+) -> Expr {
   let pair =
     |a: f64, b: f64| Expr::List(vec![Expr::Real(a), Expr::Real(b)].into());
-  let corner = |dx: f64, dy: f64| call("Offset", vec![pair(dx, dy), pair(x, y)]);
+  let corner =
+    |dx: f64, dy: f64| call("Offset", vec![pair(dx, dy), pair(x, y)]);
   match name {
     Some("RoundedSquare" | "RoundedRectangle" | "Square" | "Rectangle") => {
       let mut args = vec![corner(-half, -half), corner(half, half)];
