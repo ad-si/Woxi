@@ -2026,9 +2026,9 @@ pub struct ManipulateState {
   /// `ControlPlacement -> …`: which side of the output the control panel
   /// sits on. `Top` (Wolfram's default) stacks the controls above it.
   pub control_placement: ControlPlacement,
-  /// Per-control `ControlPlacement -> side` overrides, as `(control name,
+  /// Per-control `ControlPlacement -> side` overrides, as `(control index,
   /// side)` (see `ManipulateSpec::control_placements`).
-  control_placements: Vec<(String, ControlPlacement)>,
+  control_placements: Vec<(usize, ControlPlacement)>,
   /// Per-control `ControlPlacement -> side` of the displays standing in
   /// for controls, as `(display index, side)` (see
   /// `ManipulateSpec::display_placements`).
@@ -2298,16 +2298,7 @@ impl ManipulateState {
   /// by the rest of the panel.
   pub fn placement_of(&self, ctrl_idx: usize) -> ControlPlacement {
     self
-      .controls
-      .get(ctrl_idx)
-      .filter(|ctrl| !ctrl.name().is_empty())
-      .and_then(|ctrl| {
-        self
-          .control_placements
-          .iter()
-          .find(|(name, _)| name == ctrl.name())
-          .map(|(_, side)| *side)
-      })
+      .own_placement(ctrl_idx)
       .or_else(|| self.dealt_placement(ctrl_idx))
       .or_else(|| self.delimiter_placement(ctrl_idx))
       .unwrap_or(self.control_placement)
@@ -2354,14 +2345,18 @@ impl ManipulateState {
         .find(|(pd, _)| pd == d)
         .map(|(_, side)| *side);
     }
-    let prev = self.controls.get(ctrl_idx.checked_sub(1)?)?;
-    if prev.name().is_empty() {
-      return None;
-    }
+    self.own_placement(ctrl_idx.checked_sub(1)?)
+  }
+
+  /// The `ControlPlacement -> side` stated in the spec of the control at
+  /// `ctrl_idx` itself. Another control bound to the same variable does
+  /// not share it: a slider and a popup of presets for one value can sit
+  /// on different sides.
+  fn own_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
     self
       .control_placements
       .iter()
-      .find(|(name, _)| name == prev.name())
+      .find(|(idx, _)| *idx == ctrl_idx)
       .map(|(_, side)| *side)
   }
 
