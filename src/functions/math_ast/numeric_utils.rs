@@ -977,7 +977,15 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       // evaluator. Extracting the result directly (rather than recursing
       // into `try_eval_to_f64`) avoids looping forever on a user function
       // tagged `NumericFunction` that has no definition to reduce it.
-      other if crate::functions::predicate_ast::is_numeric_function(other) => {
+      // (A call with an argument count its function refuses stays as it is
+      // and is no number; it is not evaluated again to find out.)
+      other
+        if crate::functions::predicate_ast::is_numeric_function(other)
+          && crate::evaluator::dispatch::arg_count::get_arg_count_range(
+            other,
+          )
+          .is_none_or(|(min, max)| (min..=max).contains(&args.len())) =>
+      {
         // Arguments in NHoldFirst/NHoldRest/NHoldAll positions (e.g. the
         // index of `ZetaZero[k]`) stay exact, as they do under `N`.
         let attrs = crate::evaluator::get_builtin_attributes(other);
