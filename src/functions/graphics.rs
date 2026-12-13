@@ -25284,6 +25284,17 @@ fn sqrt_radical(
 impl BoxLayout {
   /// Create a layout for a simple text atom.
   fn text(s: &str, font_size: f64) -> Self {
+    Self::text_atom(s, font_size, true)
+  }
+
+  /// Create a layout for the text of a quoted string box: literal text, so
+  /// a lone `"∑"` or `"∫"` stays at the size of the text around it rather
+  /// than being drawn as a display-size operator.
+  fn literal_text(s: &str, font_size: f64) -> Self {
+    Self::text_atom(s, font_size, false)
+  }
+
+  fn text_atom(s: &str, font_size: f64, display_operators: bool) -> Self {
     let ch = font_size * MONO_ADVANCE; // monospace char advance
     let ascent = font_size * 0.8; // approximate ascent
     let descent = font_size * 0.25; // approximate descent
@@ -25392,7 +25403,7 @@ impl BoxLayout {
     // centered on the math axis so they read as display-size operators with
     // limits stacked above/below (Sum, Product) or as scripts (Integrate),
     // matching conventional math typesetting.
-    if let Some(scale) = large_operator_scale(s) {
+    if let Some(scale) = large_operator_scale(s).filter(|_| display_operators) {
       let fs = font_size * scale;
       let glyph_ascent = fs * 0.72;
       let glyph_descent = fs * 0.28;
@@ -25766,6 +25777,20 @@ fn with_box_bold<R>(bold: bool, f: impl FnOnce() -> R) -> R {
 fn layout_string_boxes(boxes: &Expr, font_size: f64) -> BoxLayout {
   let upright = !SINGLE_LETTER_ITALICS.with(std::cell::Cell::get);
   with_box_upright_text(upright, || layout_box(boxes, font_size))
+}
+
+/// Lay out the base of a script box. A quoted string is literal text (see
+/// [`BoxLayout::literal_text`]), but a lone large-operator string carrying
+/// scripts — `Subscript["\[ContourIntegral]", g]` — is that operator with
+/// its limits, drawn at display size.
+fn layout_script_base(base: &Expr, font_size: f64) -> BoxLayout {
+  if let Expr::String(s) = base
+    && let Some(glyph) = s.strip_prefix('"').and_then(|r| r.strip_suffix('"'))
+    && large_operator_scale(glyph).is_some()
+  {
+    return BoxLayout::text(glyph, font_size);
+  }
+  layout_box(base, font_size)
 }
 
 /// Run `f` with [`BOX_UPRIGHT_TEXT`] set to `upright`, restoring it after.
@@ -26392,7 +26417,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // integer, `"13643"`) groups its digits like an `Integer` does.
         BoxLayout::text(&group_digits_str(unquoted), font_size)
       } else {
-        with_box_upright_text(true, || BoxLayout::text(unquoted, font_size))
+        with_box_upright_text(true, || {
+          BoxLayout::literal_text(unquoted, font_size)
+        })
       }
     }
     Expr::Identifier(s) => {
@@ -26697,7 +26724,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // SuperscriptBox: base with raised exponent
       "SuperscriptBox" if args.len() == 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let sup = layout_box_nested(&args[1], script_font_size(font_size));
         // Wolfram raises a superscript's baseline 0.39 em above a text
         // base's; a taller base (a fraction, a parenthesized sum) lifts it
@@ -26730,7 +26757,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // SubscriptBox: base with lowered subscript
       "SubscriptBox" if args.len() == 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let sub = layout_box_nested(&args[1], script_font_size(font_size));
         // A text base (ascent 0.8 em, height 1.05 em) drops its subscript
         // to 0.4 of its height, i.e. 0.38 em above the base's baseline. A
@@ -26759,7 +26786,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // SubsuperscriptBox: base with both
       "SubsuperscriptBox" if args.len() == 3 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let sub = layout_box_nested(&args[1], script_font_size(font_size));
         let sup = layout_box_nested(&args[2], script_font_size(font_size));
         // A large-operator base (∫) carries its limits like a display
@@ -26838,7 +26865,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // OverscriptBox / UnderscriptBox / UnderoverscriptBox — same as super/sub for now
       "OverscriptBox" if args.len() >= 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         // A bar accent (`_`, or a hyphen/minus typed as the overscript, the
         // antiquark b̄) is drawn as a rule spanning the base, not as a
         // raised dash glyph.
@@ -27000,7 +27027,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         inline_large_operator(glyph, &args[1], over, font_size)
       }
       "UnderscriptBox" if args.len() >= 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         // A horizontal brace (`︸`, `⎵`, `︶`) under the base stretches to
         // span it, carrying any label of its own below it.
         if let Some(brace) = stretchy_brace_script(&args[1], false, font_size) {
@@ -27021,7 +27048,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
       }
       "UnderoverscriptBox" if args.len() >= 3 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let under = layout_box_nested(&args[1], font_size * 0.7);
         let over = layout_box_nested(&args[2], font_size * 0.7);
         let base_y = over.height;
@@ -33834,11 +33861,23 @@ fn label_part_stacks(part: &Expr) -> bool {
 /// radical, an over- or underscript) — `Column[{p == C/(2 r), "r = 1"}]`
 /// — typeset whole as a picture in the graphic's text face, the way
 /// Wolfram sets it in `TraditionalForm`, so the fraction stacks on its own
-/// line instead of being flattened to `C/(2 r)` in a line of text.
+/// line instead of being flattened to `C/(2 r)` in a line of text. A
+/// `Style[Column[…], 17]` title is the same column, typeset whole with its
+/// styling (the size and face carry into the picture).
 pub(crate) fn plot_label_formula_column_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
-  let Expr::FunctionCall { name, args } = expr else {
+  fn peel_style(expr: &Expr) -> &Expr {
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        peel_style(&args[0])
+      }
+      other => other,
+    }
+  }
+  let Expr::FunctionCall { name, args } = peel_style(expr) else {
     return None;
   };
   if name != "Column" {
