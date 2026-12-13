@@ -3270,7 +3270,22 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           normalized.to_string_lossy().into_owned(),
         )));
       }
-      return Some(Ok(unevaluated("ExpandFileName", args)));
+      // File[path] names the file it holds.
+      if let Expr::FunctionCall { name, args: fargs } = &args[0]
+        && name == "File"
+        && fargs.len() == 1
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "ExpandFileName",
+          &fargs[..],
+        ));
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ExpandFileName::badfile: The specified argument, ",
+        &args[0],
+        ", should be a valid string or File object.",
+      ));
+      return Some(Ok(Expr::Identifier("$Failed".to_string())));
     }
     "URLParse" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::http_ast::url_parse_ast(args));
@@ -4646,6 +4661,24 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // ::fdnfnd for a missing path, ::fdir for a directory, ::badfile for a
     // non-string argument. A File["…"] wrapper is accepted.
     #[cfg(not(target_arch = "wasm32"))]
+    // FileSize maps over a list of files.
+    "FileSize" if matches!(args, [Expr::List(_)]) => {
+      let Expr::List(files) = &args[0] else {
+        unreachable!()
+      };
+      return Some(
+        files
+          .iter()
+          .map(|f| {
+            crate::evaluator::evaluate_function_call_ast(
+              "FileSize",
+              std::slice::from_ref(f),
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|sizes| Expr::List(sizes.into())),
+      );
+    }
     "FileSize" if args.len() == 1 => {
       let unevaluated = || Some(Ok(unevaluated("FileSize", args)));
       let name = match &args[0] {
@@ -6988,18 +7021,14 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
       _ => None,
     })
   };
-  let extents = option("PlotRange").and_then(|range| match range {
-    Expr::List(axes) if axes.len() == 2 => {
-      let extent = |e: &Expr| match e {
-        Expr::List(b) if b.len() == 2 => {
-          let f = crate::functions::math_ast::try_eval_to_f64;
-          Some((f(&b[1])? - f(&b[0])?).abs())
-        }
-        _ => None,
-      };
-      Some((extent(&axes[0])?, extent(&axes[1])?))
-    }
-    _ => None,
+  // Every `PlotRange` form counts — `{{x0, x1}, {y0, y1}}`, a lone `r`
+  // (`{-r, r}` on both axes), or a `{y0, y1}` pair with the horizontal
+  // range following the content — so the range is resolved the way the
+  // body is drawn rather than read off one spelling of the option.
+  let extents = option("PlotRange").and_then(|_| {
+    let ((x0, x1), (y0, y1)) =
+      crate::functions::graphics::absolute_plot_range(&body)?;
+    Some(((x1 - x0).abs(), (y1 - y0).abs()))
   });
   let aspect =
     option("AspectRatio").and_then(crate::functions::math_ast::try_eval_to_f64);
@@ -9480,7 +9509,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       if name == "TabView"
         && let Some(content) = crate::tabview_selected_content(args) =>
     {
-      expr_to_svg(&content)
+      // A pane sizes its content itself: its pictures are not reduced by
+      // the layout the `TabView` sits in.
+      crate::functions::container_layout::with_image_size_multiplier(
+        1.0,
+        || expr_to_svg(&content),
+      )
     }
     // `ClickPane[expr, …]` displays `expr`. What it adds is a click
     // handler, which the picture itself does not carry — this is how a
