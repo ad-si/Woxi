@@ -987,9 +987,12 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(f) = expr_to_f64(e) {
       return Some(f);
     }
-    // Try evaluating N[expr] to get a float
+    // Try evaluating N[expr] to get a float (a probe: what it says about
+    // the bound is no message of Range).
     let n_expr = call1("N", e.clone());
-    if let Ok(evaled) = crate::evaluator::evaluate_expr_to_expr(&n_expr) {
+    if let Ok(evaled) =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&n_expr))
+    {
       return expr_to_f64(&evaled);
     }
     None
@@ -1060,8 +1063,10 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Accept rationals (e.g. `5/2`), floats, and symbolic reals like
       // `Pi` — fall through to `try_numeric` (which calls `N[expr]`)
       // when the ratio doesn't reduce to a literal Integer/Rational/Real.
+      // (A probe, like `try_numeric`.)
       let evaled_ratio =
-        crate::evaluator::evaluate_expr_to_expr(&ratio_expr).ok();
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&ratio_expr))
+          .ok();
       let ratio_val = evaled_ratio.as_ref().and_then(|e| {
         expr_to_rational(e)
           .map(|(n, d)| n as f64 / d as f64)

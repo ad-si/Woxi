@@ -19101,7 +19101,8 @@ pub fn interpolating_function_anatomy_ast(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let interp = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+  let interp =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[0]))?;
   if let Expr::FunctionCall {
     name: head,
     args: func_args,
