@@ -6729,6 +6729,47 @@ mod translucent_layers {
     assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
   }
 
+  /// Solids of different opacities whose facets interleave in depth keep
+  /// a layer per opacity. Regression: each change of opacity closed every
+  /// open layer, so two solids side by side were split into a layer per
+  /// facet and showed the tessellation as seams.
+  #[test]
+  fn solids_of_different_opacities_keep_their_layers() {
+    let pair = |second: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Opacity[0.7], Ellipsoid[{{0, 0, 0}}, {{1, 6, 1}}], \
+         Opacity[{second}], Ellipsoid[{{3, 0, 0}}, {{1, 6, 1}}]}}, \
+         Boxed -> False]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      layers(&s)
+    };
+    let (same, different) = (pair("0.7"), pair("0.3"));
+    assert!((1..=3).contains(&same), "{same}");
+    assert!(different <= 2 * same, "{different} vs {same}");
+  }
+
+  /// Mesh lines drawn on a translucent surface wait over its open layers
+  /// instead of closing them. Regression: every mesh line piece closed the
+  /// layers, so the facets were painted in hundreds of layers whose cuts
+  /// traced the tessellation across the surface.
+  #[test]
+  fn mesh_lines_on_a_translucent_surface_keep_its_layers() {
+    let surface = |mesh: &str| {
+      let s = svg(&format!(
+        "Show[ParametricPlot3D[{{2 Cos[t] Sin[p], 2 Sin[t] Sin[p], \
+         2 Cos[p]}}, {{t, Pi/3, 2 Pi/3}}, {{p, Pi/3, 2 Pi/3}}, \
+         Mesh -> {mesh}, PlotStyle -> Opacity[0.7]]]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      (layers(&s), s.matches("<line ").count())
+    };
+    let (plain, _) = surface("None");
+    let (meshed, mesh_lines) = surface("{3, 3}");
+    assert!(mesh_lines > 10, "{mesh_lines}");
+    assert!(meshed <= plain + 4, "{meshed} vs {plain}");
+  }
+
   /// Translucent pieces that cover each other still stack: overlapping
   /// solids are split over more layers, each painted over the ones behind.
   #[test]
