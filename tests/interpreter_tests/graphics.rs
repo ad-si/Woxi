@@ -23176,18 +23176,21 @@ mod plot3d {
         ),
         19.0
       );
-      // Absolute sizes and the named ones stay put at any image size.
+      // Absolute sizes and the named ones stay put at any image size. (The
+      // middle point keeps one whole dot: the big dots at the extremes
+      // overhang the plot region and are drawn clipped.)
       for size in ["{500, 350}", "{250, 175}"] {
         assert_eq!(
           radius(&format!(
-            "ListPlot[{{{{0, 0}}, {{1, 1}}}}, \
+            "ListPlot[{{{{0, 0}}, {{0.5, 0.5}}, {{1, 1}}}}, \
              PlotStyle -> AbsolutePointSize[12], ImageSize -> {size}]"
           )),
           60.0
         );
         assert_eq!(
           radius(&format!(
-            "ListPlot[{{{{0, 0}}, {{1, 1}}}}, PlotStyle -> PointSize[Large], \
+            "ListPlot[{{{{0, 0}}, {{0.5, 0.5}}, {{1, 1}}}}, \
+             PlotStyle -> PointSize[Large], \
              ImageSize -> {size}]"
           )),
           35.0
@@ -28073,23 +28076,33 @@ mod plot3d {
     #[test]
     fn list_plot_style_wrapper_series() {
       // Style around a whole series is stripped so its points still plot;
-      // the two 3-point series give six markers.
+      // the two 3-point series give six markers (the large dots at the
+      // extremes are drawn clipped, as polygons).
       let svg = export_svg(
         "ListPlot[{Style[{1, 2, 3}, Green], {4, 5, 6}}, \
          PlotStyle -> PointSize[0.05]]",
       );
-      assert_eq!(svg.matches("<circle").count(), 6);
+      assert_eq!(
+        svg.matches("<circle").count()
+          + svg.matches("<polygon opacity").count(),
+        6
+      );
     }
 
     #[test]
     fn list_plot_nested_style_values() {
       // A Style wrapper around an individual value inside a series is stripped
-      // too, so no point is dropped.
+      // too, so no point is dropped. The large dots at the lowest and highest
+      // values overhang the plot region and are drawn clipped (as polygons).
       let svg = export_svg(
         "ListPlot[{{1, Style[2, Red], 3}, {4, 5, 6}}, \
          PlotStyle -> PointSize[0.05]]",
       );
-      assert_eq!(svg.matches("<circle").count(), 6);
+      assert_eq!(
+        svg.matches("<circle").count()
+          + svg.matches("<polygon opacity").count(),
+        6
+      );
     }
 
     #[test]

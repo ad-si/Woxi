@@ -18098,13 +18098,86 @@ where
     };
     // `PlotStyle -> Opacity[a]` fades the dots like it fades a curve.
     let alpha = series_opacity(&opts.plot_style, series_idx);
+    // Wolfram clips a plot's points to the plot region, so a dot sitting
+    // on (or just inside) an edge of the shown range is cut off there and
+    // only the part inside is drawn.
+    let (inner, on_edge): (Vec<(f64, f64)>, Vec<(f64, f64)>) =
+      finite_pts.iter().copied().partition(|&p| {
+        dot_inside_area(chart.plotting_area(), p, f64::from(marker_size))
+      });
     chart
-      .draw_series(finite_pts.iter().map(|&(x, y)| {
+      .draw_series(inner.iter().map(|&(x, y)| {
         Circle::new((x, y), marker_size, dot_color((x, y)).mix(alpha).filled())
       }))
       .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+    let area = chart.plotting_area();
+    let (px, py) = area.get_pixel_range();
+    let pixels = area.strip_coord_spec();
+    for p in on_edge {
+      let piece = clipped_dot_polygon(
+        area.map_coordinate(&p),
+        f64::from(marker_size),
+        (px.start, px.end),
+        (py.start, py.end),
+      );
+      if piece.len() < 3 {
+        continue;
+      }
+      pixels
+        .draw(&Polygon::new(piece, dot_color(p).mix(alpha).filled()))
+        .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+    }
   }
   Ok(())
+}
+
+/// Whether a dot of `radius` pixels centered on the data point `p` lies
+/// wholly inside the drawing `area`, so no part of it needs clipping.
+fn dot_inside_area<DB, CT>(
+  area: &plotters::prelude::DrawingArea<DB, CT>,
+  p: (f64, f64),
+  radius: f64,
+) -> bool
+where
+  DB: plotters::prelude::DrawingBackend,
+  CT: plotters::prelude::CoordTranslate<From = (f64, f64)>,
+{
+  let (cx, cy) = area.map_coordinate(&p);
+  let (xr, yr) = area.get_pixel_range();
+  let (cx, cy) = (f64::from(cx), f64::from(cy));
+  cx - radius >= f64::from(xr.start)
+    && cx + radius <= f64::from(xr.end)
+    && cy - radius >= f64::from(yr.start)
+    && cy + radius <= f64::from(yr.end)
+}
+
+/// The part of a round dot of `radius` pixels centered on the backend
+/// pixel `center` that lies inside the pixel rectangle `xs × ys`, as a
+/// polygon in pixels relative to the rectangle's top-left corner.
+fn clipped_dot_polygon(
+  center: (i32, i32),
+  radius: f64,
+  xs: (i32, i32),
+  ys: (i32, i32),
+) -> Vec<(i32, i32)> {
+  const SEGMENTS: usize = 48;
+  let (cx, cy) = (f64::from(center.0), f64::from(center.1));
+  let circle: Vec<(f64, f64)> = (0..SEGMENTS)
+    .map(|k| {
+      let t = std::f64::consts::TAU * k as f64 / SEGMENTS as f64;
+      (cx + radius * t.cos(), cy + radius * t.sin())
+    })
+    .collect();
+  let (x0, x1) = (f64::from(xs.0.min(xs.1)), f64::from(xs.0.max(xs.1)));
+  let (y0, y1) = (f64::from(ys.0.min(ys.1)), f64::from(ys.0.max(ys.1)));
+  crate::functions::graphics::clip_convex_polygon_to_rect(
+    &circle,
+    (x0, x1),
+    (y0, y1),
+  )
+  .into_iter()
+  .map(|(x, y)| ((x - x0).round() as i32, (y - y0).round() as i32))
+  .collect()
 }
 
 /// Carry the parsed `PlotMarkers` into a plot's [`PlotSource`], so a
