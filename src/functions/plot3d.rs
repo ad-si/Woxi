@@ -4500,7 +4500,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           mesh_shading = evaluate_expr_to_expr(replacement).ok();
         }
         Expr::Identifier(name) if name == "RegionFunction" => {
-          region_function = Some((**replacement).clone());
+          region_function =
+            crate::functions::field_plot::restricting_region_function(
+              replacement,
+            );
         }
         Expr::Identifier(name) if name == "Filling" => {
           filling = match replacement.as_ref() {
@@ -30589,20 +30592,9 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Some(region) = &region_fn else {
         return true;
       };
-      let call = Expr::CurriedCall {
-        func: Box::new(region.clone()),
-        args: vec![
-          Expr::Real(p.x),
-          Expr::Real(p.y),
-          Expr::Real(p.z),
-          Expr::Real(theta),
-          Expr::Real(phi),
-          Expr::Real(r),
-        ],
-      };
-      matches!(
-        evaluate_expr_to_expr(&call),
-        Ok(Expr::Identifier(ref s)) if s == "True"
+      crate::functions::field_plot::region_function_accepts(
+        region,
+        &[p.x, p.y, p.z, theta, phi, r],
       )
     };
 
@@ -32207,18 +32199,9 @@ fn parametric_plot3d_curve_ast(
       Some(region) => clip_curve_samples_to_region(
         samples,
         &|t, p| {
-          let call = Expr::CurriedCall {
-            func: Box::new(region.clone()),
-            args: vec![
-              Expr::Real(p.0),
-              Expr::Real(p.1),
-              Expr::Real(p.2),
-              Expr::Real(t),
-            ],
-          };
-          matches!(
-            evaluate_expr_to_expr(&call),
-            Ok(Expr::Identifier(ref s)) if s == "True"
+          crate::functions::field_plot::region_function_accepts(
+            region,
+            &[p.0, p.1, p.2, t],
           )
         },
         &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
@@ -34240,19 +34223,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // for a surface with no jump), so the mesh is not drawn across a jump.
   let mut all_exclusion_sides: Vec<Option<Vec<Vec<Option<u64>>>>> = Vec::new();
   let region_allows = |region: &Expr, p: (f64, f64, f64), u: f64, v: f64| {
-    let call = Expr::CurriedCall {
-      func: Box::new(region.clone()),
-      args: vec![
-        Expr::Real(p.0),
-        Expr::Real(p.1),
-        Expr::Real(p.2),
-        Expr::Real(u),
-        Expr::Real(v),
-      ],
-    };
-    matches!(
-      evaluate_expr_to_expr(&call),
-      Ok(Expr::Identifier(ref s)) if s == "True"
+    crate::functions::field_plot::region_function_accepts(
+      region,
+      &[p.0, p.1, p.2, u, v],
     )
   };
 

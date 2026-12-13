@@ -1007,21 +1007,14 @@ fn parametric_curve_allows(
   if !x.is_finite() || !y.is_finite() {
     return false;
   }
-  let mut args = vec![Expr::Real(x), Expr::Real(y), Expr::Real(t)];
+  let mut args = vec![x, y, t];
   if kind == RegionArgs::Polar {
     // The point's distance from the origin: a curve such as `Sin[θ]`
     // retraces itself with negative radii, and those stretches are kept or
     // dropped by how far out they lie, like the first pass.
-    args.push(Expr::Real(x.hypot(y)));
+    args.push(x.hypot(y));
   }
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args,
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &args)
 }
 
 /// Drop the points of sampled curves that `RegionFunction -> region`
@@ -1867,14 +1860,7 @@ fn parametric_region_allows(
   u: f64,
   v: f64,
 ) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y, u, v])
 }
 
 /// Emit the quad with `corners` (images of the parameter cell starting at
