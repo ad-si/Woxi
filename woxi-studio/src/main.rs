@@ -12851,6 +12851,45 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 0.1}, \"\\[Ellipsis]\"]"], "O
     let _ = render_manipulate_widget(0, widget, false);
   }
 
+  /// A slider and a popup of preset values bound to the same variable,
+  /// where only the popup asks for `ControlPlacement -> Left`: the slider
+  /// stays in the top panel and only the popup moves beside the output.
+  /// The body draws the binary digits of the value with `ArrayPlot`
+  /// (independently written, not copied from any notebook).
+  /// Regression: the side was filed under the variable, so the slider
+  /// followed the popup to the left.
+  #[test]
+  fn manipulate_per_control_placement_is_not_shared_by_the_variable() {
+    let nb_src = r##"Notebook[{
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[ArrayPlot[{IntegerDigits[n, 2, 8], IntegerDigits[m, 2, 8]}],\n{{n, 30, \"value\"}, 0, 255, 1, Appearance -> \"Labeled\"},\n{{n, 0, \"preset\"}, {0, 4, 36, 68, 76, 77, 85, 132, 204, 255}, ControlPlacement -> Left},\n{{m, 1, \"other\"}, 0, 255, 1}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`n$$ = 30}, \"\\[Ellipsis]\"]"], "Output"]
+}, Open]]
+}]"##;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the Manipulate cell must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let sides: Vec<(&str, manipulate::ControlPlacement)> = widget
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| (c.name(), widget.placement_of(i)))
+      .collect();
+    assert_eq!(
+      sides,
+      [
+        ("n", manipulate::ControlPlacement::Top),
+        ("n", manipulate::ControlPlacement::Left),
+        ("m", manipulate::ControlPlacement::Top),
+      ]
+    );
+    let _ = render_manipulate_widget(0, widget, false);
+  }
+
   /// A widget-level `ControlPlacement -> {Left, Right}` shorter than the
   /// panel is dealt out over and over: the items go alternately into a
   /// column on the left of the output and one on its right, so two sets of

@@ -61813,13 +61813,16 @@ pub struct ManipulateSpec {
   /// `ImageSize` names a size appear (see [`slider_image_length`]).
   pub control_image_widths: Vec<(String, f64)>,
   /// Per-control `ControlPlacement -> Top | Bottom | Left | Right`, as
-  /// `(control name, side)`: `{{n, 3, "sides"}, {3, 4, 5}, ControlPlacement
+  /// `(control index, side)`: `{{n, 3, "sides"}, {3, 4, 5}, ControlPlacement
   /// -> Left}` moves just that control beside the output while the rest of
   /// the panel stays where the widget-level [`Self::control_placement`]
-  /// puts it. Controls without the option do not appear here; the numeric
-  /// form (`ControlPlacement -> n`, for a `Place[n]` layout template) is
-  /// not a side and is ignored.
-  pub control_placements: Vec<(String, ControlPlacement)>,
+  /// puts it. Keyed by the control's index in [`Self::controls`], not by
+  /// its variable, so a second control bound to the same variable (a
+  /// slider and a popup of presets for one value) keeps its own side.
+  /// Controls without the option do not appear here; the numeric form
+  /// (`ControlPlacement -> n`, for a `Place[n]` layout template) is not a
+  /// side and is ignored.
+  pub control_placements: Vec<(usize, ControlPlacement)>,
   /// Widget-level `ControlPlacement -> {pos1, pos2, …}`: the sides of the
   /// successive items of the control panel. Every item but a `Delimiter`
   /// takes the next side — a plain caption as much as a slider — and the
@@ -63169,7 +63172,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut control_image_widths: Vec<(String, f64)> = inner
     .as_ref()
     .map_or_default(|i| i.control_image_widths.clone());
-  let mut control_placements: Vec<(String, ControlPlacement)> = inner
+  let mut control_placements: Vec<(usize, ControlPlacement)> = inner
     .as_ref()
     .map_or_default(|i| i.control_placements.clone());
   let mut display_placements: Vec<(usize, ControlPlacement)> = inner
@@ -64371,7 +64374,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             .find(|(n, _)| n == c.name())
             .map(|(_, side)| *side)
         }) {
-          control_placements.push((c.name().to_string(), side));
+          control_placements.push((controls.len(), side));
         }
         // A compiled widget dump lists every module variable as a hidden
         // `{var, ControlType -> None}` entry ahead of the visible control
@@ -85843,10 +85846,7 @@ mod manipulate_control_placement_tests {
     .expect("parse");
     let spec = extract_manipulate_spec(&expr).expect("extract spec");
     assert_eq!(spec.control_placement, ControlPlacement::Top);
-    assert_eq!(
-      spec.control_placements,
-      vec![("b".to_string(), ControlPlacement::Bottom)]
-    );
+    assert_eq!(spec.control_placements, vec![(1, ControlPlacement::Bottom)]);
     assert_eq!(
       spec.successive_placements,
       vec![
@@ -85876,9 +85876,9 @@ mod manipulate_control_placement_tests {
     assert_eq!(
       spec.control_placements,
       vec![
-        ("a".to_string(), ControlPlacement::Left),
-        ("b".to_string(), ControlPlacement::Right),
-        ("c".to_string(), ControlPlacement::Bottom),
+        (0, ControlPlacement::Left),
+        (1, ControlPlacement::Right),
+        (2, ControlPlacement::Bottom),
       ]
     );
   }
@@ -86010,10 +86010,7 @@ mod manipulate_control_placement_tests {
       vec!["a"]
     );
     assert_eq!(spec.control_placement, ControlPlacement::Top);
-    assert_eq!(
-      spec.control_placements,
-      vec![("a".to_string(), ControlPlacement::Bottom)]
-    );
+    assert_eq!(spec.control_placements, vec![(0, ControlPlacement::Bottom)]);
   }
 
   /// A custom control whose builder draws a layout (`{{u, Null, "caption"},
@@ -86083,11 +86080,33 @@ mod manipulate_control_placement_tests {
     assert_eq!(spec.control_placement, ControlPlacement::Bottom);
     assert_eq!(
       spec.control_placements,
-      vec![
-        ("k".to_string(), ControlPlacement::Left),
-        ("c".to_string(), ControlPlacement::Right),
-      ]
+      vec![(1, ControlPlacement::Left), (2, ControlPlacement::Right),]
     );
+  }
+
+  /// A control's own `ControlPlacement` belongs to that control alone, not
+  /// to its variable: a slider and a popup of presets bound to the same
+  /// variable stay on their own sides. Regression: the side was filed
+  /// under the variable, so the popup's `Left` moved the slider too.
+  #[test]
+  fn per_control_placement_is_not_shared_by_the_variable() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{n, m}, \
+       {{n, 3, \"count\"}, 0, 10, 1}, \
+       {{n, 2, \"preset\"}, {2, 4, 8}, ControlPlacement -> Left}, \
+       {{m, 1, \"other\"}, 0, 5, 1}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert_eq!(
+      spec
+        .controls
+        .iter()
+        .map(ManipulateControl::name)
+        .collect::<Vec<_>>(),
+      vec!["n", "n", "m"]
+    );
+    assert_eq!(spec.control_placements, vec![(1, ControlPlacement::Left)]);
   }
 
   /// A custom layout template (`Column[{Row[{Place[1], …}], Grid[{…}]}]`)
