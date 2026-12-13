@@ -89794,6 +89794,35 @@ mod display_form_fraction_boxes_in_layouts {
     assert!(svg.contains("font-size=\"18.0\""), "{svg}");
   }
 
+  /// Regression: a `Graphics` `Text` label laid out as a `Column` with a
+  /// `Row` holding a rational (`Row[{"R = ", 1/2, "F"}]`) set the
+  /// fraction's numerator, bar and denominator as text lines of their own.
+  #[test]
+  fn graphics_text_column_stacks_rational_in_row() {
+    let svg = svg_of(
+      "Graphics[Text[Style[Column[{\"first line\", \
+         Row[{\"R = \", 1/2, \"F\"}], \"last line\"}], 18], {0, 0}]]",
+    );
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(!svg.contains(">-<"), "{svg}");
+    assert!(svg.contains(">first line<"), "{svg}");
+    assert!(svg.contains(">last line<"), "{svg}");
+    // The plain lines keep the graphic's proportional text face.
+    assert!(!svg.contains("monospace"), "{svg}");
+  }
+
+  /// A styled `Row` line with a symbolic quotient stacks it in place too.
+  #[test]
+  fn graphics_text_column_stacks_quotient_in_styled_row() {
+    let svg = svg_of(
+      "Graphics[Text[Column[{\"z\", Style[Row[{\"v = \", x/y}], Red]}], \
+       {0, 0}]]",
+    );
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(svg.contains(">z<"), "{svg}");
+    assert!(!svg.contains(">-<"), "{svg}");
+  }
+
   /// A box shown through `DisplayForm` without a fraction keeps its
   /// one-line typesetting in a layout.
   #[test]

@@ -12713,13 +12713,21 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // DisplayForm[FractionBox[1, 2]], …}]}]`) is composed to a picture the
   // same way, so each fraction stacks its numerator over its denominator.
   if frame_opts.is_empty()
-    && label_holds_displayed_fraction_box(content)
+    && (label_holds_displayed_fraction_box(content)
+      || column_holds_typeset_fraction(content))
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
     }
   {
-    let svg = crate::evaluator::expr_to_svg(&colored_body);
+    // A column's plain lines are set in the graphic's text face, like the
+    // one-line labels around it.
+    let body = if column_holds_typeset_fraction(content) {
+      in_label_face(&colored_body, &local_style)
+    } else {
+      colored_body.clone()
+    };
+    let svg = crate::evaluator::expr_to_svg(&body);
     if svg.starts_with("<svg")
       && let Some(dims) = parse_svg_dimensions(&svg)
     {
@@ -53341,6 +53349,32 @@ fn label_holds_displayed_fraction_box(expr: &Expr) -> bool {
       args.iter().any(label_holds_displayed_fraction_box)
     }
     Expr::List(items) => items.iter().any(label_holds_displayed_fraction_box),
+    _ => false,
+  }
+}
+
+/// Whether `expr` — a label under `Style` wrappers — is a `Column` with a
+/// `Row` line that typesets a built-up fraction among its other parts
+/// (`Row[{"R = ", 1/2, "F"}]`). The fraction stacks in place within its
+/// line, so the column is composed to a picture; flattening it to lines of
+/// text would set the line's numerator, bar and denominator (with the
+/// text beside them) as lines of their own. A fraction that is a whole
+/// line by itself (`Column[{0, Pi/4}]`) is stacked by the multi-line text
+/// label instead.
+fn column_holds_typeset_fraction(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      column_holds_typeset_fraction(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Column" => {
+      matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
+        let item = peel_style_wrapper(item);
+        matches!(item, Expr::FunctionCall { name, .. } if name == "Row")
+          && label_typesets_fraction(item)
+      }))
+    }
     _ => false,
   }
 }
