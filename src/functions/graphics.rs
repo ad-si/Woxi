@@ -8800,20 +8800,22 @@ fn button_cell_svg(args: &[Expr]) -> String {
       return with_button_cell_chrome(svg, args);
     }
   }
-  // `Appearance -> None` drops the plate: only the label is drawn (in its
-  // own style, e.g. a large bold arrow), still carrying the hit region.
+  // `Appearance -> None` (or `"None"`) drops the plate: only the label is
+  // drawn (in its own style, e.g. a large bold arrow), still carrying the
+  // hit region.
   if args.len() >= 2
     && args[2..].iter().any(|o| {
-      matches!(option_kv(o), Some(("Appearance", Expr::Identifier(v))) if v == "None")
+      matches!(option_kv(o), Some(("Appearance", Expr::Identifier(v) | Expr::String(v))) if v == "None")
     })
   {
     let label = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
-    let row = Expr::List(vec![label].into());
+    // A button face sets its label in the same proportional text face as
+    // the plate's, not the monospace face of a printed string; it is laid
+    // out (and so measured) in that face.
+    let row = Expr::List(vec![in_text_face(&label)].into());
     if let Some(svg) = row_to_svg(std::slice::from_ref(&row))
       && svg.contains("viewBox")
     {
-      // A button face sets its label in the same sans-serif face as the
-      // plate's, not the monospace face of a printed string.
       let svg = svg.replace(
         "font-family=\"monospace\"",
         "font-family=\"sans-serif\"",
@@ -8834,6 +8836,41 @@ fn button_cell_svg(args: &[Expr]) -> String {
 
 /// A `Button[label, action, opts…]` exported on its own: the plate (or
 /// picture) the FrontEnd draws for it, not its source text.
+/// The arguments of the `Button[label, action, …]` that one or more
+/// `Style[…, directives…]` (or `StyleForm`) wrappers in `expr` enclose, its
+/// label set in all their directives: the innermost come last, so they win,
+/// as the innermost `Style` does. Nested wrappers arise when a layout's
+/// `BaseStyle` meets an enclosing grid's. `None` when `expr` is no styled
+/// button.
+pub(crate) fn styled_button_args(expr: &Expr) -> Option<Vec<Expr>> {
+  let mut directives = Vec::new();
+  let mut current = expr;
+  while let Expr::FunctionCall { name, args } = current
+    && matches!(name.as_str(), "Style" | "StyleForm")
+    && !args.is_empty()
+  {
+    directives.extend(args[1..].iter().cloned());
+    current = &args[0];
+  }
+  match current {
+    Expr::FunctionCall { name, args }
+      if name == "Button"
+        && args.len() >= 2
+        && !std::ptr::eq(current, expr) =>
+    {
+      let mut button = args.to_vec();
+      if !directives.is_empty() {
+        button[0] = call(
+          "Style",
+          std::iter::once(args[0].clone()).chain(directives).collect(),
+        );
+      }
+      Some(button)
+    }
+    _ => None,
+  }
+}
+
 pub(crate) fn button_svg(args: &[Expr]) -> String {
   button_cell_svg(args)
 }
@@ -52646,6 +52683,20 @@ pub(crate) fn style_pushed_into_layout(
     );
     return Some(call(name.as_str(), new_args));
   }
+  // `Style[Tooltip[content, tip…], directives…]`: the tip only shows on
+  // hover, so the directives style the content it shows. A `Button` inside
+  // then stays a button instead of being set as the source text of the
+  // `Tooltip` call (a `Column` of tooltipped buttons with a `BaseStyle`).
+  if name == "Tooltip" && !args.is_empty() {
+    let mut new_args: Vec<Expr> = args.iter().cloned().collect();
+    new_args[0] = call(
+      "Style",
+      std::iter::once(args[0].clone())
+        .chain(directives.iter().cloned())
+        .collect(),
+    );
+    return Some(call("Tooltip", new_args));
+  }
   // `Style[Underoverscript[base, under, over], 20]`: the base takes the
   // directives as they are, and the limits take them with every type size
   // scaled down to script size (10pt scripts on 14pt text), so the stack
@@ -52790,8 +52841,9 @@ pub(crate) fn style_pushed_into_layout(
     }
     // A frame keeps its box and styles the content it frames, so the
     // layout still sees (and draws) the `Framed`/`Panel` item.
+    // A `Tooltip` item likewise styles the content it shows.
     if let Expr::FunctionCall { name, args } = e
-      && matches!(name.as_str(), "Framed" | "Panel")
+      && matches!(name.as_str(), "Framed" | "Panel" | "Tooltip")
       && !args.is_empty()
     {
       return style_pushed_into_layout(e, directives)
@@ -53799,20 +53851,7 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
         // `Style[Button[label, action, …], directives…]` (a button in a
         // styled row) is still drawn as its button, the directives styling
         // its label.
-        if let Expr::FunctionCall {
-          name: b,
-          args: b_args,
-        } = &args[0]
-          && b == "Button"
-          && b_args.len() >= 2
-        {
-          let mut button = b_args.to_vec();
-          button[0] = call(
-            "Style",
-            std::iter::once(b_args[0].clone())
-              .chain(args[1..].iter().cloned())
-              .collect(),
-          );
+        if let Some(button) = styled_button_args(expr) {
           return Some(button_cell_svg(&button));
         }
         // `Style[Text[Style[Column[…], 12]], 14]`: a one-argument `Text`
@@ -57240,37 +57279,24 @@ fn width_only_pane(expr: &Expr) -> bool {
 }
 
 /// Where a `Pane[…, Alignment -> {h, v}]` places its content inside its
-/// area, as fractions from the left and the top (0.5 centers).
+/// area, as fractions from the left and the top (0.5 centers): top left by
+/// default, as a pane on its own places it (see `pane_alignment`).
 fn pane_content_alignment(expr: &Expr) -> (f64, f64) {
-  let Expr::FunctionCall { name, args } = expr else {
-    return (0.5, 0.5);
-  };
-  if name != "Pane" || args.is_empty() {
-    return (0.5, 0.5);
-  }
-  let h_of = |e: &Expr| match e {
-    Expr::Identifier(s) if s == "Left" => Some(0.0),
-    Expr::Identifier(s) if s == "Right" => Some(1.0),
-    Expr::Identifier(s) if s == "Center" => Some(0.5),
-    _ => None,
-  };
-  let v_of = |e: &Expr| match e {
-    Expr::Identifier(s) if s == "Top" => Some(0.0),
-    Expr::Identifier(s) if s == "Bottom" => Some(1.0),
-    Expr::Identifier(s) if s == "Center" => Some(0.5),
-    _ => None,
-  };
-  match args[1..]
-    .iter()
-    .filter_map(option_kv)
-    .find(|(k, _)| *k == "Alignment")
-    .map(|(_, v)| v)
-  {
-    Some(Expr::List(pair)) if pair.len() == 2 => {
-      (h_of(&pair[0]).unwrap_or(0.5), v_of(&pair[1]).unwrap_or(0.5))
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Pane" && !args.is_empty() => {
+      crate::evaluator::dispatch::io_functions::pane_alignment(&args[1..])
+        .unwrap_or((0.0, 0.0))
     }
-    Some(single) => (h_of(single).unwrap_or(0.5), v_of(single).unwrap_or(0.5)),
-    None => (0.5, 0.5),
+    // The wrappers `pane_content_size` looks through to find the pane.
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Text" | "Style" | "Deploy" | "Item" | "ExpressionCell"
+      ) && !args.is_empty() =>
+    {
+      pane_content_alignment(&args[0])
+    }
+    _ => (0.0, 0.0),
   }
 }
 
@@ -58553,6 +58579,26 @@ fn wrap_list_text_in(
       list_text_segments(expr, traditional, &mut segments);
       flow_text_segments(segments, width, styles, cell_width)
     }
+    // `Tooltip[content, tip]` (and the other hover wrappers) shows only its
+    // content, so that is what breaks; the tip, never drawn, is left as it
+    // is. Breaking the whole call set it as its source text, tip included.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Tooltip" | "Mouseover" | "StatusArea")
+        && !args.is_empty() =>
+    {
+      let content = wrap_list_text_in(
+        &args[0],
+        width,
+        styles,
+        traditional,
+        cell_width,
+        prose,
+      )?;
+      Some(rebuilt(name, args, content))
+    }
+    // A control (a `Button`, a slider, …) is drawn as its widget, not as
+    // text that could break.
+    _ if holds_control_item(expr) => None,
     // A call holding a list (an unevaluated `ListLinePlot[{…}, …]`) breaks
     // between its arguments and inside the lists they hold.
     Expr::FunctionCall { name, .. }

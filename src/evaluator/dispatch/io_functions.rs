@@ -9196,22 +9196,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Button[label, action, …], directives…]` (a button inside
     // styled text) is still its button, the directives styling the label.
-    Expr::FunctionCall { name, args }
+    // Nested `Style`s (a layout's `BaseStyle` inside a styled grid) all
+    // reach the label, the innermost directives last so that they win.
+    Expr::FunctionCall { name, .. }
       if name == "Style"
-        && args.len() >= 2
-        && matches!(&args[0], Expr::FunctionCall { name: b, args: bargs }
-          if b == "Button" && bargs.len() >= 2) =>
+        && let Some(button_args) =
+          crate::functions::graphics::styled_button_args(expr) =>
     {
-      let Expr::FunctionCall { args: bargs, .. } = &args[0] else {
-        unreachable!("guarded by the match arm")
-      };
-      let mut button_args = bargs.to_vec();
-      button_args[0] = call(
-        "Style",
-        std::iter::once(bargs[0].clone())
-          .chain(args[1..].iter().cloned())
-          .collect(),
-      );
       crate::functions::graphics::button_svg(&button_args)
     }
     // `TogglerBar[Dynamic[var], choices]` draws as its row of toggle
@@ -9485,14 +9476,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       };
       crate::functions::graphics::popup_menu_cell_svg(args)
     }
-    // `Tooltip[picture, tip]` displays the picture; the tip only appears
+    // `Tooltip[content, tip]` displays its content; the tip only appears
     // on hover, so it has no place in a static export. (Without this arm a
-    // Demonstration's `GraphicsGrid` of tooltipped plots was set as the
-    // source text of each `Tooltip` call.)
+    // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
+    // tooltipped buttons, was set as the source text of each `Tooltip`.)
     Expr::FunctionCall { name, args }
-      if name == "Tooltip"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
+      if name == "Tooltip" && args.len() >= 2 =>
     {
       expr_to_svg(&args[0])
     }
