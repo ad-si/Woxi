@@ -3315,6 +3315,24 @@ body,
     Expr::FunctionCall {
       name,
       args: func_args,
+    } if crate::functions::splines_package::is_splines_head(
+      name,
+      "SplineFunction",
+    ) =>
+    {
+      Ok(
+        crate::functions::splines_package::apply_spline_function(
+          func_args, args,
+        )?
+        .unwrap_or_else(|| Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        }),
+      )
+    }
+    Expr::FunctionCall {
+      name,
+      args: func_args,
     } if name == "DifferenceRoot" && func_args.len() == 1 => Ok(
       crate::functions::difference_root::apply_difference_root(
         &func_args[0],

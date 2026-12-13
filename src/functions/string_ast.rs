@@ -287,6 +287,18 @@ pub fn guard_string_subject(
 ) -> Option<Result<Expr, InterpreterError>> {
   let kind = string_subject_kind(name, args.len())?;
   let first = args.first()?;
+  // StringPart reports a specification that is no position at all
+  // (`1 + I`) before it looks at the subject.
+  if name == "StringPart"
+    && args.len() == 2
+    && !matches!(
+      &args[1],
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+    && !matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Span")
+  {
+    return None;
+  }
   let (ok, message) = match kind {
     StringSubject::Threaded => (
       is_string_subject(first),
@@ -839,25 +851,36 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
   if !non_string.is_empty() {
     // Format as infix: leaves joined by `<>`, dropping the enclosing quotes of
-    // each string leaf — so StringJoin["U", 2] renders as `U<>2`.
-    let infix = leaves
-      .iter()
-      .map(|a| match a {
-        Expr::String(s) => s.clone(),
-        _ => expr_to_string(a),
-      })
-      .collect::<Vec<_>>()
-      .join("<>");
+    // each string leaf — so StringJoin["U", 2] renders as `U<>2` — and
+    // bracketing a leaf that binds no tighter than `<>` (`a<>(-1)`).
+    use crate::syntax::MessagePiece;
+    let mut infix: Vec<MessagePiece> = Vec::new();
+    for (i, leaf) in leaves.iter().enumerate() {
+      if i > 0 {
+        infix.push(MessagePiece::Text("<>".to_string()));
+      }
+      match leaf {
+        Expr::String(s) => infix.push(MessagePiece::Text(s.clone())),
+        _ if crate::syntax::bracketed_display_operand(leaf, 600) => {
+          infix.push(MessagePiece::Text("(".to_string()));
+          infix.push(MessagePiece::Expr(leaf));
+          infix.push(MessagePiece::Text(")".to_string()));
+        }
+        _ => infix.push(MessagePiece::Expr(leaf)),
+      }
+    }
     // A single leaf has no infix form.
-    let infix = if leaves.len() == 1 {
-      format!("StringJoin[{infix}]")
-    } else {
-      infix
-    };
+    if leaves.len() == 1 {
+      infix.insert(0, MessagePiece::Text("StringJoin[".to_string()));
+      infix.push(MessagePiece::Text("]".to_string()));
+    }
     for pos in non_string {
-      crate::emit_message(&format!(
-        "StringJoin::string: String expected at position {pos} in {infix}."
-      ));
+      let mut pieces = vec![MessagePiece::Text(format!(
+        "StringJoin::string: String expected at position {pos} in "
+      ))];
+      pieces.extend(infix.iter().cloned());
+      pieces.push(MessagePiece::Text(".".to_string()));
+      crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
     }
     return Ok(call("StringJoin", leaves));
   }
@@ -11416,8 +11439,11 @@ fn graphics_box_to_input(e: &Expr) -> Option<String> {
     Expr::FunctionCall { name, .. }
       if name == "GraphicsBox" || name == "Graphics3DBox" =>
     {
+      // InputForm, not OutputForm: an OutputForm `NumericArray[<208,360,3>,
+      // …]` (the payload of a decompressed `RasterBox`) or an unquoted
+      // option string would not parse back.
       Some(crate::notebook::box_source_to_graphics_expr(
-        &expr_to_output(e),
+        &crate::syntax::expr_to_input_form(e),
       ))
     }
     _ => None,
@@ -11872,7 +11898,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 /// InsertLinebreaks[s] / InsertLinebreaks[s, n] — wrap `s` so each line is at
 /// most `n` characters (default 78). Greedy word wrap: words are kept whole
 /// where they fit, packed onto a line separated by single spaces; a word longer
-/// than `n` is hard-broken every `n` characters. The number of characters is
+/// than `n` is hard-broken every `n` characters. Line breaks already in `s`
+/// are kept, each line wrapped on its own. The number of characters is
 /// counted by Unicode code point.
 pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("InsertLinebreaks", args));
@@ -11932,8 +11959,16 @@ pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     *line_has_word = true;
   }
 
-  for word in s.split(' ') {
-    place_word(word, n, &mut lines, &mut current, &mut line_has_word);
+  // A line break already in the string ends its line: each line is wrapped
+  // on its own, so a line that fits is kept whole.
+  for (i, line) in s.split('\n').enumerate() {
+    if i > 0 {
+      lines.push(std::mem::take(&mut current));
+      line_has_word = false;
+    }
+    for word in line.split(' ') {
+      place_word(word, n, &mut lines, &mut current, &mut line_has_word);
+    }
   }
   lines.push(current);
   Ok(Expr::String(lines.join("\n")))
@@ -15074,15 +15109,28 @@ pub fn letter_counts_ngram_ast(
 ) -> Result<Expr, InterpreterError> {
   // An n-gram length that is no positive integer refuses the call before
   // any threading; anything but a single string is then refused too.
-  if expr_to_int(&args[1]).ok().is_none_or(|n| n < 1) {
+  // So does a third argument that is no list of single characters.
+  let bad_length = expr_to_int(&args[1]).ok().is_none_or(|n| n < 1);
+  let bad_letters = args.get(2).is_some_and(|c| {
+    !matches!(c, Expr::List(items) if items.iter().all(
+      |i| matches!(i, Expr::String(s) if s.chars().count() == 1)))
+  });
+  if bad_length || bad_letters {
     if !matches!(&args[0], Expr::String(_)) {
       crate::emit_message(
         "LetterCounts::arg1: String or list of strings expected in position 1.",
       );
     }
-    crate::emit_message(
-      "LetterCounts::arg2: Positive integer expected in position 2.",
-    );
+    if bad_length {
+      crate::emit_message(
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      );
+    }
+    if bad_letters {
+      crate::emit_message(
+        "LetterCounts::arg3: List of characters expected in position 3.",
+      );
+    }
     return Ok(unevaluated("LetterCounts", args));
   }
   // Thread over a list of strings: each string gets its own n-gram counts.
@@ -17572,6 +17620,36 @@ fn template_insertion_text(v: &Expr) -> String {
   }
 }
 
+/// Whether `e` holds a `TemplateSlot`, `TemplateExpression`, `TemplateIf`
+/// or another of the template heads that applying a template fills.
+fn contains_template_part(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      name.starts_with("Template") || args.iter().any(contains_template_part)
+    }
+    Expr::List(items) => items.iter().any(contains_template_part),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .any(|(k, v)| contains_template_part(k) || contains_template_part(v)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => contains_template_part(pattern) || contains_template_part(replacement),
+    Expr::BinaryOp { left, right, .. } => {
+      contains_template_part(left) || contains_template_part(right)
+    }
+    Expr::UnaryOp { operand, .. } => contains_template_part(operand),
+    Expr::Comparison { operands, .. } => {
+      operands.iter().any(contains_template_part)
+    }
+    _ => false,
+  }
+}
+
 /// TemplateApply[template, args] - Apply arguments to a string template.
 /// Replaces `n` with the nth argument (1-indexed) from a list,
 /// or `key` with the value from an association.
@@ -17651,6 +17729,9 @@ pub fn template_apply_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // and expanding TemplateIf / TemplateSequence.
     // The filled-in template is then evaluated, so
     // `Mean[{TemplateSlot[1], 50, 30}]` applied to 100 gives 60.
+    // Without template parts there is nothing to fill: the expression,
+    // already evaluated, comes back as it is.
+    other if !contains_template_part(other) => return Ok(other.clone()),
     other => {
       let parts = expand_template_parts(other, &args[1])?
         .iter()
@@ -18787,21 +18868,29 @@ pub fn text_sentences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated(args));
   }
+  // Both arguments are checked, the text first.
+  let limit = match args.get(1) {
+    None => Ok(None),
+    Some(Expr::Integer(n)) if *n >= 1 => Ok(Some(*n as usize)),
+    Some(_) => Err(()),
+  };
+  let arg2 = || {
+    crate::emit_message(
+      "TextSentences::arg2: Positive integer expected at position 2.",
+    );
+  };
   let Expr::String(text) = &args[0] else {
     crate::emit_message(
       "TextSentences::arg1: String or ContentObject expected at position 1.",
     );
+    if limit.is_err() {
+      arg2();
+    }
     return Ok(unevaluated(args));
   };
-  let limit = match args.get(1) {
-    None => None,
-    Some(Expr::Integer(n)) if *n >= 1 => Some(*n as usize),
-    Some(_) => {
-      crate::emit_message(
-        "TextSentences::arg2: Positive integer expected at position 2.",
-      );
-      return Ok(unevaluated(args));
-    }
+  let Ok(limit) = limit else {
+    arg2();
+    return Ok(unevaluated(args));
   };
 
   let mut sentences: Vec<Expr> = split_sentences(text)

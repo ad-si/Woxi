@@ -9988,6 +9988,20 @@ mod string_contains_free_patterns {
   }
 
   #[test]
+  fn insert_linebreaks_keeps_existing_line_breaks() {
+    // A line break already in the string ends its line, so each line is
+    // wrapped on its own and a line that fits stays whole.
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["aaa bbb\nccc ddd eee", 8]"#).unwrap(),
+      "aaa bbb\nccc ddd\neee"
+    );
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["ab\n\ncd ef", 5]"#).unwrap(),
+      "ab\n\ncd ef"
+    );
+  }
+
+  #[test]
   fn insert_linebreaks_short_fits() {
     assert_eq!(interpret(r#"InsertLinebreaks["abc", 5]"#).unwrap(), "abc");
   }

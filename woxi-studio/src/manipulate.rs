@@ -2047,9 +2047,9 @@ pub struct ManipulateState {
   /// `ControlPlacement -> …`: which side of the output the control panel
   /// sits on. `Top` (Wolfram's default) stacks the controls above it.
   pub control_placement: ControlPlacement,
-  /// Per-control `ControlPlacement -> side` overrides, as `(control name,
+  /// Per-control `ControlPlacement -> side` overrides, as `(control index,
   /// side)` (see `ManipulateSpec::control_placements`).
-  control_placements: Vec<(String, ControlPlacement)>,
+  control_placements: Vec<(usize, ControlPlacement)>,
   /// Per-control `ControlPlacement -> side` of the displays standing in
   /// for controls, as `(display index, side)` (see
   /// `ManipulateSpec::display_placements`).
@@ -2319,16 +2319,7 @@ impl ManipulateState {
   /// by the rest of the panel.
   pub fn placement_of(&self, ctrl_idx: usize) -> ControlPlacement {
     self
-      .controls
-      .get(ctrl_idx)
-      .filter(|ctrl| !ctrl.name().is_empty())
-      .and_then(|ctrl| {
-        self
-          .control_placements
-          .iter()
-          .find(|(name, _)| name == ctrl.name())
-          .map(|(_, side)| *side)
-      })
+      .own_placement(ctrl_idx)
       .or_else(|| self.dealt_placement(ctrl_idx))
       .or_else(|| self.delimiter_placement(ctrl_idx))
       .unwrap_or(self.control_placement)
@@ -2375,14 +2366,18 @@ impl ManipulateState {
         .find(|(pd, _)| pd == d)
         .map(|(_, side)| *side);
     }
-    let prev = self.controls.get(ctrl_idx.checked_sub(1)?)?;
-    if prev.name().is_empty() {
-      return None;
-    }
+    self.own_placement(ctrl_idx.checked_sub(1)?)
+  }
+
+  /// The `ControlPlacement -> side` stated in the spec of the control at
+  /// `ctrl_idx` itself. Another control bound to the same variable does
+  /// not share it: a slider and a popup of presets for one value can sit
+  /// on different sides.
+  fn own_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
     self
       .control_placements
       .iter()
-      .find(|(name, _)| name == prev.name())
+      .find(|(idx, _)| *idx == ctrl_idx)
       .map(|(_, side)| *side)
   }
 
@@ -9819,6 +9814,45 @@ mod tests {
       .label_svg("t")
       .expect("an icon for the worded caption");
     assert!(icon.width > 18.0, "width {}", icon.width);
+  }
+
+  /// A setter choice labeled with a negative power of styled text
+  /// (`Style["k", Italic]^-1`, `Row[{Style["k", Italic], "!"}]^-1`) shows
+  /// the stacked fraction the FrontEnd typesets, not the flat `1/k`, while
+  /// a positive power (`k²`) and a plain styled letter stay text.
+  #[test]
+  fn setter_choice_with_styled_reciprocal_renders_as_fraction() {
+    let code = r#"Manipulate[q,
+      {{q, 1, "terms"}, {
+        1 -> Style["k", Italic],
+        2 -> Style["k", Italic]^2,
+        3 -> Style["k", Italic]^(-1),
+        4 -> Style["k", Italic]^(-2),
+        5 -> Row[{Style["k", Italic], "!"}]^(-1),
+        6 -> 3/Style["k", Italic]
+      }, Setter}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    match &state.controls[0] {
+      ControlState::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert!(value_label_svgs[0].is_none(), "{value_labels:?}");
+        assert!(value_label_svgs[1].is_none(), "{value_labels:?}");
+        for i in 2..6 {
+          assert!(
+            value_label_svgs[i].is_some(),
+            "choice {} stacks: {value_labels:?}",
+            i + 1
+          );
+        }
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
   }
 
   /// A setter choice labeled with a picture stacked above its words
