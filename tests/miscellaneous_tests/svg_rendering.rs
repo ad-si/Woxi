@@ -6321,6 +6321,67 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       }
     }
 
+    /// A `Row` (also one with a separator) inside a `Panel` or `Framed`
+    /// of a fixed `ImageSize` width breaks onto further lines at that
+    /// width instead of widening the box.
+    #[test]
+    fn row_in_fixed_width_panel_wraps_at_its_width() {
+      let svg_size = |code: &str| -> (f64, f64) {
+        let svg =
+          woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#)).unwrap();
+        let attr = |name: &str| -> f64 {
+          svg
+            .split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap()
+        };
+        (attr("width"), attr("height"))
+      };
+      for code in [
+        "Panel[Row[Table[Graphics[Disk[], ImageSize -> 50], 6], Spacer[10]], ImageSize -> 200]",
+        "Framed[Row[Table[Graphics[Disk[], ImageSize -> 50], 6]], ImageSize -> {200, 100}]",
+      ] {
+        let (w, h) = svg_size(code);
+        assert_eq!(w, 200.0, "{code} keeps its width");
+        assert!(h > 100.0, "{code} has more than one line: {h}");
+      }
+      let svg = woxi::interpret(
+        r#"ExportString[Framed[Row[{"one two three", "four five six"}, " "], ImageSize -> 100], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains(">one two</text>"), "{svg}");
+      assert!(!svg.contains("five six</text><"), "{svg}");
+    }
+
+    /// `Labeled[expr, label, {{Top, Left}}]` — a list holding one
+    /// `{side, align}` position — sets the label above, at the left.
+    #[test]
+    fn labeled_single_nested_position_is_top_left() {
+      let svg = woxi::interpret(
+        r#"ExportString[Labeled[Framed["x"], "lab", {{Top, Left}}], "SVG"]"#,
+      )
+      .unwrap();
+      let label = svg.find(">lab<").unwrap();
+      let content = svg.find(">x<").unwrap();
+      assert!(label < content, "the label comes first (above): {svg}");
+      assert!(
+        svg.contains("<svg x=\"0.00\" y=\"0.00\" width=\"27.00\""),
+        "the label sits at the top left corner: {svg}"
+      );
+      assert_eq!(
+        woxi::interpret(
+          r#"ExportString[Labeled[Framed["x"], "lab", {{Top, Left}}], "SVG"]"#
+        )
+        .unwrap(),
+        woxi::interpret(
+          r#"ExportString[Labeled[Framed["x"], "lab", {Top, Left}], "SVG"]"#
+        )
+        .unwrap()
+      );
+    }
+
     /// An embedded `\!\(…\)` box in re-flowed `Pane` text is one unit as
     /// wide as what it shows: the subscripts are neither split nor counted
     /// at the length of their markup.

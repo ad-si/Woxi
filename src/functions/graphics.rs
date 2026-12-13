@@ -43791,7 +43791,7 @@ fn wrap_row_cell_to_width(
   let Expr::FunctionCall { name, args } = row else {
     return None;
   };
-  if name != "Row" || args.len() != 1 {
+  if name != "Row" || args.is_empty() || args.len() > 2 {
     return None;
   }
   let Expr::List(row_items) = &args[0] else {
@@ -43802,6 +43802,26 @@ fn wrap_row_cell_to_width(
   {
     return None;
   }
+  // `Row[{a, b, …}, sep]` breaks between its items as well: each item but
+  // the last keeps the separator after it, so no line starts with one.
+  let separated: Vec<Expr>;
+  let row_items: &[Expr] = match args.get(1) {
+    None => row_items,
+    Some(sep) if option_kv(sep).is_some() => return None,
+    Some(sep) => {
+      let last = row_items.len().saturating_sub(1);
+      separated = row_items
+        .iter()
+        .enumerate()
+        .map(|(k, item)| match (item, sep) {
+          _ if k == last => item.clone(),
+          (Expr::String(a), Expr::String(b)) => str_expr(&format!("{a}{b}")),
+          _ => call1("Row", Expr::List(vec![item.clone(), sep.clone()].into())),
+        })
+        .collect();
+      &separated
+    }
+  };
   // Each word of a string, with the spaces after it, is a piece of its
   // own; a string carrying inline linear syntax (`\!\(…\)`) is a typeset
   // formula and stays whole.
@@ -47658,6 +47678,13 @@ pub fn combine_graphics_svgs(rows: &[Vec<String>]) -> Option<String> {
 /// content, 1 at the right (or bottom) end, 0.5 centered (the default).
 /// Anything unrecognized is the default bottom, centered.
 pub fn labeled_position(position: &Expr) -> (usize, f64) {
+  // `{{Top, Left}}` is a list of positions with a single entry, which
+  // places a lone label just like `{Top, Left}`.
+  if let Expr::List(items) = position
+    && let [inner @ Expr::List(_)] = items.as_slice()
+  {
+    return labeled_position(inner);
+  }
   let (side, align) = match position {
     Expr::List(items) => (items.first(), items.get(1)),
     other => (Some(other), None),
@@ -58030,6 +58057,30 @@ fn framed_box_to_svg(
   };
   let default_margin = if is_panel { 6.0 } else { FRAMED_DEFAULT_MARGIN };
   let (left, right, bottom, top) = framed_margins(&args[1..], default_margin);
+  // A fixed `ImageSize` width is the line width of a `Row` inside the box:
+  // the front end breaks the row between its items (and the words of its
+  // strings) onto further lines rather than widening the box.
+  let fixed_width = args[1..]
+    .iter()
+    .filter_map(option_kv)
+    .find(|(k, _)| *k == "ImageSize")
+    .and_then(|(_, v)| match v {
+      Expr::List(p) if p.len() == 2 => expr_to_f64(&p[0]),
+      other => expr_to_f64(other),
+    });
+  if let Some(box_w) = fixed_width
+    && let Some(wrapped) = wrap_row_cell_to_width(
+      &args[0],
+      (box_w - left - right).max(1.0),
+      true,
+      false,
+      "Left",
+    )
+  {
+    let mut wrapped_args = args.to_vec();
+    wrapped_args[0] = wrapped;
+    return framed_box_to_svg(&wrapped_args, default_background);
+  }
   let rounding = numeric_option("RoundingRadius").unwrap_or(0.0);
 
   // Check if content is itself a Framed (nested) or already a Graphics
