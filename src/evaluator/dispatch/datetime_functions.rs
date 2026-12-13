@@ -33,7 +33,25 @@ pub fn dispatch_datetime_functions(
       return Some(Ok(Expr::Real(unix_secs + 2_208_988_800.0 + tz * 3600.0)));
     }
     "AbsoluteTime" => {
-      return Some(crate::functions::datetime_ast::absolute_time_ast(args));
+      let result = crate::functions::datetime_ast::absolute_time_ast(args);
+      // A date that could not be read is reported.
+      if let ([date], Ok(Expr::FunctionCall { name: h, .. })) =
+        (args, &result)
+        && h == "AbsoluteTime"
+      {
+        crate::emit_message(&match date {
+          Expr::String(text) => format!(
+            "AbsoluteTime::str: String {text} cannot be interpreted as a \
+             date in format Automatic."
+          ),
+          _ => crate::syntax::format_message_with_expr(
+            "AbsoluteTime::arg: Argument ",
+            date,
+            " cannot be interpreted as a date or time input.",
+          ),
+        });
+      }
+      return Some(result);
     }
     "DateList" => {
       return Some(crate::functions::datetime_ast::date_list_ast(args));
@@ -115,7 +133,8 @@ pub fn dispatch_datetime_functions(
     "Clock" if args.len() <= 2 => {
       return crate::functions::datetime_ast::clock_ast(args).map(Ok);
     }
-    "TimeUsed" if args.is_empty() => {
+    // Any arguments are ignored (`TimeUsed[x]` is the time used too).
+    "TimeUsed" => {
       return Some(Ok(Expr::Real(crate::functions::memory::cpu_time_used())));
     }
     "DayName" => {
@@ -618,6 +637,18 @@ pub fn dispatch_datetime_functions(
         let unix = abs_secs - WOLFRAM_EPOCH_TO_UNIX - tz * 3600.0;
         return Some(Ok(Expr::Integer(unix.round() as i128)));
       }
+      let date_message = |head: &str| {
+        crate::syntax::format_message_with_expr(
+          &format!("{head}::arg: Argument "),
+          &args[0],
+          " cannot be interpreted as a date or time input.",
+        )
+      };
+      // A complex number reaches AbsoluteTime, which reports it too.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&date_message("AbsoluteTime"));
+      }
+      crate::emit_message(&date_message("UnixTime"));
       return Some(Ok(unevaluated("UnixTime", args)));
     }
     // FromUnixTime[n] / FromUnixTime[n, TimeZone -> tz] — the instant `n`

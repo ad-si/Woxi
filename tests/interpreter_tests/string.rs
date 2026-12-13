@@ -4977,6 +4977,20 @@ mod compress {
     );
   }
 
+  // Symbol names are kept ASCII the same way: `σ` arrives as `\\:03C3` and
+  // must become the same symbol a parsed `σ` is.
+  #[test]
+  fn uncompress_binary_symbol_escapes() {
+    assert_eq!(
+      interpret(
+        "u = Uncompress[\"1:eJxTTMoPSmNiYGAo5gQSwaVJxclFmQUlxWxAXoyVgbGzcSZIFgCwUQg7\"]; \
+         {u === Subscript[σ, 2], SymbolName[First[u]]}"
+      )
+      .unwrap(),
+      "{True, σ}"
+    );
+  }
+
   // wolframscript's binary payload stores an arbitrary-precision real as an
   // `R` token holding its input form.
   #[test]
@@ -16944,6 +16958,39 @@ mod typeset_boxes_regressions {
     }
     assert!(!svg.contains(">NumberForm<"), "{svg}");
     assert!(!svg.contains("ExponentFunction"), "{svg}");
+  }
+
+  /// Regression: a list under `NumberForm` with an entry that is no plain
+  /// real (a complex number, a symbol, a string) was boxed as the literal
+  /// `NumberForm[…]` call. Each entry is now set as the form sets it alone.
+  #[test]
+  fn number_form_boxes_thread_over_lists_with_non_real_entries() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[NumberForm[{0.7, 0.5 I, x, \"a\"}, {4, 3}]], InputForm]"
+      )
+      .unwrap(),
+      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"0.700\"", ShowStringCharacters -> False], 0.7, AutoDelete -> True], ",", RowBox[{InterpretationBox[StyleBox["\"0.500\"", ShowStringCharacters -> False], 0.5, AutoDelete -> True], " ", "ⅈ"}], ",", "x", ",", "\"a\""}], "}"}], NumberForm[#1, {4, 3}] & ]"#
+    );
+    // An invalid spec still leaves the call symbolic.
+    assert_eq!(
+      interpret("ToString[ToBoxes[NumberForm[{\"a\"}, {4, a}]], InputForm]")
+        .unwrap(),
+      r#"RowBox[{"NumberForm", "[", RowBox[{RowBox[{"{", "\"a\"", "}"}], ",", RowBox[{"{", RowBox[{"4", ",", "a"}], "}"}]}], "]"}]"#
+    );
+    // A `TraditionalForm` column vector with a complex entry shows the
+    // formatted digits of both of its parts.
+    let svg = interpret(
+      "ExportString[TraditionalForm[NumberForm[{{0.707107}, \
+       {-0.175892 - 0.684881 I}}, {4, 3}]], \"SVG\"]",
+    )
+    .unwrap();
+    for entry in [">0.707<", ">-0.176<", ">0.685<"] {
+      assert!(svg.contains(entry), "{entry} missing: {svg}");
+    }
+    assert!(!svg.contains("NumberForm"), "{svg}");
+    assert!(!svg.contains("0.684881"), "{svg}");
   }
 
   /// Strings compare with their whitespace left out first, so a product of
