@@ -4543,7 +4543,8 @@ pub(crate) fn chart_data_args(
   // the bare numbers).
   let data = match &rewritten {
     Some(new_args) => new_args.first()?.clone(),
-    None => evaluate_expr_to_expr(args.first()?).ok()?,
+    // (Already evaluated: its messages are not repeated.)
+    None => crate::quietly(|| evaluate_expr_to_expr(args.first()?).ok())?,
   };
   if !contains_quantity(&data) {
     return rewritten;
@@ -4606,7 +4607,7 @@ fn chart_data_args_keyed(
   args: &[Expr],
   datasets_legended: bool,
 ) -> Option<Vec<Expr>> {
-  let data = evaluate_expr_to_expr(args.first()?).ok()?;
+  let data = crate::quietly(|| evaluate_expr_to_expr(args.first()?).ok())?;
   // The time stamps of temporal data are ignored: its values are the data
   // (one dataset per path).
   let temporal_values = match &data {
@@ -9185,6 +9186,17 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A flat list `{v1, v2, ...}` is one dataset; a list of lists
   // `{{...}, {...}}` is several datasets drawn overlaid.
   let Ok(datasets) = parse_datasets(&args[0]) else {
+    // A bin specification that is refused outright is reported instead.
+    if let Some(spec) =
+      args[1..].iter().find(|a| !matches!(a, Expr::Rule { .. }))
+      && !matches!(spec, Expr::List(items)
+        if matches!(items.first(), Some(Expr::String(s)) if s == "Log"))
+      && crate::functions::list_helpers_ast::classify_bin_spec(spec)
+        == crate::functions::list_helpers_ast::BinCheck::Rejected
+    {
+      crate::functions::list_helpers_ast::check_bin_spec("Histogram", spec);
+      return Ok(unevaluated("Histogram", args));
+    }
     return Ok(invalid_dataset("Histogram", args));
   };
   // Without values there are no bars, but an explicit `PlotRange` still
@@ -9405,7 +9417,8 @@ pub(crate) fn parse_datasets(
 pub(crate) fn parse_datasets_expr(
   arg: &Expr,
 ) -> Result<Vec<Vec<Expr>>, InterpreterError> {
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
