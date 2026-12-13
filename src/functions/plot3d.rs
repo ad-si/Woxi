@@ -32992,11 +32992,26 @@ fn resolve_parametric_triples_raw(
         // `Flatten` only make sense for a chosen piece): read the body off
         // at each sample, as the probe in
         // `resolve_one_parametric_item_to_curves` decides.
-        Expr::List(items) => resolve_items(items).or_else(|e| {
-          resolve_one_parametric_item_to_curves(other, shadow_vars)
-            .map(ungrouped)
-            .ok_or(e)
-        }),
+        //
+        // A held body that is not a literal list is one function, however
+        // many curves its value has (`{x, y, z} //. {ToRules[sols]}` with
+        // two solutions): Wolfram styles them all alike with the whole
+        // `PlotStyle`, so `{Red, Thickness[.02]}` makes each one red and
+        // thick rather than the first red and the second thick. A bare
+        // symbol holding a list counts as that list, as in `Plot`.
+        Expr::List(items) => resolve_items(items)
+          .map(|groups| {
+            if matches!(other, Expr::Identifier(_)) {
+              groups
+            } else {
+              (groups.0.into_iter().map(|(_, c)| (0, c)).collect(), 1)
+            }
+          })
+          .or_else(|e| {
+            resolve_one_parametric_item_to_curves(other, shadow_vars)
+              .map(ungrouped)
+              .ok_or(e)
+          }),
         // The body only yields a point once `u`/`v` are numeric (e.g. a
         // `BSplineFunction` surface `f[u, v]`, or a compiled function the
         // symbolic pass leaves unevaluated), so read the components off the
