@@ -1052,7 +1052,7 @@ fn parse_density_contour_options(
           };
         }
         "RegionFunction" => {
-          region_function = Some(replacement.clone());
+          region_function = restricting_region_function(replacement);
         }
         "ContourLabels" => {
           // `Automatic` (the default) only shows a contour's value as a
@@ -1228,9 +1228,39 @@ impl<'a> RegionTest<'a> {
 /// `Plot3D`/`ContourPlot3D`'s region function, so it does not need the
 /// plot's own x/y variable names substituted in first.
 pub(crate) fn region_allows(region: &Expr, x: f64, y: f64, z: f64) -> bool {
+  region_function_accepts(region, &[x, y, z])
+}
+
+/// The `RegionFunction -> value` a plot has to test its points against:
+/// `None` when the value keeps every point anyway (a constant `True`, the
+/// default `True &`, or `Automatic`/`None`), so the plot is drawn exactly
+/// as without the option.
+pub(crate) fn restricting_region_function(value: &Expr) -> Option<Expr> {
+  let keeps_all = |e: &Expr| {
+    matches!(e, Expr::Identifier(s)
+      if s == "True" || s == "Automatic" || s == "None")
+  };
+  match value {
+    v if keeps_all(v) => None,
+    Expr::Function { body } if keeps_all(body) => None,
+    other => Some(other.clone()),
+  }
+}
+
+/// Whether the `RegionFunction -> region` of any plot accepts the point
+/// whose coordinates (and parameters) are `args`: `region[args…]` is
+/// `True`. A constant `True` or `False` (e.g. a checkbox variable toggling
+/// between `True` and a cut function) keeps or drops every point, as the
+/// default `True &` and `False &` do.
+pub(crate) fn region_function_accepts(region: &Expr, args: &[f64]) -> bool {
+  match region {
+    Expr::Identifier(s) if s == "True" => return true,
+    Expr::Identifier(s) if s == "False" => return false,
+    _ => {}
+  }
   let call = Expr::CurriedCall {
     func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)],
+    args: args.iter().map(|&v| Expr::Real(v)).collect(),
   };
   matches!(
     evaluate_expr_to_expr(&call),
@@ -8355,15 +8385,8 @@ fn stream_boundary_primitives(
     (y_max - y_min) / CELLS as f64,
   );
   let inside = |x: f64, y: f64| {
-    region.is_none_or(|r| {
-      matches!(
-        evaluate_expr_to_expr(&Expr::CurriedCall {
-          func: Box::new(r.clone()),
-          args: vec![Expr::Real(x), Expr::Real(y)],
-        }),
-        Ok(Expr::Identifier(ref s)) if s == "True"
-      )
-    }) && field_at(x, y).is_some()
+    region.is_none_or(|r| region_function_accepts(r, &[x, y]))
+      && field_at(x, y).is_some()
   };
   let mut grid = vec![vec![0.0; CELLS + 3]; CELLS + 3];
   for (i, column) in grid.iter_mut().enumerate() {
@@ -8585,16 +8608,9 @@ fn stream_primitives(
     _ => None,
   });
   let in_region = |x: f64, y: f64| -> bool {
-    region.as_ref().is_none_or(|r| {
-      let call = Expr::CurriedCall {
-        func: Box::new(r.clone()),
-        args: vec![Expr::Real(x), Expr::Real(y)],
-      };
-      matches!(
-        evaluate_expr_to_expr(&call),
-        Ok(Expr::Identifier(ref s)) if s == "True"
-      )
-    })
+    region
+      .as_ref()
+      .is_none_or(|r| region_function_accepts(r, &[x, y]))
   };
 
   // `StreamPoints` sets how densely the plot is filled, as the number of

@@ -1324,14 +1324,7 @@ fn break_at_exclusions(
 /// Whether `RegionFunction -> region` accepts the curve point `(x, y)`:
 /// `region[x, y]` evaluates to `True`.
 fn region_function_allows(region: &Expr, x: f64, y: f64) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y])
 }
 
 /// Keep only the stretches of a sampled curve that `RegionFunction ->
