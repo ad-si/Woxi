@@ -841,9 +841,10 @@ mod row_visual_mode {
       .unwrap();
     let (w, h) = root_size(&svg);
     assert!(w <= 120.0 && h <= 80.0, "{w}x{h}");
-    // The plot's own 360 x 221 drawing (as in wolframscript), scaled down
-    // whole.
-    assert!(svg.contains("viewBox=\"0 0 3600 2210\""));
+    // The plot is redrawn whole at the pane's width (its canvas in tenths
+    // of a point), so its labels keep their font size.
+    assert!(svg.contains("viewBox=\"0 0 1200 "), "{svg}");
+    assert!(!svg.contains("viewBox=\"0 0 3600"), "{svg}");
     assert!(!svg.contains("paneClip"));
   }
 
@@ -912,15 +913,15 @@ mod row_visual_mode {
       let open = svg[..at].rfind("<svg ").unwrap();
       let tag = &svg[open..open + svg[open..].find('>').unwrap()];
       let view_box = attr(tag, "viewBox");
-      if view_box.starts_with("0 0 3600") {
-        continue; // a plot's own drawing
+      let w: f64 = attr(tag, "width").parse().unwrap();
+      let vb_w: f64 =
+        view_box.split_whitespace().nth(2).unwrap().parse().unwrap();
+      if (vb_w - 10.0 * w).abs() < 10.0 {
+        continue; // a plot's own drawing, in tenths of a point
       }
       legend_lines += 1;
       // Drawn at a grid picture's size and not scaled from a wider copy,
       // so its strokes keep their weight.
-      let w: f64 = attr(tag, "width").parse().unwrap();
-      let vb_w: f64 =
-        view_box.split_whitespace().nth(2).unwrap().parse().unwrap();
       assert!((150.0..=180.0).contains(&w), "legend line {w} wide: {tag}");
       assert!((vb_w - w).abs() < 1.0, "legend line scaled: {tag}");
     }

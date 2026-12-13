@@ -1631,7 +1631,8 @@ fn dimension_bins(
   // More bins than a machine integer counts leaves the call unevaluated
   // (`BinCounts[{1, 10^20}]`); fewer that cannot fit in memory fail like
   // any other allocation.
-  if n.is_nan() || n >= i64::MAX as f64 {
+  // (A NaN count is too many as well.)
+  if n.partial_cmp(&(i64::MAX as f64)) != Some(std::cmp::Ordering::Less) {
     return None;
   }
   crate::evaluator::reserve_memory(
@@ -2006,7 +2007,7 @@ fn report_bin_spec(head: &str, shown: &Expr) {
   ));
 }
 
-fn classify_bin_spec(spec: &Expr) -> BinCheck {
+pub(crate) fn classify_bin_spec(spec: &Expr) -> BinCheck {
   let number = |e: &Expr| {
     crate::functions::math_ast::try_eval_to_f64(e)
       .filter(|_| crate::functions::predicate_ast::is_numeric_q(e))
@@ -2035,6 +2036,10 @@ fn classify_bin_spec(spec: &Expr) -> BinCheck {
     },
     // A bin-delimiter function.
     Expr::Function { .. } | Expr::NamedFunction { .. } => BinCheck::Valid,
+    // A negative count, -Infinity among them.
+    other if crate::functions::calculus_ast::is_negative_infinity(other) => {
+      BinCheck::Rejected
+    }
     other => match number(other) {
       Some(v) if v < 0.0 => BinCheck::Rejected,
       _ => BinCheck::Automatic,
