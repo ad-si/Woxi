@@ -22,6 +22,211 @@ fn strip_default_domain<'a>(
   std::borrow::Cow::Borrowed(args)
 }
 
+/// The constraints of an optimization call — the rest of an `{f, cons…}`
+/// objective list, or the middle argument of `NMinValue[f, cons, x]` — split
+/// at `And`, with `True` dropped.
+fn optimization_constraints(name: &str, args: &[Expr]) -> Vec<Expr> {
+  fn conjuncts(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        for a in args {
+          conjuncts(a, out);
+        }
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => {
+        conjuncts(left, out);
+        conjuncts(right, out);
+      }
+      // A list of constraints is their conjunction.
+      Expr::List(items) => {
+        for a in items {
+          conjuncts(a, out);
+        }
+      }
+      Expr::Identifier(t) if t == "True" => {}
+      other => out.push(other.clone()),
+    }
+  }
+  let mut out = Vec::new();
+  if let Some(Expr::List(items)) = args.first()
+    && items.len() >= 2
+  {
+    for c in items.iter().skip(1) {
+      conjuncts(c, &mut out);
+    }
+  }
+  if args.len() == 3
+    && matches!(
+      name,
+      "NMinimize"
+        | "NMaximize"
+        | "NMinValue"
+        | "NMaxValue"
+        | "NArgMin"
+        | "NArgMax"
+    )
+    && !matches!(&args[0], Expr::List(_))
+    && !matches!(&args[2], Expr::Identifier(d)
+      if matches!(d.as_str(), "Reals" | "Integers" | "Complexes"))
+  {
+    conjuncts(&args[1], &mut out);
+  }
+  out
+}
+
+/// Whether `e` is a constraint an optimizer accepts: an equation, an
+/// inequality or a domain statement, or a logical combination of them.
+pub(crate) fn is_valid_constraint(e: &Expr) -> bool {
+  match e {
+    Expr::Comparison { .. } => true,
+    Expr::Identifier(t) => t == "True" || t == "False",
+    Expr::List(items) => items.iter().all(is_valid_constraint),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+      left,
+      right,
+    } => is_valid_constraint(left) && is_valid_constraint(right),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Not,
+      operand,
+    } => is_valid_constraint(operand),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater"
+      | "GreaterEqual" | "Inequality" | "Element" | "NotElement" => true,
+      "And" | "Or" | "Not" | "Xor" | "Implies" => {
+        args.iter().all(is_valid_constraint)
+      }
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// An optimization call with a constraint that is no equation, inequality
+/// or domain statement is reported and stays unevaluated: the numerical
+/// optimizers list all the constraints (`NMinimize::bcons`), the exact ones
+/// name the first bad one (`Minimize::consf`).
+fn reject_invalid_constraints(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let numerical = matches!(
+    name,
+    "NMinimize"
+      | "NMaximize"
+      | "NMinValue"
+      | "NMaxValue"
+      | "NArgMin"
+      | "NArgMax"
+  );
+  let exact = matches!(
+    name,
+    "Minimize" | "Maximize" | "MinValue" | "MaxValue" | "ArgMin" | "ArgMax"
+  );
+  if !(numerical || exact) || args.len() < 2 {
+    return None;
+  }
+  let is_domain = |e: &Expr| {
+    matches!(e, Expr::Identifier(d)
+      if matches!(d.as_str(), "Reals" | "Integers" | "Complexes"))
+  };
+  let is_option = |e: &Expr| {
+    matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+      || matches!(e, Expr::List(items) if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. })))
+  };
+  if numerical && args.len() == 3 && !is_option(&args[2]) {
+    if let Expr::List(items) = &args[0]
+      && items.len() >= 2
+    {
+      // The objective already carries the constraints: a third argument
+      // can only be an option.
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{name}::nonopt: Options expected (instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[2]),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 2 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // `NMinimize[f, cons, vars]` is `NMinimize[{f, cons}, vars]`.
+    if !matches!(&args[0], Expr::List(_))
+      && !is_domain(&args[2])
+      && is_valid_constraint(&args[1])
+      && !matches!(&args[1], Expr::Identifier(_))
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[
+          Expr::List(vec![args[0].clone(), args[1].clone()].into()),
+          args[2].clone(),
+        ],
+      ));
+    }
+  }
+  // An invalid variable is reported first (the third argument of
+  // `NMinimize[f, cons, vars]`).
+  let vars = if numerical
+    && args.len() == 3
+    && !matches!(&args[0], Expr::List(_))
+    && !is_domain(&args[2])
+  {
+    &args[2]
+  } else {
+    &args[1]
+  };
+  if crate::functions::polynomial_ast::solve::minimize_first_invalid_var(vars)
+    .is_some()
+  {
+    return None;
+  }
+  let constraints = optimization_constraints(name, args);
+  let bad = constraints.iter().find(|c| !is_valid_constraint(c))?;
+  // The exact optimizers name the whole constraint as written
+  // (`x > 1 && f`), not the part of it that is bad.
+  let written = match args.first() {
+    Some(Expr::List(items)) if exact => items
+      .iter()
+      .skip(1)
+      .find(|c| !is_valid_constraint(c))
+      .cloned(),
+    _ => None,
+  };
+  let bad = written.as_ref().unwrap_or(bad);
+  if numerical {
+    let sorted = crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      &[Expr::List(constraints.clone().into())],
+    )
+    .unwrap_or_else(|_| Expr::List(constraints.clone().into()));
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::bcons: The following constraints are not valid: "),
+      &sorted,
+      ". Constraints should be equalities, inequalities or domain \
+       specifications involving the variables.",
+    ));
+  } else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::consf: Invalid constraint "),
+      bad,
+      " encountered. Constraints should be equations, inequalities or \
+       variable domain specifications.",
+    ));
+  }
+  Some(Ok(unevaluated(name, args)))
+}
+
 /// Runs an optimizer quietly and reports the messages it raised that `keep`
 /// selects under `head` in place of `Maximize`/`Minimize`.
 struct RenamedOptimizerMessages<'a, F: Fn(&str) -> bool> {
@@ -67,11 +272,17 @@ fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
   let (positional, options) = split_trailing_options(args);
   let specs = &positional[1..];
   let start = |v: &Expr| Expr::List(vec![v.clone(), Expr::Integer(1)].into());
-  let symbol = |e: &Expr| matches!(e, Expr::Identifier(_));
+  // An indexed variable (`x[1]`, `f[x]`) is a call of no built-in.
+  let indexed = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name))
+  };
+  let symbol = |e: &Expr| matches!(e, Expr::Identifier(_)) || indexed(e);
   let rewritten: Vec<Expr> = match specs {
     [Expr::List(items)] if items.len() == 1 && symbol(&items[0]) => {
       vec![start(&items[0])]
     }
+    [v] if indexed(v) => vec![start(v)],
     [_] | [] => return None,
     many => {
       let bare = |e: &Expr| {
@@ -122,6 +333,119 @@ fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
 /// how often Wolfram reports it: a start that is no number, once per attempt
 /// (four times, the last as General::stop) when the specification names a
 /// variable.
+/// Report an invalid search specification of the numeric search `name`
+/// (as [`find_search_spec_message`] finds it), giving the call unevaluated.
+/// `::fmgz` for a local search of the `FindMinimum` family whose objective
+/// has a gradient that is effectively zero at the starting point (where
+/// the search then stays): `FindMinimum[x^2, {x, 0}]`, `FindMaxValue[0, x]`.
+/// Constrained problems and two-start (derivative-free) searches are left
+/// alone.
+fn warn_zero_start_gradient(name: &str, args: &[Expr]) {
+  let (positional, _) = split_trailing_options(args);
+  if positional.len() < 2 || matches!(&positional[0], Expr::List(_)) {
+    return;
+  }
+  let is_var = |e: &Expr| {
+    matches!(e, Expr::Identifier(_))
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if !crate::evaluator::functions::is_builtin_symbol(name))
+  };
+  // `{x, x0}` or `{x, x0, xmin, xmax}`; a bare variable starts at 1.
+  let one = |spec: &Expr| -> Option<(Expr, Expr)> {
+    match spec {
+      Expr::List(items)
+        if (items.len() == 2 || items.len() == 4) && is_var(&items[0]) =>
+      {
+        Some((items[0].clone(), items[1].clone()))
+      }
+      v if is_var(v) => Some((v.clone(), Expr::Integer(1))),
+      _ => None,
+    }
+  };
+  let specs: Option<Vec<(Expr, Expr)>> = match &positional[1..] {
+    [Expr::List(items)]
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::List(_))) =>
+    {
+      items.iter().map(one).collect()
+    }
+    many => many.iter().map(one).collect(),
+  };
+  let Some(specs) = specs else {
+    return;
+  };
+  let symbols: Vec<Expr> = specs
+    .iter()
+    .filter(|(v, _)| matches!(v, Expr::Identifier(_)))
+    .map(|(v, _)| v.clone())
+    .collect();
+  // The objective's value comes first: one that is no number (`__`) is
+  // reported by the search itself.
+  let gradient = Expr::List(
+    std::iter::once(positional[0].clone())
+      .chain(
+        specs
+          .iter()
+          .map(|(v, _)| call("D", vec![positional[0].clone(), v.clone()])),
+      )
+      .collect(),
+  );
+  let at_start = Expr::List(
+    specs
+      .iter()
+      .map(|(v, s)| Expr::Rule {
+        pattern: Box::new(v.clone()),
+        replacement: Box::new(s.clone()),
+      })
+      .collect(),
+  );
+  let probe = call(
+    "Block",
+    vec![
+      Expr::List(symbols.into()),
+      call1("N", call("ReplaceAll", vec![gradient, at_start])),
+    ],
+  );
+  let zero = crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&probe))
+    .is_ok_and(|g| match &g {
+      Expr::List(items) => {
+        let real = |c: &Expr| {
+          crate::functions::predicate_ast::is_numeric_q(c)
+            && crate::functions::math_ast::try_eval_to_f64(c).is_some()
+        };
+        real(&items[0])
+          && items[1..].iter().all(|c| {
+            real(c)
+              && crate::functions::math_ast::try_eval_to_f64(c)
+                .is_some_and(|v| v.abs() < 1e-14)
+          })
+      }
+      _ => false,
+    });
+  if zero {
+    let (is, other) =
+      if matches!(name, "FindMaximum" | "FindMaxValue" | "FindArgMax") {
+        ("maximum", "minimum")
+      } else {
+        ("minimum", "maximum")
+      };
+    crate::emit_message(&format!(
+      "{name}::fmgz: Encountered a gradient that is effectively zero. The \
+       result returned may not be a {is}; it may be a {other} or a saddle \
+       point."
+    ));
+  }
+}
+
+pub(crate) fn reject_search_spec(name: &str, args: &[Expr]) -> Option<Expr> {
+  let mut repeats = 1;
+  let message = find_search_spec_message(name, args, &mut repeats)?;
+  for _ in 0..repeats {
+    crate::emit_message(&message);
+  }
+  Some(unevaluated(name, args))
+}
+
 fn find_search_spec_message(
   name: &str,
   args: &[Expr],
@@ -175,6 +499,11 @@ fn find_search_spec_message(
     }
     _ => false,
   };
+  // A call of a built-in function cannot stand for a variable.
+  let system_call = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if crate::evaluator::functions::is_builtin_symbol(name))
+  };
   // FindRoot holds its arguments; a specification that is no list is
   // reported evaluated (`10^20` as `100000000000000000000`). Lists are left
   // alone, as their variables are localized.
@@ -212,6 +541,9 @@ fn find_search_spec_message(
         if root {
           return Some(fdss(other));
         }
+        if system_call(other) {
+          return Some(fdssnv(other));
+        }
       }
       other => return Some(if root { fdss(other) } else { fdssnv(other) }),
     }
@@ -222,7 +554,14 @@ fn find_search_spec_message(
           return Some(if root { fdss(spec) } else { fdssnv(spec) });
         }
         Expr::List(_) => {}
-        other if is_var(other) && !root => {}
+        other if is_var(other) && !root && !system_call(other) => {}
+        other if !root => {
+          return Some(crate::syntax::format_message_with_expr(
+            &format!("{name}::ivar: "),
+            other,
+            " is not a valid variable.",
+          ));
+        }
         other => return Some(fdssnv(other)),
       }
     }
@@ -353,8 +692,8 @@ fn find_search_spec_message(
       || (items.len() == 2
         && !is_var(&items[1])
         // (Any non-numeric symbol counts, `Infinity` included.)
-        && !(matches!(items[1], Expr::Identifier(_))
-          && !crate::functions::predicate_ast::is_numeric_q(&items[1])));
+        && (!matches!(items[1], Expr::Identifier(_))
+          || crate::functions::predicate_ast::is_numeric_q(&items[1])));
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
@@ -621,8 +960,9 @@ pub fn dispatch_polynomial_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let args = &*strip_default_domain(name, args);
-  // How often a search-specification message is reported.
-  let mut repeats = 1;
+  if let Some(result) = reject_invalid_constraints(name, args) {
+    return Some(result);
+  }
   match name {
     "HornerForm" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::horner_form_ast(args));
@@ -717,6 +1057,15 @@ pub fn dispatch_polynomial_functions(
         return Some(Ok(unevaluated(name, args)));
       }
       return Some(crate::functions::groebner_ast::groebner_basis_ast(args));
+    }
+    // A lone polynomial is its own gcd, normalized like `PolynomialGCD[p, p]`.
+    "PolynomialGCD" | "PolynomialLCM"
+      if args.len() == 1 && !matches!(&args[0], Expr::Rule { .. }) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[args[0].clone(), args[0].clone()],
+      ));
     }
     "PolynomialGCD" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::polynomial_gcd_ast(args));
@@ -1342,13 +1691,21 @@ pub fn dispatch_polynomial_functions(
     "FindRoot" | "FindMinimum" | "FindMaximum" | "FindMinValue"
     | "FindMaxValue" | "FindArgMin" | "FindArgMax"
       if args.len() >= 2
-        && let Some(message) =
-          find_search_spec_message(name, args, &mut repeats) =>
+        && let Some(rejected) = reject_search_spec(name, args) =>
     {
-      for _ in 0..repeats {
-        crate::emit_message(&message);
-      }
-      return Some(Ok(unevaluated(name, args)));
+      return Some(Ok(rejected));
+    }
+    // (Only reports a gradient that vanishes at the start; never matches.)
+    "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
+    | "FindArgMin" | "FindArgMax"
+      if args.len() >= 2
+        && normalize_bare_minimizer_specs(args).is_none()
+        && {
+          warn_zero_start_gradient(name, args);
+          false
+        } =>
+    {
+      unreachable!()
     }
     "FindRoot" | "FindMinimum" | "FindMinValue" | "FindArgMin"
       if args.len() >= 2
@@ -1410,7 +1767,13 @@ pub fn dispatch_polynomial_functions(
     // FindArgMin / FindArgMax: the position FindMinimum / FindMaximum finds,
     // as the list of the variables' values.
     "FindArgMin" | "FindArgMax" if args.len() >= 2 => {
-      let found = match crate::functions::polynomial_ast::find_minimum_ast(
+      let head = if name == "FindArgMax" {
+        "FindArgMax"
+      } else {
+        "FindArgMin"
+      };
+      let found = match crate::functions::polynomial_ast::find_minimum_as(
+        head,
         args,
         name == "FindArgMax",
       ) {
@@ -1650,64 +2013,6 @@ pub fn dispatch_polynomial_functions(
     // already had their chance.
     "NArgMin" | "NArgMax" if args.len() == 2 => {
       return numeric_arg_extremum(name, args).map(Ok);
-    }
-    "FindArgMin" if args.len() == 2 => {
-      // FindArgMin[f, x] => calls FindMinimum[f, {x, 0}] and extracts the arg
-      if let Expr::Identifier(var) = &args[1] {
-        let find_args = vec![
-          args[0].clone(),
-          Expr::List(
-            vec![Expr::Identifier(var.clone()), Expr::Integer(0)].into(),
-          ),
-        ];
-        if let Ok(Expr::List(ref result)) =
-          crate::functions::polynomial_ast::find_minimum_ast(&find_args, false)
-        {
-          // Result is {value, {x -> arg}}
-          if result.len() == 2
-            && let Expr::List(rules) = &result[1]
-          {
-            let args_list: Vec<Expr> = rules
-              .iter()
-              .filter_map(|r| {
-                if let Expr::Rule { replacement, .. } = r {
-                  Some(replacement.as_ref().clone())
-                } else {
-                  None
-                }
-              })
-              .collect();
-            return Some(Ok(Expr::List(args_list.into())));
-          }
-        }
-      }
-    }
-    "FindArgMax" if args.len() == 2 => {
-      if let Expr::Identifier(var) = &args[1] {
-        let find_args = vec![
-          args[0].clone(),
-          Expr::List(
-            vec![Expr::Identifier(var.clone()), Expr::Integer(0)].into(),
-          ),
-        ];
-        if let Ok(Expr::List(ref result)) =
-          crate::functions::polynomial_ast::find_minimum_ast(&find_args, true)
-          && result.len() == 2
-          && let Expr::List(rules) = &result[1]
-        {
-          let args_list: Vec<Expr> = rules
-            .iter()
-            .filter_map(|r| {
-              if let Expr::Rule { replacement, .. } = r {
-                Some(replacement.as_ref().clone())
-              } else {
-                None
-              }
-            })
-            .collect();
-          return Some(Ok(Expr::List(args_list.into())));
-        }
-      }
     }
     "NMinValue" if args.len() == 2 => {
       // NMinValue[f, x] => calls FindMinimum[f, {x, 0}] and extracts the value

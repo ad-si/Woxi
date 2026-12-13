@@ -3585,14 +3585,36 @@ pub fn day_round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // DayRound[date] — floor the date to its containing day, returning a
   // DateObject with Day granularity (the daytype defaults to every day).
   if args.len() == 1 {
-    let Some(date_list) = resolve_date_to_list(&args[0]) else {
+    // A real number is an absolute time.
+    let date = if matches!(
+      &args[0],
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+    ) && let Some(secs) =
+      crate::functions::math_ast::try_eval_to_f64(&args[0])
+    {
+      crate::evaluator::evaluate_function_call_ast(
+        "DateList",
+        &[Expr::Real(secs)],
+      )?
+    } else {
+      args[0].clone()
+    };
+    let comps =
+      resolve_date_to_list(&date).and_then(|d| extract_date_components(&d));
+    let Some(mut comps) = comps.filter(|c| !c.is_empty()) else {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DayRound::date: Expression ",
+        &args[0],
+        " cannot be interpreted as a date specification.",
+      ));
       return unevaluated();
     };
-    let Some(comps) = extract_date_components(&date_list) else {
-      return unevaluated();
-    };
-    if comps.len() < 3 {
-      return unevaluated();
+    // Missing months and days are the first ones.
+    while comps.len() < 3 {
+      comps.push(1.0);
     }
     return day_round_result(
       comps[0] as i128,
@@ -3604,10 +3626,37 @@ pub fn day_round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
+  // Both the date and the day type are checked, the date first.
+  let known_day_type = match &args[1] {
+    Expr::String(_) => true,
+    Expr::Identifier(t) => {
+      matches!(
+        t.as_str(),
+        "Day" | "Weekday" | "Weekend" | "BusinessDay" | "Holiday"
+      ) || WEEKDAY_NAMES.iter().any(|n| n == t)
+    }
+    _ => false,
+  };
+  let date_list = resolve_date_to_list(&args[0]);
+  if date_list.is_none() {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayRound::date: Expression ",
+      &args[0],
+      " cannot be interpreted as a date specification.",
+    ));
+  }
+  if !known_day_type {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayRound::dtype: Unrecognized day type specification ",
+      &args[1],
+      ".",
+    ));
+    return unevaluated();
+  }
   let (Expr::Identifier(daytype) | Expr::String(daytype)) = &args[1] else {
     return unevaluated();
   };
-  let Some(date_list) = resolve_date_to_list(&args[0]) else {
+  let Some(date_list) = date_list else {
     return unevaluated();
   };
   let Some(comps) = extract_date_components(&date_list) else {
@@ -3906,11 +3955,16 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let date_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let n_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
 
-  let Some(components) = extract_date_components(&date_arg) else {
-    return Ok(unevaluated("DayPlus", args));
-  };
   // A date needs at least a year; an empty specification has none, and
-  // indexing it used to abort the whole evaluation.
+  // indexing it used to abort the whole evaluation. A date object Woxi
+  // cannot read is left alone rather than reported.
+  let components = extract_date_components(&date_arg).unwrap_or_default();
+  if components.is_empty()
+    && matches!(&date_arg, Expr::FunctionCall { name, .. }
+      if !is_uninterpretable_date_spec(&call(name, vec![])))
+  {
+    return Ok(unevaluated("DayPlus", args));
+  }
   if components.is_empty() {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
@@ -3939,7 +3993,12 @@ pub fn day_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &n_arg {
     Expr::Integer(n) => *n as i64,
     Expr::Real(f) => *f as i64,
-    _ => {
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DayPlus::nint: Invalid day increment specification ",
+        other,
+        "; value must be an integer.",
+      ));
       return Ok(unevaluated("DayPlus", args));
     }
   };
@@ -4801,6 +4860,20 @@ pub fn mid_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
+  // A fraction that is no number in [0, 1] is reported before anything
+  // else.
+  if let Some(x) = args.get(2)
+    && crate::functions::math_ast::try_eval_to_f64(x)
+      .is_none_or(|v| !(0.0..=1.0).contains(&v))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MidDate::nquan: The fraction specification ",
+      x,
+      " should be a number between 0 and 1.",
+    ));
+    return unevaluated();
+  }
+
   let out_gran: Option<String> = match args.get(1) {
     None => None,
     Some(g) => match &crate::evaluator::evaluate_expr_to_expr(g)? {
@@ -4808,6 +4881,15 @@ pub fn mid_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Some(s.clone())
       }
       Expr::Identifier(s) if s == "Automatic" => None,
+      // (wolframscript names MinDate, whose granularity reader it shares.)
+      g @ (Expr::Identifier(_) | Expr::String(_)) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MinDate::ngran: ",
+          g,
+          " is not a recognized date granularity specification.",
+        ));
+        return unevaluated();
+      }
       _ => return unevaluated(),
     },
   };
