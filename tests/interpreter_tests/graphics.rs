@@ -64029,6 +64029,33 @@ mod manipulate {
     }
   }
 
+  /// A quotient or negative power of styled text is typeset with a fraction
+  /// bar on its button, as the FrontEnd stacks it, while its text column
+  /// keeps the flat spelling.
+  #[test]
+  fn spec_styled_reciprocal_choice_labels_stack() {
+    let expr = interpret_to_expr(
+      "Manipulate[k, {{k, 1}, {1 -> Row[{Style[\"a\", Italic], \"1\"}] / \
+       Row[{Style[\"b\", Italic], \"2\"}], 2 -> Style[\"k\", Italic]^(-2), \
+       3 -> Style[\"k\", Italic]^2}}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a setter spec");
+    match &spec.controls[0] {
+      ManipulateControl::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert_eq!(value_labels[0], "(a1)/(b2)");
+        assert!(value_label_svgs[0].is_some(), "{value_labels:?}");
+        assert!(value_label_svgs[1].is_some(), "{value_labels:?}");
+        assert!(value_label_svgs[2].is_none(), "{value_labels:?}");
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A setter whose choice labels pair a number with a colored
   /// `\[SelectionPlaceholder]` swatch (U+F527) draws the filled square the
   /// FrontEnd shows, not the blank box of the raw private-use code point.
