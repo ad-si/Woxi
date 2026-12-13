@@ -24228,6 +24228,112 @@ pub(crate) fn resample_scattered(
   Some(grid)
 }
 
+/// A polygon preceded by its `ColorFunction` color, if it has one.
+fn colored_polygon(color: Option<(u8, u8, u8)>, polygon: Expr) -> Expr {
+  match color {
+    Some((cr, cg, cb)) => Expr::List(
+      vec![
+        call(
+          "RGBColor",
+          vec![
+            Expr::Real(cr as f64 / 255.0),
+            Expr::Real(cg as f64 / 255.0),
+            Expr::Real(cb as f64 / 255.0),
+          ],
+        ),
+        polygon,
+      ]
+      .into(),
+    ),
+    None => polygon,
+  }
+}
+
+/// The part of `polygon` inside the convex polygon `hull` (counter-clockwise
+/// corners), by Sutherland–Hodgman clipping against each hull edge.
+fn clip_to_convex_polygon(
+  mut polygon: Vec<[f64; 2]>,
+  hull: &[[f64; 2]],
+) -> Vec<[f64; 2]> {
+  for (k, &a) in hull.iter().enumerate() {
+    let b = hull[(k + 1) % hull.len()];
+    let scale = (b[0] - a[0]).hypot(b[1] - a[1]);
+    // Distance to the left of the edge a → b (inside is positive), with
+    // points within rounding error of the edge counted as on it.
+    let side = |p: [f64; 2]| {
+      let d =
+        ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / scale;
+      if d.abs() < 1e-12 * scale.max(1.0) {
+        0.0
+      } else {
+        d
+      }
+    };
+    let mut clipped = Vec::with_capacity(polygon.len() + 1);
+    for (m, &p) in polygon.iter().enumerate() {
+      let q = polygon[(m + 1) % polygon.len()];
+      let (sp, sq) = (side(p), side(q));
+      if sp >= 0.0 {
+        clipped.push(p);
+      }
+      if (sp > 0.0 && sq < 0.0) || (sp < 0.0 && sq > 0.0) {
+        let t = sp / (sp - sq);
+        clipped.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
+    }
+    polygon = clipped;
+    if polygon.is_empty() {
+      break;
+    }
+  }
+  polygon
+}
+
+/// The (unsigned) area of a simple polygon.
+fn polygon_area(polygon: &[[f64; 2]]) -> f64 {
+  let n = polygon.len();
+  (0..n)
+    .map(|k| {
+      let (p, q) = (polygon[k], polygon[(k + 1) % n]);
+      p[0] * q[1] - q[0] * p[1]
+    })
+    .sum::<f64>()
+    .abs()
+    / 2.0
+}
+
+/// The height at `(x, y)` of the surface linearly interpolated over the
+/// triangles `tris` of scattered `points`: from the triangle containing the
+/// point, or — for a point within rounding error outside the hull — the one
+/// it lies least outside of.
+fn scattered_height(
+  points: &[(f64, f64, f64)],
+  tris: &[[usize; 3]],
+  x: f64,
+  y: f64,
+) -> Option<f64> {
+  let mut best: Option<(f64, f64)> = None;
+  for t in tris {
+    let [a, b, c] = t.map(|k| points[k]);
+    let det = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
+    if det.abs() < 1e-300 {
+      continue;
+    }
+    let l1 = ((b.1 - c.1) * (x - c.0) + (c.0 - b.0) * (y - c.1)) / det;
+    let l2 = ((c.1 - a.1) * (x - c.0) + (a.0 - c.0) * (y - c.1)) / det;
+    let l3 = 1.0 - l1 - l2;
+    let worst = l1.min(l2).min(l3);
+    let z = l1 * a.2 + l2 * b.2 + l3 * c.2;
+    if worst >= 0.0 {
+      return Some(z);
+    }
+    if best.is_none_or(|(w, _)| worst > w) {
+      best = Some((worst, z));
+    }
+  }
+  best.filter(|&(w, _)| w > -1e-6).map(|(_, z)| z)
+}
+
 /// The surfaces of `ListPlot3D[{m1, m2, …}]`: a list of at least two
 /// height matrices (rectangular arrays of scalars). Rows of three numbers
 /// stay a single set of `{x, y, z}` points, as before.
@@ -25311,14 +25417,89 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     color_function.is_some(),
     &scene,
   ));
+  // Scattered points cover only their convex hull: a grid cell the hull's
+  // edge cuts through is clipped to it, so a slanted edge stays straight
+  // rather than stepping along the sampling grid.
+  let hull: Vec<[f64; 2]> = match &scattered {
+    Some((points, _)) => {
+      let indexed: Vec<(f64, f64, usize)> = points
+        .iter()
+        .enumerate()
+        .map(|(k, p)| (p.0, p.1, k))
+        .collect();
+      crate::functions::convex_hull::convex_hull_ccw(&indexed)
+        .into_iter()
+        .map(|k| [points[k].0, points[k].1])
+        .collect()
+    }
+    None => Vec::new(),
+  };
   for i in 0..rows.saturating_sub(1) {
     for j in 0..cols.saturating_sub(1) {
-      let (Some(a), Some(b), Some(c), Some(d)) = (
+      let corners = [
         index_of[i][j],
         index_of[i + 1][j],
         index_of[i + 1][j + 1],
         index_of[i][j + 1],
-      ) else {
+      ];
+      if corners.iter().any(Option::is_none) {
+        if let Some((points, tris)) = &scattered
+          && hull.len() >= 3
+        {
+          let (xa, xb) = (
+            coord(i, rows, x_min, x_max),
+            coord(i + 1, rows, x_min, x_max),
+          );
+          let (ya, yb) = (
+            coord(j, cols, y_min, y_max),
+            coord(j + 1, cols, y_min, y_max),
+          );
+          let piece = clip_to_convex_polygon(
+            vec![[xa, ya], [xb, ya], [xb, yb], [xa, yb]],
+            &hull,
+          );
+          let zs: Vec<f64> = piece
+            .iter()
+            .filter_map(|&[x, y]| scattered_height(points, tris, x, y))
+            .collect();
+          if piece.len() >= 3
+            && zs.len() == piece.len()
+            && polygon_area(&piece) > 1e-12 * (xb - xa) * (yb - ya)
+          {
+            let first = point_exprs.len();
+            for (&[x, y], &z) in piece.iter().zip(&zs) {
+              point_exprs.push(Expr::List(
+                vec![
+                  Expr::Real(x),
+                  Expr::Real(y),
+                  Expr::Real(z.clamp(z_lo, z_hi)),
+                ]
+                .into(),
+              ));
+            }
+            let polygon = call1(
+              "Polygon",
+              Expr::List(
+                (first..point_exprs.len())
+                  .map(|k| Expr::Integer(k as i128 + 1))
+                  .collect::<Vec<_>>()
+                  .into(),
+              ),
+            );
+            let avg_z_norm = zs
+              .iter()
+              .map(|z| (z.clamp(z_lo, z_hi) - z_lo) / z_range)
+              .sum::<f64>()
+              / zs.len() as f64;
+            complex_content.push(colored_polygon(
+              color_at(avg_z_norm).and_then(|st| st.color),
+              polygon,
+            ));
+          }
+        }
+        continue;
+      }
+      let [Some(a), Some(b), Some(c), Some(d)] = corners else {
         continue;
       };
       let polygon = call1(
@@ -25343,23 +25524,10 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         / 4.0;
       // A `ColorFunction` colors each quad; otherwise the surface's
       // directives above do.
-      match color_at(avg_z_norm).and_then(|st| st.color) {
-        Some((cr, cg, cb)) => complex_content.push(Expr::List(
-          vec![
-            call(
-              "RGBColor",
-              vec![
-                Expr::Real(cr as f64 / 255.0),
-                Expr::Real(cg as f64 / 255.0),
-                Expr::Real(cb as f64 / 255.0),
-              ],
-            ),
-            polygon,
-          ]
-          .into(),
-        )),
-        None => complex_content.push(polygon),
-      }
+      complex_content.push(colored_polygon(
+        color_at(avg_z_norm).and_then(|st| st.color),
+        polygon,
+      ));
     }
   }
   // The level-line mesh: its points join the complex's vertex list.
@@ -29738,6 +29906,40 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     z_max - z_min
   };
 
+  // `Filling -> Axis | Bottom | Top | z`: the height the points' stems
+  // reach, the xy-plane, the lowest or highest point, or a given level.
+  let option = |opt_name: &str| {
+    args[1..].iter().find_map(|opt| match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == opt_name) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    })
+  };
+  let filling_base = match option("Filling") {
+    Some(spec) => match evaluate_expr_to_expr(&spec)? {
+      Expr::Identifier(ref v) if v == "Axis" => Some(0.0),
+      Expr::Identifier(ref v) if v == "Bottom" => Some(z_min),
+      Expr::Identifier(ref v) if v == "Top" => Some(z_max),
+      other => try_eval_to_f64(&other).filter(|z| z.is_finite()),
+    },
+    None => None,
+  };
+  let filling_style = match option("FillingStyle") {
+    Some(spec) => match evaluate_expr_to_expr(&spec)? {
+      Expr::Identifier(ref v) if v == "Automatic" => None,
+      other => Some(other),
+    },
+    None => None,
+  };
+
   let camera = Camera::default();
 
   // Dataset colors: WL 15's 3D point/curve palette.
@@ -29901,6 +30103,34 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::List(vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into())
         })
         .collect();
+      // `Filling`: a stem from each point down (or up) to the filling
+      // level, in the dataset's color at half opacity (or `FillingStyle`).
+      if let Some(base) = filling_base {
+        let mut stems = vec![call1("Opacity", Expr::Real(0.5))];
+        if let Some(style) = &filling_style {
+          push_plot_style(&mut stems, style);
+        } else {
+          stems.push(group[0].clone());
+          if let Some(style_items) = &plot_style_per_dataset
+            && !style_items.is_empty()
+          {
+            push_plot_style(&mut stems, &style_items[di % style_items.len()]);
+          }
+        }
+        let segments: Vec<Expr> = ds
+          .iter()
+          .map(|&(x, y, z)| {
+            let pt = |h: f64| {
+              Expr::List(
+                vec![Expr::Real(x), Expr::Real(y), Expr::Real(h)].into(),
+              )
+            };
+            Expr::List(vec![pt(z), pt(base)].into())
+          })
+          .collect();
+        stems.push(call1("Line", Expr::List(segments.into())));
+        content.push(Expr::List(stems.into()));
+      }
       group.push(call1("Point", Expr::List(point_exprs.into())));
       content.push(Expr::List(group.into()));
     }
@@ -29908,7 +30138,8 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut structure_args = vec![Expr::List(content.into())];
     structure_args.extend(args[1..].iter().filter(|opt| {
       !matches!(opt, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotStyle"))
+        if matches!(pattern.as_ref(), Expr::Identifier(n)
+          if matches!(n.as_str(), "PlotStyle" | "Filling" | "FillingStyle")))
     }).cloned());
     let names = |args: &[Expr], opt: &str| {
       args.iter().any(|o| {
@@ -29933,6 +30164,21 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     call("Graphics3D", structure_args)
   };
+
+  // The stems are drawn by the ordinary `Graphics3D` renderer, whose
+  // automatic range takes in the filling level as well.
+  if filling_base.is_some() {
+    let mut result = evaluate_expr_to_expr(&structure)?;
+    if let Expr::Graphics {
+      structure: Some(structure),
+      ..
+    } = &mut result
+    {
+      let listed = crate::plot_option_list(structure.as_ref().clone());
+      **structure = listed;
+    }
+    return Ok(result);
+  }
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
