@@ -1508,7 +1508,18 @@ fn render_curves(
         st
       })
       .collect();
-    let svg = generate_svg_with_filling(&runs, x_range, y_range, plot_opts);
+    // Drawn runs overlap like `Plot`'s, unless a dash pattern carries on
+    // across their joins (an overlap would shift it).
+    let dashed = base.iter().any(|st| st.dashing.is_some());
+    let svg = if dashed {
+      generate_svg_with_filling(&runs, x_range, y_range, plot_opts)
+    } else {
+      let mut drawn = runs.clone();
+      crate::functions::plot::overlap_color_runs(&mut drawn, |i| {
+        continues[i] && owners[i] == owners[i - 1]
+      });
+      generate_svg_with_filling(&drawn, x_range, y_range, plot_opts)
+    };
     colored_runs =
       Some((runs, std::mem::replace(&mut plot_opts.plot_style, base)));
     plot_opts.color_function = Some(cf);

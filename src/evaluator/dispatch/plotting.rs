@@ -1722,6 +1722,10 @@ pub fn dispatch_plotting(
               Expr::List(_) | Expr::Association(_) | Expr::Rule { .. }
             ) && crate::functions::timeseries_ast::temporal_paths(&stripped)
               .is_none()
+              && crate::functions::list_plot::interpolating_function_points(
+                &stripped,
+              )
+              .is_none()
           } =>
         {
           emit_lpn("ListLinePlot", &evaluated);
@@ -2163,6 +2167,21 @@ pub fn dispatch_plotting(
           "DensityPlot3D" => vp::density_plot3d_ast(args)?,
           "SliceDensityPlot3D" => vp::slice_density_plot3d_ast(args)?,
           _ => vp::slice_contour_plot3d_ast(args)?,
+        };
+        Ok(plotted.unwrap_or_else(|| unevaluated(name, args)))
+      }))
+    }
+    "ListDensityPlot3D"
+    | "ListSliceDensityPlot3D"
+    | "ListSliceContourPlot3D"
+      if !args.is_empty() =>
+    {
+      use crate::functions::volume_plots as vp;
+      Some(quiet_plot(|| {
+        let plotted = match name {
+          "ListDensityPlot3D" => vp::list_density_plot3d_ast(args)?,
+          "ListSliceDensityPlot3D" => vp::list_slice_density_plot3d_ast(args)?,
+          _ => vp::list_slice_contour_plot3d_ast(args)?,
         };
         Ok(plotted.unwrap_or_else(|| unevaluated(name, args)))
       }))

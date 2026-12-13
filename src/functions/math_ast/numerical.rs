@@ -129,20 +129,17 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        // The accuracy is read off the digits themselves: a machine-number
-        // log10 of the value rounded to a double can land one unit in the
-        // last place off (`N[1/3, 0]` is ``0``0.47712125471966244``).
-        let accuracy = match &e {
-          Expr::BigFloat(digits, _) => {
-            bigfloat_digits_log10(digits.trim_start_matches('-')).map(|l| -l)
-          }
+        let magnitude = match &e {
+          Expr::BigFloat(digits, _) => log10_abs_of_digits(digits),
           _ => None,
-        };
-        match (accuracy, try_eval_to_f64(&e)) {
-          (Some(a), _) if a.is_finite() => Expr::BigFloat("0".to_string(), a),
-          (_, Some(v)) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -v.abs().log10())
-          }
+        }
+        .or_else(|| {
+          try_eval_to_f64(&e)
+            .filter(|v| *v != 0.0 && v.is_finite())
+            .map(|v| v.abs().log10())
+        });
+        match magnitude {
+          Some(m) if m.is_finite() => Expr::BigFloat("0".to_string(), -m),
           _ => e,
         }
       }
@@ -171,25 +168,25 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(zero(value))
 }
 
-/// `Log10` of a positive precision-tagged number given by its digits,
-/// computed in extended precision and only then rounded to a machine real.
-/// `None` for a zero or digits that don't parse.
-fn bigfloat_digits_log10(digits: &str) -> Option<f64> {
+/// `Log10` of the absolute value of a stored digit string, rounded once
+/// to a machine number. It is worked out with guard bits from the digits
+/// themselves: the machine number nearest the value and then the platform's
+/// `log10` round twice, which leaves the last digit off on some systems
+/// (`N[1/3, 0]`). `None` for a zero.
+fn log10_abs_of_digits(digits: &str) -> Option<f64> {
   use astro_float::RoundingMode;
-  let mantissa =
-    split_compact_digits(digits).map_or(digits, |(mantissa, _)| mantissa);
-  if digits.starts_with('-')
-    || !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
-  {
+  let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
+  let mantissa = split_compact_digits(abs_digits)
+    .map_or(abs_digits, |(mantissa, _)| mantissa);
+  if !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
     return None;
   }
-  const BITS: usize = 192;
-  let rm = RoundingMode::ToEven;
+  let (bits, rm) = (192, RoundingMode::ToEven);
   let mut cc = astro_consts().ok()?;
-  let x = parse_bigfloat_digits(digits, BITS, rm, &mut cc);
-  let ln10 = cc.ln_10(BITS, rm);
-  let log10 = x.ln(BITS, rm, &mut cc).div(&ln10, BITS, rm);
-  bigfloat_to_string(&log10, Some(25), rm, &mut cc)
+  let x = parse_bigfloat_digits(abs_digits, bits, rm, &mut cc);
+  let ln_10 = cc.ln_10(bits, rm);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln_10, bits, rm);
+  bigfloat_to_string(&log10, Some(30), rm, &mut cc)
     .ok()?
     .replace("*^", "e")
     .parse()
