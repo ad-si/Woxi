@@ -2722,6 +2722,32 @@ mod differentiate_piecewise {
     );
   }
 
+  /// A condition in another variable with a machine bound keeps the
+  /// condition, without the `Reduce::ratnz` the internal splitting of the
+  /// line at `0.2` would raise.
+  #[test]
+  fn condition_with_machine_bound_in_another_variable() {
+    clear_state();
+    let result =
+      interpret_with_stdout("D[Piecewise[{{s t^2, t < 0.2}}, 3], s]").unwrap();
+    assert_eq!(result.result, "Piecewise[{{t^2, t < 0.2}}, 0]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result = interpret_with_stdout(
+      "f[s_, t_] := Piecewise[{{s t^2, t < 0.2}}, 3]; \
+       Derivative[1, 0][f][2, 0.1]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "0.010000000000000002");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result =
+      interpret_with_stdout("PiecewiseExpand[Piecewise[{{2 x, y < 0.5}}, 3]]")
+        .unwrap();
+    assert_eq!(result.result, "Piecewise[{{3, y >= 0.5}}, 2*x]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -12200,6 +12226,45 @@ mod ndsolve {
       .unwrap(),
       "{{2, 3}, {4, 5}}"
     );
+  }
+
+  /// Data mixing exact and machine numbers is stored as machine reals, as
+  /// wolframscript packs it, so an exact value at a grid point comes back
+  /// as a machine number and the exact value does not make every
+  /// evaluation of a long table rescan it.
+  #[test]
+  fn interpolation_of_mixed_exact_and_machine_data_is_machine() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0., 1}, {1., 2.}, {2., 5.}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2], f[\"ValuesOnGrid\"]}"
+      )
+      .unwrap(),
+      "{1., 1.5, {1., 2., 5.}}"
+    );
+    // All-exact data stays exact.
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 5}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2]}"
+      )
+      .unwrap(),
+      "{1, 3/2}"
+    );
+    // A long machine table whose first value is exact evaluates quickly.
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[Prepend[Table[{i/1000., 100. + Sin[i]}, \
+         {i, 1, 10000}], {0., 100}], InterpolationOrder -> 1]; \
+         Length[Table[f[x], {x, 0.1, 0.4, 0.001}]]"
+      )
+      .unwrap(),
+      "301"
+    );
+    assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
   }
 
   /// `PeriodicInterpolation -> True` treats the data as one period: a point

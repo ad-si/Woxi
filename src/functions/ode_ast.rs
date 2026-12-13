@@ -16861,6 +16861,20 @@ pub fn interpolation_ast(
   }
 
   // Sort by x value, keeping each exact coordinate pair with its point.
+  // Data with any machine number is coerced to machine reals throughout,
+  // as wolframscript packs it: `Interpolation[{{0., 1}, {1., 2.}}]` stores
+  // `1.`, so an exact value among long machine data (the `{0., s0}` start
+  // of a `FoldList` path) neither stays exact nor makes every evaluation
+  // rescan the table for exact complex values.
+  if data_list
+    .iter()
+    .any(crate::functions::math_ast::contains_inexact_real)
+  {
+    for ((x, y), (xf, yf)) in exact_coords.iter_mut().zip(&points) {
+      *x = Expr::Real(*xf);
+      *y = Expr::Real(*yf);
+    }
+  }
   let mut order_index: Vec<usize> = (0..points.len()).collect();
   order_index.sort_by(|a, b| points[*a].0.partial_cmp(&points[*b].0).unwrap());
   points = order_index.iter().map(|i| points[*i]).collect();
