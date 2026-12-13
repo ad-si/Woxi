@@ -6525,6 +6525,11 @@ fn generate_svg(
     }
     _ => None,
   });
+  let axes_edge = if sphere_span.is_some() {
+    Some(sphere_framed_axes_edges(axes_edge.as_ref()))
+  } else {
+    axes_edge
+  };
   let look = AxesLook::from_options(options);
   // The frame is fitted to the axes exactly as they are drawn below — the
   // same ticks and label size — so wide or large tick labels stay inside.
@@ -6622,9 +6627,17 @@ fn generate_svg(
   // Both directions share that scale (the box outline, which may reach
   // past a contents sphere, no longer sets either one) unless an explicit
   // `AspectRatio` stretches the picture.
+  // Axes whose labels reach past the sphere shrink it by as much as the fit
+  // above made room for them; its center already sits in the room left.
   let (scale, scale_y, p_cx, p_cy) = match sphere_span {
     Some(span) => {
-      let sphere_scale = inner_side / span;
+      // The fit's scale with nothing but its 1-pixel padding, for the
+      // projected region it fitted (the sphere and the box outline).
+      let unpadded = ((w as f64 - 2.0) / p_width)
+        .min((h as f64 - 2.0) / p_height)
+        .max(1e-15);
+      let label_share = (scale.min(scale_y) / unpadded).min(1.0);
+      let sphere_scale = inner_side / span * label_share;
       let sphere_scale_y = if stretch { scale_y } else { sphere_scale };
       (sphere_scale, sphere_scale_y, sphere_cx, sphere_cy)
     }
@@ -6857,6 +6870,45 @@ fn generate_svg(
     )
   };
 
+  // An axis on a back edge of the box goes beneath the surface, which
+  // hides it where it covers it (see `axes_on_back_edges`); the others are
+  // drawn over everything below.
+  let box_corners = bounding_box_corners_with_ratios(box_ratios);
+  let behind = if show_axes {
+    let [rx, ry, rz] = box_ratios;
+    axes_on_back_edges(
+      camera,
+      [-rx, -ry, -rz],
+      [rx, ry, rz],
+      axes_edge.as_ref(),
+    )
+  } else {
+    [false; 3]
+  };
+  let look_where = |under: bool| {
+    let mut part = look.clone();
+    for k in 0..3 {
+      part.shown[k] &= behind[k] == under;
+    }
+    part
+  };
+  if behind.iter().any(|b| *b) {
+    draw_axes_on_box_with_ticks(
+      &mut svg,
+      camera,
+      &to_svg,
+      &box_corners,
+      x_range,
+      y_range,
+      z_range,
+      axes_labels,
+      &ticks,
+      None,
+      axes_edge.as_ref(),
+      &look_where(true),
+    );
+  }
+
   // Merge-render triangles and box edges back-to-front (painter's algorithm)
   {
     let mut ei = 0; // index into sorted_edges
@@ -6994,7 +7046,7 @@ fn generate_svg(
       &mut svg,
       camera,
       &to_svg,
-      &bounding_box_corners_with_ratios(box_ratios),
+      &box_corners,
       x_range,
       y_range,
       z_range,
@@ -7002,7 +7054,7 @@ fn generate_svg(
       &ticks,
       None,
       axes_edge.as_ref(),
-      &look,
+      &look_where(false),
     );
   }
 
@@ -7292,6 +7344,57 @@ fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
     };
   }
   out
+}
+
+/// The `AxesEdge` of a sphere-framed picture (`SphericalRegion -> True`,
+/// explicit or the `Manipulate` frame's default): the edges stay the same
+/// from every view, as they must for a picture that keeps its framing
+/// while it turns. The x axis runs along the bottom edge at y low, the y
+/// axis along the top edge at x low and the z axis up the vertical edge at
+/// x low, y low. Wolfram's snapshots of four Demonstrations agree: a
+/// `Graphics3D` and a `Plot3D` seen from the default `ViewPoint`, a `Show`
+/// of `ParametricPlot3D`s from `{2.4, 1.3, 2}` and a `Plot3D` from
+/// `{-1, 2, 0.6}` (where the y axis lands on an inner top edge and the x
+/// axis behind the surface). An axis given its own `AxesEdge` keeps it.
+fn sphere_framed_axes_edges(explicit: Option<&AxesEdges>) -> AxesEdges {
+  const FIXED: AxesEdges =
+    [Some([-1.0, -1.0]), Some([-1.0, 1.0]), Some([-1.0, -1.0])];
+  std::array::from_fn(|k| explicit.and_then(|e| e[k]).or(FIXED[k]))
+}
+
+/// Which axes the given `AxesEdge` puts on a back edge of the box
+/// `lo`..`hi`, one whose two adjacent faces both turn away from the
+/// viewer. Wolfram draws the axes in the scene, so the contents in front
+/// hide such an axis (the x axis of a sphere-framed `Plot3D` seen from
+/// `ViewPoint -> {-1, 2, 0.6}` lies behind its surface); a renderer that
+/// paints back to front draws it before the contents.
+fn axes_on_back_edges(
+  camera: &Camera,
+  lo: [f64; 3],
+  hi: [f64; 3],
+  edges: Option<&AxesEdges>,
+) -> [bool; 3] {
+  let Some(edges) = edges else {
+    return [false; 3];
+  };
+  let center: [f64; 3] = std::array::from_fn(|d| f64::midpoint(lo[d], hi[d]));
+  let face_visible = |d: usize, side: f64| {
+    let mut c = center;
+    c[d] = if side > 0.0 { hi[d] } else { lo[d] };
+    let t = camera.toward_viewer(Point3D {
+      x: c[0],
+      y: c[1],
+      z: c[2],
+    });
+    side * t[d] > 1e-9
+  };
+  std::array::from_fn(|k| {
+    let Some([a, b]) = edges[k] else {
+      return false;
+    };
+    let others: Vec<usize> = (0..3).filter(|&d| d != k).collect();
+    !face_visible(others[0], a) && !face_visible(others[1], b)
+  })
 }
 
 /// The automatic `AxesEdge` of each axis of the box `lo`..`hi`: among the
@@ -8111,6 +8214,7 @@ fn draw_axes_on_box_with_ticks(
 /// How each of the three axes of a 3D box is drawn: whether it is shown
 /// at all (`Axes -> {bx, by, bz}`), the color and label size its ticks
 /// take (`TicksStyle`), and the size of its labels (`LabelStyle`).
+#[derive(Clone)]
 pub(crate) struct AxesLook {
   pub shown: [bool; 3],
   pub tick_colors: [Option<String>; 3],
@@ -21544,6 +21648,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && view_box_shortest_side > 0.0
       && view_box_side <= COMPACT_BOX_MAX_SIDE_RATIO * view_box_shortest_side);
   let spherical_region = spherical_region || compact_sphere_framed;
+  if spherical_region {
+    axes_edge = Some(sphere_framed_axes_edges(axes_edge.as_ref()));
+  }
 
   // Build box corners
   let box_corners = [
