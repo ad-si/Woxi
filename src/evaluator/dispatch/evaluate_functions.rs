@@ -2200,9 +2200,9 @@ fn evaluate_function_call_ast_inner(
     "WeightedAdjacencyMatrix",
     "WeightedGraphQ",
   ];
+  // (An empty list is the null graph.)
   if GRAPH_ARG_FUNCTIONS.contains(&name)
-    && let Some(Expr::List(items)) = args.first()
-    && !items.is_empty()
+    && let Some(Expr::List(_)) = args.first()
     && let Ok(canonical) =
       evaluate_function_call_ast("Graph", std::slice::from_ref(&args[0]))
     && let Expr::FunctionCall {
@@ -7735,7 +7735,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         return Ok(unevaluated(name, args));
       }
       Expr::List(_) => args[0].clone(),
-      d if crate::functions::predicate_ast::is_numeric_expr(d) => {
+      d if crate::functions::predicate_ast::is_numeric_expr(d)
+        || crate::functions::predicate_ast::is_numeric_q(d) =>
+      {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "Matrices::dimsl: The first argument ".to_string(),
@@ -10270,6 +10272,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
     {
       let n = vertices.len();
+      if n == 0 {
+        crate::emit_message(
+          "AdjacencyMatrix::nadj: The null graph does not have an adjacency \
+           matrix.",
+        );
+        return Ok(unevaluated(name, args));
+      }
       // Build vertex-to-index mapping
       let vertex_index: std::collections::HashMap<String, usize> = vertices
         .iter()
@@ -19212,9 +19221,12 @@ const GRAPH_BEFORE_COUNT: &[&str] = &[
 /// The graph functions that report anything but a graph (or a list of
 /// edges) as their first argument with `::graph`.
 const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "CanonicalGraph",
+  "LineGraph",
   "FindSpanningTree",
   "HighlightGraph",
   "NeighborhoodGraph",
+  "TransitiveReductionGraph",
   "AdjacencyList",
   "AdjacencyMatrix",
   "BetweennessCentrality",
@@ -19395,20 +19407,26 @@ fn is_graph_argument(e: &Expr) -> bool {
 /// The region of a region-measure call when it is plainly no region: a
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
-fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+pub(crate) fn non_region_argument<'a>(
+  name: &str,
+  args: &'a [Expr],
+) -> Option<&'a Expr> {
   let ((
     "Area"
     | "Volume"
     | "Perimeter"
     | "ArcLength"
     | "RegionCentroid"
-    | "RegionBounds"
     | "RegionDimension"
     | "RegionEmbeddingDimension",
     [region],
   )
   | (
-    "RegionMeasure" | "RegionConvert" | "SignedRegionDistance",
+    "RegionMeasure"
+    | "RegionConvert"
+    | "SignedRegionDistance"
+    | "RegionDistance"
+    | "RegionBounds",
     [region] | [region, _],
   )
   | ("RegionMoment", [region, _])
@@ -19431,7 +19449,8 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     Expr::Comparison { .. } => true,
     // (Region takes no empty point lists: `Region[{}]`, `Region[{{}}]`.)
     Expr::List(items) => {
-      matches!(name, "RegionCentroid" | "RegionBounds")
+      items.is_empty()
+        || matches!(name, "RegionCentroid" | "RegionBounds")
         || numeric_array(region)
         || (name == "Region"
           && items
@@ -19580,8 +19599,21 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       "Join::normal: Nonatomic expression expected at position 1 in {}.",
       call_text()
     )),
-    ("Lighter" | "Darker", [color, ..])
-      if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
+    ("ColumnForm", [only, ..]) if is_atomic_arg(only) => Some(format!(
+      "ColumnForm::normal: Nonatomic expression expected at position 1 in {}.",
+      call_text()
+    )),
+    (
+      "Lighter" | "Darker",
+      [color]
+      | [
+        color,
+        Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::Identifier(_)
+        | Expr::FunctionCall { .. },
+      ],
+    ) if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
         || is_atomic_arg(color)
         || matches!(color, Expr::FunctionCall { name, .. }
           if name == "DirectedInfinity")
@@ -19595,7 +19627,9 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(color)
       ))
     }
-    ("MaximalBy" | "MinimalBy", [data, _, ..]) if is_atomic_arg(data) => {
+    ("MaximalBy" | "MinimalBy", [data, _, ..])
+      if !matches!(data, Expr::List(_) | Expr::Association(_)) =>
+    {
       Some(format!(
         "{name}::arg1: The first argument is expected to be a list or \
          association."

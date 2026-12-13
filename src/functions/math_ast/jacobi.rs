@@ -184,12 +184,27 @@ pub fn jacobi_epsilon_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let (Some(u_f), Some(m_f)) = (try_eval_to_f64(u), try_eval_to_f64(m))
     && (matches!(u, Expr::Real(_)) || matches!(m, Expr::Real(_)))
   {
-    let (sn, cn, _) = jacobi_elliptic(u_f, m_f);
-    let am = sn.atan2(cn);
-    return Ok(Expr::Real(elliptic_e_incomplete(am, m_f)));
+    return Ok(Expr::Real(jacobi_epsilon_f64(u_f, m_f)));
   }
 
   Ok(unevaluated("JacobiEpsilon", args))
+}
+
+/// ε(u, m) for machine numbers. It is not periodic: it grows by 2 E(m)
+/// over every period 2 K(m), so below m = 1 it is E(φ, m) of the
+/// continuous (unwrapped) amplitude φ = am(u, m). Above m = 1 the
+/// reciprocal-parameter transformation
+/// ε(u, m) = √m ε(√m u, 1/m) + (1 - m) u brings it back below.
+fn jacobi_epsilon_f64(u: f64, m: f64) -> f64 {
+  if m > 1.0 + 1e-16 {
+    let k = m.sqrt();
+    return k * jacobi_epsilon_f64(k * u, 1.0 / m) + (1.0 - m) * u;
+  }
+  if m.abs() >= 1e-16 && m < 1.0 - 1e-16 {
+    return elliptic_e_incomplete(jacobi_amplitude_agm(u, m), m);
+  }
+  let (sn, cn, _) = jacobi_elliptic(u, m);
+  elliptic_e_incomplete(sn.atan2(cn), m)
 }
 
 /// JacobiDN[u, m] - Jacobi elliptic function dn

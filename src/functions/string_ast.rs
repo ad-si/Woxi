@@ -6237,7 +6237,10 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // still apply.
         let mb_call =
           call("MakeBoxes", vec![inner.clone(), id_expr("TeXForm")]);
-        if let Ok(box_ast) = crate::evaluator::evaluate_expr_to_expr(&mb_call) {
+        let previous = TEX_BOXES.with(|c| c.replace(true));
+        let boxes = crate::evaluator::evaluate_expr_to_expr(&mb_call);
+        TEX_BOXES.with(|c| c.set(previous));
+        if let Ok(box_ast) = boxes {
           return Ok(Expr::String(box_ast_to_tex(&box_ast)));
         }
       }
@@ -6612,6 +6615,14 @@ fn round_reals_for_display(expr: &Expr, bigfloats: bool) -> Expr {
   // inside comparisons (`x > 6.92078`), rules, associations and pure
   // function bodies just as in plain calls and lists.
   map_expr_tree(expr, &|e| match e {
+    // A subnormal number has no machine neighbor with its six digits, so
+    // they are spelled out (`4.94066*^-324`).
+    Expr::Real(f) if f.is_subnormal() => {
+      let text = format!("{f:.5e}");
+      let (mantissa, exponent) = text.split_once('e')?;
+      let mantissa = mantissa.trim_end_matches('0');
+      Some(Expr::Raw(format!("{mantissa}*^{exponent}")))
+    }
     Expr::Real(f) => Some(Expr::Real(round_real_to_6_sig_digits(*f))),
     Expr::BigFloat(digits, prec) if bigfloats => {
       Some(Expr::Raw(format_bigfloat_for_to_string(digits, *prec)))
@@ -11482,6 +11493,9 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
         .collect::<Option<Vec<_>>>()
         .map(|p| p.concat());
     }
+    // Styling inside a row (a bold word, a comment set in a plain font)
+    // reads as the boxes it styles; the style options are no input.
+    "StyleBox" => return boxes_to_input(args.first()?),
     _ => args
       .iter()
       .map(boxes_to_input)
@@ -12828,7 +12842,29 @@ fn alphabet_position(ch: char, alphabet: &str) -> i128 {
 pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let alphabet = match args.get(1) {
     Some(Expr::String(s)) => s.clone(),
-    Some(_) => {
+    // A list of alphabets is threaded over.
+    Some(Expr::List(alphabets)) => {
+      return alphabets
+        .iter()
+        .map(|a| letter_number_ast(&[args[0].clone(), a.clone()]))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| Expr::List(v.into()));
+    }
+    // No alphabet: the argument is checked first, then the alphabet.
+    Some(other) => {
+      if matches!(&args[0], Expr::String(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LetterNumber::nalph: The alphabet ",
+          other,
+          " is not known or not available.",
+        ));
+      } else if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LetterNumber::nas: The argument ",
+          &args[0],
+          " is not a string.",
+        ));
+      }
       return Ok(unevaluated("LetterNumber", args));
     }
     None => "English".to_string(),
@@ -21237,4 +21273,11 @@ pub fn character_normalize_ast(
     return Ok(normalized.next().expect("one string"));
   }
   Ok(Expr::List(normalized.collect::<Vec<_>>().into()))
+}
+
+thread_local! {
+  /// Set while `TeXForm` asks the `MakeBoxes` rules for boxes, so that
+  /// `MakeBoxes[…, TeXForm]` is not refused there as it is when written.
+  pub(crate) static TEX_BOXES: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
 }

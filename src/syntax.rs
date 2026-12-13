@@ -7687,6 +7687,8 @@ fn spelled_infix_operator(name: &str) -> Option<(&'static str, InfixGrouping)> {
     "CircleDot" => ("\u{2299}", Flat),
     "CircleTimes" => ("\u{2297}", Flat),
     "CirclePlus" => ("\u{2295}", Flat),
+    "Cap" => ("\u{2322}", Flat),
+    "Cup" => ("\u{2323}", Flat),
     "CircleMinus" => ("\u{2296}", Left),
     "Wedge" => ("\u{22C0}", Flat),
     "Vee" => ("\u{22C1}", Flat),
@@ -11221,7 +11223,31 @@ fn association_entry_rule(key: &Expr, value: &Expr) -> Expr {
   }
 }
 
+/// `DirectedInfinity[1]`, `DirectedInfinity[-1]` and `DirectedInfinity[]`
+/// (held, or rebuilt from parts) as the symbols they print as.
+fn symbolic_infinity(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "DirectedInfinity" {
+    return None;
+  }
+  let infinity = || Expr::Identifier("Infinity".to_string());
+  match args.as_slice() {
+    [] => Some(Expr::Identifier("ComplexInfinity".to_string())),
+    [Expr::Integer(1)] => Some(infinity()),
+    [Expr::Integer(-1)] => Some(Expr::FunctionCall {
+      name: "Times".to_string(),
+      args: vec![Expr::Integer(-1), infinity()].into(),
+    }),
+    _ => None,
+  }
+}
+
 fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
+  if let Some(symbolic) = symbolic_infinity(expr) {
+    return format_expr(&symbolic, form);
+  }
   let _held_guard = HeldFormatGuard::enter(expr);
   if let Some(product) = held_product_call(expr) {
     return format_expr(&product, form);
@@ -11838,16 +11864,6 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Colon" && args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return parts.join(" \u{2236} ");
-      }
-      // Special case: Cap[a, b, ...] displays as a ⌢ b ⌢ ...
-      if name == "Cap" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2322} ");
-      }
-      // Special case: Cup[a, b, ...] displays as a ⌣ b ⌣ ...
-      if name == "Cup" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2323} ");
       }
       // Special case: Style[expr, directives...] — OutputForm unwraps to
       // just the content expression (matching wolframscript's default
@@ -12516,10 +12532,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         return format!("\u{2207}{}", fmt(&args[0]));
       }
       // AngleBracket[a, b, ...] displays as 〈a, b, ...〉, and the bracketing
-      // bars between their \[LeftBracketingBar]-style private-use glyphs.
-      if let Some((open, close)) = bracket_display_glyphs(name)
-        && !args.is_empty()
-      {
+      // bars between their \[LeftBracketingBar]-style private-use glyphs
+      // (with nothing between them, `〈  〉`).
+      if let Some((open, close)) = bracket_display_glyphs(name) {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return format!("{open} {} {close}", parts.join(", "));
       }
@@ -13664,8 +13679,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           } = arg
           {
             if fn_name == "Times" && fn_args.len() >= 2 {
-              // Check if leading factor is negative
+              // Check if leading factor is negative (a -1 next to an
+              // infinity is its direction: `b + x*-Infinity`).
+              let directed_infinity = matches!(&fn_args[0], Expr::Integer(-1))
+                && fn_args[1..]
+                  .iter()
+                  .any(|a| matches!(a, Expr::Identifier(s) if s == "Infinity"));
               let neg_coeff = match &fn_args[0] {
+                _ if directed_infinity => None,
                 Expr::Integer(n) if *n < 0 => Some(if *n == -1 {
                   None // coefficient of -1 means just negate
                 } else {
@@ -17352,14 +17373,6 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
       parts.join(" \u{2236} ")
     }
-    Expr::FunctionCall { name, args } if name == "Cap" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2322} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Cup" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2323} ")
-    }
     Expr::FunctionCall { name, args }
       if args.len() >= 2 && inert_infix_char(name).is_some() =>
     {
@@ -20576,9 +20589,17 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::Integer(n) => TextBox::atom(&n.to_string()),
     Expr::BigInteger(n) => TextBox::atom(&n.to_string()),
     Expr::Real(f) => scientific_textbox(&format_real(*f)),
+    // A string with line breaks is a block of lines on its first.
+    Expr::String(s) if s.contains('\n') => TextBox {
+      lines: s.split('\n').map(str::to_string).collect(),
+      baseline: 0,
+    },
     Expr::String(s) => TextBox::atom(s),
     Expr::Identifier(s) | Expr::Constant(s) => TextBox::atom(s),
     Expr::Raw(s) => scientific_textbox(s),
+    _ if let Some(symbolic) = symbolic_infinity(expr) => {
+      expr_to_textbox(&symbolic)
+    }
     // An infinity in a direction shows as the direction times Infinity:
     // `I Infinity`, `Infinity x`, `Infinity (a + b)`.
     Expr::FunctionCall { name, args }
@@ -20864,6 +20885,21 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       }
       parts.push(TextBox::atom("]"));
       TextBox::hconcat(&parts)
+    }
+
+    // A pure function lays out its body (`#1^2 & ` with a raised 2), when
+    // the body is written as it stands.
+    Expr::Function { body } | Expr::NamedFunction { body, .. } => {
+      let flat = expr_to_output(expr);
+      let body_flat = expr_to_output(body);
+      let Some(at) = flat.rfind(&body_flat) else {
+        return TextBox::atom(&flat);
+      };
+      TextBox::hconcat(&[
+        TextBox::atom(&flat[..at]),
+        expr_to_textbox(body),
+        TextBox::atom(&flat[at + body_flat.len()..]),
+      ])
     }
 
     // For everything else, fall back to 1D rendering
@@ -22061,6 +22097,12 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
               crate::functions::string_ast::quantity_to_text(args, false)
                 .map(Expr::Raw)
             }
+            // A tree is summarized, as an image is.
+            Expr::FunctionCall { name, args }
+              if name == "Tree" && (2..=3).contains(&args.len()) =>
+            {
+              Some(Expr::Raw("-Tree-".to_string()))
+            }
             _ => None,
           });
         with_display_names(&shown, |e| with_complex_display(e, expr_to_textbox))
@@ -22236,13 +22278,16 @@ pub fn top_level_output(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "ColumnForm"
         && !args.is_empty()
-        && matches!(&args[0], Expr::List(_)) =>
+        && matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. }) =>
     {
-      if let Expr::List(items) = &args[0] {
-        let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-        return lines.join("\n");
-      }
-      expr_to_output(expr)
+      // (The elements under any head are stacked.)
+      let (Expr::List(items) | Expr::FunctionCall { args: items, .. }) =
+        &args[0]
+      else {
+        unreachable!()
+      };
+      let lines: Vec<String> = items.iter().map(expr_to_output).collect();
+      lines.join("\n")
     }
     Expr::FunctionCall { name, args }
       if name == "FullForm" && args.len() == 1 =>

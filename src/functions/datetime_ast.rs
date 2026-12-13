@@ -2511,7 +2511,17 @@ pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return Ok(unevaluated("DateDifference", args));
   }
-  if args.len() < 2 || args.len() > 3 {
+  // A lone date is measured from today.
+  if let [date] = args {
+    if let Some(unevaluated) = date_spec_error("DateDifference", args, args) {
+      return Ok(unevaluated);
+    }
+    return date_difference_ast(&[
+      Expr::Identifier("Today".to_string()),
+      date.clone(),
+    ]);
+  }
+  if args.len() > 3 {
     return Ok(unevaluated("DateDifference", args));
   }
   // `DateDifference[date, units]` with a list of unit names (`{}` among
@@ -3396,7 +3406,29 @@ pub fn date_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
-  let Some(date_list) = resolve_date_to_list(&args[0]) else {
+  // A number is an absolute time.
+  let resolved = if matches!(&args[0], Expr::Integer(_) | Expr::Real(_)) {
+    crate::evaluator::evaluate_function_call_ast("DateList", &args[..1])
+      .ok()
+      .filter(|d| matches!(d, Expr::List(_)))
+  } else {
+    resolve_date_to_list(&args[0])
+  };
+  let Some(date_list) = resolved else {
+    // Each element named in a list is looked up apart.
+    if let Expr::List(elements) = &args[1] {
+      return elements
+        .iter()
+        .map(|e| date_value_ast(&[args[0].clone(), e.clone()]))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| Expr::List(v.into()));
+    }
+    // (The message has no closing period.)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DateValue::arg: Argument ",
+      &args[0],
+      " cannot be interpreted as a date or time input",
+    ));
     return unevaluated();
   };
   let Some(comps) = extract_date_components(&date_list) else {
@@ -4278,8 +4310,11 @@ pub fn date_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
-  let start_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
-  let end_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
+  // (Evaluated already: their messages are not repeated.)
+  let start_arg =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[0]))?;
+  let end_arg =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[1]))?;
 
   // Pad a partial date spec to six components {y, m, d, h, min, sec}.
   let pad_full = |c: Vec<f64>| -> Option<[f64; 6]> {

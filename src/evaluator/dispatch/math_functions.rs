@@ -3492,6 +3492,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // PrimitiveRoot[n] — smallest primitive root modulo n
     "PrimitiveRoot" if args.len() == 1 => {
+      // A number that is no integer is no modulus either.
+      // (A symbolic constant, as `Pi`, stays silently.)
+      if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+        || matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in ",
+          &unevaluated("PrimitiveRoot", args),
+          ".",
+        ));
+        return Some(Ok(unevaluated("PrimitiveRoot", args)));
+      }
       if let Expr::Integer(n) = &args[0] {
         if *n <= 1 {
           crate::emit_message(&format!(
@@ -4404,6 +4417,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           return Some(Ok(acc));
         }
       }
+    }
+    // Only a list is an iterator.
+    "ContinuedFractionK"
+      if args.len() == 3 && !matches!(&args[2], Expr::List(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFractionK::itform: Argument ",
+        &args[2],
+        " at position 3 does not have the correct form for an iterator.",
+      ));
+      return Some(Ok(unevaluated("ContinuedFractionK", args)));
     }
     "ContinuedFractionK" if args.len() == 3 => {
       // ContinuedFractionK[f, g, {n, nmin, nmax}] =

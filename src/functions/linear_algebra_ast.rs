@@ -4375,6 +4375,19 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // A data point `{x1, …, xn, f}` has one coordinate for each variable.
+  if let Some(Expr::List(first)) = data_list.first() {
+    let coordinates = first.len() as i64 - 1;
+    if coordinates != var_names.len() as i64 {
+      crate::emit_message(&format!(
+        "Fit::fitc: The number of coordinates ({coordinates}) is not equal \
+         to the number of variables ({}).",
+        var_names.len()
+      ));
+      return Ok(unevaluated("Fit", args));
+    }
+  }
+
   // Responses that are not numbers (`a`, `0.5 ± 0.05`) are fitted as the
   // linear combinations of them the estimates are.
   if let Some(fitted) = fit_symbolic_responses(data_list, &basis, &var_names)? {
@@ -16731,15 +16744,18 @@ fn identity_bigint(n: usize) -> Vec<Vec<BigInt>> {
 /// For k vectors of dimension n, produces a rank-k antisymmetric tensor.
 /// TensorWedge[u, v]_{i,j} = u_i * v_j - u_j * v_i
 pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The empty product is 1.
   if args.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "TensorWedge expects at least 1 argument".into(),
-    ));
+    return Ok(Expr::Integer(1));
   }
 
-  // Single argument: TensorWedge[v] = v
+  // Single argument: TensorWedge[v] = v for an array; a symbol may stand
+  // for any tensor.
   if args.len() == 1 {
-    return Ok(args[0].clone());
+    return Ok(match &args[0] {
+      Expr::List(_) => args[0].clone(),
+      _ => unevaluated("TensorWedge", args),
+    });
   }
 
   // Extract vectors (each arg must be a List)
@@ -19114,8 +19130,11 @@ pub fn coordinate_transform_data_ast(
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
-  // A transformation is `from -> to` (or an entry list).
-  if !matches!(&args[0], Expr::Rule { .. } | Expr::List(_)) {
+  // A transformation is `from -> to` (or an entry list led by one).
+  if !matches!(&args[0], Expr::Rule { .. })
+    && !matches!(&args[0], Expr::List(items)
+      if matches!(items.first(), Some(Expr::Rule { .. })))
+  {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "CoordinateTransformData::notent: ",
       &args[0],

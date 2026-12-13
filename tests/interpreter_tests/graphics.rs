@@ -381,6 +381,70 @@ pub(crate) fn without_italics(svg: &str) -> String {
   out
 }
 
+/// The corners of each filled `<polygon>` in an SVG.
+fn svg_polygons(svg: &str) -> Vec<Vec<(f64, f64)>> {
+  svg
+    .split("<polygon points=\"")
+    .skip(1)
+    .map(|chunk| {
+      chunk
+        .split('"')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The area the filled `<polygon>`s of an SVG cover together, sampled on a
+/// grid of quarter pixels (pieces that overlap, as the halves of a face
+/// do across their internal cut, count once), and their bounding box
+/// `(min_x, min_y, max_x, max_y)`.
+fn svg_polygon_coverage(svg: &str) -> (f64, (f64, f64, f64, f64)) {
+  let polygons = svg_polygons(svg);
+  let mut bbox = (
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+  );
+  for &(x, y) in polygons.iter().flatten() {
+    bbox = (bbox.0.min(x), bbox.1.min(y), bbox.2.max(x), bbox.3.max(y));
+  }
+  let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+    let mut odd = false;
+    for i in 0..poly.len() {
+      let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+      if (a.1 > y) != (b.1 > y)
+        && x < a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)
+      {
+        odd = !odd;
+      }
+    }
+    odd
+  };
+  const STEP: f64 = 0.5;
+  let mut covered = 0usize;
+  // Offsets keep the samples off the rounded corner coordinates.
+  let mut y = bbox.1.floor() + 0.137;
+  while y < bbox.3 {
+    let mut x = bbox.0.floor() + 0.291;
+    while x < bbox.2 {
+      if polygons.iter().any(|p| inside(p, (x, y))) {
+        covered += 1;
+      }
+      x += STEP;
+    }
+    y += STEP;
+  }
+  (covered as f64 * STEP * STEP, bbox)
+}
+
 fn strip_font_style(svg: &str) -> String {
   const OPEN: &str = "\n<defs><style type=\"text/css\">";
   const CLOSE: &str = "</style></defs>";
@@ -1987,33 +2051,6 @@ mod graphics {
       assert_eq!(listed, single);
     }
 
-    /// Total area of the filled `<polygon>`s in an SVG, and the largest x
-    /// coordinate any of them reaches.
-    fn svg_polygon_area_and_max_x(svg: &str) -> (f64, f64) {
-      let mut total = 0.0;
-      let mut max_x = f64::NEG_INFINITY;
-      for chunk in svg.split("<polygon points=\"").skip(1) {
-        let pts: Vec<(f64, f64)> = chunk
-          .split('"')
-          .next()
-          .unwrap()
-          .split_whitespace()
-          .map(|p| {
-            let (x, y) = p.split_once(',').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-          })
-          .collect();
-        let mut acc = 0.0;
-        for i in 0..pts.len() {
-          let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-          acc += a.0 * b.1 - b.0 * a.1;
-          max_x = max_x.max(a.0);
-        }
-        total += acc.abs() / 2.0;
-      }
-      (total, max_x)
-    }
-
     /// A 3D `Polygon[outer -> hole]` whose hole reaches past the outline
     /// is filled by the even-odd rule, as in `Graphics`: the part of the
     /// hole inside the outline is cut out, and the part sticking out of it
@@ -2024,8 +2061,6 @@ mod graphics {
       let opts = "Boxed -> False, Lighting -> {{\"Ambient\", White}}, \
                   ViewPoint -> {0, 0, 10}, \
                   PlotRange -> {{-2, 2}, {-2, 2}, {-1, 1}}";
-      // Without edges no fan triangle widens across its cut, so the
-      // areas add up exactly.
       let crossing = export_svg(&format!(
         "Graphics3D[{{EdgeForm[], Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, \
          {{-1, 1, 0}}}} -> {{{{0.5, -0.25, 0}}, {{1.5, -0.25, 0}}, \
@@ -2035,8 +2070,9 @@ mod graphics {
         "Graphics3D[{{EdgeForm[], Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, \
          {{-1, 1, 0}}}}]}}, {opts}]"
       ));
-      let (crossing_area, crossing_x) = svg_polygon_area_and_max_x(&crossing);
-      let (solid_area, solid_x) = svg_polygon_area_and_max_x(&solid);
+      let (crossing_area, (.., crossing_x, _)) =
+        svg_polygon_coverage(&crossing);
+      let (solid_area, (.., solid_x, _)) = svg_polygon_coverage(&solid);
       assert!(
         (crossing_area - solid_area).abs() < 0.01 * solid_area,
         "{crossing_area} vs {solid_area}\n{crossing}"
@@ -13468,6 +13504,154 @@ mod plot3d {
     }
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (an electron-transfer
+  /// rate surface): a `Plot3D` with `ImageSize -> {w, h}`, a pinned z
+  /// range, long `AxesLabel`s and `ViewPoint -> {-1, 2, 0.6}` inside a
+  /// `Manipulate`. The examples below are self-authored and only share the
+  /// constructs.
+  mod sphere_framed_axes {
+    use super::*;
+
+    fn ridge(extra: &str) -> String {
+      format!(
+        "Plot3D[Exp[-(x + 0.5 + y)^2/(0.1 (0.3 + y))], {{x, -2.5, 0.1}}, \
+         {{y, 0, 0.75}}, PlotRange -> {{0, 1}}, PlotPoints -> 8, \
+         MaxRecursion -> 0, Mesh -> False, ImageSize -> {{300, 300}}, \
+         AxesLabel -> {{\"free energy (eV)\", \"lambda (eV)\", \
+         \"rate per second\"}}{extra}]"
+      )
+    }
+
+    /// The `(x, anchor, font size, characters)` of every `<text>`.
+    fn texts(svg: &str) -> Vec<(f64, String, f64, usize)> {
+      let mut out = Vec::new();
+      for chunk in svg.split("<text ").skip(1) {
+        let attr = |name: &str| {
+          let key = format!(" {name}=\"");
+          let start = format!(" {chunk}").find(&key)? + key.len() - 1;
+          let end = chunk[start..].find('"')? + start;
+          Some(chunk[start..end].to_string())
+        };
+        let x: f64 = attr("x").unwrap().parse().unwrap();
+        let size: f64 = attr("font-size").unwrap().parse().unwrap();
+        let anchor = attr("text-anchor").unwrap_or_default();
+        let body = &chunk[chunk.find('>').unwrap() + 1..];
+        let body = &body[..body.find("</text>").unwrap()];
+        let mut chars = 0;
+        let mut in_tag = false;
+        for c in body.chars() {
+          match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => chars += 1,
+            _ => {}
+          }
+        }
+        out.push((x, anchor, size, chars));
+      }
+      out
+    }
+
+    /// The axes of a sphere-framed picture sit on the same box edges from
+    /// every view — x along the bottom edge at y low, y along the top edge
+    /// at x low, z up the vertical edge at x low, y low — whether the
+    /// framing comes from `SphericalRegion -> True` or from a `Manipulate`
+    /// frame's default for a fixed-size picture.
+    #[test]
+    fn edges_do_not_follow_the_view() {
+      clear_state();
+      let fixed = ", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}";
+      for view in [
+        "",
+        ", ViewPoint -> {-1, 2, 0.6}",
+        ", ViewPoint -> {2.4, 1.3, 2}",
+      ] {
+        let explicit = format!("{view}, SphericalRegion -> True");
+        assert_eq!(
+          export_svg(&ridge(&explicit)),
+          export_svg(&ridge(&format!("{explicit}{fixed}"))),
+          "SphericalRegion -> True{view}"
+        );
+        let framed = woxi::with_manipulate_frame(|| export_svg(&ridge(view)));
+        let pinned = woxi::with_manipulate_frame(|| {
+          export_svg(&ridge(&format!("{view}{fixed}")))
+        });
+        assert_eq!(framed, pinned, "Manipulate frame{view}");
+      }
+      // Outside a frame the axes still take the exposed edges nearest the
+      // viewer.
+      let view = ", ViewPoint -> {-1, 2, 0.6}";
+      assert_ne!(
+        export_svg(&ridge(view)),
+        export_svg(&ridge(&format!("{view}{fixed}")))
+      );
+    }
+
+    /// An axis given its own `AxesEdge` keeps it in a sphere-framed
+    /// picture; only the `Automatic` ones take the fixed edges.
+    #[test]
+    fn explicit_axes_edge_wins() {
+      clear_state();
+      let base = ", SphericalRegion -> True";
+      assert_eq!(
+        export_svg(&ridge(&format!(
+          "{base}, AxesEdge -> {{Automatic, {{1, -1}}, Automatic}}"
+        ))),
+        export_svg(&ridge(&format!(
+          "{base}, AxesEdge -> {{{{-1, -1}}, {{1, -1}}, {{-1, -1}}}}"
+        )))
+      );
+    }
+
+    /// The sphere shrinks to leave room for the axes' labels, so none of
+    /// them is cut off at the picture's edge (the sphere used to keep the
+    /// size of the whole picture while the fit's room for the labels only
+    /// moved its center, pushing the labels out on the other side).
+    #[test]
+    fn labels_stay_inside_the_picture() {
+      clear_state();
+      for view in ["", ", ViewPoint -> {-1, 2, 0.6}"] {
+        let svg = woxi::with_manipulate_frame(|| export_svg(&ridge(view)));
+        let found = texts(&svg);
+        assert!(found.len() >= 6, "{svg}");
+        for (x, anchor, size, chars) in found {
+          // A lenient half an em per character.
+          let w = chars as f64 * size * 0.5;
+          let (left, right) = match anchor.as_str() {
+            "end" => (x - w, x),
+            "start" => (x, x + w),
+            _ => (x - w / 2.0, x + w / 2.0),
+          };
+          assert!(
+            left >= 0.0 && right <= 300.0,
+            "label of {chars} characters at x = {x} ({anchor}) leaves \
+             the 300 px picture{view}"
+          );
+        }
+      }
+    }
+
+    /// An axis on a back edge of the box (both faces next to it turned
+    /// away from the viewer) is drawn beneath the surface, which hides it
+    /// where it covers it; the other axes go on top.
+    #[test]
+    fn back_edge_axis_is_drawn_beneath_the_surface() {
+      clear_state();
+      let first = |svg: &str, tag: &str| svg.find(tag).unwrap();
+      let behind = export_svg(&ridge(
+        ", ViewPoint -> {-1, 2, 0.6}, SphericalRegion -> True",
+      ));
+      assert!(first(&behind, "<text") < first(&behind, "<polygon"));
+      assert!(
+        behind.rfind("<text").unwrap() > behind.rfind("<polygon").unwrap()
+      );
+      // From the default view every axis edge is in front.
+      let front = export_svg(&ridge(", SphericalRegion -> True"));
+      assert!(first(&front, "<text") > front.rfind("<polygon").unwrap());
+    }
+  }
+
   mod errors {
     use super::*;
 
@@ -16995,27 +17179,18 @@ mod plot3d {
     }
 
     /// A plane cuts a quadrilateral out of the box. Comparing the whole
-    /// SVG would compare the triangle fan's starting corner too, so this
-    /// checks the drawn corners as a set. Without edges the fan halves do
-    /// not widen across their cut, so only true corners are drawn.
+    /// SVG would compare the triangle fan's starting corner too (and the
+    /// bands its halves reach across their cut with), so this checks the
+    /// area the face covers and where it reaches.
     #[test]
     fn unbounded_planes_fill_their_cross_section_of_the_box() {
-      let corners = |code: &str| -> Vec<String> {
+      let coverage = |code: &str| {
         let svg = export_svg(&format!(
           "Graphics3D[{{EdgeForm[], {code}}}, PlotRange -> 10]"
         ));
-        let mut pts: Vec<String> = svg
-          .split("<polygon points=\"")
-          .skip(1)
-          .filter_map(|t| t.split_once('"'))
-          .flat_map(|(pts, _)| {
-            pts.split(' ').map(str::to_string).collect::<Vec<_>>()
-          })
-          .collect();
-        pts.sort();
-        pts.dedup();
-        assert!(!pts.is_empty(), "{code} drew nothing");
-        pts
+        let (area, bbox) = svg_polygon_coverage(&svg);
+        assert!(area > 0.0, "{code} drew nothing");
+        (area, bbox)
       };
       for (unbounded, finite) in [
         (
@@ -17037,11 +17212,14 @@ mod plot3d {
           "Polygon[{{-10, 0, 0}, {10, 0, 0}, {10, -10, 0}, {-10, -10, 0}}]",
         ),
       ] {
-        assert_eq!(
-          corners(unbounded),
-          corners(finite),
-          "{unbounded} should cover the same area as {finite}"
+        let (area, bbox) = coverage(unbounded);
+        let (finite_area, finite_bbox) = coverage(finite);
+        assert!(
+          (area - finite_area).abs() < 0.005 * finite_area,
+          "{unbounded} should cover the same area as {finite}: \
+           {area} vs {finite_area}"
         );
+        assert_eq!(bbox, finite_bbox, "{unbounded} vs {finite}");
       }
     }
 
@@ -19760,12 +19938,32 @@ mod plot3d {
       assert!(wide.0 > 1.05 * pinned.0, "got {wide:?} vs {pinned:?}");
     }
 
+    /// Inside a `Manipulate` frame a compact unboxed scene in a picture
+    /// given only a width is framed by the sphere around its contents too,
+    /// not by its box outline: Wolfram's snapshots of a Demonstration's
+    /// unboxed dodecahedron at `ImageSize -> 200` draw it 188 × 191 px,
+    /// where the fit to its box drew it only 131 × 133 px. Outside a frame
+    /// the picture keeps the fit to its box.
+    #[test]
+    fn a_compact_unboxed_scene_given_only_a_width_fills_its_sphere_in_a_frame()
+    {
+      let code = "v = N[PolyhedronData[\"Dodecahedron\", \"VertexCoordinates\"]]; \
+                  Graphics3D[Polygon[v[[#]] & /@ \
+                  PolyhedronData[\"Dodecahedron\", \"FaceIndices\"]], \
+                  Boxed -> False, ImageSize -> 200]";
+      let (w, h) = woxi::with_manipulate_frame(|| drawn_extent(code));
+      assert!((w / 188.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      assert!((h / 191.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      let (free_w, _) = drawn_extent(code);
+      assert!(free_w < 0.8 * w, "got {free_w} vs {w}");
+    }
+
     /// A compact unboxed scene that carries an explicit `PlotRangePadding`
     /// (as every `ParametricPlot3D` result does, and so a `Show` of such
     /// plots under `PlotRange -> All`) is framed by the sphere around its
-    /// contents like any other compact scene: the padding changes nothing.
-    /// An explicit `SphericalRegion -> True` keeps the sphere around the
-    /// padded box, which is much smaller.
+    /// contents like any other compact scene: the padding changes nothing,
+    /// and an explicit `SphericalRegion -> True` frames it alike (see
+    /// `spherical_region_ignores_explicit_padding_of_an_automatic_range`).
     #[test]
     fn a_padded_compact_unboxed_surface_is_framed_by_its_contents_sphere() {
       let surface = "ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], \
@@ -19778,11 +19976,7 @@ mod plot3d {
       };
       let auto = scene("");
       let sphere = scene(", SphericalRegion -> True");
-      assert!(
-        auto.1 > 1.3 * sphere.1,
-        "expected the surface larger than its box-sphere framing, got \
-         {auto:?} vs {sphere:?}"
-      );
+      assert_eq!(auto, sphere);
       // The same polygons without the padding are framed alike.
       let unpadded = drawn_extent(&format!(
         "Graphics3D[First[{surface}], Boxed -> False, ImageSize -> {{300, 300}}]"
@@ -23371,6 +23565,59 @@ mod plot3d {
       );
     }
 
+    /// The y coordinates of the fraction rules in an SVG.
+    fn fraction_rule_ys(svg: &str) -> Vec<String> {
+      svg
+        .split("<line x1=\"0\" y1=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_string())
+        .collect()
+    }
+
+    // A `Text[…]` line of a `Column` (or `Row`) label is running text just
+    // like a label that is a `Text[…]` as a whole: its fraction is set tight
+    // around the rule. Regression: the `Text` was dropped when the label was
+    // boxed, so every fraction of a two-line `Column` title of `Text` rows
+    // got the loose display spacing and the title grew too tall.
+    #[test]
+    fn text_lines_of_a_label_set_fractions_as_running_text() {
+      let row = r#"Text[Row[{Style[("a" <> "1")/"b", Large]}]]"#;
+      let whole = export_svg(&format!("Graphics[{{}}, PlotLabel -> {row}]"));
+      let expected = fraction_rule_ys(&whole);
+      assert_eq!(expected.len(), 1, "{whole}");
+      let single =
+        export_svg(&format!("Graphics[{{}}, PlotLabel -> Column[{{{row}}}]]"));
+      assert_eq!(fraction_rule_ys(&single), expected, "{single}");
+      let column = export_svg(&format!(
+        "Graphics[{{}}, PlotLabel -> Column[{{{row}, {row}}}]]"
+      ));
+      assert_eq!(
+        fraction_rule_ys(&column),
+        vec![expected[0].clone(), expected[0].clone()],
+        "{column}"
+      );
+      // Without `Text` the lines keep the looser spacing.
+      let plain = export_svg(
+        r#"Graphics[{}, PlotLabel -> Column[{Row[{Style[("a" <> "1")/"b",
+             Large]}], Row[{Style[("a" <> "1")/"b", Large]}]}]]"#,
+      );
+      assert_ne!(fraction_rule_ys(&plain)[0], expected[0], "{plain}");
+    }
+
+    // A `"Text"` style sets its content as running text too.
+    #[test]
+    fn text_style_sets_fractions_as_running_text() {
+      let text = export_svg(
+        r#"Graphics[{}, PlotLabel -> Text[Row[{Style[("a" <> "1")/"b",
+             Large]}]]]"#,
+      );
+      let styled = export_svg(
+        r#"Graphics[{}, PlotLabel -> Column[{Style[Row[{Style[("a" <> "1")/"b",
+             Large]}], "Text"], 1}]]"#,
+      );
+      assert_eq!(fraction_rule_ys(&styled), fraction_rule_ys(&text));
+    }
+
     // `Polygon`/`Arrow` accept a *list of* paths, one primitive each — the
     // shape that mapping a face-index table over a vertex list produces.
     // Regression: only the flat single-path form drew anything, so the
@@ -25405,7 +25652,7 @@ mod plot3d {
 
     /// A plot label is set in `TraditionalForm`, where a lowercase Greek
     /// letter standing alone as a word of a string is italic while the rest
-    /// of the text — a Greek letter inside a word, `π`, a capital — stays
+    /// of the text — a Greek letter inside a word, a capital — stays
     /// upright. As part of a scheduled QA routine, Woxi Studio was tested
     /// against a randomly sampled Wolfram Demonstration notebook whose
     /// `PlotLabel` was a `Row` of strings naming Greek parameters; its
@@ -25431,10 +25678,48 @@ mod plot3d {
       }
       let svg =
         export_svg("Graphics[Circle[], PlotLabel -> \"αβ, π, Ω and γ2\"]");
-      assert!(svg.contains(">αβ, π, Ω and γ2</text>"), "{svg}");
+      assert!(
+        svg.contains(&format!(">αβ, {}, Ω and γ2</text>", italic("π"))),
+        "{svg}"
+      );
       // Exported text outside graphics keeps its letters upright.
       let svg = export_svg("Style[\"Within α\", 12]");
       assert!(!svg.contains(&italic("α")), "{svg}");
+    }
+
+    /// A `π` standing alone as a word of a `PlotLabel` string is just a
+    /// character of text set in `TraditionalForm`, so it is italic like any
+    /// other lone lowercase Greek letter (only the symbol `Pi` reads as the
+    /// upright constant), while a `π` inside a word or next to a digit stays
+    /// upright. As part of a scheduled QA routine, Woxi Studio was tested
+    /// against a randomly sampled Wolfram Demonstration notebook whose
+    /// `PlotLabel` switched between a degree and a `π` total; its snapshot
+    /// shows the `π` italic, Woxi drew it upright. This is a self-authored,
+    /// construct-equivalent example.
+    #[test]
+    fn plot_label_strings_set_a_lone_pi_in_italics() {
+      let italic =
+        |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+      for code in [
+        "Graphics[Circle[], PlotLabel -> \"sum: π\"]",
+        "Graphics[Circle[], PlotLabel -> Style[Row[{\"sum: \", \"π\"}], 16]]",
+        "Plot[s, {s, 0, 1}, PlotLabel -> \"sum: π\"]",
+      ] {
+        let svg = export_svg(code);
+        assert!(
+          svg.contains(&format!("sum: {}", italic("π"))),
+          "{code}: {svg}"
+        );
+      }
+      let svg = export_svg("Graphics[Circle[], PlotLabel -> \"2π and πr\"]");
+      assert!(svg.contains(">2π and πr</text>"), "{svg}");
+      // A `Text[…]` display keeps a lone `π` upright.
+      clear_state();
+      let svg = interpret_with_stdout("Text[\"sum: π\"]")
+        .unwrap()
+        .output_svg
+        .unwrap_or_default();
+      assert!(!svg.contains(&italic("π")), "{svg}");
     }
 
     /// A subscripted symbol in a label is typeset in `TraditionalForm`
@@ -61541,9 +61826,13 @@ mod timeline_plot {
   }
 
   #[test]
-  fn empty_returns_unevaluated() {
-    // No interpretable dates: Wolfram leaves the expression unevaluated.
-    assert_eq!(interpret("TimelinePlot[{}]").unwrap(), "TimelinePlot[{}]");
+  fn without_dates_is_empty_timeline() {
+    for data in ["{}", "x", "f[1]", "{x, y}", "FrobeniusNumber[1, 2]"] {
+      assert_eq!(
+        interpret(&format!("TimelinePlot[{data}]")).unwrap(),
+        "-Graphics-"
+      );
+    }
   }
 }
 
@@ -90513,6 +90802,85 @@ mod plot_option_lists_and_merged_contour_styles {
     assert!(contours.iter().all(|(_, dashed)| *dashed), "{svg}");
   }
 
+  /// An explicit contour level at or below the bottom of the value range
+  /// draws no line but still bounds an (empty) band, so the
+  /// `ContourShading` colors of the visible bands start after it.
+  #[test]
+  fn contour_level_below_the_range_shifts_the_shading_colors() {
+    let fills = |code: &str| {
+      let svg = export_svg(code);
+      (
+        svg.matches("fill=\"rgb(0,0,255)\"").count(),
+        svg.matches("fill=\"rgb(255,0,0)\"").count(),
+      )
+    };
+    let (blue, red) = fills(
+      "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {1, 0}, ContourShading -> {Blue, Red}]",
+    );
+    let (swapped_blue, swapped_red) = fills(
+      "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {1}, ContourShading -> {Red, Blue}]",
+    );
+    assert!(blue > 0 && red > 0);
+    assert_eq!((blue, red), (swapped_blue, swapped_red));
+    // Levels below the range count once each, however often they repeat.
+    assert_eq!(
+      fills(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         Contours -> {1, -1, -2, -2}, ContourShading -> {Blue, Red}]"
+      ),
+      fills(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         Contours -> {1}, ContourShading -> {Blue, Red}]"
+      )
+    );
+  }
+
+  /// The contour lines carry the parts of the default look their
+  /// `ContourStyle` leaves unset, so `plot[[1]]` drawn in another
+  /// `Graphics` keeps them gray and translucent.
+  #[test]
+  fn contour_lines_keep_the_default_color_in_their_primitives() {
+    let heads = |style: &str| {
+      interpret(&format!(
+        "Cases[ContourPlot[x^2 + y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+         Contours -> {{0.5}}, PlotPoints -> 5{style}][[1, 1, 2]], \
+         {{d___, _Line}} :> {{d}}]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(heads(""), "{{GrayLevel[0], Opacity[0.5]}}");
+    assert_eq!(
+      heads(", ContourStyle -> Thickness[0.01]"),
+      "{{GrayLevel[0], Opacity[0.5], Thickness[0.01]}}"
+    );
+    assert_eq!(heads(", ContourStyle -> Red"), "{{RGBColor[1, 0, 0]}}");
+    assert_eq!(heads(", ContourShading -> None"), "{{GrayLevel[0]}}");
+  }
+
+  /// An equation curve whose `ContourStyle` gives only a color keeps the
+  /// default 2-point width in its primitives, and one that gives only a
+  /// width keeps the default color.
+  #[test]
+  fn equation_curves_keep_the_default_width_in_their_primitives() {
+    let primitives = |style: &str| {
+      interpret(&format!(
+        "ContourPlot[x == y, {{x, -1, 1}}, {{y, -1, 1}}, \
+         ContourStyle -> {style}][[1, 1, 2]] /. Line[_] -> Line"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      primitives("Green"),
+      "{AbsoluteThickness[2], RGBColor[0, 1, 0], Line}"
+    );
+    assert_eq!(
+      primitives("Thickness[0.01]"),
+      "{Thickness[0.01], RGBColor[0.24, 0.6, 0.8], Line}"
+    );
+  }
+
   /// The nested style becomes one `Directive` in the plot's primitives.
   #[test]
   fn nested_contour_style_becomes_a_directive() {
@@ -99451,4 +99819,40 @@ mod saved_initialization_session_definitions {
     );
     assert_eq!(interpret("{scale, shift}").unwrap(), "{2, 1}");
   }
+}
+
+/// An explicit `PlotRangePadding` does not widen the sphere that
+/// `SphericalRegion -> True` frames an automatic range by. Regression: an
+/// unboxed 11 × 11 × 11 heap of unit cubes under `PlotRangePadding -> 1`
+/// at `ImageSize -> {400, 300}` was drawn 209 × 226 px (the sphere around
+/// the padded box), where Wolfram's snapshot has it about 243 × 267 pt.
+#[test]
+fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
+  let scene = |opts: &str| {
+    export_svg(&format!(
+      "Graphics3D[Cuboid /@ Tuples[Range[11], 3], Boxed -> False, \
+       ImageSize -> {{400, 300}}, SphericalRegion -> True{opts}]"
+    ))
+  };
+  let plain = polygon_extent(&scene(""));
+  for padding in ["1", "3", "Scaled[0.1]"] {
+    let (width, height) =
+      polygon_extent(&scene(&format!(", PlotRangePadding -> {padding}")));
+    assert!(
+      (width - plain.0).abs() < 1.0,
+      "{padding}: {width} vs {plain:?}"
+    );
+    assert!((height - plain.1).abs() < 1.0, "{padding}: {height}");
+    assert!(width > 235.0 && width < 255.0, "{padding}: {width}");
+    assert!(height > 255.0 && height < 280.0, "{padding}: {height}");
+  }
+  // A pinned `PlotRange` still frames the sphere around its padded box.
+  let pinned = |padding: &str| {
+    polygon_extent(&scene(&format!(
+      ", PlotRange -> {{{{1, 12}}, {{1, 12}}, {{1, 12}}}}, \
+       PlotRangePadding -> {padding}"
+    )))
+  };
+  let (wide, narrow) = (pinned("0"), pinned("3"));
+  assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }
