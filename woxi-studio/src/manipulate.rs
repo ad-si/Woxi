@@ -1094,7 +1094,11 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
         usvg::Node::Group(g) => {
           // An `EventHandler`-wrapped shape: what the group draws is the
           // clickable area.
-          if let Some(action) = button_action_from_hit_id(g.id()) {
+          // A group drawing nothing (left behind where a shape on the plot
+          // range's edge stepped out of the clipped area) has no area.
+          if let Some(action) = button_action_from_hit_id(g.id())
+            && g.has_children()
+          {
             let r = g.abs_bounding_box();
             let mut shapes = Vec::new();
             hit_shapes_of(node, &mut shapes);
@@ -1196,7 +1200,8 @@ pub fn locator_handle_regions_of(svg: &str) -> Vec<HandleRegion> {
   fn walk(group: &usvg::Group, out: &mut Vec<HandleRegion>) {
     for node in group.children() {
       if let usvg::Node::Group(g) = node {
-        if let Some(handle) = locator_handle_from_hit_id(g.id())
+        if g.has_children()
+          && let Some(handle) = locator_handle_from_hit_id(g.id())
           && let Some(to_local) = g.abs_transform().invert()
         {
           let r = g.abs_bounding_box();
@@ -2227,7 +2232,7 @@ pub struct ManipulateState {
   /// The visible `Locator` controls, `(variable, appearance)`, drawn as
   /// markers over the first graphic the body returns (see
   /// [`woxi::functions::graphics::manipulate_locator_markers`]).
-  locator_markers: Vec<(String, Option<String>)>,
+  locator_markers: Vec<woxi::functions::graphics::ManipulateLocatorMarker>,
   /// The value the body returned on its last full run, kept so a change
   /// that does not re-run the body can still refresh the `Dynamic[…]`
   /// parts of it (see `refresh_inner_dynamics`).
@@ -13093,6 +13098,62 @@ mod tests {
     let away = handle.pixel_at(7.8, 3.0).unwrap();
     state.mouse_moved(away.0, away.1);
     assert!(!state.handle_press());
+  }
+
+  /// A Manipulate `Locator` control drawn on the body's graphic is dragged
+  /// on the picture itself, and its `{xmin, ymin}`/`{xmax, ymax}` corners
+  /// keep it inside their box: corners on the x axis let the point slide
+  /// along that axis only, however far off it the pointer goes.
+  #[test]
+  fn manipulate_locator_control_drags_on_the_picture_within_its_range() {
+    let code = r#"Manipulate[
+      Graphics[Line[{p, q}], PlotRange -> {{0, 20}, {0, 14}}, ImageSize -> 300],
+      {{p, {2, 0}}, {0, 0}, {20, 0}, Locator},
+      {{q, {0, 10}}, {0, 0}, {0, 14}, Locator}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 2, "one handle per locator");
+    let point = |state: &ManipulateState, name: &str| {
+      state
+        .controls
+        .iter()
+        .find(|c| c.name() == name)
+        .map(|c| c.current_code())
+        .unwrap_or_default()
+    };
+    for (k, target, name, expected) in [
+      (0, (8.0, 5.0), "p", (8.0, 0.0, ", 0.}")),
+      (1, (3.0, 20.0), "q", (0.0, 14.0, "{0., ")),
+    ] {
+      let handle = state.handle_regions[k].clone();
+      state.mouse_moved(
+        handle.x + handle.width / 2.0,
+        handle.y + handle.height / 2.0,
+      );
+      assert!(state.handle_press(), "the press grabs handle {k}");
+      let (px, py) = handle.pixel_at(target.0, target.1).unwrap();
+      state.mouse_moved(px, py);
+      state.mouse_up();
+      assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+      // The pointer lands on a pixel, so the free coordinate is near the
+      // target; the pinned one is exactly the corner's.
+      let got = point(&state, name);
+      let coords: Vec<f64> = got
+        .trim_matches(|c| c == '{' || c == '}')
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+      assert!(
+        coords.len() == 2
+          && (coords[0] - expected.0).abs() < 1e-3
+          && (coords[1] - expected.1).abs() < 1e-3,
+        "{name} after the drag: {got}"
+      );
+      assert!(got.contains(expected.2), "{name} pinned: {got}");
+    }
   }
 
   #[test]

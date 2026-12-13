@@ -24162,6 +24162,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let saved_explicit_x_range =
     EXPLICIT_X_RANGE.with(|c| c.replace(plot_range_x.is_some()));
   let mut prim_index = 0;
+  // The group-opening primitives (with their indices) not yet closed.
+  let mut open_groups: Vec<(Primitive, usize)> = Vec::new();
   while prim_index < primitives.len() {
     let end = emit_polygon_seam_run(
       &primitives,
@@ -24199,11 +24201,39 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(clipped) = clipped {
         render_primitive(clipped, prim_index, &bb, svg_w, svg_h, &mut svg);
       }
+      // The groups open around the point (a `Locator` handle, a clickable
+      // or tooltip shape) close before it steps out of the clipped area
+      // and open again around its whole drawing, so it still belongs to
+      // them — a handle on the plot range's edge stays draggable.
+      let reopen = |svg: &mut String| {
+        for (start, index) in &open_groups {
+          render_primitive(start, *index, &bb, svg_w, svg_h, svg);
+        }
+      };
+      let close_all = "</g>\n".repeat(open_groups.len());
+      svg.push_str(&close_all);
       svg.push_str("</g>\n<g>\n");
+      reopen(&mut svg);
       render_primitive(whole, prim_index, &bb, svg_w, svg_h, &mut svg);
+      svg.push_str(&close_all);
       svg.push_str(&format!("</g>\n<g clip-path=\"url(#{clip_id})\">\n"));
+      reopen(&mut svg);
     } else {
       render_primitive(prim, prim_index, &bb, svg_w, svg_h, &mut svg);
+    }
+    match prim {
+      Primitive::ClickGroupStart { .. }
+      | Primitive::TooltipGroupStart { .. }
+      | Primitive::LocatorHandleStart { .. }
+      | Primitive::ClipGroupStart { .. } => {
+        open_groups.push((prim.clone(), prim_index));
+      }
+      Primitive::ClickGroupEnd
+      | Primitive::TooltipGroupEnd
+      | Primitive::ClipGroupEnd => {
+        open_groups.pop();
+      }
+      _ => {}
     }
     if shadow.is_some() {
       svg.push_str("</g>\n");
@@ -65963,25 +65993,52 @@ fn spec_marks_locator(items: &[Expr]) -> bool {
   })
 }
 
-/// The visible `Locator` controls of a `Manipulate`, as `(variable,
-/// appearance)` pairs: every spec declaring `Locator` (bare or as
-/// `ControlType -> Locator`) without a custom `LocatorPane` control function,
-/// with the InputForm of its `Appearance -> …` graphic when it gives one.
+/// A visible `Locator` control of a `Manipulate` (see
+/// [`manipulate_locator_markers`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ManipulateLocatorMarker {
+  /// The control's variable, holding one point or a list of points.
+  pub var: String,
+  /// InputForm of its `Appearance -> …` graphic, when it gives one.
+  pub appearance: Option<String>,
+  /// InputForm of its `{xmin, ymin}` and `{xmax, ymax}` corners, when the
+  /// spec gives them (`{{p, init}, pmin, pmax, Locator}`): a drag keeps the
+  /// point inside that box.
+  pub bounds: Option<(String, String)>,
+}
+
+/// The visible `Locator` controls of a `Manipulate`: every spec declaring
+/// `Locator` (bare or as `ControlType -> Locator`) without a custom
+/// `LocatorPane` control function, with the InputForm of its
+/// `Appearance -> …` graphic when it gives one and its corners when it has
+/// a range.
 /// Wolfram draws these points over the first graphic the body displays; an
 /// `Appearance -> None` Locator draws nothing and is left out. Specs are
 /// found at top level and inside layout wrappers (`Control`, `Row`,
 /// `Column`, …). A body that places Locators itself (`LocatorPane`,
 /// `Locator[…]`) already draws them, so it yields none.
-pub fn manipulate_locator_markers(
-  expr: &Expr,
-) -> Vec<(String, Option<String>)> {
-  fn collect(spec: &Expr, out: &mut Vec<(String, Option<String>)>) {
+pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
+  fn collect(spec: &Expr, out: &mut Vec<ManipulateLocatorMarker>) {
     match spec {
       Expr::List(items) if !items.is_empty() => {
         if let Some(var) = manipulate_spec_var_name(items) {
           if spec_marks_locator(items)
             && custom_locator_pane_options(items).is_none()
           {
+            // `{{p, init}, {xmin, ymin}, {xmax, ymax}, Locator, …}`.
+            let corner = |e: &Expr| matches!(e, Expr::List(c) if c.len() == 2);
+            let bounds = match (items.get(1), items.get(2)) {
+              (Some(lo), Some(hi)) if corner(lo) && corner(hi) => Some((
+                crate::syntax::expr_to_input_form(lo),
+                crate::syntax::expr_to_input_form(hi),
+              )),
+              _ => None,
+            };
+            let marker = |appearance| ManipulateLocatorMarker {
+              var: var.clone(),
+              appearance,
+              bounds: bounds.clone(),
+            };
             let appearance = items.iter().find_map(|it| match it {
               Expr::Rule {
                 pattern,
@@ -65998,7 +66055,7 @@ pub fn manipulate_locator_markers(
             match appearance {
               Some(Expr::Identifier(s)) if s == "None" => {}
               Some(Expr::Identifier(s)) if s == "Automatic" => {
-                out.push((var, None));
+                out.push(marker(None));
               }
               // `Appearance -> "Labeled"` and other style names configure
               // a slider, not a marker graphic.
@@ -66009,13 +66066,13 @@ pub fn manipulate_locator_markers(
                     "Labeled" | "Open" | "Closed" | "Frameless"
                   ) =>
               {
-                out.push((var, None));
+                out.push(marker(None));
               }
-              None => out.push((var, None)),
+              None => out.push(marker(None)),
               // Any other string (`Appearance -> "⊕"`) is the glyph the
               // Locator shows in place of the default crosshair.
               Some(app) => {
-                out.push((var, Some(crate::syntax::expr_to_input_form(app))));
+                out.push(marker(Some(crate::syntax::expr_to_input_form(app))));
               }
             }
           }
@@ -66093,32 +66150,51 @@ pub fn manipulate_locator_markers(
 /// The
 /// markers join the graphic's `Epilog`, so they neither move its plot range
 /// nor hide its own epilog; a result with no graphic is returned unchanged.
-/// Each variable may hold one point or a list of points.
+/// Each variable may hold one point or a list of points. Every marker is a
+/// `Locator[Dynamic[pt, setter]]`, so a live widget (Woxi Studio) lets it be
+/// dragged: the setter writes the pointer's point back to the variable,
+/// clipped to the control's corners when it has them — a Locator ranging
+/// over `{0, 0}` to `{20, 0}` slides along the x axis only.
 pub fn locator_marker_body(
   body: &str,
-  markers: &[(String, Option<String>)],
+  markers: &[ManipulateLocatorMarker],
 ) -> String {
   if markers.is_empty() {
     return body.to_string();
   }
   let points = markers
     .iter()
-    .map(|(var, appearance)| {
+    .map(|marker| {
+      let var = &marker.var;
       // `Appearance -> {g1, g2, …}` gives one picture per point, in the
       // order the points are listed; a point beyond the last picture keeps
       // the default marker.
-      let locator = match appearance {
+      let locator = match &marker.appearance {
         Some(app) => format!(
           "With[{{woxiApp = {app}}}, If[ListQ[woxiApp], \
-           If[#2[[1]] <= Length[woxiApp], \
-           Locator[#1, woxiApp[[#2[[1]]]]], Locator[#1]], \
+           If[#2 <= Length[woxiApp], \
+           Locator[#1, woxiApp[[#2]]], Locator[#1]], \
            Locator[#1, woxiApp]]] &"
         ),
         None => "Locator[#1] &".to_string(),
       };
+      // The dragged point, kept inside the control's box (a corner pair
+      // given in either order) as the front end keeps it.
+      let clipped = match &marker.bounds {
+        Some((lo, hi)) => format!(
+          "N[MapThread[Clip[#1, Sort[{{#2, #3}}]] &, {{#1, {lo}, {hi}}}]]"
+        ),
+        None => "#1".to_string(),
+      };
+      let point = "{_?NumericQ, _?NumericQ}";
       format!(
-        "MapIndexed[{locator}, \
-         Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
+        "If[MatchQ[{var}, {point}], \
+         {{({locator})[Dynamic[{var}, ({var} = {clipped}) &], 1]}}, \
+         If[ListQ[{var}], Table[With[{{woxiK = woxiK}}, \
+         If[MatchQ[{var}[[woxiK]], {point}], \
+         ({locator})[Dynamic[{var}[[woxiK]], \
+         ({var}[[woxiK]] = {clipped}) &], woxiK], Nothing]], \
+         {{woxiK, Length[{var}]}}], {{}}]]"
       )
     })
     .collect::<Vec<_>>()
