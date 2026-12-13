@@ -3089,7 +3089,8 @@ fn rank_statistic_forms(
       .any(|e| matches!(e, Expr::Real(_) | Expr::BigFloat(_, _)))
   };
   let parse_cols = |rows: &[Expr]| -> Option<Vec<(Vec<f64>, bool)>> {
-    let cols = transpose_rows(rows)?;
+    // Rows without entries hold no variables: `{{}}`.
+    let cols = transpose_rows(rows).filter(|c| !c.is_empty())?;
     cols
       .iter()
       .map(|c| to_f64s(c).map(|f| (f, has_real(c))))
@@ -3783,6 +3784,13 @@ fn distribution_moment(
 /// `CentralMoment[r]`, `Cumulant[r]` or `FactorialMoment[r]` in `expr` is
 /// replaced by its value for the data or distribution `source`.
 pub fn moment_evaluate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The moments are taken of a distribution or a list of data only.
+  if !matches!(&args[1], Expr::List(_))
+    && !matches!(&args[1], Expr::FunctionCall { name, .. }
+      if name.ends_with("Distribution"))
+  {
+    return Ok(crate::helpers::unevaluated("MomentEvaluate", args));
+  }
   let order = id_expr("$MomentOrder");
   let rules: Vec<Expr> =
     ["Moment", "CentralMoment", "Cumulant", "FactorialMoment"]
