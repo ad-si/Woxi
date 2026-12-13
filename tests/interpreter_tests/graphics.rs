@@ -86343,6 +86343,34 @@ mod plot_content_regressions {
     );
   }
 
+  /// A user function whose symbolic value still depends on an unbound
+  /// symbol (a `Block` local left in a held `If` branch) is not analyzed
+  /// for jumps: Wolfram draws its curve joined across them.
+  #[test]
+  fn conditional_jumps_with_free_symbols_are_joined() {
+    let pieces = |code: &str| {
+      clear_state();
+      export_svg(code)
+        .lines()
+        .filter(|l| l.starts_with("<polyline") && l.contains("#3D99CC"))
+        .count()
+    };
+    assert_eq!(
+      pieces(
+        "g[x_, c_] := x + c; f[x_] := Block[{c = 1}, If[x > c, g[x, c], 0]]; \
+         Plot[f[x], {x, 0, 2}]"
+      ),
+      1
+    );
+    // Once the local is substituted everywhere the jump is excluded.
+    assert_eq!(
+      pieces(
+        "f[x_] := Block[{c = 1}, If[x > c, x + 1, 0]]; Plot[f[x], {x, 0, 2}]"
+      ),
+      2
+    );
+  }
+
   /// A jump much smaller than the change of a steep branch beside it is
   /// still found: the boundaries the conditions name are tested directly
   /// instead of relying on the bisection, which follows the larger change.

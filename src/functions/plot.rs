@@ -1631,7 +1631,32 @@ fn has_automatic_exclusions(body: &Expr, var: &str) -> bool {
   if conditional(body) || !calls_user_function(body) {
     return false;
   }
-  jumps(&eval_body_var_symbolic(body, var))
+  let symbolic = eval_body_var_symbolic(body, var);
+  // A user function whose symbolic value still names an unbound symbol
+  // besides the variable (`f[x_] := Block[{c = 2}, If[x > c, g[x, c], 0]]`
+  // leaves `c` in the held branch once the `Block` is gone) cannot be
+  // analyzed, and Wolfram draws its curve joined across the jumps.
+  !has_free_symbol(&symbolic, var) && jumps(&symbolic)
+}
+
+/// Whether `expr` holds a symbol other than `var` that is neither a
+/// `System`` symbol nor has a value or definitions: a parameter the
+/// expression still depends on.
+fn has_free_symbol(expr: &Expr, var: &str) -> bool {
+  match expr {
+    Expr::Identifier(name) => {
+      name != var
+        && !crate::evaluator::functions::is_builtin_symbol(name)
+        && !crate::ENV.with(|e| e.borrow().contains_key(name))
+        && !crate::FUNC_DEFS.with(|m| m.borrow().contains_key(name))
+    }
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| has_free_symbol(a, var))
+    }
+    other => crate::syntax::expr_children(other)
+      .into_iter()
+      .any(|c| has_free_symbol(c, var)),
+  }
 }
 
 /// The x positions where the sampled curve `points` of `body` jumps: each

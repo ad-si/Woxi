@@ -282,13 +282,23 @@ fn anchor2(expr: &Expr, area: &PlotArea) -> Option<(f64, f64)> {
   }
   if let Expr::FunctionCall { name, args } = expr
     && (name == "Scaled" || name == "ImageScaled")
-    && args.len() == 1
-    && let Some((sx, sy)) = point2(&args[0])
+    && let Some((sx, sy)) = args.first().and_then(point2)
   {
-    return Some((
-      area.x_min + sx * (area.x_max - area.x_min),
-      area.y_min + sy * (area.y_max - area.y_min),
-    ));
+    let (dx, dy) = (
+      sx * (area.x_max - area.x_min),
+      sy * (area.y_max - area.y_min),
+    );
+    return match args.len() {
+      1 => Some((area.x_min + dx, area.y_min + dy)),
+      // `Scaled[{dx, dy}, pos]`: `pos` moved by those fractions of the plot
+      // range, as in `Line[{{x, 0}, Scaled[{0, 1}, {x, 0}]}]` for a line
+      // from the axis to the top of the range.
+      2 if name == "Scaled" => {
+        let (x, y) = anchor2(&args[1], area)?;
+        Some((x + dx, y + dy))
+      }
+      _ => None,
+    };
   }
   if let Expr::List(items) = expr
     && items.len() == 2
@@ -397,12 +407,13 @@ fn point2(expr: &Expr) -> Option<(f64, f64)> {
   None
 }
 
-/// A vertex or center: `{x, y}`, or `Offset[{dx, dy}, pos]` — `pos` moved
-/// by `{dx, dy}` printer's points — in data coordinates.
+/// A vertex or center: `{x, y}`, `Offset[{dx, dy}, pos]` — `pos` moved
+/// by `{dx, dy}` printer's points — or a `Scaled` position, in data
+/// coordinates.
 fn vertex2(expr: &Expr, area: &PlotArea) -> Option<(f64, f64)> {
   point2(expr).or_else(|| match expr {
-    Expr::FunctionCall { name, args }
-      if name == "Offset" && args.len() == 2 =>
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Offset" | "Scaled" | "ImageScaled") =>
     {
       anchor2(expr, area)
     }
@@ -731,6 +742,24 @@ fn apply_directive(expr: &Expr, style: &mut EpilogStyle) -> bool {
           other => dash_len(other).map_or_default(|d| vec![d, d]),
         };
         style.dashing = if dashes.is_empty() {
+          None
+        } else {
+          Some(dashes)
+        };
+      }
+      // `AbsoluteDashing[{d1, d2, …}]` in printer's points (stored negative,
+      // like the named sizes above); `AbsoluteDashing[{}]` turns dashing
+      // back off, e.g. for a solid legend swatch after `Dotted` lines.
+      "AbsoluteDashing" if args.len() == 1 => {
+        let dashes: Vec<f64> = match &args[0] {
+          Expr::List(items) => items
+            .iter()
+            .filter_map(try_eval_to_f64)
+            .map(|d| -d)
+            .collect(),
+          other => try_eval_to_f64(other).map_or_default(|d| vec![-d, -d]),
+        };
+        style.dashing = if dashes.iter().all(|d| *d == 0.0) {
           None
         } else {
           Some(dashes)
