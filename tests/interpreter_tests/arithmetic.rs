@@ -3937,6 +3937,39 @@ mod chained_order_comparisons {
     );
   }
 
+  // A power of a string orders by its base, and a string base comes before
+  // every symbol: `"c"^n + n`, `1/"c" + n`, `("c"^(-1))^n + n`.
+  #[test]
+  fn string_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + \"c\"^n, n + \"c\"^2, n + 1/\"c\", \
+         n + (1/\"c\")^n, x^3 + 2 \"c\"^n}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[\"c\", n], n], Plus[Power[\"c\", 2], n], \
+       Plus[Power[\"c\", -1], n], Plus[Power[Power[\"c\", -1], n], n], \
+       Plus[Times[2, Power[\"c\", n]], Power[x, 3]]]"
+    );
+  }
+
+  // A power of a power orders by its base, itself a power: `(a^2)^n + n`,
+  // `(1/a)^n + b`, but `a + (1/b)^n`.
+  #[test]
+  fn powers_of_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + (a^2)^n, b + (a^-1)^n, a + (b^-1)^n, \
+         y + Sqrt[x^2], x + Sqrt[x^2]}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[Power[a, 2], n], n], Plus[Power[Power[a, -1], n], b], \
+       Plus[a, Power[Power[b, -1], n]], \
+       Plus[Power[Power[x, 2], Rational[1, 2]], y], \
+       Plus[x, Power[Power[x, 2], Rational[1, 2]]]]"
+    );
+  }
+
   // The real arguments still reduce to their extreme one beside a non-real
   // number, and the smaller call is evaluated (and reported) again.
   #[test]
@@ -8911,6 +8944,20 @@ mod cases {
     assert_case(
       r#"ToExpression[ToString[TraditionalForm[a == b], InputForm], InputForm, Hold]"#,
       "Hold[a == b]",
+    );
+  }
+
+  /// `Cross` sets infix with `\[Cross]` between its operands, any number of
+  /// them, and parenthesizes an operand binding less tightly: `(a + b)×c`.
+  #[test]
+  fn traditional_form_cross_is_infix() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a, b, c]]]"#,
+      "TagBox[FormBox[RowBox[{a, \u{F4A0}, b, \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a + b, c]]]"#,
+      "TagBox[FormBox[RowBox[{RowBox[{(, RowBox[{a, +, b}], )}], \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
     );
   }
 

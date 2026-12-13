@@ -172,6 +172,45 @@ mod image_size {
     assert!((80.0..88.0).contains(&h), "frame height {h}");
   }
 
+  // An empty-string `FrameLabel` is a blank label that keeps its room
+  // beside the frame, unlike `None`: `{"", "y"}` leaves the same frame as
+  // `{"x", "y"}`, so stacked plots with and without a bottom label line up.
+  #[test]
+  fn empty_string_frame_label_keeps_its_room() {
+    let frame = |label: &str| {
+      let svg = svg_of(&format!(
+        "Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4]"
+      ));
+      curve_extent(&svg)
+    };
+    let labeled = frame("{\"x\", \"y\"}");
+    assert_eq!(frame("{\"\", \"y\"}"), labeled);
+    assert!(frame("{None, \"y\"}").1 > labeled.1);
+    // `Show` draws the plot's labels itself and keeps the blank one too.
+    let frame_rect_height = |label: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Show[Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4], Graphics[{{}}]]"
+      ));
+      let tag = svg
+        .split("<rect ")
+        .find(|t| t.contains("fill=\"none\" stroke=\"#666666\""))
+        .expect("frame");
+      let rest = &tag[tag.find("height=\"").unwrap() + 8..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    assert_eq!(
+      frame_rect_height("{\"\", \"y\"}"),
+      frame_rect_height("{\"x\", \"y\"}")
+    );
+    assert!(
+      frame_rect_height("{None, \"y\"}") > frame_rect_height("{\"x\", \"y\"}")
+    );
+  }
+
   // A top `FrameLabel` drawn as a picture (a `Row` holding an inline
   // `Graphics`) gets its room above the frame like a text label does,
   // instead of being placed above the image's top edge.
