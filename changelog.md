@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
+    surfaces it runs along applies only between opaque lines and opaque
+    faces, as in the Wolfram front end. A line running inside a
+    translucent solid (a ray through a glassy sphere) shows dimmed
+    through its front instead of at full strength, and a translucent
+    line just behind a small opaque ball no longer shows across it.
 - A `BaseStyle` on a `Row` or `Column` in a plot label
     (`Row[{…}, BaseStyle -> {11, Italic}]`) styles the items it lays out,
     as `Style[Row[{…}], 11, Italic]` does. It used to be ignored.
