@@ -7042,6 +7042,48 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_tooltip_label_shows_private_use_characters_visibly() {
+    // A tooltip label is shown in an ordinary UI font, which has no glyph
+    // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
+    // and `\[LightBulb]` (U+F723) were passed through raw and drawn as
+    // empty boxes; they now become their visible stand-ins 🐺 and 💡,
+    // whether bare symbols, styled, or inside strings and rows.
+    clear_state();
+    let tip_hex = |code: &str| -> Vec<String> {
+      let svg =
+        interpret(&format!("ExportString[Graphics[{code}], \"SVG\"]")).unwrap();
+      svg
+        .match_indices("woxi-tip-")
+        .map(|(i, _)| {
+          svg[i + 9..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .collect()
+        })
+        .collect()
+    };
+    let hex = |s: &str| {
+      s.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      })
+    };
+    assert_eq!(
+      tip_hex("Tooltip[Rectangle[], Style[\\[Wolf], 60]]"),
+      vec![hex("\u{1F43A}")]
+    );
+    assert_eq!(
+      tip_hex("Tooltip[Disk[], \"a\\[LightBulb]b\"]"),
+      vec![hex("a\u{1F4A1}b")]
+    );
+    assert_eq!(
+      tip_hex("Tooltip[Point[{0, 0}], Row[{\\[Wolf], \"x\"}]]"),
+      vec![hex("\u{1F43A}x")]
+    );
+  }
+
+  #[test]
   fn test_graphics3d_inset_text_draws_label() {
     // `Inset[obj, {x, y, z}]` in `Graphics3D` — the Demonstrations gallery's
     // usual way to place a label, almost always as
@@ -7541,6 +7583,42 @@ font-size=\"90%\">i</tspan>"
     .unwrap();
     assert!(scaled.contains("stop-color=\"#FF0000\""), "{scaled}");
     assert!(scaled.contains("stop-color=\"#0000FF\""), "{scaled}");
+  }
+
+  #[test]
+  fn test_dense_color_function_line_shades_each_step_along_itself() {
+    // A joined ListPlot whose steps are narrower than the stroke used to be
+    // painted with one horizontal gradient, which colors a steep step by
+    // its x position only: an oscillating series came out as vertical
+    // stripes instead of shading from the low to the high color.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListPlot[Table[Mod[k, 2], {k, 0, 399}], Joined -> True, \
+         ColorFunction -> Function[{x, y}, If[y < 1/2, Red, Blue]]], \
+         \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("cfgrad"), "{svg}");
+    // One line per step, each with its own gradient running along it
+    // from the color at its first vertex to the color at its second.
+    assert_eq!(svg.matches("stroke=\"url(#cfseg").count(), 399);
+    let first = svg.split("id=\"cfseg").nth(1).unwrap();
+    let first = first.split("</linearGradient>").next().unwrap();
+    assert!(
+      first.contains("offset=\"0\" stop-color=\"#FF0000\"")
+        && first.contains("offset=\"1\" stop-color=\"#0000FF\""),
+      "{first}"
+    );
+
+    // Sparse steps keep the single horizontal gradient.
+    clear_state();
+    let sparse = interpret(
+      "ExportString[ListPlot[{1, 3, 2, 5, 4}, Joined -> True, \
+         ColorFunction -> Function[{x, y}, Hue[y]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(sparse.contains("stroke=\"url(#cfgrad"), "{sparse}");
+    assert!(!sparse.contains("cfseg"), "{sparse}");
   }
 
   #[test]
@@ -9310,6 +9388,31 @@ font-size=\"90%\">i</tspan>"
     assert_eq!(interpret("+x").unwrap(), "x");
     assert_eq!(interpret("1 + +2").unwrap(), "3");
     assert_eq!(interpret("+x^2").unwrap(), "x^2");
+    assert_eq!(interpret("2^+3").unwrap(), "8");
+  }
+
+  #[test]
+  fn test_unary_plus_parses_as_plus() {
+    clear_state();
+    // `+x` is `Plus[x]`: invisible once evaluated, but kept in held code.
+    assert_eq!(interpret("Hold[+a] /. Plus -> f").unwrap(), "Hold[f[a]]");
+    assert_eq!(
+      interpret("Hold[a + +b] /. Plus -> f").unwrap(),
+      "Hold[f[a, f[b]]]"
+    );
+    assert_eq!(
+      interpret("Hold[+a^2, +a*b, 2^+c, g@+d] /. Plus -> f").unwrap(),
+      "Hold[f[a^2], f[a]*b, 2^f[c], g[f[d]]]"
+    );
+    // The idiom for an unevaluated sum in a chosen term order.
+    assert_eq!(
+      interpret("HoldForm[+##] & @@ {y^2, x y, 2 y}").unwrap(),
+      "HoldForm[y^2 + x*y + 2*y]"
+    );
+    assert_eq!(
+      interpret("ReleaseHold[HoldForm[+##] & @@ {x^3, 1, x}]").unwrap(),
+      "1 + x + x^3"
+    );
   }
 
   #[test]
