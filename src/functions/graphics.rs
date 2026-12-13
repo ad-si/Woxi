@@ -19752,11 +19752,7 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       for (i, item) in items.iter().enumerate() {
         let between = i > 0 && i + 1 < items.len();
         match item {
-          Expr::String(op)
-            if between
-              && (matches!(op.as_str(), "+" | "-")
-                || is_spaced_box_operator(op)) =>
-          {
+          Expr::String(op) if between && is_spaced_infix_box_token(op) => {
             runs.push(plain(&format!(" {op} ")));
           }
           Expr::String(op) if op == "," && i + 1 < items.len() => {
@@ -31962,6 +31958,14 @@ pub(crate) fn is_spaced_box_operator(token: &str) -> bool {
   )
 }
 
+/// An infix token of a `RowBox` drawn with a space on either side when it
+/// stands between two operands: a spaced operator (see
+/// `is_spaced_box_operator`) or the binary `+`/`-` of a sum. A leading
+/// sign (`-x`) is not between operands and stays tight.
+pub(crate) fn is_spaced_infix_box_token(token: &str) -> bool {
+  matches!(token, "+" | "-") || is_spaced_box_operator(token)
+}
+
 pub fn boxes_to_svg(expr: &Expr) -> String {
   if let Some(plain_box) = script_template_box(expr) {
     return boxes_to_svg(&plain_box);
@@ -32015,12 +32019,13 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           let mut result = String::new();
           for (i, item) in items.iter().enumerate() {
             let rendered = boxes_to_svg(item);
-            // A relation, an arrow or a word operator (`mod`) between two
-            // operands is set off by spaces, as the front end draws
-            // `x = 5`, `a → b` and `m mod n`.
+            // A relation, an arrow, a word operator (`mod`) or the binary
+            // `+`/`-` of a sum between two operands is set off by spaces,
+            // as the front end draws `x = 5`, `a → b`, `m mod n` and
+            // `x - 1`.
             if i > 0
               && i + 1 < items.len()
-              && matches!(item, Expr::String(s) if is_spaced_box_operator(s))
+              && matches!(item, Expr::String(s) if is_spaced_infix_box_token(s))
             {
               result.push(' ');
               result.push_str(&rendered);
@@ -35818,7 +35823,18 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
     Expr::FunctionCall { name, args } => match name.as_str() {
       "RowBox" if args.len() == 1 => {
         if let Expr::List(items) = &args[0] {
-          items.iter().map(estimate_box_display_width).sum()
+          // A spaced infix token between two operands is drawn with a
+          // space on either side (see `boxes_to_svg`).
+          items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+              let spaced = i > 0
+                && i + 1 < items.len()
+                && matches!(item, Expr::String(s) if is_spaced_infix_box_token(s));
+              estimate_box_display_width(item) + if spaced { 2.0 } else { 0.0 }
+            })
+            .sum()
         } else {
           estimate_box_display_width(&args[0])
         }
