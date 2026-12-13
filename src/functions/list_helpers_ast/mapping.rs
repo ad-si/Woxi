@@ -1125,12 +1125,11 @@ fn map_at_rebuilt(
 
   // Put the transformed parts back into nested lists in one pass, copying
   // each list on the way to a replaced part only once.
-  fn put_list_parts(expr: Expr, entries: Vec<(&[usize], Expr)>) -> Expr {
-    let mut entries = entries;
+  fn put_list_parts(expr: &Expr, mut entries: Vec<(&[usize], Expr)>) -> Expr {
     if let Some(pos) = entries.iter().position(|(p, _)| p.is_empty()) {
       return entries.swap_remove(pos).1;
     }
-    let Expr::List(items) = &expr else {
+    let Expr::List(items) = expr else {
       unreachable!("paths are validated before they are followed")
     };
     let mut items = items.to_vec();
@@ -1140,8 +1139,7 @@ fn map_at_rebuilt(
       groups.entry(path[0]).or_default().push((&path[1..], value));
     }
     for (i, sub) in groups {
-      let child = std::mem::replace(&mut items[i], Expr::Integer(0));
-      items[i] = put_list_parts(child, sub);
+      items[i] = put_list_parts(&items[i], sub);
     }
     Expr::List(items.into())
   }
@@ -1186,19 +1184,16 @@ fn map_at_rebuilt(
         std::collections::HashMap::new();
       for path in &indexed[start..end] {
         let path = path.as_slice();
-        match slot.get(path) {
-          Some(&k) => {
-            let value = apply_func_ast(func, &replaced[k].1)?;
-            replaced[k].1 = value;
-          }
-          None => {
-            let value = apply_func_ast(func, list_target(&result, path))?;
-            slot.insert(path, replaced.len());
-            replaced.push((path, value));
-          }
+        if let Some(&k) = slot.get(path) {
+          let value = apply_func_ast(func, &replaced[k].1)?;
+          replaced[k].1 = value;
+        } else {
+          let value = apply_func_ast(func, list_target(&result, path))?;
+          slot.insert(path, replaced.len());
+          replaced.push((path, value));
         }
       }
-      result = put_list_parts(result, replaced);
+      result = put_list_parts(&result, replaced);
       start = end;
     }
     Ok(Some(result))
