@@ -20059,6 +20059,7 @@ pub(crate) fn primitives_svg_fragment(
     );
   });
   let mut svg = String::new();
+  let tiles = abutting_rectangles(&primitives, &bb, w, h);
   let mut index = 0;
   while index < primitives.len() {
     let end = emit_polygon_seam_run(&primitives, index, &bb, w, h, &mut svg);
@@ -20066,10 +20067,86 @@ pub(crate) fn primitives_svg_fragment(
       index = end;
       continue;
     }
+    if tiles[index] {
+      svg.push_str("<g shape-rendering=\"crispEdges\">\n");
+    }
     render_primitive(&primitives[index], index, &bb, w, h, &mut svg);
+    if tiles[index] {
+      svg.push_str("</g>\n");
+    }
     index += 1;
   }
   svg
+}
+
+/// Marks the opaque, edgeless, square-cornered rectangles that share a
+/// stretch of a side with another such rectangle (a square cut into
+/// tiles). Anti-aliased one by one, both tiles cover the pixels along the
+/// shared side only partly, so the background shows through as a light
+/// seam, which Wolfram's renderer does not show. These rectangles are
+/// drawn with crisp edges, which tile the pixels exactly.
+fn abutting_rectangles(
+  primitives: &[Primitive],
+  bb: &BBox,
+  svg_w: f64,
+  svg_h: f64,
+) -> Vec<bool> {
+  use std::collections::HashMap;
+  let mut marks = vec![false; primitives.len()];
+  // Screen coordinates at the precision the SVG writes them in.
+  let q = |v: f64| (v * 100.0).round() as i64;
+  // Sides keyed by their fixed coordinate: (span start, span end, index,
+  // whether the side closes the rectangle (right or bottom side)).
+  type Sides = HashMap<i64, Vec<(i64, i64, usize, bool)>>;
+  let mut vertical: Sides = HashMap::new();
+  let mut horizontal: Sides = HashMap::new();
+  for (i, prim) in primitives.iter().enumerate() {
+    let Primitive::RectPrim {
+      x_min,
+      y_min,
+      x_max,
+      y_max,
+      rounding,
+      style,
+    } = prim
+    else {
+      continue;
+    };
+    let plain = rounding.0 <= 0.0
+      && rounding.1 <= 0.0
+      && style.effective_face_color().a >= 1.0
+      && style.texture.is_none()
+      && style.halo.is_none()
+      && style.drop_shadow.is_none()
+      && edge_stroke(style, bb, svg_w).is_none();
+    if !plain {
+      continue;
+    }
+    let (x0, x1) =
+      (q(coord_x(*x_min, bb, svg_w)), q(coord_x(*x_max, bb, svg_w)));
+    let (y0, y1) =
+      (q(coord_y(*y_max, bb, svg_h)), q(coord_y(*y_min, bb, svg_h)));
+    let (x0, x1) = (x0.min(x1), x0.max(x1));
+    let (y0, y1) = (y0.min(y1), y0.max(y1));
+    if x0 == x1 || y0 == y1 {
+      continue;
+    }
+    vertical.entry(x0).or_default().push((y0, y1, i, false));
+    vertical.entry(x1).or_default().push((y0, y1, i, true));
+    horizontal.entry(y0).or_default().push((x0, x1, i, false));
+    horizontal.entry(y1).or_default().push((x0, x1, i, true));
+  }
+  for sides in vertical.values().chain(horizontal.values()) {
+    for (k, &(a0, a1, ai, a_closes)) in sides.iter().enumerate() {
+      for &(b0, b1, bi, b_closes) in &sides[k + 1..] {
+        if a_closes != b_closes && ai != bi && a0.max(b0) < a1.min(b1) {
+          marks[ai] = true;
+          marks[bi] = true;
+        }
+      }
+    }
+  }
+  marks
 }
 
 /// A polygon that paints nothing but one opaque flat fill: no outline,
@@ -24264,6 +24341,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let saved_relative_width = RELATIVE_WIDTH.with(|c| c.replace(drawing_width));
   let saved_explicit_x_range =
     EXPLICIT_X_RANGE.with(|c| c.replace(plot_range_x.is_some()));
+  let tiles = abutting_rectangles(&primitives, &bb, svg_w, svg_h);
   let mut prim_index = 0;
   while prim_index < primitives.len() {
     let end = emit_polygon_seam_run(
@@ -24305,6 +24383,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       svg.push_str("</g>\n<g>\n");
       render_primitive(whole, prim_index, &bb, svg_w, svg_h, &mut svg);
       svg.push_str(&format!("</g>\n<g clip-path=\"url(#{clip_id})\">\n"));
+    } else if tiles[prim_index] {
+      svg.push_str("<g shape-rendering=\"crispEdges\">\n");
+      render_primitive(prim, prim_index, &bb, svg_w, svg_h, &mut svg);
+      svg.push_str("</g>\n");
     } else {
       render_primitive(prim, prim_index, &bb, svg_w, svg_h, &mut svg);
     }

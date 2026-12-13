@@ -100021,3 +100021,48 @@ fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
   let (wide, narrow) = (pinned("0"), pinned("3"));
   assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }
+
+#[test]
+fn abutting_opaque_rectangles_are_drawn_with_crisp_edges() {
+  // Regression: a square cut into rectangles of different colors showed
+  // light anti-aliasing seams along the shared sides, where both tiles
+  // only partly covered the pixels and let the background through.
+  let svg = export_svg(
+    "Graphics[{White, Rectangle[{0, 0}, {3, 3}], \
+     Table[{Hue[k/5], Rectangle[{k, 0}, {k + 1, 1.3}]}, {k, 0, 2}], \
+     Gray, Rectangle[{0, 1.3}, {2, 2.1}]}]",
+  );
+  let crisp = svg
+    .split("<g shape-rendering=\"crispEdges\">\n")
+    .skip(1)
+    .filter(|part| part.starts_with("<rect"))
+    .count();
+  // The three tiles of the row and the bar on top of them; the
+  // background only contains them, sharing no stretch of a side.
+  assert_eq!(crisp, 4, "{svg}");
+  assert_eq!(svg.matches("<rect").count(), 5 + 1, "{svg}");
+}
+
+#[test]
+fn separate_or_outlined_rectangles_keep_smooth_edges() {
+  for code in [
+    // Only a corner in common.
+    "Graphics[{Red, Rectangle[{0, 0}, {1, 1}], Blue, \
+     Rectangle[{1, 1}, {2, 2}]}]",
+    // Apart.
+    "Graphics[{Red, Rectangle[{0, 0}, {1, 1}], Blue, \
+     Rectangle[{2, 0}, {3, 1}]}]",
+    // Outlined.
+    "Graphics[{EdgeForm[Black], Red, Rectangle[{0, 0}, {1, 1}], Blue, \
+     Rectangle[{1, 0}, {2, 1}]}]",
+    // Translucent.
+    "Graphics[{Opacity[0.5], Red, Rectangle[{0, 0}, {1, 1}], Blue, \
+     Rectangle[{1, 0}, {2, 1}]}]",
+    // Rounded.
+    "Graphics[{Red, Rectangle[{0, 0}, {1, 1}, RoundingRadius -> 0.2], \
+     Blue, Rectangle[{1, 0}, {2, 1}, RoundingRadius -> 0.2]}]",
+  ] {
+    let svg = export_svg(code);
+    assert!(!svg.contains("crispEdges"), "{code}: {svg}");
+  }
+}
