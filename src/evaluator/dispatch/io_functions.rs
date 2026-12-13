@@ -7021,18 +7021,14 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
       _ => None,
     })
   };
-  let extents = option("PlotRange").and_then(|range| match range {
-    Expr::List(axes) if axes.len() == 2 => {
-      let extent = |e: &Expr| match e {
-        Expr::List(b) if b.len() == 2 => {
-          let f = crate::functions::math_ast::try_eval_to_f64;
-          Some((f(&b[1])? - f(&b[0])?).abs())
-        }
-        _ => None,
-      };
-      Some((extent(&axes[0])?, extent(&axes[1])?))
-    }
-    _ => None,
+  // Every `PlotRange` form counts — `{{x0, x1}, {y0, y1}}`, a lone `r`
+  // (`{-r, r}` on both axes), or a `{y0, y1}` pair with the horizontal
+  // range following the content — so the range is resolved the way the
+  // body is drawn rather than read off one spelling of the option.
+  let extents = option("PlotRange").and_then(|_| {
+    let ((x0, x1), (y0, y1)) =
+      crate::functions::graphics::absolute_plot_range(&body)?;
+    Some(((x1 - x0).abs(), (y1 - y0).abs()))
   });
   let aspect =
     option("AspectRatio").and_then(crate::functions::math_ast::try_eval_to_f64);
@@ -8756,17 +8752,9 @@ pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
   use crate::functions::graphics::{PaneOverflow, ScrollbarMode};
-  let option = |name: &str| {
-    options.iter().find_map(|opt| match opt {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(&**pattern, Expr::Identifier(n) if n == name) => {
-        Some(&**replacement)
-      }
-      _ => None,
-    })
-  };
+  // Both `name -> value` and `name :> value` set an option.
+  let option =
+    |name: &str| crate::functions::graphics::option_value(options, name);
   let mode = |e: &Expr| match e {
     Expr::Identifier(n) if n == "True" => ScrollbarMode::Always,
     Expr::Identifier(n) if n == "Automatic" => ScrollbarMode::WhenNeeded,

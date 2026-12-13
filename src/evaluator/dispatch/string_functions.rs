@@ -400,6 +400,16 @@ pub fn dispatch_string_functions(
           "{name}::arg2: Positive integer expected in position 2."
         ));
       }
+      if name == "LetterCounts"
+        && let Some(letters) = args.get(2)
+        && !matches!(letters, Expr::Rule { .. })
+        && !matches!(letters, Expr::List(items) if items.iter().all(
+          |i| matches!(i, Expr::String(s) if s.chars().count() == 1)))
+      {
+        crate::emit_message(
+          "LetterCounts::arg3: List of characters expected in position 3.",
+        );
+      }
       return Some(Ok(Expr::FunctionCall {
         name: name.to_string(),
         args: args.to_vec().into(),
