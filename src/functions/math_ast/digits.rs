@@ -3896,8 +3896,11 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()
       .map(|v| Expr::List(v.into()));
   }
-  // A string or pattern is no number, whatever the position asks for.
-  if matches!(&args[0], Expr::String(_) | Expr::Pattern { .. }) {
+  // A string, pattern or symbolic value is no number, whatever the
+  // position asks for (checked before the position).
+  if matches!(&args[0], Expr::String(_) | Expr::Pattern { .. })
+    || !crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "NumberDigit::num: Argument ",
       &args[0],
@@ -3936,6 +3939,8 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     }
+    // A symbol may still name one.
+    Expr::Identifier(_) => return Ok(unevaluated()),
     other => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "NumberDigit::badspec: Argument ",
