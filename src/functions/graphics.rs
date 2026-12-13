@@ -58655,17 +58655,44 @@ fn shrink_grid_graphics(
   overflow: f64,
   cell_width: &dyn Fn(&Expr) -> f64,
 ) -> Option<Expr> {
-  const MIN_PICTURE_WIDTH: f64 = 40.0;
-  let (opts, mut rows) = grid_rows_of(grid)?;
+  let (_, rows) = grid_rows_of(grid)?;
   let widths = grid_column_widths(&rows, cell_width);
   // The column that holds a picture and is the widest one.
-  let col = (0..widths.len())
+  let col = grid_picture_columns(&rows)
+    .into_iter()
+    .max_by(|&a, &b| widths[a].total_cmp(&widths[b]))?;
+  shrink_grid_column_graphics(grid, col, overflow, true, cell_width)
+}
+
+/// The columns of `rows` that hold a picture.
+fn grid_picture_columns(rows: &[Vec<Expr>]) -> Vec<usize> {
+  let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+  (0..ncols)
     .filter(|&j| {
       rows
         .iter()
         .any(|r| r.get(j).is_some_and(|c| grid_cell_as_graphics(c).is_some()))
     })
-    .max_by(|&a, &b| widths[a].total_cmp(&widths[b]))?;
+    .collect()
+}
+
+/// Shrink the pictures of column `col` of the `Grid` `grid` by `overflow`
+/// points (see [`shrink_grid_graphics`]). A bare `Graphics[…]` is redrawn
+/// in a 1/GoldenRatio cell when `golden_cells` is set, and in its own
+/// proportions otherwise. `None` when nothing can shrink.
+fn shrink_grid_column_graphics(
+  grid: &Expr,
+  col: usize,
+  overflow: f64,
+  golden_cells: bool,
+  cell_width: &dyn Fn(&Expr) -> f64,
+) -> Option<Expr> {
+  const MIN_PICTURE_WIDTH: f64 = 40.0;
+  let (opts, mut rows) = grid_rows_of(grid)?;
+  let widths = grid_column_widths(&rows, cell_width);
+  if col >= widths.len() {
+    return None;
+  }
   // A picture is measured at the size it takes inside a grid (a bare
   // `Graphics[…]` is drawn smaller there than on its own), so squeezing it
   // never redraws it wider than the grid already shows it.
@@ -58704,11 +58731,11 @@ fn shrink_grid_graphics(
     }
     // Redraw from the source at the smaller size so strokes and text keep
     // their weight; a picture without one is scaled as it is.
-    if let Some(redrawn) =
-      grid_cell_as_graphics(&with_default_image_size(cell, target as i128))
-      && let Expr::Graphics {
-        svg: redrawn_svg, ..
-      } = &redrawn
+    if let Some(redrawn) = grid_cell_as_graphics(
+      &with_default_image_size_shaped(cell, target as i128, golden_cells),
+    ) && let Expr::Graphics {
+      svg: redrawn_svg, ..
+    } = &redrawn
       && parse_svg_wh(redrawn_svg).0 < shown_w
     {
       *cell = redrawn;
@@ -58863,9 +58890,16 @@ fn wrap_wide_layout_text(
       let mut changed = false;
       for row in &mut rows {
         for cell in row.iter_mut() {
+          // A cell holding a table of its own (`Text[Grid[…]]`) narrows
+          // that table's widest text columns until it fits the cell.
           if styled_width(cell) > width + 0.5
             && let Some(flowed) =
               wrap_list_text(cell, line_width, styles, traditional, cell_width)
+                .or_else(|| {
+                  fit_nested_grid_to_width(cell, line_width, &|e: &Expr| {
+                    styled_width(e)
+                  })
+                })
           {
             *cell = flowed;
             changed = true;
@@ -58918,6 +58952,132 @@ fn wrap_wide_layout_text(
     }
     _ => None,
   }
+}
+
+/// The table `grid` (looked at through `Style`-like and `Text` wrappers)
+/// that is wider than `width`, made to fit the way the front end narrows a
+/// table nested in the cell of another: its widest text columns break into
+/// lines first ([`grid_columns_fit_to_width`]), then the automatically sized
+/// pictures of its columns share what is still too wide between them, each
+/// giving up a part in proportion to the room it has above the other cells
+/// of its column; captions still holding it too wide then break, and so on
+/// until it fits. `None` when nothing in the
+/// table could give way.
+fn fit_nested_grid_to_width(
+  grid: &Expr,
+  width: f64,
+  measure: &dyn Fn(&Expr) -> f64,
+) -> Option<Expr> {
+  let mut current: Option<Expr> = None;
+  // Captions as wide as the pictures under them hold the table wide once
+  // the pictures have given their room: those break next, which leaves the
+  // pictures room again.
+  for _ in 0..3 {
+    let table = current.as_ref().unwrap_or(grid);
+    let wrapped = grid_columns_fit_to_width(table, width, measure);
+    let table = wrapped.as_ref().unwrap_or(table);
+    let shrunk = shrink_nested_grid_pictures(table, width, measure);
+    let Some(next) = shrunk.or(wrapped) else {
+      break;
+    };
+    current = Some(next);
+  }
+  current
+}
+
+/// The pictures of the table `grid` (looked at through `Style`-like and
+/// `Text` wrappers) shrunk until the table is no wider than `width`, the
+/// overflow shared among the picture columns in proportion to their widths.
+/// `None` when the table already fits or none of its pictures can shrink.
+fn shrink_nested_grid_pictures(
+  grid: &Expr,
+  width: f64,
+  measure: &dyn Fn(&Expr) -> f64,
+) -> Option<Expr> {
+  if let Expr::FunctionCall { name, args } = grid
+    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && !args.is_empty()
+  {
+    let inner = shrink_nested_grid_pictures(&args[0], width, &|e: &Expr| {
+      let mut styled = vec![e.clone()];
+      styled.extend(args[1..].iter().cloned());
+      measure(&call(name, styled))
+    })?;
+    let mut rebuilt = vec![inner];
+    rebuilt.extend(args[1..].iter().cloned());
+    return Some(call(name, rebuilt));
+  }
+  let (opts, rows) = grid_rows_of(grid)?;
+  let mut current = rebuild_grid(opts, rows);
+  let mut changed = false;
+  let mut shrunk_past_captions = false;
+  // A shrunk picture can leave a column held wide by another cell, so a
+  // later pass takes up whatever the earlier one left over.
+  for _ in 0..3 {
+    let overflow = measure(&current) - width;
+    if overflow <= 0.5 {
+      break;
+    }
+    let (opts, rows) = grid_rows_of(&current)?;
+    // A picture narrows its column only down to the widest other cell
+    // there (a caption above it): that is all the room it can give. Each
+    // part is measured stacked in a table set like this one, the size its
+    // cells are drawn at there.
+    let stacked = |cells: Vec<Expr>| -> f64 {
+      if cells.is_empty() {
+        0.0
+      } else {
+        measure(&rebuild_grid(
+          opts,
+          cells.into_iter().map(|c| vec![c]).collect(),
+        ))
+      }
+    };
+    let columns: Vec<(usize, f64, f64)> = grid_picture_columns(&rows)
+      .into_iter()
+      .map(|j| {
+        let (pictures, others): (Vec<Expr>, Vec<Expr>) = rows
+          .iter()
+          .filter_map(|r| r.get(j).cloned())
+          .partition(|c| grid_cell_as_graphics(c).is_some());
+        (j, stacked(pictures), stacked(others))
+      })
+      .collect();
+    let mut room: Vec<(usize, f64)> = columns
+      .iter()
+      .map(|&(j, pictures, others)| (j, pictures - others))
+      .filter(|&(_, room)| room > 0.5)
+      .collect();
+    // With no picture wider than its captions, the pictures share the
+    // overflow by their widths, and the captions break next round.
+    if room.is_empty() && !shrunk_past_captions {
+      shrunk_past_captions = true;
+      room = columns
+        .iter()
+        .map(|&(j, pictures, _)| (j, pictures))
+        .filter(|&(_, w)| w > 0.5)
+        .collect();
+    }
+    let total: f64 = room.iter().map(|&(_, r)| r).sum();
+    if total <= 0.0 {
+      break;
+    }
+    let mut pass_changed = false;
+    for &(j, slack) in &room {
+      let share = (overflow * slack / total).min(slack);
+      if let Some(shrunk) =
+        shrink_grid_column_graphics(&current, j, share, false, measure)
+      {
+        current = shrunk;
+        pass_changed = true;
+      }
+    }
+    if !pass_changed {
+      break;
+    }
+    changed = true;
+  }
+  changed.then_some(current)
 }
 
 /// The table `grid` (looked at through `Style`-like and `Text` wrappers, the

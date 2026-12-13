@@ -15930,6 +15930,51 @@ mod repeated_option_tests {
     );
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a wheel rolling down
+  /// a slope, with a "symbolic" view of the distances covered). That view
+  /// is a one-cell `Grid` holding `Text[Grid[…]]`: two pictures side by
+  /// side over rows of prose. Together they are wider than the
+  /// `ContentSize` area, so the FrontEnd breaks the long prose cell into
+  /// lines to make the table fit. It used to run off past the area,
+  /// because a cell of the outer grid was only ever broken as a list.
+  #[test]
+  fn content_size_width_narrows_a_table_nested_in_a_grid_cell() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[Grid[{{Text[Grid[{\
+         {\"left picture\", \"right picture\"}, \
+         {Graphics[Circle[]], Graphics[Line[{{0, 0}, {1, 1}}]]}, \
+         {\"a fairly long sentence that cannot fit\", n}}]]}}], \
+         {{n, 3}, 1, 5, 1}, ContentSize -> {350, 300}]",
+    );
+    // The sentence is kept, but no longer on one line.
+    assert!(
+      !svg.contains("a fairly long sentence that cannot fit"),
+      "the sentence was not broken: {svg}"
+    );
+    for word in ["fairly", "sentence", "cannot", "fit"] {
+      assert!(svg.contains(word), "lost {word}: {svg}");
+    }
+    assert!(svg.contains(">right picture<"), "{svg}");
+    // The pictures shrink with the table but keep their square shape.
+    let circle = svg
+      .split("<svg x=")
+      .skip(2)
+      .find(|p| p.contains("<ellipse"))
+      .unwrap_or_else(|| panic!("expected the circle picture: {svg}"));
+    let tag = &circle[..circle.find('>').unwrap()];
+    let attr = |key: &str| -> f64 {
+      let rest = tag.split_once(&format!(" {key}=\"")).unwrap().1;
+      rest.split_once('"').unwrap().0.parse().unwrap()
+    };
+    assert!(
+      (attr("width") - attr("height")).abs() < 1.0 && attr("width") < 180.0,
+      "the circle is drawn {}x{}: {svg}",
+      attr("width"),
+      attr("height")
+    );
+  }
+
   /// The caption of a `Labeled` plot that fits the content area is left on
   /// its one line.
   #[test]
