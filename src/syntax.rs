@@ -23213,7 +23213,9 @@ fn full_definition_non_symbols(args: &[Expr]) -> bool {
     }
   }
   let mut all = Vec::new();
-  args.iter().for_each(|a| leaves(a, &mut all));
+  for a in args {
+    leaves(a, &mut all);
+  }
   let bad: Vec<&Expr> = all
     .into_iter()
     .filter(|e| !matches!(e, Expr::Identifier(_)))
