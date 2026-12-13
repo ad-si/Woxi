@@ -86152,6 +86152,38 @@ mod plot_content_regressions {
     assert!(svg.contains(">6</text>") && svg.contains(">-6</text>"));
     assert!(!svg.contains(">5000</text>") && !svg.contains(">20000</text>"));
   }
+
+  /// A bare `PlotRange -> {y0, y1}` given to `Show` itself limits only the
+  /// vertical axis: horizontally the picture spans every plot shown, not
+  /// just the domain of the first one.
+  #[test]
+  fn show_own_y_range_spans_all_plots_horizontally() {
+    for range in ["{-3, 5}", "{5, -3}"] {
+      let svg = export_svg(&format!(
+        "Show[{{Plot[1, {{x, -1, 1}}], Plot[x, {{x, -2, 2}}]}}, \
+         PlotRange -> {range}]"
+      ));
+      assert!(
+        svg.contains(">-2</text>") && svg.contains(">2</text>"),
+        "{range}: {svg}"
+      );
+      assert!(!svg.contains(">-0.5</text>"), "{range}: {svg}");
+    }
+  }
+
+  /// The same with primitive graphics shown beside the plots.
+  #[test]
+  fn show_own_y_range_with_primitives_spans_all_plots_horizontally() {
+    let svg = export_svg(
+      "Show[{Plot[1, {x, -1, 1}], Plot[x, {x, -3, 3}], \
+       Graphics[Point[{0, 0}]]}, PlotRange -> {-4, 5}]",
+    );
+    assert!(
+      svg.contains(">-3</text>") && svg.contains(">3</text>"),
+      "{svg}"
+    );
+    assert!(!svg.contains(">-0.5</text>"), "{svg}");
+  }
 }
 
 // The automatic plot range clips outliers off (WL's
