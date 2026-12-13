@@ -3161,6 +3161,69 @@ mod map_all {
 mod map_at {
   use super::*;
 
+  // Many positions, as `Position` returns them, are put back in one pass
+  // rather than by rebuilding the whole expression once per position.
+  #[test]
+  fn at_many_positions_from_position() {
+    assert_eq!(
+      interpret(
+        "g = Table[{{i, 0}, {0, i}}, {i, 3}]; \
+         MapAt[f, g, Position[g, {_?NumericQ, _?NumericQ}]]"
+      )
+      .unwrap(),
+      "{{f[{1, 0}], f[{0, 1}]}, {f[{2, 0}], f[{0, 2}]}, {f[{3, 0}], f[{0, 3}]}}"
+    );
+  }
+
+  #[test]
+  fn at_many_positions_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "g = Table[{{i, 1.}, {2., i}}, {i, 2000}]; \
+         m = MapAt[# + 1 &, g, Position[g, {_?NumericQ, _?NumericQ}]]; \
+         {Length[m], m[[2000]]}"
+      )
+      .unwrap(),
+      "{2000, {{2001, 2.}, {3., 2001}}}"
+    );
+    assert!(
+      start.elapsed().as_secs() < 20,
+      "MapAt took {:?}",
+      start.elapsed()
+    );
+  }
+
+  // A repeated position applies the function again, a deeper position is
+  // transformed before the part around it, and negative indices count from
+  // the end.
+  #[test]
+  fn at_repeated_nested_and_negative_positions() {
+    assert_eq!(
+      interpret("MapAt[f, {{a, b}, {c, d}}, {{1, 1}, {1, 1}, {2, -1}}]")
+        .unwrap(),
+      "{{f[f[a]], b}, {c, f[d]}}"
+    );
+    assert_eq!(
+      interpret("MapAt[f, {{a, b}, {c, d}}, {{1}, {1, 2}, {-1, 1}}]").unwrap(),
+      "{f[{a, f[b]}], {f[c], d}}"
+    );
+  }
+
+  // The function runs once per position, deepest first and otherwise in
+  // the order the positions are listed.
+  #[test]
+  fn at_many_positions_calls_in_listed_order() {
+    assert_eq!(
+      interpret(
+        "r = {}; MapAt[(AppendTo[r, #]; #) &, {{a, b}, {c, d}}, \
+         {{2, 1}, {1}, {1, 2}, {2, 1}}]; r"
+      )
+      .unwrap(),
+      "{c, b, c, {a, b}}"
+    );
+  }
+
   // A rendered graphic is mapped through its symbolic form, the one Part
   // reads (MapAt::partw on -Graphics3D- in the ColorCube puzzles).
   #[test]
