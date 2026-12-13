@@ -418,10 +418,22 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     }
   }
+  // The last argument that is neither a rule nor a list of rules is named
+  // whole (`{x, 0, 1}`, not its `x`).
+  fn is_option(e: &Expr) -> bool {
+    rule_parts(e).is_some()
+      || matches!(e, Expr::List(items) if items.iter().all(is_option))
+  }
   let mut options: Vec<(String, &Expr)> = Vec::new();
-  for arg in &args[1..] {
+  for arg in args[1..]
+    .iter()
+    .rev()
+    .find(|a| !is_option(a))
+    .into_iter()
+    .chain(&args[1..])
+  {
     let flat: Vec<&Expr> = match arg {
-      Expr::List(items) => items.iter().collect(),
+      Expr::List(items) if is_option(arg) => items.iter().collect(),
       other => vec![other],
     };
     for opt in flat {
@@ -1153,6 +1165,17 @@ pub fn filter_rules_ast(
     return Ok(call("FilterRules", vec![rules.clone(), keys.clone()]));
   }
 
+  // `Except[keys]` keeps the rules whose left-hand sides match none of
+  // `keys` (a name, a pattern or a list of them).
+  let (keys, keep_matching) = match keys {
+    Expr::FunctionCall { name, args }
+      if name == "Except" && args.len() == 1 =>
+    {
+      (&args[0], false)
+    }
+    _ => (keys, true),
+  };
+
   // The keys: names or patterns the left-hand sides are matched with; a
   // rule among them (an options list, `Options[f]`) stands for its name.
   let key_items: Vec<Expr> = match keys {
@@ -1202,7 +1225,7 @@ pub fn filter_rules_ast(
       }
       _ => continue,
     };
-    if matches_key(lhs) {
+    if matches_key(lhs) == keep_matching {
       result.push(rule.clone());
     }
   }

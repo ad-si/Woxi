@@ -1949,7 +1949,8 @@ pub(crate) fn is_nonfinite_result(expr: &Expr) -> bool {
       if name == "DirectedInfinity")
 }
 
-/// Check if an expression represents -Infinity (via UnaryOp::Minus or Times[-1, Infinity])
+/// Check if an expression represents -Infinity (`-Infinity`, `Times[-1, Infinity]`
+/// or `DirectedInfinity[-1]`)
 pub(crate) fn is_negative_infinity(expr: &Expr) -> bool {
   match expr {
     Expr::UnaryOp {
@@ -1964,7 +1965,12 @@ pub(crate) fn is_negative_infinity(expr: &Expr) -> bool {
       (matches!(left.as_ref(), Expr::Integer(-1)) && is_infinity(right))
         || (matches!(right.as_ref(), Expr::Integer(-1)) && is_infinity(left))
     }
-    Expr::Integer(n) if *n < 0 => false, // negative number, not -Infinity
+    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
+      matches!(&args[0], Expr::Integer(-1)) && is_infinity(&args[1])
+    }
+    Expr::FunctionCall { name, args } if name == "DirectedInfinity" => {
+      matches!(args.as_slice(), [Expr::Integer(-1)])
+    }
     _ => false,
   }
 }
@@ -3929,6 +3935,33 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     // a fresh symbol), other Slot[k] nodes contribute zero rather than
     // an unresolved D[#k, x] term.
     Expr::Slot(_) | Expr::SlotSequence(_) => Ok(Expr::Integer(0)),
+
+    // A pattern `x_h` is `Pattern[x, Blank[h]]`: it depends on the variable
+    // only through its name, by the chain rule on `Pattern`.
+    Expr::Pattern {
+      name,
+      head,
+      blank_type,
+    } if head.as_deref() != Some(var) => {
+      if name != var {
+        return Ok(Expr::Integer(0));
+      }
+      let blank = Expr::Pattern {
+        name: String::new(),
+        head: head.clone(),
+        blank_type: *blank_type,
+      };
+      Ok(Expr::CurriedCall {
+        func: Box::new(Expr::CurriedCall {
+          func: Box::new(call(
+            "Derivative",
+            vec![Expr::Integer(1), Expr::Integer(0)],
+          )),
+          args: vec![id_expr("Pattern")],
+        }),
+        args: vec![id_expr(var), blank],
+      })
+    }
 
     // Variable
     Expr::Identifier(name) => {
@@ -20928,6 +20961,25 @@ fn empty_series_at_valuation(
   if !crate::functions::polynomial_ast::contains_var(f, var_name) {
     return Ok(Expr::Integer(0));
   }
+  // A polynomial's remainder starts at its lowest power about x0, however
+  // far past the order that is (`Series[y^15, {y, 0, 2}]` is `O[y]^15`).
+  if let Some(coeffs) = polynomial_coefficients_about(f, var_name, x0) {
+    let Some(v) = coeffs.iter().position(|c| !is_zero_coefficient(c)) else {
+      return Ok(Expr::Integer(0));
+    };
+    let v = Expr::Integer(v as i128);
+    return Ok(call(
+      "SeriesData",
+      vec![
+        Expr::Identifier(var_name.to_string()),
+        x0.clone(),
+        Expr::List(vec![].into()),
+        v.clone(),
+        v,
+        Expr::Integer(1),
+      ],
+    ));
+  }
   for higher in (order + 1)..=(order + 12) {
     let deeper = series_ast(&[
       f.clone(),
@@ -20959,6 +21011,91 @@ fn empty_series_at_valuation(
     }
   }
   Ok(Expr::Integer(0))
+}
+
+/// Whether a coefficient produced by `CoefficientList` is exactly zero.
+fn is_zero_coefficient(c: &Expr) -> bool {
+  matches!(c, Expr::Integer(0))
+}
+
+/// The coefficients of `f` in powers of `(var - x0)`, lowest first, when `f`
+/// is a polynomial in `var` and `x0` is free of it; None otherwise.
+fn polynomial_coefficients_about(
+  f: &Expr,
+  var_name: &str,
+  x0: &Expr,
+) -> Option<Vec<Expr>> {
+  let eval = |head: &str, a: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &a).ok()
+  };
+  let var = Expr::Identifier(var_name.to_string());
+  if crate::functions::polynomial_ast::contains_var(x0, var_name)
+    || matches!(x0, Expr::Identifier(s) if s == "Infinity")
+    || !matches!(
+      eval("PolynomialQ", vec![f.clone(), var.clone()]),
+      Some(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    return None;
+  }
+  let shifted = if matches!(x0, Expr::Integer(0)) {
+    f.clone()
+  } else {
+    crate::syntax::substitute_variable(
+      f,
+      var_name,
+      &call("Plus", vec![var.clone(), x0.clone()]),
+    )
+  };
+  let expanded = eval("Expand", vec![shifted])?;
+  match &eval("CoefficientList", vec![expanded, var])? {
+    Expr::List(items) => Some(items.to_vec()),
+    _ => None,
+  }
+}
+
+/// `Series[f, {var, x0, order}]` of a polynomial `f` in `var` whose
+/// coefficients about a numeric `x0` are all numeric, read off its
+/// coefficient list. The generic Taylor path differentiates `f` as written,
+/// which swells exponentially for long unexpanded sums and products.
+fn numeric_polynomial_series(
+  f: &Expr,
+  var_name: &str,
+  x0: &Expr,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let numeric = |e: &Expr| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast("NumericQ", std::slice::from_ref(e)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  if order < 0 || !numeric(x0) {
+    return Ok(None);
+  }
+  let Some(coeffs) = polynomial_coefficients_about(f, var_name, x0) else {
+    return Ok(None);
+  };
+  if !coeffs.iter().all(numeric) {
+    return Ok(None);
+  }
+  let upto = usize::try_from(order + 1).unwrap_or(usize::MAX);
+  let kept = &coeffs[..coeffs.len().min(upto)];
+  let Some(first) = kept.iter().position(|c| !is_zero_coefficient(c)) else {
+    return empty_series_at_valuation(f, var_name, x0, order).map(Some);
+  };
+  let last = kept.iter().rposition(|c| !is_zero_coefficient(c)).unwrap();
+  Ok(Some(call(
+    "SeriesData",
+    vec![
+      Expr::Identifier(var_name.to_string()),
+      x0.clone(),
+      Expr::List(kept[first..=last].to_vec().into()),
+      Expr::Integer(first as i128),
+      Expr::Integer(order + 1),
+      Expr::Integer(1),
+    ],
+  )))
 }
 
 pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -21660,12 +21797,26 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return series_ast(&inner);
   }
 
+  // A nested composition of exponentials and reciprocals with machine
+  // coefficients about 0: machine power-series arithmetic.
+  if order >= 0
+    && matches!(&x0, Expr::Integer(0))
+    && let Some(series) = machine_composition_series(&args[0], &var_name, order)
+  {
+    return Ok(series);
+  }
+
   // A rational function about 0 with numeric coefficients: divide the
   // power series of numerator and denominator. Repeated differentiation
   // swells exponentially with the order (a Molien series to x^20).
   if order >= 0
     && matches!(&x0, Expr::Integer(0))
     && let Some(series) = rational_function_series(&args[0], &var_name, order)
+  {
+    return Ok(series);
+  }
+  if let Some(series) =
+    numeric_polynomial_series(&args[0], &var_name, &x0, order)?
   {
     return Ok(series);
   }
@@ -30626,6 +30777,233 @@ pub fn asymptotic_comparison_ast(
   Ok(verdict.into_expr().unwrap_or_else(original))
 }
 
+/// How deeply `expr` nests transcendental or reciprocal maps of `var`: an
+/// `Exp`, a power with `var` in its exponent, or a non-polynomial power of a
+/// base in `var` counts one level on top of its argument's depth.
+fn series_composition_depth(expr: &Expr, var: &str) -> usize {
+  if is_constant_wrt(expr, var) {
+    return 0;
+  }
+  if let Some((base, exponent)) = power_parts(expr) {
+    let base_depth = series_composition_depth(base, var);
+    return if !is_constant_wrt(exponent, var) {
+      1 + series_composition_depth(exponent, var).max(base_depth)
+    } else if matches!(exponent, Expr::Integer(k) if *k >= 0) {
+      base_depth
+    } else {
+      1 + base_depth
+    };
+  }
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Exp" && args.len() == 1 => {
+      1 + series_composition_depth(&args[0], var)
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Divide,
+      left,
+      right,
+    } => series_composition_depth(left, var)
+      .max(1 + series_composition_depth(right, var)),
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .map(|c| series_composition_depth(c, var))
+      .max()
+      .unwrap_or(0),
+  }
+}
+
+/// The base and exponent of a power, in either of its two forms.
+fn power_parts(expr: &Expr) -> Option<(&Expr, &Expr)> {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      Some((&args[0], &args[1]))
+    }
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::Power,
+      left,
+      right,
+    } => Some((left, right)),
+    _ => None,
+  }
+}
+
+/// True when some number in `expr` is a machine real.
+fn mentions_machine_real(expr: &Expr) -> bool {
+  match expr {
+    Expr::Real(_) => true,
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(mentions_machine_real),
+  }
+}
+
+/// The Taylor coefficients of `expr` about `var == 0` through `var^order`,
+/// computed with machine power-series arithmetic (sums, products, powers and
+/// exponentials of truncated series). None when `expr` holds anything else,
+/// a symbol besides `var`, or a power that has no Taylor series at 0.
+fn machine_taylor_coeffs(expr: &Expr, var: &str, n: usize) -> Option<Vec<f64>> {
+  fn mul(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let n = a.len();
+    (0..n)
+      .map(|k| (0..=k).map(|j| a[j] * b[k - j]).sum())
+      .collect()
+  }
+  fn exp(s: &[f64]) -> Vec<f64> {
+    let mut g = vec![0.0; s.len()];
+    g[0] = s[0].exp();
+    for k in 1..s.len() {
+      let acc: f64 = (1..=k).map(|j| j as f64 * s[j] * g[k - j]).sum();
+      g[k] = acc / k as f64;
+    }
+    g
+  }
+  // b^alpha for a series b with a nonzero constant term (real powers
+  // need a positive one).
+  fn real_power(b: &[f64], alpha: f64) -> Option<Vec<f64>> {
+    let b0 = b[0];
+    if b0 == 0.0 || (b0 < 0.0 && alpha.fract() != 0.0) {
+      return None;
+    }
+    let mut f = vec![0.0; b.len()];
+    f[0] = b0.powf(alpha);
+    for k in 1..b.len() {
+      let acc: f64 = (1..=k)
+        .map(|j| (alpha * j as f64 - (k - j) as f64) * b[j] * f[k - j])
+        .sum();
+      f[k] = acc / (k as f64 * b0);
+    }
+    Some(f)
+  }
+  let len = n + 1;
+  if is_constant_wrt(expr, var) {
+    let v = crate::functions::math_ast::try_eval_to_f64(expr)?;
+    let mut c = vec![0.0; len];
+    c[0] = v;
+    return Some(c);
+  }
+  let out = if let Some((base, exponent)) = power_parts(expr) {
+    if is_constant_wrt(base, var) {
+      let base = crate::functions::math_ast::try_eval_to_f64(base)?;
+      if base <= 0.0 {
+        return None;
+      }
+      let mut s = machine_taylor_coeffs(exponent, var, n)?;
+      for c in &mut s {
+        *c *= base.ln();
+      }
+      exp(&s)
+    } else if is_constant_wrt(exponent, var) {
+      let b = machine_taylor_coeffs(base, var, n)?;
+      match exponent {
+        Expr::Integer(k) if *k >= 0 => {
+          let mut acc = vec![0.0; len];
+          acc[0] = 1.0;
+          let (mut base, mut k) = (b, *k);
+          while k > 0 {
+            if k & 1 == 1 {
+              acc = mul(&acc, &base);
+            }
+            k >>= 1;
+            if k > 0 {
+              base = mul(&base, &base);
+            }
+          }
+          acc
+        }
+        Expr::Integer(k) => real_power(&b, *k as f64)?,
+        e => real_power(&b, crate::functions::math_ast::try_eval_to_f64(e)?)?,
+      }
+    } else {
+      return None;
+    }
+  } else {
+    match expr {
+      Expr::Identifier(v) if v == var => {
+        let mut c = vec![0.0; len];
+        if len > 1 {
+          c[1] = 1.0;
+        }
+        c
+      }
+      Expr::FunctionCall { name, args } => match (name.as_str(), args.len()) {
+        ("Plus", _) => {
+          let mut acc = vec![0.0; len];
+          for a in args {
+            let s = machine_taylor_coeffs(a, var, n)?;
+            acc.iter_mut().zip(s).for_each(|(x, y)| *x += y);
+          }
+          acc
+        }
+        ("Times", _) => {
+          let mut acc = vec![0.0; len];
+          acc[0] = 1.0;
+          for a in args {
+            acc = mul(&acc, &machine_taylor_coeffs(a, var, n)?);
+          }
+          acc
+        }
+        ("Exp", 1) => exp(&machine_taylor_coeffs(&args[0], var, n)?),
+        _ => return None,
+      },
+      Expr::BinaryOp { op, left, right } => {
+        use crate::syntax::BinaryOperator as B;
+        let a = machine_taylor_coeffs(left, var, n)?;
+        let b = machine_taylor_coeffs(right, var, n)?;
+        match op {
+          B::Plus => a.iter().zip(&b).map(|(x, y)| x + y).collect(),
+          B::Minus => a.iter().zip(&b).map(|(x, y)| x - y).collect(),
+          B::Times => mul(&a, &b),
+          B::Divide => mul(&a, &real_power(&b, -1.0)?),
+          _ => return None,
+        }
+      }
+      Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Minus,
+        operand,
+      } => machine_taylor_coeffs(operand, var, n)?
+        .into_iter()
+        .map(|c| -c)
+        .collect(),
+      _ => return None,
+    }
+  };
+  out.iter().all(|c| c.is_finite()).then_some(out)
+}
+
+/// `Series[f, {var, 0, order}]` for a nested composition of exponentials,
+/// powers and reciprocals with machine-precision coefficients (the iterated
+/// generating function `Exp[a (Exp[a (x - 1)] - 1)]`, say). Repeated
+/// differentiation grows exponentially with the nesting depth and the order;
+/// machine power-series arithmetic takes O(order^2) per operation.
+fn machine_composition_series(
+  f: &Expr,
+  var: &str,
+  order: i128,
+) -> Option<Expr> {
+  if series_composition_depth(f, var) < 2 || !mentions_machine_real(f) {
+    return None;
+  }
+  let n = usize::try_from(order).ok()?;
+  let coeffs = machine_taylor_coeffs(f, var, n)?;
+  Some(call(
+    "SeriesData",
+    vec![
+      id_expr(var),
+      Expr::Integer(0),
+      Expr::List(
+        coeffs
+          .into_iter()
+          .map(Expr::Real)
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      Expr::Integer(0),
+      Expr::Integer(order + 1),
+      Expr::Integer(1),
+    ],
+  ))
+}
+
 /// `Series[f, {var, 0, order}]` for a rational function `f` of `var` with
 /// rational coefficients, by dividing the coefficient lists of numerator
 /// and denominator; None for anything else.
@@ -30720,51 +31098,6 @@ fn rational_function_series(f: &Expr, var: &str, order: i128) -> Option<Expr> {
       Expr::Integer(1),
     ],
   ))
-}
-
-#[cfg(test)]
-mod antiderivative_check_tests {
-  use super::antiderivative_is_contradicted;
-
-  fn parse(s: &str) -> crate::syntax::Expr {
-    crate::evaluator::evaluate_expr_to_expr(
-      &crate::syntax::string_to_expr(s).unwrap(),
-    )
-    .unwrap()
-  }
-
-  fn contradicted(f: &str, primitive: &str) -> bool {
-    antiderivative_is_contradicted(&parse(f), &parse(primitive), "x")
-  }
-
-  #[test]
-  fn rejects_wrong_primitives() {
-    assert!(contradicted("1/(x^2*Sqrt[4 + x^2])", "0"));
-    assert!(contradicted(
-      "1/(x*(1 + x)*(3 + 2*x))",
-      "Log[x]/3 - Log[1 + x]"
-    ));
-    // Free parameters are sampled too.
-    assert!(contradicted("1/(x^2*Sqrt[a + b*x^2])", "0"));
-  }
-
-  #[test]
-  fn accepts_correct_primitives() {
-    assert!(!contradicted(
-      "1/(x^2*Sqrt[4 + x^2])",
-      "-Sqrt[4 + x^2]/(4*x)"
-    ));
-    assert!(!contradicted("1/(x^2 + a)", "ArcTan[x/Sqrt[a]]/Sqrt[a]"));
-    // Complex values off the real domain still agree.
-    assert!(!contradicted("1/Sqrt[1 - x^2]", "ArcSin[x]"));
-    assert!(!contradicted("Log[x - 3]", "(x - 3)*Log[x - 3] - x"));
-  }
-
-  #[test]
-  fn inconclusive_checks_keep_the_result() {
-    // An unknown function cannot be evaluated numerically.
-    assert!(!contradicted("f[x]", "g[x]"));
-  }
 }
 
 /// `expr` with each `Boole[cond]` whose condition mentions one of `vars`
@@ -31103,4 +31436,49 @@ fn limit_result_unresolved(result: &Expr, f: &Expr, var: &str) -> bool {
     _ => false,
   };
   !bare && infinite(result)
+}
+
+#[cfg(test)]
+mod antiderivative_check_tests {
+  use super::antiderivative_is_contradicted;
+
+  fn parse(s: &str) -> crate::syntax::Expr {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::string_to_expr(s).unwrap(),
+    )
+    .unwrap()
+  }
+
+  fn contradicted(f: &str, primitive: &str) -> bool {
+    antiderivative_is_contradicted(&parse(f), &parse(primitive), "x")
+  }
+
+  #[test]
+  fn rejects_wrong_primitives() {
+    assert!(contradicted("1/(x^2*Sqrt[4 + x^2])", "0"));
+    assert!(contradicted(
+      "1/(x*(1 + x)*(3 + 2*x))",
+      "Log[x]/3 - Log[1 + x]"
+    ));
+    // Free parameters are sampled too.
+    assert!(contradicted("1/(x^2*Sqrt[a + b*x^2])", "0"));
+  }
+
+  #[test]
+  fn accepts_correct_primitives() {
+    assert!(!contradicted(
+      "1/(x^2*Sqrt[4 + x^2])",
+      "-Sqrt[4 + x^2]/(4*x)"
+    ));
+    assert!(!contradicted("1/(x^2 + a)", "ArcTan[x/Sqrt[a]]/Sqrt[a]"));
+    // Complex values off the real domain still agree.
+    assert!(!contradicted("1/Sqrt[1 - x^2]", "ArcSin[x]"));
+    assert!(!contradicted("Log[x - 3]", "(x - 3)*Log[x - 3] - x"));
+  }
+
+  #[test]
+  fn inconclusive_checks_keep_the_result() {
+    // An unknown function cannot be evaluated numerically.
+    assert!(!contradicted("f[x]", "g[x]"));
+  }
 }

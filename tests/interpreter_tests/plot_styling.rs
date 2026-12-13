@@ -173,6 +173,35 @@ mod legends {
     assert!(y < height * 0.2, "near the top: {y} of {height}");
   }
 
+  /// `Placed[legend, {x, y}]` takes `{x, y}` as fractions of the plot
+  /// region inside the `ImagePadding`, not of the whole image.
+  /// Regression: with a wide left padding the legend was centered at a
+  /// fraction of the full image width and overlapped the tick labels.
+  #[test]
+  fn placed_scaled_position_is_relative_to_the_plot_region() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, ImageSize -> 400, ImagePadding -> {{200, 10}, {10, 10}}, PlotLegends -> Placed["lbl", {0.5, 0.5}]]"#,
+    );
+    let scale = root_attr(&svg, "width") / 400.0 * 10.0;
+    let end = svg.find(">lbl</text>").unwrap();
+    let tag = &svg[svg[..end].rfind("<text ").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[start..start + tag[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+        / scale
+    };
+    // The region spans x = 200 … 390, so the legend is centered at 295
+    // (its text sits right of the swatch); the old image-relative
+    // placement centered it at 200.
+    let x = attr("x");
+    assert!((280.0..310.0).contains(&x), "label x = {x}");
+    // The region spans y = 10 … 127, centered at 68.5.
+    let y = attr("y");
+    assert!((60.0..80.0).contains(&y), "label y = {y}");
+  }
+
   /// A named `Placed` position aligns the legend inside the plot's frame,
   /// not the whole image: the frame labels stay clear of it.
   /// Regression: the legend sat in the image's top margin, over the label.
