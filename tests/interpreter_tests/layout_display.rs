@@ -2717,6 +2717,36 @@ fn styled_framed_keeps_its_frame() {
   assert!(svg.contains("rgb(255,0,0)"), "{svg}");
 }
 
+/// `Style[s, Bold]` / `Style[s, Italic]` around a string whose inline box
+/// notation stacks a fraction sets the fraction in that face, as it does
+/// plain text, alone or among the parts of a `Row`.
+#[test]
+fn styled_inline_fraction_string_keeps_its_face() {
+  clear_state();
+  let frac = r#""\!\(\*FractionBox[\(1\), SqrtBox[\(2\)]]\)""#;
+  for (directive, attr) in [
+    ("Bold", "font-weight=\"bold\""),
+    ("Italic", "font-style=\"italic\""),
+  ] {
+    let svg = interpret(&format!(
+      r#"ExportString[Style[{frac}, {directive}], "SVG"]"#
+    ))
+    .unwrap();
+    assert!(svg.contains(attr), "{directive}: {svg}");
+    // The plain fraction carries neither.
+    let plain = interpret(&format!(r#"ExportString[{frac}, "SVG"]"#)).unwrap();
+    assert!(!plain.contains(attr), "plain: {plain}");
+  }
+  let svg = interpret(&format!(
+    r#"ExportString[Style[Row[{{{frac}, MatrixForm[{{1, 1}}]}}], 14, Bold], "SVG"]"#
+  ))
+  .unwrap();
+  // The fraction's digits sit inside the bold group.
+  let bold = svg.find("<g font-weight=\"bold\">").expect("bold group");
+  let one = svg.find(">1</text>").expect("numerator");
+  assert!(bold < one, "{svg}");
+}
+
 /// `Style[Panel[…], …]` likewise keeps the panel box around the content.
 #[test]
 fn styled_panel_keeps_its_box() {
