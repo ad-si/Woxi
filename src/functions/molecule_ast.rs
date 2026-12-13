@@ -1019,8 +1019,9 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// MoleculeQ[expr] — True for a valid canonical molecule expression.
 pub fn molecule_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Any other count is no molecule either.
   if args.len() != 1 {
-    return Ok(unevaluated("MoleculeQ", args));
+    return Ok(bool_expr(false));
   }
   let valid = graph_from_molecule_expr(&args[0]).is_some();
   Ok(bool_expr(valid))

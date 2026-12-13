@@ -214,6 +214,10 @@ pub fn example_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // ExampleData[{"coll", "name"}] / ExampleData[{"coll", "name"}, "prop"]
   let Expr::List(spec) = &args[0] else {
+    // Anything else names no collection either.
+    if args.len() == 1 {
+      notcoll(&args[0]);
+    }
     return echo();
   };
   // Anything but a pair names no collection: `{"TestImage"}` and
