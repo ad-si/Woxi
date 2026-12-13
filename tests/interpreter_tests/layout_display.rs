@@ -937,6 +937,34 @@ mod layout_display {
     );
   }
 
+  /// `Item[…, Frame -> color]` outlines its cell in that color, and
+  /// `FrameStyle` colors an `Item`'s `Frame -> True` outline; a plain
+  /// `Frame -> True` keeps the default stroke.
+  #[test]
+  fn grid_item_frame_colors() {
+    let svg = svg_of(
+      "Grid[{{Item[1, Frame -> Blue], Item[2, Frame -> True, FrameStyle -> Red]}, \
+       {Item[3, Frame -> RGBColor[0, 1, 0]], Item[4, Frame -> True]}}]",
+    );
+    let outlines: Vec<_> = rects(&svg)
+      .into_iter()
+      .filter(|r| r.contains("fill=\"none\""))
+      .collect();
+    assert_eq!(outlines.len(), 4, "{svg}");
+    for color in ["rgb(0,0,255)", "rgb(255,0,0)", "rgb(0,255,0)"] {
+      assert!(
+        outlines
+          .iter()
+          .any(|r| r.contains(&format!("stroke=\"{color}\""))),
+        "{color}: {svg}"
+      );
+    }
+    assert!(
+      outlines.iter().any(|r| r.contains("stroke=\"black\"")),
+      "{svg}"
+    );
+  }
+
   /// `ItemSize -> {{w…}, {h…}}` fixes column widths (wrapping wider text)
   /// and gives rows their height.
   #[test]
@@ -1476,6 +1504,34 @@ mod layout_display {
       s[i..i + s[i..].find('"').unwrap()].parse().unwrap()
     };
     assert!(x < 40.0, "text should sit at the left: {svg}");
+  }
+
+  /// Regression: content wider than a centered `Pane` was pinned to the
+  /// pane's left edge, so only its right side was cut off. The alignment
+  /// places it along the overflowing axis too: a centered pane loses equal
+  /// strips on both sides, a right-aligned one only on the left.
+  #[test]
+  fn pane_aligns_content_wider_than_its_box() {
+    let shift = |align: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Pane[Grid[{{{{Graphics[Disk[], ImageSize -> {{200, 100}}], \
+         Graphics[Disk[], ImageSize -> {{200, 100}}]}}}}], {{300, 100}}, \
+         Alignment -> {{{align}, Center}}]"
+      ));
+      let tag = "<g transform=\"translate(";
+      match svg.find(tag) {
+        Some(i) => {
+          let rest = &svg[i + tag.len()..];
+          rest[..rest.find(' ').unwrap()].parse().unwrap()
+        }
+        None => 0.0,
+      }
+    };
+    let (left, center, right) =
+      (shift("Left"), shift("Center"), shift("Right"));
+    assert!(left.abs() < 0.5, "{left}");
+    assert!(center < -20.0, "{center}");
+    assert!((right - 2.0 * center).abs() < 1.0, "{right} vs {center}");
   }
 
   /// `Pane[text, w]` / `Pane[text, ImageSize -> w]` sets a width alone:
@@ -2930,6 +2986,20 @@ mod text_in_fixed_panes {
       r#"Pane[Style[HoldForm[4]/HoldForm[66], 80], {200, 200}, Alignment -> Center, ImageSizeAction -> "ShrinkToFit"]"#,
     );
     assert_eq!(root_size(&svg), ("200".into(), "200".into()), "{svg}");
+  }
+
+  #[test]
+  fn shrink_to_fit_pane_accepts_a_delayed_rule() {
+    // `ImageSizeAction :> "ShrinkToFit"` shrinks the oversized content
+    // exactly as the immediate rule does, rather than clipping it.
+    let body = r#"Pane[Framed[Style[HoldForm[4]/HoldForm[66], 80]], {120, 60}"#;
+    let immediate =
+      svg_of(&format!(r#"{body}, ImageSizeAction -> "ShrinkToFit"]"#));
+    let delayed =
+      svg_of(&format!(r#"{body}, ImageSizeAction :> "ShrinkToFit"]"#));
+    let clipped = svg_of(&format!("{body}]"));
+    assert_eq!(delayed, immediate);
+    assert_ne!(delayed, clipped);
   }
 
   /// The stroke widths of the `<line>` elements of an SVG.

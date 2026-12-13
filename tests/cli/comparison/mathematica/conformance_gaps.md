@@ -1386,6 +1386,18 @@ implemented and stay unevaluated.
 WorkingPrecision -> 30]` gives 30-digit numbers in wolframscript; Woxi
 answers with machine numbers (located to about 8 digits).
 
+### `NMinimize` lands exactly on an active inequality bound
+
+```sh
+wolframscript -code 'NMinValue[{x^2, x > 1}, x]'
+# 1.000000013282579
+woxi eval 'NMinValue[{x^2, x > 1}, x]'
+# 1.0000000000000004
+```
+
+wolframscript's interior-point method stops just inside the bound
+(`x -> 1.0000000066412895`); Woxi's minimizer reaches the bound itself.
+
 ### `NMinimize::nnum` probes a different point
 
 ```sh
@@ -2946,6 +2958,21 @@ wolframscript takes `(x - c)^(a - 1)` out of all three terms, which leaves
 into `(x - c)^a`, but `Simplify` has no step that factors a symbolic
 power out of a sum. Because of this, `D[Log[PDF[WeibullDistribution[a, b,
 c], x]], b]` does not simplify to `a*(-1 + ((x - c)/b)^a)/b` either.
+
+### A multi-index `Derivative[n, x]` with a non-integer index becomes `Derivative[n][x]`
+
+```sh
+wolframscript -code 'Head[Derivative[1, x]]'
+# Derivative
+woxi eval 'Head[Derivative[1, x]]'
+# Derivative[1]
+```
+
+Woxi represents the applied operator `Derivative[n][f]` internally as the
+flat call `Derivative[n, f]`, which every derivative rule is written for.
+A literal two-index `Derivative[1, x]` therefore cannot be told apart from
+`Derivative[1][x]` and prints as the latter. Separating them means giving
+the applied operator its own internal form.
 
 ### `D` of `Min`/`Max` stays in `Derivative[…][Max]` form instead of a `Piecewise`
 
@@ -7128,6 +7155,16 @@ framed plot with a `PlotLabel` therefore has its legend overlapping the
 label in Woxi. The same holds for a plot's legend kept by
 `Show[plot, Graphics[…]]`.
 
+### A plain legend list under a small plot in a `Column`
+
+In a Demonstration snapshot, a `Plot[{{f, g}}, …, ImageSize -> 190,
+PlotLegends -> {Row[…], Row[…]}]` set in a `Column` beside other plots shows
+its two entries in a row centered *below* the plot. Woxi puts them in a
+column to the right, which is where a plain `PlotLegends` list usually goes.
+What makes WL choose `Below` here (the nested function list, the small
+`ImageSize` or the enclosing layout) has not been measured with
+wolframscript.
+
 ### An `AxesLabel` carrying a reciprocal power
 
 A label's `Power[x, -1]` renders as `x⁻¹` in SVG markup where Wolfram stacks it
@@ -7812,6 +7849,11 @@ expected pictures come from the reference pages' own examples.
 - `Histogram[<|"one" -> {…}, "two" -> {…}|>, n, PlotLabels -> Automatic]`
   draws no dataset labels (`PlotLegends -> Automatic` does draw the legend).
 - `ListPlot3D` of a height matrix numbers its x/y axes from 0, Wolfram from 1.
+- `ListPointPlot3D[…, Filling -> …]` draws each stem as one `Line` segment
+  in the dataset's color at `Opacity[0.5]` (the stem shade of
+  `DiscretePlot3D`); wolframscript's primitive nesting for the stems is
+  unverified, and the `{i -> j}` dataset-to-dataset filling forms are
+  ignored.
 - `Tabular` / `Dataset` column selection (`ListPlot[tab -> "col"]`,
   `NumberLinePlot[tab -> {"a", "b"}]`, `ListPolarPlot[tab -> {"θ", "r"}]`, …)
   is unsupported, since there is no `Tabular`.
@@ -12122,6 +12164,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   still a fixed gap in points. In such a row WL draws a `Graphics3D` with
   an infinite `ViewPoint` (`{0, -Infinity, 0}`) about as tall as the whole
   `ImageSize` and lets it spill over its cell; Woxi fits it to the cell.
+- `GraphicsRow[{Show[g3d, …, ImageSize -> {50, 50}], Plot[…, Frame ->
+  True]}, Spacings -> -10, ImageSize -> {600, Automatic}]` with a tall 3D
+  picture (read off a front end snapshot, no wolframscript at hand):
+  Wolfram draws the 3D picture about 0.65 times as tall as the plot's
+  frame, Woxi about twice as tall (both give it a narrow cell and the plot
+  the rest of the row); the rule sizing a 3D cell against a plot is not
+  decoded.
 - A per-position horizontal `Spacings -> {{s1, s2, …}, v}` of a
   `GraphicsRow` (position `i` the gap left of column `i`) resolves a
   negative gap as the same share of a 360-point cell as a single negative
@@ -13591,6 +13640,24 @@ relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
 from `ParametricPlot3D` here, or the first snapshot has another cause, was
 not checked.
 
+## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
+
+```wolfram
+ParametricPlot3D[{(3 + 2 Sin[v]) Cos[u], (3 + 2 Sin[v]) Sin[u], 2 Cos[v]},
+ {u, 0, 2 Pi}, {v, 0, 2 Pi}, PlotStyle -> Directive[Hue[0.675], Opacity[1]],
+ Lighting -> "Neutral"]
+```
+
+Under the default lights a `PlotStyle` color is matte (measured with
+wolframscript). A published Demonstration snapshot of a torus styled like the
+one above shows the green channel, which `Hue[0.675]` lacks, rising to 245 of
+255 toward the lights, and its pixels match `Specularity[White, 3]` (the
+default theme's highlight) to within a few levels. Woxi therefore keeps that
+highlight on a `PlotStyle` color when the plot has a `Lighting` option, and
+writes it into the surface's directives. Whether the option, the `Directive`,
+the `Opacity`, or `ParametricPlot3D` itself brings the highlight back was not
+checked, since no wolframscript was available.
+
 ## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
 
 ```wolfram
@@ -14100,4 +14167,148 @@ x[[1]][[2]]
   Wolfram: Part::partd: Part specification x[[1]] is longer than depth of object.
            1
   Woxi:    1
+```
+
+## `CylindricalDecomposition` beyond one-variable rational formulas
+
+Found by fuzzing (2026-12-12). Woxi checks the input as Wolfram does
+(`nrtpi` for non-formulas, free parameters, inexact numbers, transcendental
+functions and domain statements; `ivar` for numbers and strings named as
+variables), but leaves several valid inputs unevaluated that Wolfram
+decomposes:
+
+```text
+CylindricalDecomposition[x^2 + y^2 < 1, {x, y}]
+  Wolfram: Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]
+  Woxi:    CylindricalDecomposition[x^2 + y^2 < 1, {x, y}]
+CylindricalDecomposition[Exists[y, x > y^2], x]
+  Wolfram: x > 0
+  Woxi:    CylindricalDecomposition[Exists[y, x > y^2], x]
+CylindricalDecomposition[I x > 0, x]
+  Wolfram: x < 0
+  Woxi:    CylindricalDecomposition[I*x > 0, x]
+```
+
+## `Element` inside a message prints as `∈`
+
+Found by fuzzing (2026-12-12). wolframscript prints a result's `Element`
+in call form, but writes it as an infix `∈` when the expression is quoted
+inside a message. Woxi uses call form in both places:
+
+```text
+CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+  Wolfram: CylindricalDecomposition::nrtpi: x > 0 && x ∈ Integers is not a logical formula …
+           CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+  Woxi:    CylindricalDecomposition::nrtpi: x > 0 && Element[x, Integers] is not a logical formula …
+           CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+```
+
+## Messages of an argument repeated by numeric probes
+
+Found by fuzzing (2026-12-12). Woxi has no "already evaluated" mark, so an
+unevaluated argument that emitted a message (`Sin[1, 2]`) emits it again
+whenever an implementation evaluates it once more. The plain re-evaluations
+are gone (`Times`, `Plus`, `Power`, `Sort`, `Reverse`, `TrueQ`,
+`Join`, `Together`, …), and a numeric function called with an argument
+count it refuses is no longer evaluated numerically. Two kinds remain:
+
+- Wolfram's sign and magnitude functions (`Abs`, `Sign`, `Positive`,
+  `Conjugate`, `Clip`, `UnitBox`, …) evaluate a numeric argument with `N`
+  once more and repeat its message; Woxi does not.
+- Many other Woxi functions still re-evaluate their argument while working
+  out a result (plots, charts, `Expand`, `Simplify`, `Apart`, dates, window
+  functions, …) and repeat its message where Wolfram does not.
+
+```text
+Abs[Sin[1, 2]]
+  Wolfram: Sin::argx (twice), Abs[Sin[1, 2]]
+  Woxi:    Sin::argx (once),  Abs[Sin[1, 2]]
+Simplify[Sin[1, 2]]
+  Wolfram: Sin::argx (once),  Sin[1, 2]
+  Woxi:    Sin::argx (repeated), Sin[1, 2]
+```
+
+## The direction of a symbolic `DirectedInfinity` is not normalized
+
+Found by fuzzing (2026-12-13). Wolfram drops positive numeric factors from
+a symbolic direction and turns a negated or raised variable into its sign;
+Woxi keeps the direction as given. (The display `Infinity x`, `I Infinity`
+in messages and `ToString` matches.)
+
+```text
+InputForm[DirectedInfinity[2 x]]
+  Wolfram: InputForm[DirectedInfinity[x]]
+  Woxi:    InputForm[DirectedInfinity[2*x]]
+InputForm[DirectedInfinity[-x]]
+  Wolfram: InputForm[DirectedInfinity[-Sign[x]]]
+  Woxi:    InputForm[DirectedInfinity[-x]]
+InputForm[DirectedInfinity[x]^2]
+  Wolfram: InputForm[DirectedInfinity[Sign[x]^2]]
+  Woxi:    InputForm[DirectedInfinity[x^2]]
+```
+
+## A product over a fraction in an exponent is written with `*`
+
+Found by fuzzing (2026-12-13). An exponent that holds a fraction is written
+linearly; Wolfram still separates the factors of its numerator with spaces.
+
+```text
+ToString[a^(b c/d)]
+  Wolfram:  (b c)/d
+           a
+  Woxi:     (b*c)/d
+           a
+```
+
+## `Hold[<||>]` shows the empty association as `<||>`
+
+Found by fuzzing (2026-12-13). The parser makes `<||>` an association atom,
+so a held one prints as such; Wolfram holds the unevaluated
+`Association[]` call.
+
+```text
+Hold[<||>]
+  Wolfram: Hold[Association[]]
+  Woxi:    Hold[<||>]
+```
+
+## Powers with a symbolic exponent are not split into a common generator
+
+Found by fuzzing (2026-12-13). Wolfram reads `E^(2 x)` as `(E^x)^2` and
+`x^(2 n)` as `(x^n)^2` when it factors or takes a gcd; Woxi treats each
+power as a generator of its own.
+
+```text
+PolynomialGCD[x^(2 n) - 1, x^n - 1]
+  Wolfram: -1 + x^n
+  Woxi:    1
+Factor[E^(2 x) - 1]
+  Wolfram: (-1 + E^x)*(1 + E^x)
+  Woxi:    -1 + E^(2*x)
+```
+
+## An unorderable numeric quantity in a comparison chain
+
+Found by fuzzing (2026-12-13). Wolfram decides the other segments of the
+chain first and reports the undecidable one each time it re-evaluates the
+remainder; Woxi reports it once and keeps the whole chain.
+
+```text
+Sin[1, 2] < 2 < 3
+  Wolfram: Sin::argx, Less::nord2 (three times), General::stop,
+           Sin[1, 2] < 2
+  Woxi:    Sin::argx, Less::nord2 (once), Sin[1, 2] < 2 < 3
+```
+
+## Reduce with an integer declaration on only some variables
+
+Found by fuzzing (2026-12-13). A declaration on every variable becomes the
+domain argument, and declared variables the other conjuncts leave alone
+keep their declaration; when a declared variable is also constrained
+together with undeclared ones, Woxi leaves the call unevaluated.
+
+```text
+Reduce[Element[x, Integers] && x > y, {x, y}]
+  Wolfram: Element[x, Integers] && y < x
+  Woxi:    Reduce[Element[x, Integers] && x > y, {x, y}]
 ```

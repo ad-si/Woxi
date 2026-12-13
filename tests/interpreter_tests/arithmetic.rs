@@ -118,6 +118,17 @@ mod arithmetic {
   mod float {
     use super::*;
 
+    // A machine real times `Degree`, `Pi` or `E` takes the constant's
+    // machine value, beside symbols and imaginary factors too.
+    #[test]
+    fn times_real_constants() {
+      assert_eq!(interpret("60. Degree").unwrap(), "1.0471975511965976");
+      assert_eq!(interpret("2.5 Pi").unwrap(), "7.853981633974483");
+      assert_eq!(interpret("1.5 E").unwrap(), "4.077422742688568");
+      assert_eq!(interpret("2 x 30. Degree").unwrap(), "1.0471975511965976*x");
+      assert_eq!(interpret("2. E I").unwrap(), "0. + 5.43656365691809*I");
+    }
+
     #[test]
     fn addition() {
       assert_eq!(interpret("1.5 + 2.7").unwrap(), "4.2");
@@ -3923,6 +3934,39 @@ mod chained_order_comparisons {
       )
       .unwrap(),
       "{s + x, s + x, s + 2*x, s + f[x], 1 + s, 1 + a + b + x}"
+    );
+  }
+
+  // A power of a string orders by its base, and a string base comes before
+  // every symbol: `"c"^n + n`, `1/"c" + n`, `("c"^(-1))^n + n`.
+  #[test]
+  fn string_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + \"c\"^n, n + \"c\"^2, n + 1/\"c\", \
+         n + (1/\"c\")^n, x^3 + 2 \"c\"^n}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[\"c\", n], n], Plus[Power[\"c\", 2], n], \
+       Plus[Power[\"c\", -1], n], Plus[Power[Power[\"c\", -1], n], n], \
+       Plus[Times[2, Power[\"c\", n]], Power[x, 3]]]"
+    );
+  }
+
+  // A power of a power orders by its base, itself a power: `(a^2)^n + n`,
+  // `(1/a)^n + b`, but `a + (1/b)^n`.
+  #[test]
+  fn powers_of_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + (a^2)^n, b + (a^-1)^n, a + (b^-1)^n, \
+         y + Sqrt[x^2], x + Sqrt[x^2]}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[Power[a, 2], n], n], Plus[Power[Power[a, -1], n], b], \
+       Plus[a, Power[Power[b, -1], n]], \
+       Plus[Power[Power[x, 2], Rational[1, 2]], y], \
+       Plus[x, Power[Power[x, 2], Rational[1, 2]]]]"
     );
   }
 
