@@ -2988,6 +2988,20 @@ mod text_in_fixed_panes {
     assert_eq!(root_size(&svg), ("200".into(), "200".into()), "{svg}");
   }
 
+  #[test]
+  fn shrink_to_fit_pane_accepts_a_delayed_rule() {
+    // `ImageSizeAction :> "ShrinkToFit"` shrinks the oversized content
+    // exactly as the immediate rule does, rather than clipping it.
+    let body = r#"Pane[Framed[Style[HoldForm[4]/HoldForm[66], 80]], {120, 60}"#;
+    let immediate =
+      svg_of(&format!(r#"{body}, ImageSizeAction -> "ShrinkToFit"]"#));
+    let delayed =
+      svg_of(&format!(r#"{body}, ImageSizeAction :> "ShrinkToFit"]"#));
+    let clipped = svg_of(&format!("{body}]"));
+    assert_eq!(delayed, immediate);
+    assert_ne!(delayed, clipped);
+  }
+
   /// The stroke widths of the `<line>` elements of an SVG.
   fn line_widths(svg: &str) -> Vec<f64> {
     svg
