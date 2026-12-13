@@ -4977,6 +4977,20 @@ mod compress {
     );
   }
 
+  // Symbol names are kept ASCII the same way: `σ` arrives as `\\:03C3` and
+  // must become the same symbol a parsed `σ` is.
+  #[test]
+  fn uncompress_binary_symbol_escapes() {
+    assert_eq!(
+      interpret(
+        "u = Uncompress[\"1:eJxTTMoPSmNiYGAo5gQSwaVJxclFmQUlxWxAXoyVgbGzcSZIFgCwUQg7\"]; \
+         {u === Subscript[σ, 2], SymbolName[First[u]]}"
+      )
+      .unwrap(),
+      "{True, σ}"
+    );
+  }
+
   // wolframscript's binary payload stores an arbitrary-precision real as an
   // `R` token holding its input form.
   #[test]
@@ -9954,6 +9968,20 @@ mod string_contains_free_patterns {
     assert_eq!(
       interpret(r#"InsertLinebreaks["hello worldlongword", 5]"#).unwrap(),
       "hello\nworld\nlongw\nord"
+    );
+  }
+
+  #[test]
+  fn insert_linebreaks_keeps_existing_line_breaks() {
+    // A line break already in the string ends its line, so each line is
+    // wrapped on its own and a line that fits stays whole.
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["aaa bbb\nccc ddd eee", 8]"#).unwrap(),
+      "aaa bbb\nccc ddd\neee"
+    );
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["ab\n\ncd ef", 5]"#).unwrap(),
+      "ab\n\ncd ef"
     );
   }
 
