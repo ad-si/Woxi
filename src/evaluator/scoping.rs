@@ -418,10 +418,22 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     }
   }
+  // The last argument that is neither a rule nor a list of rules is named
+  // whole (`{x, 0, 1}`, not its `x`).
+  fn is_option(e: &Expr) -> bool {
+    rule_parts(e).is_some()
+      || matches!(e, Expr::List(items) if items.iter().all(is_option))
+  }
   let mut options: Vec<(String, &Expr)> = Vec::new();
-  for arg in &args[1..] {
+  for arg in args[1..]
+    .iter()
+    .rev()
+    .find(|a| !is_option(a))
+    .into_iter()
+    .chain(&args[1..])
+  {
     let flat: Vec<&Expr> = match arg {
-      Expr::List(items) => items.iter().collect(),
+      Expr::List(items) if is_option(arg) => items.iter().collect(),
       other => vec![other],
     };
     for opt in flat {
