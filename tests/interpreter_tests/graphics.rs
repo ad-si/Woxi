@@ -19665,6 +19665,39 @@ mod plot3d {
       assert!(svg.contains("stroke=\"#FF8000\""));
     }
 
+    /// A slot that gives `None` for part of the parameter range leaves a gap
+    /// in that curve only: the other curves are still drawn over the whole
+    /// range instead of losing every sample where the hidden slot is absent.
+    #[test]
+    fn none_slot_only_gaps_its_own_curve() {
+      assert_eq!(
+        interpret(
+          "f[t_] := {t, t (2 - t)}; h[t_] := If[t >= 1, {t, 1}, None]; \
+           p = ParametricPlot[{f[t], h[t]}, {t, 0, 2}]; \
+           Map[Round[MinMax[#[[All, 1]]], 0.01] &, \
+             Cases[p, Line[pts_] :> pts, Infinity]]"
+        )
+        .unwrap(),
+        "{{0., 2.}, {1., 2.}}"
+      );
+    }
+
+    /// The same holds for three curves of which two start late.
+    #[test]
+    fn none_slots_keep_the_full_first_curve() {
+      assert_eq!(
+        interpret(
+          "f[t_] := {t, t (2 - t)}; h[t_] := If[t >= 1, {t, 1}, None]; \
+           k[t_] := If[t >= 1, {1, t}, None]; \
+           p = ParametricPlot[{f[t], h[t], k[t]}, {t, 0, 2}]; \
+           Map[Round[MinMax[#[[All, 1]]], 0.01] &, \
+             Cases[p, Line[pts_] :> pts, Infinity]]"
+        )
+        .unwrap(),
+        "{{0., 2.}, {1., 2.}, {1., 1.}}"
+      );
+    }
+
     /// A `Row` plot label typesets its items in TraditionalForm, as a
     /// graphic's `FormatType` asks: `==` is `=`, a sum puts its constant
     /// last, `Mod` is the infix `mod`, and relations and arrows are spaced.
