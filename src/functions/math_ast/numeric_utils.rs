@@ -515,6 +515,21 @@ fn numeric_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
   (re.is_finite() && im.is_finite()).then_some((re, im))
 }
 
+/// The machine value of `Pi`, `E` or `Degree` — what `N` gives for them —
+/// read without evaluating `N`, which products like `60. Degree` would
+/// otherwise do for every factor they inspect.
+pub fn real_constant_f64(expr: &Expr) -> Option<f64> {
+  match expr {
+    Expr::Constant(name) | Expr::Identifier(name) => match name.as_str() {
+      "Pi" => Some(std::f64::consts::PI),
+      "E" => Some(std::f64::consts::E),
+      "Degree" => Some(std::f64::consts::PI / 180.0),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// The machine value of a numeric expression, or None.
 ///
 /// Exact numbers beyond the machine range (the radicals of huge integers a
@@ -962,7 +977,15 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       // evaluator. Extracting the result directly (rather than recursing
       // into `try_eval_to_f64`) avoids looping forever on a user function
       // tagged `NumericFunction` that has no definition to reduce it.
-      other if crate::functions::predicate_ast::is_numeric_function(other) => {
+      // (A call with an argument count its function refuses stays as it is
+      // and is no number; it is not evaluated again to find out.)
+      other
+        if crate::functions::predicate_ast::is_numeric_function(other)
+          && crate::evaluator::dispatch::arg_count::get_arg_count_range(
+            other,
+          )
+          .is_none_or(|(min, max)| (min..=max).contains(&args.len())) =>
+      {
         // Arguments in NHoldFirst/NHoldRest/NHoldAll positions (e.g. the
         // index of `ZetaZero[k]`) stay exact, as they do under `N`.
         let attrs = crate::evaluator::get_builtin_attributes(other);

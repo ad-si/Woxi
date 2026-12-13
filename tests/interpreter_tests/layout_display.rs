@@ -937,6 +937,34 @@ mod layout_display {
     );
   }
 
+  /// `Item[…, Frame -> color]` outlines its cell in that color, and
+  /// `FrameStyle` colors an `Item`'s `Frame -> True` outline; a plain
+  /// `Frame -> True` keeps the default stroke.
+  #[test]
+  fn grid_item_frame_colors() {
+    let svg = svg_of(
+      "Grid[{{Item[1, Frame -> Blue], Item[2, Frame -> True, FrameStyle -> Red]}, \
+       {Item[3, Frame -> RGBColor[0, 1, 0]], Item[4, Frame -> True]}}]",
+    );
+    let outlines: Vec<_> = rects(&svg)
+      .into_iter()
+      .filter(|r| r.contains("fill=\"none\""))
+      .collect();
+    assert_eq!(outlines.len(), 4, "{svg}");
+    for color in ["rgb(0,0,255)", "rgb(255,0,0)", "rgb(0,255,0)"] {
+      assert!(
+        outlines
+          .iter()
+          .any(|r| r.contains(&format!("stroke=\"{color}\""))),
+        "{color}: {svg}"
+      );
+    }
+    assert!(
+      outlines.iter().any(|r| r.contains("stroke=\"black\"")),
+      "{svg}"
+    );
+  }
+
   /// `ItemSize -> {{w…}, {h…}}` fixes column widths (wrapping wider text)
   /// and gives rows their height.
   #[test]
@@ -1478,6 +1506,34 @@ mod layout_display {
     assert!(x < 40.0, "text should sit at the left: {svg}");
   }
 
+  /// Regression: content wider than a centered `Pane` was pinned to the
+  /// pane's left edge, so only its right side was cut off. The alignment
+  /// places it along the overflowing axis too: a centered pane loses equal
+  /// strips on both sides, a right-aligned one only on the left.
+  #[test]
+  fn pane_aligns_content_wider_than_its_box() {
+    let shift = |align: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Pane[Grid[{{{{Graphics[Disk[], ImageSize -> {{200, 100}}], \
+         Graphics[Disk[], ImageSize -> {{200, 100}}]}}}}], {{300, 100}}, \
+         Alignment -> {{{align}, Center}}]"
+      ));
+      let tag = "<g transform=\"translate(";
+      match svg.find(tag) {
+        Some(i) => {
+          let rest = &svg[i + tag.len()..];
+          rest[..rest.find(' ').unwrap()].parse().unwrap()
+        }
+        None => 0.0,
+      }
+    };
+    let (left, center, right) =
+      (shift("Left"), shift("Center"), shift("Right"));
+    assert!(left.abs() < 0.5, "{left}");
+    assert!(center < -20.0, "{center}");
+    assert!((right - 2.0 * center).abs() < 1.0, "{right} vs {center}");
+  }
+
   /// `Pane[text, w]` / `Pane[text, ImageSize -> w]` sets a width alone:
   /// the box is exactly `w` wide, its text wraps there, and the height
   /// follows the lines. Regression: a framed width-only pane was one line
@@ -1535,6 +1591,52 @@ mod layout_display {
     );
     assert!(svg.contains(">Colors<"), "{svg}");
     assert!(svg.contains("stroke-opacity=\"0.3\""), "{svg}");
+  }
+
+  /// The `x` and `text-anchor` of the `<text>` showing `label` in `svg`.
+  fn text_position(svg: &str, label: &str) -> (f64, String) {
+    let end = svg.find(&format!(">{label}</text>")).unwrap();
+    let start = svg[..end].rfind("<text ").unwrap();
+    let tag = &svg[start..end];
+    let attr = |name: &str| -> String {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()].to_string()
+    };
+    (attr("x").parse().unwrap(), attr("text-anchor"))
+  }
+
+  /// `Column[…, Alignment -> "="]` lines up the `=` of its items, as a
+  /// one-column `Grid` does: the shorter item starts further right. A
+  /// `Row` of plain text parts reads as the one string it shows, also when
+  /// the column is styled.
+  #[test]
+  fn column_aligned_on_a_character() {
+    for code in [
+      "Column[{\"reactor 1 = 0.25\", \"total = 0.5\"}, Alignment -> \"=\"]",
+      "Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\", Frame -> All]",
+      "Style[Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\"], 17]",
+    ] {
+      let svg = svg_of(code);
+      let (long_x, long_anchor) = text_position(&svg, "reactor 1 = 0.25");
+      let (short_x, short_anchor) = text_position(&svg, "total = 0.5");
+      assert_eq!((&*long_anchor, &*short_anchor), ("start", "start"), "{svg}");
+      assert!(short_x > long_x + 10.0, "{code}: {svg}");
+    }
+  }
+
+  /// Regression: a column aligned on a character in which no item reads as
+  /// plain text (each is styled) collapsed to the width of its padding.
+  #[test]
+  fn char_aligned_column_of_styled_items_keeps_its_width() {
+    let svg = svg_of(
+      "Grid[{{Style[\"a = 1\", Bold]}, {Style[\"bb = 2\", Bold]}}, \
+              Alignment -> \"=\"]",
+    );
+    let j = svg.find("width=\"").unwrap() + 7;
+    let width: f64 = svg[j..j + svg[j..].find('"').unwrap()].parse().unwrap();
+    assert!(width > 30.0, "{svg}");
   }
 
   /// `Column[…, Frame -> All]` rules a line between its items, in black.
@@ -2884,6 +2986,20 @@ mod text_in_fixed_panes {
       r#"Pane[Style[HoldForm[4]/HoldForm[66], 80], {200, 200}, Alignment -> Center, ImageSizeAction -> "ShrinkToFit"]"#,
     );
     assert_eq!(root_size(&svg), ("200".into(), "200".into()), "{svg}");
+  }
+
+  #[test]
+  fn shrink_to_fit_pane_accepts_a_delayed_rule() {
+    // `ImageSizeAction :> "ShrinkToFit"` shrinks the oversized content
+    // exactly as the immediate rule does, rather than clipping it.
+    let body = r#"Pane[Framed[Style[HoldForm[4]/HoldForm[66], 80]], {120, 60}"#;
+    let immediate =
+      svg_of(&format!(r#"{body}, ImageSizeAction -> "ShrinkToFit"]"#));
+    let delayed =
+      svg_of(&format!(r#"{body}, ImageSizeAction :> "ShrinkToFit"]"#));
+    let clipped = svg_of(&format!("{body}]"));
+    assert_eq!(delayed, immediate);
+    assert_ne!(delayed, clipped);
   }
 
   /// The stroke widths of the `<line>` elements of an SVG.

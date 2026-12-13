@@ -6792,6 +6792,12 @@ pub(crate) fn column_svg_with_rendered_items(
   {
     return column_svg_with_rendered_items(&styled);
   }
+  // A `Column` that is laid out as a one-column `Grid` (dividers, row
+  // backgrounds, lines aligned on a character) leaves its items to the grid
+  // renderer, which draws them itself and can still see what they show.
+  if let Some(grid_args) = functions::graphics::column_as_grid_args(args) {
+    return functions::graphics::grid_svg_with_gaps(&grid_args, &[]).ok();
+  }
   // A `Column` is a container of its own: its automatically sized
   // pictures are drawn at the reduced size of a list, also when the
   // column is the whole displayed result (a notebook output or a
@@ -9744,12 +9750,18 @@ fn store_function_definition(
       Some(StoredValue::Association(_))
     )
   });
-  if holds_association
+  // Likewise a head bound to another symbol or call: with `g = f`,
+  // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
+  if (holds_association
+    || evaluator::assignment::lhs_head_is_rebound(&func_name))
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {
-    evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
-    return Ok(None);
+    let result = evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
+    return Ok(match &result {
+      syntax::Expr::Identifier(s) if s == "$Failed" => Some(s.clone()),
+      _ => None,
+    });
   }
 
   // Reject assignments to built-in Protected heads (e.g. `Sin`,

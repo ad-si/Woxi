@@ -109,6 +109,24 @@ $ wo 'x = -Plus @@ {1, 2, 3}'
 ```
 
 
+## Unary plus (`+x`)
+
+A leading `+` is `Plus` with a single argument.
+It evaluates away, but stays visible in held code:
+
+```scrut
+$ wo 'Hold[+a, b + +c] /. Plus -> f'
+Hold[f[a], f[b, f[c]]]
+```
+
+That makes `HoldForm[+##] &` a way to keep a sum in a chosen order:
+
+```scrut
+$ wo 'HoldForm[+##] & @@ {x^3, 1, x}'
+HoldForm[x^3 + 1 + x]
+```
+
+
 ## Rule (`->`) and RuleDelayed (`:>`) as general operators
 
 `->` creates a rule, and `:>` creates a delayed rule.

@@ -6679,6 +6679,40 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_tooltip_boxes_as_tagged_tooltip_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
+      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
+      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+    );
+  }
+
+  #[test]
+  fn test_typeset_tooltip_draws_only_its_content() {
+    // Regression: a `Tooltip[n, value]` in a typeset result (e.g. a
+    // Manipulate body listing `Framed[Tooltip[…]]` items) was drawn as the
+    // literal `Tooltip[n, value]` source instead of just `n`.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Text[{Framed[Tooltip[2, 1]], Style[Tooltip[4, 7/4], Gray]}]",
+    )
+    .unwrap();
+    let svg = r
+      .output_svg
+      .or(r.graphics)
+      .expect("the result must be typeset");
+    assert!(!svg.contains("Tooltip"), "{svg}");
+    assert!(svg.contains(">2<"), "{svg}");
+    assert!(svg.contains(">4<"), "{svg}");
+    // The hover label is not drawn in place.
+    assert!(!svg.contains(">7<"), "{svg}");
+  }
+
+  #[test]
   fn test_invisible_traditional_boxes_hide_contents() {
     clear_state();
     assert_eq!(
@@ -9354,6 +9388,31 @@ font-size=\"90%\">i</tspan>"
     assert_eq!(interpret("+x").unwrap(), "x");
     assert_eq!(interpret("1 + +2").unwrap(), "3");
     assert_eq!(interpret("+x^2").unwrap(), "x^2");
+    assert_eq!(interpret("2^+3").unwrap(), "8");
+  }
+
+  #[test]
+  fn test_unary_plus_parses_as_plus() {
+    clear_state();
+    // `+x` is `Plus[x]`: invisible once evaluated, but kept in held code.
+    assert_eq!(interpret("Hold[+a] /. Plus -> f").unwrap(), "Hold[f[a]]");
+    assert_eq!(
+      interpret("Hold[a + +b] /. Plus -> f").unwrap(),
+      "Hold[f[a, f[b]]]"
+    );
+    assert_eq!(
+      interpret("Hold[+a^2, +a*b, 2^+c, g@+d] /. Plus -> f").unwrap(),
+      "Hold[f[a^2], f[a]*b, 2^f[c], g[f[d]]]"
+    );
+    // The idiom for an unevaluated sum in a chosen term order.
+    assert_eq!(
+      interpret("HoldForm[+##] & @@ {y^2, x y, 2 y}").unwrap(),
+      "HoldForm[y^2 + x*y + 2*y]"
+    );
+    assert_eq!(
+      interpret("ReleaseHold[HoldForm[+##] & @@ {x^3, 1, x}]").unwrap(),
+      "1 + x + x^3"
+    );
   }
 
   #[test]
