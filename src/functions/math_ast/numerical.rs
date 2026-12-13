@@ -4671,7 +4671,15 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         degenerate,
       ));
     }
-    // Single non-list value needs {xmin, xmax}
+    // A single value that is no list or SparseArray needs {xmin, xmax}.
+    let is_array = matches!(&args[0], Expr::List(_))
+      || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray");
+    if !is_array {
+      crate::emit_message(
+        "Rescale::nargs: If the first argument is not a list or a \
+         SparseArray, two or three arguments are expected.",
+      );
+    }
     return Ok(unevaluated("Rescale", args));
   }
 
