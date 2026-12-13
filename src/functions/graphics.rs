@@ -8762,7 +8762,8 @@ fn button_image_size(button_args: &[Expr]) -> Option<(f64, Option<f64>)> {
 }
 
 /// The side, in pixels, of an unsized picture label (`Button[Graphics[…],
-/// …]`): Wolfram draws it inline at the height of a line of text.
+/// …]` with neither the button nor the picture given an `ImageSize`):
+/// Wolfram draws it inline at the height of a line of text.
 const BUTTON_PICTURE_LABEL_SIZE: i128 = 18;
 
 /// A `Button[label, action, opts…]` laid out as a cell of a `Grid`, `Row` or
@@ -8771,9 +8772,25 @@ const BUTTON_PICTURE_LABEL_SIZE: i128 = 18;
 /// draws as the button plate, stretched to a requested `ImageSize`.
 fn button_cell_svg(args: &[Expr]) -> String {
   let size = button_image_size(args);
-  if let Expr::FunctionCall { name, .. } = &args[0]
+  if let Expr::FunctionCall {
+    name,
+    args: label_args,
+  } = &args[0]
     && matches!(name.as_str(), "Graphics" | "Graphics3D")
   {
+    // A picture given its own `ImageSize` keeps it inside the button.
+    if size.is_none()
+      && label_args.len() > 1
+      && crate::functions::container_layout::has_explicit_image_size(
+        &label_args[1..],
+      )
+      && let Ok(evaluated) = evaluate_expr_to_expr(&args[0])
+    {
+      let svg = crate::evaluator::expr_to_svg(&evaluated);
+      if !svg.is_empty() {
+        return with_button_cell_chrome(svg, args);
+      }
+    }
     let (w, h) = match size {
       Some((w, Some(h))) => (w.round() as i128, h.round() as i128),
       Some((w, None)) => (w.round() as i128, w.round() as i128),
@@ -8802,9 +8819,16 @@ fn button_cell_svg(args: &[Expr]) -> String {
   }
   // `Appearance -> None` drops the plate: only the label is drawn (in its
   // own style, e.g. a large bold arrow), still carrying the hit region.
+  // A `"Frameless"` button shows no plate either until the pointer is over
+  // it, so a static rendering draws just its label (an empty label leaves
+  // the cell blank).
   if args.len() >= 2
     && args[2..].iter().any(|o| {
-      matches!(option_kv(o), Some(("Appearance", Expr::Identifier(v))) if v == "None")
+      matches!(
+        option_kv(o),
+        Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
+          if v == "None" || v == "Frameless"
+      )
     })
   {
     let label = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
@@ -8814,10 +8838,8 @@ fn button_cell_svg(args: &[Expr]) -> String {
     {
       // A button face sets its label in the same sans-serif face as the
       // plate's, not the monospace face of a printed string.
-      let svg = svg.replace(
-        "font-family=\"monospace\"",
-        "font-family=\"sans-serif\"",
-      );
+      let svg =
+        svg.replace("font-family=\"monospace\"", "font-family=\"sans-serif\"");
       return with_button_cell_chrome(svg, args);
     }
   }
@@ -44804,6 +44826,10 @@ fn grid_svg_styled_internal_reporting(
   };
   let group_gap: f64 = 6.0; // extra spacing between groups
   let base_row_height = font_size + pad_y;
+  // A picture's row adds the cell padding around it unless `Spacings`
+  // gives the vertical spacing itself (`Spacings -> {0, 0}` butts the
+  // tiles of a picture puzzle against each other).
+  let picture_pad_y = if spacings_v.is_some() { 0.0 } else { pad_y };
   let frac_row_height = font_size + pad_y + 10.0 * size_scale; // taller for stacked fractions
 
   // The padding a column carries on each side. A gap between two columns is
@@ -45196,11 +45222,11 @@ fn grid_svg_styled_internal_reporting(
       }
       // A graphic cell keeps its own (possibly shrunk) height.
       if let Some((_, _, nat_h)) = shown_graphic(row, j, cell) {
-        cell_h = cell_h.max(nat_h + pad_y);
+        cell_h = cell_h.max(nat_h + picture_pad_y);
       }
       // An Image cell keeps the size it is shown at on its own.
       if let Some((_, img_h)) = grid_image_shown_size(cell) {
-        cell_h = cell_h.max(img_h + pad_y);
+        cell_h = cell_h.max(img_h + picture_pad_y);
       }
       let span = span_height(&rows, i, j);
       if span > 1 {
@@ -45277,8 +45303,8 @@ fn grid_svg_styled_internal_reporting(
         .iter()
         .map(|(cell, h)| h - graphic_content_anchor(cell, *h))
         .fold(0.0, f64::max);
-      row_heights[i] = row_heights[i].max(above + below + pad_y);
-      Some(above + pad_y / 2.0)
+      row_heights[i] = row_heights[i].max(above + below + picture_pad_y);
+      Some(above + picture_pad_y / 2.0)
     })
     .collect();
   for (i, span, h) in row_spans {
