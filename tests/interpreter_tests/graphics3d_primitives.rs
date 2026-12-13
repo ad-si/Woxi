@@ -1666,6 +1666,36 @@ fn size(svg: &str) -> (f64, f64) {
 mod framing {
   use super::*;
 
+  /// Regression: an unboxed, elongated scene seen head-on down a coordinate
+  /// axis (`ViewPoint -> Front`) in a picture of fixed size fits its box
+  /// outline to the frame, as Wolfram does, instead of fitting the sphere
+  /// around the box into the picture's narrow side. A tall column then
+  /// runs over nearly the picture's whole height.
+  #[test]
+  fn elongated_head_on_view_fits_its_outline() {
+    let s = svg(
+      "Graphics3D[Cuboid[{-4, -3, -3}, {10, 0, 40}], Boxed -> False, \
+       ViewPoint -> Front, ImageSize -> {300, 450}]",
+    );
+    assert_eq!(size(&s), (300.0, 450.0));
+    let ys: Vec<f64> = s
+      .split("<polygon points=\"")
+      .skip(1)
+      .flat_map(|poly| {
+        let pts = poly.split('"').next().unwrap();
+        pts
+          .split(' ')
+          .filter_map(|pt| pt.split(',').nth(1)?.parse::<f64>().ok())
+          .collect::<Vec<_>>()
+      })
+      .collect();
+    assert!(!ys.is_empty(), "{s}");
+    let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // Sphere framing drew it about 285 px tall.
+    assert!(hi - lo > 400.0, "{lo}..{hi}\n{s}");
+  }
+
   /// `AspectRatio -> Full` stretches the scene to the width and height
   /// `ImageSize` gives it, whatever the box's own proportions.
   #[test]
@@ -3273,6 +3303,71 @@ mod plot3d_family {
     assert!(!s.contains(">80</text>") && !s.contains(">60</text>"));
   }
 
+  // The surface `Show` re-renders covers the points' convex hull exactly:
+  // grid cells its slanted edge cuts through are clipped to it rather than
+  // dropped, so the edge does not step along the sampling grid.
+  #[test]
+  fn list_plot3d_scattered_surface_fills_its_hull() {
+    clear_state();
+    let area = |pts: &str| {
+      interpret(&format!(
+        "p = ListPlot3D[{pts}, Mesh -> None]; c = p[[1]]; \
+         Round[Total[Area[Polygon[c[[1, #, ;; 2]]]] & /@ \
+         Cases[c, Polygon[i_] :> i, Infinity]], 10^-6]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(area("{{0, 0, 1}, {1, 0, 1}, {1, 1, 2}}"), "1/2");
+    assert_eq!(
+      area(
+        "Flatten[Table[{x, y, x + y}, {x, 0.2, 2.4, 0.2}, \
+         {y, x + 0.2, 2.6, 0.2}], 1]"
+      ),
+      "121/50"
+    );
+  }
+
+  // `ListPointPlot3D` with `Filling` draws a stem from each point to the
+  // filling level, and the plot's range reaches down to it.
+  #[test]
+  fn list_point_plot3d_filling_stems() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Cases[ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Axis], \
+         Line[l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{{{{1., 2., 5.}, {1., 2., 0.}}, {{2., 1., 3.}, {2., 1., 0.}}}}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Bottom], \
+         Line[l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{{{{1., 2., 5.}, {1., 2., 3.}}, {{2., 1., 3.}, {2., 1., 3.}}}}"
+    );
+    assert_eq!(
+      interpret("Cases[ListPointPlot3D[{{1, 2, 5}}], _Line, Infinity]")
+        .unwrap(),
+      "{}"
+    );
+    // The stems take the dataset's color at half opacity, and the filling
+    // options are not passed on to the graphic.
+    assert_eq!(
+      interpret(
+        "p = ListPointPlot3D[{{1, 2, 5}}, Filling -> 1, PlotStyle -> Red]; \
+         {Cases[p, {o_Opacity, ___, Red, _Line} :> o, Infinity], \
+         FreeQ[Options[p], Filling]}"
+      )
+      .unwrap(),
+      "{{Opacity[0.5]}, True}"
+    );
+    let s = svg("ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Axis]");
+    assert!(s.contains("<line") || s.contains("<polyline"), "{s}");
+  }
+
   // A parametric surface carries the default mesh of constant-u and
   // constant-v lines.
   #[test]
@@ -3986,6 +4081,45 @@ mod arrows_and_box {
       .rposition(|l| l.starts_with("<polygon") && l.contains("stroke"))
       .expect("sphere faces");
     assert!(head < last_face, "{s}");
+  }
+
+  // Two overlapping opaque spheres meet along a circle: the facets that
+  // cross it are cut there, so the seam between a two-tone ball's halves
+  // is a smooth line rather than the saw-toothed facet boundary.
+  #[test]
+  fn overlapping_opaque_spheres_meet_on_a_smooth_seam() {
+    let s = svg(
+      "Graphics3D[{Red, Sphere[{0, 0, 0}, 1], Blue, Sphere[{0, 0, 0.2}, 1]}, \
+       Boxed -> False, ViewPoint -> {0, -3, 0}, \
+       Lighting -> {{\"Ambient\", White}}]",
+    );
+    let ys = |color: &str| -> Vec<f64> {
+      s.lines()
+        .filter(|l| {
+          l.starts_with("<polygon")
+            && l.contains(&format!("fill=\"rgb({color})\""))
+        })
+        .flat_map(|l| {
+          let pts = l.split("points=\"").nth(1).unwrap().split('"').next();
+          pts
+            .unwrap()
+            .split(' ')
+            .filter_map(|p| p.split(',').nth(1)?.parse::<f64>().ok())
+            .collect::<Vec<_>>()
+        })
+        .collect()
+    };
+    let (red, blue) = (ys("255,0,0"), ys("0,0,255"));
+    assert!(!red.is_empty() && !blue.is_empty(), "{s}");
+    // The seam plane z = 0.1 passes through the eye, so it projects to one
+    // horizontal line: the lower (red) ball lies below it on screen, the
+    // upper (blue) one above.
+    let red_top = red.iter().copied().fold(f64::INFINITY, f64::min);
+    let blue_bottom = blue.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+      (red_top - blue_bottom).abs() < 1.5,
+      "{red_top} {blue_bottom}"
+    );
   }
 
   // A long straight segment is cut into pieces a few pixels long, so where
@@ -4753,6 +4887,61 @@ mod box_and_tick_styles {
 
 mod box_and_label_options {
   use super::*;
+
+  /// The `(x, y)` position of the `<text>` element drawing `label`.
+  fn label_position(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg
+      .find(&format!(">{label}</text>"))
+      .unwrap_or_else(|| panic!("no {label} label:\n{svg}"));
+    let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let rest =
+        &tag[tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  /// Regression: a single, non-list `AxesLabel -> lbl` names the z axis of
+  /// a 3D picture (as it names the y axis in 2D), not the x axis. With only
+  /// the z axis shown, the label was dropped.
+  #[test]
+  fn single_axes_label_names_the_z_axis() {
+    let only_z = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 10}], Boxed -> False, \
+       ViewPoint -> Front, Axes -> {False, False, True}, \
+       AxesLabel -> \"meters\"]",
+    );
+    assert!(only_z.contains(">meters</text>"), "{only_z}");
+
+    // With all three axes drawn, the label sits beside the vertical axis,
+    // halfway up, rather than below the box like the x axis label.
+    let s = svg(
+      "Graphics3D[Cuboid[], ViewPoint -> Front, Axes -> True, \
+       AxesLabel -> \"zed\", ImageSize -> 300]",
+    );
+    let (_, height) = size(&s);
+    let (_, y) = label_position(&s, "zed");
+    assert!(
+      (y - height / 2.0).abs() < height / 4.0,
+      "{y} of {height}\n{s}"
+    );
+    let as_list = svg(
+      "Graphics3D[Cuboid[], ViewPoint -> Front, Axes -> True, \
+       AxesLabel -> {None, None, \"zed\"}, ImageSize -> 300]",
+    );
+    assert_eq!(label_position(&as_list, "zed"), label_position(&s, "zed"));
+
+    // The same goes for a surface plot.
+    let surface = svg(&format!("{SURFACE}, AxesLabel -> \"height\"]"));
+    let listed = svg(&format!(
+      "{SURFACE}, AxesLabel -> {{None, None, \"height\"}}]"
+    ));
+    assert_eq!(
+      label_position(&surface, "height"),
+      label_position(&listed, "height")
+    );
+  }
 
   const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, \
      Mesh -> None";

@@ -131,7 +131,7 @@ fn parse_field_plot_label(
     let (inner, size) = peel_label_font_size(&value);
     // `Framed[…]` (also inside the `Style` that sets the label's look)
     // boxes the title; the box is drawn around the typeset lines.
-    let (inner, framed) = peel_label_framed(inner);
+    let (inner, framed) = peel_label_framed(&inner);
     // A `Column[…]`/`Grid[…]` title stacks its items as separate lines,
     // the same way the generic `Graphics` label pass sets them.
     let lines = crate::functions::graphics::expr_to_svg_markup_lines(&inner);
@@ -237,22 +237,37 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-fn peel_label_font_size(value: &Expr) -> (&Expr, Option<f64>) {
+/// The other directives (a color, `Bold`, …) stay on the content.
+fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
   let Expr::FunctionCall { name, args } = value else {
-    return (value, None);
+    return (value.clone(), None);
   };
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
-    return (value, None);
+    return (value.clone(), None);
   }
+  let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
   let size = args[1..].iter().find_map(|d| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
     _ => None,
   });
-  match size {
-    Some(_) => (&args[0], size),
-    None => (value, None),
+  if size.is_none() {
+    return (value.clone(), None);
   }
+  let rest: Vec<Expr> =
+    args[1..].iter().filter(|d| !is_size(d)).cloned().collect();
+  if rest.is_empty() {
+    return (args[0].clone(), size);
+  }
+  let mut restyled = vec![args[0].clone()];
+  restyled.extend(rest);
+  (
+    Expr::FunctionCall {
+      name: name.clone(),
+      args: restyled.into(),
+    },
+    size,
+  )
 }
 
 /// Draw a field plot's `PlotLabel`, centered above its plot area.
@@ -5360,17 +5375,46 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // The bounds of each grid column. Under bounds that depend on `x`, the
+  // grid points within one cell outside the region are sampled too (when
+  // the body is defined there): the bands and level curves then reach past
+  // the region's edge and are clipped to its exact outline, instead of
+  // ending in the staircase of the grid cells that lie wholly inside.
+  let column_bounds: Vec<(f64, f64)> = (0..n)
+    .map(|i| match &y_bounds {
+      Some(b) => b.at(x_min + i as f64 / cells as f64 * (x_max - x_min)),
+      None => (f64::NEG_INFINITY, f64::INFINITY),
+    })
+    .collect();
+  // Whether each grid point lies inside the region proper.
+  let mut inside = vec![vec![y_bounds.is_none(); n]; n];
+  let cell_dy = (y_max - y_min) / cells as f64;
   for i in 0..if coarse.is_some() { 0 } else { n } {
     let x = x_min + i as f64 / cells as f64 * (x_max - x_min);
-    let (row_lo, row_hi) = match &y_bounds {
-      Some(b) => b.at(x),
-      None => (f64::NEG_INFINITY, f64::INFINITY),
-    };
+    let (row_lo, row_hi) = column_bounds[i];
+    let neighbors = &column_bounds[i.saturating_sub(1)..(i + 2).min(n)];
+    let halo_lo =
+      neighbors.iter().map(|b| b.0).fold(row_lo, f64::min) - cell_dy;
+    let halo_hi =
+      neighbors.iter().map(|b| b.1).fold(row_hi, f64::max) + cell_dy;
     for j in 0..n {
       let y = y_min + j as f64 / cells as f64 * (y_max - y_min);
-      if y < row_lo || y > row_hi {
+      if y < halo_lo || y > halo_hi {
         continue;
       }
+      if y < row_lo || y > row_hi {
+        if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+          && v.is_finite()
+          && opts
+            .region_function
+            .as_ref()
+            .is_none_or(|r| region_allows(r, x, y, v))
+        {
+          grid[i][j] = v;
+        }
+        continue;
+      }
+      inside[i][j] = true;
       // As in Wolfram, the levels are chosen over the whole plot range and
       // the colors over the part a `RegionFunction` keeps.
       if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
@@ -5428,8 +5472,21 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mesh_items =
     mesh_structure_items(&mesh_grids, (x_min, x_max), (y_min, y_max));
+  // The symbolic primitives cover the region proper only: they carry no
+  // clipping outline for the points sampled just past its edge.
+  let inside_grid: Vec<Vec<f64>> = grid
+    .iter()
+    .zip(&inside)
+    .map(|(col, inside_col)| {
+      col
+        .iter()
+        .zip(inside_col)
+        .map(|(&v, &ins)| if ins { v } else { f64::NAN })
+        .collect()
+    })
+    .collect();
   let structure_items = contour_structure_items(
-    &grid,
+    &inside_grid,
     &levels,
     (v_min, v_max),
     (x_min, x_max),
@@ -5465,6 +5522,31 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let cell_w = area.plot_w / cells as f64;
   let cell_h = area.plot_h / cells as f64;
 
+  // Under bounds that depend on `x`, the shading and the curves are clipped
+  // to the region's outline: up its lower bound and back down its upper one.
+  if y_bounds.is_some() {
+    let device = |x: f64, y: f64| {
+      (
+        area.plot_x0 + (x - x_min) / (x_max - x_min) * area.plot_w,
+        area.plot_y0 + (y_max - y) / (y_max - y_min) * area.plot_h,
+      )
+    };
+    let xs = |i: usize| x_min + i as f64 / cells as f64 * (x_max - x_min);
+    let lower = (0..n).map(|i| (xs(i), column_bounds[i].0.max(y_min)));
+    let upper = (0..n).rev().map(|i| (xs(i), column_bounds[i].1.min(y_max)));
+    let points = lower
+      .chain(upper)
+      .map(|(x, y)| {
+        let (px, py) = device(x, y);
+        format!("{px:.1},{py:.1}")
+      })
+      .collect::<Vec<_>>()
+      .join(" ");
+    let clip = crate::functions::graphics::content_svg_id("cpregion", &points);
+    svg.push_str(&format!(
+      "<clipPath id=\"{clip}\"><polygon points=\"{points}\"/></clipPath>\n<g clip-path=\"url(#{clip})\">\n"
+    ));
+  }
   if opts.contour_shading {
     render_contour_bands(
       &mut svg,
@@ -5484,15 +5566,21 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // marching squares draw them.
   push_mesh_grids(&mut svg, &mesh_grids, &area, &opts);
   render_contour_levels(&mut svg, &grid, &levels, &area, cell_w, cell_h, &opts);
+  if y_bounds.is_some() {
+    svg.push_str("</g>\n");
+  }
   if opts.boundary_style.is_some() {
     // The region's edge is the level curve halfway between the cells that
-    // have a value and those left blank.
+    // have a value and those left blank (the points sampled just outside
+    // dependent bounds do not count).
     let defined: Vec<Vec<f64>> = grid
       .iter()
-      .map(|col| {
+      .zip(&inside)
+      .map(|(col, inside_col)| {
         col
           .iter()
-          .map(|v| if v.is_finite() { 1.0 } else { 0.0 })
+          .zip(inside_col)
+          .map(|(v, &ins)| if v.is_finite() && ins { 1.0 } else { 0.0 })
           .collect()
       })
       .collect();
