@@ -10112,7 +10112,9 @@ pub(crate) fn explicit_options(args: &[Expr]) -> Vec<Expr> {
 /// function yields several curves (`Plot[Table[…], …]`): the `PlotStyle`
 /// list combined as for a single series, in the first palette color unless
 /// the style names one.
-fn shared_style_for_one_function(styles: &[SeriesStyle]) -> Vec<SeriesStyle> {
+pub(crate) fn shared_style_for_one_function(
+  styles: &[SeriesStyle],
+) -> Vec<SeriesStyle> {
   let mut shared = collapse_style_for_single_series(styles)
     .into_iter()
     .next()
@@ -20979,7 +20981,7 @@ pub(crate) fn eval_body_var_symbolic(body: &Expr, var: &str) -> Expr {
 /// list shape once evaluated; Wolfram plots one curve per element of the
 /// result. Returns `None` when the body is already a list or does not
 /// generate one, leaving plain `Plot[f[x], …]` untouched.
-fn expand_generated_bodies(
+pub(crate) fn expand_generated_bodies(
   body: &Expr,
   var: &str,
   probe_x: f64,
@@ -21067,7 +21069,11 @@ pub(crate) fn symbolic_body_agrees_at(
 /// list once the variable is a number. Wolfram then draws one curve per
 /// element, so probe the body at `x` and split it into `Part[body, i]`
 /// curves. Returns `None` for a body that samples to a plain number.
-fn expand_list_valued_body(body: &Expr, var: &str, x: f64) -> Option<Expr> {
+pub(crate) fn expand_list_valued_body(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<Expr> {
   if !expr_mentions_var(body, var) {
     return None;
   }

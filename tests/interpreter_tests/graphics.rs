@@ -33162,6 +33162,28 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn polar_plot_held_body_evaluating_to_a_list_draws_each_curve() {
+      // The held body is no list as written, but evaluates to one: each
+      // element is a curve, all sharing the one function's style.
+      for body in [
+        "If[a > 0, {1, 2, 3}, {1}]",
+        "Table[k (1 + Cos[t]), {k, 3}]",
+        "h[t]",
+      ] {
+        let svg = export_svg(&format!(
+          "a = 1; h[s_] := {{1, 2 + Cos[s], 3}}; \
+           PolarPlot[{body}, {{t, 0, 2 Pi}}]"
+        ));
+        assert_eq!(svg.matches("<polyline").count(), 3, "{body}: {svg}");
+        assert_eq!(
+          svg.matches("stroke=\"#3D99CC\"").count(),
+          3,
+          "{body}: {svg}"
+        );
+      }
+    }
+
+    #[test]
     fn polar_plot_polar_axes_draw_a_degree_circle() {
       let svg = export_svg(
         "PolarPlot[Abs[Cos[4 t]], {t, 0, 2 Pi}, PolarAxes -> True, \
