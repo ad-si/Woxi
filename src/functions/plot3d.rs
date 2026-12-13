@@ -12554,8 +12554,13 @@ pub(crate) enum SurfaceDefault {
 ///   `"Neutral"` lights. WL's style still names `Specularity[White, 3]`,
 ///   but the colors arrive as `VertexColors`, which render without the
 ///   highlight (measured: a sloped facet reads `c · 0.9`, no white);
-/// - with a `PlotStyle` that sets a color, that color, matte unless the
-///   style asks for `Specularity`, under the scene's lights;
+/// - with a `PlotStyle` that sets a color, that color under the scene's
+///   lights, matte under the default lights (measured) but keeping the
+///   theme's `Specularity[White, e]` under a `Lighting` option of the plot
+///   (a `Hue` surface under `Lighting -> "Neutral"` in a Demonstration
+///   snapshot shows the white highlight in its empty green channel,
+///   matching exponent 3 to within a few levels of 255), unless the style
+///   names its own `Specularity`;
 /// - otherwise the surface's `default` material, keeping any `Opacity`,
 ///   `Specularity` or `Glow` the style adds.
 ///
@@ -12598,7 +12603,24 @@ fn shade_facet(
         .or(scene_lighting)
         .unwrap_or(neutral_lighting()),
     ),
-    (_, None, Some(color)) => (
+    (SurfaceDefault::Theme(index), None, Some(color)) => (
+      // Under the plot's own `Lighting` option the theme's white highlight
+      // stays under the requested color. (A style carrying its own lights is
+      // a re-drawn symbolic surface, whose directives already name any
+      // highlight.)
+      facet_material(
+        color,
+        specular.or(
+          (own_lighting.is_none() && scene_lighting.is_some())
+            .then_some(((255, 255, 255), theme_surface(index).1)),
+        ),
+        glow,
+      ),
+      own_lighting
+        .or(scene_lighting)
+        .unwrap_or(standard_lighting()),
+    ),
+    (SurfaceDefault::Plain(_), None, Some(color)) => (
       facet_material(color, specular, glow),
       own_lighting
         .or(scene_lighting)
@@ -12695,7 +12717,13 @@ fn surface_style_directives(
       }
       None => rgb(rgb_f64(color)),
     }];
-    out.extend(own_specular);
+    // Under the plot's own `Lighting` option the theme's highlight stays
+    // unless the style names its own (see `shade_facet`).
+    let own_lights = style.and_then(|s| s.lighting.as_ref()).is_some();
+    out.extend(own_specular.or_else(|| {
+      (!own_lights && scene.lighting.is_some())
+        .then(|| specularity([1.0; 3], theme_surface(surface_idx).1))
+    }));
     // The surface keeps its own lights, as the theme and `ColorFunction`
     // surfaces do: a `Lighting` option of an enclosing `Show` does not
     // relight it (an orange `ContourPlot3D` sheet shown under gray ambient
@@ -23585,8 +23613,19 @@ fn parse_axes_labels(
 /// label renderer, so a label written in the FrontEnd as linear syntax
 /// (`"\!\(\*FractionBox[\(d\[Theta]\), \(dt\)]\) (rad/s)"`) draws as the
 /// fraction it stands for. A non-string expression is typeset in
-/// `TraditionalForm`, as on a 2-D plot (`x[t]` reads x(t)).
+/// `TraditionalForm`, as on a 2-D plot (`x[t]` reads x(t)); so is the box
+/// code a string embeds (`"\!\(\*SubscriptBox[\(k\), \(x\)]\)"` sets an
+/// italic k with an italic x below it).
 fn axis_label_markup(expr: &Expr, default: Option<&str>) -> Option<String> {
+  crate::functions::graphics::with_label_greek_italics(|| {
+    axis_label_markup_traditional(expr, default)
+  })
+}
+
+fn axis_label_markup_traditional(
+  expr: &Expr,
+  default: Option<&str>,
+) -> Option<String> {
   match expr {
     Expr::Identifier(s) if s == "None" => None,
     // `Automatic` asks for the plot's default label: the variable's name
@@ -24226,6 +24265,112 @@ pub(crate) fn resample_scattered(
     }
   }
   Some(grid)
+}
+
+/// A polygon preceded by its `ColorFunction` color, if it has one.
+fn colored_polygon(color: Option<(u8, u8, u8)>, polygon: Expr) -> Expr {
+  match color {
+    Some((cr, cg, cb)) => Expr::List(
+      vec![
+        call(
+          "RGBColor",
+          vec![
+            Expr::Real(cr as f64 / 255.0),
+            Expr::Real(cg as f64 / 255.0),
+            Expr::Real(cb as f64 / 255.0),
+          ],
+        ),
+        polygon,
+      ]
+      .into(),
+    ),
+    None => polygon,
+  }
+}
+
+/// The part of `polygon` inside the convex polygon `hull` (counter-clockwise
+/// corners), by Sutherland–Hodgman clipping against each hull edge.
+fn clip_to_convex_polygon(
+  mut polygon: Vec<[f64; 2]>,
+  hull: &[[f64; 2]],
+) -> Vec<[f64; 2]> {
+  for (k, &a) in hull.iter().enumerate() {
+    let b = hull[(k + 1) % hull.len()];
+    let scale = (b[0] - a[0]).hypot(b[1] - a[1]);
+    // Distance to the left of the edge a → b (inside is positive), with
+    // points within rounding error of the edge counted as on it.
+    let side = |p: [f64; 2]| {
+      let d =
+        ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / scale;
+      if d.abs() < 1e-12 * scale.max(1.0) {
+        0.0
+      } else {
+        d
+      }
+    };
+    let mut clipped = Vec::with_capacity(polygon.len() + 1);
+    for (m, &p) in polygon.iter().enumerate() {
+      let q = polygon[(m + 1) % polygon.len()];
+      let (sp, sq) = (side(p), side(q));
+      if sp >= 0.0 {
+        clipped.push(p);
+      }
+      if (sp > 0.0 && sq < 0.0) || (sp < 0.0 && sq > 0.0) {
+        let t = sp / (sp - sq);
+        clipped.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
+    }
+    polygon = clipped;
+    if polygon.is_empty() {
+      break;
+    }
+  }
+  polygon
+}
+
+/// The (unsigned) area of a simple polygon.
+fn polygon_area(polygon: &[[f64; 2]]) -> f64 {
+  let n = polygon.len();
+  (0..n)
+    .map(|k| {
+      let (p, q) = (polygon[k], polygon[(k + 1) % n]);
+      p[0] * q[1] - q[0] * p[1]
+    })
+    .sum::<f64>()
+    .abs()
+    / 2.0
+}
+
+/// The height at `(x, y)` of the surface linearly interpolated over the
+/// triangles `tris` of scattered `points`: from the triangle containing the
+/// point, or — for a point within rounding error outside the hull — the one
+/// it lies least outside of.
+fn scattered_height(
+  points: &[(f64, f64, f64)],
+  tris: &[[usize; 3]],
+  x: f64,
+  y: f64,
+) -> Option<f64> {
+  let mut best: Option<(f64, f64)> = None;
+  for t in tris {
+    let [a, b, c] = t.map(|k| points[k]);
+    let det = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
+    if det.abs() < 1e-300 {
+      continue;
+    }
+    let l1 = ((b.1 - c.1) * (x - c.0) + (c.0 - b.0) * (y - c.1)) / det;
+    let l2 = ((c.1 - a.1) * (x - c.0) + (a.0 - c.0) * (y - c.1)) / det;
+    let l3 = 1.0 - l1 - l2;
+    let worst = l1.min(l2).min(l3);
+    let z = l1 * a.2 + l2 * b.2 + l3 * c.2;
+    if worst >= 0.0 {
+      return Some(z);
+    }
+    if best.is_none_or(|(w, _)| worst > w) {
+      best = Some((worst, z));
+    }
+  }
+  best.filter(|&(w, _)| w > -1e-6).map(|(_, z)| z)
 }
 
 /// The surfaces of `ListPlot3D[{m1, m2, …}]`: a list of at least two
@@ -25311,14 +25456,89 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     color_function.is_some(),
     &scene,
   ));
+  // Scattered points cover only their convex hull: a grid cell the hull's
+  // edge cuts through is clipped to it, so a slanted edge stays straight
+  // rather than stepping along the sampling grid.
+  let hull: Vec<[f64; 2]> = match &scattered {
+    Some((points, _)) => {
+      let indexed: Vec<(f64, f64, usize)> = points
+        .iter()
+        .enumerate()
+        .map(|(k, p)| (p.0, p.1, k))
+        .collect();
+      crate::functions::convex_hull::convex_hull_ccw(&indexed)
+        .into_iter()
+        .map(|k| [points[k].0, points[k].1])
+        .collect()
+    }
+    None => Vec::new(),
+  };
   for i in 0..rows.saturating_sub(1) {
     for j in 0..cols.saturating_sub(1) {
-      let (Some(a), Some(b), Some(c), Some(d)) = (
+      let corners = [
         index_of[i][j],
         index_of[i + 1][j],
         index_of[i + 1][j + 1],
         index_of[i][j + 1],
-      ) else {
+      ];
+      if corners.iter().any(Option::is_none) {
+        if let Some((points, tris)) = &scattered
+          && hull.len() >= 3
+        {
+          let (xa, xb) = (
+            coord(i, rows, x_min, x_max),
+            coord(i + 1, rows, x_min, x_max),
+          );
+          let (ya, yb) = (
+            coord(j, cols, y_min, y_max),
+            coord(j + 1, cols, y_min, y_max),
+          );
+          let piece = clip_to_convex_polygon(
+            vec![[xa, ya], [xb, ya], [xb, yb], [xa, yb]],
+            &hull,
+          );
+          let zs: Vec<f64> = piece
+            .iter()
+            .filter_map(|&[x, y]| scattered_height(points, tris, x, y))
+            .collect();
+          if piece.len() >= 3
+            && zs.len() == piece.len()
+            && polygon_area(&piece) > 1e-12 * (xb - xa) * (yb - ya)
+          {
+            let first = point_exprs.len();
+            for (&[x, y], &z) in piece.iter().zip(&zs) {
+              point_exprs.push(Expr::List(
+                vec![
+                  Expr::Real(x),
+                  Expr::Real(y),
+                  Expr::Real(z.clamp(z_lo, z_hi)),
+                ]
+                .into(),
+              ));
+            }
+            let polygon = call1(
+              "Polygon",
+              Expr::List(
+                (first..point_exprs.len())
+                  .map(|k| Expr::Integer(k as i128 + 1))
+                  .collect::<Vec<_>>()
+                  .into(),
+              ),
+            );
+            let avg_z_norm = zs
+              .iter()
+              .map(|z| (z.clamp(z_lo, z_hi) - z_lo) / z_range)
+              .sum::<f64>()
+              / zs.len() as f64;
+            complex_content.push(colored_polygon(
+              color_at(avg_z_norm).and_then(|st| st.color),
+              polygon,
+            ));
+          }
+        }
+        continue;
+      }
+      let [Some(a), Some(b), Some(c), Some(d)] = corners else {
         continue;
       };
       let polygon = call1(
@@ -25343,23 +25563,10 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         / 4.0;
       // A `ColorFunction` colors each quad; otherwise the surface's
       // directives above do.
-      match color_at(avg_z_norm).and_then(|st| st.color) {
-        Some((cr, cg, cb)) => complex_content.push(Expr::List(
-          vec![
-            call(
-              "RGBColor",
-              vec![
-                Expr::Real(cr as f64 / 255.0),
-                Expr::Real(cg as f64 / 255.0),
-                Expr::Real(cb as f64 / 255.0),
-              ],
-            ),
-            polygon,
-          ]
-          .into(),
-        )),
-        None => complex_content.push(polygon),
-      }
+      complex_content.push(colored_polygon(
+        color_at(avg_z_norm).and_then(|st| st.color),
+        polygon,
+      ));
     }
   }
   // The level-line mesh: its points join the complex's vertex list.
@@ -27209,6 +27416,85 @@ const CONTOUR3D_Z_SCALE: f64 = 1.0;
 const CONTOUR3D_REFINE_DEPTH: usize = 2;
 const CONTOUR3D_REFINE_BUDGET: usize = 20_000;
 
+/// Under an explicit `MaxRecursion -> r`, a grid cell the level surface
+/// crosses is halved (up to `r` times) while the surface strays from the
+/// cell's flat (trilinear) estimate of it by more than this fraction of the
+/// cell's size: it bends too much across the cell for flat facets.
+const CONTOUR3D_BEND_TOLERANCE: f64 = 0.08;
+
+/// Whether the level surface through a cell bends too sharply across it
+/// for one cell's flat facets. The cell spans `xs`, `ys` and `zs` with
+/// corner values `cvals` (in [`march_cube`]'s corner order) that straddle
+/// `level`; `halves` are its eight halves as [`split_contour_cell`] samples
+/// them. Where the samples of the halves differ from the trilinear
+/// interpolation of the corners, the surface moves by about that
+/// difference over the field's gradient: it bends when that distance
+/// exceeds [`CONTOUR3D_BEND_TOLERANCE`] of the cell's largest side.
+fn contour_cell_bends(
+  xs: [f64; 2],
+  ys: [f64; 2],
+  zs: [f64; 2],
+  cvals: &[f64; 8],
+  level: f64,
+  halves: &[([f64; 2], [f64; 2], [f64; 2], [f64; 8])],
+) -> bool {
+  if cvals.iter().any(|v| !v.is_finite())
+    || cvals.iter().all(|&v| v > level)
+    || cvals.iter().all(|&v| v < level)
+  {
+    return false;
+  }
+  let size = [xs[1] - xs[0], ys[1] - ys[0], zs[1] - zs[0]];
+  // The mean change of the field along each axis's four cell edges.
+  let gradient = [
+    (cvals[1] - cvals[0] + cvals[2] - cvals[3] + cvals[5] - cvals[4]
+      + cvals[6]
+      - cvals[7])
+      / (4.0 * size[0]),
+    (cvals[3] - cvals[0] + cvals[2] - cvals[1] + cvals[7] - cvals[4]
+      + cvals[6]
+      - cvals[5])
+      / (4.0 * size[1]),
+    (cvals[4..].iter().sum::<f64>() - cvals[..4].iter().sum::<f64>())
+      / (4.0 * size[2]),
+  ];
+  let slope = v_len(gradient);
+  let side = size.iter().copied().fold(0.0, f64::max);
+  if !(slope > 0.0 && slope.is_finite() && side > 0.0) {
+    return false;
+  }
+  let trilinear = |p: [f64; 3]| {
+    let [u, v, w] = [0, 1, 2].map(|d| (p[d] - [xs, ys, zs][d][0]) / size[d]);
+    let bottom = (1.0 - u) * (1.0 - v) * cvals[0]
+      + u * (1.0 - v) * cvals[1]
+      + u * v * cvals[2]
+      + (1.0 - u) * v * cvals[3];
+    let top = (1.0 - u) * (1.0 - v) * cvals[4]
+      + u * (1.0 - v) * cvals[5]
+      + u * v * cvals[6]
+      + (1.0 - u) * v * cvals[7];
+    (1.0 - w) * bottom + w * top
+  };
+  let corner_offsets = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [1, 1, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    [1, 0, 1],
+    [1, 1, 1],
+    [0, 1, 1],
+  ];
+  halves.iter().any(|(hx, hy, hz, values)| {
+    corner_offsets.iter().zip(values).any(|(o, &value)| {
+      let p = [hx[o[0]], hy[o[1]], hz[o[2]]];
+      value.is_finite()
+        && (value - trilinear(p)).abs() / slope
+          > CONTOUR3D_BEND_TOLERANCE * side
+    })
+  })
+}
+
 /// A field's gradient (its change across half the box) below this fraction
 /// of the field's interquartile range over the box is too small for its
 /// direction to say which way the level surface faces.
@@ -28226,6 +28512,11 @@ fn contour3d_render(
   // `Mesh -> n` (or one count / list of values per axis): the surfaces are
   // cut by planes at those x, y and z values instead of the grid's.
   let mut mesh_levels: Option<Vec<MeshLevels>> = None;
+  // `MaxRecursion -> r`: a cell the surface crosses is halved up to `r`
+  // times where the surface bends across it (see `contour_cell_bends`),
+  // and the default mesh follows the halved cells' faces, so it is finer
+  // there, as in Wolfram's adaptive sampling.
+  let mut max_recursion: Option<usize> = None;
   // `MeshStyle -> s` or `{s1, s2, s3}` (cycled over the x, y and z mesh
   // lines); `MeshStyle -> None` hides the mesh.
   let mut mesh_styles: Vec<Expr> = Vec::new();
@@ -28295,6 +28586,11 @@ fn contour3d_render(
             && n >= 2
           {
             plot_points = Some(n as usize);
+          }
+        }
+        Expr::Identifier(name) if name == "MaxRecursion" => {
+          if let Ok(Expr::Integer(n)) = evaluate_expr_to_expr(replacement) {
+            max_recursion = Some(n.clamp(0, 6) as usize);
           }
         }
         Expr::Identifier(name) if name == "AxesLabel" => {
@@ -28436,6 +28732,9 @@ fn contour3d_render(
   // The part of a `RegionPlot3D` solid's boundary each of
   // `world_triangles` belongs to (see `surface_part`).
   let mut triangle_part: Vec<usize> = Vec::new();
+  // How often the cell each of `world_triangles` was traced in was halved
+  // under `MaxRecursion` (the default mesh is that much finer there).
+  let mut triangle_mesh_depth: Vec<usize> = Vec::new();
   let mut content: Vec<Expr> = Vec::new();
   // Under a `ColorFunction`: the position in `content` of each level's
   // item, with its triangles and their indices into `world_triangles`.
@@ -28565,15 +28864,57 @@ fn contour3d_render(
               // full depth before tracing (`forced`); after an empty first
               // pass, any cell near the level is split once it traces
               // nothing (below).
-              let mut stack = vec![(xs, ys, zs, cvals, 0_usize, false)];
-              while let Some((xs, ys, zs, cvals, depth_level, forced)) =
-                stack.pop()
+              let mut stack =
+                vec![(xs, ys, zs, cvals, 0_usize, false, 0_usize)];
+              while let Some((
+                xs,
+                ys,
+                zs,
+                cvals,
+                depth_level,
+                forced,
+                mesh_depth,
+              )) = stack.pop()
               {
+                // A cell the surface bends across is halved first (under
+                // `MaxRecursion`); thin sheets are looked for in the halves.
+                let crosses = cvals.iter().all(|v| v.is_finite())
+                  && cvals.iter().any(|&v| v <= level)
+                  && cvals.iter().any(|&v| v >= level);
+                let halves = match body {
+                  Some((body, vars))
+                    if crosses
+                      && !forced
+                      && max_recursion.is_some_and(|r| mesh_depth < r)
+                      && refinement_budget > 0 =>
+                  {
+                    split_contour_cell(body, vars, xs, ys, zs)
+                  }
+                  _ => Vec::new(),
+                };
+                if !halves.is_empty()
+                  && contour_cell_bends(xs, ys, zs, &cvals, level, &halves)
+                {
+                  refinement_budget -= 1;
+                  for (xs, ys, zs, cvals) in halves {
+                    stack.push((
+                      xs,
+                      ys,
+                      zs,
+                      cvals,
+                      depth_level,
+                      forced,
+                      mesh_depth + 1,
+                    ));
+                  }
+                  continue;
+                }
                 if let Some((body, vars)) = body
                   && depth_level < CONTOUR3D_REFINE_DEPTH
                   && refinement_budget > 0
                   && (forced
                     || (depth_level == 0
+                      && mesh_depth == 0
                       && !refine
                       && cell_may_hide_thin_sheet(&field, [i, j, k], level)))
                 {
@@ -28581,7 +28922,15 @@ fn contour3d_render(
                   for (xs, ys, zs, cvals) in
                     split_contour_cell(body, vars, xs, ys, zs)
                   {
-                    stack.push((xs, ys, zs, cvals, depth_level + 1, true));
+                    stack.push((
+                      xs,
+                      ys,
+                      zs,
+                      cvals,
+                      depth_level + 1,
+                      true,
+                      mesh_depth,
+                    ));
                   }
                   continue;
                 }
@@ -28675,6 +29024,7 @@ fn contour3d_render(
                       triangle_body.push(surf_idx);
                       triangle_level.push(level);
                       triangle_part.push(part);
+                      triangle_mesh_depth.push(mesh_depth);
 
                       // World-coordinate copy for `Show[]` to merge via GraphicsComplex.
                       let wn = surface_part_normal(part).unwrap_or_else(|| {
@@ -28723,7 +29073,15 @@ fn contour3d_render(
                     for (xs, ys, zs, cvals) in
                       split_contour_cell(body, vars, xs, ys, zs)
                     {
-                      stack.push((xs, ys, zs, cvals, depth_level + 1, false));
+                      stack.push((
+                        xs,
+                        ys,
+                        zs,
+                        cvals,
+                        depth_level + 1,
+                        false,
+                        mesh_depth,
+                      ));
                     }
                   }
                 }
@@ -29146,6 +29504,9 @@ fn contour3d_render(
       .collect();
     for (ti, (tri, _)) in world_triangles.iter().enumerate() {
       let t = tri.map(|p| [p.x, p.y, p.z]);
+      // A triangle traced in a cell `MaxRecursion` halved `d` times is cut
+      // by the planes of the grid halved as often (the faces of its cell).
+      let mesh_depth = triangle_mesh_depth.get(ti).copied().unwrap_or(0);
       for (k, levels) in levels.iter().enumerate() {
         let vals = values[k][ti];
         if levels.is_empty() || vals.iter().any(|v| !v.is_finite()) {
@@ -29154,6 +29515,21 @@ fn contour3d_render(
         let (tol, point_tol) = tols[k];
         let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let finer: Vec<f64>;
+        let levels: &[f64] = match mesh_fns[k] {
+          Contour3dMeshFn::Coord(axis)
+            if mesh_depth > 0 && mesh_levels.is_none() =>
+          {
+            let (start, step) =
+              [(x_min, x_step), (y_min, y_step), (z_min, z_step)][axis];
+            let step = step / (1_usize << mesh_depth) as f64;
+            let first = ((lo - tol - start) / step).ceil() as i64;
+            let last = ((hi + tol - start) / step).floor() as i64;
+            finer = (first..=last).map(|i| start + i as f64 * step).collect();
+            &finer
+          }
+          _ => levels,
+        };
         for &c in levels.iter().filter(|&&c| c >= lo - tol && c <= hi + tol) {
           // The corners on the level, and where edges cross it.
           let mut ends: Vec<[f64; 3]> = Vec::new();
@@ -29569,6 +29945,40 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     z_max - z_min
   };
 
+  // `Filling -> Axis | Bottom | Top | z`: the height the points' stems
+  // reach, the xy-plane, the lowest or highest point, or a given level.
+  let option = |opt_name: &str| {
+    args[1..].iter().find_map(|opt| match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == opt_name) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    })
+  };
+  let filling_base = match option("Filling") {
+    Some(spec) => match evaluate_expr_to_expr(&spec)? {
+      Expr::Identifier(ref v) if v == "Axis" => Some(0.0),
+      Expr::Identifier(ref v) if v == "Bottom" => Some(z_min),
+      Expr::Identifier(ref v) if v == "Top" => Some(z_max),
+      other => try_eval_to_f64(&other).filter(|z| z.is_finite()),
+    },
+    None => None,
+  };
+  let filling_style = match option("FillingStyle") {
+    Some(spec) => match evaluate_expr_to_expr(&spec)? {
+      Expr::Identifier(ref v) if v == "Automatic" => None,
+      other => Some(other),
+    },
+    None => None,
+  };
+
   let camera = Camera::default();
 
   // Dataset colors: WL 15's 3D point/curve palette.
@@ -29732,6 +30142,34 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::List(vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)].into())
         })
         .collect();
+      // `Filling`: a stem from each point down (or up) to the filling
+      // level, in the dataset's color at half opacity (or `FillingStyle`).
+      if let Some(base) = filling_base {
+        let mut stems = vec![call1("Opacity", Expr::Real(0.5))];
+        if let Some(style) = &filling_style {
+          push_plot_style(&mut stems, style);
+        } else {
+          stems.push(group[0].clone());
+          if let Some(style_items) = &plot_style_per_dataset
+            && !style_items.is_empty()
+          {
+            push_plot_style(&mut stems, &style_items[di % style_items.len()]);
+          }
+        }
+        let segments: Vec<Expr> = ds
+          .iter()
+          .map(|&(x, y, z)| {
+            let pt = |h: f64| {
+              Expr::List(
+                vec![Expr::Real(x), Expr::Real(y), Expr::Real(h)].into(),
+              )
+            };
+            Expr::List(vec![pt(z), pt(base)].into())
+          })
+          .collect();
+        stems.push(call1("Line", Expr::List(segments.into())));
+        content.push(Expr::List(stems.into()));
+      }
       group.push(call1("Point", Expr::List(point_exprs.into())));
       content.push(Expr::List(group.into()));
     }
@@ -29739,7 +30177,8 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut structure_args = vec![Expr::List(content.into())];
     structure_args.extend(args[1..].iter().filter(|opt| {
       !matches!(opt, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotStyle"))
+        if matches!(pattern.as_ref(), Expr::Identifier(n)
+          if matches!(n.as_str(), "PlotStyle" | "Filling" | "FillingStyle")))
     }).cloned());
     let names = |args: &[Expr], opt: &str| {
       args.iter().any(|o| {
@@ -29764,6 +30203,21 @@ pub fn list_point_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     call("Graphics3D", structure_args)
   };
+
+  // The stems are drawn by the ordinary `Graphics3D` renderer, whose
+  // automatic range takes in the filling level as well.
+  if filling_base.is_some() {
+    let mut result = evaluate_expr_to_expr(&structure)?;
+    if let Expr::Graphics {
+      structure: Some(structure),
+      ..
+    } = &mut result
+    {
+      let listed = crate::plot_option_list(structure.as_ref().clone());
+      **structure = listed;
+    }
+    return Ok(result);
+  }
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }

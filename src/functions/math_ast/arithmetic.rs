@@ -4317,6 +4317,53 @@ fn literal_vs_constant_coefficient_order(
   })
 }
 
+/// Whether a Plus term is a single power (times a numeric coefficient)
+/// whose innermost base is a string: `"c"^n`, `2/"c"`, `("c"^(-1))^n`.
+fn string_based_power(e: &Expr) -> bool {
+  let (_, factors) = wl_coeff_and_factors(e);
+  let [factor] = factors.as_slice() else {
+    return false;
+  };
+  let (mut base, exp) = wl_base_exp(factor);
+  if matches!(exp.as_ref(), Expr::Integer(1)) {
+    return false;
+  }
+  loop {
+    let (inner, inner_exp) = wl_base_exp(base);
+    if matches!(inner_exp.as_ref(), Expr::Integer(1)) {
+      break;
+    }
+    base = inner;
+  }
+  matches!(base, Expr::String(_))
+}
+
+/// The base of a Plus term that is a power of a power (`(a^-1)^n`, `2
+/// (a^2)^n`), i.e. the inner power, if the term is one.
+fn power_of_power_base(e: &Expr) -> Option<&Expr> {
+  let is_power =
+    |f: &Expr| !matches!(wl_base_exp(f).1.as_ref(), Expr::Integer(1));
+  let factor: &Expr = match e {
+    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        &args[1]
+      } else {
+        return None;
+      }
+    }
+    other => other,
+  };
+  let (base, _) = wl_base_exp(factor);
+  (is_power(factor) && is_power(base)).then_some(base)
+}
+
+fn contains_string(e: &Expr) -> bool {
+  matches!(e, Expr::String(_))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(contains_string)
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
@@ -4358,6 +4405,36 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (other, Expr::String(_)) if !numeric(other) => {
       return std::cmp::Ordering::Greater;
+    }
+    _ => {}
+  }
+  // A power of a string (`"c"^n`, `1/"c"`, `("c"^-1)^n`) orders by its base
+  // like any power does, and a string base comes before every symbol:
+  // `"c"^n + n`, `("c"^(-1))^n + n`, `"c"^2 + x^3`.
+  match (string_based_power(a), string_based_power(b)) {
+    (true, false) if !numeric(b) && !contains_string(b) => {
+      return std::cmp::Ordering::Less;
+    }
+    (false, true) if !numeric(a) && !contains_string(a) => {
+      return std::cmp::Ordering::Greater;
+    }
+    _ => {}
+  }
+  // A power of a power (`(a^-1)^n`, `(a^2)^n`) orders by its base, itself a
+  // power, against a term that is no such power: `(a^(-1))^n + b`,
+  // `(a^2)^n + n`, but `a + (b^(-1))^n`.
+  match (power_of_power_base(a), power_of_power_base(b)) {
+    (Some(base), None) if !numeric(b) => {
+      let ord = compare_plus_terms(base, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+    (None, Some(base)) if !numeric(a) => {
+      let ord = compare_plus_terms(a, base);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
     }
     _ => {}
   }

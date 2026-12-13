@@ -27335,6 +27335,50 @@ mod sparse_array_misplaced_rules {
     );
   }
 
+  /// `{pos1, pos2, ...} -> v` sets every listed position, so each position
+  /// is checked against the dimensions on its own. Regression: a list of
+  /// three matrix positions was read as one rank-3 position and rejected
+  /// with SparseArray::posd for a rank-2 array.
+  #[test]
+  fn position_lists_are_checked_per_position() {
+    for (code, expected) in [
+      (
+        "Normal[SparseArray[{{1, 1}, {1, 2}, {1, 3}} -> 1, {1, 5}]]",
+        "{{1, 1, 1, 0, 0}}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 1}, {2, 2}, {3, 3}} -> x, {3, 3}]]",
+        "{{x, 0, 0}, {0, x, 0}, {0, 0, x}}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 2}, {1, 3}, {1, 5}} -> {a, b, c}, {1, 5}]]",
+        "{{0, a, b, 0, c}}",
+      ),
+      (
+        "Normal[SparseArray[{{1}, {2}, {4}} -> 7, 5]]",
+        "{7, 7, 0, 7, 0}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 1}, {2, 1}, {2, 2}} -> 1, 2]]",
+        "{{1, 0}, {1, 1}}",
+      ),
+    ] {
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, expected, "{code}");
+      assert!(r.warnings.is_empty(), "{code}: {:?}", r.warnings);
+    }
+    // One listed position out of range still reports posd.
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[{{1, 1}, {1, 2}, {1, 7}} -> 1, {1, 5}]",
+    )
+    .unwrap();
+    assert_eq!(
+      r.result,
+      "SparseArray[{{1, 1}, {1, 2}, {1, 7}} -> 1, {1, 5}]"
+    );
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+  }
+
   #[test]
   fn matrix_functions_leave_it_unevaluated() {
     let r = woxi::interpret_with_stdout(

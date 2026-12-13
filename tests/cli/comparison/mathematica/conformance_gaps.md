@@ -7849,6 +7849,11 @@ expected pictures come from the reference pages' own examples.
 - `Histogram[<|"one" -> {…}, "two" -> {…}|>, n, PlotLabels -> Automatic]`
   draws no dataset labels (`PlotLegends -> Automatic` does draw the legend).
 - `ListPlot3D` of a height matrix numbers its x/y axes from 0, Wolfram from 1.
+- `ListPointPlot3D[…, Filling -> …]` draws each stem as one `Line` segment
+  in the dataset's color at `Opacity[0.5]` (the stem shade of
+  `DiscretePlot3D`); wolframscript's primitive nesting for the stems is
+  unverified, and the `{i -> j}` dataset-to-dataset filling forms are
+  ignored.
 - `Tabular` / `Dataset` column selection (`ListPlot[tab -> "col"]`,
   `NumberLinePlot[tab -> {"a", "b"}]`, `ListPolarPlot[tab -> {"θ", "r"}]`, …)
   is unsupported, since there is no `Tabular`.
@@ -12159,6 +12164,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   still a fixed gap in points. In such a row WL draws a `Graphics3D` with
   an infinite `ViewPoint` (`{0, -Infinity, 0}`) about as tall as the whole
   `ImageSize` and lets it spill over its cell; Woxi fits it to the cell.
+- `GraphicsRow[{Show[g3d, …, ImageSize -> {50, 50}], Plot[…, Frame ->
+  True]}, Spacings -> -10, ImageSize -> {600, Automatic}]` with a tall 3D
+  picture (read off a front end snapshot, no wolframscript at hand):
+  Wolfram draws the 3D picture about 0.65 times as tall as the plot's
+  frame, Woxi about twice as tall (both give it a narrow cell and the plot
+  the rest of the row); the rule sizing a 3D cell against a plot is not
+  decoded.
 - A per-position horizontal `Spacings -> {{s1, s2, …}, v}` of a
   `GraphicsRow` (position `i` the gap left of column `i`) resolves a
   negative gap as the same share of a 360-point cell as a single negative
@@ -13627,6 +13639,24 @@ in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
 relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
 from `ParametricPlot3D` here, or the first snapshot has another cause, was
 not checked.
+
+## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
+
+```wolfram
+ParametricPlot3D[{(3 + 2 Sin[v]) Cos[u], (3 + 2 Sin[v]) Sin[u], 2 Cos[v]},
+ {u, 0, 2 Pi}, {v, 0, 2 Pi}, PlotStyle -> Directive[Hue[0.675], Opacity[1]],
+ Lighting -> "Neutral"]
+```
+
+Under the default lights a `PlotStyle` color is matte (measured with
+wolframscript). A published Demonstration snapshot of a torus styled like the
+one above shows the green channel, which `Hue[0.675]` lacks, rising to 245 of
+255 toward the lights, and its pixels match `Specularity[White, 3]` (the
+default theme's highlight) to within a few levels. Woxi therefore keeps that
+highlight on a `PlotStyle` color when the plot has a `Lighting` option, and
+writes it into the surface's directives. Whether the option, the `Directive`,
+the `Opacity`, or `ParametricPlot3D` itself brings the highlight back was not
+checked, since no wolframscript was available.
 
 ## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
 
