@@ -33,6 +33,10 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Option<Expr>,
     Vec<Expr>,
   ) = if args.len() == 2 {
+    // The steps are checked before the initialization.
+    if !matches!(&args[1], Expr::List(_)) {
+      return invalid_steps(&args[1]);
+    }
     let Some((pos, theta)) = parse_initial_spec(&args[0]) else {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "AnglePath::init: Invalid angle path initialization ",
@@ -261,8 +265,12 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   `{x0, y0}`       — start point facing angle 0.
 /// Returns None for anything else (the caller emits `AnglePath::init`).
 fn parse_initial_spec(expr: &Expr) -> Option<(Expr, Expr)> {
+  // Anything but a list is the starting angle, from the origin.
   let Expr::List(items) = expr else {
-    return None;
+    return Some((
+      Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()),
+      expr.clone(),
+    ));
   };
   if items.len() != 2 {
     return None;

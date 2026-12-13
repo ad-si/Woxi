@@ -267,9 +267,9 @@ pub fn dispatch_string_functions(
       }
       if !is_valid_codepoint_arg(&args[0]) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[",
-          &args[0],
-          "].",
+          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in ",
+          &unevaluated("FromCharacterCode", args),
+          ".",
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }
@@ -399,6 +399,16 @@ pub fn dispatch_string_functions(
         crate::emit_message(&format!(
           "{name}::arg2: Positive integer expected in position 2."
         ));
+      }
+      if name == "LetterCounts"
+        && let Some(letters) = args.get(2)
+        && !matches!(letters, Expr::Rule { .. })
+        && !matches!(letters, Expr::List(items) if items.iter().all(
+          |i| matches!(i, Expr::String(s) if s.chars().count() == 1)))
+      {
+        crate::emit_message(
+          "LetterCounts::arg3: List of characters expected in position 3.",
+        );
       }
       return Some(Ok(Expr::FunctionCall {
         name: name.to_string(),

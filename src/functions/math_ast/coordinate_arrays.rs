@@ -348,6 +348,10 @@ pub fn coordinate_bounds_array_ast(
     _ => None,
   };
   let Some(ranges) = ranges else {
+    // (A symbol or a call may still become bounds.)
+    if matches!(&args[0], Expr::Identifier(_) | Expr::FunctionCall { .. }) {
+      return unevaluated();
+    }
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "CoordinateBoundsArray::bound: Invalid bounds specification ",
       &args[0],
