@@ -1742,6 +1742,22 @@ pub fn dispatch_plotting(
         crate::functions::list_plot::list_fit_plot_ast(args)
       }))
     }
+    // Data are a list (of data sets) or a distribution; a symbol, `Null`
+    // and `Disk[]` are neither.
+    "ProbabilityPlot"
+      if !args.is_empty()
+        && !matches!(&args[0], Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name.ends_with("Distribution")) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::ldata: "),
+        &args[0],
+        " is not a valid dataset, distribution or a valid list of datasets \
+         and distributions.",
+      ));
+      Some(Ok(unevaluated(name, args)))
+    }
     "QuantilePlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::quantile_plot::quantile_plot_ast(args)
     })),

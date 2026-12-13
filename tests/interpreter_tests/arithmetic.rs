@@ -3286,6 +3286,28 @@ mod exact_value_returns {
 mod infinity_arithmetic {
   use super::*;
 
+  /// Infinite terms order in a sum as the `DirectedInfinity[…]` calls they
+  /// are, and a negative direction prints inside the term.
+  #[test]
+  fn infinite_terms_in_sums() {
+    assert_eq!(
+      interpret(
+        "{x Infinity + y, y + Infinity f[x], f[x] + x Infinity, \
+       a + x Infinity + z^2 + g[1], x^2 Infinity + x, Infinity x + Sqrt[x], \
+       Infinity x + a b, x I Infinity + y}"
+      )
+      .unwrap(),
+      "{y + x*Infinity, y + Infinity*f[x], x*Infinity + f[x], \
+       a + z^2 + x*Infinity + g[1], x + x^2*Infinity, Sqrt[x] + x*Infinity, \
+       a*b + x*Infinity, y + x*DirectedInfinity[I]}"
+    );
+    assert_eq!(interpret("b + x*(-Infinity)").unwrap(), "b + x*-Infinity");
+    assert_eq!(
+      interpret("f[y] - x Infinity").unwrap(),
+      "x*-Infinity + f[y]"
+    );
+  }
+
   #[test]
   fn infinity_plus_finite() {
     assert_eq!(interpret("Infinity + 100").unwrap(), "Infinity");
@@ -10049,6 +10071,30 @@ mod cases {
     assert_case(
       "ToString[a - 2 b/3, TraditionalForm]",
       "DisplayForm[FormBox[RowBox[{a, -, FractionBox[RowBox[{2,  , b}], 3]}], TraditionalForm]]",
+    );
+  }
+
+  /// Numeric constants such as `π` and `√3` are not explicit numbers in
+  /// TraditionalForm's term order: they rank by their box among the other
+  /// terms of power 0, ahead of plain numbers, so a plot label of
+  /// `6 π/(8 π + 3 √3)` reads as Wolfram sets it.
+  #[test]
+  fn traditional_form_sum_orders_numeric_constants_before_numbers() {
+    assert_case(
+      "ToString[3 Sqrt[3] + 8 Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[6 Pi/(3 Sqrt[3] + 8 Pi), TraditionalForm]",
+      "DisplayForm[FormBox[FractionBox[RowBox[{6,  , π}], RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}]], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{π, +, 1}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Sqrt[2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{SqrtBox[2], +, 1}], TraditionalForm]]",
     );
   }
 

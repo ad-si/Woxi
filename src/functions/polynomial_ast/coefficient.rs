@@ -1308,6 +1308,16 @@ impl MonomialOrder {
 
 // ─── MonomialList ────────────────────────────────────────────────────
 
+/// Whether `spec` names a monomial order (`"Lexicographic"`, …).
+pub fn is_monomial_order(spec: &Expr) -> bool {
+  match spec {
+    Expr::String(s) | Expr::Identifier(s) | Expr::Constant(s) => {
+      MonomialOrder::parse(s).is_some()
+    }
+    _ => false,
+  }
+}
+
 /// MonomialList[poly, {x, y, ...}, order] — the monomials of poly, listed in
 /// the given monomial order (lexicographic by default).
 pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {

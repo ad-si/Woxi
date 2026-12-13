@@ -267,9 +267,9 @@ pub fn dispatch_string_functions(
       }
       if !is_valid_codepoint_arg(&args[0]) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[",
-          &args[0],
-          "].",
+          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in ",
+          &unevaluated("FromCharacterCode", args),
+          ".",
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }

@@ -104,7 +104,7 @@ pub fn dispatch_boolean_functions(
     "TautologyQ" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::boolean_ast::tautology_q_ast(args));
     }
-    "Return" => {
+    "Return" if args.len() <= 2 => {
       let val = if args.is_empty() {
         null_expr()
       } else {

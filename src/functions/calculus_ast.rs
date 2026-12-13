@@ -29120,7 +29120,7 @@ fn frenet_serret_system_for(
   head: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  if args.len() == 2
+  if (args.len() == 2 || args.len() == 3)
     && !matches!(&args[1], Expr::Identifier(s)
       if !matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"))
   {
@@ -29130,6 +29130,15 @@ fn frenet_serret_system_for(
       " is not a valid variable.",
     ));
     return Ok(unevaluated(head, args));
+  }
+  // In Cartesian coordinates the system is the plain one; other charts
+  // are not implemented.
+  if args.len() == 3 {
+    return if matches!(&args[2], Expr::String(c) if c == "Cartesian") {
+      frenet_serret_system_for(head, &args[..2])
+    } else {
+      Ok(unevaluated(head, args))
+    };
   }
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(

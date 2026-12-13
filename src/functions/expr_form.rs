@@ -209,6 +209,24 @@ pub fn evaluate_with_head_of(
   }
 }
 
+/// The arguments of the DirectedInfinity call that `Infinity`, `-Infinity`
+/// and `ComplexInfinity` stand for, whichever way Woxi spells them.
+pub fn infinity_children(expr: &Expr) -> Option<Vec<Expr>> {
+  match expr {
+    Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+      Some(vec![])
+    }
+    Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+      Some(vec![Expr::Integer(1)])
+    }
+    Expr::FunctionCall { name, .. } if name == "DirectedInfinity" => None,
+    _ if crate::functions::calculus_ast::is_negative_infinity(expr) => {
+      Some(vec![Expr::Integer(-1)])
+    }
+    _ => None,
+  }
+}
+
 pub fn decompose_expr(expr: &Expr) -> ExprForm {
   match expr {
     // --- Atoms ---

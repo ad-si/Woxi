@@ -2341,6 +2341,19 @@ pub fn dispatch_list_operations(
     // TakeList[list, seqs1, seqs2, ...] — split at level 1 by seqs1, then
     // split every group at level 2 by seqs2, ...: result[[i, j, …]] is the
     // block of the rows in chunk i restricted to the columns of chunk j, ….
+    // The specifications of each level are a list.
+    "TakeList"
+      if let Some(bad) = args.get(1..).and_then(|specs| {
+        specs.iter().find(|a| !matches!(a, Expr::List(_)))
+      }) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "TakeList::splist: ",
+        bad,
+        " is not a list of sequence specifications.",
+      ));
+      return Some(Ok(unevaluated("TakeList", args)));
+    }
     "TakeList" if args.len() > 2 => {
       let outer = match evaluate_function_call_ast(
         "TakeList",
@@ -2971,6 +2984,8 @@ pub fn dispatch_list_operations(
           {
             a.clone()
           }
+          // A complex number is an atom however it is spelled.
+          _ if crate::functions::predicate_ast::is_atomic_number(a) => a.clone(),
           Expr::Rule { .. }
           | Expr::RuleDelayed { .. }
           | Expr::BinaryOp { .. }
@@ -3005,6 +3020,16 @@ pub fn dispatch_list_operations(
         {
           crate::evaluator::evaluate_expr_to_expr(&r)
         }
+        // What comes back unchanged keeps the form it was written in.
+        Ok(Expr::FunctionCall { name: ref n, .. }) if n == name => {
+          Ok(unevaluated(name, args))
+        }
+        Ok(r) => Ok(
+          normal
+            .iter()
+            .position(|a| crate::evaluator::pattern_matching::expr_equal(a, &r))
+            .map_or(r, |i| args[i].clone()),
+        ),
         other => other,
       });
     }
@@ -6803,6 +6828,21 @@ pub fn dispatch_list_operations(
     // Indexed[expr, {i, j, ...}]  ≡ Part[expr, i, j, ...]
     // Otherwise the call stays unevaluated, with the index normalized
     // into a singleton list (matching wolframscript's canonical form).
+    // A number has no entries to index.
+    "Indexed"
+      if args.len() == 2
+        && crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          &args[0],
+        ) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Indexed::scal: ",
+        &args[0],
+        " is not a tensor.",
+      ));
+      return Some(Ok(unevaluated("Indexed", args)));
+    }
     "Indexed" if args.len() == 2 => {
       let unevaluated_with_list_index = || {
         let idx = match &args[1] {
@@ -7451,12 +7491,11 @@ pub fn dispatch_list_operations(
     // ArrayPad[array, {left, right}] — asymmetric padding
     // ArrayPad[array, {left, right}, val] — asymmetric padding with val
     // Negative padding trims elements
-    // An atom is no array to pad; it comes back as it is.
+    // What is no list is no array to pad; it comes back as it is.
     "ArrayPad"
       if args.len() >= 2
-        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(
-          &args[0],
-        ) =>
+        && !matches!(&args[0], Expr::List(_))
+        && !list_helpers_ast::is_sparse_array_object(&args[0]) =>
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "ArrayPad::arr: First argument ",
@@ -10650,7 +10689,8 @@ fn array_flatten_ast(arg: &Expr, call_args: &[Expr]) -> Expr {
     let mut parsed_blocks: Vec<Vec<Vec<Expr>>> = Vec::new();
     for (j, block) in row.iter().enumerate() {
       let matrix = match block {
-        Expr::List(rows) => {
+        // (A vector is no block: it fills its place as a scalar does.)
+        Expr::List(rows) if block_dims(block).is_some() => {
           let mut m: Vec<Vec<Expr>> = Vec::new();
           for r in rows {
             match r {

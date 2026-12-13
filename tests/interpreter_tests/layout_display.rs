@@ -3961,3 +3961,115 @@ mod pane_fitting_and_label_faces {
     }
   }
 }
+
+/// A grid of tile buttons, as in a sliding picture puzzle: frameless
+/// buttons whose labels are images or sized graphics, laid out with
+/// `Spacings -> {0, 0}` and `ItemSize -> All`.
+mod frameless_tile_button_grid {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `(x, y, width, height)` of each nested `<svg …>` placed in the
+  /// grid (the ones that carry an `x` attribute).
+  fn placed_boxes(svg: &str) -> Vec<(f64, f64, f64, f64)> {
+    let attr = |tag: &str, name: &str| -> Option<f64> {
+      let key = format!(" {name}=\"");
+      let start = tag.find(&key)? + key.len();
+      let rest = &tag[start..];
+      rest[..rest.find('"')?].parse().ok()
+    };
+    svg
+      .match_indices("<svg x=")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>')?];
+        Some((
+          attr(tag, "x")?,
+          attr(tag, "y")?,
+          attr(tag, "width")?,
+          attr(tag, "height")?,
+        ))
+      })
+      .collect()
+  }
+
+  const TILE: &str = "Button[Image[ConstantArray[{1, 0, 0}, {40, 40}]], \
+    Null, FrameMargins -> 0, Appearance -> \"Frameless\"]";
+
+  /// Regression: a picture row kept a 1 px pad above and below its tiles
+  /// even with `Spacings -> {0, 0}`, leaving white seams between the rows.
+  #[test]
+  fn zero_spacings_leave_no_seams_between_picture_rows() {
+    let svg = svg_of(&format!(
+      "Grid[{{{{{TILE}, {TILE}}}, {{{TILE}, {TILE}}}}}, \
+       Spacings -> {{0, 0}}, ItemSize -> All]"
+    ));
+    assert!(svg.starts_with("<svg width=\"80\" height=\"80\""), "{svg}");
+    let mut ys: Vec<f64> = placed_boxes(&svg).iter().map(|b| b.1).collect();
+    ys.dedup();
+    assert_eq!(ys, vec![0.0, 40.0], "{svg}");
+  }
+
+  /// Without `Spacings` a picture row keeps its usual padding.
+  #[test]
+  fn picture_rows_keep_their_padding_without_spacings() {
+    let svg = svg_of(&format!(
+      "Grid[{{{{{TILE}}}, {{{TILE}}}}}, ItemSize -> All]"
+    ));
+    let boxes = placed_boxes(&svg);
+    assert_eq!(boxes.len(), 2, "{svg}");
+    assert!(boxes[1].1 - boxes[0].1 > 40.0, "{svg}");
+  }
+
+  /// Regression: an empty `Appearance -> "Frameless"` button (the puzzle's
+  /// hole) was drawn as a default button plate.
+  #[test]
+  fn empty_frameless_button_draws_no_plate() {
+    for appearance in ["\"Frameless\"", "Frameless"] {
+      let svg = svg_of(&format!(
+        "Grid[{{{{{TILE}, Button[\"\", Null, Enabled -> False, \
+         Appearance -> {appearance}]}}}}, Spacings -> {{0, 0}}]"
+      ));
+      assert!(!svg.contains("rx=\"4\""), "{appearance}: {svg}");
+      assert!(!svg.contains("#FDFDFD"), "{appearance}: {svg}");
+    }
+    // A text label of a frameless button is still shown.
+    let svg = svg_of("Button[\"go\", Null, Appearance -> \"Frameless\"]");
+    assert!(svg.contains(">go</text>"), "{svg}");
+    assert!(!svg.contains("#FDFDFD"), "{svg}");
+  }
+
+  /// Regression: a picture label given its own `ImageSize` was shrunk to
+  /// the 18 px of an unsized inline picture.
+  #[test]
+  fn graphic_label_keeps_its_own_image_size() {
+    let sized = svg_of(
+      "Button[Graphics[Disk[], ImageSize -> 80], Null, \
+       Appearance -> \"Frameless\"]",
+    );
+    assert!(
+      sized.starts_with("<svg width=\"80\" height=\"80\""),
+      "{sized}"
+    );
+    let in_grid = svg_of(
+      "Grid[{{Button[Graphics[Disk[], ImageSize -> 60], Null], \
+       Button[Graphics[Disk[], ImageSize -> 60], Null]}}, \
+       Spacings -> {0, 0}]",
+    );
+    let boxes = placed_boxes(&in_grid);
+    assert_eq!(boxes.len(), 2, "{in_grid}");
+    assert!(
+      boxes.iter().all(|b| b.2 == 60.0 && b.3 == 60.0),
+      "{in_grid}"
+    );
+    // Without any `ImageSize` the picture stays inline at text height.
+    let inline = svg_of("Button[Graphics[Disk[]], Null]");
+    assert!(
+      inline.starts_with("<svg width=\"18\" height=\"18\""),
+      "{inline}"
+    );
+  }
+}
