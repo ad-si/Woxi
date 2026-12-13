@@ -27184,6 +27184,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         let mut opacity: Option<f64> = None;
         let mut font_family: Option<String> = None;
         let mut stacked_limits = BOX_STACKED_LIMITS.get();
+        let mut running_text = false;
         // Whether the box sets a weight of its own, bold or plain; otherwise
         // its text keeps the weight around it.
         let mut weight_set = false;
@@ -27219,6 +27220,12 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             }
             Expr::Identifier(i) if i == "Italic" => {
               italic = true;
+              continue;
+            }
+            // The "Text" style sets running text: its math one script
+            // level down (see [`BOX_INLINE_TEXT_MATH`]), letters upright.
+            Expr::String(s) if s == "Text" => {
+              running_text = true;
               continue;
             }
             // A named size (`Large`, `Small`, `Larger`, …), as
@@ -27303,7 +27310,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             layout_content()
           }
         };
-        let content = if disables_single_letter_italics(&args[1..]) {
+        let content = if running_text {
+          with_inline_text_math(|| with_box_upright_text(true, layout_weighted))
+        } else if disables_single_letter_italics(&args[1..]) {
           without_single_letter_italics(|| {
             with_box_upright_text(true, layout_weighted)
           })
@@ -33059,7 +33068,9 @@ fn plot_label_inline_frame_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// box layout in the graphic's sans-serif text face.
 fn inline_frame_layout(expr: &Expr) -> Option<(String, f64, f64)> {
   let boxes =
-    crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(expr);
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
+      &nested_text_as_style(expr),
+    );
   let boxes = crate::strip_number_precision_markers(&boxes);
   // The words are set in the graphic's own (sans-serif) text face.
   let layout =
@@ -33070,6 +33081,30 @@ fn inline_frame_layout(expr: &Expr) -> Option<(String, f64, f64)> {
   let svg = layout_to_svg(&layout, "currentColor");
   let (w, h) = svg_natural_size(&svg)?;
   Some((svg, w, h))
+}
+
+/// Every one-argument `Text[x]` inside a label (a line of a `Column`, an
+/// item of a `Row`) rewritten as `Style[x, "Text"]`, so that its boxes keep
+/// it running text: Wolfram sets the math of such a line one script level
+/// down, with fractions tight around their rule, the same as for a label
+/// that is a `Text[…]` as a whole.
+fn nested_text_as_style(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      call(
+        "Style",
+        vec![nested_text_as_style(&args[0]), Expr::String("Text".into())],
+      )
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(nested_text_as_style).collect(),
+    },
+    Expr::List(items) => {
+      Expr::List(items.iter().map(nested_text_as_style).collect())
+    }
+    other => other.clone(),
+  }
 }
 
 /// A `PlotLabel` that is itself a picture (`PlotLabel -> Graphics[…]`, or
@@ -33918,7 +33953,10 @@ pub(crate) fn plot_label_structured_svg(
   {
     return None;
   }
-  let svg = structured_label_svg_sized(&in_text_face(expr), TITLE_FONT)?;
+  let svg = structured_label_svg_sized(
+    &in_text_face(&nested_text_as_style(expr)),
+    TITLE_FONT,
+  )?;
   let (w, h) = svg_natural_size(&svg)?;
   (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }

@@ -22910,6 +22910,59 @@ mod plot3d {
       );
     }
 
+    /// The y coordinates of the fraction rules in an SVG.
+    fn fraction_rule_ys(svg: &str) -> Vec<String> {
+      svg
+        .split("<line x1=\"0\" y1=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_string())
+        .collect()
+    }
+
+    // A `Text[…]` line of a `Column` (or `Row`) label is running text just
+    // like a label that is a `Text[…]` as a whole: its fraction is set tight
+    // around the rule. Regression: the `Text` was dropped when the label was
+    // boxed, so every fraction of a two-line `Column` title of `Text` rows
+    // got the loose display spacing and the title grew too tall.
+    #[test]
+    fn text_lines_of_a_label_set_fractions_as_running_text() {
+      let row = r#"Text[Row[{Style[("a" <> "1")/"b", Large]}]]"#;
+      let whole = export_svg(&format!("Graphics[{{}}, PlotLabel -> {row}]"));
+      let expected = fraction_rule_ys(&whole);
+      assert_eq!(expected.len(), 1, "{whole}");
+      let single =
+        export_svg(&format!("Graphics[{{}}, PlotLabel -> Column[{{{row}}}]]"));
+      assert_eq!(fraction_rule_ys(&single), expected, "{single}");
+      let column = export_svg(&format!(
+        "Graphics[{{}}, PlotLabel -> Column[{{{row}, {row}}}]]"
+      ));
+      assert_eq!(
+        fraction_rule_ys(&column),
+        vec![expected[0].clone(), expected[0].clone()],
+        "{column}"
+      );
+      // Without `Text` the lines keep the looser spacing.
+      let plain = export_svg(
+        r#"Graphics[{}, PlotLabel -> Column[{Row[{Style[("a" <> "1")/"b",
+             Large]}], Row[{Style[("a" <> "1")/"b", Large]}]}]]"#,
+      );
+      assert_ne!(fraction_rule_ys(&plain)[0], expected[0], "{plain}");
+    }
+
+    // A `"Text"` style sets its content as running text too.
+    #[test]
+    fn text_style_sets_fractions_as_running_text() {
+      let text = export_svg(
+        r#"Graphics[{}, PlotLabel -> Text[Row[{Style[("a" <> "1")/"b",
+             Large]}]]]"#,
+      );
+      let styled = export_svg(
+        r#"Graphics[{}, PlotLabel -> Column[{Style[Row[{Style[("a" <> "1")/"b",
+             Large]}], "Text"], 1}]]"#,
+      );
+      assert_eq!(fraction_rule_ys(&styled), fraction_rule_ys(&text));
+    }
+
     // `Polygon`/`Arrow` accept a *list of* paths, one primitive each — the
     // shape that mapping a face-index table over a vertex list produces.
     // Regression: only the flat single-path form drew anything, so the
