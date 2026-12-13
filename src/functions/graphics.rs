@@ -45458,12 +45458,40 @@ fn grid_svg_styled_internal_reporting(
   // picture wider than that widens the column instead of being cut off.
   // A `Scaled` column is exactly its share of the pane, so the columns
   // fill it however wide their contents are.
+  // The pictures widen their columns only as far as the `Pane` the grid
+  // sits in leaves room: a row of pictures that would outgrow the pane
+  // shares out what room there is, in proportion to how much wider each
+  // picture is than its column, and the pictures keep their own size,
+  // centered, overhanging their columns (into their image padding).
+  let fixed_col_w = |j: usize| {
+    item_size_at(&item_size_w, j, num_cols)
+      .filter(|_| scaled_width_at(&item_size_w, j, num_cols).is_none())
+      .map(|w| w * item_em * font_size + col_pad(j) / 2.0)
+  };
+  let base_w: Vec<f64> = (0..num_cols)
+    .map(|j| {
+      scaled_width_at(&item_size_w, j, num_cols)
+        .or_else(|| fixed_col_w(j))
+        .unwrap_or(col_widths[j])
+    })
+    .collect();
+  let extra_w: Vec<f64> = (0..num_cols)
+    .map(|j| fixed_col_w(j).map_or(0.0, |w| (rigid_widths[j] - w).max(0.0)))
+    .collect();
+  let wanted_extra: f64 = extra_w.iter().sum();
+  let room = scaled_basis.map_or(f64::INFINITY, |pane_w| {
+    (pane_w - base_w.iter().sum::<f64>()).max(0.0)
+  });
+  let share = if wanted_extra > room {
+    room / wanted_extra
+  } else {
+    1.0
+  };
   for (j, width) in col_widths.iter_mut().enumerate() {
-    if let Some(w) = scaled_width_at(&item_size_w, j, num_cols) {
-      *width = w;
-    } else if let Some(w) = item_size_at(&item_size_w, j, num_cols) {
-      *width =
-        (w * item_em * font_size + col_pad(j) / 2.0).max(rigid_widths[j]);
+    if scaled_width_at(&item_size_w, j, num_cols).is_some()
+      || fixed_col_w(j).is_some()
+    {
+      *width = base_w[j] + extra_w[j] * share;
     }
   }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the

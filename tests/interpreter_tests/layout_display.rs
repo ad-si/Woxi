@@ -1352,6 +1352,43 @@ mod layout_display {
     }
   }
 
+  /// Regression: a row of pictures with their own width in narrow fixed
+  /// `ItemSize` columns widened every column to its picture even inside a
+  /// `Pane` too narrow for that, so the pane cut the last pictures off.
+  /// The columns grow only as far as the pane leaves room; the pictures
+  /// keep their size, overhanging their columns into their padding.
+  #[test]
+  fn grid_item_size_pictures_share_the_room_of_their_pane() {
+    let svg = svg_of(
+      "Pane[Grid[{Table[Graphics[Disk[], ImageSize -> 55, \
+       ImagePadding -> 5], 8]}, ItemSize -> {3, 1}], {400, 65}]",
+    );
+    let num = |tag: &str, name: &str| -> f64 {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+    };
+    let pictures: Vec<(f64, f64)> = svg
+      .match_indices("<svg x=")
+      .map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        (num(tag, "x"), num(tag, "width"))
+      })
+      .collect();
+    assert_eq!(pictures.len(), 8, "{svg}");
+    for &(_, w) in &pictures {
+      assert!((w - 55.0).abs() < 0.5, "{pictures:?}");
+    }
+    // Every picture's drawing (inside its 5-point padding) lies within
+    // the pane.
+    for &(x, w) in &pictures {
+      assert!(x + 5.0 >= -0.5 && x + w - 5.0 <= 400.5, "{pictures:?}");
+    }
+    // Neighbors overlap at most by their padding.
+    for pair in pictures.windows(2) {
+      assert!(pair[1].0 - pair[0].0 >= 44.5, "{pictures:?}");
+    }
+  }
+
   /// Regression: a nested `Grid` (a side panel of captions and small
   /// pictures) wider than its fixed `ItemSize` column was scaled down,
   /// shrinking its text. The front end never scales typeset layouts: the
