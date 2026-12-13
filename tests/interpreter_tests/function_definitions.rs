@@ -1050,9 +1050,16 @@ mod compile {
       .unwrap(),
       "{}"
     );
+    // The last digit of `Cot[1.]` is the platform libm's (see
+    // "Cross-platform libm differences" in conformance_gaps.md), so the
+    // compiled value is compared with the uncompiled one.
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      "0.6420926159343308"
+      interpret("Cot[1.]").unwrap()
+    );
+    assert_eq!(
+      interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
+      "642093"
     );
   }
 
