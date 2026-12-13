@@ -52382,6 +52382,43 @@ mod graphics_grid {
     }
   }
 
+  /// The `"GenericButton"` stylesheet style (the face of button labels)
+  /// sets text at 12 points in a proportional face; explicit sizes and
+  /// weights written next to it still apply.
+  #[test]
+  fn generic_button_named_style_sets_sans_text() {
+    let tags_of = |code: &str| -> Vec<String> {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      svg
+        .match_indices("<text")
+        .map(|(i, _)| svg[i..i + svg[i..].find('>').unwrap()].to_string())
+        .collect()
+    };
+    for code in [
+      "Style[\"steps\", \"GenericButton\"]",
+      "Grid[{{Style[\"steps\", \"GenericButton\"]}}]",
+    ] {
+      let tags = tags_of(code);
+      assert!(!tags.is_empty(), "{code}: no text");
+      for tag in tags {
+        assert!(tag.contains("font-size=\"12\""), "{code}: {tag}");
+        assert!(!tag.contains("monospace"), "{code}: {tag}");
+      }
+    }
+    for code in [
+      "Style[\"steps\", \"GenericButton\", Bold, 20]",
+      "Labeled[Graphics[Disk[], ImageSize -> 100], \
+       Style[\"steps\", \"GenericButton\", Bold, 20], Top]",
+    ] {
+      let tags = tags_of(code);
+      let tag = tags.iter().find(|t| !t.is_empty()).expect("a text element");
+      assert!(tag.contains("font-size=\"20\""), "{code}: {tag}");
+      assert!(tag.contains("font-weight=\"bold\""), "{code}: {tag}");
+      assert!(!tag.contains("monospace"), "{code}: {tag}");
+    }
+  }
+
   #[test]
   fn grid_style_bold_and_size() {
     clear_state();
