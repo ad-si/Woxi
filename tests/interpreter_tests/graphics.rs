@@ -13504,6 +13504,154 @@ mod plot3d {
     }
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (an electron-transfer
+  /// rate surface): a `Plot3D` with `ImageSize -> {w, h}`, a pinned z
+  /// range, long `AxesLabel`s and `ViewPoint -> {-1, 2, 0.6}` inside a
+  /// `Manipulate`. The examples below are self-authored and only share the
+  /// constructs.
+  mod sphere_framed_axes {
+    use super::*;
+
+    fn ridge(extra: &str) -> String {
+      format!(
+        "Plot3D[Exp[-(x + 0.5 + y)^2/(0.1 (0.3 + y))], {{x, -2.5, 0.1}}, \
+         {{y, 0, 0.75}}, PlotRange -> {{0, 1}}, PlotPoints -> 8, \
+         MaxRecursion -> 0, Mesh -> False, ImageSize -> {{300, 300}}, \
+         AxesLabel -> {{\"free energy (eV)\", \"lambda (eV)\", \
+         \"rate per second\"}}{extra}]"
+      )
+    }
+
+    /// The `(x, anchor, font size, characters)` of every `<text>`.
+    fn texts(svg: &str) -> Vec<(f64, String, f64, usize)> {
+      let mut out = Vec::new();
+      for chunk in svg.split("<text ").skip(1) {
+        let attr = |name: &str| {
+          let key = format!(" {name}=\"");
+          let start = format!(" {chunk}").find(&key)? + key.len() - 1;
+          let end = chunk[start..].find('"')? + start;
+          Some(chunk[start..end].to_string())
+        };
+        let x: f64 = attr("x").unwrap().parse().unwrap();
+        let size: f64 = attr("font-size").unwrap().parse().unwrap();
+        let anchor = attr("text-anchor").unwrap_or_default();
+        let body = &chunk[chunk.find('>').unwrap() + 1..];
+        let body = &body[..body.find("</text>").unwrap()];
+        let mut chars = 0;
+        let mut in_tag = false;
+        for c in body.chars() {
+          match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => chars += 1,
+            _ => {}
+          }
+        }
+        out.push((x, anchor, size, chars));
+      }
+      out
+    }
+
+    /// The axes of a sphere-framed picture sit on the same box edges from
+    /// every view — x along the bottom edge at y low, y along the top edge
+    /// at x low, z up the vertical edge at x low, y low — whether the
+    /// framing comes from `SphericalRegion -> True` or from a `Manipulate`
+    /// frame's default for a fixed-size picture.
+    #[test]
+    fn edges_do_not_follow_the_view() {
+      clear_state();
+      let fixed = ", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}";
+      for view in [
+        "",
+        ", ViewPoint -> {-1, 2, 0.6}",
+        ", ViewPoint -> {2.4, 1.3, 2}",
+      ] {
+        let explicit = format!("{view}, SphericalRegion -> True");
+        assert_eq!(
+          export_svg(&ridge(&explicit)),
+          export_svg(&ridge(&format!("{explicit}{fixed}"))),
+          "SphericalRegion -> True{view}"
+        );
+        let framed = woxi::with_manipulate_frame(|| export_svg(&ridge(view)));
+        let pinned = woxi::with_manipulate_frame(|| {
+          export_svg(&ridge(&format!("{view}{fixed}")))
+        });
+        assert_eq!(framed, pinned, "Manipulate frame{view}");
+      }
+      // Outside a frame the axes still take the exposed edges nearest the
+      // viewer.
+      let view = ", ViewPoint -> {-1, 2, 0.6}";
+      assert_ne!(
+        export_svg(&ridge(view)),
+        export_svg(&ridge(&format!("{view}{fixed}")))
+      );
+    }
+
+    /// An axis given its own `AxesEdge` keeps it in a sphere-framed
+    /// picture; only the `Automatic` ones take the fixed edges.
+    #[test]
+    fn explicit_axes_edge_wins() {
+      clear_state();
+      let base = ", SphericalRegion -> True";
+      assert_eq!(
+        export_svg(&ridge(&format!(
+          "{base}, AxesEdge -> {{Automatic, {{1, -1}}, Automatic}}"
+        ))),
+        export_svg(&ridge(&format!(
+          "{base}, AxesEdge -> {{{{-1, -1}}, {{1, -1}}, {{-1, -1}}}}"
+        )))
+      );
+    }
+
+    /// The sphere shrinks to leave room for the axes' labels, so none of
+    /// them is cut off at the picture's edge (the sphere used to keep the
+    /// size of the whole picture while the fit's room for the labels only
+    /// moved its center, pushing the labels out on the other side).
+    #[test]
+    fn labels_stay_inside_the_picture() {
+      clear_state();
+      for view in ["", ", ViewPoint -> {-1, 2, 0.6}"] {
+        let svg = woxi::with_manipulate_frame(|| export_svg(&ridge(view)));
+        let found = texts(&svg);
+        assert!(found.len() >= 6, "{svg}");
+        for (x, anchor, size, chars) in found {
+          // A lenient half an em per character.
+          let w = chars as f64 * size * 0.5;
+          let (left, right) = match anchor.as_str() {
+            "end" => (x - w, x),
+            "start" => (x, x + w),
+            _ => (x - w / 2.0, x + w / 2.0),
+          };
+          assert!(
+            left >= 0.0 && right <= 300.0,
+            "label of {chars} characters at x = {x} ({anchor}) leaves \
+             the 300 px picture{view}"
+          );
+        }
+      }
+    }
+
+    /// An axis on a back edge of the box (both faces next to it turned
+    /// away from the viewer) is drawn beneath the surface, which hides it
+    /// where it covers it; the other axes go on top.
+    #[test]
+    fn back_edge_axis_is_drawn_beneath_the_surface() {
+      clear_state();
+      let first = |svg: &str, tag: &str| svg.find(tag).unwrap();
+      let behind = export_svg(&ridge(
+        ", ViewPoint -> {-1, 2, 0.6}, SphericalRegion -> True",
+      ));
+      assert!(first(&behind, "<text") < first(&behind, "<polygon"));
+      assert!(
+        behind.rfind("<text").unwrap() > behind.rfind("<polygon").unwrap()
+      );
+      // From the default view every axis edge is in front.
+      let front = export_svg(&ridge(", SphericalRegion -> True"));
+      assert!(first(&front, "<text") > front.rfind("<polygon").unwrap());
+    }
+  }
+
   mod errors {
     use super::*;
 

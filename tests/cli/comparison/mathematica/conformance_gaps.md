@@ -7579,6 +7579,20 @@ bottom front edge, the x axis on the upper-left one and the z axis on the
 left silhouette edge. The edges may thus not follow the view the way Woxi
 assumes, but one more viewpoint doesn't settle the rule either.
 
+A fourth Demonstration's snapshots, of a `Plot3D` in a `Manipulate` with a
+pinned z range, `ImageSize -> {420, 420}` and `ViewPoint -> {-1, 2, 0.6}`,
+use those same edges again: the x axis on the bottom edge at y low (hidden
+behind the surface), the y axis on the top edge at x low (an inner edge from
+there) and the z axis on the vertical edge at x low, y low. All four sets of
+snapshots that disagree with the nearest-exposed-edge rule are of
+sphere-framed pictures (an explicit `SphericalRegion -> True`, or the
+`Manipulate` frame's default for a fixed `{w, h}` picture), so Woxi now gives
+sphere-framed pictures these fixed edges and keeps the view-dependent rule
+for the others. The same snapshots set the y axis's label on the far side of
+the axis from its tick labels, near the axis's top end, where Woxi puts it
+past the tick labels on their side, and draw the box about 10 % smaller than
+Woxi does (its width is 330 px against Woxi's 370 px).
+
 ### Direction of 3D tick marks
 
 Wolfram draws a 3D tick mark in the scene along one of the two other
