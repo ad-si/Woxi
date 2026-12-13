@@ -11007,13 +11007,29 @@ fn nearest_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // dimensionally as a single vector (the common scalar-list case).
   // A target list nested deeper threads level by level (`f[{{x}}]` is
   // `{{f[x]}}`).
+  // Whether the target is a single point is decided by its shape, not by
+  // measuring it: a metric may well accept a whole list of query points
+  // (`ManhattanDistance[{0, 0}, {{0, 0}, {3, 2}}]` is the matrix norm of the
+  // difference) or complain about it (`ChessboardDistance::bldim`).
+  fn same_shape(a: &Expr, b: &Expr) -> bool {
+    match (a, b) {
+      (Expr::List(x), Expr::List(y)) => {
+        x.len() == y.len()
+          && x.iter().zip(y.iter()).all(|(p, q)| same_shape(p, q))
+      }
+      (Expr::List(_), _) | (_, Expr::List(_)) => false,
+      _ => true,
+    }
+  }
   fn threads_over(item: &Expr, target: &Expr) -> bool {
     match target {
       Expr::List(ts) => {
         !ts.is_empty()
-          && nearest_distance(item, target).is_none()
+          && !same_shape(item, target)
           && ts.iter().all(|t| {
-            nearest_distance(item, t).is_some() || threads_over(item, t)
+            (same_shape(item, t)
+              && crate::quietly(|| nearest_distance(item, t)).is_some())
+              || threads_over(item, t)
           })
       }
       _ => false,
