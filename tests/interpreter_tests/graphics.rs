@@ -31045,6 +31045,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(four, slots);
     }
 
+    /// Regression: the constant-color runs of a `ColorFunction` parametric
+    /// curve only met end to end, so their butt-capped strokes left a notch
+    /// at every join where the curve bends (a jagged, "hairy" outline on a
+    /// thick, tightly sampled curve). Like `Plot`'s, each run now reaches
+    /// one step into the next one, which is drawn over it.
+    #[test]
+    fn parametric_curve_color_runs_overlap_at_their_joins() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 3}, \
+         ColorFunction -> (Hue[#3] &), Axes -> False]",
+      );
+      let runs: Vec<Vec<&str>> = svg
+        .split("<polyline")
+        .skip(1)
+        .filter_map(|el| {
+          let pts = el.split("points=\"").nth(1)?.split('"').next()?;
+          Some(pts.split_whitespace().collect())
+        })
+        .collect();
+      assert!(runs.len() > 10, "{svg}");
+      for pair in runs.windows(2) {
+        assert!(pair[0].len() >= 3, "{:?}", pair[0]);
+        // The run ends where the next one's first step does.
+        assert_eq!(pair[0].last(), pair[1].get(1), "{pair:?}");
+      }
+    }
+
     /// Regression: `ColorFunctionScaling` rescaled a parametric curve's `x`
     /// over the explicit `PlotRange`, so a curve filling only part of a wide
     /// plot never reached either end of the gradient. Like `Plot`, the
@@ -42480,6 +42507,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn styled_column_plot_label_stacks_its_fraction() {
+      // Regression: a `Style[Column[…], size]` title whose line holds a
+      // fraction (here in an exponent) was set as flat text spans, as
+      // `10^(a-b/(x+c))`, instead of stacking the fraction like the
+      // unstyled `Column` title does.
+      for label in [
+        "Column[{\"k\", Row[{\"p = \", 10^(a - b/(x + c))}]}]",
+        "Style[Column[{\"k\", Row[{\"p = \", 10^(a - b/(x + c))}]}], 17]",
+        "Style[Style[Column[{\"k\", 10^(a - b/(x + c))}], 17], Bold]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[Point[{{0, 0}}], PlotLabel -> {label}]"
+        ));
+        assert!(svg.contains("<line"), "{label}: {svg}");
+        assert!(!svg.contains("b/("), "{label}: {svg}");
+      }
+      // The styling carries into the picture.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], \
+         PlotLabel -> Style[Column[{\"k\", a - b/c}], 17]]",
+      );
+      assert!(svg.contains("font-size=\"17"), "{svg}");
+    }
+
+    #[test]
+    fn typeset_label_sets_a_sum_sign_string_as_text() {
+      // Regression: a `"∑"` string in a typeset title (one with a fraction)
+      // was drawn as a display-size summation operator; a string is literal
+      // text, set at the size of the text around it.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> \
+         Row[{\"\\[Sum]\", \"k = \", a/b}]]",
+      );
+      assert!(svg.contains("<line"), "{svg}");
+      assert!(svg.contains(">\u{2211}</text>"), "{svg}");
+      assert!(!svg.contains("font-family=\"serif\""), "{svg}");
+      // A sum keeps its display-size operator.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> Sum[a[i], {i, 1, n}]/b]",
+      );
+      assert!(svg.contains("font-family=\"serif\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_plot_label_keeps_runs_of_spaces() {
       // Regression: SVG collapses whitespace unless told otherwise, which
       // squashed labels that are spaced out with padding.
@@ -46081,6 +46152,37 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )),
         centers(&pane("Graphics[{PointSize[0.05], Point[{0, 0}]}]")),
       );
+    }
+
+    // An `Appearance` picture with `ImageSize -> n` is `n` pixels across
+    // however the pane's `PlotRange` is spelled: a lone `r` means `{-r, r}`
+    // on both axes, the same as writing both pairs out. Regression: the lone
+    // form was not read, so the marker was drawn several times too small.
+    #[test]
+    fn locator_pane_sized_appearance_follows_a_scalar_plot_range() {
+      let marker_radius = |range: &str| -> f64 {
+        let svg = woxi::interpret_with_stdout(&format!(
+          "LocatorPane[Dynamic[{{{{0.5, 0.5}}}}], \
+           Graphics[{{Circle[]}}, PlotRange -> {range}], \
+           Appearance -> Graphics[{{Blue, Disk[]}}, ImageSize -> 10]]"
+        ))
+        .unwrap()
+        .graphics
+        .expect("a picture");
+        let blue = svg
+          .split('<')
+          .find(|e| e.contains("fill=\"rgb(0,0,255)\""))
+          .unwrap_or_else(|| panic!("a blue marker: {svg}"));
+        let start = blue.find("rx=\"").or_else(|| blue.find("r=\"")).unwrap();
+        let value = &blue[start..];
+        let value = &value[value.find('"').unwrap() + 1..];
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      let scalar = marker_radius("2.1");
+      let pairs = marker_radius("{{-2.1, 2.1}, {-2.1, 2.1}}");
+      assert!((scalar - pairs).abs() < 0.01, "{scalar} vs {pairs}");
+      // About half of the 10 pixels the appearance asks for.
+      assert!(scalar > 4.0 && scalar < 6.0, "radius {scalar}");
     }
 
     // A visual host shows the picture an interactive pane wraps even when
@@ -57883,6 +57985,35 @@ mod log_linear_plot {
 
 mod contour_plot_3d {
   use super::*;
+
+  // `MaxRecursion -> r` halves the cells a curved surface bends across up
+  // to `r` times, and the default mesh follows the halved cells' faces,
+  // so a sphere's x mesh planes get twice as dense per level. A flat
+  // surface needs no halving and keeps the initial grid's planes.
+  #[test]
+  fn max_recursion_refines_curved_surfaces_and_their_mesh() {
+    clear_state();
+    let x_planes = |surface: &str, opts: &str| {
+      interpret(&format!(
+        "g = ContourPlot3D[{surface}, {{x, -2, 2}}, {{y, -2, 2}}, \
+         {{z, -2, 2}}, PlotPoints -> 5{opts}]; \
+         Union[Flatten[First[Cases[g, Line[_], Infinity]][[1, All, All, 1]]]]"
+      ))
+      .unwrap()
+    };
+    let sphere = "x^2 + y^2 + z^2 == 1";
+    assert_eq!(x_planes(sphere, ""), "{0.}");
+    assert_eq!(x_planes(sphere, ", MaxRecursion -> 0"), "{0.}");
+    assert_eq!(x_planes(sphere, ", MaxRecursion -> 1"), "{-0.5, 0., 0.5}");
+    assert_eq!(
+      x_planes(sphere, ", MaxRecursion -> 2"),
+      "{-0.75, -0.5, -0.25, 0., 0.25, 0.5, 0.75}"
+    );
+    assert_eq!(
+      x_planes("x + y + z == 1", ", MaxRecursion -> 2"),
+      "{-2., -1., 0., 1., 2.}"
+    );
+  }
 
   // An equation no point of the box satisfies still gives a picture: the
   // empty box with its axes and labels, as Wolfram draws it. It used to be
@@ -74728,6 +74859,32 @@ mod graphics3d_cylinder_scene_ring_cap {
       "the visible piece needs several rings: {n} polygons"
     );
     assert!(n <= 2 * (200 * 48 * 2 + 2 * 48), "{n} polygons");
+  }
+
+  /// Regression: a `Cylinder` exactly as wide as an explicit `PlotRange`
+  /// (radius 1.4 in a range of ±1.4) was cut along the four sides of the
+  /// box it touches, because its facets lie on the circumscribed polygon
+  /// and so reach just past its round surface. The slivers left along the
+  /// cuts showed as light seams through a translucent drum. It is drawn
+  /// uncut, as in a slightly wider range.
+  #[test]
+  fn cylinder_touching_the_plot_range_is_not_cut() {
+    let drum = |r: &str| {
+      polygons(&format!(
+        "Graphics3D[{{Opacity[0.2], \
+         Cylinder[{{{{0, 0, 0.7}}, {{0, 0, -2.1}}}}, 1.4]}}, \
+         PlotRange -> {{{{-{r}, {r}}}, {{-{r}, {r}}}, {{-2.4, 1}}}}]"
+      ))
+    };
+    assert_eq!(drum("1.4"), drum("1.5"));
+    // Cut in one direction only, it is still cut there and kept in the
+    // other.
+    let cut = polygons(
+      "Graphics3D[Cylinder[{{0, 0, 0.7}, {0, 0, -2.1}}, 1.4], \
+       PlotRange -> {{-1, 1.4}, {-1.4, 1.4}, {-2.4, 1}}]",
+    );
+    assert_ne!(cut, drum("1.5"));
+    assert!(cut > 48, "the cut drum is missing: {cut} polygons");
   }
 
   /// A crowd of thin rods standing on the floor of an explicit `PlotRange`
