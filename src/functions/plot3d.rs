@@ -852,7 +852,14 @@ fn lift_onto_outline_runs(
 /// end draws `Line` primitives with such a depth offset toward the
 /// viewer, so a curve running along a surface, or dipping just under it
 /// (a profile curve through the stack of disks approximating its solid
-/// of revolution), stays drawn on top of it.
+/// of revolution), stays drawn on top of it. The offset belongs to the
+/// front end's opaque pass: the second entry says whether the line is
+/// opaque. Against a translucent face, or for a translucent line, the
+/// line only has to lie `TRANSLUCENT_LIFT` of the face's narrow side off
+/// its plane to count as in front of it. A line running along a
+/// translucent curved surface then stays on it, while one clearly inside
+/// a glassy solid shows dimmed through its front, and a translucent line
+/// just behind a small opaque ball stays hidden.
 fn line_draw_slots(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -860,7 +867,7 @@ fn line_draw_slots(
   dots: &[Option<f64>],
   camera: &Camera,
   end_zones: Option<&[[f64; 2]]>,
-  lifts: Option<&[f64]>,
+  lifts: Option<&[(f64, bool)]>,
 ) -> Vec<usize> {
   line_draw_bounds(verts, tris, segs, dots, camera, None, end_zones, lifts, 0.0)
     .into_iter()
@@ -1036,6 +1043,13 @@ const OUTLINE_HALO_PX: f64 = 0.75;
 /// disks, and hidden where it lies deeper.
 const LINE_DEPTH_OFFSET: f64 = 1.5e-2;
 
+/// The most a line is lifted (see `line_draw_slots`) over a translucent
+/// face, or a translucent line over any face, as a fraction of the face's
+/// shortest edge: enough for a curve on a finely faceted translucent
+/// surface to clear the facets it runs across (which cut under the true
+/// surface by a small fraction of their size), but no more.
+const TRANSLUCENT_LIFT: f64 = 0.05;
+
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
 /// front of it. That first face is only looked for when `owners` gives
@@ -1049,7 +1063,7 @@ fn line_draw_bounds(
   camera: &Camera,
   owners: Option<&[usize]>,
   end_zones: Option<&[[f64; 2]]>,
-  lifts: Option<&[f64]>,
+  lifts: Option<&[(f64, bool)]>,
   halo: f64,
 ) -> Vec<(usize, usize)> {
   if tris.is_empty() || verts.len() != tris.len() {
@@ -1142,7 +1156,7 @@ fn line_draw_bounds(
       let mut center_front = usize::MAX;
       const SAMPLES: [f64; 5] = [0.02, 0.25, 0.5, 0.75, 0.98];
       let [zone_lo, zone_hi] = end_zones.map_or([0.0, 1.0], |z| z[n]);
-      let lift = lifts.map_or(0.0, |l| l[n]);
+      let (lift, opaque_line) = lifts.map_or((0.0, true), |l| l[n]);
       let mut samples: Vec<(Point3D, bool, bool)> = SAMPLES
         .into_iter()
         .enumerate()
@@ -1219,7 +1233,26 @@ fn line_draw_bounds(
           // by more than its lift along the line of sight (the distance
           // `d` off the face's (unit-normal) plane, divided by the cosine
           // between that normal and the line of sight).
-          let in_front = d < -in_front_tolerance(size, scene_extent)
+          // The full offset applies only between an opaque line and an
+          // opaque face (see `line_draw_slots`). Otherwise the line only
+          // has to clear the face by a sliver of its narrow side off its
+          // plane, however obliquely it is seen.
+          let (lift, clearance) = if opaque_line && tris[k].opacity >= 1.0 {
+            (lift, 0.0)
+          } else {
+            // The shortest edge: a long thin facet (one side of a
+            // cylinder) curves away only across its narrow side.
+            let narrow = (0..3)
+              .map(|e| {
+                let (a, b) = (v[e], v[(e + 1) % 3]);
+                v_len([a.x - b.x, a.y - b.y, a.z - b.z])
+              })
+              .filter(|l| *l > 1e-9 * size)
+              .fold(size, f64::min);
+            (0.0, lift.min(TRANSLUCENT_LIFT * narrow))
+          };
+          let in_front = d
+            < -in_front_tolerance(size, scene_extent).max(clearance)
             && (lift <= 0.0 || d * v_len(view) < -lift * v_dot(n, view).abs());
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
@@ -22967,7 +23000,12 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .collect::<Vec<_>>(),
       &camera,
       Some(&sorted_edges.iter().map(|e| e.end_zone).collect::<Vec<_>>()),
-      Some(&sorted_edges.iter().map(|e| e.lift).collect::<Vec<_>>()),
+      Some(
+        &sorted_edges
+          .iter()
+          .map(|e| (e.lift, e.opacity >= 1.0))
+          .collect::<Vec<_>>(),
+      ),
     );
     // The outline edges of the faces go in the same draw order as the
     // line pieces above, not right after their own face: an edge on a
