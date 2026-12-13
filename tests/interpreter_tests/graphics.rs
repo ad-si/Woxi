@@ -9423,6 +9423,49 @@ mod graphics {
       assert_ne!(dependent, full);
     }
 
+    // Regression: under bounds that depend on the first variable, the
+    // shading ended in a staircase of whole grid cells along the region's
+    // slanted edge. It now reaches past the edge and is clipped to the
+    // region's exact outline.
+    #[test]
+    fn contour_plot_dependent_bounds_clip_to_region_outline() {
+      let svg = export_svg(
+        "ContourPlot[x - y, {x, 0, 1}, {y, 0, x}, ImageSize -> 200]",
+      );
+      let clip_start = svg.find("<clipPath id=\"cpregion").expect(&svg);
+      let points_start =
+        clip_start + svg[clip_start..].find("points=\"").unwrap() + 8;
+      let points_end = points_start + svg[points_start..].find('"').unwrap();
+      let points: Vec<(f64, f64)> = svg[points_start..points_end]
+        .split(' ')
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect();
+      // The outline runs along y = 0 and back along the diagonal y = x:
+      // its first and last points are the corner at the origin.
+      assert_eq!(points.first(), points.last());
+      // The lower half runs along y = 0; the upper half comes back down the
+      // diagonal from the top-right corner, straight through its midpoint.
+      let half = points.len() / 2;
+      let (x0, y0) = points[0];
+      assert!(points[..half].iter().all(|p| (p.1 - y0).abs() < 0.05));
+      let (xt, yt) = points[half];
+      let (xm, ym) = points[half + half / 2];
+      assert!(xt > x0 + 100.0 && yt < y0 - 100.0, "{svg}");
+      assert!(
+        ((ym - y0) / (xm - x0) - (yt - y0) / (xt - x0)).abs() < 0.01,
+        "{svg}"
+      );
+      assert!(svg.contains("clip-path=\"url(#cpregion"));
+      // A rectangular domain needs no outline.
+      assert!(
+        !export_svg("ContourPlot[x - y, {x, 0, 1}, {y, 0, 1}]")
+          .contains("cpregion")
+      );
+    }
+
     // Contour chains snap their endpoints at a resolution proportional to
     // each axis's own range: a narrow y range beside a wide x range must not
     // lump distinct points together, which would join unrelated segments
@@ -39913,6 +39956,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         !framed_svg.contains("Framed["),
         "Framed PlotLabel must not leak its literal head:\n{framed_svg}"
       );
+    }
+
+    /// Regression: a font size in a field plot's `PlotLabel` style dropped
+    /// the other directives with it, drawing a `Black` or `Red` title in
+    /// the default gray.
+    #[test]
+    fn contour_plot_label_keeps_color_beside_font_size() {
+      let svg = export_svg(
+        "ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+         PlotLabel -> Style[\"title\", 16, Red, Bold]]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan fill=\"rgb(255,0,0)\" font-weight=\"bold\">title</tspan>"
+        ),
+        "PlotLabel lost its color:\n{svg}"
+      );
+      assert!(svg.contains("font-size=\"160\""), "font size lost:\n{svg}");
     }
 
     /// Regression: a `Framed[…]` `PlotLabel` of a `ContourPlot` /
