@@ -1050,9 +1050,16 @@ mod compile {
       .unwrap(),
       "{}"
     );
+    // The last bit is libm's `tan`, which differs between macOS and Linux
+    // (see `reciprocal_trig_last_bit` in `numeric.rs`): the compiled value
+    // must match the uncompiled one bit for bit on every platform.
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      "0.6420926159343308"
+      interpret("Cot[1.]").unwrap()
+    );
+    assert_eq!(
+      interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
+      "642093"
     );
   }
 
