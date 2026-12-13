@@ -14356,7 +14356,7 @@ mod fuzz_hard_errors {
 
   #[test]
   fn empty_bracketing_heads_print_their_glyphs() {
-    check("AngleBracket[]", "〈  〉", &[]);
+    check("AngleBracket[]", "\u{2329}  \u{232a}", &[]);
     check("BracketingBar[]", "\u{f603}  \u{f604}", &[]);
     check("DoubleBracketingBar[]", "\u{f605}  \u{f606}", &[]);
   }
