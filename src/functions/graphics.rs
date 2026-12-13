@@ -31121,6 +31121,10 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
       "SuperStar" | "SuperDagger" if args.len() == 1 => {
         estimate_display_width(&args[0]) + 0.7
       }
+      // `|x|` / `‖x‖`: the content between its two bars.
+      "BracketingBar" | "DoubleBracketingBar" if args.len() == 1 => {
+        estimate_display_width(&args[0]) + 2.0
+      }
       "Subscript" | "Superscript" if args.len() >= 2 => {
         let scripts: f64 = args[1..].iter().map(estimate_display_width).sum();
         let seps = (args.len() - 2) as f64;
