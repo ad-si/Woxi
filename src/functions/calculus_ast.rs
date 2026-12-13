@@ -1949,7 +1949,8 @@ pub(crate) fn is_nonfinite_result(expr: &Expr) -> bool {
       if name == "DirectedInfinity")
 }
 
-/// Check if an expression represents -Infinity (via UnaryOp::Minus or Times[-1, Infinity])
+/// Check if an expression represents -Infinity (`-Infinity`, `Times[-1, Infinity]`
+/// or `DirectedInfinity[-1]`)
 pub(crate) fn is_negative_infinity(expr: &Expr) -> bool {
   match expr {
     Expr::UnaryOp {
@@ -1964,7 +1965,12 @@ pub(crate) fn is_negative_infinity(expr: &Expr) -> bool {
       (matches!(left.as_ref(), Expr::Integer(-1)) && is_infinity(right))
         || (matches!(right.as_ref(), Expr::Integer(-1)) && is_infinity(left))
     }
-    Expr::Integer(n) if *n < 0 => false, // negative number, not -Infinity
+    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
+      matches!(&args[0], Expr::Integer(-1)) && is_infinity(&args[1])
+    }
+    Expr::FunctionCall { name, args } if name == "DirectedInfinity" => {
+      matches!(args.as_slice(), [Expr::Integer(-1)])
+    }
     _ => false,
   }
 }
