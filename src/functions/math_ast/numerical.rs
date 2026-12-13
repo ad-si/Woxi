@@ -129,10 +129,17 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), -magnitude_log10(&e, v))
-          }
+        let magnitude = match &e {
+          Expr::BigFloat(digits, _) => log10_abs_of_digits(digits),
+          _ => None,
+        }
+        .or_else(|| {
+          try_eval_to_f64(&e)
+            .filter(|v| *v != 0.0 && v.is_finite())
+            .map(|v| v.abs().log10())
+        });
+        match magnitude {
+          Some(m) if m.is_finite() => Expr::BigFloat("0".to_string(), -m),
           _ => e,
         }
       }
@@ -155,25 +162,35 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       _ => e,
     }
   }
-  /// `Log10` of `|e|` (whose `f64` value is `v`), worked out on the
-  /// digits of `e` so the result is correctly rounded: the platform's
-  /// `f64::log10` may be off in the last bit.
-  fn magnitude_log10(e: &Expr, v: f64) -> f64 {
-    let rm = astro_float::RoundingMode::ToEven;
-    let bits = 192;
-    astro_consts()
-      .ok()
-      .and_then(|mut cc| {
-        let x = expr_to_bigfloat(e, bits, rm, &mut cc).ok()?.abs();
-        bigfloat_to_f64_approx(&x.log10(bits, rm, &mut cc))
-      })
-      .filter(|l| l.is_finite())
-      .unwrap_or_else(|| v.abs().log10())
-  }
   // The magnitudes are read off a value of a few more digits than a
   // machine number has.
   let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
   Ok(zero(value))
+}
+
+/// `Log10` of the absolute value of a stored digit string, rounded once
+/// to a machine number. It is worked out with guard bits from the digits
+/// themselves: the machine number nearest the value and then the platform's
+/// `log10` round twice, which leaves the last digit off on some systems
+/// (`N[1/3, 0]`). `None` for a zero.
+fn log10_abs_of_digits(digits: &str) -> Option<f64> {
+  use astro_float::RoundingMode;
+  let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
+  let mantissa = split_compact_digits(abs_digits)
+    .map_or(abs_digits, |(mantissa, _)| mantissa);
+  if !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+    return None;
+  }
+  let (bits, rm) = (192, RoundingMode::ToEven);
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(abs_digits, bits, rm, &mut cc);
+  let ln_10 = cc.ln_10(bits, rm);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln_10, bits, rm);
+  bigfloat_to_string(&log10, Some(30), rm, &mut cc)
+    .ok()?
+    .replace("*^", "e")
+    .parse()
+    .ok()
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
