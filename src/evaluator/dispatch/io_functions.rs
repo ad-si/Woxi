@@ -8752,17 +8752,9 @@ pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
   use crate::functions::graphics::{PaneOverflow, ScrollbarMode};
-  let option = |name: &str| {
-    options.iter().find_map(|opt| match opt {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(&**pattern, Expr::Identifier(n) if n == name) => {
-        Some(&**replacement)
-      }
-      _ => None,
-    })
-  };
+  // Both `name -> value` and `name :> value` set an option.
+  let option =
+    |name: &str| crate::functions::graphics::option_value(options, name);
   let mode = |e: &Expr| match e {
     Expr::Identifier(n) if n == "True" => ScrollbarMode::Always,
     Expr::Identifier(n) if n == "Automatic" => ScrollbarMode::WhenNeeded,

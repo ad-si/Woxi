@@ -1183,7 +1183,10 @@ use crate::functions::plot_padding::{
 // ── Primitives ───────────────────────────────────────────────────────────
 
 /// The value of the `key -> value` (or `key :> value`) option among `opts`.
-fn option_value<'a>(opts: &'a [Expr], key: &str) -> Option<&'a Expr> {
+pub(crate) fn option_value<'a>(
+  opts: &'a [Expr],
+  key: &str,
+) -> Option<&'a Expr> {
   opts.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
@@ -27185,6 +27188,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // `FrameStyle -> color` and `RoundingRadius -> r` options.
         let mut stroke = "currentColor".to_string();
         let mut fill = "none".to_string();
+        let mut fill_opacity = String::new();
         let mut radius = 0.0;
         for opt in &args[1..] {
           if let Expr::Rule {
@@ -27199,10 +27203,16 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                   stroke = color.to_svg_rgb();
                 }
               }
-              // `Background -> color` fills the panel behind the content.
+              // `Background -> color` fills the panel behind the content,
+              // translucently when the color has an alpha.
               "Background" => {
                 if let Some(color) = parse_color(replacement) {
                   fill = color.to_svg_rgb();
+                  fill_opacity = if color.a < 1.0 {
+                    format!(" fill-opacity=\"{}\"", color.a)
+                  } else {
+                    String::new()
+                  };
                 }
               }
               "RoundingRadius" => {
@@ -27215,7 +27225,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           }
         }
         let elements = format!(
-          "<rect x=\"{margin:.1}\" y=\"{margin:.1}\" width=\"{inner_w:.1}\" height=\"{inner_h:.1}\" rx=\"{radius:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{stroke_w}\"/>\
+          "<rect x=\"{margin:.1}\" y=\"{margin:.1}\" width=\"{inner_w:.1}\" height=\"{inner_h:.1}\" rx=\"{radius:.1}\" fill=\"{fill}\"{fill_opacity} stroke=\"{stroke}\" stroke-width=\"{stroke_w}\"/>\
            {}",
           content.translate(margin + pad, margin + pad),
         );
@@ -57582,8 +57592,17 @@ fn framed_box_to_svg(
     .filter_map(option_kv)
     .find(|(k, _)| *k == "Background")
     .and_then(|(_, v)| parse_color(v))
-    .or(default_background.filter(|_| !frameless))
-    .map(Color::to_svg_rgb);
+    .or(default_background.filter(|_| !frameless));
+  // A translucent background (`Background -> Hue[h, s, b, a]`) keeps its
+  // alpha as the fill's opacity.
+  let bg_fill_opacity = bg_fill.map_or(String::new(), |c| {
+    if c.a < 1.0 {
+      format!(" fill-opacity=\"{}\"", c.a)
+    } else {
+      String::new()
+    }
+  });
+  let bg_fill = bg_fill.map(Color::to_svg_rgb);
   let rect_fill = bg_fill.as_deref().unwrap_or("none");
   // `FrameStyle -> None` draws the box without a border; any other style
   // sets the border's color and thickness.
@@ -57916,8 +57935,9 @@ fn framed_box_to_svg(
       .any(|&margin| margin < stroke_width);
   let half = stroke_width / 2.0;
   let rect = |fill: &str, border: &str| {
+    let opacity = if fill == "none" { "" } else { &bg_fill_opacity };
     format!(
-      "<rect x=\"{half:.1}\" y=\"{half:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rounding:.1}\" fill=\"{fill}\" {border}/>",
+      "<rect x=\"{half:.1}\" y=\"{half:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rounding:.1}\" fill=\"{fill}\"{opacity} {border}/>",
       rw = total_w - stroke_width,
       rh = total_h - stroke_width,
     )
