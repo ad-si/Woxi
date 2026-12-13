@@ -19335,6 +19335,26 @@ mod plot3d {
       assert!(wide.0 > 1.05 * pinned.0, "got {wide:?} vs {pinned:?}");
     }
 
+    /// Inside a `Manipulate` frame a compact unboxed scene in a picture
+    /// given only a width is framed by the sphere around its contents too,
+    /// not by its box outline: Wolfram's snapshots of a Demonstration's
+    /// unboxed dodecahedron at `ImageSize -> 200` draw it 188 × 191 px,
+    /// where the fit to its box drew it only 131 × 133 px. Outside a frame
+    /// the picture keeps the fit to its box.
+    #[test]
+    fn a_compact_unboxed_scene_given_only_a_width_fills_its_sphere_in_a_frame()
+    {
+      let code = "v = N[PolyhedronData[\"Dodecahedron\", \"VertexCoordinates\"]]; \
+                  Graphics3D[Polygon[v[[#]] & /@ \
+                  PolyhedronData[\"Dodecahedron\", \"FaceIndices\"]], \
+                  Boxed -> False, ImageSize -> 200]";
+      let (w, h) = woxi::with_manipulate_frame(|| drawn_extent(code));
+      assert!((w / 188.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      assert!((h / 191.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      let (free_w, _) = drawn_extent(code);
+      assert!(free_w < 0.8 * w, "got {free_w} vs {w}");
+    }
+
     /// A compact unboxed scene that carries an explicit `PlotRangePadding`
     /// (as every `ParametricPlot3D` result does, and so a `Show` of such
     /// plots under `PlotRange -> All`) is framed by the sphere around its
