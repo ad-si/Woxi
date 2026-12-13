@@ -12880,8 +12880,19 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       ),
       None => picture,
     };
-    // A `Rotate[…]` around the label turns the typeset picture with it.
-    let (svg, w, h) = rotate_inset_picture(svg, w, h, rotation.unwrap_or(0.0));
+    // A `Rotate[…]` around the label turns the typeset picture with it, as
+    // does `Text[expr, pos, offset, {dx, dy}]`'s direction: the baseline
+    // then runs parallel to that screen-space vector (y up).
+    let angle = rotation
+      .or_else(|| {
+        args
+          .get(3)
+          .and_then(text_direction)
+          .filter(|&(dx, dy)| dx != 0.0 || dy != 0.0)
+          .map(|(dx, dy)| dy.atan2(dx))
+      })
+      .unwrap_or(0.0);
+    let (svg, w, h) = rotate_inset_picture(svg, w, h, angle);
     let (svg, w, h) =
       align_inset_picture(svg, w, h, picture_offset.unwrap_or_default());
     prims.push(Primitive::InsetGraphic {

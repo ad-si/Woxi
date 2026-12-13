@@ -7452,6 +7452,32 @@ mod graphics {
       );
     }
 
+    /// A label typeset as a picture (its string holds inline box notation
+    /// such as an `OverscriptBox`) is tilted by `Text`'s direction too.
+    /// Regression: the direction was dropped for such labels, so they came
+    /// out horizontal while the plain labels beside them were rotated.
+    #[test]
+    fn typeset_text_with_direction_rotates_the_picture() {
+      let rotation_of = |direction: &str| {
+        let svg = export_svg(&format!(
+          "Graphics[{{Text[Row[{{\"\\!\\(\\*OverscriptBox[\\(S\\), \
+             \\(_\\)]\\) = \", \"3\"}}], {{0, 0}}, {{0, 0}}, {direction}]}}]"
+        ));
+        svg
+          .split("rotate(")
+          .nth(1)
+          .and_then(|r| r.split(')').next())
+          .map_or_else(
+            || panic!("no rotation for {direction}:\n{svg}"),
+            str::to_string,
+          )
+      };
+      assert!(rotation_of("{0, 1}").starts_with("-90"));
+      assert!(rotation_of("{1, 1}").starts_with("-45"));
+      assert!(rotation_of("{1, -1}").starts_with("45"));
+      assert!(rotation_of("{-1, 0}").starts_with("-180"));
+    }
+
     /// A rotated label offset to one end of its baseline (`{1, _}` or
     /// `{-1, _}`) is pinned at that end by the renderer, turned about the
     /// anchor, rather than shifted by an estimate of its width. Regression:
