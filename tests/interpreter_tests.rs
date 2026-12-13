@@ -6704,6 +6704,40 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_tooltip_boxes_as_tagged_tooltip_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
+      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
+      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+    );
+  }
+
+  #[test]
+  fn test_typeset_tooltip_draws_only_its_content() {
+    // Regression: a `Tooltip[n, value]` in a typeset result (e.g. a
+    // Manipulate body listing `Framed[Tooltip[…]]` items) was drawn as the
+    // literal `Tooltip[n, value]` source instead of just `n`.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Text[{Framed[Tooltip[2, 1]], Style[Tooltip[4, 7/4], Gray]}]",
+    )
+    .unwrap();
+    let svg = r
+      .output_svg
+      .or(r.graphics)
+      .expect("the result must be typeset");
+    assert!(!svg.contains("Tooltip"), "{svg}");
+    assert!(svg.contains(">2<"), "{svg}");
+    assert!(svg.contains(">4<"), "{svg}");
+    // The hover label is not drawn in place.
+    assert!(!svg.contains(">7<"), "{svg}");
+  }
+
+  #[test]
   fn test_invisible_traditional_boxes_hide_contents() {
     clear_state();
     assert_eq!(
@@ -7838,6 +7872,48 @@ font-size=\"90%\">i</tspan>"
     )
     .unwrap();
     assert_eq!(svg.matches("<circle").count(), 3, "{svg}");
+  }
+
+  #[test]
+  fn test_list_plot_clips_dots_on_plot_range_edge() {
+    // A dot sitting exactly on an edge of an explicit `PlotRange` was drawn
+    // whole, spilling over the axis; Wolfram clips it to the plot region,
+    // so only the part inside the range is drawn.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListPlot[{{1, 0}, {2, 0.5}, {3, 1}}, \
+         PlotRange -> {{0, 4}, {0, 1}}], \"SVG\"]",
+    )
+    .unwrap();
+    // Only the middle dot lies wholly inside the range.
+    assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+    let pieces: Vec<&str> = svg
+      .match_indices("<polygon")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .filter(|p| p.contains("fill=\"#3D99CC\""))
+      .collect();
+    assert_eq!(pieces.len(), 2, "{svg}");
+    // Each clipped dot keeps one half: its points span the dot's full
+    // width but only half its height.
+    for piece in pieces {
+      let pts: Vec<(f64, f64)> = piece
+        .split("points=\"")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .filter_map(|xy| {
+          let (x, y) = xy.trim_end_matches('"').split_once(',')?;
+          Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect();
+      let span = |f: fn(&(f64, f64)) -> f64| {
+        let vs: Vec<f64> = pts.iter().map(f).collect();
+        vs.iter().copied().fold(f64::MIN, f64::max)
+          - vs.iter().copied().fold(f64::MAX, f64::min)
+      };
+      let (w, h) = (span(|p| p.0), span(|p| p.1));
+      assert!((h / w - 0.5).abs() < 0.1, "not a half dot: {piece}");
+    }
   }
 
   #[test]
