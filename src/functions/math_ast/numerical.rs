@@ -4671,7 +4671,15 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         degenerate,
       ));
     }
-    // Single non-list value needs {xmin, xmax}
+    // A single value that is not a list (or a `SparseArray`) has no range
+    // to rescale against.
+    if !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
+    {
+      crate::emit_message(
+        "Rescale::nargs: If the first argument is not a list or a \
+         SparseArray, two or three arguments are expected.",
+      );
+    }
     return Ok(unevaluated("Rescale", args));
   }
 
@@ -4941,11 +4949,27 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let at = call1("Transpose", a.clone());
         let ata = call("Dot", vec![at, a]);
         let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix can pick
-        // up complex round-off that Max cannot compare; the largest
-        // singular value is then taken from the SVD directly.
-        if let Expr::List(ref values) = eig
-          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
+        // The eigenvalues of a rank-deficient machine Gram matrix are mostly
+        // round-off: complex ones Max cannot compare, or zeros that come out
+        // as tiny values and drag the largest one off in its last digit.
+        // The largest singular value is then taken from the SVD directly.
+        let rank_deficient = match &eig {
+          Expr::List(values) => {
+            let largest = values
+              .iter()
+              .filter_map(|v| match v {
+                Expr::Real(r) => Some(r.abs()),
+                _ => None,
+              })
+              .fold(0.0, f64::max);
+            values.iter().any(|v| match v {
+              Expr::Real(r) => r.abs() <= largest * 1e-10,
+              _ => true,
+            })
+          }
+          _ => false,
+        };
+        if rank_deficient
           && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
