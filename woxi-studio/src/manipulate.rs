@@ -265,6 +265,13 @@ pub enum ControlState {
     max: f64,
     step: f64,
     current: f64,
+    /// Whether the sweep binds machine reals (see
+    /// `woxi::functions::graphics::ManipulateControl::Trigger::is_real`).
+    is_real: bool,
+    /// The exactly written value the control still sits on (its initial
+    /// value, or an exact number the body assigned): it binds as that
+    /// exact number even on an `is_real` sweep. Cleared once it moves.
+    exact_value: Option<f64>,
     /// `AnimationRepetitions`: sweeps per press before it stops by itself
     /// (`None` loops forever).
     repetitions: Option<woxi::functions::graphics::TriggerRepetitions>,
@@ -623,7 +630,15 @@ impl ControlState {
         *is_real && *exact_value != Some(*current),
         *unit,
       ),
-      ControlState::Trigger { current, .. } => format_f64(*current),
+      ControlState::Trigger {
+        current,
+        is_real,
+        exact_value,
+        ..
+      } => woxi::functions::graphics::trigger_binding_code(
+        *current,
+        *is_real && *exact_value != Some(*current),
+      ),
       ControlState::Discrete {
         values,
         current_index,
@@ -737,9 +752,15 @@ impl ControlState {
           }
         }
       }
-      ControlState::Trigger { current, .. } => {
+      ControlState::Trigger {
+        current,
+        exact_value,
+        ..
+      } => {
         if let Some(v) = as_f64(&expr) {
           *current = v;
+          *exact_value =
+            (!matches!(expr, Expr::Real(_) | Expr::BigFloat(..))).then_some(v);
         }
       }
       ControlState::Discrete {
@@ -4045,9 +4066,11 @@ impl ManipulateState {
           completed,
           repetitions: Some(_),
           descending,
+          exact_value,
           ..
         } = c
         {
+          *exact_value = None;
           *completed = 0;
           *current = if *descending { *max } else { *min };
           restarted.push(i);
@@ -4245,8 +4268,10 @@ impl ManipulateState {
         completed,
         descending,
         backward,
+        exact_value,
         ..
       } => {
+        *exact_value = None;
         // A descending sweep runs from `max` down to `min`, and the
         // direction button turns either kind around.
         let (start, end, sign) = if *descending != *backward {
@@ -4302,11 +4327,13 @@ impl ManipulateState {
       step,
       current,
       descending,
+      exact_value,
       ..
     }) = self.controls.get_mut(ctrl_idx)
     else {
       return false;
     };
+    *exact_value = None;
     let up = *descending != forward;
     let mut v = if up {
       *current + *step
@@ -4334,11 +4361,15 @@ impl ManipulateState {
       current,
       completed,
       descending,
+      exact_value,
       ..
     }) = self.controls.get_mut(ctrl_idx)
     else {
       return false;
     };
+    // Wolfram's reset puts a real sweep on its start as a machine real
+    // (`0.`), not the exactly written initial value.
+    *exact_value = None;
     *current = if *descending { *max } else { *min };
     *completed = 0;
     self.playing = false;
@@ -5570,6 +5601,8 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         max,
         step,
         initial,
+        is_real,
+        exact_initial,
         label,
         label_runs,
         repetitions,
@@ -5583,6 +5616,8 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         max: min.max(*max),
         step: step.abs(),
         current: *initial,
+        is_real: *is_real,
+        exact_value: exact_initial.then_some(*initial),
         repetitions: repetitions.clone(),
         completed: 0,
         descending: *max < *min,
@@ -13977,6 +14012,52 @@ mod tests {
       plain.controls.first(),
       Some(ControlState::Trigger { elements, .. }) if elements.is_empty()
     ));
+  }
+
+  /// A Trigger sweeping a real range (an inexact step or bound, or no step
+  /// at all) binds machine reals, also on a round value: `t = 1.` there,
+  /// not the exact `1`, so `t*Sqrt[2]` stays numeric. The exactly written
+  /// initial value binds exactly until the sweep moves, and a sweep stepped
+  /// by exact integers keeps binding integers.
+  /// Regression: every round value bound as an exact integer.
+  #[test]
+  fn trigger_over_real_range_binds_machine_reals() {
+    let head = |s: &ManipulateState| match s.check_render() {
+      Ok(r) => r.result,
+      Err(e) => panic!("render failed: {e}"),
+    };
+    let build = |code: &str| {
+      let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget")
+    };
+    let mut state = build("Manipulate[Head[t], {{t, 0}, 0, 2, .5, Trigger}]");
+    assert_eq!(head(&state), "Integer");
+    state.step_trigger(0, true);
+    state.step_trigger(0, true);
+    state.reevaluate();
+    assert_eq!(state.controls[0].current_code(), "1.");
+    assert_eq!(head(&state), "Real");
+    state.reset_trigger(0);
+    assert_eq!(state.controls[0].current_code(), "0.");
+    // An exact number the body assigns binds exactly again.
+    let mut state = build(
+      "Manipulate[If[t > 1.4, t = 0]; Head[t], {{t, 0}, 0, 2, .5, Trigger}]",
+    );
+    for _ in 0..3 {
+      state.step_trigger(0, true);
+    }
+    state.reevaluate();
+    assert_eq!(state.controls[0].current_code(), "0");
+    // A stepless range is continuous whatever its bounds.
+    let state = build("Manipulate[Head[t], {{t, 1.}, 0, 3, Trigger}]");
+    assert_eq!(state.controls[0].current_code(), "1.");
+    assert_eq!(head(&state), "Real");
+    // A sweep in exact integer steps binds integers.
+    let mut state = build("Manipulate[Head[u], {u, 0, 4, 1, Trigger}]");
+    state.step_trigger(0, true);
+    state.reevaluate();
+    assert_eq!(state.controls[0].current_code(), "1");
+    assert_eq!(head(&state), "Integer");
   }
 
   /// A Trigger whose end lies below its start sweeps downward from the
