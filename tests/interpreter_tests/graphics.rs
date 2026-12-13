@@ -7251,8 +7251,10 @@ mod graphics {
           .split("rotate(")
           .nth(1)
           .and_then(|r| r.split(')').next())
-          .map(str::to_string)
-          .unwrap_or_else(|| panic!("no rotation for {direction}:\n{svg}"))
+          .map_or_else(
+            || panic!("no rotation for {direction}:\n{svg}"),
+            str::to_string,
+          )
       };
       assert!(rotation_of("{0, 1}").starts_with("-90"));
       assert!(rotation_of("{1, 1}").starts_with("-45"));
