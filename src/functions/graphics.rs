@@ -4848,8 +4848,11 @@ fn collect_primitives(
                     )
                   }
                 });
+              let width_factor = (sx * sy).abs().sqrt();
               for p in &inner {
-                prims.push(scale_primitive(p, cx, cy, sx, sy));
+                let mut p = scale_primitive(p, cx, cy, sx, sy);
+                scale_relative_thickness(&mut p, width_factor);
+                prims.push(p);
               }
             }
             // Non-numeric factor: draw the content unscaled as a fallback.
@@ -4875,8 +4878,12 @@ fn collect_primitives(
             prims.extend(inner);
           } else {
             for (m, v) in &transforms {
+              let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+              let width_factor = det.abs().sqrt();
               for p in &inner {
-                prims.push(affine_primitive(p, *m, *v));
+                let mut p = affine_primitive(p, *m, *v);
+                scale_relative_thickness(&mut p, width_factor);
+                prims.push(p);
               }
             }
           }
@@ -15390,8 +15397,9 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
 ///
 /// Ellipse radii scale per-axis by |sx| and |sy| (a radius cannot be
 /// negative); for negative factors the arc angles are mirrored accordingly.
-/// Point sizes, stroke widths, and text sizes are absolute (not part of the
-/// coordinate system) and stay unchanged.
+/// Point sizes, stroke widths, and text sizes are left unchanged here; the
+/// `Scale` directive widens relative thicknesses separately (see
+/// [`scale_relative_thickness`]).
 fn scale_primitive(
   prim: &Primitive,
   cx: f64,
@@ -16267,6 +16275,29 @@ fn clip_infinite_line_to_box(
     (p.0 + t_lo * v.0, p.1 + t_lo * v.1),
     (p.0 + t_hi * v.0, p.1 + t_hi * v.1),
   ))
+}
+
+/// Widen a primitive's relative `Thickness` (and its `EdgeForm`'s) by
+/// `factor`, the linear magnification of the `Scale` or
+/// `GeometricTransformation` that drew it. Wolfram renders a transformed
+/// group as a magnified picture, so a line drawn with `Thickness[t]` inside
+/// `Scale[…, 2]` comes out twice as wide; absolute widths
+/// (`AbsoluteThickness`, the default hairline, `Thick`) stay as they are.
+fn scale_relative_thickness(prim: &mut Primitive, factor: f64) {
+  if !factor.is_finite() || factor <= 0.0 || factor == 1.0 {
+    return;
+  }
+  if let Some(style) = prim.style_mut() {
+    if style.thickness > 0.0 {
+      style.thickness *= factor;
+    }
+    if let Some(ef) = style.edge_form.as_mut()
+      && let Some(t) = ef.thickness.as_mut()
+      && *t > 0.0
+    {
+      *t *= factor;
+    }
+  }
 }
 
 /// The width a zero `Thickness` is drawn at, in pixels.

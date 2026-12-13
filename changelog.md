@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
+    `Thickness` of the lines in `g` by the transform's magnification, as
+    Wolfram draws them, so strokes grow along with a scaled-up shape.
+    Absolute widths (`AbsoluteThickness`, `Thick`, the default line) stay
+    as they are.
 - A 3D plot surface colored by `PlotStyle` keeps the default theme's white
     `Specularity` highlight when the plot sets a `Lighting` option, such as
     `Lighting -> "Neutral"`, as a published Demonstration snapshot shows.
