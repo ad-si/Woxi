@@ -8779,13 +8779,16 @@ fn evaluate_vector3d(
 
 /// `VectorPlot3D`'s default picture: one `Arrow[Tube[{a, b}], r]` per sample
 /// point (the cell centers of an `n`³ grid, or the given points), its
-/// length proportional to the magnitude (the longest 0.7 of a cell), drawn
-/// through `Graphics3D` with Wolfram's axes and 1 x 1 x 1 box.
+/// length proportional to the magnitude (the longest 0.7 of a cell, or
+/// `scale` box sides under `VectorScale -> scale`), drawn through
+/// `Graphics3D` with Wolfram's axes and 1 x 1 x 1 box.
+#[allow(clippy::too_many_arguments)]
 fn vector_plot3d_solid(
   bodies: &[&Expr],
   axes: [(&str, f64, f64); 3],
   points: Option<&[(f64, f64, f64)]>,
   n: usize,
+  scale: Option<f64>,
   color_function: Option<&ColorFn>,
   color_scaling: bool,
   styles: &[Vec<Expr>],
@@ -8845,7 +8848,9 @@ fn vector_plot3d_solid(
   // In box units each axis spans 1 (BoxRatios {1, 1, 1}), so lengths are
   // measured on the box, then mapped back to data per axis.
   let cell = 1.0 / n as f64;
-  let longest = 0.7 * cell;
+  // `VectorScale -> s` keeps the solid arrows and only resizes them: the
+  // longest becomes `s` of the box side.
+  let longest = scale.filter(|s| *s > 0.0).unwrap_or(0.7 * cell);
   let length_per = longest / m_hi;
   // Wolfram sizes every arrow by the longest one, `L` (in box units): an
   // `Arrowheads` size of `0.3 L` -- a fraction of the box's diagonal, so
@@ -9134,9 +9139,10 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The default look, as wolframscript draws it: solid arrows (a tube
   // with a cone head) centered on points spread through the box, colored
   // by magnitude along "WL12DefaultVectorGradient", in a 1 x 1 x 1 box.
-  // A `VectorStyle` (color, `Arrowheads`, …) restyles those solid arrows;
-  // tube-marked or `VectorScale`d fields keep the line-arrow renderer below.
-  if vector_markers == "Arrow" && vector_scale.is_none() {
+  // A `VectorStyle` (color, `Arrowheads`, …) restyles those solid arrows
+  // and `VectorScale` resizes them; tube-marked fields keep the line-arrow
+  // renderer below.
+  if vector_markers == "Arrow" {
     return vector_plot3d_solid(
       &bodies,
       [
@@ -9146,6 +9152,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ],
       vector_points.as_deref(),
       vector_grid.map_or(6, |g| g + 1),
+      vector_scale,
       color_function.as_ref(),
       color_scaling,
       &style_directives,

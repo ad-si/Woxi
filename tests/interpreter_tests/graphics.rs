@@ -41402,15 +41402,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
-    /// `ColorFunction` also colors the line arrows a `VectorScale` gives.
+    /// `ColorFunction` also colors the solid arrows a `VectorScale` resizes.
     #[test]
     fn vector_plot3d_color_function_with_vector_scale() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> 2, VectorScale -> 0.2, \
-         ColorFunction -> Function[Blue]]",
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorScale -> 0.2, \
+           ColorFunction -> Function[Blue]], _RGBColor, Infinity]]"
+        )
+        .unwrap(),
+        "{RGBColor[0, 0, 1]}"
       );
-      assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
     }
 
     /// Regression: `VectorColorFunction` got only the scaled magnitude, so
@@ -41509,34 +41512,6 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.matches("<polygon").count() > 100);
     }
 
-    /// The arrow lines — as opposed to the box/axis lines, always drawn in
-    /// the fixed axis gray `rgb(102,102,102)` — in a rendered `VectorPlot3D`
-    /// SVG.
-    fn arrow_lines(svg: &str) -> Vec<String> {
-      svg
-        .split("<line ")
-        .skip(1)
-        .filter(|tag| !tag.contains("rgb(102,102,102)"))
-        .map(|tag| tag.split('/').next().unwrap().to_string())
-        .collect()
-    }
-
-    fn line_length(tag: &str) -> f64 {
-      let attr = |name: &str| -> f64 {
-        tag
-          .split(&format!("{name}=\""))
-          .nth(1)
-          .unwrap()
-          .split('"')
-          .next()
-          .unwrap()
-          .parse()
-          .unwrap()
-      };
-      let (x1, y1, x2, y2) = (attr("x1"), attr("y1"), attr("x2"), attr("y2"));
-      ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
-    }
-
     /// Regression: `VectorPlot3D` always sampled its own uniform 7x7x7 grid
     /// and drew every arrow at roughly one pixel long (an unrelated scale
     /// heuristic), so a field's actual arrows were invisible dots regardless
@@ -41544,29 +41519,43 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     /// exactly the given points instead of the automatic grid.
     #[test]
     fn vector_plot3d_vector_points_uses_explicit_samples() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, VectorScale -> 0.5]",
-      );
-      // One arrowhead polygon per sample point — not the default grid's 512.
+      // One arrow per sample point — not the default grid's 216.
       assert_eq!(
-        svg.matches("<polygon").count(),
-        2,
-        "expected exactly the 2 explicit VectorPoints samples, got: {svg}"
+        interpret(
+          "Count[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+           VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, VectorScale -> 0.5], \
+           _Arrow, Infinity]"
+        )
+        .unwrap(),
+        "2"
       );
     }
 
     /// `VectorScale -> s` sets the longest arrow's length to `s` times the
-    /// plot's overall width; previously ignored entirely; every arrow was
-    /// ~1px long no matter the field or this option.
+    /// box side; previously ignored entirely; every arrow was ~1px long no
+    /// matter the field or this option.
     #[test]
     fn vector_plot3d_vector_scale_widens_arrows() {
       let base = "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
                    VectorPoints -> {{0, 0, 0}}";
       let small = export_svg(&format!("{base}, VectorScale -> 0.02]"));
       let large = export_svg(&format!("{base}, VectorScale -> 0.3]"));
-      let small_len = line_length(&arrow_lines(&small)[0]);
-      let large_len = line_length(&arrow_lines(&large)[0]);
+      let width = |svg: &str| {
+        let xs: Vec<f64> = svg
+          .split(" points=\"")
+          .skip(1)
+          .filter_map(|r| r.split('"').next())
+          .flat_map(|pts| {
+            pts
+              .split_whitespace()
+              .filter_map(|p| p.split(',').next()?.parse::<f64>().ok())
+              .collect::<Vec<_>>()
+          })
+          .collect();
+        xs.iter().copied().fold(f64::MIN, f64::max)
+          - xs.iter().copied().fold(f64::MAX, f64::min)
+      };
+      let (small_len, large_len) = (width(&small), width(&large));
       assert!(
         large_len > small_len * 3.0,
         "expected VectorScale -> 0.3 to draw a much longer arrow than 0.02: \
@@ -41574,29 +41563,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `VectorScale -> s` switched to thin line arrows with flat
+    /// heads, while Wolfram keeps its solid arrows (a tube with a cone head)
+    /// and only resizes them, the longest `s` of the box side.
+    #[test]
+    fn vector_plot3d_vector_scale_keeps_solid_arrows() {
+      assert_eq!(
+        interpret(
+          "ToString[InputForm[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, \
+           VectorScale -> 0.5][[1]]]]"
+        )
+        .unwrap(),
+        "{CapForm[\"Butt\"], Arrowheads[{{0.15, 1.}}, Appearance -> \"Projected\"], \
+         {RGBColor[0.24, 0.6, 0.8], Arrow[Tube[{{-0.5, 0., 0.}, {0.5, 0., 0.}}, 0.05]]}, \
+         {RGBColor[0.24, 0.6, 0.8], Arrow[Tube[{{0., 0.5, 0.5}, {1., 0.5, 0.5}}, 0.05]]}}"
+      );
+      // The length follows each axis' side; of `{smax, …}` only `smax`
+      // counts.
+      assert_eq!(
+        interpret(
+          "Cases[VectorPlot3D[{1, 0, 0}, {x, -2, 2}, {y, -1, 1}, {z, -1, 1}, \
+           VectorPoints -> {{0, 0, 0}}, VectorScale -> {0.25, Automatic}], \
+           _Tube, Infinity]"
+        )
+        .unwrap(),
+        "{Tube[{{-0.5, 0., 0.}, {0.5, 0., 0.}}, 0.05]}"
+      );
+    }
+
     /// `VectorStyle -> {color, Thickness[t], Arrowheads[a]}` was silently
     /// dropped — every arrow used the automatic color/size regardless.
     #[test]
     fn vector_plot3d_vector_style_sets_color_and_thickness() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> {{0, 0, 0}}, VectorScale -> 0.3, \
-         VectorStyle -> {Orange, Thickness[0.01], Arrowheads[0.05]}, \
-         ImageSize -> 400]",
-      );
-      let lines = arrow_lines(&svg);
-      assert_eq!(lines.len(), 1, "{svg}");
-      assert!(
-        lines[0].contains("stroke=\"rgb(255,128,0)\""),
-        "expected the VectorStyle color (Woxi's Orange), got: {}",
-        lines[0]
-      );
-      // Thickness[0.01] on a 400px image is 4px, not the built-in default
-      // of 1.2px.
-      assert!(
-        lines[0].contains("stroke-width=\"4\""),
-        "expected a VectorStyle-derived stroke width, got: {}",
-        lines[0]
+      // The style follows the automatic directives, so its color and
+      // `Arrowheads` win over the automatic ones.
+      assert_eq!(
+        interpret(
+          "ToString[InputForm[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> {{0, 0, 0}}, VectorScale -> 0.3, \
+           VectorStyle -> {Orange, Thickness[0.01], Arrowheads[0.05]}][[1, 3]]]]"
+        )
+        .unwrap(),
+        "{RGBColor[1, 0.5, 0], Thickness[0.01], Arrowheads[0.05], \
+         Arrow[Tube[{{-0.3, 0., 0.}, {0.3, 0., 0.}}, 0.03]]}"
       );
     }
 
@@ -41616,11 +41626,19 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          Graphics3D[{Green, Cuboid[{-1, -1, -1}, {-0.5, -0.5, -0.5}]}]]",
       );
       // The merged scene draws the arrow through the general Graphics3D
-      // primitive renderer (a stroked polyline plus an arrowhead polygon),
-      // not VectorPlot3D's own standalone `<line>` shorthand.
+      // primitive renderer: a lit orange tube (red over green over blue).
+      let has_orange_face = svg
+        .split("fill=\"rgb(")
+        .skip(1)
+        .filter_map(|s| s.split(')').next())
+        .filter_map(|rgb| {
+          let mut it =
+            rgb.split(',').filter_map(|n| n.trim().parse::<u32>().ok());
+          Some((it.next()?, it.next()?, it.next()?))
+        })
+        .any(|(r, g, b)| r > 90 && r > g && g > b && b < 10);
       assert!(
-        (svg.contains("<polyline") || svg.contains("<line"))
-          && svg.contains("rgb(255,128,0)"),
+        has_orange_face,
         "expected the VectorPlot3D arrow to survive the merge: {svg}"
       );
       // The cuboid's faces are lit (each a different shade of green, not a
