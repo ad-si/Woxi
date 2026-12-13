@@ -77921,6 +77921,54 @@ fn is_text_layout_head(name: &str) -> bool {
   )
 }
 
+/// The StandardForm typesetting of `expr` as a picture on the text axis,
+/// when its boxes stack (a fraction, a radical); `None` for boxes that one
+/// line of text writes faithfully.
+fn stacked_standard_form_svg(expr: &Expr) -> Option<String> {
+  let boxes =
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr);
+  if !contains_stacked_box(&boxes) {
+    return None;
+  }
+  let boxes = crate::strip_number_precision_markers(&boxes);
+  let layout = layout_box(&boxes, 14.0);
+  (layout.width > 0.0 && layout.height > 0.0)
+    .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+}
+
+/// Whether a choice label is a product, quotient or power with a styled
+/// text operand (`Style["k", Italic]^-2`, `1/Row[{Style["k", Italic],
+/// "!"}]`) — arithmetic the FrontEnd typesets, but which
+/// [`is_arithmetic_label`] leaves to the text renderer because of its
+/// `Style`/`Row` pieces.
+fn is_styled_arithmetic_label(label: &Expr) -> bool {
+  fn styled(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        (matches!(name.as_str(), "Style" | "Row") && !args.is_empty())
+          || args.iter().any(styled)
+      }
+      Expr::BinaryOp { left, right, .. } => styled(left) || styled(right),
+      Expr::UnaryOp { operand, .. } => styled(operand),
+      _ => false,
+    }
+  }
+  let arithmetic = match label {
+    Expr::BinaryOp {
+      op:
+        crate::syntax::BinaryOperator::Times
+        | crate::syntax::BinaryOperator::Divide
+        | crate::syntax::BinaryOperator::Power,
+      ..
+    } => true,
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "Times" | "Power" | "Divide") && args.len() >= 2
+    }
+    _ => false,
+  };
+  arithmetic && styled(label)
+}
+
 /// Whether a choice label is written as arithmetic (`-Pi/4`, `x + 1`,
 /// `Sqrt[2]`), the only labels worth evaluating just to typeset the result.
 fn is_arithmetic_label(label: &Expr) -> bool {
@@ -78188,17 +78236,15 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     Expr::FunctionCall { name, args }
       if name == "HoldForm" && args.len() == 1 =>
     {
-      let boxes =
-        crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
-          label,
-        );
-      if !contains_stacked_box(&boxes) {
-        return None;
-      }
-      let boxes = crate::strip_number_precision_markers(&boxes);
-      let layout = layout_box(&boxes, 14.0);
-      (layout.width > 0.0 && layout.height > 0.0)
-        .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+      stacked_standard_form_svg(label)
+    }
+    // A product, quotient or power of styled text (`Style["k", Italic]^-1`,
+    // `1/Row[{Style["k", Italic], "!"}]`) is typeset in StandardForm as
+    // well: its negative powers stack as fractions, which one line of
+    // button text would flatten to `1/k`.
+    _ if is_styled_arithmetic_label(label) => {
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
+      stacked_standard_form_svg(&evaluated)
     }
     // A label carrying a subscript Unicode has no glyphs for (the `q` of
     // `Row[{Subscript["cos", "q"], "(z)"}]`) cannot be written as button
