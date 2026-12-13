@@ -3794,6 +3794,65 @@ fn clip_piece_to_range(
   }
 }
 
+/// Give each `Polygon[{i, j, …}]` among `items` (indices into `points`,
+/// the points of the enclosing `GraphicsComplex`) the `VertexColors` that
+/// `color_at` gives its corners, so a facet blends between the colors at
+/// its corners as `Plot3D`'s `ColorFunction` surfaces do. A polygon with a
+/// corner `color_at` gives no color for is left as it is.
+fn attach_vertex_colors(
+  items: &mut [Expr],
+  points: &[Expr],
+  color_at: &dyn Fn([f64; 3]) -> Option<(u8, u8, u8)>,
+) {
+  let point = |k: &Expr| -> Option<[f64; 3]> {
+    let Expr::Integer(k) = k else {
+      return None;
+    };
+    let Expr::List(c) =
+      points.get(usize::try_from(*k).ok()?.checked_sub(1)?)?
+    else {
+      return None;
+    };
+    let mut out = [0.0; 3];
+    for (o, c) in out.iter_mut().zip(c.iter()) {
+      *o = try_eval_to_f64(c)?;
+    }
+    (c.len() == 3).then_some(out)
+  };
+  for item in items.iter_mut() {
+    let Expr::FunctionCall { name, args } = item else {
+      continue;
+    };
+    if name != "Polygon" || args.len() != 1 {
+      continue;
+    }
+    let Expr::List(indices) = &args[0] else {
+      continue;
+    };
+    let colors: Option<Vec<Expr>> = indices
+      .iter()
+      .map(|k| {
+        let (r, g, b) = color_at(point(k)?)?;
+        Some(call(
+          "RGBColor",
+          [r, g, b]
+            .iter()
+            .map(|&c| Expr::Real(c as f64 / 255.0))
+            .collect(),
+        ))
+      })
+      .collect();
+    if let Some(colors) = colors {
+      let mut new_args = args.to_vec();
+      new_args.push(crate::helpers::rule_expr(
+        Expr::Identifier("VertexColors".to_string()),
+        Expr::List(colors.into()),
+      ));
+      *args = new_args.into();
+    }
+  }
+}
+
 /// The triangles fanned out from the first corner of a convex polygon.
 fn fan_triangles(poly: &[[f64; 3]]) -> Vec<[[f64; 3]; 3]> {
   (1..poly.len().saturating_sub(1))
@@ -4333,9 +4392,14 @@ fn generate_mesh_lines(
   grid_n: usize,
   mesh_mode: MeshMode,
   camera: &Camera,
-  // The grid point `(i, j)` at height `z`, in the normalized box (the
-  // height clamped to the plotted range).
-  at: &dyn Fn(usize, usize, f64) -> Point3D,
+  // The grid point `(i, j)` at height `z`, in data coordinates.
+  at: &dyn Fn(usize, usize, f64) -> [f64; 3],
+  // The heights the surface is cut off at: a mesh line stops where the
+  // surface leaves the vertical range, so none is drawn over the flat
+  // `ClippingStyle` caps.
+  (cut_lo, cut_hi): (f64, f64),
+  // A data point in the normalized box.
+  to_box: &dyn Fn([f64; 3]) -> Point3D,
   // Whether the surface runs on between two neighboring grid points
   // (it does not across a jump that `Exclusions` cuts it open at).
   joined: &dyn Fn((usize, usize), (usize, usize)) -> bool,
@@ -4348,26 +4412,28 @@ fn generate_mesh_lines(
   };
 
   let mut lines = Vec::new();
+  let mut push = |a: (usize, usize), b: (usize, usize)| {
+    let (z0, z1) = (grid[a.0][a.1], grid[b.0][b.1]);
+    if !(z0.is_finite() && z1.is_finite() && joined(a, b)) {
+      return;
+    }
+    let (p0, p1) = (at(a.0, a.1, z0), at(b.0, b.1, z1));
+    if let Some([p0, p1]) = clip_segment_to_heights(p0, p1, cut_lo, cut_hi) {
+      lines.push(mesh_segment(to_box(p0), to_box(p1), camera));
+    }
+  };
 
   // Lines along the x-direction (constant j)
   for j in (0..=grid_n).step_by(step) {
     for i in 0..grid_n {
-      let z0 = grid[i][j];
-      let z1 = grid[i + 1][j];
-      if z0.is_finite() && z1.is_finite() && joined((i, j), (i + 1, j)) {
-        lines.push(mesh_segment(at(i, j, z0), at(i + 1, j, z1), camera));
-      }
+      push((i, j), (i + 1, j));
     }
   }
 
   // Lines along the y-direction (constant i)
   for i in (0..=grid_n).step_by(step) {
     for j in 0..grid_n {
-      let z0 = grid[i][j];
-      let z1 = grid[i][j + 1];
-      if z0.is_finite() && z1.is_finite() && joined((i, j), (i, j + 1)) {
-        lines.push(mesh_segment(at(i, j, z0), at(i, j + 1, z1), camera));
-      }
+      push((i, j), (i, j + 1));
     }
   }
 
@@ -5022,6 +5088,20 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let range = (cut_lo, cut_hi);
         let in_range = |z: f64| (cut_lo..=cut_hi).contains(&z);
         let open_caps = matches!(clipping_cap, ClippingCap::Open);
+        // A `ColorFunction` colors the surface at its vertices, as
+        // `VertexColors`, so a cell reaching across much of the range (a
+        // steep wall cut off at the range's ends) blends from the color at
+        // its foot to the one at its top.
+        let vertex_color = |p: [f64; 3]| {
+          color_fn
+            .style_at(
+              [p[0], p[1], p[2].clamp(z_lo, z_hi)],
+              [(x_min, x_max), (y_min, y_max), (z_lo, z_hi)],
+            )
+            .and_then(|style| style.color)
+        };
+        let vertex_color: Option<&dyn Fn([f64; 3]) -> Option<(u8, u8, u8)>> =
+          color_fn.is_set().then_some(&vertex_color);
         let mut caps: Vec<Expr> = Vec::new();
         for i in 0..grid_n {
           for j in 0..grid_n {
@@ -5085,6 +5165,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   &mut caps,
                 );
               }
+            }
+            if let Some(color_at) = vertex_color {
+              attach_vertex_colors(&mut quad, &point_exprs, color_at);
             }
             content.push(Expr::List(quad.into()));
           }
@@ -5162,6 +5245,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
           }
           if !clipped.is_empty() {
+            if let Some(color_at) = vertex_color {
+              attach_vertex_colors(&mut clipped, &point_exprs, color_at);
+            }
             content.push(Expr::List(clipped.into()));
           }
         }
@@ -5185,25 +5271,51 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Explicit mesh levels are added as their contours further down.
         if matches!(mesh_mode, MeshMode::Default) && !explicit_mesh {
           let mut segments: Vec<Expr> = Vec::new();
-          let mut push_segment = |a: Option<usize>, b: Option<usize>| {
-            if let (Some(a), Some(b)) = (a, b) {
-              segments.push(Expr::List(
+          // A mesh line stops where the surface leaves the vertical range,
+          // so none runs over the flat caps: a segment cut by the range
+          // gets its cut ends as further points of the complex.
+          let mut push_segment = |a: (usize, usize), b: (usize, usize)| {
+            let (Some(ka), Some(kb)) = (index_of[a.0][a.1], index_of[b.0][b.1])
+            else {
+              return;
+            };
+            let (za, zb) = (grid[a.0][a.1], grid[b.0][b.1]);
+            let pair = |ka: usize, kb: usize| {
+              Expr::List(
                 vec![
-                  Expr::Integer(a as i128 + 1),
-                  Expr::Integer(b as i128 + 1),
+                  Expr::Integer(ka as i128 + 1),
+                  Expr::Integer(kb as i128 + 1),
                 ]
                 .into(),
-              ));
+              )
+            };
+            if in_range(za) && in_range(zb) {
+              segments.push(pair(ka, kb));
+              return;
+            }
+            let at = |(i, j): (usize, usize), z: f64| {
+              [x_min + i as f64 * x_step, y_min + j as f64 * y_step, z]
+            };
+            if let Some(ends) =
+              clip_segment_to_heights(at(a, za), at(b, zb), cut_lo, cut_hi)
+            {
+              let start = point_exprs.len();
+              for p in ends {
+                point_exprs.push(Expr::List(
+                  p.iter().map(|&c| Expr::Real(c)).collect::<Vec<_>>().into(),
+                ));
+              }
+              segments.push(pair(start, start + 1));
             }
           };
           for j in (0..=grid_n).step_by(MESH_STEP) {
             for i in 0..grid_n {
-              push_segment(index_of[i][j], index_of[i + 1][j]);
+              push_segment((i, j), (i + 1, j));
             }
           }
           for i in (0..=grid_n).step_by(MESH_STEP) {
             for j in 0..grid_n {
-              push_segment(index_of[i][j], index_of[i][j + 1]);
+              push_segment((i, j), (i, j + 1));
             }
           }
           if !segments.is_empty() {
@@ -5814,9 +5926,25 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &facets,
       &scene.frame,
       |facet, normal, at| {
+        // A `ColorFunction` colors the surface at its vertices, so a facet
+        // spanning much of the height (a steep wall running up to the
+        // clipped range) blends from the color at its foot to the color
+        // at its top instead of taking the one at its center.
+        let corner_style = color_fn.is_set().then(|| {
+          let frame = &scene.frame;
+          let data = [at.x, at.y, at.z]
+            .iter()
+            .enumerate()
+            .map(|(d, &v)| (v - frame.offset[d]) / frame.scale[d])
+            .collect::<Vec<f64>>();
+          color_fn.style_at(
+            [data[0], data[1], data[2].clamp(z_lo, z_hi)],
+            [(x_min, x_max), (y_min, y_max), (z_lo, z_hi)],
+          )
+        });
         shade_facet(
           SurfaceDefault::Theme(surface_idx),
-          facet.style.as_ref(),
+          corner_style.flatten().as_ref().or(facet.style.as_ref()),
           plot_style_for_surface(&plot_styles, surface_idx),
           normal,
           at,
@@ -5970,7 +6098,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         grid_n,
         mesh_mode,
         &camera,
-        &|i, j, z| to_box([grid_x(i), grid_y(j), z]),
+        &|i, j, z| [grid_x(i), grid_y(j), z],
+        (cut_lo, cut_hi),
+        &to_box,
         &|a, b| {
           let keep = joined(a, b);
           if !keep {
