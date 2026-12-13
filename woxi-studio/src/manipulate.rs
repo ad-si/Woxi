@@ -8641,6 +8641,33 @@ mod tests {
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose Manipulate stacks
+  /// a text-only title graphic above its picture and drags points with
+  /// `Locator` controls. Regression check: the markers go on the picture,
+  /// not on the title strip that comes first. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn locator_control_skips_a_text_only_title_graphic() {
+    let code = r#"Manipulate[
+      Column[{Graphics[Text["heading"], ImageSize -> {300, 20}],
+        Graphics[{Orange, Disk[{0, 0}, 1]}, PlotRange -> 1.5]}],
+      {{q, {0.5, 0.5}}, Locator, Appearance -> Cyan}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().expect("the picture is drawn");
+    let disk = svg
+      .find("fill=\"rgb(255,128,0)\"")
+      .unwrap_or_else(|| panic!("the disk: {svg}"));
+    let swatch = svg
+      .find("fill=\"rgb(0,255,255)\"")
+      .unwrap_or_else(|| panic!("the locator swatch: {svg}"));
+    assert!(swatch > disk, "the marker is drawn over the disk: {svg}");
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook whose Manipulate puts a
   /// `Locator` control over a `ListPlot`, with the marker given as a styled
   /// glyph (`Appearance -> Style[glyph, color, Bold, size]`). Regression
