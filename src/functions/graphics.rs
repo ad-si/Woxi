@@ -53054,6 +53054,19 @@ fn form_box_svg(expr: &Expr) -> Option<String> {
   Some(layout_to_svg_on_text_axis(&layout, 14.0))
 }
 
+/// Typeset `expr` in StandardForm, as the FrontEnd shows a value, to an SVG
+/// sitting on the text axis like `form_box_svg`'s.
+fn standard_form_box_svg(expr: &Expr) -> Option<String> {
+  let boxes =
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr);
+  let boxes = crate::strip_number_precision_markers(&boxes);
+  let layout = layout_box(&boxes, 14.0);
+  if layout.width <= 0.0 || layout.height <= 0.0 {
+    return None;
+  }
+  Some(layout_to_svg_on_text_axis(&layout, 14.0))
+}
+
 /// The markup an `AxesLabel` entry draws as: a label whose inline box
 /// notation holds a fraction is a stacked-fraction picture (a nested `<svg>`),
 /// anything else the usual text markup.
@@ -78214,7 +78227,9 @@ fn button_label_svg(label: &Expr) -> Option<String> {
 fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
   // An arithmetic label (`-1 -> -Pi/4`) is typeset the way the FrontEnd
   // shows a computed value — a stacked fraction with real `π` — instead of
-  // its flat InputForm (`-1/4*Pi`).
+  // its flat InputForm (`-1/4*Pi`). That is StandardForm, which keeps the
+  // canonical order of the evaluated label (`0.05 (1 + n) x^n`), not the
+  // descending one of TraditionalForm (`0.05 (n + 1) x^n`).
   if is_arithmetic_label(label) {
     let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
     // A label that collapses to a plain number or symbol stays text.
@@ -78226,7 +78241,7 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       | Expr::Identifier(_)
       | Expr::Graphics { .. }
       | Expr::Image { .. } => None,
-      _ => form_box_svg(&evaluated),
+      _ => standard_form_box_svg(&evaluated),
     };
   }
   match label {
@@ -87037,6 +87052,40 @@ mod manipulate_traditional_form_choice_svg_tests {
     }
     assert!(value_label_svgs[2].is_none(), "{value_label_svgs:?}");
     assert_eq!(value_labels[2], "k + two words");
+  }
+
+  /// An arithmetic choice label is shown as the FrontEnd shows the value it
+  /// evaluates to: in StandardForm, so in canonical order (`(1 + m)`, not
+  /// TraditionalForm's `(m + 1)`), with a symbolic negative exponent kept
+  /// as a superscript (`7^-m k y^m`, not a fraction over `7^m`).
+  #[test]
+  fn arithmetic_choice_labels_typeset_in_standard_form() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[s, {{s, 1, \"term\"}, \
+       {1 -> (m + 1)*y^m, 2 -> \"k\"*(y/7)^m}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    let texts = |svg: &str| -> Vec<String> {
+      svg
+        .split("</text>")
+        .filter_map(|t| t.rsplit_once('>').map(|(_, x)| x.trim().to_string()))
+        .filter(|t| !t.is_empty())
+        .collect()
+    };
+    let svg = value_label_svgs[0]
+      .as_deref()
+      .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
+    assert_eq!(texts(svg), ["(", "1", "+", "m", ")", "y", "m"], "{svg}");
+    let svg = value_label_svgs[1]
+      .as_deref()
+      .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
+    assert_eq!(texts(svg), ["7", "-", "m", "k", "y", "m"], "{svg}");
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset

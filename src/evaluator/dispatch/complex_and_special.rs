@@ -5509,9 +5509,7 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
               Expr::FunctionCall { name: r, args: ra } if r == "Rational" => {
                 matches!(ra.first(), Some(Expr::Integer(n)) if *n < 0)
               }
-              Expr::FunctionCall { name: t, args: ta } if t == "Times" => {
-                matches!(ta.first(), Some(Expr::Integer(n)) if *n < 0)
-              }
+              // A symbolic negative exponent (`x^-n`) stays a superscript.
               _ => false,
             }
           }
@@ -5572,8 +5570,80 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
           );
         }
       }
-      let (num, den) =
-        crate::functions::polynomial_ast::together::extract_num_den(expr);
+      // A power with a symbolic negative exponent stays a superscript in
+      // the numerator — `E^-x x`, `2^-n c x^n`, `-n x^(-1 - n)` — only a
+      // negative *number* as exponent goes under the fraction bar.
+      let symbolic_reciprocal = |f: &Expr| match &canonical_operator_call(f) {
+        Expr::FunctionCall { name, args: power }
+          if name == "Power" && power.len() == 2 =>
+        {
+          positive_of_negative_number(&power[1]).is_none()
+            && !matches!(
+              crate::functions::polynomial_ast::together::extract_num_den(f).1,
+              Expr::Integer(1)
+            )
+        }
+        _ => false,
+      };
+      if args.iter().any(symbolic_reciprocal) {
+        let rest: Vec<Expr> = args
+          .iter()
+          .filter(|f| !symbolic_reciprocal(f))
+          .cloned()
+          .collect();
+        let (num, den) = match rest.len() {
+          0 => (Expr::Integer(1), Expr::Integer(1)),
+          1 => crate::functions::polynomial_ast::together::extract_num_den(
+            &rest[0],
+          ),
+          _ => crate::functions::polynomial_ast::together::extract_num_den(
+            &unevaluated("Times", &rest),
+          ),
+        };
+        if !matches!(&den, Expr::Integer(1)) {
+          // The kept powers stay where they stand among the factors; the
+          // rest's numerator takes the place of its first factor. Splitting
+          // the rest as a whole (not factor by factor) leaves no hidden
+          // denominator (`Sqrt[3/(2 Pi)]`) in the numerator to split again.
+          let num_factors: Vec<Expr> = match &num {
+            Expr::Integer(1) => vec![],
+            Expr::FunctionCall { name, args } if name == "Times" => {
+              args.to_vec()
+            }
+            other => vec![other.clone()],
+          };
+          let mut num_factors = Some(num_factors);
+          let mut numerators = Vec::new();
+          for arg in args {
+            if symbolic_reciprocal(arg) {
+              numerators.push(arg.clone());
+            } else if let Some(factors) = num_factors.take() {
+              numerators.extend(factors);
+            }
+          }
+          let numerator = if numerators.len() == 1 {
+            numerators.pop().unwrap()
+          } else {
+            unevaluated("Times", &numerators)
+          };
+          if let Some(pos) = negated_term(&numerator) {
+            let frac = call(
+              "FractionBox",
+              vec![expr_to_box_form(&pos), expr_to_box_form(&den)],
+            );
+            return row_box(vec![str_expr("-"), frac]);
+          }
+          return call(
+            "FractionBox",
+            vec![expr_to_box_form(&numerator), expr_to_box_form(&den)],
+          );
+        }
+      }
+      let (num, den) = if args.iter().any(symbolic_reciprocal) {
+        (expr.clone(), Expr::Integer(1))
+      } else {
+        crate::functions::polynomial_ast::together::extract_num_den(expr)
+      };
       if !matches!(&den, Expr::Integer(1)) {
         if let Some(pos) = negated_term(&num) {
           let frac = call(

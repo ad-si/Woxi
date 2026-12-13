@@ -5245,6 +5245,12 @@ mod fuzz_hard_errors {
       "{0``0, 0``-1., 0``0.47712125471966244, 0``-2., 0``-0.3010299956639812}",
       &[],
     );
+    // The accuracies are -Log10 of the magnitudes, correctly rounded.
+    check(
+      "N[{Pi, 1/7, 7}, 0]",
+      "{0``-0.49714987269413385, 0``0.8450980400142568, 0``-0.8450980400142568}",
+      &[],
+    );
     // The magnitude is read off the value's own digits, so it stays exact
     // to the last bit and also covers values past the machine range.
     check("N[10^-400/3, 0]", "0``400.47712125471963", &[]);
