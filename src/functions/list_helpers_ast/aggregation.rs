@@ -2835,9 +2835,22 @@ pub fn all_same_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "AllSameBy expects 2 arguments".into(),
     ));
   }
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated("AllSameBy", args));
+  // Under any head the elements are compared.
+  let children = match &args[0] {
+    Expr::List(items) => items.to_vec(),
+    Expr::FunctionCall { .. }
+      if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+        &args[0],
+      ) =>
+    {
+      match crate::functions::list_helpers_ast::expr_children(&args[0]) {
+        Some(c) => c,
+        None => return Ok(unevaluated("AllSameBy", args)),
+      }
+    }
+    _ => return Ok(unevaluated("AllSameBy", args)),
   };
+  let items = &children;
   if items.is_empty() {
     return Ok(bool_expr(true));
   }
@@ -3132,6 +3145,32 @@ fn cluster_keys_emit_values(
 /// distance-based equivalence-class clustering.
 pub fn find_clusters_ast_n(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
+    return Ok(unevaluated("FindClusters", args));
+  }
+  // A symbol, a number or an empty list holds no examples.
+  if matches!(
+    &args[0],
+    Expr::Identifier(_)
+      | Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::String(_)
+  ) || matches!(&args[0], Expr::List(items) if items.is_empty())
+  {
+    crate::emit_message(
+      "FindClusters::mlmpty: The dataset should contain at least one \
+       informative example (non-missing) for training.",
+    );
+    return Ok(unevaluated("FindClusters", args));
+  }
+  // Any other expression that is no list, association or rule is no
+  // dataset at all.
+  if matches!(&args[0], Expr::FunctionCall { name, .. }
+    if !matches!(name.as_str(), "Dataset" | "Association" | "Rule"))
+  {
+    crate::emit_message(
+      "FindClusters::mlbddata: The data is not formatted correctly.",
+    );
     return Ok(unevaluated("FindClusters", args));
   }
   // More clusters than distinct examples: wolframscript says so and

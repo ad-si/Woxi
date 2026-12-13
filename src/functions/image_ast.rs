@@ -3120,7 +3120,7 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if !matches!(&args[0], Expr::Image { .. }) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "Thumbnail::imginv: Expecting an image or graphics instead of ",
+      "Thumbnail::imginv: Expecting an image or a file name instead of ",
       &args[0],
       ".",
     ));

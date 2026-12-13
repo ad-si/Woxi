@@ -6706,6 +6706,22 @@ fn control_structure_matrix(
   observability: bool,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1(fname, ssm.clone()));
+  // What is no system model at all is named.
+  if !matches!(ssm, Expr::FunctionCall { name, .. } if matches!(
+    name.as_str(),
+    "StateSpaceModel"
+      | "TransferFunctionModel"
+      | "AffineStateSpaceModel"
+      | "NonlinearStateSpaceModel"
+      | "DescriptorStateSpace"
+  )) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invss: "),
+      ssm,
+      " is not a valid StateSpaceModel object.",
+    ));
+    return unevaluated();
+  }
   // Parse StateSpaceModel[{a, b, c, d}] (d optional for our purposes).
   let Expr::FunctionCall { name, args } = ssm else {
     return unevaluated();

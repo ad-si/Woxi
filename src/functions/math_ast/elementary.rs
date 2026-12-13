@@ -4333,6 +4333,26 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
+  // A range that is no list, or a count that is neither a number nor a
+  // list, is rejected (naming the call with its base).
+  // So is a count below 1 or a range whose ends are not numbers.
+  if !matches!(&args[0], Expr::List(_))
+    || !matches!(&args[1], Expr::Integer(_) | Expr::List(_))
+    || matches!(&args[1], Expr::Integer(n) if *n < 1)
+    || matches!(&args[0], Expr::List(ends)
+      if ends.iter().any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+  {
+    let mut shown = args.to_vec();
+    if shown.len() == 2 {
+      shown.push(Expr::Integer(10));
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindDivisions::fdargs: The arguments in ",
+      &crate::helpers::unevaluated("FindDivisions", &shown),
+      " are not supported.",
+    ));
+    return unevaluated();
+  }
   // FindDivisions[range, n, k]: numbers shortest in base k.
   let base = match args.get(2) {
     None => 10,
