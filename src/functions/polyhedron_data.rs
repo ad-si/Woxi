@@ -1150,6 +1150,56 @@ fn faces_complex(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
   ))
 }
 
+/// `"Faces"`/`"Edges"` with the `"Polygon"`/`"Line"` form: one primitive
+/// per index list with the indices replaced by their exact vertex
+/// coordinates — the list `Normal` makes of the `GraphicsComplex` form.
+fn explicit_primitives(
+  info: &PolyhedronInfo,
+  head: &str,
+  index_lists: Expr,
+) -> Result<Expr, InterpreterError> {
+  let vertices = eval_wl(info.vertices_src)?;
+  let Expr::List(vertices) = &vertices else {
+    return Err(InterpreterError::EvaluationError(
+      "PolyhedronData: malformed vertex table".into(),
+    ));
+  };
+  let Expr::List(lists) = &index_lists else {
+    return Err(InterpreterError::EvaluationError(
+      "PolyhedronData: malformed index table".into(),
+    ));
+  };
+  let vertex = |index: &Expr| -> Result<Expr, InterpreterError> {
+    match index {
+      Expr::Integer(i) if *i >= 1 && (*i as usize) <= vertices.len() => {
+        Ok(vertices[*i as usize - 1].clone())
+      }
+      _ => Err(InterpreterError::EvaluationError(
+        "PolyhedronData: vertex index out of range".into(),
+      )),
+    }
+  };
+  let primitives = lists
+    .iter()
+    .map(|list| match list {
+      Expr::List(indices) => Ok(call1(
+        head,
+        Expr::List(
+          indices
+            .iter()
+            .map(vertex)
+            .collect::<Result<Vec<_>, _>>()?
+            .into(),
+        ),
+      )),
+      _ => Err(InterpreterError::EvaluationError(
+        "PolyhedronData: malformed index table".into(),
+      )),
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok(Expr::List(primitives.into()))
+}
+
 /// `"NetFaces"`: a planar net of the solid — its predefined net (see
 /// `predefined_net`) when it has one, otherwise the faces unfolded into the
 /// plane along a breadth-first spanning tree of the face adjacency graph,
@@ -1957,6 +2007,26 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (Expr::String(p), Expr::String(a)) if p == "Dual" && a == "Name" => {
         Ok(dual(info))
       }
+      // The faces and edges in a chosen form: index lists, the
+      // `GraphicsComplex`, or explicit `Polygon`/`Line` primitives.
+      (Expr::String(p), Expr::String(a)) if p == "Faces" => match a.as_str() {
+        "FaceIndices" => face_indices(info),
+        "GraphicsComplex" => faces_complex(info),
+        "Polygon" => explicit_primitives(info, "Polygon", face_indices(info)?),
+        _ => unevaluated(),
+      },
+      (Expr::String(p), Expr::String(a)) if p == "Edges" => match a.as_str() {
+        "EdgeIndices" => edge_indices(info),
+        "GraphicsComplex" => Ok(call(
+          "GraphicsComplex",
+          vec![
+            eval_wl(info.vertices_src)?,
+            call1("Line", edge_indices(info)?),
+          ],
+        )),
+        "Line" => explicit_primitives(info, "Line", edge_indices(info)?),
+        _ => unevaluated(),
+      },
       _ => unevaluated(),
     },
     _ => unevaluated(),
