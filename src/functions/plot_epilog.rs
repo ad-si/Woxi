@@ -1764,13 +1764,29 @@ fn render_item(
               crate::functions::graphics::inset_object_anchor(&placed)
             })
             .unwrap_or((0.5, 0.5));
-          out.push_str(&crate::functions::graphics::embed_svg_centered(
+          let embedded = crate::functions::graphics::embed_svg_centered(
             &svg,
             area.px(anchor.0) + (0.5 - fx) * w,
             area.py(anchor.1) + (0.5 - fy) * h,
             w,
             h,
-          ));
+          );
+          // `dirs` turns the picture about `pos` so its x axis points
+          // along the given direction, measured in the plot's coordinates
+          // (so a flattened plot flattens the angle as well).
+          let (ax, ay) = (area.px(anchor.0), area.py(anchor.1));
+          let angle = crate::functions::graphics::inset_direction(args)
+            .map(|(dx, dy)| {
+              (ay - area.py(anchor.1 + dy)).atan2(area.px(anchor.0 + dx) - ax)
+            })
+            .filter(|a| a.is_finite() && *a != 0.0);
+          match angle {
+            Some(angle) => out.push_str(&format!(
+              "<g transform=\"rotate({:.3} {ax:.1} {ay:.1})\">\n{embedded}</g>\n",
+              -angle.to_degrees(),
+            )),
+            None => out.push_str(&embedded),
+          }
         }
       }
       // `Locator[pos, appearance]` draws its marker (Wolfram's crosshair or
