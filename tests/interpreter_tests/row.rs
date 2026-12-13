@@ -2098,3 +2098,79 @@ mod invisible_layout_items {
     assert!(out.contains(&expected), "{expected}: {out}");
   }
 }
+
+/// A string whose own text begins and ends with a quote character keeps
+/// those quotes when typeset; only a string box's enclosing quotes are
+/// hidden. Regression: `Style["\"?\"", Red]` in a `Row` was drawn as a bare
+/// `?`.
+mod quoted_string_text {
+  use super::*;
+
+  fn texts(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  #[test]
+  fn styled_item_in_a_row_keeps_its_quotes() {
+    let svg = texts(r#"Row[{"marked ", Style["\"?\"", Red], "."}]"#);
+    assert!(svg.contains(">&quot;?&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn plain_row_item_keeps_its_quotes() {
+    let svg = texts(r#"Row[{"\"ab\"", 1}]"#);
+    assert!(svg.contains(">&quot;ab&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn graphics_text_keeps_its_quotes() {
+    let svg = texts(r#"Graphics[Text["\"x\""]]"#);
+    assert!(svg.contains(">&quot;x&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn unquoted_text_is_unchanged() {
+    let svg = texts(r#"Style["x", Red]"#);
+    assert!(svg.contains(">x</text>"), "{svg}");
+    assert!(!svg.contains("&quot;"), "{svg}");
+  }
+}
+
+mod proportional_row_separator {
+  use super::*;
+
+  fn width(code: &str) -> f64 {
+    clear_state();
+    let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+    let start = svg.find("width=\"").expect("svg width") + 7;
+    let end = start + svg[start..].find('"').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  /// Each blank of a `"    "` separator between the items of a `Text` row
+  /// is set in the proportional text face (0.278 em), not at the much
+  /// wider monospace advance, so the four blanks take about 15.6 points.
+  #[test]
+  fn text_row_blanks_take_the_text_face_width() {
+    let joined = width(r#"Text[Row[{1, 22, 333}]]"#);
+    let spaced = width(r#"Text[Row[{1, 22, 333}, "    "]]"#);
+    let gaps = spaced - joined;
+    let expected = 2.0 * 4.0 * 0.278 * 14.0;
+    assert!((gaps - expected).abs() < 2.0, "{gaps} vs {expected}");
+  }
+
+  /// A separator styled in a proportional `FontFamily` is measured in that
+  /// face too, while a plain row keeps the monospace separator.
+  #[test]
+  fn styled_proportional_separator_is_narrow() {
+    let joined = width(r#"Row[{1, 22, 333}]"#);
+    let mono = width(r#"Row[{1, 22, 333}, "    "]"#);
+    let sans =
+      width(r#"Row[{1, 22, 333}, Style["    ", FontFamily -> "Helvetica"]]"#);
+    assert!(
+      sans - joined < 0.6 * (mono - joined),
+      "{joined} {sans} {mono}"
+    );
+  }
+}

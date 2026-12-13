@@ -987,9 +987,12 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(f) = expr_to_f64(e) {
       return Some(f);
     }
-    // Try evaluating N[expr] to get a float
+    // Try evaluating N[expr] to get a float (a probe: what it says about
+    // the bound is no message of Range).
     let n_expr = call1("N", e.clone());
-    if let Ok(evaled) = crate::evaluator::evaluate_expr_to_expr(&n_expr) {
+    if let Ok(evaled) =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&n_expr))
+    {
       return expr_to_f64(&evaled);
     }
     None
@@ -1060,8 +1063,10 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Accept rationals (e.g. `5/2`), floats, and symbolic reals like
       // `Pi` — fall through to `try_numeric` (which calls `N[expr]`)
       // when the ratio doesn't reduce to a literal Integer/Rational/Real.
+      // (A probe, like `try_numeric`.)
       let evaled_ratio =
-        crate::evaluator::evaluate_expr_to_expr(&ratio_expr).ok();
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&ratio_expr))
+          .ok();
       let ratio_val = evaled_ratio.as_ref().and_then(|e| {
         expr_to_rational(e)
           .map(|(n, d)| n as f64 / d as f64)
@@ -3105,7 +3110,37 @@ fn pattern_rule_candidates(
   if a == b {
     return Some((1..=rows.min(cols) as i128).map(|i| vec![i, i]).collect());
   }
-  let cond = cond?;
+  // Symbols with numeric values (`i - j == n`) are read once.
+  let cond = fold_constant_arithmetic(cond?, &[a, b]);
+  if let Some(found) = band_candidates(&cond, a, b, rows, cols) {
+    return Some(found);
+  }
+  // The positions of one conjunct of `c1 && c2 && …` hold every position
+  // of the whole condition (each one is checked against it afterwards):
+  // `i - j == 1 && Mod[j, n] != 0` is a band with gaps.
+  let conjuncts: Vec<Expr> = match &cond {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And,
+      left,
+      right,
+    } => vec![left.as_ref().clone(), right.as_ref().clone()],
+    _ => return None,
+  };
+  conjuncts
+    .iter()
+    .find_map(|c| band_candidates(c, a, b, rows, cols))
+}
+
+/// The positions `{a, b}` of a `rows`×`cols` array at which `cond` can hold,
+/// found by solving it for `b`, when it is arithmetic in the two indices.
+fn band_candidates(
+  cond: &Expr,
+  a: &str,
+  b: &str,
+  rows: usize,
+  cols: usize,
+) -> Option<Vec<Vec<i128>>> {
   // Solving only finds every position when the condition is arithmetic in
   // the two indices. One that reads data (`w[[i]] == S`) or calls a
   // function would be evaluated with symbolic indices and come back with
@@ -3117,7 +3152,7 @@ fn pattern_rule_candidates(
     crate::push_quiet();
     let r = crate::evaluator::evaluate_expr_to_expr(&call(
       "Solve",
-      vec![cond.clone(), Expr::Identifier((*b).to_string())],
+      vec![cond.clone(), Expr::Identifier(b.to_string())],
     ));
     crate::pop_quiet();
     r.ok()?
