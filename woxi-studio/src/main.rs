@@ -25774,8 +25774,14 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
     .expect("the body must render")
     .graphics
     .expect("the body must produce a graphic");
-    // One point per k in 0..NumTrials.
-    assert_eq!(svg.matches("<circle").count(), 11, "{svg}");
+    // One point per k in 0..NumTrials: a disk inside the plot range, or
+    // the part of it left by the clip at the range's lower edge (the
+    // nearly zero probabilities of large k).
+    assert_eq!(
+      svg.matches("<circle").count() + svg.matches("<polygon").count(),
+      11,
+      "{svg}"
+    );
     // The title and both axis labels are drawn; the y label keeps the
     // subscript its inline box spells out.
     assert!(
