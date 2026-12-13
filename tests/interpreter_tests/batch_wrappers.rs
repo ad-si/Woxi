@@ -1353,10 +1353,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn polynomial_reduce() {
-    assert_eq!(
-      interpret("PolynomialReduce[x, y]").unwrap(),
-      "PolynomialReduce[x, y]"
-    );
+    assert_eq!(interpret("PolynomialReduce[x, y]").unwrap(), "{{0}, x}");
   }
   #[test]
   fn cumulant_unevaluated() {
@@ -2437,7 +2434,8 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn timeline_plot() {
-    assert_eq!(interpret("TimelinePlot[x]").unwrap(), "TimelinePlot[x]");
+    // Data without dates gives an empty timeline.
+    assert_eq!(interpret("TimelinePlot[x]").unwrap(), "-Graphics-");
   }
   #[test]
   fn pass_events_down() {

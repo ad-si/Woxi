@@ -83,6 +83,19 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "PseudoInverse expects exactly 1 argument".into(),
     ));
   }
+  // A list that is no nonempty rectangular matrix is reported.
+  if let Expr::List(rows) = &args[0]
+    && !(!rows.is_empty()
+      && rows.iter().all(|r| matches!(r, Expr::List(c)
+        if !c.is_empty() && matches!(&rows[0], Expr::List(c0) if c0.len() == c.len()))))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PseudoInverse::matrix: Argument ",
+      &args[0],
+      " at position 1 is not a nonempty rectangular matrix.",
+    ));
+    return Ok(unevaluated("PseudoInverse", args));
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("PseudoInverse", args));
   };
@@ -4361,6 +4374,19 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
     }
   };
+
+  // A data point `{x1, …, xn, f}` has one coordinate for each variable.
+  if let Some(Expr::List(first)) = data_list.first() {
+    let coordinates = first.len() as i64 - 1;
+    if coordinates != var_names.len() as i64 {
+      crate::emit_message(&format!(
+        "Fit::fitc: The number of coordinates ({coordinates}) is not equal \
+         to the number of variables ({}).",
+        var_names.len()
+      ));
+      return Ok(unevaluated("Fit", args));
+    }
+  }
 
   // Responses that are not numbers (`a`, `0.5 ± 0.05`) are fitted as the
   // linear combinations of them the estimates are.
@@ -15958,6 +15984,27 @@ pub fn singular_value_decomposition_ast(
   if args.len() != 1 {
     return Ok(unevaluated("SingularValueDecomposition", args));
   }
+  // A list that is no nonempty rectangular matrix is reported: a ragged
+  // one whole, a vector by its first element (as wolframscript does).
+  if let Expr::List(rows) = &args[0] {
+    let rectangular = !rows.is_empty()
+      && rows.iter().all(|r| matches!(r, Expr::List(c)
+        if !c.is_empty() && matches!(&rows[0], Expr::List(c0) if c0.len() == c.len())));
+    if !rectangular {
+      let shown = match rows.first() {
+        Some(first) if rows.iter().all(|r| !matches!(r, Expr::List(_))) => {
+          first
+        }
+        _ => &args[0],
+      };
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SingularValueDecomposition::matrix: Argument ",
+        shown,
+        " at position 1 is not a nonempty rectangular matrix.",
+      ));
+      return Ok(unevaluated("SingularValueDecomposition", args));
+    }
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("SingularValueDecomposition", args));
   };
@@ -16697,15 +16744,18 @@ fn identity_bigint(n: usize) -> Vec<Vec<BigInt>> {
 /// For k vectors of dimension n, produces a rank-k antisymmetric tensor.
 /// TensorWedge[u, v]_{i,j} = u_i * v_j - u_j * v_i
 pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The empty product is 1.
   if args.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "TensorWedge expects at least 1 argument".into(),
-    ));
+    return Ok(Expr::Integer(1));
   }
 
-  // Single argument: TensorWedge[v] = v
+  // Single argument: TensorWedge[v] = v for an array; a symbol may stand
+  // for any tensor.
   if args.len() == 1 {
-    return Ok(args[0].clone());
+    return Ok(match &args[0] {
+      Expr::List(_) => args[0].clone(),
+      _ => unevaluated("TensorWedge", args),
+    });
   }
 
   // Extract vectors (each arg must be a List)
@@ -19078,6 +19128,19 @@ pub fn coordinate_transform_data_ast(
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("CoordinateTransformData", args));
   if args.len() != 2 && args.len() != 3 {
+    return unevaluated();
+  }
+  // A transformation is `from -> to` (or an entry list led by one).
+  if !matches!(&args[0], Expr::Rule { .. })
+    && !matches!(&args[0], Expr::List(items)
+      if matches!(items.first(), Some(Expr::Rule { .. })))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CoordinateTransformData::notent: ",
+      &args[0],
+      " is not a known entity, class or tag for CoordinateTransformData. \
+       Use CoordinateTransformData[] for a list of entities.",
+    ));
     return unevaluated();
   }
   // An entry of `CoordinateTransformData[]`, `{from -> to, "Euclidean", n}`,
