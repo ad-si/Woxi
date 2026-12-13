@@ -911,6 +911,50 @@ mod graphics {
     }
 
     #[test]
+    fn constant_parametric_curve_draws_a_stroke_wide_dot() {
+      // A curve whose samples all land on one pixel was a zero-length
+      // butt-capped polyline, which draws nothing; Wolfram's square-capped
+      // `Line` shows it as a dot as wide as its stroke.
+      for (curve, color) in [
+        ("{0, 0}", "#FF0000"),
+        ("{1, 2}", "#FF0000"),
+        ("{a, a}", "#0000FF"),
+      ] {
+        let style = if color == "#FF0000" { "Red" } else { "Blue" };
+        let svg = export_svg(&format!(
+          "a = 3; ParametricPlot[{curve}, {{t, 0, 1}}, \
+           PlotStyle -> {{Thickness[0.02], {style}}}]"
+        ));
+        assert!(
+          !svg.contains(&format!(
+            "<polyline fill=\"none\" opacity=\"1\" stroke=\"{color}\""
+          )),
+          "{curve}: no invisible zero-length curve"
+        );
+        let dot = svg
+          .split("<rect ")
+          .find(|r| r.contains(&format!("fill=\"{color}\"")))
+          .unwrap_or_else(|| panic!("{curve}: expected a dot in {svg}"));
+        let num = |name: &str| -> f64 {
+          let start = dot.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+          dot[start..].split('"').next().unwrap().parse().unwrap()
+        };
+        assert_eq!(num("width"), num("height"));
+        assert!(num("width") > 0.0);
+      }
+      // A curve that moves keeps its ordinary stroke.
+      let svg = export_svg(
+        "ParametricPlot[{t, t}, {t, 0, 1}, \
+         PlotStyle -> {Thickness[0.02], Red}]",
+      );
+      assert!(
+        svg
+          .contains("<polyline fill=\"none\" opacity=\"1\" stroke=\"#FF0000\"")
+      );
+      assert!(!svg.split("<rect ").any(|r| r.contains("fill=\"#FF0000\"")));
+    }
+
+    #[test]
     fn plots_of_many_piecewise_complex_curves_compile_each_once() {
       // Every sample used to look the compiled curve up in a cache by
       // comparing (and copying) the whole curve expression, which cost far
@@ -9421,6 +9465,49 @@ mod graphics {
       );
       assert!(dependent.contains("<svg"));
       assert_ne!(dependent, full);
+    }
+
+    // Regression: under bounds that depend on the first variable, the
+    // shading ended in a staircase of whole grid cells along the region's
+    // slanted edge. It now reaches past the edge and is clipped to the
+    // region's exact outline.
+    #[test]
+    fn contour_plot_dependent_bounds_clip_to_region_outline() {
+      let svg = export_svg(
+        "ContourPlot[x - y, {x, 0, 1}, {y, 0, x}, ImageSize -> 200]",
+      );
+      let clip_start = svg.find("<clipPath id=\"cpregion").expect(&svg);
+      let points_start =
+        clip_start + svg[clip_start..].find("points=\"").unwrap() + 8;
+      let points_end = points_start + svg[points_start..].find('"').unwrap();
+      let points: Vec<(f64, f64)> = svg[points_start..points_end]
+        .split(' ')
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect();
+      // The outline runs along y = 0 and back along the diagonal y = x:
+      // its first and last points are the corner at the origin.
+      assert_eq!(points.first(), points.last());
+      // The lower half runs along y = 0; the upper half comes back down the
+      // diagonal from the top-right corner, straight through its midpoint.
+      let half = points.len() / 2;
+      let (x0, y0) = points[0];
+      assert!(points[..half].iter().all(|p| (p.1 - y0).abs() < 0.05));
+      let (xt, yt) = points[half];
+      let (xm, ym) = points[half + half / 2];
+      assert!(xt > x0 + 100.0 && yt < y0 - 100.0, "{svg}");
+      assert!(
+        ((ym - y0) / (xm - x0) - (yt - y0) / (xt - x0)).abs() < 0.01,
+        "{svg}"
+      );
+      assert!(svg.contains("clip-path=\"url(#cpregion"));
+      // A rectangular domain needs no outline.
+      assert!(
+        !export_svg("ContourPlot[x - y, {x, 0, 1}, {y, 0, 1}]")
+          .contains("cpregion")
+      );
     }
 
     // Contour chains snap their endpoints at a resolution proportional to
@@ -23133,18 +23220,21 @@ mod plot3d {
         ),
         19.0
       );
-      // Absolute sizes and the named ones stay put at any image size.
+      // Absolute sizes and the named ones stay put at any image size. (The
+      // middle point keeps one whole dot: the big dots at the extremes
+      // overhang the plot region and are drawn clipped.)
       for size in ["{500, 350}", "{250, 175}"] {
         assert_eq!(
           radius(&format!(
-            "ListPlot[{{{{0, 0}}, {{1, 1}}}}, \
+            "ListPlot[{{{{0, 0}}, {{0.5, 0.5}}, {{1, 1}}}}, \
              PlotStyle -> AbsolutePointSize[12], ImageSize -> {size}]"
           )),
           60.0
         );
         assert_eq!(
           radius(&format!(
-            "ListPlot[{{{{0, 0}}, {{1, 1}}}}, PlotStyle -> PointSize[Large], \
+            "ListPlot[{{{{0, 0}}, {{0.5, 0.5}}, {{1, 1}}}}, \
+             PlotStyle -> PointSize[Large], \
              ImageSize -> {size}]"
           )),
           35.0
@@ -28030,23 +28120,33 @@ mod plot3d {
     #[test]
     fn list_plot_style_wrapper_series() {
       // Style around a whole series is stripped so its points still plot;
-      // the two 3-point series give six markers.
+      // the two 3-point series give six markers (the large dots at the
+      // extremes are drawn clipped, as polygons).
       let svg = export_svg(
         "ListPlot[{Style[{1, 2, 3}, Green], {4, 5, 6}}, \
          PlotStyle -> PointSize[0.05]]",
       );
-      assert_eq!(svg.matches("<circle").count(), 6);
+      assert_eq!(
+        svg.matches("<circle").count()
+          + svg.matches("<polygon opacity").count(),
+        6
+      );
     }
 
     #[test]
     fn list_plot_nested_style_values() {
       // A Style wrapper around an individual value inside a series is stripped
-      // too, so no point is dropped.
+      // too, so no point is dropped. The large dots at the lowest and highest
+      // values overhang the plot region and are drawn clipped (as polygons).
       let svg = export_svg(
         "ListPlot[{{1, Style[2, Red], 3}, {4, 5, 6}}, \
          PlotStyle -> PointSize[0.05]]",
       );
-      assert_eq!(svg.matches("<circle").count(), 6);
+      assert_eq!(
+        svg.matches("<circle").count()
+          + svg.matches("<polygon opacity").count(),
+        6
+      );
     }
 
     #[test]
@@ -39915,6 +40015,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: a font size in a field plot's `PlotLabel` style dropped
+    /// the other directives with it, drawing a `Black` or `Red` title in
+    /// the default gray.
+    #[test]
+    fn contour_plot_label_keeps_color_beside_font_size() {
+      let svg = export_svg(
+        "ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+         PlotLabel -> Style[\"title\", 16, Red, Bold]]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan fill=\"rgb(255,0,0)\" font-weight=\"bold\">title</tspan>"
+        ),
+        "PlotLabel lost its color:\n{svg}"
+      );
+      assert!(svg.contains("font-size=\"160\""), "font size lost:\n{svg}");
+    }
+
     /// Regression: a `Framed[…]` `PlotLabel` of a `ContourPlot` /
     /// `DensityPlot` lost its box (only `Plot`-style charts drew it), also
     /// when wrapped in a `Style`.
@@ -41284,15 +41402,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
-    /// `ColorFunction` also colors the line arrows a `VectorScale` gives.
+    /// `ColorFunction` also colors the solid arrows a `VectorScale` resizes.
     #[test]
     fn vector_plot3d_color_function_with_vector_scale() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> 2, VectorScale -> 0.2, \
-         ColorFunction -> Function[Blue]]",
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorScale -> 0.2, \
+           ColorFunction -> Function[Blue]], _RGBColor, Infinity]]"
+        )
+        .unwrap(),
+        "{RGBColor[0, 0, 1]}"
       );
-      assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
     }
 
     /// Regression: `VectorColorFunction` got only the scaled magnitude, so
@@ -41391,34 +41512,6 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.matches("<polygon").count() > 100);
     }
 
-    /// The arrow lines — as opposed to the box/axis lines, always drawn in
-    /// the fixed axis gray `rgb(102,102,102)` — in a rendered `VectorPlot3D`
-    /// SVG.
-    fn arrow_lines(svg: &str) -> Vec<String> {
-      svg
-        .split("<line ")
-        .skip(1)
-        .filter(|tag| !tag.contains("rgb(102,102,102)"))
-        .map(|tag| tag.split('/').next().unwrap().to_string())
-        .collect()
-    }
-
-    fn line_length(tag: &str) -> f64 {
-      let attr = |name: &str| -> f64 {
-        tag
-          .split(&format!("{name}=\""))
-          .nth(1)
-          .unwrap()
-          .split('"')
-          .next()
-          .unwrap()
-          .parse()
-          .unwrap()
-      };
-      let (x1, y1, x2, y2) = (attr("x1"), attr("y1"), attr("x2"), attr("y2"));
-      ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
-    }
-
     /// Regression: `VectorPlot3D` always sampled its own uniform 7x7x7 grid
     /// and drew every arrow at roughly one pixel long (an unrelated scale
     /// heuristic), so a field's actual arrows were invisible dots regardless
@@ -41426,29 +41519,43 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     /// exactly the given points instead of the automatic grid.
     #[test]
     fn vector_plot3d_vector_points_uses_explicit_samples() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, VectorScale -> 0.5]",
-      );
-      // One arrowhead polygon per sample point — not the default grid's 512.
+      // One arrow per sample point — not the default grid's 216.
       assert_eq!(
-        svg.matches("<polygon").count(),
-        2,
-        "expected exactly the 2 explicit VectorPoints samples, got: {svg}"
+        interpret(
+          "Count[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+           VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, VectorScale -> 0.5], \
+           _Arrow, Infinity]"
+        )
+        .unwrap(),
+        "2"
       );
     }
 
     /// `VectorScale -> s` sets the longest arrow's length to `s` times the
-    /// plot's overall width; previously ignored entirely; every arrow was
-    /// ~1px long no matter the field or this option.
+    /// box side; previously ignored entirely; every arrow was ~1px long no
+    /// matter the field or this option.
     #[test]
     fn vector_plot3d_vector_scale_widens_arrows() {
       let base = "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
                    VectorPoints -> {{0, 0, 0}}";
       let small = export_svg(&format!("{base}, VectorScale -> 0.02]"));
       let large = export_svg(&format!("{base}, VectorScale -> 0.3]"));
-      let small_len = line_length(&arrow_lines(&small)[0]);
-      let large_len = line_length(&arrow_lines(&large)[0]);
+      let width = |svg: &str| {
+        let xs: Vec<f64> = svg
+          .split(" points=\"")
+          .skip(1)
+          .filter_map(|r| r.split('"').next())
+          .flat_map(|pts| {
+            pts
+              .split_whitespace()
+              .filter_map(|p| p.split(',').next()?.parse::<f64>().ok())
+              .collect::<Vec<_>>()
+          })
+          .collect();
+        xs.iter().copied().fold(f64::MIN, f64::max)
+          - xs.iter().copied().fold(f64::MAX, f64::min)
+      };
+      let (small_len, large_len) = (width(&small), width(&large));
       assert!(
         large_len > small_len * 3.0,
         "expected VectorScale -> 0.3 to draw a much longer arrow than 0.02: \
@@ -41456,29 +41563,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `VectorScale -> s` switched to thin line arrows with flat
+    /// heads, while Wolfram keeps its solid arrows (a tube with a cone head)
+    /// and only resizes them, the longest `s` of the box side.
+    #[test]
+    fn vector_plot3d_vector_scale_keeps_solid_arrows() {
+      assert_eq!(
+        interpret(
+          "ToString[InputForm[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, \
+           VectorScale -> 0.5][[1]]]]"
+        )
+        .unwrap(),
+        "{CapForm[\"Butt\"], Arrowheads[{{0.15, 1.}}, Appearance -> \"Projected\"], \
+         {RGBColor[0.24, 0.6, 0.8], Arrow[Tube[{{-0.5, 0., 0.}, {0.5, 0., 0.}}, 0.05]]}, \
+         {RGBColor[0.24, 0.6, 0.8], Arrow[Tube[{{0., 0.5, 0.5}, {1., 0.5, 0.5}}, 0.05]]}}"
+      );
+      // The length follows each axis' side; of `{smax, …}` only `smax`
+      // counts.
+      assert_eq!(
+        interpret(
+          "Cases[VectorPlot3D[{1, 0, 0}, {x, -2, 2}, {y, -1, 1}, {z, -1, 1}, \
+           VectorPoints -> {{0, 0, 0}}, VectorScale -> {0.25, Automatic}], \
+           _Tube, Infinity]"
+        )
+        .unwrap(),
+        "{Tube[{{-0.5, 0., 0.}, {0.5, 0., 0.}}, 0.05]}"
+      );
+    }
+
     /// `VectorStyle -> {color, Thickness[t], Arrowheads[a]}` was silently
     /// dropped — every arrow used the automatic color/size regardless.
     #[test]
     fn vector_plot3d_vector_style_sets_color_and_thickness() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> {{0, 0, 0}}, VectorScale -> 0.3, \
-         VectorStyle -> {Orange, Thickness[0.01], Arrowheads[0.05]}, \
-         ImageSize -> 400]",
-      );
-      let lines = arrow_lines(&svg);
-      assert_eq!(lines.len(), 1, "{svg}");
-      assert!(
-        lines[0].contains("stroke=\"rgb(255,128,0)\""),
-        "expected the VectorStyle color (Woxi's Orange), got: {}",
-        lines[0]
-      );
-      // Thickness[0.01] on a 400px image is 4px, not the built-in default
-      // of 1.2px.
-      assert!(
-        lines[0].contains("stroke-width=\"4\""),
-        "expected a VectorStyle-derived stroke width, got: {}",
-        lines[0]
+      // The style follows the automatic directives, so its color and
+      // `Arrowheads` win over the automatic ones.
+      assert_eq!(
+        interpret(
+          "ToString[InputForm[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> {{0, 0, 0}}, VectorScale -> 0.3, \
+           VectorStyle -> {Orange, Thickness[0.01], Arrowheads[0.05]}][[1, 3]]]]"
+        )
+        .unwrap(),
+        "{RGBColor[1, 0.5, 0], Thickness[0.01], Arrowheads[0.05], \
+         Arrow[Tube[{{-0.3, 0., 0.}, {0.3, 0., 0.}}, 0.03]]}"
       );
     }
 
@@ -41498,11 +41626,19 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          Graphics3D[{Green, Cuboid[{-1, -1, -1}, {-0.5, -0.5, -0.5}]}]]",
       );
       // The merged scene draws the arrow through the general Graphics3D
-      // primitive renderer (a stroked polyline plus an arrowhead polygon),
-      // not VectorPlot3D's own standalone `<line>` shorthand.
+      // primitive renderer: a lit orange tube (red over green over blue).
+      let has_orange_face = svg
+        .split("fill=\"rgb(")
+        .skip(1)
+        .filter_map(|s| s.split(')').next())
+        .filter_map(|rgb| {
+          let mut it =
+            rgb.split(',').filter_map(|n| n.trim().parse::<u32>().ok());
+          Some((it.next()?, it.next()?, it.next()?))
+        })
+        .any(|(r, g, b)| r > 90 && r > g && g > b && b < 10);
       assert!(
-        (svg.contains("<polyline") || svg.contains("<line"))
-          && svg.contains("rgb(255,128,0)"),
+        has_orange_face,
         "expected the VectorPlot3D arrow to survive the merge: {svg}"
       );
       // The cuboid's faces are lit (each a different shade of green, not a
@@ -52261,6 +52397,43 @@ mod graphics_grid {
         assert!(tag.contains("font-size=\"12\""), "{code}: {tag}");
         assert!(!tag.contains("monospace"), "{code}: {tag}");
       }
+    }
+  }
+
+  /// The `"GenericButton"` stylesheet style (the face of button labels)
+  /// sets text at 12 points in a proportional face; explicit sizes and
+  /// weights written next to it still apply.
+  #[test]
+  fn generic_button_named_style_sets_sans_text() {
+    let tags_of = |code: &str| -> Vec<String> {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      svg
+        .match_indices("<text")
+        .map(|(i, _)| svg[i..i + svg[i..].find('>').unwrap()].to_string())
+        .collect()
+    };
+    for code in [
+      "Style[\"steps\", \"GenericButton\"]",
+      "Grid[{{Style[\"steps\", \"GenericButton\"]}}]",
+    ] {
+      let tags = tags_of(code);
+      assert!(!tags.is_empty(), "{code}: no text");
+      for tag in tags {
+        assert!(tag.contains("font-size=\"12\""), "{code}: {tag}");
+        assert!(!tag.contains("monospace"), "{code}: {tag}");
+      }
+    }
+    for code in [
+      "Style[\"steps\", \"GenericButton\", Bold, 20]",
+      "Labeled[Graphics[Disk[], ImageSize -> 100], \
+       Style[\"steps\", \"GenericButton\", Bold, 20], Top]",
+    ] {
+      let tags = tags_of(code);
+      let tag = tags.iter().find(|t| !t.is_empty()).expect("a text element");
+      assert!(tag.contains("font-size=\"20\""), "{code}: {tag}");
+      assert!(tag.contains("font-weight=\"bold\""), "{code}: {tag}");
+      assert!(!tag.contains("monospace"), "{code}: {tag}");
     }
   }
 
@@ -90474,6 +90647,35 @@ mod display_form_fraction_boxes_in_layouts {
     assert_eq!(bars(&svg), 3, "{svg}");
     assert!(!svg.contains(">12<"), "{svg}");
     assert!(svg.contains("font-size=\"18.0\""), "{svg}");
+  }
+
+  /// Regression: a `Graphics` `Text` label laid out as a `Column` with a
+  /// `Row` holding a rational (`Row[{"R = ", 1/2, "F"}]`) set the
+  /// fraction's numerator, bar and denominator as text lines of their own.
+  #[test]
+  fn graphics_text_column_stacks_rational_in_row() {
+    let svg = svg_of(
+      "Graphics[Text[Style[Column[{\"first line\", \
+         Row[{\"R = \", 1/2, \"F\"}], \"last line\"}], 18], {0, 0}]]",
+    );
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(!svg.contains(">-<"), "{svg}");
+    assert!(svg.contains(">first line<"), "{svg}");
+    assert!(svg.contains(">last line<"), "{svg}");
+    // The plain lines keep the graphic's proportional text face.
+    assert!(!svg.contains("monospace"), "{svg}");
+  }
+
+  /// A styled `Row` line with a symbolic quotient stacks it in place too.
+  #[test]
+  fn graphics_text_column_stacks_quotient_in_styled_row() {
+    let svg = svg_of(
+      "Graphics[Text[Column[{\"z\", Style[Row[{\"v = \", x/y}], Red]}], \
+       {0, 0}]]",
+    );
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(svg.contains(">z<"), "{svg}");
+    assert!(!svg.contains(">-<"), "{svg}");
   }
 
   /// A box shown through `DisplayForm` without a fraction keeps its

@@ -3140,6 +3140,57 @@ mod plot3d_options {
     assert!(s.contains(">4</text>") && !s.contains(">8</text>"), "{s}");
   }
 
+  // A constant `RegionFunction -> True` (e.g. a checkbox variable that
+  // toggles between `True` and a cut function) keeps the whole surface,
+  // like the default `True &`, and a constant `False` drops all of it.
+  #[test]
+  fn constant_region_function_keeps_or_drops_the_whole_surface() {
+    let plain = svg("Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10]");
+    let kept = svg(
+      "Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10, \
+       RegionFunction -> True]",
+    );
+    assert_eq!(kept, plain);
+    assert!(kept.matches("<polygon").count() > 100);
+    let dropped = svg(
+      "Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10, \
+       RegionFunction -> False]",
+    );
+    assert_eq!(dropped.matches("<polygon").count(), 0);
+    let surface = svg(
+      "ParametricPlot3D[{Cos[u], Sin[u], v}, {u, 0, 2 Pi}, {v, 0, 1}, \
+       PlotPoints -> 10, RegionFunction -> True]",
+    );
+    assert_eq!(
+      surface,
+      svg(
+        "ParametricPlot3D[{Cos[u], Sin[u], v}, {u, 0, 2 Pi}, {v, 0, 1}, \
+         PlotPoints -> 10]"
+      )
+    );
+  }
+
+  #[test]
+  fn constant_true_region_function_leaves_2d_plots_unchanged() {
+    for (plain, with_region) in [
+      (
+        "ContourPlot[x y, {x, -1, 1}, {y, -1, 1}]",
+        "ContourPlot[x y, {x, -1, 1}, {y, -1, 1}, RegionFunction -> True]",
+      ),
+      (
+        "DensityPlot[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10]",
+        "DensityPlot[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10, \
+         RegionFunction -> True]",
+      ),
+      (
+        "Plot[Sin[x], {x, 0, 3}]",
+        "Plot[Sin[x], {x, 0, 3}, RegionFunction -> True]",
+      ),
+    ] {
+      assert_eq!(svg(with_region), svg(plain), "{with_region}");
+    }
+  }
+
   #[test]
   fn mesh_functions_draw_their_contours() {
     let rings = svg(

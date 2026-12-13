@@ -3558,17 +3558,20 @@ pub(crate) fn named_style_appearance(
     // The face of menus and control panels: a `Grid`'s readout set with
     // `BaseStyle -> "Menu"` is smaller than output text.
     "Menu" => (12.0, None),
+    // The face of button labels, set like menus in the controls' font.
+    "GenericButton" => (12.0, None),
     _ => return None,
   })
 }
 
 /// The font family a named style sets in Wolfram's default stylesheet:
 /// `"Label"` text (a Demonstration's captions and readouts) and `"Menu"`
-/// text (the face of menus and panels) are set in a proportional sans-serif
-/// face, not the monospace of plain output text.
+/// text (the face of menus and panels) and `"GenericButton"` text (button
+/// labels) are set in a proportional sans-serif face, not the monospace of
+/// plain output text.
 fn named_style_font_family(name: &str) -> Option<&'static str> {
   match name {
-    "Label" | "Menu" => Some("sans-serif"),
+    "Label" | "Menu" | "GenericButton" => Some("sans-serif"),
     _ => None,
   }
 }
@@ -12778,13 +12781,21 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // DisplayForm[FractionBox[1, 2]], …}]}]`) is composed to a picture the
   // same way, so each fraction stacks its numerator over its denominator.
   if frame_opts.is_empty()
-    && label_holds_displayed_fraction_box(content)
+    && (label_holds_displayed_fraction_box(content)
+      || column_holds_typeset_fraction(content))
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
     }
   {
-    let svg = crate::evaluator::expr_to_svg(&colored_body);
+    // A column's plain lines are set in the graphic's text face, like the
+    // one-line labels around it.
+    let body = if column_holds_typeset_fraction(content) {
+      in_label_face(&colored_body, &local_style)
+    } else {
+      colored_body.clone()
+    };
+    let svg = crate::evaluator::expr_to_svg(&body);
     if svg.starts_with("<svg")
       && let Some(dims) = parse_svg_dimensions(&svg)
     {
@@ -16114,6 +16125,24 @@ fn clip_screen_polyline(
   }
   flush(&mut current);
   pieces
+}
+
+/// Cut a convex polygon to the rectangle `[x_min, x_max] × [y_min, y_max]`
+/// (Sutherland–Hodgman), for callers outside this module.
+pub(crate) fn clip_convex_polygon_to_rect(
+  poly: &[(f64, f64)],
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+) -> Vec<(f64, f64)> {
+  clip_polygon_to_box(
+    poly,
+    &BBox {
+      x_min,
+      x_max,
+      y_min,
+      y_max,
+    },
+  )
 }
 
 /// Cut a convex polygon to the box `bx` (Sutherland–Hodgman).
@@ -31275,6 +31304,10 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
       "SuperStar" | "SuperDagger" if args.len() == 1 => {
         estimate_display_width(&args[0]) + 0.7
       }
+      // `|x|` / `‖x‖`: the content between its two bars.
+      "BracketingBar" | "DoubleBracketingBar" if args.len() == 1 => {
+        estimate_display_width(&args[0]) + 2.0
+      }
       "Subscript" | "Superscript" if args.len() >= 2 => {
         let scripts: f64 = args[1..].iter().map(estimate_display_width).sum();
         let seps = (args.len() - 2) as f64;
@@ -32523,7 +32556,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
         }
         '*' => {
           if !plain.is_empty() {
-            res.push((Expr::String(std::mem::take(&mut plain)), false));
+            res.push((plain_text_unit(std::mem::take(&mut plain)), false));
           }
           let (e, ni) = parse_explicit_box(cs, i + 2);
           res.push((e, true));
@@ -32532,7 +32565,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
         }
         '(' => {
           if !plain.is_empty() {
-            res.push((Expr::String(std::mem::take(&mut plain)), false));
+            res.push((plain_text_unit(std::mem::take(&mut plain)), false));
           }
           match find_box_group_close(cs, i + 2) {
             Some(close) => {
@@ -32559,7 +32592,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
             Some(k) => {
               let word = plain.split_off(k);
               if !plain.is_empty() {
-                res.push((Expr::String(std::mem::take(&mut plain)), false));
+                res.push((plain_text_unit(std::mem::take(&mut plain)), false));
               }
               Some(Expr::String(word))
             }
@@ -32604,7 +32637,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
     }
     if let Some((e, ni)) = bare_box_head_at(cs, i) {
       if !plain.is_empty() {
-        res.push((Expr::String(std::mem::take(&mut plain)), false));
+        res.push((plain_text_unit(std::mem::take(&mut plain)), false));
       }
       res.push((e, true));
       i = ni;
@@ -32614,9 +32647,21 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
     i += 1;
   }
   if !plain.is_empty() {
-    res.push((Expr::String(plain), false));
+    res.push((plain_text_unit(plain), false));
   }
   res
+}
+
+/// A plain text run of a label string as a box unit. Box renderers read a
+/// string box as its quoted source and drop one pair of enclosing quotes, so
+/// a run that itself starts and ends with `"` (the label `"\"?\""`) is
+/// wrapped in one more pair: its own quotes are text and stay visible.
+fn plain_text_unit(text: String) -> Expr {
+  if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
+    Expr::String(format!("\"{text}\""))
+  } else {
+    Expr::String(text)
+  }
 }
 
 /// Parse the content of a `\(…\)` group. A group holding just a string
@@ -53606,6 +53651,32 @@ fn label_holds_displayed_fraction_box(expr: &Expr) -> bool {
   }
 }
 
+/// Whether `expr` — a label under `Style` wrappers — is a `Column` with a
+/// `Row` line that typesets a built-up fraction among its other parts
+/// (`Row[{"R = ", 1/2, "F"}]`). The fraction stacks in place within its
+/// line, so the column is composed to a picture; flattening it to lines of
+/// text would set the line's numerator, bar and denominator (with the
+/// text beside them) as lines of their own. A fraction that is a whole
+/// line by itself (`Column[{0, Pi/4}]`) is stacked by the multi-line text
+/// label instead.
+fn column_holds_typeset_fraction(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      column_holds_typeset_fraction(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Column" => {
+      matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
+        let item = peel_style_wrapper(item);
+        matches!(item, Expr::FunctionCall { name, .. } if name == "Row")
+          && label_typesets_fraction(item)
+      }))
+    }
+    _ => false,
+  }
+}
+
 /// A word of a paragraph set from inline `StyleBox` notation.
 struct StyledWord {
   text: String,
@@ -56604,6 +56675,47 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
   Some((new_args, width, height))
 }
 
+/// The width of a string `Row` separator set in a proportional face: one
+/// between items shown as plain text (`all_text_face`, as in
+/// `Text[Row[items, "    "]]`), or one whose `Style` names a proportional
+/// `FontFamily`. Its blanks are far narrower there than the monospace
+/// advance. `None` for a separator set in the monospace default.
+fn proportional_separator_width(
+  sep: &Expr,
+  all_text_face: bool,
+  font_size: f64,
+) -> Option<f64> {
+  match sep {
+    Expr::String(s) if all_text_face => {
+      Some(proportional_text_width(s, font_size))
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let Expr::String(s) = &args[0] else {
+        return None;
+      };
+      let mut st = StyleState::typeset();
+      for d in &args[1..] {
+        apply_text_style_directive(d, &mut st);
+      }
+      let proportional = all_text_face
+        || (!st.font_family.is_empty()
+          && !is_monospace_font_family(&st.font_family));
+      if !proportional {
+        return None;
+      }
+      let bold = if st.font_weight == "bold" {
+        crate::functions::plot_padding::BOLD_WIDTH_SCALE
+      } else {
+        1.0
+      };
+      Some(proportional_text_width(s, st.font_size) * bold)
+    }
+    _ => None,
+  }
+}
+
 fn row_layout_svg(args: &[Expr]) -> Option<String> {
   if args.is_empty() {
     return None;
@@ -56983,10 +57095,14 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     }
   };
 
+  // Whether every item is displayed as plain text (`Text[Row[…]]`), so a
+  // string separator between them is set in the proportional text face too.
+  let mut all_text_face = true;
   let cells: Vec<Cell> = items
     .iter()
     .map(|item| {
       let (resolved, shows_text) = resolve_display_item_face(item);
+      all_text_face &= shows_text || is_text_display_item(item);
       match &resolved {
         Expr::Graphics { svg, .. } => {
           let (w, h) = parse_svg_wh(svg);
@@ -57075,7 +57191,8 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       } else {
         let sep = &spaced_row_separator(sep);
         let text = expr_to_svg_markup(sep);
-        let w = estimate_display_width(sep) * char_width;
+        let w = proportional_separator_width(sep, all_text_face, font_size)
+          .unwrap_or_else(|| estimate_display_width(sep) * char_width);
         Separator::Text(text, w)
       }
     }
