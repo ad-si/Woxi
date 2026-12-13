@@ -4952,11 +4952,27 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let at = call1("Transpose", a.clone());
         let ata = call("Dot", vec![at, a]);
         let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix can pick
-        // up complex round-off that Max cannot compare; the largest
-        // singular value is then taken from the SVD directly.
+        // The eigenvalues of a rank-deficient machine Gram matrix pick up
+        // round-off (complex parts Max cannot compare, or tiny values of
+        // either sign in place of the zeros), and squaring the entries
+        // first loses the last digit; the largest singular value is then
+        // taken from the SVD directly.
+        let rank_deficient = |values: &[Expr]| {
+          let reals: Option<Vec<f64>> = values
+            .iter()
+            .map(|v| match v {
+              Expr::Real(r) => Some(*r),
+              _ => None,
+            })
+            .collect();
+          let Some(reals) = reals else {
+            return true;
+          };
+          let largest = reals.iter().fold(0.0_f64, |m, r| m.max(r.abs()));
+          reals.iter().any(|r| r.abs() <= largest * 1e-12)
+        };
         if let Expr::List(ref values) = eig
-          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
+          && rank_deficient(values)
           && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
