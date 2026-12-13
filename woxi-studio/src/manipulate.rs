@@ -15447,6 +15447,35 @@ mod bare_tabview_tests {
     assert_eq!(state.error, None);
   }
 
+  /// A `TabView` whose panes are 3D scenes draws the selected scene rather
+  /// than the symbolic `TabView[{label -> }, n]` text: a `Graphics3D` pane
+  /// is drawn like a `Graphics` one.
+  /// Self-authored, construct-equivalent example.
+  #[test]
+  fn tabview_of_3d_scenes_draws_the_selected_scene() {
+    let code = r#"Manipulate[
+      TabView[Join[{"base" -> Graphics3D[{Sphere[]}, Boxed -> False]},
+        Table[ToString[i] -> Graphics3D[{Cuboid[{0, 0, 0}, {i, 1, 1}]}],
+          {i, n}]], n + 1],
+      {{n, 0, "steps"}, {0, 1, 2}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    assert!(
+      state.graphics_handle.is_some(),
+      "the 3D pane must be drawn, got text {:?}",
+      state.text_output
+    );
+    assert_eq!(state.text_output, None);
+    let render = |n: i64| {
+      woxi::interpret_with_stdout(&format!("n = {n};\n{}", state.body))
+        .expect("the body must render")
+        .graphics
+        .expect("the body must produce a graphic")
+    };
+    assert_ne!(render(0), render(2), "the tabs must draw different panes");
+  }
+
   /// A `TabView[panes, Dynamic[view]]` at the end of a `Module` body whose
   /// `view` no Manipulate specification declares is driven only by the
   /// front end's own tab strip. Studio has none, so it now gets a visible
