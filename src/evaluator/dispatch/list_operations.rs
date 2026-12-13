@@ -12976,24 +12976,35 @@ fn sparse_array_misplaced_rule<'a>(
   };
   let index_ok =
     |i: i128, d: i128| (1..=d).contains(&i) || (-d..=-1).contains(&i);
+  let position_bad = |position: &Expr| match position {
+    Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]),
+    Expr::List(position) if let Some(d) = scalar_dim => position
+      .iter()
+      .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
+    Expr::List(position) => {
+      position.len() != dims.len()
+        || position
+          .iter()
+          .zip(&dims)
+          .any(|(p, d)| matches!(p, Expr::Integer(i) if !index_ok(*i, *d)))
+    }
+    _ => false,
+  };
   rules.into_iter().find(|rule| {
     let (Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }) = rule
     else {
       return false;
     };
     match pattern.as_ref() {
-      Expr::Integer(i) => dims.len() != 1 || !index_ok(*i, dims[0]),
-      Expr::List(position) if let Some(d) = scalar_dim => position
-        .iter()
-        .any(|p| matches!(p, Expr::Integer(i) if !index_ok(*i, d))),
-      Expr::List(position) => {
-        position.len() != dims.len()
-          || position
-            .iter()
-            .zip(&dims)
-            .any(|(p, d)| matches!(p, Expr::Integer(i) if !index_ok(*i, *d)))
+      // `{pos1, pos2, ...} -> v` gives every listed position the value v,
+      // so each position is checked on its own.
+      Expr::List(positions)
+        if !positions.is_empty()
+          && positions.iter().all(|p| matches!(p, Expr::List(_))) =>
+      {
+        positions.iter().any(position_bad)
       }
-      _ => false,
+      other => position_bad(other),
     }
   })
 }
