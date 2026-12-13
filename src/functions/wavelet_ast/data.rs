@@ -536,6 +536,21 @@ pub fn wavelet_transform_ast(
     image_matrix.as_ref().unwrap_or(positional[0]),
     exact_requested,
   ) else {
+    // What is no list at all is `wlist` for these two.
+    if matches!(
+      fname,
+      "DiscreteWaveletTransform" | "StationaryWaveletTransform"
+    ) && !is_image
+      && !matches!(positional[0], Expr::List(_))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::wlist: Argument "),
+        positional[0],
+        " should be one of rectangular array of any depth, image, sound or \
+         sampled sound list.",
+      ));
+      return Ok(unevaluated(fname, args));
+    }
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{fname}::invdata: The data "),
       positional[0],
@@ -688,9 +703,9 @@ pub fn inverse_wavelet_transform_ast(
   }
   let Some(dwd) = Dwd::from_expr(positional[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invdwd: "),
+      &format!("{fname}::dwd: The first argument "),
       positional[0],
-      " is not a valid DiscreteWaveletData object.",
+      " to InverseWaveletTransform should be a DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -1330,10 +1345,8 @@ pub fn wavelet_threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(fname, args));
   }
   let Some(dwd) = Dwd::from_expr(&args[0]) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invdwd: "),
-      &args[0],
-      " is not a valid DiscreteWaveletData object.",
+    crate::emit_message(&format!(
+      "{fname}::invdwd: Invalid discrete wavelet data object."
     ));
     return Ok(unevaluated(fname, args));
   };
@@ -1622,9 +1635,10 @@ pub fn wavelet_map_indexed_ast(
     return Ok(result);
   }
   crate::emit_message(&crate::syntax::format_message_with_expr(
-    &format!("{fname}::invwd: "),
+    &format!("{fname}::wd: Second argument "),
     &args[1],
-    " is not a valid DiscreteWaveletData or ContinuousWaveletData object.",
+    " to WaveletMapIndexed should be a DiscreteWaveletData or \
+     ContinuousWaveletData object.",
   ));
   Ok(unevaluated(fname, args))
 }
@@ -1643,9 +1657,9 @@ pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let Some(dwd) = Dwd::from_expr(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invdwd: "),
+      &format!("{fname}::dwd: The first argument "),
       &args[0],
-      " is not a valid DiscreteWaveletData object.",
+      " to WaveletBestBasis should be a DiscreteWaveletData object.",
     ));
     return Ok(unevaluated(fname, args));
   };

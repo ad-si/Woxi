@@ -4059,6 +4059,54 @@ pub(crate) fn resolve_successive_filling(
     .collect();
 }
 
+/// Read a `FillingStyle` option value into `opts`: either one style for
+/// every filled series, or a list of rules `{i -> style, …}` styling the
+/// fills of series `i` alone.
+pub(crate) fn apply_filling_style_option(
+  replacement: &Expr,
+  opts: &mut PlotOptions,
+) {
+  let val = evaluate_expr_to_expr(replacement).unwrap_or(replacement.clone());
+  opts.filling_style_rules.clear();
+  if let Expr::List(items) = &val
+    && !items.is_empty()
+    && items.iter().all(|item| {
+      matches!(item, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Integer(n) if *n > 0))
+    })
+  {
+    opts.filling_style = None;
+    for item in items {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = item
+        && let Expr::Integer(n) = pattern.as_ref()
+        && let Some(style) = parse_filling_style(replacement)
+      {
+        opts.filling_style_rules.push((*n as usize - 1, style));
+      }
+    }
+    return;
+  }
+  opts.filling_style = parse_filling_style(&val);
+}
+
+/// The `FillingStyle` of the fills of series `idx`: its own rule from
+/// `FillingStyle -> {i -> style, …}`, else the plot-wide one.
+pub(crate) fn series_filling_style(
+  opts: &PlotOptions,
+  idx: usize,
+) -> Option<FillStyle> {
+  opts
+    .filling_style_rules
+    .iter()
+    .rev()
+    .find(|(i, _)| *i == idx)
+    .map(|&(_, style)| style)
+    .or(opts.filling_style)
+}
+
 /// The fills of series `idx` in drawing order, each with the
 /// `FillingStyle` it is painted in: every entry of the rule list naming the
 /// series when `Filling -> {i -> spec, …}` was given (a rule's own style
@@ -4072,13 +4120,18 @@ fn series_fills(
     if opts.filling == Filling::None {
       return Vec::new();
     }
-    return vec![(FillTarget::Level(opts.filling), opts.filling_style)];
+    return vec![(
+      FillTarget::Level(opts.filling),
+      series_filling_style(opts, idx),
+    )];
   }
   opts
     .filling_rules
     .iter()
     .filter(|(i, ..)| *i == idx)
-    .map(|&(_, target, style)| (target, style.or(opts.filling_style)))
+    .map(|&(_, target, style)| {
+      (target, style.or_else(|| series_filling_style(opts, idx)))
+    })
     .collect()
 }
 
@@ -4162,7 +4215,7 @@ pub(crate) fn fill_between_polygon(
 /// tagged `true` when the source curve lies above the target there. Pieces
 /// share the interpolated crossing points, so they tile the full
 /// `fill_between_polygon` region.
-fn fill_between_polygons_by_side(
+pub(crate) fn fill_between_polygons_by_side(
   source: &[(f64, f64)],
   target: &[(f64, f64)],
 ) -> Vec<(bool, Vec<(f64, f64)>)> {
@@ -4469,8 +4522,8 @@ pub(crate) enum LegendPosition {
   Bottom,
   /// `Placed[…, Before | Left]`: beside the plot on the left.
   Left,
-  /// `Placed[…, {x, y}]`: inside the image, centered at this scaled
-  /// position (fractions of its width and height, from the bottom left).
+  /// `Placed[…, {x, y}]`: centered at this scaled position (fractions of
+  /// the plot region's width and height, from its bottom left).
   Inside(f64, f64),
   /// `Placed[…, {Right, Top}]` and the like: inside the image, the
   /// legend's own named point on the image's (fractions from the bottom
@@ -4525,6 +4578,9 @@ pub(crate) struct PlotOptions {
   /// every filled series). `None` keeps the default appearance (series
   /// color at 0.2 opacity).
   pub filling_style: Option<FillStyle>,
+  /// `FillingStyle -> {i -> style, …}`: the style of the fills of series
+  /// `i` (0-based here); a series without a rule keeps `filling_style`.
+  pub filling_style_rules: Vec<(usize, FillStyle)>,
   pub mesh: Mesh,
   pub plot_label: Option<StyledLabel>,
   pub axes_label: Option<(String, String)>,
@@ -5084,6 +5140,7 @@ impl Default for PlotOptions {
       filling_successive: false,
       filling_bare_rules: Vec::new(),
       filling_style: None,
+      filling_style_rules: Vec::new(),
       mesh: Mesh::None,
       plot_label: None,
       axes_label: None,
@@ -6304,8 +6361,9 @@ pub(crate) fn plot_labels_svg(
     // measured at that size and shrink along with the rest.
     let glyph_ratio = plot_padding::plot_title_glyph_font(opts) / title_pt;
     let widest = sl.max_line_chars() as f64;
+    let size_ratio = sl.widest_size_ratio(title_pt);
     let fit = if widest > 0.0 && sl.frame.is_none() {
-      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs * glyph_ratio)).min(1.0)
+      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs * size_ratio)).min(1.0)
     } else {
       1.0
     };
@@ -6405,12 +6463,12 @@ pub(crate) fn plot_labels_svg(
     {
       cx
     } else {
-      let w = sl.widest_line_width(fs / sf, 1.0) * sf * bold;
+      let w = sl.widest_line_width(fs / sf, fit) * sf * bold;
       alignment.anchor_x(cx, w)
     };
     // The lines of one item of a `Column` center on that item.
     let line_xs: Vec<f64> = sl
-      .line_group_shifts(alignment, fs / sf, sf * bold)
+      .line_group_shifts(alignment, fs / sf, fit, sf * bold)
       .iter()
       .map(|shift| tx + shift)
       .collect();
@@ -9903,9 +9961,9 @@ pub(crate) fn build_plot_source(
   options: Vec<Expr>,
 ) -> crate::syntax::PlotSource {
   let series_filling = filling.to_series_filling();
-  let (fill_color, fill_opacity) = match filling_style {
-    Some(fs) => (fs.color, fs.effective_opacity()),
-    None => (None, None),
+  let (fill_color, fill_opacity, fill_below_color) = match filling_style {
+    Some(fs) => (fs.color, fs.effective_opacity(), fs.below_color),
+    None => (None, None, None),
   };
   // The renderer rescales `ColorFunction` arguments over the extents of
   // all the plot's sampled data; keep those with each curve.
@@ -9947,6 +10005,15 @@ pub(crate) fn build_plot_source(
       } else {
         is_scatter[i % is_scatter.len()]
       };
+      // A `FillingStyle -> {i -> style}` rule for this series wins.
+      let (fill_color, fill_opacity) = opts
+        .filling_style_rules
+        .iter()
+        .rev()
+        .find(|(j, _)| *j == i)
+        .map_or((fill_color, fill_opacity), |(_, fs)| {
+          (fs.color, fs.effective_opacity())
+        });
       crate::syntax::PlotSeriesData {
         points: points.clone(),
         color,
@@ -9955,6 +10022,7 @@ pub(crate) fn build_plot_source(
         filling: series_filling,
         fill_color,
         fill_opacity,
+        fill_below_color,
         marker: None,
         thickness,
         thickness_fraction,
@@ -10422,6 +10490,11 @@ fn apply_color_function_gradients(
             .filter_map(|xy| xy.split(',').next()?.parse::<f64>().ok())
             .collect()
         });
+      if let Some(lines) = dense_color_function_segments(&element, &g.stops) {
+        buf.replace_range(start..end, &lines);
+        search_from = start + lines.len();
+        continue;
+      }
       let (x1, x2) = xs
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
@@ -10458,6 +10531,79 @@ fn apply_color_function_gradients(
       search_from = start + replaced.len();
     }
   }
+}
+
+/// A dense `ColorFunction` polyline drawn as one line per step, each
+/// shaded by a gradient running along that step from the color of its
+/// first vertex to the color of its second — Wolfram's `VertexColors`
+/// interpolation. A single horizontal gradient is only faithful while the
+/// steps are wider than the stroke: once many steep steps share a stroke
+/// width (e.g. a joined `ListPlot` of thousands of oscillating values), it
+/// colors each step by its x position alone and loses the color change
+/// from the bottom to the top of the step. `None` unless `element` is such
+/// a polyline with one vertex per stop.
+fn dense_color_function_segments(
+  element: &str,
+  stops: &[(f64, (u8, u8, u8))],
+) -> Option<String> {
+  use std::fmt::Write as _;
+  if !element.starts_with("<polyline") {
+    return None;
+  }
+  let attr = |name: &str| -> Option<&str> {
+    element
+      .split(&format!(" {name}=\""))
+      .nth(1)
+      .and_then(|rest| rest.split('"').next())
+  };
+  let pts: Vec<(f64, f64)> = attr("points")?
+    .split_whitespace()
+    .map(|xy| {
+      let (x, y) = xy.split_once(',')?;
+      Some((x.parse().ok()?, y.parse().ok()?))
+    })
+    .collect::<Option<_>>()?;
+  if pts.len() < 2 || pts.len() != stops.len() {
+    return None;
+  }
+  let width: f64 = attr("stroke-width")?.parse().ok()?;
+  let span: f64 = pts.windows(2).map(|w| (w[1].0 - w[0].0).abs()).sum();
+  if span >= width * (pts.len() - 1) as f64 {
+    return None;
+  }
+  let opacity = attr("opacity").unwrap_or("1");
+  let hex = |(r, g, b): (u8, u8, u8)| format!("#{r:02X}{g:02X}{b:02X}");
+  let mut out = String::new();
+  for (k, (w, s)) in pts.windows(2).zip(stops.windows(2)).enumerate() {
+    let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+    let (c1, c2) = (s[0].1, s[1].1);
+    let stroke = if c1 == c2 || (x1 == x2 && y1 == y2) {
+      hex(c1)
+    } else {
+      use std::hash::{Hash, Hasher};
+      let mut hasher = std::collections::hash_map::DefaultHasher::new();
+      element.hash(&mut hasher);
+      k.hash(&mut hasher);
+      let id = format!("cfseg{:016x}", hasher.finish());
+      let _ = write!(
+        out,
+        "<defs><linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" \
+         x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\">\
+         <stop offset=\"0\" stop-color=\"{}\"/>\
+         <stop offset=\"1\" stop-color=\"{}\"/></linearGradient></defs>",
+        hex(c1),
+        hex(c2)
+      );
+      format!("url(#{id})")
+    };
+    let _ = write!(
+      out,
+      "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" \
+       opacity=\"{opacity}\" stroke=\"{stroke}\" stroke-width=\"{width}\" \
+       stroke-linecap=\"round\"/>"
+    );
+  }
+  Some(out)
 }
 
 fn series_color(plot_style: &[SeriesStyle], idx: usize) -> (u8, u8, u8) {
@@ -10814,6 +10960,7 @@ pub(crate) fn line_legend_plot_source(
         filling: crate::syntax::SeriesFilling::None,
         fill_color: None,
         fill_opacity: None,
+        fill_below_color: None,
         marker: None,
         thickness: parsed.thickness,
         thickness_fraction: parsed.thickness_fraction,
@@ -11070,29 +11217,35 @@ pub(crate) fn render_merged_plot_source(
           crate::syntax::SeriesFilling::Series(j) => FillTarget::Series(j),
           other => FillTarget::Level(series_filling_to_filling(other)?),
         };
-        let style = (fill.color.is_some() || fill.opacity.is_some()).then_some(
-          FillStyle {
-            color: fill.color,
-            opacity: fill.opacity,
-            below_color: None,
-            dashing: None,
-            thickness: None,
-          },
-        );
+        let style = (fill.color.is_some()
+          || fill.opacity.is_some()
+          || fill.below_color.is_some())
+        .then_some(FillStyle {
+          color: fill.color,
+          opacity: fill.opacity,
+          below_color: fill.below_color,
+          dashing: None,
+          thickness: None,
+        });
         Some((i, target, style))
       })
     })
     .collect();
-  opts.epilog.extend(
-    source
-      .series
-      .iter()
-      .enumerate()
-      .filter(|(_, s)| s.is_scatter != all_scatter)
-      .flat_map(|(i, _)| {
-        scatter_overlay_primitives(&source.series, i, y_range)
-      }),
-  );
+  // They belong to the plots shown, so the `Epilog` of the first plot is
+  // drawn over them, as over every other curve (the points of a `ListPlot`
+  // shown after a `ListLinePlot` do not cover an `Inset` legend in its
+  // `Epilog`). A list of their own keeps their styles from reaching the
+  // `Epilog`.
+  let overlay: Vec<Expr> = source
+    .series
+    .iter()
+    .enumerate()
+    .filter(|(_, s)| s.is_scatter != all_scatter)
+    .flat_map(|(i, _)| scatter_overlay_primitives(&source.series, i, y_range))
+    .collect();
+  if !overlay.is_empty() {
+    opts.epilog.insert(0, Expr::List(overlay.into()));
+  }
 
   let points: Vec<Vec<(f64, f64)>> =
     drawn.iter().map(|s| s.points.clone()).collect();
@@ -15243,10 +15396,15 @@ fn inject_legend(
           LegendPosition::Left => {
             (legend_padding * 0.5, (vb_h - legend_total_h) / 2.0)
           }
-          LegendPosition::Inside(fx, fy) => (
-            fx * vb_w - (legend_width - legend_padding) / 2.0,
-            (1.0 - fy) * vb_h - legend_total_h / 2.0,
-          ),
+          // Scaled coordinates are fractions of the plot region (inside
+          // the `ImagePadding`), not of the whole image.
+          LegendPosition::Inside(fx, fy) => {
+            let (area_x0, area_top, area_w, area_h) = plot_area;
+            (
+              area_x0 + fx * area_w - (legend_width - legend_padding) / 2.0,
+              area_top + (1.0 - fy) * area_h - legend_total_h / 2.0,
+            )
+          }
           // Named positions align the legend inside the plot's frame (not
           // the whole image, whose margins hold the frame labels), inset
           // a little from its edges.
@@ -15587,6 +15745,7 @@ pub(crate) fn histogram_plot_source(
       filling: crate::syntax::SeriesFilling::Axis,
       fill_color: Some(color),
       fill_opacity: Some(if datasets.len() > 1 { 0.7 } else { 1.0 }),
+      fill_below_color: None,
       marker: None,
       thickness: Some(0.5),
       thickness_fraction: None,
@@ -20534,7 +20693,7 @@ pub(crate) fn apply_common_plot_option(
       apply_filling_option(replacement, plot_opts);
     }
     "FillingStyle" => {
-      plot_opts.filling_style = parse_filling_style(replacement);
+      apply_filling_style_option(replacement, plot_opts);
     }
     "Background" => {
       plot_opts.background = parse_background_option(replacement);
@@ -22284,16 +22443,19 @@ pub(crate) fn apply_filling_rules_to_source(
             },
             color: style.and_then(|fs| fs.color),
             opacity: style.and_then(|fs| fs.effective_opacity()),
+            below_color: style.and_then(|fs| fs.below_color),
           }
         });
       let main = fills.next().unwrap_or(crate::syntax::SeriesFill {
         filling: crate::syntax::SeriesFilling::None,
         color: s.fill_color,
         opacity: s.fill_opacity,
+        below_color: s.fill_below_color,
       });
       s.filling = main.filling;
       s.fill_color = main.color.or(s.fill_color);
       s.fill_opacity = main.opacity.or(s.fill_opacity);
+      s.fill_below_color = main.below_color.or(s.fill_below_color);
       s.extra_fills = fills.collect();
     }
   }
