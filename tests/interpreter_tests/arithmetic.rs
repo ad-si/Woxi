@@ -10076,8 +10076,10 @@ mod cases {
 
   /// Numeric constants such as `π` and `√3` are not explicit numbers in
   /// TraditionalForm's term order: they rank by their box among the other
-  /// terms of power 0, ahead of plain numbers, so a plot label of
-  /// `6 π/(8 π + 3 √3)` reads as Wolfram sets it.
+  /// terms of power 0, so a plot label of `6 π/(8 π + 3 √3)` reads as
+  /// Wolfram sets it. In a sum of constants alone an explicit number ranks
+  /// by its box too and stays first: `(4 + √3)^2` in a stored Demonstration
+  /// output.
   #[test]
   fn traditional_form_sum_orders_numeric_constants_before_numbers() {
     assert_case(
@@ -10090,11 +10092,11 @@ mod cases {
     );
     assert_case(
       "ToString[1 + Pi, TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{π, +, 1}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{1, +, π}], TraditionalForm]]",
     );
     assert_case(
       "ToString[1 + Sqrt[2], TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{SqrtBox[2], +, 1}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{1, +, SqrtBox[2]}], TraditionalForm]]",
     );
   }
 

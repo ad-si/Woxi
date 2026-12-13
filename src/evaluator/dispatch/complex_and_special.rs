@@ -8282,19 +8282,16 @@ pub(crate) fn tf_descending_sum(expr: &Expr) -> Option<Expr> {
 
 fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   use crate::functions::list_helpers_ast::sorting::canonical_cmp;
-  // A sum of numeric constants alone (`4 + √3`, `1 + π`) has no variable
-  // to rank its terms by, so `TraditionalFormDump`ordplus` leaves them in
-  // canonical order: the number does not move behind the radical.
-  if terms.iter().all(|(_, t)| tf_is_constant_term(t)) {
-    let negative = |(neg, t): &(bool, Expr)| *neg != negated_term(t).is_some();
-    if terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
-      terms.swap(0, 1);
-    }
-    return;
-  }
+  // In a sum of numeric constants alone (`4 + √3`, `8 π + 3 √3`) an
+  // explicit number does not go last: every term ranks by its box, so
+  // `4 + √3` keeps the number first, as Wolfram sets it.
+  let all_constant = terms.iter().all(|(_, t)| tf_is_constant_term(t));
   let mut keyed: Vec<((bool, f64), Option<Expr>, (bool, Expr))> = terms
     .iter()
-    .map(|(neg, t)| ((tf_is_number(t), -tf_degree(t)), None, (*neg, t.clone())))
+    .map(|(neg, t)| {
+      let number = tf_is_number(t) && !all_constant;
+      ((number, -tf_degree(t)), None, (*neg, t.clone()))
+    })
     .collect();
   // The box of a term is only built for the terms that tie.
   for i in 0..keyed.len() {
