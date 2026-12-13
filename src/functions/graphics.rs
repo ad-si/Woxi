@@ -25484,6 +25484,17 @@ fn inline_large_operator(
   }
 }
 
+/// The stroke width of a radical sign and its vinculum.
+fn radical_stroke_width(font_size: f64) -> f64 {
+  (font_size * 0.06).max(0.9)
+}
+
+/// How far the vinculum of a radical rises above the top of its radicand:
+/// the gap under the bar plus the bar itself.
+fn radical_vinculum_overhang(font_size: f64) -> f64 {
+  font_size * 0.18 + radical_stroke_width(font_size)
+}
+
 /// Lay out a square-root: the radical hook and the vinculum over `content`
 /// are emitted as one connected polyline that scales to the content height,
 /// so the sign and overbar read as a single object. `left_offset` reserves
@@ -25495,8 +25506,8 @@ fn sqrt_radical(
   font_size: f64,
 ) -> (f64, BoxLayout) {
   let ch = content.height;
-  let sw = (font_size * 0.06).max(0.9);
-  let gap_top = font_size * 0.18;
+  let sw = radical_stroke_width(font_size);
+  let gap_top = radical_vinculum_overhang(font_size) - sw;
   let hook_w = font_size * 0.55;
   let line_y = sw; // keep the vinculum fully inside the viewport
   let content_x = left_offset + hook_w;
@@ -26982,8 +26993,18 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // fraction in parentheses) is raised further, so that its lowest
         // point still clears the base's baseline by 0.12 em instead of
         // hanging under the line.
+        // The vinculum of a radical in a base without a stacked fraction
+        // (`(4 + √3)^2`) does not lift the exponent: it stays level with
+        // the parentheses, below the bar.
+        let radical_overhang = if !box_needs_typesetting(&args[0])
+          && box_has_stacked_math(&args[0])
+        {
+          radical_vinculum_overhang(font_size)
+        } else {
+          0.0
+        };
         let raise = (0.39 * font_size
-          + (base.baseline - 0.8 * font_size).max(0.0))
+          + (base.baseline - 0.8 * font_size - radical_overhang).max(0.0))
         .max(sup.height - sup.baseline + 0.12 * font_size);
         let sup_top = base.baseline - raise - sup.baseline;
         let (base_y, sup_y) = if sup_top >= 0.0 {

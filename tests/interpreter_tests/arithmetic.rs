@@ -19115,3 +19115,44 @@ mod zero_to_numeric_powers {
     );
   }
 }
+
+/// A sum of numeric constants alone (`4 + Sqrt[3]`, `1 + Pi`) has no
+/// variable to rank its terms by, so TraditionalForm and TeXForm keep its
+/// canonical order instead of moving the number behind the radical; a
+/// two-term sum still does not lead with its negative term.
+mod constant_sum_order {
+  use crate::interpreter_tests::case_helpers::assert_case;
+
+  #[test]
+  fn traditional_form_keeps_constant_sum_order() {
+    assert_case(
+      "ToBoxes[4 + Sqrt[3], TraditionalForm]",
+      "FormBox[RowBox[{4, +, SqrtBox[3]}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[1 + Pi, TraditionalForm]",
+      "FormBox[RowBox[{1, +, π}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[-1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{SqrtBox[2], -, 1}], TraditionalForm]",
+    );
+    // A variable term still leads and the number still trails it.
+    assert_case(
+      "ToBoxes[x + 1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{x, +, SqrtBox[2], +, 1}], TraditionalForm]",
+    );
+  }
+
+  #[test]
+  fn tex_form_keeps_constant_sum_order() {
+    assert_case("ToString[4 + Sqrt[3], TeXForm]", "4+\\sqrt{3}");
+    assert_case(
+      "ToString[5 Sqrt[3] Pi/(4 + Sqrt[3])^2, TeXForm]",
+      "\\frac{5 \\sqrt{3} \\pi }{\\left(4+\\sqrt{3}\\right)^2}",
+    );
+    assert_case("ToString[-1 + Sqrt[2], TeXForm]", "\\sqrt{2}-1");
+    assert_case("ToString[1 - Sqrt[2], TeXForm]", "1-\\sqrt{2}");
+    assert_case("ToString[2 + 3 I, TeXForm]", "2+3 i");
+  }
+}

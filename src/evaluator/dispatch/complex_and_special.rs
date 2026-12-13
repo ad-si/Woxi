@@ -8282,6 +8282,16 @@ pub(crate) fn tf_descending_sum(expr: &Expr) -> Option<Expr> {
 
 fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   use crate::functions::list_helpers_ast::sorting::canonical_cmp;
+  // A sum of numeric constants alone (`4 + √3`, `1 + π`) has no variable
+  // to rank its terms by, so `TraditionalFormDump`ordplus` leaves them in
+  // canonical order: the number does not move behind the radical.
+  if terms.iter().all(|(_, t)| tf_is_constant_term(t)) {
+    let negative = |(neg, t): &(bool, Expr)| *neg != negated_term(t).is_some();
+    if terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
+      terms.swap(0, 1);
+    }
+    return;
+  }
   let mut keyed: Vec<((bool, f64), Option<Expr>, (bool, Expr))> = terms
     .iter()
     .map(|(neg, t)| ((tf_is_number(t), -tf_degree(t)), None, (*neg, t.clone())))
@@ -8361,6 +8371,32 @@ fn tf_without_numeric_coefficient(term: &Expr) -> Expr {
 fn tf_is_number(t: &Expr) -> bool {
   use crate::functions::predicate_ast::{is_numeric_expr, is_numeric_q};
   is_numeric_expr(t) || (is_numeric_q(t) && tf_mentions_imaginary_unit(t))
+}
+
+/// Whether a term of a sum is built from numbers and the constants
+/// TraditionalForm does not rank as variables (π, ⅇ, ⅈ, ℽ) by arithmetic
+/// alone: `5`, `√3`, `2 π`, `3 ⅈ`.
+pub(crate) fn tf_is_constant_term(t: &Expr) -> bool {
+  match t {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => true,
+    Expr::Identifier(n) | Expr::Constant(n) => {
+      matches!(n.as_str(), "Pi" | "E" | "I" | "EulerGamma")
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Times" | "Power" | "Plus" | "Rational" | "Complex" | "Sqrt"
+      ) && args.iter().all(tf_is_constant_term)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      tf_is_constant_term(left) && tf_is_constant_term(right)
+    }
+    Expr::UnaryOp { operand, .. } => tf_is_constant_term(operand),
+    _ => false,
+  }
 }
 
 /// Whether an expression has the imaginary unit `I` (or a `Complex`
