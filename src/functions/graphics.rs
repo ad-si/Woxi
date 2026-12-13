@@ -71444,7 +71444,8 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       // A rule label that is itself a graphic (the crosshair icons of
       // the Demonstrations site) renders as an SVG icon; its text column
       // falls back to the bound value so a non-graphical frontend still
-      // shows something short and meaningful.
+      // shows something short and meaningful. A typeset quotient of styled
+      // text keeps its own flat spelling (`(a1)/(b2)`) there instead.
       let svg = discrete_choice_label_svg(label);
       // A label typeset as a picture only for its lowered subscript is
       // still text, so its text column keeps the label's own runs.
@@ -71452,7 +71453,10 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       // that draws no pictures in its menu.
       let runs = if label_typesets_matrix(label) {
         discrete_choice_label_runs(&without_matrix_forms(label))
-      } else if svg.is_some() && !label_has_unmapped_subscript(label) {
+      } else if svg.is_some()
+        && !label_has_unmapped_subscript(label)
+        && !is_styled_arithmetic_label(label)
+      {
         discrete_choice_label_runs(value)
       } else {
         // Keeps a `Style[…, color]`/`Bold` directive on the label (e.g. a
