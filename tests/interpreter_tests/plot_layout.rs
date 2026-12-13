@@ -825,6 +825,36 @@ mod pane_relative_size {
     assert!(!svg.contains("width=\"360"), "{svg}");
   }
 
+  /// Regression: an automatically sized plot larger than a fixed-size pane
+  /// was drawn at its default 360-point width and scaled down as a whole,
+  /// shrinking its labels with it. It is redrawn at the pane's width, so
+  /// its tick labels and title keep their absolute font size.
+  #[test]
+  fn auto_sized_plot_shrunk_to_a_pane_keeps_its_font_size() {
+    for plot in [
+      "ListPlot[{1, 2, 3}, PlotLabel -> Style[\"title\", 13]]",
+      "Plot[x, {x, 0, 1}, PlotLabel -> Style[\"title\", 13]]",
+    ] {
+      let svg = svg_of(&format!("Pane[{plot}, {{200, 200}}]"));
+      assert_eq!(svg_size(&svg), (200.0, 200.0), "{plot}");
+      let (w, _) = nested_size(&svg);
+      assert_eq!(w, 200.0, "{plot}");
+      // Drawn in tenths of a point: the viewBox is ten times the size.
+      assert!(svg.contains("viewBox=\"0 0 2000 "), "{plot}: {svg}");
+      assert!(svg.contains("font-size=\"130\""), "{plot}: {svg}");
+    }
+  }
+
+  /// A plot that fits the pane, or sets its own `ImageSize`, keeps its
+  /// size.
+  #[test]
+  fn plot_that_fits_or_sets_its_size_is_not_redrawn() {
+    let svg = svg_of("Pane[ListPlot[{1, 2, 3}], {400, 400}]");
+    assert_eq!(nested_size(&svg).0, 360.0);
+    let svg = svg_of("Pane[ListPlot[{1, 2, 3}, ImageSize -> 300], {200, 200}]");
+    assert!(svg.contains("viewBox=\"0 0 3000 "), "{svg}");
+  }
+
   /// The same in a notebook, where a pane of `Text` content is laid out by
   /// the text-display pass.
   #[test]
