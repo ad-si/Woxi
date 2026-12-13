@@ -482,6 +482,23 @@ fn parse_dms_string(s: &str) -> Option<AngleVal> {
     let c = rest.chars().next()?;
     marks.contains(&c).then(|| &rest[c.len_utf8()..])
   }
+  // Three plain numbers apart are degrees, minutes and seconds too
+  // (`"1 2 3"`; fewer or more are not read).
+  let plain: Vec<&str> = rest.split_whitespace().collect();
+  if let [d, m, sec] = plain[..] {
+    let whole = |mut t: &str| {
+      let n = take_number(&mut t)?;
+      t.is_empty().then_some(n)
+    };
+    if let (Some(d), Some(m), Some(sec)) = (whole(d), whole(m), whole(sec)) {
+      let v = AngleVal::from_dms(
+        &AngleVal::Exact(d.0, d.1),
+        &AngleVal::Exact(m.0, m.1),
+        &AngleVal::Exact(sec.0, sec.1),
+      );
+      return Some(if negative { v.negate() } else { v });
+    }
+  }
   let deg = take_number(&mut rest)?;
   rest = take_mark(rest, &['°', 'd'])?;
   let mut min = (0, 1);

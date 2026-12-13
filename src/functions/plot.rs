@@ -8515,18 +8515,12 @@ fn generate_svg_with_options(
                         })?;
                       continue;
                     }
-                    // Each run reaches one step into the next, which is
-                    // then drawn over it: runs that merely met end to end
-                    // left a notch between their butt-capped strokes
-                    // wherever a thick curve bends.
-                    let mut runs =
-                      color_function_runs(segment, cf, cf_scaling, cf_ranges);
-                    for i in 1..runs.len() {
-                      if let Some(&next) = runs[i].1.get(1) {
-                        runs[i - 1].1.push(next);
-                      }
-                    }
-                    for (run_color, run) in runs {
+                    let (run_colors, mut runs): (Vec<_>, Vec<_>) =
+                      color_function_runs(segment, cf, cf_scaling, cf_ranges)
+                        .into_iter()
+                        .unzip();
+                    overlap_color_runs(&mut runs, |_| true);
+                    for (run_color, run) in run_colors.into_iter().zip(runs) {
                       chart
                         .draw_series(LineSeries::new(
                           run,
@@ -10118,7 +10112,9 @@ pub(crate) fn explicit_options(args: &[Expr]) -> Vec<Expr> {
 /// function yields several curves (`Plot[Table[…], …]`): the `PlotStyle`
 /// list combined as for a single series, in the first palette color unless
 /// the style names one.
-fn shared_style_for_one_function(styles: &[SeriesStyle]) -> Vec<SeriesStyle> {
+pub(crate) fn shared_style_for_one_function(
+  styles: &[SeriesStyle],
+) -> Vec<SeriesStyle> {
   let mut shared = collapse_style_for_single_series(styles)
     .into_iter()
     .next()
@@ -10376,6 +10372,24 @@ fn color_function_runs(
     }
   }
   runs
+}
+
+/// Let each run of a curve drawn as constant-color runs reach one step into
+/// the run after it, which is then drawn over it: runs that merely met end
+/// to end left a notch between their butt-capped strokes wherever a thick
+/// curve bends. `joined(i)` tells whether run `i` continues run `i - 1`
+/// (the same stretch of curve, not one resumed after a gap).
+pub(crate) fn overlap_color_runs(
+  runs: &mut [Vec<(f64, f64)>],
+  joined: impl Fn(usize) -> bool,
+) {
+  for i in 1..runs.len() {
+    if joined(i)
+      && let Some(&next) = runs[i].get(1)
+    {
+      runs[i - 1].push(next);
+    }
+  }
 }
 
 /// A `ColorFunction`-colored curve or fill area of a function plot. It is
@@ -20967,7 +20981,7 @@ pub(crate) fn eval_body_var_symbolic(body: &Expr, var: &str) -> Expr {
 /// list shape once evaluated; Wolfram plots one curve per element of the
 /// result. Returns `None` when the body is already a list or does not
 /// generate one, leaving plain `Plot[f[x], …]` untouched.
-fn expand_generated_bodies(
+pub(crate) fn expand_generated_bodies(
   body: &Expr,
   var: &str,
   probe_x: f64,
@@ -21055,7 +21069,11 @@ pub(crate) fn symbolic_body_agrees_at(
 /// list once the variable is a number. Wolfram then draws one curve per
 /// element, so probe the body at `x` and split it into `Part[body, i]`
 /// curves. Returns `None` for a body that samples to a plain number.
-fn expand_list_valued_body(body: &Expr, var: &str, x: f64) -> Option<Expr> {
+pub(crate) fn expand_list_valued_body(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<Expr> {
   if !expr_mentions_var(body, var) {
     return None;
   }

@@ -562,7 +562,8 @@ pub fn dispatch_complex_and_special(
     // display is a front-end affair. Without one, wolframscript says so; a
     // notebook front end shows the monitor while `expr` runs and then
     // nothing. Rubi shows its loading progress with it.
-    "Monitor" if args.len() == 2 => {
+    // (Any count: the monitor and surplus arguments are never looked at.)
+    "Monitor" if !args.is_empty() => {
       if !crate::is_visual_mode() {
         crate::emit_message(
           "FrontEndObject::notavail: A front end is not available; certain \
@@ -574,7 +575,21 @@ pub fn dispatch_complex_and_special(
     // MousePosition[…] — where the pointer is over a graphic. In a
     // notebook the pointer is over nothing yet, which a front end reports
     // as None; without one, wolframscript's notavail and $Failed.
-    "MousePosition" if args.len() <= 2 => {
+    // CurrentValue[…] reads a front end setting; without a front end
+    // there is none to read.
+    // `Cells[]` lists the cells of the evaluation notebook: none without a
+    // front end (`Cells[nb]` stays, there is no notebook object).
+    "CurrentValue" | "Cells" | "SelectedNotebook"
+      if !crate::is_visual_mode()
+        && (name == "CurrentValue" || args.is_empty()) =>
+    {
+      crate::emit_message(
+        "FrontEndObject::notavail: A front end is not available; certain \
+         operations require a front end.",
+      );
+      return Some(Ok(id_expr("$Failed")));
+    }
+    "MousePosition" => {
       // A live widget delivering a mouse event over a graphic sets the
       // pointer's graphics coordinates for the event's action.
       let graphics_form =
@@ -829,6 +844,19 @@ pub fn dispatch_complex_and_special(
     // FullDefinition[symbol] - show definition of a symbol and all its dependencies
     // Held like wolframscript keeps it; the text comes from the formatter.
     "FullDefinition" if args.len() == 1 => {
+      match &args[0] {
+        Expr::Identifier(_) => {}
+        // A string names the symbol.
+        Expr::String(sym) => {
+          return Some(Ok(unevaluated(
+            "FullDefinition",
+            &[Expr::Identifier(sym.clone())],
+          )));
+        }
+        // Anything else has no definitions to show: it is reported when
+        // it is formatted.
+        _ => {}
+      }
       return Some(Ok(unevaluated("FullDefinition", args)));
     }
 
@@ -2106,7 +2134,8 @@ pub fn dispatch_complex_and_special(
     // `Format[pat, fmt] := body`). 1-arg rules (form-name = "") apply
     // to every form. With no matching rule the call is transparent and
     // returns the inner expression unchanged.
-    "Format" if !args.is_empty() => {
+    // (With more than a form, `Format[…]` stays as it is.)
+    "Format" if !args.is_empty() && args.len() <= 2 => {
       let target_form = if args.len() >= 2 {
         if let Expr::Identifier(form) = &args[1] {
           Some(form.as_str())
@@ -5045,6 +5074,32 @@ fn entity_icon_boxes(expr: &Expr) -> Option<Expr> {
   ))
 }
 
+/// The tagged `TooltipBox` that `Tooltip[content, label]` boxes as.
+fn tooltip_box(content: Expr, label: &Expr) -> Expr {
+  let tooltip = call(
+    "TooltipBox",
+    vec![
+      content,
+      expr_to_box_form(label),
+      rule_expr(
+        id_expr("TooltipStyle"),
+        Expr::String("TextStyling".to_string()),
+      ),
+    ],
+  );
+  let annotation = Expr::Function {
+    body: Box::new(call(
+      "Annotation",
+      vec![
+        Expr::Slot(1),
+        label.clone(),
+        Expr::String("Tooltip".to_string()),
+      ],
+    )),
+  };
+  call("TagBox", vec![tooltip, annotation])
+}
+
 pub fn expr_to_box_form(expr: &Expr) -> Expr {
   // A number format around a `Style` typesets as the style around the
   // formatted number (wolframscript's `StyleBox[InterpretationBox[…]]`).
@@ -5926,6 +5981,15 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
     // opts…].
     Expr::FunctionCall { name, args } if name == "Pane" && !args.is_empty() => {
       pane_box(expr_to_box_form(&args[0]), &args[1..])
+    }
+    // `Tooltip[expr, label]` draws only `expr`; the label shows on hover.
+    // As wolframscript writes it: `ToBoxes[Tooltip[x, y]]` is
+    // `TagBox[TooltipBox["x", "y", TooltipStyle -> "TextStyling"],
+    // Annotation[#1, y, "Tooltip"] & ]`.
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && args.len() == 2 =>
+    {
+      tooltip_box(expr_to_box_form(&args[0]), &args[1])
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.
@@ -11909,10 +11973,40 @@ fn disjoint_shapes_intersect(a: &DisjointShape, b: &DisjointShape) -> bool {
   }
 }
 
+/// Whether `e` is surely no region: a number, a string, an infinity, a
+/// held expression or a call of an undefined function. (A symbol may stand
+/// for one.)
+fn surely_no_region(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. }
+    if !crate::evaluator::functions::is_builtin_symbol(name))
+    || matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    )
+    || matches!(e, Expr::Identifier(s)
+    if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
+        | "HoldCompleteForm" | "Rational" | "Complex" | "DirectedInfinity"))
+}
+
 /// RegionDisjoint[reg1, reg2, …] — True when the regions are pairwise
 /// disjoint. Zero regions are vacuously disjoint; a single supported
-/// region is too. Unsupported arguments leave the call unevaluated.
+/// region is too. Unsupported arguments leave the call unevaluated, and
+/// one that is surely no region is reported.
 fn compute_region_disjoint(args: &[Expr]) -> Expr {
+  if let Some(bad) = args.iter().find(|a| surely_no_region(a)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RegionDisjoint::reg: ",
+      bad,
+      " is not a correctly specified region.",
+    ));
+    return unevaluated("RegionDisjoint", args);
+  }
   let shapes: Option<Vec<DisjointShape>> = args
     .iter()
     .map(|a| disjoint_shape(strip_region_wrapper(a)))
@@ -20775,18 +20869,7 @@ fn compute_region_set_op(
   }
   // An operand that is neither a region nor a symbol is reported.
   // (Only atoms and held expressions are surely no region.)
-  if let Some(bad) = args.iter().find(|a| {
-    matches!(
-      a,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(_, _)
-        | Expr::String(_)
-    ) || matches!(a, Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
-        | "HoldCompleteForm" | "Rational" | "Complex"))
-  }) {
+  if let Some(bad) = args.iter().find(|a| surely_no_region(a)) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::reg: "),
       bad,
