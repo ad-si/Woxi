@@ -2761,6 +2761,155 @@ mod interpreter_tests {
     );
   }
 
+  /// The SVG `ExportString` gives for `code`.
+  fn exported_svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// Whether `svg` sets the source text of a `head[…]` call, either as one
+  /// string or typeset as boxes (the head a text node of its own).
+  fn shows_source(svg: &str, head: &str) -> bool {
+    svg.contains(&format!("{head}[")) || svg.contains(&format!(">{head}<"))
+  }
+
+  #[test]
+  fn test_styled_tooltip_button_renders_as_button() {
+    // `Style[Tooltip[Button[…], tip], …]` (also what a `Column` with a
+    // `BaseStyle` makes of a tooltipped button item) printed the source
+    // text of the `Tooltip` call instead of the button.
+    for code in [
+      "Style[Tooltip[Button[\"go\", x = 1], \"tip\"], Bold]",
+      "Column[{Tooltip[Button[\"go\", x = 1], \"tip\"]}, BaseStyle -> Red]",
+      "Row[{Tooltip[Button[\"go\", x = 1], \"tip\"], \"b\"}, BaseStyle -> Red]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        !shows_source(&svg, "Tooltip") && !shows_source(&svg, "Button"),
+        "{code} must not fall back to source text:\n{svg}"
+      );
+      assert!(svg.contains(">go<"), "{code} must draw its label:\n{svg}");
+      assert!(!svg.contains(">tip<"), "{code} must hide its tip:\n{svg}");
+    }
+  }
+
+  #[test]
+  fn test_nested_styled_button_renders_as_button() {
+    // Nested `Style`s around a `Button` (a layout's `BaseStyle` inside a
+    // styled grid) printed the button's source text.
+    for code in [
+      "Style[Style[Button[\"go\", x = 1], Red], Bold]",
+      "Style[Column[{Button[\"go\", x = 1]}, BaseStyle -> Red], Bold]",
+      "Column[{Style[Style[Button[\"go\", x = 1], Red], Bold]}]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        !shows_source(&svg, "Button"),
+        "{code} must not fall back to source text:\n{svg}"
+      );
+      assert!(svg.contains(">go<"), "{code} must draw its label:\n{svg}");
+    }
+    // The innermost directive wins, as with nested `Style`s on text.
+    let svg = exported_svg("Style[Style[Button[\"go\", x = 1], Red], Blue]");
+    assert!(svg.contains("rgb(255,0,0)"), "inner Red must win:\n{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_button_in_narrow_pane_is_not_reflowed_as_text() {
+    // A tooltipped button wider than a `{w, h}` pane, its tip a `Row` of a
+    // list, was broken into lines as the source text of the `Tooltip` call.
+    let svg = exported_svg(
+      "Pane[Column[{Tooltip[Button[\"a very long label here\", x = 1], \
+       Row[{\"a\", \"b\"}, \" \"]]}, BaseStyle -> Red], {50, 100}]",
+    );
+    assert!(
+      !shows_source(&svg, "Tooltip") && !shows_source(&svg, "Button"),
+      "must not fall back to source text:\n{svg}"
+    );
+    assert!(svg.contains(">a very long label here<"), "label:\n{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_export_shows_only_its_content() {
+    // A static export has no hover, so `Tooltip[content, tip]` shows its
+    // content alone, not the source text of the call.
+    for code in [
+      "Tooltip[\"go\", \"tip\"]",
+      "Tooltip[Button[\"go\", x = 1], \"tip\"]",
+      "Row[{Tooltip[\"go\", \"tip\"], \"b\"}]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(!shows_source(&svg, "Tooltip"), "{code}:\n{svg}");
+      assert!(svg.contains(">go<"), "{code} must draw its content:\n{svg}");
+      assert!(!svg.contains(">tip<"), "{code} must hide its tip:\n{svg}");
+    }
+  }
+
+  #[test]
+  fn test_button_appearance_none_string_draws_no_plate() {
+    // `Appearance -> "None"` drops the plate just like `Appearance -> None`.
+    let plate = |appearance: &str| {
+      exported_svg(&format!(
+        "Button[\"go\", x = 1, Appearance -> {appearance}]"
+      ))
+      .matches("<rect")
+      .count()
+    };
+    assert_eq!(plate("\"None\""), plate("None"));
+    assert!(plate("\"None\"") < plate("Automatic"));
+  }
+
+  #[test]
+  fn test_frameless_button_label_measured_in_text_face() {
+    // A frameless button's label is drawn in the proportional text face, so
+    // its box is measured in that face, not the wider monospace one.
+    let svg = exported_svg(
+      "Button[\"a much longer label\", x = 1, Appearance -> None]",
+    );
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|w| w.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    let mono = exported_svg(
+      "Style[\"a much longer label\", FontFamily -> \"Atkinson Hyperlegible Mono\"]",
+    );
+    let mono_width: f64 = mono
+      .split("width=\"")
+      .nth(1)
+      .and_then(|w| w.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    assert!(
+      width < mono_width,
+      "{width} vs monospace {mono_width}:\n{svg}"
+    );
+  }
+
+  #[test]
+  fn test_framed_fixed_size_pane_places_content_top_left() {
+    // A `{w, h}` pane inside a `Panel`/`Framed` places its content at the
+    // top left by default, as a pane on its own does.
+    for code in [
+      "Panel[Pane[Column[{\"a\", \"b\"}], {100, 100}]]",
+      "Framed[Pane[Column[{\"a\", \"b\"}], {100, 100}]]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        svg.contains("<svg x=\"0.0\" y=\"0.0\""),
+        "{code} must place its content at the top left:\n{svg}"
+      );
+    }
+    let svg = exported_svg(
+      "Panel[Pane[Column[{\"a\", \"b\"}], {100, 100}, Alignment -> Center]]",
+    );
+    assert!(
+      !svg.contains("<svg x=\"0.0\" y=\"0.0\""),
+      "an explicit Alignment still centers:\n{svg}"
+    );
+  }
+
   #[test]
   fn test_bare_trigger_in_layout_renders_as_play_button() {
     // A `Trigger[Dynamic[v], {from, to}]` control drawn as a layout item
@@ -6679,6 +6828,65 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_traditional_form_total_differential_boxes() {
+    // Regression: a one-argument `Dt[x]` was typeset as the call
+    // `Dt[x]` instead of the total differential `ⅆx`.
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Dt[x], TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{\u{2146}, x}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Dt[y]/Dt[x], TraditionalForm]").unwrap(),
+      "FormBox[FractionBox[RowBox[{\u{2146}, y}], RowBox[{\u{2146}, x}]], TraditionalForm]"
+    );
+    // As the base of a power the differential is parenthesized.
+    assert_eq!(
+      interpret("ToBoxes[Dt[x]^2, TraditionalForm]").unwrap(),
+      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{\u{2146}, x}], )}], 2], TraditionalForm]"
+    );
+    // StandardForm keeps the call.
+    assert_eq!(
+      interpret("ToBoxes[Dt[x], StandardForm]").unwrap(),
+      "RowBox[{Dt, [, x, ]}]"
+    );
+  }
+
+  #[test]
+  fn test_tooltip_boxes_as_tagged_tooltip_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
+      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
+      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+    );
+  }
+
+  #[test]
+  fn test_typeset_tooltip_draws_only_its_content() {
+    // Regression: a `Tooltip[n, value]` in a typeset result (e.g. a
+    // Manipulate body listing `Framed[Tooltip[…]]` items) was drawn as the
+    // literal `Tooltip[n, value]` source instead of just `n`.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Text[{Framed[Tooltip[2, 1]], Style[Tooltip[4, 7/4], Gray]}]",
+    )
+    .unwrap();
+    let svg = r
+      .output_svg
+      .or(r.graphics)
+      .expect("the result must be typeset");
+    assert!(!svg.contains("Tooltip"), "{svg}");
+    assert!(svg.contains(">2<"), "{svg}");
+    assert!(svg.contains(">4<"), "{svg}");
+    // The hover label is not drawn in place.
+    assert!(!svg.contains(">7<"), "{svg}");
+  }
+
+  #[test]
   fn test_invisible_traditional_boxes_hide_contents() {
     clear_state();
     assert_eq!(
@@ -7813,6 +8021,48 @@ font-size=\"90%\">i</tspan>"
     )
     .unwrap();
     assert_eq!(svg.matches("<circle").count(), 3, "{svg}");
+  }
+
+  #[test]
+  fn test_list_plot_clips_dots_on_plot_range_edge() {
+    // A dot sitting exactly on an edge of an explicit `PlotRange` was drawn
+    // whole, spilling over the axis; Wolfram clips it to the plot region,
+    // so only the part inside the range is drawn.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListPlot[{{1, 0}, {2, 0.5}, {3, 1}}, \
+         PlotRange -> {{0, 4}, {0, 1}}], \"SVG\"]",
+    )
+    .unwrap();
+    // Only the middle dot lies wholly inside the range.
+    assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+    let pieces: Vec<&str> = svg
+      .match_indices("<polygon")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .filter(|p| p.contains("fill=\"#3D99CC\""))
+      .collect();
+    assert_eq!(pieces.len(), 2, "{svg}");
+    // Each clipped dot keeps one half: its points span the dot's full
+    // width but only half its height.
+    for piece in pieces {
+      let pts: Vec<(f64, f64)> = piece
+        .split("points=\"")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .filter_map(|xy| {
+          let (x, y) = xy.trim_end_matches('"').split_once(',')?;
+          Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect();
+      let span = |f: fn(&(f64, f64)) -> f64| {
+        let vs: Vec<f64> = pts.iter().map(f).collect();
+        vs.iter().copied().fold(f64::MIN, f64::max)
+          - vs.iter().copied().fold(f64::MAX, f64::min)
+      };
+      let (w, h) = (span(|p| p.0), span(|p| p.1));
+      assert!((h / w - 0.5).abs() < 0.1, "not a half dot: {piece}");
+    }
   }
 
   #[test]

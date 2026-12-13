@@ -2722,6 +2722,32 @@ mod differentiate_piecewise {
     );
   }
 
+  /// A condition in another variable with a machine bound keeps the
+  /// condition, without the `Reduce::ratnz` the internal splitting of the
+  /// line at `0.2` would raise.
+  #[test]
+  fn condition_with_machine_bound_in_another_variable() {
+    clear_state();
+    let result =
+      interpret_with_stdout("D[Piecewise[{{s t^2, t < 0.2}}, 3], s]").unwrap();
+    assert_eq!(result.result, "Piecewise[{{t^2, t < 0.2}}, 0]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result = interpret_with_stdout(
+      "f[s_, t_] := Piecewise[{{s t^2, t < 0.2}}, 3]; \
+       Derivative[1, 0][f][2, 0.1]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "0.010000000000000002");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result =
+      interpret_with_stdout("PiecewiseExpand[Piecewise[{{2 x, y < 0.5}}, 3]]")
+        .unwrap();
+    assert_eq!(result.result, "Piecewise[{{3, y >= 0.5}}, 2*x]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -12202,6 +12228,45 @@ mod ndsolve {
     );
   }
 
+  /// Data mixing exact and machine numbers is stored as machine reals, as
+  /// wolframscript packs it, so an exact value at a grid point comes back
+  /// as a machine number and the exact value does not make every
+  /// evaluation of a long table rescan it.
+  #[test]
+  fn interpolation_of_mixed_exact_and_machine_data_is_machine() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0., 1}, {1., 2.}, {2., 5.}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2], f[\"ValuesOnGrid\"]}"
+      )
+      .unwrap(),
+      "{1., 1.5, {1., 2., 5.}}"
+    );
+    // All-exact data stays exact.
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 5}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2]}"
+      )
+      .unwrap(),
+      "{1, 3/2}"
+    );
+    // A long machine table whose first value is exact evaluates quickly.
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[Prepend[Table[{i/1000., 100. + Sin[i]}, \
+         {i, 1, 10000}], {0., 100}], InterpolationOrder -> 1]; \
+         Length[Table[f[x], {x, 0.1, 0.4, 0.001}]]"
+      )
+      .unwrap(),
+      "301"
+    );
+    assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+  }
+
   /// `PeriodicInterpolation -> True` treats the data as one period: a point
   /// outside it is wrapped into the period without `dmval`, and the pieces
   /// next to either end take their neighbors from across the seam.
@@ -12271,6 +12336,62 @@ mod ndsolve {
       .unwrap(),
       "{True, 2.5, 9, 9.}"
     );
+  }
+
+  /// The derivatives of a solution whose equations scale the derivatives
+  /// (a constant, non-identity mass matrix) are read off the system.
+  #[test]
+  fn ndsolve_derivatives_with_scaled_derivative_terms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{2 y'[t] == -y[t], z'[t] == y[t] - z[t], y[0] == 1, \
+         z[0] == 0}, {y, z}, {t, 0, 1}]; \
+         Abs[{y'[1], z'[1]} /. First[s]] - {Exp[-1/2]/2, \
+         2 Exp[-1] - Exp[-1/2]} // Abs // Max // # < 10^-5 &"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  /// A large linear system with a constant mass matrix factors it once,
+  /// so the derivatives at every grid point cost a back substitution.
+  #[test]
+  fn ndsolve_large_linear_system_with_scaled_derivatives() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 200; s = NDSolve[Join[Table[3 u[k]'[t] == \
+         If[k > 1, u[k - 1][t], 1] - u[k][t], {k, n}], \
+         Table[u[k][0] == 0, {k, n}]], Table[u[k], {k, n}], {t, 0, 2}]; \
+         Abs[u[1][2] /. First[s]] - (1 - Exp[-2/3]) // Abs // # < 10^-5 &"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
+  }
+
+  /// A stiff banded system (a discretized heat equation with a scaled time
+  /// derivative) is integrated without dense factorizations, so it finishes
+  /// quickly and reaches its steady state.
+  #[test]
+  fn ndsolve_stiff_banded_system_reaches_steady_state() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 300; s = NDSolve[Join[Table[1/n^2 u[k]'[t] == \
+         If[k > 1, u[k - 1][t], 1] - 2 u[k][t] + If[k < n, u[k + 1][t], 0], \
+         {k, n}], Table[u[k][0] == 0, {k, n}]], Table[u[k], {k, n}], \
+         {t, 0, 10}]; Abs[u[150][10] - (1 - 150/(n + 1)) /. First[s]] < 10^-4"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
   }
 
   /// A time range shorter than 10^-9 keeps its end instead of collapsing
@@ -27381,6 +27502,33 @@ mod interpolation_with_derivatives {
       "{1.0625, 1.5, 2.}"
     );
   }
+
+  #[test]
+  fn stored_kernel_form_keeps_its_derivative_order() {
+    // The `y'` of a stored NDSolve solution carries the derivative order
+    // `{1}` in the sixth slot of its header; it used to be read as `y`.
+    let ifn = "InterpolatingFunction[{{0., 1.}}, {5, 7, 1, {3}, {4}, {1}, 0, 0, 0, Automatic, {}, {}, False}, {{0., 0.5, 1.}}, {Developer`PackedArrayForm, {0, 2, 4, 6}, {1., 0., 1.25, 1., 2., 2.}}, {Automatic}]";
+    // f = 1 + t^2, so this is f' = 2 t and its derivative is f'' = 2.
+    assert_eq!(
+      interpret(&format!(
+        "s = {ifn}; {{s[0.25], s[{{0.5, 0.75}}], s'[0.75], s[\"DerivativeOrder\"]}}"
+      ))
+      .unwrap(),
+      "{0.5, {1., 1.5}, 2., Derivative[1]}"
+    );
+  }
+
+  #[test]
+  fn ndsolve_solution_reports_its_derivative_order() {
+    assert_eq!(
+      interpret(
+        "sol = First[NDSolve[{x''[t] == -x[t], x[0] == 1, x'[0] == 0}, \
+         {x, x'}, {t, 0, 1}]]; #[\"DerivativeOrder\"] & /@ Values[sol]"
+      )
+      .unwrap(),
+      "{0, Derivative[1]}"
+    );
+  }
 }
 
 mod interpolation_n_dimensional {
@@ -34200,6 +34348,94 @@ mod surplus_argument_nonopt_sweep {
     assert_eq!(
       interpret("ToString[HoldForm[ReplaceAll[a, b, c]], InputForm]").unwrap(),
       "HoldForm[a /. Sequence[b, c]]"
+    );
+  }
+}
+
+mod limits_through_vanishing_radicands {
+  use super::*;
+
+  // A radicand with a double zero at the point has no Taylor series there;
+  // from one side its leading power factors out of the radical.
+  #[test]
+  fn one_sided_double_zero() {
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromBelow\"]"
+      )
+      .unwrap(),
+      "-1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[1 - Cos[x]]/x, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  // The radicand itself contains a radical, and only cancels to second
+  // order at the irrational point.
+  #[test]
+  fn nested_radicand_at_irrational_point() {
+    let z = "(Sqrt[4 - t^2 - t Sqrt[8 - 3 t^2]] (2 + t Sqrt[8 - 3 t^2]))/\
+             (2 Sqrt[6] (t^2 - 2))";
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> 1]")).unwrap(),
+      "-Sqrt[2/3]"
+    );
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> -1]")).unwrap(),
+      "Sqrt[2/3]"
+    );
+    // The two sides disagree.
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2]]")).unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn exact_instead_of_numeric() {
+    assert_eq!(
+      interpret("Limit[Sqrt[1 - x]/Sqrt[1 - x^2], x -> 1, Direction -> 1]")
+        .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  #[test]
+  fn two_sided_needs_agreeing_sides() {
+    assert_eq!(
+      interpret("Limit[Sqrt[x^2]/x, x -> 0]").unwrap(),
+      "Indeterminate"
+    );
+  }
+}
+
+mod limit_threads_over_lists {
+  use super::*;
+
+  #[test]
+  fn each_element_takes_its_own_limit() {
+    assert_eq!(
+      interpret("Limit[{1, (x^2 - 1)/(x - 1)}, x -> 1]").unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[{Sin[x]/x, {x, 1/x}}, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "{1, {0, Infinity}}"
     );
   }
 }
