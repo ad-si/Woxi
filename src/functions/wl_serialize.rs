@@ -78,7 +78,7 @@ fn read_len_bytes<'a>(data: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
   Some(slice)
 }
 
-/// The text of a string token. The serializer keeps it ASCII by writing
+/// The text of a string or symbol token. The serializer keeps it ASCII by writing
 /// every character outside that range as a hex escape (`\:014B` for "ŋ"),
 /// so the token is decoded with the same escape rules as a string literal.
 fn decode_string_token(s: &str) -> String {
@@ -110,9 +110,10 @@ fn read_expr(data: &[u8], pos: &mut usize) -> Option<Expr> {
       let s = std::str::from_utf8(read_len_bytes(data, pos)?).ok()?;
       crate::syntax::string_to_expr(s).ok()
     }
+    // A symbol name is kept ASCII the same way (`\:03C3` for "σ").
     b's' => {
       let s = std::str::from_utf8(read_len_bytes(data, pos)?).ok()?;
-      Some(id_expr(s))
+      Some(id_expr(&decode_string_token(s)))
     }
     b'f' => {
       let nargs = read_i32(data, pos)?;
@@ -415,6 +416,19 @@ mod tests {
     let expr = deserialize(data);
     assert!(
       matches!(&expr, Some(Expr::String(s)) if s == "a\\:0041"),
+      "{expr:?}"
+    );
+  }
+
+  #[test]
+  fn decodes_escapes_in_symbol_token() {
+    // `Subscript[σ, 2]`: the symbol name arrives as `\:03C3`.
+    let data = b"!boRf\x02\x00\x00\x00s\x09\x00\x00\x00Subscripts\x06\x00\x00\x00\\:03C3i\x02\x00\x00\x00";
+    let expr = deserialize(data);
+    assert!(
+      matches!(&expr, Some(Expr::FunctionCall { name, args })
+        if name == "Subscript"
+          && matches!(&args[0], Expr::Identifier(s) if s == "\u{03C3}")),
       "{expr:?}"
     );
   }
