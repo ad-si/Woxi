@@ -4365,6 +4365,51 @@ fn contains_string(e: &Expr) -> bool {
 }
 
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An infinite factor orders as the `DirectedInfinity[…]` call it is:
+  // `y + x*Infinity`, `x*Infinity + f[x]`.
+  {
+    fn infinity_call(e: &Expr) -> Option<Expr> {
+      match e {
+        Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+          Some(Expr::FunctionCall {
+            name: "DirectedInfinity".to_string(),
+            args: vec![Expr::Integer(1)].into(),
+          })
+        }
+        Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+          Some(Expr::FunctionCall {
+            name: "DirectedInfinity".to_string(),
+            args: vec![].into(),
+          })
+        }
+        _ => None,
+      }
+    }
+    fn as_call(e: &Expr) -> Option<Expr> {
+      if let Some(call) = infinity_call(e) {
+        return Some(call);
+      }
+      let Expr::FunctionCall { name, args } = e else {
+        return None;
+      };
+      if name != "Times" || !args.iter().any(|f| infinity_call(f).is_some()) {
+        return None;
+      }
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: args
+          .iter()
+          .map(|f| infinity_call(f).unwrap_or_else(|| f.clone()))
+          .collect(),
+      })
+    }
+    match (as_call(a), as_call(b)) {
+      (Some(ca), Some(cb)) => return compare_plus_terms(&ca, &cb),
+      (Some(ca), None) => return compare_plus_terms(&ca, b),
+      (None, Some(cb)) => return compare_plus_terms(a, &cb),
+      (None, None) => {}
+    }
+  }
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
   if matches!(a, Expr::Comparison { .. })
@@ -5445,7 +5490,6 @@ fn is_arithmetic_head(name: &str) -> bool {
       | "Sequence"
       | "Underflow"
       | "Overflow"
-      | "DirectedInfinity"
       | "Interval"
   )
 }
@@ -8823,6 +8867,30 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
 }
 
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
+  // `x^2` and `(1 + x)`, before `f[x]`.
+  {
+    let as_call = |e: &Expr| match e {
+      Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+        Some(Expr::FunctionCall {
+          name: "DirectedInfinity".to_string(),
+          args: vec![Expr::Integer(1)].into(),
+        })
+      }
+      Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+        Some(Expr::FunctionCall {
+          name: "DirectedInfinity".to_string(),
+          args: vec![].into(),
+        })
+      }
+      _ => None,
+    };
+    match (as_call(a), as_call(b)) {
+      (Some(ca), None) => return times_factor_order(&ca, b),
+      (None, Some(cb)) => return times_factor_order(a, &cb),
+      _ => {}
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {
@@ -12463,6 +12531,24 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         let inf = id_expr("Infinity");
         return Ok(if sign > 0 { inf } else { neg1(inf) });
+      }
+      // With symbolic factors too, the factors of known sign still only
+      // give the infinity its direction: `2 x Infinity` is `x Infinity`,
+      // `-2 x Infinity` is `x (-Infinity)`.
+      let (known, symbolic): (Vec<&Expr>, Vec<&Expr>) =
+        others.iter().partition(|a| real_factor_sign(a).is_some());
+      // (A lone -1 already is the direction of `x (-Infinity)`.)
+      if !known.is_empty()
+        && !symbolic.is_empty()
+        && !matches!(known.as_slice(), [Expr::Integer(-1)])
+      {
+        let sign = known
+          .iter()
+          .fold(inf_sign, |acc, a| acc * real_factor_sign(a).unwrap_or(1));
+        let inf = id_expr("Infinity");
+        let mut rest: Vec<Expr> = symbolic.into_iter().cloned().collect();
+        rest.push(if sign > 0 { inf } else { neg1(inf) });
+        return times_ast(&rest);
       }
     }
   }

@@ -244,9 +244,13 @@ fn eval_template(
   bindings: &[(&str, &Expr)],
 ) -> Result<Expr, InterpreterError> {
   let template = crate::syntax::string_to_expr(template)?;
-  crate::evaluator::evaluate_expr_to_expr(&crate::syntax::substitute_variables(
-    &template, bindings,
-  ))
+  // The bound expressions were evaluated already: their messages are not
+  // repeated.
+  crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variables(&template, bindings),
+    )
+  })
 }
 
 /// Whether `expr` still is an unevaluated `Apart[…]` call.

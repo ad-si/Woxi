@@ -6579,6 +6579,11 @@ fn generate_svg(
     }
     _ => None,
   });
+  let axes_edge = if sphere_span.is_some() {
+    Some(sphere_framed_axes_edges(axes_edge.as_ref()))
+  } else {
+    axes_edge
+  };
   let look = AxesLook::from_options(options);
   // The frame is fitted to the axes exactly as they are drawn below — the
   // same ticks and label size — so wide or large tick labels stay inside.
@@ -6676,9 +6681,17 @@ fn generate_svg(
   // Both directions share that scale (the box outline, which may reach
   // past a contents sphere, no longer sets either one) unless an explicit
   // `AspectRatio` stretches the picture.
+  // Axes whose labels reach past the sphere shrink it by as much as the fit
+  // above made room for them; its center already sits in the room left.
   let (scale, scale_y, p_cx, p_cy) = match sphere_span {
     Some(span) => {
-      let sphere_scale = inner_side / span;
+      // The fit's scale with nothing but its 1-pixel padding, for the
+      // projected region it fitted (the sphere and the box outline).
+      let unpadded = ((w as f64 - 2.0) / p_width)
+        .min((h as f64 - 2.0) / p_height)
+        .max(1e-15);
+      let label_share = (scale.min(scale_y) / unpadded).min(1.0);
+      let sphere_scale = inner_side / span * label_share;
       let sphere_scale_y = if stretch { scale_y } else { sphere_scale };
       (sphere_scale, sphere_scale_y, sphere_cx, sphere_cy)
     }
@@ -6911,6 +6924,45 @@ fn generate_svg(
     )
   };
 
+  // An axis on a back edge of the box goes beneath the surface, which
+  // hides it where it covers it (see `axes_on_back_edges`); the others are
+  // drawn over everything below.
+  let box_corners = bounding_box_corners_with_ratios(box_ratios);
+  let behind = if show_axes {
+    let [rx, ry, rz] = box_ratios;
+    axes_on_back_edges(
+      camera,
+      [-rx, -ry, -rz],
+      [rx, ry, rz],
+      axes_edge.as_ref(),
+    )
+  } else {
+    [false; 3]
+  };
+  let look_where = |under: bool| {
+    let mut part = look.clone();
+    for k in 0..3 {
+      part.shown[k] &= behind[k] == under;
+    }
+    part
+  };
+  if behind.iter().any(|b| *b) {
+    draw_axes_on_box_with_ticks(
+      &mut svg,
+      camera,
+      &to_svg,
+      &box_corners,
+      x_range,
+      y_range,
+      z_range,
+      axes_labels,
+      &ticks,
+      None,
+      axes_edge.as_ref(),
+      &look_where(true),
+    );
+  }
+
   // Merge-render triangles and box edges back-to-front (painter's algorithm)
   {
     let mut ei = 0; // index into sorted_edges
@@ -7047,7 +7099,7 @@ fn generate_svg(
       &mut svg,
       camera,
       &to_svg,
-      &bounding_box_corners_with_ratios(box_ratios),
+      &box_corners,
       x_range,
       y_range,
       z_range,
@@ -7055,7 +7107,7 @@ fn generate_svg(
       &ticks,
       None,
       axes_edge.as_ref(),
-      &look,
+      &look_where(false),
     );
   }
 
@@ -7345,6 +7397,57 @@ fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
     };
   }
   out
+}
+
+/// The `AxesEdge` of a sphere-framed picture (`SphericalRegion -> True`,
+/// explicit or the `Manipulate` frame's default): the edges stay the same
+/// from every view, as they must for a picture that keeps its framing
+/// while it turns. The x axis runs along the bottom edge at y low, the y
+/// axis along the top edge at x low and the z axis up the vertical edge at
+/// x low, y low. Wolfram's snapshots of four Demonstrations agree: a
+/// `Graphics3D` and a `Plot3D` seen from the default `ViewPoint`, a `Show`
+/// of `ParametricPlot3D`s from `{2.4, 1.3, 2}` and a `Plot3D` from
+/// `{-1, 2, 0.6}` (where the y axis lands on an inner top edge and the x
+/// axis behind the surface). An axis given its own `AxesEdge` keeps it.
+fn sphere_framed_axes_edges(explicit: Option<&AxesEdges>) -> AxesEdges {
+  const FIXED: AxesEdges =
+    [Some([-1.0, -1.0]), Some([-1.0, 1.0]), Some([-1.0, -1.0])];
+  std::array::from_fn(|k| explicit.and_then(|e| e[k]).or(FIXED[k]))
+}
+
+/// Which axes the given `AxesEdge` puts on a back edge of the box
+/// `lo`..`hi`, one whose two adjacent faces both turn away from the
+/// viewer. Wolfram draws the axes in the scene, so the contents in front
+/// hide such an axis (the x axis of a sphere-framed `Plot3D` seen from
+/// `ViewPoint -> {-1, 2, 0.6}` lies behind its surface); a renderer that
+/// paints back to front draws it before the contents.
+fn axes_on_back_edges(
+  camera: &Camera,
+  lo: [f64; 3],
+  hi: [f64; 3],
+  edges: Option<&AxesEdges>,
+) -> [bool; 3] {
+  let Some(edges) = edges else {
+    return [false; 3];
+  };
+  let center: [f64; 3] = std::array::from_fn(|d| f64::midpoint(lo[d], hi[d]));
+  let face_visible = |d: usize, side: f64| {
+    let mut c = center;
+    c[d] = if side > 0.0 { hi[d] } else { lo[d] };
+    let t = camera.toward_viewer(Point3D {
+      x: c[0],
+      y: c[1],
+      z: c[2],
+    });
+    side * t[d] > 1e-9
+  };
+  std::array::from_fn(|k| {
+    let Some([a, b]) = edges[k] else {
+      return false;
+    };
+    let others: Vec<usize> = (0..3).filter(|&d| d != k).collect();
+    !face_visible(others[0], a) && !face_visible(others[1], b)
+  })
 }
 
 /// The automatic `AxesEdge` of each axis of the box `lo`..`hi`: among the
@@ -8164,6 +8267,7 @@ fn draw_axes_on_box_with_ticks(
 /// How each of the three axes of a 3D box is drawn: whether it is shown
 /// at all (`Axes -> {bx, by, bz}`), the color and label size its ticks
 /// take (`TicksStyle`), and the size of its labels (`LabelStyle`).
+#[derive(Clone)]
 pub(crate) struct AxesLook {
   pub shown: [bool; 3],
   pub tick_colors: [Option<String>; 3],
@@ -14443,12 +14547,31 @@ fn push_text3d_label(
   style: &StyleState3D,
   prims: &mut Vec<Primitive3D>,
 ) {
-  let grid_picture =
-    crate::functions::graphics::layout_grid_picture(label_expr).or_else(|| {
-      is_framed_grid_label(label_expr)
-        .then(|| crate::functions::graphics::layout_picture(label_expr))
-        .flatten()
-    });
+  // A `Row`/`Column` holding a grid (`Row[{"x=", MatrixForm[v]}]`) sets
+  // its text in the face the 2D `Text` uses for it: the family the style
+  // names, or else the proportional text face, not the monospace face of
+  // typeset output.
+  let faced_label = match &style.font_family {
+    Some(family) => crate::helpers::call(
+      "Style",
+      vec![
+        label_expr.clone(),
+        Expr::Rule {
+          pattern: Box::new(Expr::Identifier("FontFamily".to_string())),
+          replacement: Box::new(Expr::String(family.clone())),
+        },
+      ],
+    ),
+    None => crate::functions::graphics::in_text_face(label_expr),
+  };
+  let grid_picture = crate::functions::graphics::layout_grid_picture(
+    &faced_label,
+  )
+  .or_else(|| {
+    is_framed_grid_label(label_expr)
+      .then(|| crate::functions::graphics::layout_picture(label_expr))
+      .flatten()
+  });
   if let Some(picture) = grid_picture {
     prims.push(Primitive3D::Text3D {
       label: String::new(),
@@ -20109,6 +20232,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut svg_width = DEFAULT_SIZE;
   let mut svg_height = DEFAULT_SIZE;
   let mut explicit_height = false;
+  // Whether `ImageSize` gives the picture's size at all (a bare width
+  // counts), rather than leaving it at the default.
+  let mut explicit_size = false;
   let mut full_width = false;
   let mut show_box = true;
   // `Boxed -> {Left, Bottom, Back}`: only the edges of these faces of the
@@ -20210,6 +20336,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             svg_width = w;
             svg_height = h;
             full_width = fw;
+            explicit_size = true;
             // Only `{w, h}` pins the height; a bare width leaves it to
             // follow the projected box.
             explicit_height = fw
@@ -21751,7 +21878,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // An invisible box of compact shape (no side much longer than another)
   // around an automatic range is sphere-framed in a picture of fixed width
-  // and height, even with the default camera: Wolfram's snapshots of the
+  // and height, even with the default camera, and inside a `Manipulate`
+  // frame also in a picture given only a width: a Demonstration's unboxed,
+  // half-transparent dodecahedron at `ImageSize -> 200` (a cell of a `Row`
+  // in its `Manipulate`) is drawn 188 × 191 px in all three snapshots, as
+  // the contents sphere gives, where the fit to its box outline gives
+  // 131 × 133. Outside a frame such a picture keeps the box fit, and so
+  // does one left at the default size. Wolfram's snapshots of the
   // five Platonic solids, each an unboxed `Graphics3D` at
   // `ImageSize -> {80, 80}`, draw a unit cube 0.82 × 0.89 of the frame
   // and a tetrahedron 0.61 × 0.53, off center, as the sphere around the
@@ -21775,7 +21908,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && (!spherical_region_off
       && !show_box
       && !show_axes
-      && explicit_height
+      && (explicit_height || (explicit_size && manipulate_frame))
       && !full_width
       && !aspect_full
       && aspect_ratio.is_none()
@@ -21786,6 +21919,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && view_box_shortest_side > 0.0
       && view_box_side <= COMPACT_BOX_MAX_SIDE_RATIO * view_box_shortest_side);
   let spherical_region = spherical_region || compact_sphere_framed;
+  if spherical_region {
+    axes_edge = Some(sphere_framed_axes_edges(axes_edge.as_ref()));
+  }
 
   // Build box corners
   let box_corners = [
@@ -22057,14 +22193,19 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `ImageSize -> {400, 400}` draw them 1.55–1.63× as large as the
     // box-sphere framing, which the contents sphere reproduces to within
     // 1 %. Contents filling the box (a cuboid, a long cylinder) reach its
-    // corners, so both spheres nearly agree there. A pinned `PlotRange` (or an
-    // explicit `PlotRangePadding` under an explicit `SphericalRegion`) keeps
-    // the sphere around its box; a compact unboxed scene framed by default
-    // uses the contents sphere whatever its padding. The
-    // contents sphere is widened by 2 %, which fits those snapshots best
-    // (unwidened it draws them 2.3 % too large).
-    let contents_radius = (plot_range.is_none()
-      && (range_padding.is_none() || compact_sphere_framed))
+    // corners, so both spheres nearly agree there. A pinned `PlotRange`
+    // keeps the sphere around its box. An explicit `PlotRangePadding` does
+    // not widen the sphere around an automatic range, whether the sphere
+    // framing is explicit or the default for a compact scene: Wolfram's
+    // snapshots of an unboxed 11 × 11 × 11 heap of unit cubes under
+    // `SphericalRegion -> True`, `PlotRangePadding -> 1` at
+    // `ImageSize -> {400, 300}` draw it about 243 × 267 pt, as the contents
+    // sphere gives (245 × 266), where the sphere around the padded
+    // 13 × 13 × 13 box gave 209 × 226. The contents sphere is widened by
+    // 2 %, which fits those snapshots best (unwidened it draws them 2.3 %
+    // too large).
+    let contents_radius = plot_range
+      .is_none()
       .then(|| {
         CONTENTS_SPHERE_PADDING
           * contents_sphere_radius(&triangle_vertices, &prims, center)
@@ -23012,11 +23153,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let (a, b) = (q(a), q(b));
       if a <= b { (a, b) } else { (b, a) }
     };
-    // Each cut maps to the far corners of the faces on it. Only the
-    // smoothly shaded facets of a curved surface take part: a flat face
-    // drawn without edges keeps its exact outline and area.
-    let mut cut_faces: std::collections::HashMap<_, Vec<(f64, f64)>> =
-      std::collections::HashMap::new();
+    // Each cut maps to the far corners of the faces on it, with the flat
+    // color of each (`None` for a smoothly shaded facet). A flat face is
+    // widened only into a neighbor of the same flat color, the other half
+    // of the same face (the diagonal of a `Cuboid` side drawn without
+    // edges): the band then vanishes into it, so the face keeps its exact
+    // outline and area while the cut leaves no anti-aliasing seam.
+    let mut cut_faces: std::collections::HashMap<
+      _,
+      Vec<((f64, f64), Option<(u8, u8, u8)>)>,
+    > = std::collections::HashMap::new();
+    let flat_color =
+      |t: &Triangle| t.vertex_colors.is_none().then_some(t.color);
     // The translucent facets of a smooth surface are painted in layers
     // (see `TranslucentLayers`).
     let layered = |t: &Triangle| {
@@ -23027,27 +23175,29 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && t.boundary == [false; 3]
     };
     let mut layer = TranslucentLayers::default();
-    for t in all_triangles.iter().filter(|t| {
-      t.opacity >= 1.0 && t.texture.is_none() && t.vertex_colors.is_some()
-    }) {
+    for t in all_triangles
+      .iter()
+      .filter(|t| t.opacity >= 1.0 && t.texture.is_none())
+    {
       for e in 0..3 {
         if !t.boundary[e] {
           let key = cut_key(t.projected[e], t.projected[(e + 1) % 3]);
           cut_faces
             .entry(key)
             .or_default()
-            .push(t.projected[(e + 2) % 3]);
+            .push((t.projected[(e + 2) % 3], flat_color(t)));
         }
       }
     }
     // The far corner of the other face on edge `e` of `tri`, if any.
     let neighbor_corner = |tri: &Triangle, e: usize| {
       let own = tri.projected[(e + 2) % 3];
+      let color = flat_color(tri);
       cut_faces
         .get(&cut_key(tri.projected[e], tri.projected[(e + 1) % 3]))?
         .iter()
-        .find(|&&c| c != own)
-        .map(|&(x, y)| to_svg(x, y))
+        .find(|&&(c, other)| c != own && other == color)
+        .map(|&((x, y), _)| to_svg(x, y))
     };
     for (pos, tri) in all_triangles.iter().enumerate() {
       // Emit the edge segments that belong behind this triangle

@@ -8,11 +8,6 @@
     translucent layer, splitting it into hundreds of pieces with light
     seams tracing the tessellation between them. A `Plot3D` surface also
     no longer shows seams between its own translucent facets.
-- `Rescale[x]` with a single argument that is not a list emits
-    `Rescale::nargs`, as Wolfram does.
-- `Norm` of a rank-deficient machine matrix takes the largest singular
-    value from the singular value decomposition, matching Wolfram in the
-    last digit.
 - `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
     `Thickness` of the lines in `g` by the transform's magnification, as
     Wolfram draws them, so strokes grow along with a scaled-up shape.
