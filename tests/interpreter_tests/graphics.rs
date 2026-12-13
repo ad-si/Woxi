@@ -41954,6 +41954,90 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // Older Demonstrations load the legacy `Splines`` package and draw
+    // `Spline[pts, type]` primitives. The primitive evaluates to the spline
+    // with its fitted `SplineFunction` and prints with that data elided.
+    #[test]
+    fn legacy_splines_package_fits_and_formats() {
+      let run = |code: &str| {
+        interpret(&format!("Quiet[Needs[\"Splines`\"]]\n{code}")).unwrap()
+      };
+      let pts = "{{0, 0}, {0, 2}, {2, 0}, {2, 2}}";
+      assert_eq!(
+        run(&format!("Spline[{pts}, Cubic]")),
+        format!("Spline[{pts},Cubic,<>]")
+      );
+      assert_eq!(
+        run(&format!("SplineFit[{pts}, Bezier]")),
+        "SplineFunction[Bezier, {0., 3.}, <>]"
+      );
+      // Natural cubic spline: exact coefficients per span and coordinate.
+      assert_eq!(
+        run(&format!("SplineFit[{pts}, Cubic][[4]]")),
+        "{{{0, -2/3, 0, 2/3}, {0, 10/3, 0, -4/3}}, \
+         {{0, 4/3, 2, -4/3}, {2, -2/3, -4, 8/3}}, \
+         {{2, 4/3, -2, 2/3}, {0, -2/3, 4, -4/3}}}"
+      );
+      // It interpolates the points at the integer parameters.
+      assert_eq!(
+        run(&format!(
+          "f = SplineFit[{pts}, Cubic]; {{f[0], f[1], f[2], f[3], f[3/2]}}"
+        )),
+        "{{0, 0}, {0, 2}, {2, 0}, {2, 2}, {1, 1}}"
+      );
+      // A Bézier curve only passes through its end points.
+      assert_eq!(
+        run(&format!(
+          "g = SplineFit[{pts}, Bezier]; {{g[0], g[3/2], g[3]}}"
+        )),
+        "{{0, 0}, {1, 1}, {2, 2}}"
+      );
+      // Composite Bézier pieces join at every other point; an odd count
+      // of points repeats the last one.
+      assert_eq!(
+        run(
+          "h = SplineFit[{{0, 0}, {0, 2}, {2, 0}, {2, 2}, {3, 1}}, \
+             CompositeBezier]; {h[0], h[2], h[4], Length[h[[4]]]}"
+        ),
+        "{{0, 0}, {2, 0}, {3, 1}, 2}"
+      );
+      // Out of the domain the call stays unevaluated.
+      assert_eq!(
+        run(&format!("SplineFit[{pts}, Cubic][5]")),
+        "SplineFunction[Cubic, {0., 3.}, <>][5]"
+      );
+      // Symbolic points cannot be fitted.
+      assert_eq!(
+        run("Spline[{{a, b}, {c, d}}, Cubic]"),
+        "Spline[{{a, b}, {c, d}}, Cubic, SplineFit[{{a, b}, {c, d}}, Cubic]]"
+      );
+      assert_eq!(run("Context[Spline]"), "Splines`");
+    }
+
+    // A `Spline` primitive is drawn as its sampled curve, through the
+    // points for `Cubic` and only touching the end points for `Bezier`.
+    #[test]
+    fn legacy_spline_primitive_is_drawn_as_its_curve() {
+      let svg = |code: &str| {
+        interpret(&format!(
+          "Quiet[Needs[\"Splines`\"]]\nExportString[{code}, \"SVG\"]"
+        ))
+        .unwrap()
+      };
+      let pts = "{{0, 0}, {0, 2}, {2, 0}, {2, 2}}";
+      let cubic = svg(&format!("Graphics[Spline[{pts}, Cubic]]"));
+      let bezier = svg(&format!("Graphics[Spline[{pts}, Bezier]]"));
+      for s in [&cubic, &bezier] {
+        assert_eq!(s.matches("<polyline").count(), 1, "{s}");
+      }
+      assert_ne!(cubic, bezier);
+      // `SplineDots` adds the points.
+      let dotted = svg(&format!(
+        "Graphics[Spline[{pts}, Cubic, SplineDots -> Automatic]]"
+      ));
+      assert!(dotted.matches("<circle").count() >= 4, "{dotted}");
+    }
+
     // Demonstrations predating the modern `PieChart` load the legacy
     // `PieCharts`` package and call its qualified `PieChart`, whose
     // `PieStyle`/`PieLabels` options were renamed to `ChartStyle`/
