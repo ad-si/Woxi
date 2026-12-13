@@ -6955,6 +6955,13 @@ fn scripted_line_overshoot_em(has_super: bool, has_sub: bool) -> (f64, f64) {
   (above, below)
 }
 
+/// How far (in ems of the surrounding text) a lowered script
+/// (`baseline-shift="sub"`) in `markup` reaches below the line's own
+/// descenders; 0 without one.
+pub(crate) fn subscript_overshoot_em(markup: &str) -> f64 {
+  scripted_line_overshoot_em(false, markup.contains("baseline-shift=\"sub\"")).1
+}
+
 /// The height (in ems of the surrounding text) a line needs so that its
 /// raised and lowered scripts stay inside it: one em plus the overshoots
 /// of [`scripted_line_overshoot_em`].
