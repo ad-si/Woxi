@@ -4779,6 +4779,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // FindFile["name"] — return the absolute path if the file exists,
     // else `$Failed`. A context string like "MyPaclet`" resolves through
     // the loaded paclet directories and `$Path`, just as `Get` does.
+    // A file is named by a string.
+    "FindFile"
+      if args.first().is_some_and(|a| !matches!(a, Expr::String(_))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindFile::string: String expected at position 1 in ",
+        &unevaluated("FindFile", args),
+        ".",
+      ));
+      return Some(Ok(unevaluated("FindFile", args)));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     "FindFile" if args.len() == 1 => {
       let Expr::String(name) = &args[0] else {

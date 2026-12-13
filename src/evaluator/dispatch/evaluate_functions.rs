@@ -19599,8 +19599,21 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       "Join::normal: Nonatomic expression expected at position 1 in {}.",
       call_text()
     )),
-    ("Lighter" | "Darker", [color, ..])
-      if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
+    ("ColumnForm", [only, ..]) if is_atomic_arg(only) => Some(format!(
+      "ColumnForm::normal: Nonatomic expression expected at position 1 in {}.",
+      call_text()
+    )),
+    (
+      "Lighter" | "Darker",
+      [color]
+      | [
+        color,
+        Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::Identifier(_)
+        | Expr::FunctionCall { .. },
+      ],
+    ) if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
         || is_atomic_arg(color)
         || matches!(color, Expr::FunctionCall { name, .. }
           if name == "DirectedInfinity")
@@ -19614,7 +19627,9 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(color)
       ))
     }
-    ("MaximalBy" | "MinimalBy", [data, _, ..]) if is_atomic_arg(data) => {
+    ("MaximalBy" | "MinimalBy", [data, _, ..])
+      if !matches!(data, Expr::List(_) | Expr::Association(_)) =>
+    {
       Some(format!(
         "{name}::arg1: The first argument is expected to be a list or \
          association."

@@ -1353,10 +1353,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn polynomial_reduce() {
-    assert_eq!(
-      interpret("PolynomialReduce[x, y]").unwrap(),
-      "PolynomialReduce[x, y]"
-    );
+    assert_eq!(interpret("PolynomialReduce[x, y]").unwrap(), "{{0}, x}");
   }
   #[test]
   fn cumulant_unevaluated() {

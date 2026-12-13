@@ -296,8 +296,6 @@ fn collect_set_subjects<'a>(
   args: &'a [Expr],
 ) -> Result<(Vec<&'a [Expr]>, Option<&'a str>, Option<&'a Expr>), Expr> {
   let unevaluated = || unevaluated(fname, args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
 
   // A pattern or an association has elements too: a head of one that
   // differs from the first subject's (before any atom) is reported.
@@ -373,7 +371,7 @@ fn collect_set_subjects<'a>(
       Expr::FunctionCall {
         name,
         args: fc_args,
-      } => {
+      } if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(a) => {
         slices.push(fc_args.as_slice());
         heads.push((i, Some(name.as_str())));
       }
@@ -383,11 +381,13 @@ fn collect_set_subjects<'a>(
         if let Some(err) = mismatched_head(fname, &heads, &unevaluated) {
           return Err(err);
         }
-        crate::emit_message(&format!(
-          "{}::normal: Nonatomic expression expected at position {} in {}.",
-          fname,
-          i + 1,
-          show(&unevaluated())
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{fname}::normal: Nonatomic expression expected at position {} in ",
+            i + 1
+          ),
+          &unevaluated(),
+          ".",
         ));
         return Err(unevaluated());
       }

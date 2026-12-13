@@ -11223,7 +11223,31 @@ fn association_entry_rule(key: &Expr, value: &Expr) -> Expr {
   }
 }
 
+/// `DirectedInfinity[1]`, `DirectedInfinity[-1]` and `DirectedInfinity[]`
+/// (held, or rebuilt from parts) as the symbols they print as.
+fn symbolic_infinity(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "DirectedInfinity" {
+    return None;
+  }
+  let infinity = || Expr::Identifier("Infinity".to_string());
+  match args.as_slice() {
+    [] => Some(Expr::Identifier("ComplexInfinity".to_string())),
+    [Expr::Integer(1)] => Some(infinity()),
+    [Expr::Integer(-1)] => Some(Expr::FunctionCall {
+      name: "Times".to_string(),
+      args: vec![Expr::Integer(-1), infinity()].into(),
+    }),
+    _ => None,
+  }
+}
+
 fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
+  if let Some(symbolic) = symbolic_infinity(expr) {
+    return format_expr(&symbolic, form);
+  }
   let _held_guard = HeldFormatGuard::enter(expr);
   if let Some(product) = held_product_call(expr) {
     return format_expr(&product, form);
@@ -20565,9 +20589,17 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::Integer(n) => TextBox::atom(&n.to_string()),
     Expr::BigInteger(n) => TextBox::atom(&n.to_string()),
     Expr::Real(f) => scientific_textbox(&format_real(*f)),
+    // A string with line breaks is a block of lines on its first.
+    Expr::String(s) if s.contains('\n') => TextBox {
+      lines: s.split('\n').map(str::to_string).collect(),
+      baseline: 0,
+    },
     Expr::String(s) => TextBox::atom(s),
     Expr::Identifier(s) | Expr::Constant(s) => TextBox::atom(s),
     Expr::Raw(s) => scientific_textbox(s),
+    _ if let Some(symbolic) = symbolic_infinity(expr) => {
+      expr_to_textbox(&symbolic)
+    }
     // An infinity in a direction shows as the direction times Infinity:
     // `I Infinity`, `Infinity x`, `Infinity (a + b)`.
     Expr::FunctionCall { name, args }
@@ -22246,13 +22278,16 @@ pub fn top_level_output(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "ColumnForm"
         && !args.is_empty()
-        && matches!(&args[0], Expr::List(_)) =>
+        && matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. }) =>
     {
-      if let Expr::List(items) = &args[0] {
-        let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-        return lines.join("\n");
-      }
-      expr_to_output(expr)
+      // (The elements under any head are stacked.)
+      let (Expr::List(items) | Expr::FunctionCall { args: items, .. }) =
+        &args[0]
+      else {
+        unreachable!()
+      };
+      let lines: Vec<String> = items.iter().map(expr_to_output).collect();
+      lines.join("\n")
     }
     Expr::FunctionCall { name, args }
       if name == "FullForm" && args.len() == 1 =>

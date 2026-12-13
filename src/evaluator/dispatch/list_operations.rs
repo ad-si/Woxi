@@ -2984,6 +2984,8 @@ pub fn dispatch_list_operations(
           {
             a.clone()
           }
+          // A complex number is an atom however it is spelled.
+          _ if crate::functions::predicate_ast::is_atomic_number(a) => a.clone(),
           Expr::Rule { .. }
           | Expr::RuleDelayed { .. }
           | Expr::BinaryOp { .. }
@@ -3018,6 +3020,16 @@ pub fn dispatch_list_operations(
         {
           crate::evaluator::evaluate_expr_to_expr(&r)
         }
+        // What comes back unchanged keeps the form it was written in.
+        Ok(Expr::FunctionCall { name: ref n, .. }) if n == name => {
+          Ok(unevaluated(name, args))
+        }
+        Ok(r) => Ok(
+          normal
+            .iter()
+            .position(|a| crate::evaluator::pattern_matching::expr_equal(a, &r))
+            .map_or(r, |i| args[i].clone()),
+        ),
         other => other,
       });
     }

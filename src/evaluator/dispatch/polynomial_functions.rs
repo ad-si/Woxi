@@ -1125,6 +1125,44 @@ pub fn dispatch_polynomial_functions(
     "PolynomialGCD" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::polynomial_gcd_ast(args));
     }
+    // A lone divisor is a list of one, in the variables of the two.
+    "PolynomialReduce" if args.len() == 2 => {
+      let divisors = match &args[1] {
+        Expr::List(_) => args[1].clone(),
+        other => Expr::List(vec![other.clone()].into()),
+      };
+      let variables = crate::evaluator::evaluate_function_call_ast(
+        "Variables",
+        &[Expr::List(vec![args[0].clone(), divisors.clone()].into())],
+      )
+      .ok()?;
+      // Without variables the first divisor divides it all.
+      if let (Expr::List(vars), Expr::List(ds)) = (&variables, &divisors)
+        && vars.is_empty()
+        && let Some(first) = ds.first()
+        && !matches!(first, Expr::Integer(0)) && !matches!(first, Expr::Real(r) if *r == 0.0)
+      {
+        let eval = |name: &str, a: Vec<Expr>| {
+          crate::evaluator::evaluate_function_call_ast(name, &a)
+        };
+        let quotient = match eval("Divide", vec![args[0].clone(), first.clone()]) {
+          Ok(q) => q,
+          Err(e) => return Some(Err(e)),
+        };
+        let product = eval("Times", vec![quotient.clone(), first.clone()]).ok()?;
+        let remainder = eval("Subtract", vec![args[0].clone(), product]).ok()?;
+        let mut quotients = vec![quotient];
+        quotients.extend(ds.iter().skip(1).map(|_| Expr::Integer(0)));
+        return Some(Ok(Expr::List(
+          vec![Expr::List(quotients.into()), remainder].into(),
+        )));
+      }
+      return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(&[
+        args[0].clone(),
+        divisors,
+        variables,
+      ]));
+    }
     "PolynomialReduce" if args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::polynomial_reduce_ast(
         args,

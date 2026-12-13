@@ -16201,4 +16201,563 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn date_value_reads_dates_before_elements() {
+    check(
+      "DateValue[3]",
+      "DateValue[3]",
+      &["DateValue::noelem: 3 is not a recognized element specification."],
+    );
+    check(
+      "DateValue[x, 1, 2, 3]",
+      "DateValue[x, 1, 2, 3]",
+      &[
+        "DateValue::arg: Argument x cannot be interpreted as a date or time input",
+      ],
+    );
+    check(
+      "DateValue[x, 1]",
+      "DateValue[x, 1]",
+      &[
+        "DateValue::arg: Argument x cannot be interpreted as a date or time input",
+      ],
+    );
+    check(
+      "DateValue[x, {\"Year\"}]",
+      "{DateValue[x, Year]}",
+      &[
+        "DateValue::arg: Argument x cannot be interpreted as a date or time input",
+      ],
+    );
+    check(
+      "DateValue[x, {\"Year\", \"Month\"}]",
+      "{DateValue[x, Year], DateValue[x, Month]}",
+      &[
+        "DateValue::arg: Argument x cannot be interpreted as a date or time input",
+        "DateValue::arg: Argument x cannot be interpreted as a date or time input",
+      ],
+    );
+  }
+
+  #[test]
+  fn date_difference_of_one_date() {
+    check(
+      "DateDifference[x]",
+      "DateDifference[x]",
+      &[
+        "DateDifference::date: Expression x cannot be interpreted as a date specification.",
+      ],
+    );
+    check("DateDifference[{2020, 1, 1}]", "-2538 days", &[]);
+  }
+
+  #[test]
+  fn find_file_needs_a_string() {
+    check(
+      "FindFile[x]",
+      "FindFile[x]",
+      &["FindFile::string: String expected at position 1 in FindFile[x]."],
+    );
+    check(
+      "FindFile[3]",
+      "FindFile[3]",
+      &["FindFile::string: String expected at position 1 in FindFile[3]."],
+    );
+  }
+
+  #[test]
+  fn categorical_distribution_checks_probabilities() {
+    check(
+      "CategoricalDistribution[{1, 2}, 3]",
+      "CategoricalDistribution[{1, 2}, 3]",
+      &[
+        "CategoricalDistribution::mlwrgcatweight: Invalid probability specification. Probabilities should be an array of non-negative numeric values.",
+      ],
+    );
+  }
+
+  #[test]
+  fn molecule_of_symbol_or_number() {
+    check(
+      "Molecule[x]",
+      "Molecule[x]",
+      &[
+        "Molecule::nintrp: Unable to interpret x as a name or chemical identifier.",
+      ],
+    );
+    check(
+      "Molecule[3]",
+      "Molecule[3]",
+      &[
+        "Molecule::nintrp: Unable to interpret 3 as a name or chemical identifier.",
+      ],
+    );
+  }
+
+  #[test]
+  fn counts_needs_list_or_association() {
+    check(
+      "Counts[a]",
+      "Counts[a]",
+      &["Counts::invrp: The argument a is not a valid Association or a list."],
+    );
+    check(
+      "Counts[a, x]",
+      "Counts[a, x]",
+      &["Counts::invrp: The argument a is not a valid Association or a list."],
+    );
+    check(
+      "Counts[{a, b}, x]",
+      "Counts[{a, b}, x]",
+      &["Counts::invl: The argument x is not a list."],
+    );
+  }
+
+  #[test]
+  fn transfer_function_zeros_needs_a_model() {
+    check(
+      "TransferFunctionZeros[x]",
+      "TransferFunctionZeros[x]",
+      &[
+        "TransferFunctionZeros::invtf: x is not a valid TransferFunctionModel object.",
+      ],
+    );
+    check(
+      "TransferFunctionZeros[{x, 0, 1}]",
+      "TransferFunctionZeros[{x, 0, 1}]",
+      &[
+        "TransferFunctionZeros::invtf: {x, 0, 1} is not a valid TransferFunctionModel object.",
+      ],
+    );
+  }
+
+  #[test]
+  fn geo_direction_needs_locations() {
+    check(
+      "GeoDirection[Automatic, x]",
+      "GeoDirection[Automatic, x]",
+      &[
+        "GeoDirection::invloc: Automatic is not a valid location specification.",
+      ],
+    );
+    check(
+      "GeoDirection[x, y]",
+      "GeoDirection[x, y]",
+      &["GeoDirection::invloc: x is not a valid location specification."],
+    );
+  }
+
+  #[test]
+  fn set_property_needs_an_object() {
+    check(
+      "SetProperty[a, 1]",
+      "SetProperty[a, 1]",
+      &["SetProperty::pvobj: a is not an object with properties."],
+    );
+    check(
+      "SetProperty[3, 1]",
+      "SetProperty[3, 1]",
+      &["SetProperty::pvobj: 3 is not an object with properties."],
+    );
+  }
+
+  #[test]
+  fn random_choice_needs_a_list() {
+    check(
+      "RandomChoice[x]",
+      "RandomChoice[x]",
+      &[
+        "RandomChoice::lrwl: The items for choice x should be a nonempty list or a rule weights -> choices.",
+      ],
+    );
+  }
+
+  #[test]
+  fn kernel_mixture_needs_data() {
+    check(
+      "KernelMixtureDistribution[x]",
+      "KernelMixtureDistribution[x]",
+      &[
+        "KernelMixtureDistribution::invldgd: The input data KernelMixtureDistribution[x] should be a vector, a matrix or a valid TemporalData object.",
+      ],
+    );
+  }
+
+  #[test]
+  fn frobenius_solve_checks_coefficients() {
+    check(
+      "FrobeniusSolve[{1, 2}, 2.5]",
+      "FrobeniusSolve[{1, 2}, 2.5]",
+      &[
+        "FrobeniusSolve::brhs: The second argument 2.5 of FrobeniusSolve should be an integer.",
+      ],
+    );
+    check(
+      "FrobeniusSolve[x, 3]",
+      "FrobeniusSolve[x, 3]",
+      &[
+        "FrobeniusSolve::coef: The first argument x of FrobeniusSolve should be a nonempty list of positive integers.",
+      ],
+    );
+  }
+
+  #[test]
+  fn messages_lay_out_strings_with_line_breaks() {
+    check(
+      "Inner[-7, \"a\\nb\", x, I]",
+      "Inner[-7, a\nb, x, I]",
+      &[
+        "Inner::normal: Nonatomic expression expected at position 2 in Inner[-7, a, x, I].\n                                                                        b",
+      ],
+    );
+    check(
+      "EdgeAdd[BinaryRead[Image[{{0,1},{1,0}}], ChartElements[I]], Real, \"\\n\"]",
+      "EdgeAdd[BinaryRead[-Image-, ChartElements[I]], Real, \n]",
+      &[
+        "BinaryRead::stream: -Image- is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+        "EdgeAdd::graph: A graph object is expected at position 1 in EdgeAdd[BinaryRead[-Image-, ChartElements[I]], Real, ].\n",
+      ],
+    );
+    check(
+      "Line[Inner[-7, \"\\n\", Accuracy[E, {{1,0},{0,1}}], I], __, LaguerreL[a b, 3, LowerTriangularMatrixQ[ByteArray[{1,2}], WorkingPrecision->20]]]",
+      "Line[Inner[-7, \n, Accuracy[E, {{1, 0}, {0, 1}}], I], __, LaguerreL[a*b, 3, LowerTriangularMatrixQ[ByteArray[<2>], WorkingPrecision -> 20]]]",
+      &[
+        "Accuracy::argx: Accuracy called with 2 arguments; 1 argument is expected.",
+        "Inner::normal: Nonatomic expression expected at position 2 in Inner[-7, , Accuracy[E, {{1, 0}, {0, 1}}], I].\n",
+        "LowerTriangularMatrixQ::optx: Unknown option WorkingPrecision in LowerTriangularMatrixQ[ByteArray[<2>], WorkingPrecision -> 20].",
+      ],
+    );
+    check(
+      "PermutationList[RogersTanimotoDissimilarity[Arrowheads[False, {x,1,10,2}, {{0,0},{0,0}}], MatrixFunction[\"\\n\", Interval[{1,2}], 3, -2.5]], CMYKColor[WishartMatrixDistribution[2]], Infinity, SpanFromLeft[]]",
+      "PermutationList[RogersTanimotoDissimilarity[Arrowheads[False, {x, 1, 10, 2}, {{0, 0}, {0, 0}}], MatrixFunction[\n, Interval[{1, 2}], 3, -2.5]], CMYKColor[WishartMatrixDistribution[2]], Infinity, SpanFromLeft[]]",
+      &[
+        "MatrixFunction::nonopt: Options expected (instead of -2.5) beyond position 2 in MatrixFunction[, Interval[{1, 2}], 3, -2.5]. An option must be a rule or a list of rules.\n",
+        "PermutationList::argt: PermutationList called with 4 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn union_keeps_infinities_and_complex_atoms() {
+    check(
+      "Union[0.5 + 0.5 I, -Infinity, {1}, x > 0]",
+      "Union[0.5 + 0.5*I, -Infinity, {1}, x > 0]",
+      &[
+        "Union::normal: Nonatomic expression expected at position 1 in Union[0.5 + 0.5 I, -Infinity, {1}, x > 0].",
+      ],
+    );
+    check(
+      "Union[-Infinity, {1}]",
+      "Union[-Infinity, {1}]",
+      &[
+        "Union::heads: Heads List and DirectedInfinity at positions 2 and 1 are expected to be the same.",
+      ],
+    );
+  }
+
+  #[test]
+  fn lookup_holds_key_and_default() {
+    check(
+      "Lookup[a, Root[#^2 - 2 &, 1], 1 + 1]",
+      "Lookup[a, Root[#1^2 - 2 & , 1], 1 + 1]",
+      &[
+        "Lookup::invrl: The argument a is not a valid Association or a list of rules.",
+      ],
+    );
+    check("Lookup[<|1 -> 2|>, 1 + 0]", "2", &[]);
+    check("Lookup[<|1 -> 2|>, 3, 1 + 1]", "2", &[]);
+    check("Lookup[{<|1 -> 2|>, <|1 -> 3|>}, 1]", "{2, 3}", &[]);
+  }
+
+  #[test]
+  fn lighter_reports_scalar_amounts_only() {
+    check(
+      "Lighter[0.5 + 0.5 I, {1}]",
+      "Lighter[0.5 + 0.5*I, {1}]",
+      &[],
+    );
+    check(
+      "Lighter[x, 1]",
+      "Lighter[x, 1]",
+      &[
+        "Lighter::arg: x should be a valid color directive, an image, a video or a list of them.",
+      ],
+    );
+  }
+
+  #[test]
+  fn column_form_stacks_elements_under_any_head() {
+    check(
+      "ColumnForm[x]",
+      "ColumnForm[x]",
+      &[
+        "ColumnForm::normal: Nonatomic expression expected at position 1 in ColumnForm[x].",
+      ],
+    );
+    check("ColumnForm[f[a, b]]", "a\nb", &[]);
+    check(
+      "ColumnForm[FullGraphics[TextWords[]]]",
+      "TextWords[]",
+      &[
+        "TextWords::argt: TextWords called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn make_boxes_needs_a_box_form() {
+    check(
+      "MakeBoxes[x, Real]",
+      "MakeBoxes[x, Real]",
+      &[
+        "MakeBoxes::boxfmt: Real in MakeBoxes[x, Real] is not a box formatting type. A box formatting type is any member of $BoxForms.",
+      ],
+    );
+    check(
+      "MakeBoxes[x, OutputForm]",
+      "MakeBoxes[x, OutputForm]",
+      &[
+        "MakeBoxes::boxfmt: OutputForm in MakeBoxes[x, OutputForm] is not a box formatting type. A box formatting type is any member of $BoxForms.",
+      ],
+    );
+    check(
+      "MakeBoxes[x, InputForm]",
+      "MakeBoxes[x, InputForm]",
+      &[
+        "MakeBoxes::boxfmt: InputForm in MakeBoxes[x, InputForm] is not a box formatting type. A box formatting type is any member of $BoxForms.",
+      ],
+    );
+    check(
+      "MakeBoxes[Infinity I, Real]",
+      "MakeBoxes[Infinity*I, Real]",
+      &[
+        "MakeBoxes::boxfmt: Real in MakeBoxes[Infinity I, Real] is not a box formatting type. A box formatting type is any member of $BoxForms.",
+      ],
+    );
+  }
+
+  #[test]
+  fn extremal_by_needs_list_or_association() {
+    check(
+      "MinimalBy[f[1], g]",
+      "MinimalBy[f[1], g]",
+      &[
+        "MinimalBy::arg1: The first argument is expected to be a list or association.",
+      ],
+    );
+    check(
+      "MinimalBy[x, g, 2]",
+      "MinimalBy[x, g, 2]",
+      &[
+        "MinimalBy::arg1: The first argument is expected to be a list or association.",
+      ],
+    );
+    check(
+      "MaximalBy[x, g]",
+      "MaximalBy[x, g]",
+      &[
+        "MaximalBy::arg1: The first argument is expected to be a list or association.",
+      ],
+    );
+    check(
+      "MinimalBy[f[1], g, 1]",
+      "MinimalBy[f[1], g, 1]",
+      &[
+        "MinimalBy::arg1: The first argument is expected to be a list or association.",
+      ],
+    );
+  }
+
+  #[test]
+  fn polynomial_reduce_with_one_divisor() {
+    check(
+      "PolynomialReduce[10^20, 1.5]",
+      "{{6.666666666666666*^19}, 0.}",
+      &[],
+    );
+    check("PolynomialReduce[x^2 + 1, x + 1]", "{{-1 + x}, 2}", &[]);
+    check("PolynomialReduce[6, {4, 3}]", "{{3/2, 0}, 0}", &[]);
+  }
+
+  #[test]
+  fn alphabet_checks_alphabet_and_options() {
+    check(
+      "Alphabet[1, 2, Hold[x]]",
+      "Alphabet[1, 2, Hold[x]]",
+      &[
+        "Alphabet::nonopt: Options expected (instead of Hold[x]) beyond position 2 in Alphabet[1, 2, Hold[x]]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "Alphabet[1, 2]",
+      "Alphabet[1, 2]",
+      &["Alphabet::noalpha: The alphabet 1 is not known or not available."],
+    );
+    check(
+      "Alphabet[2^-1074., FrameMargins[], Hold[x]]",
+      "Alphabet[5.*^-324, FrameMargins[], Hold[x]]",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+        "                                                                                                -324\nAlphabet::nonopt: Options expected (instead of Hold[x]) beyond position 2 in Alphabet[4.94066 10    , FrameMargins[], Hold[x]]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn center_array_checks_every_dimension() {
+    check(
+      "CenterArray[f, -0.]",
+      "CenterArray[f, 0.]",
+      &[
+        "CenterArray::adimsp: The specified array dimension 0. should be a positive machine integer, Inherited or a list of such elements.",
+      ],
+    );
+    check(
+      "CenterArray[f, x]",
+      "CenterArray[f, x]",
+      &[
+        "CenterArray::adimsp: The specified array dimension x should be a positive machine integer, Inherited or a list of such elements.",
+      ],
+    );
+    check(
+      "CenterArray[1, 2.5, 3]",
+      "CenterArray[1, 2.5, 3]",
+      &[
+        "CenterArray::adimsp: The specified array dimension 2.5 should be a positive machine integer, Inherited or a list of such elements.",
+      ],
+    );
+    check(
+      "Div[SequenceReplace[CenterArray[Function[x, x^2], -0.], SequenceReplace[{1,2,3}]], EntityStore[]]",
+      "Div[SequenceReplace[CenterArray[Function[x, x^2], 0.], SequenceReplace[{1, 2, 3}]], EntityStore[]]",
+      &[
+        "CenterArray::adimsp: The specified array dimension 0. should be a positive machine integer, Inherited or a list of such elements.",
+        "                                                                                               2\nSequenceReplace::list: List expected at position 1 in SequenceReplace[CenterArray[Function[x, x ], 0.], SequenceReplace[{1, 2, 3}]].",
+      ],
+    );
+  }
+
+  #[test]
+  fn socket_connect_without_arguments_is_silent() {
+    check("SocketConnect[]", "SocketConnect[]", &[]);
+    check("SocketConnect[]", "SocketConnect[]", &[]);
+  }
+
+  #[test]
+  fn subnormal_machine_numbers() {
+    check(
+      "N[2^-1074]",
+      "5.*^-324",
+      &[
+        "                                                                                                                                                                                 1\nGeneral::munfl: ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ is too small to represent as a normalized machine number; precision may be lost.\n                202402253307310618352495346718917307049556649764142118356901358027430339567995346891960383701437124495187077864316811911389808737385793476867013399940738509921517424276566361364466907742093216341239767678472745068562007483424692698618103355649159556340810056512358769552333414615230502532186327508646006263307707741093494784",
+      ],
+    );
+    check(
+      "2^-1074.",
+      "5.*^-324",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "{2^-1074.}",
+      "{5.*^-324}",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "f[2.5`20, 2^-1074.]",
+      "f[2.5`20., 5.*^-324]",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check(
+      "N[1/10^400]",
+      "0.",
+      &[
+        "                                                                                                                                                                                                                        1\nGeneral::munfl: ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- is too small to represent as a normalized machine number; precision may be lost.\n                10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      ],
+    );
+    check(
+      "N[1/10^320]",
+      "1.*^-320",
+      &[
+        "                                                                                                                                                                                1\nGeneral::munfl: --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- is too small to represent as a normalized machine number; precision may be lost.\n                100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      ],
+    );
+    check(
+      "N[-3/10^310]",
+      "-3.*^-310",
+      &[
+        "                                                                                                                                                                             3\nGeneral::munfl: -(-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------) is too small to represent as a normalized machine number; precision may be lost.\n                  10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      ],
+    );
+    check(
+      "ToString[2^-1074.]",
+      "          -324\n4.94066 10",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+      ],
+    );
+    check("ToString[{1.*^-310}]", "      -310\n{1. 10    }", &[]);
+    check(
+      "ImageValuePositions[CorrelationFunction[RiemannSiegelZ[x->1], LyapunovSolve[2^-1074., y]], MeanDegreeConnectivity[1/2, 2^100, {0.1,0.2,0.3}], {1,2}.{3,4}]",
+      "ImageValuePositions[CorrelationFunction[RiemannSiegelZ[x -> 1], LyapunovSolve[5.*^-324, y]], MeanDegreeConnectivity[1/2, 1267650600228229401496703205376, {0.1, 0.2, 0.3}], 11]",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+        "                                         -324\nLyapunovSolve::matsq: Argument 4.94066 10     at position 1 is not a nonempty square matrix.",
+        "MeanDegreeConnectivity::argt: MeanDegreeConnectivity called with 3 arguments; 1 or 2 arguments are expected.",
+        "                                                                                                                                           -324\nImageValuePositions::imginv: Expecting an image or graphics instead of CorrelationFunction[RiemannSiegelZ[x -> 1], LyapunovSolve[4.94066 10    , y]].",
+      ],
+    );
+    check(
+      "Variables[_, 2^-1074., ComplexInfinity, Rational[1,3]]",
+      "Variables[_, 5.*^-324, ComplexInfinity, 1/3]",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+        "                                                1                                              -324                   1\nVariables::nonopt: Options expected (instead of -) beyond position 1 in Variables[_, 4.94066 10    , ComplexInfinity, -]. An option must be a rule or a list of rules.\n                                                3                                                                     3",
+      ],
+    );
+    check(
+      "BooleanMinimize[BiorthogonalSplineWavelet[ByteArray[{1,2}], LowerLeftArrow[{{{1}}}, 10^-20]], DatePlus[2^-1074., 0., GraphCenter[x+y, a b]]]",
+      "BiorthogonalSplineWavelet[ByteArray[<2>], {{{1}}} ↙ 1/100000000000000000000]",
+      &[
+        "                 -1074.\nGeneral::munfl: 2       is too small to represent as a normalized machine number; precision may be lost.",
+        "GraphCenter::nonopt: Options expected (instead of a b) beyond position 1 in GraphCenter[x + y, a b]. An option must be a rule or a list of rules.",
+        "                                                                                                                -324\nDatePlus::nonopt: Options expected (instead of GraphCenter[x + y, a b]) beyond position 2 in DatePlus[4.94066 10    , 0., GraphCenter[x + y, a b]]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn lookup_evaluates_default_only_when_missing() {
+    check("n = 0; {Lookup[<|a -> 1|>, a, n++], n}", "{1, 0}", &[]);
+    check("n = 0; {Lookup[<|a -> 1|>, b, n++], n}", "{0, 1}", &[]);
+  }
+
+  #[test]
+  fn infinities_have_directed_infinity_parts() {
+    check(
+      "{Apply[List, -Infinity], Apply[List, Infinity], Apply[f, ComplexInfinity]}",
+      "{{-1}, {1}, f[]}",
+      &[],
+    );
+    check(
+      "{Length[-Infinity], Length[Infinity], Length[ComplexInfinity]}",
+      "{1, 1, 0}",
+      &[],
+    );
+    check(
+      "{Sort[-Infinity], Union[-Infinity]}",
+      "{-Infinity, -Infinity}",
+      &[],
+    );
+    check(
+      "Hold[DirectedInfinity[-1], DirectedInfinity[1], DirectedInfinity[]]",
+      "Hold[-Infinity, Infinity, ComplexInfinity]",
+      &[],
+    );
+  }
 }

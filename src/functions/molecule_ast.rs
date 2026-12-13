@@ -1010,8 +1010,10 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None => Ok(unevaluated("Molecule", args)),
       }
     }
-    // A call of something else names no molecule either.
-    [Expr::FunctionCall { .. }] => Ok(not_interpretable(args)),
+    // Nor does any other lone expression but an entity.
+    [spec] if !matches!(spec, Expr::FunctionCall { name, .. } if name == "Entity") => {
+      Ok(not_interpretable(args))
+    }
     _ => Ok(unevaluated("Molecule", args)),
   }
 }

@@ -824,7 +824,10 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // Play samples its held expression over the held range.
     | "Play"
     // ImplicitRegion checks its count before it evaluates its arguments.
-    | "ImplicitRegion" => A::HoldAll | A::Protected,
+    | "ImplicitRegion"
+    // Lookup reads its subject, then its key, and evaluates a default only
+    // when a key is missing.
+    | "Lookup" => A::HoldAll | A::Protected,
 
     // HoldAllComplete
     // Assert is the odd one out: wolframscript reports HoldAllComplete and

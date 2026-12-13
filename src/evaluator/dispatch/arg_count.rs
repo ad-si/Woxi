@@ -223,6 +223,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Share" => Some((0, 1)),
     "RepeatedTiming" => Some((1, 2)),
     "CenterArray" => Some((1, 4)),
+    "Alphabet" => Some((0, 2)),
     "CentralMoment" => Some((1, 2)),
     "CharacteristicFunction" => Some((2, 2)),
     "MomentGeneratingFunction" => Some((2, 2)),
@@ -602,6 +603,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FresnelG" => Some((1, 1)),
     "FrobeniusNumber" => Some((1, 1)),
     "FrobeniusSolve" => Some((2, 3)),
+    "EchoFunction" => Some((0, 2)),
+    "GraphPlot" => Some((1, 1)),
     "FromCharacterCode" => Some((1, 2)),
     "FromCoefficientRules" => Some((2, 2)),
     "FromDigits" => Some((1, 2)),
@@ -2434,6 +2437,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
   "UnixTime",
+  "Alphabet",
   "ConnectedComponents",
   "GlobalClusteringCoefficient",
   "LocalClusteringCoefficient",
@@ -2750,6 +2754,7 @@ fn allowed_arg_counts(name: &str) -> Option<&'static [usize]> {
 
 const SILENT_ARG_COUNT: &[&str] = &[
   "AASTriangle",
+  "SocketConnect",
   "Triangle",
   "MathieuGroupM11",
   "MathieuGroupM12",
@@ -2840,6 +2845,18 @@ pub fn check_arg_count(
     crate::emit_message(
       "ReadString::argt: ReadString called with 0 arguments; 1 or 2 arguments are expected.",
     );
+    return Some(Ok(unevaluated(name, args)));
+  }
+  // DateValue reads its date before counting.
+  if name == "DateValue"
+    && args.len() > 3
+    && crate::functions::datetime_ast::resolve_date_to_list(&args[0]).is_none()
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DateValue::arg: Argument ",
+      &args[0],
+      " cannot be interpreted as a date or time input",
+    ));
     return Some(Ok(unevaluated(name, args)));
   }
   // SignedRegionDistance looks at its region before counting.
@@ -4132,6 +4149,163 @@ pub fn check_argument_kind(
         Some(Ok(call()))
       };
     }
+    // The coefficients of a Frobenius equation are positive integers.
+    "FrobeniusSolve"
+      if args.len() >= 2
+        && !matches!(&args[0], Expr::List(items) if !items.is_empty()
+          && items.iter().all(|c| matches!(c, Expr::Integer(n) if *n > 0)
+            || matches!(c, Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Plus))) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FrobeniusSolve::coef: The first argument ",
+          &args[0],
+          " of FrobeniusSolve should be a nonempty list of positive integers.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Counts are taken of the elements of a list or an association.
+    "Counts"
+      if !args.is_empty()
+        && !matches!(&args[0], Expr::List(_) | Expr::Association(_)) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Counts::invrp: The argument ",
+          &args[0],
+          " is not a valid Association or a list.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    "Counts" if args.len() == 2 && !is_list(&args[1]) => {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Counts::invl: The argument ",
+          &args[1],
+          " is not a list.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Zeros belong to a transfer-function model.
+    "TransferFunctionZeros"
+      if args.len() == 1
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "TransferFunctionModel") =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "TransferFunctionZeros::invtf: ",
+          &args[0],
+          " is not a valid TransferFunctionModel object.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // A symbol or a number locates nothing on the Earth.
+    "GeoDirection"
+      if !args.is_empty()
+        && matches!(
+          &args[0],
+          Expr::Identifier(_) | Expr::Integer(_) | Expr::Real(_)
+        ) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "GeoDirection::invloc: ",
+          &args[0],
+          " is not a valid location specification.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Properties are set on objects, not on symbols or numbers.
+    "SetProperty"
+      if !args.is_empty()
+        && (matches!(&args[0], Expr::Identifier(_))
+          || crate::functions::predicate_ast::is_numeric_q(&args[0])) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SetProperty::pvobj: ",
+          &args[0],
+          " is not an object with properties.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // A number is no graph.
+    "GraphPlot"
+      if !args.is_empty()
+        && crate::functions::predicate_ast::is_numeric_q(&args[0]) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "GraphPlot::graph: A graph object is expected at position 1 in ",
+          &call(),
+          ".",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // The right-hand side of a Frobenius equation is an integer.
+    "FrobeniusSolve"
+      if args.len() >= 2
+        && !matches!(&args[1], Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FrobeniusSolve::brhs: The second argument ",
+          &args[1],
+          " of FrobeniusSolve should be an integer.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Kernel mixtures are estimated from data in a list.
+    "KernelMixtureDistribution" if !args.is_empty() && !is_list(&args[0]) => {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "KernelMixtureDistribution::invldgd: The input data ",
+          &unevaluated(name, &args[..1]),
+          " should be a vector, a matrix or a valid TemporalData object.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // A choice is made among the elements of a list.
+    "RandomChoice"
+      if !args.is_empty()
+        && (crate::functions::predicate_ast::is_numeric_q(&args[0])
+          || matches!(&args[0], Expr::Identifier(_))) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "RandomChoice::lrwl: The items for choice ",
+          &args[0],
+          " should be a nonempty list or a rule weights -> choices.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Categorical probabilities are an array of weights.
+    "CategoricalDistribution"
+      if args.len() == 2
+        && is_list(&args[0])
+        && (crate::functions::predicate_ast::is_numeric_q(&args[1])
+          || matches!(&args[1], Expr::Identifier(_) | Expr::String(_))) =>
+    {
+      return {
+        crate::emit_message(
+          "CategoricalDistribution::mlwrgcatweight: Invalid probability \
+           specification. Probabilities should be an array of non-negative \
+           numeric values.",
+        );
+        Some(Ok(call()))
+      };
+    }
     // A categorical domain is a list of its categories.
     "CategoricalDistribution" if args.len() == 1 && !is_list(&args[0]) => {
       return {
@@ -4147,15 +4321,16 @@ pub fn check_argument_kind(
     }
     // The dimensions of a centered array are positive integers.
     "CenterArray"
-      if args.len() == 1
-        && !matches!(&args[0], Expr::Integer(n) if *n > 0)
-        && !is_list(&args[0])
-        && !matches!(&args[0], Expr::Identifier(s) if s == "Inherited") =>
+      if (1..=3).contains(&args.len())
+        && let dims = &args[usize::from(args.len() > 1)]
+        && !matches!(dims, Expr::Integer(n) if *n > 0)
+        && !is_list(dims)
+        && !matches!(dims, Expr::Identifier(s) if s == "Inherited") =>
     {
       return {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "CenterArray::adimsp: The specified array dimension ",
-          &args[0],
+          dims,
           " should be a positive machine integer, Inherited or a list of such \
            elements.",
         ));
@@ -4367,7 +4542,7 @@ pub fn check_argument_kind(
       (!valid).then(|| a.clone())
     }
     // An alphabet is named by a string or an entity.
-    "Alphabet" if args.len() == 1 => {
+    "Alphabet" if args.len() == 1 || args.len() == 2 => {
       let a = &args[0];
       (!is_string(a)
         && !matches!(a, Expr::FunctionCall { name, .. } if name == "Entity"))

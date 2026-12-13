@@ -1434,6 +1434,28 @@ pub fn dispatch_complex_and_special(
     }
     // MakeBoxes[expr] / MakeBoxes[expr, form] — convert unevaluated expression to box form
     // MakeBoxes has HoldAllComplete so its argument is not evaluated first.
+    // Boxes are made for the forms in $BoxForms.
+    "MakeBoxes"
+      if args.len() == 2
+        && !matches!(&args[1], Expr::Identifier(f)
+          if f == "StandardForm" || f == "TraditionalForm")
+        && !crate::functions::string_ast::TEX_BOXES
+          .with(std::cell::Cell::get) =>
+    {
+      let call = unevaluated("MakeBoxes", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("MakeBoxes::boxfmt: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call),
+        crate::syntax::MessagePiece::Text(
+          " is not a box formatting type. A box formatting type is any \
+           member of $BoxForms."
+            .to_string(),
+        ),
+      ]));
+      return Some(Ok(call));
+    }
     "MakeBoxes" if args.len() == 1 || args.len() == 2 => {
       if matches!(args.get(1), Some(Expr::Identifier(f)) if f == "TraditionalForm")
       {

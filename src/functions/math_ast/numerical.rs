@@ -408,6 +408,22 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
         return Ok(Expr::Real(v));
       }
+      // A fraction outside the normal machine numbers is the subnormal
+      // machine number nearest it, or else an arbitrary-precision number.
+      if name == "Rational"
+        && args.len() == 2
+        && let Ok(Expr::BigFloat(ref digits, _)) = n_eval_arbitrary(expr, 30.0)
+        && let Ok(v) = digits.parse::<f64>()
+      {
+        // (Below them all it is 0.)
+        if v.is_finite() && v.abs() < f64::MIN_POSITIVE {
+          super::trigonometric::emit_machine_underflow(expr);
+          return Ok(Expr::Real(if v == 0.0 { 0.0 } else { v }));
+        }
+        if let Ok(r) = n_eval_arbitrary(expr, MACHINE_OVERFLOW_PRECISION) {
+          return Ok(r);
+        }
+      }
       if let Some(r) = n_exp_of_real(name == "Power", args.first(), args.get(1))
       {
         return r;
