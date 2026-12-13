@@ -7780,15 +7780,13 @@ side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
 (`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
 so only the layout and `L` differ.
 
-### `VectorPlot3D` draws line arrows under `VectorScale`
+### `VectorPlot3D` `VectorScale` arrow lengths (unverified)
 
-With `VectorScale -> s` Woxi switches to thin line arrows with flat heads,
-while Wolfram keeps its default solid arrows (a tube with a cone head) and
-only resizes them (seen in a Mathematica 14.1 rendering of
-`VectorPlot3D[…, VectorPoints -> 4, VectorScale -> 0.2]`). Several unit
-tests still pin the line-arrow look (`VectorStyle` thickness, `Show`
-merging), so moving `VectorScale` to the solid renderer needs its exact
-length rule checked against `wolframscript` first.
+Under `VectorScale -> s` Woxi keeps the solid arrows (a tube with a cone
+head) as Wolfram does and makes the longest `s` of the box side. That length
+rule is read off a Mathematica 14.1 rendering of
+`VectorPlot3D[…, VectorPoints -> 4, VectorScale -> 0.2]` (arrows about a
+fifth of the box side), not checked against `wolframscript`.
 
 ### `StreamPlot3D` picks different extra seeds past the coarse lattice
 
