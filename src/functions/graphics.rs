@@ -6955,6 +6955,13 @@ fn scripted_line_overshoot_em(has_super: bool, has_sub: bool) -> (f64, f64) {
   (above, below)
 }
 
+/// How far (in ems of the surrounding text) a lowered script
+/// (`baseline-shift="sub"`) in `markup` reaches below the line's own
+/// descenders; 0 without one.
+pub(crate) fn subscript_overshoot_em(markup: &str) -> f64 {
+  scripted_line_overshoot_em(false, markup.contains("baseline-shift=\"sub\"")).1
+}
+
 /// The height (in ems of the surrounding text) a line needs so that its
 /// raised and lowered scripts stay inside it: one em plus the overshoots
 /// of [`scripted_line_overshoot_em`].
@@ -17191,7 +17198,7 @@ fn tick_fraction_svg(
 fn parse_tick_spec(expr: &Expr) -> TickSpec {
   match expr {
     Expr::Identifier(s) if s == "None" || s == "False" => TickSpec::None,
-    Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+    Expr::Identifier(s) if s == "Automatic" || s == "All" || s == "True" => {
       TickSpec::Automatic
     }
     Expr::List(entries) => TickSpec::Explicit(
@@ -21730,6 +21737,20 @@ fn is_open_ended_range_pair(expr: &Expr) -> bool {
     && items.iter().any(|e| expr_to_f64(e).is_some())
 }
 
+/// A bare `PlotRange -> {min, max}` (or a half-open `{min, All}`) rather
+/// than a pair of per-axis specs: on a plot it limits only the vertical
+/// axis.
+fn is_bare_vertical_range_pair(expr: &Expr) -> bool {
+  let Expr::List(items) = expr else {
+    return false;
+  };
+  items.len() == 2
+    && (is_open_ended_range_pair(expr)
+      || (!is_axis_range_spec(&items[0])
+        && !is_axis_range_spec(&items[1])
+        && parse_range_spec(expr).is_some()))
+}
+
 fn parse_plot_range(
   expr: &Expr,
 ) -> (
@@ -22509,7 +22530,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ticks_x = TickSpec::None;
             ticks_y = TickSpec::None;
           }
-          Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+          Expr::Identifier(s)
+            if s == "Automatic" || s == "All" || s == "True" =>
+          {
             ticks_x = TickSpec::Automatic;
             ticks_y = TickSpec::Automatic;
           }
@@ -25284,6 +25307,17 @@ fn sqrt_radical(
 impl BoxLayout {
   /// Create a layout for a simple text atom.
   fn text(s: &str, font_size: f64) -> Self {
+    Self::text_atom(s, font_size, true)
+  }
+
+  /// Create a layout for the text of a quoted string box: literal text, so
+  /// a lone `"∑"` or `"∫"` stays at the size of the text around it rather
+  /// than being drawn as a display-size operator.
+  fn literal_text(s: &str, font_size: f64) -> Self {
+    Self::text_atom(s, font_size, false)
+  }
+
+  fn text_atom(s: &str, font_size: f64, display_operators: bool) -> Self {
     let ch = font_size * MONO_ADVANCE; // monospace char advance
     let ascent = font_size * 0.8; // approximate ascent
     let descent = font_size * 0.25; // approximate descent
@@ -25392,7 +25426,7 @@ impl BoxLayout {
     // centered on the math axis so they read as display-size operators with
     // limits stacked above/below (Sum, Product) or as scripts (Integrate),
     // matching conventional math typesetting.
-    if let Some(scale) = large_operator_scale(s) {
+    if let Some(scale) = large_operator_scale(s).filter(|_| display_operators) {
       let fs = font_size * scale;
       let glyph_ascent = fs * 0.72;
       let glyph_descent = fs * 0.28;
@@ -25766,6 +25800,20 @@ fn with_box_bold<R>(bold: bool, f: impl FnOnce() -> R) -> R {
 fn layout_string_boxes(boxes: &Expr, font_size: f64) -> BoxLayout {
   let upright = !SINGLE_LETTER_ITALICS.with(std::cell::Cell::get);
   with_box_upright_text(upright, || layout_box(boxes, font_size))
+}
+
+/// Lay out the base of a script box. A quoted string is literal text (see
+/// [`BoxLayout::literal_text`]), but a lone large-operator string carrying
+/// scripts — `Subscript["\[ContourIntegral]", g]` — is that operator with
+/// its limits, drawn at display size.
+fn layout_script_base(base: &Expr, font_size: f64) -> BoxLayout {
+  if let Expr::String(s) = base
+    && let Some(glyph) = s.strip_prefix('"').and_then(|r| r.strip_suffix('"'))
+    && large_operator_scale(glyph).is_some()
+  {
+    return BoxLayout::text(glyph, font_size);
+  }
+  layout_box(base, font_size)
 }
 
 /// Run `f` with [`BOX_UPRIGHT_TEXT`] set to `upright`, restoring it after.
@@ -26392,7 +26440,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // integer, `"13643"`) groups its digits like an `Integer` does.
         BoxLayout::text(&group_digits_str(unquoted), font_size)
       } else {
-        with_box_upright_text(true, || BoxLayout::text(unquoted, font_size))
+        with_box_upright_text(true, || {
+          BoxLayout::literal_text(unquoted, font_size)
+        })
       }
     }
     Expr::Identifier(s) => {
@@ -26697,7 +26747,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // SuperscriptBox: base with raised exponent
       "SuperscriptBox" if args.len() == 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let sup = layout_box_nested(&args[1], script_font_size(font_size));
         // Wolfram raises a superscript's baseline 0.39 em above a text
         // base's; a taller base (a fraction, a parenthesized sum) lifts it
@@ -26730,7 +26780,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // SubscriptBox: base with lowered subscript
       "SubscriptBox" if args.len() == 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let sub = layout_box_nested(&args[1], script_font_size(font_size));
         // A text base (ascent 0.8 em, height 1.05 em) drops its subscript
         // to 0.4 of its height, i.e. 0.38 em above the base's baseline. A
@@ -26759,7 +26809,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // SubsuperscriptBox: base with both
       "SubsuperscriptBox" if args.len() == 3 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let sub = layout_box_nested(&args[1], script_font_size(font_size));
         let sup = layout_box_nested(&args[2], script_font_size(font_size));
         // A large-operator base (∫) carries its limits like a display
@@ -26838,7 +26888,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
       // OverscriptBox / UnderscriptBox / UnderoverscriptBox — same as super/sub for now
       "OverscriptBox" if args.len() >= 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         // A bar accent (`_`, or a hyphen/minus typed as the overscript, the
         // antiquark b̄) is drawn as a rule spanning the base, not as a
         // raised dash glyph.
@@ -27000,7 +27050,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         inline_large_operator(glyph, &args[1], over, font_size)
       }
       "UnderscriptBox" if args.len() >= 2 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         // A horizontal brace (`︸`, `⎵`, `︶`) under the base stretches to
         // span it, carrying any label of its own below it.
         if let Some(brace) = stretchy_brace_script(&args[1], false, font_size) {
@@ -27021,7 +27071,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
       }
       "UnderoverscriptBox" if args.len() >= 3 => {
-        let base = layout_box(&args[0], font_size);
+        let base = layout_script_base(&args[0], font_size);
         let under = layout_box_nested(&args[1], font_size * 0.7);
         let over = layout_box_nested(&args[2], font_size * 0.7);
         let base_y = over.height;
@@ -27164,6 +27214,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // TagBox[boxes, tag, opts...] may carry trailing options such as
       // `Editable -> True` (e.g. from TraditionalForm), so accept 2+ args.
       "TagBox" if args.len() >= 2 => layout_box(&args[0], font_size),
+      // TooltipBox[boxes, label, opts...] — only the content is drawn in
+      // place; the label appears on hover.
+      "TooltipBox" if !args.is_empty() => layout_box(&args[0], font_size),
       // FormBox[boxes, TraditionalForm] — the form marker is display-only.
       "FormBox" if !args.is_empty() => layout_box(&args[0], font_size),
       // InterpretationBox[boxes, expr, opts...] — render the boxes; the
@@ -31866,6 +31919,10 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // TagBox[boxes, tag, opts...] → render boxes, ignore tag and options
       "TagBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
 
+      // TooltipBox[boxes, label, opts...] → render boxes; the label is only
+      // shown on hover
+      "TooltipBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+
       // FormBox[boxes, form] → render boxes, ignore the form marker
       "FormBox" if !args.is_empty() => boxes_to_svg(&args[0]),
 
@@ -33827,11 +33884,23 @@ fn label_part_stacks(part: &Expr) -> bool {
 /// radical, an over- or underscript) — `Column[{p == C/(2 r), "r = 1"}]`
 /// — typeset whole as a picture in the graphic's text face, the way
 /// Wolfram sets it in `TraditionalForm`, so the fraction stacks on its own
-/// line instead of being flattened to `C/(2 r)` in a line of text.
+/// line instead of being flattened to `C/(2 r)` in a line of text. A
+/// `Style[Column[…], 17]` title is the same column, typeset whole with its
+/// styling (the size and face carry into the picture).
 pub(crate) fn plot_label_formula_column_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
-  let Expr::FunctionCall { name, args } = expr else {
+  fn peel_style(expr: &Expr) -> &Expr {
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        peel_style(&args[0])
+      }
+      other => other,
+    }
+  }
+  let Expr::FunctionCall { name, args } = peel_style(expr) else {
     return None;
   };
   if name != "Column" {
@@ -35126,7 +35195,7 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
       // A `Cell[content, style, opts…]` inside boxes shows only its
       // content; the style name is not drawn.
       "TagBox" | "FormBox" | "StyleBox" | "InterpretationBox" | "FrameBox"
-      | "Cell" => args
+      | "TooltipBox" | "Cell" => args
         .first()
         .map_or_default(|a| box_expr_to_plain_in(a, spaced)),
       // A grid of boxes (a matrix in `TraditionalForm`) is drawn as lines:
@@ -35514,6 +35583,7 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         estimate_box_display_width(&args[0]) + 2.0
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
+      "TooltipBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {
@@ -38086,7 +38156,10 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       || matches!(e, Expr::FunctionCall { name, .. }
         if matches!(name.as_str(), "DirectedInfinity" | "Plus" | "Times" | "Power"))
 
-      || matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }))
+      || matches!(
+        e,
+        Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::Comparison { .. }
+      ))
       && !matches!(e, Expr::Identifier(s) if s == "Null")
   }
   // A lone argument that is no graphic is named by its head; one inside a
@@ -38795,6 +38868,26 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   let show_sets_plot_range = own_plot_range.is_some();
+  // A bare `{min, max}` given to `Show` itself limits the vertical axis of
+  // the combined graphic only: horizontally it spans everything shown, not
+  // just the domain of the first plot (that domain is kept only when the
+  // pair is the first plot's own `PlotRange`).
+  let own_plot_range = own_plot_range.map(|range| match &range {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if !plot_sources.is_empty()
+      && is_bare_vertical_range_pair(replacement) =>
+    {
+      Expr::Rule {
+        pattern: pattern.clone(),
+        replacement: Box::new(Expr::List(
+          vec![id_expr("All"), replacement.as_ref().clone()].into(),
+        )),
+      }
+    }
+    _ => range,
+  });
   if let Some(range) = own_plot_range {
     merged_options.retain(|existing| {
       !matches!(option_name_value(existing), Some(("PlotRange", _)))
@@ -39471,12 +39564,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           replacement,
         } = opt
           && option_name(pattern) == Some("PlotRange")
-          && let Expr::List(items) = replacement.as_ref()
-          && items.len() == 2
-          && (is_open_ended_range_pair(replacement)
-            || (!is_axis_range_spec(&items[0])
-              && !is_axis_range_spec(&items[1])
-              && parse_range_spec(replacement).is_some()))
+          && is_bare_vertical_range_pair(replacement)
         {
           // The horizontal extent is the first plot's own domain (what
           // Wolfram reports as `Full`), so a later layer reaching far
@@ -47580,11 +47668,6 @@ impl SpacingSpec {
       other => other,
     }
   }
-
-  /// Whether cells this far apart cover each other.
-  fn overlaps(self) -> bool {
-    matches!(self, Self::Scaled(frac) if frac < 0.0)
-  }
 }
 
 /// The most a negative spacing may pull one cell over the next, as a
@@ -48122,11 +48205,31 @@ fn compute_grid_layout(
     .unwrap_or(1);
 
   // Cells that overlap are set at one even pitch, every column as wide as
-  // the widest cell: a narrow picture between two wide ones must not pull
-  // them onto each other.
+  // the widest cell, when a narrow picture between two others is narrower
+  // than the overlap: it must not let them be pulled onto each other.
+  // Otherwise each keeps its own width (a tall narrow picture beside a
+  // plot, a little over it), as without an overlap.
   // A per-position spec sets each gap after the cell before it, whatever
   // its neighbors' widths.
-  let even_columns = opts.h_spacing.overlaps() && opts.h_gaps.is_empty();
+  let even_columns = opts.h_gaps.is_empty()
+    && match opts.h_spacing {
+      SpacingSpec::Scaled(f) if f < 0.0 => {
+        let widths: Vec<f64> = parsed_rows
+          .iter()
+          .flatten()
+          .map(|(_, _, w, _)| *w)
+          .collect();
+        let avg_w = widths.iter().sum::<f64>() / widths.len().max(1) as f64;
+        let overlap = -f.max(MAX_CELL_OVERLAP) * avg_w;
+        parsed_rows.iter().any(|row| {
+          row.len() > 2
+            && row[1..row.len() - 1]
+              .iter()
+              .any(|(_, _, w, _)| *w <= overlap)
+        })
+      }
+      _ => false,
+    };
   let max_nat_row_w = if even_columns {
     let widest = parsed_rows
       .iter()
@@ -48966,6 +49069,20 @@ fn with_cell_image_size_shaped(
     let scaled = args.iter().find_map(|a| match a {
       Expr::Rule { replacement, .. } if is_size_rule(a) => {
         match replacement.as_ref() {
+          // A 3D picture with an automatic `AspectRatio` draws its
+          // projected content inside the fixed `{w, h}` box; a layout cell
+          // takes the shape of that content, not of the box (a tall
+          // pendulum shown `ImageSize -> {50, 50}` beside a plot gets a
+          // narrow cell), so only the cell width is passed on.
+          Expr::List(dims)
+            if dims.len() == 2
+              && !has_aspect_ratio_option(args)
+              && is_3d_layout_cell(inner) =>
+          {
+            number(&dims[0])
+              .filter(|w| *w > 0.0)
+              .map(|_| Expr::Integer(size))
+          }
           Expr::List(dims) if dims.len() == 2 => {
             let (w, h) = (number(&dims[0])?, number(&dims[1])?);
             (w > 0.0 && h > 0.0).then(|| {
@@ -48997,6 +49114,36 @@ fn with_cell_image_size_shaped(
     }
   }
   with_default_image_size_shaped(expr, size, golden_cells)
+}
+
+/// Whether the options of a graphics call set an `AspectRatio`.
+fn has_aspect_ratio_option(args: &[Expr]) -> bool {
+  args.iter().any(|a| {
+    matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "AspectRatio"))
+  })
+}
+
+/// Whether a layout cell draws a 3D picture: `Graphics3D[…]`, a `…3D`
+/// plot, a rendered 3D picture (possibly held in a variable), or a `Show`
+/// whose first picture is one of those.
+fn is_3d_layout_cell(expr: &Expr) -> bool {
+  match expr {
+    Expr::Graphics { is_3d, .. } => *is_3d,
+    Expr::FunctionCall { name, args } if name == "Show" => match args.first() {
+      Some(Expr::List(items)) => items.first().is_some_and(is_3d_layout_cell),
+      Some(first) => is_3d_layout_cell(first),
+      None => false,
+    },
+    Expr::FunctionCall { name, .. } => {
+      is_graphics_producing_head(name) && name.ends_with("3D")
+    }
+    Expr::Identifier(_) => match evaluate_expr_to_expr(expr) {
+      Ok(Expr::Identifier(_)) | Err(_) => false,
+      Ok(value) => is_3d_layout_cell(&value),
+    },
+    _ => false,
+  }
 }
 
 /// An `Image` cell of a layout shown as large as fits a cell `w` wide (and
@@ -52958,6 +53105,19 @@ fn form_box_svg(expr: &Expr) -> Option<String> {
     crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
       expr,
     );
+  let boxes = crate::strip_number_precision_markers(&boxes);
+  let layout = layout_box(&boxes, 14.0);
+  if layout.width <= 0.0 || layout.height <= 0.0 {
+    return None;
+  }
+  Some(layout_to_svg_on_text_axis(&layout, 14.0))
+}
+
+/// Typeset `expr` in StandardForm, as the FrontEnd shows a value, to an SVG
+/// sitting on the text axis like `form_box_svg`'s.
+fn standard_form_box_svg(expr: &Expr) -> Option<String> {
+  let boxes =
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr);
   let boxes = crate::strip_number_precision_markers(&boxes);
   let layout = layout_box(&boxes, 14.0);
   if layout.width <= 0.0 || layout.height <= 0.0 {
@@ -60179,8 +60339,7 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } = spec
       && is_initialization_option(pattern, replacement)
     {
-      let _ = evaluate_expr_to_expr(replacement);
-      record_initialization_run(replacement);
+      run_manipulate_initialization(replacement, &args[1..]);
       true
     } else {
       false
@@ -60233,8 +60392,7 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if !already_initialized
           && is_initialization_option(pattern, replacement)
         {
-          let _ = evaluate_expr_to_expr(replacement);
-          record_initialization_run(replacement);
+          run_manipulate_initialization(replacement, &args[1..]);
         }
         out_args.push(spec.clone());
       }
@@ -60340,6 +60498,39 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(call("Manipulate", out_args))
+}
+
+/// Run a Manipulate's `Initialization` code `init` with the control
+/// variables it reads bound to their starting values, as a `DynamicModule`
+/// sets its variables before its Initialization runs: code sizing an array
+/// by a hidden `{{rows, 3}, ControlType -> None}` control sees `3`, not the
+/// bare symbol `rows` (which would make e.g. `RandomInteger[…, {rows, 4}]`
+/// report `RandomInteger::array`). A control name the code uses as a
+/// pattern variable (`f[t_] := …`) is a different, local symbol there and is
+/// left unbound.
+fn run_manipulate_initialization(init: &Expr, specs: &[Expr]) {
+  let pattern_names = crate::evaluator::scoping::pattern_variable_names(init);
+  let code = crate::syntax::expr_to_source_form(init);
+  let bindings: Vec<(String, String)> =
+    manipulate_initial_value_bindings(specs)
+      .into_iter()
+      .filter(|(name, _)| {
+        !pattern_names.contains(name)
+          && code_mentions_any_symbol(
+            &code,
+            std::slice::from_ref(name),
+            &pattern_names,
+          )
+      })
+      .collect();
+  if bindings.is_empty() {
+    let _ = evaluate_expr_to_expr(init);
+  } else {
+    crate::with_scoped_globals(&bindings, || {
+      let _ = evaluate_expr_to_expr(init);
+    });
+  }
+  record_initialization_run(init);
 }
 
 /// The variable name a Manipulate spec list declares — `{u, ...}` or
@@ -78095,7 +78286,9 @@ fn button_label_svg(label: &Expr) -> Option<String> {
 fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
   // An arithmetic label (`-1 -> -Pi/4`) is typeset the way the FrontEnd
   // shows a computed value — a stacked fraction with real `π` — instead of
-  // its flat InputForm (`-1/4*Pi`).
+  // its flat InputForm (`-1/4*Pi`). That is StandardForm, which keeps the
+  // canonical order of the evaluated label (`0.05 (1 + n) x^n`), not the
+  // descending one of TraditionalForm (`0.05 (n + 1) x^n`).
   if is_arithmetic_label(label) {
     let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
     // A label that collapses to a plain number or symbol stays text.
@@ -78107,7 +78300,7 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       | Expr::Identifier(_)
       | Expr::Graphics { .. }
       | Expr::Image { .. } => None,
-      _ => form_box_svg(&evaluated),
+      _ => standard_form_box_svg(&evaluated),
     };
   }
   match label {
@@ -86918,6 +87111,40 @@ mod manipulate_traditional_form_choice_svg_tests {
     }
     assert!(value_label_svgs[2].is_none(), "{value_label_svgs:?}");
     assert_eq!(value_labels[2], "k + two words");
+  }
+
+  /// An arithmetic choice label is shown as the FrontEnd shows the value it
+  /// evaluates to: in StandardForm, so in canonical order (`(1 + m)`, not
+  /// TraditionalForm's `(m + 1)`), with a symbolic negative exponent kept
+  /// as a superscript (`7^-m k y^m`, not a fraction over `7^m`).
+  #[test]
+  fn arithmetic_choice_labels_typeset_in_standard_form() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[s, {{s, 1, \"term\"}, \
+       {1 -> (m + 1)*y^m, 2 -> \"k\"*(y/7)^m}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    let texts = |svg: &str| -> Vec<String> {
+      svg
+        .split("</text>")
+        .filter_map(|t| t.rsplit_once('>').map(|(_, x)| x.trim().to_string()))
+        .filter(|t| !t.is_empty())
+        .collect()
+    };
+    let svg = value_label_svgs[0]
+      .as_deref()
+      .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
+    assert_eq!(texts(svg), ["(", "1", "+", "m", ")", "y", "m"], "{svg}");
+    let svg = value_label_svgs[1]
+      .as_deref()
+      .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
+    assert_eq!(texts(svg), ["7", "-", "m", "k", "y", "m"], "{svg}");
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset
