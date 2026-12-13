@@ -7032,7 +7032,10 @@ draw the same surfaces, but the primitive tree differs from wolframscript's:
   is sampled on a uniform grid of `(n - 1) 2^r` cells per direction (at
   most the automatic grid); wolframscript refines only where the surface
   bends (the figure-eight Klein bottle at `n = 20, r = 1`: 2286 triangles
-  against Woxi's 2888). Where a surface folds over at its silhouette
+  against Woxi's 2888). With `PlotPoints -> n` alone (default
+  `MaxRecursion`), Woxi halves the whole grid up to twice when a cell's
+  center strays from its corners' average by more than a thousandth of the
+  surface's extent, instead of refining only the cells that bend. Where a surface folds over at its silhouette
   (that Klein bottle's outer rim), the facets straddling the fold show as
   small teeth between the lit outside and the darker inside, which
   wolframscript's finer facets there keep too small to see.
