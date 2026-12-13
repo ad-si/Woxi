@@ -1885,6 +1885,10 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
 /// (and the Playground's pace).
 pub const ANIM_INTERVAL_MS: u64 = 60;
 
+/// Cache key of a slider value readout: the value's bits, whether it
+/// binds as a machine real, and the slider's unit.
+type ValueIconKey = (u64, bool, SliderUnit);
+
 /// Full state for a Manipulate cell: the held body plus its rendered
 /// output.
 #[derive(Debug, Clone)]
@@ -2134,8 +2138,7 @@ pub struct ManipulateState {
   /// keyed by the value's bits, whether it binds as a machine real, and the
   /// slider's unit.
   /// Filled lazily from `view`, hence the interior mutability.
-  value_icons:
-    std::cell::RefCell<Vec<((u64, bool, SliderUnit), Option<LabelIcon>)>>,
+  value_icons: std::cell::RefCell<Vec<(ValueIconKey, Option<LabelIcon>)>>,
   /// `(control name, reset code)` for a `LocatorPane` variable promoted from
   /// a body-local `var = expr;` assignment (see
   /// `woxi::functions::graphics::ManipulateSpec::dynamic_locator_defaults`).
@@ -4848,7 +4851,7 @@ impl ManipulateState {
         let explicitly_tracked = self
           .tracked_symbols
           .as_ref()
-          .is_some_and(|t| t.iter().any(|n| *n == name));
+          .is_some_and(|t| t.contains(&name));
         // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
         // `Manipulate` variable it reads outside its inner `Dynamic`s,
         // hidden `ControlType -> None` state included: a body stepping
@@ -4888,7 +4891,7 @@ impl ManipulateState {
       let tracked = self
         .tracked_symbols
         .as_ref()
-        .is_none_or(|t| t.iter().any(|n| *n == name));
+        .is_none_or(|t| t.contains(&name));
       for ctrl in &mut self.controls {
         if ctrl.name() == name {
           let before = ctrl.current_code();
@@ -9843,12 +9846,8 @@ mod tests {
       } => {
         assert!(value_label_svgs[0].is_none(), "{value_labels:?}");
         assert!(value_label_svgs[1].is_none(), "{value_labels:?}");
-        for i in 2..6 {
-          assert!(
-            value_label_svgs[i].is_some(),
-            "choice {} stacks: {value_labels:?}",
-            i + 1
-          );
+        for (i, svg) in value_label_svgs.iter().enumerate().take(6).skip(2) {
+          assert!(svg.is_some(), "choice {} stacks: {value_labels:?}", i + 1);
         }
       }
       other => panic!("expected a discrete control, got {other:?}"),

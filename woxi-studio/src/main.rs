@@ -13242,7 +13242,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     };
     let svg = state.current_svg().expect("the result is drawn");
     assert!(!svg.contains(">2/3<") && !svg.contains(">2/4<"), "{svg}");
-    assert_eq!(bars(&svg), 2, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 2, "one fraction bar per label: {svg}");
     assert!(
       svg.contains(">3</text>") && svg.contains(">4</text>"),
       "{svg}"
@@ -13250,7 +13250,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(state.slide_continuous(0, 4.0));
     state.reevaluate();
     let svg = state.current_svg().expect("the result is redrawn");
-    assert_eq!(bars(&svg), 4, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 4, "one fraction bar per label: {svg}");
     assert!(svg.contains(">6</text>"), "{svg}");
   }
 
@@ -25778,8 +25778,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
     .expect("the body must render")
     .graphics
     .expect("the body must produce a graphic");
-    // One point per k in 0..NumTrials.
-    assert_eq!(svg.matches("<circle").count(), 11, "{svg}");
+    // One point per k in 0..NumTrials. The dots of the tiny values sit on
+    // the bottom edge of `PlotRange -> {0, 1}` and are clipped there,
+    // which draws them as polygons rather than circles.
+    let clipped = svg
+      .split("<polygon ")
+      .skip(1)
+      .filter(|p| p.contains("fill=\"#0000FF\""))
+      .count();
+    assert_eq!(svg.matches("<circle").count() + clipped, 11, "{svg}");
     // The title and both axis labels are drawn; the y label keeps the
     // subscript its inline box spells out.
     assert!(
