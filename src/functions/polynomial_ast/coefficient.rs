@@ -1356,9 +1356,11 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // Expand the polynomial
+  // Expand the polynomial. Its parts were evaluated with the argument, so
+  // evaluating them again must not repeat their messages.
   let expanded = super::expand::expand_and_combine(&args[0]);
-  let expanded = crate::evaluator::evaluate_expr_to_expr(&expanded)?;
+  let expanded =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&expanded))?;
 
   // Collect additive terms
   let terms = collect_additive_terms(&expanded);
@@ -1366,7 +1368,8 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // For each term, compute the exponent vector
   let mut term_info: Vec<(Vec<i128>, Expr)> = Vec::new();
   for term in &terms {
-    let evaled = crate::evaluator::evaluate_expr_to_expr(term)?;
+    let evaled =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(term))?;
     let mut exponents = Vec::new();
     for var in &vars {
       exponents.push(term_power_of_var(&evaled, var));
@@ -1426,16 +1429,89 @@ fn term_power_of_var(term: &Expr, var: &str) -> i128 {
 /// CoefficientRules[poly, var] or CoefficientRules[poly, {x, y, ...}]
 /// Returns a list of rules mapping exponent vectors to coefficients,
 /// sorted in descending lexicographic order of the exponent vectors.
+/// `General::ivar` for `var`, leaving `name[args]` unevaluated.
+fn invalid_variable(name: &str, var: &Expr, args: &[Expr]) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "General::ivar: ",
+    var,
+    " is not a valid variable.",
+  ));
+  unevaluated(name, args)
+}
+
+/// The first string standing where a polynomial has its variables: a term,
+/// a factor or the base of a power.
+fn polynomial_string_atom(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::String(_) => Some(e),
+    Expr::List(items) => items.iter().find_map(polynomial_string_atom),
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().find_map(polynomial_string_atom)
+    }
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      polynomial_string_atom(&args[0])
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      polynomial_string_atom(left).or_else(|| polynomial_string_atom(right))
+    }
+    _ => None,
+  }
+}
+
 pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // One-argument form: CoefficientRules[poly] auto-detects the variables via
   // Variables[poly] (whose ordering already matches Wolfram) and delegates to
   // the two-argument form.
-  if args.len() == 1 {
+  // A string second argument names a monomial order, not a variable.
+  if args.len() == 2 && matches!(&args[1], Expr::String(_)) {
     let vars = crate::evaluator::evaluate_expr_to_expr(&call1(
       "Variables",
       args[0].clone(),
     ))?;
-    return coefficient_rules_ast(&[args[0].clone(), vars]);
+    let order =
+      coefficient_rules_ast(&[args[0].clone(), vars, args[1].clone()])?;
+    return Ok(match order {
+      Expr::FunctionCall { ref name, .. } if name == "CoefficientRules" => {
+        unevaluated("CoefficientRules", args)
+      }
+      other => other,
+    });
+  }
+  // A string where a variable would be found is no valid variable.
+  if args.len() == 1 {
+    if let Some(bad) = polynomial_string_atom(&args[0]) {
+      return Ok(invalid_variable("CoefficientRules", bad, args));
+    }
+    let vars = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Variables",
+      args[0].clone(),
+    ))?;
+    let mut each = args.to_vec();
+    each.push(vars);
+    return coefficient_rules_ast(&each);
+  }
+  // No variables named means the variables of the polynomial.
+  if matches!(&args[1], Expr::List(items) if items.is_empty()) {
+    let vars = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Variables",
+      args[0].clone(),
+    ))?;
+    if matches!(&vars, Expr::List(items) if !items.is_empty()) {
+      let mut each = args.to_vec();
+      each[1] = vars;
+      return coefficient_rules_ast(&each);
+    }
+  }
+  // Numbers and strings are no variables.
+  let named: Vec<&Expr> = match &args[1] {
+    Expr::List(items) => items.iter().collect(),
+    v => vec![v],
+  };
+  if let Some(bad) = named.iter().find(|v| {
+    matches!(v, Expr::String(_))
+      || crate::functions::predicate_ast::is_numeric_q(v)
+  }) {
+    return Ok(invalid_variable("CoefficientRules", bad, args));
   }
   if args.len() != 2 && args.len() != 3 {
     return Err(InterpreterError::EvaluationError(

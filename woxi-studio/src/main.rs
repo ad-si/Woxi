@@ -11361,6 +11361,42 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
   }
 
   #[test]
+  fn instantiate_stored_manipulate_reads_stored_solution_derivatives() {
+    // A simulation that solved its ODE before the notebook was saved keeps
+    // the solution in the widget's stored state; the derivative's
+    // interpolant is marked `{1}` in its header and must not read as the
+    // function itself.
+    let ifn = |d: &str| {
+      format!(
+        "InterpolatingFunction[{{{{0., 1.}}}}, {{5, 7, 1, {{3}}, {{4}}, {d}, \
+         0, 0, 0, Automatic, {{}}, {{}}, False}}, {{{{0., 0.5, 1.}}}}, \
+         {{Developer`PackedArrayForm, {{0, 2, 4, 6}}, \
+         {{1., 0., 1.25, 1., 2., 2.}}}}, {{Automatic}}][$CellContext`t]"
+      )
+    };
+    let sol = format!(
+      "{{$CellContext`y[$CellContext`t] -> {}, \
+       Derivative[1][$CellContext`y][$CellContext`t] -> {}}}",
+      ifn("0"),
+      ifn("{1}")
+    );
+    let code = "Manipulate[{y[t], y'[t]} /. sol /. t -> 0.25 + a, \
+      {{sol, {}}, None}, {a, 0, 0.5}]";
+    let stored = format!(
+      "DynamicModuleBox[{{$CellContext`a$$ = 0, $CellContext`sol$$ = {sol}}}, \
+       DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+       \"Variables\" :> {{$CellContext`a$$ = 0, $CellContext`sol$$ = {sol}}}, \
+       \"Body\" :> $CellContext`a$$, \
+       \"Specifications\" :> {{{{{{$CellContext`sol$$, {{}}}}, None}}, \
+       {{$CellContext`a$$, 0, 0.5}}}}, \
+       \"Options\" :> {{}}], DynamicModuleValues:>{{}}]]"
+    );
+    let state = instantiate_stored_manipulate(code, &stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.check_render().unwrap().result, "{1.0625, 0.5}");
+  }
+
+  #[test]
   fn instantiate_stored_manipulate_repairs_unresolved_slider_bound() {
     let code = "Manipulate[k, {{k, 1}, 1, Length[scratchList], 50}]";
     let stored = "DynamicModuleBox[{$CellContext`k$$ = 1}, \

@@ -1251,7 +1251,11 @@ pub fn dispatch_image_functions(
     "ColorCombine" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::image_ast::color_combine_ast(args));
     }
-    "ColorSeparate" if args.len() == 1 => {
+    // A non-image first argument reports `imginv` whatever the second.
+    "ColorSeparate"
+      if args.len() == 1
+        || (args.len() == 2 && !matches!(&args[0], Expr::Image { .. })) =>
+    {
       return Some(crate::functions::image_ast::color_separate_ast(args));
     }
     // ColorSeparate[image, space]: the channels of the image in that space.
