@@ -22783,6 +22783,34 @@ mod plot3d {
       );
     }
 
+    // Inline `UnderoverscriptBox` notation in text stacks the underscript
+    // below and the overscript above the base, centered on it, rather than
+    // setting them as a subscript and a superscript beside it; the label
+    // is as wide as the widest of the three, not their sum, and leaves room
+    // for the scripts above and below its line.
+    #[test]
+    fn text_underoverscript_box_stacks_its_scripts() {
+      let stacked = export_svg(
+        r#"Text[Row[{"A + e \!\(\*UnderoverscriptBox[\(\[LongLeftRightArrow]\), SubscriptBox[\(k\), \(b\)], SubscriptBox[\(k\), \(f\)]]\) B"}]]"#,
+      );
+      assert!(stacked.contains("data-stack=\"over\""), "{stacked}");
+      assert!(stacked.contains("data-stack=\"under\""), "{stacked}");
+      assert!(!stacked.contains("baseline-shift=\"super\""), "{stacked}");
+      let plain = export_svg(r#"Text[Row[{"A + e \[LongLeftRightArrow] B"}]]"#);
+      let size = |svg: &str| -> (f64, f64) {
+        let attr = |name: &str| -> f64 {
+          let at = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+          svg[at..at + svg[at..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("width"), attr("height"))
+      };
+      let (sw, sh) = size(&stacked);
+      let (pw, ph) = size(&plain);
+      // The scripts (`k_b`, `k_f`) are no wider than the arrow they sit on.
+      assert!((sw - pw).abs() <= 2.0, "{sw} vs {pw}: {stacked}");
+      assert!(sh > ph, "{sh} vs {ph}: {stacked}");
+    }
+
     // The pre-version-6 flat `FrameTicks -> {b, l, t, r}` list is not a
     // valid setting any more: Wolfram ignores it and draws the automatic
     // frame ticks, labeled on the bottom and left edges and marked on the
