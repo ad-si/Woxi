@@ -8585,11 +8585,16 @@ woxi eval 'ImageData[ImageDeconvolve[Image[{{0.1, 0.2, 0.3, 0.4, 0.5}}], {{1}}, 
 # {{0.0990099, 0.19802, 0.29703, 0.39604, 0.49505}}
 ```
 
-The default `"DampedLS"` is an iterative method whose output
-(`{{0.207692, 0.3, 0.392308, 0.430769, 0.369231}}` for the row above) cannot
-be derived from these samples, and `"RichardsonLucy"`, `"TSVD"`, `"Hybrid"`,
-`"SteepestDescent"` and `"TotalVariation"` are unimplemented (the call stays
-unevaluated). **Not reproducible** without WL's implementation.
+The iterative methods `"RichardsonLucy"`, `"SteepestDescent"` and
+`"Hybrid"` reproduce the shifted identity-kernel result above, but in
+general they are Woxi's own iterations on the spectral blur operator
+(exact-step steepest descent, Richardson–Lucy with Biggs–Andrews
+extrapolation for `"Preconditioned" -> True`, Golub–Kahan bidiagonalization
+with a GCV-regularized projected problem, and lagged-diffusivity total
+variation with `"Regularization" -> Automatic` taken as 0.002), not
+transcriptions of WL's, so after a few iterations their values differ from
+wolframscript's. The default `MaxIterations -> Automatic` runs 10
+iterations. **Not reproducible** without WL's implementation.
 
 ### TotalVariationFilter runs its own descent
 
