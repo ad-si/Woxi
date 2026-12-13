@@ -789,6 +789,23 @@ fn map_at_rebuilt(
     ]));
   };
 
+  // An integer beyond machine size is no part specification (within a
+  // path it is a part that does not exist).
+  let oversized = match pos_spec {
+    Expr::Integer(n) => i64::try_from(*n).is_err(),
+    Expr::BigInteger(_) => true,
+    _ => false,
+  };
+  if oversized {
+    let big = pos_spec;
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::pkspec1: The expression "),
+      big,
+      " cannot be used as a part specification.",
+    ));
+    return Ok(unevaluated());
+  }
+
   // Association: integer-position MapAt transforms the value at that position.
   if let Expr::Association(pairs) = list
     && let Some(n) = expr_to_i128(pos_spec)

@@ -7486,6 +7486,13 @@ fn ndsolve_system(
       })
       .collect(),
   );
+  // The mass matrix, when constant, factored once and shared by the
+  // integration and by the derivatives recovered at every grid point.
+  let mut cached_mass_matrix = constant_mass_matrix(
+    &residual_exprs,
+    residuals.len(),
+    &var_names[1 + n_state..],
+  );
   let mut points: Vec<(f64, Vec<f64>)> = match kind {
     ProblemKind::Initial { .. } => {
       // Initial state.
@@ -7508,11 +7515,6 @@ fn ndsolve_system(
         // run's stage evaluations is a large constant-factor speedup with
         // no change to the result: the linear solve at each stage is
         // unaffected, only where its matrix comes from.
-        let mut cached_mass_matrix = constant_mass_matrix(
-          &residual_exprs,
-          residuals.len(),
-          &var_names[1 + n_state..],
-        );
         if let Some(m) = cached_mass_matrix.as_mut()
           && delay_found.borrow().is_empty()
         {
@@ -7643,14 +7645,9 @@ fn ndsolve_system(
           start_guess.push(guess);
         }
       }
-      let constant_mass = constant_mass_matrix(
-        &residual_exprs,
-        residuals.len(),
-        &var_names[1 + n_state..],
-      );
       let Some(points) = solve_bvp_shooting(
         &residuals,
-        constant_mass.as_ref(),
+        cached_mass_matrix.as_ref(),
         &funcs,
         &state_offset,
         n_state,
@@ -7730,7 +7727,7 @@ fn ndsolve_system(
               funcs.len(),
               x,
               &s[..n_state],
-              None,
+              cached_mass_matrix.as_ref(),
             )
           })
           .collect()
@@ -10678,6 +10675,12 @@ fn constant_mass_matrix(
 pub(crate) struct MassLu {
   lu: Vec<Vec<f64>>,
   pivots: Vec<usize>,
+  /// Per row, the first column of its multipliers (below the diagonal)
+  /// and one past the last nonzero column of its `U` part: the solves
+  /// skip the zeros outside, so a banded or diagonal matrix (a
+  /// discretized PDE, a scaled identity) is solved in linear time.
+  lower_start: Vec<usize>,
+  upper_end: Vec<usize>,
   /// The factor each row was divided by before elimination.
   scales: Vec<f64>,
   /// The residuals and the names of their variables, from which the
@@ -10716,17 +10719,37 @@ impl MassLu {
       }
       m.swap(col, pivot_row);
       pivots.push(pivot_row);
-      for row in col + 1..n {
-        let factor = m[row][col] / m[col][col];
-        for k in col + 1..n {
-          m[row][k] -= factor * m[col][k];
+      // Only the pivot row's nonzero columns change the rows below, and
+      // only rows with a nonzero in this column are changed at all.
+      let end = nonzero_end(&m[col], col + 1);
+      let (top, rest) = m.split_at_mut(col + 1);
+      let pivot = &top[col];
+      for row in rest.iter_mut() {
+        if row[col] == 0.0 {
+          continue;
         }
-        m[row][col] = factor;
+        let factor = row[col] / pivot[col];
+        for k in col + 1..end {
+          row[k] -= factor * pivot[k];
+        }
+        row[col] = factor;
       }
     }
+    let lower_start = m
+      .iter()
+      .enumerate()
+      .map(|(i, row)| row[..i].iter().position(|v| *v != 0.0).unwrap_or(i))
+      .collect();
+    let upper_end = m
+      .iter()
+      .enumerate()
+      .map(|(i, row)| nonzero_end(row, i + 1))
+      .collect();
     Some(Self {
       lu: m,
       pivots,
+      lower_start,
+      upper_end,
       scales,
       jacobian_source: None,
       state_jacobian: std::cell::OnceCell::new(),
@@ -10810,21 +10833,32 @@ impl MassLu {
     for (col, &pivot) in self.pivots.iter().enumerate() {
       rhs.swap(col, pivot);
     }
-    for col in 0..n {
-      for row in col + 1..n {
+    // Row by row, each row's terms subtracted in column order — the same
+    // operations, in the same order, as eliminating column by column.
+    for row in 0..n {
+      for col in self.lower_start[row]..row {
         rhs[row] -= m[row][col] * rhs[col];
       }
     }
     let mut sol = vec![0.0; n];
     for row in (0..n).rev() {
       let mut acc = rhs[row];
-      for k in row + 1..n {
+      for k in row + 1..self.upper_end[row] {
         acc -= m[row][k] * sol[k];
       }
       sol[row] = acc / m[row][row];
     }
     sol
   }
+}
+
+/// One past the last nonzero entry of `row` from `from` on (`from` when
+/// there is none).
+fn nonzero_end(row: &[f64], from: usize) -> usize {
+  row[from.min(row.len())..]
+    .iter()
+    .rposition(|v| *v != 0.0)
+    .map_or(from, |p| from + p + 1)
 }
 
 /// The coefficient of each highest-derivative placeholder (`names`, at
@@ -16827,6 +16861,20 @@ pub fn interpolation_ast(
   }
 
   // Sort by x value, keeping each exact coordinate pair with its point.
+  // Data with any machine number is coerced to machine reals throughout,
+  // as wolframscript packs it: `Interpolation[{{0., 1}, {1., 2.}}]` stores
+  // `1.`, so an exact value among long machine data (the `{0., s0}` start
+  // of a `FoldList` path) neither stays exact nor makes every evaluation
+  // rescan the table for exact complex values.
+  if data_list
+    .iter()
+    .any(crate::functions::math_ast::contains_inexact_real)
+  {
+    for ((x, y), (xf, yf)) in exact_coords.iter_mut().zip(&points) {
+      *x = Expr::Real(*xf);
+      *y = Expr::Real(*yf);
+    }
+  }
   let mut order_index: Vec<usize> = (0..points.len()).collect();
   order_index.sort_by(|a, b| points[*a].0.partial_cmp(&points[*b].0).unwrap());
   points = order_index.iter().map(|i| points[*i]).collect();
@@ -19101,7 +19149,8 @@ pub fn interpolating_function_anatomy_ast(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let interp = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+  let interp =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[0]))?;
   if let Expr::FunctionCall {
     name: head,
     args: func_args,
