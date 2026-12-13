@@ -11089,10 +11089,16 @@ pub fn array_plot_argument_error(head: &str, args: &[Expr]) -> Option<Expr> {
   if array_plot_matrix(data).is_some() {
     return None;
   }
+  // (MatrixPlot asks for a matrix, in its own words.)
+  let (tag, what) = if head == "MatrixPlot" {
+    ("mat0", "a matrix")
+  } else {
+    ("mat", "a list of lists")
+  };
   crate::emit_message(&crate::syntax::format_message_with_expr(
-    &format!("{head}::mat: Argument "),
+    &format!("{head}::{tag}: Argument "),
     data,
-    " at position 1 is not a list of lists.",
+    &format!(" at position 1 is not {what}."),
   ));
   Some(crate::helpers::unevaluated(head, args))
 }

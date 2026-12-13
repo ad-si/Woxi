@@ -93,12 +93,12 @@ pub fn dispatch_datetime_functions(
     "DateBounds" if args.len() == 1 => {
       return Some(crate::functions::datetime_ast::date_bounds_ast(args));
     }
-    "MaxDate" if args.len() == 1 => {
+    "MaxDate" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::datetime_ast::max_min_date_ast(
         args, true,
       ));
     }
-    "MinDate" if args.len() == 1 => {
+    "MinDate" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::datetime_ast::max_min_date_ast(
         args, false,
       ));
@@ -112,7 +112,7 @@ pub fn dispatch_datetime_functions(
     "DateRange" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::datetime_ast::date_range_ast(args));
     }
-    "TimeObject" if args.len() == 1 => {
+    "TimeObject" if (1..=3).contains(&args.len()) => {
       return Some(crate::functions::datetime_ast::time_object_ast(args));
     }
     "DateDifference" if !args.is_empty() => {

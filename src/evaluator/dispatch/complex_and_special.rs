@@ -12163,6 +12163,7 @@ fn surely_no_region(e: &Expr) -> bool {
         | Expr::String(_)
         | Expr::Slot(_)
         | Expr::SlotSequence(_)
+        | Expr::Association(_)
     )
     || matches!(e, Expr::Identifier(s)
     if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
@@ -19083,7 +19084,7 @@ fn region_point_list(expr: &Expr, allow_line: bool) -> Option<Vec<Vec<Expr>>> {
 /// region whose bounding ball simply is not computed here from an argument that
 /// is no region at all — wolframscript stays silent for the former and reports
 /// an invalid specification for the latter.
-fn is_region_head(expr: &Expr) -> bool {
+pub(crate) fn is_region_head(expr: &Expr) -> bool {
   let Expr::FunctionCall { name, .. } = expr else {
     return false;
   };
@@ -19847,7 +19848,24 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
   let Expr::List(points) = expr else {
+    // An atom specifies nothing to circumscribe.
+    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(expr) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Circumsphere::spec: ",
+        expr,
+        " is not a valid Circumsphere specification.",
+      ));
+    }
     return uneval();
+  };
+  // Points that determine no single sphere through them all.
+  let no_sphere = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Circumsphere::indep: Circumsphere does not exist for ",
+      expr,
+      ".",
+    ));
+    uneval()
   };
   // Every point must be a coordinate list of the same dimension d, and there
   // must be exactly d + 1 of them.
@@ -19866,8 +19884,11 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     return uneval();
   }
   let d = coords[0].len();
-  if d == 0 || n != d + 1 || coords.iter().any(|c| c.len() != d) {
+  if d == 0 || coords.iter().any(|c| c.len() != d) {
     return uneval();
+  }
+  if n != d + 1 {
+    return no_sphere();
   }
 
   // Exact path when every coordinate is an integer or rational.
@@ -19895,7 +19916,7 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
       b.push(rhs);
     }
     let Some(center) = solve_bigrat_system(a, &b) else {
-      return uneval();
+      return no_sphere();
     };
     // radius^2 = sum (center_j - p0_j)^2
     let mut r2 = BigRat::zero();

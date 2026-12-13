@@ -14356,7 +14356,7 @@ mod fuzz_hard_errors {
 
   #[test]
   fn empty_bracketing_heads_print_their_glyphs() {
-    check("AngleBracket[]", "\u{2329}  \u{232A}", &[]);
+    check("AngleBracket[]", "\u{2329}  \u{232a}", &[]);
     check("BracketingBar[]", "\u{f603}  \u{f604}", &[]);
     check("DoubleBracketingBar[]", "\u{f605}  \u{f606}", &[]);
   }
@@ -16759,5 +16759,973 @@ mod fuzz_hard_errors {
       "Hold[-Infinity, Infinity, ComplexInfinity]",
       &[],
     );
+  }
+
+  #[test]
+  fn group_orbits_checks_found_by_fuzzing_s27() {
+    check(
+      "GroupOrbits[OverHat[ab], x]",
+      "GroupOrbits[OverHat[ab], x]",
+      &["                  ^\nGroupOrbits::grp: ab is not a valid group."],
+    );
+    check(
+      "GroupOrbits[OverBar[3], x]",
+      "GroupOrbits[OverBar[3], x]",
+      &["                  _\nGroupOrbits::grp: 3 is not a valid group."],
+    );
+    check(
+      "GroupOrbits[OverTilde[3], x]",
+      "GroupOrbits[OverTilde[3], x]",
+      &["                  ~\nGroupOrbits::grp: 3 is not a valid group."],
+    );
+    check(
+      "GroupOrbits[OverDot[3], x]",
+      "GroupOrbits[OverDot[3], x]",
+      &["                  .\nGroupOrbits::grp: 3 is not a valid group."],
+    );
+    check(
+      "GroupOrbits[UnderBar[3], x]",
+      "GroupOrbits[UnderBar[3], x]",
+      &["GroupOrbits::grp: 3 is not a valid group.\n                  _"],
+    );
+  }
+
+  #[test]
+  fn find_divisions_checks_found_by_fuzzing_s27() {
+    check(
+      "FindDivisions[{1, 2}, 0]",
+      "FindDivisions[{1, 2}, 0]",
+      &[
+        "FindDivisions::fdargs: The arguments in FindDivisions[{1, 2}, 0, 10] are not supported.",
+      ],
+    );
+    check(
+      "FindDivisions[{1, 2}, -1]",
+      "FindDivisions[{1, 2}, -1]",
+      &[
+        "FindDivisions::fdargs: The arguments in FindDivisions[{1, 2}, -1, 10] are not supported.",
+      ],
+    );
+    check(
+      "FindDivisions[{x, 2}, 3]",
+      "FindDivisions[{x, 2}, 3]",
+      &[
+        "FindDivisions::fdargs: The arguments in FindDivisions[{x, 2}, 3, 10] are not supported.",
+      ],
+    );
+  }
+
+  #[test]
+  fn full_definition_checks_found_by_fuzzing_s27() {
+    check(
+      "FullDefinition[1]",
+      "",
+      &["FullDefinition::ssym: 1 is not a symbol."],
+    );
+    check(
+      "FullDefinition[1, 2, 3, 4]",
+      "",
+      &[
+        "FullDefinition::ssym: 1 is not a symbol.",
+        "FullDefinition::ssym: 2 is not a symbol.",
+        "FullDefinition::ssym: 3 is not a symbol.",
+        "General::stop: Further output of FullDefinition::ssym will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "FullDefinition[x, 1]",
+      "",
+      &["FullDefinition::ssym: 1 is not a symbol."],
+    );
+    check(
+      "FullDefinition[\"Sin\"]",
+      "Attributes[Sin] = {Listable, NumericFunction, Protected}",
+      &[],
+    );
+    check(
+      "FullDefinition[{1}]",
+      "",
+      &["FullDefinition::ssym: 1 is not a symbol."],
+    );
+  }
+
+  #[test]
+  fn dirac_comb_checks_found_by_fuzzing_s27() {
+    check("DiracComb[x, y, z]", "DiracComb[x, y, z]", &[]);
+    check(
+      "DiracComb[{1, 2}, 3]",
+      "{DiracComb[1]*DiracComb[3], DiracComb[2]*DiracComb[3]}",
+      &[],
+    );
+    check("DiracComb[1, x]", "DiracComb[1]*DiracComb[x]", &[]);
+    check("DiracComb[x, 1]", "DiracComb[1]*DiracComb[x]", &[]);
+    check("DiracComb[1, 2]", "DiracComb[1]*DiracComb[2]", &[]);
+    check("DiracComb[1, 2.5]", "0", &[]);
+    check(
+      "DiracComb[1, 2, Pi]",
+      "DiracComb[1]*DiracComb[2]*DiracComb[Pi]",
+      &[],
+    );
+    check(
+      "DiracComb[Sqrt[2], 1]",
+      "DiracComb[1]*DiracComb[Sqrt[2]]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn inverse_permutation_checks_found_by_fuzzing_s27() {
+    check(
+      "InversePermutation[{1, x}]",
+      "PermutationPower[{1, x}, -1]",
+      &[],
+    );
+    check(
+      "InversePermutation[{1, 1}]",
+      "InversePermutation[{1, 1}]",
+      &["InversePermutation::permlist: Invalid permutation list {1, 1}."],
+    );
+  }
+
+  #[test]
+  fn time_object_checks_found_by_fuzzing_s27() {
+    check("TimeObject[{1, 2}, \"Hour\"]", "TimeObject[{1}, Hour]", &[]);
+    check(
+      "TimeObject[{1, 2}, \"Minute\", 1]",
+      "TimeObject[{1, 2}, Minute, 1.]",
+      &[],
+    );
+    check(
+      "TimeObject[{1}, \"Minute\"]",
+      "TimeObject[{1, 0}, Minute]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2}, \"Second\"]",
+      "TimeObject[{1, 2, 0}, Second]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2, 3.5}, \"Second\"]",
+      "TimeObject[{1, 2, 3}, Second]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2, 3.5}, \"Minute\"]",
+      "TimeObject[{1, 2}, Minute]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2}, \"Instant\"]",
+      "TimeObject[{1, 2, 0}, Instant]",
+      &[],
+    );
+    check(
+      "TimeObject[{25, 2}, \"Hour\"]",
+      "TimeObject[{1}, Hour]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2}, \"Minute\", 2]",
+      "TimeObject[{1, 2}, Minute, 2.]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2}, \"Minute\", \"Europe/Berlin\"]",
+      "TimeObject[{1, 2}, Minute, Europe/Berlin]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2}, Automatic, 1]",
+      "TimeObject[{1, 2}, Minute, 1.]",
+      &[],
+    );
+    check(
+      "TimeObject[{1, 2}, 2.5]",
+      "TimeObject[{1, 2}, 2.5]",
+      &[
+        "TimeObject::notgran: 2.5 is not a valid time object granularity specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn day_count_checks_found_by_fuzzing_s27() {
+    check("DayCount[1, 2]", "0", &[]);
+    check(
+      "DayCount[x, #^2 &]",
+      "DayCount[x, #1^2 & ]",
+      &[
+        "DayCount::date: Expression x cannot be interpreted as a date specification.",
+        "                             2\nDayCount::date: Expression #1  &  cannot be interpreted as a date specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn coordinate_transform_data_checks_found_by_fuzzing_s27() {
+    check(
+      "CoordinateTransformData[x]",
+      "CoordinateTransformData[x]",
+      &[
+        "CoordinateTransformData::notent: x is not a known entity, class or tag for CoordinateTransformData. Use CoordinateTransformData[] for a list of entities.",
+      ],
+    );
+    check(
+      "CoordinateTransformData[1]",
+      "CoordinateTransformData[1]",
+      &[
+        "CoordinateTransformData::notent: 1 is not a known entity, class or tag for CoordinateTransformData. Use CoordinateTransformData[] for a list of entities.",
+      ],
+    );
+    check(
+      "CoordinateTransformData[f[x]]",
+      "CoordinateTransformData[f[x]]",
+      &[
+        "CoordinateTransformData::notent: f[x] is not a known entity, class or tag for CoordinateTransformData. Use CoordinateTransformData[] for a list of entities.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_clusters_checks_found_by_fuzzing_s27() {
+    check(
+      "FindClusters[f[x]]",
+      "FindClusters[f[x]]",
+      &["FindClusters::mlbddata: The data is not formatted correctly."],
+    );
+    check(
+      "FindClusters[1]",
+      "FindClusters[1]",
+      &[
+        "FindClusters::mlmpty: The dataset should contain at least one informative example (non-missing) for training.",
+      ],
+    );
+  }
+
+  #[test]
+  fn binary_deserialize_checks_found_by_fuzzing_s27() {
+    check(
+      "BinaryDeserialize[x]",
+      "BinaryDeserialize[x]",
+      &["BinaryDeserialize::invsys1: x is not a valid ByteArray."],
+    );
+    check(
+      "BinaryDeserialize[1, 2]",
+      "BinaryDeserialize[1, 2]",
+      &["BinaryDeserialize::invsys1: 1 is not a valid ByteArray."],
+    );
+  }
+
+  #[test]
+  fn variance_equivalence_test_checks_found_by_fuzzing_s27() {
+    check(
+      "VarianceEquivalenceTest[{1, 2}]",
+      "VarianceEquivalenceTest[{1, 2}]",
+      &[
+        "VarianceEquivalenceTest::vctnlnk: The argument {1, 2} at position 1 should be a list containing two or more vectors of real numbers with length no less than 2.",
+      ],
+    );
+    check(
+      "VarianceEquivalenceTest[x]",
+      "VarianceEquivalenceTest[x]",
+      &[
+        "VarianceEquivalenceTest::vctnlnk: The argument x at position 1 should be a list containing two or more vectors of real numbers with length no less than 2.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_geometric_transform_checks_found_by_fuzzing_s27() {
+    check(
+      "FindGeometricTransform[x, y]",
+      "FindGeometricTransform[x, y]",
+      &[
+        "FindGeometricTransform::input: x and y should be images, polygons, lines, points, BSplineCurves, BezierCurves or commensurate point sets of at least dimension 2.",
+      ],
+    );
+  }
+
+  #[test]
+  fn fold_pair_list_checks_found_by_fuzzing_s27() {
+    check(
+      "FoldPairList[f, {1, 2}]",
+      "FoldPairList[f, {1, 2}]",
+      &[
+        "FoldPairList::pair: Function application f[1, 2] returned f[1, 2]; a list of two elements is expected.",
+      ],
+    );
+    check(
+      "FoldPairList[f, x, {1, 2}]",
+      "FoldPairList[f, x, {1, 2}]",
+      &[
+        "FoldPairList::pair: Function application f[x, 1] returned f[x, 1]; a list of two elements is expected.",
+      ],
+    );
+    check(
+      "FoldPairList[g, {a -> 1}, RowBox[2]]",
+      "FoldPairList[g, {a -> 1}, RowBox[2]]",
+      &[
+        "FoldPairList::pair: Function application g[{a -> 1}, 2] returned g[{a -> 1}, 2]; a list of two elements is expected.",
+      ],
+    );
+    check(
+      "FoldPairList[g, {a -> 1}, {2}, h]",
+      "FoldPairList[g, {a -> 1}, {2}, h]",
+      &[
+        "FoldPairList::pair: Function application g[{a -> 1}, 2] returned g[{a -> 1}, 2]; a list of two elements is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn transfer_function_zeros_checks_found_by_fuzzing_s27() {
+    check(
+      "TransferFunctionZeros[x, \"a\"]",
+      "TransferFunctionZeros[x, a]",
+      &["TransferFunctionZeros::invreg: a is not a valid region."],
+    );
+    check(
+      "TransferFunctionZeros[x, 1]",
+      "TransferFunctionZeros[x, 1]",
+      &["TransferFunctionZeros::invreg: 1 is not a valid region."],
+    );
+  }
+
+  #[test]
+  fn circumsphere_checks_found_by_fuzzing_s27() {
+    check(
+      "Circumsphere[x]",
+      "Circumsphere[x]",
+      &["Circumsphere::spec: x is not a valid Circumsphere specification."],
+    );
+    check(
+      "Circumsphere[{{0, 0}, {1, 0}}]",
+      "Circumsphere[{{0, 0}, {1, 0}}]",
+      &[
+        "Circumsphere::indep: Circumsphere does not exist for {{0, 0}, {1, 0}}.",
+      ],
+    );
+    check(
+      "Circumsphere[1]",
+      "Circumsphere[1]",
+      &["Circumsphere::spec: 1 is not a valid Circumsphere specification."],
+    );
+  }
+
+  #[test]
+  fn boolean_function_checks_found_by_fuzzing_s27() {
+    check(
+      "BooleanFunction[x]",
+      "BooleanFunction[x]",
+      &[
+        "BooleanFunction::bspec: BooleanFunction[x] is not a valid BooleanFunction specification.",
+      ],
+    );
+    check(
+      "BooleanFunction[{1, 2}]",
+      "BooleanFunction[{1, 2}]",
+      &[
+        "BooleanFunction::bspec: BooleanFunction[{1, 2}] is not a valid BooleanFunction specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn region_disjoint_checks_found_by_fuzzing_s27() {
+    check(
+      "RegionDisjoint[\"a\", Disk[]]",
+      "RegionDisjoint[a, Disk[{0, 0}]]",
+      &["RegionDisjoint::reg: a is not a correctly specified region."],
+    );
+    check(
+      "RegionDisjoint[1, Disk[]]",
+      "RegionDisjoint[1, Disk[{0, 0}]]",
+      &["RegionDisjoint::reg: 1 is not a correctly specified region."],
+    );
+    check(
+      "RegionDisjoint[Disk[], <||>]",
+      "RegionDisjoint[Disk[{0, 0}], <||>]",
+      &["RegionDisjoint::reg: <||> is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn expectation_checks_found_by_fuzzing_s27() {
+    check(
+      "Expectation[x, y, z, w, v]",
+      "Expectation[x, y, z, w, v]",
+      &["Expectation::input: Invalid input."],
+    );
+    check(
+      "Expectation[x, y, z]",
+      "Expectation[x, y, z]",
+      &["Expectation::input: Invalid input."],
+    );
+    check(
+      "Expectation[x, y, z, w]",
+      "Expectation[x, y, z, w]",
+      &["Expectation::input: Invalid input."],
+    );
+  }
+
+  #[test]
+  fn n_expectation_checks_found_by_fuzzing_s27() {
+    check(
+      "NExpectation[]",
+      "NExpectation[]",
+      &[
+        "NExpectation::argm: NExpectation called with 0 arguments; 2 or more arguments are expected.",
+        "NExpectation::input: Invalid input.",
+      ],
+    );
+    check(
+      "NExpectation[x, y, z]",
+      "NExpectation[x, y, z]",
+      &["NExpectation::input: Invalid input."],
+    );
+  }
+
+  #[test]
+  fn polygon_coordinates_checks_found_by_fuzzing_s27() {
+    check(
+      "PolygonCoordinates[Polygon[{{0, 0}, {1, 0}, {0, 1}}]]",
+      "{{0, 0}, {0, 1}, {1, 0}}",
+      &[],
+    );
+    check(
+      "PolygonCoordinates[#&]",
+      "PolygonCoordinates[#1 & ]",
+      &["PolygonCoordinates::reg: #1 &  is not a correctly specified region."],
+    );
+    check(
+      "PolygonCoordinates[f[x], 2, 3]",
+      "PolygonCoordinates[f[x], 2, 3]",
+      &["PolygonCoordinates::reg: f[x] is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn fold_pair_checks_found_by_fuzzing_s27() {
+    check(
+      "FoldPair[g, {a -> 1}, {2}]",
+      "FoldPair[g, {a -> 1}, {2}]",
+      &[
+        "FoldPair::pair: Function application g[{a -> 1}, 2] returned g[{a -> 1}, 2]; a list of two elements is expected.",
+      ],
+    );
+    check(
+      "FoldPair[f, JacobiAmplitude[1/3, __]]",
+      "FoldPair[f, JacobiAmplitude[1/3, __]]",
+      &[
+        "JacobiAmplitude::argr: JacobiAmplitude called with 1 argument; 2 arguments are expected.",
+        "                                       1                 1\nFoldPair::pair: Function application f[-, __] returned f[-, __]; a list of two elements is expected.\n                                       3                 3",
+      ],
+    );
+    check(
+      "FoldPair[f, g[1, x + 1, 3]]",
+      "FoldPair[f, g[1, 1 + x, 3]]",
+      &[
+        "FoldPair::pair: Function application f[1, 1 + x] returned f[1, 1 + x]; a list of two elements is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn take_checks_found_by_fuzzing_s27() {
+    check(
+      "Take[OverHat[x + y], 2^100]",
+      "Take[OverHat[x + y], 1267650600228229401496703205376]",
+      &[
+        "                                                                                                              ^\nTake::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in Take[x + y, 1267650600228229401496703205376].",
+      ],
+    );
+    check(
+      "Take[OverBar[x], 2^100]",
+      "Take[OverBar[x], 1267650600228229401496703205376]",
+      &[
+        "                                                                                                            _\nTake::seqs: Sequence specification (+n, -n, {+n}, {-n}, {m, n} or {m, n, s}) expected at position 2 in Take[x, 1267650600228229401496703205376].",
+      ],
+    );
+  }
+
+  #[test]
+  fn longest_ordered_sequence_checks_found_by_fuzzing_s27() {
+    check("LongestOrderedSequence[{3,1,2}, f]", "{3, 1, 2}", &[]);
+    check("LongestOrderedSequence[{1, 2, 3}, f]", "{1, 2, 3}", &[]);
+  }
+
+  #[test]
+  fn cosine_distance_checks_found_by_fuzzing_s27() {
+    check(
+      "CosineDistance[1/2, x+y]",
+      "CosineDistance[1/2, x + y]",
+      &[],
+    );
+    check("CosineDistance[2, 3]", "0", &[]);
+    check("CosineDistance[a, b]", "CosineDistance[a, b]", &[]);
+  }
+
+  #[test]
+  fn peano_curve_checks_found_by_fuzzing_s27() {
+    check(
+      "PeanoCurve[x > 0, f[x], {1, 2, 3} -> {a, b, c}]",
+      "PeanoCurve[x > 0, f[x], {1, 2, 3} -> {a, b, c}]",
+      &[
+        "PeanoCurve::optrs: Option specification {1, 2, 3} -> {a, b, c} in PeanoCurve[x > 0, f[x], {1, 2, 3} -> {a, b, c}] is not a rule for a symbol or string.",
+      ],
+    );
+    check(
+      "PeanoCurve[1, f[x]]",
+      "PeanoCurve[1, f[x]]",
+      &[
+        "PeanoCurve::nonopt: Options expected (instead of f[x]) beyond position 1 in PeanoCurve[1, f[x]]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn cylindrical_decomposition_checks_found_by_fuzzing_s27() {
+    check(
+      "CylindricalDecomposition[x>0, 1]",
+      "CylindricalDecomposition[x > 0, 1]",
+      &["CylindricalDecomposition::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "CylindricalDecomposition[f[x], 2]",
+      "CylindricalDecomposition[f[x], 2]",
+      &["CylindricalDecomposition::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "CylindricalDecomposition[x > 0, \"a\"]",
+      "CylindricalDecomposition[x > 0, a]",
+      &["CylindricalDecomposition::ivar: a is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn options_checks_found_by_fuzzing_s27() {
+    check(
+      "Options[I, x]",
+      "{}",
+      &["Options::optnf: x is not a known option for I."],
+    );
+    check(
+      "Options[1, 2]",
+      "Options[1, 2]",
+      &[
+        "Options::opsym: Second argument in Options[1, 2] should be a symbol or a list of symbols.",
+      ],
+    );
+    check(
+      "Options[f, x]",
+      "{}",
+      &["Options::optnf: x is not a known option for f."],
+    );
+    check(
+      "Options[f, \"a\"]",
+      "{}",
+      &["Options::optnf: a is not a known option for f."],
+    );
+    check(
+      "Options[f, {x, y}]",
+      "{}",
+      &[
+        "Options::optnf: x is not a known option for f.",
+        "Options::optnf: y is not a known option for f.",
+      ],
+    );
+    check(
+      "Options[f, {1}]",
+      "Options[f, {1}]",
+      &[
+        "Options::opsym: Second argument in Options[f, {1}] should be a symbol or a list of symbols.",
+      ],
+    );
+  }
+
+  #[test]
+  fn u_r_l_encode_checks_found_by_fuzzing_s27() {
+    check(
+      "URLEncode[{a->1, b->2}]",
+      "URLEncode[{a -> 1, b -> 2}]",
+      &[],
+    );
+    check("URLEncode[{\"a\", \"b\"}]", "{a, b}", &[]);
+    check("URLEncode[{\"a\", x}]", "URLEncode[{a, x}]", &[]);
+    check("URLEncode[{\"a\", 1}]", "{a, 1}", &[]);
+  }
+
+  #[test]
+  fn mesh_region_checks_found_by_fuzzing_s27() {
+    check(
+      "MeshRegion[]",
+      "MeshRegion[]",
+      &[
+        "MeshRegion::argrx: MeshRegion called with 0 arguments; 2 arguments are expected.",
+      ],
+    );
+    check(
+      "MeshRegion[1, 2, 3]",
+      "MeshRegion[1, 2, 3]",
+      &[
+        "MeshRegion::nonopt: Options expected (instead of 3) beyond position 2 in MeshRegion[1, 2, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check("MeshRegion[x]", "MeshRegion[x]", &[]);
+  }
+
+  #[test]
+  fn region_convert_checks_found_by_fuzzing_s27() {
+    check(
+      "RegionConvert[f[x], 1]",
+      "RegionConvert[f[x], 1]",
+      &["RegionConvert::reg: f[x] is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn spherical_shell_checks_found_by_fuzzing_s27() {
+    check(
+      "SphericalShell[{0,0,0}, 1]",
+      "SphericalShell[{0, 0, 0}, {1/2, 1}]",
+      &[],
+    );
+    check("SphericalShell[a, 1]", "SphericalShell[a, 1]", &[]);
+  }
+
+  #[test]
+  fn coefficient_list_checks_found_by_fuzzing_s27() {
+    check(
+      "CoefficientList[x^2, x, y -> 1]",
+      "CoefficientList[x^2, x, y -> 1]",
+      &[
+        "                                                            2\nCoefficientList::optx: Unknown option y in CoefficientList[x , x, y -> 1].",
+      ],
+    );
+    check("CoefficientList[x^2, x, Modulus -> 2]", "{0, 0, 1}", &[]);
+    check(
+      "CoefficientList[x^2, x, 3, y -> 1]",
+      "CoefficientList[x^2, x, 3, y -> 1]",
+      &[
+        "                                                            2\nCoefficientList::optx: Unknown option y in CoefficientList[x , x, 3, y -> 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn topological_sort_checks_found_by_fuzzing_s27() {
+    check("TopologicalSort[_]", "TopologicalSort[_]", &[]);
+    check("TopologicalSort[x]", "TopologicalSort[x]", &[]);
+    check(
+      "TopologicalSort[f[x]]",
+      "TopologicalSort[f[x]]",
+      &[
+        "TopologicalSort::graph: A graph object is expected at position 1 in TopologicalSort[f[x]].",
+      ],
+    );
+    check(
+      "TopologicalSort[_Integer]",
+      "TopologicalSort[_Integer]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn normal_checks_found_by_fuzzing_s27() {
+    check("Normal[Repeated[1.*^300]]", "1.*^300..", &[]);
+  }
+
+  #[test]
+  fn repeated_checks_found_by_fuzzing_s27() {
+    check("Repeated[2.5]", "2.5..", &[]);
+    check("Repeated[1]", "(1)..", &[]);
+    check("Repeated[-1]", "(-1)..", &[]);
+    check("Repeated[x]", "x..", &[]);
+    check("Repeated[1/2]", "1/2..", &[]);
+    check("Repeated[2.5, 3]", "Repeated[2.5, 3]", &[]);
+    check("Repeated[a + b]", "a + b..", &[]);
+  }
+
+  #[test]
+  fn setting_checks_found_by_fuzzing_s27() {
+    check("Setting[Sqrt[2], -1]", "Sqrt[2]", &[]);
+    check("Setting[x, 2, 3]", "Setting[x, 2, 3]", &[]);
+    check("Setting[1, 2]", "1", &[]);
+    check("Setting[f[x], g]", "Setting[f[x], g]", &[]);
+  }
+
+  #[test]
+  fn duration_checks_found_by_fuzzing_s27() {
+    check(
+      "Duration[f[x], a]",
+      "Duration[f[x], a]",
+      &["Duration::unkunit: Unable to interpret unit specification a."],
+    );
+    check(
+      "Duration[f[x]]",
+      "Duration[f[x]]",
+      &[
+        "Duration::durinv: Expecting an audio, sound, video, time series or date interval object instead of f[x].",
+      ],
+    );
+    check(
+      "Duration[f[x], \"Seconds\"]",
+      "Duration[f[x], Seconds]",
+      &[
+        "Duration::durinv: Expecting an audio, sound, video, time series or date interval object instead of f[x].",
+      ],
+    );
+    check(
+      "Duration[f[x], 1]",
+      "Duration[f[x], 1]",
+      &["Duration::unkunit: Unable to interpret unit specification 1."],
+    );
+  }
+
+  #[test]
+  fn parallel_cases_checks_found_by_fuzzing_s27() {
+    check(
+      "ParallelCases[Null, f, Function[x, x^2]]",
+      "Cases[Null, f, Function[x, x^2]]",
+      &[
+        "                                                   2\nParallelCases::nopar1: Cases[Null, f, Function[x, x ]] cannot be parallelized; proceeding with sequential evaluation.",
+        "                                               2\nCases::level: Level specification Function[x, x ] is not of the form n, {n} or {m, n}.",
+      ],
+    );
+    check(
+      "ParallelCases[{1}, f, x]",
+      "Cases[{1}, f, x]",
+      &[
+        "ParallelCases::nopar1: Cases[{1}, f, x] cannot be parallelized; proceeding with sequential evaluation.",
+        "Cases::level: Level specification x is not of the form n, {n} or {m, n}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn rank_decomposition_checks_found_by_fuzzing_s27() {
+    check(
+      "RankDecomposition[f[x], 2, g[y]]",
+      "RankDecomposition[f[x], 2, g[y]]",
+      &[
+        "RankDecomposition::matrix: Argument f[x] at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "RankDecomposition[f[x], 2]",
+      "RankDecomposition[f[x], 2]",
+      &[
+        "RankDecomposition::matrix: Argument f[x] at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "RankDecomposition[{1, 2}, 2, 3]",
+      "RankDecomposition[{1, 2}, 2, 3]",
+      &[
+        "RankDecomposition::matrix: Argument {1, 2} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+  }
+
+  #[test]
+  fn apply_sides_checks_found_by_fuzzing_s27() {
+    check(
+      "ApplySides[Sqrt[2], Xor[f, {\"a\",1,x}]]",
+      "ApplySides[Sqrt[2], Xor[f, {a, 1, x}]]",
+      &["ApplySides::eqin: f should be an equation or an inequality."],
+    );
+    check(
+      "ApplySides[Sqrt[2], f[1, 2]]",
+      "ApplySides[Sqrt[2], f[1, 2]]",
+      &["ApplySides::eqin: f[1, 2] should be an equation or an inequality."],
+    );
+    check(
+      "ApplySides[f, Nand[x, y]]",
+      "ApplySides[f, Nand[x, y]]",
+      &["ApplySides::eqin: x should be an equation or an inequality."],
+    );
+  }
+
+  #[test]
+  fn position_largest_checks_found_by_fuzzing_s27() {
+    check(
+      "PositionLargest[f[1, 2], g[x]]",
+      "PositionLargest[f[1, 2], g[x]]",
+      &[
+        "PositionLargest::intpma: Positive machine-sized integer or Automatic expected at position 2 in PositionLargest[f[1, 2], g[x]].",
+      ],
+    );
+    check(
+      "PositionLargest[{1, 2}, 1.5]",
+      "PositionLargest[{1, 2}, 1.5]",
+      &[
+        "PositionLargest::intpma: Positive machine-sized integer or Automatic expected at position 2 in PositionLargest[{1, 2}, 1.5].",
+      ],
+    );
+    check(
+      "PositionLargest[{1, 2}, g[x]]",
+      "PositionLargest[{1, 2}, g[x]]",
+      &[
+        "PositionLargest::intpma: Positive machine-sized integer or Automatic expected at position 2 in PositionLargest[{1, 2}, g[x]].",
+      ],
+    );
+    check("PositionLargest[f[3, 1, 2]]", "{1}", &[]);
+  }
+
+  #[test]
+  fn elliptic_theta_prime_checks_found_by_fuzzing_s27() {
+    check(
+      "EllipticThetaPrime[-5/3, -Infinity]",
+      "EllipticThetaPrime[-5/3, -Infinity]",
+      &[
+        "                                                5\nEllipticThetaPrime::etype: The first argument -(-) is expected to be 1, 2, 3 or 4.\n                                                3",
+      ],
+    );
+    check(
+      "EllipticThetaPrime[5, x]",
+      "EllipticThetaPrime[5, x]",
+      &[
+        "EllipticThetaPrime::etype: The first argument 5 is expected to be 1, 2, 3 or 4.",
+      ],
+    );
+    check(
+      "EllipticThetaPrime[1.5, x]",
+      "EllipticThetaPrime[1.5, x]",
+      &[
+        "EllipticThetaPrime::etype: The first argument 1.5 is expected to be 1, 2, 3 or 4.",
+      ],
+    );
+    check("EllipticThetaPrime[x, y]", "EllipticThetaPrime[x, y]", &[]);
+  }
+
+  #[test]
+  fn central_feature_checks_found_by_fuzzing_s27() {
+    check(
+      "CentralFeature[-3/4, \"ab\"]",
+      "CentralFeature[-3/4, ab]",
+      &[
+        "                                                                                               3\nCentralFeature::nonopt: Options expected (instead of ab) beyond position 1 in CentralFeature[-(-), ab]. An option must be a rule or a list of rules.\n                                                                                               4",
+      ],
+    );
+    check(
+      "CentralFeature[x, 2]",
+      "CentralFeature[x, 2]",
+      &[
+        "CentralFeature::nonopt: Options expected (instead of 2) beyond position 1 in CentralFeature[x, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn audio_trim_checks_found_by_fuzzing_s27() {
+    check(
+      "AudioTrim[ExpandAll[]]",
+      "AudioTrim[ExpandAll[]]",
+      &[
+        "General::argt: ExpandAll called with 0 arguments; 1 or 2 arguments are expected.",
+        "AudioTrim::audio: Expecting an audio object instead of ExpandAll[].",
+      ],
+    );
+    check(
+      "AudioTrim[x]",
+      "AudioTrim[x]",
+      &["AudioTrim::audio: Expecting an audio object instead of x."],
+    );
+    check(
+      "AudioTrim[1, 2]",
+      "AudioTrim[1, 2]",
+      &["AudioTrim::audio: Expecting an audio object instead of 1."],
+    );
+    check(
+      "AudioTrim[f[x], 2]",
+      "AudioTrim[f[x], 2]",
+      &["AudioTrim::audio: Expecting an audio object instead of f[x]."],
+    );
+  }
+
+  #[test]
+  fn total_checks_found_by_fuzzing_s27() {
+    check(
+      "Total[{1}, 1, 2, {1} -> 2]",
+      "Total[{1}, 1, 2, {1} -> 2]",
+      &[
+        "Total::optrs: Option specification {1} -> 2 in Total[{1}, 1, 2, {1} -> 2] is not a rule for a symbol or string.",
+      ],
+    );
+  }
+
+  #[test]
+  fn string_split_checks_found_by_fuzzing_s27() {
+    check(
+      "StringSplit[\"a b\", \" \", 2, 3 -> 4]",
+      "StringSplit[a b,  , 2, 3 -> 4]",
+      &[
+        "StringSplit::optrs: Option specification 3 -> 4 in StringSplit[a b,  , 2, 3 -> 4] is not a rule for a symbol or string.",
+      ],
+    );
+  }
+
+  #[test]
+  fn vertex_list_checks_found_by_fuzzing_s27() {
+    check("VertexList[_]", "VertexList[_]", &[]);
+  }
+
+  #[test]
+  fn edge_list_checks_found_by_fuzzing_s27() {
+    check("EdgeList[_]", "EdgeList[_]", &[]);
+  }
+
+  #[test]
+  fn vertex_count_checks_found_by_fuzzing_s27() {
+    check("VertexCount[x_]", "VertexCount[x_]", &[]);
+  }
+
+  #[test]
+  fn adjacency_matrix_checks_found_by_fuzzing_s27() {
+    check("AdjacencyMatrix[__]", "AdjacencyMatrix[__]", &[]);
+  }
+
+  #[test]
+  fn elliptic_theta_checks_found_by_fuzzing_s27() {
+    check(
+      "EllipticTheta[-5/3, x]",
+      "EllipticTheta[-5/3, x]",
+      &[
+        "                                           5\nEllipticTheta::etype: The first argument -(-) is expected to be 1, 2, 3 or 4.\n                                           3",
+      ],
+    );
+    check(
+      "EllipticTheta[5, x, y]",
+      "EllipticTheta[5, x, y]",
+      &[
+        "EllipticTheta::etype: The first argument 5 is expected to be 1, 2, 3 or 4.",
+      ],
+    );
+  }
+
+  #[test]
+  fn results_and_messages_found_by_fuzzing_s27() {
+    check("Partition[-Sqrt[2], 2]", "-Sqrt[2]", &[]);
+    check(
+      "SequenceCases[Undefined[], Null, -0.]",
+      "SequenceCases[Undefined[], Null, 0.]",
+      &[
+        "SequenceCases::list: List expected at position 1 in SequenceCases[Undefined[], Null, 0.].",
+      ],
+    );
+    check(
+      "InterpolatingFunction[{1.5, 2, x}, {0, 0}]",
+      "InterpolatingFunction[{1.5, 2, x}, {0, 0}]",
+      &[],
+    );
+    check(
+      "ArrayFlatten[1, f[1.*^300]]",
+      "ArrayFlatten[1, f[1.*^300]]",
+      &[
+        "                                                                                                         300\nArrayFlatten::intnm: Non-negative machine-sized integer expected at position 2 in ArrayFlatten[1, f[1. 10   ]].",
+      ],
+    );
+    check("LongestOrderedSequence[{3, 1, 2}, f]", "{3, 1, 2}", &[]);
   }
 }

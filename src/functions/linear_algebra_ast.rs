@@ -1151,7 +1151,10 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         cmat(&unevaluated("CauchyMatrix", args));
         return unchanged();
       }
-      (None, _) if is_explicit_number(&args[0]) => {
+      (None, _)
+        if crate::functions::predicate_ast::is_numeric_q(&args[0])
+          && !matches!(&args[0], Expr::List(_)) =>
+      {
         cmat(&unevaluated("CauchyMatrix", args));
         return unchanged();
       }
@@ -3883,9 +3886,10 @@ pub fn diagonal_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else if matches!(&args[0], Expr::List(_) | Expr::String(_))
       || crate::functions::predicate_ast::is_numeric_expr(&args[0])
     {
-      crate::emit_message(&format!(
-        "DiagonalMatrix::vector: Argument {shown} at position 1 is not a \
-         nonempty vector."
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DiagonalMatrix::vector: Argument ",
+        &args[0],
+        " at position 1 is not a nonempty vector.",
       ));
     }
     return Ok(unevaluated("DiagonalMatrix", args));

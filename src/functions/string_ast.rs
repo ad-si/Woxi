@@ -18168,12 +18168,14 @@ fn url_encode_with(
       Expr::String(String::new())
     }
     Expr::List(items) => {
-      // Thread over lists
+      // Thread over lists, whose every element has to encode
+      // (`URLEncode[{a -> 1}]` stays as it is).
       let mut encoded = Vec::with_capacity(items.len());
       for item in items {
-        encoded.push(url_encode_with(item, charset)?.unwrap_or_else(|| {
-          unevaluated("URLEncode", std::slice::from_ref(item))
-        }));
+        let Some(e) = url_encode_with(item, charset)? else {
+          return Ok(None);
+        };
+        encoded.push(e);
       }
       Expr::List(encoded.into())
     }
