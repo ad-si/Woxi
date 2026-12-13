@@ -8914,6 +8914,20 @@ mod cases {
     );
   }
 
+  /// `Cross` sets infix with `\[Cross]` between its operands, any number of
+  /// them, and parenthesizes an operand binding less tightly: `(a + b)×c`.
+  #[test]
+  fn traditional_form_cross_is_infix() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a, b, c]]]"#,
+      "TagBox[FormBox[RowBox[{a, \u{F4A0}, b, \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a + b, c]]]"#,
+      "TagBox[FormBox[RowBox[{RowBox[{(, RowBox[{a, +, b}], )}], \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+  }
+
   /// Only the exact exponent `1/2` sets as a radical: a machine-real
   /// exponent such as `0.5` stays a superscript (with a parenthesized sum
   /// as its base), and `-0.5` keeps it in the denominator.
