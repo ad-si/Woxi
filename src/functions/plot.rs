@@ -16637,8 +16637,9 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     _ => false,
   };
   match value {
-    // The pre-version-6 flat `{b, l, t, r}` list is no longer a valid
-    // setting: Wolfram ignores it and draws the automatic ticks.
+    // A plot normalizes its frame ticks and no longer takes the
+    // pre-version-6 flat `{b, l, t, r}` list: Wolfram ignores it and draws
+    // the automatic ticks.
     Expr::List(items) if items.len() == 4 => FrameEdgeTicks::defaults(),
     Expr::List(items) if items.len() == 2 && items.iter().all(is_pair) => {
       match (&items[0], &items[1]) {

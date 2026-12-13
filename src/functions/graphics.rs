@@ -18067,6 +18067,15 @@ fn resolve_frame_tick_functions(
   }
   let apply = apply_range_function;
   match items.len() {
+    4 => Expr::List(
+      vec![
+        apply(&items[0], x),
+        apply(&items[1], y),
+        apply(&items[2], x),
+        apply(&items[3], y),
+      ]
+      .into(),
+    ),
     2 if items.iter().all(is_edge_pair) => {
       let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1]) else {
         return spec.clone();
@@ -18084,11 +18093,9 @@ fn resolve_frame_tick_functions(
   }
 }
 
-/// Parse `FrameTicks -> None | All | {{l, r}, {b, t}} | {xspec, yspec}`:
-/// per edge, `None`/`False` bares it, `Automatic` keeps Wolfram's default
-/// and anything else (`All`, `True`, explicit tick lists) labels it. The
-/// pre-version-6 flat `{b, l, t, r}` list is not a valid setting and, as
-/// in Wolfram, falls back to the default ticks.
+/// Parse `FrameTicks -> None | All | {b, l, t, r} | {{l, r}, {b, t}}`: per
+/// edge, `None`/`False` bares it, `Automatic` keeps Wolfram's default and
+/// anything else (`All`, `True`, explicit tick lists) labels it.
 fn parse_frame_tick_modes(value: &Expr) -> [EdgeTicks; 4] {
   let one = |e: &Expr, default: EdgeTicks| match e {
     Expr::Identifier(v) if v == "None" || v == "False" => EdgeTicks::None,
@@ -18097,6 +18104,12 @@ fn parse_frame_tick_modes(value: &Expr) -> [EdgeTicks; 4] {
   };
   let d = DEFAULT_FRAME_TICKS;
   match value {
+    Expr::List(items) if items.len() == 4 => [
+      one(&items[0], d[0]),
+      one(&items[1], d[1]),
+      one(&items[2], d[2]),
+      one(&items[3], d[3]),
+    ],
     // `{xticks, yticks}`: plain tick lists label the bottom and left edges
     // and leave the top and right at their default marks.
     Expr::List(items)
@@ -18161,6 +18174,12 @@ fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
     })
   };
   match value {
+    Expr::List(items) if items.len() == 4 => [
+      one(&items[0]),
+      one(&items[1]),
+      one(&items[2]),
+      one(&items[3]),
+    ],
     Expr::List(items) if items.len() == 2 && items.iter().all(is_edge_pair) => {
       let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1]) else {
         return [None, None, None, None];
