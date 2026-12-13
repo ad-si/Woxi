@@ -9315,7 +9315,7 @@ fn tf_script_needs_parens(expr: &Expr) -> bool {
   let marked = matches!(expr, Expr::FunctionCall { name, args }
     if args.len() == 1 && matches!(name.as_str(),
       "Conjugate" | "Transpose" | "ConjugateTranspose" | "SuperStar"
-        | "SuperDagger" | "Superscript" | "DifferentialD" | "Prime"));
+        | "SuperDagger" | "Superscript" | "DifferentialD" | "Dt" | "Prime"));
   let negative_number = matches!(expr, Expr::Integer(n) if *n < 0)
     || matches!(expr, Expr::Real(f) if *f < 0.0)
     || matches!(expr, Expr::FunctionCall { name, .. } if name == "Rational");
@@ -10119,6 +10119,8 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     "Integrate" if args.len() >= 2 => tf_integrate(args),
     "D" if args.len() >= 2 => tf_derivative("D", "\u{2202}", args), // ∂
     "Dt" if args.len() >= 2 => tf_derivative("Dt", "\u{2146}", args), // ⅆ
+    // The total differential `ⅆx`, the same way `DifferentialD` is drawn.
+    "Dt" if args.len() == 1 => tf_row(vec![tf_string("\u{2146}"), tf(&args[0])]),
     "Abs" if args.len() == 1 => {
       tf_row(vec![tf_string("|"), tf(&args[0]), tf_string("|")])
     }
