@@ -10527,6 +10527,64 @@ fn clip_triangles_to_box(
   out
 }
 
+/// The extent of a `Cylinder`'s exact round surface along each axis. Its
+/// facets lie on the circumscribed polygon (see `tessellate_cylinder`), so
+/// they reach a little further than this.
+fn cylinder_extent(
+  p1: &Point3D,
+  p2: &Point3D,
+  radius: f64,
+) -> Option<[(f64, f64); 3]> {
+  let axis = [p2.x - p1.x, p2.y - p1.y, p2.z - p1.z];
+  let len = v_len(axis);
+  if len.is_nan() || len <= 0.0 || !radius.is_finite() {
+    return None;
+  }
+  let (a, b) = ([p1.x, p1.y, p1.z], [p2.x, p2.y, p2.z]);
+  Some(std::array::from_fn(|k| {
+    // The end circles reach `radius` times the sine of the angle between
+    // the cylinder's axis and coordinate axis `k` past their centers.
+    let u = axis[k] / len;
+    let reach = radius.abs() * (1.0 - u * u).max(0.0).sqrt();
+    (a[k].min(b[k]) - reach, a[k].max(b[k]) + reach)
+  }))
+}
+
+/// `bounds` with each side that `prim`'s exact surface does not cross moved
+/// out past all of its facets. A `Cylinder` touching a side of the box
+/// (one as wide as the `PlotRange`) is then not cut along it: its facets,
+/// which lie just outside its round surface, would otherwise be sliced off
+/// there into slivers whose seams show through a translucent solid.
+fn uncrossed_sides_opened(
+  prim: &Primitive3D,
+  bounds: &[(f64, f64); 3],
+) -> [(f64, f64); 3] {
+  let Primitive3D::Cylinder { p1, p2, radius, .. } = prim else {
+    return *bounds;
+  };
+  let Some(extent) = cylinder_extent(p1, p2, *radius) else {
+    return *bounds;
+  };
+  std::array::from_fn(|k| {
+    let ((lo, hi), (e_lo, e_hi)) = (bounds[k], extent[k]);
+    let slack = 1e-9 * (hi - lo).abs().max(1.0);
+    // The facets reach less than a radius past the round surface.
+    let margin = radius.abs();
+    (
+      if e_lo >= lo - slack {
+        e_lo - margin
+      } else {
+        lo
+      },
+      if e_hi <= hi + slack {
+        e_hi + margin
+      } else {
+        hi
+      },
+    )
+  })
+}
+
 /// The outlined end circles of a `Cylinder` or `Cone` that the box `bounds`
 /// cuts open, as the line pieces left inside the box. `tris` is the
 /// primitive's tessellation, which for a `Cylinder` was built with the
@@ -20463,6 +20521,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => None,
       };
       let Some(tris) = tris else { continue };
+      // The box sides the solid itself does not cross cut nothing, even
+      // where its facets reach a little past them.
+      let bounds = uncrossed_sides_opened(prim, &bounds);
       let inside = |p: &Point3D| point_in_box(p, &bounds);
       if tris
         .iter()
@@ -27148,6 +27209,85 @@ const CONTOUR3D_Z_SCALE: f64 = 1.0;
 const CONTOUR3D_REFINE_DEPTH: usize = 2;
 const CONTOUR3D_REFINE_BUDGET: usize = 20_000;
 
+/// Under an explicit `MaxRecursion -> r`, a grid cell the level surface
+/// crosses is halved (up to `r` times) while the surface strays from the
+/// cell's flat (trilinear) estimate of it by more than this fraction of the
+/// cell's size: it bends too much across the cell for flat facets.
+const CONTOUR3D_BEND_TOLERANCE: f64 = 0.08;
+
+/// Whether the level surface through a cell bends too sharply across it
+/// for one cell's flat facets. The cell spans `xs`, `ys` and `zs` with
+/// corner values `cvals` (in [`march_cube`]'s corner order) that straddle
+/// `level`; `halves` are its eight halves as [`split_contour_cell`] samples
+/// them. Where the samples of the halves differ from the trilinear
+/// interpolation of the corners, the surface moves by about that
+/// difference over the field's gradient: it bends when that distance
+/// exceeds [`CONTOUR3D_BEND_TOLERANCE`] of the cell's largest side.
+fn contour_cell_bends(
+  xs: [f64; 2],
+  ys: [f64; 2],
+  zs: [f64; 2],
+  cvals: &[f64; 8],
+  level: f64,
+  halves: &[([f64; 2], [f64; 2], [f64; 2], [f64; 8])],
+) -> bool {
+  if cvals.iter().any(|v| !v.is_finite())
+    || cvals.iter().all(|&v| v > level)
+    || cvals.iter().all(|&v| v < level)
+  {
+    return false;
+  }
+  let size = [xs[1] - xs[0], ys[1] - ys[0], zs[1] - zs[0]];
+  // The mean change of the field along each axis's four cell edges.
+  let gradient = [
+    (cvals[1] - cvals[0] + cvals[2] - cvals[3] + cvals[5] - cvals[4]
+      + cvals[6]
+      - cvals[7])
+      / (4.0 * size[0]),
+    (cvals[3] - cvals[0] + cvals[2] - cvals[1] + cvals[7] - cvals[4]
+      + cvals[6]
+      - cvals[5])
+      / (4.0 * size[1]),
+    (cvals[4..].iter().sum::<f64>() - cvals[..4].iter().sum::<f64>())
+      / (4.0 * size[2]),
+  ];
+  let slope = v_len(gradient);
+  let side = size.iter().copied().fold(0.0, f64::max);
+  if !(slope > 0.0 && slope.is_finite() && side > 0.0) {
+    return false;
+  }
+  let trilinear = |p: [f64; 3]| {
+    let [u, v, w] = [0, 1, 2].map(|d| (p[d] - [xs, ys, zs][d][0]) / size[d]);
+    let bottom = (1.0 - u) * (1.0 - v) * cvals[0]
+      + u * (1.0 - v) * cvals[1]
+      + u * v * cvals[2]
+      + (1.0 - u) * v * cvals[3];
+    let top = (1.0 - u) * (1.0 - v) * cvals[4]
+      + u * (1.0 - v) * cvals[5]
+      + u * v * cvals[6]
+      + (1.0 - u) * v * cvals[7];
+    (1.0 - w) * bottom + w * top
+  };
+  let corner_offsets = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [1, 1, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    [1, 0, 1],
+    [1, 1, 1],
+    [0, 1, 1],
+  ];
+  halves.iter().any(|(hx, hy, hz, values)| {
+    corner_offsets.iter().zip(values).any(|(o, &value)| {
+      let p = [hx[o[0]], hy[o[1]], hz[o[2]]];
+      value.is_finite()
+        && (value - trilinear(p)).abs() / slope
+          > CONTOUR3D_BEND_TOLERANCE * side
+    })
+  })
+}
+
 /// A field's gradient (its change across half the box) below this fraction
 /// of the field's interquartile range over the box is too small for its
 /// direction to say which way the level surface faces.
@@ -28165,6 +28305,11 @@ fn contour3d_render(
   // `Mesh -> n` (or one count / list of values per axis): the surfaces are
   // cut by planes at those x, y and z values instead of the grid's.
   let mut mesh_levels: Option<Vec<MeshLevels>> = None;
+  // `MaxRecursion -> r`: a cell the surface crosses is halved up to `r`
+  // times where the surface bends across it (see `contour_cell_bends`),
+  // and the default mesh follows the halved cells' faces, so it is finer
+  // there, as in Wolfram's adaptive sampling.
+  let mut max_recursion: Option<usize> = None;
   // `MeshStyle -> s` or `{s1, s2, s3}` (cycled over the x, y and z mesh
   // lines); `MeshStyle -> None` hides the mesh.
   let mut mesh_styles: Vec<Expr> = Vec::new();
@@ -28234,6 +28379,11 @@ fn contour3d_render(
             && n >= 2
           {
             plot_points = Some(n as usize);
+          }
+        }
+        Expr::Identifier(name) if name == "MaxRecursion" => {
+          if let Ok(Expr::Integer(n)) = evaluate_expr_to_expr(replacement) {
+            max_recursion = Some(n.clamp(0, 6) as usize);
           }
         }
         Expr::Identifier(name) if name == "AxesLabel" => {
@@ -28375,6 +28525,9 @@ fn contour3d_render(
   // The part of a `RegionPlot3D` solid's boundary each of
   // `world_triangles` belongs to (see `surface_part`).
   let mut triangle_part: Vec<usize> = Vec::new();
+  // How often the cell each of `world_triangles` was traced in was halved
+  // under `MaxRecursion` (the default mesh is that much finer there).
+  let mut triangle_mesh_depth: Vec<usize> = Vec::new();
   let mut content: Vec<Expr> = Vec::new();
   // Under a `ColorFunction`: the position in `content` of each level's
   // item, with its triangles and their indices into `world_triangles`.
@@ -28504,15 +28657,57 @@ fn contour3d_render(
               // full depth before tracing (`forced`); after an empty first
               // pass, any cell near the level is split once it traces
               // nothing (below).
-              let mut stack = vec![(xs, ys, zs, cvals, 0_usize, false)];
-              while let Some((xs, ys, zs, cvals, depth_level, forced)) =
-                stack.pop()
+              let mut stack =
+                vec![(xs, ys, zs, cvals, 0_usize, false, 0_usize)];
+              while let Some((
+                xs,
+                ys,
+                zs,
+                cvals,
+                depth_level,
+                forced,
+                mesh_depth,
+              )) = stack.pop()
               {
+                // A cell the surface bends across is halved first (under
+                // `MaxRecursion`); thin sheets are looked for in the halves.
+                let crosses = cvals.iter().all(|v| v.is_finite())
+                  && cvals.iter().any(|&v| v <= level)
+                  && cvals.iter().any(|&v| v >= level);
+                let halves = match body {
+                  Some((body, vars))
+                    if crosses
+                      && !forced
+                      && max_recursion.is_some_and(|r| mesh_depth < r)
+                      && refinement_budget > 0 =>
+                  {
+                    split_contour_cell(body, vars, xs, ys, zs)
+                  }
+                  _ => Vec::new(),
+                };
+                if !halves.is_empty()
+                  && contour_cell_bends(xs, ys, zs, &cvals, level, &halves)
+                {
+                  refinement_budget -= 1;
+                  for (xs, ys, zs, cvals) in halves {
+                    stack.push((
+                      xs,
+                      ys,
+                      zs,
+                      cvals,
+                      depth_level,
+                      forced,
+                      mesh_depth + 1,
+                    ));
+                  }
+                  continue;
+                }
                 if let Some((body, vars)) = body
                   && depth_level < CONTOUR3D_REFINE_DEPTH
                   && refinement_budget > 0
                   && (forced
                     || (depth_level == 0
+                      && mesh_depth == 0
                       && !refine
                       && cell_may_hide_thin_sheet(&field, [i, j, k], level)))
                 {
@@ -28520,7 +28715,15 @@ fn contour3d_render(
                   for (xs, ys, zs, cvals) in
                     split_contour_cell(body, vars, xs, ys, zs)
                   {
-                    stack.push((xs, ys, zs, cvals, depth_level + 1, true));
+                    stack.push((
+                      xs,
+                      ys,
+                      zs,
+                      cvals,
+                      depth_level + 1,
+                      true,
+                      mesh_depth,
+                    ));
                   }
                   continue;
                 }
@@ -28614,6 +28817,7 @@ fn contour3d_render(
                       triangle_body.push(surf_idx);
                       triangle_level.push(level);
                       triangle_part.push(part);
+                      triangle_mesh_depth.push(mesh_depth);
 
                       // World-coordinate copy for `Show[]` to merge via GraphicsComplex.
                       let wn = surface_part_normal(part).unwrap_or_else(|| {
@@ -28662,7 +28866,15 @@ fn contour3d_render(
                     for (xs, ys, zs, cvals) in
                       split_contour_cell(body, vars, xs, ys, zs)
                     {
-                      stack.push((xs, ys, zs, cvals, depth_level + 1, false));
+                      stack.push((
+                        xs,
+                        ys,
+                        zs,
+                        cvals,
+                        depth_level + 1,
+                        false,
+                        mesh_depth,
+                      ));
                     }
                   }
                 }
@@ -29085,6 +29297,9 @@ fn contour3d_render(
       .collect();
     for (ti, (tri, _)) in world_triangles.iter().enumerate() {
       let t = tri.map(|p| [p.x, p.y, p.z]);
+      // A triangle traced in a cell `MaxRecursion` halved `d` times is cut
+      // by the planes of the grid halved as often (the faces of its cell).
+      let mesh_depth = triangle_mesh_depth.get(ti).copied().unwrap_or(0);
       for (k, levels) in levels.iter().enumerate() {
         let vals = values[k][ti];
         if levels.is_empty() || vals.iter().any(|v| !v.is_finite()) {
@@ -29093,6 +29308,21 @@ fn contour3d_render(
         let (tol, point_tol) = tols[k];
         let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let finer: Vec<f64>;
+        let levels: &[f64] = match mesh_fns[k] {
+          Contour3dMeshFn::Coord(axis)
+            if mesh_depth > 0 && mesh_levels.is_none() =>
+          {
+            let (start, step) =
+              [(x_min, x_step), (y_min, y_step), (z_min, z_step)][axis];
+            let step = step / (1_usize << mesh_depth) as f64;
+            let first = ((lo - tol - start) / step).ceil() as i64;
+            let last = ((hi + tol - start) / step).floor() as i64;
+            finer = (first..=last).map(|i| start + i as f64 * step).collect();
+            &finer
+          }
+          _ => levels,
+        };
         for &c in levels.iter().filter(|&&c| c >= lo - tol && c <= hi + tol) {
           // The corners on the level, and where edges cross it.
           let mut ends: Vec<[f64; 3]> = Vec::new();
