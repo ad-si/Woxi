@@ -60229,8 +60229,7 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } = spec
       && is_initialization_option(pattern, replacement)
     {
-      let _ = evaluate_expr_to_expr(replacement);
-      record_initialization_run(replacement);
+      run_manipulate_initialization(replacement, &args[1..]);
       true
     } else {
       false
@@ -60283,8 +60282,7 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if !already_initialized
           && is_initialization_option(pattern, replacement)
         {
-          let _ = evaluate_expr_to_expr(replacement);
-          record_initialization_run(replacement);
+          run_manipulate_initialization(replacement, &args[1..]);
         }
         out_args.push(spec.clone());
       }
@@ -60390,6 +60388,39 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(call("Manipulate", out_args))
+}
+
+/// Run a Manipulate's `Initialization` code `init` with the control
+/// variables it reads bound to their starting values, as a `DynamicModule`
+/// sets its variables before its Initialization runs: code sizing an array
+/// by a hidden `{{rows, 3}, ControlType -> None}` control sees `3`, not the
+/// bare symbol `rows` (which would make e.g. `RandomInteger[…, {rows, 4}]`
+/// report `RandomInteger::array`). A control name the code uses as a
+/// pattern variable (`f[t_] := …`) is a different, local symbol there and is
+/// left unbound.
+fn run_manipulate_initialization(init: &Expr, specs: &[Expr]) {
+  let pattern_names = crate::evaluator::scoping::pattern_variable_names(init);
+  let code = crate::syntax::expr_to_source_form(init);
+  let bindings: Vec<(String, String)> =
+    manipulate_initial_value_bindings(specs)
+      .into_iter()
+      .filter(|(name, _)| {
+        !pattern_names.contains(name)
+          && code_mentions_any_symbol(
+            &code,
+            std::slice::from_ref(name),
+            &pattern_names,
+          )
+      })
+      .collect();
+  if bindings.is_empty() {
+    let _ = evaluate_expr_to_expr(init);
+  } else {
+    crate::with_scoped_globals(&bindings, || {
+      let _ = evaluate_expr_to_expr(init);
+    });
+  }
+  record_initialization_run(init);
 }
 
 /// The variable name a Manipulate spec list declares — `{u, ...}` or
