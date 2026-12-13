@@ -1441,45 +1441,71 @@ pub(crate) fn list_value_extent(
 /// every stretch of two or more finite points (an isolated point, such as
 /// a step function's value at a jump on the end of the domain, is not
 /// drawn), with outliers clipped as [`outlier_clipped_extent`] does unless
-/// `keep_outliers`. The quantiles weigh each sample by the stretch of x it
-/// stands for, so the refinement that piles samples up at a pole does not
-/// skew them: they are the quantiles of the curve over its domain.
+/// `keep_outliers`. The quantiles are those of the drawn polyline over its
+/// domain: each straight piece between neighboring samples spreads its
+/// stretch of x evenly over the y values it passes through. So the
+/// refinement that piles samples up at a pole does not skew them, and a
+/// sparsely sampled flank of a peak counts for the values it sweeps
+/// through rather than for the one value of its nearest sample.
 fn drawn_y_range(
   curves: &[Vec<(f64, f64)>],
   keep_outliers: bool,
 ) -> (f64, f64) {
-  let mut weighted: Vec<(f64, f64)> = Vec::new();
+  // Each piece as `(y_low, y_high, x_stretch)`.
+  let mut pieces: Vec<(f64, f64, f64)> = Vec::new();
   for curve in curves {
     for segment in split_into_segments(curve) {
-      let n = segment.len();
-      for i in 0..n {
-        let left = segment[i.saturating_sub(1)].0;
-        let right = segment[(i + 1).min(n - 1)].0;
-        weighted.push((segment[i].1, ((right - left) / 2.0).abs()));
+      for pair in segment.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        pieces.push((y0.min(y1), y0.max(y1), (x1 - x0).abs()));
       }
     }
   }
-  if weighted.is_empty() {
+  if pieces.is_empty() {
     return (-1.0, 1.0);
   }
-  weighted.sort_by(|a, b| a.0.total_cmp(&b.0));
-  let extent = (weighted[0].0, weighted[weighted.len() - 1].0);
+  let extent = pieces
+    .iter()
+    .fold((f64::INFINITY, f64::NEG_INFINITY), |acc, p| {
+      (acc.0.min(p.0), acc.1.max(p.1))
+    });
   if keep_outliers {
     return extent;
   }
-  let total: f64 = weighted.iter().map(|&(_, w)| w).sum();
+  let total: f64 = pieces.iter().map(|&(_, _, w)| w).sum();
   if total.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
     return extent;
   }
-  let quantile = |q: f64| {
-    let mut acc = 0.0;
-    for &(y, w) in &weighted {
-      acc += w;
-      if acc >= q * total {
-        return y;
+  // The stretch of x over which the polyline lies at or below `q`.
+  let below = |q: f64| -> f64 {
+    pieces
+      .iter()
+      .map(|&(lo, hi, w)| {
+        if q >= hi {
+          w
+        } else if q < lo {
+          0.0
+        } else {
+          w * (q - lo) / (hi - lo)
+        }
+      })
+      .sum()
+  };
+  let quantile = |p: f64| {
+    let target = p * total;
+    let (mut lo, mut hi) = extent;
+    for _ in 0..100 {
+      let mid = f64::midpoint(lo, hi);
+      if mid <= lo || mid >= hi {
+        break;
+      }
+      if below(mid) >= target {
+        hi = mid;
+      } else {
+        lo = mid;
       }
     }
-    extent.1
+    hi
   };
   outlier_clipped_extent((quantile(0.175), quantile(0.825)), extent)
 }
