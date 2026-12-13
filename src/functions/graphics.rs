@@ -53268,7 +53268,7 @@ fn inline_box_svg_where(
   default_size: f64,
   needs_layout: fn(&Expr) -> bool,
 ) -> Option<String> {
-  let (content, size, color, family) = match expr {
+  let (content, size, color, family, bold, italic) = match expr {
     Expr::FunctionCall { name, .. } if is_style_wrapper(name) => {
       let style = extract_cell_style(expr);
       (
@@ -53276,9 +53276,11 @@ fn inline_box_svg_where(
         style.font_size.unwrap_or(default_size),
         style.color,
         style.font_family,
+        style.font_weight == "bold",
+        style.font_style == "italic",
       )
     }
-    other => (other, default_size, None, None),
+    other => (other, default_size, None, None, false, false),
   };
   // The boxes are spelled either as inline `\!\(\*…\)` notation in a
   // string or as a box tree shown through `DisplayForm`/`RawBoxes`
@@ -53311,12 +53313,29 @@ fn inline_box_svg_where(
       layout_box(&boxes, size)
     }
   };
-  let layout = match family.as_deref() {
-    Some(family) => with_box_font_family(Some(family), lay),
-    None => lay(),
+  // `Style[…, Bold]` sets the numerator, denominator and scripts in bold
+  // (advancing by the wider bold glyphs), as a bold `StyleBox` does.
+  let lay_weighted = || {
+    if bold {
+      with_box_bold(true, lay)
+    } else {
+      lay()
+    }
+  };
+  let mut layout = match family.as_deref() {
+    Some(family) => with_box_font_family(Some(family), lay_weighted),
+    None => lay_weighted(),
   };
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
+  }
+  if bold {
+    layout.elements =
+      format!("<g font-weight=\"bold\">{}</g>", layout.elements);
+  }
+  if italic {
+    layout.elements =
+      format!("<g font-style=\"italic\">{}</g>", layout.elements);
   }
   // A `Style[…, color]` wrapper paints the whole fraction, bar included.
   let fill =
