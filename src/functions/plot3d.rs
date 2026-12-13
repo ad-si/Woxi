@@ -20688,6 +20688,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (a 12 × 2 × 7.2 box) at `ImageSize -> {550, 350}`, seen from
   // `ViewPoint -> {2, -10, 2}`, draws the 12 units about 505 px wide, as
   // the outline fit does (sphere framing would span 310).
+  // So does one seen head-on from a finite point straight down a
+  // coordinate axis, however close: Wolfram's snapshot of a Demonstration's
+  // two spheres falling past an unboxed z axis (a 14 × 4 × 51 box) at
+  // `ImageSize -> {300, 450}`, seen from `ViewPoint -> Front`, runs the
+  // axis over the picture's whole height, as the outline fit does (sphere
+  // framing would fit the box's diagonal into the 300 px width, drawing it
+  // about 0.65× as tall).
   let elongated_automatic_range = plot_range.is_none() && {
     let sides = primitives_extent(&prims).map(|(lo, hi)| hi - lo);
     let longest = sides.into_iter().fold(0.0, f64::max);
@@ -20695,8 +20702,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     longest.is_finite()
       && !primitives_extent(&prims).into_iter().any(range_is_flat)
       && longest > COMPACT_BOX_MAX_SIDE_RATIO * shortest
-      && view_distance.is_finite()
-      && view_distance >= DISTANT_VIEW_POINT
+      && ((axis_view_point && !view_point_at_infinity)
+        || (view_distance.is_finite() && view_distance >= DISTANT_VIEW_POINT))
   };
   // A pinned box that is much longer than it is thick keeps the outline
   // fit under the default camera: Wolfram's snapshots of a Demonstration's
@@ -23599,7 +23606,12 @@ fn parse_axes_labels(
     Expr::List(items) => items.to_vec(),
     // A bare `Automatic` labels every axis, not just the first.
     Expr::Identifier(s) if s == "Automatic" => vec![value.clone(); 3],
-    other => vec![other.clone()],
+    // Any other single label names the vertical axis, which in 3D is
+    // the z axis (as `AxesLabel -> lbl` labels the y axis in 2D).
+    other => {
+      let none = Expr::Identifier("None".to_string());
+      vec![none.clone(), none, other.clone()]
+    }
   };
   let mut labels: [Option<String>; 3] = [None, None, None];
   for (i, item) in items.iter().take(3).enumerate() {

@@ -5255,6 +5255,9 @@ mod fuzz_hard_errors {
     // to the last bit and also covers values past the machine range.
     check("N[10^-400/3, 0]", "0``400.47712125471963", &[]);
     check("N[1 + I, 0]", "0``0 + 0``0*I", &[]);
+    // The magnitude is Log10 of the exact value, correctly rounded, not
+    // Log10 of its machine rounding.
+    check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
     check("N[1.5, 0]", "1.5", &[]);
     check("N[1, $MinPrecision]", "0``0", &[]);
   }

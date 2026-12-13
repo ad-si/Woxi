@@ -1666,6 +1666,36 @@ fn size(svg: &str) -> (f64, f64) {
 mod framing {
   use super::*;
 
+  /// Regression: an unboxed, elongated scene seen head-on down a coordinate
+  /// axis (`ViewPoint -> Front`) in a picture of fixed size fits its box
+  /// outline to the frame, as Wolfram does, instead of fitting the sphere
+  /// around the box into the picture's narrow side. A tall column then
+  /// runs over nearly the picture's whole height.
+  #[test]
+  fn elongated_head_on_view_fits_its_outline() {
+    let s = svg(
+      "Graphics3D[Cuboid[{-4, -3, -3}, {10, 0, 40}], Boxed -> False, \
+       ViewPoint -> Front, ImageSize -> {300, 450}]",
+    );
+    assert_eq!(size(&s), (300.0, 450.0));
+    let ys: Vec<f64> = s
+      .split("<polygon points=\"")
+      .skip(1)
+      .flat_map(|poly| {
+        let pts = poly.split('"').next().unwrap();
+        pts
+          .split(' ')
+          .filter_map(|pt| pt.split(',').nth(1)?.parse::<f64>().ok())
+          .collect::<Vec<_>>()
+      })
+      .collect();
+    assert!(!ys.is_empty(), "{s}");
+    let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // Sphere framing drew it about 285 px tall.
+    assert!(hi - lo > 400.0, "{lo}..{hi}\n{s}");
+  }
+
   /// `AspectRatio -> Full` stretches the scene to the width and height
   /// `ImageSize` gives it, whatever the box's own proportions.
   #[test]
@@ -4767,6 +4797,61 @@ mod box_and_tick_styles {
 
 mod box_and_label_options {
   use super::*;
+
+  /// The `(x, y)` position of the `<text>` element drawing `label`.
+  fn label_position(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg
+      .find(&format!(">{label}</text>"))
+      .unwrap_or_else(|| panic!("no {label} label:\n{svg}"));
+    let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let rest =
+        &tag[tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  /// Regression: a single, non-list `AxesLabel -> lbl` names the z axis of
+  /// a 3D picture (as it names the y axis in 2D), not the x axis. With only
+  /// the z axis shown, the label was dropped.
+  #[test]
+  fn single_axes_label_names_the_z_axis() {
+    let only_z = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 10}], Boxed -> False, \
+       ViewPoint -> Front, Axes -> {False, False, True}, \
+       AxesLabel -> \"meters\"]",
+    );
+    assert!(only_z.contains(">meters</text>"), "{only_z}");
+
+    // With all three axes drawn, the label sits beside the vertical axis,
+    // halfway up, rather than below the box like the x axis label.
+    let s = svg(
+      "Graphics3D[Cuboid[], ViewPoint -> Front, Axes -> True, \
+       AxesLabel -> \"zed\", ImageSize -> 300]",
+    );
+    let (_, height) = size(&s);
+    let (_, y) = label_position(&s, "zed");
+    assert!(
+      (y - height / 2.0).abs() < height / 4.0,
+      "{y} of {height}\n{s}"
+    );
+    let as_list = svg(
+      "Graphics3D[Cuboid[], ViewPoint -> Front, Axes -> True, \
+       AxesLabel -> {None, None, \"zed\"}, ImageSize -> 300]",
+    );
+    assert_eq!(label_position(&as_list, "zed"), label_position(&s, "zed"));
+
+    // The same goes for a surface plot.
+    let surface = svg(&format!("{SURFACE}, AxesLabel -> \"height\"]"));
+    let listed = svg(&format!(
+      "{SURFACE}, AxesLabel -> {{None, None, \"height\"}}]"
+    ));
+    assert_eq!(
+      label_position(&surface, "height"),
+      label_position(&listed, "height")
+    );
+  }
 
   const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, \
      Mesh -> None";
