@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- A 3D plot surface colored by `PlotStyle` keeps the default theme's white
+    `Specularity` highlight when the plot sets a `Lighting` option, such as
+    `Lighting -> "Neutral"`, as a published Demonstration snapshot shows.
+    It used to be drawn matte, with flatter and more saturated colors.
+- `N[expr, 0]` gives the accuracy of each number's magnitude correctly
+    rounded (`N[1/3, 0]` is ``0``0.47712125471966244``), not off in the
+    last digit from the platform's `Log10`.
 - `InsertLinebreaks` keeps the line breaks already in its string and wraps
     each line on its own, so a line that fits stays whole. It used to count
     a break as part of a word, which split a short line in two.
