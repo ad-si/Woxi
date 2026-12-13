@@ -17239,6 +17239,74 @@ impl SolidOccluder<'_> {
   }
 }
 
+/// The plane through the circle where the surface of sphere `(c, r)` meets
+/// the surface of an overlapping sphere `(oc, or)`, as `(n, d)` with
+/// `n · p + d` negative exactly where a point `p` on the first sphere lies
+/// inside the other one. `None` when the surfaces do not cross (apart, or
+/// one wholly inside the other).
+fn sphere_seam_plane(
+  c: &Point3D,
+  r: f64,
+  oc: &Point3D,
+  or: f64,
+) -> Option<([f64; 3], f64)> {
+  let delta = [c.x - oc.x, c.y - oc.y, c.z - oc.z];
+  let dist = v_dot(delta, delta).sqrt();
+  if dist <= 1e-12 || dist >= r + or || dist <= (r - or).abs() {
+    return None;
+  }
+  // |p - oc|² - or² - (|p - c|² - r²), linear in p; on the first sphere
+  // the second term vanishes.
+  let n = delta.map(|v| 2.0 * v);
+  let d = (oc.x * oc.x + oc.y * oc.y + oc.z * oc.z)
+    - (c.x * c.x + c.y * c.y + c.z * c.z)
+    - or * or
+    + r * r;
+  Some((n, d))
+}
+
+/// Keep the parts of `tris` on the side of `plane` (`n · p + d ≥ 0`),
+/// splitting the triangles it crosses.
+fn clip_triangles_by_plane(
+  tris: Vec<(Point3D, Point3D, Point3D)>,
+  (n, d): ([f64; 3], f64),
+) -> Vec<(Point3D, Point3D, Point3D)> {
+  let side = |p: &Point3D| n[0] * p.x + n[1] * p.y + n[2] * p.z + d;
+  let mut out = Vec::with_capacity(tris.len());
+  for (a, b, c) in tris {
+    let corners = [a, b, c];
+    let s = corners.map(|p| side(&p));
+    if s.iter().all(|&v| v >= 0.0) {
+      out.push((a, b, c));
+      continue;
+    }
+    if s.iter().all(|&v| v <= 0.0) {
+      continue;
+    }
+    // Walk the outline, keeping inside corners and the crossings.
+    let mut poly: Vec<Point3D> = Vec::with_capacity(4);
+    for i in 0..3 {
+      let j = (i + 1) % 3;
+      let (p, q) = (corners[i], corners[j]);
+      if s[i] >= 0.0 {
+        poly.push(p);
+      }
+      if (s[i] >= 0.0) != (s[j] >= 0.0) {
+        let t = s[i] / (s[i] - s[j]);
+        poly.push(Point3D {
+          x: p.x + t * (q.x - p.x),
+          y: p.y + t * (q.y - p.y),
+          z: p.z + t * (q.z - p.z),
+        });
+      }
+    }
+    for k in 1..poly.len().saturating_sub(1) {
+      out.push((poly[0], poly[k], poly[k + 1]));
+    }
+  }
+  out
+}
+
 /// Bounding sphere of a sphere, cylinder or cone primitive.
 fn solid_bounding_sphere(prim: &Primitive3D) -> Option<(Point3D, f64)> {
   match prim {
@@ -21146,6 +21214,24 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if !holed_boundaries.is_empty() {
             let mut it = keep.iter();
             holed_boundaries.retain(|_| *it.next().unwrap_or(&true));
+          }
+        }
+        // Two overlapping opaque spheres meet along a circle. The facets
+        // that straddle it are only partly hidden; cut them there, so the
+        // seam is the smooth circle rather than the saw-toothed facet
+        // boundary of whichever sphere the painter's sort puts in front.
+        if let Primitive3D::Sphere { center, radius, .. } = prim
+          && holed_boundaries.is_empty()
+        {
+          for o in &enclosing {
+            if let OccluderShape::Sphere {
+              center: oc,
+              radius: or,
+            } = &o.shape
+              && let Some(plane) = sphere_seam_plane(center, *radius, oc, *or)
+            {
+              tris = clip_triangles_by_plane(tris, plane);
+            }
           }
         }
       }

@@ -4032,6 +4032,45 @@ mod arrows_and_box {
     assert!(head < last_face, "{s}");
   }
 
+  // Two overlapping opaque spheres meet along a circle: the facets that
+  // cross it are cut there, so the seam between a two-tone ball's halves
+  // is a smooth line rather than the saw-toothed facet boundary.
+  #[test]
+  fn overlapping_opaque_spheres_meet_on_a_smooth_seam() {
+    let s = svg(
+      "Graphics3D[{Red, Sphere[{0, 0, 0}, 1], Blue, Sphere[{0, 0, 0.2}, 1]}, \
+       Boxed -> False, ViewPoint -> {0, -3, 0}, \
+       Lighting -> {{\"Ambient\", White}}]",
+    );
+    let ys = |color: &str| -> Vec<f64> {
+      s.lines()
+        .filter(|l| {
+          l.starts_with("<polygon")
+            && l.contains(&format!("fill=\"rgb({color})\""))
+        })
+        .flat_map(|l| {
+          let pts = l.split("points=\"").nth(1).unwrap().split('"').next();
+          pts
+            .unwrap()
+            .split(' ')
+            .filter_map(|p| p.split(',').nth(1)?.parse::<f64>().ok())
+            .collect::<Vec<_>>()
+        })
+        .collect()
+    };
+    let (red, blue) = (ys("255,0,0"), ys("0,0,255"));
+    assert!(!red.is_empty() && !blue.is_empty(), "{s}");
+    // The seam plane z = 0.1 passes through the eye, so it projects to one
+    // horizontal line: the lower (red) ball lies below it on screen, the
+    // upper (blue) one above.
+    let red_top = red.iter().copied().fold(f64::INFINITY, f64::min);
+    let blue_bottom = blue.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+      (red_top - blue_bottom).abs() < 1.5,
+      "{red_top} {blue_bottom}"
+    );
+  }
+
   // A long straight segment is cut into pieces a few pixels long, so where
   // it passes into a surface it disappears close to the crossing rather
   // than up to an eighth of its length away.
