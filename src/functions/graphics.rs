@@ -31858,15 +31858,19 @@ fn is_lowercase_greek_letter(c: char) -> bool {
 }
 
 /// SVG-escape label text, setting each lowercase Greek letter that stands
-/// alone as a word (no letter or digit on either side) in italics.
-fn svg_escape_label_greek_italics(text: &str) -> String {
+/// alone as a word (no letter or digit on either side) in italics. With
+/// `include_pi`, a lone `π` is slanted as well: in the string of a graphic's
+/// `PlotLabel` it is just a character set in `TraditionalForm` (Wolfram's
+/// snapshots show the `π` of a `"total: π"` label in italics), whereas a
+/// `Text[…]` display keeps it upright.
+fn svg_escape_label_greek_italics(text: &str, include_pi: bool) -> String {
   let chars: Vec<char> = text.chars().collect();
   let is_word_char =
     |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
   let mut out = String::new();
   let mut plain = String::new();
   for (i, &c) in chars.iter().enumerate() {
-    let lone = is_lowercase_greek_letter(c)
+    let lone = (is_lowercase_greek_letter(c) || (include_pi && c == '\u{3C0}'))
       && !(i > 0 && is_word_char(i - 1))
       && !is_word_char(i + 1);
     if lone {
@@ -31967,11 +31971,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           svg_escape(unquoted)
         );
       }
-      if (LABEL_GREEK_ITALICS.with(std::cell::Cell::get)
-        || TEXT_GREEK_ITALICS.with(std::cell::Cell::get))
+      let label_italics = LABEL_GREEK_ITALICS.with(std::cell::Cell::get);
+      if (label_italics || TEXT_GREEK_ITALICS.with(std::cell::Cell::get))
         && !export_upright_letters()
       {
-        return svg_escape_label_greek_italics(unquoted);
+        return svg_escape_label_greek_italics(unquoted, label_italics);
       }
       svg_escape(unquoted)
     }

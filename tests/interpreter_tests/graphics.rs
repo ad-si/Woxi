@@ -25488,7 +25488,7 @@ mod plot3d {
 
     /// A plot label is set in `TraditionalForm`, where a lowercase Greek
     /// letter standing alone as a word of a string is italic while the rest
-    /// of the text — a Greek letter inside a word, `π`, a capital — stays
+    /// of the text — a Greek letter inside a word, a capital — stays
     /// upright. As part of a scheduled QA routine, Woxi Studio was tested
     /// against a randomly sampled Wolfram Demonstration notebook whose
     /// `PlotLabel` was a `Row` of strings naming Greek parameters; its
@@ -25514,10 +25514,48 @@ mod plot3d {
       }
       let svg =
         export_svg("Graphics[Circle[], PlotLabel -> \"αβ, π, Ω and γ2\"]");
-      assert!(svg.contains(">αβ, π, Ω and γ2</text>"), "{svg}");
+      assert!(
+        svg.contains(&format!(">αβ, {}, Ω and γ2</text>", italic("π"))),
+        "{svg}"
+      );
       // Exported text outside graphics keeps its letters upright.
       let svg = export_svg("Style[\"Within α\", 12]");
       assert!(!svg.contains(&italic("α")), "{svg}");
+    }
+
+    /// A `π` standing alone as a word of a `PlotLabel` string is just a
+    /// character of text set in `TraditionalForm`, so it is italic like any
+    /// other lone lowercase Greek letter (only the symbol `Pi` reads as the
+    /// upright constant), while a `π` inside a word or next to a digit stays
+    /// upright. As part of a scheduled QA routine, Woxi Studio was tested
+    /// against a randomly sampled Wolfram Demonstration notebook whose
+    /// `PlotLabel` switched between a degree and a `π` total; its snapshot
+    /// shows the `π` italic, Woxi drew it upright. This is a self-authored,
+    /// construct-equivalent example.
+    #[test]
+    fn plot_label_strings_set_a_lone_pi_in_italics() {
+      let italic =
+        |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+      for code in [
+        "Graphics[Circle[], PlotLabel -> \"sum: π\"]",
+        "Graphics[Circle[], PlotLabel -> Style[Row[{\"sum: \", \"π\"}], 16]]",
+        "Plot[s, {s, 0, 1}, PlotLabel -> \"sum: π\"]",
+      ] {
+        let svg = export_svg(code);
+        assert!(
+          svg.contains(&format!("sum: {}", italic("π"))),
+          "{code}: {svg}"
+        );
+      }
+      let svg = export_svg("Graphics[Circle[], PlotLabel -> \"2π and πr\"]");
+      assert!(svg.contains(">2π and πr</text>"), "{svg}");
+      // A `Text[…]` display keeps a lone `π` upright.
+      clear_state();
+      let svg = interpret_with_stdout("Text[\"sum: π\"]")
+        .unwrap()
+        .output_svg
+        .unwrap_or_default();
+      assert!(!svg.contains(&italic("π")), "{svg}");
     }
 
     /// A subscripted symbol in a label is typeset in `TraditionalForm`
