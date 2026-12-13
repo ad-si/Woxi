@@ -133,7 +133,8 @@ pub fn dispatch_datetime_functions(
     "Clock" if args.len() <= 2 => {
       return crate::functions::datetime_ast::clock_ast(args).map(Ok);
     }
-    "TimeUsed" if args.is_empty() => {
+    // Any arguments are ignored (`TimeUsed[x]` is the time used too).
+    "TimeUsed" => {
       return Some(Ok(Expr::Real(crate::functions::memory::cpu_time_used())));
     }
     "DayName" => {

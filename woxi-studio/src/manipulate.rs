@@ -9786,6 +9786,45 @@ mod tests {
     assert!(icon.width > 18.0, "width {}", icon.width);
   }
 
+  /// A setter choice labeled with a negative power of styled text
+  /// (`Style["k", Italic]^-1`, `Row[{Style["k", Italic], "!"}]^-1`) shows
+  /// the stacked fraction the FrontEnd typesets, not the flat `1/k`, while
+  /// a positive power (`k²`) and a plain styled letter stay text.
+  #[test]
+  fn setter_choice_with_styled_reciprocal_renders_as_fraction() {
+    let code = r#"Manipulate[q,
+      {{q, 1, "terms"}, {
+        1 -> Style["k", Italic],
+        2 -> Style["k", Italic]^2,
+        3 -> Style["k", Italic]^(-1),
+        4 -> Style["k", Italic]^(-2),
+        5 -> Row[{Style["k", Italic], "!"}]^(-1),
+        6 -> 3/Style["k", Italic]
+      }, Setter}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    match &state.controls[0] {
+      ControlState::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert!(value_label_svgs[0].is_none(), "{value_labels:?}");
+        assert!(value_label_svgs[1].is_none(), "{value_labels:?}");
+        for i in 2..6 {
+          assert!(
+            value_label_svgs[i].is_some(),
+            "choice {} stacks: {value_labels:?}",
+            i + 1
+          );
+        }
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A setter choice labeled with a picture stacked above its words
   /// (`1 -> Column[{Rotate[Graphics[…], 90 Degree], "Right"}, Center]`)
   /// draws the whole column, picture included, on its button — not the

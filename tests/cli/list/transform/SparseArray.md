@@ -72,3 +72,10 @@ It counts as the array it stands for:
 $ wo '{SparseArrayQ[SparseArray[{1 -> 5}, 3]], ArrayQ[SparseArray[{1 -> 5}, 3]], MatrixQ[SparseArray[{{1, 2}, {3, 4}}]]}'
 {True, True, True}
 ```
+
+A list of positions on the left of a rule gives all of them the same value:
+
+```scrut
+$ wo 'Normal[SparseArray[{{1, 1}, {1, 2}, {1, 4}} -> 1, {1, 5}]]'
+{{1, 1, 0, 1, 0}}
+```
