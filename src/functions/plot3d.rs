@@ -8785,6 +8785,7 @@ fn vector_plot3d_solid(
   n: usize,
   color_function: Option<&ColorFn>,
   color_scaling: bool,
+  uniform_lengths: bool,
   styles: &[Vec<Expr>],
   opts: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -8868,7 +8869,14 @@ fn vector_plot3d_solid(
     ),
   ];
   for ((f, p, v, m), cargs) in samples.iter().zip(&color_args) {
-    let half = [0, 1, 2].map(|d| 0.5 * v[d] * length_per * sides[d]);
+    // A `None` scaling function (`VectorScale -> {s, aspect, None}`) draws
+    // every arrow as long as the longest one.
+    let per = if uniform_lengths {
+      longest / m
+    } else {
+      length_per
+    };
+    let half = [0, 1, 2].map(|d| 0.5 * v[d] * per * sides[d]);
     let a = [p[0] - half[0], p[1] - half[1], p[2] - half[2]];
     let b = [p[0] + half[0], p[1] + half[1], p[2] + half[2]];
     let t = if m_hi > m_lo {
@@ -8990,19 +8998,28 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  let (xvar, x_min, x_max) = parse_iterator(&args[1], "first")?;
+  let (yvar, y_min, y_max) = parse_iterator(&args[2], "second")?;
+  let (zvar, z_min, z_max) = parse_iterator(&args[3], "third")?;
+
+  // `VectorPlot3D[{f[a], g[a], 0}, …]` with `f[a_] := … x …`: the head
+  // holds its arguments, so a body that only brings in the plot variables
+  // once evaluated has to be resolved before they can be substituted.
+  let resolved = crate::functions::plot::resolve_indirect_plot_body(
+    &args[0],
+    &[xvar.as_str(), yvar.as_str(), zvar.as_str()],
+  );
+  let field = resolved.as_ref().unwrap_or(&args[0]);
+
   // Collect one or more vector field bodies
-  let bodies: Vec<&Expr> = if let Expr::List(items) = &args[0]
+  let bodies: Vec<&Expr> = if let Expr::List(items) = field
     && !items.is_empty()
     && items.iter().all(|e| matches!(e, Expr::List(_)))
   {
     items.iter().collect()
   } else {
-    vec![&args[0]]
+    vec![field]
   };
-
-  let (xvar, x_min, x_max) = parse_iterator(&args[1], "first")?;
-  let (yvar, y_min, y_max) = parse_iterator(&args[2], "second")?;
-  let (zvar, z_min, z_max) = parse_iterator(&args[3], "third")?;
 
   // Parse options
   let mut svg_width = DEFAULT_SIZE;
@@ -9012,6 +9029,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_markers = "Arrow"; // "Arrow" or "Tube"
   let mut vector_points: Option<Vec<(f64, f64, f64)>> = None;
   let mut vector_scale: Option<f64> = None;
+  let mut uniform_lengths = false;
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
   let mut vector_color_function_given = false;
@@ -9100,6 +9118,9 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // of the plot's overall width, overriding the automatic
         // one-grid-cell-relative sizing below.
         "VectorScale" => {
+          uniform_lengths = matches!(replacement.as_ref(),
+            Expr::List(items) if matches!(items.get(2),
+              Some(Expr::Identifier(n)) if n == "None"));
           let first = match replacement.as_ref() {
             Expr::List(items) => items.first().cloned(),
             other => Some(other.clone()),
@@ -9145,6 +9166,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vector_grid.map_or(6, |g| g + 1),
       color_function.as_ref(),
       color_scaling,
+      uniform_lengths,
       &style_directives,
       &args[4..],
     );
@@ -11736,6 +11758,15 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
       apply_3d_directive(it, style);
     }
     return true;
+  }
+
+  // `Opacity[Dynamic[o]]` (or a whole `Dynamic[style]`) shows the value
+  // the dynamic expression currently has.
+  if crate::functions::graphics::contains_dynamic(expr) {
+    let released = crate::functions::graphics::release_dynamics(expr);
+    if !crate::functions::graphics::contains_dynamic(&released) {
+      return apply_3d_directive(&released, style);
+    }
   }
 
   if let Some(color) = parse_color(expr) {

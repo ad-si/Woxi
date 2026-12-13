@@ -40772,7 +40772,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert_eq!(
         interpret(
-          "Union[Round[Norm[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{x, -y}, {x, -2, 2}, {y, -2, 2}][[1]], Arrow[p_] :> p, Infinity], 0.001]]"
+          "Union[Round[Norm[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{x, -y}, {x, -2, 2}, {y, -2, 2}][[1]], Arrow[p_] :> p, Infinity], 1/1000]]"
         )
         .unwrap(),
         "{0.225}"
@@ -40807,7 +40807,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         interpret(&format!(
           "Union[Round[Abs[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{field}, \
            {{x, -3, 3}}, {{y, -2, 2}}, VectorPoints -> 12, \
-           AspectRatio -> {aspect}][[1]], Arrow[p_] :> p, Infinity], 0.001]]"
+           AspectRatio -> {aspect}][[1]], Arrow[p_] :> p, Infinity], 1/1000]]"
         ))
         .unwrap()
       };
@@ -40869,6 +40869,60 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         .unwrap(),
         "True"
       );
+    }
+
+    /// Regression: a field that names the plot variables only through a
+    /// function's definition (`f[a_] := {x - a, …}`) drew no arrows, since
+    /// the held body was sampled without evaluating it first.
+    #[test]
+    fn vector_plot3d_indirect_field() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "f[a_] := x - a; g[a_] := y + a; \
+           {Length[Cases[VectorPlot3D[{f[1], g[1], 0}, {x, -1, 1}, \
+           {y, -1, 1}, {z, -1, 1}, VectorPoints -> 2], _Arrow, Infinity]], \
+           Length[Cases[VectorPlot3D[{x - 1, y + 1, 0}, {x, -1, 1}, \
+           {y, -1, 1}, {z, -1, 1}, VectorPoints -> 2], _Arrow, Infinity]]}"
+        )
+        .unwrap(),
+        "{8, 8}"
+      );
+    }
+
+    /// `VectorScale -> {s, aspect, None}` draws every arrow at the length of
+    /// the longest one instead of in proportion to its magnitude.
+    #[test]
+    fn vector_plot3d_vector_scale_none_function() {
+      let lengths = |opts: &str| {
+        interpret(&format!(
+          "Union[Round[Cases[VectorPlot3D[{{x, 0, 0}}, {{x, 0, 1}}, \
+           {{y, 0, 1}}, {{z, 0, 1}}, VectorPoints -> 2{opts}], \
+           Arrow[Tube[{{p_, q_}}, _]] :> Norm[q - p], Infinity], 1/1000]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(
+        lengths(", VectorScale -> {Automatic, Automatic, None}"),
+        "{7/20}"
+      );
+      assert_eq!(lengths(""), "{117/1000, 7/20}");
+    }
+
+    /// Regression: `PlotStyle -> Opacity[Dynamic[o]]` drew an opaque
+    /// surface; the opacity is the value `o` currently has.
+    #[test]
+    fn plot3d_dynamic_opacity() {
+      clear_state();
+      for code in [
+        "o = 0.3; Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> None, \
+         PlotStyle -> Opacity[Dynamic[o]]]",
+        "o = 0.3; ParametricPlot3D[{x, 0, z}, {x, -1, 1}, {z, -1, 1}, \
+         Mesh -> None, PlotStyle -> Directive[Red, Opacity[Dynamic[o]]]]",
+      ] {
+        let svg = export_svg(code);
+        assert!(svg.contains("opacity=\"0.3\""), "{code}");
+      }
     }
 
     /// Regression: `ColorFunction` (the older name of
