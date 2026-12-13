@@ -4943,6 +4943,21 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
+        // A machine matrix's 2-norm is its SVD's largest singular value;
+        // going through the Gram matrix's eigenvalues loses digits.
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+          && mat
+            .iter()
+            .flatten()
+            .all(|c| matches!(c, Expr::Real(_) | Expr::Integer(_)))
+          && let Expr::List(ref singular) =
+            crate::functions::linear_algebra_ast::singular_value_list_ast(
+              std::slice::from_ref(&args[0]),
+            )?
+          && let Some(largest @ Expr::Real(_)) = singular.first()
+        {
+          return Ok(largest.clone());
+        }
         // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
         let a = args[0].clone();
         let at = call1("Transpose", a.clone());
