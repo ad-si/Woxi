@@ -11456,6 +11456,9 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
         .collect::<Option<Vec<_>>>()
         .map(|p| p.concat());
     }
+    // Styling inside a row (a bold word, a comment set in a plain font)
+    // reads as the boxes it styles; the style options are no input.
+    "StyleBox" => return boxes_to_input(args.first()?),
     _ => args
       .iter()
       .map(boxes_to_input)

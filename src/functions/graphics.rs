@@ -61388,6 +61388,14 @@ pub enum ManipulateControl {
     max: f64,
     step: f64,
     initial: f64,
+    /// Whether the sweep binds machine reals: a stepless range or one with
+    /// an inexact bound or step (`{t, 0, 2.07}`, `{t, 0, 20, .1}`) moves
+    /// through `1.`, not the exact `1`, as Wolfram's Trigger does.
+    is_real: bool,
+    /// The initial value is written exactly (`{{t, 0}, …}`, or no initial
+    /// value and an exact `min`): it binds as that exact number until the
+    /// sweep first moves.
+    exact_initial: bool,
     /// `AnimationRunning -> True`: start sweeping immediately. Wolfram's
     /// Trigger sits paused until pressed by default.
     running: bool,
@@ -76495,6 +76503,13 @@ fn parse_manipulate_control(
       .as_ref()
       .and_then(crate::functions::math_ast::try_eval_to_f64)
       .unwrap_or(min);
+    let is_real = manipulate_spec_is_real(&bounds);
+    let exact_initial = match explicit_initial.as_ref() {
+      Some(init) => !manipulate_bound_is_inexact(init),
+      None => bounds
+        .first()
+        .is_none_or(|b| !manipulate_bound_is_inexact(b)),
+    };
     // Wolfram's Trigger sits paused until pressed; only an explicit
     // `AnimationRunning -> True` starts it sweeping immediately. An
     // Animator is the other way round: it runs unless told
@@ -76537,6 +76552,8 @@ fn parse_manipulate_control(
         max,
         step,
         initial,
+        is_real,
+        exact_initial,
         running,
         repetitions,
         elements: trigger_appearance_elements(items),
@@ -78304,9 +78321,16 @@ pub fn manipulate_initial_bindings(
         name.clone(),
         continuous_binding_code(*initial, *is_real && !*exact_initial, *unit),
       )),
-      ManipulateControl::Trigger { name, initial, .. } => {
-        Some((name.clone(), format_f64_input(*initial)))
-      }
+      ManipulateControl::Trigger {
+        name,
+        initial,
+        is_real,
+        exact_initial,
+        ..
+      } => Some((
+        name.clone(),
+        trigger_binding_code(*initial, *is_real && !*exact_initial),
+      )),
       ManipulateControl::Discrete {
         name,
         values,
@@ -78385,6 +78409,17 @@ fn format_f64_input(v: f64) -> String {
     format!("{}", v as i64)
   } else {
     format!("{v}")
+  }
+}
+
+/// InputForm of a `Trigger` control's value: a machine real (`1.`) when
+/// `real`, otherwise the number as it stands (`1`, or `0.25` for a sweep
+/// an `AnimationRate` moved off its exact grid).
+pub fn trigger_binding_code(value: f64, real: bool) -> String {
+  if real {
+    format_f64_real(value)
+  } else {
+    format_f64_input(value)
   }
 }
 
@@ -79444,6 +79479,8 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         repetitions,
         elements: _,
         default_rate: _,
+        is_real: _,
+        exact_initial: _,
         label,
         label_runs,
       } => {
