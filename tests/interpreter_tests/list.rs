@@ -1603,13 +1603,16 @@ mod tensor_symmetry {
   }
 
   #[test]
-  fn non_matrix_stays_symbolic() {
-    // 1-D vector — no rank-2 symmetry classification.
-    let result = interpret("TensorSymmetry[{1, 2, 3}]").unwrap();
-    assert!(
-      result.contains("TensorSymmetry"),
-      "expected unevaluated, got {result}"
+  fn tensors_without_symmetry() {
+    // A vector, a number and a non-square matrix have no slots to exchange.
+    assert_eq!(interpret("TensorSymmetry[{1, 2, 3}]").unwrap(), "{}");
+    assert_eq!(interpret("TensorSymmetry[5]").unwrap(), "{}");
+    assert_eq!(
+      interpret("TensorSymmetry[{{1, 2, 3}, {4, 5, 6}}]").unwrap(),
+      "{}"
     );
+    // A symbol may stand for any tensor.
+    assert_eq!(interpret("TensorSymmetry[x]").unwrap(), "TensorSymmetry[x]");
   }
 }
 
@@ -23138,7 +23141,7 @@ mod gather_split_tally_messages {
       msgs
         .iter()
         .any(|m| m
-          .contains("Tally::list: List expected at position 1 in Tally[x].")),
+          .contains("Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[x].")),
       "expected list message, got {msgs:?}"
     );
     assert_eq!(interpret("Tally[f[a, b, a]]").unwrap(), "Tally[f[a, b, a]]");
