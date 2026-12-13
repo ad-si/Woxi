@@ -6377,6 +6377,27 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
         expr_to_box_form(&args[1]),
       ])
     }
+    // A bracketing head sets its arguments between its two delimiters:
+    // `AngleBracket[x, y]` → RowBox[{"〈", RowBox[{x, ",", y}], "〉"}].
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && crate::syntax::bracket_display_glyphs(name).is_some() =>
+    {
+      let (open, close) = crate::syntax::bracket_display_glyphs(name).unwrap();
+      let inner = if args.len() == 1 {
+        box_subexpr_via_user_rules(&args[0])
+      } else {
+        let mut inner = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+          if i > 0 {
+            inner.push(str_expr(","));
+          }
+          inner.push(box_subexpr_via_user_rules(arg));
+        }
+        row_box(inner)
+      };
+      row_box(vec![str_expr(open), inner, str_expr(close)])
+    }
     // General function call f[x, y] → RowBox[{f, "[", RowBox[{x, ",", y}], "]"}]
     Expr::FunctionCall { name, args } => {
       let mut parts = Vec::new();
@@ -10163,6 +10184,17 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
       ),
       tf_string(")"),
     ]),
+    // The Stirling numbers are their letter (an upright `S` for the first
+    // kind, a script `𝒮` for the second) with the first argument as a
+    // subscript and the parenthesized second one as a superscript.
+    "StirlingS1" | "StirlingS2" if args.len() == 2 => tf_box(
+      "SubsuperscriptBox",
+      vec![
+        tf_string(if name == "StirlingS1" { "S" } else { "\u{F782}" }),
+        tf(&args[0]),
+        tf_row(vec![tf_string("("), tf(&args[1]), tf_string(")")]),
+      ],
+    ),
     // `InputForm[expr]` keeps its one-line input text inside traditional
     // typesetting (`1/2` stays linear), the boxes StandardForm gives it.
     "InputForm" if args.len() == 1 => {

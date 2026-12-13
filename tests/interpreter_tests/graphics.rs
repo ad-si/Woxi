@@ -99625,3 +99625,88 @@ fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
   let (wide, narrow) = (pinned("0"), pinned("3"));
   assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }
+
+mod tables_inside_brackets_and_stirling_numbers {
+  use super::*;
+
+  /// The text drawn by the `<text>` elements of an SVG, in order.
+  fn drawn_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| {
+        let body = t.split_once('>')?.1;
+        Some(body.split("</text>").next()?.to_string())
+      })
+      .collect()
+  }
+
+  // A list holding a `TableForm` inside a `Column`/`Row` layout shows the
+  // table within its braces. Regression: the list fell back to its source
+  // text, `{TableForm[{{10}, {4}}, TableAlignments -> Center]}`.
+  #[test]
+  fn list_of_a_table_in_a_layout_draws_the_table() {
+    for code in [
+      r#"Column[{"", Row[{"a", {TableForm[{{10}, {4}}, TableAlignments -> Center]}}]}]"#,
+      r#"Column[{"", Style[Text@Row[{"a", {TableForm[{{10}, {4}}]}}], 20]}]"#,
+      r#"Column[{"x", Row[{"a", {Column[{1, 2}]}}]}]"#,
+    ] {
+      let svg = export_svg(code);
+      let texts = drawn_texts(&svg);
+      assert!(
+        !texts
+          .iter()
+          .any(|t| t.contains("TableForm") || t.contains("Column")),
+        "{code}: {texts:?}"
+      );
+      assert!(texts.iter().any(|t| t == "{"), "{code}: {texts:?}");
+      assert!(texts.iter().any(|t| t == "}"), "{code}: {texts:?}");
+    }
+  }
+
+  // `AngleBracket[TableForm[…]]` (styled or not) shows the table between
+  // the angle brackets, and a plain `AngleBracket[x, y]` in a layout reads
+  // `〈x,y〉`, not its source text.
+  #[test]
+  fn angle_bracket_in_a_layout_draws_its_brackets() {
+    for code in [
+      r#"Column[{"", Row[{AngleBracket[TableForm[{{4}, {10}}]], " = ", 3}]}]"#,
+      r#"Column[{"", Style[Text@Row[{AngleBracket[TableForm[{{4}, {10}}, TableAlignments -> Center]], " = ", 3}], 20]}]"#,
+      r#"Column[{"", Row[{AngleBracket[x, y], 3}]}]"#,
+    ] {
+      let svg = export_svg(code);
+      let texts = drawn_texts(&svg);
+      assert!(
+        !texts.iter().any(|t| t.contains("AngleBracket")),
+        "{code}: {texts:?}"
+      );
+      assert!(texts.iter().any(|t| t == "\u{2329}"), "{code}: {texts:?}");
+      assert!(texts.iter().any(|t| t == "\u{232A}"), "{code}: {texts:?}");
+    }
+  }
+
+  // In `TraditionalForm` a Stirling number is its letter with the first
+  // argument as a subscript and the parenthesized second as a superscript.
+  #[test]
+  fn traditional_form_stirling_numbers() {
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[TraditionalForm[StirlingS2[n, k]]], InputForm]"
+      )
+      .unwrap(),
+      "TagBox[FormBox[SubsuperscriptBox[\"\u{F782}\", \"n\", RowBox[{\"(\", \"k\", \")\"}]], TraditionalForm], TraditionalForm, Editable -> True]"
+    );
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[TraditionalForm[StirlingS1[n, k]]], InputForm]"
+      )
+      .unwrap(),
+      "TagBox[FormBox[SubsuperscriptBox[\"S\", \"n\", RowBox[{\"(\", \"k\", \")\"}]], TraditionalForm], TraditionalForm, Editable -> True]"
+    );
+    let svg = export_svg(
+      r#"Row[{TraditionalForm@HoldForm[StirlingS2[10, k]], " = ", 3}]"#,
+    );
+    let texts = drawn_texts(&svg);
+    assert!(!texts.iter().any(|t| t.contains("StirlingS2")), "{texts:?}");
+  }
+}
