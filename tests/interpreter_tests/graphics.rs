@@ -83378,7 +83378,7 @@ mod generalized_bar_chart {
     let plain = export_svg(
       r#"Graphics[Text[Row[{"v = ", TraditionalForm[NumberForm[{1., 2.123}, {3, 2}]]}], {0, 0}]]"#,
     );
-    assert!(plain.contains("v = {1.00,2.12}"), "{plain}");
+    assert!(plain.contains("v = {1.00, 2.12}"), "{plain}");
   }
 
   /// `Epilog` primitives are drawn over a `Histogram`, in its data
