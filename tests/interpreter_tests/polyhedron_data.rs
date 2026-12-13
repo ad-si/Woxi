@@ -298,7 +298,7 @@ mod polyhedron_data_tests {
       interpret(r#"PolyhedronData["Properties"]"#).unwrap(),
       "{Circumradius, Classes, Dual, EdgeCount, EdgeIndices, Edges, FaceCount, \
        FaceCountRules, FaceIndices, Faces, Image, Inradius, Insphere, Midradius, Name, NetCoordinates, NetFaceIndices, NetFaces, \
-       NetGraph, NetImage, Skeleton, SkeletonGraph, SkeletonImage, SurfaceArea, VertexCoordinates, VertexCount, Volume}"
+       NetGraph, NetImage, Skeleton, SkeletonGraph, SkeletonImage, SkeletonRules, SurfaceArea, VertexCoordinates, VertexCount, Volume}"
     );
   }
 
@@ -2230,6 +2230,42 @@ mod polyhedron_data_tests {
       )
       .unwrap(),
       "{0., 0.}"
+    );
+  }
+
+  // "SkeletonRules" lists the skeleton's edges as i -> j rules.
+  #[test]
+  fn polyhedron_data_skeleton_rules() {
+    assert_eq!(
+      interpret(r#"PolyhedronData["Tetrahedron", "SkeletonRules"]"#).unwrap(),
+      "{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 3, 2 -> 4, 3 -> 4}"
+    );
+  }
+
+  // Every solid has one rule per edge, matching "EdgeIndices".
+  #[test]
+  fn polyhedron_data_skeleton_rules_match_edges() {
+    assert_eq!(
+      interpret(
+        r#"Table[List @@@ PolyhedronData[n, "SkeletonRules"] ===
+             PolyhedronData[n, "EdgeIndices"],
+           {n, {"Cube", "TruncatedIcosahedron", "SquareCupola",
+             {"Pyramid", 5}}}]"#
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+  }
+
+  // GraphPlot3D draws the skeleton rules as a 3D picture.
+  #[test]
+  fn polyhedron_data_skeleton_rules_graph_plot_3d() {
+    assert_eq!(
+      interpret(
+        r#"Head[GraphPlot3D[PolyhedronData["Cube", "SkeletonRules"]]]"#
+      )
+      .unwrap(),
+      "Graphics3D"
     );
   }
 }
