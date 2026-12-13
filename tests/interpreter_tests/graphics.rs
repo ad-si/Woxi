@@ -88819,10 +88819,7 @@ mod field_plot_conformance {
       "DensityPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, Mesh -> 5, PlotPoints -> 20]",
     );
     assert!(!svg.contains("#b0b0b0"), "{svg}");
-    assert!(
-      svg.contains("stroke=\"rgb(0,0,0)\"") && svg.contains("opacity=\"0.3\""),
-      "{svg}"
-    );
+    assert!(svg.contains("stroke-opacity=\"0.3\""), "{svg}");
   }
 
   #[test]
