@@ -514,7 +514,9 @@ fn hybrid(
     if alpha <= EPS * beta1 {
       break;
     }
-    w.iter_mut().for_each(|x| *x /= alpha);
+    for x in &mut w {
+      *x /= alpha;
+    }
     vs.push(w);
     alphas.push(alpha);
     let mut p = m(&vs[k]);
@@ -525,7 +527,9 @@ fn hybrid(
     if beta <= EPS * beta1 {
       break;
     }
-    p.iter_mut().for_each(|x| *x /= beta);
+    for x in &mut p {
+      *x /= beta;
+    }
     us.push(p);
   }
   let k = vs.len();
