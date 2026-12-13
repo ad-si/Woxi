@@ -6068,6 +6068,9 @@ Woxi's two-part `CompiledFunction[specs, body]` is nothing like WL's
 eight-part bytecode object, so the printed form can never match. The binding
 rules (untyped defaults to `_Real`, element-by-element conversion of rank-n
 real arguments, result type following the signature) do conform.
+Since that two-part form (and a version-less notebook dump) is not WL's
+eight-part one, evaluating it again does not report
+`CompiledFunction::argrx`; other argument counts still do.
 
 ### `TimeSeries` and `TemporalData`
 
