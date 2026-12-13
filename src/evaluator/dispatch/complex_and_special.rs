@@ -9365,6 +9365,7 @@ fn tf_infix_glyph(head: &str) -> Option<&'static str> {
   Some(match head {
     "Union" => "\u{22C3}",
     "Intersection" => "\u{22C2}",
+    "Cross" => "\u{F4A0}",
     "Element" => "\u{2208}",
     "NotElement" => "\u{2209}",
     "ReverseElement" => "\u{220B}",

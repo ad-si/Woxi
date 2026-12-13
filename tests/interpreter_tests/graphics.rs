@@ -51273,6 +51273,32 @@ mod tree_form_graphics {
     assert!(near(x_of("f"), x_of("x").midpoint(x_of("g"))), "{svg}");
   }
 
+  /// `VertexRenderingFunction -> f` draws each vertex as `f[{x, y}, label]`
+  /// in place of the default framed label box.
+  #[test]
+  fn tree_form_vertex_rendering_function() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[TreeForm[12[2, 6[2, 3]], VertexRenderingFunction -> \
+       (Style[Text[#2, #1, Background -> White], 24] &)], \"SVG\"]",
+    )
+    .unwrap();
+    for label in ["12", "6", "2", "3"] {
+      assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
+    assert!(svg.contains("font-size=\"24\""), "{svg}");
+    // No light-yellow default boxes, only the white label backgrounds.
+    assert!(!svg.contains("rgb(255,255,222)"), "{svg}");
+    assert!(svg.contains("fill=\"rgb(255,255,255)\""), "{svg}");
+    // `Automatic` keeps the default boxes.
+    let svg = interpret(
+      "ExportString[TreeForm[f[x], VertexRenderingFunction -> Automatic], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("rgb(255,255,222)"), "{svg}");
+  }
+
   #[test]
   fn tree_form_nested() {
     clear_state();
