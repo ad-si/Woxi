@@ -4669,11 +4669,32 @@ fn strip_uniquification_suffix(src: &str) -> String {
 /// the same way [`extract_saved_initialization`] strips them, so the result
 /// evaluates as ordinary session-level input.
 pub fn reconstruct_manipulate_from_box_dump(box_dump: &str) -> Option<String> {
+  reconstruct_manipulate(box_dump, true)
+}
+
+/// [`reconstruct_manipulate_from_box_dump`] with `Null` in place of the
+/// dump's body: just the controls, for comparing them with a live widget's.
+/// Reading the saved body is not free — the symbols it names are created
+/// as it is read, and a body saved from the author's session can spell them
+/// in a package's context (`` Pkg`x ``) next to the live source's
+/// `` Global`x ``, which reports `x::shdw` for every such name.
+pub fn reconstruct_manipulate_controls_from_box_dump(
+  box_dump: &str,
+) -> Option<String> {
+  reconstruct_manipulate(box_dump, false)
+}
+
+fn reconstruct_manipulate(box_dump: &str, keep_body: bool) -> Option<String> {
   let box_dump = &separate_control_namesakes(box_dump);
   let clean = |s: &str| {
     strip_uniquification_suffix(&strip_saved_contexts(s).replace("\\\n", ""))
   };
-  let body = clean(extract_arrow_value(box_dump, "Body")?);
+  let body = extract_arrow_value(box_dump, "Body")?;
+  let body = if keep_body {
+    clean(body)
+  } else {
+    "Null".to_string()
+  };
   let specs = clean(extract_arrow_value(box_dump, "Specifications")?);
   let specs = specs.trim();
   let specs_inner = specs.strip_prefix('{')?.strip_suffix('}')?.trim();
@@ -4907,6 +4928,17 @@ fn substitute_saved_references(
   out
 }
 
+/// Whether a DynamicModule local's name (its trailing `$$` stripped) is a
+/// linking or shadow variable such as `Gas$79129`: a `$` followed only by
+/// digits ends it. A variable whose name merely holds a `$` elsewhere
+/// (`$Game`, a common spelling for global-looking state) is a real one.
+fn is_linked_shadow_variable(name: &str) -> bool {
+  name.rfind('$').is_some_and(|pos| {
+    let tail = &name[pos + 1..];
+    !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit())
+  })
+}
+
 /// The `(name, value)` pairs assigned directly in a `DynamicModuleBox[{…},
 /// …]` dump's own leading variable-initializer list — the DynamicModule's
 /// live state, as opposed to the inner compiled box structure's stale
@@ -4914,8 +4946,8 @@ fn substitute_saved_references(
 /// bookkeeping entries (no `$CellContext\`` prefix) and the linking/shadow
 /// variables a `ControllerVariables` control pairs with a real one (e.g.
 /// `` $CellContext`Gas$79129$$ ``): those keep a digit run between two
-/// single `$`s, so stripping the trailing `` $$ `` leaves a residual `$` in
-/// the name, which is the filter.
+/// single `$`s, so stripping the trailing `` $$ `` leaves a `$` and digits
+/// at the end of the name, which is the filter.
 fn extract_dynamic_module_variables(box_dump: &str) -> Vec<(String, String)> {
   let Some(after) = box_dump
     .find("DynamicModuleBox[")
@@ -4945,7 +4977,7 @@ fn extract_dynamic_module_variables(box_dump: &str) -> Vec<(String, String)> {
       if name.contains('`') {
         return None;
       }
-      if name.is_empty() || name.contains('$') || rhs.is_empty() {
+      if name.is_empty() || is_linked_shadow_variable(name) || rhs.is_empty() {
         return None;
       }
       // See the matching strip in `extract_saved_manipulate_variables`: a
@@ -6436,6 +6468,16 @@ fn inset_box_content_to_expr(s: &str) -> String {
         .cloned(),
     );
     return format!("Style[{}]", parts.join(", "));
+  }
+  // A framed label (e.g. a tree-plot vertex drawn as
+  // `InsetBox[FrameBox[StyleBox[…], Background -> …], pos]`) keeps its
+  // frame and the frame's options.
+  if let Some(args) = args_of("FrameBox")
+    && let Some(first) = args.first()
+  {
+    let mut parts = vec![inset_box_content_to_expr(first)];
+    parts.extend(args[1..].iter().cloned());
+    return format!("Framed[{}]", parts.join(", "));
   }
   extract_cell_content(s)
 }
@@ -8741,6 +8783,17 @@ Cell["Chapter 2", "Chapter"]
   }
 
   #[test]
+  fn test_box_source_to_graphics_expr_inset_keeps_frame_box() {
+    // A framed vertex label keeps its frame and the frame's options.
+    assert_eq!(
+      box_source_to_graphics_expr(
+        r#"InsetBox[FrameBox[StyleBox["Times", FontSize -> 9, StripOnInput -> False], Background -> RGBColor[1, 1, 0.8], FrameMargins -> 1.], 3]"#
+      ),
+      "Inset[Framed[Style[Times, FontSize -> 9], Background -> RGBColor[1, 1, 0.8], FrameMargins -> 1.], 3]"
+    );
+  }
+
+  #[test]
   fn test_box_source_to_graphics_expr_unwraps_tag_box() {
     assert_eq!(
       box_source_to_graphics_expr("TagBox[PointBox[{0, 0}], Whatever]"),
@@ -10426,6 +10479,32 @@ yf4GL4DwC5VA4w
     );
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose hidden game
+  /// state is a `$`-prefixed control variable. Regression: a saved local
+  /// such as `` $CellContext`$state$$ `` was mistaken for a linking variable
+  /// (`` x$123$$ ``) and dropped, so the widget reopened on a recomputed
+  /// (random) value instead of the saved one.
+  #[test]
+  fn test_saved_dump_keeps_dollar_prefixed_module_locals() {
+    let dump = "DynamicModuleBox[{$CellContext`$state$$ = {{2, 1}, {3, 4}}, \
+      $CellContext`a$b$$ = 5, $CellContext`n$$ = 1, \
+      $CellContext`n$4711$$ = 1, Typeset`show$$ = True}, \
+      DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+      \"Variables\" :> {$CellContext`n$$ = 1}, \
+      \"Body\" :> $CellContext`$state$$, \
+      \"Specifications\" :> {{$CellContext`n$$, 1, 3}}, \
+      \"Options\" :> {}], DynamicModuleValues:>{}]]";
+    assert_eq!(
+      extract_saved_manipulate_variables(dump),
+      vec![
+        ("$state".to_string(), "{{2, 1}, {3, 4}}".to_string()),
+        ("a$b".to_string(), "5".to_string()),
+        ("n".to_string(), "1".to_string()),
+      ]
+    );
+  }
+
   #[test]
   fn test_reconstruct_manipulate_from_box_dump_keeps_control_type_option() {
     // Regression: the compiled `"Options" :> {ControlType -> {…}}` clause
@@ -10474,6 +10553,26 @@ yf4GL4DwC5VA4w
     assert_eq!(
       src,
       "Manipulate[Graphics[Line[{p1, q}]], {{p1, {0, 1}}, {-1, -1}, {1, 1}, ControlType -> None}]"
+    );
+  }
+
+  #[test]
+  fn test_reconstruct_manipulate_controls_from_box_dump_leaves_out_body() {
+    // The saved body can spell its symbols in a package's context; the
+    // controls-only reconstruction must not carry them along.
+    let dump = "DynamicModuleBox[{}, DynamicBox[Manipulate`ManipulateBoxes[\n\
+      1, StandardForm, \n\
+      \"Body\" :> (SomePkg`a = 2; SomePkg`a + $CellContext`n$$), \n\
+      \"Specifications\" :> {{{$CellContext`n$$, 1, \"n\"}, 1, 10}}, \n\
+      \"Options\" :> {ControlType -> Slider}]]]";
+    assert_eq!(
+      reconstruct_manipulate_controls_from_box_dump(dump).unwrap(),
+      "Manipulate[Null, {{n, 1, \"n\"}, 1, 10}, ControlType -> Slider]"
+    );
+    assert_eq!(
+      reconstruct_manipulate_from_box_dump(dump).unwrap(),
+      "Manipulate[(SomePkg`a = 2; SomePkg`a + n), {{n, 1, \"n\"}, 1, 10}, \
+       ControlType -> Slider]"
     );
   }
 

@@ -129,10 +129,17 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), neg_log10_magnitude(&e, v))
-          }
+        let magnitude = match &e {
+          Expr::BigFloat(digits, _) => log10_abs_of_digits(digits),
+          _ => None,
+        }
+        .or_else(|| {
+          try_eval_to_f64(&e)
+            .filter(|v| *v != 0.0 && v.is_finite())
+            .map(|v| v.abs().log10())
+        });
+        match magnitude {
+          Some(m) if m.is_finite() => Expr::BigFloat("0".to_string(), -m),
           _ => e,
         }
       }
@@ -161,24 +168,29 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(zero(value))
 }
 
-/// `-Log10[Abs[e]]` of the arbitrary-precision number `e` (whose machine
-/// value is `v`), rounded once to a machine number. Taking the logarithm of
-/// the machine value would round twice: `-Log10[N[1/3]]` is
-/// 0.4771212547196625, not the correctly rounded 0.47712125471966244.
-fn neg_log10_magnitude(e: &Expr, v: f64) -> f64 {
-  let log = Expr::FunctionCall {
-    name: "Log10".to_string(),
-    args: vec![Expr::FunctionCall {
-      name: "Abs".to_string(),
-      args: vec![e.clone()].into(),
-    }]
-    .into(),
-  };
-  crate::evaluator::evaluate_expr_to_expr(&log)
+/// `Log10` of the absolute value of a stored digit string, rounded once
+/// to a machine number. It is worked out with guard bits from the digits
+/// themselves: the machine number nearest the value and then the platform's
+/// `log10` round twice, which leaves the last digit off on some systems
+/// (`N[1/3, 0]`). `None` for a zero.
+fn log10_abs_of_digits(digits: &str) -> Option<f64> {
+  use astro_float::RoundingMode;
+  let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
+  let mantissa = split_compact_digits(abs_digits)
+    .map_or(abs_digits, |(mantissa, _)| mantissa);
+  if !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+    return None;
+  }
+  let (bits, rm) = (192, RoundingMode::ToEven);
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(abs_digits, bits, rm, &mut cc);
+  let ln_10 = cc.ln_10(bits, rm);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln_10, bits, rm);
+  bigfloat_to_string(&log10, Some(30), rm, &mut cc)
+    .ok()?
+    .replace("*^", "e")
+    .parse()
     .ok()
-    .and_then(|l| try_eval_to_f64(&l))
-    .filter(|l| l.is_finite())
-    .map_or_else(|| -v.abs().log10(), |l| -l)
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
@@ -395,6 +407,22 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       // First try to evaluate the whole expression to a number
       if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
         return Ok(Expr::Real(v));
+      }
+      // A fraction outside the normal machine numbers is the subnormal
+      // machine number nearest it, or else an arbitrary-precision number.
+      if name == "Rational"
+        && args.len() == 2
+        && let Ok(Expr::BigFloat(ref digits, _)) = n_eval_arbitrary(expr, 30.0)
+        && let Ok(v) = digits.parse::<f64>()
+      {
+        // (Below them all it is 0.)
+        if v.is_finite() && v.abs() < f64::MIN_POSITIVE {
+          super::trigonometric::emit_machine_underflow(expr);
+          return Ok(Expr::Real(if v == 0.0 { 0.0 } else { v }));
+        }
+        if let Ok(r) = n_eval_arbitrary(expr, MACHINE_OVERFLOW_PRECISION) {
+          return Ok(r);
+        }
       }
       if let Some(r) = n_exp_of_real(name == "Power", args.first(), args.get(1))
       {
@@ -4924,24 +4952,25 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // A machine matrix's norm is its largest singular value, taken from
-        // the SVD directly: the eigenvalues of the Gram matrix
-        // Transpose[A].A square the condition number and lose digits.
-        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
-          && let Expr::List(ref singular) =
-            crate::functions::linear_algebra_ast::singular_value_list_ast(
-              std::slice::from_ref(&args[0]),
-            )?
-          && let Some(largest) = singular.first()
-          && matches!(largest, Expr::Real(_))
-        {
-          return Ok(largest.clone());
-        }
         // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
         let a = args[0].clone();
         let at = call1("Transpose", a.clone());
         let ata = call("Dot", vec![at, a]);
         let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
+        // The eigenvalues of a rank-deficient machine Gram matrix can pick
+        // up complex round-off that Max cannot compare; the largest
+        // singular value is then taken from the SVD directly.
+        if let Expr::List(ref values) = eig
+          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
+          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+          && let Expr::List(ref singular) =
+            crate::functions::linear_algebra_ast::singular_value_list_ast(
+              std::slice::from_ref(&args[0]),
+            )?
+          && let Some(largest) = singular.first()
+        {
+          return Ok(largest.clone());
+        }
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything
@@ -5111,9 +5140,31 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Norm of a scalar. For a number (real or complex) Norm[x] = Abs[x],
     // evaluated symbolically so exact values are preserved (Norm[Pi] -> Pi,
     // Norm[2/3] -> 2/3, Norm[3 + 4 I] -> 5). For a non-numeric scalar (x,
-    // a + b I, …) wolframscript leaves Norm unevaluated.
+    // a + b I, …) wolframscript leaves Norm unevaluated. An infinity in any
+    // direction has the norm Infinity, as its Abs.
     _ => {
-      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+      // (A symbolic direction, as `x Infinity`, stays.)
+      let infinite =
+        crate::functions::predicate_ast::is_directed_infinity(&args[0])
+          && match &args[0] {
+            Expr::FunctionCall {
+              name,
+              args: factors,
+            } if name == "Times" || name == "DirectedInfinity" => {
+              factors.iter().all(|f| {
+                crate::functions::predicate_ast::is_directed_infinity(f)
+                  || crate::functions::predicate_ast::is_numeric_q(f)
+              })
+            }
+            Expr::BinaryOp { left, right, .. } => {
+              [left, right].iter().all(|f| {
+                crate::functions::predicate_ast::is_directed_infinity(f)
+                  || crate::functions::predicate_ast::is_numeric_q(f)
+              })
+            }
+            _ => true,
+          };
+      if infinite || crate::functions::predicate_ast::is_numeric_q(&args[0]) {
         crate::evaluator::evaluate_function_call_ast("Abs", &[args[0].clone()])
       } else {
         Ok(unevaluated("Norm", args))

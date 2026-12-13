@@ -41,6 +41,23 @@ pub(super) fn dispatch_audio_functions(
     "PeriodogramArray" if !args.is_empty() => {
       Some(audio::spectral::periodogram_array_ast(args))
     }
+    // A call of anything but an image, audio or video, a symbol or an
+    // empty list is no data.
+    "WienerFilter"
+      if matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+        if !matches!(name.as_str(), "Audio" | "Image" | "Image3D" | "Video"
+          | "SparseArray" | "NumericArray"))
+        || matches!(args.first(), Some(Expr::Identifier(_)))
+        || matches!(args.first(), Some(Expr::List(items)) if items.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric \
+         array instead of ",
+        &args[0],
+        ".",
+      ));
+      Some(Ok(crate::helpers::unevaluated("WienerFilter", args)))
+    }
     "WienerFilter" => Some(audio::filters::wiener_filter_ast(args)),
     "TotalVariationFilter" => {
       Some(audio::filters::total_variation_filter_ast(args))

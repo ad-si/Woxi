@@ -3251,11 +3251,11 @@ mod trace_scan {
     let result =
       woxi::interpret_with_stdout("TraceScan[Print, 1 + 2 + 3]").unwrap();
     assert_eq!(result.result, "6");
-    // TraceScan wraps each step in HoldForm; the wrapper is preserved on
+    // TraceScan wraps each step in HoldCompleteForm; the wrapper is preserved on
     // Print, matching `wolframscript -code 'TraceScan[Print, 1 + 2 + 3]'`.
     assert_eq!(
       result.stdout.trim(),
-      "HoldForm[1 + 2 + 3]\nHoldForm[Plus]\nHoldForm[1]\nHoldForm[2]\nHoldForm[3]\nHoldForm[6]"
+      "HoldCompleteForm[1 + 2 + 3]\nHoldCompleteForm[Plus]\nHoldCompleteForm[1]\nHoldCompleteForm[2]\nHoldCompleteForm[3]\nHoldCompleteForm[6]"
     );
   }
 
@@ -3267,7 +3267,7 @@ mod trace_scan {
     assert_eq!(result.result, "13");
     assert_eq!(
       result.stdout.trim(),
-      "HoldForm[2^3 + 5]\nHoldForm[Plus]\nHoldForm[2^3]\nHoldForm[Power]\nHoldForm[2]\nHoldForm[3]\nHoldForm[8]\nHoldForm[5]\nHoldForm[8 + 5]\nHoldForm[13]"
+      "HoldCompleteForm[2^3 + 5]\nHoldCompleteForm[Plus]\nHoldCompleteForm[2^3]\nHoldCompleteForm[Power]\nHoldCompleteForm[2]\nHoldCompleteForm[3]\nHoldCompleteForm[8]\nHoldCompleteForm[5]\nHoldCompleteForm[8 + 5]\nHoldCompleteForm[13]"
     );
   }
 
@@ -3276,7 +3276,7 @@ mod trace_scan {
     clear_state();
     let result = woxi::interpret_with_stdout("TraceScan[Print, 3]").unwrap();
     assert_eq!(result.result, "3");
-    assert_eq!(result.stdout.trim(), "HoldForm[3]");
+    assert_eq!(result.stdout.trim(), "HoldCompleteForm[3]");
   }
 
   #[test]
@@ -3287,7 +3287,7 @@ mod trace_scan {
     assert_eq!(result.result, "f[1, 2]");
     assert_eq!(
       result.stdout.trim(),
-      "HoldForm[f[1, 2]]\nHoldForm[f]\nHoldForm[1]\nHoldForm[2]"
+      "HoldCompleteForm[f[1, 2]]\nHoldCompleteForm[f]\nHoldCompleteForm[1]\nHoldCompleteForm[2]"
     );
   }
 
@@ -3297,7 +3297,10 @@ mod trace_scan {
     let result =
       woxi::interpret_with_stdout("TraceScan[Print, 1 + 2 + 3, Plus]").unwrap();
     assert_eq!(result.result, "6");
-    assert_eq!(result.stdout.trim(), "HoldForm[Plus]\nHoldForm[6]");
+    assert_eq!(
+      result.stdout.trim(),
+      "HoldCompleteForm[Plus]\nHoldCompleteForm[6]"
+    );
   }
 
   #[test]
@@ -3308,7 +3311,7 @@ mod trace_scan {
     assert_eq!(result.result, "13");
     assert_eq!(
       result.stdout.trim(),
-      "HoldForm[Plus]\nHoldForm[8 + 5]\nHoldForm[13]"
+      "HoldCompleteForm[Plus]\nHoldCompleteForm[8 + 5]\nHoldCompleteForm[13]"
     );
   }
 
@@ -3319,7 +3322,7 @@ mod trace_scan {
       woxi::interpret_with_stdout("TraceScan[Print, 1 + 2 + 3, _Plus]")
         .unwrap();
     assert_eq!(result.result, "6");
-    assert_eq!(result.stdout.trim(), "HoldForm[1 + 2 + 3]");
+    assert_eq!(result.stdout.trim(), "HoldCompleteForm[1 + 2 + 3]");
   }
 
   #[test]
@@ -3328,7 +3331,10 @@ mod trace_scan {
     let result =
       woxi::interpret_with_stdout("TraceScan[Print, 2^3 + 5, _Plus]").unwrap();
     assert_eq!(result.result, "13");
-    assert_eq!(result.stdout.trim(), "HoldForm[2^3 + 5]\nHoldForm[8 + 5]");
+    assert_eq!(
+      result.stdout.trim(),
+      "HoldCompleteForm[2^3 + 5]\nHoldCompleteForm[8 + 5]"
+    );
   }
 
   #[test]
@@ -3337,7 +3343,10 @@ mod trace_scan {
     let result =
       woxi::interpret_with_stdout("TraceScan[Print, 2^3 + 5, Power]").unwrap();
     assert_eq!(result.result, "13");
-    assert_eq!(result.stdout.trim(), "HoldForm[Power]\nHoldForm[8]");
+    assert_eq!(
+      result.stdout.trim(),
+      "HoldCompleteForm[Power]\nHoldCompleteForm[8]"
+    );
   }
 
   #[test]
@@ -3346,7 +3355,7 @@ mod trace_scan {
     let result =
       woxi::interpret_with_stdout("TraceScan[Print, 2^3 + 5, _Power]").unwrap();
     assert_eq!(result.result, "13");
-    assert_eq!(result.stdout.trim(), "HoldForm[2^3]");
+    assert_eq!(result.stdout.trim(), "HoldCompleteForm[2^3]");
   }
 
   #[test]
@@ -3358,7 +3367,7 @@ mod trace_scan {
     assert_eq!(result.result, "13");
     assert_eq!(
       result.stdout.trim(),
-      "HoldForm[2]\nHoldForm[3]\nHoldForm[8]\nHoldForm[5]\nHoldForm[13]"
+      "HoldCompleteForm[2]\nHoldCompleteForm[3]\nHoldCompleteForm[8]\nHoldCompleteForm[5]\nHoldCompleteForm[13]"
     );
   }
 
@@ -3401,10 +3410,10 @@ mod trace_scan {
     assert_eq!(result.result, "{2, 4}");
     assert_eq!(
       result.stdout.trim(),
-      "HoldForm[{1 + 1, 2 + 2}]\nHoldForm[List]\n\
-       HoldForm[1 + 1]\nHoldForm[Plus]\nHoldForm[1]\nHoldForm[1]\n\
-       HoldForm[2]\nHoldForm[2 + 2]\nHoldForm[Plus]\nHoldForm[2]\n\
-       HoldForm[2]\nHoldForm[4]\nHoldForm[{2, 4}]"
+      "HoldCompleteForm[{1 + 1, 2 + 2}]\nHoldCompleteForm[List]\n\
+       HoldCompleteForm[1 + 1]\nHoldCompleteForm[Plus]\nHoldCompleteForm[1]\nHoldCompleteForm[1]\n\
+       HoldCompleteForm[2]\nHoldCompleteForm[2 + 2]\nHoldCompleteForm[Plus]\nHoldCompleteForm[2]\n\
+       HoldCompleteForm[2]\nHoldCompleteForm[4]\nHoldCompleteForm[{2, 4}]"
     );
   }
 }

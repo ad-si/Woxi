@@ -403,7 +403,51 @@ where
   }
 }
 
+/// Whether `e` is an atomic object that sorts right after the numbers
+/// (a graph, an explicit sparse array): `{1, Graph[…], "s", a, f[x]}`.
+fn sorts_after_numbers(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } if name == "Graph" => {
+      args.len() >= 2
+        && matches!(&args[0], Expr::List(_))
+        && matches!(&args[1], Expr::List(_))
+    }
+    Expr::FunctionCall { name, args } if name == "SparseArray" => {
+      args.len() == 4
+        && matches!(&args[0], Expr::Identifier(a) if a == "Automatic")
+    }
+    _ => false,
+  }
+}
+
+/// The order of a graph or sparse array against an expression that is
+/// none: after the finite numbers, before everything else (infinities
+/// still come last). `None` when neither or both are such objects, which
+/// keep the general order among themselves.
+fn atomic_object_order(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  let finite_number = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_expr(e)
+      && is_infinity_expr(e).is_none()
+  };
+  match (sorts_after_numbers(a), sorts_after_numbers(b)) {
+    (true, false) => Some(if finite_number(b) {
+      std::cmp::Ordering::Greater
+    } else {
+      std::cmp::Ordering::Less
+    }),
+    (false, true) => Some(if finite_number(a) {
+      std::cmp::Ordering::Less
+    } else {
+      std::cmp::Ordering::Greater
+    }),
+    _ => None,
+  }
+}
+
 pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  if let Some(order) = atomic_object_order(a, b) {
+    return order;
+  }
   #[cfg(test)]
   let general_only = plain_order_tests::GENERAL_ONLY.get();
   #[cfg(not(test))]
@@ -431,16 +475,36 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     return ord;
   }
 
-  // Handle Infinity/-Infinity separately: they sort after all finite numbers
-  let a_inf = is_infinity_expr(a);
-  let b_inf = is_infinity_expr(b);
+  // Handle Infinity/-Infinity separately: they sort after all numbers, and
+  // against anything else as the `DirectedInfinity[…]` call they are (after
+  // symbols and `z^2`, before `f[x]`).
+  // (A `DirectedInfinity[…]` call already is that call.)
+  let directed_call = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedInfinity");
+  let a_inf = is_infinity_expr(a).filter(|_| !directed_call(a));
+  let b_inf = is_infinity_expr(b).filter(|_| !directed_call(b));
+  let as_call = |dir: i8| match dir {
+    -2 => call("DirectedInfinity", vec![]),
+    d => call("DirectedInfinity", vec![Expr::Integer(d as i128)]),
+  };
+  let is_number = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(e, Expr::FunctionCall { name, args }
+        if (name == "Rational" || name == "Complex") && args.len() == 2)
+  };
   match (a_inf, b_inf) {
     (Some(ai), Some(bi)) => {
       // Both infinity: ComplexInfinity < -Infinity < Infinity
       return ai.cmp(&bi);
     }
-    (Some(_), None) => return std::cmp::Ordering::Greater, // Infinity after everything
-    (None, Some(_)) => return std::cmp::Ordering::Less,
+    (Some(_), None) if is_number(b) => return std::cmp::Ordering::Greater,
+    (None, Some(_)) if is_number(a) => return std::cmp::Ordering::Less,
+    (Some(ai), None) => return canonical_cmp(&as_call(ai), b),
+    (None, Some(bi)) => return canonical_cmp(a, &as_call(bi)),
     (None, None) => {}
   }
 
@@ -1109,6 +1173,20 @@ pub fn position_extreme_ast(
   if let Some(Expr::Association(pairs)) = args.first() {
     let mut list_args = args.to_vec();
     list_args[0] = Expr::List(pairs.iter().map(|(_, v)| v.clone()).collect());
+    let result = position_extreme_ast(&list_args, largest)?;
+    if matches!(&result, Expr::FunctionCall { name: h, .. } if h == name) {
+      return unevaluated();
+    }
+    return Ok(result);
+  }
+  // The elements of any other head are ranked like a list's.
+  if let Some(first @ Expr::FunctionCall { args: elements, .. }) = args.first()
+    && !is_atomic_arg(first)
+    && !crate::functions::predicate_ast::is_atomic_object(first)
+    && !matches!(first, Expr::FunctionCall { name, .. } if name == "SparseArray")
+  {
+    let mut list_args = args.to_vec();
+    list_args[0] = Expr::List(elements.clone());
     let result = position_extreme_ast(&list_args, largest)?;
     if matches!(&result, Expr::FunctionCall { name: h, .. } if h == name) {
       return unevaluated();
@@ -1972,6 +2050,13 @@ pub fn ordered_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Returns 1 if a < b, -1 if a > b, 0 if equal (Wolfram Order convention).
 pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
   use crate::functions::math_ast::try_eval_to_f64_with_infinity;
+  if let Some(order) = atomic_object_order(a, b) {
+    return match order {
+      std::cmp::Ordering::Less => 1,
+      std::cmp::Ordering::Greater => -1,
+      std::cmp::Ordering::Equal => 0,
+    };
+  }
   let (ra, rb) = (rule_as_call(a), rule_as_call(b));
   if ra.is_some() || rb.is_some() {
     return compare_exprs(ra.as_ref().unwrap_or(a), rb.as_ref().unwrap_or(b));
