@@ -6679,6 +6679,31 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_traditional_form_total_differential_boxes() {
+    // Regression: a one-argument `Dt[x]` was typeset as the call
+    // `Dt[x]` instead of the total differential `ⅆx`.
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Dt[x], TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{\u{2146}, x}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Dt[y]/Dt[x], TraditionalForm]").unwrap(),
+      "FormBox[FractionBox[RowBox[{\u{2146}, y}], RowBox[{\u{2146}, x}]], TraditionalForm]"
+    );
+    // As the base of a power the differential is parenthesized.
+    assert_eq!(
+      interpret("ToBoxes[Dt[x]^2, TraditionalForm]").unwrap(),
+      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{\u{2146}, x}], )}], 2], TraditionalForm]"
+    );
+    // StandardForm keeps the call.
+    assert_eq!(
+      interpret("ToBoxes[Dt[x], StandardForm]").unwrap(),
+      "RowBox[{Dt, [, x, ]}]"
+    );
+  }
+
+  #[test]
   fn test_tooltip_boxes_as_tagged_tooltip_box() {
     clear_state();
     assert_eq!(
