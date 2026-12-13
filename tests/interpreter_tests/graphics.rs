@@ -74757,6 +74757,32 @@ mod graphics3d_cylinder_scene_ring_cap {
     assert!(n <= 2 * (200 * 48 * 2 + 2 * 48), "{n} polygons");
   }
 
+  /// Regression: a `Cylinder` exactly as wide as an explicit `PlotRange`
+  /// (radius 1.4 in a range of ±1.4) was cut along the four sides of the
+  /// box it touches, because its facets lie on the circumscribed polygon
+  /// and so reach just past its round surface. The slivers left along the
+  /// cuts showed as light seams through a translucent drum. It is drawn
+  /// uncut, as in a slightly wider range.
+  #[test]
+  fn cylinder_touching_the_plot_range_is_not_cut() {
+    let drum = |r: &str| {
+      polygons(&format!(
+        "Graphics3D[{{Opacity[0.2], \
+         Cylinder[{{{{0, 0, 0.7}}, {{0, 0, -2.1}}}}, 1.4]}}, \
+         PlotRange -> {{{{-{r}, {r}}}, {{-{r}, {r}}}, {{-2.4, 1}}}}]"
+      ))
+    };
+    assert_eq!(drum("1.4"), drum("1.5"));
+    // Cut in one direction only, it is still cut there and kept in the
+    // other.
+    let cut = polygons(
+      "Graphics3D[Cylinder[{{0, 0, 0.7}, {0, 0, -2.1}}, 1.4], \
+       PlotRange -> {{-1, 1.4}, {-1.4, 1.4}, {-2.4, 1}}]",
+    );
+    assert_ne!(cut, drum("1.5"));
+    assert!(cut > 48, "the cut drum is missing: {cut} polygons");
+  }
+
   /// A crowd of thin rods standing on the floor of an explicit `PlotRange`
   /// (the legs of a frame) is throttled like an uncut crowd.
   #[test]
