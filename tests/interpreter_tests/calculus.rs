@@ -34351,3 +34351,91 @@ mod surplus_argument_nonopt_sweep {
     );
   }
 }
+
+mod limits_through_vanishing_radicands {
+  use super::*;
+
+  // A radicand with a double zero at the point has no Taylor series there;
+  // from one side its leading power factors out of the radical.
+  #[test]
+  fn one_sided_double_zero() {
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromBelow\"]"
+      )
+      .unwrap(),
+      "-1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[1 - Cos[x]]/x, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  // The radicand itself contains a radical, and only cancels to second
+  // order at the irrational point.
+  #[test]
+  fn nested_radicand_at_irrational_point() {
+    let z = "(Sqrt[4 - t^2 - t Sqrt[8 - 3 t^2]] (2 + t Sqrt[8 - 3 t^2]))/\
+             (2 Sqrt[6] (t^2 - 2))";
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> 1]")).unwrap(),
+      "-Sqrt[2/3]"
+    );
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> -1]")).unwrap(),
+      "Sqrt[2/3]"
+    );
+    // The two sides disagree.
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2]]")).unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn exact_instead_of_numeric() {
+    assert_eq!(
+      interpret("Limit[Sqrt[1 - x]/Sqrt[1 - x^2], x -> 1, Direction -> 1]")
+        .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  #[test]
+  fn two_sided_needs_agreeing_sides() {
+    assert_eq!(
+      interpret("Limit[Sqrt[x^2]/x, x -> 0]").unwrap(),
+      "Indeterminate"
+    );
+  }
+}
+
+mod limit_threads_over_lists {
+  use super::*;
+
+  #[test]
+  fn each_element_takes_its_own_limit() {
+    assert_eq!(
+      interpret("Limit[{1, (x^2 - 1)/(x - 1)}, x -> 1]").unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[{Sin[x]/x, {x, 1/x}}, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "{1, {0, Infinity}}"
+    );
+  }
+}
