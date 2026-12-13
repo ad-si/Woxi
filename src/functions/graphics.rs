@@ -17198,7 +17198,7 @@ fn tick_fraction_svg(
 fn parse_tick_spec(expr: &Expr) -> TickSpec {
   match expr {
     Expr::Identifier(s) if s == "None" || s == "False" => TickSpec::None,
-    Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+    Expr::Identifier(s) if s == "Automatic" || s == "All" || s == "True" => {
       TickSpec::Automatic
     }
     Expr::List(entries) => TickSpec::Explicit(
@@ -22530,7 +22530,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ticks_x = TickSpec::None;
             ticks_y = TickSpec::None;
           }
-          Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+          Expr::Identifier(s)
+            if s == "Automatic" || s == "All" || s == "True" =>
+          {
             ticks_x = TickSpec::Automatic;
             ticks_y = TickSpec::Automatic;
           }

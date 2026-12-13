@@ -20817,7 +20817,7 @@ pub(crate) fn apply_common_plot_option(
       Expr::Identifier(s) if s == "None" || s == "False" => {
         plot_opts.ticks = false;
       }
-      Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+      Expr::Identifier(s) if s == "Automatic" || s == "All" || s == "True" => {
         plot_opts.ticks = true;
       }
       // `None` and `False` on both sides is `Ticks -> None`.
