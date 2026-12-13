@@ -10137,7 +10137,8 @@ fn date_list_plot_ast_impl(
   kind: DateListKind,
 ) -> Result<Expr, InterpreterError> {
   let log_y = kind == DateListKind::Log;
-  let data = evaluate_expr_to_expr(&args[0])?;
+  // (Evaluated already: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A TimeSeries plots as its {date, value} path, and a list of them as one
   // dataset per series.
   let path_of = |pairs: Vec<(Expr, Expr)>| {
@@ -10613,7 +10614,8 @@ pub fn candlestick_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashMap;
 
-  let data = evaluate_expr_to_expr(&args[0])?;
+  // (Evaluated already: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A string is the text its words come from, stopwords deleted; any other
   // non-list is a single item.
   let data = match &data {
@@ -10666,7 +10668,8 @@ pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let mut freq: HashMap<String, f64> = HashMap::new();
           let mut first_seen: Vec<String> = Vec::new();
           for item in items {
-            let ev = evaluate_expr_to_expr(item).unwrap_or(item.clone());
+            let ev = crate::quietly(|| evaluate_expr_to_expr(item))
+              .unwrap_or(item.clone());
             let w = word_text(&ev);
             let count = freq.entry(w.clone()).or_insert(0.0);
             if *count == 0.0 {

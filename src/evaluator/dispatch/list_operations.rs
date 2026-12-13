@@ -6803,6 +6803,21 @@ pub fn dispatch_list_operations(
     // Indexed[expr, {i, j, ...}]  ≡ Part[expr, i, j, ...]
     // Otherwise the call stays unevaluated, with the index normalized
     // into a singleton list (matching wolframscript's canonical form).
+    // A number has no entries to index.
+    "Indexed"
+      if args.len() == 2
+        && crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          &args[0],
+        ) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Indexed::scal: ",
+        &args[0],
+        " is not a tensor.",
+      ));
+      return Some(Ok(unevaluated("Indexed", args)));
+    }
     "Indexed" if args.len() == 2 => {
       let unevaluated_with_list_index = || {
         let idx = match &args[1] {

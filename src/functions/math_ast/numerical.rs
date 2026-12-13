@@ -5124,9 +5124,31 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Norm of a scalar. For a number (real or complex) Norm[x] = Abs[x],
     // evaluated symbolically so exact values are preserved (Norm[Pi] -> Pi,
     // Norm[2/3] -> 2/3, Norm[3 + 4 I] -> 5). For a non-numeric scalar (x,
-    // a + b I, …) wolframscript leaves Norm unevaluated.
+    // a + b I, …) wolframscript leaves Norm unevaluated. An infinity in any
+    // direction has the norm Infinity, as its Abs.
     _ => {
-      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+      // (A symbolic direction, as `x Infinity`, stays.)
+      let infinite =
+        crate::functions::predicate_ast::is_directed_infinity(&args[0])
+          && match &args[0] {
+            Expr::FunctionCall {
+              name,
+              args: factors,
+            } if name == "Times" || name == "DirectedInfinity" => {
+              factors.iter().all(|f| {
+                crate::functions::predicate_ast::is_directed_infinity(f)
+                  || crate::functions::predicate_ast::is_numeric_q(f)
+              })
+            }
+            Expr::BinaryOp { left, right, .. } => {
+              [left, right].iter().all(|f| {
+                crate::functions::predicate_ast::is_directed_infinity(f)
+                  || crate::functions::predicate_ast::is_numeric_q(f)
+              })
+            }
+            _ => true,
+          };
+      if infinite || crate::functions::predicate_ast::is_numeric_q(&args[0]) {
         crate::evaluator::evaluate_function_call_ast("Abs", &[args[0].clone()])
       } else {
         Ok(unevaluated("Norm", args))

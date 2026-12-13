@@ -428,7 +428,8 @@ fn parse_data(e: &Expr, exact_requested: bool) -> Option<DataArg> {
   let numericized = if exact_requested || CoefArray::from_expr(e).is_some() {
     None
   } else {
-    CoefArray::from_expr(&eval(call1("N", e.clone())))
+    // (`e` was evaluated already: its messages are not repeated.)
+    CoefArray::from_expr(&crate::quietly(|| eval(call1("N", e.clone()))))
   };
   if let Some(arr) = numericized.or_else(|| CoefArray::from_expr(e)) {
     // Reject empty and ragged input.

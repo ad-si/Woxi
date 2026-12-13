@@ -14268,4 +14268,1014 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn empty_list_is_the_null_graph() {
+    check(
+      "AdjacencyMatrix[{}]",
+      "AdjacencyMatrix[{}]",
+      &[
+        "AdjacencyMatrix::nadj: The null graph does not have an adjacency matrix.",
+      ],
+    );
+    check("EdgeCount[{}]", "0", &[]);
+    check("EdgeList[{}]", "{}", &[]);
+    check("VertexCount[{}]", "0", &[]);
+    check("VertexList[{}]", "{}", &[]);
+  }
+
+  #[test]
+  fn adjugate_checks_count_argument() {
+    check("Adjugate[x, y]", "Adjugate[x, y]", &[]);
+    check(
+      "Adjugate[{{1, 2}, {3, 4}}, -1]",
+      "Adjugate[{{1, 2}, {3, 4}}, -1]",
+      &[
+        "Adjugate::intnm: Non-negative machine-sized integer expected at position 2 in Adjugate[{{1, 2}, {3, 4}}, -1].",
+      ],
+    );
+    check(
+      "Adjugate[{{1, 2}, {3, 4}}, y]",
+      "Adjugate[{{1, 2}, {3, 4}}, y]",
+      &[
+        "Adjugate::intnm: Non-negative machine-sized integer expected at position 2 in Adjugate[{{1, 2}, {3, 4}}, y].",
+      ],
+    );
+  }
+
+  #[test]
+  fn affine_transform_needs_matrix() {
+    check(
+      "AffineTransform[-3/4]",
+      "AffineTransform[-3/4]",
+      &[
+        "                         3\nAffineTransform::inpf: -(-) is not a matrix or a list containing a matrix and a vector.\n                         4",
+      ],
+    );
+    check(
+      "AffineTransform[x]",
+      "AffineTransform[x]",
+      &[
+        "AffineTransform::inpf: x is not a matrix or a list containing a matrix and a vector.",
+      ],
+    );
+    check(
+      "AffineTransform[{1, 2}]",
+      "AffineTransform[{1, 2}]",
+      &[
+        "AffineTransform::inpf: {1, 2} is not a matrix or a list containing a matrix and a vector.",
+      ],
+    );
+    check(
+      "AffineTransform[{{1, 2}, {3, 4}}]",
+      "TransformationFunction[{{1, 2, 0}, {3, 4, 0}, {0, 0, 1}}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn alphabetic_order_reports_non_strings() {
+    check(
+      "AlphabeticOrder[\"a\", 1]",
+      "AlphabeticOrder[a, 1]",
+      &["AlphabeticOrder::nstr: The argument 1 is not a string."],
+    );
+    check(
+      "AlphabeticOrder[ComplexInfinity, a]",
+      "AlphabeticOrder[ComplexInfinity, a]",
+      &["AlphabeticOrder::nstr: The argument ComplexInfinity is not a string."],
+    );
+    check(
+      "AlphabeticOrder[x]",
+      "AlphabeticOrder[x]",
+      &[
+        "AlphabeticOrder::nalph: The alphabet x is not known or not available.",
+      ],
+    );
+  }
+
+  #[test]
+  fn empty_bracketing_heads_print_their_glyphs() {
+    check("AngleBracket[]", "〈  〉", &[]);
+    check("BracketingBar[]", "\u{f603}  \u{f604}", &[]);
+    check("DoubleBracketingBar[]", "\u{f605}  \u{f606}", &[]);
+  }
+
+  #[test]
+  fn arc_curvature_rejects_iterator_as_variable() {
+    check(
+      "ArcCurvature[{Cos[t], Sin[t]}, {t, 0, 1}]",
+      "ArcCurvature[{Cos[t], Sin[t]}, {t, 0, 1}]",
+      &["ArcCurvature::ivar: {t, 0, 1} is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn audio_pitch_shift_needs_audio() {
+    check(
+      "AudioPitchShift[<||>, 1]",
+      "AudioPitchShift[<||>, 1]",
+      &["AudioPitchShift::audio: Expecting an audio object instead of <||>."],
+    );
+    check(
+      "AudioPitchShift[f[x], 2]",
+      "AudioPitchShift[f[x], 2]",
+      &["AudioPitchShift::audio: Expecting an audio object instead of f[x]."],
+    );
+    check(
+      "AudioPitchShift[x, 2]",
+      "AudioPitchShift[x, 2]",
+      &["AudioPitchShift::audio: Expecting an audio object instead of x."],
+    );
+    check(
+      "AudioPitchShift[{1, 2}, 2]",
+      "AudioPitchShift[{1, 2}, 2]",
+      &["AudioPitchShift::audio: Expecting an audio object instead of {1, 2}."],
+    );
+  }
+
+  #[test]
+  fn canonical_and_line_graph_need_graph() {
+    check(
+      "CanonicalGraph[f[x]]",
+      "CanonicalGraph[f[x]]",
+      &[
+        "CanonicalGraph::graph: A graph object is expected at position 1 in CanonicalGraph[f[x]].",
+      ],
+    );
+    check("LineGraph[x, y, z]", "LineGraph[x, y, z]", &[]);
+    check("LineGraph[x]", "LineGraph[x]", &[]);
+    check(
+      "LineGraph[{{{0.}}}, ComplexInfinity]",
+      "LineGraph[{{{0.}}}, ComplexInfinity]",
+      &[
+        "LineGraph::graph: A graph object is expected at position 1 in LineGraph[{{{0.}}}, ComplexInfinity].",
+      ],
+    );
+  }
+
+  #[test]
+  fn cloud_export_counts_arguments() {
+    check(
+      "CloudExport[1, 2, 3, 4]",
+      "CloudExport[1, 2, 3, 4]",
+      &[
+        "CloudExport::nonopt: Options expected (instead of 4) beyond position 3 in CloudExport[1, 2, 3, 4]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "CloudExport[]",
+      "CloudExport[]",
+      &[
+        "CloudExport::argt: CloudExport called with 0 arguments; 2 or 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn clustering_components_rejects_unsupported_data() {
+    check(
+      "ClusteringComponents[f[x]]",
+      "ClusteringComponents[f[x]]",
+      &["ClusteringComponents::nosup: This type of data is not supported."],
+    );
+  }
+
+  #[test]
+  fn continued_fraction_k_checks_iterator() {
+    check(
+      "ContinuedFractionK[-5/3, x, ImageCompose[]]",
+      "ContinuedFractionK[-5/3, x, ImageCompose[]]",
+      &[
+        "ContinuedFractionK::itform: Argument ImageCompose[] at position 3 does not have the correct form for an iterator.",
+      ],
+    );
+    check(
+      "ContinuedFractionK[1, 2, 3]",
+      "ContinuedFractionK[1, 2, 3]",
+      &[
+        "ContinuedFractionK::itform: Argument 3 at position 3 does not have the correct form for an iterator.",
+      ],
+    );
+    check(
+      "ContinuedFractionK[1, 2, x]",
+      "ContinuedFractionK[1, 2, x]",
+      &[
+        "ContinuedFractionK::itform: Argument x at position 3 does not have the correct form for an iterator.",
+      ],
+    );
+  }
+
+  #[test]
+  fn coordinate_transform_data_rejects_non_entities() {
+    check(
+      "CoordinateTransformData[\"x\", \"Mapping\"]",
+      "CoordinateTransformData[x, Mapping]",
+      &[
+        "CoordinateTransformData::notent: x is not a known entity, class or tag for CoordinateTransformData. Use CoordinateTransformData[] for a list of entities.",
+      ],
+    );
+    check(
+      "CoordinateTransformData[Range[5], Method -> Automatic, 1]",
+      "CoordinateTransformData[{1, 2, 3, 4, 5}, Method -> Automatic, 1]",
+      &[
+        "CoordinateTransformData::notent: {1, 2, 3, 4, 5} is not a known entity, class or tag for CoordinateTransformData. Use CoordinateTransformData[] for a list of entities.",
+      ],
+    );
+    check(
+      "CoordinateTransformData[{}, \"Mapping\"]",
+      "CoordinateTransformData[{}, Mapping]",
+      &[
+        "CoordinateTransformData::notent: {} is not a known entity, class or tag for CoordinateTransformData. Use CoordinateTransformData[] for a list of entities.",
+      ],
+    );
+  }
+
+  #[test]
+  fn day_plus_checks_count_argument() {
+    check(
+      "DayPlus[{2020, 1, 1}, x]",
+      "DayPlus[{2020, 1, 1}, x]",
+      &[
+        "DayPlus::nint: Invalid day increment specification x; value must be an integer.",
+      ],
+    );
+  }
+
+  #[test]
+  fn delaunay_mesh_counts_arguments() {
+    check(
+      "DelaunayMesh[]",
+      "DelaunayMesh[]",
+      &[
+        "DelaunayMesh::argx: DelaunayMesh called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn digit_count_rejects_list_bases() {
+    check(
+      "DigitCount[0, {-1, 1}, {{}}]",
+      "DigitCount[0, {-1, 1}, {{}}]",
+      &[
+        "DigitCount::base: The base {-1, 1} at position 2 of DigitCount[0, {-1, 1}, {{}}] should be an integer greater than 1.",
+      ],
+    );
+    check(
+      "DigitCount[10, {2, 3}]",
+      "DigitCount[10, {2, 3}]",
+      &[
+        "DigitCount::base: The base {2, 3} at position 2 of DigitCount[10, {2, 3}] should be an integer greater than 1.",
+      ],
+    );
+    check("DigitCount[{10, 11}, 2]", "{{2, 2}, {3, 1}}", &[]);
+    check(
+      "DigitCount[{10, 11}, {2}]",
+      "DigitCount[{10, 11}, {2}]",
+      &[
+        "DigitCount::base: The base {2} at position 2 of DigitCount[{10, 11}, {2}] should be an integer greater than 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn factor_list_reports_messages_once() {
+    check(
+      "FactorList[ColorFunction[Infinity, Append[False, y]]]",
+      "{{1, 1}, {ColorFunction[Infinity, Append[False, y]], 1}}",
+      &[
+        "Append::normal: Nonatomic expression expected at position 1 in Append[False, y].",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_max_value_search_spec_messages() {
+    check(
+      "FindMaxValue[x, \"\", {1, 2}]",
+      "FindMaxValue[x, , {1, 2}]",
+      &[
+        "FindMaxValue::fdssnv: Search specification  without variables should be a list with 1 to 4 elements.",
+      ],
+    );
+    check(
+      "FindMaxValue[x, {1, 2}, \"\"]",
+      "FindMaxValue[x, {1, 2}, ]",
+      &[
+        "FindMaxValue::fdssnv: Search specification  without variables should be a list with 1 to 4 elements.",
+      ],
+    );
+    check(
+      "FindMaxValue[x, {1, {2, {3}}}, \"\"]",
+      "FindMaxValue[x, {1, {2, {3}}}, ]",
+      &[
+        "FindMaxValue::fdssnv: Search specification  without variables should be a list with 1 to 4 elements.",
+      ],
+    );
+    check(
+      "FindMaxValue[x, {1, {2}}, y]",
+      "FindMaxValue[x, {1, {2}}, y]",
+      &["FindMaxValue::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "FindMaxValue[x, {1}, 3]",
+      "FindMaxValue[x, {1}, 3]",
+      &[
+        "FindMaxValue::fdssnv: Search specification 3 without variables should be a list with 1 to 4 elements.",
+      ],
+    );
+    check(
+      "FindMaxValue[x, {x, 1}, 3]",
+      "FindMaxValue[x, {x, 1}, 3]",
+      &["FindMaxValue::ivar: 3 is not a valid variable."],
+    );
+    check(
+      "FindMaxValue[x, {x, 2}, \"\"]",
+      "FindMaxValue[x, {x, 2}, ]",
+      &["FindMaxValue::ivar:  is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn format_with_non_form_stays_unevaluated() {
+    check("Format[x -> 1, f]", "Format[x -> 1, f]", &[]);
+    check("Format[x, \"s\"]", "Format[x, s]", &[]);
+  }
+
+  #[test]
+  fn frenet_serret_system_cartesian_chart() {
+    check(
+      "FrenetSerretSystem[{1.5, 2, x}, {x, 0, 1}, -Sqrt[2]]",
+      "FrenetSerretSystem[{1.5, 2, x}, {x, 0, 1}, -Sqrt[2]]",
+      &["FrenetSerretSystem::ivar: {x, 0, 1} is not a valid variable."],
+    );
+    check(
+      "FrenetSerretSystem[{1.5, 2, x}, {x, 0, 1}]",
+      "FrenetSerretSystem[{1.5, 2, x}, {x, 0, 1}]",
+      &["FrenetSerretSystem::ivar: {x, 0, 1} is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn from_character_code_reports_whole_call() {
+    check(
+      "FromCharacterCode[<||>, 11]",
+      "FromCharacterCode[<||>, 11]",
+      &[
+        "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[<||>, 11].",
+      ],
+    );
+  }
+
+  #[test]
+  fn gaussian_matrix_of_zero_radius_is_unit_impulse() {
+    check("GaussianMatrix[0]", "{{1.}}", &[]);
+    check(
+      "GaussianMatrix[Range[5]]",
+      "GaussianMatrix[{1, 2, 3, 4, 5}]",
+      &[
+        "GaussianMatrix::arg1: The first argument {1, 2, 3, 4, 5} should be a single non-complex radius, or a list of one to three items.",
+      ],
+    );
+    check(
+      "GaussianMatrix[x]",
+      "GaussianMatrix[x]",
+      &[
+        "GaussianMatrix::bdrad: The radius specification x must be a non-complex number or a nonempty list of non-complex numbers.",
+      ],
+    );
+  }
+
+  #[test]
+  fn image_arithmetic_of_one_argument() {
+    check(
+      "ImageAdd[3.5]",
+      "ImageAdd[3.5]",
+      &["ImageAdd::imginv: Expecting an image or graphics instead of 3.5."],
+    );
+    check(
+      "ImageAdd[x]",
+      "ImageAdd[x]",
+      &["ImageAdd::imginv: Expecting an image or graphics instead of x."],
+    );
+    check(
+      "ImageAdd[{1, 2}]",
+      "ImageAdd[{1, 2}]",
+      &["ImageAdd::imginv: Expecting an image or graphics instead of 1."],
+    );
+    check("ImageMultiply[Image[{{0, 1}, {1, 0}}]]", "-Image-", &[]);
+    check(
+      "ImageMultiply[x]",
+      "ImageMultiply[x]",
+      &["ImageMultiply::imginv: Expecting an image or graphics instead of x."],
+    );
+    check(
+      "ImageSubtract[2]",
+      "ImageSubtract[2]",
+      &["ImageSubtract::imginv: Expecting an image or graphics instead of 2."],
+    );
+  }
+
+  #[test]
+  fn indexed_reports_scalar_parts() {
+    check(
+      "Indexed[1/3, 1]",
+      "Indexed[1/3, 1]",
+      &[
+        "               1\nIndexed::scal: - is not a tensor.\n               3",
+      ],
+    );
+    check("Indexed[x, 1]", "Indexed[x, {1}]", &[]);
+    check(
+      "Indexed[{1, 2}, 3]",
+      "Indexed[{1, 2}, 3]",
+      &["Indexed::partw: Part 3 of {1, 2} does not exist."],
+    );
+  }
+
+  #[test]
+  fn infinite_products_fold_known_sign_factors() {
+    check("Infinity f[x] g[y]", "Infinity*f[x]*g[y]", &[]);
+    check("x Infinity + y", "y + x*Infinity", &[]);
+    check(
+      "{-x Infinity, -2 x Infinity, 2.5 x Infinity, I x Infinity, Sqrt[2] x Infinity, Pi x Infinity}",
+      "{x*-Infinity, x*-Infinity, x*Infinity, x*DirectedInfinity[I], x*Infinity, x*Infinity}",
+      &[],
+    );
+    check(
+      "{0 x Infinity}",
+      "{Indeterminate}",
+      &["Infinity::indet: Indeterminate expression 0 x Infinity encountered."],
+    );
+    check(
+      "{x Infinity, ComplexInfinity x, Indeterminate x}",
+      "{x*Infinity, ComplexInfinity, Indeterminate}",
+      &[],
+    );
+    check("{x y (-Infinity)}", "{x*y*-Infinity}", &[]);
+  }
+
+  #[test]
+  fn interval_member_q_of_non_interval_is_false() {
+    check("IntervalMemberQ[1.5, Interval[{1, 2}]]", "False", &[]);
+    check("IntervalMemberQ[1/2, f[x]]", "False", &[]);
+    check("IntervalMemberQ[2, 2]", "False", &[]);
+    check("IntervalMemberQ[x, 1]", "False", &[]);
+  }
+
+  #[test]
+  fn latitude_longitude_check_locations() {
+    check(
+      "LatitudeLongitude[x]",
+      "LatitudeLongitude[x]",
+      &["LatitudeLongitude::invloc: x is not a valid location specification."],
+    );
+    check(
+      "LatitudeLongitude[{1, 2}]",
+      "{Quantity[1, AngularDegrees], Quantity[2, AngularDegrees]}",
+      &[],
+    );
+    check(
+      "LatitudeLongitude[{1, {2, {3}}}]",
+      "LatitudeLongitude[{1, {2, {3}}}]",
+      &[
+        "LatitudeLongitude::invloc: {1, {2, {3}}} is not a valid location specification.",
+      ],
+    );
+    check(
+      "Latitude[{1, {2}}]",
+      "Latitude[{1, {2}}]",
+      &["Latitude::invloc: 1 is not a valid location specification."],
+    );
+    check(
+      "Longitude[{{1, 2}, {3, 4}}]",
+      "{Quantity[2, AngularDegrees], Quantity[4, AngularDegrees]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn log10_counts_arguments() {
+    check(
+      "Log10[2, 3]",
+      "Log10[2, 3]",
+      &["Log10::argx: Log10 called with 2 arguments; 1 argument is expected."],
+    );
+    check(
+      "Log10[]",
+      "Log10[]",
+      &["Log10::argx: Log10 called with 0 arguments; 1 argument is expected."],
+    );
+    check(
+      "Log10[{1, 2}, 3]",
+      "{Log10[1, 3], Log10[2, 3]}",
+      &[
+        "Log10::argx: Log10 called with 2 arguments; 1 argument is expected.",
+        "Log10::argx: Log10 called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "Log10[{10, 100}, 2]",
+      "{Log10[10, 2], Log10[100, 2]}",
+      &[
+        "Log10::argx: Log10 called with 2 arguments; 1 argument is expected.",
+        "Log10::argx: Log10 called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn matrices_reports_non_list_dimensions() {
+    check(
+      "Matrices[Sqrt[2]]",
+      "Matrices[Sqrt[2]]",
+      &[
+        "Matrices::dimsl: The first argument Sqrt[2] of Matrices[Sqrt[2]] should be a list of positive dimensions.",
+      ],
+    );
+    check("Matrices[x]", "Matrices[x]", &[]);
+    check(
+      "Matrices[{2, 2}, x]",
+      "Matrices[{2, 2}, x]",
+      &["Matrices::symm: Invalid symmetry specification x."],
+    );
+  }
+
+  #[test]
+  fn message_checks_message_name() {
+    check(
+      "Message[\"a\"]",
+      "Message[a]",
+      &[
+        "Message::name: Message name a is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Message[\"ab\", 1]",
+      "Message[ab, 1]",
+      &[
+        "Message::name: Message name ab is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Message[-5/3, Null]",
+      "Message[-5/3, Null]",
+      &[
+        "                            -5\nMessage::name: Message name -- is not of the form symbol::name or symbol::name::language.\n                            3",
+      ],
+    );
+    check(
+      "Message[f[x], 2]",
+      "Message[f[x], 2]",
+      &[
+        "Message::name: Message name f[x] is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Message[x, 1]",
+      "Message[x, 1]",
+      &[
+        "Message::name: Message name x is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+    check(
+      "Message[x]",
+      "Message[x]",
+      &[
+        "Message::name: Message name x is not of the form symbol::name or symbol::name::language.",
+      ],
+    );
+  }
+
+  #[test]
+  fn moment_evaluate_of_invalid_moment_stays() {
+    check(
+      "MomentEvaluate[Collect[], NormalDistribution[]]",
+      "Collect[]",
+      &[
+        "Collect::argb: Collect called with 0 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check("MomentEvaluate[x, NormalDistribution[]]", "x", &[]);
+  }
+
+  #[test]
+  fn net_graph_without_arguments_fails() {
+    check(
+      "NetGraph[]",
+      "$Failed",
+      &[
+        "NetGraph::argt: NetGraph called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn norm_of_directed_infinities() {
+    check("Norm[-Infinity]", "Infinity", &[]);
+    check("Norm[ComplexInfinity]", "Infinity", &[]);
+    check("Norm[DirectedInfinity[1 + I]]", "Infinity", &[]);
+    check("Norm[DirectedInfinity[I]]", "Infinity", &[]);
+    check("Norm[x Infinity]", "Norm[x*Infinity]", &[]);
+  }
+
+  #[test]
+  fn notebook_close_without_front_end_counts_positionals() {
+    check("NotebookClose[]", "NotebookClose[]", &[]);
+    check("NotebookClose[a -> 1]", "NotebookClose[a -> 1]", &[]);
+    check("NotebookClose[x]", "NotebookClose[x]", &[]);
+  }
+
+  #[test]
+  fn permutation_list_rejects_non_lists() {
+    check(
+      "PermutationList[1.5]",
+      "PermutationList[1.5]",
+      &["PermutationList::perm: 1.5 is not a valid permutation."],
+    );
+    check(
+      "PermutationList[3]",
+      "PermutationList[3]",
+      &["PermutationList::perm: 3 is not a valid permutation."],
+    );
+    check(
+      "PermutationList[f[x]]",
+      "PermutationList[f[x]]",
+      &["PermutationList::perm: f[x] is not a valid permutation."],
+    );
+    check(
+      "PermutationList[x]",
+      "PermutationList[x]",
+      &["PermutationList::perm: x is not a valid permutation."],
+    );
+    check("PermutationList[{3, 1, 2}, 4]", "{3, 1, 2, 4}", &[]);
+  }
+
+  #[test]
+  fn primitive_root_reports_non_integers() {
+    check(
+      "PrimitiveRoot[1/10^20]",
+      "PrimitiveRoot[1/100000000000000000000]",
+      &[
+        "                                                                                              1\nPrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[---------------------].\n                                                                                    100000000000000000000",
+      ],
+    );
+    check(
+      "PrimitiveRoot[1/2]",
+      "PrimitiveRoot[1/2]",
+      &[
+        "                                                                                    1\nPrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[-].\n                                                                                    2",
+      ],
+    );
+    check(
+      "PrimitiveRoot[2.5]",
+      "PrimitiveRoot[2.5]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[2.5].",
+      ],
+    );
+    check("PrimitiveRoot[7, x]", "PrimitiveRoot[7, x]", &[]);
+    check("PrimitiveRoot[Pi]", "PrimitiveRoot[Pi]", &[]);
+    check("PrimitiveRoot[x]", "PrimitiveRoot[x]", &[]);
+  }
+
+  #[test]
+  fn probability_plot_needs_data_or_distribution() {
+    check(
+      "ProbabilityPlot[Null]",
+      "ProbabilityPlot[Null]",
+      &[
+        "ProbabilityPlot::ldata: Null is not a valid dataset, distribution or a valid list of datasets and distributions.",
+      ],
+    );
+    check(
+      "ProbabilityPlot[f[x]]",
+      "ProbabilityPlot[f[x]]",
+      &[
+        "ProbabilityPlot::ldata: f[x] is not a valid dataset, distribution or a valid list of datasets and distributions.",
+      ],
+    );
+    check(
+      "ProbabilityPlot[x]",
+      "ProbabilityPlot[x]",
+      &[
+        "ProbabilityPlot::ldata: x is not a valid dataset, distribution or a valid list of datasets and distributions.",
+      ],
+    );
+  }
+
+  #[test]
+  fn read_string_checks_stream_and_count() {
+    check(
+      "ReadString[TreeDepth[f[x], __], {-1, 1}]",
+      "ReadString[TreeDepth[f[x], __], {-1, 1}]",
+      &["TreeDepth::tree: Tree expected at position 1 in TreeDepth[f[x], __]."],
+    );
+    check(
+      "ReadString[]",
+      "ReadString[]",
+      &[
+        "ReadString::argt: ReadString called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ReadString[f[x], {-1, 1}]",
+      "ReadString[f[x], {-1, 1}]",
+      &[],
+    );
+    check("ReadString[x, {-1, 1}]", "ReadString[x, {-1, 1}]", &[]);
+    check("ReadString[{}, x]", "ReadString[{}, x]", &[]);
+  }
+
+  #[test]
+  fn region_bounds_checks_bound_type() {
+    check(
+      "RegionBounds[ComplexInfinity, -7]",
+      "RegionBounds[ComplexInfinity, -7]",
+      &[
+        "RegionBounds::reg: ComplexInfinity is not a correctly specified region.",
+      ],
+    );
+  }
+
+  #[test]
+  fn root_reduce_reports_messages_once() {
+    check(
+      "RootReduce[f[TriangleCenter[Sin, 11, x > 0]]]",
+      "f[TriangleCenter[Sin, 11, x > 0]]",
+      &[
+        "TriangleCenter::argt: TriangleCenter called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn sequence_count_needs_list() {
+    check(
+      "SequenceCount[f[x], y]",
+      "SequenceCount[f[x], y]",
+      &[
+        "SequenceCount::list: List expected at position 1 in SequenceCount[f[x], y].",
+      ],
+    );
+    check(
+      "SequenceCount[f[x], {1}]",
+      "SequenceCount[f[x], {1}]",
+      &[
+        "SequenceCount::list: List expected at position 1 in SequenceCount[f[x], {1}].",
+      ],
+    );
+    check(
+      "SequenceCount[x, {1}]",
+      "SequenceCount[x, {1}]",
+      &[
+        "SequenceCount::list: List expected at position 1 in SequenceCount[x, {1}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn show_reports_argument_messages_once() {
+    check(
+      "Show[{0, 0}, x > 0, WarpingDistance[Interval[{1, 2}]]]",
+      "Show[{0, 0}, x > 0, WarpingDistance[Interval[{1, 2}]]]",
+      &[
+        "WarpingDistance::argtu: WarpingDistance called with 1 argument; 2 or 3 arguments are expected.",
+        "Show::gcomb: Could not combine the graphics objects in Show[{0, 0}, x > 0, WarpingDistance[Interval[{1, 2}]]].",
+      ],
+    );
+  }
+
+  #[test]
+  fn sort_orders_infinities_as_directed_infinity_calls() {
+    check(
+      "Sort[{DirectedInfinity[-1], Infinity, 3, DirectedInfinity[I]}]",
+      "{3, -Infinity, DirectedInfinity[I], Infinity}",
+      &[],
+    );
+    check(
+      "Sort[{Infinity, g[1], Sin[x], Zeta[3], h}]",
+      "{h, Infinity, g[1], Sin[x], Zeta[3]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn subset_map_checks_position_specification() {
+    check(
+      "SubsetMap[11, x, LowerLeftArrow[a b]]",
+      "SubsetMap[11, x, LowerLeftArrow[a*b]]",
+      &[
+        "SubsetMap::psl1: Position specification LowerLeftArrow[a b] in SubsetMap[11, x, LowerLeftArrow[a b]] is not applicable.",
+      ],
+    );
+    check(
+      "SubsetMap[f, {1, 2}, \"a\"]",
+      "SubsetMap[f, {1, 2}, a]",
+      &[
+        "SubsetMap::psl1: Position specification a in SubsetMap[f, {1, 2}, a] is not applicable.",
+      ],
+    );
+    check(
+      "SubsetMap[f, {1, 2}, 1.5]",
+      "SubsetMap[f, {1, 2}, 1.5]",
+      &[
+        "SubsetMap::psl1: Position specification 1.5 in SubsetMap[f, {1, 2}, 1.5] is not applicable.",
+      ],
+    );
+    check(
+      "SubsetMap[f, {1, 2}, x]",
+      "SubsetMap[f, {1, 2}, x]",
+      &[
+        "SubsetMap::psl1: Position specification x in SubsetMap[f, {1, 2}, x] is not applicable.",
+      ],
+    );
+  }
+
+  #[test]
+  fn substitution_system_checks_initial_condition_first() {
+    check(
+      "SubstitutionSystem[2.5`20, 10^20]",
+      "SubstitutionSystem[2.5`20., 100000000000000000000]",
+      &[
+        "SubstitutionSystem::initd: The initial condition specification 100000000000000000000 should be a nonempty array whose elements are non-negative integers.",
+      ],
+    );
+    check(
+      "SubstitutionSystem[30, x]",
+      "SubstitutionSystem[30, x]",
+      &[
+        "SubstitutionSystem::initd: The initial condition specification x should be a nonempty array whose elements are non-negative integers.",
+      ],
+    );
+    check(
+      "SubstitutionSystem[Image[{{0, 1}, {1, 0}}]]",
+      "SubstitutionSystem[-Image-]",
+      &[],
+    );
+    check(
+      "SubstitutionSystem[x, {1}]",
+      "SubstitutionSystem[x, {1}]",
+      &[
+        "SubstitutionSystem::rlsa: The rule specification x should be a rule number; a list {rule number, colors, size}; a list {rule number, colors, {size1, ..., sized}} specifying the size in each dimension; or an explicit rule list specifying the replacement for each color.",
+      ],
+    );
+    check(
+      "SubstitutionSystem[x, {}]",
+      "SubstitutionSystem[x, {}]",
+      &[
+        "SubstitutionSystem::rlsa: The rule specification x should be a rule number; a list {rule number, colors, size}; a list {rule number, colors, {size1, ..., sized}} specifying the size in each dimension; or an explicit rule list specifying the replacement for each color.",
+      ],
+    );
+  }
+
+  #[test]
+  fn sun_position_counts_before_options() {
+    check(
+      "SunPosition[1, 2, 3, 4]",
+      "SunPosition[1, 2, 3, 4]",
+      &[
+        "SunPosition::argb: SunPosition called with 4 arguments; between 0 and 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn transitive_reduction_graph_needs_graph() {
+    check(
+      "TransitiveReductionGraph[f[x]]",
+      "TransitiveReductionGraph[f[x]]",
+      &[
+        "TransitiveReductionGraph::graph: A graph object is expected at position 1 in TransitiveReductionGraph[f[x]].",
+      ],
+    );
+  }
+
+  #[test]
+  fn tree_depth_with_level_needs_tree() {
+    check(
+      "TreeDepth[f[x], __]",
+      "TreeDepth[f[x], __]",
+      &["TreeDepth::tree: Tree expected at position 1 in TreeDepth[f[x], __]."],
+    );
+    check(
+      "TreeDepth[f[x]]",
+      "TreeDepth[f[x]]",
+      &["TreeDepth::tree: Tree expected at position 1 in TreeDepth[f[x]]."],
+    );
+    check(
+      "TreeDepth[x, 1]",
+      "TreeDepth[x, 1]",
+      &["TreeDepth::tree: Tree expected at position 1 in TreeDepth[x, 1]."],
+    );
+    check(
+      "TreeDepth[x]",
+      "TreeDepth[x]",
+      &["TreeDepth::tree: Tree expected at position 1 in TreeDepth[x]."],
+    );
+  }
+
+  #[test]
+  fn triangular_distribution_needs_pair_of_bounds() {
+    check(
+      "TriangularDistribution[General[]]",
+      "TriangularDistribution[General[]]",
+      &[
+        "TriangularDistribution::arg1: The first argument General[] is expected to be a list of length 2.",
+      ],
+    );
+    check(
+      "TriangularDistribution[x]",
+      "TriangularDistribution[x]",
+      &[
+        "TriangularDistribution::arg1: The first argument x is expected to be a list of length 2.",
+      ],
+    );
+    check(
+      "TriangularDistribution[{1, 2, 3}]",
+      "TriangularDistribution[{1, 2, 3}]",
+      &[
+        "TriangularDistribution::arg1: The first argument {1, 2, 3} is expected to be a list of length 2.",
+      ],
+    );
+    check(
+      "TriangularDistribution[{1, 2}, 3]",
+      "TriangularDistribution[{1, 2}, 3]",
+      &[],
+    );
+    check(
+      "TriangularDistribution[{{1}, 2}]",
+      "TriangularDistribution[{{1}, 2}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn up_set_of_pattern_has_no_symbol() {
+    check(
+      "UpSetDelayed[1, 1]",
+      "1 ^:= 1",
+      &[
+        "UpSetDelayed::normal: Nonatomic expression expected at position 1 in 1 ^:= 1.",
+      ],
+    );
+    check(
+      "UpSetDelayed[x_Integer, 1]",
+      "$Failed",
+      &[
+        "UpSetDelayed::nosym: x_Integer does not contain a symbol to attach a rule to.",
+      ],
+    );
+    check(
+      "UpSet[x_, 1 + 1]",
+      "2",
+      &["UpSet::nosym: x_ does not contain a symbol to attach a rule to."],
+    );
+    check(
+      "UpSet[x_Integer, 1]",
+      "1",
+      &[
+        "UpSet::nosym: x_Integer does not contain a symbol to attach a rule to.",
+      ],
+    );
+  }
+
+  #[test]
+  fn wiener_filter_needs_image_or_nonempty_array() {
+    check(
+      "WienerFilter[Null, 1]",
+      "WienerFilter[Null, 1]",
+      &[
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric array instead of Null.",
+      ],
+    );
+    check(
+      "WienerFilter[f[x], 1]",
+      "WienerFilter[f[x], 1]",
+      &[
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric array instead of f[x].",
+      ],
+    );
+    check(
+      "WienerFilter[x, 1]",
+      "WienerFilter[x, 1]",
+      &[
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric array instead of x.",
+      ],
+    );
+    check(
+      "WienerFilter[{}, 1]",
+      "WienerFilter[{}, 1]",
+      &[
+        "WienerFilter::imginv: Expecting an image or a nonempty real numeric array instead of {}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn word_cloud_reports_messages_once() {
+    check("WordCloud[f[x]]", "-Graphics-", &[]);
+    check("WordCloud[x]", "-Graphics-", &[]);
+  }
 }

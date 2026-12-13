@@ -4278,8 +4278,11 @@ pub fn date_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
-  let start_arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
-  let end_arg = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
+  // (Evaluated already: their messages are not repeated.)
+  let start_arg =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[0]))?;
+  let end_arg =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[1]))?;
 
   // Pad a partial date spec to six components {y, m, d, h, min, sec}.
   let pad_full = |c: Vec<f64>| -> Option<[f64; 6]> {

@@ -6387,10 +6387,49 @@ pub fn pearson_chi_square_test_ast(
 
 // ─── Longitude / Latitude ─────────────────────────────────────────────
 
+/// A list holding a list is a list of locations, each looked up on its own
+/// (so a stray coordinate in it is reported by itself, and leaves the whole
+/// call unevaluated).
+fn map_over_locations(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(items) = arg else {
+    return None;
+  };
+  if !items.iter().any(|e| matches!(e, Expr::List(_))) {
+    return None;
+  }
+  Some(
+    items
+      .iter()
+      .map(|item| {
+        crate::evaluator::evaluate_function_call_ast(
+          name,
+          std::slice::from_ref(item),
+        )
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|v| {
+        if v
+          .iter()
+          .any(|e| matches!(e, Expr::FunctionCall { name: n, .. } if n == name))
+        {
+          unevaluated(name, std::slice::from_ref(arg))
+        } else {
+          Expr::List(v.into())
+        }
+      }),
+  )
+}
+
 /// Longitude[GeoPosition[{lat, lon}]] or Longitude[{lat, lon}] → Quantity[lon, "AngularDegrees"]
 pub fn longitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Longitude", args));
+  }
+  if let Some(each) = map_over_locations("Longitude", &args[0]) {
+    return each;
   }
   let coords = extract_geo_coords(&args[0]);
   match coords {
@@ -6405,6 +6444,9 @@ pub fn longitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn latitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Latitude", args));
+  }
+  if let Some(each) = map_over_locations("Latitude", &args[0]) {
+    return each;
   }
   let coords = extract_geo_coords(&args[0]);
   match coords {

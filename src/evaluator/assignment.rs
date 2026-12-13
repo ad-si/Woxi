@@ -7246,6 +7246,13 @@ fn writable_upvalue_tags(
 /// UpSet[lhs, rhs] — automatically assigns upvalues to all symbols in the arguments of lhs.
 /// f[g] ^= 5 stores an upvalue for g such that f[g] evaluates to 5.
 pub fn upset_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
+  // A pattern (`x_Integer`) names no symbol a rule could be attached to;
+  // the value is still the right-hand side.
+  if matches!(lhs, Expr::Pattern { .. }) {
+    let value = evaluate_expr_to_expr(rhs)?;
+    writable_upvalue_tags("UpSet", lhs, &[]);
+    return Ok(value);
+  }
   // Normalize parser-level BinaryOp/UnaryOp into FunctionCall so expressions
   // like `a + b ^= 2` (parsed as Plus[a, b] via BinaryOp) can serve as LHS.
   let normalized_lhs = normalize_lhs_for_upset(lhs);
@@ -7324,6 +7331,11 @@ pub fn upset_delayed_ast(
       return Ok(Expr::Identifier("$Failed".to_string()));
     }
     return Ok(null_expr());
+  }
+  // A pattern (`x_Integer`) names no symbol a rule could be attached to.
+  if matches!(lhs, Expr::Pattern { .. }) {
+    writable_upvalue_tags("UpSetDelayed", lhs, &[]);
+    return Ok(Expr::Identifier("$Failed".to_string()));
   }
   let normalized_lhs = normalize_lhs_for_upset(lhs);
   let (_, lhs_args) = if let Expr::FunctionCall { name, args } = &normalized_lhs

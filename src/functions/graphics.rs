@@ -38131,11 +38131,13 @@ fn show_evaluated(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut legends: Vec<Expr> = Vec::new();
   let mut unwrap = |arg: &Expr| -> Expr {
     let value = match arg {
+      // (Evaluated already: its messages are not repeated.)
       Expr::Identifier(_) | Expr::FunctionCall { .. }
         if !matches!(arg, Expr::FunctionCall { name, .. }
           if name == "Graphics" || name == "Graphics3D") =>
       {
-        evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone())
+        crate::quietly(|| evaluate_expr_to_expr(arg))
+          .unwrap_or_else(|_| arg.clone())
       }
       _ => arg.clone(),
     };

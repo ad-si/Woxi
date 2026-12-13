@@ -2200,9 +2200,9 @@ fn evaluate_function_call_ast_inner(
     "WeightedAdjacencyMatrix",
     "WeightedGraphQ",
   ];
+  // (An empty list is the null graph.)
   if GRAPH_ARG_FUNCTIONS.contains(&name)
-    && let Some(Expr::List(items)) = args.first()
-    && !items.is_empty()
+    && let Some(Expr::List(_)) = args.first()
     && let Ok(canonical) =
       evaluate_function_call_ast("Graph", std::slice::from_ref(&args[0]))
     && let Expr::FunctionCall {
@@ -7735,7 +7735,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         return Ok(unevaluated(name, args));
       }
       Expr::List(_) => args[0].clone(),
-      d if crate::functions::predicate_ast::is_numeric_expr(d) => {
+      d if crate::functions::predicate_ast::is_numeric_expr(d)
+        || crate::functions::predicate_ast::is_numeric_q(d) =>
+      {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
           crate::syntax::MessagePiece::Text(
             "Matrices::dimsl: The first argument ".to_string(),
@@ -10270,6 +10272,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
     {
       let n = vertices.len();
+      if n == 0 {
+        crate::emit_message(
+          "AdjacencyMatrix::nadj: The null graph does not have an adjacency \
+           matrix.",
+        );
+        return Ok(unevaluated(name, args));
+      }
       // Build vertex-to-index mapping
       let vertex_index: std::collections::HashMap<String, usize> = vertices
         .iter()
@@ -19212,9 +19221,12 @@ const GRAPH_BEFORE_COUNT: &[&str] = &[
 /// The graph functions that report anything but a graph (or a list of
 /// edges) as their first argument with `::graph`.
 const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "CanonicalGraph",
+  "LineGraph",
   "FindSpanningTree",
   "HighlightGraph",
   "NeighborhoodGraph",
+  "TransitiveReductionGraph",
   "AdjacencyList",
   "AdjacencyMatrix",
   "BetweennessCentrality",
@@ -19402,13 +19414,12 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     | "Perimeter"
     | "ArcLength"
     | "RegionCentroid"
-    | "RegionBounds"
     | "RegionDimension"
     | "RegionEmbeddingDimension",
     [region],
   )
   | (
-    "RegionMeasure" | "RegionConvert" | "SignedRegionDistance",
+    "RegionMeasure" | "RegionConvert" | "SignedRegionDistance" | "RegionBounds",
     [region] | [region, _],
   )
   | ("RegionMoment", [region, _])

@@ -14333,3 +14333,30 @@ Reduce[Element[x, Integers] && x > y, {x, y}]
   Wolfram: Element[x, Integers] && y < x
   Woxi:    Reduce[Element[x, Integers] && x > y, {x, y}]
 ```
+
+## `GaussianMatrix` with a negative radius
+
+Found by fuzzing (2026-12-13). A non-negative radius is rounded half up for
+the matrix size (`GaussianMatrix[1/2]` is `GaussianMatrix[{1, 1/4}]`);
+negative radii follow a rule not yet decoded, so Woxi leaves them alone.
+
+```text
+GaussianMatrix[-1/2]
+  Wolfram: {{1.}}
+  Woxi:    GaussianMatrix[-1/2]
+GaussianMatrix[-2]
+  Wolfram: a 3×3 matrix with center 0.6419839889366777
+  Woxi:    GaussianMatrix::size message, unevaluated
+```
+
+## `x (-Infinity)` is stored as `Times[-1, x, Infinity]`
+
+Found by fuzzing (2026-12-13). Wolfram folds the sign into the infinity
+(`Times[x, DirectedInfinity[-1]]`); Woxi keeps a `-1` factor. It prints the
+same, but structural operations see the difference.
+
+```text
+Apply[List, x (-Infinity)]
+  Wolfram: {x, -Infinity}
+  Woxi:    {-1, x, Infinity}
+```

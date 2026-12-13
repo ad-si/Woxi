@@ -2272,8 +2272,9 @@ pub fn dispatch_predicate_functions(
     // wolframscript gives; only the message is missing.
     "OptionValue" if (2..=4).contains(&args.len()) => {
       let mut evaluated = Vec::with_capacity(args.len());
+      // (Evaluated already: their messages are not repeated.)
       for a in args {
-        match evaluate_expr_to_expr(a) {
+        match crate::quietly(|| evaluate_expr_to_expr(a)) {
           Ok(v) => evaluated.push(v),
           Err(e) => return Some(Err(e)),
         }

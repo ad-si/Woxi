@@ -59,6 +59,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
   match name {
     "Abs" => Some((1, 1)),
     "AbortProtect" => Some((1, 1)),
+    "SunPosition" => Some((0, 3)),
+    "DelaunayMesh" => Some((1, 1)),
     "TimeConstrained" => Some((2, 3)),
     "MemoryConstrained" => Some((2, 3)),
     "PreemptProtect" => Some((1, 1)),
@@ -67,7 +69,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Accuracy" => Some((1, 1)),
     "Activate" => Some((1, 2)),
     "AddSides" => Some((2, 2)),
-    "Adjugate" => Some((1, 1)),
+    "Adjugate" => Some((1, 2)),
     "AffineTransform" => Some((1, 1)),
     "AiryAi" => Some((1, 1)),
     "AiryAiPrime" => Some((1, 1)),
@@ -700,7 +702,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "End" | "EndPackage" => Some((0, 0)),
     "AppendTo" | "PrependTo" => Some((2, 2)),
     "Hypergeometric0F1" | "Hypergeometric0F1Regularized" => Some((2, 2)),
-    "Log2" | "ArrayMesh" => Some((1, 1)),
+    "Log2" | "Log10" | "ArrayMesh" => Some((1, 1)),
     "HypergeometricPFQRegularized" => Some((3, 3)),
     "HypergeometricU" => Some((3, 3)),
     "MittagLefflerE" => Some((2, 3)),
@@ -1264,6 +1266,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // 2-arg form is the operator form ReplaceAt[rules, pos][expr].
     "ReplaceAt" => Some((2, 3)),
     "ReplacePart" => Some((1, 4)),
+    "CloudExport" => Some((2, 3)),
+    "Return" => Some((0, 2)),
     "ReplaceRepeated" => Some((1, 2)),
     "Rescale" => Some((1, 3)),
     "Rest" => Some((1, 1)),
@@ -2533,6 +2537,7 @@ fn reads_options(name: &str) -> bool {
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "Cells",
+  "SunPosition",
   "NotebookClose",
   "PlanarGraph",
   "NotebookGet",
@@ -2794,6 +2799,14 @@ pub fn check_arg_count(
   if name == "DSolve" && args.len() == 2 {
     crate::emit_message(
       "DSolve::argm: DSolve called with 2 arguments; 3 or more arguments are expected.",
+    );
+    return Some(Ok(unevaluated(name, args)));
+  }
+  // ReadString counts its positionals itself (options may follow them),
+  // and without any it names the same 1 or 2 arguments.
+  if name == "ReadString" && args.is_empty() {
+    crate::emit_message(
+      "ReadString::argt: ReadString called with 0 arguments; 1 or 2 arguments are expected.",
     );
     return Some(Ok(unevaluated(name, args)));
   }
@@ -3182,8 +3195,8 @@ pub(crate) fn check_arg_count_with_message(
 
   crate::emit_message(&msg);
 
-  // GraphEmbedding and ParallelCases fail outright.
-  if matches!(name, "GraphEmbedding" | "ParallelCases") {
+  // GraphEmbedding, ParallelCases and NetGraph fail outright.
+  if matches!(name, "GraphEmbedding" | "ParallelCases" | "NetGraph") {
     return Some(Ok(Expr::Identifier("$Failed".to_string())));
   }
   Some(Ok(unevaluated(called, args)))
@@ -3861,10 +3874,16 @@ pub fn check_argument_kind(
     }
     // A location is a position, a list of them, an entity or another Geo
     // object.
-    "Latitude" | "Longitude" if args.len() == 1 => {
+    // (For LatitudeLongitude a list mixing positions and coordinates is
+    // none; the others look each element of it up.)
+    "Latitude" | "Longitude" | "LatitudeLongitude" if args.len() == 1 => {
       let a = &args[0];
       let location = match a {
-        Expr::List(_) => true,
+        Expr::List(items) => {
+          name != "LatitudeLongitude"
+            || items.iter().all(is_list)
+            || !items.iter().any(is_list)
+        }
         Expr::FunctionCall { name, .. } => {
           name.starts_with("Geo") || name.starts_with("Entity")
         }
@@ -3982,8 +4001,128 @@ pub fn check_argument_kind(
           || !crate::functions::image_ast::is_numeric_array(a)))
       .then(|| a.clone())
     }
-    // A rule is a number, a list {n, k, size} or a list of rules.
-    "SubstitutionSystem" if !args.is_empty() => {
+    // A permutation list is a list (or a symbol standing for one).
+    "PermutationList" if !args.is_empty() => {
+      if matches!(&args[0], Expr::List(_))
+        || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Cycles")
+      {
+        None
+      } else {
+        return {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PermutationList::perm: ",
+            &args[0],
+            " is not a valid permutation.",
+          ));
+          Some(Ok(call()))
+        };
+      }
+    }
+    "AudioPitchShift" if args.len() == 2 => {
+      if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Audio")
+      {
+        None
+      } else {
+        return {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "AudioPitchShift::audio: Expecting an audio object instead of ",
+            &args[0],
+            ".",
+          ));
+          Some(Ok(call()))
+        };
+      }
+    }
+    "SequenceCount" if args.len() == 2 && !is_list(&args[0]) => {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SequenceCount::list: List expected at position 1 in ",
+          &call(),
+          ".",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // With a level, the subject must be a tree.
+    "TreeDepth"
+      if args.len() == 2
+        && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Tree") =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "TreeDepth::tree: Tree expected at position 1 in ",
+          &call(),
+          ".",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Positions are an index, a list of them, a span or All.
+    "SubsetMap"
+      if args.len() == 3
+        && !matches!(&args[2], Expr::Integer(_) | Expr::List(_))
+        && !matches!(&args[2], Expr::Identifier(s) if s == "All")
+        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span") =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text("SubsetMap::psl1: Position specification ".into()),
+          MessagePiece::Expr(&args[2]),
+          MessagePiece::Text(" in ".into()),
+          MessagePiece::Expr(&call()),
+          MessagePiece::Text(" is not applicable.".into()),
+        ]));
+        Some(Ok(call()))
+      };
+    }
+    // A matrix, or a matrix and a vector.
+    "AffineTransform"
+      if args.len() == 1
+        && !matches!(&args[0], Expr::List(items)
+          if matches!(items.first(), Some(Expr::List(_)))) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "AffineTransform::inpf: ",
+          &args[0],
+          " is not a matrix or a list containing a matrix and a vector.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // With a matrix, the second argument is a count.
+    "Adjugate"
+      if args.len() == 2
+        && is_list(&args[0])
+        && !matches!(&args[1], Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_ok()) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Adjugate::intnm: Non-negative machine-sized integer expected at \
+           position 2 in ",
+          &call(),
+          ".",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // The initial condition (checked first) is a nonempty array or a
+    // string; a rule is a number, a list {n, k, size} or a list of rules.
+    // Without an initial condition nothing is checked.
+    // (An empty initial condition is reported after the rule.)
+    "SubstitutionSystem" if args.len() >= 2 => {
+      let initd = || {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SubstitutionSystem::initd: The initial condition specification ",
+          &args[1],
+          " should be a nonempty array whose elements are non-negative \
+           integers.",
+        ));
+        Some(Ok(call()))
+      };
+      if !matches!(&args[1], Expr::String(_) | Expr::List(_)) {
+        return initd();
+      }
       let a = &args[0];
       let valid = match a {
         Expr::Integer(n) => *n >= 0,
@@ -3995,6 +4134,9 @@ pub fn check_argument_kind(
         }
         _ => false,
       };
+      if valid && matches!(&args[1], Expr::List(items) if items.is_empty()) {
+        return initd();
+      }
       (!valid).then(|| a.clone())
     }
     // The level is a non-negative machine integer.
@@ -4161,6 +4303,18 @@ pub fn check_argument_kind(
       };
       match &args[0] {
         Expr::List(items) if items.is_empty() => None,
+        // One radius for each of up to three dimensions.
+        Expr::List(items) if items.len() > 3 && items.iter().all(real) => {
+          return {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "GaussianMatrix::arg1: The first argument ",
+              &args[0],
+              " should be a single non-complex radius, or a list of one to \
+               three items.",
+            ));
+            Some(Ok(call()))
+          };
+        }
         Expr::List(items) if items.iter().all(real) => None,
         Expr::List(items) => (!radius(&items[0])).then(|| items[0].clone()),
         a => (!real(a)).then(|| a.clone()),
@@ -4806,6 +4960,21 @@ pub fn check_argument_kind(
       (!matches!(&args[0], Expr::String(_) | Expr::List(_)))
         .then(|| args[0].clone())
     }
+    // The two words compared are strings.
+    "AlphabeticOrder"
+      if args.len() >= 2
+        && let Some(word) =
+          args[..2].iter().find(|a| !matches!(a, Expr::String(_))) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "AlphabeticOrder::nstr: The argument ",
+          word,
+          " is not a string.",
+        ));
+        Some(Ok(call()))
+      };
+    }
     "AlphabeticOrder" if args.len() == 3 => {
       (!matches!(&args[2], Expr::String(_) | Expr::List(_)))
         .then(|| args[2].clone())
@@ -4907,7 +5076,8 @@ pub fn check_argument_kind(
     }
     // The bounds come as a list of two.
     "TriangularDistribution" if !args.is_empty() => {
-      (real_number(&args[0]) || is_string(&args[0])).then(|| args[0].clone())
+      (!matches!(&args[0], Expr::List(items) if items.len() == 2))
+        .then(|| args[0].clone())
     }
     // A string is no count.
     // A range is a positive integer or a pair of them; a symbol range is
@@ -5182,7 +5352,7 @@ pub fn check_argument_kind(
         " is expected to be a real numeric vector or matrix.".to_string(),
       ),
     ],
-    "Latitude" | "Longitude" => vec![
+    "Latitude" | "Longitude" | "LatitudeLongitude" => vec![
       MessagePiece::Text(format!("{name}::invloc: ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(" is not a valid location specification.".to_string()),

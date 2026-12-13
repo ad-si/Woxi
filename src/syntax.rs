@@ -12516,10 +12516,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         return format!("\u{2207}{}", fmt(&args[0]));
       }
       // AngleBracket[a, b, ...] displays as 〈a, b, ...〉, and the bracketing
-      // bars between their \[LeftBracketingBar]-style private-use glyphs.
-      if let Some((open, close)) = bracket_display_glyphs(name)
-        && !args.is_empty()
-      {
+      // bars between their \[LeftBracketingBar]-style private-use glyphs
+      // (with nothing between them, `〈  〉`).
+      if let Some((open, close)) = bracket_display_glyphs(name) {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return format!("{open} {} {close}", parts.join(", "));
       }
@@ -13664,8 +13663,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           } = arg
           {
             if fn_name == "Times" && fn_args.len() >= 2 {
-              // Check if leading factor is negative
+              // Check if leading factor is negative (a -1 next to an
+              // infinity is its direction: `b + x*-Infinity`).
+              let directed_infinity = matches!(&fn_args[0], Expr::Integer(-1))
+                && fn_args[1..]
+                  .iter()
+                  .any(|a| matches!(a, Expr::Identifier(s) if s == "Infinity"));
               let neg_coeff = match &fn_args[0] {
+                _ if directed_infinity => None,
                 Expr::Integer(n) if *n < 0 => Some(if *n == -1 {
                   None // coefficient of -1 means just negate
                 } else {

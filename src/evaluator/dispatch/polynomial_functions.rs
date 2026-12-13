@@ -548,10 +548,38 @@ fn find_search_spec_message(
       other => return Some(if root { fdss(other) } else { fdssnv(other) }),
     }
   } else {
+    // Without any variable named, a specification that is neither a list
+    // nor a variable is one without variables; with one, every list must
+    // start with a variable too.
+    let names_variable = specs.iter().any(|s| match s {
+      Expr::List(items) => {
+        items.first().is_some_and(|v| is_var(v) && !system_call(v))
+      }
+      other => is_var(other),
+    });
+    if !root
+      && !names_variable
+      && let Some(odd) = specs
+        .iter()
+        .find(|s| !matches!(s, Expr::List(_)) && !is_var(s))
+    {
+      return Some(fdssnv(odd));
+    }
     for spec in specs {
       match spec {
         Expr::List(items) if items.is_empty() => {
           return Some(if root { fdss(spec) } else { fdssnv(spec) });
+        }
+        Expr::List(items)
+          if !root
+            && names_variable
+            && (!is_var(&items[0]) || system_call(&items[0])) =>
+        {
+          return Some(crate::syntax::format_message_with_expr(
+            &format!("{name}::ivar: "),
+            &items[0],
+            " is not a valid variable.",
+          ));
         }
         Expr::List(_) => {}
         other if is_var(other) && !root && !system_call(other) => {}
@@ -1295,9 +1323,14 @@ pub fn dispatch_polynomial_functions(
     "Coefficient" if args.len() >= 2 && args.len() <= 3 => {
       return Some(crate::functions::polynomial_ast::coefficient_ast(args));
     }
-    // A list of polynomials: the monomials of each.
+    // A list of polynomials: the monomials of each (an invalid order is
+    // reported once, for the whole call).
     "MonomialList"
-      if (1..=3).contains(&args.len()) && matches!(&args[0], Expr::List(_)) =>
+      if (1..=3).contains(&args.len())
+        && matches!(&args[0], Expr::List(_))
+        && args.get(2).is_none_or(
+          crate::functions::polynomial_ast::coefficient::is_monomial_order,
+        ) =>
     {
       let Expr::List(items) = &args[0] else {
         unreachable!()

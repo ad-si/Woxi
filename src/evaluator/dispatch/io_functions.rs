@@ -1486,6 +1486,17 @@ pub fn dispatch_io_functions(
         crate::emit_message(&message);
         return Some(Ok(null_expr()));
       }
+      // Anything but `symbol::tag` names no message.
+      if !matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          &args[0],
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+        return Some(Ok(unevaluated("Message", args)));
+      }
     }
     // EmitSound[sound] — play a sound. Woxi has no audio device of its own,
     // so the synthesized WAV is captured for visual hosts (Woxi Studio plays
@@ -1725,6 +1736,13 @@ pub fn dispatch_io_functions(
            1 or 2 arguments are expected.",
           args.len()
         ));
+        return Some(Ok(unevaluated("ReadString", args)));
+      }
+      // Without a file or stream to read, the terminator is not looked at.
+      if !matches!(positional[0], Expr::String(_))
+        && !matches!(positional[0], Expr::FunctionCall { name: h, .. }
+          if h == "InputStream")
+      {
         return Some(Ok(unevaluated("ReadString", args)));
       }
       // A terminator is either a literal string — the fast path, which stops

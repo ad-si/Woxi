@@ -19114,8 +19114,11 @@ pub fn coordinate_transform_data_ast(
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
-  // A transformation is `from -> to` (or an entry list).
-  if !matches!(&args[0], Expr::Rule { .. } | Expr::List(_)) {
+  // A transformation is `from -> to` (or an entry list led by one).
+  if !matches!(&args[0], Expr::Rule { .. })
+    && !matches!(&args[0], Expr::List(items)
+      if matches!(items.first(), Some(Expr::Rule { .. })))
+  {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "CoordinateTransformData::notent: ",
       &args[0],

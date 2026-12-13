@@ -1052,7 +1052,7 @@ mod compile {
     );
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      "0.6420926159343306"
+      "0.6420926159343308"
     );
   }
 

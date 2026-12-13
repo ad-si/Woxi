@@ -589,6 +589,43 @@ pub fn dispatch_complex_and_special(
       );
       return Some(Ok(id_expr("$Failed")));
     }
+    // `NotebookClose[opts]` closes the evaluation notebook, which without
+    // a front end is `$Failed`: it becomes the first argument, and what
+    // follows it is one argument too many unless it is options (an empty
+    // list is no option).
+    "NotebookClose"
+      if !crate::is_visual_mode()
+        && args.iter().all(|a| {
+          matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            || matches!(a, Expr::List(items) if items.iter().all(|r| {
+              matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            }))
+        }) =>
+    {
+      crate::emit_message(
+        "FrontEndObject::notavail: A front end is not available; certain \
+         operations require a front end.",
+      );
+      let mut closed = vec![id_expr("$Failed")];
+      closed.extend(args.iter().cloned());
+      let positional = closed
+        .iter()
+        .filter(|a| {
+          !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            && !matches!(a, Expr::List(items) if !items.is_empty())
+        })
+        .count();
+      if positional > 1 {
+        crate::emit_message(&format!(
+          "NotebookClose::argt: NotebookClose called with {positional} \
+           arguments; 0 or 1 arguments are expected."
+        ));
+      }
+      return Some(Ok(Expr::FunctionCall {
+        name: "NotebookClose".to_string(),
+        args: closed.into(),
+      }));
+    }
     "MousePosition" => {
       // A live widget delivering a mouse event over a graphic sets the
       // pointer's graphics coordinates for the event's action.
@@ -1033,10 +1070,15 @@ pub fn dispatch_complex_and_special(
       }
       // Re-evaluate the result so e.g. {1 + 2} becomes {3} after substitution.
       // This matches the /. operator form, which re-evaluates via TailCall.
-      return Some(
-        apply_replace_all_ast(&args[0], rules)
-          .and_then(|r| evaluate_expr_to_expr(&r)),
-      );
+      // Nothing replaced: the (evaluated) expression is the result, and
+      // evaluating it again would repeat its messages.
+      return Some(apply_replace_all_ast(&args[0], rules).and_then(|r| {
+        if crate::evaluator::core_eval::identical_exprs(&r, &args[0]) {
+          Ok(r)
+        } else {
+          evaluate_expr_to_expr(&r)
+        }
+      }));
     }
     "ReplaceRepeated" if args.len() == 2 || args.len() == 3 => {
       let rules = unwrap_dispatch(&args[1]);
@@ -2155,6 +2197,12 @@ pub fn dispatch_complex_and_special(
       {
         let rendered = crate::syntax::expr_to_output_form_2d(&args[0]);
         return Some(Ok(Expr::Raw(rendered)));
+      }
+      // A second argument that names no form leaves the call as it is.
+      if args.len() == 2
+        && !matches!(&args[1], Expr::Identifier(f) if f.ends_with("Form"))
+      {
+        return Some(Ok(unevaluated("Format", args)));
       }
       return Some(Ok(args[0].clone()));
     }
