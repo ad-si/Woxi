@@ -11266,6 +11266,38 @@ mod cases {
       r#"SuperscriptBox["x", RowBox[{"-", "a"}]]"#,
     );
   }
+  /// A power with a symbolic negative exponent stays a superscript in a
+  /// product (`E^-x x`, `-n x^(-1 - n)`); only a negative number as
+  /// exponent puts it under the fraction bar.
+  #[test]
+  fn to_boxes_symbolic_negative_exponent_in_product() {
+    assert_case(
+      r#"ToBoxes[x Exp[-x]]"#,
+      r#"RowBox[{SuperscriptBox["ⅇ", RowBox[{"-", "x"}]], " ", "x"}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[a/x^n]"#,
+      r#"RowBox[{"a", " ", SuperscriptBox["x", RowBox[{"-", "n"}]]}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[x^-n/y]"#,
+      r#"FractionBox[SuperscriptBox["x", RowBox[{"-", "n"}]], "y"]"#,
+    );
+    assert_case(
+      r#"ToBoxes[-x y^-n/z]"#,
+      r#"RowBox[{"-", FractionBox[RowBox[{"x", " ", SuperscriptBox["y", RowBox[{"-", "n"}]]}], "z"]}]"#,
+    );
+    // A factor hiding a denominator of its own must not be split again.
+    assert_case(
+      r#"ToString[Sqrt[3/(2 Pi)] x/(2 y^n), InputForm]"#,
+      r#"(Sqrt[3/(2*Pi)]*x)/(2*y^n)"#,
+    );
+    assert_case(
+      r#"ToBoxes[a/x^2]"#,
+      r#"FractionBox["a", SuperscriptBox["x", "2"]]"#,
+    );
+  }
+
   #[test]
   fn to_boxes_power_base_parenthesized() {
     assert_case(
@@ -14260,6 +14292,28 @@ mod implicit_times_with_part_call {
     assert_eq!(
       interpret("s = {{f, g}}; 2 s[[1]][[2]][3] x^2").unwrap(),
       "2*x^2*g[3]"
+    );
+  }
+
+  // `2 s[[2]]'[x]` differentiates the extracted function inside a product;
+  // the prime after the part used to fail to parse.
+  #[test]
+  fn derivative_of_an_extracted_part_is_a_product_factor() {
+    assert_eq!(
+      interpret("s = {f, g}; 2 s[[2]]'[3]").unwrap(),
+      "2*Derivative[1][g][3]"
+    );
+    assert_eq!(
+      interpret("s = {Sin, Cos}; 2 s[[1]]'[x] y").unwrap(),
+      "2*y*Cos[x]"
+    );
+    assert_eq!(
+      interpret("s = {Sin, Cos}; a/3 s[[2]]''[x]^2").unwrap(),
+      "(a*Cos[x]^2)/3"
+    );
+    assert_eq!(
+      interpret("Hold[x[[1]] th[[1]]']").unwrap(),
+      "Hold[x[[1]]*Derivative[1][th[[1]]]]"
     );
   }
 
