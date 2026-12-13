@@ -368,6 +368,57 @@ pub(crate) fn text_width(markup: &str, size: f64) -> f64 {
     .fold(0.0, f64::max)
 }
 
+/// The width, in points, of one line of label markup whose parts set their
+/// own sizes (`Row[{Style["—", 17], " kernel"}]`): each run of text is
+/// measured at the size its innermost `<tspan font-size>` gives it (an
+/// absolute size times `scale`, a percentage of the enclosing size), and
+/// text outside any sized part at `base`. A line with no sized part
+/// measures as [`text_width`] does.
+pub(crate) fn sized_text_width(line: &str, base: f64, scale: f64) -> f64 {
+  if !line.contains("font-size=\"") {
+    return text_width(line, base);
+  }
+  let mut sizes: Vec<f64> = vec![base];
+  let mut em_points = 0.0;
+  let mut rest = line;
+  while !rest.is_empty() {
+    let size = *sizes.last().unwrap_or(&base);
+    match rest.find('<') {
+      Some(0) => {
+        let end = rest.find('>').map_or(rest.len(), |e| e + 1);
+        let tag = &rest[..end];
+        if tag.starts_with("</") {
+          if sizes.len() > 1 {
+            sizes.pop();
+          }
+        } else if !tag.ends_with("/>") {
+          let own = tag.find("font-size=\"").and_then(|at| {
+            let value = &tag[at + "font-size=\"".len()..];
+            let value = &value[..value.find('"')?];
+            match value.strip_suffix('%') {
+              Some(pct) => pct.parse::<f64>().ok().map(|p| size * p / 100.0),
+              None => value.parse::<f64>().ok().map(|v| v * scale),
+            }
+          });
+          sizes.push(own.unwrap_or(size));
+        }
+        rest = &rest[end..];
+      }
+      Some(next) => {
+        em_points += line_width_em(&rest[..next]) * size;
+        rest = &rest[next..];
+      }
+      None => {
+        em_points += line_width_em(rest) * size;
+        rest = "";
+      }
+    }
+  }
+  em_points * weight_scale(line)
+    + tspan_shift_em(line) * base
+    + spacer_gaps_points(line)
+}
+
 /// The width, in ems of its font size, of what a line of label markup sets
 /// in type: its visible characters and digit-group gaps, without the fixed
 /// gaps [`spacer_gaps_points`] measures (and before any bold widening).

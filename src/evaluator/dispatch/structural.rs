@@ -149,7 +149,22 @@ pub fn dispatch_structural(
         .iter()
         .position(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
         .unwrap_or(args.len());
-      return Some(module_ast(&args[..positional.max(2).min(args.len())]));
+      let scoped = &args[..positional.max(2).min(args.len())];
+      // Locals that are no list are reported under DynamicModule.
+      if let [vars, _] = scoped
+        && !matches!(vars, Expr::List(_))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DynamicModule::lvlist: Local variable specification ",
+          vars,
+          " is not a List.",
+        ));
+        return Some(Ok(Expr::FunctionCall {
+          name: "DynamicModule".to_string(),
+          args: args.to_vec().into(),
+        }));
+      }
+      return Some(module_ast(scoped));
     }
     "Block" => return Some(block_ast(args)),
     "BlockRandom" => return Some(block_random_ast(args)),

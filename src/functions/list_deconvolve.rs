@@ -907,26 +907,36 @@ fn deconvolve(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
         opts.extend(items.iter().cloned());
       }
       other => {
-        msg(format!(
-          "nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(other),
-          expr_to_string(&unevaluated(head, args))
-        ));
+        msg(crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 2 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated(head, args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return fail();
       }
     }
   }
   let Some(psf) = parse_real_array(&args[0]) else {
-    msg(format!(
-      "arginv: Expecting a nonempty real numeric array instead of {}.",
-      expr_to_string(&args[0])
+    msg(crate::syntax::format_message_with_expr(
+      "arginv: Expecting a nonempty real numeric array instead of ",
+      &args[0],
+      ".",
     ));
     return fail();
   };
   let Some(mut data) = parse_real_array(&args[1]) else {
-    msg(format!(
-      "arginv: Expecting a nonempty real numeric array instead of {}.",
-      expr_to_string(&args[1])
+    msg(crate::syntax::format_message_with_expr(
+      "arginv: Expecting a nonempty real numeric array instead of ",
+      &args[1],
+      ".",
     ));
     return fail();
   };

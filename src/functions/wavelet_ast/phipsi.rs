@@ -88,11 +88,14 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
   }
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{fname}::invw: "),
-      wave,
-      " is not a valid wavelet.",
-    ));
+    // A symbol may still name a wavelet later.
+    if !matches!(wave, Expr::Identifier(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::bbdwave: The specification "),
+        wave,
+        " is not a valid wavelet specification recognized by the system.",
+      ));
+    }
     return unevaluated(fname, args);
   };
 
