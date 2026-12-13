@@ -1157,6 +1157,10 @@ pub fn sparse_array_parts(expr: &Expr) -> Option<Vec<Expr>> {
 /// Extract the children of any expression in Wolfram canonical form.
 /// Returns None for atomic expressions (Integer, Real, String, Symbol).
 pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
+  // The infinities are DirectedInfinity calls.
+  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
+    return Some(children);
+  }
   // Rational and Complex are atoms: Apply on them returns them unchanged.
   if crate::functions::predicate_ast::is_atomic_number(expr) {
     return None;

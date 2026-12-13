@@ -1486,6 +1486,17 @@ pub fn dispatch_io_functions(
         crate::emit_message(&message);
         return Some(Ok(null_expr()));
       }
+      // Anything but `symbol::tag` names no message.
+      if !matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          &args[0],
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+        return Some(Ok(unevaluated("Message", args)));
+      }
     }
     // EmitSound[sound] — play a sound. Woxi has no audio device of its own,
     // so the synthesized WAV is captured for visual hosts (Woxi Studio plays
@@ -1725,6 +1736,13 @@ pub fn dispatch_io_functions(
            1 or 2 arguments are expected.",
           args.len()
         ));
+        return Some(Ok(unevaluated("ReadString", args)));
+      }
+      // Without a file or stream to read, the terminator is not looked at.
+      if !matches!(positional[0], Expr::String(_))
+        && !matches!(positional[0], Expr::FunctionCall { name: h, .. }
+          if h == "InputStream")
+      {
         return Some(Ok(unevaluated("ReadString", args)));
       }
       // A terminator is either a literal string — the fast path, which stops
@@ -4063,6 +4081,21 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // Skip[stream, type] / Skip[stream, type, n] — read and discard `n`
     // (default 1) values of the given type, advancing the stream position.
+    // What is no stream is named first.
+    "Skip"
+      if (1..=3).contains(&args.len())
+        && !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "InputStream" | "OutputStream" | "SocketObject")
+            && !args.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Skip::stream: ",
+        &args[0],
+        " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ));
+      return Some(Ok(unevaluated("Skip", args)));
+    }
     "Skip" if args.len() == 2 || args.len() == 3 => {
       let stream = &args[0];
       let stream_id = match stream {
@@ -4761,6 +4794,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // FindFile["name"] — return the absolute path if the file exists,
     // else `$Failed`. A context string like "MyPaclet`" resolves through
     // the loaded paclet directories and `$Path`, just as `Get` does.
+    // A file is named by a string.
+    "FindFile"
+      if args.first().is_some_and(|a| !matches!(a, Expr::String(_))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindFile::string: String expected at position 1 in ",
+        &unevaluated("FindFile", args),
+        ".",
+      ));
+      return Some(Ok(unevaluated("FindFile", args)));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     "FindFile" if args.len() == 1 => {
       let Expr::String(name) = &args[0] else {
@@ -7021,18 +7065,14 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
       _ => None,
     })
   };
-  let extents = option("PlotRange").and_then(|range| match range {
-    Expr::List(axes) if axes.len() == 2 => {
-      let extent = |e: &Expr| match e {
-        Expr::List(b) if b.len() == 2 => {
-          let f = crate::functions::math_ast::try_eval_to_f64;
-          Some((f(&b[1])? - f(&b[0])?).abs())
-        }
-        _ => None,
-      };
-      Some((extent(&axes[0])?, extent(&axes[1])?))
-    }
-    _ => None,
+  // Every `PlotRange` form counts — `{{x0, x1}, {y0, y1}}`, a lone `r`
+  // (`{-r, r}` on both axes), or a `{y0, y1}` pair with the horizontal
+  // range following the content — so the range is resolved the way the
+  // body is drawn rather than read off one spelling of the option.
+  let extents = option("PlotRange").and_then(|_| {
+    let ((x0, x1), (y0, y1)) =
+      crate::functions::graphics::absolute_plot_range(&body)?;
+    Some(((x1 - x0).abs(), (y1 - y0).abs()))
   });
   let aspect =
     option("AspectRatio").and_then(crate::functions::math_ast::try_eval_to_f64);
@@ -8756,17 +8796,9 @@ pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
   use crate::functions::graphics::{PaneOverflow, ScrollbarMode};
-  let option = |name: &str| {
-    options.iter().find_map(|opt| match opt {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(&**pattern, Expr::Identifier(n) if n == name) => {
-        Some(&**replacement)
-      }
-      _ => None,
-    })
-  };
+  // Both `name -> value` and `name :> value` set an option.
+  let option =
+    |name: &str| crate::functions::graphics::option_value(options, name);
   let mode = |e: &Expr| match e {
     Expr::Identifier(n) if n == "True" => ScrollbarMode::Always,
     Expr::Identifier(n) if n == "Automatic" => ScrollbarMode::WhenNeeded,
@@ -9196,22 +9228,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Button[label, action, …], directives…]` (a button inside
     // styled text) is still its button, the directives styling the label.
-    Expr::FunctionCall { name, args }
+    // Nested `Style`s (a layout's `BaseStyle` inside a styled grid) all
+    // reach the label, the innermost directives last so that they win.
+    Expr::FunctionCall { name, .. }
       if name == "Style"
-        && args.len() >= 2
-        && matches!(&args[0], Expr::FunctionCall { name: b, args: bargs }
-          if b == "Button" && bargs.len() >= 2) =>
+        && let Some(button_args) =
+          crate::functions::graphics::styled_button_args(expr) =>
     {
-      let Expr::FunctionCall { args: bargs, .. } = &args[0] else {
-        unreachable!("guarded by the match arm")
-      };
-      let mut button_args = bargs.to_vec();
-      button_args[0] = call(
-        "Style",
-        std::iter::once(bargs[0].clone())
-          .chain(args[1..].iter().cloned())
-          .collect(),
-      );
       crate::functions::graphics::button_svg(&button_args)
     }
     // `TogglerBar[Dynamic[var], choices]` draws as its row of toggle
@@ -9485,14 +9508,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       };
       crate::functions::graphics::popup_menu_cell_svg(args)
     }
-    // `Tooltip[picture, tip]` displays the picture; the tip only appears
+    // `Tooltip[content, tip]` displays its content; the tip only appears
     // on hover, so it has no place in a static export. (Without this arm a
-    // Demonstration's `GraphicsGrid` of tooltipped plots was set as the
-    // source text of each `Tooltip` call.)
+    // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
+    // tooltipped buttons, was set as the source text of each `Tooltip`.)
     Expr::FunctionCall { name, args }
-      if name == "Tooltip"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
+      if name == "Tooltip" && args.len() >= 2 =>
     {
       expr_to_svg(&args[0])
     }
@@ -10133,9 +10154,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           &[]
         };
         // The front end sets a `Row`'s items side by side and a `Grid`'s
-        // or `Column`'s cells a fixed distance apart, about 5.5 points —
-        // kept to whole points so the cells stay on the pixel grid.
-        let gap = if name == "Row" { 0.0 } else { 6.0 };
+        // or `Column`'s cells a fixed distance apart.
+        let gap = if name == "Row" {
+          0.0
+        } else {
+          crate::functions::graphics::GRID_ITEM_GAP
+        };
         // A `Column` sets its items at the left (its default `Alignment`),
         // or where an `Item[…, Alignment -> …]` asks; a `Grid` centers each
         // cell in its column.
