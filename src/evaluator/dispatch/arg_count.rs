@@ -3868,12 +3868,12 @@ pub fn check_argument_kind(
     // Dates come as a list or in a temporal data structure (MidDate
     // reports a fraction outside [0, 1] first).
     "DateBounds" | "MidDate"
-      if !args.is_empty()
-        && !(name == "MidDate"
+      if !(args.is_empty()
+        || (name == "MidDate"
           && args.get(2).is_some_and(|x| {
             crate::functions::math_ast::try_eval_to_f64(x)
               .is_none_or(|v| !(0.0..=1.0).contains(&v))
-          })) =>
+          }))) =>
     {
       let a = &args[0];
       let dated = match a {
