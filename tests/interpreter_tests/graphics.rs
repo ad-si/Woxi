@@ -911,6 +911,50 @@ mod graphics {
     }
 
     #[test]
+    fn constant_parametric_curve_draws_a_stroke_wide_dot() {
+      // A curve whose samples all land on one pixel was a zero-length
+      // butt-capped polyline, which draws nothing; Wolfram's square-capped
+      // `Line` shows it as a dot as wide as its stroke.
+      for (curve, color) in [
+        ("{0, 0}", "#FF0000"),
+        ("{1, 2}", "#FF0000"),
+        ("{a, a}", "#0000FF"),
+      ] {
+        let style = if color == "#FF0000" { "Red" } else { "Blue" };
+        let svg = export_svg(&format!(
+          "a = 3; ParametricPlot[{curve}, {{t, 0, 1}}, \
+           PlotStyle -> {{Thickness[0.02], {style}}}]"
+        ));
+        assert!(
+          !svg.contains(&format!(
+            "<polyline fill=\"none\" opacity=\"1\" stroke=\"{color}\""
+          )),
+          "{curve}: no invisible zero-length curve"
+        );
+        let dot = svg
+          .split("<rect ")
+          .find(|r| r.contains(&format!("fill=\"{color}\"")))
+          .unwrap_or_else(|| panic!("{curve}: expected a dot in {svg}"));
+        let num = |name: &str| -> f64 {
+          let start = dot.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+          dot[start..].split('"').next().unwrap().parse().unwrap()
+        };
+        assert_eq!(num("width"), num("height"));
+        assert!(num("width") > 0.0);
+      }
+      // A curve that moves keeps its ordinary stroke.
+      let svg = export_svg(
+        "ParametricPlot[{t, t}, {t, 0, 1}, \
+         PlotStyle -> {Thickness[0.02], Red}]",
+      );
+      assert!(
+        svg
+          .contains("<polyline fill=\"none\" opacity=\"1\" stroke=\"#FF0000\"")
+      );
+      assert!(!svg.split("<rect ").any(|r| r.contains("fill=\"#FF0000\"")));
+    }
+
+    #[test]
     fn plots_of_many_piecewise_complex_curves_compile_each_once() {
       // Every sample used to look the compiled curve up in a cache by
       // comparing (and copying) the whole curve expression, which cost far

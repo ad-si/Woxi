@@ -8543,6 +8543,32 @@ fn generate_svg_with_options(
                     .mix(line_opacity)
                     .stroke_width(stroke_w);
                   for segment in segments {
+                    // A curve that collapses to a single pixel (a
+                    // constant `ParametricPlot[{0, 0}, …]`) is a
+                    // zero-length butt-capped stroke, which draws
+                    // nothing. Wolfram's square-capped `Line` still
+                    // shows it as a dot as wide as its stroke.
+                    let first_px = segment.first().map(|p| chart.backend_coord(p));
+                    if stroke_w > 0
+                      && first_px.is_some_and(|f| {
+                        segment.iter().all(|p| chart.backend_coord(p) == f)
+                      })
+                    {
+                      let lo = -(stroke_w as i32) / 2;
+                      let hi = lo + stroke_w as i32;
+                      chart
+                        .draw_series(std::iter::once(
+                          EmptyElement::at(segment[0])
+                            + Rectangle::new(
+                              [(lo, lo), (hi, hi)],
+                              color.mix(line_opacity).filled(),
+                            ),
+                        ))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!("Plot: {e}"))
+                        })?;
+                      continue;
+                    }
                     chart
                       .draw_series(LineSeries::new(segment.iter().copied(), line_style))
                       .map_err(|e| {
