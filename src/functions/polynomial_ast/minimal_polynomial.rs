@@ -171,9 +171,12 @@ pub fn root_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .iter()
         .map(|i| root_reduce_ast(std::slice::from_ref(i)))
         .collect::<Result<Vec<_>, _>>()?;
-      return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
-        name: name.clone(),
-        args: reduced.into(),
+      // The call was evaluated already: its messages are not repeated.
+      return crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+          name: name.clone(),
+          args: reduced.into(),
+        })
       });
     }
     _ => {}

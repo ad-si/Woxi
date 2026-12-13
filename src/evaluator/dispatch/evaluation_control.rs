@@ -701,6 +701,17 @@ pub fn dispatch_evaluation_control(
             Err(_) => None,
           }
         }
+        // (A center with a single radius r is the shell of radii {r/2, r}.)
+        [center, r] if !matches!(r, Expr::List(_)) => {
+          crate::evaluator::evaluate_expr_to_expr(&div2(
+            r.clone(),
+            Expr::Integer(2),
+          ))
+          .ok()
+          .map(|half| {
+            (center.clone(), Expr::List(vec![half, r.clone()].into()))
+          })
+        }
         _ => None,
       };
       return Some(Ok(match normalized {

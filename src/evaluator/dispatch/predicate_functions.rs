@@ -842,18 +842,36 @@ pub fn dispatch_predicate_functions(
     // CreateUUID[] — a random RFC 4122 version-4 UUID as a string,
     // `CreateUUID["prefix"]` the same with `prefix` in front. Used as an
     // object identity by any package that keeps a symbol-keyed registry.
-    "CreateUUID" if args.is_empty() || args.len() == 1 => {
-      let prefix = match args.first() {
-        None => String::new(),
-        Some(Expr::String(prefix)) => prefix.clone(),
+    // MessageList[n] stands for the messages of input line n, counted back
+    // from `$Line` when n is not positive (`MessageList[]` is the previous
+    // line's, and none comes before line 0).
+    "MessageList" if args.len() <= 1 => {
+      let line = crate::current_line();
+      let n = match args.first() {
+        None => line - 1,
+        Some(Expr::Integer(n)) if i64::try_from(*n).is_ok() => {
+          if *n > 0 {
+            return Some(Ok(unevaluated("MessageList", args)));
+          }
+          line + n
+        }
         Some(_) => {
           crate::emit_message(&crate::syntax::format_message_with_expr(
-            "CreateUUID::string: String expected at position 1 in ",
-            &unevaluated("CreateUUID", args),
+            "MessageList::intm: Machine-sized integer expected at position 1 \
+             in ",
+            &unevaluated("MessageList", args),
             ".",
           ));
-          return Some(Ok(unevaluated("CreateUUID", args)));
+          return Some(Ok(unevaluated("MessageList", args)));
         }
+      };
+      return Some(Ok(unevaluated("MessageList", &[Expr::Integer(n.max(0))])));
+    }
+    // (Anything else stays as it is, without a message.)
+    "CreateUUID" if args.is_empty() || matches!(args, [Expr::String(_)]) => {
+      let prefix = match args.first() {
+        Some(Expr::String(prefix)) => prefix.clone(),
+        _ => String::new(),
       };
       let mut bytes = [0u8; 16];
       crate::with_rng(|rng| rand::Rng::fill_bytes(rng, &mut bytes));
@@ -889,6 +907,18 @@ pub fn dispatch_predicate_functions(
     }
     // Unique[x, attrs] - like Unique[x], then the new symbol(s) get attrs.
     "Unique" if args.len() == 2 => {
+      // What names no symbol is reported first, then unknown attributes,
+      // before any symbol is made.
+      if !matches!(
+        &args[0],
+        Expr::Identifier(_) | Expr::String(_) | Expr::List(_)
+      ) {
+        return dispatch_predicate_functions("Unique", &args[..1])
+          .map(|r| r.map(|_| unevaluated("Unique", args)));
+      }
+      if crate::evaluator::assignment::get_attributes(&args[1]).is_none() {
+        return Some(Ok(unevaluated("Unique", args)));
+      }
       let syms = match crate::evaluator::evaluate_function_call_ast(
         "Unique",
         &args[..1],
@@ -899,7 +929,8 @@ pub fn dispatch_predicate_functions(
       let targets: Vec<Expr> = match &syms {
         Expr::Identifier(_) => vec![syms.clone()],
         Expr::List(items) => items.to_vec(),
-        _ => return Some(Ok(syms)),
+        // No symbols were made: the whole call stays.
+        _ => return Some(Ok(unevaluated("Unique", args))),
       };
       for t in targets {
         if let Err(e) = crate::evaluator::evaluate_function_call_ast(
@@ -2241,8 +2272,9 @@ pub fn dispatch_predicate_functions(
     // wolframscript gives; only the message is missing.
     "OptionValue" if (2..=4).contains(&args.len()) => {
       let mut evaluated = Vec::with_capacity(args.len());
+      // (Evaluated already: their messages are not repeated.)
       for a in args {
-        match evaluate_expr_to_expr(a) {
+        match crate::quietly(|| evaluate_expr_to_expr(a)) {
           Ok(v) => evaluated.push(v),
           Err(e) => return Some(Err(e)),
         }

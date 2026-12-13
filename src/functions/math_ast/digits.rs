@@ -28,15 +28,16 @@ pub fn digit_count_base_too_large(args: &[Expr]) -> bool {
   true
 }
 
-/// A numeric DigitCount base that is no integer above 1 reports
-/// `DigitCount::base` for the whole call — before a list in the first
-/// argument is threaded over, as in wolframscript. True when it did.
+/// A numeric DigitCount base that is no integer above 1, or a list of
+/// bases, reports `DigitCount::base` for the whole call — before a list in
+/// either argument is threaded over, as in wolframscript. True when it did.
 pub fn digit_count_bad_base(args: &[Expr]) -> bool {
   let Some(base) = args.get(1) else {
     return false;
   };
-  if !crate::functions::predicate_ast::is_numeric_q(base)
-    || matches!(expr_to_i128(base), Some(b) if b >= 2)
+  if !matches!(base, Expr::List(_))
+    && (!crate::functions::predicate_ast::is_numeric_q(base)
+      || matches!(expr_to_i128(base), Some(b) if b >= 2))
   {
     return false;
   }
@@ -3896,8 +3897,11 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()
       .map(|v| Expr::List(v.into()));
   }
-  // A string or pattern is no number, whatever the position asks for.
-  if matches!(&args[0], Expr::String(_) | Expr::Pattern { .. }) {
+  // A string, pattern or symbolic value is no number, whatever the
+  // position asks for (checked before the position).
+  if matches!(&args[0], Expr::String(_) | Expr::Pattern { .. })
+    || !crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "NumberDigit::num: Argument ",
       &args[0],
@@ -3936,6 +3940,8 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     }
+    // A symbol may still name one.
+    Expr::Identifier(_) => return Ok(unevaluated()),
     other => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "NumberDigit::badspec: Argument ",
