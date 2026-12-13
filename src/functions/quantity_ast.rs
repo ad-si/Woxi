@@ -2457,6 +2457,20 @@ pub fn unit_dimensions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return unevaluated();
   }
+  // A number (or an infinity) has no dimensions.
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    || matches!(&args[0], Expr::Identifier(s) | Expr::Constant(s)
+      if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
+    || matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "Head",
+        std::slice::from_ref(&args[0]),
+      ),
+      Ok(Expr::Identifier(ref h)) if h == "DirectedInfinity"
+    )
+  {
+    return Ok(Expr::List(vec![].into()));
+  }
   // Accept a bare unit or a Quantity.
   let unit = match is_quantity(&args[0]) {
     Some((_mag, u)) => u.clone(),

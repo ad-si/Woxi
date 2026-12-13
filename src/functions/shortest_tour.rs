@@ -41,7 +41,10 @@ pub fn find_shortest_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => {}
   }
   let max_positional = if n_positional == 1 { 1 } else { 3 };
-  if let Some(extra) = args[max_positional..].iter().find(|a| !is_option(a)) {
+  // The last argument that is no option is named.
+  if let Some(extra) =
+    args[max_positional..].iter().rev().find(|a| !is_option(a))
+  {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(
         "FindShortestTour::nonopt: Options expected (instead of ".to_string(),
