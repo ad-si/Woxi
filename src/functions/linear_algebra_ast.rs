@@ -85,8 +85,8 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A list that is no nonempty rectangular matrix is reported.
   if let Expr::List(rows) = &args[0]
-    && !(!rows.is_empty()
-      && rows.iter().all(|r| matches!(r, Expr::List(c)
+    && (rows.is_empty()
+      || rows.iter().any(|r| !matches!(r, Expr::List(c)
         if !c.is_empty() && matches!(&rows[0], Expr::List(c0) if c0.len() == c.len()))))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
