@@ -18183,6 +18183,20 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(current);
   }
+  // The limit of a list is the list of the limits of its elements: direct
+  // substitution would accept `{1, Indeterminate}` as the value of
+  // `Limit[{1, (x^2 - 1)/(x - 1)}, x -> 1]`.
+  if let Some(Expr::List(items)) = args.first()
+    && args.len() >= 2
+  {
+    let mut limits = Vec::with_capacity(items.len());
+    for item in items {
+      let mut item_args = args.to_vec();
+      item_args[0] = item.clone();
+      limits.push(limit_ast(&item_args)?);
+    }
+    return Ok(Expr::List(limits.into()));
+  }
   // The strategies evaluate an integral of the limit variable again and
   // again (at probe points, rewritten): its messages were reported when the
   // argument was evaluated, so they are not repeated for each attempt.
@@ -18592,6 +18606,17 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       // Substitution failed (e.g., division by zero)
     }
+  }
+
+  // A radical whose radicand vanishes at the point to a higher order
+  // (`Sqrt[x^2 - 2 x + 1]` at 1, `Sqrt[4 - t^2 - t Sqrt[8 - 3 t^2]]` at
+  // Sqrt[2]) has no Taylor series there, so L'Hôpital and Series both fail
+  // on it. Approached from one side, the radicand's leading power factors
+  // out of the radical exactly.
+  if let Some(result) =
+    limit_through_vanishing_radicands(&args[0], &var_name, &point, direction)?
+  {
+    return Ok(result);
   }
 
   // Exact lowest-order analysis at the origin, the mirror image of the
@@ -19042,6 +19067,340 @@ fn rewrite_reciprocal_trig(e: &Expr) -> Option<Expr> {
   let mut changed = false;
   let out = walk(e, &mut changed);
   changed.then_some(out)
+}
+
+/// Orders of the radicand expansion kept beyond its leading term when a
+/// vanishing radicand is factored. Every later term only shifts the
+/// rewritten radical by a relative `O(h^RADICAND_EXTRA_ORDERS)`.
+const RADICAND_EXTRA_ORDERS: i128 = 8;
+
+/// `Limit` through radicals whose radicand vanishes at a real point.
+///
+/// With `x = x0 + s h` (`s = ±1` picks the side) and `h -> 0+`, a radicand
+/// that expands as `c h^k + …` (`k > 0`, `c != 0`) gives
+/// `g^p = h^(k p) (g/h^k)^p` exactly, because `h^k > 0` keeps the principal
+/// branch. `g/h^k` tends to `c`, so the radical left over is analytic and
+/// the remaining limit in `h` is an ordinary one. A two-sided limit takes
+/// both sides, which have to agree (`Sqrt[x^2]/x` at 0 is Indeterminate).
+fn limit_through_vanishing_radicands(
+  expr: &Expr,
+  var: &str,
+  point: &Expr,
+  direction: LimitDirection,
+) -> Result<Option<Expr>, InterpreterError> {
+  if IN_RADICAND_LIMIT.with(std::cell::Cell::get)
+    || crate::functions::math_ast::try_eval_to_f64(point).is_none()
+    || !has_vanishing_radicand(expr, var, point)
+  {
+    return Ok(None);
+  }
+  let sides: &[i128] = match direction {
+    LimitDirection::FromAbove => &[1],
+    LimitDirection::FromBelow => &[-1],
+    LimitDirection::TwoSided => &[1, -1],
+  };
+  let h = format!("{var}$side");
+  let mut values: Vec<Expr> = Vec::new();
+  for &side in sides {
+    let shifted = crate::syntax::substitute_variable(
+      expr,
+      var,
+      &plus2(
+        point.clone(),
+        times2(Expr::Integer(side), Expr::Identifier(h.clone())),
+      ),
+    );
+    let shifted = quietly_evaluate(&shifted)?;
+    let mut changed = false;
+    let rewritten = factor_vanishing_radicands(&shifted, &h, &mut changed)?;
+    if !changed {
+      return Ok(None);
+    }
+    let rewritten = quietly_evaluate(&rewritten)?;
+    let at_zero = rule_expr(Expr::Identifier(h.clone()), Expr::Integer(0));
+    // Where the two-sided limit in `h` exists it is the one from above, and
+    // the two-sided strategies are the exact ones (the one-sided paths fall
+    // back to numeric probes sooner).
+    let two_sided = fresh_limit(&[rewritten.clone(), at_zero.clone()])?;
+    let value = if limit_resolved(&two_sided)
+      && !matches!(&two_sided, Expr::Identifier(s) if s == "Indeterminate")
+    {
+      two_sided
+    } else {
+      fresh_limit(&[
+        rewritten,
+        at_zero,
+        rule_expr(id_expr("Direction"), str_expr("FromAbove")),
+      ])?
+    };
+    if !limit_resolved(&value)
+      || crate::functions::polynomial_ast::contains_var(&value, &h)
+    {
+      return Ok(None);
+    }
+    values.push(value);
+  }
+  if let [above, below] = values.as_slice()
+    && expr_to_string(above) != expr_to_string(below)
+  {
+    return Ok(Some(id_expr("Indeterminate")));
+  }
+  Ok(values.into_iter().next())
+}
+
+thread_local! {
+  /// Set while a limit in the side variable of a factored radicand runs.
+  static IN_RADICAND_LIMIT: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// A limit in a fresh variable, taken as an outermost `Limit` so that all of
+/// its strategies apply. The rewritten radicands are analytic, so it never
+/// comes back to `limit_through_vanishing_radicands`, which the flag ensures.
+fn fresh_limit(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let saved_depth = LIMIT_DEPTH.with(std::cell::Cell::get);
+  LIMIT_DEPTH.with(|d| d.set(0));
+  IN_RADICAND_LIMIT.with(|f| f.set(true));
+  let result = limit_ast(args);
+  IN_RADICAND_LIMIT.with(|f| f.set(false));
+  LIMIT_DEPTH.with(|d| d.set(saved_depth));
+  result
+}
+
+/// Evaluate without reporting messages (probes at singular points raise
+/// `Power::infy` and the like, which are not the caller's).
+fn quietly_evaluate(e: &Expr) -> Result<Expr, InterpreterError> {
+  let saved = crate::snapshot_warnings();
+  crate::push_quiet();
+  let result = crate::evaluator::evaluate_expr_to_expr(e);
+  crate::pop_quiet();
+  crate::restore_warnings(saved);
+  result
+}
+
+/// `(base, exponent)` of a power with a non-integer rational exponent, in
+/// any of its spellings (`Power[g, 1/2]`, `Sqrt[g]`, `g^(1/3)`).
+fn fractional_power(e: &Expr) -> Option<(&Expr, Expr)> {
+  let is_fractional = |p: &Expr| {
+    matches!(p, Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2)
+  };
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Power" && args.len() == 2 && is_fractional(&args[1]) =>
+    {
+      Some((&args[0], args[1].clone()))
+    }
+    Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1 => {
+      Some((&args[0], make_rational(1, 2)))
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if is_fractional(right) => Some((left, (**right).clone())),
+    _ => None,
+  }
+}
+
+/// Does `expr` hold a fractional power of something involving `var` that
+/// vanishes at `point`?
+fn has_vanishing_radicand(expr: &Expr, var: &str, point: &Expr) -> bool {
+  if let Some((base, _)) = fractional_power(expr)
+    && crate::functions::polynomial_ast::contains_var(base, var)
+  {
+    let at_point = crate::syntax::substitute_variable(base, var, point);
+    if quietly_evaluate(&at_point).is_ok_and(|v| is_literal_zero(&v)) {
+      return true;
+    }
+  }
+  match expr {
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| has_vanishing_radicand(a, var, point))
+    }
+    Expr::List(items) => {
+      items.iter().any(|a| has_vanishing_radicand(a, var, point))
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_vanishing_radicand(left, var, point)
+        || has_vanishing_radicand(right, var, point)
+    }
+    Expr::UnaryOp { operand, .. } => {
+      has_vanishing_radicand(operand, var, point)
+    }
+    _ => false,
+  }
+}
+
+/// Rewrite every `g^p` (fractional `p`) whose radicand vanishes at `h = 0`
+/// as `h^(k p) q^p`, where `c h^k` leads the expansion of `g` and
+/// `q = g/h^k` (truncated) tends to `c != 0`. Valid for `h > 0`.
+fn factor_vanishing_radicands(
+  e: &Expr,
+  h: &str,
+  changed: &mut bool,
+) -> Result<Expr, InterpreterError> {
+  let mut walk = |a: &Expr| factor_vanishing_radicands(a, h, changed);
+  let rebuilt = match e {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .map(&mut walk)
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    },
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(&mut walk)
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    ),
+    Expr::BinaryOp { op, left, right } => binop(*op, walk(left)?, walk(right)?),
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(walk(operand)?),
+    },
+    other => other.clone(),
+  };
+  if let Some((base, p)) = fractional_power(&rebuilt)
+    && let Some((order, rest)) = split_vanishing_radicand(base, h)?
+  {
+    *changed = true;
+    return Ok(times2(
+      pow2(Expr::Identifier(h.to_string()), times2(order, p.clone())),
+      pow2(rest, p),
+    ));
+  }
+  Ok(rebuilt)
+}
+
+/// For a radicand `g` with `g(0) = 0`, its leading order `k > 0` in `h` and
+/// `g/h^k` from its series (`c + c1 h + …`, with `c != 0`).
+fn split_vanishing_radicand(
+  g: &Expr,
+  h: &str,
+) -> Result<Option<(Expr, Expr)>, InterpreterError> {
+  // A bare `h` is already factored; splitting it again would never end.
+  if matches!(g, Expr::Identifier(n) if n == h)
+    || !crate::functions::polynomial_ast::contains_var(g, h)
+  {
+    return Ok(None);
+  }
+  let at_zero = crate::syntax::substitute_variable(g, h, &Expr::Integer(0));
+  if !quietly_evaluate(&at_zero).is_ok_and(|v| is_literal_zero(&v)) {
+    return Ok(None);
+  }
+  let expand = |order: i128| -> Result<Option<SeriesTerms>, InterpreterError> {
+    let series = quietly_evaluate(&call(
+      "Series",
+      vec![
+        g.clone(),
+        Expr::List(
+          vec![
+            Expr::Identifier(h.to_string()),
+            Expr::Integer(0),
+            Expr::Integer(order),
+          ]
+          .into(),
+        ),
+      ],
+    ))?;
+    Ok(series_terms(&series, h))
+  };
+  let Some(first) = expand(RADICAND_EXTRA_ORDERS)? else {
+    return Ok(None);
+  };
+  let Some(lead) = first.leading_index() else {
+    return Ok(None);
+  };
+  // Keep RADICAND_EXTRA_ORDERS orders beyond the leading one.
+  let lead_order = (first.nmin + lead as i128).div_euclid(first.den);
+  let terms = if lead_order > 0 {
+    match expand(lead_order + RADICAND_EXTRA_ORDERS)? {
+      Some(t) => t,
+      None => return Ok(None),
+    }
+  } else {
+    first
+  };
+  let Some(lead) = terms.leading_index() else {
+    return Ok(None);
+  };
+  let lead_num = terms.nmin + lead as i128;
+  if lead_num <= 0 {
+    return Ok(None);
+  }
+  let rest = plus(
+    terms.coeffs[lead..]
+      .iter()
+      .enumerate()
+      .map(|(j, c)| {
+        times2(
+          c.clone(),
+          pow2(
+            Expr::Identifier(h.to_string()),
+            make_rational(j as i128, terms.den),
+          ),
+        )
+      })
+      .collect(),
+  );
+  Ok(Some((make_rational(lead_num, terms.den), rest)))
+}
+
+/// The coefficients of a `SeriesData[h, 0, coeffs, nmin, nmax, den]`.
+struct SeriesTerms {
+  coeffs: Vec<Expr>,
+  nmin: i128,
+  den: i128,
+}
+
+impl SeriesTerms {
+  /// Index of the first coefficient that is not zero. None when one of the
+  /// coefficients is not finite or all of them vanish.
+  fn leading_index(&self) -> Option<usize> {
+    if self.coeffs.iter().any(|c| {
+      let s = expr_to_string(c);
+      s.contains("Indeterminate")
+        || s.contains("ComplexInfinity")
+        || s.contains("Infinity")
+    }) {
+      return None;
+    }
+    self.coeffs.iter().position(|c| {
+      !is_literal_zero(c)
+        && !crate::functions::math_ast::try_eval_to_f64(c)
+          .is_some_and(|v| v.abs() < 1e-12)
+    })
+  }
+}
+
+fn series_terms(series: &Expr, h: &str) -> Option<SeriesTerms> {
+  let Expr::FunctionCall { name, args: sd } = series else {
+    return None;
+  };
+  if name != "SeriesData"
+    || sd.len() != 6
+    || !matches!(&sd[0], Expr::Identifier(n) if n == h)
+    || !is_literal_zero(&sd[1])
+  {
+    return None;
+  }
+  let Expr::List(coeffs) = &sd[2] else {
+    return None;
+  };
+  let nmin = crate::functions::math_ast::expr_to_i128(&sd[3])?;
+  let den = crate::functions::math_ast::expr_to_i128(&sd[5])?;
+  if den <= 0 {
+    return None;
+  }
+  Some(SeriesTerms {
+    coeffs: coeffs.to_vec(),
+    nmin,
+    den,
+  })
 }
 
 /// Power of `var` in a monomial `c*var^k` (c free of `var`); None when the
