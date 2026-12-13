@@ -12164,6 +12164,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   still a fixed gap in points. In such a row WL draws a `Graphics3D` with
   an infinite `ViewPoint` (`{0, -Infinity, 0}`) about as tall as the whole
   `ImageSize` and lets it spill over its cell; Woxi fits it to the cell.
+- `GraphicsRow[{Show[g3d, …, ImageSize -> {50, 50}], Plot[…, Frame ->
+  True]}, Spacings -> -10, ImageSize -> {600, Automatic}]` with a tall 3D
+  picture (read off a front end snapshot, no wolframscript at hand):
+  Wolfram draws the 3D picture about 0.65 times as tall as the plot's
+  frame, Woxi about twice as tall (both give it a narrow cell and the plot
+  the rest of the row); the rule sizing a 3D cell against a plot is not
+  decoded.
 - A per-position horizontal `Spacings -> {{s1, s2, …}, v}` of a
   `GraphicsRow` (position `i` the gap left of column `i`) resolves a
   negative gap as the same share of a 360-point cell as a single negative

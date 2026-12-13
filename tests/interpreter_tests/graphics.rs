@@ -51767,6 +51767,56 @@ mod graphics_grid {
     );
   }
 
+  /// A slight overlap of a tall narrow picture and a plot keeps each at
+  /// its own width, the plot a little over the picture, instead of
+  /// setting both at the even pitch of the wider one.
+  #[test]
+  fn graphics_row_slight_negative_spacing_keeps_own_widths() {
+    let svg = export_svg(
+      "GraphicsRow[{Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 6}]], \
+       Plot[Sin[t], {t, 0, 9}]}, Spacings -> -10, ImageSize -> 600]",
+    );
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 2, "{svg}");
+    let (narrow, wide) = (cells[0], cells[1]);
+    assert!(wide[2] > 3.0 * narrow[2], "widths: {svg}");
+    // The plot starts just before the end of the picture.
+    let overlap = narrow[0] + narrow[2] - wide[0];
+    assert!(overlap > 0.0 && overlap < 20.0, "overlap {overlap}: {svg}");
+    assert!((wide[0] + wide[2] - 600.0).abs() <= 1.0, "{svg}");
+  }
+
+  /// A 3D picture with a fixed `ImageSize -> {w, h}` (and an automatic
+  /// `AspectRatio`) takes a row cell of the shape of its content, not a
+  /// cell of the shape of its box: a tall object gets a narrow cell. This
+  /// holds for a `Show` of a 3D picture held in a variable too.
+  #[test]
+  fn graphics_row_3d_cell_follows_content_not_fixed_box() {
+    for item in [
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 6}], ImageSize -> {50, 50}]",
+      "Show[g, Boxed -> False, ImageSize -> {50, 50}]",
+    ] {
+      let svg = export_svg(&format!(
+        "g = Graphics3D[Cuboid[{{0, 0, 0}}, {{1, 1, 6}}]]; \
+         GraphicsRow[{{{item}, Graphics[Rectangle[{{0, 0}}, {{3, 1}}]]}}, \
+         ImageSize -> 600]"
+      ));
+      let cells = layout_cells(&svg);
+      assert_eq!(cells.len(), 2, "{svg}");
+      let tall = cells[0];
+      assert!(tall[3] > 3.0 * tall[2], "{item}: {svg}");
+      assert!(cells[1][2] > 2.0 * tall[2], "{item}: {svg}");
+    }
+    // An explicit `AspectRatio` keeps the box's shape.
+    let svg = export_svg(
+      "GraphicsRow[{Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 6}], \
+       AspectRatio -> 1, ImageSize -> {50, 50}], \
+       Graphics[Rectangle[{0, 0}, {3, 1}]]}, ImageSize -> 600]",
+    );
+    let cells = layout_cells(&svg);
+    assert!((cells[0][2] - cells[0][3]).abs() <= 1.0, "{svg}");
+  }
+
   /// `Spacings -> {{s1, s2, …}, v}` sets each horizontal gap on its own:
   /// position `i` is the gap to the left of column `i`, so `s2` separates
   /// the first two cells and `s3` the next two. Before, a list was ignored
