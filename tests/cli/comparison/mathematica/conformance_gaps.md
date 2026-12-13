@@ -14111,3 +14111,13 @@ x[[1]][[2]]
            1
   Woxi:    1
 ```
+
+### Studio: framed picture `Grid` spacing inside a Manipulate
+
+A Demonstration snapshot of a Manipulate body framing a row of 40-pixel
+pictures in `Grid[{…}, Frame -> True, Alignment -> Top]` shows them about
+5.5 pixels apart and about 3 pixels inside the frame. Woxi sets the
+pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
+(the spacing its top-level framed picture grids use). Whether the front
+end's smaller gap comes from the Manipulate pane's base style (grid
+spacings counted in ems of a smaller font) is not yet verified.

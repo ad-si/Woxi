@@ -10133,9 +10133,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           &[]
         };
         // The front end sets a `Row`'s items side by side and a `Grid`'s
-        // or `Column`'s cells a fixed distance apart, about 5.5 points —
-        // kept to whole points so the cells stay on the pixel grid.
-        let gap = if name == "Row" { 0.0 } else { 6.0 };
+        // or `Column`'s cells a fixed distance apart.
+        let gap = if name == "Row" {
+          0.0
+        } else {
+          crate::functions::graphics::GRID_ITEM_GAP
+        };
         // A `Column` sets its items at the left (its default `Alignment`),
         // or where an `Item[…, Alignment -> …]` asks; a `Grid` centers each
         // cell in its column.
