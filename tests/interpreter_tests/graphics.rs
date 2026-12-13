@@ -1074,6 +1074,46 @@ mod graphics {
     }
 
     #[test]
+    fn show_all_range_keeps_parametric_plot_padding() {
+      // `PlotRange -> All` given to `Show` spans everything shown, padded
+      // by the leading parametric plot's `Scaled[0.05]` on every side, with
+      // or without axes: the points at x = ±2 sit 5% in from the edges.
+      clear_state();
+      for axes in ["None", "False"] {
+        let svg = export_svg(&format!(
+          "Show[ParametricPlot[{{Sin[t], Cos[t]}}, {{t, 0, 2 Pi}}], \
+           ListPlot[{{{{-2, 0}}, {{2, 0}}}}], PlotRange -> All, \
+           Axes -> {axes}, ImageSize -> 150]"
+        ));
+        let xs: Vec<f64> = svg
+          .split("<circle")
+          .skip(1)
+          .map(|c| {
+            let start = c.find("cx=\"").unwrap() + 4;
+            c[start..start + c[start..].find('"').unwrap()]
+              .parse()
+              .unwrap()
+          })
+          .collect();
+        assert_eq!(xs.len(), 2, "two points with Axes -> {axes}");
+        assert!(
+          (xs[0] / 1500.0 - 0.05).abs() < 0.005
+            && (xs[1] / 1500.0 - 0.95).abs() < 0.005,
+          "points at {xs:?} of 1500 with Axes -> {axes}"
+        );
+      }
+      // The reported range is the curve's own, unpadded.
+      assert_eq!(
+        interpret(
+          "Round[PlotRange[ParametricPlot[{Sin[t], Cos[t]}, {t, 0, 2 Pi}]], \
+           0.01]"
+        )
+        .unwrap(),
+        "{{-1., 1.}, {-1., 1.}}"
+      );
+    }
+
+    #[test]
     fn show_leading_graphics_keeps_explicit_range_unpadded() {
       // The merged graphic takes its options from the first graphic, so a
       // plot shown after a primitive `Graphics` lends it no
