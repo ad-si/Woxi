@@ -787,7 +787,7 @@ mod tests {
       let expr = plus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x+y");
+      assert_eq!(svg, "x + y");
     }
 
     #[test]
@@ -795,7 +795,7 @@ mod tests {
       let expr = minus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x-y");
+      assert_eq!(svg, "x - y");
     }
 
     #[test]

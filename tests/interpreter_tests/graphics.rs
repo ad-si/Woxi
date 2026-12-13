@@ -12929,7 +12929,7 @@ mod plot3d {
     fn subscript_axes_labels_typeset_their_parts_in_traditional_form() {
       let expected = "<tspan font-style=\"italic\">x</tspan>\
         <tspan baseline-shift=\"sub\" font-size=\"70%\">\
-        <tspan font-style=\"italic\">n</tspan>+1</tspan>";
+        <tspan font-style=\"italic\">n</tspan> + 1</tspan>";
       for code in [
         "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
          AxesLabel -> {Subscript[x, n + 1], None, None}]",
@@ -12949,12 +12949,12 @@ mod plot3d {
       assert!(
         svg.contains(
           "<tspan baseline-shift=\"super\" font-size=\"70%\">\
-           <tspan font-style=\"italic\">n</tspan>+1</tspan>"
+           <tspan font-style=\"italic\">n</tspan> + 1</tspan>"
         ),
         "{svg}"
       );
       assert!(
-        svg.contains("><tspan font-style=\"italic\">n</tspan>+1</text>"),
+        svg.contains("><tspan font-style=\"italic\">n</tspan> + 1</text>"),
         "{svg}"
       );
       // The boxes agree with the drawn label.
@@ -13097,7 +13097,7 @@ mod plot3d {
       assert!(svg.contains(FN), "{svg}");
       let svg = export_svg("ListLinePlot[{1, 2}, PlotLegends -> {(n + 1)!!}]");
       assert!(!svg.contains("Factorial2"), "{svg}");
-      assert!(svg.contains("+1)!!"), "{svg}");
+      assert!(svg.contains(" + 1)!!"), "{svg}");
       let svg = export_svg("Plot[x, {x, 0, 1}, AxesLabel -> {f[n!], None}]");
       assert!(svg.contains(FN), "{svg}");
     }
@@ -20202,7 +20202,7 @@ mod plot3d {
       assert!(svg.contains("</tspan> = 5 "), "{svg}");
       assert!(
         svg.contains(
-          "<tspan font-style=\"italic\">n</tspan>+1</tspan> \u{2192} ("
+          "<tspan font-style=\"italic\">n</tspan> + 1</tspan> \u{2192} ("
         ),
         "{svg}"
       );
@@ -24070,7 +24070,7 @@ mod plot3d {
         assert!(svg.contains(" rotate(-90)"), "{expr}: {svg}");
       }
       assert!(label("2 a - b").contains(&format!(
-        ">2\u{2009}{}-{}</text>",
+        ">2\u{2009}{} - {}</text>",
         it("a"),
         it("b")
       )));
@@ -27162,8 +27162,11 @@ mod plot3d {
           ),
         ),
         ("Im[Sin[x]]", format!(">Im(sin({}))</text>", italic("x"))),
-        ("Sin[x + I y]", format!(">sin({}+", italic("x"))),
-        ("Abs[Gamma[x + I y]]", format!(">|\u{393}({}+", italic("x"))),
+        ("Sin[x + I y]", format!(">sin({} + ", italic("x"))),
+        (
+          "Abs[Gamma[x + I y]]",
+          format!(">|\u{393}({} + ", italic("x")),
+        ),
         (
           "Re[PolyLog[2, x]]",
           format!(">Re(PolyLog(2, {}))</text>", italic("x")),
@@ -27219,7 +27222,7 @@ mod plot3d {
          Cos[-3. y] + 1.24 w], {3, 1}, NumberPadding -> {\"\", \"0\"}]]",
       );
       assert!(svg.contains("cos(-3.0"), "{svg}");
-      assert!(svg.contains(")+1.2"), "{svg}");
+      assert!(svg.contains(") + 1.2"), "{svg}");
       assert!(!svg.contains("NumberForm"), "{svg}");
       assert!(!svg.contains("Cos["), "{svg}");
       // With no approximate number inside, the content is typeset as is.
@@ -27299,11 +27302,11 @@ mod plot3d {
       let x = "<tspan font-style=\"italic\">x</tspan>";
       assert!(
         svg.contains(&format!(
-          ">{x}<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>-1<"
+          ">{x}<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan> - 1<"
         )),
         "{svg}"
       );
-      assert!(svg.contains(&format!(">{x}+1<")), "{svg}");
+      assert!(svg.contains(&format!(">{x} + 1<")), "{svg}");
     }
 
     /// A `Spacer` in a `Row` that is set as graphics text keeps the color
@@ -40988,12 +40991,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           .replace("</tspan>", "")
           .replace('\u{2009}', " ")
       };
-      assert_eq!(label("-5 x - 5"), "-5 x-5");
+      assert_eq!(label("-5 x - 5"), "-5 x - 5");
       assert_eq!(label("-5 x^2 - 5 x - 5").matches('+').count(), 0);
-      assert_eq!(label("a - 2.5 b"), "a-2.5 b");
-      assert_eq!(label("a - b"), "a-b");
+      assert_eq!(label("a - 2.5 b"), "a - 2.5 b");
+      assert_eq!(label("a - b"), "a - b");
       // A positive term still joins with `+`.
-      assert_eq!(label("a + 3 b"), "a+3 b");
+      assert_eq!(label("a + 3 b"), "a + 3 b");
     }
 
     /// The plotting heads hold their arguments, so a body that names part of
@@ -79955,8 +79958,8 @@ fn traditionalform_inline_fraction_parenthesizes_compound_sides() {
     "TraditionalForm[u (1/(1 + u + v) + 1/((1 + u)^2 (u/(1 + u) + v)))]",
   );
   // (TraditionalForm writes the sums `u + v + 1` and `u + 1`.)
-  assert!(svg.contains("1/(u+v+1)"), "{svg}");
-  assert!(svg.contains("u/(u+1)"), "{svg}");
+  assert!(svg.contains("1/(u + v + 1)"), "{svg}");
+  assert!(svg.contains("u/(u + 1)"), "{svg}");
   assert!(!svg.contains("1/u+v"), "{svg}");
   // A simple side stays bare.
   let simple = markup("TraditionalForm[a/b]");
@@ -80728,7 +80731,7 @@ mod static_dynamic_controls {
         "{head}, PlotLabel -> Column[{{Framed[x^2 + 3], \"c\"}}]]"
       ));
       let x = svg.find(">x<").expect(&svg);
-      let three = svg.find(">3<").or_else(|| svg.find("+3")).expect(&svg);
+      let three = svg.find(">3<").or_else(|| svg.find("+ 3")).expect(&svg);
       assert!(x < three, "{svg}");
     }
   }
@@ -84601,7 +84604,7 @@ mod generalized_bar_chart {
     );
     assert!(
       svg.contains(&format!(
-        "{}(({}+{}){}, {}{})",
+        "{}(({} + {}){}, {}{})",
         it("g"),
         it("a"),
         it("b"),
@@ -93891,7 +93894,7 @@ fn frame_label_arithmetic_with_letter_subscripts() {
     it("σ")
   );
   assert!(
-    svg.contains(&format!("{}-{}{sub}", it("ω"), it("ω"))),
+    svg.contains(&format!("{} - {}{sub}", it("ω"), it("ω"))),
     "{svg}"
   );
 }
@@ -98851,10 +98854,10 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
      PlotLabel -> Row[{\"y = \", TraditionalForm[s (x - 4) (x - 1)^2]}]]",
   );
   let x = "<tspan font-style=\"italic\">x</tspan>";
-  assert!(svg.contains(&format!("y = -(({x}-4)")), "{svg}");
+  assert!(svg.contains(&format!("y = -(({x} - 4)")), "{svg}");
   assert!(
     svg.contains(&format!(
-      "{x}-1)<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>)<"
+      "{x} - 1)<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>)<"
     )),
     "{svg}"
   );
