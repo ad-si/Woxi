@@ -56343,6 +56343,47 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
   Some((new_args, width, height))
 }
 
+/// The width of a string `Row` separator set in a proportional face: one
+/// between items shown as plain text (`all_text_face`, as in
+/// `Text[Row[items, "    "]]`), or one whose `Style` names a proportional
+/// `FontFamily`. Its blanks are far narrower there than the monospace
+/// advance. `None` for a separator set in the monospace default.
+fn proportional_separator_width(
+  sep: &Expr,
+  all_text_face: bool,
+  font_size: f64,
+) -> Option<f64> {
+  match sep {
+    Expr::String(s) if all_text_face => {
+      Some(proportional_text_width(s, font_size))
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let Expr::String(s) = &args[0] else {
+        return None;
+      };
+      let mut st = StyleState::typeset();
+      for d in &args[1..] {
+        apply_text_style_directive(d, &mut st);
+      }
+      let proportional = all_text_face
+        || (!st.font_family.is_empty()
+          && !is_monospace_font_family(&st.font_family));
+      if !proportional {
+        return None;
+      }
+      let bold = if st.font_weight == "bold" {
+        crate::functions::plot_padding::BOLD_WIDTH_SCALE
+      } else {
+        1.0
+      };
+      Some(proportional_text_width(s, st.font_size) * bold)
+    }
+    _ => None,
+  }
+}
+
 fn row_layout_svg(args: &[Expr]) -> Option<String> {
   if args.is_empty() {
     return None;
@@ -56722,10 +56763,14 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     }
   };
 
+  // Whether every item is displayed as plain text (`Text[Row[…]]`), so a
+  // string separator between them is set in the proportional text face too.
+  let mut all_text_face = true;
   let cells: Vec<Cell> = items
     .iter()
     .map(|item| {
       let (resolved, shows_text) = resolve_display_item_face(item);
+      all_text_face &= shows_text || is_text_display_item(item);
       match &resolved {
         Expr::Graphics { svg, .. } => {
           let (w, h) = parse_svg_wh(svg);
@@ -56814,7 +56859,8 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       } else {
         let sep = &spaced_row_separator(sep);
         let text = expr_to_svg_markup(sep);
-        let w = estimate_display_width(sep) * char_width;
+        let w = proportional_separator_width(sep, all_text_face, font_size)
+          .unwrap_or_else(|| estimate_display_width(sep) * char_width);
         Separator::Text(text, w)
       }
     }
