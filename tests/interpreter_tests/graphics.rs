@@ -41040,8 +41040,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
               .collect::<Vec<_>>()
           })
           .collect();
-        xs.iter().cloned().fold(f64::MIN, f64::max)
-          - xs.iter().cloned().fold(f64::MAX, f64::min)
+        xs.iter().copied().fold(f64::MIN, f64::max)
+          - xs.iter().copied().fold(f64::MAX, f64::min)
       };
       let (small_len, large_len) = (width(&small), width(&large));
       assert!(
