@@ -512,12 +512,39 @@ fn expr_as_pos_int(e: &Expr) -> Option<usize> {
 
 pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || call1("TensorSymmetry", expr.clone());
+  let no_symmetry = || Ok(Expr::List(Vec::new().into()));
   let Expr::List(rows) = expr else {
+    // A number or string is no tensor of positive rank.
+    if matches!(
+      expr,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    ) || crate::functions::predicate_ast::is_numeric_q(expr)
+    {
+      return no_symmetry();
+    }
     return Ok(unevaluated());
   };
+  // A vector has no slots to exchange.
+  if !rows.is_empty() && rows.iter().all(|r| !matches!(r, Expr::List(_))) {
+    return no_symmetry();
+  }
   let n = rows.len();
   if n == 0 {
     return Ok(unevaluated());
+  }
+  // A rectangular matrix that is not square has no symmetry.
+  if let Some(Expr::List(first)) = rows.first()
+    && first.len() != n
+    && rows.iter().all(|r| {
+      matches!(r, Expr::List(c) if c.len() == first.len()
+        && c.iter().all(|x| !matches!(x, Expr::List(_))))
+    })
+  {
+    return no_symmetry();
   }
   // Require a square matrix: every row is a list of length n.
   let mut matrix: Vec<Vec<&Expr>> = Vec::with_capacity(n);

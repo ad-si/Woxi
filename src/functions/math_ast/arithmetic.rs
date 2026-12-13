@@ -7510,6 +7510,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // head name. Return the implied head when `e` is a pattern-like atom.
   fn pattern_compound_head(e: &Expr) -> Option<&'static str> {
     match e {
+      // An anonymous pattern is the bare blank (`_` is `Blank[]`).
+      Expr::Pattern {
+        name, blank_type, ..
+      } if name.is_empty() => Some(match blank_type {
+        2 => "BlankSequence",
+        3 => "BlankNullSequence",
+        _ => "Blank",
+      }),
       Expr::Pattern { .. } => Some("Pattern"),
       Expr::PatternOptional { .. } => Some("Optional"),
       Expr::PatternTest { .. } => Some("PatternTest"),
@@ -7550,15 +7558,17 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       _ => None,
     }
   };
+  // Heads compare as Wolfram orders symbol names (`f` < `Pattern`).
+  let head_cmp = call_head_cmp;
   match (pattern_compound_head(a), pattern_compound_head(b)) {
     (Some(ha), None) => {
       if let Some(hb) = cross_head(b) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: nb, .. } = b {
-        let cmp = ha.cmp(nb.as_str());
+        let cmp = head_cmp(ha, nb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -7566,12 +7576,12 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (None, Some(hb)) => {
       if let Some(ha) = cross_head(a) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: na, .. } = a {
-        let cmp = na.as_str().cmp(hb);
+        let cmp = head_cmp(na, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -8707,6 +8717,7 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       Expr::Slot(_)
       | Expr::SlotSequence(_)
       | Expr::Part { .. }
+      | Expr::Pattern { .. }
       | Expr::Rule { .. }
       | Expr::RuleDelayed { .. }
       | Expr::Comparison { .. } => true,
@@ -11326,6 +11337,13 @@ pub fn nested_exact_const_machine_times(args: &[Expr]) -> Option<Expr> {
     Some((n / g, d / g))
   };
 
+  // Only a machine real next to a nested product folds here; anything else
+  // is left alone before any factor is evaluated numerically.
+  if !args.iter().any(|a| matches!(a, Expr::Real(_)))
+    || !args.iter().any(|a| times_factors(a).is_some())
+  {
+    return None;
+  }
   let mut outer_exact: Option<(i128, i128)> = None;
   let mut first_numeric_exact: Option<bool> = None;
   let mut reals: Vec<f64> = Vec::new();
@@ -11831,6 +11849,7 @@ fn fold_complex_coefficient(
     && !factors.iter().any(|f| matches!(f, Expr::BigFloat(..)));
   let complex_valued = |e: &Expr| {
     machine
+      && super::numeric_utils::real_constant_f64(e).is_none()
       && crate::functions::predicate_ast::is_numeric_q(e)
       && crate::evaluator::evaluate_function_call_ast(
         "N",
@@ -12287,14 +12306,18 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || dirs.iter().any(
         |d| !matches!(try_eval_to_f64(d), Some(v) if v == 1.0 || v == -1.0),
       );
-    let rest_is_nonzero_numeric = rest.iter().all(|r| {
-      matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0)
-    });
+    // (Only checked with an infinity present, so that no factor is
+    // evaluated numerically for nothing.)
+    let rest_is_nonzero_numeric = || {
+      rest.iter().all(|r| {
+        matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0)
+      })
+    };
     if !complex_inf
       && !dirs.is_empty()
       && general
       && (dirs.len() > 1 || !rest.is_empty())
-      && rest_is_nonzero_numeric
+      && rest_is_nonzero_numeric()
     {
       let mut factors = dirs;
       factors.extend(rest);
@@ -12689,6 +12712,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || !crate::functions::predicate_ast::is_numeric_q(a)
           {
             return None;
+          }
+          if let Some(v) = super::numeric_utils::real_constant_f64(a) {
+            return Some((v, 0.0));
           }
           let n = crate::evaluator::evaluate_function_call_ast(
             "N",
@@ -15955,11 +15981,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // and the exact base 1 raised to a machine real is `1.` — wolframscript.
   // Zero, infinite and indeterminate bases (`0^0.` is Indeterminate) and
   // lists (which thread) take the general path.
-  let special_base = matches!(base, Expr::List(_))
-    || crate::functions::predicate_ast::is_directed_infinity(base)
-    || matches!(base, Expr::Identifier(s) if s == "Indeterminate" || s == "ComplexInfinity")
-    || try_eval_to_f64(base).is_some_and(|b| b == 0.0);
-  if matches!(exp, Expr::Real(e) if *e == 0.0) && !special_base {
+  let special_base = || {
+    matches!(base, Expr::List(_))
+      || crate::functions::predicate_ast::is_directed_infinity(base)
+      || matches!(base, Expr::Identifier(s) if s == "Indeterminate" || s == "ComplexInfinity")
+      || try_eval_to_f64(base).is_some_and(|b| b == 0.0)
+  };
+  if matches!(exp, Expr::Real(e) if *e == 0.0) && !special_base() {
     return Ok(Expr::Real(1.0));
   }
   if matches!(base, Expr::Integer(1))
@@ -17909,9 +17937,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     if let Expr::Integer(n) = exp
       && *n != 0
       && *n != 1
+      && contains_real(base)
       && let Some((a, b)) = try_extract_complex_float(base)
       && (b != 0.0 || contains_imaginary_unit(base))
-      && contains_real(base)
     {
       let (re, im) = wolfram_powi_complex(a, b, *n);
       return Ok(machine_complex_result(re, im));
@@ -17919,14 +17947,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     // Try complex float evaluation: z^w = exp(w * log(z))
     // Only apply when at least one operand contains an actual Real (float),
     // to avoid prematurely converting exact symbolic forms like E^(I*Pi/3).
-    if let (Some((a, b)), Some((c, d))) = (
-      try_extract_complex_float(base),
-      try_extract_complex_float(exp),
-    ) && (b != 0.0
-      || d != 0.0
-      || contains_imaginary_unit(base)
-      || contains_imaginary_unit(exp))
-      && (contains_real(base) || contains_real(exp))
+    if (contains_real(base) || contains_real(exp))
+      && let (Some((a, b)), Some((c, d))) = (
+        try_extract_complex_float(base),
+        try_extract_complex_float(exp),
+      )
+      && (b != 0.0
+        || d != 0.0
+        || contains_imaginary_unit(base)
+        || contains_imaginary_unit(exp))
     {
       // log(z) = ln|z| + i*arg(z); `hypot` stays finite for parts past
       // 1e154, whose squares overflow.
@@ -18858,6 +18887,42 @@ pub fn try_eval_to_f64_with_infinity(expr: &Expr) -> Option<f64> {
 /// SparseArray replaced by its dense form (so Max/Min compare over the
 /// expanded elements). Returns `None` when no argument is a SparseArray.
 fn densify_sparse_args(args: &[Expr]) -> Option<Vec<Expr>> {
+  // A ByteArray, at any depth of the lists, is compared over its bytes.
+  fn bytes_as_lists(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::List(items) => {
+        let mapped: Vec<Option<Expr>> =
+          items.iter().map(bytes_as_lists).collect();
+        mapped.iter().any(Option::is_some).then(|| {
+          Expr::List(
+            items
+              .iter()
+              .zip(mapped)
+              .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+              .collect(),
+          )
+        })
+      }
+      Expr::FunctionCall { name, .. } if name == "ByteArray" => {
+        crate::functions::string_ast::byte_array_bytes(e).map(|bytes| {
+          Expr::List(
+            bytes.into_iter().map(|b| Expr::Integer(b.into())).collect(),
+          )
+        })
+      }
+      _ => None,
+    }
+  }
+  let bytes: Vec<Option<Expr>> = args.iter().map(bytes_as_lists).collect();
+  if bytes.iter().any(Option::is_some) {
+    return Some(
+      args
+        .iter()
+        .zip(bytes)
+        .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+        .collect(),
+    );
+  }
   if !args.iter().any(
     |a| matches!(a, Expr::FunctionCall { name, .. } if name == "SparseArray"),
   ) {
@@ -18932,8 +18997,9 @@ pub(crate) fn unorderable_display(
   // A numeric quantity with a non-zero imaginary part (I Sqrt[2]).
   if try_eval_to_f64(e).is_none()
     && crate::functions::predicate_ast::is_numeric_q(e)
-    && let Ok(n) =
+    && let Ok(n) = crate::quietly(|| {
       crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+    })
     && crate::functions::predicate_ast::is_complex_number(&n)
   {
     return Some(MessagePiece::Expr(e));
