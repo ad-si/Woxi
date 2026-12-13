@@ -5201,6 +5201,14 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
     _ => false,
   };
   let input = || crate::emit_message(&format!("{head}::input: Invalid input."));
+  // Expectation and Probability look at their random variables before
+  // their options.
+  if matches!(head, "Expectation" | "Probability" | "NProbability")
+    && !spec(&args[1], head)
+  {
+    input();
+    return Some(held);
+  }
   if let Some(culprit) = args[2..].iter().find(|a| !is_option(a)) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       T(format!("{head}::nonopt: Options expected (instead of ")),

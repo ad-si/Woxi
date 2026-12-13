@@ -230,16 +230,10 @@ impl Volume {
     let Some(region) = &self.region else {
       return true;
     };
-    let test = Expr::CurriedCall {
-      func: Box::new(region.clone()),
-      args: vec![
-        Expr::Real(p[0]),
-        Expr::Real(p[1]),
-        Expr::Real(p[2]),
-        Expr::Real(v),
-      ],
-    };
-    matches!(evaluate_expr_to_expr(&test), Ok(Expr::Identifier(ref s)) if s == "True")
+    crate::functions::field_plot::region_function_accepts(
+      region,
+      &[p[0], p[1], p[2], v],
+    )
   }
 
   /// `body` at the point `p`, when it is a finite number.

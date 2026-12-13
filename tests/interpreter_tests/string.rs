@@ -6632,6 +6632,22 @@ mod make_expression {
     );
   }
 
+  // A `StyleBox` inside a row reads as the boxes it styles, also when it
+  // styles a comment between arguments. Regression: the whole row came
+  // back unread.
+  #[test]
+  fn style_box_inside_row_box_is_read_as_its_content() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{\"1\", \"+\", StyleBox[\"x\", FontWeight -> \"Bold\"]}]], \
+         ToExpression[RowBox[{\"f\", \"[\", StyleBox[RowBox[{\"(*\", \"c\", \"*)\"}], \
+           FontWeight -> \"Plain\"], \"1\", \"]\"}], StandardForm, HoldForm]}"
+      )
+      .unwrap(),
+      "{1 + x, HoldForm[f[1]]}"
+    );
+  }
+
   // `Evaluate[lhs] := rhs` assigns to what `lhs` evaluates to.
   #[test]
   fn evaluate_on_the_left_of_set_delayed() {
@@ -9968,6 +9984,20 @@ mod string_contains_free_patterns {
     assert_eq!(
       interpret(r#"InsertLinebreaks["hello worldlongword", 5]"#).unwrap(),
       "hello\nworld\nlongw\nord"
+    );
+  }
+
+  #[test]
+  fn insert_linebreaks_keeps_existing_line_breaks() {
+    // A line break already in the string ends its line, so each line is
+    // wrapped on its own and a line that fits stays whole.
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["aaa bbb\nccc ddd eee", 8]"#).unwrap(),
+      "aaa bbb\nccc ddd\neee"
+    );
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["ab\n\ncd ef", 5]"#).unwrap(),
+      "ab\n\ncd ef"
     );
   }
 
