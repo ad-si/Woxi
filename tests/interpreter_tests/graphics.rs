@@ -18628,6 +18628,48 @@ mod plot3d {
       );
     }
 
+    /// Regression: a `Manipulate` frame's unboxed scene pinned by an
+    /// elongated `PlotRange`, given only a width and aimed from a distant,
+    /// skew `ViewPoint`, kept fitting the box outline, so the picture came
+    /// out about half as tall as wide with the scene squeezed into its top.
+    /// Wolfram frames it by the sphere around the box, in a square picture.
+    /// Outside a frame, from a view straight down an axis, or with a
+    /// visible box the outline fit stays.
+    #[test]
+    fn manipulate_frame_sphere_frames_unboxed_scene_aimed_from_afar() {
+      let scene = |view_point: &str, opts: &str| {
+        format!(
+          "Graphics3D[{{Polygon[{{{{-3, 0, 0}}, {{-2, 1, 0}}, {{-2, 0, 1}}}}], \
+           Polygon[{{{{13, 0, 0}}, {{12, 1, 0}}, {{12, 0, 1}}}}]}}, \
+           ViewPoint -> {view_point}, PlotRange -> {{{{-5, 20}}, \
+           {{-5, 5}}, {{-5, 5}}}}, ImageSize -> 550{opts}]"
+        )
+      };
+      for view_point in ["{3, 5, 1}", "{-4, 2, 3}"] {
+        let unboxed = scene(view_point, ", Boxed -> False");
+        let plain = export_svg(&unboxed);
+        assert!(!plain.starts_with("<svg width=\"550\" height=\"550\""));
+        let spherical = export_svg(&scene(
+          view_point,
+          ", Boxed -> False, SphericalRegion -> True",
+        ));
+        assert!(spherical.starts_with("<svg width=\"550\" height=\"550\""));
+        let in_frame = woxi::with_manipulate_frame(|| export_svg(&unboxed));
+        assert_eq!(in_frame, spherical, "{view_point}");
+        let boxed = scene(view_point, "");
+        assert_eq!(
+          woxi::with_manipulate_frame(|| export_svg(&boxed)),
+          export_svg(&boxed),
+          "{view_point}"
+        );
+      }
+      let down_axis = scene("{0, 0, 1}", ", Boxed -> False");
+      assert_eq!(
+        woxi::with_manipulate_frame(|| export_svg(&down_axis)),
+        export_svg(&down_axis)
+      );
+    }
+
     /// Regression: framing by the sphere around the box ignored how far the
     /// axes' labels reach, so in a `Manipulate` frame a long `AxesLabel`
     /// beside the vertical axis ran off the left edge of the picture. The

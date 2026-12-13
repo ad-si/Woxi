@@ -7379,7 +7379,15 @@ custom `ViewPoint` is about 1.02× the sphere framing and 0.86× the box fit.
 A `Manipulate` frame sphere-frames such explicitly aimed or pinned scenes
 whatever their box and size (boxed scenes in a pinned `PlotRange` switched
 between view points, `ViewPoint -> Below` and a skew view, measure about
-0.7× the outline fit).
+0.7× the outline fit). That holds for a picture given only a width too
+when the scene is unboxed, pinned to a box at most 3.5 times longer than
+it is thick and aimed from a skew `ViewPoint`, however far away: a
+Demonstration's three polyhedra in a row, pinned to a 25 × 10 × 10
+`PlotRange` at `ImageSize -> 550` from `ViewPoint -> {3, 5, 1}` (5.9 box
+sides away), are drawn in a 550 × 550 picture where the sphere framing puts
+them (to within 2 px). Why the fixed-size snapshots of scenes seen from 5.1
+and 7.07 away (see `PINNED_DISTANT_VIEW_POINT`) fit their outlines instead
+is unverified with wolframscript.
 
 Without a `PlotRange` or `ViewPoint` the outline fit stays, inside a
 `Manipulate` too: a plain `Boxed -> False` `Graphics3D` of a tall

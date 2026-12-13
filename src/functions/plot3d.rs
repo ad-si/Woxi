@@ -20706,15 +20706,15 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 18 px long). The pinned tubes above (a 22 × 8.5 × 8.5 box at most)
   // are sphere-framed, which puts the limit between their side ratio of
   // 2.6 and this one of 4.5 (see `PINNED_BOX_MAX_SIDE_RATIO`).
-  let elongated_pinned_range = !explicit_view_point
-    && plot_range.is_some_and(|range| {
-      let sides = range.map(|(lo, hi)| hi - lo);
-      let longest = sides.into_iter().fold(0.0, f64::max);
-      let shortest = sides.into_iter().fold(f64::INFINITY, f64::min);
-      longest.is_finite()
-        && shortest > 0.0
-        && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
-    });
+  let long_pinned_box = plot_range.is_some_and(|range| {
+    let sides = range.map(|(lo, hi)| hi - lo);
+    let longest = sides.into_iter().fold(0.0, f64::max);
+    let shortest = sides.into_iter().fold(f64::INFINITY, f64::min);
+    longest.is_finite()
+      && shortest > 0.0
+      && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
+  });
+  let elongated_pinned_range = !explicit_view_point && long_pinned_box;
   // An unboxed scene pinned by an explicit `PlotRange` and seen from an
   // explicit, finite `ViewPoint` farther away than the default camera (see
   // `PINNED_DISTANT_VIEW_POINT`) keeps the outline fit, also in a
@@ -20735,7 +20735,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Manipulate`, seen from `ViewPoint -> {0, 0, 8}` (8 box sides away),
   // maps 1.345 box sides onto the picture's height, as the sphere framing
   // does (1.347; the outline fit would map 1.03).
+  // Every snapshot behind this rule had a fixed width and height; a
+  // `Manipulate` picture given only a width is sphere-framed instead (see
+  // `pinned_frame_at_default_size`).
   let distant_pinned_unboxed_view = explicit_view_point
+    && explicit_height
     && !axis_view_point
     && plot_range.is_some()
     && !view_point_at_infinity
@@ -20749,10 +20753,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // -> s` (the cube [-s, s]³, s from 0.5 to 2) keep the cube's outline
   // the same size, about 0.77× the picture's width, as the sphere around
   // it gives, and its `Manipulate` records a 360 × 360 picture. Scenes
-  // aimed from an explicit `ViewPoint` keep the outline fit at the
-  // default size (the tori above).
-  let pinned_frame_at_default_size =
-    manipulate_frame && plot_range.is_some() && !explicit_view_point;
+  // aimed straight down an axis from an explicit `ViewPoint` keep the
+  // outline fit at the default size (the tori above), as do boxed ones.
+  // An unboxed scene aimed from a skew `ViewPoint` is sphere-framed even
+  // when it is far away: Wolfram's snapshots of a Demonstration's three
+  // polyhedra in a row, pinned to a 25 × 10 × 10 `PlotRange` at
+  // `ImageSize -> 550` and seen from `ViewPoint -> {3, 5, 1}` (5.9 away),
+  // draw a 550 × 550 picture with the solids where the sphere framing puts
+  // them (to within 2 px; the outline fit draws a 550 × 279 picture with
+  // the row 7 % wider). A pinned box much longer than it is thick (see
+  // `PINNED_BOX_MAX_SIDE_RATIO`) keeps the outline fit there.
+  let pinned_frame_at_default_size = manipulate_frame
+    && plot_range.is_some()
+    && (!explicit_view_point
+      || (!show_box && !axis_view_point && !long_pinned_box));
   let explicitly_framed = !distant_pinned_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
