@@ -7100,6 +7100,12 @@ reproduce wolframscript's primitive tree:
   instead of wolframscript's `VertexColors` shading (and its
   `LightDarkSwitched` pairs), and the scaled backdrop polygons, face grids
   and options are missing.
+- `RectangleChart` `ChartLabels` are `Text` primitives just below the
+  baseline, and no image padding is reserved for them: under an explicit
+  `PlotRange` that starts at the baseline (with `ImageSize -> {w, h}` and
+  `AspectRatio -> Full`) labels in a large `LabelStyle` run past the bottom
+  edge and are cut off, where Wolfram's picture keeps them whole below the
+  frame.
 - `RectangleChart` `Callout` labels sit 19 printer points past the bar,
   or 20 when the label has an ascender. That rule is read off a few labels
   (wolframscript measures the text). Woxi draws the leader curves and the

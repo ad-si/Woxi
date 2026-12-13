@@ -6581,6 +6581,32 @@ mod perspective_scenes {
     assert!(!scene("EdgeForm[None]").contains("<line "));
   }
 
+  /// A cylinder or cone stretched unevenly by `Scale` keeps the outlined
+  /// end circles of the analytic primitive: its rims are stroked in the
+  /// `EdgeForm` color, about as many segments as the unscaled solid draws,
+  /// while its side (and a cone's apex) stays free of facet lines.
+  #[test]
+  fn anisotropically_scaled_round_solids_keep_their_rims() {
+    let red_strokes = |solid: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[Red], {solid}}}, Boxed -> False]"
+      ))
+      .matches("stroke=\"rgb(255,0,0)\"")
+      .count()
+    };
+    for solid in ["Cylinder[]", "Cone[]"] {
+      let plain = red_strokes(solid);
+      let scaled = red_strokes(&format!("Scale[{solid}, {{2, 1, 1}}]"));
+      assert!(plain > 0, "{solid}");
+      assert!(
+        scaled.abs_diff(plain) <= plain / 4,
+        "{solid}: {scaled} rim segments vs {plain} unscaled"
+      );
+    }
+    // A sphere has no rim to outline, scaled or not.
+    assert_eq!(red_strokes("Scale[Sphere[], {2, 1, 1}]"), 0);
+  }
+
   /// `ViewAngle -> All` opens the camera just far enough to hold the
   /// sphere around the box: for a cube of side 2 seen from 20 away, the
   /// half angle is `ArcSin[Sqrt[3]/20]`, and the cube's near face (19

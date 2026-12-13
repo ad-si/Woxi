@@ -74021,7 +74021,7 @@ fn apply_label_style(runs: &mut [LabelRun], directives: &[Expr]) {
 /// The `Style` directives a `LabelStyle -> spec` setting stands for: the
 /// items of a list or `Directive[…]`, or the single directive itself.
 /// `None`/`Automatic` add no styling.
-fn label_style_spec_directives(spec: &Expr) -> Vec<Expr> {
+pub(crate) fn label_style_spec_directives(spec: &Expr) -> Vec<Expr> {
   match spec {
     Expr::List(items) => items.to_vec(),
     Expr::FunctionCall { name, args } if name == "Directive" => args.to_vec(),
