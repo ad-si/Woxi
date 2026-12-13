@@ -75737,6 +75737,25 @@ mod revolution_plot3d_part_extraction {
     );
   }
 
+  /// A scalar body that varies with θ is still the height `z = f(t, θ)`
+  /// above the point at radius `t`: the surface spans the disk of radius
+  /// `t_max` and its heights take the body's values, rather than the body
+  /// being read as the radius.
+  #[test]
+  fn revolution_plot3d_scalar_height_depending_on_theta() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "pts = First[RevolutionPlot3D[t^2 Cos[th]^2, {t, 0, 2}, \
+         {th, 0, 3 Pi/2}]][[1]]; \
+         {Round[Max[Norm /@ pts[[All, 1 ;; 2]]], 0.01], \
+         Round[Min[pts[[All, 3]]], 0.01], Round[Max[pts[[All, 3]]], 0.01]}"
+      )
+      .unwrap(),
+      "{2., 0., 4.}"
+    );
+  }
+
   /// Naming the z axis explicitly is the same as the default sweep.
   #[test]
   fn revolution_plot3d_revolution_axis_z_is_default() {

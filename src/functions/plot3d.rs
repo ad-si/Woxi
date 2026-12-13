@@ -26108,19 +26108,9 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       _ => None,
     };
-    // A scalar body that ignores θ is the plain profile `z = f(t)` (the θ
-    // iterator only sets the sweep angle); one that varies with θ gives the
-    // radius as a function of both variables.
-    let scalar_is_profile = match (&theta_var, parametric_len) {
-      (Some(theta_v), None) => {
-        let tmid = f64::midpoint(t_min, t_max);
-        evaluate_at_t_theta(body, &tvar, tmid, theta_v, theta_min)
-          == evaluate_at_t_theta(body, &tvar, tmid, theta_v, theta_max)
-      }
-      _ => false,
-    };
-    all_profiles &=
-      parametric_len.is_none() && (theta_var.is_none() || scalar_is_profile);
+    // A scalar body is the height `z = f(t, θ)` above the point at radius
+    // `t` and angle `θ`, whether or not it varies with θ.
+    all_profiles &= parametric_len.is_none();
     let mut grid: Vec<Vec<Option<Point3D>>> =
       vec![vec![None; n_theta + 1]; n_t + 1];
     for i in 0..=n_t {
@@ -26154,9 +26144,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
           } else {
             match evaluate_at_t_theta(body, &tvar, tval, theta_v, theta) {
-              Some(z) if z.is_finite() && scalar_is_profile => (tval, 0.0, z),
-              // Scalar: r = f(t, θ), z = t
-              Some(r) if r.is_finite() => (r, 0.0, tval),
+              Some(z) if z.is_finite() => (tval, 0.0, z),
               _ => continue,
             }
           }
