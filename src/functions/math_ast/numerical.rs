@@ -4630,6 +4630,17 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Rescale[list] - auto-detect the global min/max across all (possibly
   // nested) elements and rescale each, preserving the list structure.
   if args.len() == 1 {
+    // Only a list (or sparse array) carries its own range; anything else
+    // needs the range given as further arguments.
+    if !matches!(&args[0], Expr::List(_))
+      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
+    {
+      crate::emit_message(
+        "Rescale::nargs: If the first argument is not a list or a \
+         SparseArray, two or three arguments are expected.",
+      );
+      return Ok(unevaluated("Rescale", args));
+    }
     if let Expr::List(items) = &args[0] {
       if items.is_empty() {
         return Ok(Expr::List(vec![].into()));
