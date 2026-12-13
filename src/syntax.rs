@@ -7649,8 +7649,32 @@ fn output_only_infix_char(name: &str) -> Option<&'static str> {
   match name {
     "Distributed" => Some("\u{F3D2}"),
     "Conditioned" => Some("\u{F3D3}"),
+    "Element" => Some("\u{2208}"),
+    "NotElement" => Some("\u{2209}"),
     _ => None,
   }
+}
+
+/// A call that only 2D OutputForm writes infix (see
+/// [`output_only_infix_char`]) and that binds no tighter than an operator of
+/// `precedence`: `a + (x ∈ b)`, `2 (x ∈ b)`, `(x ∈ b)^2`.
+fn output_only_infix_operand(e: &Expr, precedence: f64) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if args.len() >= 2
+      && output_only_infix_char(name).is_some()
+      && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+        name,
+      )
+      .is_some_and(|p| p <= precedence))
+}
+
+/// An operand of `&&`/`||` that is, or joins with those connectives, a call
+/// only 2D OutputForm writes infix: `(a || x ∈ b) && c`.
+fn connective_shows_output_only_infix(e: &Expr) -> bool {
+  output_only_infix_operand(e, f64::INFINITY)
+    || matches!(e, Expr::FunctionCall { name, args }
+      if (name == "And" || name == "Or")
+        && args.iter().any(connective_shows_output_only_infix))
 }
 
 /// Operator-only heads the grammar spells out on their own rather than
@@ -11351,6 +11375,16 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       }
       render(items)
     }
+    // `FullDefinition` of what is no symbol is reported when it is
+    // formatted (as Wolfram's formatting rule does), showing nothing.
+    Expr::FunctionCall { name, args }
+      if name == "FullDefinition"
+        && args.len() == 1
+        && !matches!(&args[0], Expr::Identifier(_)) =>
+    {
+      full_definition_of_non_symbol(&args[0]);
+      String::new()
+    }
     // `Definition[sym]` and `FullDefinition[sym]` stay held (like
     // wolframscript) and print as the symbol's definition text.
     Expr::FunctionCall { name, args }
@@ -11471,14 +11505,6 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return format!("Inequality[{}]", parts.join(", "));
       }
-      // Sequence[] (empty sequence) displays as nothing in Wolfram output (OutputForm only)
-      if is_output
-        && !in_true_input_form()
-        && name == "Sequence"
-        && args.is_empty()
-      {
-        return String::new();
-      }
       // Special case: Quantity[n, unit] — unit shown as quoted string(s)
       if name == "Quantity" && args.len() == 2 {
         let mag_str = fmt(&args[0]);
@@ -11595,6 +11621,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // which isn't valid input syntax.
       if name == "InterpolatingFunction"
         && crate::functions::ode_ast::is_native_1d_interpolation(args)
+        // (whose domain is a list: anything else is no such object)
+        && matches!(&args[0], Expr::List(_))
         && is_output
       {
         return format!("InterpolatingFunction[{}, <>]", fmt(&args[0]));
@@ -12382,7 +12410,10 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // PlusMinus[x] displays as ±x, PlusMinus[a, b] displays as a ± b
       if name == "PlusMinus" {
         if args.len() == 1 {
-          return format!("\u{00B1}{}", fmt(&args[0]));
+          return format!(
+            "\u{00B1}{}",
+            prefix_sign_operand(&args[0], fmt(&args[0]))
+          );
         }
         if args.len() >= 2 {
           let parts: Vec<String> = args.iter().map(&fmt).collect();
@@ -12393,7 +12424,10 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // (the sign-reversed partner of PlusMinus).
       if name == "MinusPlus" {
         if args.len() == 1 {
-          return format!("\u{2213}{}", fmt(&args[0]));
+          return format!(
+            "\u{2213}{}",
+            prefix_sign_operand(&args[0], fmt(&args[0]))
+          );
         }
         if args.len() >= 2 {
           let parts: Vec<String> = args.iter().map(&fmt).collect();
@@ -15712,6 +15746,16 @@ pub fn operator_display_precedence(e: &Expr) -> Option<f64> {
   }
 }
 
+/// The operand text of a prefix `±`/`∓`, bracketed when it binds no
+/// tighter than a prefix sign (490): `±(1/2)`, `±(a*b)`, but `±x^2`.
+fn prefix_sign_operand(operand: &Expr, text: String) -> String {
+  if bracketed_display_operand(operand, 490) {
+    format!("({text})")
+  } else {
+    text
+  }
+}
+
 /// Whether an operand of a display wrapper is bracketed in its text: when it
 /// prints with an operator binding no tighter than the wrapper's
 /// `precedence` — `(a + b) ~f~ c`, `f@ (a!)`, but `a + b // f`.
@@ -17305,7 +17349,10 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     }
     Expr::FunctionCall { name, args } if name == "PlusMinus" => {
       if args.len() == 1 {
-        format!("\u{00B1}{}", expr_to_input_form(&args[0]))
+        format!(
+          "\u{00B1}{}",
+          prefix_sign_operand(&args[0], expr_to_input_form(&args[0]))
+        )
       } else if args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
         parts.join(" \u{00B1} ")
@@ -17315,7 +17362,10 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     }
     Expr::FunctionCall { name, args } if name == "MinusPlus" => {
       if args.len() == 1 {
-        format!("\u{2213}{}", expr_to_input_form(&args[0]))
+        format!(
+          "\u{2213}{}",
+          prefix_sign_operand(&args[0], expr_to_input_form(&args[0]))
+        )
       } else if args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
         parts.join(" \u{2213} ")
@@ -20206,12 +20256,12 @@ impl TextBox {
     }
   }
 
-  /// Width of the widest line.
+  /// Width of the widest line, in characters (`∈` takes one column).
   fn width(&self) -> usize {
     self
       .lines
       .iter()
-      .map(std::string::String::len)
+      .map(|line| line.chars().count())
       .max()
       .unwrap_or(0)
   }
@@ -20225,8 +20275,9 @@ impl TextBox {
   fn normalize(&mut self) {
     let w = self.width();
     for line in &mut self.lines {
-      if line.len() < w {
-        line.push_str(&" ".repeat(w - line.len()));
+      let len = line.chars().count();
+      if len < w {
+        line.push_str(&" ".repeat(w - len));
       }
     }
   }
@@ -20502,6 +20553,29 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::String(s) => TextBox::atom(s),
     Expr::Identifier(s) | Expr::Constant(s) => TextBox::atom(s),
     Expr::Raw(s) => scientific_textbox(s),
+    // An infinity in a direction shows as the direction times Infinity:
+    // `I Infinity`, `Infinity x`, `Infinity (a + b)`.
+    Expr::FunctionCall { name, args }
+      if name == "DirectedInfinity"
+        && args.len() == 1
+        && !matches!(&args[0], Expr::Integer(1 | -1)) =>
+    {
+      let mut factors = match &args[0] {
+        Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+        other => vec![other.clone()],
+      };
+      // Numbers lead, Infinity follows them, then the other factors.
+      factors.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+      let at = factors
+        .iter()
+        .position(|f| !crate::functions::predicate_ast::is_numeric_expr(f))
+        .unwrap_or(factors.len());
+      factors.insert(at, Expr::Identifier("Infinity".to_string()));
+      expr_to_textbox(&Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: factors.into(),
+      })
+    }
     // `HoldForm` is invisible in 2D OutputForm at any depth:
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
     // fraction without the wrapper.
@@ -20542,6 +20616,14 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         && matches!(&args[0], Expr::Identifier(_)) =>
     {
       TextBox::atom(&expr_to_string(expr))
+    }
+    Expr::FunctionCall { name, args }
+      if name == "FullDefinition"
+        && args.len() == 1
+        && !matches!(&args[0], Expr::Identifier(_)) =>
+    {
+      full_definition_of_non_symbol(&args[0]);
+      TextBox::atom("")
     }
 
     // Power[base, 1/2] → Sqrt[base] display
@@ -20600,8 +20682,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       right,
     } => {
       let base = expr_to_textbox_base(left);
-      let exp = TextBox::atom(&exponent_linear_form(right));
-      TextBox::superscript(&base, &exp)
+      TextBox::superscript(&base, &exponent_textbox(right))
     }
 
     // FunctionCall Power
@@ -20609,8 +20690,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       // Check for fraction: Power[denom, -1] inside Times will be handled by Times
       // Here handle standalone Power
       let base = expr_to_textbox_base(&args[0]);
-      let exp = TextBox::atom(&exponent_linear_form(&args[1]));
-      TextBox::superscript(&base, &exp)
+      TextBox::superscript(&base, &exponent_textbox(&args[1]))
     }
 
     // Plus[args...]. A term that is itself a Plus (possible with held
@@ -20618,7 +20698,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       let render_term = |e: &Expr| -> TextBox {
         let tb = expr_to_textbox(e);
-        if is_plus_expr(e) {
+        if is_plus_expr(e) || output_only_infix_operand(e, 310.0) {
           parenthesize(&tb)
         } else {
           tb
@@ -20805,6 +20885,23 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
     }
     return Some(TextBox::hconcat(&parts));
   }
+  // `&&` and `||` lay out their operands in 2D as well: `a ∈ b && c`.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && (name == "And" || name == "Or")
+    && args.iter().any(connective_shows_output_only_infix)
+  {
+    let op = if name == "And" { "&&" } else { "||" };
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      // (Both connectives bind at 215.)
+      parts.push(paren_if(a, bracketed_display_operand(a, 215)));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
   match expr {
     Expr::Comparison {
       operands,
@@ -20828,7 +20925,11 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
         if i > 0 {
           parts.push(TextBox::atom(&format!(" {op} ")));
         }
-        parts.push(paren_if(e, comparison_operand_parens(operators, e)));
+        parts.push(paren_if(
+          e,
+          comparison_operand_parens(operators, e)
+            || output_only_infix_operand(e, 290.0),
+        ));
       }
       Some(TextBox::hconcat(&parts))
     }
@@ -20977,6 +21078,7 @@ pub(crate) fn power_base_needs_parens(expr: &Expr) -> bool {
     || complex_neg_im
     || times_neg_leading
     || is_infix_display_call(expr)
+    || output_only_infix_operand(expr, 590.0)
     // Any other base that prints with an operator of its own binds looser
     // than (or, as a power, groups differently from) the superscript:
     // `(a b)^c`, `(a/b)^c`, `(a^b)^c`, `(a && b)^2`, `(a!)^2`. A square
@@ -21214,6 +21316,46 @@ fn is_plus_expr(e: &Expr) -> bool {
 /// Linear (one-line) rendering of a superscript exponent. A negative
 /// rational parenthesizes with the sign outside — `x^(-3/2)` shows
 /// ` -(3/2)` over `x` in wolframscript.
+/// The box of an exponent: laid out in 2D like any other expression
+/// (`b c`, a power of its own raised again), unless a fraction in it would
+/// stack, which keeps the whole exponent linear (`b/c`).
+fn exponent_textbox(exp: &Expr) -> TextBox {
+  fn has_fraction(e: &Expr) -> bool {
+    // A power that is no reciprocal lays its own exponent out (`a^(1/3)`,
+    // `Sqrt[a b]`): only its base can stack here.
+    if negative_power_parts(e).is_none() {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          return has_fraction(&args[0]);
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => return has_fraction(left),
+        _ => {}
+      }
+    }
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Divide,
+          ..
+        }
+      )
+      || negative_power_parts(e).is_some()
+      || expr_children(e).into_iter().any(has_fraction)
+  }
+  if has_fraction(exp) {
+    TextBox::atom(&exponent_linear_form(exp))
+  } else {
+    expr_to_textbox(exp)
+  }
+}
+
 fn exponent_linear_form(exp: &Expr) -> String {
   if let Expr::FunctionCall { name, args } = exp
     && name == "Rational"
@@ -21289,7 +21431,11 @@ fn factor_boxes(factors: &[&Expr], extra_boxes: usize) -> Vec<TextBox> {
     .iter()
     .map(|e| {
       let tb = expr_to_textbox(e);
-      if row_len > 1 && (is_plus_expr(e) || is_looser_than_times_infix(e)) {
+      if row_len > 1
+        && (is_plus_expr(e)
+          || is_looser_than_times_infix(e)
+          || output_only_infix_operand(e, 400.0))
+      {
         parenthesize(&tb)
       } else {
         tb
@@ -21553,8 +21699,25 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
   if !has_den {
     // Plain product row: `3 x`, `-2 x`, `-x`.
     let mut parts: Vec<TextBox> = Vec::new();
+    // The sign of two or more factors brackets them: `-(a b)` (not that of
+    // a numeric coefficient, `-I a b`).
     if p_is_minus_one {
-      return TextBox::hconcat(&[TextBox::atom("-"), product_row(&num_boxes)]);
+      let row = product_row(&num_boxes);
+      // (A leading number is the coefficient's magnitude: `-1.23 x`.)
+      let numeric_lead = matches!(num_factors.first(),
+        Some(Expr::Identifier(i)) if i == "I")
+        || matches!(
+          num_factors.first(),
+          Some(Expr::Real(_) | Expr::BigFloat(..))
+        )
+        || matches!(num_factors.first(), Some(Expr::Raw(r))
+          if r.trim_start_matches('-').starts_with(|c: char| c.is_ascii_digit()));
+      let row = if num_boxes.len() >= 2 && !numeric_lead {
+        parenthesize(&row)
+      } else {
+        row
+      };
+      return TextBox::hconcat(&[TextBox::atom("-"), row]);
     }
     if let Some(p) = &coeff_num
       && !p_is_one
@@ -21575,7 +21738,12 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
         TextBox::fraction(&TextBox::atom("1"), &product_row(&den_boxes));
       let mut parts =
         vec![TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&frac)])];
-      parts.extend(num_boxes);
+      // (Two or more factors are bracketed: `-(1/2) (a b)`.)
+      if num_boxes.len() >= 2 {
+        parts.push(parenthesize(&product_row(&num_boxes)));
+      } else {
+        parts.extend(num_boxes);
+      }
       return product_row(&parts);
     }
     let num_box = if num_boxes.is_empty() {
@@ -22823,4 +22991,14 @@ fn tensor_wedge_operand_needs_parens(a: &Expr) -> bool {
   ring_operand_needs_parens(a)
     || matches!(a, Expr::FunctionCall { name, args }
       if args.len() >= 2 && name == "TensorProduct")
+}
+
+/// Report `FullDefinition::ssym` for a FullDefinition of `arg`, which is no
+/// symbol.
+fn full_definition_of_non_symbol(arg: &Expr) {
+  crate::emit_message(&format_message_with_expr(
+    "FullDefinition::ssym: ",
+    arg,
+    " is not a symbol.",
+  ));
 }
