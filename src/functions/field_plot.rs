@@ -687,6 +687,24 @@ impl DensityContourOptions {
     }
   }
 
+  /// The parts of the default contour line look that a contour `style`
+  /// leaves unset, spelled out ahead of it in the plot's primitives so the
+  /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
+  /// black, translucent over shading, unless the style gives a color.
+  fn contour_default_directives(
+    &self,
+    style: Option<&crate::functions::plot::SeriesStyle>,
+  ) -> Vec<Expr> {
+    if style.is_some_and(|s| s.color.is_some()) {
+      return Vec::new();
+    }
+    let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
+    if self.contour_shading && style.is_none_or(|s| s.opacity.is_none()) {
+      defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
+    }
+    defaults
+  }
+
   /// `(expr, scaling)` for `scaled_color`/`band_color`, when `ColorFunction`
   /// was given a pure function or symbol rather than a named gradient.
   fn cf_expr(&self) -> Option<(&Expr, bool)> {
@@ -696,12 +714,13 @@ impl DensityContourOptions {
       .map(|e| (e, self.color_function_scaling))
   }
 
-  /// How the contour bands are colored.
-  fn band_coloring(&self) -> BandColoring<'_> {
+  /// How the contour bands over the value range `v_min..v_max` are colored.
+  fn band_coloring(&self, (v_min, v_max): (f64, f64)) -> BandColoring<'_> {
     BandColoring {
       color_function: self.color_function.as_deref(),
       color_function_expr: self.cf_expr(),
       shading: &self.contour_shading_colors,
+      shading_offset: contour_levels_below(&self.contours, v_min, v_max),
     }
   }
 }
@@ -3013,6 +3032,28 @@ pub(crate) fn resolve_contour_levels(
         .take(*n)
         .collect()
     }
+    ContourSpec::Function(_) | ContourSpec::Levels(_) => {
+      let mut ls: Vec<f64> = explicit_contour_values(spec, v_min, v_max)
+        .into_iter()
+        .filter(|v| *v > v_min && *v < v_max)
+        .collect();
+      ls.sort_by(|a, b| a.partial_cmp(b).unwrap());
+      ls.dedup();
+      ls
+    }
+  }
+}
+
+/// The levels an explicit `Contours -> {v1, v2, …}` or `Contours -> f`
+/// asks for over the value range `v_min..v_max`, unsorted and including
+/// those outside the range; empty for the automatic specs.
+fn explicit_contour_values(
+  spec: &ContourSpec,
+  v_min: f64,
+  v_max: f64,
+) -> Vec<f64> {
+  match spec {
+    ContourSpec::Levels(levels) => levels.clone(),
     ContourSpec::Function(f) => {
       let range = [Expr::Real(v_min), Expr::Real(v_max)];
       let call = match f {
@@ -3025,27 +3066,31 @@ pub(crate) fn resolve_contour_levels(
           args: range.to_vec(),
         },
       };
-      let levels = match &evaluate_expr_to_expr(&call) {
+      match &evaluate_expr_to_expr(&call) {
         Ok(Expr::List(items)) => items
           .iter()
           .filter_map(try_eval_to_f64)
           .filter(|v| v.is_finite())
           .collect(),
         _ => Vec::new(),
-      };
-      resolve_contour_levels(&ContourSpec::Levels(levels), v_min, v_max)
+      }
     }
-    ContourSpec::Levels(levels) => {
-      let mut ls: Vec<f64> = levels
-        .iter()
-        .copied()
-        .filter(|v| *v > v_min && *v < v_max)
-        .collect();
-      ls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-      ls.dedup();
-      ls
-    }
+    _ => Vec::new(),
   }
+}
+
+/// How many distinct explicit contour levels lie at or below the bottom
+/// `v_min` of the value range. They draw no line, but as in Wolfram they
+/// still bound an (empty) band, so `ContourShading -> {c1, c2, …}` gives
+/// the lowest visible band the color after theirs.
+fn contour_levels_below(spec: &ContourSpec, v_min: f64, v_max: f64) -> usize {
+  let mut below: Vec<f64> = explicit_contour_values(spec, v_min, v_max)
+    .into_iter()
+    .filter(|v| *v <= v_min)
+    .collect();
+  below.sort_by(|a, b| a.partial_cmp(b).unwrap());
+  below.dedup();
+  below.len()
 }
 
 /// A polygon vertex carrying the interpolated field value.
@@ -3269,6 +3314,7 @@ fn band_color(
   // `ContourShading -> {c1, c2, …}` paints the bands from the bottom up,
   // cycling through the colors.
   if !coloring.shading.is_empty() {
+    let band = band + coloring.shading_offset;
     return coloring.shading[band % coloring.shading.len()];
   }
   let value = band_value(band, levels, v_min, v_max);
@@ -3286,6 +3332,8 @@ struct BandColoring<'a> {
   color_function: Option<&'a str>,
   color_function_expr: Option<(&'a Expr, bool)>,
   shading: &'a [(u8, u8, u8)],
+  /// The bands below the value range that the `shading` colors skip.
+  shading_offset: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4235,7 +4283,7 @@ fn contour_structure_items(
       x_max,
       y_min,
       y_max,
-      &opts.band_coloring(),
+      &opts.band_coloring((v_min, v_max)),
     );
     if !bands.is_empty() {
       structure_items.push(Expr::List(bands.into()));
@@ -4250,12 +4298,27 @@ fn contour_structure_items(
   // would draw every line in the last one). A single style heads all the
   // lines.
   let per_level = style.len() > 1;
-  let mut style_groups: Vec<Vec<Expr>> =
-    style.iter().map(|s| vec![s.clone()]).collect();
+  let mut style_groups: Vec<Vec<Expr>> = style
+    .iter()
+    .enumerate()
+    .map(|(i, s)| {
+      let mut group =
+        opts.contour_default_directives(opts.style_for_contour(i));
+      group.push(s.clone());
+      group
+    })
+    .collect();
+  let group_heads: Vec<usize> = style_groups.iter().map(Vec::len).collect();
   let level_styles = opts.level_style_indices(levels);
+  // The lines of a single style (or the default one) share a list headed
+  // by it, so its look stays off the level labels drawn after them.
+  let mut line_group: Vec<Expr> = Vec::new();
   if !per_level {
-    structure_items.extend(style.iter().cloned());
+    line_group
+      .extend(opts.contour_default_directives(opts.contour_style.as_ref()));
+    line_group.extend(style.iter().cloned());
   }
+  let line_heads = line_group.len();
   let cols = grid.len();
   let rows = grid.first().map_or(0, Vec::len);
   if cols < 2 || rows < 2 {
@@ -4286,14 +4349,18 @@ fn contour_structure_items(
     if per_level {
       style_groups[style_index % style.len()].extend(lines);
     } else {
-      structure_items.extend(lines);
+      line_group.extend(lines);
     }
+  }
+  if line_group.len() > line_heads {
+    structure_items.push(Expr::List(line_group.into()));
   }
   structure_items.extend(
     style_groups
       .into_iter()
-      .filter(|group| per_level && group.len() > 1)
-      .map(|group| Expr::List(group.into())),
+      .zip(group_heads)
+      .filter(|(group, heads)| per_level && group.len() > *heads)
+      .map(|(group, _)| Expr::List(group.into())),
   );
   // The level labels travel with the plot, so a `Show` that layers
   // other graphics over it keeps them.
@@ -5446,7 +5513,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       area.plot_y0,
       cell_w,
       cell_h,
-      &opts.band_coloring(),
+      &opts.band_coloring((v_min, v_max)),
     );
   }
   // Mesh lines sit under the contours: they are the level curves of the
@@ -5919,11 +5986,39 @@ fn contour_plot_equations(
   // so `ContourPlot[…][[1]]` yields primitives that can be re-embedded in
   // an outer `Graphics[…]` (the Demonstrations Tooltip-stripping idiom).
   let directives = contour_style_directives(args, 3);
-  let mut structure_items: Vec<Expr> = if opts.contour_styles.is_empty() {
-    directives.clone()
-  } else {
-    Vec::new()
+  // A style that leaves the curve width unset keeps the default 2 points,
+  // and one without a color the default color of each curve.
+  let lacks_thickness =
+    |style: Option<&crate::functions::plot::SeriesStyle>| {
+      style
+        .is_none_or(|s| s.thickness.is_none() && s.thickness_fraction.is_none())
+    };
+  let lacks_color = |style: Option<&crate::functions::plot::SeriesStyle>| {
+    style.is_none_or(|s| s.color.is_none())
   };
+  let default_color = |style_index: usize| {
+    cf_color.map_or_else(
+      || crate::functions::plot::plot_color_expr(style_index),
+      |(r, g, b)| {
+        call(
+          "RGBColor",
+          vec![
+            Expr::Real(f64::from(r) / 255.0),
+            Expr::Real(f64::from(g) / 255.0),
+            Expr::Real(f64::from(b) / 255.0),
+          ],
+        )
+      },
+    )
+  };
+  let default_thickness = || call1("AbsoluteThickness", Expr::Integer(2));
+  let mut structure_items: Vec<Expr> = Vec::new();
+  if opts.contour_styles.is_empty() && !directives.is_empty() {
+    if lacks_thickness(opts.contour_style.as_ref()) {
+      structure_items.push(default_thickness());
+    }
+    structure_items.extend(directives.iter().cloned());
+  }
   let mut last_index = None;
   for ((_, style_index), range) in bodies.iter().zip(&series_per_body) {
     let lines = series[range.clone()].iter().map(|s| {
@@ -5937,29 +6032,28 @@ fn contour_plot_equations(
     // A per-contour style applies to just its own function's curves, so
     // they share a scope that keeps it off the next function's.
     if !opts.contour_styles.is_empty() {
-      let mut group = vec![directives[style_index % directives.len()].clone()];
+      let style = opts.style_for_contour(*style_index);
+      let mut group = Vec::new();
+      if lacks_color(style) {
+        group.push(default_color(*style_index));
+      }
+      if lacks_thickness(style) {
+        group.push(default_thickness());
+      }
+      group.push(directives[style_index % directives.len()].clone());
       group.extend(lines);
       structure_items.push(Expr::List(group.into()));
       continue;
-    } else if directives.is_empty() && last_index != Some(*style_index) {
-      // The default style, as WL spells it out.
-      let color = cf_color.map_or_else(
-        || crate::functions::plot::plot_color_expr(*style_index),
-        |(r, g, b)| {
-          call(
-            "RGBColor",
-            vec![
-              Expr::Real(f64::from(r) / 255.0),
-              Expr::Real(f64::from(g) / 255.0),
-              Expr::Real(f64::from(b) / 255.0),
-            ],
-          )
-        },
-      );
-      structure_items.push(call(
-        "Directive",
-        vec![color, call1("AbsoluteThickness", Expr::Integer(2))],
-      ));
+    } else if last_index != Some(*style_index) {
+      if directives.is_empty() {
+        // The default style, as WL spells it out.
+        structure_items.push(call(
+          "Directive",
+          vec![default_color(*style_index), default_thickness()],
+        ));
+      } else if lacks_color(opts.contour_style.as_ref()) {
+        structure_items.push(default_color(*style_index));
+      }
     }
     last_index = Some(*style_index);
     structure_items.extend(lines);
@@ -10500,7 +10594,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &levels,
         (v_min, v_max),
         &area,
-        &opts.band_coloring(),
+        &opts.band_coloring((v_min, v_max)),
       );
     }
   } else if opts.contour_shading {
@@ -10514,7 +10608,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       area.plot_y0,
       cell_w,
       cell_h,
-      &opts.band_coloring(),
+      &opts.band_coloring((v_min, v_max)),
     );
   }
   let line_levels: &[f64] = if nearest { &[] } else { &levels };
