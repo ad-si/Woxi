@@ -712,8 +712,31 @@ fn graph_render(
     return Ok(unevaluated("Graph", args));
   }
 
-  // Parse options from remaining args
-  let options = &args[2..];
+  // Parse options from remaining args. A named `GraphStyle` contributes
+  // base settings ahead of them, so options given directly override it.
+  let theme = args[2..].iter().find_map(|o| {
+    match crate::evaluator::dispatch::list_operations::as_rule(o) {
+      Some((Expr::Identifier(n), Expr::String(s))) if n == "GraphStyle" => {
+        GraphTheme::named(s)
+      }
+      _ => None,
+    }
+  });
+  let themed_options: Vec<Expr>;
+  let options: &[Expr] = match &theme {
+    Some(theme) => {
+      themed_options = theme
+        .base_options()
+        .into_iter()
+        .chain(args[2..].iter().cloned())
+        .collect();
+      &themed_options
+    }
+    None => &args[2..],
+  };
+  // A theme's vertex markers keep one size in printer's points, however
+  // the layout is scaled; an explicit `VertexSize` sizes them as usual.
+  let mut vertex_points = theme.as_ref().and_then(|t| t.vertex_points);
   let mut vertex_style: Option<Vec<Expr>> = None;
   let mut edge_style: Option<Color> = None;
   // The rest of a plain `EdgeStyle` (`Dashed`, `Thick`, …), for every edge.
@@ -935,6 +958,7 @@ fn graph_render(
         // `VertexSize -> s` (every vertex), `{v -> s, …}` (per vertex, with
         // an optional bare default in the list).
         "VertexSize" => {
+          vertex_points = None;
           let (rules, defaults) = split_style_rules(replacement);
           // A whole `{"Scaled", s}` is one size, not a list of defaults.
           if let Some(d) = parse_vertex_size(replacement)
@@ -1997,12 +2021,10 @@ fn graph_render(
         .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
         .map(|(_, s)| s.as_str())
         .or(vertex_shape.as_deref());
-      primitives.push(vertex_shape_primitive(
-        shape_name,
-        x,
-        y,
-        vertex_radii[i],
-      ));
+      primitives.push(match vertex_points {
+        Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
+        None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
+      });
       if !own_style.is_empty() {
         let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
         primitives.push(Expr::List(scoped.into()));
@@ -2170,6 +2192,15 @@ fn graph_render(
         ]
         .into(),
       ),
+    ));
+  }
+  // Markers of a fixed size in points (a `GraphStyle`'s) reach that far
+  // past the outermost vertices whatever the plot range, so they get their
+  // room as padding.
+  else if let Some(half) = vertex_points {
+    graphics_args.push(rule_expr(
+      id_expr("ImagePadding"),
+      Expr::Real(half + LABEL_PADDING_PT / 2.0),
     ));
   }
   if let Some(range) = shown_range {
@@ -2725,6 +2756,85 @@ fn vertex_label_text(
   label_text(label, point, Some(offset))
 }
 
+/// A named `GraphStyle`: the base settings it gives `Graph`'s vertex and
+/// edge options (as option rules), plus a vertex size in printer's points,
+/// which no option can express.
+struct GraphTheme {
+  options: Vec<(&'static str, Expr)>,
+  vertex_points: Option<f64>,
+}
+
+impl GraphTheme {
+  fn named(name: &str) -> Option<Self> {
+    let rgb = |r: f64, g: f64, b: f64| {
+      call("RGBColor", vec![Expr::Real(r), Expr::Real(g), Expr::Real(b)])
+    };
+    match name {
+      // Gold rounded squares of a fixed size, with the vertex name in
+      // their middle, joined by opaque slate-blue edges.
+      "SmallNetwork" => {
+        let gold = rgb(0.902, 0.741, 0.271);
+        Some(GraphTheme {
+          options: vec![
+            ("VertexShapeFunction", str_expr("RoundedSquare")),
+            (
+              "VertexStyle",
+              call("Directive", vec![gold, call1("EdgeForm", id_expr("None"))]),
+            ),
+            (
+              "VertexLabels",
+              call("Placed", vec![str_expr("Name"), id_expr("Center")]),
+            ),
+            (
+              "EdgeStyle",
+              call(
+                "Directive",
+                vec![
+                  rgb(0.349, 0.439, 0.702),
+                  call1("Opacity", Expr::Integer(1)),
+                  call1("AbsoluteThickness", Expr::Real(1.6)),
+                ],
+              ),
+            ),
+          ],
+          vertex_points: Some(11.0),
+        })
+      }
+      _ => None,
+    }
+  }
+
+  fn base_options(&self) -> Vec<Expr> {
+    self
+      .options
+      .iter()
+      .map(|(name, value)| rule_expr(id_expr(name), value.clone()))
+      .collect()
+  }
+}
+
+/// A vertex marker `half` printer's points from its center to each side,
+/// whatever the scale of the layout: the named shape's square, its corners
+/// rounded for the `"Rounded…"` shapes.
+fn fixed_vertex_primitive(name: Option<&str>, x: f64, y: f64, half: f64) -> Expr {
+  let pair =
+    |a: f64, b: f64| Expr::List(vec![Expr::Real(a), Expr::Real(b)].into());
+  let corner = |dx: f64, dy: f64| call("Offset", vec![pair(dx, dy), pair(x, y)]);
+  match name {
+    Some("RoundedSquare" | "RoundedRectangle" | "Square" | "Rectangle") => {
+      let mut args = vec![corner(-half, -half), corner(half, half)];
+      if name.is_some_and(|n| n.starts_with("Rounded")) {
+        args.push(rule_expr(
+          id_expr("RoundingRadius"),
+          call1("Offset", Expr::Real(half * 0.4)),
+        ));
+      }
+      call("Rectangle", args)
+    }
+    _ => call("Disk", vec![pair(x, y), call1("Offset", Expr::Real(half))]),
+  }
+}
+
 /// A vertex drawn as one of `VertexShapeFunction`'s named shapes, of
 /// radius `r` (the radius of the default disk). The proportions are
 /// Wolfram's.
@@ -2748,6 +2858,17 @@ fn vertex_shape_primitive(name: Option<&str>, x: f64, y: f64, r: f64) -> Expr {
     Some("Square") => {
       let h = r * 15.0 / 17.0;
       call("Rectangle", vec![pt(x - h, y - h), pt(x + h, y + h)])
+    }
+    Some("RoundedSquare") => {
+      let h = r * 15.0 / 17.0;
+      call(
+        "Rectangle",
+        vec![
+          pt(x - h, y - h),
+          pt(x + h, y + h),
+          rule_expr(id_expr("RoundingRadius"), Expr::Real(h * 0.4)),
+        ],
+      )
     }
     Some("Diamond") => {
       let d = 19.0 / 17.0;

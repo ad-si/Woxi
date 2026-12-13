@@ -1954,6 +1954,23 @@ mod graphics {
       );
     }
 
+    /// `RoundingRadius -> Offset[r]` rounds the corners by `r` printer's
+    /// points, whatever the plot range, also when the corners themselves
+    /// are plain coordinates.
+    #[test]
+    fn rectangle_rounding_radius_in_points() {
+      for range in ["1", "10"] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Rectangle[{{0, 0}}, {{{range}, {range}}}, \
+           RoundingRadius -> Offset[10]]}}, ImageSize -> 200]"
+        ));
+        assert!(
+          svg.contains(r#"rx="10.00" ry="10.00""#),
+          "range {range}: {svg}"
+        );
+      }
+    }
+
     #[test]
     fn polygon() {
       insta::assert_snapshot!(export_svg(
