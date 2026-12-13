@@ -19407,7 +19407,10 @@ fn is_graph_argument(e: &Expr) -> bool {
 /// The region of a region-measure call when it is plainly no region: a
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
-fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
+pub(crate) fn non_region_argument<'a>(
+  name: &str,
+  args: &'a [Expr],
+) -> Option<&'a Expr> {
   let ((
     "Area"
     | "Volume"

@@ -140,6 +140,19 @@ pub fn dispatch_datetime_functions(
     "DayName" => {
       return Some(crate::functions::datetime_ast::day_name_ast(args));
     }
+    // A lone symbol or call names no element.
+    "DateValue"
+      if args.len() == 1
+        && matches!(&args[0], Expr::Identifier(_) | Expr::FunctionCall { .. })
+        && !matches!(&args[0], Expr::Identifier(s) if s == "Now") =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DateValue::noelem: ",
+        &args[0],
+        " is not a recognized element specification.",
+      ));
+      return Some(Ok(unevaluated("DateValue", args)));
+    }
     "DateValue" if args.len() == 2 => {
       return Some(crate::functions::datetime_ast::date_value_ast(args));
     }

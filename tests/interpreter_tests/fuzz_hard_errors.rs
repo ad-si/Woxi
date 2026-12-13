@@ -15787,4 +15787,418 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn surface_area_takes_one_four_or_five_arguments() {
+    check(
+      "SurfaceArea[a, b]",
+      "SurfaceArea[a, b]",
+      &[
+        "SurfaceArea::argt: SurfaceArea called with 2 arguments; 1, 4 or 5 arguments are expected.",
+      ],
+    );
+    check(
+      "SurfaceArea[a, b, c]",
+      "SurfaceArea[a, b, c]",
+      &[
+        "SurfaceArea::argt: SurfaceArea called with 3 arguments; 1, 4 or 5 arguments are expected.",
+      ],
+    );
+    check(
+      "SurfaceArea[a, b, c, d, e, f]",
+      "SurfaceArea[a, b, c, d, e, f]",
+      &[
+        "SurfaceArea::argt: SurfaceArea called with 6 arguments; 1, 4 or 5 arguments are expected.",
+      ],
+    );
+    check(
+      "SurfaceArea[]",
+      "SurfaceArea[]",
+      &[
+        "SurfaceArea::argt: SurfaceArea called with 0 arguments; 1, 4 or 5 arguments are expected.",
+      ],
+    );
+    check(
+      "SurfaceArea[TreeCount[TransferFunctionZeros[], GoodmanKruskalGamma[]], RightUpVector[None]]",
+      "SurfaceArea[TreeCount[TransferFunctionZeros[], GoodmanKruskalGamma[]], RightUpVector[None]]",
+      &[
+        "TransferFunctionZeros::argt: TransferFunctionZeros called with 0 arguments; 1 or 2 arguments are expected.",
+        "GoodmanKruskalGamma::argb: GoodmanKruskalGamma called with 0 arguments; between 1 and 3 arguments are expected.",
+        "TreeCount::tree: Tree expected at position 1 in TreeCount[TransferFunctionZeros[], GoodmanKruskalGamma[]].",
+        "SurfaceArea::argt: SurfaceArea called with 2 arguments; 1, 4 or 5 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn triangle_ignores_extra_arguments() {
+    check("Triangle[a, b]", "Triangle[a, b]", &[]);
+    check("Triangle[a, 1 + 2 I]", "Triangle[a, 1 + 2*I]", &[]);
+    check(
+      "MapAll[Triangle[BesselJZero[1+I, Sqrt[2]], Complex[1,2]]]",
+      "MapAll[Triangle[BesselJZero[1 + I, Sqrt[2]], 1 + 2*I]]",
+      &[
+        "MapAll::argr: MapAll called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn pie_chart_reports_data_messages_once() {
+    check(
+      "PieChart[FoldPair[]]",
+      "PieChart[FoldPair[]]",
+      &[
+        "FoldPair::argb: FoldPair called with 0 arguments; between 2 and 4 arguments are expected.",
+        "PieChart::ldata: FoldPair[] is not a valid dataset or list of datasets.",
+      ],
+    );
+  }
+
+  #[test]
+  fn cap_brackets_sums_and_complex_numbers() {
+    check("Cap[0.5 + 0.5 I, x]", "(0.5 + 0.5*I) ⌢ x", &[]);
+    check("Cap[1 + I, x]", "(1 + I) ⌢ x", &[]);
+    check(
+      "Cap[0.5+0.5I, SequencePosition[-5/3]]",
+      "(0.5 + 0.5*I) ⌢ SequencePosition[-5/3]",
+      &[
+        "SequencePosition::argtu: SequencePosition called with 1 argument; 2 or 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn molecule_reports_uninterpretable_specification() {
+    check(
+      "Molecule[f[x]]",
+      "Molecule[f[x]]",
+      &[
+        "Molecule::nintrp: Unable to interpret f[x] as a name or chemical identifier.",
+      ],
+    );
+    check(
+      "Molecule[\"notamolecule123\"]",
+      "Molecule[notamolecule123]",
+      &[
+        "Molecule::nintrp: Unable to interpret notamolecule123 as a name or chemical identifier.",
+      ],
+    );
+    check(
+      "Molecule[DiscreteHadamardTransform[ArcCosDegrees[Root[#^2-2&,1]]]]",
+      "Molecule[DiscreteHadamardTransform[ArcCosDegrees[-Sqrt[2]]]]",
+      &[
+        "DiscreteHadamardTransform::data: ArcCosDegrees[-Sqrt[2]] is not a numerical array.",
+        "Molecule::nintrp: Unable to interpret DiscreteHadamardTransform[ArcCosDegrees[-Sqrt[2]]] as a name or chemical identifier.",
+      ],
+    );
+  }
+
+  #[test]
+  fn categorical_distribution_needs_list_domain() {
+    check(
+      "CategoricalDistribution[-1]",
+      "CategoricalDistribution[-1]",
+      &[
+        "CategoricalDistribution::mlwrgdomain: Invalid domain definition -1. Domain for a categorical variable should be a list of elements. Domain for a categorical  vector should be a list of lists of elements.",
+      ],
+    );
+    check(
+      "CategoricalDistribution[x]",
+      "CategoricalDistribution[x]",
+      &[
+        "CategoricalDistribution::mlwrgdomain: Invalid domain definition x. Domain for a categorical variable should be a list of elements. Domain for a categorical  vector should be a list of lists of elements.",
+      ],
+    );
+    check(
+      "NoncentralChiSquareDistribution[DirectedGraph[Dt[], CategoricalDistribution[-1]], -2.5, Blank[], {1,2,3}]",
+      "NoncentralChiSquareDistribution[DirectedGraph[Dt[], CategoricalDistribution[-1]], -2.5, _, {1, 2, 3}]",
+      &[
+        "Dt::argm: Dt called with 0 arguments; 1 or more arguments are expected.",
+        "CategoricalDistribution::mlwrgdomain: Invalid domain definition -1. Domain for a categorical variable should be a list of elements. Domain for a categorical  vector should be a list of lists of elements.",
+        "DirectedGraph::graph: A graph object is expected at position 1 in DirectedGraph[Dt[], CategoricalDistribution[-1]].",
+        "NoncentralChiSquareDistribution::argrx: NoncentralChiSquareDistribution called with 4 arguments; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn symmetric_difference_of_one_expression() {
+    check("SymmetricDifference[_]", "_", &[]);
+    check("SymmetricDifference[f[b, a]]", "f[b, a]", &[]);
+    check("SymmetricDifference[f[b, a, a]]", "f[b, a, a]", &[]);
+    check(
+      "NotLeftTriangleEqual[x+y, UpTee[ComposeList[Null, Hold[x], #, -Infinity], SymmetricDifference[Blank[]], #], Exp[{{{1}}}, StandardBrown[1/2, a b], ImageRotate[ByteArray[{1,2}], 1]]]",
+      "x + y ⋬ (ComposeList[Null, Hold[x], #1, -Infinity] ⊥ _ ⊥ #1) ⋬ {{{Exp[1, RGBColor[0.67, 0.54, 0.42][1/2, a*b], ImageRotate[ByteArray[<2>], 1]]}}}",
+      &[
+        "ComposeList::argrx: ComposeList called with 4 arguments; 2 arguments are expected.",
+        "ImageRotate::imginv: Expecting an image or graphics instead of ByteArray[<2>].",
+        "Exp::argx: Exp called with 3 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn coordinate_bounds_array_reports_atomic_bounds() {
+    check(
+      "CoordinateBoundsArray[Function[x, x^2]]",
+      "CoordinateBoundsArray[Function[x, x^2]]",
+      &[
+        "                                                                        2\nCoordinateBoundsArray::bound: Invalid bounds specification Function[x, x ].",
+      ],
+    );
+    check("CoordinateBoundsArray[x]", "CoordinateBoundsArray[x]", &[]);
+    check(
+      "CoordinateBoundsArray[f[x]]",
+      "CoordinateBoundsArray[f[x]]",
+      &[],
+    );
+    check(
+      "CoordinateBoundsArray[3]",
+      "CoordinateBoundsArray[3]",
+      &["CoordinateBoundsArray::bound: Invalid bounds specification 3."],
+    );
+  }
+
+  #[test]
+  fn insert_linebreaks_needs_strings() {
+    check(
+      "InsertLinebreaks[3, Real]",
+      "InsertLinebreaks[3, Real]",
+      &[
+        "InsertLinebreaks::strse: A string or list of strings is expected at position 1 in InsertLinebreaks[3, Real].",
+      ],
+    );
+    check(
+      "InsertLinebreaks[3]",
+      "InsertLinebreaks[3]",
+      &[
+        "InsertLinebreaks::strse: A string or list of strings is expected at position 1 in InsertLinebreaks[3].",
+      ],
+    );
+  }
+
+  #[test]
+  fn take_extremes_check_count() {
+    check(
+      "TakeSmallestBy[{x, y}, f, a + b]",
+      "TakeSmallestBy[{x, y}, f, a + b]",
+      &[
+        "TakeSmallestBy::innfup: Non-negative integer, Infinity or valid UpTo specification expected instead of a + b.",
+      ],
+    );
+    check(
+      "TakeLargest[{1, 2}, a + b]",
+      "TakeLargest[{1, 2}, a + b]",
+      &[
+        "TakeLargest::innfup: Non-negative integer, Infinity or valid UpTo specification expected instead of a + b.",
+      ],
+    );
+  }
+
+  #[test]
+  fn center_array_checks_dimension() {
+    check(
+      "CenterArray[g[]]",
+      "CenterArray[g[]]",
+      &[
+        "CenterArray::adimsp: The specified array dimension g[] should be a positive machine integer, Inherited or a list of such elements.",
+      ],
+    );
+    check(
+      "CenterArray[x]",
+      "CenterArray[x]",
+      &[
+        "CenterArray::adimsp: The specified array dimension x should be a positive machine integer, Inherited or a list of such elements.",
+      ],
+    );
+    check(
+      "CenterArray[2.5]",
+      "CenterArray[2.5]",
+      &[
+        "CenterArray::adimsp: The specified array dimension 2.5 should be a positive machine integer, Inherited or a list of such elements.",
+      ],
+    );
+    check(
+      "DihedralGroup[CenterArray[NotLessFullEqual[]], PermutationList[TransformationMatrix[Quantity[1,\"Meters\"], -5/3]]]",
+      "DihedralGroup[CenterArray[NotLessFullEqual[]], PermutationList[TransformationMatrix[Quantity[1, Meters], -5/3]]]",
+      &[
+        "CenterArray::adimsp: The specified array dimension NotLessFullEqual[] should be a positive machine integer, Inherited or a list of such elements.",
+        "TransformationMatrix::argx: TransformationMatrix called with 2 arguments; 1 argument is expected.",
+        "                                                       5\nPermutationList::perm: TransformationMatrix[1 meter, -(-)] is not a valid permutation.\n                                                       3",
+      ],
+    );
+  }
+
+  #[test]
+  fn date_value_reports_dates_and_elements() {
+    check(
+      "DateValue[I]",
+      "DateValue[I]",
+      &["DateValue::noelem: I is not a recognized element specification."],
+    );
+    check(
+      "DateValue[I, \"Year\"]",
+      "DateValue[I, Year]",
+      &[
+        "DateValue::arg: Argument I cannot be interpreted as a date or time input",
+      ],
+    );
+    check(
+      "DateValue[x, \"Year\"]",
+      "DateValue[x, Year]",
+      &[
+        "DateValue::arg: Argument x cannot be interpreted as a date or time input",
+      ],
+    );
+    check(
+      "DateValue[\"foo\", \"Year\"]",
+      "DateValue[foo, Year]",
+      &[
+        "DateValue::arg: Argument foo cannot be interpreted as a date or time input",
+      ],
+    );
+    check(
+      "DateValue[x]",
+      "DateValue[x]",
+      &["DateValue::noelem: x is not a recognized element specification."],
+    );
+    check(
+      "DateValue[f[x]]",
+      "DateValue[f[x]]",
+      &["DateValue::noelem: f[x] is not a recognized element specification."],
+    );
+  }
+
+  #[test]
+  fn array_pad_of_non_list_returns_it() {
+    check(
+      "ArrayPad[f[x], 1]",
+      "f[x]",
+      &["ArrayPad::arr: First argument f[x] to ArrayPad should be an array."],
+    );
+    check(
+      "ArrayPad[f[1, 2], 1]",
+      "f[1, 2]",
+      &[
+        "ArrayPad::arr: First argument f[1, 2] to ArrayPad should be an array.",
+      ],
+    );
+    check(
+      "ArrayPad[FontSize[ThreeJSymbol[Null, x>0], <|\"a\"->{1,2}|>], {-1,1}]",
+      "FontSize[ThreeJSymbol[Null, x > 0], <|a -> {1, 2}|>]",
+      &[
+        "ThreeJSymbol::argrx: ThreeJSymbol called with 2 arguments; 3 arguments are expected.",
+        "ArrayPad::arr: First argument FontSize[ThreeJSymbol[Null, x > 0], <|a -> {1, 2}|>] to ArrayPad should be an array.",
+      ],
+    );
+  }
+
+  #[test]
+  fn messages_lay_out_pure_function_bodies() {
+    check(
+      "FourierMatrix[PrimitivePolynomialQ[Image[{{0,1},{1,0}}], {\"a\",\"b\"}, 1], #^2&, 1.*^300]",
+      "FourierMatrix[PrimitivePolynomialQ[-Image-, {a, b}, 1], #1^2 & , 1.*^300]",
+      &[
+        "PrimitivePolynomialQ::argrx: PrimitivePolynomialQ called with 3 arguments; 2 arguments are expected.",
+        "                                                         300                                                                                 2          300\nFourierMatrix::nonopt: Options expected (instead of 1. 10   ) beyond position 1 in FourierMatrix[PrimitivePolynomialQ[-Image-, {a, b}, 1], #1  & , 1. 10   ]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "StringStartsQ[PlotGrid[], Function[x, x^2]]",
+      "StringStartsQ[PlotGrid[], Function[x, x^2]]",
+      &[
+        "PlotGrid::argt: PlotGrid called with 0 arguments; 1 or 2 arguments are expected.",
+        "                                                                                                                      2\nStringStartsQ::strse: A string or list of strings is expected at position 1 in StringStartsQ[PlotGrid[], Function[x, x ]].",
+      ],
+    );
+    check(
+      "AlphabeticSort[Nothing[StringRotateRight[#^2&, {{1,0},{0,1}}], Hold[x]], SkewNormalDistribution[DigitBlock[-5/3, DateObject[{2020,1,1}], \"\", -1], 0], {a->1,b->2}, Subtract[Blank[]]]",
+      "AlphabeticSort[Nothing, SkewNormalDistribution[DigitBlock[-5/3, DateObject[{2020, 1, 1}, Day], , -1], 0], {a -> 1, b -> 2}, Subtract[_]]",
+      &[
+        "                                                                                2\nStringRotateRight::string: String expected at position 1 in StringRotateRight[#1  & , {{1, 0}, {0, 1}}].",
+        "SkewNormalDistribution::argrx: SkewNormalDistribution called with 2 arguments; 3 arguments are expected.",
+        "Subtract::argr: Subtract called with 1 argument; 2 arguments are expected.",
+        "                                                                                                                                                   5\nAlphabeticSort::nonopt: Options expected (instead of Subtract[_]) beyond position 2 in AlphabeticSort[Nothing, SkewNormalDistribution[DigitBlock[-(-), DateObject[{2020, 1, 1}, Day], , -1], 0], {a -> 1, b -> 2}, Subtract[_]]. An option must be a rule or a list of rules.\n                                                                                                                                                   3",
+      ],
+    );
+    check(
+      "LeftUpVectorBar[<|a->1,b->2|>, {{1,2},{3}}, ImageCollage[#^2&, Quantity[1,\"Meters\"]], MeshCellCount[2.5`20, <|\"a\"->{1,2}|>]]",
+      "<|a -> 1, b -> 2|> ⥘ {{1, 2}, {3}} ⥘ ImageCollage[#1^2 & , Quantity[1, Meters]] ⥘ MeshCellCount[2.5`20., <|a -> {1, 2}|>]",
+      &[
+        "                        2\nImageCollage::invarg: #1  &  should be a list of images, a list of rules weight -> image or a rule weights -> images.",
+      ],
+    );
+    check(
+      "TreeSelect[GammaRegularized[MangoldtLambda[2.5`20, #^2&, ComplexInfinity]], x^2+1]",
+      "TreeSelect[GammaRegularized[MangoldtLambda[2.5`20., #1^2 & , ComplexInfinity]], 1 + x^2]",
+      &[
+        "MangoldtLambda::argx: MangoldtLambda called with 3 arguments; 1 argument is expected.",
+        "GammaRegularized::argtu: GammaRegularized called with 1 argument; 2 or 3 arguments are expected.",
+        "                                                                                                                     2                             2\nTreeSelect::tree: Tree expected at position 1 in TreeSelect[GammaRegularized[MangoldtLambda[2.5000000000000000000, #1  & , ComplexInfinity]], 1 + x ].",
+      ],
+    );
+  }
+
+  #[test]
+  fn expand_all_reports_count_under_general() {
+    check(
+      "ExpandAll[]",
+      "ExpandAll[]",
+      &[
+        "General::argt: ExpandAll called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn derivative_with_pattern_order_reports_once() {
+    check(
+      "Derivative[Blank[], FindMinValue[], Left[Indeterminate, f]]",
+      "Derivative[_, FindMinValue[], Left[Indeterminate, f]]",
+      &[
+        "FindMinValue::argm: FindMinValue called with 0 arguments; 2 or more arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn signed_region_distance_checks_region_before_count() {
+    check(
+      "SignedRegionDistance[{}, x > 0, Real]",
+      "SignedRegionDistance[{}, x > 0, Real]",
+      &["SignedRegionDistance::reg: {} is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn n_probability_checks_random_variables_first() {
+    check(
+      "NProbability[Automatic, f[x], {{}}]",
+      "NProbability[Automatic, f[x], {{}}]",
+      &["NProbability::input: Invalid input."],
+    );
+  }
+
+  #[test]
+  fn mixed_radix_quantity_names_count_in_plural() {
+    check(
+      "MixedRadixQuantity[Automatic]",
+      "MixedRadixQuantity[Automatic]",
+      &[
+        "MixedRadixQuantity::argrx: MixedRadixQuantity called with 1 arguments; 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn messages_lay_out_function_bodies() {
+    check(
+      "StringStartsQ[1, Function[{x, y}, x^2]]",
+      "StringStartsQ[1, Function[{x, y}, x^2]]",
+      &[
+        "                                                                                                                  2\nStringStartsQ::strse: A string or list of strings is expected at position 1 in StringStartsQ[1, Function[{x, y}, x ]].",
+      ],
+    );
+  }
 }

@@ -3396,7 +3396,23 @@ pub fn date_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
-  let Some(date_list) = resolve_date_to_list(&args[0]) else {
+  // A number is an absolute time.
+  let resolved = if matches!(&args[0], Expr::Integer(_) | Expr::Real(_)) {
+    crate::evaluator::evaluate_function_call_ast("DateList", &args[..1])
+      .ok()
+      .filter(|d| matches!(d, Expr::List(_)))
+  } else {
+    resolve_date_to_list(&args[0])
+  };
+  let Some(date_list) = resolved else {
+    // (The message has no closing period.)
+    if matches!(&args[1], Expr::String(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DateValue::arg: Argument ",
+        &args[0],
+        " cannot be interpreted as a date or time input",
+      ));
+    }
     return unevaluated();
   };
   let Some(comps) = extract_date_components(&date_list) else {

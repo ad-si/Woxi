@@ -148,7 +148,8 @@ fn extract_grouped<T>(
   value: impl Fn(&Expr) -> Option<T>,
 ) -> Result<Vec<Vec<T>>, InterpreterError> {
   let chart_datum_value = value;
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
@@ -6417,7 +6418,8 @@ fn labeling_function_result(
 /// row; a matrix `{{v1, v2, ...}, {w1, w2, ...}, ...}` becomes one row
 /// per sublist and renders as concentric rings (one ring per dataset).
 fn extract_pie_rows(arg: &Expr) -> Result<Vec<Vec<f64>>, InterpreterError> {
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),

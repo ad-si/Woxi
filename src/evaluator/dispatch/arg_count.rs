@@ -2732,6 +2732,7 @@ const ARGRX_ALWAYS: &[&str] = &[
   "AlgebraicNumber",
   "DifferenceRoot",
   "Element",
+  "MixedRadixQuantity",
   "NotElement",
   "PowerModList",
   "WriteLine",
@@ -2739,8 +2740,17 @@ const ARGRX_ALWAYS: &[&str] = &[
 
 /// Functions wolframscript leaves unevaluated without a message when the
 /// argument count is wrong (`HalfLine[1, 2, 3]`, `BitGet[x]`).
+/// The argument counts a function takes when they are no range.
+fn allowed_arg_counts(name: &str) -> Option<&'static [usize]> {
+  match name {
+    "SurfaceArea" => Some(&[1, 4, 5]),
+    _ => None,
+  }
+}
+
 const SILENT_ARG_COUNT: &[&str] = &[
   "AASTriangle",
+  "Triangle",
   "MathieuGroupM11",
   "MathieuGroupM12",
   "MathieuGroupM22",
@@ -2805,12 +2815,47 @@ pub fn check_arg_count(
     );
     return Some(Ok(unevaluated(name, args)));
   }
+  // A few functions take only some counts within their range.
+  if let Some(counts) = allowed_arg_counts(name)
+    && !counts.contains(&args.len())
+  {
+    let n = args.len();
+    let listed: Vec<String> = counts
+      .iter()
+      .map(std::string::ToString::to_string)
+      .collect();
+    let (init, last) = listed.split_at(listed.len() - 1);
+    crate::emit_message(&format!(
+      "{name}::argt: {name} called with {n} argument{}; {} or {} arguments \
+       are expected.",
+      if n == 1 { "" } else { "s" },
+      init.join(", "),
+      last[0],
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
   // ReadString counts its positionals itself (options may follow them),
   // and without any it names the same 1 or 2 arguments.
   if name == "ReadString" && args.is_empty() {
     crate::emit_message(
       "ReadString::argt: ReadString called with 0 arguments; 1 or 2 arguments are expected.",
     );
+    return Some(Ok(unevaluated(name, args)));
+  }
+  // SignedRegionDistance looks at its region before counting.
+  if name == "SignedRegionDistance"
+    && args.len() > 2
+    && let Some(region) =
+      crate::evaluator::dispatch::evaluate_functions::non_region_argument(
+        name,
+        &args[..1],
+      )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      region,
+      " is not a correctly specified region.",
+    ));
     return Some(Ok(unevaluated(name, args)));
   }
   // A few functions check the kind of their first argument before
@@ -3175,7 +3220,7 @@ pub(crate) fn check_arg_count_with_message(
     // The rational-part expanders report under General.
     let symbol = if matches!(
       name,
-      "ExpandNumerator" | "ExpandDenominator" | "InverseSeries"
+      "ExpandNumerator" | "ExpandDenominator" | "InverseSeries" | "ExpandAll"
     ) {
       "General"
     } else {
@@ -3557,10 +3602,16 @@ pub fn check_symbol_argument(
   if args.is_empty() {
     return Some(Ok(Expr::List(vec![].into())));
   }
-  if matches!(
-    &args[0],
-    Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
-  ) {
+  // (A string is a symbol's name only when it is spelled like one.)
+  let symbol_name = |s: &str| {
+    s.chars().next().is_some_and(|c| !c.is_ascii_digit())
+      && s
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '$' || c == '`')
+  };
+  if matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_))
+    || matches!(&args[0], Expr::String(s) if symbol_name(s))
+  {
     return None;
   }
   crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -4078,6 +4129,50 @@ pub fn check_argument_kind(
     {
       return {
         crate::functions::calculus_ast::emit_invalid_variable(name, &args[1]);
+        Some(Ok(call()))
+      };
+    }
+    // A categorical domain is a list of its categories.
+    "CategoricalDistribution" if args.len() == 1 && !is_list(&args[0]) => {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CategoricalDistribution::mlwrgdomain: Invalid domain definition ",
+          &args[0],
+          ". Domain for a categorical variable should be a list of elements. \
+           Domain for a categorical  vector should be a list of lists of \
+           elements.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // The dimensions of a centered array are positive integers.
+    "CenterArray"
+      if args.len() == 1
+        && !matches!(&args[0], Expr::Integer(n) if *n > 0)
+        && !is_list(&args[0])
+        && !matches!(&args[0], Expr::Identifier(s) if s == "Inherited") =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CenterArray::adimsp: The specified array dimension ",
+          &args[0],
+          " should be a positive machine integer, Inherited or a list of such \
+           elements.",
+        ));
+        Some(Ok(call()))
+      };
+    }
+    // Line breaks go into strings.
+    "InsertLinebreaks"
+      if !args.is_empty() && !is_string(&args[0]) && !strings(&args[0]) =>
+    {
+      return {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "InsertLinebreaks::strse: A string or list of strings is expected \
+           at position 1 in ",
+          &call(),
+          ".",
+        ));
         Some(Ok(call()))
       };
     }

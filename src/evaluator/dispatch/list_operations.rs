@@ -7479,12 +7479,11 @@ pub fn dispatch_list_operations(
     // ArrayPad[array, {left, right}] — asymmetric padding
     // ArrayPad[array, {left, right}, val] — asymmetric padding with val
     // Negative padding trims elements
-    // An atom is no array to pad; it comes back as it is.
+    // What is no list is no array to pad; it comes back as it is.
     "ArrayPad"
       if args.len() >= 2
-        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(
-          &args[0],
-        ) =>
+        && !matches!(&args[0], Expr::List(_))
+        && !list_helpers_ast::is_sparse_array_object(&args[0]) =>
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "ArrayPad::arr: First argument ",

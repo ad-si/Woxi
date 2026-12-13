@@ -999,10 +999,7 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(graph) = parse_smiles(spec) {
         return Ok(graph_to_expr(&graph));
       }
-      crate::emit_message(&format!(
-        "Molecule::nointerp: Unable to interpret the input \"{spec}\" as a molecule."
-      ));
-      Ok(unevaluated("Molecule", args))
+      Ok(not_interpretable(args))
     }
     // Explicit atom/bond lists keep hydrogens implicit; the optional third
     // argument is the (ignored) metadata list.
@@ -1013,8 +1010,20 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None => Ok(unevaluated("Molecule", args)),
       }
     }
+    // A call of something else names no molecule either.
+    [Expr::FunctionCall { .. }] => Ok(not_interpretable(args)),
     _ => Ok(unevaluated("Molecule", args)),
   }
+}
+
+/// `Molecule::nintrp` for a lone specification that names no molecule.
+fn not_interpretable(args: &[Expr]) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Molecule::nintrp: Unable to interpret ",
+    &args[0],
+    " as a name or chemical identifier.",
+  ));
+  unevaluated("Molecule", args)
 }
 
 /// MoleculeQ[expr] — True for a valid canonical molecule expression.

@@ -7687,6 +7687,8 @@ fn spelled_infix_operator(name: &str) -> Option<(&'static str, InfixGrouping)> {
     "CircleDot" => ("\u{2299}", Flat),
     "CircleTimes" => ("\u{2297}", Flat),
     "CirclePlus" => ("\u{2295}", Flat),
+    "Cap" => ("\u{2322}", Flat),
+    "Cup" => ("\u{2323}", Flat),
     "CircleMinus" => ("\u{2296}", Left),
     "Wedge" => ("\u{22C0}", Flat),
     "Vee" => ("\u{22C1}", Flat),
@@ -11838,16 +11840,6 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Colon" && args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return parts.join(" \u{2236} ");
-      }
-      // Special case: Cap[a, b, ...] displays as a ⌢ b ⌢ ...
-      if name == "Cap" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2322} ");
-      }
-      // Special case: Cup[a, b, ...] displays as a ⌣ b ⌣ ...
-      if name == "Cup" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2323} ");
       }
       // Special case: Style[expr, directives...] — OutputForm unwraps to
       // just the content expression (matching wolframscript's default
@@ -17357,14 +17349,6 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
       parts.join(" \u{2236} ")
     }
-    Expr::FunctionCall { name, args } if name == "Cap" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2322} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Cup" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2323} ")
-    }
     Expr::FunctionCall { name, args }
       if args.len() >= 2 && inert_infix_char(name).is_some() =>
     {
@@ -20869,6 +20853,21 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       }
       parts.push(TextBox::atom("]"));
       TextBox::hconcat(&parts)
+    }
+
+    // A pure function lays out its body (`#1^2 & ` with a raised 2), when
+    // the body is written as it stands.
+    Expr::Function { body } | Expr::NamedFunction { body, .. } => {
+      let flat = expr_to_output(expr);
+      let body_flat = expr_to_output(body);
+      let Some(at) = flat.rfind(&body_flat) else {
+        return TextBox::atom(&flat);
+      };
+      TextBox::hconcat(&[
+        TextBox::atom(&flat[..at]),
+        expr_to_textbox(body),
+        TextBox::atom(&flat[at + body_flat.len()..]),
+      ])
     }
 
     // For everything else, fall back to 1D rendering

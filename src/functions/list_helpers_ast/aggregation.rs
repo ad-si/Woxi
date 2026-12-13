@@ -2722,6 +2722,7 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let f = &args[1];
   let Some(n) = take_count_or_upto(&args[2], list.len()) else {
+    take_count_shape_message("TakeLargestBy", &args[2]);
     return Ok(unevaluated("TakeLargestBy", args));
   };
 
@@ -2753,6 +2754,30 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// TakeSmallestBy[list, f, n] - take the n smallest elements sorted by f
+/// `innfup` for a count that is no non-negative integer, `Infinity` or
+/// `UpTo` specification (one too large for the list is reported elsewhere).
+fn take_count_shape_message(name: &str, spec: &Expr) {
+  let well_formed = match spec {
+    Expr::Integer(n) => *n >= 0,
+    Expr::BigInteger(_) => true,
+    Expr::Identifier(s) => s == "Infinity",
+    Expr::FunctionCall { name, .. } => {
+      name == "UpTo" || name == "DirectedInfinity"
+    }
+    _ => false,
+  };
+  if !well_formed {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::innfup: Non-negative integer, Infinity or valid UpTo \
+         specification expected instead of "
+      ),
+      spec,
+      ".",
+    ));
+  }
+}
+
 pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -2772,6 +2797,7 @@ pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let f = &args[1];
   let Some(n) = take_count_or_upto(&args[2], list.len()) else {
+    take_count_shape_message("TakeSmallestBy", &args[2]);
     return Ok(unevaluated("TakeSmallestBy", args));
   };
 

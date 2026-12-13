@@ -1284,6 +1284,12 @@ pub fn symmetric_difference_ast(
     ]));
     return Ok(unevaluated("SymmetricDifference", lists));
   }
+  // A lone expression under another head than List comes back as it is.
+  if let [single] = lists
+    && !matches!(single, Expr::List(_))
+  {
+    return Ok(single.clone());
+  }
 
   // Expressions with one common head other than List: work on their
   // elements as lists and give the result that head.
