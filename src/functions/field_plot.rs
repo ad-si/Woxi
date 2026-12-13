@@ -3018,7 +3018,9 @@ fn resample_node_grid(
 }
 
 /// Pick ~target contour levels at "nice" round values strictly inside
-/// (v_min, v_max), like Mathematica's Contours -> Automatic.
+/// (v_min, v_max), like Mathematica's Contours -> Automatic. The step is
+/// one of {1, 2, 2.5, 5} times a power of ten (so a value range of about
+/// 25 gets levels 2.5 apart, as in Wolfram).
 fn nice_contour_levels(v_min: f64, v_max: f64, target: usize) -> Vec<f64> {
   let range = v_max - v_min;
   if !range.is_finite() || range <= 0.0 {
@@ -3032,6 +3034,8 @@ fn nice_contour_levels(v_min: f64, v_max: f64, target: usize) -> Vec<f64> {
     1.0
   } else if norm <= 2.0 {
     2.0
+  } else if norm <= 2.5 {
+    2.5
   } else if norm <= 5.0 {
     5.0
   } else {
