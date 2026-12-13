@@ -4671,7 +4671,15 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         degenerate,
       ));
     }
-    // Single non-list value needs {xmin, xmax}
+    // A lone value other than a list or a `SparseArray` has no range to
+    // rescale within: `Rescale::nargs`, and the call stays unevaluated.
+    if !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
+    {
+      crate::emit_message(
+        "Rescale::nargs: If the first argument is not a list or a \
+         SparseArray, two or three arguments are expected.",
+      );
+    }
     return Ok(unevaluated("Rescale", args));
   }
 
@@ -4936,17 +4944,14 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
-        let a = args[0].clone();
-        let at = call1("Transpose", a.clone());
-        let ata = call("Dot", vec![at, a]);
-        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix can pick
-        // up complex round-off that Max cannot compare; the largest
-        // singular value is then taken from the SVD directly.
-        if let Expr::List(ref values) = eig
-          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
-          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+        // A real machine matrix takes the SVD's largest singular value,
+        // as wolframscript does: the Gram matrix's eigenvalues lose digits
+        // and can pick up complex round-off when it is rank-deficient.
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+          && mat
+            .iter()
+            .flatten()
+            .all(|c| matches!(c, Expr::Real(_) | Expr::Integer(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
               std::slice::from_ref(&args[0]),
@@ -4955,6 +4960,11 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return Ok(largest.clone());
         }
+        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
+        let a = args[0].clone();
+        let at = call1("Transpose", a.clone());
+        let ata = call("Dot", vec![at, a]);
+        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything
