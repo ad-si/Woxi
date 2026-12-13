@@ -51358,13 +51358,13 @@ pub fn overlay_svg(args: &[Expr]) -> Option<String> {
 /// `Bottom` (vertical), or a bare number used directly as the alignment
 /// fraction (0 = left/top edge, 1 = right/bottom edge — the convention a
 /// Demonstrations Project notebook typically writes as `{0.5, 0.5}` for
-/// `Center`). Defaults to `{Center, Center}`: real Mathematica defaults the
-/// vertical axis to `Baseline`, but `Overlay`'s items are almost always
-/// full graphics rather than text runs, for which `Baseline` and `Center`
-/// coincide.
+/// `Center`). The default `{Automatic, Automatic}`, and `Automatic` on
+/// either axis, pins the items' top-left corners together, so e.g.
+/// `Alignment -> {Center, Automatic}` centers a smaller item horizontally
+/// but keeps it at the top.
 fn parse_overlay_alignment(args: &[Expr]) -> (f64, f64) {
-  let mut align_h = 0.5;
-  let mut align_v = 0.5;
+  let mut align_h = 0.0;
+  let mut align_v = 0.0;
   for arg in args {
     if let Expr::Rule {
       pattern,
@@ -51399,6 +51399,7 @@ fn alignment_axis_fraction(expr: &Expr, horizontal: bool) -> Option<f64> {
   match expr {
     Expr::Identifier(name) => match name.as_str() {
       "Center" | "Baseline" => Some(0.5),
+      "Automatic" => Some(0.0),
       "Left" if horizontal => Some(0.0),
       "Right" if horizontal => Some(1.0),
       "Top" if !horizontal => Some(0.0),

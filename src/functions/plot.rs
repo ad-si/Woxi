@@ -15515,6 +15515,24 @@ fn legend_label_width(opts: &PlotOptions, label: &str, font_size: f64) -> f64 {
   if let Some((_, w, _)) = crate::functions::graphics::legend_picture(label) {
     return w * font_size / 14.0;
   }
+  // A styled label (`Style[text, FontSize -> 10]`) is drawn with its runs at
+  // their own sizes, so it is measured at those sizes rather than at the
+  // legend's base size.
+  if let Some(markup) =
+    label.strip_prefix(crate::functions::graphics::STYLED_LABEL_MARKER)
+    && markup.contains("font-size=\"")
+  {
+    return markup
+      .split('\n')
+      .map(|line| {
+        crate::functions::plot_padding::sized_text_width(
+          line,
+          font_size,
+          RESOLUTION_SCALE as f64,
+        )
+      })
+      .fold(0.0, f64::max);
+  }
   let text = crate::functions::graphics::box_string_visible_len(label) as f64
     * font_size
     * 0.55;
