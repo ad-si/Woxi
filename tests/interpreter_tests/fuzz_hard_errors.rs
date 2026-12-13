@@ -11454,4 +11454,510 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn string_to_byte_array_reports_non_strings() {
+    check(
+      "StringToByteArray[1 + 2 I, x]",
+      "StringToByteArray[1 + 2*I, x]",
+      &[
+        "StringToByteArray::string: String expected at position 1 in StringToByteArray[1 + 2 I, x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn orthogonalize_reports_non_tensors() {
+    check(
+      "Orthogonalize[x]",
+      "Orthogonalize[x]",
+      &[
+        "Orthogonalize::ornt: The first argument x is incorrect. It should be a vector, matrix or tensor.",
+      ],
+    );
+    check(
+      "Orthogonalize[-5/3, 0.]",
+      "Orthogonalize[-5/3, 0.]",
+      &[
+        "                                          5\nOrthogonalize::ornt: The first argument -(-) is incorrect. It should be a vector, matrix or tensor.\n                                          3",
+      ],
+    );
+  }
+
+  #[test]
+  fn audio_measurements_report_non_audio() {
+    check(
+      "AudioIntervals[x]",
+      "AudioIntervals[x]",
+      &["AudioIntervals::audio: Expecting an audio object instead of x."],
+    );
+    check(
+      "AudioLocalMeasurements[\"1\", x]",
+      "AudioLocalMeasurements[1, x]",
+      &[
+        "AudioLocalMeasurements::audio: Expecting an audio object instead of 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn curry_reports_invalid_arity() {
+    check(
+      "Curry[f, 1.5]",
+      "Curry[f, 1.5]",
+      &["Curry::cst: Invalid Curry arity structure 1.5."],
+    );
+    check(
+      "Curry[f, x]",
+      "Curry[f, x]",
+      &["Curry::cst: Invalid Curry arity structure x."],
+    );
+  }
+
+  #[test]
+  fn root_reports_list_root_number() {
+    check(
+      "Root[f, {a, 1}]",
+      "Root[f, {a, 1}]",
+      &["Root::rnum: {a, 1} is not a valid root number."],
+    );
+  }
+
+  #[test]
+  fn recurrence_filter_reports_invalid_coefficients() {
+    check(
+      "RecurrenceFilter[2^100, Sin]",
+      "RecurrenceFilter[1267650600228229401496703205376, Sin]",
+      &[
+        "RecurrenceFilter::coeff: Expecting a pair of nonempty vectors with the first element of the first vector being nonzero or a discrete TransferFunctionModel object instead of 1267650600228229401496703205376.",
+      ],
+    );
+    check(
+      "RecurrenceFilter[x, {1, 2}]",
+      "RecurrenceFilter[x, {1, 2}]",
+      &[
+        "RecurrenceFilter::coeff: Expecting a pair of nonempty vectors with the first element of the first vector being nonzero or a discrete TransferFunctionModel object instead of x.",
+      ],
+    );
+  }
+
+  #[test]
+  fn mesh_primitives_reports_non_mesh() {
+    check(
+      "MeshPrimitives[SparseArray[{1 -> 1}], 1]",
+      "MeshPrimitives[SparseArray[Automatic, {1}, 0, {1, {{0, 1}, {{1}}}, {1}}], 1]",
+      &[
+        "MeshPrimitives::meshreg: Valid MeshRegion or BoundaryMeshRegion object expected at position 1 of MeshPrimitives[SparseArray[<1>, {1}], 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn lyapunov_solve_reports_non_matrix() {
+    check(
+      "LyapunovSolve[1.5, 2]",
+      "LyapunovSolve[1.5, 2]",
+      &[
+        "LyapunovSolve::matsq: Argument 1.5 at position 1 is not a nonempty square matrix.",
+      ],
+    );
+  }
+
+  #[test]
+  fn triangular_distribution_reports_non_list() {
+    check(
+      "TriangularDistribution[1]",
+      "TriangularDistribution[1]",
+      &[
+        "TriangularDistribution::arg1: The first argument 1 is expected to be a list of length 2.",
+      ],
+    );
+  }
+
+  #[test]
+  fn random_prime_reports_string() {
+    check(
+      "RandomPrime[\"\"]",
+      "RandomPrime[]",
+      &["RandomPrime::intp:  is not a positive integer."],
+    );
+  }
+
+  #[test]
+  fn tautology_q_reports_truth_value_variable() {
+    check(
+      "TautologyQ[!None, True]",
+      "TautologyQ[ !None, True]",
+      &["TautologyQ::bvar: True is not a valid Boolean variable."],
+    );
+  }
+
+  #[test]
+  fn numerical_optimizers_report_invalid_constraints() {
+    check(
+      "NMinValue[x^2, f, x]",
+      "NMinValue[x^2, f, x]",
+      &[
+        "NMinValue::bcons: The following constraints are not valid: {f}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NMinValue[x^2, 1, x]",
+      "NMinValue[x^2, 1, x]",
+      &[
+        "NMinValue::bcons: The following constraints are not valid: {1}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NMinValue[{x^2, f}, x]",
+      "NMinValue[{x^2, f}, x]",
+      &[
+        "NMinValue::bcons: The following constraints are not valid: {f}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NMinimize[{x^2, __}, x]",
+      "NMinimize[{x^2, __}, x]",
+      &[
+        "NMinimize::bcons: The following constraints are not valid: {__}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NMaximize[{-x^2, f[x]}, x]",
+      "NMaximize[{-x^2, f[x]}, x]",
+      &[
+        "NMaximize::bcons: The following constraints are not valid: {f[x]}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NArgMin[{x^2, f}, x]",
+      "NArgMin[{x^2, f}, x]",
+      &[
+        "NArgMin::bcons: The following constraints are not valid: {f}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NMinValue[{x^2, x > 1, f}, x]",
+      "NMinValue[{x^2, x > 1, f}, x]",
+      &[
+        "NMinValue::bcons: The following constraints are not valid: {f, x > 1}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+    check(
+      "NMinimize[{x^2, x > 1 && f}, x]",
+      "NMinimize[{x^2, x > 1 && f}, x]",
+      &[
+        "NMinimize::bcons: The following constraints are not valid: {f, x > 1}. Constraints should be equalities, inequalities or domain specifications involving the variables.",
+      ],
+    );
+  }
+
+  #[test]
+  fn exact_optimizers_report_invalid_constraint() {
+    check(
+      "MinValue[{x^2, f}, x]",
+      "MinValue[{x^2, f}, x]",
+      &[
+        "MinValue::consf: Invalid constraint f encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    check(
+      "Minimize[{x^2, f}, x]",
+      "Minimize[{x^2, f}, x]",
+      &[
+        "Minimize::consf: Invalid constraint f encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+    check(
+      "Minimize[{x^2, x > 1 && f}, x]",
+      "Minimize[{x^2, x > 1 && f}, x]",
+      &[
+        "Minimize::consf: Invalid constraint x > 1 && f encountered. Constraints should be equations, inequalities or variable domain specifications.",
+      ],
+    );
+  }
+
+  #[test]
+  fn dms_list_reports_by_kind_and_splits_exact_reals() {
+    check(
+      "DMSList[f[x]]",
+      "DMSList[f[x]]",
+      &[
+        "DMSList::ang: f[x] cannot be interpreted as a degree-minute-second angle specification.",
+      ],
+    );
+    check(
+      "DMSList[x]",
+      "DMSList[x]",
+      &[
+        "DMSList::ang: x cannot be interpreted as a degree-minute-second angle specification.",
+      ],
+    );
+    check(
+      "DMSList[\"abc\"]",
+      "DMSList[abc]",
+      &[
+        "Accumulate::normal: Nonatomic expression expected at position 1 in Accumulate[abc].",
+        "DMSList::str: abc cannot be interpreted as a degree-minute-second string specification.",
+      ],
+    );
+    check(
+      "DMSList[{1, 2}]",
+      "DMSList[{1, 2}]",
+      &[
+        "DMSList::dms: {1, 2} cannot be interpreted as a degree-minute-second list specification.",
+      ],
+    );
+    check("DMSList[Pi]", "{3, 8, 60*(-8 + 60*(-3 + Pi))}", &[]);
+    check(
+      "DMSList[1 + I]",
+      "DMSList[1 + I]",
+      &[
+        "DMSList::num: 1 + I cannot be interpreted as a numerical angle specification.",
+      ],
+    );
+    check(
+      "DMSList[{1, 2, x}]",
+      "DMSList[{1, 2, x}]",
+      &[
+        "DMSList::dms: {1, 2, x} cannot be interpreted as a degree-minute-second list specification.",
+      ],
+    );
+    check(
+      "DMSList[DistributionChart[2.5]]",
+      "DMSList[DistributionChart[2.5]]",
+      &[
+        "DistributionChart::ldata: 2.5 is not a valid dataset or list of datasets.",
+        "DMSList::ang: DistributionChart[2.5] cannot be interpreted as a degree-minute-second angle specification.",
+      ],
+    );
+    check("DMSList[-Pi]", "{-3, -8, -60*(-8 + 60*(-3 + Pi))}", &[]);
+  }
+
+  #[test]
+  fn string_join_message_brackets_loose_leaves() {
+    check(
+      "StringJoin[0, {-1, 1}, f[x]]",
+      "StringJoin[0, -1, 1, f[x]]",
+      &[
+        "StringJoin::string: String expected at position 1 in 0<>(-1)<>1<>f[x].",
+        "StringJoin::string: String expected at position 2 in 0<>(-1)<>1<>f[x].",
+        "StringJoin::string: String expected at position 3 in 0<>(-1)<>1<>f[x].",
+        "General::stop: Further output of StringJoin::string will be suppressed during this calculation.",
+      ],
+    );
+    check(
+      "StringJoin[\"a\", -1]",
+      "StringJoin[a, -1]",
+      &["StringJoin::string: String expected at position 2 in a<>(-1)."],
+    );
+    check(
+      "StringJoin[\"a\", -x, 1/2]",
+      "StringJoin[a, -x, 1/2]",
+      &[
+        "                                                               1\nStringJoin::string: String expected at position 2 in a<>(-x)<>(-).\n                                                               2",
+        "                                                               1\nStringJoin::string: String expected at position 3 in a<>(-x)<>(-).\n                                                               2",
+      ],
+    );
+  }
+
+  #[test]
+  fn set_operations_treat_rules_as_normal() {
+    check(
+      "Intersection[a -> b, f[x], 1]",
+      "Intersection[a -> b, f[x], 1]",
+      &[
+        "Intersection::heads: Heads f and Rule at positions 2 and 1 are expected to be the same.",
+      ],
+    );
+    check(
+      "Intersection[a -> b, f[x]]",
+      "Intersection[a -> b, f[x]]",
+      &[
+        "Intersection::heads: Heads f and Rule at positions 2 and 1 are expected to be the same.",
+      ],
+    );
+    check(
+      "Union[a -> b, c -> d]",
+      "Rule[a, b, c, d]",
+      &["Rule::argrx: Rule called with 4 arguments; 2 arguments are expected."],
+    );
+    check(
+      "Complement[a -> b, a -> c]",
+      "Rule[b]",
+      &["Rule::argr: Rule called with 1 argument; 2 arguments are expected."],
+    );
+  }
+
+  #[test]
+  fn string_part_reports_specification_first() {
+    check(
+      "StringPart[x, 1 + I]",
+      "StringPart[x, 1 + I]",
+      &[
+        "StringPart::pkspec1: The expression 1 + I cannot be used as a part specification.",
+      ],
+    );
+    check(
+      "StringPart[\"abc\", 1 + I]",
+      "StringPart[abc, 1 + I]",
+      &[
+        "StringPart::pkspec1: The expression 1 + I cannot be used as a part specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn expectation_reports_invalid_input() {
+    check(
+      "Expectation[1.5, x, y, z]",
+      "Expectation[1.5, x, y, z]",
+      &["Expectation::input: Invalid input."],
+    );
+  }
+
+  #[test]
+  fn front_end_functions_fail_without_front_end() {
+    check("MousePosition[1, 2, 3]", "None", &[]);
+    check("CurrentValue[x, y, z]", "CurrentValue[x, y, z]", &[]);
+  }
+
+  #[test]
+  fn session_timers_argument_handling() {
+    check("TimeUsed[1, 2] > 0", "True", &[]);
+    check(
+      "SessionTime[1]",
+      "SessionTime[1]",
+      &[
+        "SessionTime::argr: SessionTime called with 1 argument; 0 arguments are expected.",
+      ],
+    );
+    check(
+      "SessionTime[1, 2]",
+      "SessionTime[1, 2]",
+      &[
+        "SessionTime::argrx: SessionTime called with 2 arguments; 0 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn implicit_region_reports_non_boolean_condition() {
+    check(
+      "ImplicitRegion[f[x], x]",
+      "ImplicitRegion[f[x], x]",
+      &[
+        "ImplicitRegion::bcond: f[x] should be a Boolean combination of equations, inequalities and Element statements.",
+      ],
+    );
+    check(
+      "ImplicitRegion[f, x]",
+      "ImplicitRegion[f, x]",
+      &[
+        "ImplicitRegion::bcond: f should be a Boolean combination of equations, inequalities and Element statements.",
+      ],
+    );
+  }
+
+  #[test]
+  fn distance_matrix_reports_unformatted_data() {
+    check(
+      "DistanceMatrix[f[x]]",
+      "DistanceMatrix[f[x]]",
+      &["DistanceMatrix::mlbddata: The data is not formatted correctly."],
+    );
+    check(
+      "DistanceMatrix[x]",
+      "DistanceMatrix[x]",
+      &[
+        "DistanceMatrix::mlmpty: The dataset should contain at least one informative example (non-missing) for training.",
+      ],
+    );
+  }
+
+  #[test]
+  fn region_measure_reports_infinity() {
+    check(
+      "RegionMeasure[Infinity, x]",
+      "RegionMeasure[Infinity, x]",
+      &["RegionMeasure::reg: Infinity is not a correctly specified region."],
+    );
+  }
+
+  #[test]
+  fn mid_date_reports_granularity_and_fraction() {
+    check(
+      "MidDate[{2020}, x, 1/3]",
+      "MidDate[{2020}, x, 1/3]",
+      &[
+        "MinDate::ngran: x is not a recognized date granularity specification.",
+      ],
+    );
+    check(
+      "MidDate[{2020}, \"Day\", y]",
+      "MidDate[{2020}, Day, y]",
+      &[
+        "MidDate::nquan: The fraction specification y should be a number between 0 and 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn tautology_q_takes_a_single_variable() {
+    check("TautologyQ[a || !a, a]", "True", &[]);
+  }
+
+  #[test]
+  fn numerical_optimizers_reject_third_argument_after_constraints() {
+    check(
+      "NMinimize[{x^2, x > 1}, x, Integers]",
+      "NMinimize[{x^2, x > 1}, x, Integers]",
+      &[
+        "                                                                                           2\nNMinimize::nonopt: Options expected (instead of Integers) beyond position 2 in NMinimize[{x , x > 1}, x, Integers]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "NMinValue[{x^2, x > 1}, x, Reals]",
+      "NMinValue[{x^2, x > 1}, x, Reals]",
+      &[
+        "                                                                                        2\nNMinValue::nonopt: Options expected (instead of Reals) beyond position 2 in NMinValue[{x , x > 1}, x, Reals]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn set_attributes_reports_non_symbol_attribute() {
+    check(
+      "SetAttributes[x, 2]",
+      "SetAttributes[x, 2]",
+      &[
+        "SetAttributes::sym: Argument 2 at position 2 is expected to be a symbol.",
+      ],
+    );
+    check(
+      "SetAttributes[x, \"a\"]",
+      "SetAttributes[x, a]",
+      &[
+        "SetAttributes::sym: Argument a at position 2 is expected to be a symbol.",
+      ],
+    );
+  }
+
+  #[test]
+  fn pseudo_inverse_reports_non_matrix() {
+    check(
+      "PseudoInverse[{1, 2}]",
+      "PseudoInverse[{1, 2}]",
+      &[
+        "PseudoInverse::matrix: Argument {1, 2} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+    check(
+      "PseudoInverse[{}]",
+      "PseudoInverse[{}]",
+      &[
+        "PseudoInverse::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+      ],
+    );
+  }
 }

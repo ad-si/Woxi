@@ -2924,14 +2924,52 @@ pub fn dispatch_list_operations(
         Some(&args[1]),
       ));
     }
-    "Union" => {
-      return Some(list_helpers_ast::union_ast(args));
-    }
-    "Intersection" => {
-      return Some(list_helpers_ast::intersection_ast(args));
-    }
-    "Complement" => {
-      return Some(list_helpers_ast::complement_ast(args));
+    "Union" | "Intersection" | "Complement" => {
+      // A rule or an operator form is a normal expression like any call
+      // (`Intersection[a -> b, f[x]]` compares the heads Rule and f); a
+      // `SameTest` option stays an option.
+      let normal: Vec<Expr> = args
+        .iter()
+        .map(|a| match a {
+          Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "SameTest") =>
+          {
+            a.clone()
+          }
+          Expr::Rule { .. }
+          | Expr::RuleDelayed { .. }
+          | Expr::BinaryOp { .. }
+          | Expr::UnaryOp { .. }
+          | Expr::Comparison { .. } => {
+            match crate::functions::list_helpers_ast::expr_children(a) {
+              Some(children) => Expr::FunctionCall {
+                name: crate::evaluator::pattern_matching::get_expr_head(a),
+                args: children.into(),
+              },
+              None => a.clone(),
+            }
+          }
+          _ => a.clone(),
+        })
+        .collect();
+      let result = match name {
+        "Union" => list_helpers_ast::union_ast(&normal),
+        "Intersection" => list_helpers_ast::intersection_ast(&normal),
+        _ => list_helpers_ast::complement_ast(&normal),
+      };
+      // A result under another head is evaluated like any new expression
+      // (`Union[a -> b, c -> d]` is `Rule[a, b, c, d]`, which complains).
+      return Some(match result {
+        Ok(r @ Expr::FunctionCall { .. })
+          if !matches!(&r, Expr::FunctionCall { name: n, .. } if n == name)
+            && !normal.iter().any(|a| {
+              crate::evaluator::pattern_matching::expr_equal(a, &r)
+            }) =>
+        {
+          crate::evaluator::evaluate_expr_to_expr(&r)
+        }
+        other => other,
+      });
     }
     "SymmetricDifference" if !args.is_empty() => {
       return Some(list_helpers_ast::symmetric_difference_ast(args));

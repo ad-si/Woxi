@@ -574,7 +574,16 @@ pub fn dispatch_complex_and_special(
     // MousePosition[…] — where the pointer is over a graphic. In a
     // notebook the pointer is over nothing yet, which a front end reports
     // as None; without one, wolframscript's notavail and $Failed.
-    "MousePosition" if args.len() <= 2 => {
+    // CurrentValue[…] reads a front end setting; without a front end
+    // there is none to read.
+    "CurrentValue" if !crate::is_visual_mode() => {
+      crate::emit_message(
+        "FrontEndObject::notavail: A front end is not available; certain \
+         operations require a front end.",
+      );
+      return Some(Ok(id_expr("$Failed")));
+    }
+    "MousePosition" => {
       // A live widget delivering a mouse event over a graphic sets the
       // pointer's graphics coordinates for the event's action.
       let graphics_form =

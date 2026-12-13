@@ -22,6 +22,211 @@ fn strip_default_domain<'a>(
   std::borrow::Cow::Borrowed(args)
 }
 
+/// The constraints of an optimization call — the rest of an `{f, cons…}`
+/// objective list, or the middle argument of `NMinValue[f, cons, x]` — split
+/// at `And`, with `True` dropped.
+fn optimization_constraints(name: &str, args: &[Expr]) -> Vec<Expr> {
+  fn conjuncts(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        for a in args {
+          conjuncts(a, out);
+        }
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => {
+        conjuncts(left, out);
+        conjuncts(right, out);
+      }
+      // A list of constraints is their conjunction.
+      Expr::List(items) => {
+        for a in items {
+          conjuncts(a, out);
+        }
+      }
+      Expr::Identifier(t) if t == "True" => {}
+      other => out.push(other.clone()),
+    }
+  }
+  let mut out = Vec::new();
+  if let Some(Expr::List(items)) = args.first()
+    && items.len() >= 2
+  {
+    for c in items.iter().skip(1) {
+      conjuncts(c, &mut out);
+    }
+  }
+  if args.len() == 3
+    && matches!(
+      name,
+      "NMinimize"
+        | "NMaximize"
+        | "NMinValue"
+        | "NMaxValue"
+        | "NArgMin"
+        | "NArgMax"
+    )
+    && !matches!(&args[0], Expr::List(_))
+    && !matches!(&args[2], Expr::Identifier(d)
+      if matches!(d.as_str(), "Reals" | "Integers" | "Complexes"))
+  {
+    conjuncts(&args[1], &mut out);
+  }
+  out
+}
+
+/// Whether `e` is a constraint an optimizer accepts: an equation, an
+/// inequality or a domain statement, or a logical combination of them.
+pub(crate) fn is_valid_constraint(e: &Expr) -> bool {
+  match e {
+    Expr::Comparison { .. } => true,
+    Expr::Identifier(t) => t == "True" || t == "False",
+    Expr::List(items) => items.iter().all(is_valid_constraint),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+      left,
+      right,
+    } => is_valid_constraint(left) && is_valid_constraint(right),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Not,
+      operand,
+    } => is_valid_constraint(operand),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater"
+      | "GreaterEqual" | "Inequality" | "Element" | "NotElement" => true,
+      "And" | "Or" | "Not" | "Xor" | "Implies" => {
+        args.iter().all(is_valid_constraint)
+      }
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// An optimization call with a constraint that is no equation, inequality
+/// or domain statement is reported and stays unevaluated: the numerical
+/// optimizers list all the constraints (`NMinimize::bcons`), the exact ones
+/// name the first bad one (`Minimize::consf`).
+fn reject_invalid_constraints(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let numerical = matches!(
+    name,
+    "NMinimize"
+      | "NMaximize"
+      | "NMinValue"
+      | "NMaxValue"
+      | "NArgMin"
+      | "NArgMax"
+  );
+  let exact = matches!(
+    name,
+    "Minimize" | "Maximize" | "MinValue" | "MaxValue" | "ArgMin" | "ArgMax"
+  );
+  if !(numerical || exact) || args.len() < 2 {
+    return None;
+  }
+  let is_domain = |e: &Expr| {
+    matches!(e, Expr::Identifier(d)
+      if matches!(d.as_str(), "Reals" | "Integers" | "Complexes"))
+  };
+  let is_option = |e: &Expr| {
+    matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+      || matches!(e, Expr::List(items) if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. })))
+  };
+  if numerical && args.len() == 3 && !is_option(&args[2]) {
+    if let Expr::List(items) = &args[0]
+      && items.len() >= 2
+    {
+      // The objective already carries the constraints: a third argument
+      // can only be an option.
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{name}::nonopt: Options expected (instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[2]),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 2 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // `NMinimize[f, cons, vars]` is `NMinimize[{f, cons}, vars]`.
+    if !matches!(&args[0], Expr::List(_))
+      && !is_domain(&args[2])
+      && is_valid_constraint(&args[1])
+      && !matches!(&args[1], Expr::Identifier(_))
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[
+          Expr::List(vec![args[0].clone(), args[1].clone()].into()),
+          args[2].clone(),
+        ],
+      ));
+    }
+  }
+  // An invalid variable is reported first (the third argument of
+  // `NMinimize[f, cons, vars]`).
+  let vars = if numerical
+    && args.len() == 3
+    && !matches!(&args[0], Expr::List(_))
+    && !is_domain(&args[2])
+  {
+    &args[2]
+  } else {
+    &args[1]
+  };
+  if crate::functions::polynomial_ast::solve::minimize_first_invalid_var(vars)
+    .is_some()
+  {
+    return None;
+  }
+  let constraints = optimization_constraints(name, args);
+  let bad = constraints.iter().find(|c| !is_valid_constraint(c))?;
+  // The exact optimizers name the whole constraint as written
+  // (`x > 1 && f`), not the part of it that is bad.
+  let written = match args.first() {
+    Some(Expr::List(items)) if exact => items
+      .iter()
+      .skip(1)
+      .find(|c| !is_valid_constraint(c))
+      .cloned(),
+    _ => None,
+  };
+  let bad = written.as_ref().unwrap_or(bad);
+  if numerical {
+    let sorted = crate::evaluator::evaluate_function_call_ast(
+      "Sort",
+      &[Expr::List(constraints.clone().into())],
+    )
+    .unwrap_or_else(|_| Expr::List(constraints.clone().into()));
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::bcons: The following constraints are not valid: "),
+      &sorted,
+      ". Constraints should be equalities, inequalities or domain \
+       specifications involving the variables.",
+    ));
+  } else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::consf: Invalid constraint "),
+      bad,
+      " encountered. Constraints should be equations, inequalities or \
+       variable domain specifications.",
+    ));
+  }
+  Some(Ok(unevaluated(name, args)))
+}
+
 /// Runs an optimizer quietly and reports the messages it raised that `keep`
 /// selects under `head` in place of `Maximize`/`Minimize`.
 struct RenamedOptimizerMessages<'a, F: Fn(&str) -> bool> {
@@ -621,6 +826,9 @@ pub fn dispatch_polynomial_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let args = &*strip_default_domain(name, args);
+  if let Some(result) = reject_invalid_constraints(name, args) {
+    return Some(result);
+  }
   // How often a search-specification message is reported.
   let mut repeats = 1;
   match name {

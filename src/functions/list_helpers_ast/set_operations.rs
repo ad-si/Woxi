@@ -315,6 +315,11 @@ fn collect_set_subjects<'a>(
         heads.push((i, Some(name.as_str())));
       }
       _ => {
+        // A head differing from the first is reported before an atom
+        // further on.
+        if let Some(err) = mismatched_head(fname, &heads, &unevaluated) {
+          return Err(err);
+        }
         crate::emit_message(&format!(
           "{}::normal: Nonatomic expression expected at position {} in {}.",
           fname,
@@ -325,23 +330,31 @@ fn collect_set_subjects<'a>(
       }
     }
   }
-  if let Some((first_pos, first_head)) = heads.first().copied() {
-    for (i, h) in heads.iter().skip(1) {
-      if *h != first_head {
-        crate::emit_message(&format!(
-          "{}::heads: Heads {} and {} at positions {} and {} are expected to be the same.",
-          fname,
-          h.unwrap_or("List"),
-          first_head.unwrap_or("List"),
-          i + 1,
-          first_pos + 1
-        ));
-        return Err(unevaluated());
-      }
-    }
+  if let Some(err) = mismatched_head(fname, &heads, &unevaluated) {
+    return Err(err);
   }
   let head = heads.first().and_then(|(_, h)| *h);
   Ok((slices, head, same_test))
+}
+
+/// The `::heads` complaint about the first subject whose head differs from
+/// the first subject's, with the unevaluated call to return.
+fn mismatched_head(
+  fname: &str,
+  heads: &[(usize, Option<&str>)],
+  unevaluated: &dyn Fn() -> Expr,
+) -> Option<Expr> {
+  let (first_pos, first_head) = heads.first().copied()?;
+  let (i, h) = heads.iter().skip(1).find(|(_, h)| *h != first_head)?;
+  crate::emit_message(&format!(
+    "{}::heads: Heads {} and {} at positions {} and {} are expected to be the same.",
+    fname,
+    h.unwrap_or("List"),
+    first_head.unwrap_or("List"),
+    i + 1,
+    first_pos + 1
+  ));
+  Some(unevaluated())
 }
 
 /// Sort canonically. Union/Intersection/Complement follow Sort's canonical

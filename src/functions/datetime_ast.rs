@@ -4833,10 +4833,11 @@ pub fn mid_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
 
-  // A fraction outside [0, 1] is reported before anything else.
+  // A fraction that is no number in [0, 1] is reported before anything
+  // else.
   if let Some(x) = args.get(2)
-    && let Some(v) = crate::functions::math_ast::try_eval_to_f64(x)
-    && !(0.0..=1.0).contains(&v)
+    && crate::functions::math_ast::try_eval_to_f64(x)
+      .is_none_or(|v| !(0.0..=1.0).contains(&v))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "MidDate::nquan: The fraction specification ",
@@ -4853,6 +4854,15 @@ pub fn mid_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Some(s.clone())
       }
       Expr::Identifier(s) if s == "Automatic" => None,
+      // (wolframscript names MinDate, whose granularity reader it shares.)
+      g @ (Expr::Identifier(_) | Expr::String(_)) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MinDate::ngran: ",
+          g,
+          " is not a recognized date granularity specification.",
+        ));
+        return unevaluated();
+      }
       _ => return unevaluated(),
     },
   };

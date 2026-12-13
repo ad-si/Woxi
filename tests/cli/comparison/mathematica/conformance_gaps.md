@@ -1386,6 +1386,18 @@ implemented and stay unevaluated.
 WorkingPrecision -> 30]` gives 30-digit numbers in wolframscript; Woxi
 answers with machine numbers (located to about 8 digits).
 
+### `NMinimize` lands exactly on an active inequality bound
+
+```sh
+wolframscript -code 'NMinValue[{x^2, x > 1}, x]'
+# 1.000000013282579
+woxi eval 'NMinValue[{x^2, x > 1}, x]'
+# 1.0000000000000004
+```
+
+wolframscript's interior-point method stops just inside the bound
+(`x -> 1.0000000066412895`); Woxi's minimizer reaches the bound itself.
+
 ### `NMinimize::nnum` probes a different point
 
 ```sh

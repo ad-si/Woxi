@@ -83,6 +83,19 @@ pub fn pseudo_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "PseudoInverse expects exactly 1 argument".into(),
     ));
   }
+  // A list that is no nonempty rectangular matrix is reported.
+  if let Expr::List(rows) = &args[0]
+    && !(!rows.is_empty()
+      && rows.iter().all(|r| matches!(r, Expr::List(c)
+        if !c.is_empty() && matches!(&rows[0], Expr::List(c0) if c0.len() == c.len()))))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PseudoInverse::matrix: Argument ",
+      &args[0],
+      " at position 1 is not a nonempty rectangular matrix.",
+    ));
+    return Ok(unevaluated("PseudoInverse", args));
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("PseudoInverse", args));
   };

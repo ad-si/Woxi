@@ -19245,7 +19245,10 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     }
   }
   let plain = match region {
-    Expr::Identifier(_) => false,
+    // Infinities and Indeterminate are numbers, no regions.
+    Expr::Identifier(s) => {
+      matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate")
+    }
     Expr::Constant(_) | Expr::String(_) => true,
     Expr::Comparison { .. } => true,
     Expr::List(_) => {

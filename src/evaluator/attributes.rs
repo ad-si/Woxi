@@ -1191,6 +1191,15 @@ pub fn dispatch_attributes(
 ) -> Option<Result<Expr, InterpreterError>> {
   match name {
     "SetAttributes" if args.len() == 2 => {
+      // An attribute is a symbol, or a list of them.
+      if !matches!(&args[1], Expr::Identifier(_) | Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SetAttributes::sym: Argument ",
+          &args[1],
+          " at position 2 is expected to be a symbol.",
+        ));
+        return Some(Ok(crate::helpers::unevaluated("SetAttributes", args)));
+      }
       let func_names: Vec<String> = match &args[0] {
         Expr::List(items) => items.iter().filter_map(symbol_name).collect(),
         _ => symbol_name(&args[0]).map_or_default(|n| vec![n]),

@@ -3534,13 +3534,16 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Determine the variables to enumerate over.
   let var_list: Vec<Expr> = if explicit_vars {
-    let Expr::List(items) = &args[1] else {
-      return unevaluated();
+    // A single variable may stand alone.
+    let items = match &args[1] {
+      Expr::List(items) => items.to_vec(),
+      v @ Expr::Identifier(_) => vec![v.clone()],
+      _ => return unevaluated(),
     };
     if !items.iter().all(|item| matches!(item, Expr::Identifier(_))) {
       return unevaluated();
     }
-    items.to_vec()
+    items
   } else {
     boolean_variable_list(expr)
   };

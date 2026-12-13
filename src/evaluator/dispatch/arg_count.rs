@@ -217,6 +217,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Ceiling" => Some((1, 2)),
     "CellularAutomaton" => Some((1, 4)),
     "SelectedNotebook" => Some((0, 0)),
+    "SessionTime" => Some((0, 0)),
     "RepeatedTiming" => Some((1, 2)),
     "CenterArray" => Some((1, 4)),
     "CentralMoment" => Some((1, 2)),
@@ -3812,7 +3813,7 @@ pub fn check_argument_kind(
         && !(name == "MidDate"
           && args.get(2).is_some_and(|x| {
             crate::functions::math_ast::try_eval_to_f64(x)
-              .is_some_and(|v| !(0.0..=1.0).contains(&v))
+              .is_none_or(|v| !(0.0..=1.0).contains(&v))
           })) =>
     {
       let a = &args[0];
@@ -4595,6 +4596,82 @@ pub fn check_argument_kind(
         _ => false,
       };
       (!valid).then(|| a.clone())
+    }
+    // Data is a list (or an association, a sparse array, a dataset).
+    "DistanceMatrix" if !args.is_empty() => match &args[0] {
+      Expr::Identifier(_) => Some(args[0].clone()),
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "SparseArray" | "Dataset" | "Tabular" | "QuantityArray"
+        ) =>
+      {
+        Some(args[0].clone())
+      }
+      _ => None,
+    },
+    // The condition is a Boolean combination of relations.
+    "ImplicitRegion" if args.len() == 2 => {
+      (!super::polynomial_functions::is_valid_constraint(&args[0]))
+        .then(|| args[0].clone())
+    }
+    // A string (or a list of them) is turned into bytes.
+    "StringToByteArray" if !args.is_empty() => {
+      (!matches!(&args[0], Expr::String(_) | Expr::List(_)))
+        .then(|| args[0].clone())
+    }
+    // Vectors, matrices and tensors are lists.
+    "Orthogonalize" if !args.is_empty() => (!is_list(&args[0])
+      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray"))
+    .then(|| args[0].clone()),
+    "AudioIntervals" | "AudioLocalMeasurements" if !args.is_empty() => {
+      crate::functions::audio_ast::data::parse_audio(&args[0])
+        .is_none()
+        .then(|| args[0].clone())
+    }
+    // An arity is a count or a list of counts.
+    "Curry" if args.len() == 2 => (!matches!(
+      &args[1],
+      Expr::Integer(_) | Expr::List(_)
+    ))
+    .then(|| args[1].clone()),
+    // A root number is a single count.
+    "Root" if args.len() == 2 && is_list(&args[1]) => Some(args[1].clone()),
+    // The filter is a pair of coefficient vectors or a transfer function.
+    "RecurrenceFilter" if !args.is_empty() => (!is_list(&args[0])
+      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "TransferFunctionModel"))
+    .then(|| args[0].clone()),
+    // A number or a sparse array is no mesh region.
+    "MeshPrimitives" if !args.is_empty() => (real_number(&args[0])
+      || is_string(&args[0])
+      || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray"))
+    .then(|| args[0].clone()),
+    // A number is no square matrix.
+    "LyapunovSolve" if !args.is_empty() => {
+      (real_number(&args[0]) || is_string(&args[0])).then(|| args[0].clone())
+    }
+    // The bounds come as a list of two.
+    "TriangularDistribution" if !args.is_empty() => {
+      (real_number(&args[0]) || is_string(&args[0])).then(|| args[0].clone())
+    }
+    // A string is no count.
+    "RandomPrime" if !args.is_empty() => {
+      is_string(&args[0]).then(|| args[0].clone())
+    }
+    // Truth values are no Boolean variables.
+    "TautologyQ" | "SatisfiableQ" if args.len() == 2 => {
+      let vars: Vec<&Expr> = match &args[1] {
+        Expr::List(items) => items.iter().collect(),
+        v => vec![v],
+      };
+      vars
+        .into_iter()
+        .find(|v| {
+          matches!(v, Expr::Identifier(s) if s == "True" || s == "False")
+            || real_number(v)
+            || is_string(v)
+        })
+        .cloned()
     }
     // A timing spec is a positive number or Automatic.
     "RepeatedTiming" if args.len() == 2 => {
@@ -5429,6 +5506,105 @@ pub fn check_argument_kind(
          or sampled sound list."
           .to_string(),
       ),
+    ],
+    "DistanceMatrix" if matches!(&bad, Expr::Identifier(_)) => {
+      vec![MessagePiece::Text(
+        "DistanceMatrix::mlmpty: The dataset should contain at least one \
+         informative example (non-missing) for training."
+          .to_string(),
+      )]
+    }
+    "DistanceMatrix" => vec![MessagePiece::Text(
+      "DistanceMatrix::mlbddata: The data is not formatted correctly."
+        .to_string(),
+    )],
+    "ImplicitRegion" => vec![
+      MessagePiece::Text("ImplicitRegion::bcond: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " should be a Boolean combination of equations, inequalities and \
+         Element statements."
+          .to_string(),
+      ),
+    ],
+    "StringToByteArray" => vec![
+      MessagePiece::Text(
+        "StringToByteArray::string: String expected at position 1 in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Orthogonalize" => vec![
+      MessagePiece::Text(
+        "Orthogonalize::ornt: The first argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " is incorrect. It should be a vector, matrix or tensor.".to_string(),
+      ),
+    ],
+    "AudioIntervals" | "AudioLocalMeasurements" => vec![
+      MessagePiece::Text(format!(
+        "{name}::audio: Expecting an audio object instead of "
+      )),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Curry" => vec![
+      MessagePiece::Text(
+        "Curry::cst: Invalid Curry arity structure ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "Root" => vec![
+      MessagePiece::Text("Root::rnum: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid root number.".to_string()),
+    ],
+    "RecurrenceFilter" => vec![
+      MessagePiece::Text(
+        "RecurrenceFilter::coeff: Expecting a pair of nonempty vectors with \
+         the first element of the first vector being nonzero or a discrete \
+         TransferFunctionModel object instead of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "MeshPrimitives" => vec![
+      MessagePiece::Text(
+        "MeshPrimitives::meshreg: Valid MeshRegion or BoundaryMeshRegion \
+         object expected at position 1 of "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ],
+    "LyapunovSolve" => vec![
+      MessagePiece::Text("LyapunovSolve::matsq: Argument ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty square matrix.".to_string(),
+      ),
+    ],
+    "TriangularDistribution" => vec![
+      MessagePiece::Text(
+        "TriangularDistribution::arg1: The first argument ".to_string(),
+      ),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is expected to be a list of length 2.".to_string()),
+    ],
+    "RandomPrime" => vec![
+      MessagePiece::Text("RandomPrime::intp: ".to_string()),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a positive integer.".to_string()),
+    ],
+    "TautologyQ" | "SatisfiableQ" => vec![
+      MessagePiece::Text(format!("{name}::bvar: ")),
+      MessagePiece::Expr(&bad),
+      MessagePiece::Text(" is not a valid Boolean variable.".to_string()),
     ],
     "RepeatedTiming" => vec![
       MessagePiece::Text(

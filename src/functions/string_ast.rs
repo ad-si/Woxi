@@ -287,6 +287,18 @@ pub fn guard_string_subject(
 ) -> Option<Result<Expr, InterpreterError>> {
   let kind = string_subject_kind(name, args.len())?;
   let first = args.first()?;
+  // StringPart reports a specification that is no position at all
+  // (`1 + I`) before it looks at the subject.
+  if name == "StringPart"
+    && args.len() == 2
+    && !matches!(
+      &args[1],
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+    && !matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Span")
+  {
+    return None;
+  }
   let (ok, message) = match kind {
     StringSubject::Threaded => (
       is_string_subject(first),
@@ -839,25 +851,36 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
   if !non_string.is_empty() {
     // Format as infix: leaves joined by `<>`, dropping the enclosing quotes of
-    // each string leaf — so StringJoin["U", 2] renders as `U<>2`.
-    let infix = leaves
-      .iter()
-      .map(|a| match a {
-        Expr::String(s) => s.clone(),
-        _ => expr_to_string(a),
-      })
-      .collect::<Vec<_>>()
-      .join("<>");
+    // each string leaf — so StringJoin["U", 2] renders as `U<>2` — and
+    // bracketing a leaf that binds no tighter than `<>` (`a<>(-1)`).
+    use crate::syntax::MessagePiece;
+    let mut infix: Vec<MessagePiece> = Vec::new();
+    for (i, leaf) in leaves.iter().enumerate() {
+      if i > 0 {
+        infix.push(MessagePiece::Text("<>".to_string()));
+      }
+      match leaf {
+        Expr::String(s) => infix.push(MessagePiece::Text(s.clone())),
+        _ if crate::syntax::bracketed_display_operand(leaf, 600) => {
+          infix.push(MessagePiece::Text("(".to_string()));
+          infix.push(MessagePiece::Expr(leaf));
+          infix.push(MessagePiece::Text(")".to_string()));
+        }
+        _ => infix.push(MessagePiece::Expr(leaf)),
+      }
+    }
     // A single leaf has no infix form.
-    let infix = if leaves.len() == 1 {
-      format!("StringJoin[{infix}]")
-    } else {
-      infix
-    };
+    if leaves.len() == 1 {
+      infix.insert(0, MessagePiece::Text("StringJoin[".to_string()));
+      infix.push(MessagePiece::Text("]".to_string()));
+    }
     for pos in non_string {
-      crate::emit_message(&format!(
-        "StringJoin::string: String expected at position {pos} in {infix}."
-      ));
+      let mut pieces = vec![MessagePiece::Text(format!(
+        "StringJoin::string: String expected at position {pos} in "
+      ))];
+      pieces.extend(infix.iter().cloned());
+      pieces.push(MessagePiece::Text(".".to_string()));
+      crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
     }
     return Ok(call("StringJoin", leaves));
   }

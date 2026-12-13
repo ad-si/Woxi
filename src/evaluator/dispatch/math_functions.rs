@@ -5510,6 +5510,89 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           .into(),
         )));
       }
+      // A positive exact real (`Pi`) splits exactly: whole degrees and
+      // minutes, and the seconds left symbolic (`60*(-8 + 60*(-3 + Pi))`).
+      // A negative one is the negated split of its magnitude.
+      if crate::functions::predicate_ast::is_numeric_q(&val)
+        && crate::functions::math_ast::try_eval_to_f64(&val)
+          .is_some_and(|v| v < 0.0 && v.is_finite())
+      {
+        let split = evaluate_expr_to_expr(&call1(
+          "DMSList",
+          times(vec![Expr::Integer(-1), val.clone()]),
+        ));
+        return Some(split.and_then(|s| {
+          match &s {
+            Expr::List(items) => Ok(Expr::List(
+              items
+                .iter()
+                .map(|i| {
+                  evaluate_expr_to_expr(&times(vec![
+                    Expr::Integer(-1),
+                    i.clone(),
+                  ]))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .into(),
+            )),
+            _ => Ok(s.clone()),
+          }
+        }));
+      }
+      if crate::functions::predicate_ast::is_numeric_q(&val)
+        && crate::functions::math_ast::try_eval_to_f64(&val)
+          .is_some_and(|v| v > 0.0 && v.is_finite())
+      {
+        let eval = |e: Expr| evaluate_expr_to_expr(&e);
+        let split = (|| -> Result<Expr, InterpreterError> {
+          let d = eval(call1("Floor", val.clone()))?;
+          let minutes = eval(times(vec![
+            Expr::Integer(60),
+            plus(vec![val.clone(), times(vec![Expr::Integer(-1), d.clone()])]),
+          ]))?;
+          let m = eval(call1("Floor", minutes.clone()))?;
+          let seconds = eval(times(vec![
+            Expr::Integer(60),
+            plus(vec![minutes, times(vec![Expr::Integer(-1), m.clone()])]),
+          ]))?;
+          Ok(Expr::List(vec![d, m, seconds].into()))
+        })();
+        return Some(split);
+      }
+      // Anything else is reported by its kind.
+      use crate::syntax::MessagePiece;
+      let kind = match &val {
+        Expr::String(_) => {
+          // (wolframscript first trips over its own accumulation of the
+          // string's parts.)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Accumulate::normal: Nonatomic expression expected at position 1 \
+             in ",
+            &call1("Accumulate", val.clone()),
+            ".",
+          ));
+          Some(("str", "degree-minute-second string"))
+        }
+        Expr::List(_) => Some(("dms", "degree-minute-second list")),
+        v if crate::functions::predicate_ast::is_numeric_q(v) => {
+          let complex = crate::functions::math_ast::try_eval_to_f64(v)
+            .is_none()
+            && crate::functions::math_ast::try_extract_complex_float(v)
+              .is_some_and(|(_, im)| im != 0.0);
+          complex.then_some(("num", "numerical angle"))
+        }
+        _ => Some(("ang", "degree-minute-second angle")),
+      };
+      if let Some((tag, what)) = kind {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("DMSList::{tag}: ")),
+          MessagePiece::Expr(&val),
+          MessagePiece::Text(format!(
+            " cannot be interpreted as a {what} specification."
+          )),
+        ]));
+      }
+      return Some(Ok(unevaluated("DMSList", args)));
     }
     // AlternatingFactorial[n] = n! - (n-1)! + (n-2)! - ... + (-1)^n * 0!
     // Actually: af(0)=0, af(n) = n! - af(n-1) for n >= 1
