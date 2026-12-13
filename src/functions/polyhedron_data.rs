@@ -1156,7 +1156,7 @@ fn faces_complex(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
 fn explicit_primitives(
   info: &PolyhedronInfo,
   head: &str,
-  index_lists: Expr,
+  index_lists: &Expr,
 ) -> Result<Expr, InterpreterError> {
   let vertices = eval_wl(info.vertices_src)?;
   let Expr::List(vertices) = &vertices else {
@@ -1164,7 +1164,7 @@ fn explicit_primitives(
       "PolyhedronData: malformed vertex table".into(),
     ));
   };
-  let Expr::List(lists) = &index_lists else {
+  let Expr::List(lists) = index_lists else {
     return Err(InterpreterError::EvaluationError(
       "PolyhedronData: malformed index table".into(),
     ));
@@ -2012,7 +2012,7 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (Expr::String(p), Expr::String(a)) if p == "Faces" => match a.as_str() {
         "FaceIndices" => face_indices(info),
         "GraphicsComplex" => faces_complex(info),
-        "Polygon" => explicit_primitives(info, "Polygon", face_indices(info)?),
+        "Polygon" => explicit_primitives(info, "Polygon", &face_indices(info)?),
         _ => unevaluated(),
       },
       (Expr::String(p), Expr::String(a)) if p == "Edges" => match a.as_str() {
@@ -2024,7 +2024,7 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             call1("Line", edge_indices(info)?),
           ],
         )),
-        "Line" => explicit_primitives(info, "Line", edge_indices(info)?),
+        "Line" => explicit_primitives(info, "Line", &edge_indices(info)?),
         _ => unevaluated(),
       },
       _ => unevaluated(),
