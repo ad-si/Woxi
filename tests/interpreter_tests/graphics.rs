@@ -40772,7 +40772,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert_eq!(
         interpret(
-          "Union[Round[Norm[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{x, -y}, {x, -2, 2}, {y, -2, 2}][[1]], Arrow[p_] :> p, Infinity], 1/1000]]"
+          "Union[Round[Norm[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{x, -y}, {x, -2, 2}, {y, -2, 2}][[1]], Arrow[p_] :> p, Infinity], 0.001]]"
         )
         .unwrap(),
         "{0.225}"
@@ -40807,7 +40807,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         interpret(&format!(
           "Union[Round[Abs[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{field}, \
            {{x, -3, 3}}, {{y, -2, 2}}, VectorPoints -> 12, \
-           AspectRatio -> {aspect}][[1]], Arrow[p_] :> p, Infinity], 1/1000]]"
+           AspectRatio -> {aspect}][[1]], Arrow[p_] :> p, Infinity], 0.001]]"
         ))
         .unwrap()
       };
