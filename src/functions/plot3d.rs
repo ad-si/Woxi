@@ -21815,14 +21815,19 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `ImageSize -> {400, 400}` draw them 1.55–1.63× as large as the
     // box-sphere framing, which the contents sphere reproduces to within
     // 1 %. Contents filling the box (a cuboid, a long cylinder) reach its
-    // corners, so both spheres nearly agree there. A pinned `PlotRange` (or an
-    // explicit `PlotRangePadding` under an explicit `SphericalRegion`) keeps
-    // the sphere around its box; a compact unboxed scene framed by default
-    // uses the contents sphere whatever its padding. The
-    // contents sphere is widened by 2 %, which fits those snapshots best
-    // (unwidened it draws them 2.3 % too large).
-    let contents_radius = (plot_range.is_none()
-      && (range_padding.is_none() || compact_sphere_framed))
+    // corners, so both spheres nearly agree there. A pinned `PlotRange`
+    // keeps the sphere around its box. An explicit `PlotRangePadding` does
+    // not widen the sphere around an automatic range, whether the sphere
+    // framing is explicit or the default for a compact scene: Wolfram's
+    // snapshots of an unboxed 11 × 11 × 11 heap of unit cubes under
+    // `SphericalRegion -> True`, `PlotRangePadding -> 1` at
+    // `ImageSize -> {400, 300}` draw it about 243 × 267 pt, as the contents
+    // sphere gives (245 × 266), where the sphere around the padded
+    // 13 × 13 × 13 box gave 209 × 226. The contents sphere is widened by
+    // 2 %, which fits those snapshots best (unwidened it draws them 2.3 %
+    // too large).
+    let contents_radius = plot_range
+      .is_none()
       .then(|| {
         CONTENTS_SPHERE_PADDING
           * contents_sphere_radius(&triangle_vertices, &prims, center)

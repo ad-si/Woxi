@@ -19338,9 +19338,9 @@ mod plot3d {
     /// A compact unboxed scene that carries an explicit `PlotRangePadding`
     /// (as every `ParametricPlot3D` result does, and so a `Show` of such
     /// plots under `PlotRange -> All`) is framed by the sphere around its
-    /// contents like any other compact scene: the padding changes nothing.
-    /// An explicit `SphericalRegion -> True` keeps the sphere around the
-    /// padded box, which is much smaller.
+    /// contents like any other compact scene: the padding changes nothing,
+    /// and an explicit `SphericalRegion -> True` frames it alike (see
+    /// `spherical_region_ignores_explicit_padding_of_an_automatic_range`).
     #[test]
     fn a_padded_compact_unboxed_surface_is_framed_by_its_contents_sphere() {
       let surface = "ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], \
@@ -19353,11 +19353,7 @@ mod plot3d {
       };
       let auto = scene("");
       let sphere = scene(", SphericalRegion -> True");
-      assert!(
-        auto.1 > 1.3 * sphere.1,
-        "expected the surface larger than its box-sphere framing, got \
-         {auto:?} vs {sphere:?}"
-      );
+      assert_eq!(auto, sphere);
       // The same polygons without the padding are framed alike.
       let unpadded = drawn_extent(&format!(
         "Graphics3D[First[{surface}], Boxed -> False, ImageSize -> {{300, 300}}]"
@@ -98364,4 +98360,40 @@ mod saved_initialization_session_definitions {
     );
     assert_eq!(interpret("{scale, shift}").unwrap(), "{2, 1}");
   }
+}
+
+/// An explicit `PlotRangePadding` does not widen the sphere that
+/// `SphericalRegion -> True` frames an automatic range by. Regression: an
+/// unboxed 11 × 11 × 11 heap of unit cubes under `PlotRangePadding -> 1`
+/// at `ImageSize -> {400, 300}` was drawn 209 × 226 px (the sphere around
+/// the padded box), where Wolfram's snapshot has it about 243 × 267 pt.
+#[test]
+fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
+  let scene = |opts: &str| {
+    export_svg(&format!(
+      "Graphics3D[Cuboid /@ Tuples[Range[11], 3], Boxed -> False, \
+       ImageSize -> {{400, 300}}, SphericalRegion -> True{opts}]"
+    ))
+  };
+  let plain = polygon_extent(&scene(""));
+  for padding in ["1", "3", "Scaled[0.1]"] {
+    let (width, height) =
+      polygon_extent(&scene(&format!(", PlotRangePadding -> {padding}")));
+    assert!(
+      (width - plain.0).abs() < 1.0,
+      "{padding}: {width} vs {plain:?}"
+    );
+    assert!((height - plain.1).abs() < 1.0, "{padding}: {height}");
+    assert!(width > 235.0 && width < 255.0, "{padding}: {width}");
+    assert!(height > 255.0 && height < 280.0, "{padding}: {height}");
+  }
+  // A pinned `PlotRange` still frames the sphere around its padded box.
+  let pinned = |padding: &str| {
+    polygon_extent(&scene(&format!(
+      ", PlotRange -> {{{{1, 12}}, {{1, 12}}, {{1, 12}}}}, \
+       PlotRangePadding -> {padding}"
+    )))
+  };
+  let (wide, narrow) = (pinned("0"), pinned("3"));
+  assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }
