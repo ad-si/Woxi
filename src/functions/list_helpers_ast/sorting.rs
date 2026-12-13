@@ -403,7 +403,51 @@ where
   }
 }
 
+/// Whether `e` is an atomic object that sorts right after the numbers
+/// (a graph, an explicit sparse array): `{1, Graph[…], "s", a, f[x]}`.
+fn sorts_after_numbers(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } if name == "Graph" => {
+      args.len() >= 2
+        && matches!(&args[0], Expr::List(_))
+        && matches!(&args[1], Expr::List(_))
+    }
+    Expr::FunctionCall { name, args } if name == "SparseArray" => {
+      args.len() == 4
+        && matches!(&args[0], Expr::Identifier(a) if a == "Automatic")
+    }
+    _ => false,
+  }
+}
+
+/// The order of a graph or sparse array against an expression that is
+/// none: after the finite numbers, before everything else (infinities
+/// still come last). `None` when neither or both are such objects, which
+/// keep the general order among themselves.
+fn atomic_object_order(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  let finite_number = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_expr(e)
+      && is_infinity_expr(e).is_none()
+  };
+  match (sorts_after_numbers(a), sorts_after_numbers(b)) {
+    (true, false) => Some(if finite_number(b) {
+      std::cmp::Ordering::Greater
+    } else {
+      std::cmp::Ordering::Less
+    }),
+    (false, true) => Some(if finite_number(a) {
+      std::cmp::Ordering::Less
+    } else {
+      std::cmp::Ordering::Greater
+    }),
+    _ => None,
+  }
+}
+
 pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  if let Some(order) = atomic_object_order(a, b) {
+    return order;
+  }
   #[cfg(test)]
   let general_only = plain_order_tests::GENERAL_ONLY.get();
   #[cfg(not(test))]
@@ -1972,6 +2016,13 @@ pub fn ordered_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Returns 1 if a < b, -1 if a > b, 0 if equal (Wolfram Order convention).
 pub fn compare_exprs(a: &Expr, b: &Expr) -> i64 {
   use crate::functions::math_ast::try_eval_to_f64_with_infinity;
+  if let Some(order) = atomic_object_order(a, b) {
+    return match order {
+      std::cmp::Ordering::Less => 1,
+      std::cmp::Ordering::Greater => -1,
+      std::cmp::Ordering::Equal => 0,
+    };
+  }
   let (ra, rb) = (rule_as_call(a), rule_as_call(b));
   if ra.is_some() || rb.is_some() {
     return compare_exprs(ra.as_ref().unwrap_or(a), rb.as_ref().unwrap_or(b));

@@ -35,6 +35,10 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return result;
   }
+  // So is any other kernel that is no symbol (`f[x]`, `Sin[x]`).
+  if let Some(result) = gcd_with_kernels_as_variables(&polys, args) {
+    return result;
+  }
 
   // Detect variables from the polynomial expressions only
   let mut all_vars = std::collections::HashSet::new();
@@ -811,6 +815,61 @@ fn integer_gcd_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
 
 /// The gcd of `polys` with every radical of a rational number replaced by a
 /// fresh variable and put back afterwards; None when there is no radical.
+/// The gcd with each kernel of the polynomials that is no symbol (`f[x]`,
+/// `Sin[x]`, as `Variables` finds them) replaced by a fresh variable, and
+/// put back in the result. `None` when every kernel is a symbol. `args`
+/// are the original arguments, options included.
+fn gcd_with_kernels_as_variables(
+  polys: &[Expr],
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let kernels = match crate::evaluator::evaluate_function_call_ast(
+    "Variables",
+    &[Expr::List(polys.to_vec().into())],
+  ) {
+    Ok(Expr::List(ref vs)) => vs
+      .iter()
+      .filter(|v| !matches!(v, Expr::Identifier(_)))
+      .cloned()
+      .collect::<Vec<_>>(),
+    _ => return None,
+  };
+  if kernels.is_empty() {
+    return None;
+  }
+  let names: Vec<String> = (0..kernels.len())
+    .map(|i| format!("Woxi`Kernel{i}"))
+    .collect();
+  let replace = |p: &Expr| {
+    let mut e = p.clone();
+    for (k, n) in kernels.iter().zip(&names) {
+      e = super::solve::substitute_expr(&e, k, &Expr::Identifier(n.clone()));
+    }
+    e
+  };
+  // The options (`Modulus -> p`) go along unchanged.
+  let replaced: Vec<Expr> = args
+    .iter()
+    .map(|a| {
+      if extract_modulus_option(a).is_some() {
+        a.clone()
+      } else {
+        replace(a)
+      }
+    })
+    .collect();
+  let gcd = match polynomial_gcd_ast(&replaced) {
+    Ok(g) => g,
+    Err(e) => return Some(Err(e)),
+  };
+  let mut back = gcd;
+  for (k, n) in kernels.iter().zip(&names) {
+    back =
+      super::solve::substitute_expr(&back, &Expr::Identifier(n.clone()), k);
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&back))
+}
+
 fn gcd_with_radicals_as_variables(
   polys: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {

@@ -814,7 +814,9 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // MaxMemoryUsed[expr] measures the evaluation of its held argument.
     | "MaxMemoryUsed"
     // Play samples its held expression over the held range.
-    | "Play" => A::HoldAll | A::Protected,
+    | "Play"
+    // ImplicitRegion checks its count before it evaluates its arguments.
+    | "ImplicitRegion" => A::HoldAll | A::Protected,
 
     // HoldAllComplete
     // Assert is the odd one out: wolframscript reports HoldAllComplete and

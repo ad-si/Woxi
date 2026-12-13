@@ -15971,6 +15971,27 @@ pub fn singular_value_decomposition_ast(
   if args.len() != 1 {
     return Ok(unevaluated("SingularValueDecomposition", args));
   }
+  // A list that is no nonempty rectangular matrix is reported: a ragged
+  // one whole, a vector by its first element (as wolframscript does).
+  if let Expr::List(rows) = &args[0] {
+    let rectangular = !rows.is_empty()
+      && rows.iter().all(|r| matches!(r, Expr::List(c)
+        if !c.is_empty() && matches!(&rows[0], Expr::List(c0) if c0.len() == c.len())));
+    if !rectangular {
+      let shown = match rows.first() {
+        Some(first) if rows.iter().all(|r| !matches!(r, Expr::List(_))) => {
+          first
+        }
+        _ => &args[0],
+      };
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SingularValueDecomposition::matrix: Argument ",
+        shown,
+        " at position 1 is not a nonempty rectangular matrix.",
+      ));
+      return Ok(unevaluated("SingularValueDecomposition", args));
+    }
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return Ok(unevaluated("SingularValueDecomposition", args));
   };

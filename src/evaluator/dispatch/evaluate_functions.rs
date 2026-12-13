@@ -2638,6 +2638,26 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;
   }
+  // A held head that only holds to check its count evaluates its arguments
+  // now, a lone variable of a proper condition becoming a list of one
+  // (`ImplicitRegion[c, x]` is `ImplicitRegion[c, {x}]`).
+  let evaluated_args;
+  let args: &[Expr] = if name == "ImplicitRegion" {
+    let mut evaluated = args
+      .iter()
+      .map(crate::evaluator::evaluate_expr_to_expr)
+      .collect::<Result<Vec<_>, _>>()?;
+    if let [cond, vars] = evaluated.as_mut_slice()
+      && matches!(vars, Expr::Identifier(_))
+      && super::polynomial_functions::is_valid_constraint(cond)
+    {
+      *vars = Expr::List(vec![vars.clone()].into());
+    }
+    evaluated_args = evaluated;
+    &evaluated_args
+  } else {
+    args
+  };
   if let Some(result) =
     super::unknown_options::check_unknown_options(name, args)
   {
@@ -3195,6 +3215,13 @@ fn evaluate_function_call_ast_inner(
         &args[0],
         " is not a valid molecule.",
       ));
+      // A lone argument of MoleculeValue is a count error as well.
+      if name == "MoleculeValue" && args.len() == 1 {
+        crate::emit_message(
+          "MoleculeValue::argtu: MoleculeValue called with 1 argument; 2 or \
+           3 arguments are expected.",
+        );
+      }
       return Ok(unevaluated(name, args));
     }
     "AtomList" => {
@@ -4216,11 +4243,11 @@ fn evaluate_function_call_ast_inner(
   // The current-date symbols are values: as a head they evaluate first,
   // `Now[1]` being `DateObject[…][1]`.
   if matches!(name, "Now" | "Today" | "Tomorrow" | "Yesterday") {
+    // The arguments are evaluated already.
     let head = evaluate_expr_to_expr(&Expr::Identifier(name.to_string()))?;
-    return evaluate_expr_to_expr(&Expr::CurriedCall {
-      func: Box::new(head),
-      args: args.to_vec(),
-    });
+    return crate::evaluator::function_application::apply_curried_call(
+      &head, args,
+    );
   }
 
   // Without a front end there is nothing to update.
@@ -6484,6 +6511,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       // Demonstrations use) names the root in the position slot instead;
       // wolframscript still accepts it when `v` is a vertex of `g`.
       let is_center = matches!(literal_pos, Some(Expr::Identifier(s)) if s == "Center" || s == "Automatic");
+      // A symbol in LayeredGraphPlot's position slot that names no side.
+      if name == "LayeredGraphPlot"
+        && root_pos.is_none()
+        && !is_center
+        && let Some(pos @ Expr::Identifier(_)) = literal_pos
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LayeredGraphPlot::rp2: The second argument ",
+          pos,
+          " of LayeredGraphPlot must be Top, Bottom, Left or Right.",
+        ));
+        return Ok(unevaluated(name, args));
+      }
       let root_vertex = if name != "TreePlot" {
         None
       } else if root_pos.is_some() || is_center {
@@ -7638,25 +7678,75 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       vec![args[0].clone(), Expr::Identifier("Complexes".to_string())],
     ));
   }
-  if name == "Matrices"
-    && matches!(args.len(), 1 | 2)
-    && let Expr::List(dims) = &args[0]
-  {
-    if dims.len() != 2 {
+  // Matrices[dims, dom, sym]: a size n is {n, n}, and the domain may be
+  // left out before a symmetry.
+  if name == "Matrices" && matches!(args.len(), 1..=3) {
+    let dims = match &args[0] {
+      Expr::Integer(n) if *n > 0 => {
+        Expr::List(vec![args[0].clone(), args[0].clone()].into())
+      }
+      Expr::List(dims) if dims.len() != 2 => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Matrices::rankl: The list ",
+          &args[0],
+          " of dimensions for a matrix must have length 2.",
+        ));
+        return Ok(unevaluated(name, args));
+      }
+      Expr::List(_) => args[0].clone(),
+      d if crate::functions::predicate_ast::is_numeric_expr(d) => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Matrices::dimsl: The first argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(d),
+          crate::syntax::MessagePiece::Text(" of ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " should be a list of positive dimensions.".to_string(),
+          ),
+        ]));
+        return Ok(unevaluated(name, args));
+      }
+      _ => return Ok(unevaluated(name, args)),
+    };
+    let is_domain = |e: &Expr| {
+      matches!(e, Expr::Identifier(d) if matches!(d.as_str(),
+        "Complexes" | "Reals" | "Integers" | "Rationals" | "Algebraics"))
+    };
+    let is_symmetry = |e: &Expr| {
+      matches!(e, Expr::List(items) if items.is_empty())
+        || matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Symmetric" | "Antisymmetric" | "ZeroSymmetric"))
+    };
+    let (domain, symmetry) = match &args[1..] {
+      [] => (None, None),
+      [d] if is_domain(d) => (Some(d), None),
+      [sym] => (None, Some(sym)),
+      [d, sym] => (Some(d), Some(sym)),
+      _ => unreachable!(),
+    };
+    if let Some(sym) = symmetry
+      && !is_symmetry(sym)
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
-        "Matrices::rankl: The list ",
-        &args[0],
-        " of dimensions for a matrix must have length 2.",
+        "Matrices::symm: Invalid symmetry specification ",
+        sym,
+        ".",
       ));
       return Ok(unevaluated(name, args));
     }
-    let domain = args
-      .get(1)
-      .cloned()
-      .unwrap_or_else(|| Expr::Identifier("Complexes".to_string()));
     return Ok(call(
       "Matrices",
-      vec![args[0].clone(), domain, Expr::List(vec![].into())],
+      vec![
+        dims,
+        domain
+          .cloned()
+          .unwrap_or_else(|| Expr::Identifier("Complexes".to_string())),
+        symmetry
+          .cloned()
+          .unwrap_or_else(|| Expr::List(vec![].into())),
+      ],
     ));
   }
 
@@ -11210,6 +11300,26 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // Any non-graph argument makes IsomorphicGraphQ False (matching wolframscript).
   if name == "IsomorphicGraphQ" && args.len() == 2 {
     return Ok(bool_expr(false));
+  }
+  // Without graphs to compare: none is a count error, and a lone call that
+  // is no graph is reported (a symbol may stand for one).
+  if name == "IsomorphicGraphQ" && args.is_empty() {
+    crate::emit_message(
+      "IsomorphicGraphQ::argm: IsomorphicGraphQ called with 0 arguments; 2 \
+       or more arguments are expected.",
+    );
+    return Ok(unevaluated(name, args));
+  }
+  if name == "IsomorphicGraphQ"
+    && let [Expr::FunctionCall { name: head, .. }] = args
+    && head != "Graph"
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IsomorphicGraphQ::graph: A graph object is expected at position 1 in ",
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Ok(unevaluated(name, args));
   }
 
   // FindSpanningTree[Graph[verts, edges]] — minimum spanning tree (Kruskal's)
@@ -19042,6 +19152,7 @@ const GRAPH_BEFORE_COUNT: &[&str] = &[
 /// The graph functions that report anything but a graph (or a list of
 /// edges) as their first argument with `::graph`.
 const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "FindSpanningTree",
   "AdjacencyList",
   "AdjacencyMatrix",
   "BetweennessCentrality",
@@ -19201,7 +19312,6 @@ fn is_graph_argument(e: &Expr) -> bool {
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {
       Expr::Rule { .. } => true,
-      Expr::List(pair) => pair.len() == 2,
       Expr::FunctionCall { name, args } => {
         matches!(
           name.as_str(),
@@ -19258,7 +19368,7 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     Expr::FunctionCall { name, .. } => {
       matches!(
         name.as_str(),
-        "Plus" | "Times" | "Power" | "Missing" | "Text"
+        "Plus" | "Times" | "Power" | "Missing" | "Text" | "Deploy"
       ) || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,

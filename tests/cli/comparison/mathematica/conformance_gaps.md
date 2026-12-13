@@ -2959,6 +2959,21 @@ into `(x - c)^a`, but `Simplify` has no step that factors a symbolic
 power out of a sum. Because of this, `D[Log[PDF[WeibullDistribution[a, b,
 c], x]], b]` does not simplify to `a*(-1 + ((x - c)/b)^a)/b` either.
 
+### A multi-index `Derivative[n, x]` with a non-integer index becomes `Derivative[n][x]`
+
+```sh
+wolframscript -code 'Head[Derivative[1, x]]'
+# Derivative
+woxi eval 'Head[Derivative[1, x]]'
+# Derivative[1]
+```
+
+Woxi represents the applied operator `Derivative[n][f]` internally as the
+flat call `Derivative[n, f]`, which every derivative rule is written for.
+A literal two-index `Derivative[1, x]` therefore cannot be told apart from
+`Derivative[1][x]` and prints as the latter. Separating them means giving
+the applied operator its own internal form.
+
 ### `D` of `Min`/`Max` stays in `Derivative[…][Max]` form instead of a `Piecewise`
 
 wolframscript differentiates `Min`/`Max` of a real variable into a
@@ -14181,4 +14196,76 @@ Abs[Sin[1, 2]]
 Simplify[Sin[1, 2]]
   Wolfram: Sin::argx (once),  Sin[1, 2]
   Woxi:    Sin::argx (repeated), Sin[1, 2]
+```
+
+## The direction of a symbolic `DirectedInfinity` is not normalized
+
+Found by fuzzing (2026-12-13). Wolfram drops positive numeric factors from
+a symbolic direction and turns a negated or raised variable into its sign;
+Woxi keeps the direction as given. (The display `Infinity x`, `I Infinity`
+in messages and `ToString` matches.)
+
+```text
+InputForm[DirectedInfinity[2 x]]
+  Wolfram: InputForm[DirectedInfinity[x]]
+  Woxi:    InputForm[DirectedInfinity[2*x]]
+InputForm[DirectedInfinity[-x]]
+  Wolfram: InputForm[DirectedInfinity[-Sign[x]]]
+  Woxi:    InputForm[DirectedInfinity[-x]]
+InputForm[DirectedInfinity[x]^2]
+  Wolfram: InputForm[DirectedInfinity[Sign[x]^2]]
+  Woxi:    InputForm[DirectedInfinity[x^2]]
+```
+
+## A product over a fraction in an exponent is written with `*`
+
+Found by fuzzing (2026-12-13). An exponent that holds a fraction is written
+linearly; Wolfram still separates the factors of its numerator with spaces.
+
+```text
+ToString[a^(b c/d)]
+  Wolfram:  (b c)/d
+           a
+  Woxi:     (b*c)/d
+           a
+```
+
+## `Hold[<||>]` shows the empty association as `<||>`
+
+Found by fuzzing (2026-12-13). The parser makes `<||>` an association atom,
+so a held one prints as such; Wolfram holds the unevaluated
+`Association[]` call.
+
+```text
+Hold[<||>]
+  Wolfram: Hold[Association[]]
+  Woxi:    Hold[<||>]
+```
+
+## Powers with a symbolic exponent are not split into a common generator
+
+Found by fuzzing (2026-12-13). Wolfram reads `E^(2 x)` as `(E^x)^2` and
+`x^(2 n)` as `(x^n)^2` when it factors or takes a gcd; Woxi treats each
+power as a generator of its own.
+
+```text
+PolynomialGCD[x^(2 n) - 1, x^n - 1]
+  Wolfram: -1 + x^n
+  Woxi:    1
+Factor[E^(2 x) - 1]
+  Wolfram: (-1 + E^x)*(1 + E^x)
+  Woxi:    -1 + E^(2*x)
+```
+
+## An unorderable numeric quantity in a comparison chain
+
+Found by fuzzing (2026-12-13). Wolfram decides the other segments of the
+chain first and reports the undecidable one each time it re-evaluates the
+remainder; Woxi reports it once and keeps the whole chain.
+
+```text
+Sin[1, 2] < 2 < 3
+  Wolfram: Sin::argx, Less::nord2 (three times), General::stop,
+           Sin[1, 2] < 2
+  Woxi:    Sin::argx, Less::nord2 (once), Sin[1, 2] < 2 < 3
 ```

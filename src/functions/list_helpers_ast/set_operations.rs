@@ -63,8 +63,20 @@ pub fn tally_with_test_ast(
   list: &Expr,
   test: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // On an association, tally the values.
+  if let Expr::Association(pairs) = list {
+    let values: Vec<Expr> = pairs.iter().map(|(_, v)| v.clone()).collect();
+    return tally_with_test_ast(&Expr::List(values.into()), test);
+  }
   let Expr::List(items) = list else {
-    return Ok(call("Tally", vec![list.clone(), test.clone()]));
+    let call = call("Tally", vec![list.clone(), test.clone()]);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Tally::listrp: List, SparseArray object or structured array expected \
+       at position 1 in ",
+      &call,
+      ".",
+    ));
+    return Ok(call);
   };
 
   // Representatives keep insertion order; parallel counts vector.
@@ -848,8 +860,13 @@ pub fn delete_duplicates_by_ast(
   list: &Expr,
   func: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let Expr::List(items) = list else {
-    return Ok(call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]));
+  // Any normal expression keeps its head (`f[1, 1]` becomes `f[1]`).
+  let (head, items) = match list {
+    Expr::List(items) => (None, items.as_slice()),
+    Expr::FunctionCall { name, args } => (Some(name), args.as_slice()),
+    _ => {
+      return Ok(call("DeleteDuplicatesBy", vec![list.clone(), func.clone()]));
+    }
   };
 
   use std::collections::HashSet;
@@ -864,7 +881,10 @@ pub fn delete_duplicates_by_ast(
     }
   }
 
-  Ok(Expr::List(result.into()))
+  match head {
+    None => Ok(Expr::List(result.into())),
+    Some(h) => crate::evaluator::evaluate_function_call_ast(h, &result),
+  }
 }
 
 /// `DeleteAdjacentDuplicates[list]` keeps the first element of each run of

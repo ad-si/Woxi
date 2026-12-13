@@ -2191,10 +2191,22 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
         // Emit Join::heads error if the mismatched argument has an
         // explicit head (List or FunctionCall). Bare symbols/atoms don't
         // trigger the error in wolframscript.
-        let other_head: Option<&str> = match list {
-          Expr::List(_) => Some("List"),
-          Expr::FunctionCall { name, .. } => Some(name.as_str()),
-          _ => None,
+        // (Any normal expression has one: `Sqrt[2]` is a Power.)
+        let other_head: Option<String> = match list {
+          Expr::List(_) => Some("List".to_string()),
+          Expr::FunctionCall { name, .. }
+            if name != "Rational" && name != "Complex" =>
+          {
+            Some(name.clone())
+          }
+          e if matches!(
+            crate::functions::predicate_ast::atom_q_ast(std::slice::from_ref(e)),
+            Ok(Expr::Identifier(ref t)) if t == "True"
+          ) =>
+          {
+            None
+          }
+          e => Some(crate::evaluator::pattern_matching::get_expr_head(e)),
         };
         if let Some(other) = other_head {
           crate::emit_message(&format!(

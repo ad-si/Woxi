@@ -18884,8 +18884,9 @@ pub(crate) fn unorderable_display(
   // A numeric quantity with a non-zero imaginary part (I Sqrt[2]).
   if try_eval_to_f64(e).is_none()
     && crate::functions::predicate_ast::is_numeric_q(e)
-    && let Ok(n) =
+    && let Ok(n) = crate::quietly(|| {
       crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+    })
     && crate::functions::predicate_ast::is_complex_number(&n)
   {
     return Some(MessagePiece::Expr(e));

@@ -9185,6 +9185,17 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A flat list `{v1, v2, ...}` is one dataset; a list of lists
   // `{{...}, {...}}` is several datasets drawn overlaid.
   let Ok(datasets) = parse_datasets(&args[0]) else {
+    // A bin specification that is refused outright is reported instead.
+    if let Some(spec) =
+      args[1..].iter().find(|a| !matches!(a, Expr::Rule { .. }))
+      && !matches!(spec, Expr::List(items)
+        if matches!(items.first(), Some(Expr::String(s)) if s == "Log"))
+      && crate::functions::list_helpers_ast::classify_bin_spec(spec)
+        == crate::functions::list_helpers_ast::BinCheck::Rejected
+    {
+      crate::functions::list_helpers_ast::check_bin_spec("Histogram", spec);
+      return Ok(unevaluated("Histogram", args));
+    }
     return Ok(invalid_dataset("Histogram", args));
   };
   // Without values there are no bars, but an explicit `PlotRange` still

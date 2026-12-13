@@ -562,7 +562,8 @@ pub fn dispatch_complex_and_special(
     // display is a front-end affair. Without one, wolframscript says so; a
     // notebook front end shows the monitor while `expr` runs and then
     // nothing. Rubi shows its loading progress with it.
-    "Monitor" if args.len() == 2 => {
+    // (Any count: the monitor and surplus arguments are never looked at.)
+    "Monitor" if !args.is_empty() => {
       if !crate::is_visual_mode() {
         crate::emit_message(
           "FrontEndObject::notavail: A front end is not available; certain \
@@ -576,7 +577,12 @@ pub fn dispatch_complex_and_special(
     // as None; without one, wolframscript's notavail and $Failed.
     // CurrentValue[…] reads a front end setting; without a front end
     // there is none to read.
-    "CurrentValue" if !crate::is_visual_mode() => {
+    // `Cells[]` lists the cells of the evaluation notebook: none without a
+    // front end (`Cells[nb]` stays, there is no notebook object).
+    "CurrentValue" | "Cells"
+      if !crate::is_visual_mode()
+        && (name == "CurrentValue" || args.is_empty()) =>
+    {
       crate::emit_message(
         "FrontEndObject::notavail: A front end is not available; certain \
          operations require a front end.",
@@ -838,6 +844,19 @@ pub fn dispatch_complex_and_special(
     // FullDefinition[symbol] - show definition of a symbol and all its dependencies
     // Held like wolframscript keeps it; the text comes from the formatter.
     "FullDefinition" if args.len() == 1 => {
+      match &args[0] {
+        Expr::Identifier(_) => {}
+        // A string names the symbol.
+        Expr::String(sym) => {
+          return Some(Ok(unevaluated(
+            "FullDefinition",
+            &[Expr::Identifier(sym.clone())],
+          )));
+        }
+        // Anything else has no definitions to show: it is reported when
+        // it is formatted.
+        _ => {}
+      }
       return Some(Ok(unevaluated("FullDefinition", args)));
     }
 
@@ -11918,10 +11937,37 @@ fn disjoint_shapes_intersect(a: &DisjointShape, b: &DisjointShape) -> bool {
   }
 }
 
+/// Whether `e` is surely no region: a number, a string, an infinity or a
+/// held expression. (A symbol may stand for one, and an unknown call may
+/// become one.)
+fn surely_no_region(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(_, _)
+      | Expr::String(_)
+  ) || matches!(e, Expr::Identifier(s)
+    if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
+        | "HoldCompleteForm" | "Rational" | "Complex" | "DirectedInfinity"))
+}
+
 /// RegionDisjoint[reg1, reg2, …] — True when the regions are pairwise
 /// disjoint. Zero regions are vacuously disjoint; a single supported
-/// region is too. Unsupported arguments leave the call unevaluated.
+/// region is too. Unsupported arguments leave the call unevaluated, and
+/// one that is surely no region is reported.
 fn compute_region_disjoint(args: &[Expr]) -> Expr {
+  if let Some(bad) = args.iter().find(|a| surely_no_region(a)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "RegionDisjoint::reg: ",
+      bad,
+      " is not a correctly specified region.",
+    ));
+    return unevaluated("RegionDisjoint", args);
+  }
   let shapes: Option<Vec<DisjointShape>> = args
     .iter()
     .map(|a| disjoint_shape(strip_region_wrapper(a)))
@@ -20784,18 +20830,7 @@ fn compute_region_set_op(
   }
   // An operand that is neither a region nor a symbol is reported.
   // (Only atoms and held expressions are surely no region.)
-  if let Some(bad) = args.iter().find(|a| {
-    matches!(
-      a,
-      Expr::Integer(_)
-        | Expr::BigInteger(_)
-        | Expr::Real(_)
-        | Expr::BigFloat(_, _)
-        | Expr::String(_)
-    ) || matches!(a, Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
-        | "HoldCompleteForm" | "Rational" | "Complex"))
-  }) {
+  if let Some(bad) = args.iter().find(|a| surely_no_region(a)) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::reg: "),
       bad,

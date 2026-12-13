@@ -5860,6 +5860,22 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // FromDMS[{d, m, s}] — convert degrees/minutes/seconds to decimal degrees
     "FromDMS" if args.len() == 1 => {
       match &args[0] {
+        // Only {d}, {d, m} or {d, m, s} of numeric quantities is read.
+        Expr::List(parts)
+          if parts.is_empty()
+            || parts.len() > 3
+            || !parts
+              .iter()
+              .all(crate::functions::predicate_ast::is_numeric_q) =>
+        {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FromDMS::dms: ",
+            &args[0],
+            " cannot be interpreted as a degree-minute-second list \
+             specification.",
+          ));
+          return Some(Ok(unevaluated("FromDMS", args)));
+        }
         Expr::List(parts) => {
           // {d}, {d, m}, or {d, m, s}
           let d = parts.first().cloned().unwrap_or(Expr::Integer(0));
@@ -5884,8 +5900,24 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           {
             return Some(Ok(degrees));
           }
+          crate::emit_message(&format!(
+            "FromDMS::str: {s} cannot be interpreted as a degree-minute-second \
+             string specification."
+          ));
+          return Some(Ok(unevaluated("FromDMS", args)));
         }
-        _ => {}
+        // A pattern may still become an angle.
+        other
+          if crate::evaluator::pattern_matching::contains_pattern(other) => {}
+        other => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FromDMS::ang: ",
+            other,
+            " cannot be interpreted as a degree-minute-second angle \
+             specification.",
+          ));
+          return Some(Ok(unevaluated("FromDMS", args)));
+        }
       }
     }
     // NArgMin[f, x] — numerical arg min

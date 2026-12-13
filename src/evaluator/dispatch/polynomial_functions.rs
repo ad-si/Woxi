@@ -926,6 +926,15 @@ pub fn dispatch_polynomial_functions(
       }
       return Some(crate::functions::groebner_ast::groebner_basis_ast(args));
     }
+    // A lone polynomial is its own gcd, normalized like `PolynomialGCD[p, p]`.
+    "PolynomialGCD" | "PolynomialLCM"
+      if args.len() == 1 && !matches!(&args[0], Expr::Rule { .. }) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[args[0].clone(), args[0].clone()],
+      ));
+    }
     "PolynomialGCD" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::polynomial_gcd_ast(args));
     }

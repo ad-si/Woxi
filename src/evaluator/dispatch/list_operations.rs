@@ -199,6 +199,20 @@ fn invalid_seq_spec(
 /// Wolfram requires to be a non-negative integer. Returns `Ok(n)` when valid,
 /// or `Err(unevaluated)` after emitting `<name>::arg3` for anything else
 /// (`All`, negative integers, non-integers, …).
+/// `<name>::arg1` and the unevaluated call when the first argument of
+/// MinimalBy/MaximalBy is no list or association (checked before the
+/// count).
+fn extremal_by_subject(name: &str, args: &[Expr]) -> Option<Expr> {
+  if matches!(&args[0], Expr::List(_) | Expr::Association(_)) {
+    return None;
+  }
+  crate::emit_message(&format!(
+    "{name}::arg1: The first argument is expected to be a list or \
+     association."
+  ));
+  Some(unevaluated(name, args))
+}
+
 fn extremal_by_count(name: &str, args: &[Expr]) -> Result<i128, Expr> {
   let arg3 = &args[2];
   let valid = match arg3 {
@@ -6386,6 +6400,9 @@ pub fn dispatch_list_operations(
       return Some(Ok(Expr::List(picked.into())));
     }
     "MinimalBy" if args.len() == 2 || args.len() == 3 => {
+      if let Some(unevaluated) = extremal_by_subject("MinimalBy", args) {
+        return Some(Ok(unevaluated));
+      }
       let n = if args.len() == 3 {
         match extremal_by_count("MinimalBy", args) {
           Ok(n) => Some(n),
@@ -6397,6 +6414,9 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::minimal_by_ast(&args[0], &args[1], n));
     }
     "MaximalBy" if args.len() == 2 || args.len() == 3 => {
+      if let Some(unevaluated) = extremal_by_subject("MaximalBy", args) {
+        return Some(Ok(unevaluated));
+      }
       let n = if args.len() == 3 {
         match extremal_by_count("MaximalBy", args) {
           Ok(n) => Some(n),
@@ -6867,14 +6887,8 @@ pub fn dispatch_list_operations(
     "Gather" if args.len() == 2 => {
       return Some(list_helpers_ast::gather_with_test_ast(&args[0], &args[1]));
     }
-    "GatherBy" if args.len() >= 2 => {
-      // GatherBy[list, f1, f2, ...] is equivalent to GatherBy[list, {f1, f2, ...}]
-      let func = if args.len() == 2 {
-        args[1].clone()
-      } else {
-        Expr::List(args[1..].to_vec().into())
-      };
-      return Some(list_helpers_ast::gather_by_ast(&func, &args[0]));
+    "GatherBy" if args.len() == 2 => {
+      return Some(list_helpers_ast::gather_by_ast(&args[1], &args[0]));
     }
     "Split" if args.len() == 1 || args.len() == 2 => {
       if args.len() == 1 {

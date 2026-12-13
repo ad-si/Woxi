@@ -1356,9 +1356,11 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // Expand the polynomial
+  // Expand the polynomial. Its parts were evaluated with the argument, so
+  // evaluating them again must not repeat their messages.
   let expanded = super::expand::expand_and_combine(&args[0]);
-  let expanded = crate::evaluator::evaluate_expr_to_expr(&expanded)?;
+  let expanded =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&expanded))?;
 
   // Collect additive terms
   let terms = collect_additive_terms(&expanded);
@@ -1366,7 +1368,8 @@ pub fn monomial_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // For each term, compute the exponent vector
   let mut term_info: Vec<(Vec<i128>, Expr)> = Vec::new();
   for term in &terms {
-    let evaled = crate::evaluator::evaluate_expr_to_expr(term)?;
+    let evaled =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(term))?;
     let mut exponents = Vec::new();
     for var in &vars {
       exponents.push(term_power_of_var(&evaled, var));

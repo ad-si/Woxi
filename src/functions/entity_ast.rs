@@ -381,7 +381,8 @@ pub fn entity_unregister_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
       Ok(null_expr())
     }
-    _ => Ok(unevaluated("EntityUnregister", args)),
+    // Anything else names no store: there is nothing to remove.
+    _ => Ok(null_expr()),
   }
 }
 
