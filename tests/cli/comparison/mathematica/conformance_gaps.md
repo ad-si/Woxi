@@ -7276,6 +7276,11 @@ first). The 4–8 % shortfall of the first two is not decoded. Whether an
 explicit `SphericalRegion -> True` with an automatic range should use the
 contents sphere too is open: the morphing-surface snapshots above fit the
 box sphere, but it is not recorded whether their `PlotRange` was pinned.
+An explicit `PlotRangePadding` at least does not widen that sphere: an
+unboxed 11 × 11 × 11 heap of unit cubes under `SphericalRegion -> True`,
+`PlotRangePadding -> 1` at `ImageSize -> {400, 300}` is drawn about
+243 × 267 pt in Wolfram's snapshot, as the contents sphere gives (Woxi now
+245 × 266; the sphere around the padded box gave 209 × 226).
 
 ### A `ParametricPlot3D` surface is not clipped to a smaller `PlotRange`
 
