@@ -38131,11 +38131,13 @@ fn show_evaluated(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut legends: Vec<Expr> = Vec::new();
   let mut unwrap = |arg: &Expr| -> Expr {
     let value = match arg {
+      // (Evaluated already: its messages are not repeated.)
       Expr::Identifier(_) | Expr::FunctionCall { .. }
         if !matches!(arg, Expr::FunctionCall { name, .. }
           if name == "Graphics" || name == "Graphics3D") =>
       {
-        evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone())
+        crate::quietly(|| evaluate_expr_to_expr(arg))
+          .unwrap_or_else(|_| arg.clone())
       }
       _ => arg.clone(),
     };
@@ -45162,7 +45164,30 @@ fn grid_svg_styled_internal_reporting(
   // of the default picture width outside a pane of known width.
   let scaled_gap =
     |f: f64| f.max(0.0) * scaled_basis.unwrap_or(DEFAULT_WIDTH as f64);
+  // A `Grid` of nothing but pictures, with no `Spacings` of its own, sets
+  // them as far apart as the picture compositor does: the front end spaces
+  // a grid's cells alike whether or not an `Alignment`, `ItemSize` or
+  // `Dividers` option is what routed it through this table engine, so such
+  // an option must not move the pictures apart.
+  let picture_gap: Option<f64> = (!is_table_form
+    && !parens
+    && spacings_h.is_none()
+    && spacings_v.is_none()
+    && spacing_points_h.is_none()
+    && spacing_points_v.is_none()
+    && spacing_scaled_h.is_none()
+    && spacing_scaled_v.is_none()
+    && col_spacings.is_empty()
+    && !has_col_heading_row
+    && !has_row_heading_col
+    && rows.iter().flatten().any(|c| !is_span_marker(c))
+    && rows
+      .iter()
+      .flatten()
+      .all(|c| is_span_marker(c) || is_picture_grid_item(c)))
+  .then(|| picture_layout_gap_px(frame_outer || frame_all));
   let pad_x: f64 = match (table_pad_x, spacings_h) {
+    _ if let Some(gap) = picture_gap => gap,
     (Some(px), _) => px, // TableSpacing → pixels directly
     (None, Some(h)) => h * char_width, // Spacings h in ems → pixel padding
     (None, None) => match (spacing_points_h, spacing_scaled_h) {
@@ -45172,6 +45197,8 @@ fn grid_svg_styled_internal_reporting(
     },
   };
   let row_gap: f64 = match (table_row_gap, spacings_v) {
+    // Every cell already carries `pad_y` of the gap.
+    _ if let Some(gap) = picture_gap => (gap - pad_y).max(0.0),
     (Some(g), _) => g, // TableSpacing → pixels directly
     (None, Some(v)) => v * font_size, // Spacings v in ems → pixel gap
     // Spacings -> Offset[d]: as given; by default no extra row gap.
@@ -45205,7 +45232,14 @@ fn grid_svg_styled_internal_reporting(
     };
     let inner_gap = |position: usize| spacing_at(position).unwrap_or(pad_x);
     // A TableForm has no margin outside its first and last column.
-    let edge_default = if is_table_form { 0.0 } else { pad_x / 2.0 };
+    // An unframed grid of pictures keeps no margin around its cells.
+    let edge_default = if is_table_form
+      || (picture_gap.is_some() && !(frame_outer || frame_all))
+    {
+      0.0
+    } else {
+      pad_x / 2.0
+    };
     let edge_gap =
       |position: usize| spacing_at(position).unwrap_or(edge_default);
     let mut left = Vec::with_capacity(num_cols);
@@ -45689,7 +45723,14 @@ fn grid_svg_styled_internal_reporting(
     0.0
   };
   // A TableForm has no margin above its first and below its last row.
-  let edge_pad: f64 = if num_rows > 1 && !is_table_form {
+  // A framed grid of pictures pads its single row as well as several.
+  let edge_pad: f64 = if picture_gap.is_some() {
+    if frame_outer || frame_all {
+      row_gap
+    } else {
+      0.0
+    }
+  } else if num_rows > 1 && !is_table_form {
     row_gap
   } else {
     0.0
@@ -46071,10 +46112,16 @@ fn grid_svg_styled_internal_reporting(
             let span_end = (j + span_width(row, j)).min(num_cols) - 1;
             x_offset + col_w - col_pad_right[span_end] - nat_w
           }
-          // Centered on a whole pixel: at a half-pixel offset the
-          // crisp-edged half-point frame lines of a plot fall between
-          // pixel centers and are not drawn at all.
-          _ => (x_offset + (col_w - nat_w) / 2.0).round(),
+          // Centered on the cell's own area (the column run minus the gaps
+          // on its two outer sides), like a text cell, and on a whole
+          // pixel: at a half-pixel offset the crisp-edged half-point frame
+          // lines of a plot fall between pixel centers and are not drawn
+          // at all.
+          _ => {
+            let span_end = (j + span_width(row, j)).min(num_cols) - 1;
+            let (l, r) = (col_pad_left[j], col_pad_right[span_end]);
+            (x_offset + l + (col_w - l - r - nat_w) / 2.0).round()
+          }
         };
         let vis_h = cell_bottom - cell_top;
         // A picture no taller than the first line of a wrapped `Row` in
@@ -47816,6 +47863,36 @@ pub fn combine_graphics_svgs_with_options(
 /// The em of a `Grid`'s text, in points: what its `Spacings` count.
 const GRID_EM_POINTS: f64 = 14.0;
 
+/// How far apart the front end sets the cells of a `Grid` or `Column`, in
+/// pixels, when no `Spacings` say otherwise — about 5.5 points, kept to
+/// whole pixels so the cells stay on the pixel grid.
+pub const GRID_ITEM_GAP: f64 = 6.0;
+
+/// A framed `Grid` sets its cells this many times [`GRID_ITEM_GAP`] apart,
+/// with half that gap between the outer cells and the frame.
+const FRAMED_GRID_GAP_FACTOR: f64 = 1.5;
+
+/// The gap, in pixels, between the pictures of a `Grid` without
+/// `Spacings`: [`GRID_ITEM_GAP`], widened when the grid is framed.
+fn picture_layout_gap_px(framed: bool) -> f64 {
+  if framed {
+    FRAMED_GRID_GAP_FACTOR * GRID_ITEM_GAP
+  } else {
+    GRID_ITEM_GAP
+  }
+}
+
+/// Whether a `Grid` item (possibly wrapped in `Item[…]`) is a picture, the
+/// kind of cell the picture compositor lays out.
+fn is_picture_grid_item(cell: &Expr) -> bool {
+  match cell {
+    Expr::FunctionCall { name, args } if name == "Item" && !args.is_empty() => {
+      is_picture_grid_item(&args[0])
+    }
+    _ => crate::evaluator::dispatch::io_functions::lays_out_a_graphic(cell),
+  }
+}
+
 /// Like [`combine_graphics_svgs_with_options`], for a `Grid`, `Column` or
 /// `Row` (not `GraphicsGrid`): without `Spacings` the cells are `gap`
 /// points apart whatever their size, as the front end spaces a table,
@@ -47853,8 +47930,8 @@ pub fn combine_layout_svgs(
       // (4.5 pixels) on each side, so the frame lines run between the
       // cells instead of touching them: a 250 × 300 plot sits in a
       // 259 × 309 framed cell.
-      opts.h_spacing = SpacingSpec::Points(1.5 * gap);
-      opts.v_spacing = SpacingSpec::Points(1.5 * gap);
+      opts.h_spacing = SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap);
+      opts.v_spacing = SpacingSpec::Points(FRAMED_GRID_GAP_FACTOR * gap);
       opts.outer_margin = true;
       opts.image_size_fit = ImageSizeFit::Exact;
       opts.spacings_explicit = true;
@@ -53738,7 +53815,7 @@ fn inline_box_svg_where(
   default_size: f64,
   needs_layout: fn(&Expr) -> bool,
 ) -> Option<String> {
-  let (content, size, color, family) = match expr {
+  let (content, size, color, family, bold, italic) = match expr {
     Expr::FunctionCall { name, .. } if is_style_wrapper(name) => {
       let style = extract_cell_style(expr);
       (
@@ -53746,9 +53823,11 @@ fn inline_box_svg_where(
         style.font_size.unwrap_or(default_size),
         style.color,
         style.font_family,
+        style.font_weight == "bold",
+        style.font_style == "italic",
       )
     }
-    other => (other, default_size, None, None),
+    other => (other, default_size, None, None, false, false),
   };
   // The boxes are spelled either as inline `\!\(\*…\)` notation in a
   // string or as a box tree shown through `DisplayForm`/`RawBoxes`
@@ -53781,12 +53860,29 @@ fn inline_box_svg_where(
       layout_box(&boxes, size)
     }
   };
-  let layout = match family.as_deref() {
-    Some(family) => with_box_font_family(Some(family), lay),
-    None => lay(),
+  // `Style[…, Bold]` sets the numerator, denominator and scripts in bold
+  // (advancing by the wider bold glyphs), as a bold `StyleBox` does.
+  let lay_weighted = || {
+    if bold {
+      with_box_bold(true, lay)
+    } else {
+      lay()
+    }
+  };
+  let mut layout = match family.as_deref() {
+    Some(family) => with_box_font_family(Some(family), lay_weighted),
+    None => lay_weighted(),
   };
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
+  }
+  if bold {
+    layout.elements =
+      format!("<g font-weight=\"bold\">{}</g>", layout.elements);
+  }
+  if italic {
+    layout.elements =
+      format!("<g font-style=\"italic\">{}</g>", layout.elements);
   }
   // A `Style[…, color]` wrapper paints the whole fraction, bar included.
   let fill =

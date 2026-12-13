@@ -28,15 +28,16 @@ pub fn digit_count_base_too_large(args: &[Expr]) -> bool {
   true
 }
 
-/// A numeric DigitCount base that is no integer above 1 reports
-/// `DigitCount::base` for the whole call — before a list in the first
-/// argument is threaded over, as in wolframscript. True when it did.
+/// A numeric DigitCount base that is no integer above 1, or a list of
+/// bases, reports `DigitCount::base` for the whole call — before a list in
+/// either argument is threaded over, as in wolframscript. True when it did.
 pub fn digit_count_bad_base(args: &[Expr]) -> bool {
   let Some(base) = args.get(1) else {
     return false;
   };
-  if !crate::functions::predicate_ast::is_numeric_q(base)
-    || matches!(expr_to_i128(base), Some(b) if b >= 2)
+  if !matches!(base, Expr::List(_))
+    && (!crate::functions::predicate_ast::is_numeric_q(base)
+      || matches!(expr_to_i128(base), Some(b) if b >= 2))
   {
     return false;
   }

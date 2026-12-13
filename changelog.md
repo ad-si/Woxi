@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
+    surfaces it runs along applies only between opaque lines and opaque
+    faces, as in the Wolfram front end. A line running inside a
+    translucent solid (a ray through a glassy sphere) shows dimmed
+    through its front instead of at full strength, and a translucent
+    line just behind a small opaque ball no longer shows across it.
 - `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
     `Thickness` of the lines in `g` by the transform's magnification, as
     Wolfram draws them, so strokes grow along with a scaled-up shape.

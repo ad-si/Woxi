@@ -3286,6 +3286,28 @@ mod exact_value_returns {
 mod infinity_arithmetic {
   use super::*;
 
+  /// Infinite terms order in a sum as the `DirectedInfinity[…]` calls they
+  /// are, and a negative direction prints inside the term.
+  #[test]
+  fn infinite_terms_in_sums() {
+    assert_eq!(
+      interpret(
+        "{x Infinity + y, y + Infinity f[x], f[x] + x Infinity, \
+       a + x Infinity + z^2 + g[1], x^2 Infinity + x, Infinity x + Sqrt[x], \
+       Infinity x + a b, x I Infinity + y}"
+      )
+      .unwrap(),
+      "{y + x*Infinity, y + Infinity*f[x], x*Infinity + f[x], \
+       a + z^2 + x*Infinity + g[1], x + x^2*Infinity, Sqrt[x] + x*Infinity, \
+       a*b + x*Infinity, y + x*DirectedInfinity[I]}"
+    );
+    assert_eq!(interpret("b + x*(-Infinity)").unwrap(), "b + x*-Infinity");
+    assert_eq!(
+      interpret("f[y] - x Infinity").unwrap(),
+      "x*-Infinity + f[y]"
+    );
+  }
+
   #[test]
   fn infinity_plus_finite() {
     assert_eq!(interpret("Infinity + 100").unwrap(), "Infinity");

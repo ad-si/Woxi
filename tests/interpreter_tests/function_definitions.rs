@@ -1050,9 +1050,17 @@ mod compile {
       .unwrap(),
       "{}"
     );
+    // A finite result stays compiled and agrees with the uncompiled
+    // `1/Tan[x]` bit for bit. Its last digit is the platform libm's (see
+    // "Cross-platform libm differences" in conformance_gaps.md), so it is
+    // compared against Woxi's own evaluation rather than a literal.
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      "0.6420926159343306"
+      interpret("1/Tan[1.]").unwrap()
+    );
+    assert_eq!(
+      interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
+      "642093"
     );
   }
 
