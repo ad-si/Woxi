@@ -4158,6 +4158,49 @@ mod graphics {
       );
     }
 
+    /// The points of a log list plot shown over a log function plot sit on
+    /// the curve through the same values: they are overlaid as primitives,
+    /// which a log axis reads in `Log` space, and used to be placed at their
+    /// raw values there, far above the picture.
+    #[test]
+    fn show_log_plot_with_log_list_plot_draws_points_at_their_log() {
+      for (plot, list) in [
+        ("LogPlot[x^2, {x, 1, 10}]", "ListLogPlot"),
+        ("LogLogPlot[x^2, {x, 1, 10}]", "ListLogLogPlot"),
+      ] {
+        let svg = export_svg(&format!(
+          "Show[{plot}, {list}[Table[{{i, i^2}}, {{i, 2, 9}}]]]"
+        ));
+        let height: f64 = svg
+          .split("viewBox=\"0 0 ")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.split(' ').nth(1))
+          .unwrap()
+          .parse()
+          .unwrap();
+        let ys: Vec<f64> = svg
+          .split("<circle ")
+          .skip(1)
+          .map(|c| {
+            c.split("cy=\"")
+              .nth(1)
+              .and_then(|s| s.split('"').next())
+              .unwrap()
+              .parse()
+              .unwrap()
+          })
+          .collect();
+        assert_eq!(ys.len(), 8, "{plot}: {svg}");
+        assert!(
+          ys.iter().all(|y| (0.0..height).contains(y)),
+          "{plot}: points outside the picture {ys:?}: {svg}"
+        );
+        // Rising data is drawn rising: each point above the previous one.
+        assert!(ys.windows(2).all(|w| w[1] < w[0]), "{plot}: {ys:?}");
+      }
+    }
+
     /// A raw `Graphics` already in `Log` space (how a notebook stores a log
     /// plot) leading a `Show` keeps its `PlotRange` as given: a log plot
     /// layered over it used to push that range through `Log` a second time.
