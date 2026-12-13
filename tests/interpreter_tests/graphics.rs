@@ -16941,6 +16941,35 @@ mod plot3d {
       assert_eq!(svg.lines().filter(|l| l.starts_with("<line ")).count(), 0);
     }
 
+    /// Without edges (`EdgeForm[]`) no outline covers the diagonal a box
+    /// side is split along, so each opaque half reaches a little into the
+    /// other half of the same side and no anti-aliasing seam shows across
+    /// it. It does not reach into a neighboring side, which is lit in
+    /// another color: each triangle gains exactly the two corners of the
+    /// band across its one diagonal.
+    #[test]
+    fn graphics3d_edgeless_cuboid_sides_have_no_diagonal_seam() {
+      for scene in [
+        "{EdgeForm[], Cuboid[]}",
+        "{EdgeForm[], Red, Cuboid[{0, 0, 0}, {2, 1, 3}]}",
+      ] {
+        let svg = export_svg(&format!("Graphics3D[{scene}, Boxed -> False]"));
+        let filled: Vec<&str> =
+          svg.lines().filter(|l| l.starts_with("<polygon")).collect();
+        assert_eq!(filled.len(), 12, "{svg}");
+        for tri in &filled {
+          let points = tri.split("points=\"").nth(1).unwrap();
+          let points = points.split('"').next().unwrap();
+          assert_eq!(
+            points.split(' ').count(),
+            5,
+            "the half must overlap the other half of its side only: {tri}"
+          );
+        }
+        assert_eq!(svg.lines().filter(|l| l.starts_with("<line ")).count(), 0);
+      }
+    }
+
     /// A translucent quad is fan-triangulated too, but its triangles must
     /// not stroke their own color at all: the hairlines of the two halves
     /// overlap along the internal cut and draw a darker diagonal across

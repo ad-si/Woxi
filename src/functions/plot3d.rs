@@ -22770,11 +22770,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let (a, b) = (q(a), q(b));
       if a <= b { (a, b) } else { (b, a) }
     };
-    // Each cut maps to the far corners of the faces on it. Only the
-    // smoothly shaded facets of a curved surface take part: a flat face
-    // drawn without edges keeps its exact outline and area.
-    let mut cut_faces: std::collections::HashMap<_, Vec<(f64, f64)>> =
-      std::collections::HashMap::new();
+    // Each cut maps to the far corners of the faces on it, with the flat
+    // color of each (`None` for a smoothly shaded facet). A flat face is
+    // widened only into a neighbor of the same flat color, the other half
+    // of the same face (the diagonal of a `Cuboid` side drawn without
+    // edges): the band then vanishes into it, so the face keeps its exact
+    // outline and area while the cut leaves no anti-aliasing seam.
+    let mut cut_faces: std::collections::HashMap<
+      _,
+      Vec<((f64, f64), Option<(u8, u8, u8)>)>,
+    > = std::collections::HashMap::new();
+    let flat_color =
+      |t: &Triangle| t.vertex_colors.is_none().then_some(t.color);
     // The translucent facets of a smooth surface are painted in layers
     // (see `TranslucentLayers`).
     let layered = |t: &Triangle| {
@@ -22785,27 +22792,29 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && t.boundary == [false; 3]
     };
     let mut layer = TranslucentLayers::default();
-    for t in all_triangles.iter().filter(|t| {
-      t.opacity >= 1.0 && t.texture.is_none() && t.vertex_colors.is_some()
-    }) {
+    for t in all_triangles
+      .iter()
+      .filter(|t| t.opacity >= 1.0 && t.texture.is_none())
+    {
       for e in 0..3 {
         if !t.boundary[e] {
           let key = cut_key(t.projected[e], t.projected[(e + 1) % 3]);
           cut_faces
             .entry(key)
             .or_default()
-            .push(t.projected[(e + 2) % 3]);
+            .push((t.projected[(e + 2) % 3], flat_color(t)));
         }
       }
     }
     // The far corner of the other face on edge `e` of `tri`, if any.
     let neighbor_corner = |tri: &Triangle, e: usize| {
       let own = tri.projected[(e + 2) % 3];
+      let color = flat_color(tri);
       cut_faces
         .get(&cut_key(tri.projected[e], tri.projected[(e + 1) % 3]))?
         .iter()
-        .find(|&&c| c != own)
-        .map(|&(x, y)| to_svg(x, y))
+        .find(|&&(c, other)| c != own && other == color)
+        .map(|&((x, y), _)| to_svg(x, y))
     };
     for (pos, tri) in all_triangles.iter().enumerate() {
       // Emit the edge segments that belong behind this triangle
