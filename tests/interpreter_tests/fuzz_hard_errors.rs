@@ -3164,6 +3164,17 @@ mod fuzz_hard_errors {
       "SparseArray[x]",
       &["SparseArray::list: List expected at position 1 in SparseArray[x]."],
     );
+    // A built SparseArray re-evaluates to itself without a message.
+    check(
+      "a = SparseArray[{2 -> 5}, {3}]; Normal[a]",
+      "{0, 5, 0}",
+      &[],
+    );
+    check(
+      "Normal[SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{2}}}, {5}}]]",
+      "{0, 5, 0}",
+      &[],
+    );
     check(
       "SparseArray[1, {2}]",
       "SparseArray[1, {2}]",
