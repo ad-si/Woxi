@@ -1498,6 +1498,23 @@ pub fn dispatch_plotting(
         _ => Ok(m),
       },
     ),
+    // ControllerManipulate is a Manipulate run from a controller alone.
+    "ControllerManipulate" => {
+      let mut full = args.to_vec();
+      for (option, value) in [
+        ("AppearanceElements", "None"),
+        ("ControllerMethod", "Automatic"),
+        ("ControlType", "None"),
+        ("Paneled", "False"),
+        ("SynchronousUpdating", "True"),
+      ] {
+        full.push(Expr::Rule {
+          pattern: Box::new(Expr::Identifier(option.to_string())),
+          replacement: Box::new(Expr::Identifier(value.to_string())),
+        });
+      }
+      Some(crate::functions::graphics::manipulate_ast(&full))
+    }
     // Control holds its argument (see core_eval.rs) and echoes itself back
     // with the variable spec's bounds evaluated. Playground / Studio detect
     // the held Control[…] and render an interactive control widget.
@@ -1816,6 +1833,23 @@ pub fn dispatch_plotting(
       args,
       quiet_plot(|| crate::functions::list_plot::list_polar_plot_ast(args)),
     )),
+    // The step specification is checked before the data.
+    "ListStepPlot"
+      if args.len() >= 2
+        && !matches!(
+          &args[1],
+          Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        )
+        && !matches!(&args[1], Expr::Identifier(s)
+          if matches!(s.as_str(), "Left" | "Right" | "Center")) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ListStepPlot::step: The step specification ",
+        &args[1],
+        " should be Right, Left or Center.",
+      ));
+      Some(Ok(unevaluated(name, args)))
+    }
     "ListStepPlot" if !args.is_empty() => Some(lpn_for_non_list(
       name,
       args,

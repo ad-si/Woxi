@@ -4646,17 +4646,6 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Rescale[list] - auto-detect the global min/max across all (possibly
   // nested) elements and rescale each, preserving the list structure.
   if args.len() == 1 {
-    // Only a list (or sparse array) carries its own range; anything else
-    // needs the range given as further arguments.
-    if !matches!(&args[0], Expr::List(_))
-      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
-    {
-      crate::emit_message(
-        "Rescale::nargs: If the first argument is not a list or a \
-         SparseArray, two or three arguments are expected.",
-      );
-      return Ok(unevaluated("Rescale", args));
-    }
     if let Expr::List(items) = &args[0] {
       if items.is_empty() {
         return Ok(Expr::List(vec![].into()));
@@ -4698,7 +4687,15 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         degenerate,
       ));
     }
-    // Single non-list value needs {xmin, xmax}
+    // A single value that is no list or SparseArray needs {xmin, xmax}.
+    if !matches!(&args[0], Expr::List(_))
+      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "SparseArray")
+    {
+      crate::emit_message(
+        "Rescale::nargs: If the first argument is not a list or a \
+         SparseArray, two or three arguments are expected.",
+      );
+    }
     return Ok(unevaluated("Rescale", args));
   }
 
@@ -4963,41 +4960,24 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
-        let a = args[0].clone();
-        let at = call1("Transpose", a.clone());
-        let ata = call("Dot", vec![at, a]);
-        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
-        // The eigenvalues of a rank-deficient machine Gram matrix pick up
-        // round-off (complex parts Max cannot compare, or tiny values of
-        // either sign in place of the zeros), and squaring the entries
-        // first loses the last digit; the largest singular value is then
-        // taken from the SVD directly.
-        let rank_deficient = |values: &[Expr]| {
-          let reals: Option<Vec<f64>> = values
-            .iter()
-            .map(|v| match v {
-              Expr::Real(r) => Some(*r),
-              _ => None,
-            })
-            .collect();
-          let Some(reals) = reals else {
-            return true;
-          };
-          let largest = reals.iter().fold(0.0_f64, |m, r| m.max(r.abs()));
-          reals.iter().any(|r| r.abs() <= largest * 1e-12)
-        };
-        if let Expr::List(ref values) = eig
-          && rank_deficient(values)
-          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+        // A machine matrix's norm is its largest singular value, taken from
+        // the SVD directly: the eigenvalues of the Gram matrix
+        // Transpose[A].A square the condition number and lose digits.
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
           && let Expr::List(ref singular) =
             crate::functions::linear_algebra_ast::singular_value_list_ast(
               std::slice::from_ref(&args[0]),
             )?
           && let Some(largest) = singular.first()
+          && matches!(largest, Expr::Real(_))
         {
           return Ok(largest.clone());
         }
+        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
+        let a = args[0].clone();
+        let at = call1("Transpose", a.clone());
+        let ata = call("Dot", vec![at, a]);
+        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything

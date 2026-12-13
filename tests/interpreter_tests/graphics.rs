@@ -44087,6 +44087,101 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(cells.contains(">1<") && cells.contains(">2<"));
     }
 
+    /// The `<text>` labels of an SVG with their `x`/`y` coordinates.
+    fn svg_text_labels(svg: &str) -> Vec<(f64, f64, String)> {
+      let attr = |tag: &str, name: &str| -> f64 {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+      };
+      svg
+        .split("<text")
+        .skip(1)
+        .map(|rest| {
+          let tag_end = rest.find('>').unwrap();
+          let tag = &rest[..tag_end];
+          let text = &rest[tag_end + 1..rest.find("</text>").unwrap()];
+          (attr(tag, "x"), attr(tag, "y"), text.to_string())
+        })
+        .collect()
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_edge_pairs_of_bare_positions() {
+      // `{{left, right}, {bottom, top}}` with bare position lists labels
+      // the left edge with the row indices and the top with the columns.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0, 1, 0}, {0, 1, 0, 1}, {1, 1, 0, 0}}, \
+         FrameTicks -> {{Range[3], None}, {None, Range[4]}}]",
+      );
+      let labels = svg_text_labels(&svg);
+      assert_eq!(labels.len(), 7, "{svg}");
+      let (left, top): (Vec<_>, Vec<_>) =
+        labels.iter().partition(|(x, _, _)| *x < labels[3].0);
+      let texts = |v: &[&(f64, f64, String)]| {
+        v.iter().map(|(_, _, t)| t.clone()).collect::<Vec<_>>()
+      };
+      assert_eq!(texts(&left), ["1", "2", "3"]);
+      assert_eq!(texts(&top), ["1", "2", "3", "4"]);
+      // Rows run down the left edge at one x; columns along the top at one y.
+      assert!(left.windows(2).all(|w| w[0].0 == w[1].0 && w[0].1 < w[1].1));
+      assert!(top.windows(2).all(|w| w[0].1 == w[1].1 && w[0].0 < w[1].0));
+      assert!(top[0].1 < left[0].1);
+      // The flat `{rowTicks, columnTicks}` form still puts rows on the left
+      // and columns at the bottom.
+      let flat = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameTicks -> {{1, 2}, {1, 2}}]",
+      ));
+      assert_eq!(flat.len(), 4);
+      assert!(flat[2].1 > flat[1].1, "column labels below the rows");
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_explicit_tick_pairs_stay_one_edge() {
+      // Two `{pos, label}` ticks in a slot are one edge's tick list, not an
+      // edge pair.
+      let labels = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, \
+         FrameTicks -> {{{1, \"a\"}, {2, \"b\"}}, None}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["a", "b"]);
+      assert_eq!(labels[0].0, labels[1].0, "both on the left edge");
+    }
+
+    #[test]
+    fn array_plot_frame_style_colors_and_sizes_tick_labels() {
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
+         FrameTicks -> {{{1, 2}, None}, {None, None}}]",
+      );
+      assert!(svg.contains("font-size=\"15\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      // `FrameTicksStyle` takes precedence over `FrameStyle`.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
+         FrameTicksStyle -> Blue, FrameTicks -> {{{1, 2}, None}, {None, None}}]",
+      );
+      assert!(svg.contains("font-size=\"15\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_inset_by_whole_pixels() {
+      // A fractional inset would let `crispEdges` round the thin frame away.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameTicks -> {{{1, 2}, None}, {None, {1, 2}}}]",
+      );
+      let inner = &svg[svg.find("<svg x=\"").unwrap()..];
+      let tag = &inner[..inner.find('>').unwrap()];
+      for name in ["x", "y"] {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        let v: f64 = tag[start..end].parse().unwrap();
+        assert_eq!(v.fract(), 0.0, "{tag}");
+      }
+    }
+
     #[test]
     fn array_plot_color_function_rainbow() {
       // ColorFunction -> "Rainbow" uses a rainbow gradient
@@ -78426,6 +78521,76 @@ mod grid_text_in_graphics {
       svg.contains("x1=\"0.00\" y1=\"109.00\" x2=\"218.00\""),
       "{svg}"
     );
+  }
+
+  /// The `<svg x=… y=…>` origins of the pictures nested in a grid's SVG.
+  fn nested_picture_origins(svg: &str) -> Vec<(f64, f64)> {
+    svg
+      .split("<svg x=\"")
+      .skip(1)
+      .map(|rest| {
+        let x: f64 = rest.split('"').next().unwrap().parse().unwrap();
+        let y: f64 = rest
+          .split("y=\"")
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+          .parse()
+          .unwrap();
+        (x, y)
+      })
+      .collect()
+  }
+
+  /// An `Alignment` option must not move the pictures of a grid apart: a
+  /// framed grid of 40-pixel pictures keeps them 9 pixels apart (and 4.5
+  /// pixels inside the frame) with or without it, and an unframed one 6
+  /// pixels apart with no margin. Regression: with `Alignment -> Top` the
+  /// table engine spaced them as text cells, 12 pixels apart horizontally
+  /// and 2 vertically.
+  #[test]
+  fn grid_alignment_keeps_picture_spacing() {
+    let grid = |opts: &str| {
+      interpret(&format!(
+        r#"g = Graphics[Disk[], ImageSize -> 40]; ExportString[Grid[{{{{g, g, g}}, {{g, g, g}}}}{opts}], "SVG"]"#
+      ))
+      .unwrap()
+    };
+    for opts in [
+      ", Frame -> True, Alignment -> Top",
+      ", Frame -> All, Alignment -> Left",
+    ] {
+      let svg = grid(opts);
+      let origins = nested_picture_origins(&svg);
+      assert_eq!(origins.len(), 6, "{svg}");
+      let (x0, y0) = origins[0];
+      assert!((x0 - 4.5).abs() <= 0.5 && (y0 - 4.5).abs() <= 0.5, "{svg}");
+      assert_eq!(origins[1].0 - x0, 49.0, "{svg}");
+      assert_eq!(origins[2].0 - origins[1].0, 49.0, "{svg}");
+      assert_eq!(origins[3].1 - y0, 49.0, "{svg}");
+    }
+    let svg = grid(", Alignment -> Top");
+    let origins = nested_picture_origins(&svg);
+    assert_eq!(origins[0].0, 0.0, "{svg}");
+    assert_eq!(origins[1].0, 46.0, "{svg}");
+    assert_eq!(origins[2].0, 92.0, "{svg}");
+    assert_eq!(origins[3].1 - origins[0].1, 46.0, "{svg}");
+    assert!(svg.starts_with("<svg width=\"132\""), "{svg}");
+  }
+
+  /// A picture centered in a grid column sits in the middle of the cell's
+  /// own area, not of the column run with its uneven outer gaps.
+  #[test]
+  fn grid_picture_centered_between_uneven_gaps() {
+    let svg = interpret(
+      r#"g = Graphics[Disk[], ImageSize -> 40]; ExportString[Grid[{{g, "a"}}, Spacings -> {{1 -> 0, 2 -> 2}, Automatic}, Alignment -> Center], "SVG"]"#,
+    )
+    .unwrap();
+    let origins = nested_picture_origins(&svg);
+    assert_eq!(origins.len(), 1, "{svg}");
+    assert_eq!(origins[0].0, 0.0, "{svg}");
   }
 
   #[test]

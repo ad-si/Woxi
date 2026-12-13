@@ -7022,6 +7022,30 @@ mod text3d_face_and_frame {
     assert_eq!(attr(panel, "y"), attr(picture, "y"));
   }
 
+  /// The text of a `Row` label holding a matrix is set in the proportional
+  /// text face, as the 2D `Text` sets it, not the monospace face of
+  /// typeset output; a `FontFamily` directive still picks its face.
+  #[test]
+  fn row_with_matrix_label_uses_the_text_face() {
+    let tag_of = |svg: &str, text: &str| -> String {
+      let at = svg.find(&format!(">{text}</text>")).expect("label text");
+      svg[svg[..at].rfind("<text").unwrap()..at].to_string()
+    };
+    for (head, pos) in [("Graphics3D", "{0, 0, 1}"), ("Graphics", "{0, 0}")] {
+      let svg = export(&format!(
+        r#"{head}[{{Text[Style[Row[{{"ab=", MatrixForm[{{1, 0}}]}}], 14, Bold], {pos}]}}]"#
+      ));
+      let tag = tag_of(&svg, "ab=");
+      assert!(tag.contains("sans-serif"), "{head}: {tag}");
+      assert!(!tag.contains("monospace"), "{head}: {tag}");
+    }
+    let svg = export(
+      r#"Graphics3D[{FontFamily -> "Courier", Text[Row[{"ab=", MatrixForm[{1, 0}]}], {0, 0, 1}]}]"#,
+    );
+    let tag = tag_of(&svg, "ab=");
+    assert!(tag.contains("Courier"), "{tag}");
+  }
+
   /// A `Grid` without a frame is still set as lines of text.
   #[test]
   fn unframed_grid_label_stays_text() {

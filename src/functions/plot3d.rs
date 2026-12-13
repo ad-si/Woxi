@@ -14497,12 +14497,31 @@ fn push_text3d_label(
   style: &StyleState3D,
   prims: &mut Vec<Primitive3D>,
 ) {
-  let grid_picture =
-    crate::functions::graphics::layout_grid_picture(label_expr).or_else(|| {
-      is_framed_grid_label(label_expr)
-        .then(|| crate::functions::graphics::layout_picture(label_expr))
-        .flatten()
-    });
+  // A `Row`/`Column` holding a grid (`Row[{"x=", MatrixForm[v]}]`) sets
+  // its text in the face the 2D `Text` uses for it: the family the style
+  // names, or else the proportional text face, not the monospace face of
+  // typeset output.
+  let faced_label = match &style.font_family {
+    Some(family) => crate::helpers::call(
+      "Style",
+      vec![
+        label_expr.clone(),
+        Expr::Rule {
+          pattern: Box::new(Expr::Identifier("FontFamily".to_string())),
+          replacement: Box::new(Expr::String(family.clone())),
+        },
+      ],
+    ),
+    None => crate::functions::graphics::in_text_face(label_expr),
+  };
+  let grid_picture = crate::functions::graphics::layout_grid_picture(
+    &faced_label,
+  )
+  .or_else(|| {
+    is_framed_grid_label(label_expr)
+      .then(|| crate::functions::graphics::layout_picture(label_expr))
+      .flatten()
+  });
   if let Some(picture) = grid_picture {
     prims.push(Primitive3D::Text3D {
       label: String::new(),

@@ -666,13 +666,31 @@ fn differentiate_wrt_expr(
   };
   let result = differentiate(&body, fresh)?;
   let result = simplify(result);
+  let restored = replace_subexpr_simple(&result, &id_expr(fresh), var_expr);
+  // A derivative left unevaluated would only be taken again, without end.
+  fn holds_d_in(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        (name == "D"
+          && args
+            .get(1)
+            .is_some_and(|v| matches!(v, Expr::Identifier(n) if n == var)))
+          || args.iter().any(|a| holds_d_in(a, var))
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        holds_d_in(left, var) || holds_d_in(right, var)
+      }
+      Expr::UnaryOp { operand, .. } => holds_d_in(operand, var),
+      Expr::List(items) => items.iter().any(|a| holds_d_in(a, var)),
+      _ => false,
+    }
+  }
+  if holds_d_in(&result, fresh) {
+    return Ok(restored);
+  }
   // `x[k]` sorts differently from the fresh symbol it stood in for, so the
   // result is re-evaluated into canonical order.
-  crate::evaluator::evaluate_expr_to_expr(&replace_subexpr_simple(
-    &result,
-    &id_expr(fresh),
-    var_expr,
-  ))
+  crate::evaluator::evaluate_expr_to_expr(&restored)
 }
 
 /// Integrate[expr, var] or Integrate[expr, {var, lo, hi}] - Symbolic integration
@@ -3179,6 +3197,17 @@ pub fn is_constant_wrt(expr: &Expr, var: &str) -> bool {
     | Expr::Constant(_) => true,
     Expr::Identifier(name) => name != var,
     Expr::List(items) => items.iter().all(|e| is_constant_wrt(e, var)),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .all(|(k, v)| is_constant_wrt(k, var) && is_constant_wrt(v, var)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => is_constant_wrt(pattern, var) && is_constant_wrt(replacement, var),
     Expr::BinaryOp { left, right, .. } => {
       is_constant_wrt(left, var) && is_constant_wrt(right, var)
     }
@@ -3930,6 +3959,8 @@ fn elliptic_parameter_derivative(
 fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   match expr {
+    // An association is not differentiated, not even when constant.
+    Expr::Association(_) => Ok(call("D", vec![expr.clone(), id_expr(var)])),
     // Constants
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
       Ok(Expr::Integer(0))

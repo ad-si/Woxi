@@ -4504,10 +4504,16 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // returns the right-hand side without storing anything.
     if is_downvalue_head_protected(func_name) {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
-      emit_part_message(&format!(
-        "Set::write: Tag {} in {} is Protected.",
-        func_name,
-        expr_to_string(&lhs_with_evaluated_args(lhs))
+      // (Laid out in 2D, so named for the assignment that is made.)
+      let tag = if DELAYED_PART_ASSIGNMENT.with(std::cell::Cell::get).0 {
+        "SetDelayed"
+      } else {
+        "Set"
+      };
+      emit_part_message(&crate::syntax::format_message_with_expr(
+        &format!("{tag}::write: Tag {func_name} in "),
+        &lhs_with_evaluated_args(lhs),
+        " is Protected.",
       ));
       return Ok(rhs_value);
     }
@@ -5007,6 +5013,31 @@ pub fn set_delayed_ast(
     return Ok(Expr::Identifier(
       if failed { "$Failed" } else { "Null" }.to_string(),
     ));
+  }
+  // A number or string is a raw object, and a slot has the Protected head
+  // Slot: nothing is defined.
+  if matches!(
+    lhs,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SetDelayed::setraw: Cannot assign to raw object ",
+      lhs,
+      ".",
+    ));
+    return Ok(Expr::Identifier("$Failed".to_string()));
+  }
+  if matches!(lhs, Expr::Slot(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SetDelayed::write: Tag Slot in ",
+      lhs,
+      " is Protected.",
+    ));
+    return Ok(Expr::Identifier("$Failed".to_string()));
   }
   let body = &evaluate_forced_body(body.clone())?;
   // An upvalue on `SetDelayed` claims the definition before it is stored —

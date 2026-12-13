@@ -1097,6 +1097,24 @@ pub fn dispatch_polynomial_functions(
     "TrigFactor" if args.len() == 1 => {
       return Some(crate::functions::trig_factor_ast::trig_factor_ast(args));
     }
+    // Without variables, the basis is taken in all of them.
+    "GroebnerBasis" if args.len() == 1 => {
+      let polys = match &args[0] {
+        Expr::List(_) => args[0].clone(),
+        other => Expr::List(vec![other.clone()].into()),
+      };
+      let vars = match crate::evaluator::evaluate_function_call_ast(
+        "Variables",
+        std::slice::from_ref(&polys),
+      ) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+      };
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "GroebnerBasis",
+        &[polys, vars],
+      ));
+    }
     "GroebnerBasis" if args.len() == 2 || args.len() == 3 => {
       // Every variable (and every one to eliminate) must be one.
       let bad = args[1..]
@@ -1646,6 +1664,19 @@ pub fn dispatch_polynomial_functions(
       }
       return Some(crate::evaluator::evaluate_function_call_ast(
         name, &new_args,
+      ));
+    }
+    // The method only chooses how the reduction is found.
+    "RootReduce"
+      if args.len() > 1
+        && args[1..].iter().all(|a| {
+          matches!(a, Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method"))
+        }) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "RootReduce",
+        &args[..1],
       ));
     }
     "RootReduce" if args.len() == 1 => {

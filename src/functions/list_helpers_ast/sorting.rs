@@ -1185,6 +1185,20 @@ pub fn position_extreme_ast(
     && !crate::functions::predicate_ast::is_atomic_object(first)
     && !matches!(first, Expr::FunctionCall { name, .. } if name == "SparseArray")
   {
+    // A bad count is reported in the call as given.
+    if let Some(n) = args.get(1)
+      && !matches!(n, Expr::Integer(k) if *k >= 0)
+      && !matches!(n, Expr::Identifier(s) if s == "Automatic")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intpma: Positive machine-sized integer or Automatic expected at position 2 in "
+        ),
+        &crate::helpers::unevaluated(name, args),
+        ".",
+      ));
+      return unevaluated();
+    }
     let mut list_args = args.to_vec();
     list_args[0] = Expr::List(elements.clone());
     let result = position_extreme_ast(&list_args, largest)?;

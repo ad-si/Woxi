@@ -4081,6 +4081,21 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // Skip[stream, type] / Skip[stream, type, n] — read and discard `n`
     // (default 1) values of the given type, advancing the stream position.
+    // What is no stream is named first.
+    "Skip"
+      if (1..=3).contains(&args.len())
+        && !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "InputStream" | "OutputStream" | "SocketObject")
+            && !args.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Skip::stream: ",
+        &args[0],
+        " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ));
+      return Some(Ok(unevaluated("Skip", args)));
+    }
     "Skip" if args.len() == 2 || args.len() == 3 => {
       let stream = &args[0];
       let stream_id = match stream {
@@ -10139,9 +10154,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           &[]
         };
         // The front end sets a `Row`'s items side by side and a `Grid`'s
-        // or `Column`'s cells a fixed distance apart, about 5.5 points —
-        // kept to whole points so the cells stay on the pixel grid.
-        let gap = if name == "Row" { 0.0 } else { 6.0 };
+        // or `Column`'s cells a fixed distance apart.
+        let gap = if name == "Row" {
+          0.0
+        } else {
+          crate::functions::graphics::GRID_ITEM_GAP
+        };
         // A `Column` sets its items at the left (its default `Alignment`),
         // or where an `Item[…, Alignment -> …]` asks; a `Grid` centers each
         // cell in its column.
