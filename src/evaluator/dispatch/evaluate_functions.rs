@@ -152,7 +152,11 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
-      if !numeric(size) || machine(size).is_some_and(|n| n >= min) {
+      // Anything but a bare symbol (that may yet be a number) is checked:
+      // `CycleGraph[1/2]`, `CycleGraph[{1}]`, `CycleGraph[f[x]]`.
+      if matches!(size, Expr::Identifier(_) | Expr::Pattern { .. })
+        || machine(size).is_some_and(|n| n >= min)
+      {
         return None;
       }
       let (tag, what) = if min == 1 {
@@ -160,10 +164,15 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       } else {
         ("intnm", "Non-negative")
       };
-      Some(format!(
-        "{name}::{tag}: {what} machine-sized integer expected at position 1 in {}.",
-        call_str()
-      ))
+      // (The call is laid out in 2D: `CycleGraph[1/2]` stacks the fraction.)
+      Some(crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{name}::{tag}: {what} machine-sized integer expected at position \
+           1 in "
+        )),
+        crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]))
     }
     Rule::PositiveOrList => {
       let valid = |e: &Expr| machine(e).is_some_and(|n| n >= 1);
@@ -171,14 +180,19 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.iter().any(|e| numeric(e) && !valid(e)),
         // CompleteGraph[0] is the graph without vertices.
         Expr::Integer(0) if name == "CompleteGraph" => false,
+        // (A call is no size either: `CompleteGraph[f[x]]`.)
+        e @ Expr::FunctionCall { .. } if name == "CompleteGraph" => !valid(e),
         e => numeric(e) && !valid(e),
       };
       bad.then(|| {
-        format!(
-          "{name}::ilsmp: Single or list of positive machine-sized integers \
-           expected at position 1 of {}.",
-          call_str()
-        )
+        crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "{name}::ilsmp: Single or list of positive machine-sized \
+             integers expected at position 1 of "
+          )),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ])
       })
     }
   }
@@ -6511,11 +6525,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       // Demonstrations use) names the root in the position slot instead;
       // wolframscript still accepts it when `v` is a vertex of `g`.
       let is_center = matches!(literal_pos, Some(Expr::Identifier(s)) if s == "Center" || s == "Automatic");
-      // A symbol in LayeredGraphPlot's position slot that names no side.
+      // A symbol or a call in LayeredGraphPlot's position slot that names
+      // no side.
       if name == "LayeredGraphPlot"
         && root_pos.is_none()
         && !is_center
-        && let Some(pos @ Expr::Identifier(_)) = literal_pos
+        && let Some(pos @ (Expr::Identifier(_) | Expr::FunctionCall { .. })) =
+          literal_pos
       {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "LayeredGraphPlot::rp2: The second argument ",
@@ -19608,9 +19624,11 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       "MorphologicalComponents"
       | "ComponentMeasurements"
       | "MaxDetect"
-      | "MinDetect",
+      | "MinDetect"
+      | "ImageLines",
       [first, ..],
-    ) => image_argument_message(name, first),
+    )
+    | ("ImageTrim", [first, _, ..]) => image_argument_message(name, first),
     (
       "GradientFilter"
       | "LaplacianFilter"
@@ -19838,6 +19856,14 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
       format!(
         "{name}::invarg1: Expecting a valid label matrix, an image or a \
          list of an image and a label matrix instead of "
+      ),
+      ".",
+    ),
+    // Nothing but an image will do.
+    "ImageLines" | "ImageTrim" => (
+      false,
+      format!(
+        "{name}::imgvinv: Expecting an image, graphics or video instead of "
       ),
       ".",
     ),

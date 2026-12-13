@@ -12952,4 +12952,730 @@ mod fuzz_hard_errors {
       ],
     );
   }
+
+  #[test]
+  fn block_random_names_the_last_non_option_argument() {
+    check(
+      "BlockRandom[1, {x, 0, 1}, {{1, 2}, {3, 4}}]",
+      "BlockRandom[1, {x, 0, 1}, {{1, 2}, {3, 4}}]",
+      &[
+        "BlockRandom::nonopt: Options expected (instead of {{1, 2}, {3, 4}}) beyond position 1 in BlockRandom[1, {x, 0, 1}, {{1, 2}, {3, 4}}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "BlockRandom[1, a b]",
+      "BlockRandom[1, a*b]",
+      &[
+        "BlockRandom::nonopt: Options expected (instead of a b) beyond position 1 in BlockRandom[1, a b]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "BlockRandom[1, {RandomSeeding -> 1, x}]",
+      "BlockRandom[1, {RandomSeeding -> 1, x}]",
+      &[
+        "BlockRandom::nonopt: Options expected (instead of {RandomSeeding -> 1, x}) beyond position 1 in BlockRandom[1, {RandomSeeding -> 1, x}]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn histogram_reports_data_messages_once() {
+    check(
+      "Histogram[f[DayRange[Interval[{1, 2}], x]]]",
+      "Histogram[f[DayRange[Interval[{1, 2}], x]]]",
+      &[
+        "DayRange::date: Expression Interval[{1, 2}] cannot be interpreted as a date specification.",
+        "Histogram::ldata: f[DayRange[Interval[{1, 2}], x]] is not a valid dataset or list of datasets.",
+      ],
+    );
+  }
+
+  #[test]
+  fn interpolating_function_anatomy_reports_messages_once() {
+    check(
+      "InterpolatingFunctionValuesOnGrid[NotebookDirectory[1, 2]]",
+      "InterpolatingFunctionValuesOnGrid[NotebookDirectory[1, 2]]",
+      &[
+        "NotebookDirectory::argt: NotebookDirectory called with 2 arguments; 0 or 1 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn find_min_value_checks_search_spec_before_function() {
+    check(
+      "FindMinValue[QBinomial[1, 2], 1]",
+      "FindMinValue[QBinomial[1, 2], 1]",
+      &[
+        "FindMinValue::fdssnv: Search specification 1 without variables should be a list with 1 to 4 elements.",
+      ],
+    );
+  }
+
+  #[test]
+  fn layered_graph_plot_reports_call_as_side() {
+    check(
+      "LayeredGraphPlot[{{1, 2}, {3, 4}}, f[x]]",
+      "LayeredGraphPlot[{{1, 2}, {3, 4}}, f[x]]",
+      &[
+        "LayeredGraphPlot::rp2: The second argument f[x] of LayeredGraphPlot must be Top, Bottom, Left or Right.",
+      ],
+    );
+    check(
+      "LayeredGraphPlot[{1 -> 2}, GraphDifference[x, y]]",
+      "LayeredGraphPlot[{1 -> 2}, GraphDifference[x, y]]",
+      &[
+        "GraphDifference::graph: A graph object is expected at position 1 in GraphDifference[x, y].",
+        "LayeredGraphPlot::rp2: The second argument GraphDifference[x, y] of LayeredGraphPlot must be Top, Bottom, Left or Right.",
+      ],
+    );
+  }
+
+  #[test]
+  fn power_mod_list_count_is_always_argrx() {
+    check(
+      "PowerModList[x]",
+      "PowerModList[x]",
+      &[
+        "PowerModList::argrx: PowerModList called with 1 arguments; 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn nd_eigenvalues_count_message_is_plural() {
+    check(
+      "NDEigenvalues[x]",
+      "NDEigenvalues[x]",
+      &[
+        "NDEigenvalues::argb: NDEigenvalues called with 1 arguments; between 4 and 7 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn format_takes_one_to_three_arguments() {
+    check("Format[{{0, 0}}, x, y]", "Format[{{0, 0}}, x, y]", &[]);
+    check(
+      "Format[x, y, z, w]",
+      "Format[x, y, z, w]",
+      &[
+        "Format::argb: Format called with 4 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    check(
+      "Format[]",
+      "Format[]",
+      &[
+        "Format::argb: Format called with 0 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn reduce_reads_domain_declarations_among_conjuncts() {
+    check(
+      "Reduce[x^2 < 5 && Element[x, Integers], x]",
+      "x == -2 || x == -1 || x == 0 || x == 1 || x == 2",
+      &[],
+    );
+    check(
+      "Reduce[Element[x, Integers] && 0 < x < 4, x]",
+      "x == 1 || x == 2 || x == 3",
+      &[],
+    );
+    check(
+      "Reduce[Element[x, Integers] && Element[y, Integers] && x + y == 3 && 0 < x < 3 && y > 0, {x, y}]",
+      "(x == 1 && y == 2) || (x == 2 && y == 1)",
+      &[],
+    );
+    check(
+      "Reduce[Element[x, Integers], x]",
+      "Element[x, Integers]",
+      &[],
+    );
+    check(
+      "Reduce[Element[x, Integers] && y > 0, {x, y}]",
+      "Element[x, Integers] && y > 0",
+      &[],
+    );
+    check(
+      "Reduce[Element[x, Reals] && x^2 < 1, x]",
+      "Inequality[-1, Less, x, Less, 1]",
+      &[],
+    );
+    check("Reduce[Element[x, Reals] && x^2 == -1, x]", "False", &[]);
+  }
+
+  #[test]
+  fn element_writes_infix_in_output_form() {
+    check(
+      "ToString[{Element[a, b], NotElement[a, b], Element[a | c, b]}]",
+      "{a ∈ b, a ∉ b, (a | c) ∈ b}",
+      &[],
+    );
+    check(
+      "ToString[{f[Element[a, b]], Element[a, b] && c, Not[Element[a, b]], Element[a, b] || c, a + Element[a, b], Element[a, b] -> 1}]",
+      "{f[a ∈ b], a ∈ b && c, a ∉ b, a ∈ b || c, a + (a ∈ b), a ∈ b -> 1}",
+      &[],
+    );
+    check(
+      "ToString[{a + Distributed[x, d], 2 Element[a, b], Element[a, b]^2, Element[a, b] == c}]",
+      "                                2\n{a + (x \u{f3d2} d), 2 (a ∈ b), (a ∈ b) , (a ∈ b) == c}",
+      &[],
+    );
+    check(
+      "ToString[(a || Element[a, b]) && c]",
+      "(a || a ∈ b) && c",
+      &[],
+    );
+  }
+
+  #[test]
+  fn not_element_is_not_element() {
+    check(
+      "{Not[NotElement[a, b]], Not[Element[a | c, b]], Not[Element[a, b]]}",
+      "{Element[a, b],  !Element[a | c, b], NotElement[a, b]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn graph_constructors_check_any_non_symbol_size() {
+    check(
+      "StarGraph[f[x]]",
+      "StarGraph[f[x]]",
+      &[
+        "StarGraph::intpm: Positive machine-sized integer expected at position 1 in StarGraph[f[x]].",
+      ],
+    );
+    check(
+      "CycleGraph[f[x]]",
+      "CycleGraph[f[x]]",
+      &[
+        "CycleGraph::intpm: Positive machine-sized integer expected at position 1 in CycleGraph[f[x]].",
+      ],
+    );
+    check(
+      "CycleGraph[1/2]",
+      "CycleGraph[1/2]",
+      &[
+        "                                                                                       1\nCycleGraph::intpm: Positive machine-sized integer expected at position 1 in CycleGraph[-].\n                                                                                       2",
+      ],
+    );
+    check(
+      "CycleGraph[{1}]",
+      "CycleGraph[{1}]",
+      &[
+        "CycleGraph::intpm: Positive machine-sized integer expected at position 1 in CycleGraph[{1}].",
+      ],
+    );
+    check(
+      "CycleGraph[\"a\"]",
+      "CycleGraph[a]",
+      &[
+        "CycleGraph::intpm: Positive machine-sized integer expected at position 1 in CycleGraph[a].",
+      ],
+    );
+    check(
+      "HypercubeGraph[f[x]]",
+      "HypercubeGraph[f[x]]",
+      &[
+        "HypercubeGraph::intnm: Non-negative machine-sized integer expected at position 1 in HypercubeGraph[f[x]].",
+      ],
+    );
+    check(
+      "CompleteGraph[f[x]]",
+      "CompleteGraph[f[x]]",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[f[x]].",
+      ],
+    );
+  }
+
+  #[test]
+  fn binary_dissimilarities_report_deep_arguments() {
+    check(
+      "YuleDissimilarity[-5/3, {1, {2, {3}}}]",
+      "YuleDissimilarity[-5/3, {1, {2, {3}}}]",
+      &[
+        "                                                                                       5\nYuleDissimilarity::nv: The argument {1, {2, {3}}} at position 2 of YuleDissimilarity[-(-), {1, {2, {3}}}] should be a number or vector.\n                                                                                       3",
+      ],
+    );
+    check(
+      "DiceDissimilarity[{1, 0}, {1, {2}}]",
+      "DiceDissimilarity[{1, 0}, {1, {2}}]",
+      &[
+        "DiceDissimilarity::nv: The argument {1, {2}} at position 2 of DiceDissimilarity[{1, 0}, {1, {2}}] should be a number or vector.",
+      ],
+    );
+    check(
+      "MatchingDissimilarity[{{1}}, {1}]",
+      "MatchingDissimilarity[{{1}}, {1}]",
+      &[
+        "MatchingDissimilarity::nv: The argument {{1}} at position 1 of MatchingDissimilarity[{{1}}, {1}] should be a number or vector.",
+      ],
+    );
+  }
+
+  #[test]
+  fn min_max_compare_byte_array_bytes() {
+    check("Min[Exp[x], ByteArray[{1, 2}], 0.5]", "Min[0.5, E^x]", &[]);
+    check("Max[{ByteArray[{3, 2}]}]", "3", &[]);
+    check("Min[ByteArray[{3, 2}], 5]", "2", &[]);
+  }
+
+  #[test]
+  fn hankel_negative_integer_order_reflects() {
+    check("HankelH2[-7, x]", "-HankelH2[7, x]", &[]);
+    check("HankelH1[-2, x]", "HankelH1[2, x]", &[]);
+    check(
+      "HankelH1[-3, 1.5]",
+      "-0.06096395114113963 + 2.073541399060686*I",
+      &[],
+    );
+    check("HankelH2[n, x] /. n -> -1", "-HankelH2[1, x]", &[]);
+  }
+
+  #[test]
+  fn poly_gamma_of_pattern_stays_one_argument() {
+    check(
+      "{PolyGamma[x_], PolyGamma[_], PolyGamma[f[_]], PolyGamma[x__], PolyGamma[f[x]]}",
+      "{PolyGamma[x_], PolyGamma[_], PolyGamma[f[_]], PolyGamma[x__], PolyGamma[0, f[x]]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn trace_scan_and_trace_print_counts() {
+    check(
+      "TraceScan[f]",
+      "TraceScan[f]",
+      &[
+        "TraceScan::argbu: TraceScan called with 1 argument; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "TraceScan[]",
+      "TraceScan[]",
+      &[
+        "TraceScan::argb: TraceScan called with 0 arguments; between 2 and 4 arguments are expected.",
+      ],
+    );
+    check(
+      "TraceScan[f, x, y, z, w]",
+      "TraceScan[f, x, y, z, w]",
+      &[
+        "TraceScan::nonopt: Options expected (instead of w) beyond position 4 in TraceScan[f, x, y, z, w]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "TracePrint[x, y, 3]",
+      "TracePrint[x, y, 3]",
+      &[
+        "TracePrint::nonopt: Options expected (instead of 3) beyond position 2 in TracePrint[x, y, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "TracePrint[x, y, z, w]",
+      "TracePrint[x, y, z, w]",
+      &[
+        "TracePrint::nonopt: Options expected (instead of w) beyond position 2 in TracePrint[x, y, z, w]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn unix_time_reads_surplus_as_options() {
+    check(
+      "UnixTime[x, y]",
+      "UnixTime[x, y]",
+      &[
+        "UnixTime::nonopt: Options expected (instead of y) beyond position 1 in UnixTime[x, y]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "UnixTime[x, y, z]",
+      "UnixTime[x, y, z]",
+      &[
+        "UnixTime::nonopt: Options expected (instead of z) beyond position 1 in UnixTime[x, y, z]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn random_complex_reads_surplus_as_options() {
+    check(
+      "RandomComplex[1, 2, 3]",
+      "RandomComplex[1, 2, 3]",
+      &[
+        "RandomComplex::nonopt: Options expected (instead of 3) beyond position 2 in RandomComplex[1, 2, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "RandomComplex[x, 1, 2]",
+      "RandomComplex[x, 1, 2]",
+      &[
+        "RandomComplex::nonopt: Options expected (instead of 2) beyond position 2 in RandomComplex[x, 1, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn convex_hull_mesh_takes_one_argument() {
+    check(
+      "ConvexHullMesh[]",
+      "ConvexHullMesh[]",
+      &[
+        "ConvexHullMesh::argx: ConvexHullMesh called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+    check(
+      "TreeForm[x, ConvexHullMesh[]]",
+      "-Graphics-",
+      &[
+        "ConvexHullMesh::argx: ConvexHullMesh called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn to_file_name_count_message_names_the_call() {
+    check(
+      "ToFileName[x == 1, Hold[x], y]",
+      "ToFileName[x == 1, Hold[x], y]",
+      &[
+        "ToFileName::argt: ToFileName[x == 1, Hold[x], y] called with 3 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ToFileName[1, 2, 3, 4]",
+      "ToFileName[1, 2, 3, 4]",
+      &[
+        "ToFileName::argt: ToFileName[1, 2, 3, 4] called with 4 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+    check(
+      "ToFileName[]",
+      "ToFileName[]",
+      &[
+        "ToFileName::argt: ToFileName[] called with 0 arguments; 1 or 2 arguments are expected.",
+      ],
+    );
+  }
+
+  #[test]
+  fn angle_path_takes_start_angle_and_checks_steps_first() {
+    check(
+      "AnglePath[f[x], -0.]",
+      "AnglePath[f[x], 0.]",
+      &["AnglePath::steps: Invalid steps specification 0.."],
+    );
+    check(
+      "AnglePath[f[x], x]",
+      "AnglePath[f[x], x]",
+      &["AnglePath::steps: Invalid steps specification x."],
+    );
+    check(
+      "AnglePath[f[x], {1, 2}]",
+      "{{0, 0}, {Cos[1 + f[x]], Sin[1 + f[x]]}, {Cos[1 + f[x]] + Cos[3 + f[x]], Sin[1 + f[x]] + Sin[3 + f[x]]}}",
+      &[],
+    );
+    check(
+      "AnglePath[x, {1}]",
+      "{{0, 0}, {Cos[1 + x], Sin[1 + x]}}",
+      &[],
+    );
+    check(
+      "AnglePath[{1, 2, 3}, {1}]",
+      "AnglePath[{1, 2, 3}, {1}]",
+      &["AnglePath::init: Invalid angle path initialization {1, 2, 3}."],
+    );
+    check(
+      "AnglePath[{1, 2, 3}, x]",
+      "AnglePath[{1, 2, 3}, x]",
+      &["AnglePath::steps: Invalid steps specification x."],
+    );
+  }
+
+  #[test]
+  fn shape_matrices_check_radius_with_size() {
+    check(
+      "DiskMatrix[False, 2]",
+      "DiskMatrix[False, 2]",
+      &[
+        "DiskMatrix::notre: The first argument False must be a non-complex number or a list of non-complex numbers.",
+      ],
+    );
+    check(
+      "DiskMatrix[x, 2]",
+      "DiskMatrix[x, 2]",
+      &[
+        "DiskMatrix::notre: The first argument x must be a non-complex number or a list of non-complex numbers.",
+      ],
+    );
+    check(
+      "BoxMatrix[x, 2]",
+      "BoxMatrix[x, 2]",
+      &[
+        "BoxMatrix::notre: The first argument x must be a non-complex number or a list of non-complex numbers.",
+      ],
+    );
+    check(
+      "DiamondMatrix[{1, x}, 3]",
+      "DiamondMatrix[{1, x}, 3]",
+      &[
+        "DiamondMatrix::notre: The first argument {1, x} must be a non-complex number or a list of non-complex numbers.",
+      ],
+    );
+  }
+
+  #[test]
+  fn show_reports_comparison_as_no_graphics() {
+    check(
+      "Show[x == 1]",
+      "Show[x == 1]",
+      &["Show::gtype: Equal is not a type of graphics."],
+    );
+    check(
+      "Show[x == 1, y]",
+      "Show[x == 1, y]",
+      &[
+        "Show::gcomb: Could not combine the graphics objects in Show[x == 1, y].",
+      ],
+    );
+  }
+
+  #[test]
+  fn random_variate_reports_unknown_specifications() {
+    check(
+      "RandomVariate[-Infinity]",
+      "RandomVariate[-Infinity]",
+      &[
+        "RandomVariate::udist: The specification -Infinity is not a random distribution recognized by the system.",
+      ],
+    );
+    check(
+      "RandomVariate[f[x]]",
+      "RandomVariate[f[x]]",
+      &[
+        "RandomVariate::udist: The specification f[x] is not a random distribution recognized by the system.",
+      ],
+    );
+    check(
+      "RandomVariate[{1, 2}]",
+      "RandomVariate[{1, 2}]",
+      &[
+        "RandomVariate::unsdst: The first argument {1, 2} is not a valid distribution.",
+      ],
+    );
+    check(
+      "RandomVariate[-x]",
+      "RandomVariate[-x]",
+      &[
+        "RandomVariate::udist: The specification -x is not a random distribution recognized by the system.",
+      ],
+    );
+    check(
+      "RandomVariate[x_]",
+      "RandomVariate[x_]",
+      &[
+        "RandomVariate::udist: The specification x_ is not a random distribution recognized by the system.",
+      ],
+    );
+    check(
+      "RandomVariate[a + b]",
+      "RandomVariate[a + b]",
+      &[
+        "RandomVariate::udist: The specification a + b is not a random distribution recognized by the system.",
+      ],
+    );
+  }
+
+  #[test]
+  fn canonical_name_reports_non_entities() {
+    check(
+      "CanonicalName[{x, y}]",
+      "{CanonicalName[x], CanonicalName[y]}",
+      &[
+        "CanonicalName::noent: x is not an entity.",
+        "CanonicalName::noent: y is not an entity.",
+      ],
+    );
+    check(
+      "CanonicalName[1]",
+      "CanonicalName[1]",
+      &["CanonicalName::noent: 1 is not an entity."],
+    );
+    check(
+      "CanonicalName[Interval[{1, 2}]]",
+      "CanonicalName[Interval[{1, 2}]]",
+      &["CanonicalName::noent: Interval[{1, 2}] is not an entity."],
+    );
+  }
+
+  #[test]
+  fn parallel_map_over_atom_is_sequential() {
+    check(
+      "ParallelMap[1, f]",
+      "f",
+      &[
+        "ParallelMap::nopar1a: This form of ParallelMap[…] cannot be parallelized; proceeding with sequential evaluation.",
+      ],
+    );
+    check(
+      "ParallelMap[f, x, 1]",
+      "x",
+      &[
+        "ParallelMap::nopar1a: This form of ParallelMap[…] cannot be parallelized; proceeding with sequential evaluation.",
+      ],
+    );
+    check(
+      "ParallelMap[f, \"a\"]",
+      "a",
+      &[
+        "ParallelMap::nopar1a: This form of ParallelMap[…] cannot be parallelized; proceeding with sequential evaluation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn example_data_reports_non_collections() {
+    check(
+      "ExampleData[f[x]]",
+      "ExampleData[f[x]]",
+      &[
+        "ExampleData::notcoll: f[x] is not a known collection for ExampleData. Use ExampleData[] for a list of collections.",
+      ],
+    );
+    check(
+      "ExampleData[x]",
+      "ExampleData[x]",
+      &[
+        "ExampleData::notcoll: x is not a known collection for ExampleData. Use ExampleData[] for a list of collections.",
+      ],
+    );
+  }
+
+  #[test]
+  fn text_sentences_checks_both_arguments() {
+    check(
+      "TextSentences[x, y]",
+      "TextSentences[x, y]",
+      &[
+        "TextSentences::arg1: String or ContentObject expected at position 1.",
+        "TextSentences::arg2: Positive integer expected at position 2.",
+      ],
+    );
+    check(
+      "TextSentences[x, 2]",
+      "TextSentences[x, 2]",
+      &["TextSentences::arg1: String or ContentObject expected at position 1."],
+    );
+  }
+
+  #[test]
+  fn number_digit_checks_number_before_position() {
+    check(
+      "NumberDigit[x, f]",
+      "NumberDigit[x, f]",
+      &["NumberDigit::num: Argument x should be a number."],
+    );
+    check("NumberDigit[1, f]", "NumberDigit[1, f]", &[]);
+    check(
+      "NumberDigit[x, 1]",
+      "NumberDigit[x, 1]",
+      &["NumberDigit::num: Argument x should be a number."],
+    );
+  }
+
+  #[test]
+  fn position_smallest_ranks_any_head() {
+    check(
+      "PositionSmallest[f[1, x]]",
+      "PositionSmallest[f[1, x]]",
+      &["PositionSmallest::rvec2: Input {1, x} is not a real-valued vector."],
+    );
+    check(
+      "PositionSmallest[f[x, y]]",
+      "PositionSmallest[f[x, y]]",
+      &["PositionSmallest::rvec2: Input {x, y} is not a real-valued vector."],
+    );
+    check(
+      "{PositionSmallest[f[3, 1]], PositionLargest[f[3, 1, 3]], PositionSmallest[f[]], PositionSmallest[f[3, 1], 2]}",
+      "{{2}, {1, 3}, {}, {{2}, {1}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn day_round_checks_date_and_day_type() {
+    check(
+      "DayRound[f[x], g[y]]",
+      "DayRound[f[x], g[y]]",
+      &[
+        "DayRound::date: Expression f[x] cannot be interpreted as a date specification.",
+        "DayRound::dtype: Unrecognized day type specification g[y].",
+      ],
+    );
+    check(
+      "DayRound[{2020, 1, 1}, x]",
+      "DayRound[{2020, 1, 1}, x]",
+      &["DayRound::dtype: Unrecognized day type specification x."],
+    );
+    check(
+      "DayRound[x, y]",
+      "DayRound[x, y]",
+      &[
+        "DayRound::date: Expression x cannot be interpreted as a date specification.",
+        "DayRound::dtype: Unrecognized day type specification y.",
+      ],
+    );
+    check(
+      "DayRound[x, Monday]",
+      "DayRound[x, Monday]",
+      &[
+        "DayRound::date: Expression x cannot be interpreted as a date specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn image_lines_and_trim_need_an_image() {
+    check(
+      "ImageLines[2]",
+      "ImageLines[2]",
+      &[
+        "ImageLines::imgvinv: Expecting an image, graphics or video instead of 2.",
+      ],
+    );
+    check(
+      "ImageTrim[2.5, x]",
+      "ImageTrim[2.5, x]",
+      &[
+        "ImageTrim::imgvinv: Expecting an image, graphics or video instead of 2.5.",
+      ],
+    );
+    check(
+      "ImageLines[x, 1]",
+      "ImageLines[x, 1]",
+      &[
+        "ImageLines::imgvinv: Expecting an image, graphics or video instead of x.",
+      ],
+    );
+    check(
+      "ImageLines[{{1, 0}, {0, 1}}]",
+      "ImageLines[{{1, 0}, {0, 1}}]",
+      &[
+        "ImageLines::imgvinv: Expecting an image, graphics or video instead of {{1, 0}, {0, 1}}.",
+      ],
+    );
+    check(
+      "ImageLines[x_]",
+      "ImageLines[x_]",
+      &[
+        "ImageLines::imgvinv: Expecting an image, graphics or video instead of x_.",
+      ],
+    );
+  }
 }

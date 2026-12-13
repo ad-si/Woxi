@@ -1159,6 +1159,20 @@ pub fn position_extreme_ast(
     }
     return Ok(result);
   }
+  // The elements of any other head are ranked like a list's.
+  if let Some(first @ Expr::FunctionCall { args: elements, .. }) = args.first()
+    && !is_atomic_arg(first)
+    && !crate::functions::predicate_ast::is_atomic_object(first)
+    && !matches!(first, Expr::FunctionCall { name, .. } if name == "SparseArray")
+  {
+    let mut list_args = args.to_vec();
+    list_args[0] = Expr::List(elements.clone());
+    let result = position_extreme_ast(&list_args, largest)?;
+    if matches!(&result, Expr::FunctionCall { name: h, .. } if h == name) {
+      return unevaluated();
+    }
+    return Ok(result);
+  }
   let Some(Expr::List(items)) = args.first() else {
     if args.first().is_some_and(is_atomic_arg) {
       emit_nonatomic_normal_message(name, args);

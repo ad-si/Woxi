@@ -3626,10 +3626,37 @@ pub fn day_round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
+  // Both the date and the day type are checked, the date first.
+  let known_day_type = match &args[1] {
+    Expr::String(_) => true,
+    Expr::Identifier(t) => {
+      matches!(
+        t.as_str(),
+        "Day" | "Weekday" | "Weekend" | "BusinessDay" | "Holiday"
+      ) || WEEKDAY_NAMES.iter().any(|n| n == t)
+    }
+    _ => false,
+  };
+  let date_list = resolve_date_to_list(&args[0]);
+  if date_list.is_none() {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayRound::date: Expression ",
+      &args[0],
+      " cannot be interpreted as a date specification.",
+    ));
+  }
+  if !known_day_type {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DayRound::dtype: Unrecognized day type specification ",
+      &args[1],
+      ".",
+    ));
+    return unevaluated();
+  }
   let (Expr::Identifier(daytype) | Expr::String(daytype)) = &args[1] else {
     return unevaluated();
   };
-  let Some(date_list) = resolve_date_to_list(&args[0]) else {
+  let Some(date_list) = date_list else {
     return unevaluated();
   };
   let Some(comps) = extract_date_components(&date_list) else {

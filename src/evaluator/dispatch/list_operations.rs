@@ -2236,6 +2236,27 @@ pub fn dispatch_list_operations(
       );
       return Some(Ok(unevaluated("Map", args)));
     }
+    // An atom has nothing to share out: ParallelMap says so and maps
+    // sequentially.
+    "ParallelMap"
+      if (2..=4).contains(&args.len())
+        && matches!(
+          &args[1],
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+            | Expr::String(_)
+            | Expr::Identifier(_)
+            | Expr::Constant(_)
+        ) =>
+    {
+      crate::emit_message(
+        "ParallelMap::nopar1a: This form of ParallelMap[\u{2026}] cannot be \
+         parallelized; proceeding with sequential evaluation.",
+      );
+      return Some(crate::evaluator::evaluate_function_call_ast("Map", args));
+    }
     "Map" | "ParallelMap" if args.len() == 2 => {
       return Some(list_helpers_ast::map_ast(&args[0], &args[1]));
     }

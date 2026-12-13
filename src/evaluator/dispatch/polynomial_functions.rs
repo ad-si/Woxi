@@ -327,6 +327,17 @@ fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
 /// how often Wolfram reports it: a start that is no number, once per attempt
 /// (four times, the last as General::stop) when the specification names a
 /// variable.
+/// Report an invalid search specification of the numeric search `name`
+/// (as [`find_search_spec_message`] finds it), giving the call unevaluated.
+pub(crate) fn reject_search_spec(name: &str, args: &[Expr]) -> Option<Expr> {
+  let mut repeats = 1;
+  let message = find_search_spec_message(name, args, &mut repeats)?;
+  for _ in 0..repeats {
+    crate::emit_message(&message);
+  }
+  Some(unevaluated(name, args))
+}
+
 fn find_search_spec_message(
   name: &str,
   args: &[Expr],
@@ -829,8 +840,6 @@ pub fn dispatch_polynomial_functions(
   if let Some(result) = reject_invalid_constraints(name, args) {
     return Some(result);
   }
-  // How often a search-specification message is reported.
-  let mut repeats = 1;
   match name {
     "HornerForm" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::horner_form_ast(args));
@@ -1559,13 +1568,9 @@ pub fn dispatch_polynomial_functions(
     "FindRoot" | "FindMinimum" | "FindMaximum" | "FindMinValue"
     | "FindMaxValue" | "FindArgMin" | "FindArgMax"
       if args.len() >= 2
-        && let Some(message) =
-          find_search_spec_message(name, args, &mut repeats) =>
+        && let Some(rejected) = reject_search_spec(name, args) =>
     {
-      for _ in 0..repeats {
-        crate::emit_message(&message);
-      }
-      return Some(Ok(unevaluated(name, args)));
+      return Some(Ok(rejected));
     }
     "FindRoot" | "FindMinimum" | "FindMinValue" | "FindArgMin"
       if args.len() >= 2

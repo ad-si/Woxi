@@ -382,10 +382,12 @@ pub fn dispatch_linear_algebra_functions(
   {
     return Some(result);
   }
-  if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r]) =
-    (name, args)
+  if let (
+    "BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix",
+    [r] | [r, _],
+  ) = (name, args)
   {
-    // The radius is a real number or a list of them.
+    // The radius is a real number or a list of them (with a size too).
     let real = |e: &Expr| {
       crate::functions::predicate_ast::is_numeric_q(e)
         && crate::functions::math_ast::try_eval_to_f64(e).is_some()
@@ -402,7 +404,9 @@ pub fn dispatch_linear_algebra_functions(
       ));
       return Some(Ok(unevaluated(name, args)));
     }
-    if let Some(normalized) = normalized_shape_radius(r) {
+    if args.len() == 1
+      && let Some(normalized) = normalized_shape_radius(r)
+    {
       return dispatch_linear_algebra_functions(name, &[normalized]);
     }
   }
@@ -2174,6 +2178,11 @@ pub fn dispatch_linear_algebra_functions(
     | "YuleDissimilarity"
       if args.len() == 2 =>
     {
+      if let Some(refused) =
+        super::math_functions::vector_argument_depth_check(name, args)
+      {
+        return Some(Ok(refused));
+      }
       return Some(Ok(binary_dissimilarity_ast(name, &args[0], &args[1])));
     }
     // The argument must be a nonempty rectangular matrix (symbols

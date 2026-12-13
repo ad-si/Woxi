@@ -2134,7 +2134,8 @@ pub fn dispatch_complex_and_special(
     // `Format[pat, fmt] := body`). 1-arg rules (form-name = "") apply
     // to every form. With no matching rule the call is transparent and
     // returns the inner expression unchanged.
-    "Format" if !args.is_empty() => {
+    // (With more than a form, `Format[…]` stays as it is.)
+    "Format" if !args.is_empty() && args.len() <= 2 => {
       let target_form = if args.len() >= 2 {
         if let Expr::Identifier(form) = &args[1] {
           Some(form.as_str())

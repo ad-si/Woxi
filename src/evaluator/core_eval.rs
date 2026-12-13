@@ -4319,10 +4319,40 @@ fn evaluate_expr_to_expr_uncached(
           // (the start values, the function at each point), so the
           // variables stay free for the whole search.
           let result = with_local_iterators(name, args, || {
-            let evaluated: Vec<Expr> = args
-              .iter()
-              .map(evaluate_expr_to_expr)
-              .collect::<Result<_, _>>()?;
+            // The search specification is checked before the function is
+            // evaluated (against a quiet evaluation of it): a refused one
+            // leaves the function as written, its messages unsaid.
+            // (The function is evaluated first only when the held one
+            // would be refused: its variables may come out of it,
+            // `Thread[vars >= 0]`.)
+            let mut evaluated: Vec<Expr> = Vec::with_capacity(args.len());
+            evaluated.push(args[0].clone());
+            for a in &args[1..] {
+              evaluated.push(evaluate_expr_to_expr(a)?);
+            }
+            let refused = |e: &[Expr]| {
+              crate::quietly(|| {
+                crate::evaluator::dispatch::reject_search_spec(name, e)
+              })
+              .is_some()
+            };
+            if name != "NIntegrate" && refused(&evaluated) {
+              evaluated[0] =
+                crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
+            }
+            if name != "NIntegrate"
+              && refused(&evaluated)
+              && let Some(mut rejected) =
+                crate::evaluator::dispatch::reject_search_spec(name, &evaluated)
+            {
+              if let Expr::FunctionCall { args: shown, .. } = &mut rejected
+                && let Some(first) = shown.first_mut()
+              {
+                *first = args[0].clone();
+              }
+              return Ok(rejected);
+            }
+            evaluated[0] = evaluate_expr_to_expr(&args[0])?;
             if name == "NIntegrate" {
               return crate::functions::calculus_ast::with_held_integrand(
                 &args[0],

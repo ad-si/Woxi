@@ -18853,21 +18853,29 @@ pub fn text_sentences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated(args));
   }
+  // Both arguments are checked, the text first.
+  let limit = match args.get(1) {
+    None => Ok(None),
+    Some(Expr::Integer(n)) if *n >= 1 => Ok(Some(*n as usize)),
+    Some(_) => Err(()),
+  };
+  let arg2 = || {
+    crate::emit_message(
+      "TextSentences::arg2: Positive integer expected at position 2.",
+    );
+  };
   let Expr::String(text) = &args[0] else {
     crate::emit_message(
       "TextSentences::arg1: String or ContentObject expected at position 1.",
     );
+    if limit.is_err() {
+      arg2();
+    }
     return Ok(unevaluated(args));
   };
-  let limit = match args.get(1) {
-    None => None,
-    Some(Expr::Integer(n)) if *n >= 1 => Some(*n as usize),
-    Some(_) => {
-      crate::emit_message(
-        "TextSentences::arg2: Positive integer expected at position 2.",
-      );
-      return Ok(unevaluated(args));
-    }
+  let Ok(limit) = limit else {
+    arg2();
+    return Ok(unevaluated(args));
   };
 
   let mut sentences: Vec<Expr> = split_sentences(text)

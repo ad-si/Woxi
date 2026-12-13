@@ -162,6 +162,29 @@ pub fn not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(inner[0].clone());
       }
+      // `!(x ∈ d)` is `x ∉ d` and `!(x ∉ d)` is `x ∈ d`, for a single
+      // element (not an `Alternatives` of them).
+      if let Expr::FunctionCall { name, args: inner } = &evaluated
+        && (name == "Element" || name == "NotElement")
+        && inner.len() == 2
+        && !matches!(&inner[0], Expr::FunctionCall { name: a, .. } if a == "Alternatives")
+        && !matches!(
+          &inner[0],
+          Expr::BinaryOp {
+            op: crate::syntax::BinaryOperator::Alternatives,
+            ..
+          }
+        )
+      {
+        let negated = if name == "Element" {
+          "NotElement"
+        } else {
+          "Element"
+        };
+        return evaluate_expr_to_expr(&crate::helpers::unevaluated(
+          negated, inner,
+        ));
+      }
       // Negate a single comparison: Not[a > b] → a <= b, etc.
       if let Expr::Comparison {
         operands,

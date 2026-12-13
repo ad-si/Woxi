@@ -14269,3 +14269,16 @@ Sin[1, 2] < 2 < 3
            Sin[1, 2] < 2
   Woxi:    Sin::argx, Less::nord2 (once), Sin[1, 2] < 2 < 3
 ```
+
+## Reduce with an integer declaration on only some variables
+
+Found by fuzzing (2026-12-13). A declaration on every variable becomes the
+domain argument, and declared variables the other conjuncts leave alone
+keep their declaration; when a declared variable is also constrained
+together with undeclared ones, Woxi leaves the call unevaluated.
+
+```text
+Reduce[Element[x, Integers] && x > y, {x, y}]
+  Wolfram: Element[x, Integers] && y < x
+  Woxi:    Reduce[Element[x, Integers] && x > y, {x, y}]
+```

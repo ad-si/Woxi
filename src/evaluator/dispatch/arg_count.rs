@@ -1810,6 +1810,12 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CholeskyDecomposition" => Some((1, 1)),
     "CircularArcThrough" => Some((1, 3)),
     "Circumsphere" => Some((1, 1)),
+    "ConvexHullMesh" => Some((1, 1)),
+    "Format" => Some((1, 3)),
+    "RandomComplex" => Some((0, 2)),
+    "TracePrint" => Some((1, 2)),
+    "TraceScan" => Some((2, 4)),
+    "UnixTime" => Some((0, 1)),
     "ClassifierMeasurements" => Some((2, 3)),
     "Classify" => Some((1, 3)),
     "Closing" => Some((2, 2)),
@@ -2422,6 +2428,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "UnixTime",
   "ConnectedComponents",
   "GlobalClusteringCoefficient",
   "LocalClusteringCoefficient",
@@ -2708,7 +2715,8 @@ const ZERO_OR_TWO_PARAMETERS: &[&str] = &[
 
 /// Functions that report one argument with the plain tag, in the plural
 /// (`ShearingTransform[x]` is called with "1 arguments").
-const PLURAL_ONE: &[&str] = &["NDEigensystem", "ShearingTransform"];
+const PLURAL_ONE: &[&str] =
+  &["NDEigensystem", "NDEigenvalues", "ShearingTransform"];
 
 /// Functions whose wrong count is always `argrx`, in the plural
 /// (`NotElement[1]` is called with "1 arguments").
@@ -2717,6 +2725,7 @@ const ARGRX_ALWAYS: &[&str] = &[
   "DifferenceRoot",
   "Element",
   "NotElement",
+  "PowerModList",
   "WriteLine",
 ];
 
@@ -3129,8 +3138,17 @@ pub(crate) fn check_arg_count_with_message(
     } else {
       name
     };
+    // ToFileName names the whole call.
+    let who = if name == "ToFileName" {
+      crate::syntax::format_expr(
+        &unevaluated(name, args),
+        crate::syntax::ExprForm::Output,
+      )
+    } else {
+      name.to_string()
+    };
     format!(
-      "{symbol}::{tag}: {name} called with {n} {arg_word}; {min} or {max} arguments are expected."
+      "{symbol}::{tag}: {who} called with {n} {arg_word}; {min} or {max} arguments are expected."
     )
   } else {
     let (tag, arg_word) = if PLURAL_ONE.contains(&name) {
@@ -3794,7 +3812,12 @@ pub fn check_argument_kind(
           | Expr::Real(_)
           | Expr::BigFloat(..)
       );
-      atom.then(|| a.clone())
+      // A list is no distribution either, and any other expression is
+      // one only when its head names one (`RandomVariate[f[x]]`,
+      // `RandomVariate[-x]`: `::udist`).
+      let distribution = matches!(a, Expr::FunctionCall { name, .. }
+        if name.ends_with("Distribution"));
+      (atom || !distribution).then(|| a.clone())
     }
     // Data is a list or an association (a lone rule is an option).
     "Histogram3D" if !args.is_empty() => {
@@ -5150,6 +5173,29 @@ pub fn check_argument_kind(
       MessagePiece::Expr(&held),
       MessagePiece::Text(".".to_string()),
     ],
+    "RandomVariate"
+      if matches!(
+        bad,
+        Expr::FunctionCall { .. }
+          | Expr::BinaryOp { .. }
+          | Expr::UnaryOp { .. }
+          | Expr::Comparison { .. }
+          | Expr::Pattern { .. }
+          | Expr::Rule { .. }
+          | Expr::RuleDelayed { .. }
+          | Expr::Association(_)
+      ) =>
+    {
+      vec![
+        MessagePiece::Text(
+          "RandomVariate::udist: The specification ".to_string(),
+        ),
+        MessagePiece::Expr(&bad),
+        MessagePiece::Text(
+          " is not a random distribution recognized by the system.".to_string(),
+        ),
+      ]
+    }
     "RandomVariate" => vec![
       MessagePiece::Text(
         "RandomVariate::unsdst: The first argument ".to_string(),

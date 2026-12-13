@@ -4543,7 +4543,8 @@ pub(crate) fn chart_data_args(
   // the bare numbers).
   let data = match &rewritten {
     Some(new_args) => new_args.first()?.clone(),
-    None => evaluate_expr_to_expr(args.first()?).ok()?,
+    // (Already evaluated: its messages are not repeated.)
+    None => crate::quietly(|| evaluate_expr_to_expr(args.first()?).ok())?,
   };
   if !contains_quantity(&data) {
     return rewritten;
@@ -4606,7 +4607,7 @@ fn chart_data_args_keyed(
   args: &[Expr],
   datasets_legended: bool,
 ) -> Option<Vec<Expr>> {
-  let data = evaluate_expr_to_expr(args.first()?).ok()?;
+  let data = crate::quietly(|| evaluate_expr_to_expr(args.first()?).ok())?;
   // The time stamps of temporal data are ignored: its values are the data
   // (one dataset per path).
   let temporal_values = match &data {
@@ -9416,7 +9417,8 @@ pub(crate) fn parse_datasets(
 pub(crate) fn parse_datasets_expr(
   arg: &Expr,
 ) -> Result<Vec<Vec<Expr>>, InterpreterError> {
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),

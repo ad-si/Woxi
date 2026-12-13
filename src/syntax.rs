@@ -7637,8 +7637,32 @@ fn output_only_infix_char(name: &str) -> Option<&'static str> {
   match name {
     "Distributed" => Some("\u{F3D2}"),
     "Conditioned" => Some("\u{F3D3}"),
+    "Element" => Some("\u{2208}"),
+    "NotElement" => Some("\u{2209}"),
     _ => None,
   }
+}
+
+/// A call that only 2D OutputForm writes infix (see
+/// [`output_only_infix_char`]) and that binds no tighter than an operator of
+/// `precedence`: `a + (x ∈ b)`, `2 (x ∈ b)`, `(x ∈ b)^2`.
+fn output_only_infix_operand(e: &Expr, precedence: f64) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if args.len() >= 2
+      && output_only_infix_char(name).is_some()
+      && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+        name,
+      )
+      .is_some_and(|p| p <= precedence))
+}
+
+/// An operand of `&&`/`||` that is, or joins with those connectives, a call
+/// only 2D OutputForm writes infix: `(a || x ∈ b) && c`.
+fn connective_shows_output_only_infix(e: &Expr) -> bool {
+  output_only_infix_operand(e, f64::INFINITY)
+    || matches!(e, Expr::FunctionCall { name, args }
+      if (name == "And" || name == "Or")
+        && args.iter().any(connective_shows_output_only_infix))
 }
 
 /// Operator-only heads the grammar spells out on their own rather than
@@ -20220,12 +20244,12 @@ impl TextBox {
     }
   }
 
-  /// Width of the widest line.
+  /// Width of the widest line, in characters (`∈` takes one column).
   fn width(&self) -> usize {
     self
       .lines
       .iter()
-      .map(std::string::String::len)
+      .map(|line| line.chars().count())
       .max()
       .unwrap_or(0)
   }
@@ -20239,8 +20263,9 @@ impl TextBox {
   fn normalize(&mut self) {
     let w = self.width();
     for line in &mut self.lines {
-      if line.len() < w {
-        line.push_str(&" ".repeat(w - line.len()));
+      let len = line.chars().count();
+      if len < w {
+        line.push_str(&" ".repeat(w - len));
       }
     }
   }
@@ -20661,7 +20686,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       let render_term = |e: &Expr| -> TextBox {
         let tb = expr_to_textbox(e);
-        if is_plus_expr(e) {
+        if is_plus_expr(e) || output_only_infix_operand(e, 310.0) {
           parenthesize(&tb)
         } else {
           tb
@@ -20848,6 +20873,23 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
     }
     return Some(TextBox::hconcat(&parts));
   }
+  // `&&` and `||` lay out their operands in 2D as well: `a ∈ b && c`.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && (name == "And" || name == "Or")
+    && args.iter().any(connective_shows_output_only_infix)
+  {
+    let op = if name == "And" { "&&" } else { "||" };
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      // (Both connectives bind at 215.)
+      parts.push(paren_if(a, bracketed_display_operand(a, 215)));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
   match expr {
     Expr::Comparison {
       operands,
@@ -20871,7 +20913,11 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
         if i > 0 {
           parts.push(TextBox::atom(&format!(" {op} ")));
         }
-        parts.push(paren_if(e, comparison_operand_parens(operators, e)));
+        parts.push(paren_if(
+          e,
+          comparison_operand_parens(operators, e)
+            || output_only_infix_operand(e, 290.0),
+        ));
       }
       Some(TextBox::hconcat(&parts))
     }
@@ -21020,6 +21066,7 @@ pub(crate) fn power_base_needs_parens(expr: &Expr) -> bool {
     || complex_neg_im
     || times_neg_leading
     || is_infix_display_call(expr)
+    || output_only_infix_operand(expr, 590.0)
     // Any other base that prints with an operator of its own binds looser
     // than (or, as a power, groups differently from) the superscript:
     // `(a b)^c`, `(a/b)^c`, `(a^b)^c`, `(a && b)^2`, `(a!)^2`. A square
@@ -21372,7 +21419,11 @@ fn factor_boxes(factors: &[&Expr], extra_boxes: usize) -> Vec<TextBox> {
     .iter()
     .map(|e| {
       let tb = expr_to_textbox(e);
-      if row_len > 1 && (is_plus_expr(e) || is_looser_than_times_infix(e)) {
+      if row_len > 1
+        && (is_plus_expr(e)
+          || is_looser_than_times_infix(e)
+          || output_only_infix_operand(e, 400.0))
+      {
         parenthesize(&tb)
       } else {
         tb

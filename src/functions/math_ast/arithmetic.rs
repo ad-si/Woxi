@@ -18810,6 +18810,42 @@ pub fn try_eval_to_f64_with_infinity(expr: &Expr) -> Option<f64> {
 /// SparseArray replaced by its dense form (so Max/Min compare over the
 /// expanded elements). Returns `None` when no argument is a SparseArray.
 fn densify_sparse_args(args: &[Expr]) -> Option<Vec<Expr>> {
+  // A ByteArray, at any depth of the lists, is compared over its bytes.
+  fn bytes_as_lists(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::List(items) => {
+        let mapped: Vec<Option<Expr>> =
+          items.iter().map(bytes_as_lists).collect();
+        mapped.iter().any(Option::is_some).then(|| {
+          Expr::List(
+            items
+              .iter()
+              .zip(mapped)
+              .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+              .collect(),
+          )
+        })
+      }
+      Expr::FunctionCall { name, .. } if name == "ByteArray" => {
+        crate::functions::string_ast::byte_array_bytes(e).map(|bytes| {
+          Expr::List(
+            bytes.into_iter().map(|b| Expr::Integer(b.into())).collect(),
+          )
+        })
+      }
+      _ => None,
+    }
+  }
+  let bytes: Vec<Option<Expr>> = args.iter().map(bytes_as_lists).collect();
+  if bytes.iter().any(Option::is_some) {
+    return Some(
+      args
+        .iter()
+        .zip(bytes)
+        .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+        .collect(),
+    );
+  }
   if !args.iter().any(
     |a| matches!(a, Expr::FunctionCall { name, .. } if name == "SparseArray"),
   ) {

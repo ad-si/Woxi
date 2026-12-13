@@ -169,6 +169,27 @@ fn flatten_coordinate_points(expr: &Expr, out: &mut Vec<Vec<Expr>>) {
 /// than a vector is `::nv`, two vectors of different lengths `::bldim`.
 /// The refused call, unevaluated, or `None`.
 fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
+  if let Some(refused) = vector_argument_depth_check(name, args) {
+    return Some(refused);
+  }
+  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
+    && !u.is_empty()
+    && !v.is_empty()
+    && u.len() != v.len()
+  {
+    return Some(crate::functions::math_ast::numerical::distance_bldim(
+      name, args,
+    ));
+  }
+  None
+}
+
+/// `::nv` for an argument of a distance or dissimilarity deeper than a
+/// vector; the refused call, unevaluated, or `None`.
+pub(crate) fn vector_argument_depth_check(
+  name: &str,
+  args: &[Expr],
+) -> Option<Expr> {
   use crate::syntax::MessagePiece;
   {
     for (i, a) in args.iter().enumerate() {
@@ -185,15 +206,6 @@ fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
         return Some(unevaluated(name, args));
       }
     }
-  }
-  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
-    && !u.is_empty()
-    && !v.is_empty()
-    && u.len() != v.len()
-  {
-    return Some(crate::functions::math_ast::numerical::distance_bldim(
-      name, args,
-    ));
   }
   None
 }
@@ -1640,6 +1652,13 @@ pub fn dispatch_math_functions(
     }
     "RiemannSiegelTheta" if args.len() == 1 => {
       return Some(crate::functions::math_ast::riemann_siegel_theta_ast(args));
+    }
+    // A pattern is not rewritten to `PolyGamma[0, …]`.
+    "PolyGamma"
+      if args.len() == 1
+        && crate::evaluator::pattern_matching::contains_pattern(&args[0]) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "PolyGamma" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::polygamma_ast(args));
