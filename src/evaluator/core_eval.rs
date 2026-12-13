@@ -4427,7 +4427,7 @@ fn evaluate_expr_to_expr_uncached(
           return crate::functions::control_flow_ast::piecewise_ast(args);
         }
         // Special handling for TraceScan - traces evaluation of sub-expressions
-        if name == "TraceScan" && args.len() >= 2 && args.len() <= 3 {
+        if name == "TraceScan" && args.len() >= 2 && args.len() <= 4 {
           return crate::functions::control_flow_ast::trace_scan_ast(args);
         }
         // Special handling for TracePrint - prints the evaluation trace

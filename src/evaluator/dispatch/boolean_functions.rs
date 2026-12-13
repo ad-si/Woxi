@@ -78,8 +78,15 @@ pub fn dispatch_boolean_functions(
       }));
     }
     // A bare BooleanMinterms[spec] / BooleanMaxterms[spec] is the inert
-    // representation of a Boolean function.
+    // representation of a Boolean function; its spec is a list.
     "BooleanMinterms" | "BooleanMaxterms" if args.len() == 1 => {
+      if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{name}::bspec: "),
+          &unevaluated(name, args),
+          &format!(" is not a valid {name} specification."),
+        ));
+      }
       return Some(Ok(unevaluated(name, args)));
     }
     "BooleanVariables" if args.len() == 1 => {

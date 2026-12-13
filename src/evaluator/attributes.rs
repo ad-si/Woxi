@@ -508,6 +508,14 @@ static WOLFRAM_ATTRIBUTES: LazyLock<rustc_hash::FxHashMap<&'static str, u32>> =
       .collect()
   });
 
+/// Whether wolframscript marks the built-in `name` Listable (once its
+/// definition is loaded); `None` for a symbol it does not know.
+pub fn wolfram_marks_listable(name: &str) -> Option<bool> {
+  WOLFRAM_ATTRIBUTES
+    .get(name)
+    .map(|&mask| mask & Attributes::Listable != 0)
+}
+
 /// The evaluation attributes taken from wolframscript when Woxi's table
 /// lacks them: threading, numeric and algebraic properties. (Holding is
 /// not: Woxi's implementations are written against their own holds.)
@@ -1249,6 +1257,22 @@ pub fn dispatch_attributes(
       }
     }
     "ClearAttributes" if args.len() == 2 => {
+      // Every attribute named must be a symbol.
+      let bad_attribute = match &args[1] {
+        Expr::List(items) => {
+          items.iter().find(|i| !matches!(i, Expr::Identifier(_)))
+        }
+        Expr::Identifier(_) => None,
+        other => Some(other),
+      };
+      if let Some(bad) = bad_attribute {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ClearAttributes::sym: Argument ",
+          bad,
+          " at position 2 is expected to be a symbol.",
+        ));
+        return Some(Ok(crate::helpers::unevaluated("ClearAttributes", args)));
+      }
       let func_names: Vec<String> = match &args[0] {
         Expr::List(items) => items.iter().filter_map(symbol_name).collect(),
         _ => symbol_name(&args[0]).map_or_default(|n| vec![n]),

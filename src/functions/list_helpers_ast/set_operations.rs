@@ -299,6 +299,57 @@ fn collect_set_subjects<'a>(
   let show =
     |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
 
+  // A pattern or an association has elements too: a head of one that
+  // differs from the first subject's (before any atom) is reported.
+  let mut first: Option<(usize, String)> = None;
+  for (i, a) in args.iter().enumerate() {
+    let head = match a {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "SameTest") =>
+      {
+        continue;
+      }
+      Expr::List(_) => "List".to_string(),
+      Expr::FunctionCall { name, .. } => name.clone(),
+      other
+        if crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          other,
+        ) =>
+      {
+        break;
+      }
+      other => match crate::evaluator::evaluate_function_call_ast(
+        "Head",
+        std::slice::from_ref(other),
+      ) {
+        Ok(Expr::Identifier(ref h)) => h.clone(),
+        _ => break,
+      },
+    };
+    match &first {
+      None => first = Some((i, head)),
+      Some((first_pos, first_head)) if *first_head != head => {
+        if matches!(a, Expr::List(_) | Expr::FunctionCall { .. })
+          && matches!(
+            &args[*first_pos],
+            Expr::List(_) | Expr::FunctionCall { .. }
+          )
+        {
+          break;
+        }
+        crate::emit_message(&format!(
+          "{}::heads: Heads {} and {} at positions {} and {} are expected to be the same.",
+          fname,
+          head,
+          first_head,
+          i + 1,
+          first_pos + 1
+        ));
+        return Err(unevaluated());
+      }
+      _ => {}
+    }
+  }
+
   let mut same_test: Option<&Expr> = None;
   let mut slices: Vec<&[Expr]> = Vec::new();
   let mut heads: Vec<(usize, Option<&str>)> = Vec::new();
@@ -1257,6 +1308,33 @@ pub fn symmetric_difference_ast(
       },
       _ => unevaluated("SymmetricDifference", lists),
     });
+  }
+
+  // Otherwise every subject (but a trailing option) shares one head:
+  // `SymmetricDifference[{1}, f[1]]` names List and f.
+  let head_of = |e: &Expr| -> Option<String> {
+    match e {
+      Expr::List(_) => Some("List".to_string()),
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => None,
+      Expr::FunctionCall { name, .. } => Some(name.clone()),
+      _ => None,
+    }
+  };
+  let heads: Vec<(usize, String)> = lists
+    .iter()
+    .enumerate()
+    .filter_map(|(i, l)| head_of(l).map(|h| (i, h)))
+    .collect();
+  if let Some((first_pos, first_head)) = heads.first()
+    && let Some((i, h)) = heads.iter().skip(1).find(|(_, h)| h != first_head)
+  {
+    crate::emit_message(&format!(
+      "SymmetricDifference::heads: Heads {first_head} and {h} at positions \
+       {} and {} are expected to be the same.",
+      first_pos + 1,
+      i + 1
+    ));
+    return Ok(unevaluated("SymmetricDifference", lists));
   }
 
   // A trailing `SameTest -> f` decides which elements are the same: keep

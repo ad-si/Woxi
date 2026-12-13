@@ -2975,7 +2975,9 @@ pub fn dispatch_list_operations(
           | Expr::RuleDelayed { .. }
           | Expr::BinaryOp { .. }
           | Expr::UnaryOp { .. }
-          | Expr::Comparison { .. } => {
+          | Expr::Comparison { .. }
+          | Expr::Pattern { .. }
+          | Expr::PatternOptional { .. } => {
             match crate::functions::list_helpers_ast::expr_children(a) {
               Some(children) => Expr::FunctionCall {
                 name: crate::evaluator::pattern_matching::get_expr_head(a),

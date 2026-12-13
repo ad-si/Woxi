@@ -2340,6 +2340,22 @@ pub fn dispatch_linear_algebra_functions(
     // function or a shape it cannot handle is left unevaluated.
     "MatrixFunction" if args.len() == 2 => {
       let uneval = || Some(Ok(unevaluated("MatrixFunction", args)));
+      // An expression that is no function: `MatrixFunction[f[x], m]`.
+      let no_function = matches!(&args[0], Expr::FunctionCall { name, .. }
+        if !matches!(name.as_str(), "Function" | "Composition"
+          | "RightComposition" | "InverseFunction" | "Derivative"))
+        || matches!(
+          &args[0],
+          Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+        );
+      if no_function {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MatrixFunction::nunipf: ",
+          &args[0],
+          " is not a univariate pure function.",
+        ));
+        return uneval();
+      }
       if let Expr::Identifier(fname) = &args[0] {
         let result = crate::functions::linear_algebra_ast::matrix_function_ast(
           std::slice::from_ref(&args[1]),

@@ -2141,6 +2141,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "NumberFieldDiscriminant" => Some((1, 3)),
     "NumberFieldFundamentalUnits" => Some((1, 3)),
     "NyquistPlot" => Some((1, 2)),
+    "PeriodicTablePlot" => Some((0, 1)),
     "ObservabilityMatrix" => Some((1, 1)),
     "Opening" => Some((2, 2)),
     "OrthogonalMatrixQ" => Some((1, 1)),
@@ -2490,7 +2491,6 @@ const ZERO_ARGS_UNCHECKED: &[&str] = &[
   "HalfLine",
   "HorizontalGauge",
   "InsertLinebreaks",
-  "KroneckerSymbol",
   "NCache",
   "Numerator",
   "NumeratorDenominator",
@@ -2980,6 +2980,9 @@ pub(crate) fn check_arg_count_with_message(
     "GatherBy" => (2, 2),
     // ParallelCases hands any other count to Cases.
     "ParallelCases" => (2, 3),
+    // These name an open-ended count when given too few.
+    "ListPlay" if n < 1 => (1, usize::MAX),
+    "SolveAlways" if n < 2 => (2, usize::MAX),
     _ => (min, max),
   };
 
@@ -3075,6 +3078,13 @@ pub(crate) fn check_arg_count_with_message(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
+  // KroneckerSymbol hands its count to JacobiSymbol.
+  let called = name;
+  let name = if name == "KroneckerSymbol" {
+    "JacobiSymbol"
+  } else {
+    name
+  };
   let msg = if name == "Gamma" {
     // Gamma names only its complete and generalized forms, not Gamma[a, z].
     format!(
@@ -3169,7 +3179,7 @@ pub(crate) fn check_arg_count_with_message(
   if matches!(name, "GraphEmbedding" | "ParallelCases") {
     return Some(Ok(Expr::Identifier("$Failed".to_string())));
   }
-  Some(Ok(unevaluated(name, args)))
+  Some(Ok(unevaluated(called, args)))
 }
 
 /// How a builtin rejects an integer argument outside the machine integers
@@ -4394,6 +4404,25 @@ pub fn check_argument_kind(
         crate::functions::predicate_ast::is_numeric_q(e)
           && crate::functions::math_ast::try_eval_to_f64(e).is_some()
       };
+      // The tuning parameter is checked first: a positive number.
+      if let Some(c) = args.get(1)
+        && !(real(c)
+          && crate::functions::math_ast::try_eval_to_f64(c)
+            .is_some_and(|v| v > 0.0))
+      {
+        return {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            MessagePiece::Text(
+              "BiweightMidvariance::posprm: Parameter ".to_string(),
+            ),
+            MessagePiece::Expr(c),
+            MessagePiece::Text(" at position 2 in ".to_string()),
+            MessagePiece::Expr(&call()),
+            MessagePiece::Text(" is expected to be positive.".to_string()),
+          ]));
+          Some(Ok(call()))
+        };
+      }
       let vector = |e: &Expr| matches!(e, Expr::List(items) if !items.is_empty() && items.iter().all(real));
       (!vector(a)
         && !matches!(a, Expr::List(rows) if !rows.is_empty() && rows.iter().all(vector)))

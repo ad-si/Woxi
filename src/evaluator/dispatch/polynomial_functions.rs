@@ -272,11 +272,17 @@ fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
   let (positional, options) = split_trailing_options(args);
   let specs = &positional[1..];
   let start = |v: &Expr| Expr::List(vec![v.clone(), Expr::Integer(1)].into());
-  let symbol = |e: &Expr| matches!(e, Expr::Identifier(_));
+  // An indexed variable (`x[1]`, `f[x]`) is a call of no built-in.
+  let indexed = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name))
+  };
+  let symbol = |e: &Expr| matches!(e, Expr::Identifier(_)) || indexed(e);
   let rewritten: Vec<Expr> = match specs {
     [Expr::List(items)] if items.len() == 1 && symbol(&items[0]) => {
       vec![start(&items[0])]
     }
+    [v] if indexed(v) => vec![start(v)],
     [_] | [] => return None,
     many => {
       let bare = |e: &Expr| {
@@ -329,6 +335,108 @@ fn normalize_bare_minimizer_specs(args: &[Expr]) -> Option<Vec<Expr>> {
 /// variable.
 /// Report an invalid search specification of the numeric search `name`
 /// (as [`find_search_spec_message`] finds it), giving the call unevaluated.
+/// `::fmgz` for a local search of the `FindMinimum` family whose objective
+/// has a gradient that is effectively zero at the starting point (where
+/// the search then stays): `FindMinimum[x^2, {x, 0}]`, `FindMaxValue[0, x]`.
+/// Constrained problems and two-start (derivative-free) searches are left
+/// alone.
+fn warn_zero_start_gradient(name: &str, args: &[Expr]) {
+  let (positional, _) = split_trailing_options(args);
+  if positional.len() < 2 || matches!(&positional[0], Expr::List(_)) {
+    return;
+  }
+  let is_var = |e: &Expr| {
+    matches!(e, Expr::Identifier(_))
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if !crate::evaluator::functions::is_builtin_symbol(name))
+  };
+  // `{x, x0}` or `{x, x0, xmin, xmax}`; a bare variable starts at 1.
+  let one = |spec: &Expr| -> Option<(Expr, Expr)> {
+    match spec {
+      Expr::List(items)
+        if (items.len() == 2 || items.len() == 4) && is_var(&items[0]) =>
+      {
+        Some((items[0].clone(), items[1].clone()))
+      }
+      v if is_var(v) => Some((v.clone(), Expr::Integer(1))),
+      _ => None,
+    }
+  };
+  let specs: Option<Vec<(Expr, Expr)>> = match &positional[1..] {
+    [Expr::List(items)]
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::List(_))) =>
+    {
+      items.iter().map(one).collect()
+    }
+    many => many.iter().map(one).collect(),
+  };
+  let Some(specs) = specs else {
+    return;
+  };
+  let symbols: Vec<Expr> = specs
+    .iter()
+    .filter(|(v, _)| matches!(v, Expr::Identifier(_)))
+    .map(|(v, _)| v.clone())
+    .collect();
+  // The objective's value comes first: one that is no number (`__`) is
+  // reported by the search itself.
+  let gradient = Expr::List(
+    std::iter::once(positional[0].clone())
+      .chain(
+        specs
+          .iter()
+          .map(|(v, _)| call("D", vec![positional[0].clone(), v.clone()])),
+      )
+      .collect(),
+  );
+  let at_start = Expr::List(
+    specs
+      .iter()
+      .map(|(v, s)| Expr::Rule {
+        pattern: Box::new(v.clone()),
+        replacement: Box::new(s.clone()),
+      })
+      .collect(),
+  );
+  let probe = call(
+    "Block",
+    vec![
+      Expr::List(symbols.into()),
+      call1("N", call("ReplaceAll", vec![gradient, at_start])),
+    ],
+  );
+  let zero = crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&probe))
+    .is_ok_and(|g| match &g {
+      Expr::List(items) => {
+        let real = |c: &Expr| {
+          crate::functions::predicate_ast::is_numeric_q(c)
+            && crate::functions::math_ast::try_eval_to_f64(c).is_some()
+        };
+        real(&items[0])
+          && items[1..].iter().all(|c| {
+            real(c)
+              && crate::functions::math_ast::try_eval_to_f64(c)
+                .is_some_and(|v| v.abs() < 1e-14)
+          })
+      }
+      _ => false,
+    });
+  if zero {
+    let (is, other) =
+      if matches!(name, "FindMaximum" | "FindMaxValue" | "FindArgMax") {
+        ("maximum", "minimum")
+      } else {
+        ("minimum", "maximum")
+      };
+    crate::emit_message(&format!(
+      "{name}::fmgz: Encountered a gradient that is effectively zero. The \
+       result returned may not be a {is}; it may be a {other} or a saddle \
+       point."
+    ));
+  }
+}
+
 pub(crate) fn reject_search_spec(name: &str, args: &[Expr]) -> Option<Expr> {
   let mut repeats = 1;
   let message = find_search_spec_message(name, args, &mut repeats)?;
@@ -391,6 +499,11 @@ fn find_search_spec_message(
     }
     _ => false,
   };
+  // A call of a built-in function cannot stand for a variable.
+  let system_call = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if crate::evaluator::functions::is_builtin_symbol(name))
+  };
   // FindRoot holds its arguments; a specification that is no list is
   // reported evaluated (`10^20` as `100000000000000000000`). Lists are left
   // alone, as their variables are localized.
@@ -428,6 +541,9 @@ fn find_search_spec_message(
         if root {
           return Some(fdss(other));
         }
+        if system_call(other) {
+          return Some(fdssnv(other));
+        }
       }
       other => return Some(if root { fdss(other) } else { fdssnv(other) }),
     }
@@ -438,7 +554,14 @@ fn find_search_spec_message(
           return Some(if root { fdss(spec) } else { fdssnv(spec) });
         }
         Expr::List(_) => {}
-        other if is_var(other) && !root => {}
+        other if is_var(other) && !root && !system_call(other) => {}
+        other if !root => {
+          return Some(crate::syntax::format_message_with_expr(
+            &format!("{name}::ivar: "),
+            other,
+            " is not a valid variable.",
+          ));
+        }
         other => return Some(fdssnv(other)),
       }
     }
@@ -1571,6 +1694,18 @@ pub fn dispatch_polynomial_functions(
         && let Some(rejected) = reject_search_spec(name, args) =>
     {
       return Some(Ok(rejected));
+    }
+    // (Only reports a gradient that vanishes at the start; never matches.)
+    "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
+    | "FindArgMin" | "FindArgMax"
+      if args.len() >= 2
+        && normalize_bare_minimizer_specs(args).is_none()
+        && {
+          warn_zero_start_gradient(name, args);
+          false
+        } =>
+    {
+      unreachable!()
     }
     "FindRoot" | "FindMinimum" | "FindMinValue" | "FindArgMin"
       if args.len() >= 2

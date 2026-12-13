@@ -4576,13 +4576,29 @@ pub fn discrete_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(Expr::Integer(0));
         }
       }
+      // Any other nonzero number: `DiscreteDelta[E]`, `DiscreteDelta[1/2]`.
+      other
+        if crate::functions::predicate_ast::is_numeric_q(other)
+          && crate::functions::math_ast::try_eval_to_f64(other)
+            .is_some_and(|v| v != 0.0) =>
+      {
+        return Ok(Expr::Integer(0));
+      }
       _ => {
         has_symbolic = true;
       }
     }
   }
   if has_symbolic {
-    Ok(unevaluated("DiscreteDelta", args))
+    // The zeros among them are dropped: `DiscreteDelta[0, x]` is
+    // `DiscreteDelta[x]`.
+    let rest: Vec<Expr> = args
+      .iter()
+      .filter(|a| !matches!(a, Expr::Integer(0)))
+      .filter(|a| !matches!(a, Expr::Real(f) if *f == 0.0))
+      .cloned()
+      .collect();
+    Ok(unevaluated("DiscreteDelta", &rest))
   } else {
     Ok(Expr::Integer(1))
   }

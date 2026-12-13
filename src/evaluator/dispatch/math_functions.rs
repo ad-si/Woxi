@@ -9779,6 +9779,11 @@ fn pairwise_column_statistic(
       return uneval();
     };
     if r.is_empty() || width.is_some_and(|w| w != r.len()) {
+      // Rows without entries (`{{}}`) or of unequal lengths make no pairs.
+      crate::emit_message(&format!(
+        "{name}::rctneqln: The arguments to {name} are not a pair of vectors \
+         or matrices of equal length."
+      ));
       return uneval();
     }
     width = Some(r.len());

@@ -19114,6 +19114,16 @@ pub fn coordinate_transform_data_ast(
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
+  // A transformation is `from -> to` (or an entry list).
+  if !matches!(&args[0], Expr::Rule { .. } | Expr::List(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CoordinateTransformData::notent: ",
+      &args[0],
+      " is not a known entity, class or tag for CoordinateTransformData. \
+       Use CoordinateTransformData[] for a list of entities.",
+    ));
+    return unevaluated();
+  }
   // An entry of `CoordinateTransformData[]`, `{from -> to, "Euclidean", n}`,
   // stands for its transformation in dimension n.
   let (transform, dim_hint) = match &args[0] {

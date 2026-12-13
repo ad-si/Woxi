@@ -907,10 +907,13 @@ fn gcd_with_radicals_as_variables(
       collect(c, out);
     }
   }
-  let evaluated: Vec<Expr> = polys
-    .iter()
-    .map(|p| crate::evaluator::evaluate_expr_to_expr(p).ok())
-    .collect::<Option<_>>()?;
+  // (The arguments were evaluated already: their messages are not repeated.)
+  let evaluated: Vec<Expr> = crate::quietly(|| {
+    polys
+      .iter()
+      .map(|p| crate::evaluator::evaluate_expr_to_expr(p).ok())
+      .collect::<Option<_>>()
+  })?;
   let mut radicals = Vec::new();
   for p in &evaluated {
     collect(p, &mut radicals);

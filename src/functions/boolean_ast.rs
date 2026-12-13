@@ -5298,9 +5298,17 @@ pub fn satisfiability_instances_ast(
   }
   let limit = match args.get(2) {
     None => 1,
-    Some(Expr::Integer(k)) if *k >= 0 => *k as usize,
+    Some(Expr::Integer(k)) if *k >= 1 && i64::try_from(*k).is_ok() => {
+      *k as usize
+    }
     Some(Expr::Identifier(s)) if s == "All" => usize::MAX,
-    Some(_) => return Ok(unevaluated()),
+    Some(_) => {
+      crate::emit_message(
+        "SatisfiabilityInstances::intpm: Positive machine-sized integer \
+         expected at position 3 in SatisfiabilityInstances.",
+      );
+      return Ok(unevaluated());
+    }
   };
   let vars = satisfiability_vars(args);
   match satisfying_assignments(&args[0], &vars, limit)? {

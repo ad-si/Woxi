@@ -2305,7 +2305,19 @@ fn evaluate_function_call_ast_inner(
   {
     return Ok(unevaluated(name, args));
   }
-  if is_listable && let Some(result) = thread_listable(name, args)? {
+  // A built-in that only threads by its own definitions (wolframscript
+  // does not mark it Listable) is reported once when called with the wrong
+  // number of arguments, not threaded: `NextPrime[{1, 2}, 3, 4]` stays as
+  // it is.
+  let wrong_count = crate::evaluator::attributes::wolfram_marks_listable(name)
+    == Some(false)
+    && !crate::func_attrs_contains(name, Attributes::Listable)
+    && crate::evaluator::dispatch::arg_count::get_arg_count_range(name)
+      .is_some_and(|(min, max)| args.len() < min || args.len() > max);
+  if is_listable
+    && !wrong_count
+    && let Some(result) = thread_listable(name, args)?
+  {
     return Ok(result);
   }
 
@@ -12830,6 +12842,21 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       ]));
       return Ok(unevaluated(name, args));
     }
+    if let Some(depth) = args.get(2)
+      && !matches!(depth, Expr::Integer(n) if *n >= 0)
+      && !matches!(depth, Expr::Identifier(i) if i == "Infinity")
+    {
+      crate::emit_message(&format_message_pieces(&[
+        MessagePiece::Text(
+          "DeleteMissing::arg3: The third argument ".to_string(),
+        ),
+        MessagePiece::Expr(depth),
+        MessagePiece::Text(
+          " is expected to be a non-negative integer or Infinity.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
   }
   // DeleteMissing[list, levelspec] drops the Missing elements at levels 1
   // through levelspec; DeleteMissing[list, levelspec, n] drops the
@@ -12957,10 +12984,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           if !matches!(assumption, Expr::Identifier(d)
             if d == "Reals" || d == "Complexes" || d == "True") =>
         {
-          evaluate_expr_to_expr(&call(
-            "Refine",
-            vec![expanded, assumption.clone()],
-          ))
+          // (An assumption that is no condition is ignored without a word.)
+          crate::quietly(|| {
+            evaluate_expr_to_expr(&call(
+              "Refine",
+              vec![expanded, assumption.clone()],
+            ))
+          })
         }
         _ => Ok(expanded),
       }
@@ -19140,6 +19170,7 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
 /// Graph functions that read a list of edges through the graph it makes.
 const EDGE_LIST_AS_GRAPH: &[&str] = &[
   "FindShortestPath",
+  "NeighborhoodGraph",
   "GraphCenter",
   "GraphDiameter",
   "GraphPeriphery",
@@ -19169,6 +19200,8 @@ const GRAPH_BEFORE_COUNT: &[&str] = &[
 /// edges) as their first argument with `::graph`.
 const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "FindSpanningTree",
+  "HighlightGraph",
+  "NeighborhoodGraph",
   "AdjacencyList",
   "AdjacencyMatrix",
   "BetweennessCentrality",
@@ -19305,9 +19338,12 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
           if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
       || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
   {
-    // GraphPower[g] is GraphPower[g, 1].
+    // GraphPower[g] is GraphPower[g, 1]; NeighborhoodGraph names only its
+    // graph.
     let shown = if name == "GraphPower" && args.len() == 1 {
       unevaluated(name, &[first.clone(), Expr::Integer(1)])
+    } else if name == "NeighborhoodGraph" {
+      unevaluated(name, std::slice::from_ref(first))
     } else {
       unevaluated(name, args)
     };
@@ -19316,6 +19352,9 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
       &shown,
       ".",
     ));
+    if name == "NeighborhoodGraph" {
+      return Some(unevaluated(name, args));
+    }
     return Some(shown);
   }
   None
@@ -19377,8 +19416,14 @@ fn non_region_argument<'a>(name: &str, args: &'a [Expr]) -> Option<&'a Expr> {
     }
     Expr::Constant(_) | Expr::String(_) => true,
     Expr::Comparison { .. } => true,
-    Expr::List(_) => {
-      matches!(name, "RegionCentroid" | "RegionBounds") || numeric_array(region)
+    // (Region takes no empty point lists: `Region[{}]`, `Region[{{}}]`.)
+    Expr::List(items) => {
+      matches!(name, "RegionCentroid" | "RegionBounds")
+        || numeric_array(region)
+        || (name == "Region"
+          && items
+            .iter()
+            .all(|i| matches!(i, Expr::List(v) if v.is_empty())))
     }
     // (An undefined function's call is no region either.)
     Expr::FunctionCall { name, .. } => {

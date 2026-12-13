@@ -579,7 +579,7 @@ pub fn dispatch_complex_and_special(
     // there is none to read.
     // `Cells[]` lists the cells of the evaluation notebook: none without a
     // front end (`Cells[nb]` stays, there is no notebook object).
-    "CurrentValue" | "Cells"
+    "CurrentValue" | "Cells" | "SelectedNotebook"
       if !crate::is_visual_mode()
         && (name == "CurrentValue" || args.is_empty()) =>
     {
@@ -11938,18 +11938,21 @@ fn disjoint_shapes_intersect(a: &DisjointShape, b: &DisjointShape) -> bool {
   }
 }
 
-/// Whether `e` is surely no region: a number, a string, an infinity or a
-/// held expression. (A symbol may stand for one, and an unknown call may
-/// become one.)
+/// Whether `e` is surely no region: a number, a string, an infinity, a
+/// held expression or a call of an undefined function. (A symbol may stand
+/// for one.)
 fn surely_no_region(e: &Expr) -> bool {
-  matches!(
-    e,
-    Expr::Integer(_)
-      | Expr::BigInteger(_)
-      | Expr::Real(_)
-      | Expr::BigFloat(_, _)
-      | Expr::String(_)
-  ) || matches!(e, Expr::Identifier(s)
+  matches!(e, Expr::FunctionCall { name, .. }
+    if !crate::evaluator::functions::is_builtin_symbol(name))
+    || matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    )
+    || matches!(e, Expr::Identifier(s)
     if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
     || matches!(e, Expr::FunctionCall { name, .. }
       if matches!(name.as_str(), "Hold" | "HoldForm" | "HoldComplete"
