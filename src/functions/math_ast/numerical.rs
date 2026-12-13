@@ -129,27 +129,17 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
         if matches!(e, Expr::Real(_)) {
           return e;
         }
-        // The accuracy is -Log10 of the digits' own value, taken with
-        // more bits than a machine number has so it rounds the same way
-        // on every platform (`N[1/3, 0]` is ``0``0.47712125471966244``,
-        // not the -Log10 of the machine number nearest 1/3).
-        if let Expr::BigFloat(digits, _) = &e
-          && let Ok(Some(acc)) = with_astro_consts(|cc| {
-            let bits = 192;
-            let rm = astro_float::RoundingMode::ToEven;
-            let v = parse_bigfloat_digits(digits, bits, rm, cc).abs();
-            if v.is_zero() || v.is_nan() || v.is_inf() {
-              return None;
-            }
-            bigfloat_to_f64_approx(&v.log10(bits, rm, cc).neg())
-          })
-        {
-          return Expr::BigFloat("0".to_string(), acc);
+        let magnitude = match &e {
+          Expr::BigFloat(digits, _) => log10_abs_of_digits(digits),
+          _ => None,
         }
-        match try_eval_to_f64(&e) {
-          Some(v) if v != 0.0 && v.is_finite() => {
-            Expr::BigFloat("0".to_string(), neg_log10_magnitude(&e, v))
-          }
+        .or_else(|| {
+          try_eval_to_f64(&e)
+            .filter(|v| *v != 0.0 && v.is_finite())
+            .map(|v| v.abs().log10())
+        });
+        match magnitude {
+          Some(m) if m.is_finite() => Expr::BigFloat("0".to_string(), -m),
           _ => e,
         }
       }
@@ -178,24 +168,29 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(zero(value))
 }
 
-/// `-Log10[Abs[e]]` of the arbitrary-precision number `e` (whose machine
-/// value is `v`), rounded once to a machine number. Taking the logarithm of
-/// the machine value would round twice: `-Log10[N[1/3]]` is
-/// 0.4771212547196625, not the correctly rounded 0.47712125471966244.
-fn neg_log10_magnitude(e: &Expr, v: f64) -> f64 {
-  let log = Expr::FunctionCall {
-    name: "Log10".to_string(),
-    args: vec![Expr::FunctionCall {
-      name: "Abs".to_string(),
-      args: vec![e.clone()].into(),
-    }]
-    .into(),
-  };
-  crate::evaluator::evaluate_expr_to_expr(&log)
+/// `Log10` of the absolute value of a stored digit string, rounded once
+/// to a machine number. It is worked out with guard bits from the digits
+/// themselves: the machine number nearest the value and then the platform's
+/// `log10` round twice, which leaves the last digit off on some systems
+/// (`N[1/3, 0]`). `None` for a zero.
+fn log10_abs_of_digits(digits: &str) -> Option<f64> {
+  use astro_float::RoundingMode;
+  let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
+  let mantissa = split_compact_digits(abs_digits)
+    .map_or(abs_digits, |(mantissa, _)| mantissa);
+  if !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+    return None;
+  }
+  let (bits, rm) = (192, RoundingMode::ToEven);
+  let mut cc = astro_consts().ok()?;
+  let x = parse_bigfloat_digits(abs_digits, bits, rm, &mut cc);
+  let ln_10 = cc.ln_10(bits, rm);
+  let log10 = x.ln(bits, rm, &mut cc).div(&ln_10, bits, rm);
+  bigfloat_to_string(&log10, Some(30), rm, &mut cc)
+    .ok()?
+    .replace("*^", "e")
+    .parse()
     .ok()
-    .and_then(|l| try_eval_to_f64(&l))
-    .filter(|l| l.is_finite())
-    .map_or_else(|| -v.abs().log10(), |l| -l)
 }
 
 /// Arbitrary-precision `N[expr, p]` for the plain-precision spec (not the
@@ -4941,24 +4936,25 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
-        // A machine matrix's norm is its largest singular value, taken from
-        // the SVD directly: the eigenvalues of the Gram matrix
-        // Transpose[A].A square the condition number and lose digits.
-        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
-          && let Expr::List(ref singular) =
-            crate::functions::linear_algebra_ast::singular_value_list_ast(
-              std::slice::from_ref(&args[0]),
-            )?
-          && let Some(largest) = singular.first()
-          && matches!(largest, Expr::Real(_))
-        {
-          return Ok(largest.clone());
-        }
         // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
         let a = args[0].clone();
         let at = call1("Transpose", a.clone());
         let ata = call("Dot", vec![at, a]);
         let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
+        // The eigenvalues of a rank-deficient machine Gram matrix can pick
+        // up complex round-off that Max cannot compare; the largest
+        // singular value is then taken from the SVD directly.
+        if let Expr::List(ref values) = eig
+          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
+          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+          && let Expr::List(ref singular) =
+            crate::functions::linear_algebra_ast::singular_value_list_ast(
+              std::slice::from_ref(&args[0]),
+            )?
+          && let Some(largest) = singular.first()
+        {
+          return Ok(largest.clone());
+        }
         return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything
