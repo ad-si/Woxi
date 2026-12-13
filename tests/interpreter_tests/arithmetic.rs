@@ -10052,6 +10052,30 @@ mod cases {
     );
   }
 
+  /// Numeric constants such as `π` and `√3` are not explicit numbers in
+  /// TraditionalForm's term order: they rank by their box among the other
+  /// terms of power 0, ahead of plain numbers, so a plot label of
+  /// `6 π/(8 π + 3 √3)` reads as Wolfram sets it.
+  #[test]
+  fn traditional_form_sum_orders_numeric_constants_before_numbers() {
+    assert_case(
+      "ToString[3 Sqrt[3] + 8 Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[6 Pi/(3 Sqrt[3] + 8 Pi), TraditionalForm]",
+      "DisplayForm[FormBox[FractionBox[RowBox[{6,  , π}], RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}]], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{π, +, 1}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Sqrt[2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{SqrtBox[2], +, 1}], TraditionalForm]]",
+    );
+  }
+
   /// A complex number in a larger sum is one parenthesized term, subtracted
   /// when its real part is negative, like a complex coefficient: `x + (2 +
   /// 3 i)`, `x - (2 - 3 i)`. A sum that is only a complex number is not.

@@ -8276,9 +8276,32 @@ fn tf_without_numeric_coefficient(term: &Expr) -> Expr {
   }
 }
 
-/// Whether a term of a sum is a plain number (`2`, `-1/3`, `π`).
+/// Whether a term of a sum (or a factor of one) is an explicit number
+/// (`2`, `-1/3`, `2.5`). A numeric constant such as `π` or `√3` is not:
+/// it ranks among the other terms of power 0 by its box, so
+/// `8 π + 3 √3` leads with `π` (a plain string sorts before `SqrtBox`).
+/// A complex-valued constant (`-i √3/2`) stays with the numbers, as the
+/// later order sets imaginary terms apart on its own.
 fn tf_is_number(t: &Expr) -> bool {
-  crate::functions::predicate_ast::is_numeric_q(t)
+  use crate::functions::predicate_ast::{is_numeric_expr, is_numeric_q};
+  is_numeric_expr(t) || (is_numeric_q(t) && tf_mentions_imaginary_unit(t))
+}
+
+/// Whether an expression has the imaginary unit `I` (or a `Complex`
+/// number) anywhere in it.
+fn tf_mentions_imaginary_unit(t: &Expr) -> bool {
+  match t {
+    Expr::Identifier(n) => n == "I",
+    Expr::FunctionCall { name, args } => {
+      name == "Complex" || args.iter().any(tf_mentions_imaginary_unit)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      tf_mentions_imaginary_unit(left) || tf_mentions_imaginary_unit(right)
+    }
+    Expr::UnaryOp { operand, .. } => tf_mentions_imaginary_unit(operand),
+    Expr::List(items) => items.iter().any(tf_mentions_imaginary_unit),
+    _ => false,
+  }
 }
 
 /// A term's power in its variables for the older TraditionalForm order:
