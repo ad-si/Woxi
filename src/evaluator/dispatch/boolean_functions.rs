@@ -78,8 +78,15 @@ pub fn dispatch_boolean_functions(
       }));
     }
     // A bare BooleanMinterms[spec] / BooleanMaxterms[spec] is the inert
-    // representation of a Boolean function.
+    // representation of a Boolean function; its spec is a list.
     "BooleanMinterms" | "BooleanMaxterms" if args.len() == 1 => {
+      if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{name}::bspec: "),
+          &unevaluated(name, args),
+          &format!(" is not a valid {name} specification."),
+        ));
+      }
       return Some(Ok(unevaluated(name, args)));
     }
     "BooleanVariables" if args.len() == 1 => {
@@ -144,7 +151,9 @@ pub fn dispatch_boolean_functions(
       return Some(crate::functions::boolean_ast::which_ast(args));
     }
     "While" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::boolean_ast::while_ast(args));
+      return Some(crate::evaluator::core_eval::loop_result(
+        crate::functions::boolean_ast::while_ast(args),
+      ));
     }
     "Equal" => {
       return Some(crate::functions::boolean_ast::equal_ast(args));
@@ -156,7 +165,7 @@ pub fn dispatch_boolean_functions(
     "Unequal" if args.len() < 2 => {
       return Some(Ok(bool_expr(true)));
     }
-    // Route the functional forms through the same Comparison evaluation
+    // Route the functional forms through the same comparison
     // as the operator syntax, so e.g. the ComplexInfinity `nord` messages
     // fire identically for LessEqual[1/0, 0] and 1/0 <= 0.
     "Less" | "Greater" | "LessEqual" | "GreaterEqual" if args.len() >= 2 => {
@@ -166,11 +175,10 @@ pub fn dispatch_boolean_functions(
         "LessEqual" => ComparisonOp::LessEqual,
         _ => ComparisonOp::GreaterEqual,
       };
-      return Some(crate::evaluator::evaluate_expr_to_expr(
-        &Expr::Comparison {
-          operands: args.to_vec(),
-          operators: vec![op; args.len() - 1],
-        },
+      // The arguments are evaluated already.
+      return Some(crate::evaluator::core_eval::compare_values(
+        args.to_vec(),
+        &vec![op; args.len() - 1],
       ));
     }
     "Boole" if args.len() == 1 => {

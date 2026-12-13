@@ -177,6 +177,16 @@ enum Commands {
 }
 
 fn main() {
+  // Rust ignores SIGPIPE, so printing to a pipe whose reader has gone
+  // (`woxi eval '…' | head -c 100`) panicked with "failed printing to
+  // stdout: Broken pipe" and a backtrace. Like other command-line tools,
+  // just end quietly when the output is no longer read.
+  #[cfg(unix)]
+  // SAFETY: called once at startup, before any other thread exists;
+  // restoring the default disposition of a signal has no other effect.
+  unsafe {
+    libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+  }
   let cli = Cli::parse();
   // Run all work on a worker thread with a large stack. The interpreter and
   // its output formatters recurse over the expression tree; `stacker` grows the
