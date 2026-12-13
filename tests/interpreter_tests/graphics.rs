@@ -22763,7 +22763,7 @@ mod plot3d {
       let plain = export_svg(
         r#"Graphics[{Line[{{0, 0}, {40, 40}}]}, Frame -> True,
           PlotRange -> {{0, 40}, {0, 40}},
-          FrameTicks -> {{0, 15, 30}, {0, 5, 35}, None, None}]"#,
+          FrameTicks -> {{{0, 5, 35}, None}, {{0, 15, 30}, None}}]"#,
       );
       assert_eq!(
         labels(&plain),
@@ -22773,7 +22773,7 @@ mod plot3d {
       let shown = export_svg(
         r#"Show[ListPlot[{{1, 2}, {3, 9}}, Frame -> True,
           PlotRange -> {{-3, 40}, {-3, 40}},
-          FrameTicks -> {{0, 5, 10}, {0, 5, 10}, None, None}],
+          FrameTicks -> {{{0, 5, 10}, None}, {{0, 5, 10}, None}}],
           Graphics[{Line[{{0, 0}, {40, 40}}]}]]"#,
       );
       assert_eq!(
@@ -22781,6 +22781,38 @@ mod plot3d {
         vec!["0", "5", "10", "0", "5", "10"],
         "{shown}"
       );
+    }
+
+    // The pre-version-6 flat `FrameTicks -> {b, l, t, r}` list is not a
+    // valid setting any more: Wolfram ignores it and draws the automatic
+    // frame ticks, labeled on the bottom and left edges and marked on the
+    // top and right ones.
+    #[test]
+    fn frame_ticks_flat_four_edge_list_falls_back_to_automatic() {
+      for (flat, auto) in [
+        (
+          "Plot[x, {x, -0.8, 0.6}, Frame -> True, \
+           FrameTicks -> {{-0.5, 0, 0.5}, {-1., 0}, None, None}]",
+          "Plot[x, {x, -0.8, 0.6}, Frame -> True]",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, Frame -> True, \
+           FrameTicks -> {{{0.5, \"half\"}}, {0, 1}, Automatic, None}]",
+          "Plot[x, {x, 0, 1}, Frame -> True]",
+        ),
+        (
+          "Graphics[Line[{{0, 0}, {40, 40}}], Frame -> True, \
+           FrameTicks -> {{0, 15, 30}, {0, 5, 35}, None, None}]",
+          "Graphics[Line[{{0, 0}, {40, 40}}], Frame -> True]",
+        ),
+        (
+          "ListPlot[{{1, 2}, {3, 9}}, Frame -> True, \
+           FrameTicks -> {{0, 5}, {0, 5}, None, None}]",
+          "ListPlot[{{1, 2}, {3, 9}}, Frame -> True]",
+        ),
+      ] {
+        assert_eq!(export_svg(flat), export_svg(auto), "{flat}");
+      }
     }
 
     // Bare tick positions in a plot's `FrameTicks` are evaluated, so a tick

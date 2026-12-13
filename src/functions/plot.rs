@@ -7137,7 +7137,9 @@ fn with_frame_tick_functions(
       Expr::List(vec![Expr::List(vec![resolve(&lr[0], y), resolve(&lr[1], y)].into()),
         Expr::List(vec![resolve(&bt[0], x), resolve(&bt[1], x)].into())].into())
     }
-    Expr::List(items) if items.len() == 4 => Expr::List(items.iter().enumerate().map(|(i, e)| resolve(e, if i % 2 == 0 { x } else { y })).collect()),
+    // A flat `{b, l, t, r}` list is not a valid setting (see
+    // `parse_frame_ticks`), so its edges are left unresolved.
+    Expr::List(items) if items.len() == 4 => spec.clone(),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
     // A lone tick function gives each axis its own list; a lone symbol
     // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
@@ -16604,8 +16606,8 @@ impl FrameEdgeTicks {
 }
 
 /// The `(bottom, left, top, right)` edges of a `FrameTicks` value written
-/// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
-/// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
+/// as `None | All | Automatic`, `{{l, r}, {b, t}}` or `{xspec, yspec}`
+/// — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
 /// edge and only marks the top and right one, and `True` (alone, as an
 /// `xspec` / `yspec` or for one edge) reads the same way; `All` labels any
@@ -16635,12 +16637,9 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     _ => false,
   };
   match value {
-    Expr::List(items) if items.len() == 4 => [
-      one(&items[0], true),
-      one(&items[1], true),
-      one(&items[2], false),
-      one(&items[3], false),
-    ],
+    // The pre-version-6 flat `{b, l, t, r}` list is no longer a valid
+    // setting: Wolfram ignores it and draws the automatic ticks.
+    Expr::List(items) if items.len() == 4 => FrameEdgeTicks::defaults(),
     Expr::List(items) if items.len() == 2 && items.iter().all(is_pair) => {
       match (&items[0], &items[1]) {
         (Expr::List(lr), Expr::List(bt)) => [
