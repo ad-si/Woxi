@@ -1110,9 +1110,49 @@ fn adaptive_sample(
   // The denominator floor of the relative bend test scales with the curve:
   // a fixed absolute floor would swamp a curve whose values are all tiny
   // (an absorption spectrum of height 1e-12, say), so its peaks would never
-  // be refined. Where a bend is visible at all it exceeds `visible_bend`,
-  // which keeps the test unchanged for curves of ordinary size.
-  let range_floor = visible_bend.max(f64::MIN_POSITIVE);
+  // be refined. Where a bend is visible at all it exceeds its visibility
+  // threshold (`visible_bend`, or the neighborhood's below), which keeps
+  // the test unchanged for curves of ordinary size.
+
+  // A curve spanning several orders of magnitude (an isotherm whose
+  // `V/(V - b)` part rises to 10^5 while the interesting knee sits
+  // near 600) sets `visible_bend` from its whole height, so the knee's
+  // bends of a few units never pass it and stay corners of the initial
+  // grid. They do show once the curve is drawn in a narrower window
+  // (`Show` with another plot's range), and WL draws them smooth. So where
+  // the curve around a sample (the initial samples within a tenth of the
+  // domain on either side) spans under 1/200 of the whole height — a
+  // stretch drawn almost flat at the curve's own scale — the threshold
+  // there follows that local height instead. Curves of ordinary shape,
+  // whose every neighborhood spans a good part of the height (around the
+  // crest of a sine, too), keep the global threshold.
+  let neighborhood_bend: Vec<f64> = {
+    let ys: Vec<f64> = points.iter().map(|p| p.1).collect();
+    let reach = (initial_n / 10).max(1);
+    (0..ys.len())
+      .map(|i| {
+        let window =
+          &ys[i.saturating_sub(reach)..(i + reach + 1).min(ys.len())];
+        let (lo, hi) = window
+          .iter()
+          .filter(|y| y.is_finite())
+          .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &y| {
+            (lo.min(y), hi.max(y))
+          });
+        if hi > lo && (hi - lo) * 1e-3 < visible_bend / 200.0 {
+          (hi - lo) * 1e-3
+        } else {
+          visible_bend
+        }
+      })
+      .collect()
+  };
+  let bend_floor_at = |x: f64| -> f64 {
+    let i = ((x - x_min) / step)
+      .round()
+      .clamp(0.0, (initial_n - 1) as f64);
+    neighborhood_bend[i as usize]
+  };
 
   // Adaptive refinement passes, one level of `MaxRecursion` each.
   for _ in 0..max_depth {
@@ -1141,9 +1181,10 @@ fn adaptive_sample(
           return true;
         }
         let y_interp = ya + (yc - ya) * (xb - xa) / (xc - xa);
-        let y_range = (yc - ya).abs().max(range_floor);
+        let floor = bend_floor_at(xb);
+        let y_range = (yc - ya).abs().max(floor.max(f64::MIN_POSITIVE));
         let bend = (yb - y_interp).abs();
-        bend / y_range > 0.05 && bend > visible_bend
+        bend / y_range > 0.05 && bend > floor
       })
       .collect();
 
