@@ -4944,6 +4944,23 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
           return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
+        // A machine matrix's norm is the SVD's largest singular value, as
+        // wolframscript computes it: the eigenvalues of the Gram matrix
+        // lose digits (and can pick up complex round-off when it is rank
+        // deficient).
+        if mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+          && mat
+            .iter()
+            .flatten()
+            .all(|c| matches!(c, Expr::Real(_) | Expr::Integer(_)))
+          && let Expr::List(ref singular) =
+            crate::functions::linear_algebra_ast::singular_value_list_ast(
+              std::slice::from_ref(&args[0]),
+            )?
+          && let Some(largest) = singular.first()
+        {
+          return Ok(largest.clone());
+        }
         // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
         let a = args[0].clone();
         let at = call1("Transpose", a.clone());
