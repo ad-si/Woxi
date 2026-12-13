@@ -27502,6 +27502,33 @@ mod interpolation_with_derivatives {
       "{1.0625, 1.5, 2.}"
     );
   }
+
+  #[test]
+  fn stored_kernel_form_keeps_its_derivative_order() {
+    // The `y'` of a stored NDSolve solution carries the derivative order
+    // `{1}` in the sixth slot of its header; it used to be read as `y`.
+    let ifn = "InterpolatingFunction[{{0., 1.}}, {5, 7, 1, {3}, {4}, {1}, 0, 0, 0, Automatic, {}, {}, False}, {{0., 0.5, 1.}}, {Developer`PackedArrayForm, {0, 2, 4, 6}, {1., 0., 1.25, 1., 2., 2.}}, {Automatic}]";
+    // f = 1 + t^2, so this is f' = 2 t and its derivative is f'' = 2.
+    assert_eq!(
+      interpret(&format!(
+        "s = {ifn}; {{s[0.25], s[{{0.5, 0.75}}], s'[0.75], s[\"DerivativeOrder\"]}}"
+      ))
+      .unwrap(),
+      "{0.5, {1., 1.5}, 2., Derivative[1]}"
+    );
+  }
+
+  #[test]
+  fn ndsolve_solution_reports_its_derivative_order() {
+    assert_eq!(
+      interpret(
+        "sol = First[NDSolve[{x''[t] == -x[t], x[0] == 1, x'[0] == 0}, \
+         {x, x'}, {t, 0, 1}]]; #[\"DerivativeOrder\"] & /@ Values[sol]"
+      )
+      .unwrap(),
+      "{0, Derivative[1]}"
+    );
+  }
 }
 
 mod interpolation_n_dimensional {
