@@ -303,6 +303,10 @@ pub(crate) struct Triangle {
   /// the triangle is filled with a gradient between them (see
   /// `smooth_shading`). `None` fills it flat in `color`.
   pub vertex_colors: Option<[(u8, u8, u8); 3]>,
+  /// Whether the face is part of a `Polygon` rather than of the surface of
+  /// a solid (a `Cylinder`, a `Sphere`, …): its outline edges are drawn
+  /// with the depth offset of a `Line` (see `outline_draw_slots`).
+  pub polygon: bool,
 }
 
 /// A `Texture` image placed on one triangle by the texture coordinate of
@@ -958,6 +962,14 @@ fn line_draw_slots(
 /// screen, in projected units: the edge is drawn after the faces that
 /// lie beside it within that reach.
 ///
+/// `lift` is the depth offset toward the viewer the edges of opaque
+/// polygons (see `Triangle::polygon`) are drawn with, as `line_draw_slots`
+/// lifts a line: the Wolfram front end draws the outline of a `Polygon`
+/// like a `Line`, so an edge lying just behind a thin solid in front of it
+/// (the rim of a panel sunk a little into the rod laid along it) is still
+/// drawn over it. The outlines of solids (the rim of a roller tucked just
+/// under a table top) and of translucent faces are not lifted.
+///
 /// Each edge gets its slot and the latest slot it could be drawn at
 /// instead without showing over a face that hides it: the index of that
 /// first face in front (never before the slot itself).
@@ -968,7 +980,16 @@ fn outline_draw_slots(
   owners: &[usize],
   camera: &Camera,
   halo: f64,
+  lift: f64,
 ) -> Vec<(usize, usize)> {
+  let lifts: Vec<(f64, bool)> = owners
+    .iter()
+    .map(|&k| {
+      let opaque = tris.get(k).is_some_and(|t| t.opacity >= 1.0);
+      let polygon = tris.get(k).is_some_and(|t| t.polygon);
+      (if opaque && polygon { lift } else { 0.0 }, opaque)
+    })
+    .collect();
   line_draw_bounds(
     verts,
     tris,
@@ -977,7 +998,7 @@ fn outline_draw_slots(
     camera,
     Some(owners),
     None,
-    None,
+    Some(&lifts),
     halo,
   )
   .into_iter()
@@ -997,7 +1018,12 @@ fn outline_draw_slots(
 /// faces paint over it. A face counts as turned toward the viewer when the
 /// viewer and the far corner of the face across the edge lie on opposite
 /// sides of its plane, which needs no consistent winding. An edge no other
-/// face shares (the rim of an open surface) is not on a solid.
+/// face shares (the rim of an open surface) is not on a solid, and neither
+/// is any edge of polygons forming a surface that has such a rim: the
+/// panels of a dome seen from inside all turn away from the viewer, yet
+/// nothing hides the creases between them. (The faces of a solid primitive
+/// such as a `Cylinder` need not share their edges exactly, so only
+/// polygons are told apart this way.)
 fn front_outline_edges(
   verts: &[[Point3D; 3]],
   tris: &[Triangle],
@@ -1007,23 +1033,61 @@ fn front_outline_edges(
     let q = |v: f64| (v * 1e7).round() as i64;
     (q(p.x), q(p.y), q(p.z))
   };
+  let edge_key = |v: &[Point3D; 3], e: usize| {
+    let (a, b) = (key(v[e]), key(v[(e + 1) % 3]));
+    if a <= b { (a, b) } else { (b, a) }
+  };
   let mut by_edge: std::collections::HashMap<_, Vec<(usize, usize)>> =
     std::collections::HashMap::new();
+  // The faces joined by any shared edge (the triangles of one polygon
+  // meet along edges that are not outline edges) form one surface, with
+  // the first face found on each edge and how many share it.
+  let mut all_edges: std::collections::HashMap<_, (usize, usize)> =
+    std::collections::HashMap::new();
+  let mut parent: Vec<usize> = (0..verts.len()).collect();
+  fn root(parent: &mut [usize], mut k: usize) -> usize {
+    while parent[k] != k {
+      parent[k] = parent[parent[k]];
+      k = parent[k];
+    }
+    k
+  }
   for (k, (v, t)) in verts.iter().zip(tris).enumerate() {
     for e in 0..3 {
+      let edge = edge_key(v, e);
       if t.boundary[e] {
-        let (a, b) = (key(v[e]), key(v[(e + 1) % 3]));
-        by_edge
-          .entry(if a <= b { (a, b) } else { (b, a) })
-          .or_default()
-          .push((k, e));
+        by_edge.entry(edge).or_default().push((k, e));
       }
+      match all_edges.entry(edge) {
+        std::collections::hash_map::Entry::Occupied(mut o) => {
+          let (first, count) = o.get_mut();
+          *count += 1;
+          let (a, b) = (root(&mut parent, *first), root(&mut parent, k));
+          parent[a] = b;
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+          slot.insert((k, 1));
+        }
+      }
+    }
+  }
+  // A surface with an edge no other face shares has a rim. (The rim of a
+  // `Cylinder`'s cap is an outline edge of the cap only, but the facets of
+  // its side share it.)
+  let mut open = vec![false; verts.len()];
+  for &(k, count) in all_edges.values() {
+    if count == 1 {
+      let r = root(&mut parent, k);
+      open[r] = true;
     }
   }
   let toward_viewer = camera.toward_viewer_fn();
   let mut front = vec![true; verts.len() * 3];
   for faces in by_edge.values() {
     for &(k, e) in faces {
+      if tris[k].polygon && open[root(&mut parent, k)] {
+        continue;
+      }
       let Some(&(other, oe)) = faces.iter().find(|&&(j, _)| j != k) else {
         continue;
       };
@@ -1415,6 +1479,11 @@ fn line_draw_bounds(
                 margin,
                 scene_extent,
                 &toward_viewer,
+                if opaque_line && tris[k].opacity >= 1.0 {
+                  lift
+                } else {
+                  0.0
+                },
               ) {
                 first_front = k;
                 break;
@@ -1471,9 +1540,11 @@ fn face_hides_edge(
   margin: f64,
   scene_extent: f64,
   toward_viewer: &impl Fn(Point3D) -> [f64; 3],
+  lift: f64,
 ) -> bool {
   let mut n = triangle_normal(v[0], v[1], v[2]);
-  if v_dot(n, toward_viewer(v[0])) < 0.0 {
+  let view = toward_viewer(v[0]);
+  if v_dot(n, view) < 0.0 {
     n = [-n[0], -n[1], -n[2]];
   }
   let size = (0..3)
@@ -1493,6 +1564,11 @@ fn face_hides_edge(
   if d0.max(d1) > 1e-6 * size.max(1e-300)
     || d0.min(d1) >= -in_front_tolerance(size, scene_extent)
   {
+    return false;
+  }
+  // A lifted edge (see `line_draw_slots`) is hidden only by a face lying
+  // in front of all of it by more than its lift along the line of sight.
+  if lift > 0.0 && d0.max(d1) * v_len(view) >= -lift * v_dot(n, view).abs() {
     return false;
   }
   let t = projected;
@@ -5564,6 +5640,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           plot_style: None,
         });
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -5727,6 +5804,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     _ => ((204, 204, 204), 1.0),
                   };
                   all_triangles.push(Triangle {
+                    polygon: false,
                     boundary: [true; 3],
                     edge_color: None,
                     edge_opacity: 1.0,
@@ -5871,6 +5949,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             None => ((178, 178, 178), 1.0),
           };
           all_triangles.push(Triangle {
+            polygon: false,
             boundary: [false; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -21601,6 +21680,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let center = tri_center(v0, v1, v2);
         triangle_vertices.push([v0, v1, v2]);
         all_triangles.push(Triangle {
+          polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
           boundary,
           edge_color: prim_style.edge_color,
           edge_opacity: prim_style.edge_opacity,
@@ -21870,6 +21950,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       triangle_vertices.push([v0, v1, v2]);
       all_triangles.push(Triangle {
+        polygon: matches!(prim, Primitive3D::Polygon3D { .. }),
         boundary,
         edge_color: prim_style.edge_color,
         edge_opacity: prim_style.edge_opacity,
@@ -23134,6 +23215,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &outline_owners,
       &camera,
       OUTLINE_HALO_PX / scale.abs().max(1e-300),
+      depth_quantum * 1e3 * LINE_DEPTH_OFFSET,
     );
     let outline_slot = |pos: usize, e: usize| {
       outline_index
@@ -25414,6 +25496,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         plot_style: None,
       });
       base.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -25568,6 +25651,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
         mesh_world.push([v0, v1, v2]);
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -26657,6 +26741,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
 
           all_triangles.push(Triangle {
+            polygon: false,
             boundary: [true; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -26702,6 +26787,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
 
           all_triangles.push(Triangle {
+            polygon: false,
             boundary: [true; 3],
             edge_color: None,
             edge_opacity: 1.0,
@@ -27597,6 +27683,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               z: (v0.z + v1.z + v2.z) / 3.0,
             };
             all_triangles.push(Triangle {
+              polygon: false,
               boundary: [true; 3],
               edge_color: None,
               edge_opacity: 1.0,
@@ -27623,6 +27710,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               z: (v0.z + v2.z + v3.z) / 3.0,
             };
             all_triangles.push(Triangle {
+              polygon: false,
               boundary: [true; 3],
               edge_color: None,
               edge_opacity: 1.0,
@@ -29600,6 +29688,7 @@ fn contour3d_render(
       z: (tri_norm[0].z + tri_norm[1].z + tri_norm[2].z) / 3.0,
     };
     all_triangles.push(Triangle {
+      polygon: false,
       boundary: [mesh_all; 3],
       edge_color: style.and_then(|s| s.edge_color),
       edge_opacity: style.map_or(1.0, |s| s.edge_opacity),
@@ -36079,6 +36168,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z: (v0.z + v1.z + v2.z) / 3.0,
         };
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -36899,6 +36989,7 @@ mod painter_order_tests {
 
   fn flat_triangle(verts: [Point3D; 3], camera: &Camera) -> Triangle {
     Triangle {
+      polygon: false,
       projected: std::array::from_fn(|i| project(verts[i], camera)),
       depth: 0.0,
       color: (0, 0, 0),
@@ -36940,7 +37031,8 @@ mod painter_order_tests {
     let tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
-    let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
+    let slots =
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0);
     let (slot, latest) = slots[0];
     assert!(
       slot <= 1,
@@ -36954,7 +37046,8 @@ mod painter_order_tests {
     verts[1] = [p(0.8, 0.0, 1.0), p(2.2, 0.0, 1.0), p(1.5, 1.0, 1.0)];
     let tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
+    let slots =
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0);
     assert_eq!(slots[0], (3, usize::MAX));
   }
 
@@ -36986,7 +37079,7 @@ mod painter_order_tests {
       ];
       let tris: Vec<Triangle> =
         verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0)[0]
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0, 0.0)[0]
     };
     // Rising in front of the edge away from the shared corner.
     let in_front = [p(10.0, 0.0, 0.0), p(9.0, -0.05, 1.0), p(9.0, 0.05, 1.0)];
@@ -37029,7 +37122,7 @@ mod painter_order_tests {
       let verts = beside(z);
       let tris: Vec<Triangle> =
         verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.1)[0].0
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.1, 0.0)[0].0
     };
     // Far in front, as a pole stands in front of the edge it hides.
     assert_eq!(slots_at(30.0), 1, "edge lifted over the faces in front");
@@ -37228,6 +37321,7 @@ mod painter_order_tests {
       margin,
       0.0,
       &toward,
+      0.0,
     ));
     let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
     assert!(!face_hides_edge(
@@ -37238,6 +37332,7 @@ mod painter_order_tests {
       margin,
       0.0,
       &toward,
+      0.0,
     ));
     // An edge in front of the face is not hidden by it.
     let in_front = [p(5.0, -1.0, 2.0), p(5.0, 1.0, 2.0)];
@@ -37249,7 +37344,26 @@ mod painter_order_tests {
       margin,
       0.0,
       &toward,
+      0.0,
     ));
+    // A lifted edge is hidden only by a face more than its lift in front:
+    // the face lies 1 in front of the crossing edge.
+    for (lift, hidden) in [(0.5, true), (2.0, false)] {
+      assert_eq!(
+        face_hides_edge(
+          &face,
+          &projected,
+          &crossing,
+          ((5.0, -1.0), (5.0, 1.0)),
+          margin,
+          0.0,
+          &toward,
+          lift,
+        ),
+        hidden,
+        "lift {lift}"
+      );
+    }
   }
 
   #[test]

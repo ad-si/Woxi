@@ -13034,6 +13034,15 @@ picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
 
+Four saved snapshots of an unboxed scene under `SphericalRegion -> True`,
+`ViewAngle -> Pi/30`, `ViewPoint -> {5, -5, -4}`, `ImageSize -> 300` and
+an explicit `PlotRange -> 5 {{-1, 1}, {-1, 1}, {-0.4, 1}}` draw it 0.958
+times Woxi's size in width and height alike (247 × 188 px against 258 ×
+196 px), so Woxi is again about 4% too large. A cube under the same two
+options with a cubic `PlotRange -> 9` seen from `{7, 20, 0}` matches
+wolframscript, so the factor may depend on the box shape or the view
+direction.
+
 ### `WaveletScalogram` frame coordinates are inferred
 
 The scalogram's shape (`AspectRatio -> 1/GoldenRatio`, 2% plot range
