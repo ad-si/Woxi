@@ -10955,6 +10955,31 @@ mod graphics {
       );
     }
 
+    /// Saturation and brightness outside `0..=1` are clipped to that range
+    /// (the hue itself is cyclic). Regression: they went straight into the
+    /// HSB conversion, so e.g. `Hue[2.4, 2.1, 3.4]` painted pure green
+    /// instead of the clipped `Hue[0.4, 1, 1]`.
+    #[test]
+    fn hue_clips_out_of_range_saturation_and_brightness() {
+      for (wild, clipped) in [
+        ("Hue[2.4, 2.1, 3.4]", "Hue[0.4, 1, 1]"),
+        ("Hue[0.15, 1.7, 0.8]", "Hue[0.15, 1, 0.8]"),
+        ("Hue[0.7, 0.5, -2]", "Hue[0.7, 0.5, 0]"),
+        ("Hue[0.3, -1, 0.5]", "Hue[0.3, 0, 0.5]"),
+        ("Hue[-0.6, 3]", "Hue[0.4, 1]"),
+      ] {
+        assert_eq!(
+          export_svg(&format!("Graphics[{{{wild}, Disk[]}}]")),
+          export_svg(&format!("Graphics[{{{clipped}, Disk[]}}]")),
+          "{wild}"
+        );
+      }
+      assert!(
+        export_svg("Graphics[{Hue[2.4, 2.1, 3.4], Disk[]}]")
+          .contains("rgb(0,255,102)")
+      );
+    }
+
     #[test]
     fn directive_compound() {
       insta::assert_snapshot!(export_svg(
