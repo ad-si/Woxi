@@ -32365,7 +32365,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
         }
         '*' => {
           if !plain.is_empty() {
-            res.push((Expr::String(std::mem::take(&mut plain)), false));
+            res.push((plain_text_unit(std::mem::take(&mut plain)), false));
           }
           let (e, ni) = parse_explicit_box(cs, i + 2);
           res.push((e, true));
@@ -32374,7 +32374,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
         }
         '(' => {
           if !plain.is_empty() {
-            res.push((Expr::String(std::mem::take(&mut plain)), false));
+            res.push((plain_text_unit(std::mem::take(&mut plain)), false));
           }
           match find_box_group_close(cs, i + 2) {
             Some(close) => {
@@ -32401,7 +32401,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
             Some(k) => {
               let word = plain.split_off(k);
               if !plain.is_empty() {
-                res.push((Expr::String(std::mem::take(&mut plain)), false));
+                res.push((plain_text_unit(std::mem::take(&mut plain)), false));
               }
               Some(Expr::String(word))
             }
@@ -32446,7 +32446,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
     }
     if let Some((e, ni)) = bare_box_head_at(cs, i) {
       if !plain.is_empty() {
-        res.push((Expr::String(std::mem::take(&mut plain)), false));
+        res.push((plain_text_unit(std::mem::take(&mut plain)), false));
       }
       res.push((e, true));
       i = ni;
@@ -32456,9 +32456,21 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
     i += 1;
   }
   if !plain.is_empty() {
-    res.push((Expr::String(plain), false));
+    res.push((plain_text_unit(plain), false));
   }
   res
+}
+
+/// A plain text run of a label string as a box unit. Box renderers read a
+/// string box as its quoted source and drop one pair of enclosing quotes, so
+/// a run that itself starts and ends with `"` (the label `"\"?\""`) is
+/// wrapped in one more pair: its own quotes are text and stay visible.
+fn plain_text_unit(text: String) -> Expr {
+  if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
+    Expr::String(format!("\"{text}\""))
+  } else {
+    Expr::String(text)
+  }
 }
 
 /// Parse the content of a `\(…\)` group. A group holding just a string

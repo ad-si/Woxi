@@ -2098,3 +2098,41 @@ mod invisible_layout_items {
     assert!(out.contains(&expected), "{expected}: {out}");
   }
 }
+
+/// A string whose own text begins and ends with a quote character keeps
+/// those quotes when typeset; only a string box's enclosing quotes are
+/// hidden. Regression: `Style["\"?\"", Red]` in a `Row` was drawn as a bare
+/// `?`.
+mod quoted_string_text {
+  use super::*;
+
+  fn texts(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  #[test]
+  fn styled_item_in_a_row_keeps_its_quotes() {
+    let svg = texts(r#"Row[{"marked ", Style["\"?\"", Red], "."}]"#);
+    assert!(svg.contains(">&quot;?&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn plain_row_item_keeps_its_quotes() {
+    let svg = texts(r#"Row[{"\"ab\"", 1}]"#);
+    assert!(svg.contains(">&quot;ab&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn graphics_text_keeps_its_quotes() {
+    let svg = texts(r#"Graphics[Text["\"x\""]]"#);
+    assert!(svg.contains(">&quot;x&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn unquoted_text_is_unchanged() {
+    let svg = texts(r#"Style["x", Red]"#);
+    assert!(svg.contains(">x</text>"), "{svg}");
+    assert!(!svg.contains("&quot;"), "{svg}");
+  }
+}
