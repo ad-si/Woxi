@@ -11592,6 +11592,32 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "ParametricFunction" && args.len() == 1 && is_output {
         return "ParametricFunction[<>]".to_string();
       }
+      // The legacy `Splines\`` package formats its objects with their
+      // fitted data elided.
+      if is_output
+        && crate::functions::splines_package::is_splines_display_head(
+          name, "Spline",
+        )
+        && args.len() >= 3
+        && matches!(&args[2], Expr::FunctionCall { name: f, .. }
+          if crate::functions::splines_package::is_splines_display_head(
+            f, "SplineFunction"))
+      {
+        return format!("Spline[{},{},<>]", fmt(&args[0]), fmt(&args[1]));
+      }
+      if is_output
+        && crate::functions::splines_package::is_splines_display_head(
+          name,
+          "SplineFunction",
+        )
+        && args.len() >= 3
+      {
+        return format!(
+          "SplineFunction[{}, {}, <>]",
+          fmt(&args[0]),
+          fmt(&args[1])
+        );
+      }
       // Special case: Skeleton[n] displays as <<n>>
       if name == "Skeleton" && args.len() == 1 {
         return format!("<<{}>>", fmt(&args[0]));

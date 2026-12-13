@@ -4453,6 +4453,13 @@ fn collect_primitives(
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
+        name
+          if crate::functions::splines_package::is_splines_head(
+            name, "Spline",
+          ) =>
+        {
+          parse_legacy_spline(args, style, prims);
+        }
         "BSplineCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bspline(args, &style.stroked(), prims);
@@ -13538,6 +13545,31 @@ fn parse_bezier(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       filled: false,
       style: style.clone(),
     });
+  }
+}
+
+/// A legacy `Splines\`Spline[pts, type, …]` primitive: its sampled curve,
+/// plus its points when `SplineDots` asks for them.
+fn parse_legacy_spline(
+  args: &[Expr],
+  style: &StyleState,
+  prims: &mut Vec<Primitive>,
+) {
+  use crate::functions::splines_package::{spline_dots, spline_polyline};
+  let Some(curve) = spline_polyline(args) else {
+    return;
+  };
+  prims.push(Primitive::Line {
+    segments: vec![curve],
+    vertex_colors: None,
+    style: style.stroked().into_owned(),
+  });
+  if let Some(dots) = spline_dots(args) {
+    let mut dot_style = style.clone();
+    if let Some(directive) = dots {
+      apply_directive(&directive, &mut dot_style);
+    }
+    parse_point(&args[..1], &dot_style, prims);
   }
 }
 

@@ -1137,6 +1137,13 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     }
     crate::prepend_to_context_path(ctx);
   }
+  if ctx == "Splines`" {
+    // A bare `Spline` read after the package is loaded is the package's.
+    for name in crate::functions::splines_package::EXPORTS {
+      crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
+    }
+    crate::prepend_to_context_path(ctx);
+  }
   if ctx == "VectorFieldPlots`" {
     // A bare `VectorFieldPlot` read after the package is loaded is the
     // package's; its functions dispatch on the qualified names.
@@ -7485,6 +7492,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   if let Some(result) =
     crate::functions::vector_field_plots::vector_field_plots_ast(name, args)
+  {
+    return result;
+  }
+
+  if let Some(result) =
+    crate::functions::splines_package::splines_ast(name, args)
   {
     return result;
   }
