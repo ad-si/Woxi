@@ -7732,6 +7732,21 @@ edges about 1 long with the lowest coordinates at 0. A `Graph` drawn with an
 explicit `PlotRange` already uses Wolfram's units, so the window shows the
 same region of the drawing.
 
+### Automatic layout of directed acyclic graphs: size cutoff and vertex order
+
+```sh
+woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
+  DirectedEdges -> True]'
+```
+
+Woxi lays out connected directed acyclic graphs in layers whatever their size.
+Wolfram's front end (from a notebook's stored renderings) does so for the
+graph above up to 34 vertices but switches to a spring-electrical embedding
+at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+also orders the vertices differently (vertices without successors tend to
+come first), by a crossing-reduction heuristic that is internal. **Not
+reproducible** from the available output.
+
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
 `GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
