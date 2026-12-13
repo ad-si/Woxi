@@ -50802,11 +50802,22 @@ pub fn overlay_svg(args: &[Expr]) -> Option<String> {
 
   let (align_h, align_v) = parse_overlay_alignment(&args[1..]);
 
+  // Graphics are transparent by default, so a layer stacked on top of
+  // another must not paint the opaque plate its renderer draws behind it:
+  // only the bottom layer keeps it (unless a layer sets a `Background`).
   let svgs: Vec<String> = items
     .iter()
     .filter_map(|item| {
       let svg = crate::evaluator::expr_to_svg(item);
-      (!svg.is_empty()).then_some(svg)
+      (!svg.is_empty()).then_some((item, svg))
+    })
+    .enumerate()
+    .map(|(i, (item, svg))| {
+      if i == 0 {
+        svg
+      } else {
+        transparent_layout_cell(item, svg)
+      }
     })
     .collect();
 
