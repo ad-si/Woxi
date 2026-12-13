@@ -273,6 +273,12 @@ fn refinement_score(
   let u = (b.0 - a.0) / span;
   let mut score: Option<f64> = None;
   for ((p0, p1), p2) in ra.iter().zip(rb).zip(rc) {
+    let finite = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
+    // A curve that is absent all along the stretch (its slot gave no
+    // point) has nothing there to refine.
+    if !finite(p0) && !finite(p1) && !finite(p2) {
+      continue;
+    }
     if !p0.0.is_finite()
       || !p0.1.is_finite()
       || !p1.0.is_finite()
@@ -667,10 +673,24 @@ fn sample_whole_rows(
   // `{{fx, fy} /. rule}` curve slots) only steer styling and are flattened.
   let mut rows = Vec::new();
   if collect_pairs(&result, &mut rows) && !rows.is_empty() {
-    Some(rows)
-  } else {
-    None
+    return Some(rows);
   }
+  // Each curve is sampled on its own: a slot that gives no point at this
+  // parameter (`None`, as in `If[t > t0, {x, y}, None]`, or anything else
+  // non-numeric) leaves a gap in that curve only, while the other curves
+  // still get their points.
+  let mut rows = Vec::new();
+  let mut any_point = false;
+  for item in items {
+    let mut slot = Vec::new();
+    if collect_pairs(item, &mut slot) && !slot.is_empty() {
+      any_point = true;
+      rows.extend(slot);
+    } else {
+      rows.push((f64::NAN, f64::NAN));
+    }
+  }
+  any_point.then_some(rows)
 }
 
 /// Flatten a nested list of numeric `{x, y}` pairs into `out`. Returns
@@ -1508,7 +1528,18 @@ fn render_curves(
         st
       })
       .collect();
-    let svg = generate_svg_with_filling(&runs, x_range, y_range, plot_opts);
+    // Drawn runs overlap like `Plot`'s, unless a dash pattern carries on
+    // across their joins (an overlap would shift it).
+    let dashed = base.iter().any(|st| st.dashing.is_some());
+    let svg = if dashed {
+      generate_svg_with_filling(&runs, x_range, y_range, plot_opts)
+    } else {
+      let mut drawn = runs.clone();
+      crate::functions::plot::overlap_color_runs(&mut drawn, |i| {
+        continues[i] && owners[i] == owners[i - 1]
+      });
+      generate_svg_with_filling(&drawn, x_range, y_range, plot_opts)
+    };
     colored_runs =
       Some((runs, std::mem::replace(&mut plot_opts.plot_style, base)));
     plot_opts.color_function = Some(cf);

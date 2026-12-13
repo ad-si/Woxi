@@ -5227,6 +5227,17 @@ mod fuzz_hard_errors {
     check("N[1, $MinPrecision]", "0``0", &[]);
   }
 
+  /// Regression: the magnitude `N[x, 0]` keeps was the platform's `log10`
+  /// of the nearest machine number, which is off in the last digit on some
+  /// systems (glibc gave `0``0.4771212547196625` for `N[1/3, 0]`). It is
+  /// now rounded once from the value itself.
+  #[test]
+  fn n_precision_zero_magnitude_is_correctly_rounded() {
+    check("N[1/3, 0]", "0``0.47712125471966244", &[]);
+    check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
+    check("N[-10^400/3, 0]", "0``-399.52287874528037", &[]);
+  }
+
   #[test]
   fn zero_accuracy_arithmetic() {
     check("0``1*0``2", "0``3.", &[]);
