@@ -2,6 +2,31 @@
 
 # Unreleased
 
+- `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
+    `Thickness` of the lines in `g` by the transform's magnification, as
+    Wolfram draws them, so strokes grow along with a scaled-up shape.
+    Absolute widths (`AbsoluteThickness`, `Thick`, the default line) stay
+    as they are.
+- A 3D plot surface colored by `PlotStyle` keeps the default theme's white
+    `Specularity` highlight when the plot sets a `Lighting` option, such as
+    `Lighting -> "Neutral"`, as a published Demonstration snapshot shows.
+    It used to be drawn matte, with flatter and more saturated colors.
+- `N[expr, 0]` gives the accuracy of each number's magnitude correctly
+    rounded (`N[1/3, 0]` is ``0``0.47712125471966244``), not off in the
+    last digit from the platform's `Log10`.
+- `InsertLinebreaks` keeps the line breaks already in its string and wraps
+    each line on its own, so a line that fits stays whole. It used to count
+    a break as part of a word, which split a short line in two.
+- A `PlotLabel -> Style[Column[{…}], size]` title one of whose lines holds
+    a fraction (also inside an exponent, `10^(a - b/(T + c))`) stacks that
+    fraction, as the unstyled `Column` title already did, instead of
+    flattening it to `b/(T + c)` in a line that ran past the picture.
+- The accuracy of a zero of precision 0 (`N[1/3, 0]` is
+    `0``0.47712125471966244`) is worked out from all digits of the number,
+    so it no longer depends on how the platform rounds a machine `log10`.
+- A `"∑"` (or other large-operator) string in a typeset label is literal
+    text, set at the size of the text around it rather than as a
+    display-size summation sign.
 - A `BaseStyle` on a `Row` or `Column` in a plot label
     (`Row[{…}, BaseStyle -> {11, Italic}]`) styles the items it lays out,
     as `Style[Row[{…}], 11, Italic]` does. It used to be ignored.
