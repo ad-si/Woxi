@@ -74,7 +74,10 @@ pub(super) fn dispatch_audio_functions(
     "AudioCapture" if args.is_empty() => Some(Ok(fail_expr())),
     // WebAudioSearch requires the paid web audio search service; without
     // service credentials it fails.
-    "WebAudioSearch" if !args.is_empty() => Some(Ok(fail_expr())),
+    // (Only a search string is searched for: anything else stays.)
+    "WebAudioSearch" if matches!(args.first(), Some(Expr::String(_))) => {
+      Some(Ok(fail_expr()))
+    }
     _ => None,
   }
 }

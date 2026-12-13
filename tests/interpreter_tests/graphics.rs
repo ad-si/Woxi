@@ -78583,6 +78583,76 @@ mod grid_text_in_graphics {
     );
   }
 
+  /// The `<svg x=… y=…>` origins of the pictures nested in a grid's SVG.
+  fn nested_picture_origins(svg: &str) -> Vec<(f64, f64)> {
+    svg
+      .split("<svg x=\"")
+      .skip(1)
+      .map(|rest| {
+        let x: f64 = rest.split('"').next().unwrap().parse().unwrap();
+        let y: f64 = rest
+          .split("y=\"")
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+          .parse()
+          .unwrap();
+        (x, y)
+      })
+      .collect()
+  }
+
+  /// An `Alignment` option must not move the pictures of a grid apart: a
+  /// framed grid of 40-pixel pictures keeps them 9 pixels apart (and 4.5
+  /// pixels inside the frame) with or without it, and an unframed one 6
+  /// pixels apart with no margin. Regression: with `Alignment -> Top` the
+  /// table engine spaced them as text cells, 12 pixels apart horizontally
+  /// and 2 vertically.
+  #[test]
+  fn grid_alignment_keeps_picture_spacing() {
+    let grid = |opts: &str| {
+      interpret(&format!(
+        r#"g = Graphics[Disk[], ImageSize -> 40]; ExportString[Grid[{{{{g, g, g}}, {{g, g, g}}}}{opts}], "SVG"]"#
+      ))
+      .unwrap()
+    };
+    for opts in [
+      ", Frame -> True, Alignment -> Top",
+      ", Frame -> All, Alignment -> Left",
+    ] {
+      let svg = grid(opts);
+      let origins = nested_picture_origins(&svg);
+      assert_eq!(origins.len(), 6, "{svg}");
+      let (x0, y0) = origins[0];
+      assert!((x0 - 4.5).abs() <= 0.5 && (y0 - 4.5).abs() <= 0.5, "{svg}");
+      assert_eq!(origins[1].0 - x0, 49.0, "{svg}");
+      assert_eq!(origins[2].0 - origins[1].0, 49.0, "{svg}");
+      assert_eq!(origins[3].1 - y0, 49.0, "{svg}");
+    }
+    let svg = grid(", Alignment -> Top");
+    let origins = nested_picture_origins(&svg);
+    assert_eq!(origins[0].0, 0.0, "{svg}");
+    assert_eq!(origins[1].0, 46.0, "{svg}");
+    assert_eq!(origins[2].0, 92.0, "{svg}");
+    assert_eq!(origins[3].1 - origins[0].1, 46.0, "{svg}");
+    assert!(svg.starts_with("<svg width=\"132\""), "{svg}");
+  }
+
+  /// A picture centered in a grid column sits in the middle of the cell's
+  /// own area, not of the column run with its uneven outer gaps.
+  #[test]
+  fn grid_picture_centered_between_uneven_gaps() {
+    let svg = interpret(
+      r#"g = Graphics[Disk[], ImageSize -> 40]; ExportString[Grid[{{g, "a"}}, Spacings -> {{1 -> 0, 2 -> 2}, Automatic}, Alignment -> Center], "SVG"]"#,
+    )
+    .unwrap();
+    let origins = nested_picture_origins(&svg);
+    assert_eq!(origins.len(), 1, "{svg}");
+    assert_eq!(origins[0].0, 0.0, "{svg}");
+  }
+
   #[test]
   fn grid_background_accepts_index_rules_for_rows() {
     let svg = interpret(

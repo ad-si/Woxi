@@ -9892,9 +9892,12 @@ font-size=\"90%\">i</tspan>"
       ("Animate[x]", "Animate[x]"),
       ("Animator[0]", "Animator[0]"),
       ("ListAnimate[{1, 2, 3}]", "ListAnimate[{1, 2, 3}]"),
+      // ControllerManipulate is a Manipulate with its controller options.
       (
         "ControllerManipulate[x, {x, 0, 1}]",
-        "ControllerManipulate[x, {x, 0, 1}]",
+        "Manipulate[x, {x, 0, 1}, AppearanceElements -> None, \
+         ControllerMethod -> Automatic, ControlType -> None, \
+         Paneled -> False, SynchronousUpdating -> True]",
       ),
       ("Trigger[Dynamic[x]]", "Trigger[Dynamic[x]]"),
       ("SetterBar[1, {1, 2, 3}]", "SetterBar[1, {1, 2, 3}]"),

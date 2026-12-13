@@ -224,7 +224,7 @@ pub fn jacobi_dn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // JacobiDN[u, 0] = 1
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(Expr::Integer(1));
   }
 
@@ -270,7 +270,7 @@ pub fn jacobi_sn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // JacobiSN[u, 0] = Sin[u]
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Sin", u.clone()));
   }
 
@@ -319,7 +319,7 @@ pub fn jacobi_cn_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // JacobiCN[u, 0] = Cos[u]
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Cos", u.clone()));
   }
 
@@ -708,11 +708,11 @@ pub fn jacobi_sc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
   // JacobiSC[u, 0] = Tan[u]
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Tan", u.clone()));
   }
   // JacobiSC[u, 1] = Sinh[u]
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Sinh", u.clone()));
   }
 
@@ -747,11 +747,11 @@ pub fn jacobi_dc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(1));
   }
   // JacobiDC[u, 0] = Sec[u]
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Sec", u.clone()));
   }
   // JacobiDC[u, 1] = 1
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(Expr::Integer(1));
   }
 
@@ -786,11 +786,11 @@ pub fn jacobi_cd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(1));
   }
   // JacobiCD[u, 0] = Cos[u]
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Cos", u.clone()));
   }
   // JacobiCD[u, 1] = 1
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(Expr::Integer(1));
   }
 
@@ -824,10 +824,10 @@ pub fn jacobi_sd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::Integer(0));
   }
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Sin", u.clone()));
   }
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Sinh", u.clone()));
   }
 
@@ -854,10 +854,10 @@ pub fn jacobi_cs_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_expr_zero(u) {
     return Ok(id_expr("ComplexInfinity"));
   }
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Cot", u.clone()));
   }
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Csch", u.clone()));
   }
 
@@ -884,10 +884,10 @@ pub fn jacobi_ds_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_expr_zero(u) {
     return Ok(id_expr("ComplexInfinity"));
   }
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Csc", u.clone()));
   }
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Csch", u.clone()));
   }
 
@@ -914,10 +914,10 @@ pub fn jacobi_ns_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_expr_zero(u) {
     return Ok(id_expr("ComplexInfinity"));
   }
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Csc", u.clone()));
   }
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Coth", u.clone()));
   }
 
@@ -948,10 +948,10 @@ pub fn jacobi_nd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::Integer(1));
   }
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(Expr::Integer(1));
   }
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Cosh", u.clone()));
   }
 
@@ -982,10 +982,10 @@ pub fn jacobi_nc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(Expr::Integer(1));
   }
-  if is_expr_zero(m) {
+  if is_expr_zero(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Sec", u.clone()));
   }
-  if is_expr_one(m) {
+  if is_expr_one(m) && !(has_real_arg(u, m) && expr_to_f64(u).is_some()) {
     return Ok(call1("Cosh", u.clone()));
   }
 

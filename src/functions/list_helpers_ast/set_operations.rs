@@ -1269,8 +1269,10 @@ pub fn symmetric_difference_ast(
   }
   // Every argument (but a trailing option) must be an expression with
   // elements.
+  // (An infinity is a DirectedInfinity call, not an atom.)
   if let Some(atom) = lists.iter().find(|l| {
     !matches!(l, Expr::Rule { .. })
+      && crate::functions::expr_form::infinity_children(l).is_none()
       && crate::functions::list_helpers_ast::sorting::is_atomic_arg(l)
   }) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -1323,6 +1325,9 @@ pub fn symmetric_difference_ast(
       Expr::List(_) => Some("List".to_string()),
       Expr::Rule { .. } | Expr::RuleDelayed { .. } => None,
       Expr::FunctionCall { name, .. } => Some(name.clone()),
+      _ if crate::functions::expr_form::infinity_children(e).is_some() => {
+        Some("DirectedInfinity".to_string())
+      }
       _ => None,
     }
   };
