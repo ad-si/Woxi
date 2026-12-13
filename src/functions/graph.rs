@@ -8865,14 +8865,21 @@ pub fn transitive_closure_graph_ast(
 /// same reachability relation. For a directed acyclic graph this reduction is
 /// unique and is a subgraph: edge (u, v) is kept iff there is no longer path
 /// from u to v. Graphs containing a directed cycle (including any undirected
-/// edge or self-loop) are left unevaluated, since Wolfram's reduction there
-/// relies on an internal strongly-connected-component convention.
+/// edge) are left unevaluated, since Wolfram's reduction there relies on an
+/// internal strongly-connected-component convention. Self-loops carry no
+/// reachability information beyond the trivial path and are dropped. The
+/// input graph's options (VertexLabels, ImageSize, ...) are kept, and any
+/// trailing options are merged in as `Graph[g, opts]` would.
 pub fn transitive_reduction_graph_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated =
     |args: &[Expr]| unevaluated("TransitiveReductionGraph", args);
-  if args.len() != 1 {
+  if args.is_empty()
+    || !args[1..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return Ok(unevaluated(args));
   }
   // Accept raw edge lists like wolframscript does.
@@ -8883,12 +8890,14 @@ pub fn transitive_reduction_graph_ast(
     ))?,
     other => other.clone(),
   };
-  let (vertices, edges) = match &graph {
+  let (vertices, edges, graph_options) = match &graph {
     Expr::FunctionCall { name, args: gargs }
       if name == "Graph" && gargs.len() >= 2 =>
     {
       match (&gargs[0], &gargs[1]) {
-        (Expr::List(v), Expr::List(e)) => (v.clone(), e.clone()),
+        (Expr::List(v), Expr::List(e)) => {
+          (v.clone(), e.clone(), gargs[2..].to_vec())
+        }
         _ => return Ok(unevaluated(args)),
       }
     }
@@ -8912,6 +8921,9 @@ pub fn transitive_reduction_graph_ast(
       match name.as_str() {
         // An undirected edge behaves like a 2-cycle, which triggers the
         // strongly-connected fallback below.
+        // A self-loop only restates the trivial path from a vertex to
+        // itself, so the reduction drops it.
+        "DirectedEdge" | "UndirectedEdge" if u == v => {}
         "DirectedEdge" => adjacency[u][v] = true,
         "UndirectedEdge" => {
           adjacency[u][v] = true;
@@ -8963,10 +8975,16 @@ pub fn transitive_reduction_graph_ast(
     }
   }
 
-  Ok(call(
-    "Graph",
-    vec![Expr::List(vertices), Expr::List(reduced_edges.into())],
-  ))
+  let mut graph_args =
+    vec![Expr::List(vertices), Expr::List(reduced_edges.into())];
+  graph_args.extend(graph_options);
+  let reduced = call("Graph", graph_args);
+  if args.len() == 1 {
+    return Ok(reduced);
+  }
+  let mut merged = vec![reduced];
+  merged.extend(args[1..].iter().cloned());
+  crate::evaluator::evaluate_expr_to_expr(&call("Graph", merged))
 }
 
 /// ReverseGraph[g] - the graph with every directed edge reversed (undirected

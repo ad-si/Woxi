@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `TransitiveReductionGraph` drops self-loops, so a reflexive order
+    relation (such as `SubsetQ` over all pairs) reduces to its Hasse
+    diagram. It keeps the input graph's options (`VertexLabels`,
+    `ImageSize`, …) and accepts trailing options like `PlotLabel`, which
+    it merges in as `Graph[g, opts]` does. Both cases used to stay
+    unevaluated.
 - `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
     `Thickness` of the lines in `g` by the transform's magnification, as
     Wolfram draws them, so strokes grow along with a scaled-up shape.
