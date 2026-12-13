@@ -1367,6 +1367,27 @@ mod compile {
     );
   }
 
+  // Re-evaluating a compiled function (Woxi's own two-part form, its
+  // Listable variant, or a version-less notebook dump) does not report
+  // `CompiledFunction::argrx` for its argument count.
+  #[test]
+  fn compiled_function_reevaluation_is_silent() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "{CompiledFunction[{x}, x^2][3], \
+        CompiledFunction[{{x, _Real, 0}}, 2 x, Listable][{1., 2.}], \
+        CompiledFunction[{{Blank[Real], 1}}, {{3, 1, 0}}, {0, 1, 1, 0, 1}, \
+          {{1, 5}, {2}}, Function[{p}, -p], Evaluate][{1., 2.}]}",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{9., {2., 4.}, {-1., -2.}}");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
   #[test]
   fn compile_head() {
     clear_state();

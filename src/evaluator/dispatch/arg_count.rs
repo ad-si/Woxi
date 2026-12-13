@@ -2749,6 +2749,13 @@ pub fn check_arg_count(
   if args.len() == 1 && name == "ExponentialPowerDistribution" {
     return None;
   }
+  // Woxi's own `Compile` result (`CompiledFunction[specs, body]`, plus a
+  // trailing `Listable` flag) and a dump restored from a notebook (which
+  // embeds the uncompiled `Function[…]`) are compiled functions, not
+  // malformed calls, so evaluating one again must stay silent.
+  if name == "CompiledFunction" && is_compiled_function_value(args) {
+    return None;
+  }
   // `DSolve[eqns]` reads its unknowns from the equations, yet two
   // arguments are one too few for the `DSolve[eqns, u, x]` form.
   if name == "DSolve" && args.len() == 2 {
@@ -5305,4 +5312,17 @@ pub fn check_argument_kind(
   };
   crate::emit_message(&crate::syntax::format_message_pieces(&message));
   Some(Ok(held))
+}
+
+/// Whether `CompiledFunction[args…]` is a compiled function Woxi can call:
+/// its own two-part `[specs, body]` form (optionally flagged `Listable`) or
+/// a serialized dump that carries the uncompiled `Function[…]`.
+fn is_compiled_function_value(args: &[Expr]) -> bool {
+  match args {
+    [Expr::List(_) | Expr::Identifier(_), _]
+    | [Expr::List(_) | Expr::Identifier(_), _, Expr::Identifier(_)] => true,
+    _ => args.iter().any(
+      |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Function"),
+    ),
+  }
 }
