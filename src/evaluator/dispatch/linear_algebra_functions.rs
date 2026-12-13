@@ -2132,7 +2132,7 @@ pub fn dispatch_linear_algebra_functions(
     // CoordinatesToCartesian, CoordinatesFromCartesian — are deliberately
     // left unevaluated to match wolframscript's `-code` behavior, which
     // does not load that legacy package.
-    "TensorWedge" if !args.is_empty() => {
+    "TensorWedge" => {
       return Some(crate::functions::linear_algebra_ast::tensor_wedge_ast(
         args,
       ));
@@ -6706,6 +6706,22 @@ fn control_structure_matrix(
   observability: bool,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1(fname, ssm.clone()));
+  // What is no system model at all is named.
+  if !matches!(ssm, Expr::FunctionCall { name, .. } if matches!(
+    name.as_str(),
+    "StateSpaceModel"
+      | "TransferFunctionModel"
+      | "AffineStateSpaceModel"
+      | "NonlinearStateSpaceModel"
+      | "DescriptorStateSpace"
+  )) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invss: "),
+      ssm,
+      " is not a valid StateSpaceModel object.",
+    ));
+    return unevaluated();
+  }
   // Parse StateSpaceModel[{a, b, c, d}] (d optional for our purposes).
   let Expr::FunctionCall { name, args } = ssm else {
     return unevaluated();
