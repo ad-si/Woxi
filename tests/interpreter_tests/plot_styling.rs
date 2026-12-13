@@ -430,6 +430,68 @@ fn epilog_rectangle_far_past_the_plot_range_is_cut_down() {
   assert!(!drawn.contains("<rect "), "{outside}");
 }
 
+/// `Scaled[{dx, dy}, pos]` in a plot `Epilog` is `pos` moved by those
+/// fractions of the plot range, and `Line` takes `Scaled` vertices. Lines
+/// with such vertices used to draw nothing, and a `Rectangle` corner given
+/// that way fell back to one unit from the other corner.
+#[test]
+fn epilog_scaled_offset_positions() {
+  let offset = epilog_shapes(
+    "Line[{Scaled[{0.25, 0.5}], Scaled[{0.5, 0}, Scaled[{0.25, 0.5}]]}]",
+  );
+  assert!(offset.contains("<polyline"), "{offset}");
+  assert_eq!(
+    offset,
+    epilog_shapes("Line[{Scaled[{0.25, 0.5}], Scaled[{0.75, 0.5}]}]")
+  );
+  // From a data point straight up by a quarter of the range: as far as
+  // from the bottom of the range to a quarter of the way up.
+  let points = |shapes: &str| -> Vec<(f64, f64)> {
+    let pts = shapes.split_once("points=\"").unwrap().1;
+    pts
+      .split('"')
+      .next()
+      .unwrap()
+      .split_whitespace()
+      .map(|p| {
+        let (x, y) = p.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+      })
+      .collect()
+  };
+  let up = points(&epilog_shapes(
+    "Line[{{0.5, 0}, Scaled[{0, 1/4}, {0.5, 0}]}]",
+  ));
+  let quarter =
+    points(&epilog_shapes("Line[{Scaled[{0, 0}], Scaled[{0, 1/4}]}]"));
+  assert_eq!(up[0].0, up[1].0, "{up:?}");
+  assert!(
+    ((up[0].1 - up[1].1) - (quarter[0].1 - quarter[1].1)).abs() < 0.2,
+    "{up:?} {quarter:?}"
+  );
+  assert_eq!(
+    epilog_shapes(
+      "Rectangle[Scaled[{0.5, 0.5}], Scaled[{0.25, 0.5}, Scaled[{0.5, 0.5}]]]"
+    ),
+    epilog_shapes("Rectangle[Scaled[{0.5, 0.5}], Scaled[{0.75, 1}]]")
+  );
+}
+
+/// `AbsoluteDashing` in a plot `Epilog` dashes the lines after it, and
+/// `AbsoluteDashing[{}]` makes them solid again after `Dotted` (a legend
+/// swatch drawn after dotted guide lines). It used to be ignored.
+#[test]
+fn epilog_absolute_dashing() {
+  let line = "Line[{{0, 0}, {1, 1}}]";
+  assert_eq!(
+    epilog_shapes(&format!("Dotted, AbsoluteDashing[{{}}], {line}")),
+    epilog_shapes(line)
+  );
+  let dashed = epilog_shapes(&format!("AbsoluteDashing[{{2, 4}}], {line}"));
+  assert!(dashed.contains("stroke-dasharray"), "{dashed}");
+  assert!(!epilog_shapes(line).contains("stroke-dasharray"));
+}
+
 /// An angle range of a full turn or more in an `Epilog` is the whole
 /// `Disk` or `Circle`, not the wedge left after taking whole turns off.
 #[test]
