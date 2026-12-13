@@ -31167,6 +31167,17 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
       .chars()
       .map(crate::functions::plot_padding::display_char_units)
       .sum(),
+    // A mathematical constant is drawn as its glyph (`°`, `π`, `∞`), so it
+    // is as wide as that glyph, not as its name.
+    Expr::Identifier(name) | Expr::Constant(name)
+      if typeset_constant_glyph(name).is_some() =>
+    {
+      typeset_constant_glyph(name)
+        .unwrap()
+        .chars()
+        .map(crate::functions::plot_padding::display_char_units)
+        .sum()
+    }
     Expr::Identifier(s) => s.len() as f64,
     Expr::BigFloat(digits, prec) => {
       let parts = bigfloat_display_parts(digits, *prec);
