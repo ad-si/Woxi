@@ -7855,8 +7855,19 @@ fn instantiate_stored_manipulate(
   // session) is dropped from the widget. The dump's own `"Specifications"`
   // hold every control's choices already resolved, so when rebuilding from
   // them recovers controls the live source lost, use that widget instead.
-  if let Some(rebuilt) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
+  // The controls are compared first without the dump's body, which is only
+  // read once that widget is the one used (see
+  // `reconstruct_manipulate_controls_from_box_dump`).
+  let dump_has_more_controls =
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
+    .and_then(|controls| woxi::interpret_to_expr(&controls).ok())
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
+    .is_some_and(|rebuilt| rebuilt.controls.len() > state.controls.len());
+  if dump_has_more_controls
+    && let Some(rebuilt) =
+      woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
     && let Ok(rebuilt_expr) = woxi::interpret_to_expr(&rebuilt)
     && let Some(rebuilt_state) =
       manipulate::ManipulateState::from_expr_unrendered(&rebuilt_expr)
@@ -7898,11 +7909,11 @@ fn clamp_restored_values_to_live_ranges(
     return;
   }
   let Some(saved) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
-      .and_then(|code| woxi::interpret_to_expr(&code).ok())
-      .and_then(|expr| {
-        manipulate::ManipulateState::from_expr_unrendered(&expr)
-      })
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
+    .and_then(|code| woxi::interpret_to_expr(&code).ok())
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
   else {
     return;
   };
@@ -7957,7 +7968,9 @@ fn repair_degenerate_ranges(
     return;
   }
   let Some(rebuilt) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
   else {
     return;
   };
@@ -11316,6 +11329,37 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
   /// defined (`Length[scratchList]`) resolved to a range narrower than its
   /// own step (`0..1` stepping by 50). The saved "Specifications" hold the
   /// real bounds, so the slider must take its range from them.
+  /// Regression: the widget rebuilt from the dump (to compare its controls
+  /// with the live source's) was read with the dump's saved body, whose
+  /// symbols the author's session had placed in a package's context
+  /// (`` ShadowTestPkg`w `` while that package was current). Reading it
+  /// created those symbols next to the live source's `` Global`w `` and, with
+  /// the package on `$ContextPath`, reported `w::shdw` for each of them.
+  /// The controls are now compared without the saved body.
+  #[test]
+  fn instantiate_stored_manipulate_does_not_read_the_saved_body() {
+    let _ = woxi::interpret(
+      "BeginPackage[\"ShadowTestPkg`\"]; shadowTestFn::usage = \"u\"; \
+       EndPackage[]",
+    );
+    let code = "Manipulate[w = 2 k; w, {{k, 1}, 0, 5}]";
+    let stored = "DynamicModuleBox[{$CellContext`k$$ = 1}, \
+      DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+      \"Variables\" :> {$CellContext`k$$ = 1}, \
+      \"Body\" :> (ShadowTestPkg`w = 2 $CellContext`k$$; ShadowTestPkg`w), \
+      \"Specifications\" :> {{{$CellContext`k$$, 1}, 0, 5}}, \
+      \"Options\" :> {}], DynamicModuleValues:>{}]]";
+    let state = instantiate_stored_manipulate(code, stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.controls.len(), 1);
+    assert_eq!(
+      woxi::interpret("Names[\"ShadowTestPkg`w\"]").unwrap(),
+      "{}",
+      "the dump's saved body must not be read when the live source \
+       already has every control"
+    );
+  }
+
   #[test]
   fn instantiate_stored_manipulate_reads_stored_solution_derivatives() {
     // A simulation that solved its ODE before the notebook was saved keeps

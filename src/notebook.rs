@@ -4669,11 +4669,32 @@ fn strip_uniquification_suffix(src: &str) -> String {
 /// the same way [`extract_saved_initialization`] strips them, so the result
 /// evaluates as ordinary session-level input.
 pub fn reconstruct_manipulate_from_box_dump(box_dump: &str) -> Option<String> {
+  reconstruct_manipulate(box_dump, true)
+}
+
+/// [`reconstruct_manipulate_from_box_dump`] with `Null` in place of the
+/// dump's body: just the controls, for comparing them with a live widget's.
+/// Reading the saved body is not free — the symbols it names are created
+/// as it is read, and a body saved from the author's session can spell them
+/// in a package's context (`` Pkg`x ``) next to the live source's
+/// `` Global`x ``, which reports `x::shdw` for every such name.
+pub fn reconstruct_manipulate_controls_from_box_dump(
+  box_dump: &str,
+) -> Option<String> {
+  reconstruct_manipulate(box_dump, false)
+}
+
+fn reconstruct_manipulate(box_dump: &str, keep_body: bool) -> Option<String> {
   let box_dump = &separate_control_namesakes(box_dump);
   let clean = |s: &str| {
     strip_uniquification_suffix(&strip_saved_contexts(s).replace("\\\n", ""))
   };
-  let body = clean(extract_arrow_value(box_dump, "Body")?);
+  let body = extract_arrow_value(box_dump, "Body")?;
+  let body = if keep_body {
+    clean(body)
+  } else {
+    "Null".to_string()
+  };
   let specs = clean(extract_arrow_value(box_dump, "Specifications")?);
   let specs = specs.trim();
   let specs_inner = specs.strip_prefix('{')?.strip_suffix('}')?.trim();
@@ -10495,6 +10516,26 @@ yf4GL4DwC5VA4w
     assert_eq!(
       src,
       "Manipulate[Graphics[Line[{p1, q}]], {{p1, {0, 1}}, {-1, -1}, {1, 1}, ControlType -> None}]"
+    );
+  }
+
+  #[test]
+  fn test_reconstruct_manipulate_controls_from_box_dump_leaves_out_body() {
+    // The saved body can spell its symbols in a package's context; the
+    // controls-only reconstruction must not carry them along.
+    let dump = "DynamicModuleBox[{}, DynamicBox[Manipulate`ManipulateBoxes[\n\
+      1, StandardForm, \n\
+      \"Body\" :> (SomePkg`a = 2; SomePkg`a + $CellContext`n$$), \n\
+      \"Specifications\" :> {{{$CellContext`n$$, 1, \"n\"}, 1, 10}}, \n\
+      \"Options\" :> {ControlType -> Slider}]]]";
+    assert_eq!(
+      reconstruct_manipulate_controls_from_box_dump(dump).unwrap(),
+      "Manipulate[Null, {{n, 1, \"n\"}, 1, 10}, ControlType -> Slider]"
+    );
+    assert_eq!(
+      reconstruct_manipulate_from_box_dump(dump).unwrap(),
+      "Manipulate[(SomePkg`a = 2; SomePkg`a + n), {{n, 1, \"n\"}, 1, 10}, \
+       ControlType -> Slider]"
     );
   }
 
