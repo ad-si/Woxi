@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Show[image, Graphics[…], PlotRange -> All]` shows the whole image, as
+    Wolfram does, with the range covering both the image and the overlay.
+    The image used to be cropped to the extent of the overlaid lines and
+    points, so a route drawn over a map showed only the stretch of map
+    under it.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a
