@@ -1719,14 +1719,14 @@ mod traditional_plot_label {
   #[test]
   fn polynomial_label_descending() {
     let svg = svg_of("Plot[x, {x, 0, 1}, PlotLabel -> x^3 - 2 x^2 - 3 x]");
-    assert_eq!(title(&svg), "x3-2\u{2009}x2-3\u{2009}x");
+    assert_eq!(title(&svg), "x3 - 2\u{2009}x2 - 3\u{2009}x");
   }
 
   #[test]
   fn polynomial_inside_row_label_descending() {
     let svg =
       svg_of("Plot[x, {x, 0, 1}, PlotLabel -> Row[{\"g = \", 1 + y + y^2}]]");
-    assert_eq!(title(&svg), "g = y2+y+1");
+    assert_eq!(title(&svg), "g = y2 + y + 1");
   }
 
   #[test]
@@ -1734,7 +1734,7 @@ mod traditional_plot_label {
     let svg = svg_of(
       "Plot[x, {x, 0, 1}, PlotLabel -> Style[Row[{\"g = \", x + x^2}], Bold]]",
     );
-    assert_eq!(title(&svg), "g = x2+x");
+    assert_eq!(title(&svg), "g = x2 + x");
   }
 }
 

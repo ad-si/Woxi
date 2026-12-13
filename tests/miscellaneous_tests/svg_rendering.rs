@@ -787,7 +787,7 @@ mod tests {
       let expr = plus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x+y");
+      assert_eq!(svg, "x + y");
     }
 
     #[test]
@@ -795,7 +795,7 @@ mod tests {
       let expr = minus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x-y");
+      assert_eq!(svg, "x - y");
     }
 
     #[test]
@@ -6889,6 +6889,26 @@ mod grid_item_style_tests {
     )
     .unwrap();
     assert!(!plain.contains("<line"), "unexpected bar in {plain}");
+  }
+
+  #[test]
+  fn test_inline_boxes_space_infix_plus_and_minus() {
+    // An infix plus or minus in a one-line box row is set off by spaces,
+    // like a relation, as the front end draws `a + b`; a leading (unary)
+    // minus stays tight to its operand.
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{"q: ", TraditionalForm[HoldForm[x == Subscript[n, k] + c - d]]}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains("</tspan> + "), "{svg}");
+    assert!(svg.contains(" - "), "{svg}");
+    assert!(!svg.contains("</tspan>+"), "{svg}");
+    let raw = woxi::interpret(
+      r#"ExportString[Grid[{{RawBoxes[RowBox[{"u", "+", "v"}]], RawBoxes[RowBox[{"-", "w"}]]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(raw.contains(">u + v</text>"), "{raw}");
+    assert!(raw.contains(">-w</text>"), "{raw}");
   }
 
   #[test]
