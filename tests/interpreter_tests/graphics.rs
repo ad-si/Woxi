@@ -27014,6 +27014,40 @@ mod plot3d {
       assert!(label_ys.len() > 1, "entries wrap onto several rows: {svg}");
     }
 
+    /// Entries in a legend row above or below the plot advance by the
+    /// measured width of their labels, so a narrow label ("iiii") leaves
+    /// less room before the next swatch than a wide one ("WWWW") with the
+    /// same number of characters.
+    #[test]
+    fn plot_legends_in_a_row_advance_by_measured_label_widths() {
+      for place in ["Above", "Below"] {
+        let svg = export_svg(&format!(
+          r#"Plot[{{x, 2 x, 3 x}}, {{x, 0, 1}}, ImageSize -> 600,
+            PlotLegends -> Placed[SwatchLegend[{{Red, Yellow, Green}},
+              {{"iiii", "WWWW", "end"}}], {place}]]"#
+        ));
+        let text_x = |label: &str| -> f64 {
+          let at = svg.find(&format!(">{label}</text>")).expect(label);
+          let tag = &svg[svg[..at].rfind("<text").unwrap()..at];
+          tag
+            .split("x=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+        };
+        let (narrow, wide, end) =
+          (text_x("iiii"), text_x("WWWW"), text_x("end"));
+        assert!(
+          (wide - narrow) * 1.5 < end - wide,
+          "{place}: the narrow label takes less room than the wide one: {svg}"
+        );
+      }
+    }
+
     /// `ColorFunctionScaling` is evaluated (so a `Table` iterator works)
     /// and may be given per argument: `{True, False}` rescales x but hands
     /// `f` the raw y.
