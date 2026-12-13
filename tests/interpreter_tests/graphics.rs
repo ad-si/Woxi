@@ -22634,6 +22634,36 @@ mod plot3d {
       assert!(nested.contains("text-anchor=\"start\""), "{nested}");
     }
 
+    // A flat pair `Frame -> {x, y}` reads like `Axes`: `x` frames the
+    // horizontal (bottom and top) edges and `y` the vertical ones, so
+    // `{True, False}` labels the bottom edge and leaves the sides bare.
+    #[test]
+    fn flat_frame_pair_sets_horizontal_then_vertical_edges() {
+      let horizontal = export_svg(
+        r#"Graphics[{Line[{{0, 0}, {1, 1}}]}, Frame -> {True, False}]"#,
+      );
+      assert!(
+        horizontal.contains("text-anchor=\"middle\""),
+        "the bottom edge must carry labels: {horizontal}"
+      );
+      assert!(
+        !horizontal.contains("text-anchor=\"end\"")
+          && !horizontal.contains("text-anchor=\"start\""),
+        "the left and right edges must stay unlabeled: {horizontal}"
+      );
+      let vertical = export_svg(
+        r#"Graphics[{Line[{{0, 0}, {1, 1}}]}, Frame -> {False, True}]"#,
+      );
+      assert!(
+        vertical.contains("text-anchor=\"end\""),
+        "the left edge must carry labels: {vertical}"
+      );
+      assert!(
+        !vertical.contains("text-anchor=\"middle\""),
+        "the bottom edge must stay unlabeled: {vertical}"
+      );
+    }
+
     // A `Plot` frame edge left undrawn by `Frame -> {{l, r}, {b, t}}` (or
     // `{b, l, t, r}`) carries no tick labels: only the drawn edges do.
     #[test]

@@ -17985,25 +17985,8 @@ const DEFAULT_FRAME_TICKS: [EdgeTicks; 4] = [
 fn parse_frame_edges(value: &Expr) -> [bool; 4] {
   // An `Automatic` frame or edge is drawn like `True`, as wolframscript
   // draws it.
-  let edge = |e: &Expr| crate::functions::plot::frame_edge_is_drawn(e);
-  match value {
-    Expr::List(items) if items.len() == 4 => [
-      edge(&items[0]),
-      edge(&items[1]),
-      edge(&items[2]),
-      edge(&items[3]),
-    ],
-    Expr::List(items) if items.len() == 2 => {
-      let pair = |e: &Expr| match e {
-        Expr::List(p) if p.len() == 2 => (edge(&p[0]), edge(&p[1])),
-        other => (edge(other), edge(other)),
-      };
-      let (l, r) = pair(&items[0]);
-      let (b, t) = pair(&items[1]);
-      [b, l, t, r]
-    }
-    other => [edge(other); 4],
-  }
+  let e = crate::functions::plot::parse_frame_edges(value);
+  [e.bottom, e.left, e.top, e.right]
 }
 
 /// An edge pair (`{left, right}` / `{bottom, top}`) holds specs, never the

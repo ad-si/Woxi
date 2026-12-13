@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A flat pair `Frame -> {x, y}` sets the horizontal edges (bottom and top)
+    from `x` and the vertical edges (left and right) from `y`, as Wolfram
+    draws it. `Frame -> {True, False}` on a color-bar legend now puts the
+    tick labels under the bar instead of stacking them on its left side.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a
