@@ -43118,6 +43118,101 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(cells.contains(">1<") && cells.contains(">2<"));
     }
 
+    /// The `<text>` labels of an SVG with their `x`/`y` coordinates.
+    fn svg_text_labels(svg: &str) -> Vec<(f64, f64, String)> {
+      let attr = |tag: &str, name: &str| -> f64 {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+      };
+      svg
+        .split("<text")
+        .skip(1)
+        .map(|rest| {
+          let tag_end = rest.find('>').unwrap();
+          let tag = &rest[..tag_end];
+          let text = &rest[tag_end + 1..rest.find("</text>").unwrap()];
+          (attr(tag, "x"), attr(tag, "y"), text.to_string())
+        })
+        .collect()
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_edge_pairs_of_bare_positions() {
+      // `{{left, right}, {bottom, top}}` with bare position lists labels
+      // the left edge with the row indices and the top with the columns.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0, 1, 0}, {0, 1, 0, 1}, {1, 1, 0, 0}}, \
+         FrameTicks -> {{Range[3], None}, {None, Range[4]}}]",
+      );
+      let labels = svg_text_labels(&svg);
+      assert_eq!(labels.len(), 7, "{svg}");
+      let (left, top): (Vec<_>, Vec<_>) =
+        labels.iter().partition(|(x, _, _)| *x < labels[3].0);
+      let texts = |v: &[&(f64, f64, String)]| {
+        v.iter().map(|(_, _, t)| t.clone()).collect::<Vec<_>>()
+      };
+      assert_eq!(texts(&left), ["1", "2", "3"]);
+      assert_eq!(texts(&top), ["1", "2", "3", "4"]);
+      // Rows run down the left edge at one x; columns along the top at one y.
+      assert!(left.windows(2).all(|w| w[0].0 == w[1].0 && w[0].1 < w[1].1));
+      assert!(top.windows(2).all(|w| w[0].1 == w[1].1 && w[0].0 < w[1].0));
+      assert!(top[0].1 < left[0].1);
+      // The flat `{rowTicks, columnTicks}` form still puts rows on the left
+      // and columns at the bottom.
+      let flat = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameTicks -> {{1, 2}, {1, 2}}]",
+      ));
+      assert_eq!(flat.len(), 4);
+      assert!(flat[2].1 > flat[1].1, "column labels below the rows");
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_explicit_tick_pairs_stay_one_edge() {
+      // Two `{pos, label}` ticks in a slot are one edge's tick list, not an
+      // edge pair.
+      let labels = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, \
+         FrameTicks -> {{{1, \"a\"}, {2, \"b\"}}, None}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["a", "b"]);
+      assert_eq!(labels[0].0, labels[1].0, "both on the left edge");
+    }
+
+    #[test]
+    fn array_plot_frame_style_colors_and_sizes_tick_labels() {
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
+         FrameTicks -> {{{1, 2}, None}, {None, None}}]",
+      );
+      assert!(svg.contains("font-size=\"15\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      // `FrameTicksStyle` takes precedence over `FrameStyle`.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
+         FrameTicksStyle -> Blue, FrameTicks -> {{{1, 2}, None}, {None, None}}]",
+      );
+      assert!(svg.contains("font-size=\"15\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_inset_by_whole_pixels() {
+      // A fractional inset would let `crispEdges` round the thin frame away.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameTicks -> {{{1, 2}, None}, {None, {1, 2}}}]",
+      );
+      let inner = &svg[svg.find("<svg x=\"").unwrap()..];
+      let tag = &inner[..inner.find('>').unwrap()];
+      for name in ["x", "y"] {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        let v: f64 = tag[start..end].parse().unwrap();
+        assert_eq!(v.fract(), 0.0, "{tag}");
+      }
+    }
+
     #[test]
     fn array_plot_color_function_rainbow() {
       // ColorFunction -> "Rainbow" uses a rainbow gradient

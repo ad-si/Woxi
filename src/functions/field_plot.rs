@@ -11134,6 +11134,8 @@ fn array_plot_ast_inset(
   // `{position, label}` ticks, and the `FrameTicksStyle` they default to.
   let mut frame_ticks = FrameTickLabels::default();
   let mut tick_style = TickStyle::default();
+  // `FrameStyle` styles the tick labels too, under any `FrameTicksStyle`.
+  let mut frame_tick_style = TickStyle::default();
   // `FrameTicks -> True` / `Automatic`: tick labels at round values along
   // the bottom and left edges, in `DataRange` coordinates. `Frame -> False`
   // removes the frame and with it the ticks.
@@ -11212,6 +11214,7 @@ fn array_plot_ast_inset(
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| (**replacement).clone());
           frame_style_color = style_rgb(&val);
+          frame_tick_style = parse_tick_style(&val, TickStyle::default());
         }
         "ColorFunction" => {
           if let Some(s) = color_function_scheme_name(replacement.as_ref()) {
@@ -11864,7 +11867,10 @@ fn array_plot_ast_inset(
     svg_height,
     ((pad_l, total_cols), (pad_t, total_rows)),
     &frame_ticks,
-    &tick_style,
+    &TickStyle {
+      size: tick_style.size.or(frame_tick_style.size),
+      color: tick_style.color.or(frame_tick_style.color),
+    },
   );
   let buf = frame_labeled_svg(&buf, svg_width, svg_height, &frame_labels);
   let buf = if let Some(label_svg) = parse_field_plot_label_graphic(args, 1) {
@@ -12394,6 +12400,9 @@ fn parse_tick_style(value: &Expr, base: TickStyle) -> TickStyle {
   let mut style = base;
   let items: Vec<&Expr> = match value {
     Expr::List(items) => items.iter().collect(),
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().collect()
+    }
     other => vec![other],
   };
   for item in items {
@@ -12410,8 +12419,9 @@ fn parse_tick_style(value: &Expr, base: TickStyle) -> TickStyle {
   style
 }
 
-/// The explicit ticks of one frame edge: a list of `{pos, label, …}`.
-/// `None` / `Automatic` / a bare list of positions draw no custom labels.
+/// The explicit ticks of one frame edge: a list of `{pos, label, …}`
+/// ticks and/or bare positions, each of which is labeled by its own value.
+/// `None` / `Automatic` draw no custom labels.
 fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
   let Expr::List(ticks) = edge else {
     return Vec::new();
@@ -12420,7 +12430,13 @@ fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
     .iter()
     .filter_map(|tick| {
       let Expr::List(parts) = tick else {
-        return None;
+        let pos = try_eval_to_f64(tick)?;
+        return Some(FrameTickLabel {
+          pos,
+          text: crate::syntax::expr_to_output(tick),
+          label: tick.clone(),
+          style: TickStyle::default(),
+        });
       };
       if parts.len() < 2 {
         return None;
@@ -12463,16 +12479,30 @@ fn parse_frame_tick_labels(value: &Expr) -> FrameTickLabels {
   if items.len() != 2 {
     return out;
   }
-  // A single tick (`{pos, label, …}`) or a list of positions starts with a
-  // number; an edge pair holds two edge specs, neither of which does.
-  let is_tick_like = |e: &Expr| match e {
-    Expr::List(p) => p.first().is_some_and(|f| try_eval_to_f64(f).is_some()),
-    _ => try_eval_to_f64(e).is_some(),
+  // An edge spec is a symbolic setting (`None`, `Automatic`, …) or a list
+  // of ticks: positions (`{1, 2, 3}`) and/or tick lists (`{{1, "a"}, …}`).
+  // A single tick (`{pos, label, …}`) is not, since its label is neither.
+  let is_edge_spec = |e: &Expr| match e {
+    Expr::Identifier(name) => {
+      matches!(
+        name.as_str(),
+        "None" | "Automatic" | "All" | "True" | "False"
+      )
+    }
+    Expr::List(q) => {
+      !q.is_empty()
+        && q
+          .iter()
+          .all(|t| matches!(t, Expr::List(_)) || try_eval_to_f64(t).is_some())
+    }
+    _ => false,
   };
   // `{first, second}` edge pair, or `None` when the slot is one tick list.
+  // A list of two positions (`{1, 2}`) or two ticks (`{{1, "a"}, {2, "b"}}`)
+  // has elements that are not edge specs.
   let pair = |e: &Expr| match e {
     Expr::List(p)
-      if p.len() == 2 && !is_tick_like(&p[0]) && !is_tick_like(&p[1]) =>
+      if p.len() == 2 && is_edge_spec(&p[0]) && is_edge_spec(&p[1]) =>
     {
       Some((p[0].clone(), p[1].clone()))
     }
@@ -12632,8 +12662,16 @@ fn frame_ticked_svg(
       .fold(0.0, f64::max)
       + if edge.is_empty() { 0.0 } else { GAP }
   };
-  let (ml, mr) = (side(&ticks.left, true), side(&ticks.right, true));
-  let (mt, mb) = (side(&ticks.top, false), side(&ticks.bottom, false));
+  // Whole-pixel insets: the plot is drawn with `crispEdges`, so a fractional
+  // offset can round its thin frame and mesh lines away entirely.
+  let (ml, mr) = (
+    side(&ticks.left, true).ceil(),
+    side(&ticks.right, true).ceil(),
+  );
+  let (mt, mb) = (
+    side(&ticks.top, false).ceil(),
+    side(&ticks.bottom, false).ceil(),
+  );
   let (w, h) = (width as f64, height as f64);
   let (total_w, total_h) = ((w + ml + mr).ceil(), (h + mt + mb).ceil());
   // Wolfram draws these frame tick labels in `GrayLevel[0.25]`.
