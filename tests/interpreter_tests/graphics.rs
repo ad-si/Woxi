@@ -5339,6 +5339,26 @@ mod graphics {
       assert!(!svg.contains("<line"), "{svg}");
     }
 
+    /// A typeset sum in a plot label sets off each binary `+`/`-` by
+    /// spaces, as the front end draws `sin(x) + cos(x)`, while a leading
+    /// sign stays tight against its operand.
+    #[test]
+    fn traditional_form_label_spaces_binary_plus_and_minus() {
+      let label = |l: &str| {
+        without_italics(&export_svg(&format!(
+          "Graphics[{{}}, PlotLabel -> {l}]"
+        )))
+      };
+      let svg = label("TraditionalForm[Sin[x] + Cos[x]]");
+      assert!(svg.contains(">sin(x) + cos(x)<"), "{svg}");
+      let svg = label("Style[TraditionalForm[a - b], Red, 16]");
+      assert!(svg.contains(">a - b<"), "{svg}");
+      let svg = label("TraditionalForm[(x - 4)^2]");
+      assert!(svg.contains("(x - 4)"), "{svg}");
+      let svg = label("TraditionalForm[-x]");
+      assert!(svg.contains(">-x<"), "{svg}");
+    }
+
     /// A quotient under a form wrapper (`TraditionalForm[b/8]`), alone or
     /// as a part of a `Row`, stacks in a label instead of running its
     /// numerator and denominator together as `b8`.

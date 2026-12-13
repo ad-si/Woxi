@@ -32015,12 +32015,14 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           let mut result = String::new();
           for (i, item) in items.iter().enumerate() {
             let rendered = boxes_to_svg(item);
-            // A relation, an arrow or a word operator (`mod`) between two
-            // operands is set off by spaces, as the front end draws
-            // `x = 5`, `a → b` and `m mod n`.
+            // A binary `+`/`-`, a relation, an arrow or a word operator
+            // (`mod`) between two operands is set off by spaces, as the
+            // front end draws `a + b`, `x = 5`, `a → b` and `m mod n`. A
+            // leading sign (`RowBox[{"-", "x"}]`) stays tight.
             if i > 0
               && i + 1 < items.len()
-              && matches!(item, Expr::String(s) if is_spaced_box_operator(s))
+              && matches!(item, Expr::String(s)
+                if matches!(s.as_str(), "+" | "-") || is_spaced_box_operator(s))
             {
               result.push(' ');
               result.push_str(&rendered);
