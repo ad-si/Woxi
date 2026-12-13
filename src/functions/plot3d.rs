@@ -24625,6 +24625,9 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // function takes those values, instead of the default grid.
   let mut mesh_levels: Option<Vec<MeshLevels>> = None;
   let mut mesh_functions: Option<Vec<Expr>> = None;
+  // `Boxed -> False`: hides the bounding box's edges (the axes stay, and go
+  // only with `Axes -> False`), as for `Plot3D`.
+  let mut show_box = true;
 
   for opt in &args[1..] {
     if let Expr::Rule {
@@ -24649,6 +24652,13 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             Expr::Identifier(n) if n == "All" => mesh_mode = MeshMode::All,
             other => mesh_levels = parse_mesh_levels(other),
+          }
+        }
+        Expr::Identifier(name) if name == "Boxed" => {
+          match replacement.as_ref() {
+            Expr::Identifier(s) if s == "False" => show_box = false,
+            Expr::Identifier(s) if s == "True" => show_box = true,
+            _ => {}
           }
         }
         Expr::Identifier(name) if name == "MeshFunctions" => {
@@ -25511,7 +25521,7 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_height,
     full_width,
     mesh_mode,
-    true, // show_axes: always show axes for list_plot3d
+    show_box,
     [1.0, 1.0, Z_SCALE],
     &axes_labels,
     !image_height_is_explicit(args),
