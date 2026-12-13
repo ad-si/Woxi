@@ -90654,6 +90654,85 @@ mod plot_option_lists_and_merged_contour_styles {
     assert!(contours.iter().all(|(_, dashed)| *dashed), "{svg}");
   }
 
+  /// An explicit contour level at or below the bottom of the value range
+  /// draws no line but still bounds an (empty) band, so the
+  /// `ContourShading` colors of the visible bands start after it.
+  #[test]
+  fn contour_level_below_the_range_shifts_the_shading_colors() {
+    let fills = |code: &str| {
+      let svg = export_svg(code);
+      (
+        svg.matches("fill=\"rgb(0,0,255)\"").count(),
+        svg.matches("fill=\"rgb(255,0,0)\"").count(),
+      )
+    };
+    let (blue, red) = fills(
+      "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {1, 0}, ContourShading -> {Blue, Red}]",
+    );
+    let (swapped_blue, swapped_red) = fills(
+      "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {1}, ContourShading -> {Red, Blue}]",
+    );
+    assert!(blue > 0 && red > 0);
+    assert_eq!((blue, red), (swapped_blue, swapped_red));
+    // Levels below the range count once each, however often they repeat.
+    assert_eq!(
+      fills(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         Contours -> {1, -1, -2, -2}, ContourShading -> {Blue, Red}]"
+      ),
+      fills(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         Contours -> {1}, ContourShading -> {Blue, Red}]"
+      )
+    );
+  }
+
+  /// The contour lines carry the parts of the default look their
+  /// `ContourStyle` leaves unset, so `plot[[1]]` drawn in another
+  /// `Graphics` keeps them gray and translucent.
+  #[test]
+  fn contour_lines_keep_the_default_color_in_their_primitives() {
+    let heads = |style: &str| {
+      interpret(&format!(
+        "Cases[ContourPlot[x^2 + y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+         Contours -> {{0.5}}, PlotPoints -> 5{style}][[1, 1, 2]], \
+         {{d___, _Line}} :> {{d}}]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(heads(""), "{{GrayLevel[0], Opacity[0.5]}}");
+    assert_eq!(
+      heads(", ContourStyle -> Thickness[0.01]"),
+      "{{GrayLevel[0], Opacity[0.5], Thickness[0.01]}}"
+    );
+    assert_eq!(heads(", ContourStyle -> Red"), "{{RGBColor[1, 0, 0]}}");
+    assert_eq!(heads(", ContourShading -> None"), "{{GrayLevel[0]}}");
+  }
+
+  /// An equation curve whose `ContourStyle` gives only a color keeps the
+  /// default 2-point width in its primitives, and one that gives only a
+  /// width keeps the default color.
+  #[test]
+  fn equation_curves_keep_the_default_width_in_their_primitives() {
+    let primitives = |style: &str| {
+      interpret(&format!(
+        "ContourPlot[x == y, {{x, -1, 1}}, {{y, -1, 1}}, \
+         ContourStyle -> {style}][[1, 1, 2]] /. Line[_] -> Line"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      primitives("Green"),
+      "{AbsoluteThickness[2], RGBColor[0, 1, 0], Line}"
+    );
+    assert_eq!(
+      primitives("Thickness[0.01]"),
+      "{Thickness[0.01], RGBColor[0.24, 0.6, 0.8], Line}"
+    );
+  }
+
   /// The nested style becomes one `Directive` in the plot's primitives.
   #[test]
   fn nested_contour_style_becomes_a_directive() {
