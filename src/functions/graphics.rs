@@ -38091,7 +38091,10 @@ fn show_symbolic_graphics(args: &[Expr], original: &[Expr]) -> Option<Expr> {
       || matches!(e, Expr::FunctionCall { name, .. }
         if matches!(name.as_str(), "DirectedInfinity" | "Plus" | "Times" | "Power"))
 
-      || matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }))
+      || matches!(
+        e,
+        Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::Comparison { .. }
+      ))
       && !matches!(e, Expr::Identifier(s) if s == "Null")
   }
   // A lone argument that is no graphic is named by its head; one inside a

@@ -23141,7 +23141,7 @@ mod gather_split_tally_messages {
       msgs
         .iter()
         .any(|m| m
-          .contains("Tally::list: List expected at position 1 in Tally[x].")),
+          .contains("Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[x].")),
       "expected list message, got {msgs:?}"
     );
     assert_eq!(interpret("Tally[f[a, b, a]]").unwrap(), "Tally[f[a, b, a]]");
