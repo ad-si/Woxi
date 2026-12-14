@@ -51587,6 +51587,40 @@ mod list_plot_3d {
     assert!(!ranged.iter().any(|t| t == "40" || t == "30"), "{ranged:?}");
   }
 
+  // Regression: a zero-width axis in `DataRange` (`{10, 10}`) collapsed
+  // every row of the height matrix onto one line, so the `MeshFunctions`
+  // contours were stacked along a single edge. Such a range is invalid and
+  // the data keeps its index positions, as without `DataRange`.
+  #[test]
+  fn list_plot3d_degenerate_data_range_keeps_indices() {
+    clear_state();
+    let data = "Table[Sin[i/3] Cos[j/4], {i, 10}, {j, 40}]";
+    assert_eq!(
+      interpret(&format!(
+        "pts = ListPlot3D[{data}, \
+         DataRange -> {{{{-10, 10}}, {{10, 10}}}}][[1, 1]]; \
+         {{MinMax[pts[[All, 1]]], MinMax[pts[[All, 2]]]}}"
+      ))
+      .unwrap(),
+      "{{1., 40.}, {1., 10.}}"
+    );
+  }
+
+  #[test]
+  fn list_contour_plot_degenerate_data_range_keeps_indices() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListContourPlot[Table[i + j, {i, 10}, {j, 10}], \
+       DataRange -> {{-10, 10}, {10, 10}}], \"SVG\"]",
+    )
+    .unwrap();
+    let plain = interpret(
+      "ExportString[ListContourPlot[Table[i + j, {i, 10}, {j, 10}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg, plain);
+  }
+
   #[test]
   fn list_plot3d_explicit_coords() {
     clear_state();
@@ -57799,6 +57833,21 @@ mod plot3d_boxed {
       export_svg("Plot3D[x + y, {x, -1, 1}, {y, -1, 1}, Boxed -> True]");
     let svg_default = export_svg("Plot3D[x + y, {x, -1, 1}, {y, -1, 1}]");
     assert_eq!(svg_true, svg_default);
+  }
+
+  /// Regression: `ListPlot3D` ignored `Boxed -> False` and always drew the
+  /// bounding box's edges. The axes and their tick labels stay.
+  #[test]
+  fn list_plot3d_boxed_false_hides_the_box() {
+    let data = "Table[i + j, {i, 4}, {j, 4}]";
+    let boxed = export_svg(&format!("ListPlot3D[{data}]"));
+    let boxed_true = export_svg(&format!("ListPlot3D[{data}, Boxed -> True]"));
+    let unboxed = export_svg(&format!("ListPlot3D[{data}, Boxed -> False]"));
+    assert_eq!(boxed, boxed_true);
+    let lines = |svg: &str| svg.matches("<line").count();
+    assert!(lines(&unboxed) < lines(&boxed));
+    let labels = |svg: &str| svg.matches("</text>").count();
+    assert_eq!(labels(&unboxed), labels(&boxed));
   }
 }
 

@@ -9870,7 +9870,12 @@ pub(crate) fn matrix_data_range(
         try_eval_to_f64(&ys[1]),
       )
     {
-      return ((x0, x1), (y0, y1));
+      // A zero-width (or non-finite) axis is not a valid range: the data
+      // keeps its index positions, as when no `DataRange` is given.
+      let valid = |a: f64, b: f64| a.is_finite() && b.is_finite() && a != b;
+      if valid(x0, x1) && valid(y0, y1) {
+        return ((x0, x1), (y0, y1));
+      }
     }
   }
   (default_x, default_y)
