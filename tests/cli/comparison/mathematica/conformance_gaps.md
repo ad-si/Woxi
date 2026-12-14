@@ -11666,7 +11666,10 @@ the GeoNames cities (CC BY 4.0) of at least 100 000 people. Their entity
 names are GeoNames' ASCII names in CamelCase, so regions can be spelled
 differently from WL (`"NorthHolland"` where WL writes `"NoordHolland"`),
 their populations are GeoNames' figures, and `CityData[{All, country}]`
-lists only those cities (WL lists every town it knows).
+and `CityData[{All, region, country}]` list only those cities (WL lists
+every town it knows). `CountryData[country, "Regions"]` is derived from the
+same table, so it lists only the divisions those cities lie in (complete for
+the U.S. states, whose towns are covered down to 500 people).
 
 ### ChemicalData curated data
 
