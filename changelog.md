@@ -2,6 +2,16 @@
 
 # Unreleased
 
+- A compiled function read back from its source form
+    (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
+    `Manipulate` variable holding one) stays the same callable value
+    instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` custom control whose builder draws a choice
+    widget bound to its variable (`{{k, 1, "pick"}, choices,
+    PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
+    level or as a `Control[…]` in a `Grid` layout, is drawn as that menu and
+    runs the builder's setter when a choice is picked. It used to be
+    dropped, leaving no way to change the variable.
 - `RegionPlot3D` draws regions combined with `Nand`, `Nor`, `Implies`,
     `Xor` or `Equivalent` as smooth surfaces, like `And`, `Or` and `Not`.
     They used to fall back to a staircase of voxel faces, so a
