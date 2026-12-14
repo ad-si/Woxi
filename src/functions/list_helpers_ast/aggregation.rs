@@ -2722,6 +2722,7 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let f = &args[1];
   let Some(n) = take_count_or_upto(&args[2], list.len()) else {
+    take_count_shape_message("TakeLargestBy", &args[2]);
     return Ok(unevaluated("TakeLargestBy", args));
   };
 
@@ -2753,6 +2754,30 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// TakeSmallestBy[list, f, n] - take the n smallest elements sorted by f
+/// `innfup` for a count that is no non-negative integer, `Infinity` or
+/// `UpTo` specification (one too large for the list is reported elsewhere).
+fn take_count_shape_message(name: &str, spec: &Expr) {
+  let well_formed = match spec {
+    Expr::Integer(n) => *n >= 0,
+    Expr::BigInteger(_) => true,
+    Expr::Identifier(s) => s == "Infinity",
+    Expr::FunctionCall { name, .. } => {
+      name == "UpTo" || name == "DirectedInfinity"
+    }
+    _ => false,
+  };
+  if !well_formed {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::innfup: Non-negative integer, Infinity or valid UpTo \
+         specification expected instead of "
+      ),
+      spec,
+      ".",
+    ));
+  }
+}
+
 pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
@@ -2772,6 +2797,7 @@ pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let f = &args[1];
   let Some(n) = take_count_or_upto(&args[2], list.len()) else {
+    take_count_shape_message("TakeSmallestBy", &args[2]);
     return Ok(unevaluated("TakeSmallestBy", args));
   };
 
@@ -2809,9 +2835,22 @@ pub fn all_same_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "AllSameBy expects 2 arguments".into(),
     ));
   }
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated("AllSameBy", args));
+  // Under any head the elements are compared.
+  let children = match &args[0] {
+    Expr::List(items) => items.to_vec(),
+    Expr::FunctionCall { .. }
+      if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+        &args[0],
+      ) =>
+    {
+      match crate::functions::list_helpers_ast::expr_children(&args[0]) {
+        Some(c) => c,
+        None => return Ok(unevaluated("AllSameBy", args)),
+      }
+    }
+    _ => return Ok(unevaluated("AllSameBy", args)),
   };
+  let items = &children;
   if items.is_empty() {
     return Ok(bool_expr(true));
   }
@@ -2903,6 +2942,16 @@ pub fn clustering_components_n_ast(
   list: &Expr,
   n_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // Data that is no list is reported before the count is looked at.
+  if !matches!(list, Expr::List(_)) {
+    crate::emit_message(
+      "ClusteringComponents::nosup: This type of data is not supported.",
+    );
+    return Ok(call(
+      "ClusteringComponents",
+      vec![list.clone(), n_expr.clone()],
+    ));
+  }
   let n = match n_expr {
     Expr::Integer(k) if *k >= 1 => *k as usize,
     _ => {
@@ -3096,6 +3145,32 @@ fn cluster_keys_emit_values(
 /// distance-based equivalence-class clustering.
 pub fn find_clusters_ast_n(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
+    return Ok(unevaluated("FindClusters", args));
+  }
+  // A symbol, a number or an empty list holds no examples.
+  if matches!(
+    &args[0],
+    Expr::Identifier(_)
+      | Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::String(_)
+  ) || matches!(&args[0], Expr::List(items) if items.is_empty())
+  {
+    crate::emit_message(
+      "FindClusters::mlmpty: The dataset should contain at least one \
+       informative example (non-missing) for training.",
+    );
+    return Ok(unevaluated("FindClusters", args));
+  }
+  // Any other expression that is no list, association or rule is no
+  // dataset at all.
+  if matches!(&args[0], Expr::FunctionCall { name, .. }
+    if !matches!(name.as_str(), "Dataset" | "Association" | "Rule"))
+  {
+    crate::emit_message(
+      "FindClusters::mlbddata: The data is not formatted correctly.",
+    );
     return Ok(unevaluated("FindClusters", args));
   }
   // More clusters than distinct examples: wolframscript says so and

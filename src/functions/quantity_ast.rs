@@ -2170,11 +2170,12 @@ pub fn known_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn compatible_unit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   fn collect<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     match e {
-      Expr::List(items) => items.iter().for_each(|i| collect(i, out)),
-      _ => out.push(match is_quantity(e) {
-        Some((_m, u)) => u,
-        None => e,
-      }),
+      Expr::List(items) => {
+        for i in items {
+          collect(i, out);
+        }
+      }
+      _ => out.push(is_quantity(e).map_or(e, |(_m, u)| u)),
     }
   }
   let mut units = Vec::new();
@@ -2399,6 +2400,29 @@ pub fn unit_convert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "UnitConvert expects 1 or 2 arguments".into(),
     ));
+  }
+  // A pure number converts to a dimensionless unit (a number stands for
+  // the pure number it is); a unit with dimensions is out of reach.
+  if is_quantity(&args[0]).is_none()
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    if crate::functions::predicate_ast::is_numeric_q(&args[1])
+      || matches!(&args[1], Expr::String(t) if t == "DimensionlessUnit")
+    {
+      return Ok(args[0].clone());
+    }
+    if matches!(&args[1], Expr::String(_))
+      && let Some(info) = decompose_unit_expr(&args[1])
+    {
+      if !info.dimensions.is_empty() {
+        return Ok(Expr::Identifier("$Failed".to_string()));
+      }
+      let value = crate::evaluator::evaluate_function_call_ast(
+        "Divide",
+        &[args[0].clone(), info.si.to_expr()?],
+      )?;
+      return Ok(call("Quantity", vec![value, args[1].clone()]));
+    }
   }
   if let Some((mag, unit)) = is_quantity(&args[0]) {
     // A Quantity as the target names its unit, e.g.

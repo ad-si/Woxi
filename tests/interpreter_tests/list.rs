@@ -3161,6 +3161,69 @@ mod map_all {
 mod map_at {
   use super::*;
 
+  // Many positions, as `Position` returns them, are put back in one pass
+  // rather than by rebuilding the whole expression once per position.
+  #[test]
+  fn at_many_positions_from_position() {
+    assert_eq!(
+      interpret(
+        "g = Table[{{i, 0}, {0, i}}, {i, 3}]; \
+         MapAt[f, g, Position[g, {_?NumericQ, _?NumericQ}]]"
+      )
+      .unwrap(),
+      "{{f[{1, 0}], f[{0, 1}]}, {f[{2, 0}], f[{0, 2}]}, {f[{3, 0}], f[{0, 3}]}}"
+    );
+  }
+
+  #[test]
+  fn at_many_positions_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "g = Table[{{i, 1.}, {2., i}}, {i, 2000}]; \
+         m = MapAt[# + 1 &, g, Position[g, {_?NumericQ, _?NumericQ}]]; \
+         {Length[m], m[[2000]]}"
+      )
+      .unwrap(),
+      "{2000, {{2001, 2.}, {3., 2001}}}"
+    );
+    assert!(
+      start.elapsed().as_secs() < 20,
+      "MapAt took {:?}",
+      start.elapsed()
+    );
+  }
+
+  // A repeated position applies the function again, a deeper position is
+  // transformed before the part around it, and negative indices count from
+  // the end.
+  #[test]
+  fn at_repeated_nested_and_negative_positions() {
+    assert_eq!(
+      interpret("MapAt[f, {{a, b}, {c, d}}, {{1, 1}, {1, 1}, {2, -1}}]")
+        .unwrap(),
+      "{{f[f[a]], b}, {c, f[d]}}"
+    );
+    assert_eq!(
+      interpret("MapAt[f, {{a, b}, {c, d}}, {{1}, {1, 2}, {-1, 1}}]").unwrap(),
+      "{f[{a, f[b]}], {f[c], d}}"
+    );
+  }
+
+  // The function runs once per position, deepest first and otherwise in
+  // the order the positions are listed.
+  #[test]
+  fn at_many_positions_calls_in_listed_order() {
+    assert_eq!(
+      interpret(
+        "r = {}; MapAt[(AppendTo[r, #]; #) &, {{a, b}, {c, d}}, \
+         {{2, 1}, {1}, {1, 2}, {2, 1}}]; r"
+      )
+      .unwrap(),
+      "{c, b, c, {a, b}}"
+    );
+  }
+
   // A rendered graphic is mapped through its symbolic form, the one Part
   // reads (MapAt::partw on -Graphics3D- in the ColorCube puzzles).
   #[test]
@@ -15076,6 +15139,41 @@ mod nearest {
     );
   }
 
+  // A list of query points threads by its shape, not by whether the metric
+  // accepts the whole list: ChessboardDistance used to report `::bldim` for
+  // it, and ManhattanDistance measured it as one matrix and answered a single
+  // point.
+  #[test]
+  fn distance_function_threads_over_query_points() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "Nearest[{{0, 0}, {2, 1}, {5, 3}} -> \"Index\", \
+       {{0, 0}, {2, 1}, {5, 3}}, 2, DistanceFunction -> ChessboardDistance]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{{1, 2}, {2, 1}, {3, 2}}");
+    assert_eq!(r.warnings, [] as [std::string::String; 0]);
+    assert_eq!(
+      interpret(
+        "Nearest[{{0, 0}, {1, 0}, {0, 2}, {3, 3}}, {{0, 0}, {3, 2}}, \
+         DistanceFunction -> ManhattanDistance]"
+      )
+      .unwrap(),
+      "{{{0, 0}}, {{3, 3}}}"
+    );
+    // The NearestFunction form, as used for a k-nearest-neighbor search over
+    // the data itself.
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "nf = Nearest[{{0., 0.}, {1., 0.}, {3., 2.}} -> {\"Index\", \"Distance\"}, \
+       DistanceFunction -> ChessboardDistance]; \
+       nf[{{0., 0.}, {3., 2.}}, 2]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{{{1, 0.}, {2, 1.}}, {{3, 0.}, {2, 2.}}}");
+    assert_eq!(r.warnings, [] as [std::string::String; 0]);
+  }
+
   // Any other option is accepted and changes nothing.
   #[test]
   fn other_options_are_accepted() {
@@ -15380,6 +15478,35 @@ mod array_reshape {
 // wolframscript.
 mod sparse_array_list_ops {
   use super::*;
+
+  // The canonical `SparseArray[Automatic, dims, background, {1, {rowptr,
+  // cols}, values}]` form evaluates to itself without complaint, so a
+  // structural operation whose result is rebuilt in that form (Reverse)
+  // reports no `SparseArray::list` message.
+  #[test]
+  fn canonical_form_and_reverse_emit_no_message() {
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(
+      r.result,
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]"
+    );
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{{1, 1} -> 5, {2, 3} -> 7}, {2, 3}]]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{{0, 0, 7}, {5, 0, 0}}");
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{1 -> 2}, {3}], 1]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{0, 0, 2}");
+  }
 
   // A Listable function of a lone SparseArray maps over its stored values
   // and its background, keeping the pattern.
@@ -27333,6 +27460,50 @@ mod sparse_array_misplaced_rules {
       interpret("Dimensions[SparseArray[{{1, 1, 1} -> 1}, 4]]").unwrap(),
       "{4, 4, 4}"
     );
+  }
+
+  /// `{pos1, pos2, ...} -> v` sets every listed position, so each position
+  /// is checked against the dimensions on its own. Regression: a list of
+  /// three matrix positions was read as one rank-3 position and rejected
+  /// with SparseArray::posd for a rank-2 array.
+  #[test]
+  fn position_lists_are_checked_per_position() {
+    for (code, expected) in [
+      (
+        "Normal[SparseArray[{{1, 1}, {1, 2}, {1, 3}} -> 1, {1, 5}]]",
+        "{{1, 1, 1, 0, 0}}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 1}, {2, 2}, {3, 3}} -> x, {3, 3}]]",
+        "{{x, 0, 0}, {0, x, 0}, {0, 0, x}}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 2}, {1, 3}, {1, 5}} -> {a, b, c}, {1, 5}]]",
+        "{{0, a, b, 0, c}}",
+      ),
+      (
+        "Normal[SparseArray[{{1}, {2}, {4}} -> 7, 5]]",
+        "{7, 7, 0, 7, 0}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 1}, {2, 1}, {2, 2}} -> 1, 2]]",
+        "{{1, 0}, {1, 1}}",
+      ),
+    ] {
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, expected, "{code}");
+      assert!(r.warnings.is_empty(), "{code}: {:?}", r.warnings);
+    }
+    // One listed position out of range still reports posd.
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[{{1, 1}, {1, 2}, {1, 7}} -> 1, {1, 5}]",
+    )
+    .unwrap();
+    assert_eq!(
+      r.result,
+      "SparseArray[{{1, 1}, {1, 2}, {1, 7}} -> 1, {1, 5}]"
+    );
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
   }
 
   #[test]
