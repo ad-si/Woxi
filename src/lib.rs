@@ -6621,9 +6621,6 @@ fn measured_width(content: &syntax::Expr) -> f64 {
   width
 }
 
-/// Rewrite `TraditionalForm[Row[…]]` / `TraditionalForm[Column[…]]` (looking
-/// through `Style`/`Text`) as the layout of `TraditionalForm`-wrapped items,
-/// which the layout renderers below draw item by item.
 /// Whether `push_traditional_form_into_layout` rewrites `expr`: a
 /// `TraditionalForm` around a layout it typesets item by item, possibly
 /// under `Style`/`Text` wrappers.
@@ -6643,6 +6640,9 @@ fn holds_traditional_layout(expr: &syntax::Expr) -> bool {
   }
 }
 
+/// Rewrite `TraditionalForm[Row[…]]` / `TraditionalForm[Column[…]]` (looking
+/// through `Style`/`Text`) as the layout of `TraditionalForm`-wrapped items,
+/// which the layout renderers below draw item by item.
 fn push_traditional_form_into_layout(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
