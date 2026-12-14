@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `RegionPlot3D` draws regions combined with `Nand`, `Nor`, `Implies`,
+    `Xor` or `Equivalent` as smooth surfaces, like `And`, `Or` and `Not`.
+    They used to fall back to a staircase of voxel faces, so a
+    cylindrical hole cut with `Nand` came out as stacked cubes.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a
