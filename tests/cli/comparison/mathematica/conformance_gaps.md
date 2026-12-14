@@ -9988,6 +9988,15 @@ a `GraphicsComplex` over de-duplicated 2D points (the shape a Demonstration
 indexing `p[[1, #]] & /@ p[[2, 1]]` expects) — inferred from that usage, not
 checked directly.
 
+### `PolyhedronData` `"Faces"`/`"Edges"` forms are unverified
+
+`PolyhedronData[p, "Faces", "Polygon"]` and `PolyhedronData[p, "Edges",
+"Line"]` return a flat list with one primitive per face/edge over the exact
+vertex coordinates (what Woxi's `Normal` makes of the `GraphicsComplex`
+form). This was implemented without access to `wolframscript`: Wolfram may
+instead return a single multi-face `Polygon[{{…}, …}]`/`Line[{{…}, …}]`,
+which draws the same, but `Length` or `Part` on the result would differ.
+
 ### `PolyhedronData` nets of Archimedean solids are laid out differently
 
 Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean
