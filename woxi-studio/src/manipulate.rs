@@ -2903,10 +2903,16 @@ impl ManipulateState {
       .map(|(n, _)| n.clone())
       .chain(state.controls.iter().map(|c| c.name().to_string()))
       .collect();
-    let defaults = woxi::functions::graphics::unset_checkbox_defaults(
-      &state.displays,
-      &known,
-    );
+    // Probe the displays with the controls bound, as every later render
+    // does: a checkbox on a list element (`Checkbox[Dynamic[m[[k]]]]`) or a
+    // caption reading one (`Dynamic[data[[k]]]`) would otherwise take parts
+    // of the bare symbol and print `Part::partd` while the notebook loads.
+    let defaults = woxi::with_scoped_globals(&state.bindings(), || {
+      woxi::functions::graphics::unset_checkbox_defaults(
+        &state.displays,
+        &known,
+      )
+    });
     state.state.extend(defaults);
     // Rows sharing one variable start from the first row's initial value
     // (Wolfram stores a single `var$$ = <first initial>`), not the last's —
@@ -10407,6 +10413,47 @@ mod tests {
         .any(|d| d.contains("Row[{Button[\"drop last\"")),
       "the button row must become a display, got {:?}",
       state.displays
+    );
+  }
+
+  /// A display pane of checkboxes on the elements of a hidden list control
+  /// (`Checkbox[Dynamic[flags[[k]]]]`), next to captions reading another
+  /// list (`Dynamic[sums[[k]]]`), used to print `Part::partd` for every
+  /// element while the notebook loaded: the probe for never-set checkbox
+  /// variables took those parts before the controls were bound. Wolfram
+  /// shows no message, and the checkboxes start from the list's values.
+  #[test]
+  fn checkbox_on_list_element_builds_silently() {
+    let code = r#"Manipulate[
+      Total[sumsStudio],
+      {{flagsStudio, {True, False, True}}, ControlType -> None},
+      {{sumsStudio, {1, 2, 3}}, ControlType -> None},
+      Pane[Grid[Transpose[{
+        Outer[Pane[Row[{#, Checkbox[Dynamic[flagsStudio[[#]]]]}]] &, Range[3]],
+        Outer[Row[{"sum ", Dynamic[sumsStudio[[#]]]}] &, Range[3]]}]]]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    // Skip the first render, which resets the message buffer.
+    let before = woxi::get_captured_messages_raw().len();
+    let state = ManipulateState::from_expr_unrendered(&expr)
+      .expect("build Manipulate widget");
+    let new_messages: Vec<String> = woxi::get_captured_messages_raw()
+      .into_iter()
+      .skip(before)
+      .collect();
+    assert!(
+      new_messages.is_empty(),
+      "building the widget must not print messages, got {new_messages:?}"
+    );
+    // The list is no unset checkbox variable: it keeps its value only once.
+    assert_eq!(
+      state
+        .state
+        .iter()
+        .filter(|(n, _)| n == "flagsStudio")
+        .map(|(_, v)| v.as_str())
+        .collect::<Vec<_>>(),
+      vec!["{True, False, True}"]
     );
   }
 
