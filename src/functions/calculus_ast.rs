@@ -8872,10 +8872,11 @@ fn rational_root_partial_fractions(
   }
 }
 
-/// `c/(a x + b)` in the form Wolfram integrates: divided through by the
-/// integer content of `c`, `a` and `b`, and with a negative `c` moved into a
-/// non-monic denominator. `None` when neither applies.
-fn cancel_constant_over_linear(
+/// `c/p(x)` in the form Wolfram integrates: divided through by the integer
+/// content of `c` and the polynomial `p`, and, for a linear `p`, with a
+/// negative `c` moved into a non-monic denominator. `None` when neither
+/// applies.
+fn cancel_constant_over_polynomial(
   c: i128,
   factor: &Expr,
   var: &str,
@@ -8899,10 +8900,23 @@ fn cancel_constant_over_linear(
     _ => return None,
   };
   let coeffs = extract_poly_coeffs(&expand_and_combine(base), var)?;
-  if coeffs.len() != 2 || coeffs[1] == 0 {
+  if coeffs.len() < 2 || coeffs.last() == Some(&0) {
     return None;
   }
   let g = coeffs.iter().copied().fold(c, gcd_i128).max(1);
+  // A higher-degree denominator only cancels the shared content:
+  // `6/(4 x + 2 x^3)` integrates as `3/(2 x + x^3)`, to
+  // `3*(Log[x]/2 - Log[2 + x^2]/4)`.
+  if coeffs.len() > 2 {
+    if g == 1 {
+      return None;
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      Expr::Integer(c / g),
+      coeffs_to_expr(&coeffs.iter().map(|k| k / g).collect::<Vec<i128>>(), var),
+    ))
+    .ok();
+  }
   let (mut c, mut reduced) =
     (c / g, coeffs.iter().map(|k| k / g).collect::<Vec<i128>>());
   // A negative numerator over a non-monic linear term with an offset moves
@@ -9100,6 +9114,42 @@ fn orient_linear_logs(result: Expr, var: &str, orientation: [i128; 2]) -> Expr {
   rewritten
     .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r).ok())
     .unwrap_or(result)
+}
+
+/// `result` with the logarithm of every quadratic of negative constant term
+/// written as the logarithm of its negation. Within a partial-fraction
+/// decomposition Wolfram orients a quadratic factor's logarithm this way
+/// even when the numerator is a pure multiple of its derivative:
+/// `∫ 1/(x (x^2 - 3)) dx = -1/3*Log[x] + Log[3 - x^2]/6`, while the lone
+/// `∫ x/(x^2 - 3) dx` is `Log[-3 + x^2]/2`.
+fn orient_quadratic_logs_constant_positive(result: Expr, var: &str) -> Expr {
+  use crate::functions::polynomial_ast::{
+    coeffs_to_expr, expand_and_combine, extract_poly_coeffs,
+  };
+  let mut changed = false;
+  let rewritten = rewrite_subexprs(&result, &mut |e| {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Log"
+      && let [arg] = args.as_slice()
+      && let Some(c) = extract_poly_coeffs(&expand_and_combine(arg), var)
+      && c.len() == 3
+      && c[0] < 0
+    {
+      let negated = c
+        .iter()
+        .map(|v| v.checked_neg())
+        .collect::<Option<Vec<_>>>()?;
+      changed = true;
+      return Some(Some(call1("Log", coeffs_to_expr(&negated, var))));
+    }
+    Some(None)
+  });
+  match rewritten {
+    Some(r) if changed => {
+      crate::evaluator::evaluate_expr_to_expr(&r).unwrap_or(result)
+    }
+    _ => result,
+  }
 }
 
 /// ∫ P/Q dx for a denominator with repeated factors the factor-based rules
@@ -9505,7 +9555,8 @@ fn integrate_via_partial_fractions(
       crate::evaluator::evaluate_function_call_ast("Expand", &[primitive]).ok()
     })
     .collect::<Option<Vec<_>>>()?;
-  crate::evaluator::evaluate_expr_to_expr(&plus(integrals)).ok()
+  let sum = crate::evaluator::evaluate_expr_to_expr(&plus(integrals)).ok()?;
+  Some(orient_quadratic_logs_constant_positive(sum, var))
 }
 
 fn try_integrate_rational_impl(
@@ -9802,6 +9853,12 @@ fn try_integrate_rational_impl(
       let g = gcd_i128(lcm, ad);
       lcm = (lcm / g).checked_mul(ad)?;
     }
+    // Dividing by the denominator's content can leave fractions in
+    // `B x + C` that no residue denominator accounts for: `-1 + 5 x` over
+    // `2 (1 + x) (-1 - x + x^2)` has the integer residue -3 at x = -1 but
+    // `B x + C = 3 x - 7/2`. Scaling by the content too keeps the
+    // division below exact.
+    let lcm = lcm.checked_mul(overall_factor.abs())?;
 
     // Build: lcm * proper_num - sum(lcm/ad_j * an_j * overall_factor * cofactor_j * quad)
     // = lcm * (Bx + C) * overall_factor * linear_product
@@ -9871,8 +9928,10 @@ fn try_integrate_rational_impl(
     if bc_scaled.len() > 2 {
       return None;
     }
-    let primitive =
-      integrate_linear_over_quadratic(&bc_scaled, &remaining, var)?;
+    let primitive = orient_quadratic_logs_constant_positive(
+      integrate_linear_over_quadratic(&bc_scaled, &remaining, var)?,
+      var,
+    );
     for term in crate::functions::collect_additive_terms(&primitive) {
       quad_terms.push(div2(term, Expr::Integer(lcm)));
     }
@@ -12227,11 +12286,12 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
   }
   // `c/(a x + b)` with an integer content shared by c, a and b is cancelled
   // first, as Wolfram does: `2/(6 + 4 x)` integrates to `Log[3 + 2 x]/2`,
-  // while `1/(6 + 4 x)` keeps `Log[6 + 4 x]/4`.
+  // while `1/(6 + 4 x)` keeps `Log[6 + 4 x]/4`. Likewise for a polynomial
+  // denominator of higher degree.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Times"
     && let [Expr::Integer(c), factor] = args.as_slice()
-    && let Some(reduced) = cancel_constant_over_linear(*c, factor, var)
+    && let Some(reduced) = cancel_constant_over_polynomial(*c, factor, var)
   {
     return integrate(&reduced, var);
   }

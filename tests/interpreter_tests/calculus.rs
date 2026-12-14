@@ -34464,3 +34464,63 @@ mod limit_threads_over_lists {
     );
   }
 }
+
+mod integrate_rational_partial_fraction_forms {
+  use super::*;
+
+  // Regression (diff fuzzer): dividing out the denominator content left a
+  // fractional `B x + C` for the quadratic factor, the exact division
+  // failed, and a fallback wrote the ArcTanh part as two terms.
+  #[test]
+  fn quadratic_part_over_denominator_content() {
+    assert_eq!(
+      interpret("Integrate[(1 - 5 x)/(2 + 4 x - 2 x^3), x]").unwrap(),
+      "(4*ArcTanh[(-1 + 2*x)/Sqrt[5]])/Sqrt[5] - 3*Log[1 + x] + \
+       (3*Log[1 + x - x^2])/2"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(2 (x + 1) (x^2 + 1)), x]").unwrap(),
+      "(ArcTan[x]/2 + Log[1 + x]/2 - Log[1 + x^2]/4)/2"
+    );
+  }
+
+  // Within a partial-fraction decomposition the logarithm of a quadratic
+  // factor has a positive constant term; on its own it keeps the
+  // denominator's orientation.
+  #[test]
+  fn quadratic_log_orientation() {
+    assert_eq!(
+      interpret("Integrate[1/(x (x^2 - 3)), x]").unwrap(),
+      "-1/3*Log[x] + Log[3 - x^2]/6"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x (2 - 3 x^2)), x]").unwrap(),
+      "Log[x]/2 - Log[2 - 3*x^2]/4"
+    );
+    assert_eq!(
+      interpret("Integrate[x/((x^2 + 1) (x^2 - 2)), x]").unwrap(),
+      "Log[2 - x^2]/6 - Log[1 + x^2]/6"
+    );
+    assert_eq!(
+      interpret("Integrate[x/(x^2 - 2), x]").unwrap(),
+      "Log[-2 + x^2]/2"
+    );
+  }
+
+  // A constant numerator shares its content with the denominator first.
+  #[test]
+  fn constant_numerator_content_cancels() {
+    assert_eq!(
+      interpret("Integrate[2/(4 x - 2 x^3), x]").unwrap(),
+      "Log[x]/2 - Log[2 - x^2]/4"
+    );
+    assert_eq!(
+      interpret("Integrate[6/(4 x + 2 x^3), x]").unwrap(),
+      "3*(Log[x]/2 - Log[2 + x^2]/4)"
+    );
+    assert_eq!(
+      interpret("Integrate[3/(4 x + 2 x^3), x]").unwrap(),
+      "3*(Log[x]/4 - Log[2 + x^2]/8)"
+    );
+  }
+}
