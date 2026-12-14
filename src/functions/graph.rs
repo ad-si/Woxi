@@ -885,10 +885,19 @@ fn graph_render(
         // `VertexLabeling -> True/False`: `GraphPlot`'s own legacy option
         // (predating `Graph`'s `VertexLabels -> "Name"`) for turning each
         // vertex's name into a label next to it.
-        "VertexLabeling" => {
-          vertex_labels =
-            matches!(replacement, Expr::Identifier(s) if s == "True");
-        }
+        // `VertexLabeling -> Tooltip` shows each name only on hovering
+        // its vertex, as `VertexLabels -> Placed["Name", Tooltip]` does.
+        "VertexLabeling" => match replacement {
+          Expr::Identifier(s) if s == "Tooltip" => {
+            vertex_labels = false;
+            vertex_label_default.get_or_insert_with(|| {
+              call("Placed", vec![str_expr("Name"), id_expr("Tooltip")])
+            });
+          }
+          other => {
+            vertex_labels = matches!(other, Expr::Identifier(s) if s == "True");
+          }
+        },
         "EdgeLabeling" => {
           edge_labeling =
             !matches!(replacement, Expr::Identifier(s) if s == "False");
@@ -1494,7 +1503,18 @@ fn graph_render(
       // Parallel edges fan out by a fraction of their length: under
       // `MultiedgeStyle -> d` each curve bulges out by about `d` times the
       // length from its neighbor, so the control points sit `2 d` apart.
-      let spacing = multiedge_spread.map_or(clen * 0.15, |d| 2.0 * d * clen);
+      // Without an explicit spread, a large bundle of parallel edges (a
+      // multigraph from an integer adjacency matrix) is squeezed so its
+      // outermost curves stay within a lens around the straight edge
+      // instead of fanning out without bound.
+      let spacing = multiedge_spread.map_or_else(
+        || {
+          let max_outer = clen * 0.3;
+          let outer = (total as f64 - 1.0) / 2.0;
+          (clen * 0.15).min(max_outer / outer.max(1.0))
+        },
+        |d| 2.0 * d * clen,
+      );
       // A `LinearEmbedding` edge always arcs, with a height proportional to
       // how far apart its endpoints are (so a long-range pairing nests
       // visibly outside the shorter arcs it encloses) rather than the small
@@ -2002,6 +2022,14 @@ fn graph_render(
     if let Some((label, placement)) = label_spec.and_then(|spec| {
       resolve_vertex_label(spec, unwrap_vertex_style(&vertices[i]).0)
     }) {
+      // `Placed[label, Tooltip]` draws no label: hovering the vertex's
+      // marker (the primitive just drawn) shows it instead.
+      if placement == "Tooltip" {
+        if let Some(marker) = primitives.pop() {
+          primitives.push(call("Tooltip", vec![marker, label]));
+        }
+        continue;
+      }
       // The label keeps the vertex name as an expression (rather than
       // pre-stringifying it) so a structured name like `Subscript[x, 1]`
       // still typesets instead of showing its literal head name.
@@ -3662,26 +3690,31 @@ fn compute_layout(
     if is_complete_multigraph(graph) {
       return circular_layout_in_order(&circular_vertex_order(graph));
     }
+    // A directed acyclic graph (a Hasse diagram, say) is drawn in layers,
+    // every vertex below the longest chain of edges leading to it, as
+    // Wolfram's automatic layout does. A small one with a single
+    // undirected cycle is layered only when it hangs from one source, like
+    // a rooted tree; with several sources (a directed square) it keeps the
+    // circle.
+    let small_single_cycle = n <= 8 && graph.edge_count() <= n;
+    if !plain_lines
+      && (rooted || !small_single_cycle)
+      && graph.edge_references().all(|e| e.weight().directed)
+      && !petgraph::algo::is_cyclic_directed(graph)
+    {
+      return layered_layout(
+        graph,
+        LayerDirection::Top,
+        None,
+        false,
+        false,
+        None,
+        false,
+      );
+    }
     // Small paths and single cycles retain their circular arrangement;
     // additional cycles need a spring embedding even with few vertices.
-    if n > 8 || graph.edge_count() > n {
-      // A directed acyclic graph (a Hasse diagram, say) is drawn in
-      // layers instead, every vertex below the longest chain of edges
-      // leading to it, as Wolfram's automatic layout does.
-      if !plain_lines
-        && graph.edge_references().all(|e| e.weight().directed)
-        && !petgraph::algo::is_cyclic_directed(graph)
-      {
-        return layered_layout(
-          graph,
-          LayerDirection::Top,
-          None,
-          false,
-          false,
-          None,
-          false,
-        );
-      }
+    if !small_single_cycle {
       let comp: Vec<usize> = (0..n).collect();
       return layout_component(graph, &comp);
     }
@@ -9922,7 +9955,8 @@ fn weighted_adjacency_graph_core(
 }
 
 /// AdjacencyGraph[matrix, opts...] / AdjacencyGraph[vertices, matrix, opts...]
-/// — graph from a 0/1 adjacency matrix. Symmetric matrices give undirected
+/// — graph from an adjacency matrix, where a positive integer entry `k`
+/// gives `k` parallel edges. Symmetric matrices give undirected
 /// edges (upper triangle, row-major); anything else gives directed edges in
 /// row-major order. Trailing `option -> value` rules are carried over to
 /// the resulting `Graph`.
@@ -9999,10 +10033,17 @@ pub fn adjacency_matrix_to_graph(
         continue;
       }
       if is_edge(&rows[i][j]) {
-        edges.push(call(
+        // A positive integer entry `k` joins the two vertices by `k`
+        // parallel edges, making the graph a multigraph.
+        let multiplicity = match &rows[i][j] {
+          Expr::Integer(k) if *k > 1 => usize::try_from(*k).unwrap_or(1),
+          _ => 1,
+        };
+        let edge = call(
           edge_head(!symmetric),
           vec![verts[i].clone(), verts[j].clone()],
-        ));
+        );
+        edges.extend(std::iter::repeat_n(edge, multiplicity));
       }
     }
   }

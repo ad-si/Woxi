@@ -282,13 +282,23 @@ fn anchor2(expr: &Expr, area: &PlotArea) -> Option<(f64, f64)> {
   }
   if let Expr::FunctionCall { name, args } = expr
     && (name == "Scaled" || name == "ImageScaled")
-    && args.len() == 1
-    && let Some((sx, sy)) = point2(&args[0])
+    && let Some((sx, sy)) = args.first().and_then(point2)
   {
-    return Some((
-      area.x_min + sx * (area.x_max - area.x_min),
-      area.y_min + sy * (area.y_max - area.y_min),
-    ));
+    let (dx, dy) = (
+      sx * (area.x_max - area.x_min),
+      sy * (area.y_max - area.y_min),
+    );
+    return match args.len() {
+      1 => Some((area.x_min + dx, area.y_min + dy)),
+      // `Scaled[{dx, dy}, pos]`: `pos` moved by those fractions of the plot
+      // range, as in `Line[{{x, 0}, Scaled[{0, 1}, {x, 0}]}]` for a line
+      // from the axis to the top of the range.
+      2 if name == "Scaled" => {
+        let (x, y) = anchor2(&args[1], area)?;
+        Some((x + dx, y + dy))
+      }
+      _ => None,
+    };
   }
   if let Expr::List(items) = expr
     && items.len() == 2
@@ -397,12 +407,13 @@ fn point2(expr: &Expr) -> Option<(f64, f64)> {
   None
 }
 
-/// A vertex or center: `{x, y}`, or `Offset[{dx, dy}, pos]` — `pos` moved
-/// by `{dx, dy}` printer's points — in data coordinates.
+/// A vertex or center: `{x, y}`, `Offset[{dx, dy}, pos]` — `pos` moved
+/// by `{dx, dy}` printer's points — or a `Scaled` position, in data
+/// coordinates.
 fn vertex2(expr: &Expr, area: &PlotArea) -> Option<(f64, f64)> {
   point2(expr).or_else(|| match expr {
-    Expr::FunctionCall { name, args }
-      if name == "Offset" && args.len() == 2 =>
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Offset" | "Scaled" | "ImageScaled") =>
     {
       anchor2(expr, area)
     }
@@ -731,6 +742,24 @@ fn apply_directive(expr: &Expr, style: &mut EpilogStyle) -> bool {
           other => dash_len(other).map_or_default(|d| vec![d, d]),
         };
         style.dashing = if dashes.is_empty() {
+          None
+        } else {
+          Some(dashes)
+        };
+      }
+      // `AbsoluteDashing[{d1, d2, …}]` in printer's points (stored negative,
+      // like the named sizes above); `AbsoluteDashing[{}]` turns dashing
+      // back off, e.g. for a solid legend swatch after `Dotted` lines.
+      "AbsoluteDashing" if args.len() == 1 => {
+        let dashes: Vec<f64> = match &args[0] {
+          Expr::List(items) => items
+            .iter()
+            .filter_map(try_eval_to_f64)
+            .map(|d| -d)
+            .collect(),
+          other => try_eval_to_f64(other).map_or_default(|d| vec![-d, -d]),
+        };
+        style.dashing = if dashes.iter().all(|d| *d == 0.0) {
           None
         } else {
           Some(dashes)
@@ -1232,6 +1261,15 @@ fn render_item(
         ));
       }
       "Text" if !args.is_empty() => {
+        // `Text[Button[l, act], pos]` is the pressable button
+        // `Button[Text[l, pos], act]` (likewise a `Tooltip` label), as in
+        // `Graphics`.
+        if let Some(hoisted) =
+          crate::functions::graphics::hoist_text_label_wrapper(args)
+        {
+          render_item(&hoisted, style, area, out);
+          return;
+        }
         // A `Dynamic[x]` inside the label (`Row[{"n = ", Dynamic[n]}]`)
         // shows the current value of `x`, as in `Graphics`.
         let released;
@@ -1726,13 +1764,29 @@ fn render_item(
               crate::functions::graphics::inset_object_anchor(&placed)
             })
             .unwrap_or((0.5, 0.5));
-          out.push_str(&crate::functions::graphics::embed_svg_centered(
+          let embedded = crate::functions::graphics::embed_svg_centered(
             &svg,
             area.px(anchor.0) + (0.5 - fx) * w,
             area.py(anchor.1) + (0.5 - fy) * h,
             w,
             h,
-          ));
+          );
+          // `dirs` turns the picture about `pos` so its x axis points
+          // along the given direction, measured in the plot's coordinates
+          // (so a flattened plot flattens the angle as well).
+          let (ax, ay) = (area.px(anchor.0), area.py(anchor.1));
+          let angle = crate::functions::graphics::inset_direction(args)
+            .map(|(dx, dy)| {
+              (ay - area.py(anchor.1 + dy)).atan2(area.px(anchor.0 + dx) - ax)
+            })
+            .filter(|a| a.is_finite() && *a != 0.0);
+          match angle {
+            Some(angle) => out.push_str(&format!(
+              "<g transform=\"rotate({:.3} {ax:.1} {ay:.1})\">\n{embedded}</g>\n",
+              -angle.to_degrees(),
+            )),
+            None => out.push_str(&embedded),
+          }
         }
       }
       // `Locator[pos, appearance]` draws its marker (Wolfram's crosshair or
@@ -1770,6 +1824,23 @@ fn render_item(
       "Tooltip" if !args.is_empty() => {
         render_item(&args[0], style, area, out);
       }
+      // `Button[prim, action, …]` draws `prim` and is pressable: as in
+      // `Graphics`, its held action is recorded on a group around the
+      // drawing, where a live widget finds it. The action is never
+      // evaluated while drawing.
+      "Button" if !args.is_empty() => match args.get(1) {
+        Some(action) => {
+          let action = crate::syntax::expr_to_source_form(action);
+          out.push_str(&format!(
+            "<g id=\"{}{}\">\n",
+            crate::functions::graphics::BUTTON_HIT_ID_PREFIX,
+            crate::functions::graphics::hex_encode(&action)
+          ));
+          render_item(&args[0], &mut style.clone(), area, out);
+          out.push_str("</g>\n");
+        }
+        None => render_item(&args[0], &mut style.clone(), area, out),
+      },
       // An unrecognized head may be a user-defined helper (e.g. a
       // Demonstration's own `spring[t, b, s]`/`coil[th]` drawing a custom
       // shape via `Translate`/`Scale`/`Line`, defined through
