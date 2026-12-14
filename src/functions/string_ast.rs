@@ -287,6 +287,18 @@ pub fn guard_string_subject(
 ) -> Option<Result<Expr, InterpreterError>> {
   let kind = string_subject_kind(name, args.len())?;
   let first = args.first()?;
+  // StringPart reports a specification that is no position at all
+  // (`1 + I`) before it looks at the subject.
+  if name == "StringPart"
+    && args.len() == 2
+    && !matches!(
+      &args[1],
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+    && !matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Span")
+  {
+    return None;
+  }
   let (ok, message) = match kind {
     StringSubject::Threaded => (
       is_string_subject(first),
@@ -839,19 +851,36 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
   if !non_string.is_empty() {
     // Format as infix: leaves joined by `<>`, dropping the enclosing quotes of
-    // each string leaf — so StringJoin["U", 2] renders as `U<>2`.
-    let infix = leaves
-      .iter()
-      .map(|a| match a {
-        Expr::String(s) => s.clone(),
-        _ => expr_to_string(a),
-      })
-      .collect::<Vec<_>>()
-      .join("<>");
+    // each string leaf — so StringJoin["U", 2] renders as `U<>2` — and
+    // bracketing a leaf that binds no tighter than `<>` (`a<>(-1)`).
+    use crate::syntax::MessagePiece;
+    let mut infix: Vec<MessagePiece> = Vec::new();
+    for (i, leaf) in leaves.iter().enumerate() {
+      if i > 0 {
+        infix.push(MessagePiece::Text("<>".to_string()));
+      }
+      match leaf {
+        Expr::String(s) => infix.push(MessagePiece::Text(s.clone())),
+        _ if crate::syntax::bracketed_display_operand(leaf, 600) => {
+          infix.push(MessagePiece::Text("(".to_string()));
+          infix.push(MessagePiece::Expr(leaf));
+          infix.push(MessagePiece::Text(")".to_string()));
+        }
+        _ => infix.push(MessagePiece::Expr(leaf)),
+      }
+    }
+    // A single leaf has no infix form.
+    if leaves.len() == 1 {
+      infix.insert(0, MessagePiece::Text("StringJoin[".to_string()));
+      infix.push(MessagePiece::Text("]".to_string()));
+    }
     for pos in non_string {
-      crate::emit_message(&format!(
-        "StringJoin::string: String expected at position {pos} in {infix}."
-      ));
+      let mut pieces = vec![MessagePiece::Text(format!(
+        "StringJoin::string: String expected at position {pos} in "
+      ))];
+      pieces.extend(infix.iter().cloned());
+      pieces.push(MessagePiece::Text(".".to_string()));
+      crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
     }
     return Ok(call("StringJoin", leaves));
   }
@@ -6208,7 +6237,10 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // still apply.
         let mb_call =
           call("MakeBoxes", vec![inner.clone(), id_expr("TeXForm")]);
-        if let Ok(box_ast) = crate::evaluator::evaluate_expr_to_expr(&mb_call) {
+        let previous = TEX_BOXES.with(|c| c.replace(true));
+        let boxes = crate::evaluator::evaluate_expr_to_expr(&mb_call);
+        TEX_BOXES.with(|c| c.set(previous));
+        if let Ok(box_ast) = boxes {
           return Ok(Expr::String(box_ast_to_tex(&box_ast)));
         }
       }
@@ -6583,6 +6615,14 @@ fn round_reals_for_display(expr: &Expr, bigfloats: bool) -> Expr {
   // inside comparisons (`x > 6.92078`), rules, associations and pure
   // function bodies just as in plain calls and lists.
   map_expr_tree(expr, &|e| match e {
+    // A subnormal number has no machine neighbor with its six digits, so
+    // they are spelled out (`4.94066*^-324`).
+    Expr::Real(f) if f.is_subnormal() => {
+      let text = format!("{f:.5e}");
+      let (mantissa, exponent) = text.split_once('e')?;
+      let mantissa = mantissa.trim_end_matches('0');
+      Some(Expr::Raw(format!("{mantissa}*^{exponent}")))
+    }
     Expr::Real(f) => Some(Expr::Real(round_real_to_6_sig_digits(*f))),
     Expr::BigFloat(digits, prec) if bigfloats => {
       Some(Expr::Raw(format_bigfloat_for_to_string(digits, *prec)))
@@ -11196,6 +11236,20 @@ pub fn to_expression_ast_as(
     }
     return Ok(interpreted);
   }
+  // An image's typeset boxes read back as the `Image` they show. The
+  // pixel data is taken as it is, never written out as text: a raster
+  // read from a notebook holds a `NumericArray`, whose text form is only
+  // a summary of its dimensions.
+  if let Some(image) = image_box_to_expr(&args[0]) {
+    let image = match args.get(2) {
+      Some(h) => crate::evaluator::pattern_matching::rebuild_call_with_head(
+        h.clone(),
+        vec![image],
+      ),
+      None => image,
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&image);
+  }
   // ToExpression[GraphicsBox[…]] reads the drawing boxes back as the
   // `Graphics` they typeset (CircleBox → Circle, LineBox → Line, …), and
   // a `Graphics3DBox` as its `Graphics3D` (SphereBox → Sphere, …).
@@ -11293,6 +11347,102 @@ pub(crate) fn box_input_head(name: &str) -> bool {
 /// The input text a box expression stands for: `SqrtBox["x"]` is
 /// `Sqrt[(x)]`, `SuperscriptBox["x", "3"]` is `Power[(x),(3)]`, and a
 /// `RowBox` joins its parts. `None` for a box this does not read.
+/// The unevaluated `Image[data, type, opts…]` that the typeset boxes of an
+/// image stand for: `GraphicsBox[TagBox[RasterBox[data, rect, …],
+/// BoxForm`ImageTag[type, opts…], …], …]`. `None` for any other box.
+fn image_box_to_expr(e: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "GraphicsBox" {
+    return None;
+  }
+  let Some(Expr::FunctionCall {
+    name: tag_head,
+    args: tag_args,
+  }) = args.first()
+  else {
+    return None;
+  };
+  if tag_head != "TagBox" {
+    return None;
+  }
+  let (image_type, image_opts) =
+    tag_args.iter().skip(1).find_map(|t| match t {
+      Expr::FunctionCall { name, args } if name == "BoxForm`ImageTag" => {
+        args.split_first()
+      }
+      _ => None,
+    })?;
+  let Some(Expr::FunctionCall {
+    name: raster_head,
+    args: raster_args,
+  }) = tag_args.first()
+  else {
+    return None;
+  };
+  if raster_head != "RasterBox" {
+    return None;
+  }
+  let mut data = raster_args.first()?.clone();
+  // An image is typeset with its rectangle's y axis flipped
+  // (`{{0, h}, {w, 0}}`), so its rows are stored top to bottom as `Image`
+  // reads them; a rectangle the usual way up stores them bottom to top.
+  let corner_y = |c: &Expr| match c {
+    Expr::List(p) if p.len() == 2 => {
+      crate::functions::graphics::expr_to_f64(&p[1])
+    }
+    _ => None,
+  };
+  if let Some(Expr::List(corners)) = raster_args.get(1)
+    && corners.len() == 2
+    && let (Some(y0), Some(y1)) = (corner_y(&corners[0]), corner_y(&corners[1]))
+    && y0 < y1
+  {
+    data = Expr::FunctionCall {
+      name: "Reverse".into(),
+      args: vec![data].into(),
+    };
+  }
+  // The raster is always interleaved (`{h, w, c}`); under the tag's
+  // `Interleaving -> False` the constructor reads channels first.
+  let channel_first = image_opts.iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Interleaving")
+        && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False"))
+  });
+  if channel_first {
+    let rank3 = match &data {
+      Expr::List(rows) => matches!(rows.first(),
+        Some(Expr::List(cols)) if matches!(cols.first(), Some(Expr::List(_)))),
+      _ => true,
+    };
+    if rank3 {
+      data = Expr::FunctionCall {
+        name: "Transpose".into(),
+        args: vec![
+          data,
+          Expr::List(
+            vec![Expr::Integer(2), Expr::Integer(3), Expr::Integer(1)].into(),
+          ),
+        ]
+        .into(),
+      };
+    }
+  }
+  let mut image_args = vec![data, image_type.clone()];
+  image_args.extend(
+    image_opts
+      .iter()
+      .filter(|o| matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+      .cloned(),
+  );
+  Some(Expr::FunctionCall {
+    name: "Image".into(),
+    args: image_args.into(),
+  })
+}
+
 /// The input text of a `GraphicsBox[…]`/`Graphics3DBox[…]`: the
 /// `Graphics`/`Graphics3D` expression its drawing boxes typeset.
 fn graphics_box_to_input(e: &Expr) -> Option<String> {
@@ -11300,8 +11450,11 @@ fn graphics_box_to_input(e: &Expr) -> Option<String> {
     Expr::FunctionCall { name, .. }
       if name == "GraphicsBox" || name == "Graphics3DBox" =>
     {
+      // InputForm, not OutputForm: an OutputForm `NumericArray[<208,360,3>,
+      // …]` (the payload of a decompressed `RasterBox`) or an unquoted
+      // option string would not parse back.
       Some(crate::notebook::box_source_to_graphics_expr(
-        &expr_to_output(e),
+        &crate::syntax::expr_to_input_form(e),
       ))
     }
     _ => None,
@@ -11340,6 +11493,9 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
         .collect::<Option<Vec<_>>>()
         .map(|p| p.concat());
     }
+    // Styling inside a row (a bold word, a comment set in a plain font)
+    // reads as the boxes it styles; the style options are no input.
+    "StyleBox" => return boxes_to_input(args.first()?),
     _ => args
       .iter()
       .map(boxes_to_input)
@@ -11753,7 +11909,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 /// InsertLinebreaks[s] / InsertLinebreaks[s, n] — wrap `s` so each line is at
 /// most `n` characters (default 78). Greedy word wrap: words are kept whole
 /// where they fit, packed onto a line separated by single spaces; a word longer
-/// than `n` is hard-broken every `n` characters. The number of characters is
+/// than `n` is hard-broken every `n` characters. Line breaks already in `s`
+/// are kept, each line wrapped on its own. The number of characters is
 /// counted by Unicode code point.
 pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("InsertLinebreaks", args));
@@ -11813,8 +11970,16 @@ pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     *line_has_word = true;
   }
 
-  for word in s.split(' ') {
-    place_word(word, n, &mut lines, &mut current, &mut line_has_word);
+  // A line break already in the string ends its line: each line is wrapped
+  // on its own, so a line that fits is kept whole.
+  for (i, line) in s.split('\n').enumerate() {
+    if i > 0 {
+      lines.push(std::mem::take(&mut current));
+      line_has_word = false;
+    }
+    for word in line.split(' ') {
+      place_word(word, n, &mut lines, &mut current, &mut line_has_word);
+    }
   }
   lines.push(current);
   Ok(Expr::String(lines.join("\n")))
@@ -12677,7 +12842,29 @@ fn alphabet_position(ch: char, alphabet: &str) -> i128 {
 pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let alphabet = match args.get(1) {
     Some(Expr::String(s)) => s.clone(),
-    Some(_) => {
+    // A list of alphabets is threaded over.
+    Some(Expr::List(alphabets)) => {
+      return alphabets
+        .iter()
+        .map(|a| letter_number_ast(&[args[0].clone(), a.clone()]))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| Expr::List(v.into()));
+    }
+    // No alphabet: the argument is checked first, then the alphabet.
+    Some(other) => {
+      if matches!(&args[0], Expr::String(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LetterNumber::nalph: The alphabet ",
+          other,
+          " is not known or not available.",
+        ));
+      } else if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LetterNumber::nas: The argument ",
+          &args[0],
+          " is not a string.",
+        ));
+      }
       return Ok(unevaluated("LetterNumber", args));
     }
     None => "English".to_string(),
@@ -14955,15 +15142,28 @@ pub fn letter_counts_ngram_ast(
 ) -> Result<Expr, InterpreterError> {
   // An n-gram length that is no positive integer refuses the call before
   // any threading; anything but a single string is then refused too.
-  if expr_to_int(&args[1]).ok().is_none_or(|n| n < 1) {
+  // So does a third argument that is no list of single characters.
+  let bad_length = expr_to_int(&args[1]).ok().is_none_or(|n| n < 1);
+  let bad_letters = args.get(2).is_some_and(|c| {
+    !matches!(c, Expr::List(items) if items.iter().all(
+      |i| matches!(i, Expr::String(s) if s.chars().count() == 1)))
+  });
+  if bad_length || bad_letters {
     if !matches!(&args[0], Expr::String(_)) {
       crate::emit_message(
         "LetterCounts::arg1: String or list of strings expected in position 1.",
       );
     }
-    crate::emit_message(
-      "LetterCounts::arg2: Positive integer expected in position 2.",
-    );
+    if bad_length {
+      crate::emit_message(
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      );
+    }
+    if bad_letters {
+      crate::emit_message(
+        "LetterCounts::arg3: List of characters expected in position 3.",
+      );
+    }
     return Ok(unevaluated("LetterCounts", args));
   }
   // Thread over a list of strings: each string gets its own n-gram counts.
@@ -17453,6 +17653,36 @@ fn template_insertion_text(v: &Expr) -> String {
   }
 }
 
+/// Whether `e` holds a `TemplateSlot`, `TemplateExpression`, `TemplateIf`
+/// or another of the template heads that applying a template fills.
+fn contains_template_part(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      name.starts_with("Template") || args.iter().any(contains_template_part)
+    }
+    Expr::List(items) => items.iter().any(contains_template_part),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .any(|(k, v)| contains_template_part(k) || contains_template_part(v)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => contains_template_part(pattern) || contains_template_part(replacement),
+    Expr::BinaryOp { left, right, .. } => {
+      contains_template_part(left) || contains_template_part(right)
+    }
+    Expr::UnaryOp { operand, .. } => contains_template_part(operand),
+    Expr::Comparison { operands, .. } => {
+      operands.iter().any(contains_template_part)
+    }
+    _ => false,
+  }
+}
+
 /// TemplateApply[template, args] - Apply arguments to a string template.
 /// Replaces `n` with the nth argument (1-indexed) from a list,
 /// or `key` with the value from an association.
@@ -17532,6 +17762,9 @@ pub fn template_apply_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // and expanding TemplateIf / TemplateSequence.
     // The filled-in template is then evaluated, so
     // `Mean[{TemplateSlot[1], 50, 30}]` applied to 100 gives 60.
+    // Without template parts there is nothing to fill: the expression,
+    // already evaluated, comes back as it is.
+    other if !contains_template_part(other) => return Ok(other.clone()),
     other => {
       let parts = expand_template_parts(other, &args[1])?
         .iter()
@@ -17935,12 +18168,14 @@ fn url_encode_with(
       Expr::String(String::new())
     }
     Expr::List(items) => {
-      // Thread over lists
+      // Thread over lists, whose every element has to encode
+      // (`URLEncode[{a -> 1}]` stays as it is).
       let mut encoded = Vec::with_capacity(items.len());
       for item in items {
-        encoded.push(url_encode_with(item, charset)?.unwrap_or_else(|| {
-          unevaluated("URLEncode", std::slice::from_ref(item))
-        }));
+        let Some(e) = url_encode_with(item, charset)? else {
+          return Ok(None);
+        };
+        encoded.push(e);
       }
       Expr::List(encoded.into())
     }
@@ -18668,21 +18903,29 @@ pub fn text_sentences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated(args));
   }
+  // Both arguments are checked, the text first.
+  let limit = match args.get(1) {
+    None => Ok(None),
+    Some(Expr::Integer(n)) if *n >= 1 => Ok(Some(*n as usize)),
+    Some(_) => Err(()),
+  };
+  let arg2 = || {
+    crate::emit_message(
+      "TextSentences::arg2: Positive integer expected at position 2.",
+    );
+  };
   let Expr::String(text) = &args[0] else {
     crate::emit_message(
       "TextSentences::arg1: String or ContentObject expected at position 1.",
     );
+    if limit.is_err() {
+      arg2();
+    }
     return Ok(unevaluated(args));
   };
-  let limit = match args.get(1) {
-    None => None,
-    Some(Expr::Integer(n)) if *n >= 1 => Some(*n as usize),
-    Some(_) => {
-      crate::emit_message(
-        "TextSentences::arg2: Positive integer expected at position 2.",
-      );
-      return Ok(unevaluated(args));
-    }
+  let Ok(limit) = limit else {
+    arg2();
+    return Ok(unevaluated(args));
   };
 
   let mut sentences: Vec<Expr> = split_sentences(text)
@@ -21032,4 +21275,11 @@ pub fn character_normalize_ast(
     return Ok(normalized.next().expect("one string"));
   }
   Ok(Expr::List(normalized.collect::<Vec<_>>().into()))
+}
+
+thread_local! {
+  /// Set while `TeXForm` asks the `MakeBoxes` rules for boxes, so that
+  /// `MakeBoxes[…, TeXForm]` is not refused there as it is when written.
+  pub(crate) static TEX_BOXES: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
 }

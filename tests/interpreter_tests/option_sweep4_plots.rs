@@ -596,7 +596,7 @@ mod matrix_plot_non_matrix {
     assert_eq!(r.result, "MatrixPlot[m, ColorFunction -> Monochrome]");
     assert_eq!(
       r.warnings,
-      vec!["MatrixPlot::mat: Argument m at position 1 is not a list of lists."]
+      vec!["MatrixPlot::mat0: Argument m at position 1 is not a matrix."]
     );
     assert_eq!(
       interpret(

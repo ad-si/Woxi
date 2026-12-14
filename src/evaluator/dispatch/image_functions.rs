@@ -1251,7 +1251,11 @@ pub fn dispatch_image_functions(
     "ColorCombine" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::image_ast::color_combine_ast(args));
     }
-    "ColorSeparate" if args.len() == 1 => {
+    // A non-image first argument reports `imginv` whatever the second.
+    "ColorSeparate"
+      if args.len() == 1
+        || (args.len() == 2 && !matches!(&args[0], Expr::Image { .. })) =>
+    {
       return Some(crate::functions::image_ast::color_separate_ast(args));
     }
     // ColorSeparate[image, space]: the channels of the image in that space.
@@ -1854,6 +1858,26 @@ pub fn dispatch_image_functions(
     }
     "ImageCompose" if (2..=5).contains(&args.len()) => {
       return Some(crate::functions::image_ast::image_compose_ast(args));
+    }
+    // One image alone is the result; anything else is no image (in a
+    // list, its first element that is none).
+    "ImageAdd" | "ImageSubtract" | "ImageMultiply" if args.len() == 1 => {
+      if matches!(&args[0], Expr::Image { .. }) {
+        return Some(Ok(args[0].clone()));
+      }
+      let bad = match &args[0] {
+        Expr::List(items) => items
+          .iter()
+          .find(|e| !matches!(e, Expr::Image { .. }))
+          .unwrap_or(&args[0]),
+        other => other,
+      };
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::imginv: Expecting an image or graphics instead of "),
+        bad,
+        ".",
+      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     "ImageAdd" if args.len() >= 2 => {
       return Some(crate::functions::image_ast::image_add_ast(args));
