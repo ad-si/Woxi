@@ -16776,6 +16776,46 @@ mod plot3d {
       assert!(y > 15.0, "{grid}");
     }
 
+    /// Regression: a `Grid` title wrapped in `Style[…, directives]` (with
+    /// or without an outer `Text`) was flattened to centered lines of
+    /// text, losing its column layout and `Alignment`.
+    #[test]
+    fn plot_label_styled_grid_keeps_column_layout() {
+      for label in [
+        "Text[Style[Grid[{{\"rule\", 73}, {\"bytes\", 888}}, Alignment -> Right], Black]]",
+        "Style[Grid[{{\"rule\", 73}, {\"bytes\", 888}}, Alignment -> Right], Red, 16]",
+      ] {
+        let svg =
+          export_svg(&format!("Graphics[{{Disk[]}}, PlotLabel -> {label}]"));
+        assert!(
+          !svg.contains("rule 73") && !svg.contains("bytes 888"),
+          "rows must not be flattened into lines of text:\n{svg}"
+        );
+        // Each cell is its own right-anchored text: both cells of a
+        // column end at the same x.
+        let cell_x = |c: &str| -> String {
+          let end = svg
+            .find(&format!(">{c}</tspan>"))
+            .unwrap_or_else(|| panic!("cell {c} missing:\n{svg}"));
+          let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+          assert!(tag.contains("text-anchor=\"end\""), "{tag}");
+          let at = tag.find(" x=\"").unwrap() + 4;
+          tag[at..at + tag[at..].find('"').unwrap()].to_string()
+        };
+        assert_eq!(cell_x("rule"), cell_x("bytes"), "{svg}");
+        assert_eq!(cell_x("73"), cell_x("888"), "{svg}");
+      }
+      // The style directives reach every cell.
+      let svg = export_svg(
+        "Graphics[{Disk[]}, PlotLabel -> Style[Grid[{{\"a\", 1}, {\"b\", 2}}], Red]]",
+      );
+      assert_eq!(
+        svg.matches("<tspan fill=\"rgb(255,0,0)\"").count(),
+        4,
+        "{svg}"
+      );
+    }
+
     #[test]
     fn graphics3d_plot_label_grid_stacks_lines() {
       let svg = export_svg(

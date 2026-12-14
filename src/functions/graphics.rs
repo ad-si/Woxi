@@ -33515,12 +33515,28 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   use crate::functions::plot_padding::{
     ascent, line_pitch, markup_font_size, text_width,
   };
-  let expr = match expr {
-    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
-      &args[0]
+  // `Text[…]` and `Style[…, directives]` wrappers around the grid: the
+  // directives of every `Style` apply to each cell, so they are pushed
+  // down onto the cells (`Style[Grid[…], Black]` sets every cell black).
+  let mut expr = expr;
+  let mut directives: Vec<Expr> = Vec::new();
+  loop {
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        expr = &args[0];
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Style" && args.len() > 1 =>
+      {
+        // Outer directives go first so inner ones override them.
+        directives.extend(args[1..].iter().cloned());
+        expr = &args[0];
+      }
+      _ => break,
     }
-    other => other,
-  };
+  }
   let Expr::FunctionCall { name, args } = expr else {
     return None;
   };
@@ -33529,6 +33545,30 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   }
   let Expr::List(rows) = &args[0] else {
     return None;
+  };
+  let styled_rows: Vec<Expr>;
+  let rows: &[Expr] = if directives.is_empty() {
+    rows
+  } else {
+    let style_cell = |c: &Expr| {
+      if is_span_from_left(c) || is_span_from_above(c) {
+        return c.clone();
+      }
+      let mut style_args = vec![c.clone()];
+      style_args.extend(directives.iter().cloned());
+      Expr::FunctionCall {
+        name: "Style".to_string(),
+        args: style_args.into(),
+      }
+    };
+    styled_rows = rows
+      .iter()
+      .map(|row| match row {
+        Expr::List(cells) => Expr::List(cells.iter().map(style_cell).collect()),
+        other => other.clone(),
+      })
+      .collect();
+    &styled_rows
   };
   let rows: Vec<&[Expr]> = rows
     .iter()
