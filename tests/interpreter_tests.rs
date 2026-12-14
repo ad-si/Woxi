@@ -6570,6 +6570,43 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_manipulate_captions_mentioning_controls_follow_their_values() {
+    // A caption that mentions a control variable (`Style[n, Italic]`, or
+    // another control's variable) shows that variable's current value, as
+    // the FrontEnd does, so it travels as caption code re-evaluated on every
+    // change. Regression: the label froze at the initial value. A string
+    // caption and one mentioning only non-control symbols stay static.
+    clear_state();
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{n, m, k, j}, {{n, 1, Style[n, Italic]}, 1, 10, 1}, {{m, 0, Row[{\"m for \", n}]}, 0, 1}, {{k, 0, \"k\"}, 0, 1}, {{j, 0, Style[q, Bold]}, 0, 1}]",
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    let names: Vec<&str> = spec
+      .dynamic_labels
+      .iter()
+      .map(|(n, _)| n.as_str())
+      .collect();
+    assert_eq!(names, ["n", "m"]);
+    interpret("n = 5").unwrap();
+    let text = |code: &str| {
+      let (runs, svg) =
+        woxi::functions::graphics::manipulate_eval_caption(code).unwrap();
+      assert!(svg.is_none(), "a text caption: {code}");
+      runs
+    };
+    let runs = text(&spec.dynamic_labels[0].1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].text, "5");
+    assert!(runs[0].italic);
+    let runs = text(&spec.dynamic_labels[1].1);
+    let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(joined, "m for 5");
+    interpret("Clear[n]").unwrap();
+  }
+
+  #[test]
   fn test_manipulate_numeric_fraction_captions_typeset_as_icons() {
     // A numeric arithmetic caption with a fraction or radical
     // (`{{r, False, 8/9}, {False, True}}`, `Pi/4`, `Sqrt[2]`) is typeset as

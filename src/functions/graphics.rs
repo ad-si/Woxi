@@ -65033,7 +65033,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         if let Some(code) = values_code {
           dynamic_values.push((c.name().to_string(), code));
         }
-        if let Some(code) = dynamic_label_code(&spec) {
+        if let Some(code) = dynamic_label_code(&spec, &sibling_names) {
           dynamic_labels.push((c.name().to_string(), code));
         }
         if let Expr::List(items) = &spec
@@ -72403,7 +72403,11 @@ fn per_control_placement(spec: &Expr) -> Option<ControlPlacement> {
 
 /// The caption code of a control spec `{{var, init, Dynamic[caption]}, …}`
 /// whose label follows other control variables, or `None` for a static one.
-fn dynamic_label_code(spec: &Expr) -> Option<String> {
+/// `control_names` are the Manipulate's control variables: a caption that
+/// mentions one (`{{n, 1, Style[n, Italic]}, 1, 10, 1}`) shows that
+/// variable's current value, as the FrontEnd does with the localized
+/// symbol, so it is re-evaluated on every change as well.
+fn dynamic_label_code(spec: &Expr, control_names: &[String]) -> Option<String> {
   let Expr::List(items) = spec else { return None };
   let Some(Expr::List(head)) = items.first() else {
     return None;
@@ -72434,6 +72438,12 @@ fn dynamic_label_code(spec: &Expr) -> Option<String> {
     // over the `AB` of a vector) has no one-line text form either, so it
     // is drawn as an icon as well.
     label if stacked_script_caption_svg(label).is_some() => {
+      Some(crate::syntax::expr_to_source_form(label))
+    }
+    label
+      if !matches!(label, Expr::String(_))
+        && expr_references_any(label, control_names) =>
+    {
       Some(crate::syntax::expr_to_source_form(label))
     }
     _ => None,
