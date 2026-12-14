@@ -10779,16 +10779,10 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(contour_legend(graphic, &opts, &levels, (v_min, v_max)))
 }
 
-/// The color `ArrayPlot` gives a cell whose value is a non-real number
-/// (`RGBColor[0.5, 0, 0]`) when no `ColorRules` entry matches it.
+/// The color `ArrayPlot` gives a cell whose value is not a real number
+/// (a complex number, `Null`, a symbol, …), `RGBColor[0.5, 0, 0]`, when
+/// no `ColorRules` entry matches it.
 const NON_REAL_CELL_RGB: (u8, u8, u8) = (128, 0, 0);
-
-/// Whether `expr` is a number with a nonzero imaginary part (`I`,
-/// `0.5 + 3.14 I`, …), as opposed to a real number or a symbolic value.
-fn is_non_real_number(expr: &Expr) -> bool {
-  try_extract_complex_f64(expr)
-    .is_some_and(|(re, im)| re.is_finite() && im.is_finite() && im != 0.0)
-}
 
 /// A cell in an ArrayPlot matrix: either a numeric value or an explicit color.
 #[derive(Clone)]
@@ -10796,7 +10790,7 @@ enum ArrayCell {
   // The evaluated cell value, kept alongside its `f64` approximation so
   // `ColorRules` can match it exactly (e.g. `I`/`-I`, which have no
   // real-valued `f64` form and would otherwise collapse to `0.0`). The
-  // approximation is NaN for a non-real number.
+  // approximation is NaN for a cell that is not a real number.
   Value(f64, Expr),
   Color(GfxColor),
 }
@@ -11525,16 +11519,11 @@ fn array_plot_ast_inset(
           if let Some(color) = parse_color(&v) {
             ArrayCell::Color(color)
           } else {
-            // A non-real number has no place on the color scale: it is
-            // marked NaN, which keeps it out of the value range and
-            // draws it in the fixed non-real color below.
-            let f = try_eval_to_f64(&v).unwrap_or_else(|| {
-              if is_non_real_number(&v) {
-                f64::NAN
-              } else {
-                0.0
-              }
-            });
+            // A cell that is not a real number (`I`, `Null`, a symbol,
+            // …) has no place on the color scale: it is marked NaN,
+            // which keeps it out of the value range and draws it in the
+            // fixed non-real color below.
+            let f = try_eval_to_f64(&v).unwrap_or(f64::NAN);
             ArrayCell::Value(f, v)
           }
         })
