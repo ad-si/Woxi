@@ -16256,11 +16256,7 @@ mod fuzz_hard_errors {
       "True",
       &[],
     );
-    check(
-      "QuantityUnit[DateDifference[{2020, 1, 1}]]",
-      "Days",
-      &[],
-    );
+    check("QuantityUnit[DateDifference[{2020, 1, 1}]]", "Days", &[]);
   }
 
   #[test]
