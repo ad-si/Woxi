@@ -3492,6 +3492,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // PrimitiveRoot[n] — smallest primitive root modulo n
     "PrimitiveRoot" if args.len() == 1 => {
+      // A number that is no integer is no modulus either.
+      // (A symbolic constant, as `Pi`, stays silently.)
+      if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+        || matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in ",
+          &unevaluated("PrimitiveRoot", args),
+          ".",
+        ));
+        return Some(Ok(unevaluated("PrimitiveRoot", args)));
+      }
       if let Expr::Integer(n) = &args[0] {
         if *n <= 1 {
           crate::emit_message(&format!(
@@ -4405,6 +4418,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
       }
     }
+    // Only a list is an iterator.
+    "ContinuedFractionK"
+      if args.len() == 3 && !matches!(&args[2], Expr::List(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFractionK::itform: Argument ",
+        &args[2],
+        " at position 3 does not have the correct form for an iterator.",
+      ));
+      return Some(Ok(unevaluated("ContinuedFractionK", args)));
+    }
     "ContinuedFractionK" if args.len() == 3 => {
       // ContinuedFractionK[f, g, {n, nmin, nmax}] =
       //   f1/(g1 + f2/(g2 + ... + fk/gk)), with fi, gi = f, g at n = i.
@@ -4901,34 +4925,16 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       // CosineDistance[u, v] = 1 - (u . Conjugate[v]) / (Norm[u] * Norm[v])
       // Scalar form: CosineDistance[x, y] = 1 - (x * Conjugate[y]) / (|x| * |y|).
       let is_scalar = |e: &Expr| !matches!(e, Expr::List(_));
-      // Treat the scalar form only when at least one argument is a number
-      // (Integer/Real/BigInt/BigFloat, possibly combined with I via Plus/Times).
-      // Pure-symbolic pairs like CosineDistance[a, b] stay unevaluated
-      // (matching wolframscript).
+      // The scalar form takes two numbers; anything symbolic stays
+      // unevaluated (matching wolframscript).
       fn is_zero_scalar(e: &Expr) -> bool {
         matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(f) if *f == 0.0)
       }
-      fn has_numeric_atom(e: &Expr) -> bool {
-        match e {
-          Expr::Integer(_)
-          | Expr::Real(_)
-          | Expr::BigInteger(_)
-          | Expr::BigFloat(_, _) => true,
-          Expr::FunctionCall { name, args }
-            if name == "Rational" || name == "Complex" =>
-          {
-            args.iter().any(has_numeric_atom)
-          }
-          Expr::BinaryOp { left, right, .. } => {
-            has_numeric_atom(left) || has_numeric_atom(right)
-          }
-          Expr::UnaryOp { operand, .. } => has_numeric_atom(operand),
-          _ => false,
-        }
-      }
+      // (Both have to be numbers: `CosineDistance[1/2, x + y]` stays.)
       if is_scalar(&args[0])
         && is_scalar(&args[1])
-        && (has_numeric_atom(&args[0]) || has_numeric_atom(&args[1]))
+        && crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
       {
         if is_zero_scalar(&args[0]) || is_zero_scalar(&args[1]) {
           let any_real = matches!(&args[0], Expr::Real(_))
@@ -5852,24 +5858,10 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         return Some(guard_equation_scale(&args[0], &args[1], scaled));
       }
     }
-    // ApplySides[f, rel] — apply function f to both sides of a relation
+    // ApplySides[f, rel] — apply function f to both sides of a relation,
+    // and to those of each relation in a logical combination of them.
     "ApplySides" if args.len() == 2 => {
-      if let Expr::Comparison {
-        operands,
-        operators,
-      } = &args[1]
-      {
-        let new_operands: Vec<Expr> = operands
-          .iter()
-          .map(|op| Expr::FunctionCall {
-            name: expr_to_string(&args[0]),
-            args: vec![op.clone()].into(),
-          })
-          .collect();
-        let result = Expr::Comparison {
-          operands: new_operands,
-          operators: operators.clone(),
-        };
+      if let Some(result) = apply_sides(&args[0], &args[1]) {
         return Some(evaluate_expr_to_expr(&result));
       }
     }
@@ -6113,6 +6105,27 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       }
       if args.iter().any(definite_non_integer) {
         return Some(Ok(Expr::Integer(0)));
+      }
+      // The multivariate comb is the product of the univariate ones, once
+      // a coordinate is a number (`DiracComb[x, y]` stays).
+      if args.len() > 1
+        && args
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q)
+        && !args.iter().any(|a| {
+          matches!(
+            a,
+            Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+          )
+        })
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "Times",
+          &args
+            .iter()
+            .map(|a| call1("DiracComb", a.clone()))
+            .collect::<Vec<_>>(),
+        ));
       }
       // DiracComb is even in each argument: DiracComb[-x] is DiracComb[x].
       // (Machine reals are not rewritten; strip_negation skips them.)
@@ -10255,4 +10268,104 @@ fn is_symbolic_compound(e: &Expr) -> bool {
     e,
     Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
   ) && !crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// The parts of a logical combination (`a && b`, `Xor[a, b]`, …) that
+/// ApplySides goes into, or `None` for anything else.
+pub(crate) fn logical_parts(e: &Expr) -> Option<Vec<Expr>> {
+  match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      left,
+      right,
+    } => Some(vec![left.as_ref().clone(), right.as_ref().clone()]),
+    Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      operand,
+    } => Some(vec![operand.as_ref().clone()]),
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "And"
+          | "Or"
+          | "Xor"
+          | "Nand"
+          | "Nor"
+          | "Not"
+          | "Implies"
+          | "Equivalent"
+      ) =>
+    {
+      Some(args.to_vec())
+    }
+    _ => None,
+  }
+}
+
+/// The first part of a (possibly nested) logical combination of relations
+/// that is no relation, or the whole expression when it is neither.
+pub(crate) fn first_non_relation(e: &Expr) -> Option<Expr> {
+  if apply_sides(&Expr::Identifier("f".to_string()), e).is_some() {
+    return None;
+  }
+  match logical_parts(e) {
+    Some(parts) => parts.iter().find_map(first_non_relation),
+    None => Some(e.clone()),
+  }
+}
+
+/// `f` applied to both sides of the relation `rel`, or of each relation of
+/// a logical combination of them; `None` when `rel` is no such thing.
+fn apply_sides(f: &Expr, rel: &Expr) -> Option<Expr> {
+  let applied = |x: &Expr| match f {
+    Expr::Identifier(h) => Expr::FunctionCall {
+      name: h.clone(),
+      args: vec![x.clone()].into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(f.clone()),
+      args: vec![x.clone()],
+    },
+  };
+  match rel {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => Some(Expr::Comparison {
+      operands: operands.iter().map(applied).collect(),
+      operators: operators.clone(),
+    }),
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+      ) =>
+    {
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(applied).collect::<Vec<_>>().into(),
+      })
+    }
+    _ => {
+      let parts = logical_parts(rel)?;
+      let mapped = parts
+        .iter()
+        .map(|p| apply_sides(f, p))
+        .collect::<Option<Vec<_>>>()?;
+      let head = match rel {
+        Expr::BinaryOp {
+          op: BinaryOperator::And,
+          ..
+        } => "And".to_string(),
+        Expr::BinaryOp { .. } => "Or".to_string(),
+        Expr::UnaryOp { .. } => "Not".to_string(),
+        Expr::FunctionCall { name, .. } => name.clone(),
+        _ => return None,
+      };
+      Some(Expr::FunctionCall {
+        name: head,
+        args: mapped.into(),
+      })
+    }
+  }
 }

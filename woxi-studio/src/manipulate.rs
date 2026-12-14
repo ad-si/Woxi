@@ -265,6 +265,13 @@ pub enum ControlState {
     max: f64,
     step: f64,
     current: f64,
+    /// Whether the sweep binds machine reals (see
+    /// `woxi::functions::graphics::ManipulateControl::Trigger::is_real`).
+    is_real: bool,
+    /// The exactly written value the control still sits on (its initial
+    /// value, or an exact number the body assigned): it binds as that
+    /// exact number even on an `is_real` sweep. Cleared once it moves.
+    exact_value: Option<f64>,
     /// `AnimationRepetitions`: sweeps per press before it stops by itself
     /// (`None` loops forever).
     repetitions: Option<woxi::functions::graphics::TriggerRepetitions>,
@@ -623,7 +630,15 @@ impl ControlState {
         *is_real && *exact_value != Some(*current),
         *unit,
       ),
-      ControlState::Trigger { current, .. } => format_f64(*current),
+      ControlState::Trigger {
+        current,
+        is_real,
+        exact_value,
+        ..
+      } => woxi::functions::graphics::trigger_binding_code(
+        *current,
+        *is_real && *exact_value != Some(*current),
+      ),
       ControlState::Discrete {
         values,
         current_index,
@@ -737,9 +752,15 @@ impl ControlState {
           }
         }
       }
-      ControlState::Trigger { current, .. } => {
+      ControlState::Trigger {
+        current,
+        exact_value,
+        ..
+      } => {
         if let Some(v) = as_f64(&expr) {
           *current = v;
+          *exact_value =
+            (!matches!(expr, Expr::Real(_) | Expr::BigFloat(..))).then_some(v);
         }
       }
       ControlState::Discrete {
@@ -1147,6 +1168,10 @@ pub struct HandleRegion {
   /// Picture pixels to the group's SVG coordinates.
   to_local: resvg::usvg::Transform,
 }
+
+/// A cached slider value readout: the value's bits, whether it binds as a
+/// machine real, and the slider's unit, with the typeset icon.
+type ValueIconEntry = ((u64, bool, SliderUnit), Option<LabelIcon>);
 
 impl HandleRegion {
   fn contains(&self, px: f32, py: f32) -> bool {
@@ -2026,9 +2051,9 @@ pub struct ManipulateState {
   /// `ControlPlacement -> …`: which side of the output the control panel
   /// sits on. `Top` (Wolfram's default) stacks the controls above it.
   pub control_placement: ControlPlacement,
-  /// Per-control `ControlPlacement -> side` overrides, as `(control name,
+  /// Per-control `ControlPlacement -> side` overrides, as `(control index,
   /// side)` (see `ManipulateSpec::control_placements`).
-  control_placements: Vec<(String, ControlPlacement)>,
+  control_placements: Vec<(usize, ControlPlacement)>,
   /// Per-control `ControlPlacement -> side` of the displays standing in
   /// for controls, as `(display index, side)` (see
   /// `ManipulateSpec::display_placements`).
@@ -2113,8 +2138,7 @@ pub struct ManipulateState {
   /// keyed by the value's bits, whether it binds as a machine real, and the
   /// slider's unit.
   /// Filled lazily from `view`, hence the interior mutability.
-  value_icons:
-    std::cell::RefCell<Vec<((u64, bool, SliderUnit), Option<LabelIcon>)>>,
+  value_icons: std::cell::RefCell<Vec<ValueIconEntry>>,
   /// `(control name, reset code)` for a `LocatorPane` variable promoted from
   /// a body-local `var = expr;` assignment (see
   /// `woxi::functions::graphics::ManipulateSpec::dynamic_locator_defaults`).
@@ -2298,16 +2322,7 @@ impl ManipulateState {
   /// by the rest of the panel.
   pub fn placement_of(&self, ctrl_idx: usize) -> ControlPlacement {
     self
-      .controls
-      .get(ctrl_idx)
-      .filter(|ctrl| !ctrl.name().is_empty())
-      .and_then(|ctrl| {
-        self
-          .control_placements
-          .iter()
-          .find(|(name, _)| name == ctrl.name())
-          .map(|(_, side)| *side)
-      })
+      .own_placement(ctrl_idx)
       .or_else(|| self.dealt_placement(ctrl_idx))
       .or_else(|| self.delimiter_placement(ctrl_idx))
       .unwrap_or(self.control_placement)
@@ -2354,14 +2369,18 @@ impl ManipulateState {
         .find(|(pd, _)| pd == d)
         .map(|(_, side)| *side);
     }
-    let prev = self.controls.get(ctrl_idx.checked_sub(1)?)?;
-    if prev.name().is_empty() {
-      return None;
-    }
+    self.own_placement(ctrl_idx.checked_sub(1)?)
+  }
+
+  /// The `ControlPlacement -> side` stated in the spec of the control at
+  /// `ctrl_idx` itself. Another control bound to the same variable does
+  /// not share it: a slider and a popup of presets for one value can sit
+  /// on different sides.
+  fn own_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
     self
       .control_placements
       .iter()
-      .find(|(name, _)| name == prev.name())
+      .find(|(idx, _)| *idx == ctrl_idx)
       .map(|(_, side)| *side)
   }
 
@@ -2884,10 +2903,16 @@ impl ManipulateState {
       .map(|(n, _)| n.clone())
       .chain(state.controls.iter().map(|c| c.name().to_string()))
       .collect();
-    let defaults = woxi::functions::graphics::unset_checkbox_defaults(
-      &state.displays,
-      &known,
-    );
+    // Probe the displays with the controls bound, as every later render
+    // does: a checkbox on a list element (`Checkbox[Dynamic[m[[k]]]]`) or a
+    // caption reading one (`Dynamic[data[[k]]]`) would otherwise take parts
+    // of the bare symbol and print `Part::partd` while the notebook loads.
+    let defaults = woxi::with_scoped_globals(&state.bindings(), || {
+      woxi::functions::graphics::unset_checkbox_defaults(
+        &state.displays,
+        &known,
+      )
+    });
     state.state.extend(defaults);
     // Rows sharing one variable start from the first row's initial value
     // (Wolfram stores a single `var$$ = <first initial>`), not the last's —
@@ -3655,20 +3680,33 @@ impl ManipulateState {
         // validation (e.g. a degenerate-triangle check) sees the old state.
         let bindings = self.bindings();
         let value_code = self.drag_point_code(ctrl_idx, candidate);
-        woxi::functions::graphics::apply_manipulate_callback(
+        // The callback may write other variables too (a dial's setter
+        // storing the point and the angle it stands for): those writes are
+        // kept, while this control's own value is what it stored for it.
+        let updated = woxi::functions::graphics::apply_manipulate_button_action(
           &bindings,
-          &cb,
-          &value_code,
-          &name,
-        )
-        .and_then(|v| {
-          let exact = woxi::interpret_to_expr(&v).map_or([false; 2], |e| {
-            woxi::functions::graphics::exact_pair_components(&e)
-          });
-          woxi::functions::graphics::parse_manipulate_point(&v)
-            .map(|p| (p, exact))
-        })
-        .unwrap_or((candidate, [false; 2]))
+          &format!("({cb})[{value_code}]"),
+        );
+        let own = updated
+          .iter()
+          .find(|(n, _)| *n == name)
+          .map(|(_, v)| v.clone());
+        let others: Vec<(String, String)> = updated
+          .into_iter()
+          .filter(|(n, v)| {
+            *n != name && !bindings.iter().any(|(bn, bv)| bn == n && bv == v)
+          })
+          .collect();
+        self.apply_variable_updates(others);
+        own
+          .and_then(|v| {
+            let exact = woxi::interpret_to_expr(&v).map_or([false; 2], |e| {
+              woxi::functions::graphics::exact_pair_components(&e)
+            });
+            woxi::functions::graphics::parse_manipulate_point(&v)
+              .map(|p| (p, exact))
+          })
+          .unwrap_or((candidate, [false; 2]))
       }
       None => (candidate, [false; 2]),
     };
@@ -4050,9 +4088,11 @@ impl ManipulateState {
           completed,
           repetitions: Some(_),
           descending,
+          exact_value,
           ..
         } = c
         {
+          *exact_value = None;
           *completed = 0;
           *current = if *descending { *max } else { *min };
           restarted.push(i);
@@ -4250,8 +4290,10 @@ impl ManipulateState {
         completed,
         descending,
         backward,
+        exact_value,
         ..
       } => {
+        *exact_value = None;
         // A descending sweep runs from `max` down to `min`, and the
         // direction button turns either kind around.
         let (start, end, sign) = if *descending != *backward {
@@ -4307,11 +4349,13 @@ impl ManipulateState {
       step,
       current,
       descending,
+      exact_value,
       ..
     }) = self.controls.get_mut(ctrl_idx)
     else {
       return false;
     };
+    *exact_value = None;
     let up = *descending != forward;
     let mut v = if up {
       *current + *step
@@ -4339,11 +4383,15 @@ impl ManipulateState {
       current,
       completed,
       descending,
+      exact_value,
       ..
     }) = self.controls.get_mut(ctrl_idx)
     else {
       return false;
     };
+    // Wolfram's reset puts a real sweep on its start as a machine real
+    // (`0.`), not the exactly written initial value.
+    *exact_value = None;
     *current = if *descending { *max } else { *min };
     *completed = 0;
     self.playing = false;
@@ -4822,7 +4870,7 @@ impl ManipulateState {
         let explicitly_tracked = self
           .tracked_symbols
           .as_ref()
-          .is_some_and(|t| t.iter().any(|n| *n == name));
+          .is_some_and(|t| t.contains(&name));
         // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
         // `Manipulate` variable it reads outside its inner `Dynamic`s,
         // hidden `ControlType -> None` state included: a body stepping
@@ -4862,7 +4910,7 @@ impl ManipulateState {
       let tracked = self
         .tracked_symbols
         .as_ref()
-        .is_none_or(|t| t.iter().any(|n| *n == name));
+        .is_none_or(|t| t.contains(&name));
       for ctrl in &mut self.controls {
         if ctrl.name() == name {
           let before = ctrl.current_code();
@@ -5575,6 +5623,8 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         max,
         step,
         initial,
+        is_real,
+        exact_initial,
         label,
         label_runs,
         repetitions,
@@ -5588,6 +5638,8 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         max: min.max(*max),
         step: step.abs(),
         current: *initial,
+        is_real: *is_real,
+        exact_value: exact_initial.then_some(*initial),
         repetitions: repetitions.clone(),
         completed: 0,
         descending: *max < *min,
@@ -5807,6 +5859,54 @@ mod tests {
         "{5, 5}"
       };
       assert_eq!(state.check_render().unwrap().result, expected, "{builder}");
+    }
+  }
+
+  /// A custom control whose builder draws a choice widget bound to the
+  /// variable (`PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…]&`, the
+  /// choices handed over as `#2`) becomes that menu, both as a top-level
+  /// spec and as a `Control[…]` placed in a `Grid` control layout, and
+  /// picking a choice runs the builder's setter. Regression: the builder
+  /// was dropped, leaving no way to change the variable.
+  #[test]
+  fn custom_builder_choice_widget_becomes_a_menu() {
+    let builder = r#"{{k, 1, "pick"}, {1 -> "one", 2 -> "two", 3 -> "three"},
+      PopupMenu[Dynamic[k, (hits = hits + 1; k = #) &], Sequence @@ #2,
+        Enabled -> True] &}"#;
+    for code in [
+      format!("Manipulate[{{k, hits}}, {builder}, {{{{hits, 0}}, None}}]"),
+      format!(
+        "Manipulate[{{k, hits}}, Grid[{{{{Control[{builder}]}}, \
+         {{Control[{{{{w, 2, \"width\"}}, {{1, 2, 3}}}}]}}}}], \
+         {{{{hits, 0}}, None}}]"
+      ),
+    ] {
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == "k")
+        .unwrap_or_else(|| panic!("a menu for k in {code}"));
+      match &state.controls[idx] {
+        ControlState::Discrete {
+          value_labels,
+          popup,
+          ..
+        } => {
+          assert_eq!(value_labels, &["one", "two", "three"]);
+          assert!(*popup, "drawn as a PopupMenu");
+        }
+        other => panic!("expected a Discrete control, got {other:?}"),
+      }
+      assert_eq!(state.check_render().unwrap().result, "{1, 0}");
+      assert!(state.select_discrete(idx, "three"));
+      state.apply_tracking(idx);
+      if state.request_reeval(idx) {
+        state.run_scheduled_reeval();
+      }
+      assert_eq!(state.check_render().unwrap().result, "{3, 1}", "{code}");
     }
   }
 
@@ -6360,6 +6460,96 @@ mod tests {
       "the custom slider must expose a locator control, got {:?}",
       state.controls
     );
+  }
+
+  /// A custom control for an angle `d` drawing a dial (a `LocatorPane` over
+  /// the hidden point `pt`, whose setter also writes `d`) next to a preset
+  /// `PopupMenu[Dynamic[d, setter], …]`. The pane drives `pt`, not `d`, so
+  /// `d`'s control is the layout itself: its popup stays a live pick list,
+  /// and `pt` is dragged over the dial's own picture rather than over the
+  /// picture the body draws.
+  #[test]
+  fn dial_pane_over_another_variable_keeps_the_angle_popup() {
+    let code = r#"Manipulate[
+      ArrayPlot[Table[Sin[d Degree] i + j, {i, 20}, {j, 20}]],
+      {{d, 0, "angle"}, 0, 90, ControlType -> None},
+      {{d, 0, "angle"}, Row[{
+        LocatorPane[
+          Dynamic[pt, Function[{p}, pt = Normalize[p];
+            d = N[ArcTan @@ p/Degree]]],
+          Graphics[{LightBlue, Disk[], Black, Point[Dynamic[0.7 pt]],
+            Line@Table[{1.1 {Cos[t], Sin[t]}, 1.2 {Cos[t], Sin[t]}},
+              {t, 0, 2 Pi - Pi/6, Pi/6}]}, ImageSize -> 50],
+          Appearance -> None],
+        Spacer[12],
+        Row[{"set to ", PopupMenu[Dynamic[d,
+          Function[{i}, pt = {Cos[i Degree], Sin[i Degree]}; d = i]],
+          Table[i -> ToString[i], {i, {0, 30, 45, 90}}]]}]}] &},
+      {{pt, {1, 0}}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    fn popups(node: &DisplayNode, out: &mut Vec<DisplayNode>) {
+      match node {
+        DisplayNode::Popup { .. } => out.push(node.clone()),
+        DisplayNode::Row(children) | DisplayNode::Column(children) => {
+          for child in children {
+            popups(child, out);
+          }
+        }
+        _ => {}
+      }
+    }
+    let mut found = Vec::new();
+    for tree in &state.display_trees {
+      popups(tree, &mut found);
+    }
+    match found.as_slice() {
+      [
+        DisplayNode::Popup {
+          target,
+          choices,
+          setter,
+          ..
+        },
+      ] => {
+        assert_eq!(target, "d");
+        assert_eq!(choices.len(), 4);
+        assert!(setter.as_deref().is_some_and(|s| s.contains("Cos")));
+      }
+      other => panic!("expected the angle popup, got {other:?}"),
+    }
+    let pt = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pt")
+      .expect("pt control");
+    match &state.controls[pt] {
+      ControlState::Slider2D {
+        x_min,
+        x_max,
+        y_min,
+        y_max,
+        ..
+      } => {
+        for bound in [x_min, y_min] {
+          assert!((*bound + 1.2).abs() < 1e-9, "got {bound}");
+        }
+        for bound in [x_max, y_max] {
+          assert!((*bound - 1.2).abs() < 1e-9, "got {bound}");
+        }
+      }
+      other => panic!("expected a 2D control for pt, got {other:?}"),
+    }
+    // Dragging the dial runs the pane's setter, which updates the angle.
+    state.slider2d_change(pt, 1, 1.0);
+    state.slider2d_change(pt, 0, 0.0);
+    let d = state
+      .bindings()
+      .into_iter()
+      .find(|(n, _)| n == "d")
+      .map(|(_, v)| v);
+    assert_eq!(d.as_deref(), Some("90."));
   }
 
   /// A complex wave-equation explorer: the body solves a periodic nonlinear
@@ -8870,6 +9060,53 @@ mod tests {
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose Manipulate puts
+  /// `Rotate`d and `Translate`d `GraphicsComplex`es taken out of
+  /// `RegionPlot3D[Nand[…], …]` into a `Graphics3D`, with a slider gated by
+  /// `Enabled -> var < 1`. Regression check: the `Nand` region is drawn as a
+  /// smooth surface (not a voxel staircase of axis-aligned quads) and the
+  /// gate follows the other slider. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn rotated_nand_region_with_gated_slider_renders() {
+    let code = r#"Manipulate[
+      plate = {RGBColor[0.2, 0.6, 1], Rotate[Translate[RegionPlot3D[
+          Nand[x^2 + z^2 < 1/4, x < 1/3], {x, -1, 1}, {y, 0, 1/2},
+          {z, -1, 1}, Mesh -> None][[1]], {0, shift, 0}], angle, {0, 1, 0}]};
+      Graphics3D[{Sphere[{0, -1, 0}, 1/3], plate}, Boxed -> False,
+        PlotRange -> {{-2, 2}, {-2, 3}, {-2, 2}}, ViewPoint -> {2, -3, 1}],
+      {{shift, 0, "slide out"}, 0, 2},
+      {{angle, 0, "turn"}, 0, Pi, Enabled -> shift < 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert!(state.graphics_handle.is_some(), "{:?}", state.text_output);
+    assert_eq!(state.control_is_enabled, vec![true, true]);
+
+    // The hole's wall is curved: a voxel staircase would only ever produce
+    // vertices on the sampling grid, never on the circle x^2 + z^2 = 1/4.
+    let wall = woxi::interpret(
+      "pts = First[First[RegionPlot3D[Nand[x^2 + z^2 < 1/4, x < 1/3], \
+       {x, -1, 1}, {y, 0, 1/2}, {z, -1, 1}]]]; \
+       Count[pts, {a_, b_, c_} /; 0.05 < b < 0.45 && \
+       Abs[Sqrt[a^2 + c^2] - 1/2] < 0.01 && Abs[c] > 0.1]",
+    )
+    .unwrap();
+    assert!(wall.parse::<usize>().unwrap() > 50, "wall vertices: {wall}");
+
+    assert!(state.slide_continuous(0, 1.5));
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(
+      state.control_is_enabled,
+      vec![true, false],
+      "Enabled -> shift < 1 must disable the turn slider"
+    );
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook whose Manipulate holds a
   /// list of `Appearance -> None` locators gated by `Enabled -> !flag`, next
   /// to buttons that overwrite the whole point list. Regression check: the
@@ -9786,6 +10023,45 @@ mod tests {
     assert!(icon.width > 18.0, "width {}", icon.width);
   }
 
+  /// A setter choice labeled with a negative power of styled text
+  /// (`Style["k", Italic]^-1`, `Row[{Style["k", Italic], "!"}]^-1`) shows
+  /// the stacked fraction the FrontEnd typesets, not the flat `1/k`, while
+  /// a positive power (`k²`) and a plain styled letter stay text.
+  #[test]
+  fn setter_choice_with_styled_reciprocal_renders_as_fraction() {
+    let code = r#"Manipulate[q,
+      {{q, 1, "terms"}, {
+        1 -> Style["k", Italic],
+        2 -> Style["k", Italic]^2,
+        3 -> Style["k", Italic]^(-1),
+        4 -> Style["k", Italic]^(-2),
+        5 -> Row[{Style["k", Italic], "!"}]^(-1),
+        6 -> 3/Style["k", Italic]
+      }, Setter}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    match &state.controls[0] {
+      ControlState::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert!(value_label_svgs[0].is_none(), "{value_labels:?}");
+        assert!(value_label_svgs[1].is_none(), "{value_labels:?}");
+        for i in 2..6 {
+          assert!(
+            value_label_svgs[i].is_some(),
+            "choice {} stacks: {value_labels:?}",
+            i + 1
+          );
+        }
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A setter choice labeled with a picture stacked above its words
   /// (`1 -> Column[{Rotate[Graphics[…], 90 Degree], "Right"}, Center]`)
   /// draws the whole column, picture included, on its button — not the
@@ -10137,6 +10413,47 @@ mod tests {
         .any(|d| d.contains("Row[{Button[\"drop last\"")),
       "the button row must become a display, got {:?}",
       state.displays
+    );
+  }
+
+  /// A display pane of checkboxes on the elements of a hidden list control
+  /// (`Checkbox[Dynamic[flags[[k]]]]`), next to captions reading another
+  /// list (`Dynamic[sums[[k]]]`), used to print `Part::partd` for every
+  /// element while the notebook loaded: the probe for never-set checkbox
+  /// variables took those parts before the controls were bound. Wolfram
+  /// shows no message, and the checkboxes start from the list's values.
+  #[test]
+  fn checkbox_on_list_element_builds_silently() {
+    let code = r#"Manipulate[
+      Total[sumsStudio],
+      {{flagsStudio, {True, False, True}}, ControlType -> None},
+      {{sumsStudio, {1, 2, 3}}, ControlType -> None},
+      Pane[Grid[Transpose[{
+        Outer[Pane[Row[{#, Checkbox[Dynamic[flagsStudio[[#]]]]}]] &, Range[3]],
+        Outer[Row[{"sum ", Dynamic[sumsStudio[[#]]]}] &, Range[3]]}]]]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    // Skip the first render, which resets the message buffer.
+    let before = woxi::get_captured_messages_raw().len();
+    let state = ManipulateState::from_expr_unrendered(&expr)
+      .expect("build Manipulate widget");
+    let new_messages: Vec<String> = woxi::get_captured_messages_raw()
+      .into_iter()
+      .skip(before)
+      .collect();
+    assert!(
+      new_messages.is_empty(),
+      "building the widget must not print messages, got {new_messages:?}"
+    );
+    // The list is no unset checkbox variable: it keeps its value only once.
+    assert_eq!(
+      state
+        .state
+        .iter()
+        .filter(|(n, _)| n == "flagsStudio")
+        .map(|(_, v)| v.as_str())
+        .collect::<Vec<_>>(),
+      vec!["{True, False, True}"]
     );
   }
 
@@ -13945,6 +14262,52 @@ mod tests {
     ));
   }
 
+  /// A Trigger sweeping a real range (an inexact step or bound, or no step
+  /// at all) binds machine reals, also on a round value: `t = 1.` there,
+  /// not the exact `1`, so `t*Sqrt[2]` stays numeric. The exactly written
+  /// initial value binds exactly until the sweep moves, and a sweep stepped
+  /// by exact integers keeps binding integers.
+  /// Regression: every round value bound as an exact integer.
+  #[test]
+  fn trigger_over_real_range_binds_machine_reals() {
+    let head = |s: &ManipulateState| match s.check_render() {
+      Ok(r) => r.result,
+      Err(e) => panic!("render failed: {e}"),
+    };
+    let build = |code: &str| {
+      let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget")
+    };
+    let mut state = build("Manipulate[Head[t], {{t, 0}, 0, 2, .5, Trigger}]");
+    assert_eq!(head(&state), "Integer");
+    state.step_trigger(0, true);
+    state.step_trigger(0, true);
+    state.reevaluate();
+    assert_eq!(state.controls[0].current_code(), "1.");
+    assert_eq!(head(&state), "Real");
+    state.reset_trigger(0);
+    assert_eq!(state.controls[0].current_code(), "0.");
+    // An exact number the body assigns binds exactly again.
+    let mut state = build(
+      "Manipulate[If[t > 1.4, t = 0]; Head[t], {{t, 0}, 0, 2, .5, Trigger}]",
+    );
+    for _ in 0..3 {
+      state.step_trigger(0, true);
+    }
+    state.reevaluate();
+    assert_eq!(state.controls[0].current_code(), "0");
+    // A stepless range is continuous whatever its bounds.
+    let state = build("Manipulate[Head[t], {{t, 1.}, 0, 3, Trigger}]");
+    assert_eq!(state.controls[0].current_code(), "1.");
+    assert_eq!(head(&state), "Real");
+    // A sweep in exact integer steps binds integers.
+    let mut state = build("Manipulate[Head[u], {u, 0, 4, 1, Trigger}]");
+    state.step_trigger(0, true);
+    state.reevaluate();
+    assert_eq!(state.controls[0].current_code(), "1");
+    assert_eq!(head(&state), "Integer");
+  }
+
   /// A Trigger whose end lies below its start sweeps downward from the
   /// start. Regression: it jumped to the end and stayed in place.
   #[test]
@@ -15813,6 +16176,51 @@ mod repeated_option_tests {
       svg.contains("rgb(255,0,0)") || svg.contains("#ff0000"),
       "the derivative keeps its color: {svg}"
     );
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (estimating a count
+  /// from draws with replacement). Its output is a styled `Text@Column`
+  /// whose items are a fixed-size `Pane` and a centered `Column` of a
+  /// picture and a sentence of prose far wider than the `ContentSize`
+  /// area. Measuring the styled pane used to recurse without end, and the
+  /// sentence ran off in one line because neither a plain string nor a
+  /// nested `Column` was ever broken. The FrontEnd sets prose at the width
+  /// of the area, breaking between its words.
+  #[test]
+  fn content_size_width_breaks_prose_in_a_nested_column() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[\
+         Style[Text@Column[{Pane[\"\", ImageSize -> {250, 30}], \
+           Column[{Graphics[Disk[], ImageSize -> 100], \"\", \
+             StringRiffle[Table[\"word\" <> ToString[i], {i, n}], \" \"]}, \
+             Alignment -> Center]}, Alignment -> Left], 16], \
+         {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
+    );
+    // Every word is kept, the first and last on different lines.
+    assert!(svg.contains("word1 "), "{svg}");
+    assert!(svg.contains("word40"), "{svg}");
+    let lines = svg.matches(">word").count();
+    assert!(lines > 3, "the sentence spans too few lines: {svg}");
+  }
+
+  /// A bare string and a `Row` of running text in a `Column` break between
+  /// their words at the `ContentSize` width, keeping a styled value inline.
+  #[test]
+  fn content_size_width_breaks_a_string_and_a_text_row() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[\
+         Text@Column[{\
+           StringRiffle[Table[\"alpha\" <> ToString[i], {i, n}], \" \"], \
+           Row[{\"value \", Style[n, Bold], \" \", \
+             StringRiffle[Table[\"beta\" <> ToString[i], {i, n}], \" \"]}]}], \
+         {{n, 30}, 1, 50, 1}, ContentSize -> {300, 200}]",
+    );
+    assert!(svg.contains("alpha30"), "{svg}");
+    assert!(svg.contains("beta30"), "{svg}");
+    assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+    assert!(svg.matches(">alpha").count() > 2, "{svg}");
+    assert!(svg.matches(">beta").count() > 2, "{svg}");
   }
 
   /// The caption of a `Labeled` plot that fits the content area is left on

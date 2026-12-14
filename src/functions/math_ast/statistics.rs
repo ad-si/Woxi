@@ -6387,10 +6387,49 @@ pub fn pearson_chi_square_test_ast(
 
 // ─── Longitude / Latitude ─────────────────────────────────────────────
 
+/// A list holding a list is a list of locations, each looked up on its own
+/// (so a stray coordinate in it is reported by itself, and leaves the whole
+/// call unevaluated).
+fn map_over_locations(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(items) = arg else {
+    return None;
+  };
+  if !items.iter().any(|e| matches!(e, Expr::List(_))) {
+    return None;
+  }
+  Some(
+    items
+      .iter()
+      .map(|item| {
+        crate::evaluator::evaluate_function_call_ast(
+          name,
+          std::slice::from_ref(item),
+        )
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|v| {
+        if v
+          .iter()
+          .any(|e| matches!(e, Expr::FunctionCall { name: n, .. } if n == name))
+        {
+          unevaluated(name, std::slice::from_ref(arg))
+        } else {
+          Expr::List(v.into())
+        }
+      }),
+  )
+}
+
 /// Longitude[GeoPosition[{lat, lon}]] or Longitude[{lat, lon}] → Quantity[lon, "AngularDegrees"]
 pub fn longitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Longitude", args));
+  }
+  if let Some(each) = map_over_locations("Longitude", &args[0]) {
+    return each;
   }
   let coords = extract_geo_coords(&args[0]);
   match coords {
@@ -6405,6 +6444,9 @@ pub fn longitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn latitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Latitude", args));
+  }
+  if let Some(each) = map_over_locations("Latitude", &args[0]) {
+    return each;
   }
   let coords = extract_geo_coords(&args[0]);
   match coords {
@@ -10322,7 +10364,6 @@ pub fn erlang_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// return the value belonging to the central key.
 pub fn central_feature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("CentralFeature", args));
-  let call_display = || expr_to_string(&unevaluated("CentralFeature", args));
 
   if args.is_empty() {
     crate::emit_message(
@@ -10336,14 +10377,20 @@ pub fn central_feature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
     );
     if !is_opt {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "CentralFeature::nonopt: Options expected (instead of ",
-        extra,
-        &format!(
-          ") beyond position 1 in {}. An option must be a rule or a list of rules.",
-          call_display()
+      let call = unevaluated("CentralFeature", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "CentralFeature::nonopt: Options expected (instead of ".to_string(),
         ),
-      ));
+        crate::syntax::MessagePiece::Expr(extra),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 1 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&call),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return uneval();
     }
   }

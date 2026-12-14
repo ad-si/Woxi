@@ -885,10 +885,19 @@ fn graph_render(
         // `VertexLabeling -> True/False`: `GraphPlot`'s own legacy option
         // (predating `Graph`'s `VertexLabels -> "Name"`) for turning each
         // vertex's name into a label next to it.
-        "VertexLabeling" => {
-          vertex_labels =
-            matches!(replacement, Expr::Identifier(s) if s == "True");
-        }
+        // `VertexLabeling -> Tooltip` shows each name only on hovering
+        // its vertex, as `VertexLabels -> Placed["Name", Tooltip]` does.
+        "VertexLabeling" => match replacement {
+          Expr::Identifier(s) if s == "Tooltip" => {
+            vertex_labels = false;
+            vertex_label_default.get_or_insert_with(|| {
+              call("Placed", vec![str_expr("Name"), id_expr("Tooltip")])
+            });
+          }
+          other => {
+            vertex_labels = matches!(other, Expr::Identifier(s) if s == "True");
+          }
+        },
         "EdgeLabeling" => {
           edge_labeling =
             !matches!(replacement, Expr::Identifier(s) if s == "False");
@@ -2013,6 +2022,14 @@ fn graph_render(
     if let Some((label, placement)) = label_spec.and_then(|spec| {
       resolve_vertex_label(spec, unwrap_vertex_style(&vertices[i]).0)
     }) {
+      // `Placed[label, Tooltip]` draws no label: hovering the vertex's
+      // marker (the primitive just drawn) shows it instead.
+      if placement == "Tooltip" {
+        if let Some(marker) = primitives.pop() {
+          primitives.push(call("Tooltip", vec![marker, label]));
+        }
+        continue;
+      }
       // The label keeps the vertex name as an expression (rather than
       // pre-stringifying it) so a structured name like `Subscript[x, 1]`
       // still typesets instead of showing its literal head name.
@@ -3673,26 +3690,31 @@ fn compute_layout(
     if is_complete_multigraph(graph) {
       return circular_layout_in_order(&circular_vertex_order(graph));
     }
+    // A directed acyclic graph (a Hasse diagram, say) is drawn in layers,
+    // every vertex below the longest chain of edges leading to it, as
+    // Wolfram's automatic layout does. A small one with a single
+    // undirected cycle is layered only when it hangs from one source, like
+    // a rooted tree; with several sources (a directed square) it keeps the
+    // circle.
+    let small_single_cycle = n <= 8 && graph.edge_count() <= n;
+    if !plain_lines
+      && (rooted || !small_single_cycle)
+      && graph.edge_references().all(|e| e.weight().directed)
+      && !petgraph::algo::is_cyclic_directed(graph)
+    {
+      return layered_layout(
+        graph,
+        LayerDirection::Top,
+        None,
+        false,
+        false,
+        None,
+        false,
+      );
+    }
     // Small paths and single cycles retain their circular arrangement;
     // additional cycles need a spring embedding even with few vertices.
-    if n > 8 || graph.edge_count() > n {
-      // A directed acyclic graph (a Hasse diagram, say) is drawn in
-      // layers instead, every vertex below the longest chain of edges
-      // leading to it, as Wolfram's automatic layout does.
-      if !plain_lines
-        && graph.edge_references().all(|e| e.weight().directed)
-        && !petgraph::algo::is_cyclic_directed(graph)
-      {
-        return layered_layout(
-          graph,
-          LayerDirection::Top,
-          None,
-          false,
-          false,
-          None,
-          false,
-        );
-      }
+    if !small_single_cycle {
       let comp: Vec<usize> = (0..n).collect();
       return layout_component(graph, &comp);
     }
@@ -8865,14 +8887,21 @@ pub fn transitive_closure_graph_ast(
 /// same reachability relation. For a directed acyclic graph this reduction is
 /// unique and is a subgraph: edge (u, v) is kept iff there is no longer path
 /// from u to v. Graphs containing a directed cycle (including any undirected
-/// edge or self-loop) are left unevaluated, since Wolfram's reduction there
-/// relies on an internal strongly-connected-component convention.
+/// edge) are left unevaluated, since Wolfram's reduction there relies on an
+/// internal strongly-connected-component convention. Self-loops carry no
+/// reachability information beyond the trivial path and are dropped. The
+/// input graph's options (VertexLabels, ImageSize, ...) are kept, and any
+/// trailing options are merged in as `Graph[g, opts]` would.
 pub fn transitive_reduction_graph_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated =
     |args: &[Expr]| unevaluated("TransitiveReductionGraph", args);
-  if args.len() != 1 {
+  if args.is_empty()
+    || !args[1..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return Ok(unevaluated(args));
   }
   // Accept raw edge lists like wolframscript does.
@@ -8883,12 +8912,14 @@ pub fn transitive_reduction_graph_ast(
     ))?,
     other => other.clone(),
   };
-  let (vertices, edges) = match &graph {
+  let (vertices, edges, graph_options) = match &graph {
     Expr::FunctionCall { name, args: gargs }
       if name == "Graph" && gargs.len() >= 2 =>
     {
       match (&gargs[0], &gargs[1]) {
-        (Expr::List(v), Expr::List(e)) => (v.clone(), e.clone()),
+        (Expr::List(v), Expr::List(e)) => {
+          (v.clone(), e.clone(), gargs[2..].to_vec())
+        }
         _ => return Ok(unevaluated(args)),
       }
     }
@@ -8912,6 +8943,9 @@ pub fn transitive_reduction_graph_ast(
       match name.as_str() {
         // An undirected edge behaves like a 2-cycle, which triggers the
         // strongly-connected fallback below.
+        // A self-loop only restates the trivial path from a vertex to
+        // itself, so the reduction drops it.
+        "DirectedEdge" | "UndirectedEdge" if u == v => {}
         "DirectedEdge" => adjacency[u][v] = true,
         "UndirectedEdge" => {
           adjacency[u][v] = true;
@@ -8963,10 +8997,16 @@ pub fn transitive_reduction_graph_ast(
     }
   }
 
-  Ok(call(
-    "Graph",
-    vec![Expr::List(vertices), Expr::List(reduced_edges.into())],
-  ))
+  let mut graph_args =
+    vec![Expr::List(vertices), Expr::List(reduced_edges.into())];
+  graph_args.extend(graph_options);
+  let reduced = call("Graph", graph_args);
+  if args.len() == 1 {
+    return Ok(reduced);
+  }
+  let mut merged = vec![reduced];
+  merged.extend(args[1..].iter().cloned());
+  crate::evaluator::evaluate_expr_to_expr(&call("Graph", merged))
 }
 
 /// ReverseGraph[g] - the graph with every directed edge reversed (undirected

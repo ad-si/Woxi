@@ -6095,6 +6095,31 @@ mod pade_approximant {
 mod nintegrate {
   use super::*;
 
+  // An integrand with a removable 0/0 at the lower limit (here
+  // `(2 - 2 Cos[x])/(1 - Cos[x])`, which is 2 everywhere) is `1/0.` only
+  // where `1 - Cos[x]` rounds to 0. The integral is quiet: probing the
+  // integrand for breakpoints or stepping past such a point must not report
+  // `Power::infy` or `Infinity::indet`.
+  #[test]
+  fn removable_singularity_at_limit_is_silent() {
+    for code in [
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 10^-14, 1}] - Sqrt[2]",
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 0, Pi}] - Pi Sqrt[2]",
+      "NIntegrate[x^2/(1 - Cos[x]), {x, 10^-14, 1}] - 2.0572707844",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code}] < 10^-8")).unwrap(),
+        "True",
+        "for {code}"
+      );
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(msgs.is_empty(), "{code} reported {msgs:?}");
+    }
+  }
+
   // A symmetric range is folded onto its right half (even-odd
   // subdivision). The first wide panel over {-20, 20} only sampled the
   // zero at the center of these peaks and accepted 0 as converged.
@@ -34348,6 +34373,94 @@ mod surplus_argument_nonopt_sweep {
     assert_eq!(
       interpret("ToString[HoldForm[ReplaceAll[a, b, c]], InputForm]").unwrap(),
       "HoldForm[a /. Sequence[b, c]]"
+    );
+  }
+}
+
+mod limits_through_vanishing_radicands {
+  use super::*;
+
+  // A radicand with a double zero at the point has no Taylor series there;
+  // from one side its leading power factors out of the radical.
+  #[test]
+  fn one_sided_double_zero() {
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromBelow\"]"
+      )
+      .unwrap(),
+      "-1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[1 - Cos[x]]/x, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  // The radicand itself contains a radical, and only cancels to second
+  // order at the irrational point.
+  #[test]
+  fn nested_radicand_at_irrational_point() {
+    let z = "(Sqrt[4 - t^2 - t Sqrt[8 - 3 t^2]] (2 + t Sqrt[8 - 3 t^2]))/\
+             (2 Sqrt[6] (t^2 - 2))";
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> 1]")).unwrap(),
+      "-Sqrt[2/3]"
+    );
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> -1]")).unwrap(),
+      "Sqrt[2/3]"
+    );
+    // The two sides disagree.
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2]]")).unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn exact_instead_of_numeric() {
+    assert_eq!(
+      interpret("Limit[Sqrt[1 - x]/Sqrt[1 - x^2], x -> 1, Direction -> 1]")
+        .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  #[test]
+  fn two_sided_needs_agreeing_sides() {
+    assert_eq!(
+      interpret("Limit[Sqrt[x^2]/x, x -> 0]").unwrap(),
+      "Indeterminate"
+    );
+  }
+}
+
+mod limit_threads_over_lists {
+  use super::*;
+
+  #[test]
+  fn each_element_takes_its_own_limit() {
+    assert_eq!(
+      interpret("Limit[{1, (x^2 - 1)/(x - 1)}, x -> 1]").unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[{Sin[x]/x, {x, 1/x}}, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "{1, {0, Infinity}}"
     );
   }
 }

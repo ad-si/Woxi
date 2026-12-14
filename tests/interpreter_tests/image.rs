@@ -11691,6 +11691,30 @@ mod image_periodogram {
        40769/1000000}}"
     );
   }
+
+  /// A radius that is no whole number is rounded half up for the size of
+  /// the matrix, while its half stays the standard deviation; without
+  /// spread the matrix is the unit impulse.
+  #[test]
+  fn gaussian_matrix_fractional_radius() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Dimensions /@ {GaussianMatrix[1/2], GaussianMatrix[0.4], \
+         GaussianMatrix[0.6], GaussianMatrix[1.5], GaussianMatrix[2.5]}, \
+         Round[GaussianMatrix[1/2][[2]], 10^-9], \
+         Max[Abs[GaussianMatrix[1.5] - GaussianMatrix[{2, 0.75}]]] < 10^-15, \
+         Max[Abs[GaussianMatrix[{1.5, 1}] - GaussianMatrix[{2, 1}]]] \
+         < 10^-15, GaussianMatrix[0], GaussianMatrix[0.4], \
+         GaussianMatrix[{1, 0}]}"
+      )
+      .unwrap(),
+      "{{{3, 3}, {1, 1}, {3, 3}, {5, 5}, {7, 7}}, \
+       {13834871/500000000, 885864003/1000000000, 13834871/500000000}, \
+       True, True, {{1.}}, {{1.}}, {{0., 0., 0.}, {0., 1., 0.}, \
+       {0., 0., 0.}}}"
+    );
+  }
 }
 
 mod morphological_euler_number {
