@@ -9,7 +9,7 @@ use crate::functions::math_ast::{
 
 mod apart;
 mod cancel;
-mod coefficient;
+pub mod coefficient;
 mod collect;
 pub(crate) mod complex_numeric;
 pub(crate) mod cyclotomic;
@@ -22,6 +22,7 @@ mod factor;
 mod function_expand;
 mod gf_factor;
 mod helpers;
+mod homotopy;
 pub mod horner;
 mod interpolating_polynomial;
 mod linear_programming;

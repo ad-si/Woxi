@@ -2733,8 +2733,11 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     try_extract_complex_float(&args[0]).or_else(|| {
       // Algebraic numbers such as complex `Root` objects only reveal their
       // complex value through `N`.
-      let n =
-        crate::evaluator::evaluate_function_call_ast("N", &args[..1]).ok()?;
+      // (A probe: what it says about the argument is no message of Round.)
+      let n = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast("N", &args[..1])
+      })
+      .ok()?;
       try_extract_complex_float(&n)
     })
     && re.is_finite()
@@ -4330,6 +4333,26 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
+  // A range that is no list, or a count that is neither a number nor a
+  // list, is rejected (naming the call with its base).
+  // So is a count below 1 or a range whose ends are not numbers.
+  if !matches!(&args[0], Expr::List(_))
+    || !matches!(&args[1], Expr::Integer(_) | Expr::List(_))
+    || matches!(&args[1], Expr::Integer(n) if *n < 1)
+    || matches!(&args[0], Expr::List(ends)
+      if ends.iter().any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+  {
+    let mut shown = args.to_vec();
+    if shown.len() == 2 {
+      shown.push(Expr::Integer(10));
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindDivisions::fdargs: The arguments in ",
+      &crate::helpers::unevaluated("FindDivisions", &shown),
+      " are not supported.",
+    ));
+    return unevaluated();
+  }
   // FindDivisions[range, n, k]: numbers shortest in base k.
   let base = match args.get(2) {
     None => 10,
@@ -4573,13 +4596,29 @@ pub fn discrete_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(Expr::Integer(0));
         }
       }
+      // Any other nonzero number: `DiscreteDelta[E]`, `DiscreteDelta[1/2]`.
+      other
+        if crate::functions::predicate_ast::is_numeric_q(other)
+          && crate::functions::math_ast::try_eval_to_f64(other)
+            .is_some_and(|v| v != 0.0) =>
+      {
+        return Ok(Expr::Integer(0));
+      }
       _ => {
         has_symbolic = true;
       }
     }
   }
   if has_symbolic {
-    Ok(unevaluated("DiscreteDelta", args))
+    // The zeros among them are dropped: `DiscreteDelta[0, x]` is
+    // `DiscreteDelta[x]`.
+    let rest: Vec<Expr> = args
+      .iter()
+      .filter(|a| !matches!(a, Expr::Integer(0)))
+      .filter(|a| !matches!(a, Expr::Real(f) if *f == 0.0))
+      .cloned()
+      .collect();
+    Ok(unevaluated("DiscreteDelta", &rest))
   } else {
     Ok(Expr::Integer(1))
   }

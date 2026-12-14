@@ -1386,6 +1386,18 @@ implemented and stay unevaluated.
 WorkingPrecision -> 30]` gives 30-digit numbers in wolframscript; Woxi
 answers with machine numbers (located to about 8 digits).
 
+### `NMinimize` lands exactly on an active inequality bound
+
+```sh
+wolframscript -code 'NMinValue[{x^2, x > 1}, x]'
+# 1.000000013282579
+woxi eval 'NMinValue[{x^2, x > 1}, x]'
+# 1.0000000000000004
+```
+
+wolframscript's interior-point method stops just inside the bound
+(`x -> 1.0000000066412895`); Woxi's minimizer reaches the bound itself.
+
 ### `NMinimize::nnum` probes a different point
 
 ```sh
@@ -1507,6 +1519,13 @@ real (`y == -0.809`) keeps the descending order of a general system. This rule i
 the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.
+
+A further hint, also **not verified** with wolframscript: a Demonstration
+takes `NSolve[D[f[x], x] == 0, x][[1, 1, 2]]` for a rational `f = 6 (x - 1)
+(x - 2) … (x - 5)/x^6` as its maximum, and its stored snapshot shows the
+largest root (≈ 18.77, rounded to 19) where Woxi lists the smallest
+(≈ 1.13) first. The snapshot may predate the current kernel, so the order
+was left ascending.
 
 ### `NSolve` of a univariate radical equation with an irrational constant
 
@@ -2287,6 +2306,28 @@ local errors of ~1e-11 grow until `Σ x_i` is 1.02 at the end, so a
 trajectory that reaches a binary edge turns back off it at the end. WL's
 stays on the edge.
 
+### NDSolve covers a whole arc-length continuation domain WL stops short of
+
+```sh
+# A ternary liquid-liquid binodal traced by arc length s: six phase-split
+# constraints (two NRTL equilibrium compositions, lever rule, feed X2[s])
+# plus Σ (y_i'[s])^2 == 1 over {s, -20000, 10000}
+# wolframscript: the InterpolatingFunction domain ends where the two phases
+#                have nearly merged at the plait points, around s ≈ -1000
+#                and s ≈ 700 (the default MaxSteps -> 10000 is used up)
+# woxi:          integrates the whole {-20000., 10000.} in a few hundred
+#                adaptive steps
+```
+
+Woxi agrees with WL along the binodal (the tie lines at |s| ≤ 1 match to
+three digits), but as `s` grows the phases only approach the plait point
+asymptotically, so it is the step count that ends WL's integration, and
+Woxi's adaptive DAE steps grow much faster than WL's IDA steps there. A
+`ParametricPlot` from the domain's start to its end then samples the
+interesting stretch near `s == 0` 20 times more coarsely than WL does, and
+the end points sit a little past WL's plait-point estimates (0.179 against
+0.180 in a mole fraction).
+
 ### `NDSolveValue` of an expression other than the unknowns
 
 ```sh
@@ -2924,6 +2965,21 @@ wolframscript takes `(x - c)^(a - 1)` out of all three terms, which leaves
 into `(x - c)^a`, but `Simplify` has no step that factors a symbolic
 power out of a sum. Because of this, `D[Log[PDF[WeibullDistribution[a, b,
 c], x]], b]` does not simplify to `a*(-1 + ((x - c)/b)^a)/b` either.
+
+### A multi-index `Derivative[n, x]` with a non-integer index becomes `Derivative[n][x]`
+
+```sh
+wolframscript -code 'Head[Derivative[1, x]]'
+# Derivative
+woxi eval 'Head[Derivative[1, x]]'
+# Derivative[1]
+```
+
+Woxi represents the applied operator `Derivative[n][f]` internally as the
+flat call `Derivative[n, f]`, which every derivative rule is written for.
+A literal two-index `Derivative[1, x]` therefore cannot be told apart from
+`Derivative[1][x]` and prints as the latter. Separating them means giving
+the applied operator its own internal form.
 
 ### `D` of `Min`/`Max` stays in `Derivative[…][Max]` form instead of a `Piecewise`
 
@@ -4633,11 +4689,13 @@ Neville theta values are 1–2 ULP off wolframscript on some points.
 
 `MathieuC[1, 2, 0.5]` is `0.26 + 1.17 I` in WL — the Mathieu functions are
 complex for a characteristic value in an unstable region (a complex
-characteristic exponent). Woxi returns a **real** value there. For a stable
-`(a, q)` with a non-integer exponent Woxi takes wolframscript's Floquet
-normalization (unit-norm Fourier coefficients) and agrees; for an integer
-exponent (the periodic `ce`/`se`) it keeps the `y(0) = 1` / `y'(0) = √a`
-scaling.
+characteristic exponent). Woxi returns a **real** value there (and leaves
+`MathieuS` unevaluated there for a negative `a`). For a stable `(a, q)` with a
+non-integer exponent Woxi takes wolframscript's Floquet normalization
+(unit-norm Fourier coefficients) and agrees. At a characteristic value (an
+integer exponent, the periodic `ce`/`se`) it takes the limit of that
+normalization from the stable side, which keeps the functions continuous in
+`q` along `a = a_r(q)`; this limit has not been checked against wolframscript.
 
 ### `SphericalHarmonicY` numericizes exact angles
 
@@ -6017,6 +6075,9 @@ Woxi's two-part `CompiledFunction[specs, body]` is nothing like WL's
 eight-part bytecode object, so the printed form can never match. The binding
 rules (untyped defaults to `_Real`, element-by-element conversion of rank-n
 real arguments, result type following the signature) do conform.
+Since that two-part form (and a version-less notebook dump) is not WL's
+eight-part one, evaluating it again does not report
+`CompiledFunction::argrx`; other argument counts still do.
 
 ### `TimeSeries` and `TemporalData`
 
@@ -6924,6 +6985,15 @@ checked with wolframscript):
 - Woxi pads a frameless plot by about 2 px on each side, so the two halves
   leave a thin white seam where the snapshot's halves touch.
 
+### Standalone `DensityPlot`/`ContourPlot` with a wider spatial `PlotRange`
+
+An explicit `PlotRange -> {{xmin, xmax}, {ymin, ymax}}` wider than the
+plotted domain leaves those axes unpadded, and `Show` (which redraws the
+plot from its options) draws the wider window with the raster in its part
+of it, as a notebook's stored snapshot shows. The standalone plot, though,
+still draws only the domain: the blank margin around the raster is missing
+(not yet checked with wolframscript).
+
 ### `Contours -> f`: value range and end levels
 
 Seen in the TrajectoryOfATestMassInARochePotential Demonstration
@@ -6976,6 +7046,11 @@ draw the same surfaces, but the primitive tree differs from wolframscript's:
 - `ContourPlot3D` meshes its `PlotPoints` grid only, while wolframscript
   refines it adaptively (`MaxRecursion`): with `PlotPoints -> 15` an
   ellipsoid shows a 2–3× finer mesh in wolframscript.
+- `ContourPlot3D` halves the grid cells that may hide a sheet thinner than
+  themselves (a narrow neck such as `v^2/2 - 1/Sqrt[x^2 + y^2] == -0.53`
+  near its axis) but not their neighbors, so the surface traced in a halved
+  cell does not meet the one in the cell beside it: a thin slit shows where
+  they adjoin. wolframscript's surface is closed there.
 - `RevolutionPlot3D` samples a hair inside the parameter range
   (`1.0000001428…`), and an explicit `RevolutionAxis -> {0, 0, 1}` gives a
   different (rotated) mesh than the default axis.
@@ -7095,6 +7170,16 @@ framed plot with a `PlotLabel` therefore has its legend overlapping the
 label in Woxi. The same holds for a plot's legend kept by
 `Show[plot, Graphics[…]]`.
 
+### A plain legend list under a small plot in a `Column`
+
+In a Demonstration snapshot, a `Plot[{{f, g}}, …, ImageSize -> 190,
+PlotLegends -> {Row[…], Row[…]}]` set in a `Column` beside other plots shows
+its two entries in a row centered *below* the plot. Woxi puts them in a
+column to the right, which is where a plain `PlotLegends` list usually goes.
+What makes WL choose `Below` here (the nested function list, the small
+`ImageSize` or the enclosing layout) has not been measured with
+wolframscript.
+
 ### An `AxesLabel` carrying a reciprocal power
 
 A label's `Power[x, -1]` renders as `x⁻¹` in SVG markup where Wolfram stacks it
@@ -7206,6 +7291,11 @@ first). The 4–8 % shortfall of the first two is not decoded. Whether an
 explicit `SphericalRegion -> True` with an automatic range should use the
 contents sphere too is open: the morphing-surface snapshots above fit the
 box sphere, but it is not recorded whether their `PlotRange` was pinned.
+An explicit `PlotRangePadding` at least does not widen that sphere: an
+unboxed 11 × 11 × 11 heap of unit cubes under `SphericalRegion -> True`,
+`PlotRangePadding -> 1` at `ImageSize -> {400, 300}` is drawn about
+243 × 267 pt in Wolfram's snapshot, as the contents sphere gives (Woxi now
+245 × 266; the sphere around the padded box gave 209 × 226).
 
 ### A `ParametricPlot3D` surface is not clipped to a smaller `PlotRange`
 
@@ -7407,18 +7497,20 @@ The outline-fitted ones are `Cylinder`s and `Cuboid`s. It is not known
 whether that difference matters. None of these cases has been checked with
 wolframscript.
 
-A compact unboxed scene with an explicit `PlotRangePadding` is no longer
-sphere-framed. Every `ParametricPlot3D` result carries one, and so does a
+A compact unboxed scene with an explicit `PlotRangePadding` is
+sphere-framed too, by the sphere around its contents (not around its padded
+box). Every `ParametricPlot3D` result carries such a padding, and so does a
 `Show` of such plots under `PlotRange -> All`. A Demonstration's `Show` of
-four unboxed, half-transparent parametric surfaces at
-`ImageSize -> {450, 450}` shows this. In one snapshot the surfaces fill a
-10 × 10 × 15.4 box and are drawn 248 × 401 px. In another they fill an
-18 × 26 × 24.4 box and are drawn 387 × 387 px. The sphere framing gave
-178 × 294 and 229 × 230. Woxi now fits the box (206 × 341 and
-285 × 287), which is still 0.74–0.85 of the snapshots. The fit to the
-contents gives 271 × 447 and 445 × 446, which is 1.11–1.15 of them. No
-rule found so far draws both snapshots at their size. Neither has been
-checked with wolframscript.
+nine (and of 25) unboxed parametric surfaces at `ImageSize -> {500, 450}`
+draws them 386 × 369 px (400 × 405 px). The contents sphere gives
+388 × 373 (400 × 413), the box fit 315 × 303 (326 × 338) and the fit to
+the contents 468 × 450 (435 × 450). Another Demonstration's `Show` of four
+unboxed, half-transparent parametric surfaces at `ImageSize -> {450, 450}`
+was drawn 248 × 401 px in one snapshot (a 10 × 10 × 15.4 box) and
+387 × 387 px in another (an 18 × 26 × 24.4 box). Under the box fit Woxi drew
+them 206 × 341 and 285 × 287, and the box sphere 178 × 294 and 229 × 230.
+They have not been re-measured under the contents sphere. Neither
+Demonstration has been checked with wolframscript.
 
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
@@ -7471,9 +7563,12 @@ A Demonstration's snapshots of a `Graphics3D` with `BoxRatios -> {2, 1, 1}`,
 the default `ViewPoint`, `PlotRange -> {All, {-5, 5}, {-5, 5}}` and
 `ImageSize -> {500, 400}` put the y axis on the upper-left box edge
 (x low, z high) and the z axis on the left vertical edge (x low, y low).
-Woxi's `AxesEdge -> Automatic` takes the exposed edge nearest the viewer,
-which for this box is the lower-right y edge and the right vertical z edge;
-it matches Wolfram for a cube and for a `{1, 1, 0.4}` box. The same snapshots
+Woxi's `AxesEdge -> Automatic` takes the exposed edge longest on screen
+(ties going to the one nearest the viewer), which for this box is, by a
+hair, the lower-right y edge and the right vertical z edge; it matches
+Wolfram for a cube and for a `{1, 1, 0.4}` box, and for a cube seen
+nearly face-on from `ViewPoint -> {1, -3.4, 2}`, where Wolfram puts the y
+axis on the longer lower-right edge although the upper-left one is nearer. The same snapshots
 label the two short axes `-5, 0, 5`, where Woxi steps by 2.5 (`-5.0, -2.5,
 …`), so Wolfram seems to thin the ticks of a short box side. One box shape
 doesn't pin down either rule, so both stay as they are. (A Demonstration
@@ -7498,6 +7593,20 @@ corner). Woxi turns the edges with the view and puts the y axis on the
 bottom front edge, the x axis on the upper-left one and the z axis on the
 left silhouette edge. The edges may thus not follow the view the way Woxi
 assumes, but one more viewpoint doesn't settle the rule either.
+
+A fourth Demonstration's snapshots, of a `Plot3D` in a `Manipulate` with a
+pinned z range, `ImageSize -> {420, 420}` and `ViewPoint -> {-1, 2, 0.6}`,
+use those same edges again: the x axis on the bottom edge at y low (hidden
+behind the surface), the y axis on the top edge at x low (an inner edge from
+there) and the z axis on the vertical edge at x low, y low. All four sets of
+snapshots that disagree with the nearest-exposed-edge rule are of
+sphere-framed pictures (an explicit `SphericalRegion -> True`, or the
+`Manipulate` frame's default for a fixed `{w, h}` picture), so Woxi now gives
+sphere-framed pictures these fixed edges and keeps the view-dependent rule
+for the others. The same snapshots set the y axis's label on the far side of
+the axis from its tick labels, near the axis's top end, where Woxi puts it
+past the tick labels on their side, and draw the box about 10 % smaller than
+Woxi does (its width is 330 px against Woxi's 370 px).
 
 ### Direction of 3D tick marks
 
@@ -7687,6 +7796,21 @@ edges about 1 long with the lowest coordinates at 0. A `Graph` drawn with an
 explicit `PlotRange` already uses Wolfram's units, so the window shows the
 same region of the drawing.
 
+### Automatic layout of directed acyclic graphs: size cutoff and vertex order
+
+```sh
+woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
+  DirectedEdges -> True]'
+```
+
+Woxi lays out connected directed acyclic graphs in layers whatever their size.
+Wolfram's front end (from a notebook's stored renderings) does so for the
+graph above up to 34 vertices but switches to a spring-electrical embedding
+at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+also orders the vertices differently (vertices without successors tend to
+come first), by a crossing-reduction heuristic that is internal. **Not
+reproducible** from the available output.
+
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
 `GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
@@ -7735,6 +7859,14 @@ side for `n = 2 … 6` and `0.9 / n` from there on, and widens the range (to
 (`Arrowheads[{{0.3 L, 1.}}]`) and tubes (`L / 20`) by the longest arrow `L`,
 so only the layout and `L` differ.
 
+### `VectorPlot3D` `VectorScale` arrow lengths (unverified)
+
+Under `VectorScale -> s` Woxi keeps the solid arrows (a tube with a cone
+head) as Wolfram does and makes the longest `s` of the box side. That length
+rule is read off a Mathematica 14.1 rendering of
+`VectorPlot3D[…, VectorPoints -> 4, VectorScale -> 0.2]` (arrows about a
+fifth of the box side), not checked against `wolframscript`.
+
 ### `StreamPlot3D` picks different extra seeds past the coarse lattice
 
 `StreamPlot3D[…, StreamPoints -> n]` seeds a `k`×`k`×`k` lattice over the
@@ -7767,6 +7899,11 @@ expected pictures come from the reference pages' own examples.
 - `Histogram[<|"one" -> {…}, "two" -> {…}|>, n, PlotLabels -> Automatic]`
   draws no dataset labels (`PlotLegends -> Automatic` does draw the legend).
 - `ListPlot3D` of a height matrix numbers its x/y axes from 0, Wolfram from 1.
+- `ListPointPlot3D[…, Filling -> …]` draws each stem as one `Line` segment
+  in the dataset's color at `Opacity[0.5]` (the stem shade of
+  `DiscretePlot3D`); wolframscript's primitive nesting for the stems is
+  unverified, and the `{i -> j}` dataset-to-dataset filling forms are
+  ignored.
 - `Tabular` / `Dataset` column selection (`ListPlot[tab -> "col"]`,
   `NumberLinePlot[tab -> {"a", "b"}]`, `ListPolarPlot[tab -> {"θ", "r"}]`, …)
   is unsupported, since there is no `Tabular`.
@@ -7994,6 +8131,14 @@ The lines of `Text[Style[Column[{"0000", "Step: 0"}], 18], pos]` inside a
 them about 25 pt apart (roughly 1.4 font sizes), as its line height plus the
 `Column`'s own row spacing. The same `tspan` layout also serves a string with
 `"\n"` line breaks, whose Wolfram pitch has not been measured.
+
+### Lines of a text `Column` are set farther apart
+
+A `Column` of four 16-digit strings is 88 pt tall in Woxi (one line every
+22 pt at its 14 pt text), so in a `Pane[…, {150, 80}]` its last line is cut
+off. A stored front-end rendering of the same layout sets the lines about
+17 pt apart (13 pt text), and all four fit the pane. (Measured off a stored
+front-end snapshot, not re-verified against wolframscript.)
 
 ### Graphics inside lists and layouts: remaining differences
 
@@ -8545,6 +8690,15 @@ The "Is This Graph Planar?" Demonstration also cycles through `{"Cone", …}`,
 whose vertex labeling and embeddings are not known here, so those examples
 still answer `notent`.
 
+The "Graph Automorphisms" Demonstration pages through 356 atlas entities;
+the 54 Woxi bundles answer `"AutomorphismCount"` exactly as the
+Demonstration's own permutation lists (it is counted from the edges, so any
+labeling gives the same order), but the rest — including its default
+`"AGraph"` and the `{"Fan", …}`, `{"Lollipop", …}`, `{"Tadpole", …}`,
+`{"Polyiamond", …}`, `{"Tree", …}` families — answer `notent`.
+`"LabeledImage"` is Woxi's `GraphPlot` of the graph with `VertexLabels ->
+"Name"`, not wolframscript's curated drawing.
+
 Classes and indexed entities are not bundled either: `GraphData["Connected",
 ;; 5]` (the first entries of a class), `GraphData[{6, 125}, "Graph",
 "Labeled"]` (the 125th 6-vertex graph) and the `"SpanningTrees"` property all
@@ -8815,7 +8969,10 @@ internal hash order. Woxi keeps input order.
   `2 d` lengths apart), read off a Demonstration snapshot of
   `MultiedgeStyle -> 0.3`; WL's exact curve has not been measured, nor how
   it fans out three or more parallel edges. `Automatic` keeps Woxi's own
-  smaller spread.
+  smaller spread, squeezed for a large bundle (a multigraph from an integer
+  adjacency matrix) so its outermost curves bulge out at most about 0.15
+  of the edge length; a Demonstration snapshot shows WL keeping such a
+  bundle within a similar lens, but its exact width is unmeasured.
 - **Vertex labels at the edge of a `GraphPlot`**: WL pads the plot so a
   vertex label right of the rightmost vertex stays inside the image; Woxi
   sizes the plot range from the vertices alone, so a long label there is
@@ -8924,6 +9081,17 @@ the β-delayed multi-step modes have no single Q-value and give
 Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
+
+### `ElementData` heats: precision of the tabulated values is unverified
+
+`ElementData[…, "SpecificHeat"]`, `…, "FusionHeat"` and
+`…, "VaporizationHeat"` return the values Wolfram's element data tabulates
+(J/(kg K) and kJ/mol, `Missing["NotAvailable"]` where none is listed), tagged
+with the number of digits as written as their precision
+(`Quantity[705.`3., "Joules"/("Kelvins" "Kilograms")]`). This mirrors the
+precision rule of the other `ElementData` quantities but has not been checked
+against `wolframscript`, whose tags may differ for values with trailing zeros
+(`14300.`5.` for hydrogen's specific heat).
 
 ## Geometry and regions
 
@@ -9884,13 +10052,13 @@ vertex and edge order may differ.
 
 ### `PolyhedronData[]` lists fewer entities than Wolfram, so positions differ
 
-`PolyhedronData[]` holds the 168 solids Woxi knows, while Wolfram's list
+`PolyhedronData[]` holds the 172 solids Woxi knows, while Wolfram's list
 has 195 (a Demonstration drives a `1`–`195` slider through
 `PolyhedronData[][[n]]`). Positions therefore name different solids: the
 stored snapshots of that Demonstration show the `Icosidodecahedron` at
-position `127` (Woxi: position `87`) and a nonconvex uniform star polyhedron
+position `127` (Woxi: position `90`) and a nonconvex uniform star polyhedron
 with octahedral symmetry at position `51`.
-Positions `169`–`195` are out of range in Woxi (`Part::partw`).
+Positions `173`–`195` are out of range in Woxi (`Part::partw`).
 
 Another Demonstration stores a whole `PolyhedronData[]` list (as a popup
 menu's values) from some Wolfram version. It also has 195 entries, sorted
@@ -9898,17 +10066,16 @@ like Woxi's (family entries such as `{"Antiprism", 4}` among the names by
 their first word), but with the `Icosidodecahedron` at position `102`, so
 the list changes between versions. Of its entries Woxi still lacks
 `{"CubeFourCompound", 1}`, `{"CubeFourCompound", 2}`,
-`CubeOctahedronCompound`, `CubeOctahedronFiveCompound`,
-`CubeOctahedronThreeCompound`, `CubeSixCompound`, `CubeTenCompound`,
-`DodecahedronFiveCompound`, `DodecahedronIcosahedronCompound`,
+`CubeOctahedronFiveCompound`, `CubeOctahedronThreeCompound`,
+`CubeSixCompound`, `CubeTenCompound`, `DodecahedronFiveCompound`,
 `DodecahedronSixCompound`, `DodecahedronSmallTriambicIcosahedronCompound`,
-`Echidnahedron`, `ElongatedDodecahedron`, `EscherSolid`,
-`GreatRhombicTriacontahedron`, `IcosahedronFiveCompound`,
+`Echidnahedron`, `EscherSolid`, `GreatRhombicTriacontahedron`,
+`IcosahedronFiveCompound`,
 `IcosahedronSixCompound`, `IcosahedronTwoCompound`,
 `{"OctahedronFourCompound", 1}`, `{"OctahedronFourCompound", 2}`,
 `OctahedronTenCompound`, `PentagonalPrismSixCompound`,
 `{"RhombicDodecahedronStellation", 2}`,
-`{"RhombicDodecahedronStellation", 3}`, `RhombicEnneacontahedron`,
+`{"RhombicDodecahedronStellation", 3}`,
 `SmallTriambicIcosahedron`, `{"TetrahedronFourCompound", 1}` to `3` and
 `TetrahedronSixCompound`. It names `DuererSolid`,
 `ElongatedSquareDipyramid` and `Gyrobifastigium` where Woxi's canonical
@@ -9916,6 +10083,19 @@ names are `DuerersSolid`, `EquilateralElongatedSquareDipyramid` and
 `EquilateralGyrobifastigium` (the old names are aliases), lists a plain
 `CubeFourCompound` as the two numbered variants, and leaves out
 `BilinskiDodecahedron` and `Hemicube`, which Woxi lists.
+
+### `PolyhedronData` dual compounds and new zonohedra are unverified
+
+`CubeOctahedronCompound`, `DodecahedronIcosahedronCompound`,
+`ElongatedDodecahedron` and `RhombicEnneacontahedron` are built without
+access to `wolframscript`. The dual compounds keep the unit cube and
+dodecahedron in their own vertex order and scale the dual (octahedron edge
+`Sqrt[2]`, icosahedron edge `GoldenRatio`) so the edges bisect each other;
+Wolfram's scale and order may differ. The elongated dodecahedron is the
+equilateral one (the rhombic dodecahedron stretched by a unit edge along its
+4-fold axis), and the rhombic enneacontahedron is the unit zonohedron of the
+ten 3-fold axes with the 2-fold axes along the coordinate axes; Wolfram's
+orientations, vertex order and classes may differ.
 
 ### `PolyhedronData` tetrahedron/octahedron compounds and cumulated solids are unverified
 
@@ -11839,6 +12019,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - `Thin` is clamped to 0.5 pt (WL 0.25).
 - Graphics frames are drawn 1 pt wide in the theme gray; wolframscript uses
   0.5 pt in `GrayLevel[0.4]` (frame and tick marks).
+- `GraphicsColumn[{ListPlot[…, PlotLabel -> …, AxesLabel -> …],
+  ArrayPlot[…, PixelConstrained -> 1]}, Frame -> All, ImageSize -> 440]`
+  (a 10201-point time series over a 201 x 500 array): Wolfram frames it
+  422 x 372 with rows 199 and 173 tall, drawing the plot about 240 wide
+  and shrinking the array to 367 x 147; Woxi frames it 440 x 451 and
+  stretches both pictures to the full 440 width. (Measured off a stored
+  front-end snapshot, not re-verified against wolframscript.)
 - `GraphicsGrid[…, ImageSize -> 400]` of labeled graphics is 456 pt tall
   (wolframscript 414): wolframscript shrinks each item to about 81 pt across
   inside a 100 pt column, the layout rule is not decoded.
@@ -11946,7 +12133,10 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   fraction, stacked `∑`/`∏` limits), as the front end draws it. A `Text[…]`
   shown on its own is still set one script level down (fraction at 0.75),
   which is inconsistent with that; which of the two a bare `Text[a/b]`
-  follows in the front end is not verified.
+  follows in the front end is not verified. A graphics label whose string is
+  only one inline `\!\(\*FractionBox[…]\)` is set at full size, as a
+  Demonstration's snapshot shows; the 0.75 reduction of an inline fraction in
+  a string with running text around it is not verified.
 - A held `Sum`/`Product`/`Integrate` in StandardForm (`ToBoxes[HoldForm[
   Product[f[n], {n, 1, 4}]]]`, a notebook output, a bare `Column` item) is
   typeset as the call `Product[…]`; wolframscript makes the `∏` boxes
@@ -12024,6 +12214,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   still a fixed gap in points. In such a row WL draws a `Graphics3D` with
   an infinite `ViewPoint` (`{0, -Infinity, 0}`) about as tall as the whole
   `ImageSize` and lets it spill over its cell; Woxi fits it to the cell.
+- `GraphicsRow[{Show[g3d, …, ImageSize -> {50, 50}], Plot[…, Frame ->
+  True]}, Spacings -> -10, ImageSize -> {600, Automatic}]` with a tall 3D
+  picture (read off a front end snapshot, no wolframscript at hand):
+  Wolfram draws the 3D picture about 0.65 times as tall as the plot's
+  frame, Woxi about twice as tall (both give it a narrow cell and the plot
+  the rest of the row); the rule sizing a 3D cell against a plot is not
+  decoded.
 - A per-position horizontal `Spacings -> {{s1, s2, …}, v}` of a
   `GraphicsRow` (position `i` the gap left of column `i`) resolves a
   negative gap as the same share of a 360-point cell as a single negative
@@ -12816,9 +13013,10 @@ face Wolfram uses for a top-level `Grid` of strings is not yet verified.
 ### Studio: Grid `ItemSize` with wider typeset cells
 
 A `Grid` with numeric `ItemSize -> {{w1, w2}}` and a column holding a wide
-`TraditionalForm` formula (for example a `Sqrt` of two stacked fractions)
-renders in Woxi Studio with the formula overflowing its fixed-width column
-and overlapping the neighbouring cell. Woxi also typesets `TraditionalForm`
+`TraditionalForm` formula (for example a `Sqrt` of two stacked fractions,
+or a long sum of subscripted terms) widens that column to the formula's
+width in Woxi; the front end instead breaks a long formula over several
+lines inside the column. Woxi also typesets `TraditionalForm`
 in a monospace face regardless of the grid's `BaseStyle -> {FontFamily ->
 Times}`, which makes such cells roughly a third wider than in Wolfram.
 Not yet verified against the kernel's clipping/wrapping rule for
@@ -12924,13 +13122,18 @@ a label string (the `a` of `"a plot"`) has not been verified against
 
 ### Greek letters of a `Text`-wrapped string in a notebook output
 
-Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
-10]]` above its graphic draw the `θ` of the string in italics. Woxi
-italicizes such a lowercase Greek letter in control captions and choice
-labels (and lone ones in a `PlotLabel` string), but draws the strings of a
-`Text`/`Row` output (and of a graphics `Text` primitive) upright. Not
-verified against `wolframscript`; it is open which forms the front end
-italicizes Greek letters of a string in.
+Saved snapshots of two Manipulates showing `Text[Style[Row[{"θ:", val,
+…}], 10]]` and `Text[Column[{Row[{…, "θ = ", …}], Style["τ", Bold], …}]]`
+draw the lone Greek letters of those strings in italics, and Woxi now sets
+a lowercase Greek letter standing alone as a word of a string inside a
+`Text[…]` display in italics too (strings outside `Text` stay upright).
+A graphics `Text` primitive whose whole label is one lowercase Greek
+letter (`Text["θ", pt]`) is drawn in italics, as a saved snapshot of an
+inclined-plane diagram shows, while a Greek letter inside a longer string
+of a graphics `Text` stays upright. Not verified against `wolframscript`:
+it is open whether the front end does the same for strings outside
+`Text`, for other graphics `Text` labels, and whether
+`SingleLetterItalics -> False` turns it off.
 
 ### A one-letter string subscripted in a graphics label is drawn upright
 
@@ -13470,6 +13673,41 @@ lights only the other primitives. Whether WL's own symbolic output spells
 those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
 not checked, since no wolframscript was available.
 
+`ParametricPlot3D` is an exception, again from a published Demonstration
+snapshot:
+
+```wolfram
+Show[ParametricPlot3D[{(1 - v) Cos[t], (1 - v) Sin[t], v}, {t, 0, 2 Pi},
+  {v, 0, 1}, PlotStyle -> FaceForm[{Opacity[.9], Lighter[Brown, .5]}]],
+ Lighting -> "Neutral"]
+```
+
+shades the cone in exactly the proportions of `Lighter[Brown, .5]`
+(`RGBColor[102, 90, 77]/255` on its dark side), which only white light
+gives. So a `ParametricPlot3D` `PlotStyle` color with no lights of its own,
+in a plot with no `Lighting` option, carries no `Lighting` in Woxi and is
+relit by an enclosing `Show`. Whether `Plot3D` or `ContourPlot3D` differ
+from `ParametricPlot3D` here, or the first snapshot has another cause, was
+not checked.
+
+## Highlight of a `PlotStyle` color under a plot's `Lighting` option (unverified)
+
+```wolfram
+ParametricPlot3D[{(3 + 2 Sin[v]) Cos[u], (3 + 2 Sin[v]) Sin[u], 2 Cos[v]},
+ {u, 0, 2 Pi}, {v, 0, 2 Pi}, PlotStyle -> Directive[Hue[0.675], Opacity[1]],
+ Lighting -> "Neutral"]
+```
+
+Under the default lights a `PlotStyle` color is matte (measured with
+wolframscript). A published Demonstration snapshot of a torus styled like the
+one above shows the green channel, which `Hue[0.675]` lacks, rising to 245 of
+255 toward the lights, and its pixels match `Specularity[White, 3]` (the
+default theme's highlight) to within a few levels. Woxi therefore keeps that
+highlight on a `PlotStyle` color when the plot has a `Lighting` option, and
+writes it into the surface's directives. Whether the option, the `Directive`,
+the `Opacity`, or `ParametricPlot3D` itself brings the highlight back was not
+checked, since no wolframscript was available.
+
 ## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
 
 ```wolfram
@@ -13953,4 +14191,251 @@ Roots[x^3 == 8, x]
 Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
   Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
   Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
+```
+
+## `Break` and `Continue` aimed at a head that is not a loop
+
+Found by fuzzing (2026-12-12). `Break[val]` and `Break[val, Do]` leave the
+nearest loop with `val`, as in Wolfram. With a second argument that names no
+enclosing loop, Wolfram unwinds the whole statement with `nofunc`; Woxi
+leaves the call unevaluated:
+
+```text
+Do[Break[1, f], {3}]
+  Wolfram: Break::nofunc: Function f not found enclosing Break[1, f].
+  Woxi:    Null
+```
+
+## A failed inner `Part` in a chain of bracket groups stays silent
+
+Found by fuzzing (2026-12-12). `x[[1]][[2]]` takes part 2 of the unevaluated
+`x[[1]]`, which Wolfram first reports with `partd`. Woxi gives the same
+result, but suppresses the inner message while the outer `Part` is pending:
+
+```text
+x[[1]][[2]]
+  Wolfram: Part::partd: Part specification x[[1]] is longer than depth of object.
+           1
+  Woxi:    1
+```
+
+### Studio: framed picture `Grid` spacing inside a Manipulate
+
+A Demonstration snapshot of a Manipulate body framing a row of 40-pixel
+pictures in `Grid[{…}, Frame -> True, Alignment -> Top]` shows them about
+5.5 pixels apart and about 3 pixels inside the frame. Woxi sets the
+pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
+(the spacing its top-level framed picture grids use). Whether the front
+end's smaller gap comes from the Manipulate pane's base style (grid
+spacings counted in ems of a smaller font) is not yet verified.
+## `CylindricalDecomposition` beyond one-variable rational formulas
+
+Found by fuzzing (2026-12-12). Woxi checks the input as Wolfram does
+(`nrtpi` for non-formulas, free parameters, inexact numbers, transcendental
+functions and domain statements; `ivar` for numbers and strings named as
+variables), but leaves several valid inputs unevaluated that Wolfram
+decomposes:
+
+```text
+CylindricalDecomposition[x^2 + y^2 < 1, {x, y}]
+  Wolfram: Inequality[-1, Less, x, Less, 1] && Inequality[-Sqrt[1 - x^2], Less, y, Less, Sqrt[1 - x^2]]
+  Woxi:    CylindricalDecomposition[x^2 + y^2 < 1, {x, y}]
+CylindricalDecomposition[Exists[y, x > y^2], x]
+  Wolfram: x > 0
+  Woxi:    CylindricalDecomposition[Exists[y, x > y^2], x]
+CylindricalDecomposition[I x > 0, x]
+  Wolfram: x < 0
+  Woxi:    CylindricalDecomposition[I*x > 0, x]
+```
+
+## `Element` inside a message prints as `∈`
+
+Found by fuzzing (2026-12-12). wolframscript prints a result's `Element`
+in call form, but writes it as an infix `∈` when the expression is quoted
+inside a message. Woxi uses call form in both places:
+
+```text
+CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+  Wolfram: CylindricalDecomposition::nrtpi: x > 0 && x ∈ Integers is not a logical formula …
+           CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+  Woxi:    CylindricalDecomposition::nrtpi: x > 0 && Element[x, Integers] is not a logical formula …
+           CylindricalDecomposition[x > 0 && Element[x, Integers], x]
+```
+
+## Messages of an argument repeated by numeric probes
+
+Found by fuzzing (2026-12-12). Woxi has no "already evaluated" mark, so an
+unevaluated argument that emitted a message (`Sin[1, 2]`) emits it again
+whenever an implementation evaluates it once more. The plain re-evaluations
+are gone (`Times`, `Plus`, `Power`, `Sort`, `Reverse`, `TrueQ`,
+`Join`, `Together`, …), and a numeric function called with an argument
+count it refuses is no longer evaluated numerically. Two kinds remain:
+
+- Wolfram's sign and magnitude functions (`Abs`, `Sign`, `Positive`,
+  `Conjugate`, `Clip`, `UnitBox`, …) evaluate a numeric argument with `N`
+  once more and repeat its message; Woxi does not.
+- Many other Woxi functions still re-evaluate their argument while working
+  out a result (plots, charts, `Expand`, `Simplify`, `Apart`, dates, window
+  functions, …) and repeat its message where Wolfram does not.
+
+```text
+Abs[Sin[1, 2]]
+  Wolfram: Sin::argx (twice), Abs[Sin[1, 2]]
+  Woxi:    Sin::argx (once),  Abs[Sin[1, 2]]
+Simplify[Sin[1, 2]]
+  Wolfram: Sin::argx (once),  Sin[1, 2]
+  Woxi:    Sin::argx (repeated), Sin[1, 2]
+```
+
+## The direction of a symbolic `DirectedInfinity` is not normalized
+
+Found by fuzzing (2026-12-13). Wolfram drops positive numeric factors from
+a symbolic direction and turns a negated or raised variable into its sign;
+Woxi keeps the direction as given. (The display `Infinity x`, `I Infinity`
+in messages and `ToString` matches.)
+
+```text
+InputForm[DirectedInfinity[2 x]]
+  Wolfram: InputForm[DirectedInfinity[x]]
+  Woxi:    InputForm[DirectedInfinity[2*x]]
+InputForm[DirectedInfinity[-x]]
+  Wolfram: InputForm[DirectedInfinity[-Sign[x]]]
+  Woxi:    InputForm[DirectedInfinity[-x]]
+InputForm[DirectedInfinity[x]^2]
+  Wolfram: InputForm[DirectedInfinity[Sign[x]^2]]
+  Woxi:    InputForm[DirectedInfinity[x^2]]
+```
+
+## A product over a fraction in an exponent is written with `*`
+
+Found by fuzzing (2026-12-13). An exponent that holds a fraction is written
+linearly; Wolfram still separates the factors of its numerator with spaces.
+
+```text
+ToString[a^(b c/d)]
+  Wolfram:  (b c)/d
+           a
+  Woxi:     (b*c)/d
+           a
+```
+
+## `Hold[<||>]` shows the empty association as `<||>`
+
+Found by fuzzing (2026-12-13). The parser makes `<||>` an association atom,
+so a held one prints as such; Wolfram holds the unevaluated
+`Association[]` call.
+
+```text
+Hold[<||>]
+  Wolfram: Hold[Association[]]
+  Woxi:    Hold[<||>]
+```
+
+## Powers with a symbolic exponent are not split into a common generator
+
+Found by fuzzing (2026-12-13). Wolfram reads `E^(2 x)` as `(E^x)^2` and
+`x^(2 n)` as `(x^n)^2` when it factors or takes a gcd; Woxi treats each
+power as a generator of its own.
+
+```text
+PolynomialGCD[x^(2 n) - 1, x^n - 1]
+  Wolfram: -1 + x^n
+  Woxi:    1
+Factor[E^(2 x) - 1]
+  Wolfram: (-1 + E^x)*(1 + E^x)
+  Woxi:    -1 + E^(2*x)
+```
+
+## An unorderable numeric quantity in a comparison chain
+
+Found by fuzzing (2026-12-13). Wolfram decides the other segments of the
+chain first and reports the undecidable one each time it re-evaluates the
+remainder; Woxi reports it once and keeps the whole chain.
+
+```text
+Sin[1, 2] < 2 < 3
+  Wolfram: Sin::argx, Less::nord2 (three times), General::stop,
+           Sin[1, 2] < 2
+  Woxi:    Sin::argx, Less::nord2 (once), Sin[1, 2] < 2 < 3
+```
+
+## Reduce with an integer declaration on only some variables
+
+Found by fuzzing (2026-12-13). A declaration on every variable becomes the
+domain argument, and declared variables the other conjuncts leave alone
+keep their declaration; when a declared variable is also constrained
+together with undeclared ones, Woxi leaves the call unevaluated.
+
+```text
+Reduce[Element[x, Integers] && x > y, {x, y}]
+  Wolfram: Element[x, Integers] && y < x
+  Woxi:    Reduce[Element[x, Integers] && x > y, {x, y}]
+```
+
+## `GaussianMatrix` with a negative radius
+
+Found by fuzzing (2026-12-13). A non-negative radius is rounded half up for
+the matrix size (`GaussianMatrix[1/2]` is `GaussianMatrix[{1, 1/4}]`);
+negative radii follow a rule not yet decoded, so Woxi leaves them alone.
+
+```text
+GaussianMatrix[-1/2]
+  Wolfram: {{1.}}
+  Woxi:    GaussianMatrix[-1/2]
+GaussianMatrix[-2]
+  Wolfram: a 3×3 matrix with center 0.6419839889366777
+  Woxi:    GaussianMatrix::size message, unevaluated
+```
+
+## `x (-Infinity)` is stored as `Times[-1, x, Infinity]`
+
+Found by fuzzing (2026-12-13). Wolfram folds the sign into the infinity
+(`Times[x, DirectedInfinity[-1]]`); Woxi keeps a `-1` factor. It prints the
+same, but structural operations see the difference.
+
+```text
+Apply[List, x (-Infinity)]
+  Wolfram: {x, -Infinity}
+  Woxi:    {-1, x, Infinity}
+```
+
+## `TensorWedge` of one vector and `PolarCurve` with a symbolic variable
+
+Found by fuzzing (2026-12-13). Both evaluate to objects Woxi does not model.
+`TensorWedge[v]` is a `SymmetrizedArray` (Woxi gives the vector itself), and
+`PolarCurve[r, x]` becomes a parametric `Region` (Woxi leaves it unevaluated).
+
+```text
+TensorWedge[{1, 2}]
+  Wolfram: SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]
+  Woxi:    {1, 2}
+PolarCurve[r, x]
+  Wolfram: Region[ParametricRegion[{{r*Cos[x], r*Sin[x]}, 0 <= x <= 2*Pi}, {x}]]
+  Woxi:    PolarCurve[r, x]
+```
+
+## Free variables of a constrained `NMinimize`
+
+Found by fuzzing (2026-12-13). Without constraints a variable the objective
+does not depend on stays at 0 in both. With constraints, Wolfram's search
+moves such variables (and finishes the others inexactly); Woxi solves
+exactly and leaves them at the edge of its search box.
+
+```text
+NMinimize[{x^2, y > 3}, {x, y, z}]
+  Wolfram: {5.626021699738615*^-17, {x -> 7.500681102232393*^-9, y -> 103.90812366996701, z -> 10.}}
+  Woxi:    {0., {x -> 0., y -> 3., z -> -10.}}
+```
+
+## `RegionDistance` of a point list
+
+Found by fuzzing (2026-12-13). Wolfram asks `RegionEmbeddingDimension` of
+each coordinate before it rejects the list, so a matrix of points also prints
+`RegionEmbeddingDimension::reg` for its entries; Woxi reports only
+`RegionDistance::reg`.
+
+```text
+RegionDistance[{1, 2}, {3, 0}]
+  Wolfram: RegionEmbeddingDimension::reg (for 1 and for 2), RegionDistance::reg
+  Woxi:    RegionDistance::reg
 ```

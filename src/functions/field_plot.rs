@@ -4,7 +4,8 @@ use super::*;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::graphics::{Color as GfxColor, parse_color};
 use crate::functions::math_ast::{
-  build_complex_float_expr, try_eval_to_f64, try_extract_complex_f64,
+  build_complex_float_expr, try_eval_to_f64, try_eval_to_f64_lenient,
+  try_extract_complex_f64,
 };
 use crate::functions::plot::{
   DEFAULT_WIDTH, RESOLUTION_SCALE, evaluate_at_xy, parse_image_size,
@@ -130,7 +131,7 @@ fn parse_field_plot_label(
     let (inner, size) = peel_label_font_size(&value);
     // `Framed[…]` (also inside the `Style` that sets the label's look)
     // boxes the title; the box is drawn around the typeset lines.
-    let (inner, framed) = peel_label_framed(inner);
+    let (inner, framed) = peel_label_framed(&inner);
     // A `Column[…]`/`Grid[…]` title stacks its items as separate lines,
     // the same way the generic `Graphics` label pass sets them.
     let lines = crate::functions::graphics::expr_to_svg_markup_lines(&inner);
@@ -236,22 +237,37 @@ fn field_plot_label_is_blank(lines: &[String]) -> bool {
 }
 
 /// Split `Style[expr, …, n, …]` into its content and the font size `n`.
-fn peel_label_font_size(value: &Expr) -> (&Expr, Option<f64>) {
+/// The other directives (a color, `Bold`, …) stay on the content.
+fn peel_label_font_size(value: &Expr) -> (Expr, Option<f64>) {
   let Expr::FunctionCall { name, args } = value else {
-    return (value, None);
+    return (value.clone(), None);
   };
   if !crate::functions::graphics::is_style_wrapper(name) || args.is_empty() {
-    return (value, None);
+    return (value.clone(), None);
   }
+  let is_size = |d: &Expr| matches!(d, Expr::Integer(_) | Expr::Real(_));
   let size = args[1..].iter().find_map(|d| match d {
     Expr::Integer(n) => Some(*n as f64),
     Expr::Real(f) => Some(*f),
     _ => None,
   });
-  match size {
-    Some(_) => (&args[0], size),
-    None => (value, None),
+  if size.is_none() {
+    return (value.clone(), None);
   }
+  let rest: Vec<Expr> =
+    args[1..].iter().filter(|d| !is_size(d)).cloned().collect();
+  if rest.is_empty() {
+    return (args[0].clone(), size);
+  }
+  let mut restyled = vec![args[0].clone()];
+  restyled.extend(rest);
+  (
+    Expr::FunctionCall {
+      name: name.clone(),
+      args: restyled.into(),
+    },
+    size,
+  )
 }
 
 /// Draw a field plot's `PlotLabel`, centered above its plot area.
@@ -686,6 +702,24 @@ impl DensityContourOptions {
     }
   }
 
+  /// The parts of the default contour line look that a contour `style`
+  /// leaves unset, spelled out ahead of it in the plot's primitives so the
+  /// lines keep that look once `plot[[1]]` is drawn in another `Graphics`:
+  /// black, translucent over shading, unless the style gives a color.
+  fn contour_default_directives(
+    &self,
+    style: Option<&crate::functions::plot::SeriesStyle>,
+  ) -> Vec<Expr> {
+    if style.is_some_and(|s| s.color.is_some()) {
+      return Vec::new();
+    }
+    let mut defaults = vec![call1("GrayLevel", Expr::Integer(0))];
+    if self.contour_shading && style.is_none_or(|s| s.opacity.is_none()) {
+      defaults.push(call1("Opacity", Expr::Real(CONTOUR_LINE_OPACITY)));
+    }
+    defaults
+  }
+
   /// `(expr, scaling)` for `scaled_color`/`band_color`, when `ColorFunction`
   /// was given a pure function or symbol rather than a named gradient.
   fn cf_expr(&self) -> Option<(&Expr, bool)> {
@@ -695,12 +729,13 @@ impl DensityContourOptions {
       .map(|e| (e, self.color_function_scaling))
   }
 
-  /// How the contour bands are colored.
-  fn band_coloring(&self) -> BandColoring<'_> {
+  /// How the contour bands over the value range `v_min..v_max` are colored.
+  fn band_coloring(&self, (v_min, v_max): (f64, f64)) -> BandColoring<'_> {
     BandColoring {
       color_function: self.color_function.as_deref(),
       color_function_expr: self.cf_expr(),
       shading: &self.contour_shading_colors,
+      shading_offset: contour_levels_below(&self.contours, v_min, v_max),
     }
   }
 }
@@ -1036,7 +1071,7 @@ fn parse_density_contour_options(
           };
         }
         "RegionFunction" => {
-          region_function = Some(replacement.clone());
+          region_function = restricting_region_function(replacement);
         }
         "ContourLabels" => {
           // `Automatic` (the default) only shows a contour's value as a
@@ -1212,9 +1247,39 @@ impl<'a> RegionTest<'a> {
 /// `Plot3D`/`ContourPlot3D`'s region function, so it does not need the
 /// plot's own x/y variable names substituted in first.
 pub(crate) fn region_allows(region: &Expr, x: f64, y: f64, z: f64) -> bool {
+  region_function_accepts(region, &[x, y, z])
+}
+
+/// The `RegionFunction -> value` a plot has to test its points against:
+/// `None` when the value keeps every point anyway (a constant `True`, the
+/// default `True &`, or `Automatic`/`None`), so the plot is drawn exactly
+/// as without the option.
+pub(crate) fn restricting_region_function(value: &Expr) -> Option<Expr> {
+  let keeps_all = |e: &Expr| {
+    matches!(e, Expr::Identifier(s)
+      if s == "True" || s == "Automatic" || s == "None")
+  };
+  match value {
+    v if keeps_all(v) => None,
+    Expr::Function { body } if keeps_all(body) => None,
+    other => Some(other.clone()),
+  }
+}
+
+/// Whether the `RegionFunction -> region` of any plot accepts the point
+/// whose coordinates (and parameters) are `args`: `region[args…]` is
+/// `True`. A constant `True` or `False` (e.g. a checkbox variable toggling
+/// between `True` and a cut function) keeps or drops every point, as the
+/// default `True &` and `False &` do.
+pub(crate) fn region_function_accepts(region: &Expr, args: &[f64]) -> bool {
+  match region {
+    Expr::Identifier(s) if s == "True" => return true,
+    Expr::Identifier(s) if s == "False" => return false,
+    _ => {}
+  }
   let call = Expr::CurriedCall {
     func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y), Expr::Real(z)],
+    args: args.iter().map(|&v| Expr::Real(v)).collect(),
   };
   matches!(
     evaluate_expr_to_expr(&call),
@@ -1244,6 +1309,17 @@ impl DensityContourOptions {
     if self.contour_styles.is_empty() {
       return vec![self.contour_stroke(); levels.len()];
     }
+    self
+      .level_style_indices(levels)
+      .into_iter()
+      .map(|index| self.contour_stroke_for(self.style_for_contour(index)))
+      .collect()
+  }
+
+  /// The position in a cyclic `ContourStyle` list of each level's style:
+  /// a level's rank among explicitly given `Contours -> {…}` (sorted), else
+  /// its rank among the levels drawn.
+  fn level_style_indices(&self, levels: &[f64]) -> Vec<usize> {
     let spec_levels: Option<Vec<f64>> = match &self.contours {
       ContourSpec::Levels(ls) => {
         let mut ls = ls.clone();
@@ -1259,11 +1335,10 @@ impl DensityContourOptions {
       .iter()
       .enumerate()
       .map(|(i, level)| {
-        let index = spec_levels
+        spec_levels
           .as_ref()
           .and_then(|ls| ls.iter().position(|v| v == level))
-          .unwrap_or(i);
-        self.contour_stroke_for(self.style_for_contour(index))
+          .unwrap_or(i)
       })
       .collect()
   }
@@ -2208,12 +2283,23 @@ pub(crate) fn bar_legend_svg(
   let scaling = option("ColorFunctionScaling")
     .is_some_and(|v| matches!(&*v, Expr::Identifier(s) if s == "True"));
   // `LegendLayout -> "Row"` lays the bar flat, `"Column"` upright,
-  // whatever side of a plot it is placed on.
-  let horizontal = match option("LegendLayout").as_deref() {
-    Some(Expr::String(layout)) if layout == "Row" => true,
-    Some(Expr::String(layout)) if layout == "Column" => false,
-    _ => horizontal,
+  // whatever side of a plot it is placed on. `"ReversedRow"` and
+  // `"ReversedColumn"` run the values the other way: high on the left, or
+  // high at the bottom.
+  let layout = option("LegendLayout");
+  let (horizontal, reversed) = match layout.as_deref() {
+    Some(Expr::String(l) | Expr::Identifier(l)) => match l.as_str() {
+      "Row" => (true, false),
+      "Column" => (false, false),
+      "ReversedRow" => (true, true),
+      "ReversedColumn" => (false, true),
+      _ => (horizontal, false),
+    },
+    _ => (horizontal, false),
   };
+  // Where along the bar (0 at its left or bottom end) the fraction `f` of
+  // the value range lies.
+  let along = |f: f64| if reversed { 1.0 - f } else { f };
   let name = color_function_scheme_name(colors);
   let color_at = |t: f64| match (&name, colors) {
     (Some(name), _) => apply_named_color_function(name, t),
@@ -2392,15 +2478,19 @@ pub(crate) fn bar_legend_svg(
   };
   let title_w = if label_on_top { label_len } else { 0.0 };
   // The bar runs from `left` (rightward or upward from the bottom).
+  // The labels at the bar's left (or bottom) and right (or top) ends.
+  let (first_label, last_label) = if reversed {
+    (labels.last(), labels.first())
+  } else {
+    (labels.first(), labels.last())
+  };
   let left = if horizontal {
-    labels
-      .first()
-      .map_or(9.6, |l| (label_chars(l) / 2.0 + 2.0).max(9.6))
+    first_label.map_or(9.6, |l| (label_chars(l) / 2.0 + 2.0).max(9.6))
   } else {
     9.6
   };
   let (width, height) = if horizontal {
-    let last_half = labels.last().map_or(0.0, |l| label_chars(l) / 2.0);
+    let last_half = last_label.map_or(0.0, |l| label_chars(l) / 2.0);
     (
       (left + bar_len + last_half + 4.0).max(left + title_w + 4.0),
       top + bar_w + 7.0 + font + 4.0,
@@ -2432,8 +2522,9 @@ pub(crate) fn bar_legend_svg(
     ),
     _ => (left, width, height),
   };
-  // The bar's rectangle from fraction `a` to `b` of its length.
+  // The bar's rectangle from fraction `a` to `b` of the value range.
   let bar_rect = |a: f64, b: f64| -> (f64, f64, f64, f64) {
+    let (a, b) = if reversed { (1.0 - b, 1.0 - a) } else { (a, b) };
     if horizontal {
       (left + bar_len * a, top, bar_len * (b - a), bar_w)
     } else {
@@ -2473,13 +2564,16 @@ pub(crate) fn bar_legend_svg(
       "<text x=\"{cx:.1}\" y=\"{cy:.1}\" font-family=\"sans-serif\" font-size=\"{font}\" fill=\"{label_fill}\"{font_attrs} text-anchor=\"{anchor}\" dominant-baseline=\"central\"{transform}>{markup}</text>\n"
     ));
   }
-  if contours.is_some() {
+  if let Some(contours) = &contours {
     let n = n_bands;
     for k in 0..n {
-      let t = if n > 1 {
-        k as f64 / (n - 1) as f64
-      } else {
-        0.5
+      let t = match colors {
+        // A list of colors gives each band the next color.
+        Expr::List(_) if n > 1 => k as f64 / (n - 1) as f64,
+        Expr::List(_) => 0.5,
+        // A color scheme or function colors each band as the plot it
+        // stands for does (so a plot's legend matches the plot's bands).
+        _ => (band_value(k, contours, lo, hi) - lo) / (hi - lo),
       };
       let (r, g, b) = color_at(t);
       // Overlap the next band a little so no seam shows between them.
@@ -2516,10 +2610,12 @@ pub(crate) fn bar_legend_svg(
     stops.hash(&mut hash);
     horizontal.hash(&mut hash);
     let id = format!("woxiLegendGradient{:x}", hash.finish());
-    let direction = if horizontal {
-      "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\""
-    } else {
-      "x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\""
+    reversed.hash(&mut hash);
+    let direction = match (horizontal, reversed) {
+      (true, false) => "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"",
+      (true, true) => "x1=\"1\" y1=\"0\" x2=\"0\" y2=\"0\"",
+      (false, false) => "x1=\"0\" y1=\"1\" x2=\"0\" y2=\"0\"",
+      (false, true) => "x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"",
     };
     let (x, y, w, h) = bar_rect(0.0, 1.0);
     svg.push_str(&format!("<defs><linearGradient id=\"{id}\" {direction}>{stops}</linearGradient></defs>"));
@@ -2531,6 +2627,7 @@ pub(crate) fn bar_legend_svg(
   ));
   // A tick of `len` points at fraction `f`, out from the labeled side.
   let tick = |f: f64, len: f64| -> String {
+    let f = along(f);
     let (x1, y1, x2, y2) = if horizontal {
       let x = left + bar_len * f;
       (x, top + bar_w, x, top + bar_w + len)
@@ -2558,6 +2655,7 @@ pub(crate) fn bar_legend_svg(
   for (k, (v, text)) in majors.iter().zip(&labels).enumerate() {
     let f = major_frac(k, *v);
     svg.push_str(&tick(f, 4.0));
+    let f = along(f);
     if k < label_offset || (k - label_offset) % label_every != 0 {
       continue;
     }
@@ -2979,6 +3077,28 @@ pub(crate) fn resolve_contour_levels(
         .take(*n)
         .collect()
     }
+    ContourSpec::Function(_) | ContourSpec::Levels(_) => {
+      let mut ls: Vec<f64> = explicit_contour_values(spec, v_min, v_max)
+        .into_iter()
+        .filter(|v| *v > v_min && *v < v_max)
+        .collect();
+      ls.sort_by(|a, b| a.partial_cmp(b).unwrap());
+      ls.dedup();
+      ls
+    }
+  }
+}
+
+/// The levels an explicit `Contours -> {v1, v2, …}` or `Contours -> f`
+/// asks for over the value range `v_min..v_max`, unsorted and including
+/// those outside the range; empty for the automatic specs.
+fn explicit_contour_values(
+  spec: &ContourSpec,
+  v_min: f64,
+  v_max: f64,
+) -> Vec<f64> {
+  match spec {
+    ContourSpec::Levels(levels) => levels.clone(),
     ContourSpec::Function(f) => {
       let range = [Expr::Real(v_min), Expr::Real(v_max)];
       let call = match f {
@@ -2991,27 +3111,31 @@ pub(crate) fn resolve_contour_levels(
           args: range.to_vec(),
         },
       };
-      let levels = match &evaluate_expr_to_expr(&call) {
+      match &evaluate_expr_to_expr(&call) {
         Ok(Expr::List(items)) => items
           .iter()
           .filter_map(try_eval_to_f64)
           .filter(|v| v.is_finite())
           .collect(),
         _ => Vec::new(),
-      };
-      resolve_contour_levels(&ContourSpec::Levels(levels), v_min, v_max)
+      }
     }
-    ContourSpec::Levels(levels) => {
-      let mut ls: Vec<f64> = levels
-        .iter()
-        .copied()
-        .filter(|v| *v > v_min && *v < v_max)
-        .collect();
-      ls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-      ls.dedup();
-      ls
-    }
+    _ => Vec::new(),
   }
+}
+
+/// How many distinct explicit contour levels lie at or below the bottom
+/// `v_min` of the value range. They draw no line, but as in Wolfram they
+/// still bound an (empty) band, so `ContourShading -> {c1, c2, …}` gives
+/// the lowest visible band the color after theirs.
+fn contour_levels_below(spec: &ContourSpec, v_min: f64, v_max: f64) -> usize {
+  let mut below: Vec<f64> = explicit_contour_values(spec, v_min, v_max)
+    .into_iter()
+    .filter(|v| *v <= v_min)
+    .collect();
+  below.sort_by(|a, b| a.partial_cmp(b).unwrap());
+  below.dedup();
+  below.len()
 }
 
 /// A polygon vertex carrying the interpolated field value.
@@ -3204,6 +3328,26 @@ fn is_saddle_cell(v00: f64, v10: f64, v01: f64, v11: f64) -> bool {
   diag_lo > anti_hi || diag_hi < anti_lo
 }
 
+/// The value whose color band `band` between the contour `levels` takes.
+/// As in Wolfram, the lowest band takes the color of the bottom of the
+/// range, the highest that of the top, and every other band the color of
+/// its middle.
+fn band_value(band: usize, levels: &[f64], v_min: f64, v_max: f64) -> f64 {
+  let last = levels.len();
+  let bound = |k: usize| match k {
+    0 => v_min,
+    k if k > last => v_max,
+    k => levels[k - 1],
+  };
+  if band == 0 && last > 0 {
+    v_min
+  } else if band == last && last > 0 {
+    v_max
+  } else {
+    f64::midpoint(bound(band), bound(band + 1))
+  }
+}
+
 /// The color of band `b`, from the value at its middle.
 fn band_color(
   band: usize,
@@ -3215,23 +3359,10 @@ fn band_color(
   // `ContourShading -> {c1, c2, …}` paints the bands from the bottom up,
   // cycling through the colors.
   if !coloring.shading.is_empty() {
+    let band = band + coloring.shading_offset;
     return coloring.shading[band % coloring.shading.len()];
   }
-  let mut bounds = Vec::with_capacity(levels.len() + 2);
-  bounds.push(v_min);
-  bounds.extend_from_slice(levels);
-  bounds.push(v_max);
-  // As in Wolfram, the lowest band takes the color of the bottom of the
-  // range, the highest that of the top, and every other band the color of
-  // its middle.
-  let last = bounds.len() - 2;
-  let value = if band == 0 && last > 0 {
-    v_min
-  } else if band == last && last > 0 {
-    v_max
-  } else {
-    f64::midpoint(bounds[band], bounds[band + 1])
-  };
+  let value = band_value(band, levels, v_min, v_max);
   scaled_color(
     scale_value(value, v_min, v_max),
     value,
@@ -3246,6 +3377,8 @@ struct BandColoring<'a> {
   color_function: Option<&'a str>,
   color_function_expr: Option<(&'a Expr, bool)>,
   shading: &'a [(u8, u8, u8)],
+  /// The bands below the value range that the `shading` colors skip.
+  shading_offset: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4179,7 +4312,7 @@ fn contour_structure_items(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   opts: &DensityContourOptions,
-  style: Vec<Expr>,
+  style: &[Expr],
   mesh: Vec<Expr>,
 ) -> Vec<Expr> {
   let mut structure_items: Vec<Expr> = Vec::new();
@@ -4195,7 +4328,7 @@ fn contour_structure_items(
       x_max,
       y_min,
       y_max,
-      &opts.band_coloring(),
+      &opts.band_coloring((v_min, v_max)),
     );
     if !bands.is_empty() {
       structure_items.push(Expr::List(bands.into()));
@@ -4204,7 +4337,33 @@ fn contour_structure_items(
   // Mesh lines next, in their own list so their gray does not leak onto
   // the contours drawn after them.
   structure_items.extend(mesh);
-  structure_items.extend(style);
+  // A list of several `ContourStyle`s cycles over the levels, as in the
+  // rendering: the lines then form one group per style, headed by it and
+  // holding the lines of every level that style falls to (a flat list
+  // would draw every line in the last one). A single style heads all the
+  // lines.
+  let per_level = style.len() > 1;
+  let mut style_groups: Vec<Vec<Expr>> = style
+    .iter()
+    .enumerate()
+    .map(|(i, s)| {
+      let mut group =
+        opts.contour_default_directives(opts.style_for_contour(i));
+      group.push(s.clone());
+      group
+    })
+    .collect();
+  let group_heads: Vec<usize> = style_groups.iter().map(Vec::len).collect();
+  let level_styles = opts.level_style_indices(levels);
+  // The lines of a single style (or the default one) share a list headed
+  // by it, so its look stays off the level labels drawn after them.
+  let mut line_group: Vec<Expr> = Vec::new();
+  if !per_level {
+    line_group
+      .extend(opts.contour_default_directives(opts.contour_style.as_ref()));
+    line_group.extend(style.iter().cloned());
+  }
+  let line_heads = line_group.len();
   let cols = grid.len();
   let rows = grid.first().map_or(0, Vec::len);
   if cols < 2 || rows < 2 {
@@ -4215,19 +4374,39 @@ fn contour_structure_items(
   // Endpoint snapping must stay proportional to each axis's range (the
   // pixel callers use 16.0 on a ~400px canvas).
   let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
-  for &level in levels {
+  for (&level, &style_index) in levels.iter().zip(&level_styles) {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
     let segments =
       marching_squares_segments(grid, level, x_min, y_max, step_x, -step_y);
-    for chain in chain_segments_scaled(&segments, key_scale) {
-      let points: Vec<Expr> = chain
-        .iter()
-        .map(|(x, y)| Expr::List(vec![Expr::Real(*x), Expr::Real(*y)].into()))
-        .collect();
-      structure_items.push(call1("Line", Expr::List(points.into())));
+    let lines =
+      chain_segments_scaled(&segments, key_scale)
+        .into_iter()
+        .map(|chain| {
+          let points: Vec<Expr> = chain
+            .iter()
+            .map(|(x, y)| {
+              Expr::List(vec![Expr::Real(*x), Expr::Real(*y)].into())
+            })
+            .collect();
+          call1("Line", Expr::List(points.into()))
+        });
+    if per_level {
+      style_groups[style_index % style.len()].extend(lines);
+    } else {
+      line_group.extend(lines);
     }
   }
+  if line_group.len() > line_heads {
+    structure_items.push(Expr::List(line_group.into()));
+  }
+  structure_items.extend(
+    style_groups
+      .into_iter()
+      .zip(group_heads)
+      .filter(|(group, heads)| per_level && group.len() > *heads)
+      .map(|(group, _)| Expr::List(group.into())),
+  );
   // The level labels travel with the plot, so a `Show` that layers
   // other graphics over it keeps them.
   if opts.contour_labels {
@@ -4572,6 +4751,9 @@ fn color_raster(
 }
 
 pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(narrowed) = narrow_to_plot_window(args) {
+    return density_plot_ast(&narrowed);
+  }
   let (xvar, x_min, x_max) = parse_iterator(&args[1], "DensityPlot")?;
   let (yvar, y_min, y_max) = parse_iterator(&args[2], "DensityPlot")?;
   // `p = a x^2 + b x; RegionPlot[y > p, …]` — the head holds its arguments,
@@ -4583,6 +4765,8 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   let body = resolved.as_ref().unwrap_or(&args[0]);
   let mut opts = parse_density_contour_options(args, 3);
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
   // Sample grid
   let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
@@ -4752,7 +4936,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
+    opts.axis_padding(),
   );
   let graphic = crate::plot_result_with_structure(svg, structure);
   // `PlotLegends -> Automatic` gives `Legended[plot, Placed[BarLegend[…],
@@ -5204,6 +5388,8 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (yvar, y_min, y_max, y_bounds) =
     parse_dependent_iterator(&args[2], "ContourPlot", &xvar, x_min, x_max)?;
   let mut opts = parse_density_contour_options(args, 3);
+  opts.unpadded_axes =
+    field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
   // A clipped boundary needs finer sampling than an interior level curve.
   let cells = if opts.region_function.is_some() {
@@ -5256,17 +5442,46 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // The bounds of each grid column. Under bounds that depend on `x`, the
+  // grid points within one cell outside the region are sampled too (when
+  // the body is defined there): the bands and level curves then reach past
+  // the region's edge and are clipped to its exact outline, instead of
+  // ending in the staircase of the grid cells that lie wholly inside.
+  let column_bounds: Vec<(f64, f64)> = (0..n)
+    .map(|i| match &y_bounds {
+      Some(b) => b.at(x_min + i as f64 / cells as f64 * (x_max - x_min)),
+      None => (f64::NEG_INFINITY, f64::INFINITY),
+    })
+    .collect();
+  // Whether each grid point lies inside the region proper.
+  let mut inside = vec![vec![y_bounds.is_none(); n]; n];
+  let cell_dy = (y_max - y_min) / cells as f64;
   for i in 0..if coarse.is_some() { 0 } else { n } {
     let x = x_min + i as f64 / cells as f64 * (x_max - x_min);
-    let (row_lo, row_hi) = match &y_bounds {
-      Some(b) => b.at(x),
-      None => (f64::NEG_INFINITY, f64::INFINITY),
-    };
+    let (row_lo, row_hi) = column_bounds[i];
+    let neighbors = &column_bounds[i.saturating_sub(1)..(i + 2).min(n)];
+    let halo_lo =
+      neighbors.iter().map(|b| b.0).fold(row_lo, f64::min) - cell_dy;
+    let halo_hi =
+      neighbors.iter().map(|b| b.1).fold(row_hi, f64::max) + cell_dy;
     for j in 0..n {
       let y = y_min + j as f64 / cells as f64 * (y_max - y_min);
-      if y < row_lo || y > row_hi {
+      if y < halo_lo || y > halo_hi {
         continue;
       }
+      if y < row_lo || y > row_hi {
+        if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+          && v.is_finite()
+          && opts
+            .region_function
+            .as_ref()
+            .is_none_or(|r| region_allows(r, x, y, v))
+        {
+          grid[i][j] = v;
+        }
+        continue;
+      }
+      inside[i][j] = true;
       // As in Wolfram, the levels are chosen over the whole plot range and
       // the colors over the part a `RegionFunction` keeps.
       if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
@@ -5324,14 +5539,27 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mesh_items =
     mesh_structure_items(&mesh_grids, (x_min, x_max), (y_min, y_max));
+  // The symbolic primitives cover the region proper only: they carry no
+  // clipping outline for the points sampled just past its edge.
+  let inside_grid: Vec<Vec<f64>> = grid
+    .iter()
+    .zip(&inside)
+    .map(|(col, inside_col)| {
+      col
+        .iter()
+        .zip(inside_col)
+        .map(|(&v, &ins)| if ins { v } else { f64::NAN })
+        .collect()
+    })
+    .collect();
   let structure_items = contour_structure_items(
-    &grid,
+    &inside_grid,
     &levels,
     (v_min, v_max),
     (x_min, x_max),
     (y_min, y_max),
     &opts,
-    contour_style_directives(args, 3),
+    &contour_style_directives(args, 3),
     mesh_items.into_iter().collect(),
   );
   // `ContourPlot` lists its `GraphicsComplex` with an empty group after it:
@@ -5345,7 +5573,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
+    opts.axis_padding(),
   );
 
   // Use plotters for axes
@@ -5361,6 +5589,31 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let cell_w = area.plot_w / cells as f64;
   let cell_h = area.plot_h / cells as f64;
 
+  // Under bounds that depend on `x`, the shading and the curves are clipped
+  // to the region's outline: up its lower bound and back down its upper one.
+  if y_bounds.is_some() {
+    let device = |x: f64, y: f64| {
+      (
+        area.plot_x0 + (x - x_min) / (x_max - x_min) * area.plot_w,
+        area.plot_y0 + (y_max - y) / (y_max - y_min) * area.plot_h,
+      )
+    };
+    let xs = |i: usize| x_min + i as f64 / cells as f64 * (x_max - x_min);
+    let lower = (0..n).map(|i| (xs(i), column_bounds[i].0.max(y_min)));
+    let upper = (0..n).rev().map(|i| (xs(i), column_bounds[i].1.min(y_max)));
+    let points = lower
+      .chain(upper)
+      .map(|(x, y)| {
+        let (px, py) = device(x, y);
+        format!("{px:.1},{py:.1}")
+      })
+      .collect::<Vec<_>>()
+      .join(" ");
+    let clip = crate::functions::graphics::content_svg_id("cpregion", &points);
+    svg.push_str(&format!(
+      "<clipPath id=\"{clip}\"><polygon points=\"{points}\"/></clipPath>\n<g clip-path=\"url(#{clip})\">\n"
+    ));
+  }
   if opts.contour_shading {
     render_contour_bands(
       &mut svg,
@@ -5372,7 +5625,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       area.plot_y0,
       cell_w,
       cell_h,
-      &opts.band_coloring(),
+      &opts.band_coloring((v_min, v_max)),
     );
   }
   // Mesh lines sit under the contours: they are the level curves of the
@@ -5380,15 +5633,21 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // marching squares draw them.
   push_mesh_grids(&mut svg, &mesh_grids, &area, &opts);
   render_contour_levels(&mut svg, &grid, &levels, &area, cell_w, cell_h, &opts);
+  if y_bounds.is_some() {
+    svg.push_str("</g>\n");
+  }
   if opts.boundary_style.is_some() {
     // The region's edge is the level curve halfway between the cells that
-    // have a value and those left blank.
+    // have a value and those left blank (the points sampled just outside
+    // dependent bounds do not count).
     let defined: Vec<Vec<f64>> = grid
       .iter()
-      .map(|col| {
+      .zip(&inside)
+      .map(|(col, inside_col)| {
         col
           .iter()
-          .map(|v| if v.is_finite() { 1.0 } else { 0.0 })
+          .zip(inside_col)
+          .map(|(v, &ins)| if v.is_finite() && ins { 1.0 } else { 0.0 })
           .collect()
       })
       .collect();
@@ -5814,6 +6073,7 @@ fn contour_plot_equations(
           filling: crate::syntax::SeriesFilling::None,
           fill_color: None,
           fill_opacity: None,
+          fill_below_color: None,
           marker: None,
           thickness: series_thickness,
           thickness_fraction: style.and_then(|s| s.thickness_fraction),
@@ -5844,11 +6104,39 @@ fn contour_plot_equations(
   // so `ContourPlot[…][[1]]` yields primitives that can be re-embedded in
   // an outer `Graphics[…]` (the Demonstrations Tooltip-stripping idiom).
   let directives = contour_style_directives(args, 3);
-  let mut structure_items: Vec<Expr> = if opts.contour_styles.is_empty() {
-    directives.clone()
-  } else {
-    Vec::new()
+  // A style that leaves the curve width unset keeps the default 2 points,
+  // and one without a color the default color of each curve.
+  let lacks_thickness =
+    |style: Option<&crate::functions::plot::SeriesStyle>| {
+      style
+        .is_none_or(|s| s.thickness.is_none() && s.thickness_fraction.is_none())
+    };
+  let lacks_color = |style: Option<&crate::functions::plot::SeriesStyle>| {
+    style.is_none_or(|s| s.color.is_none())
   };
+  let default_color = |style_index: usize| {
+    cf_color.map_or_else(
+      || crate::functions::plot::plot_color_expr(style_index),
+      |(r, g, b)| {
+        call(
+          "RGBColor",
+          vec![
+            Expr::Real(f64::from(r) / 255.0),
+            Expr::Real(f64::from(g) / 255.0),
+            Expr::Real(f64::from(b) / 255.0),
+          ],
+        )
+      },
+    )
+  };
+  let default_thickness = || call1("AbsoluteThickness", Expr::Integer(2));
+  let mut structure_items: Vec<Expr> = Vec::new();
+  if opts.contour_styles.is_empty() && !directives.is_empty() {
+    if lacks_thickness(opts.contour_style.as_ref()) {
+      structure_items.push(default_thickness());
+    }
+    structure_items.extend(directives.iter().cloned());
+  }
   let mut last_index = None;
   for ((_, style_index), range) in bodies.iter().zip(&series_per_body) {
     let lines = series[range.clone()].iter().map(|s| {
@@ -5862,29 +6150,28 @@ fn contour_plot_equations(
     // A per-contour style applies to just its own function's curves, so
     // they share a scope that keeps it off the next function's.
     if !opts.contour_styles.is_empty() {
-      let mut group = vec![directives[style_index % directives.len()].clone()];
+      let style = opts.style_for_contour(*style_index);
+      let mut group = Vec::new();
+      if lacks_color(style) {
+        group.push(default_color(*style_index));
+      }
+      if lacks_thickness(style) {
+        group.push(default_thickness());
+      }
+      group.push(directives[style_index % directives.len()].clone());
       group.extend(lines);
       structure_items.push(Expr::List(group.into()));
       continue;
-    } else if directives.is_empty() && last_index != Some(*style_index) {
-      // The default style, as WL spells it out.
-      let color = cf_color.map_or_else(
-        || crate::functions::plot::plot_color_expr(*style_index),
-        |(r, g, b)| {
-          call(
-            "RGBColor",
-            vec![
-              Expr::Real(f64::from(r) / 255.0),
-              Expr::Real(f64::from(g) / 255.0),
-              Expr::Real(f64::from(b) / 255.0),
-            ],
-          )
-        },
-      );
-      structure_items.push(call(
-        "Directive",
-        vec![color, call1("AbsoluteThickness", Expr::Integer(2))],
-      ));
+    } else if last_index != Some(*style_index) {
+      if directives.is_empty() {
+        // The default style, as WL spells it out.
+        structure_items.push(call(
+          "Directive",
+          vec![default_color(*style_index), default_thickness()],
+        ));
+      } else if lacks_color(opts.contour_style.as_ref()) {
+        structure_items.push(default_color(*style_index));
+      }
     }
     last_index = Some(*style_index);
     structure_items.extend(lines);
@@ -7734,6 +8021,32 @@ fn explicit_plot_window(
   ((x, y), (x_fixed, y_fixed))
 }
 
+/// Per axis (x, y), whether a density or contour plot over `x_range` ×
+/// `y_range` is drawn without `PlotRangePadding`: an axis the call fixes
+/// with an explicit numeric spatial `PlotRange` (narrower or wider than the
+/// domain) is left unpadded, as `PlotRangePadding -> Automatic` leaves it in
+/// `Plot`; an explicit `PlotRangePadding` of `None` or `0` (for both axes or
+/// per axis) unpads that axis too.
+fn field_plot_unpadded_axes(
+  args: &[Expr],
+  start: usize,
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+) -> (bool, bool) {
+  let opts = &args[start.min(args.len())..];
+  let Some(padding) = option_rule(opts, "PlotRangePadding") else {
+    return explicit_plot_window(args, start, x_range, y_range).1;
+  };
+  let zero = |e: &Expr| match e {
+    Expr::Identifier(n) => n == "None",
+    other => try_eval_to_f64(other) == Some(0.0),
+  };
+  match padding {
+    Expr::List(axes) if axes.len() == 2 => (zero(&axes[0]), zero(&axes[1])),
+    other => (zero(other), zero(other)),
+  }
+}
+
 /// The vector plot of the field `field_at` over the given ranges, sampled
 /// on `VectorPlot`'s grid, with the options among `args[start..]`.
 #[allow(clippy::unnecessary_wraps)]
@@ -8166,15 +8479,8 @@ fn stream_boundary_primitives(
     (y_max - y_min) / CELLS as f64,
   );
   let inside = |x: f64, y: f64| {
-    region.is_none_or(|r| {
-      matches!(
-        evaluate_expr_to_expr(&Expr::CurriedCall {
-          func: Box::new(r.clone()),
-          args: vec![Expr::Real(x), Expr::Real(y)],
-        }),
-        Ok(Expr::Identifier(ref s)) if s == "True"
-      )
-    }) && field_at(x, y).is_some()
+    region.is_none_or(|r| region_function_accepts(r, &[x, y]))
+      && field_at(x, y).is_some()
   };
   let mut grid = vec![vec![0.0; CELLS + 3]; CELLS + 3];
   for (i, column) in grid.iter_mut().enumerate() {
@@ -8396,16 +8702,9 @@ fn stream_primitives(
     _ => None,
   });
   let in_region = |x: f64, y: f64| -> bool {
-    region.as_ref().is_none_or(|r| {
-      let call = Expr::CurriedCall {
-        func: Box::new(r.clone()),
-        args: vec![Expr::Real(x), Expr::Real(y)],
-      };
-      matches!(
-        evaluate_expr_to_expr(&call),
-        Ok(Expr::Identifier(ref s)) if s == "True"
-      )
-    })
+    region
+      .as_ref()
+      .is_none_or(|r| region_function_accepts(r, &[x, y]))
   };
 
   // `StreamPoints` sets how densely the plot is filled, as the number of
@@ -9585,7 +9884,7 @@ fn is_triples_data(rows: &[Expr]) -> bool {
     {
       return items.iter().all(|item| {
         let v = evaluate_expr_to_expr(item).unwrap_or(item.clone());
-        try_eval_to_f64(&v).is_some()
+        try_eval_to_f64_lenient(&v).is_some()
       });
     }
     false
@@ -9596,7 +9895,7 @@ fn is_triples_data(rows: &[Expr]) -> bool {
           .iter()
           .filter_map(|item| {
             let v = evaluate_expr_to_expr(item).unwrap_or(item.clone());
-            try_eval_to_f64(&v)
+            try_eval_to_f64_lenient(&v)
           })
           .collect::<Vec<_>>()
       } else {
@@ -9607,12 +9906,12 @@ fn is_triples_data(rows: &[Expr]) -> bool {
         let mut ys = std::collections::HashSet::new();
         for r in rows {
           if let Expr::List(items) = r {
-            if let Some(x) = try_eval_to_f64(
+            if let Some(x) = try_eval_to_f64_lenient(
               &evaluate_expr_to_expr(&items[0]).unwrap_or(items[0].clone()),
             ) {
               xs.insert(x.to_bits());
             }
-            if let Some(y) = try_eval_to_f64(
+            if let Some(y) = try_eval_to_f64_lenient(
               &evaluate_expr_to_expr(&items[1]).unwrap_or(items[1].clone()),
             ) {
               ys.insert(y.to_bits());
@@ -9649,7 +9948,7 @@ fn parse_matrix_to_grid(
         .iter()
         .map(|item| {
           let v = evaluate_expr_to_expr(item).unwrap_or(item.clone());
-          try_eval_to_f64(&v).unwrap_or(f64::NAN)
+          try_eval_to_f64_lenient(&v).unwrap_or(f64::NAN)
         })
         .collect();
       for &v in &vals {
@@ -9694,7 +9993,6 @@ fn parse_matrix_to_grid(
   )
 }
 
-/// Parse {x,y,z} triples into a grid using inverse distance weighting
 /// The `grid[col][row]` of values (row 0 at the bottom) that `{x, y, z}`
 /// samples form when they cover every node of an evenly spaced grid of at
 /// least 2 × 2 nodes exactly once; None for scattered data.
@@ -9732,7 +10030,9 @@ fn regular_triples_grid(points: &[(f64, f64, f64)]) -> Option<Vec<Vec<f64>>> {
   Some(grid)
 }
 
-/// The finite `{x, y, z}` samples of triples data.
+/// The finite `{x, y, z}` samples of triples data. Like the other list
+/// data readers here it takes a machine complex number with a zero
+/// imaginary part (`I*(2. I)` is `-2. + 0. I`) as the real number it is.
 fn parse_triple_points(rows: &[Expr]) -> Vec<(f64, f64, f64)> {
   let mut points: Vec<(f64, f64, f64)> = Vec::new();
 
@@ -9740,13 +10040,13 @@ fn parse_triple_points(rows: &[Expr]) -> Vec<(f64, f64, f64)> {
     if let Expr::List(items) = row
       && items.len() == 3
     {
-      let x = try_eval_to_f64(
+      let x = try_eval_to_f64_lenient(
         &evaluate_expr_to_expr(&items[0]).unwrap_or(items[0].clone()),
       );
-      let y = try_eval_to_f64(
+      let y = try_eval_to_f64_lenient(
         &evaluate_expr_to_expr(&items[1]).unwrap_or(items[1].clone()),
       );
-      let z = try_eval_to_f64(
+      let z = try_eval_to_f64_lenient(
         &evaluate_expr_to_expr(&items[2]).unwrap_or(items[2].clone()),
       );
       if let (Some(x), Some(y), Some(z)) = (x, y, z)
@@ -9762,6 +10062,7 @@ fn parse_triple_points(rows: &[Expr]) -> Vec<(f64, f64, f64)> {
   points
 }
 
+/// Parse `{x, y, z}` triples into a value grid (`grid[col][row]`).
 fn parse_triples_to_grid(
   rows: &[Expr],
   _func_name: &str,
@@ -9798,6 +10099,21 @@ fn parse_triples_to_grid(
     let (n_cols, n_rows) = (grid.len(), grid[0].len());
     return (
       grid, x_min, x_max, y_min, y_max, z_min, z_max, n_rows, n_cols,
+    );
+  }
+
+  // Scattered samples are interpolated linearly over their Delaunay
+  // triangulation, as Wolfram does, and nothing is drawn outside its
+  // convex hull: samples filling an ellipse give contours inside the
+  // ellipse only, rather than ones spread over the bounding rectangle by
+  // distance weighting. Collinear samples, which span no triangle, fall
+  // back to the weighting below.
+  if !nearest
+    && let Some(grid) =
+      crate::functions::plot3d::resample_scattered(&points, FIELD_GRID)
+  {
+    return (
+      grid, x_min, x_max, y_min, y_max, z_min, z_max, FIELD_GRID, FIELD_GRID,
     );
   }
 
@@ -10382,7 +10698,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &levels,
         (v_min, v_max),
         &area,
-        &opts.band_coloring(),
+        &opts.band_coloring((v_min, v_max)),
       );
     }
   } else if opts.contour_shading {
@@ -10396,7 +10712,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       area.plot_y0,
       cell_w,
       cell_h,
-      &opts.band_coloring(),
+      &opts.band_coloring((v_min, v_max)),
     );
   }
   let line_levels: &[f64] = if nearest { &[] } else { &levels };
@@ -10448,7 +10764,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     &opts,
-    contour_style_directives(args, 1),
+    &contour_style_directives(args, 1),
     Vec::new(),
   );
   let structure = field_plot_structure(
@@ -10778,10 +11094,16 @@ pub fn array_plot_argument_error(head: &str, args: &[Expr]) -> Option<Expr> {
   if array_plot_matrix(data).is_some() {
     return None;
   }
+  // (MatrixPlot asks for a matrix, in its own words.)
+  let (tag, what) = if head == "MatrixPlot" {
+    ("mat0", "a matrix")
+  } else {
+    ("mat", "a list of lists")
+  };
   crate::emit_message(&crate::syntax::format_message_with_expr(
-    &format!("{head}::mat: Argument "),
+    &format!("{head}::{tag}: Argument "),
     data,
-    " at position 1 is not a list of lists.",
+    &format!(" at position 1 is not {what}."),
   ));
   Some(crate::helpers::unevaluated(head, args))
 }
@@ -11021,6 +11343,8 @@ fn array_plot_ast_inset(
   // `{position, label}` ticks, and the `FrameTicksStyle` they default to.
   let mut frame_ticks = FrameTickLabels::default();
   let mut tick_style = TickStyle::default();
+  // `FrameStyle` styles the tick labels too, under any `FrameTicksStyle`.
+  let mut frame_tick_style = TickStyle::default();
   // `FrameTicks -> True` / `Automatic`: tick labels at round values along
   // the bottom and left edges, in `DataRange` coordinates. `Frame -> False`
   // removes the frame and with it the ticks.
@@ -11099,6 +11423,7 @@ fn array_plot_ast_inset(
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| (**replacement).clone());
           frame_style_color = style_rgb(&val);
+          frame_tick_style = parse_tick_style(&val, TickStyle::default());
         }
         "ColorFunction" => {
           if let Some(s) = color_function_scheme_name(replacement.as_ref()) {
@@ -11348,6 +11673,12 @@ fn array_plot_ast_inset(
   // rows), fitted inside the `ImageSize` box — an explicit `{w, h}` is a
   // bounding box, not the picture's own size.
   let aspect = aspect_ratio.unwrap_or(total_rows / total_cols);
+  // The length of a cell's side in graphics coordinates. A pixel-constrained
+  // array is laid out in pixels: each cell spans its `k` pixels, so an
+  // `Epilog` (or a pointer read through `MousePosition["Graphics"]`) puts
+  // the center of the cell at 1-indexed (row, col) at
+  // `({col, n_rows - row + 1} - 1/2) k`.
+  let mut cell_unit = 1.0;
   let (svg_width, svg_height) = if let Some(per_cell) = pixel_constrained {
     let (cols, rows) = (n_cols as u32, n_rows as u32);
     let k = per_cell.unwrap_or_else(|| {
@@ -11355,6 +11686,7 @@ fn array_plot_ast_inset(
         .min(svg_height / rows.max(1))
         .max(1)
     });
+    cell_unit = f64::from(k);
     (cols.saturating_mul(k).max(1), rows.saturating_mul(k).max(1))
   } else {
     let (w, h) = (svg_width as f64, svg_height as f64);
@@ -11694,10 +12026,10 @@ fn array_plot_ast_inset(
       y0: 0.0,
       w: render_width as f64,
       h: render_height as f64,
-      x_min: -pad_l,
-      x_max: n_cols as f64 + pad_r,
-      y_min: -pad_b,
-      y_max: n_rows as f64 + pad_t,
+      x_min: -pad_l * cell_unit,
+      x_max: (n_cols as f64 + pad_r) * cell_unit,
+      y_min: -pad_b * cell_unit,
+      y_max: (n_rows as f64 + pad_t) * cell_unit,
       scale: RESOLUTION_SCALE as f64,
       image_w: render_width as f64,
     };
@@ -11713,10 +12045,16 @@ fn array_plot_ast_inset(
   // coordinates (`MousePosition["Graphics"]` in an `EventHandler`): record
   // the drawing area with the coordinates at its edges, where a cell at
   // 1-indexed (row, col) spans `{col - 1, col} x {n_rows - row,
-  // n_rows - row + 1}`, as for the `Epilog` above.
+  // n_rows - row + 1}` (times the cell's side in pixels when the array is
+  // pixel-constrained), as for the `Epilog` above.
   if let Some(pos) = buf.rfind("</svg>") {
     let marker = crate::functions::graphics::plot_frame_marker_for_range(
-      (-pad_l, -pad_b, n_cols as f64 + pad_r, n_rows as f64 + pad_t),
+      (
+        -pad_l * cell_unit,
+        -pad_b * cell_unit,
+        (n_cols as f64 + pad_r) * cell_unit,
+        (n_rows as f64 + pad_t) * cell_unit,
+      ),
       (0.0, 0.0, render_width as f64, render_height as f64),
     );
     buf.insert_str(pos, &marker);
@@ -11767,7 +12105,10 @@ fn array_plot_ast_inset(
     svg_height,
     ((pad_l, total_cols), (pad_t, total_rows)),
     &frame_ticks,
-    &tick_style,
+    &TickStyle {
+      size: tick_style.size.or(frame_tick_style.size),
+      color: tick_style.color.or(frame_tick_style.color),
+    },
   );
   let buf = frame_labeled_svg(&buf, svg_width, svg_height, &frame_labels);
   let buf = if let Some(label_svg) = parse_field_plot_label_graphic(args, 1) {
@@ -12036,7 +12377,7 @@ fn array_plot_ast_inset(
   for opt in &args[1..] {
     if let Expr::Rule { pattern, .. } = opt
       && let Expr::Identifier(name) = pattern.as_ref()
-      && (matches!(name.as_str(), "PlotLabel" | "FrameStyle")
+      && (matches!(name.as_str(), "PlotLabel" | "FrameStyle" | "ImageMargins")
         || (name == "PlotRangePadding" && !ticks_present))
     {
       structure_args.push(opt.clone());
@@ -12074,7 +12415,35 @@ fn array_plot_ast_inset(
     },
     _ => buf,
   };
+  // `ImageMargins -> m`: blank room around the whole picture, outside its
+  // `ImageSize` box, as for any `Graphics`.
+  let buf = match image_margins_option(args, 1) {
+    Some(margins) => {
+      crate::functions::graphics::with_image_margins(buf, margins)
+    }
+    None => buf,
+  };
   Ok(crate::graphics_result_with_structure(buf, structure))
+}
+
+/// The `[left, right, bottom, top]` of the first `ImageMargins` option
+/// among `args[start..]`.
+fn image_margins_option(args: &[Expr], start: usize) -> Option<[f64; 4]> {
+  args.iter().skip(start).find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageMargins") => {
+      let value = evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| (**replacement).clone());
+      crate::functions::plot::parse_image_padding(&value)
+    }
+    _ => None,
+  })
 }
 
 /// The height bound of a named `ImageSize -> Tiny`/`Small`/`Medium`/`Large`
@@ -12269,6 +12638,9 @@ fn parse_tick_style(value: &Expr, base: TickStyle) -> TickStyle {
   let mut style = base;
   let items: Vec<&Expr> = match value {
     Expr::List(items) => items.iter().collect(),
+    Expr::FunctionCall { name, args } if name == "Directive" => {
+      args.iter().collect()
+    }
     other => vec![other],
   };
   for item in items {
@@ -12285,8 +12657,9 @@ fn parse_tick_style(value: &Expr, base: TickStyle) -> TickStyle {
   style
 }
 
-/// The explicit ticks of one frame edge: a list of `{pos, label, …}`.
-/// `None` / `Automatic` / a bare list of positions draw no custom labels.
+/// The explicit ticks of one frame edge: a list of `{pos, label, …}`
+/// ticks and/or bare positions, each of which is labeled by its own value.
+/// `None` / `Automatic` draw no custom labels.
 fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
   let Expr::List(ticks) = edge else {
     return Vec::new();
@@ -12295,7 +12668,13 @@ fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
     .iter()
     .filter_map(|tick| {
       let Expr::List(parts) = tick else {
-        return None;
+        let pos = try_eval_to_f64(tick)?;
+        return Some(FrameTickLabel {
+          pos,
+          text: crate::syntax::expr_to_output(tick),
+          label: tick.clone(),
+          style: TickStyle::default(),
+        });
       };
       if parts.len() < 2 {
         return None;
@@ -12338,16 +12717,30 @@ fn parse_frame_tick_labels(value: &Expr) -> FrameTickLabels {
   if items.len() != 2 {
     return out;
   }
-  // A single tick (`{pos, label, …}`) or a list of positions starts with a
-  // number; an edge pair holds two edge specs, neither of which does.
-  let is_tick_like = |e: &Expr| match e {
-    Expr::List(p) => p.first().is_some_and(|f| try_eval_to_f64(f).is_some()),
-    _ => try_eval_to_f64(e).is_some(),
+  // An edge spec is a symbolic setting (`None`, `Automatic`, …) or a list
+  // of ticks: positions (`{1, 2, 3}`) and/or tick lists (`{{1, "a"}, …}`).
+  // A single tick (`{pos, label, …}`) is not, since its label is neither.
+  let is_edge_spec = |e: &Expr| match e {
+    Expr::Identifier(name) => {
+      matches!(
+        name.as_str(),
+        "None" | "Automatic" | "All" | "True" | "False"
+      )
+    }
+    Expr::List(q) => {
+      !q.is_empty()
+        && q
+          .iter()
+          .all(|t| matches!(t, Expr::List(_)) || try_eval_to_f64(t).is_some())
+    }
+    _ => false,
   };
   // `{first, second}` edge pair, or `None` when the slot is one tick list.
+  // A list of two positions (`{1, 2}`) or two ticks (`{{1, "a"}, {2, "b"}}`)
+  // has elements that are not edge specs.
   let pair = |e: &Expr| match e {
     Expr::List(p)
-      if p.len() == 2 && !is_tick_like(&p[0]) && !is_tick_like(&p[1]) =>
+      if p.len() == 2 && is_edge_spec(&p[0]) && is_edge_spec(&p[1]) =>
     {
       Some((p[0].clone(), p[1].clone()))
     }
@@ -12507,8 +12900,16 @@ fn frame_ticked_svg(
       .fold(0.0, f64::max)
       + if edge.is_empty() { 0.0 } else { GAP }
   };
-  let (ml, mr) = (side(&ticks.left, true), side(&ticks.right, true));
-  let (mt, mb) = (side(&ticks.top, false), side(&ticks.bottom, false));
+  // Whole-pixel insets: the plot is drawn with `crispEdges`, so a fractional
+  // offset can round its thin frame and mesh lines away entirely.
+  let (ml, mr) = (
+    side(&ticks.left, true).ceil(),
+    side(&ticks.right, true).ceil(),
+  );
+  let (mt, mb) = (
+    side(&ticks.top, false).ceil(),
+    side(&ticks.bottom, false).ceil(),
+  );
   let (w, h) = (width as f64, height as f64);
   let (total_w, total_h) = ((w + ml + mr).ceil(), (h + mt + mb).ceil());
   // Wolfram draws these frame tick labels in `GrayLevel[0.25]`.

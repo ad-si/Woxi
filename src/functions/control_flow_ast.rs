@@ -482,15 +482,13 @@ pub fn quiet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   result
 }
 
-/// Wrap an expression in HoldForm.
-fn hold_form(expr: &Expr) -> Expr {
-  call1("HoldForm", expr.clone())
-}
-
 /// What to do with each sub-expression a trace visits.
 enum TraceSink<'a> {
-  /// TraceScan[f, …] — apply `f` to the HoldForm-wrapped sub-expression.
-  Apply(&'a Expr),
+  /// TraceScan[f, …] — apply `f` to the HoldCompleteForm-wrapped
+  /// sub-expression,
+  /// and the optional `fp` (TraceScan[f, expr, form, fp]) to it and its
+  /// result once it is evaluated.
+  Apply(&'a Expr, Option<&'a Expr>),
   /// TracePrint[…] — print the sub-expression wrapped in HoldCompleteForm,
   /// indented by its depth in the evaluation (the nesting `Trace` produces).
   Print,
@@ -505,8 +503,8 @@ fn do_trace(
   depth: usize,
 ) -> Result<(), InterpreterError> {
   match sink {
-    TraceSink::Apply(f) => {
-      let wrapped = hold_form(expr);
+    TraceSink::Apply(f, _) => {
+      let wrapped = call1("HoldCompleteForm", expr.clone());
       apply_function_to_arg(f, &wrapped)?;
     }
     TraceSink::Print => {
@@ -558,8 +556,24 @@ fn trace_eval(
   depth: usize,
 ) -> Result<Expr, InterpreterError> {
   // Trace the input expression
-  maybe_trace(expr, sink, form, depth)?;
+  let matched = maybe_trace(expr, sink, form, depth)?;
+  let result = trace_eval_steps(expr, sink, form, depth)?;
+  if matched && let TraceSink::Apply(_, Some(fp)) = sink {
+    crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new((*fp).clone()),
+      args: vec![call1("HoldCompleteForm", expr.clone()), result.clone()],
+    })?;
+  }
+  Ok(result)
+}
 
+/// The evaluation steps of `expr` below its own trace.
+fn trace_eval_steps(
+  expr: &Expr,
+  sink: &TraceSink,
+  form: Option<&Expr>,
+  depth: usize,
+) -> Result<Expr, InterpreterError> {
   match decompose_expr(expr) {
     ExprForm::Atom(_) => {
       // Atoms evaluate to themselves (or to their value)
@@ -624,18 +638,20 @@ fn trace_eval(
 
 /// TraceScan[f, expr] — apply f to each sub-expression during evaluation.
 /// TraceScan[f, expr, form] — apply f only to sub-expressions matching form.
+/// TraceScan[f, expr, form, fp] — also apply fp to each matched
+/// sub-expression and its result, once that is evaluated.
 /// Returns the evaluated result of expr.
 pub fn trace_scan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Evaluate the function argument (first arg)
   let f = evaluate_expr_to_expr(&args[0])?;
   let expr = &args[1];
-  let form = if args.len() == 3 {
-    Some(&args[2])
-  } else {
-    None
+  let form = args.get(2);
+  let fp = match args.get(3) {
+    Some(fp) => Some(evaluate_expr_to_expr(fp)?),
+    None => None,
   };
 
-  trace_eval(expr, &TraceSink::Apply(&f), form, 1)
+  trace_eval(expr, &TraceSink::Apply(&f, fp.as_ref()), form, 1)
 }
 
 /// TracePrint[expr] — print every sub-expression used while evaluating expr,
