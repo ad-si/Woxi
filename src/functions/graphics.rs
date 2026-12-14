@@ -7247,8 +7247,11 @@ fn break_digit_run(
   width: f64,
   measure: &impl Fn(&str) -> f64,
 ) -> Vec<String> {
-  let is_digit_run =
-    word.chars().count() > 1 && word.chars().all(|c| c.is_ascii_digit());
+  // A decimal number (`0.500`) breaks the same way as a run of digits.
+  let is_digit_run = word.chars().count() > 1
+    && word.chars().all(|c| c.is_ascii_digit() || c == '.')
+    && word.chars().filter(|c| *c == '.').count() <= 1
+    && word.chars().any(|c| c.is_ascii_digit());
   if !is_digit_run || measure(word) <= width {
     return vec![word.to_string()];
   }
@@ -45403,6 +45406,16 @@ fn grid_svg_styled_internal_reporting(
           let max_chars = (w * 2.0).round().max(1.0) as usize;
           *cell = Expr::String(wrap_text_to_width(text, max_chars));
         } else if let Some(w) = span_w
+          && let Some(wrapped) = wrap_styled_text_cell(
+            cell,
+            w,
+            item_em * font_size,
+            font_size,
+            text_face_grid || text_face_cells.contains(&(i, j)),
+          )
+        {
+          *cell = wrapped;
+        } else if let Some(w) = span_w
           && let Some(wrapped) = wrap_row_cell_to_width(
             &row_cell_in_grid_style(cell, default_style),
             w * item_em * font_size,
@@ -54905,6 +54918,71 @@ fn column_item_layers(item: &Expr) -> (&Expr, Vec<(&str, &[Expr])>) {
   }
 }
 
+/// A fixed-width `Grid` cell of one line of plain text that is not a bare
+/// string, broken onto further lines the way the front end breaks it: a
+/// string or a number (possibly under `NumberForm`) under `Style` and
+/// `Text` wrappers (as `ItemStyle -> 14` puts every cell), or a bare
+/// number. The column is `ems` `ItemSize` units of `unit` points each; the
+/// text is measured at the size its wrappers set (`font_size`, the grid's,
+/// when none does), in the proportional text face when `text_face` is set
+/// and at half an em per character otherwise. `None` when the cell is no
+/// such text or already fits.
+fn wrap_styled_text_cell(
+  cell: &Expr,
+  ems: f64,
+  unit: f64,
+  font_size: f64,
+  text_face: bool,
+) -> Option<Expr> {
+  let (inner, layers) = column_item_layers(cell);
+  let text = match inner {
+    Expr::String(_) if layers.is_empty() => return None,
+    Expr::String(s) => s.clone(),
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => {
+      expr_to_svg_markup(inner)
+    }
+    Expr::FunctionCall { name, args }
+      if name == "NumberForm"
+        && matches!(
+          args.first(),
+          Some(Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+        ) =>
+    {
+      expr_to_svg_markup(inner)
+    }
+    _ => return None,
+  };
+  if text.is_empty()
+    || text.contains(['<', '&', '\n'])
+    || text.contains(crate::functions::string_ast::BOX_START)
+  {
+    return None;
+  }
+  let size = column_item_font_size_from(&layers, font_size);
+  let wrapped = if text_face {
+    let measure = |s: &str| {
+      let markup = svg_escape(s);
+      crate::functions::plot_padding::text_width(&markup, size).max(
+        crate::functions::plot_padding::exported_text_extent(&markup, size).1,
+      )
+    };
+    // The pieces of a broken number are fitted in the front end's own
+    // metrics (`0.500` in three ems of 14-point text keeps `0.50-`).
+    let number_measure = |s: &str| {
+      crate::functions::plot_padding::text_width(&svg_escape(s), size)
+    };
+    wrap_text_to_measures(&text, ems * unit, &measure, &number_measure, true)
+  } else {
+    // An average character is about half an em of its own size wide.
+    let max_chars = (ems * 2.0 * font_size / size).round().max(1.0) as usize;
+    wrap_text_to_width(&text, max_chars)
+  };
+  if !wrapped.contains('\n') {
+    return None;
+  }
+  Some(rewrap_column_item(Expr::String(wrapped), &layers))
+}
+
 /// `content` put back under the wrappers [`column_item_layers`] took off.
 fn rewrap_column_item(content: Expr, layers: &[(&str, &[Expr])]) -> Expr {
   layers
@@ -54923,7 +55001,13 @@ fn rewrap_column_item(content: Expr, layers: &[(&str, &[Expr])]) -> Expr {
 /// The point size the wrappers of a `Column` item set its text in (14, the
 /// size of output text, when none sets one); an inner size wins.
 fn column_item_font_size(layers: &[(&str, &[Expr])]) -> f64 {
-  let mut size = 14.0;
+  column_item_font_size_from(layers, 14.0)
+}
+
+/// [`column_item_font_size`] for an item whose text is `base` points when
+/// no wrapper sets a size.
+fn column_item_font_size_from(layers: &[(&str, &[Expr])], base: f64) -> f64 {
+  let mut size = base;
   for (_, directives) in layers {
     for d in style_directives_in_application_order(directives) {
       let next = match d {
