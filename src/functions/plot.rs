@@ -1324,14 +1324,7 @@ fn break_at_exclusions(
 /// Whether `RegionFunction -> region` accepts the curve point `(x, y)`:
 /// `region[x, y]` evaluates to `True`.
 fn region_function_allows(region: &Expr, x: f64, y: f64) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y])
 }
 
 /// Keep only the stretches of a sampled curve that `RegionFunction ->
@@ -1631,7 +1624,32 @@ fn has_automatic_exclusions(body: &Expr, var: &str) -> bool {
   if conditional(body) || !calls_user_function(body) {
     return false;
   }
-  jumps(&eval_body_var_symbolic(body, var))
+  let symbolic = eval_body_var_symbolic(body, var);
+  // A user function whose symbolic value still names an unbound symbol
+  // besides the variable (`f[x_] := Block[{c = 2}, If[x > c, g[x, c], 0]]`
+  // leaves `c` in the held branch once the `Block` is gone) cannot be
+  // analyzed, and Wolfram draws its curve joined across the jumps.
+  !has_free_symbol(&symbolic, var) && jumps(&symbolic)
+}
+
+/// Whether `expr` holds a symbol other than `var` that is neither a
+/// `System`` symbol nor has a value or definitions: a parameter the
+/// expression still depends on.
+fn has_free_symbol(expr: &Expr, var: &str) -> bool {
+  match expr {
+    Expr::Identifier(name) => {
+      name != var
+        && !crate::evaluator::functions::is_builtin_symbol(name)
+        && !crate::ENV.with(|e| e.borrow().contains_key(name))
+        && !crate::FUNC_DEFS.with(|m| m.borrow().contains_key(name))
+    }
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| has_free_symbol(a, var))
+    }
+    other => crate::syntax::expr_children(other)
+      .into_iter()
+      .any(|c| has_free_symbol(c, var)),
+  }
 }
 
 /// The x positions where the sampled curve `points` of `body` jumps: each
@@ -8515,18 +8533,12 @@ fn generate_svg_with_options(
                         })?;
                       continue;
                     }
-                    // Each run reaches one step into the next, which is
-                    // then drawn over it: runs that merely met end to end
-                    // left a notch between their butt-capped strokes
-                    // wherever a thick curve bends.
-                    let mut runs =
-                      color_function_runs(segment, cf, cf_scaling, cf_ranges);
-                    for i in 1..runs.len() {
-                      if let Some(&next) = runs[i].1.get(1) {
-                        runs[i - 1].1.push(next);
-                      }
-                    }
-                    for (run_color, run) in runs {
+                    let (run_colors, mut runs): (Vec<_>, Vec<_>) =
+                      color_function_runs(segment, cf, cf_scaling, cf_ranges)
+                        .into_iter()
+                        .unzip();
+                    overlap_color_runs(&mut runs, |_| true);
+                    for (run_color, run) in run_colors.into_iter().zip(runs) {
                       chart
                         .draw_series(LineSeries::new(
                           run,
@@ -8543,6 +8555,32 @@ fn generate_svg_with_options(
                     .mix(line_opacity)
                     .stroke_width(stroke_w);
                   for segment in segments {
+                    // A curve that collapses to a single pixel (a
+                    // constant `ParametricPlot[{0, 0}, …]`) is a
+                    // zero-length butt-capped stroke, which draws
+                    // nothing. Wolfram's square-capped `Line` still
+                    // shows it as a dot as wide as its stroke.
+                    let first_px = segment.first().map(|p| chart.backend_coord(p));
+                    if stroke_w > 0
+                      && first_px.is_some_and(|f| {
+                        segment.iter().all(|p| chart.backend_coord(p) == f)
+                      })
+                    {
+                      let lo = -(stroke_w as i32) / 2;
+                      let hi = lo + stroke_w as i32;
+                      chart
+                        .draw_series(std::iter::once(
+                          EmptyElement::at(segment[0])
+                            + Rectangle::new(
+                              [(lo, lo), (hi, hi)],
+                              color.mix(line_opacity).filled(),
+                            ),
+                        ))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!("Plot: {e}"))
+                        })?;
+                      continue;
+                    }
                     chart
                       .draw_series(LineSeries::new(segment.iter().copied(), line_style))
                       .map_err(|e| {
@@ -10378,6 +10416,24 @@ fn color_function_runs(
     }
   }
   runs
+}
+
+/// Let each run of a curve drawn as constant-color runs reach one step into
+/// the run after it, which is then drawn over it: runs that merely met end
+/// to end left a notch between their butt-capped strokes wherever a thick
+/// curve bends. `joined(i)` tells whether run `i` continues run `i - 1`
+/// (the same stretch of curve, not one resumed after a gap).
+pub(crate) fn overlap_color_runs(
+  runs: &mut [Vec<(f64, f64)>],
+  joined: impl Fn(usize) -> bool,
+) {
+  for i in 1..runs.len() {
+    if joined(i)
+      && let Some(&next) = runs[i].get(1)
+    {
+      runs[i - 1].push(next);
+    }
+  }
 }
 
 /// A `ColorFunction`-colored curve or fill area of a function plot. It is
@@ -18061,13 +18117,86 @@ where
     };
     // `PlotStyle -> Opacity[a]` fades the dots like it fades a curve.
     let alpha = series_opacity(&opts.plot_style, series_idx);
+    // Wolfram clips a plot's points to the plot region, so a dot sitting
+    // on (or just inside) an edge of the shown range is cut off there and
+    // only the part inside is drawn.
+    let (inner, on_edge): (Vec<(f64, f64)>, Vec<(f64, f64)>) =
+      finite_pts.iter().copied().partition(|&p| {
+        dot_inside_area(chart.plotting_area(), p, f64::from(marker_size))
+      });
     chart
-      .draw_series(finite_pts.iter().map(|&(x, y)| {
+      .draw_series(inner.iter().map(|&(x, y)| {
         Circle::new((x, y), marker_size, dot_color((x, y)).mix(alpha).filled())
       }))
       .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+    let area = chart.plotting_area();
+    let (px, py) = area.get_pixel_range();
+    let pixels = area.strip_coord_spec();
+    for p in on_edge {
+      let piece = clipped_dot_polygon(
+        area.map_coordinate(&p),
+        f64::from(marker_size),
+        (px.start, px.end),
+        (py.start, py.end),
+      );
+      if piece.len() < 3 {
+        continue;
+      }
+      pixels
+        .draw(&Polygon::new(piece, dot_color(p).mix(alpha).filled()))
+        .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+    }
   }
   Ok(())
+}
+
+/// Whether a dot of `radius` pixels centered on the data point `p` lies
+/// wholly inside the drawing `area`, so no part of it needs clipping.
+fn dot_inside_area<DB, CT>(
+  area: &plotters::prelude::DrawingArea<DB, CT>,
+  p: (f64, f64),
+  radius: f64,
+) -> bool
+where
+  DB: plotters::prelude::DrawingBackend,
+  CT: plotters::prelude::CoordTranslate<From = (f64, f64)>,
+{
+  let (cx, cy) = area.map_coordinate(&p);
+  let (xr, yr) = area.get_pixel_range();
+  let (cx, cy) = (f64::from(cx), f64::from(cy));
+  cx - radius >= f64::from(xr.start)
+    && cx + radius <= f64::from(xr.end)
+    && cy - radius >= f64::from(yr.start)
+    && cy + radius <= f64::from(yr.end)
+}
+
+/// The part of a round dot of `radius` pixels centered on the backend
+/// pixel `center` that lies inside the pixel rectangle `xs × ys`, as a
+/// polygon in pixels relative to the rectangle's top-left corner.
+fn clipped_dot_polygon(
+  center: (i32, i32),
+  radius: f64,
+  xs: (i32, i32),
+  ys: (i32, i32),
+) -> Vec<(i32, i32)> {
+  const SEGMENTS: usize = 48;
+  let (cx, cy) = (f64::from(center.0), f64::from(center.1));
+  let circle: Vec<(f64, f64)> = (0..SEGMENTS)
+    .map(|k| {
+      let t = std::f64::consts::TAU * k as f64 / SEGMENTS as f64;
+      (cx + radius * t.cos(), cy + radius * t.sin())
+    })
+    .collect();
+  let (x0, x1) = (f64::from(xs.0.min(xs.1)), f64::from(xs.0.max(xs.1)));
+  let (y0, y1) = (f64::from(ys.0.min(ys.1)), f64::from(ys.0.max(ys.1)));
+  crate::functions::graphics::clip_convex_polygon_to_rect(
+    &circle,
+    (x0, x1),
+    (y0, y1),
+  )
+  .into_iter()
+  .map(|(x, y)| ((x - x0).round() as i32, (y - y0).round() as i32))
+  .collect()
 }
 
 /// Carry the parsed `PlotMarkers` into a plot's [`PlotSource`], so a
@@ -19009,6 +19138,9 @@ pub(crate) struct FrameLabels {
   /// `<svg>`) — drawn in place of the edge's inline text by the renderers
   /// that can embed one.
   pub pictures: [Option<String>; 4],
+  /// The bottom, left, top and right labels given as an empty string —
+  /// blank labels, which a plot still makes room for, unlike `None`.
+  pub blank: [bool; 4],
 }
 
 impl FrameLabels {
@@ -19019,6 +19151,20 @@ impl FrameLabels {
       return picture.clone();
     }
     [&self.bottom, &self.left, &self.top, &self.right][edge].clone()
+  }
+
+  /// The text a plot draws on `edge`: its label, or a space for a blank
+  /// (`""`) label, so the plot keeps the room of a label line beside that
+  /// edge (`FrameLabel -> {"", "y"}` leaves the same frame as
+  /// `{"x", "y"}`, and stacked plots with and without a bottom label line
+  /// up). `None` leaves the edge without a label.
+  pub(crate) fn plot_text(&self, edge: usize) -> String {
+    let text = [&self.bottom, &self.left, &self.top, &self.right][edge];
+    if text.is_empty() && self.blank[edge] {
+      " ".to_string()
+    } else {
+      text.clone()
+    }
   }
 }
 
@@ -19759,7 +19905,11 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   let fl = parse_frame_label(value);
   // A stacked-fraction label is kept as its picture markup, which the
   // label drawing and padding recognize (`axes_label_picture_size`).
-  let [bottom, left, top, right] = std::array::from_fn(|edge| fl.markup(edge));
+  let [bottom, left, top, right] = std::array::from_fn(|edge| {
+    fl.pictures[edge]
+      .clone()
+      .unwrap_or_else(|| fl.plot_text(edge))
+  });
   if !bottom.is_empty() {
     opts.frame_label_bottom = Some(bottom);
   }
@@ -19795,6 +19945,11 @@ pub(crate) fn parse_frame_label(value: &Expr) -> FrameLabels {
   out
 }
 
+/// Whether a `FrameLabel` entry is the empty string.
+fn is_blank_label(e: &Expr) -> bool {
+  matches!(e, Expr::String(s) if s.is_empty())
+}
+
 fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   let mut out = FrameLabels::default();
@@ -19806,20 +19961,24 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
       if let Some(e) = lr.first() {
         out.left = frame_label_entry(e);
         out.pictures[1] = frame_label_picture(e);
+        out.blank[1] = is_blank_label(e);
       }
       if let Some(e) = lr.get(1) {
         out.right = frame_label_entry(e);
         out.pictures[3] = frame_label_picture(e);
+        out.blank[3] = is_blank_label(e);
       }
       if let Some(e) = bt.first() {
         out.bottom = frame_label_entry(e);
         out.bottom_graphic = frame_label_graphic(e);
         out.pictures[0] = frame_label_picture(e);
+        out.blank[0] = is_blank_label(e);
       }
       if let Some(e) = bt.get(1) {
         out.top = frame_label_entry(e);
         out.top_graphic = frame_label_graphic(e);
         out.pictures[2] = frame_label_picture(e);
+        out.blank[2] = is_blank_label(e);
       }
       return out;
     }
@@ -19828,26 +19987,31 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
       out.bottom = frame_label_entry(e);
       out.bottom_graphic = frame_label_graphic(e);
       out.pictures[0] = frame_label_picture(e);
+      out.blank[0] = is_blank_label(e);
     }
     if let Some(e) = items.get(1) {
       out.left = frame_label_entry(e);
       out.pictures[1] = frame_label_picture(e);
+      out.blank[1] = is_blank_label(e);
     }
     // Flat 4-element form `{bottom, left, top, right}`.
     if let Some(e) = items.get(2) {
       out.top = frame_label_entry(e);
       out.top_graphic = frame_label_graphic(e);
       out.pictures[2] = frame_label_picture(e);
+      out.blank[2] = is_blank_label(e);
     }
     if let Some(e) = items.get(3) {
       out.right = frame_label_entry(e);
       out.pictures[3] = frame_label_picture(e);
+      out.blank[3] = is_blank_label(e);
     }
   } else {
     // A bare label labels the bottom edge.
     out.bottom = frame_label_entry(&val);
     out.bottom_graphic = frame_label_graphic(&val);
     out.pictures[0] = frame_label_picture(&val);
+    out.blank[0] = is_blank_label(&val);
   }
   out
 }
@@ -20805,7 +20969,7 @@ pub(crate) fn apply_common_plot_option(
       Expr::Identifier(s) if s == "None" || s == "False" => {
         plot_opts.ticks = false;
       }
-      Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+      Expr::Identifier(s) if s == "Automatic" || s == "All" || s == "True" => {
         plot_opts.ticks = true;
       }
       // `None` and `False` on both sides is `Ticks -> None`.
@@ -20969,7 +21133,7 @@ pub(crate) fn eval_body_var_symbolic(body: &Expr, var: &str) -> Expr {
 /// list shape once evaluated; Wolfram plots one curve per element of the
 /// result. Returns `None` when the body is already a list or does not
 /// generate one, leaving plain `Plot[f[x], …]` untouched.
-fn expand_generated_bodies(
+pub(crate) fn expand_generated_bodies(
   body: &Expr,
   var: &str,
   probe_x: f64,
@@ -21057,7 +21221,11 @@ pub(crate) fn symbolic_body_agrees_at(
 /// list once the variable is a number. Wolfram then draws one curve per
 /// element, so probe the body at `x` and split it into `Part[body, i]`
 /// curves. Returns `None` for a body that samples to a plain number.
-fn expand_list_valued_body(body: &Expr, var: &str, x: f64) -> Option<Expr> {
+pub(crate) fn expand_list_valued_body(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<Expr> {
   if !expr_mentions_var(body, var) {
     return None;
   }

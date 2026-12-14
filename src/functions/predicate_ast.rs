@@ -2635,6 +2635,11 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(Expr::Integer(*d));
   }
+  if let Some(children) =
+    crate::functions::expr_form::infinity_children(stripped)
+  {
+    return Ok(Expr::Integer(children.len() as i128));
+  }
   // Rational[n, d] and Complex[re, im] are atoms: Length is 0 however the
   // number is spelled (`2 + 3 I` as well as `Complex[2, 3]`).
   if is_complex_number(stripped) {

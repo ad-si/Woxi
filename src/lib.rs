@@ -3076,21 +3076,75 @@ thread_local! {
 /// Starting with `{` and ending with `}` is not enough: `{1, 2} {3, 4}` also
 /// does, and it is an implicit multiplication (`{3, 8}`), not a list literal.
 /// Callers use this to keep the list fast path from echoing such input back.
-fn is_single_brace_group(s: &str) -> bool {
+/// Whether `s` is a list literal in the exact form it prints in: braces,
+/// `, ` separators and atoms that evaluate to themselves (canonical
+/// integers and symbols without a value). See the list fast path in
+/// `interpret`.
+fn is_canonical_list_literal(s: &str) -> bool {
+  let self_evaluating_symbol = |name: &str| {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+      && chars.all(|c| c.is_ascii_alphanumeric())
+      && evaluator::named_color_expr(name).is_none()
+      && !ENV.with(|e| e.borrow().contains_key(name))
+      && !matches!(
+        name,
+        "Now"
+          | "Today"
+          | "Tomorrow"
+          | "Yesterday"
+          | "Thick"
+          | "Thin"
+          | "Dashed"
+          | "Dotted"
+          | "DotDashed"
+          | "Nothing"
+      )
+  };
+  let canonical_integer = |digits: &str| {
+    !digits.is_empty()
+      && digits.bytes().all(|b| b.is_ascii_digit())
+      && (digits == "0" || !digits.starts_with('0'))
+  };
+  let bytes = s.as_bytes();
   let mut depth = 0usize;
-  for (i, c) in s.char_indices() {
-    match c {
-      '{' => depth += 1,
-      '}' => {
+  let mut i = 0;
+  // After `{` an element or `}` may follow; after an element `, ` or `}`.
+  let mut expect_element = true;
+  while i < bytes.len() {
+    match bytes[i] {
+      b'{' if expect_element => {
+        depth += 1;
+        i += 1;
+      }
+      b'}' if depth > 0 && (!expect_element || bytes[i - 1] == b'{') => {
         depth -= 1;
-        if depth == 0 && i + c.len_utf8() != s.len() {
-          return false;
+        expect_element = false;
+        i += 1;
+        if depth == 0 {
+          return i == bytes.len();
         }
       }
-      _ => {}
+      b',' if !expect_element && bytes.get(i + 1) == Some(&b' ') => {
+        expect_element = true;
+        i += 2;
+      }
+      _ if expect_element && depth > 0 => {
+        let len = bytes[i..]
+          .iter()
+          .take_while(|b| b.is_ascii_alphanumeric())
+          .count();
+        let atom = &s[i..i + len];
+        if !(canonical_integer(atom) || self_evaluating_symbol(atom)) {
+          return false;
+        }
+        expect_element = false;
+        i += len;
+      }
+      _ => return false,
     }
   }
-  depth == 0
+  false
 }
 
 /// Render a bare machine-real literal for the `interpret` fast path, applying
@@ -3235,82 +3289,22 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
     }
   }
 
-  // Fast path for simple list literals like {a, b, c}
-  // This handles many cases where we're just passing data around
+  // Fast path for list literals already written the way they print:
+  // `{a, b, {1, 2}}`, nothing but canonical integers and plain symbols
+  // that stand for themselves, separated by `, `. Anything else (other
+  // spacing, implicit products, leading zeros, a symbol with a value) goes
+  // through the parser.
+  // In visual mode fall through to the full parser so a list of literals
+  // gets a typeset SVG with digit-grouped numbers (`{10000}` → `{10 000}`);
+  // the CLI keeps the fast return. Falling through is also what lets
+  // `interpret_with_stdout` report a structured result here — it always
+  // runs in visual mode, so this early return never fires for it and
+  // needs no `set_fast_path_result_expr`.
   if trimmed.starts_with('{')
-    && trimmed.ends_with('}')
-    && is_single_brace_group(trimmed)
+    && !is_visual_mode()
+    && is_canonical_list_literal(trimmed)
   {
-    // Check if it's a simple list (no operators that need evaluation)
-    if !trimmed.contains("->")
-      && !trimmed.contains(":>")
-      && !trimmed.contains("/.")
-      && !trimmed.contains("//")
-      && !trimmed.contains("/@")
-      && !trimmed.contains("@@")
-      && !trimmed.contains('!')
-      && !trimmed.contains('+')
-      && !trimmed.contains('-')
-      && !trimmed.contains('*')
-      && !trimmed.contains('/')
-      && !trimmed.contains('[')
-      && !trimmed.contains('"')
-      && !trimmed.contains('#')
-      && !trimmed.contains("Nothing")
-      && !trimmed.contains(" . ")
-      && !trimmed.contains(".{")
-      && !trimmed.contains('^')
-      && !trimmed.contains('.')
-      && !trimmed.contains('=')
-      && !trimmed.contains('~')
-      && !trimmed.contains('<')
-      && !trimmed.contains('>')
-      && !trimmed.contains('&')
-      && !trimmed.contains('|')
-      && !trimmed.contains('?')
-      && !trimmed.contains(';')
-      && !trimmed.contains('@')
-      && !trimmed.contains('\u{2A2F}') // ⨯ Cross product
-      && !trimmed.contains('\u{F4A0}') // \[Cross] PUA form
-      && !trimmed.contains('\u{F3C4}') // pre-13 \[Cross] PUA form
-      && !trimmed.contains("\\[")
-    // any named character operator
-    // Reals may need scientific notation formatting
-    {
-      // Check if any element needs evaluation (named colors, date symbols, etc.)
-      let needs_eval = trimmed[1..trimmed.len() - 1].split(',').any(|item| {
-        let item = item.trim();
-        evaluator::named_color_expr(item).is_some()
-          // A name that stands for something — a `$…` system variable, or a
-          // symbol this session has assigned to — has to be looked up;
-          // echoing the name back would report the symbol instead of its
-          // value.
-          || item.starts_with('$')
-          || ENV.with(|e| e.borrow().contains_key(item))
-          || matches!(
-            item,
-            "Now"
-              | "Today"
-              | "Tomorrow"
-              | "Yesterday"
-              | "Thick"
-              | "Thin"
-              | "Dashed"
-              | "Dotted"
-              | "DotDashed"
-          )
-      });
-      // In visual mode fall through to the full parser so a list of literals
-      // gets a typeset SVG with digit-grouped numbers (`{10000}` → `{10 000}`);
-      // the CLI keeps the fast return. Falling through is also what lets
-      // `interpret_with_stdout` report a structured result here — it always
-      // runs in visual mode, so this early return never fires for it and
-      // needs no `set_fast_path_result_expr`.
-      if !needs_eval && !is_visual_mode() {
-        // Simple list with no function calls or operators - return as-is
-        return Ok(trimmed.to_string());
-      }
-    }
+    return Ok(trimmed.to_string());
   }
 
   // Fast path for simple identifiers (variable lookup)
@@ -6129,10 +6123,13 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
   }
   // A fixed-size `Pane` of text keeps its box as well: the text is set in
   // it by the Pane's `Alignment`, and the box is as tall as the Pane says,
-  // not as tall as the text.
-  if let syntax::Expr::FunctionCall { name, .. } = expr
+  // not as tall as the text. A `Pane[text, w]` that sets a width alone is
+  // `w` wide, its text broken into lines there.
+  if let syntax::Expr::FunctionCall { name, args } = expr
     && name == "Pane"
-    && pane_fixed_size(expr).is_some()
+    && (pane_fixed_size(expr).is_some()
+      || (evaluator::dispatch::io_functions::pane_width_only(args).is_some()
+        && !evaluator::lays_out_a_graphic(&args[0])))
   {
     let svg = evaluator::expr_to_svg(expr);
     if svg.starts_with("<svg") {
@@ -7451,9 +7448,12 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
       // Inside a layout an automatically sized picture takes the layout's
       // reduced `ImageSize`; what it holds is drawn at its own size.
       let sized = functions::container_layout::symbolic_graphics_args(args);
+      // (Evaluated already: its messages are not repeated.)
       if let Ok(rendered) =
         functions::container_layout::with_image_size_multiplier(1.0, || {
-          functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+          quietly(|| {
+            functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+          })
         })
       {
         rendered
@@ -7467,7 +7467,9 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
       let sized = functions::container_layout::symbolic_graphics_args(args);
       if let Ok(rendered) =
         functions::container_layout::with_image_size_multiplier(1.0, || {
-          functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+          quietly(|| {
+            functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+          })
         })
       {
         rendered
@@ -9750,12 +9752,18 @@ fn store_function_definition(
       Some(StoredValue::Association(_))
     )
   });
-  if holds_association
+  // Likewise a head bound to another symbol or call: with `g = f`,
+  // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
+  if (holds_association
+    || evaluator::assignment::lhs_head_is_rebound(&func_name))
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {
-    evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
-    return Ok(None);
+    let result = evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
+    return Ok(match &result {
+      syntax::Expr::Identifier(s) if s == "$Failed" => Some(s.clone()),
+      _ => None,
+    });
   }
 
   // Reject assignments to built-in Protected heads (e.g. `Sin`,

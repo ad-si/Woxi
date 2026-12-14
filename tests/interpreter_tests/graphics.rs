@@ -381,6 +381,70 @@ pub(crate) fn without_italics(svg: &str) -> String {
   out
 }
 
+/// The corners of each filled `<polygon>` in an SVG.
+fn svg_polygons(svg: &str) -> Vec<Vec<(f64, f64)>> {
+  svg
+    .split("<polygon points=\"")
+    .skip(1)
+    .map(|chunk| {
+      chunk
+        .split('"')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The area the filled `<polygon>`s of an SVG cover together, sampled on a
+/// grid of quarter pixels (pieces that overlap, as the halves of a face
+/// do across their internal cut, count once), and their bounding box
+/// `(min_x, min_y, max_x, max_y)`.
+fn svg_polygon_coverage(svg: &str) -> (f64, (f64, f64, f64, f64)) {
+  let polygons = svg_polygons(svg);
+  let mut bbox = (
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+  );
+  for &(x, y) in polygons.iter().flatten() {
+    bbox = (bbox.0.min(x), bbox.1.min(y), bbox.2.max(x), bbox.3.max(y));
+  }
+  let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+    let mut odd = false;
+    for i in 0..poly.len() {
+      let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+      if (a.1 > y) != (b.1 > y)
+        && x < a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)
+      {
+        odd = !odd;
+      }
+    }
+    odd
+  };
+  const STEP: f64 = 0.5;
+  let mut covered = 0usize;
+  // Offsets keep the samples off the rounded corner coordinates.
+  let mut y = bbox.1.floor() + 0.137;
+  while y < bbox.3 {
+    let mut x = bbox.0.floor() + 0.291;
+    while x < bbox.2 {
+      if polygons.iter().any(|p| inside(p, (x, y))) {
+        covered += 1;
+      }
+      x += STEP;
+    }
+    y += STEP;
+  }
+  (covered as f64 * STEP * STEP, bbox)
+}
+
 fn strip_font_style(svg: &str) -> String {
   const OPEN: &str = "\n<defs><style type=\"text/css\">";
   const CLOSE: &str = "</style></defs>";
@@ -911,6 +975,50 @@ mod graphics {
     }
 
     #[test]
+    fn constant_parametric_curve_draws_a_stroke_wide_dot() {
+      // A curve whose samples all land on one pixel was a zero-length
+      // butt-capped polyline, which draws nothing; Wolfram's square-capped
+      // `Line` shows it as a dot as wide as its stroke.
+      for (curve, color) in [
+        ("{0, 0}", "#FF0000"),
+        ("{1, 2}", "#FF0000"),
+        ("{a, a}", "#0000FF"),
+      ] {
+        let style = if color == "#FF0000" { "Red" } else { "Blue" };
+        let svg = export_svg(&format!(
+          "a = 3; ParametricPlot[{curve}, {{t, 0, 1}}, \
+           PlotStyle -> {{Thickness[0.02], {style}}}]"
+        ));
+        assert!(
+          !svg.contains(&format!(
+            "<polyline fill=\"none\" opacity=\"1\" stroke=\"{color}\""
+          )),
+          "{curve}: no invisible zero-length curve"
+        );
+        let dot = svg
+          .split("<rect ")
+          .find(|r| r.contains(&format!("fill=\"{color}\"")))
+          .unwrap_or_else(|| panic!("{curve}: expected a dot in {svg}"));
+        let num = |name: &str| -> f64 {
+          let start = dot.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+          dot[start..].split('"').next().unwrap().parse().unwrap()
+        };
+        assert_eq!(num("width"), num("height"));
+        assert!(num("width") > 0.0);
+      }
+      // A curve that moves keeps its ordinary stroke.
+      let svg = export_svg(
+        "ParametricPlot[{t, t}, {t, 0, 1}, \
+         PlotStyle -> {Thickness[0.02], Red}]",
+      );
+      assert!(
+        svg
+          .contains("<polyline fill=\"none\" opacity=\"1\" stroke=\"#FF0000\"")
+      );
+      assert!(!svg.split("<rect ").any(|r| r.contains("fill=\"#FF0000\"")));
+    }
+
+    #[test]
     fn plots_of_many_piecewise_complex_curves_compile_each_once() {
       // Every sample used to look the compiled curve up in a cache by
       // comparing (and copying) the whole curve expression, which cost far
@@ -988,6 +1096,36 @@ mod graphics {
          PlotRangePadding -> None]"
       )));
       assert!(tight > 0.99, "got {tight}");
+    }
+
+    /// `AspectRatio -> Full` stretches a parametric plot over the whole
+    /// `ImageSize -> {w, h}` instead of keeping the data's proportions,
+    /// which for a tall data range made the image many times too high.
+    #[test]
+    fn parametric_plot_full_aspect_fills_image_size() {
+      clear_state();
+      for curve in ["{t, 50 Sin[t]}", "{Sin[t]/50, t}"] {
+        let svg = export_svg(&format!(
+          "ParametricPlot[{curve}, {{t, 0, 10}}, AspectRatio -> Full, \
+           ImageSize -> {{500, 320}}]"
+        ));
+        assert!(
+          svg.starts_with("<svg width=\"500\" height=\"320\""),
+          "{curve}: {}",
+          &svg[..80]
+        );
+      }
+      // Without an `ImageSize` height it is sized like `Plot` is, not by
+      // the proportions of the data.
+      let head = |svg: String| svg[..svg.find("viewBox").unwrap()].to_string();
+      assert_eq!(
+        head(export_svg(
+          "ParametricPlot[{t, 50 Sin[t]}, {t, 0, 10}, AspectRatio -> Full]"
+        )),
+        head(export_svg(
+          "Plot[50 Sin[t], {t, 0, 10}, AspectRatio -> Full]"
+        ))
+      );
     }
 
     #[test]
@@ -1162,6 +1300,23 @@ mod graphics {
            Axes -> False]",
       );
       assert_eq!(svg.matches("<polyline").count(), 3);
+    }
+
+    #[test]
+    fn parametric_plot_slot_undefined_on_part_of_the_range() {
+      // A slot that is `None` for part of the parameter range leaves only
+      // that curve undefined there; the other curves still start at `t = 0`.
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g[t_] := If[t >= 1, {t + 1, 1}, None]; \
+           p = ParametricPlot[{{t, 2 t - t^2}, g[t]}, {t, 0, 2}]; \
+           Cases[p, Line[pts_] :> Round[{First[pts], Last[pts]}, 0.01], \
+             Infinity]"
+        )
+        .unwrap(),
+        "{{{0., 0.}, {2., 0.}}, {{2., 1.}, {3., 1.}}}"
+      );
     }
 
     #[test]
@@ -1926,33 +2081,6 @@ mod graphics {
       assert_eq!(listed, single);
     }
 
-    /// Total area of the filled `<polygon>`s in an SVG, and the largest x
-    /// coordinate any of them reaches.
-    fn svg_polygon_area_and_max_x(svg: &str) -> (f64, f64) {
-      let mut total = 0.0;
-      let mut max_x = f64::NEG_INFINITY;
-      for chunk in svg.split("<polygon points=\"").skip(1) {
-        let pts: Vec<(f64, f64)> = chunk
-          .split('"')
-          .next()
-          .unwrap()
-          .split_whitespace()
-          .map(|p| {
-            let (x, y) = p.split_once(',').unwrap();
-            (x.parse().unwrap(), y.parse().unwrap())
-          })
-          .collect();
-        let mut acc = 0.0;
-        for i in 0..pts.len() {
-          let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-          acc += a.0 * b.1 - b.0 * a.1;
-          max_x = max_x.max(a.0);
-        }
-        total += acc.abs() / 2.0;
-      }
-      (total, max_x)
-    }
-
     /// A 3D `Polygon[outer -> hole]` whose hole reaches past the outline
     /// is filled by the even-odd rule, as in `Graphics`: the part of the
     /// hole inside the outline is cut out, and the part sticking out of it
@@ -1963,8 +2091,6 @@ mod graphics {
       let opts = "Boxed -> False, Lighting -> {{\"Ambient\", White}}, \
                   ViewPoint -> {0, 0, 10}, \
                   PlotRange -> {{-2, 2}, {-2, 2}, {-1, 1}}";
-      // Without edges no fan triangle widens across its cut, so the
-      // areas add up exactly.
       let crossing = export_svg(&format!(
         "Graphics3D[{{EdgeForm[], Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, \
          {{-1, 1, 0}}}} -> {{{{0.5, -0.25, 0}}, {{1.5, -0.25, 0}}, \
@@ -1974,8 +2100,9 @@ mod graphics {
         "Graphics3D[{{EdgeForm[], Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, \
          {{-1, 1, 0}}}}]}}, {opts}]"
       ));
-      let (crossing_area, crossing_x) = svg_polygon_area_and_max_x(&crossing);
-      let (solid_area, solid_x) = svg_polygon_area_and_max_x(&solid);
+      let (crossing_area, (.., crossing_x, _)) =
+        svg_polygon_coverage(&crossing);
+      let (solid_area, (.., solid_x, _)) = svg_polygon_coverage(&solid);
       assert!(
         (crossing_area - solid_area).abs() < 0.01 * solid_area,
         "{crossing_area} vs {solid_area}\n{crossing}"
@@ -2312,6 +2439,30 @@ mod graphics {
       insta::assert_snapshot!(export_svg(
         "Graphics[{BSplineCurve[{{0,0},{1,3},{2,1},{3,4},{4,0},{5,2}}]}]"
       ));
+    }
+
+    #[test]
+    fn bspline_curve_long_spline_samples_every_span() {
+      // A spline with many control points has many polynomial spans; each
+      // must be drawn smoothly, not as a couple of straight chords. A cubic
+      // spline on n points has n - 3 spans.
+      let pts: Vec<String> = (0..100)
+        .map(|i| format!("{{{}, {}}}", i, (i * 7) % 10))
+        .collect();
+      let svg = export_svg(&format!(
+        "Graphics[{{BSplineCurve[{{{}}}]}}]",
+        pts.join(", ")
+      ));
+      let poly = svg.split("<polyline points=\"").nth(1).unwrap();
+      let vertices = poly[..poly.find('"').unwrap()].split_whitespace().count();
+      assert!(vertices >= 97 * 16, "only {vertices} vertices");
+      // Short splines keep their sampling.
+      let short = export_svg(
+        "Graphics[{BSplineCurve[{{0, 0}, {1, 2}, {2, 0}, {3, 1}}]}]",
+      );
+      let poly = short.split("<polyline points=\"").nth(1).unwrap();
+      let vertices = poly[..poly.find('"').unwrap()].split_whitespace().count();
+      assert_eq!(vertices, 200);
     }
 
     #[test]
@@ -4795,6 +4946,54 @@ mod graphics {
       );
     }
 
+    /// `Scale` magnifies a relative `Thickness` along with the shape (a
+    /// Demonstration's thick chromosome strokes grow with the scaled cell
+    /// that holds them), but leaves an absolute width as it is.
+    #[test]
+    fn scale_widens_relative_thickness_only() {
+      let width = |code: &str| {
+        let svg = export_svg(code);
+        let line = svg
+          .lines()
+          .find(|l| l.starts_with("<polyline"))
+          .expect("a line")
+          .to_string();
+        let w = line.split("stroke-width=\"").nth(1).expect("a width");
+        w[..w.find('"').unwrap()].parse::<f64>().unwrap()
+      };
+      let opts = "PlotRange -> {{0, 10}, {0, 10}}, ImageSize -> 200, \
+                  PlotRangePadding -> None";
+      let plain = width(&format!(
+        "Graphics[{{Thickness[0.01], Line[{{{{1, 1}}, {{2, 2}}}}]}}, {opts}]"
+      ));
+      let scaled = width(&format!(
+        "Graphics[{{Thickness[0.01], Scale[Line[{{{{1, 1}}, {{2, 2}}}}], 3]}}, \
+         {opts}]"
+      ));
+      let stretched = width(&format!(
+        "Graphics[Scale[{{Thickness[0.01], Line[{{{{1, 1}}, {{2, 2}}}}]}}, \
+         {{4, 1}}], {opts}]"
+      ));
+      let transformed = width(&format!(
+        "Graphics[GeometricTransformation[{{Thickness[0.01], \
+         Line[{{{{1, 1}}, {{2, 2}}}}]}}, {{{{2, 0}}, {{0, 2}}}}], {opts}]"
+      ));
+      let absolute = width(&format!(
+        "Graphics[{{AbsoluteThickness[2], \
+         Scale[Line[{{{{1, 1}}, {{2, 2}}}}], 3]}}, {opts}]"
+      ));
+      assert!((scaled - 3.0 * plain).abs() < 0.05, "{plain} {scaled}");
+      assert!(
+        (stretched - 2.0 * plain).abs() < 0.05,
+        "{plain} {stretched}"
+      );
+      assert!(
+        (transformed - 2.0 * plain).abs() < 0.05,
+        "{plain} {transformed}"
+      );
+      assert!((absolute - 2.0).abs() < 0.05, "{absolute}");
+    }
+
     /// A `Thickness` inside an inset picture is a fraction of that
     /// picture's width, not of the enclosing picture's: a 2-unit-wide
     /// inset in a 10-unit, 200-pixel-wide picture is 40 pixels wide, so
@@ -5427,6 +5626,23 @@ mod graphics {
       assert!(svg.contains("baseline-shift=\"sub\""), "{svg}");
     }
 
+    /// Regression: a `TraditionalForm` list of numbers in a graphics label
+    /// dropped the space the front end sets after each comma (`{4,1}`
+    /// instead of `{4, 1}`).
+    #[test]
+    fn graphics_text_traditional_form_number_list_spaces_commas() {
+      for (code, text) in [
+        ("{4, 1}", ">{4, 1}</text>"),
+        ("{1, {2, 3}}", ">{1, {2, 3}}</text>"),
+        ("{4.5, -1, 0}", ">{4.5, -1, 0}</text>"),
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[Text[TraditionalForm[{code}], {{0, 0}}]]"
+        ));
+        assert!(svg.contains(text), "{svg}");
+      }
+    }
+
     /// Regression: a graphics label holding a square root printed the
     /// source `Sqrt[x]` (or `2 Sqrt[5]`, `Sqrt["20"]`) as literal text,
     /// where a notebook typesets the radical sign over its radicand.
@@ -5921,10 +6137,9 @@ mod graphics {
         assert!(svg.contains("stroke=\"rgb(255,0,0)\""));
       }
 
-      /// A `VertexColors` list whose length doesn't match the point count
-      /// can't be mapped one-to-one, so it's ignored and the line falls
-      /// back to its ordinary single-color stroke rather than panicking or
-      /// silently drawing a truncated gradient.
+      /// A `VertexColors` list with fewer colors than points can't color
+      /// every point, so it's ignored and the line falls back to its
+      /// ordinary single-color stroke rather than panicking.
       #[test]
       fn mismatched_color_count_falls_back_to_solid_stroke() {
         let svg = export_svg(
@@ -5934,6 +6149,45 @@ mod graphics {
         assert!(!svg.contains("<linearGradient"));
         assert!(svg.contains("<polyline"));
         assert!(svg.contains("stroke=\"rgb(255,0,0)\""));
+      }
+
+      /// Surplus trailing `VertexColors` are ignored: each point still
+      /// takes the color at its own position, so a list one longer than
+      /// the points (e.g. built with `Table[…, {i, 0, n}]`) colors the line.
+      #[test]
+      fn surplus_colors_are_ignored() {
+        let svg = export_svg(
+          "Graphics[{Line[{{0, 0}, {1, 1}, {2, 0}}, \
+           VertexColors -> {Red, Green, Blue, Yellow}]}]",
+        );
+        assert_eq!(svg.matches("<linearGradient").count(), 2);
+        assert!(svg.contains("stop-color=\"rgb(0,0,255)\""));
+        assert!(!svg.contains("rgb(255,255,0)"));
+        assert!(!svg.contains("<polyline"));
+      }
+
+      /// A uniform surplus list draws every edge in that solid color.
+      #[test]
+      fn surplus_uniform_colors_draw_solid_edges() {
+        let svg = export_svg(
+          "Graphics[{Line[{{0, 0}, {1, 1}, {2, 0}}, \
+           VertexColors -> Table[Blue, {4}]]}]",
+        );
+        assert_eq!(svg.matches("stroke=\"rgb(0,0,255)\"").count(), 2);
+        assert!(!svg.contains("rgb(0,0,0)\""));
+      }
+
+      /// Surplus colors on a multi-segment line are ignored after the last
+      /// point of the last segment.
+      #[test]
+      fn multi_segment_line_ignores_surplus_colors() {
+        let svg = export_svg(
+          "Graphics[{Line[{{{0, 0}, {1, 0}}, {{2, 0}, {3, 0}}}, \
+           VertexColors -> {Red, Red, Blue, Blue, Green}]}]",
+        );
+        assert!(svg.contains("stroke=\"rgb(255,0,0)\""));
+        assert!(svg.contains("stroke=\"rgb(0,0,255)\""));
+        assert!(!svg.contains("rgb(0,255,0)"));
       }
 
       /// `VertexColors` accepts any color expression `Line` colors
@@ -6409,6 +6663,51 @@ mod graphics {
       assert!(
         frame.contains("<tspan font-style=\"italic\">y</tspan>"),
         "{frame}"
+      );
+    }
+
+    /// A subscript in a plot's `PlotLabel` (`x_p = …`) hangs below the
+    /// title's line, so the title band grows by it: the plot starts lower
+    /// and the script clears a tick label at the top of an explicit
+    /// `PlotRange` instead of running into it.
+    #[test]
+    fn plot_label_subscript_clears_top_tick_label() {
+      let y_of = |svg: &str, needle: &str| -> f64 {
+        let at = svg.find(needle).unwrap_or_else(|| panic!("{svg}"));
+        let tag = &svg[svg[..at].rfind("<text").unwrap()..at];
+        let y = tag.split(" y=\"").nth(1).unwrap();
+        y.split('"').next().unwrap().parse().unwrap()
+      };
+      let plot = |label: &str| {
+        export_svg(&format!(
+          "Plot[x/2, {{x, -1, 1}}, PlotRange -> {{0, 0.4}}, PlotLabel -> {label}]"
+        ))
+      };
+      for label in [
+        "Subscript[x, p]",
+        "Row[{Style[\"\\!\\(\\*SubscriptBox[\\(x\\), \\(p\\)]\\)\", Italic], \" = \", 1}]",
+      ] {
+        let svg = plot(label);
+        assert!(svg.contains("baseline-shift=\"sub\""), "{svg}");
+        let title = y_of(&svg, "<tspan font-style=\"italic\">x</tspan>");
+        let tick = y_of(&svg, ">0.4</text>");
+        // The title is 12 pt and the tick labels 10 pt, drawn at ten
+        // render units per point: the script (70% size, shifted a third
+        // of an em down) reaches about 0.48 em below the title's
+        // baseline; a tick label's cap height is about 0.72 em.
+        let script_bottom = title + 0.48 * 120.0;
+        let tick_top = tick - 0.72 * 100.0;
+        assert!(
+          script_bottom < tick_top,
+          "{script_bottom} {tick_top}\n{svg}"
+        );
+      }
+      // A title without scripts keeps its band.
+      let plain = plot("\"abc\"");
+      let sub = plot("Subscript[x, p]");
+      assert!(
+        y_of(&plain, ">0.4</text>") < y_of(&sub, ">0.4</text>"),
+        "{plain}\n{sub}"
       );
     }
 
@@ -7234,6 +7533,32 @@ mod graphics {
         line.contains("rotate(-45"),
         "a {{1, 1}} direction rotates the label -45 degrees: {line}"
       );
+    }
+
+    /// A label typeset as a picture (its string holds inline box notation
+    /// such as an `OverscriptBox`) is tilted by `Text`'s direction too.
+    /// Regression: the direction was dropped for such labels, so they came
+    /// out horizontal while the plain labels beside them were rotated.
+    #[test]
+    fn typeset_text_with_direction_rotates_the_picture() {
+      let rotation_of = |direction: &str| {
+        let svg = export_svg(&format!(
+          "Graphics[{{Text[Row[{{\"\\!\\(\\*OverscriptBox[\\(S\\), \
+             \\(_\\)]\\) = \", \"3\"}}], {{0, 0}}, {{0, 0}}, {direction}]}}]"
+        ));
+        svg
+          .split("rotate(")
+          .nth(1)
+          .and_then(|r| r.split(')').next())
+          .map_or_else(
+            || panic!("no rotation for {direction}:\n{svg}"),
+            str::to_string,
+          )
+      };
+      assert!(rotation_of("{0, 1}").starts_with("-90"));
+      assert!(rotation_of("{1, 1}").starts_with("-45"));
+      assert!(rotation_of("{1, -1}").starts_with("45"));
+      assert!(rotation_of("{-1, 0}").starts_with("-180"));
     }
 
     /// A rotated label offset to one end of its baseline (`{1, _}` or
@@ -8980,6 +9305,43 @@ mod graphics {
       }
     }
 
+    /// `True` on a side of `Ticks -> {xspec, yspec}` keeps that axis's
+    /// automatic ticks, the same as `Automatic`, in Plot, Graphics and Show.
+    #[test]
+    fn ticks_true_on_one_side_keeps_the_automatic_ticks() {
+      for (spec, x_shown) in [
+        ("{True, False}", true),
+        ("{True, None}", true),
+        ("{False, True}", false),
+        ("{None, True}", false),
+      ] {
+        for code in [
+          format!("Plot[100 x, {{x, 0, 1}}, Ticks -> {spec}]"),
+          format!(
+            "Graphics[Line[{{{{0, 0}}, {{1, 100}}}}], Axes -> True, \
+             AspectRatio -> 1, Ticks -> {spec}]"
+          ),
+          format!(
+            "Show[Plot[100 x, {{x, 0, 1}}, Ticks -> {spec}], \
+             Graphics[Point[{{0.5, 50}}]]]"
+          ),
+        ] {
+          let svg = export_svg(&code);
+          assert_eq!(svg.contains(">0.4</text>"), x_shown, "{code}: {svg}");
+          assert_eq!(svg.contains(">40</text>"), !x_shown, "{code}: {svg}");
+        }
+      }
+      for code in [
+        "Plot[100 x, {x, 0, 1}, Ticks -> True]",
+        "Graphics[Line[{{0, 0}, {1, 100}}], Axes -> True, AspectRatio -> 1, \
+         Ticks -> True]",
+      ] {
+        let svg = export_svg(code);
+        assert!(svg.contains(">0.4</text>"), "{code}: {svg}");
+        assert!(svg.contains(">40</text>"), "{code}: {svg}");
+      }
+    }
+
     /// An empty tick list means "no ticks on that axis", not "automatic".
     #[test]
     fn ticks_empty_lists_hide_the_tick_labels() {
@@ -9212,6 +9574,49 @@ mod graphics {
       );
       assert!(dependent.contains("<svg"));
       assert_ne!(dependent, full);
+    }
+
+    // Regression: under bounds that depend on the first variable, the
+    // shading ended in a staircase of whole grid cells along the region's
+    // slanted edge. It now reaches past the edge and is clipped to the
+    // region's exact outline.
+    #[test]
+    fn contour_plot_dependent_bounds_clip_to_region_outline() {
+      let svg = export_svg(
+        "ContourPlot[x - y, {x, 0, 1}, {y, 0, x}, ImageSize -> 200]",
+      );
+      let clip_start = svg.find("<clipPath id=\"cpregion").expect(&svg);
+      let points_start =
+        clip_start + svg[clip_start..].find("points=\"").unwrap() + 8;
+      let points_end = points_start + svg[points_start..].find('"').unwrap();
+      let points: Vec<(f64, f64)> = svg[points_start..points_end]
+        .split(' ')
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect();
+      // The outline runs along y = 0 and back along the diagonal y = x:
+      // its first and last points are the corner at the origin.
+      assert_eq!(points.first(), points.last());
+      // The lower half runs along y = 0; the upper half comes back down the
+      // diagonal from the top-right corner, straight through its midpoint.
+      let half = points.len() / 2;
+      let (x0, y0) = points[0];
+      assert!(points[..half].iter().all(|p| (p.1 - y0).abs() < 0.05));
+      let (xt, yt) = points[half];
+      let (xm, ym) = points[half + half / 2];
+      assert!(xt > x0 + 100.0 && yt < y0 - 100.0, "{svg}");
+      assert!(
+        ((ym - y0) / (xm - x0) - (yt - y0) / (xt - x0)).abs() < 0.01,
+        "{svg}"
+      );
+      assert!(svg.contains("clip-path=\"url(#cpregion"));
+      // A rectangular domain needs no outline.
+      assert!(
+        !export_svg("ContourPlot[x - y, {x, 0, 1}, {y, 0, 1}]")
+          .contains("cpregion")
+      );
     }
 
     // Contour chains snap their endpoints at a resolution proportional to
@@ -9670,6 +10075,30 @@ mod graphics {
           "expected the point ~1/3 into the image (padded {{-1,2}} span), \
            cx={cx}"
         );
+      }
+
+      // A cell holding an `{r, g, b}` triple of numbers is drawn in color:
+      // each channel is shaded on the array's value scale like a gray
+      // level, so larger values are darker (`255 - data` of 0-255 image
+      // pixels shows the picture itself).
+      #[test]
+      fn array_plot_shades_rgb_triples_per_channel() {
+        let svg = export_svg(
+          "ArrayPlot[{{{0, 0, 0}, {255, 0, 0}}, {{0, 255, 0}, \
+           {255, 255, 255}}}, Frame -> None, PixelConstrained -> True]",
+        );
+        let fills: Vec<&str> = svg
+          .split("fill=\"")
+          .skip(2)
+          .filter_map(|rest| rest.split('"').next())
+          .collect();
+        assert_eq!(fills, ["#FFFFFF", "#00FFFF", "#FF00FF", "#000000"]);
+        // A whole picture of reals scales over its own range likewise.
+        let svg = export_svg(
+          "ArrayPlot[{{{0.5, 0.25, 0.}, {1., 1., 1.}}}, Frame -> None, \
+           PixelConstrained -> True]",
+        );
+        assert!(svg.contains("fill=\"#80BFFF\""), "{svg}");
       }
 
       // An explicit `PlotRange -> {amin, amax}` sets the gray scale of an
@@ -10637,6 +11066,55 @@ mod graphics {
       insta::assert_snapshot!(export_svg(
         "Graphics[{Hue[0, 1, 1, 0.6], Disk[]}]"
       ));
+    }
+
+    // A color with an alpha channel is an opacity directive too: the later
+    // of it and an `Opacity[…]` sets the opacity, instead of the two
+    // compounding (a checkbox-driven `Opacity[0]` followed by
+    // `RGBColor[r, g, b, a]` still draws the shape at `a`).
+    #[test]
+    fn later_color_alpha_or_opacity_wins() {
+      let fill_opacity = |expr: &str| -> Option<String> {
+        let svg = export_svg(expr);
+        let tag = svg
+          .split("<rect ")
+          .find(|t| t.contains("fill=\"rgb("))
+          .expect(expr);
+        tag
+          .split("fill-opacity=\"")
+          .nth(1)
+          .map(|rest| rest[..rest.find('"').unwrap()].to_string())
+      };
+      for (expr, expected) in [
+        (
+          "Graphics[{Opacity[0], RGBColor[1, 0, 0, 0.4], Rectangle[]}]",
+          Some("0.4"),
+        ),
+        (
+          "Graphics[{RGBColor[1, 0, 0, 0.4], Opacity[0.7], Rectangle[]}]",
+          Some("0.7"),
+        ),
+        (
+          "Graphics[{Opacity[0.2], GrayLevel[0.3, 0.8], Rectangle[]}]",
+          Some("0.8"),
+        ),
+        (
+          "Graphics[{Opacity[0.2], Hue[0, 1, 1, 0.6], Rectangle[]}]",
+          Some("0.6"),
+        ),
+        (
+          "Graphics[{Opacity[0.5, RGBColor[1, 0, 0, 0.2]], Rectangle[]}]",
+          Some("0.5"),
+        ),
+        // A color without an alpha keeps the opacity in force.
+        ("Graphics[{Opacity[0.5], Red, Rectangle[]}]", Some("0.5")),
+        (
+          "Graphics[{Opacity[0.3], RGBColor[1, 0, 0, 1], Rectangle[]}]",
+          None,
+        ),
+      ] {
+        assert_eq!(fill_opacity(expr).as_deref(), expected, "{expr}");
+      }
     }
 
     #[test]
@@ -12819,6 +13297,60 @@ mod plot3d {
       );
     }
 
+    /// Under a `Lighting` option, a plot surface colored by `PlotStyle`
+    /// keeps the default theme's `Specularity[White, 3]`: a pure blue surface
+    /// under colorless `"Neutral"` lights gains red and green only from the
+    /// white highlight. Without the option it stays matte.
+    #[test]
+    fn plotstyle_color_keeps_theme_white_highlight() {
+      let svg = export_svg(
+        "ParametricPlot3D[{(3 + Sin[v]) Cos[u], (3 + Sin[v]) Sin[u], Cos[v]}, \
+         {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> None, \
+         PlotStyle -> Directive[Blue, Opacity[1]], Lighting -> \"Neutral\"]",
+      );
+      let colors = fill_colors(&svg);
+      assert!(!colors.is_empty(), "{svg}");
+      assert!(
+        colors.iter().any(|c| c.0 > 180 && c.1 > 180 && c.2 == 255),
+        "the white highlight should whiten some blue facet: {colors:?}"
+      );
+      assert!(
+        colors.iter().all(|c| c.2 >= c.0 && c.2 >= c.1),
+        "the surface stays blue: {colors:?}"
+      );
+      let default_lights = export_svg(
+        "ParametricPlot3D[{(3 + Sin[v]) Cos[u], (3 + Sin[v]) Sin[u], Cos[v]}, \
+         {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> None, PlotStyle -> Blue]",
+      );
+      assert!(
+        fill_colors(&default_lights)
+          .iter()
+          .all(|c| c.0 < 180 || c.1 < 180),
+        "no white highlight under the default lights"
+      );
+      // The symbolic surface names the highlight, and `Show` keeps it.
+      assert_eq!(
+        interpret(
+          "Count[ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, \
+           PlotStyle -> Blue, Lighting -> \"Neutral\"], \
+           Specularity[GrayLevel[1], 3], Infinity]"
+        )
+        .unwrap(),
+        "1"
+      );
+      let shown = export_svg(
+        "Show[ParametricPlot3D[{(3 + Sin[v]) Cos[u], (3 + Sin[v]) Sin[u], \
+         Cos[v]}, {u, 0, 2 Pi}, {v, 0, 2 Pi}, Mesh -> None, \
+         PlotStyle -> Blue, Lighting -> \"Neutral\"]]",
+      );
+      assert!(
+        fill_colors(&shown)
+          .iter()
+          .any(|c| c.0 > 180 && c.1 > 180 && c.2 == 255),
+        "Show keeps the highlight"
+      );
+    }
+
     /// `Lighting -> "Neutral"` uses colorless lights, so a surface with no
     /// color directive is gray-white instead of the default blue.
     #[test]
@@ -13040,6 +13572,154 @@ mod plot3d {
         "the default render's surface fills must not carry a translucency \
          attribute: {a}"
       );
+    }
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (an electron-transfer
+  /// rate surface): a `Plot3D` with `ImageSize -> {w, h}`, a pinned z
+  /// range, long `AxesLabel`s and `ViewPoint -> {-1, 2, 0.6}` inside a
+  /// `Manipulate`. The examples below are self-authored and only share the
+  /// constructs.
+  mod sphere_framed_axes {
+    use super::*;
+
+    fn ridge(extra: &str) -> String {
+      format!(
+        "Plot3D[Exp[-(x + 0.5 + y)^2/(0.1 (0.3 + y))], {{x, -2.5, 0.1}}, \
+         {{y, 0, 0.75}}, PlotRange -> {{0, 1}}, PlotPoints -> 8, \
+         MaxRecursion -> 0, Mesh -> False, ImageSize -> {{300, 300}}, \
+         AxesLabel -> {{\"free energy (eV)\", \"lambda (eV)\", \
+         \"rate per second\"}}{extra}]"
+      )
+    }
+
+    /// The `(x, anchor, font size, characters)` of every `<text>`.
+    fn texts(svg: &str) -> Vec<(f64, String, f64, usize)> {
+      let mut out = Vec::new();
+      for chunk in svg.split("<text ").skip(1) {
+        let attr = |name: &str| {
+          let key = format!(" {name}=\"");
+          let start = format!(" {chunk}").find(&key)? + key.len() - 1;
+          let end = chunk[start..].find('"')? + start;
+          Some(chunk[start..end].to_string())
+        };
+        let x: f64 = attr("x").unwrap().parse().unwrap();
+        let size: f64 = attr("font-size").unwrap().parse().unwrap();
+        let anchor = attr("text-anchor").unwrap_or_default();
+        let body = &chunk[chunk.find('>').unwrap() + 1..];
+        let body = &body[..body.find("</text>").unwrap()];
+        let mut chars = 0;
+        let mut in_tag = false;
+        for c in body.chars() {
+          match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => chars += 1,
+            _ => {}
+          }
+        }
+        out.push((x, anchor, size, chars));
+      }
+      out
+    }
+
+    /// The axes of a sphere-framed picture sit on the same box edges from
+    /// every view — x along the bottom edge at y low, y along the top edge
+    /// at x low, z up the vertical edge at x low, y low — whether the
+    /// framing comes from `SphericalRegion -> True` or from a `Manipulate`
+    /// frame's default for a fixed-size picture.
+    #[test]
+    fn edges_do_not_follow_the_view() {
+      clear_state();
+      let fixed = ", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}";
+      for view in [
+        "",
+        ", ViewPoint -> {-1, 2, 0.6}",
+        ", ViewPoint -> {2.4, 1.3, 2}",
+      ] {
+        let explicit = format!("{view}, SphericalRegion -> True");
+        assert_eq!(
+          export_svg(&ridge(&explicit)),
+          export_svg(&ridge(&format!("{explicit}{fixed}"))),
+          "SphericalRegion -> True{view}"
+        );
+        let framed = woxi::with_manipulate_frame(|| export_svg(&ridge(view)));
+        let pinned = woxi::with_manipulate_frame(|| {
+          export_svg(&ridge(&format!("{view}{fixed}")))
+        });
+        assert_eq!(framed, pinned, "Manipulate frame{view}");
+      }
+      // Outside a frame the axes still take the exposed edges nearest the
+      // viewer.
+      let view = ", ViewPoint -> {-1, 2, 0.6}";
+      assert_ne!(
+        export_svg(&ridge(view)),
+        export_svg(&ridge(&format!("{view}{fixed}")))
+      );
+    }
+
+    /// An axis given its own `AxesEdge` keeps it in a sphere-framed
+    /// picture; only the `Automatic` ones take the fixed edges.
+    #[test]
+    fn explicit_axes_edge_wins() {
+      clear_state();
+      let base = ", SphericalRegion -> True";
+      assert_eq!(
+        export_svg(&ridge(&format!(
+          "{base}, AxesEdge -> {{Automatic, {{1, -1}}, Automatic}}"
+        ))),
+        export_svg(&ridge(&format!(
+          "{base}, AxesEdge -> {{{{-1, -1}}, {{1, -1}}, {{-1, -1}}}}"
+        )))
+      );
+    }
+
+    /// The sphere shrinks to leave room for the axes' labels, so none of
+    /// them is cut off at the picture's edge (the sphere used to keep the
+    /// size of the whole picture while the fit's room for the labels only
+    /// moved its center, pushing the labels out on the other side).
+    #[test]
+    fn labels_stay_inside_the_picture() {
+      clear_state();
+      for view in ["", ", ViewPoint -> {-1, 2, 0.6}"] {
+        let svg = woxi::with_manipulate_frame(|| export_svg(&ridge(view)));
+        let found = texts(&svg);
+        assert!(found.len() >= 6, "{svg}");
+        for (x, anchor, size, chars) in found {
+          // A lenient half an em per character.
+          let w = chars as f64 * size * 0.5;
+          let (left, right) = match anchor.as_str() {
+            "end" => (x - w, x),
+            "start" => (x, x + w),
+            _ => (x - w / 2.0, x + w / 2.0),
+          };
+          assert!(
+            left >= 0.0 && right <= 300.0,
+            "label of {chars} characters at x = {x} ({anchor}) leaves \
+             the 300 px picture{view}"
+          );
+        }
+      }
+    }
+
+    /// An axis on a back edge of the box (both faces next to it turned
+    /// away from the viewer) is drawn beneath the surface, which hides it
+    /// where it covers it; the other axes go on top.
+    #[test]
+    fn back_edge_axis_is_drawn_beneath_the_surface() {
+      clear_state();
+      let first = |svg: &str, tag: &str| svg.find(tag).unwrap();
+      let behind = export_svg(&ridge(
+        ", ViewPoint -> {-1, 2, 0.6}, SphericalRegion -> True",
+      ));
+      assert!(first(&behind, "<text") < first(&behind, "<polygon"));
+      assert!(
+        behind.rfind("<text").unwrap() > behind.rfind("<polygon").unwrap()
+      );
+      // From the default view every axis edge is in front.
+      let front = export_svg(&ridge(", SphericalRegion -> True"));
+      assert!(first(&front, "<text") > front.rfind("<polygon").unwrap());
     }
   }
 
@@ -13339,6 +14019,46 @@ mod plot3d {
            0.5 < #[[1]] < 9.5 && -0.2 < #[[3]] < 4 &]; \
            {Length[pts] > 1000, \
            Max[Abs[Norm[{#[[1]] - 5, #[[3]] - 5}] - 5] & /@ pts] < 0.08}",
+        )
+        .unwrap();
+        assert_eq!(out, "{True, True}");
+      }
+
+      /// Nand, Nor, Implies, Xor and Equivalent are drawn as smooth level
+      /// surfaces, exactly like their And/Or/Not rewrites. Regression: they
+      /// fell back to a voxel staircase, so a cylindrical hole cut with
+      /// `Nand` came out as stacked cubes.
+      #[test]
+      fn other_logical_connectives_match_their_and_or_not_forms() {
+        let out = interpret(
+          "SetAttributes[f, HoldAll]; \
+           f[c_] := First[RegionPlot3D[c, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}]]; \
+           {f[Nand[x^2 + y^2 < 1, z < 1/2]] === \
+           f[!(x^2 + y^2 < 1 && z < 1/2)], \
+           f[Nor[x^2 + y^2 < 1, z < 1/2]] === \
+           f[!(x^2 + y^2 < 1 || z < 1/2)], \
+           f[Implies[x^2 + y^2 < 1, z < 1/2]] === \
+           f[!(x^2 + y^2 < 1) || z < 1/2], \
+           f[Xor[x^2 + y^2 < 1, z < 1/2]] === \
+           f[(x^2 + y^2 < 1 && !(z < 1/2)) || \
+           (!(x^2 + y^2 < 1) && z < 1/2)], \
+           f[Equivalent[x^2 + y^2 < 1, z < 1/2]] === \
+           f[(x^2 + y^2 < 1 && z < 1/2) || \
+           (!(x^2 + y^2 < 1) && !(z < 1/2))]}",
+        )
+        .unwrap();
+        assert_eq!(out, "{True, True, True, True, True}");
+      }
+
+      #[test]
+      fn nand_hole_wall_stays_on_the_cylinder() {
+        let out = interpret(
+          "pts = First[First[RegionPlot3D[Nand[x^2 + y^2 < 1, z < 2], \
+           {x, -3/2, 3/2}, {y, -3/2, 3/2}, {z, 0, 1}]]]; \
+           wall = Select[pts, Abs[#[[1]]] < 1.4 && Abs[#[[2]]] < 1.4 && \
+           0.05 < #[[3]] < 0.95 &]; \
+           {Length[wall] > 100, Max[Abs[Norm[Most[#]] - 1] & /@ wall] < 0.02}",
         )
         .unwrap();
         assert_eq!(out, "{True, True}");
@@ -16570,27 +17290,18 @@ mod plot3d {
     }
 
     /// A plane cuts a quadrilateral out of the box. Comparing the whole
-    /// SVG would compare the triangle fan's starting corner too, so this
-    /// checks the drawn corners as a set. Without edges the fan halves do
-    /// not widen across their cut, so only true corners are drawn.
+    /// SVG would compare the triangle fan's starting corner too (and the
+    /// bands its halves reach across their cut with), so this checks the
+    /// area the face covers and where it reaches.
     #[test]
     fn unbounded_planes_fill_their_cross_section_of_the_box() {
-      let corners = |code: &str| -> Vec<String> {
+      let coverage = |code: &str| {
         let svg = export_svg(&format!(
           "Graphics3D[{{EdgeForm[], {code}}}, PlotRange -> 10]"
         ));
-        let mut pts: Vec<String> = svg
-          .split("<polygon points=\"")
-          .skip(1)
-          .filter_map(|t| t.split_once('"'))
-          .flat_map(|(pts, _)| {
-            pts.split(' ').map(str::to_string).collect::<Vec<_>>()
-          })
-          .collect();
-        pts.sort();
-        pts.dedup();
-        assert!(!pts.is_empty(), "{code} drew nothing");
-        pts
+        let (area, bbox) = svg_polygon_coverage(&svg);
+        assert!(area > 0.0, "{code} drew nothing");
+        (area, bbox)
       };
       for (unbounded, finite) in [
         (
@@ -16612,11 +17323,14 @@ mod plot3d {
           "Polygon[{{-10, 0, 0}, {10, 0, 0}, {10, -10, 0}, {-10, -10, 0}}]",
         ),
       ] {
-        assert_eq!(
-          corners(unbounded),
-          corners(finite),
-          "{unbounded} should cover the same area as {finite}"
+        let (area, bbox) = coverage(unbounded);
+        let (finite_area, finite_bbox) = coverage(finite);
+        assert!(
+          (area - finite_area).abs() < 0.005 * finite_area,
+          "{unbounded} should cover the same area as {finite}: \
+           {area} vs {finite_area}"
         );
+        assert_eq!(bbox, finite_bbox, "{unbounded} vs {finite}");
       }
     }
 
@@ -19335,12 +20049,32 @@ mod plot3d {
       assert!(wide.0 > 1.05 * pinned.0, "got {wide:?} vs {pinned:?}");
     }
 
+    /// Inside a `Manipulate` frame a compact unboxed scene in a picture
+    /// given only a width is framed by the sphere around its contents too,
+    /// not by its box outline: Wolfram's snapshots of a Demonstration's
+    /// unboxed dodecahedron at `ImageSize -> 200` draw it 188 × 191 px,
+    /// where the fit to its box drew it only 131 × 133 px. Outside a frame
+    /// the picture keeps the fit to its box.
+    #[test]
+    fn a_compact_unboxed_scene_given_only_a_width_fills_its_sphere_in_a_frame()
+    {
+      let code = "v = N[PolyhedronData[\"Dodecahedron\", \"VertexCoordinates\"]]; \
+                  Graphics3D[Polygon[v[[#]] & /@ \
+                  PolyhedronData[\"Dodecahedron\", \"FaceIndices\"]], \
+                  Boxed -> False, ImageSize -> 200]";
+      let (w, h) = woxi::with_manipulate_frame(|| drawn_extent(code));
+      assert!((w / 188.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      assert!((h / 191.0 - 1.0).abs() < 0.03, "got {w} x {h}");
+      let (free_w, _) = drawn_extent(code);
+      assert!(free_w < 0.8 * w, "got {free_w} vs {w}");
+    }
+
     /// A compact unboxed scene that carries an explicit `PlotRangePadding`
     /// (as every `ParametricPlot3D` result does, and so a `Show` of such
     /// plots under `PlotRange -> All`) is framed by the sphere around its
-    /// contents like any other compact scene: the padding changes nothing.
-    /// An explicit `SphericalRegion -> True` keeps the sphere around the
-    /// padded box, which is much smaller.
+    /// contents like any other compact scene: the padding changes nothing,
+    /// and an explicit `SphericalRegion -> True` frames it alike (see
+    /// `spherical_region_ignores_explicit_padding_of_an_automatic_range`).
     #[test]
     fn a_padded_compact_unboxed_surface_is_framed_by_its_contents_sphere() {
       let surface = "ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], \
@@ -19353,11 +20087,7 @@ mod plot3d {
       };
       let auto = scene("");
       let sphere = scene(", SphericalRegion -> True");
-      assert!(
-        auto.1 > 1.3 * sphere.1,
-        "expected the surface larger than its box-sphere framing, got \
-         {auto:?} vs {sphere:?}"
-      );
+      assert_eq!(auto, sphere);
       // The same polygons without the padding are framed alike.
       let unpadded = drawn_extent(&format!(
         "Graphics3D[First[{surface}], Boxed -> False, ImageSize -> {{300, 300}}]"
@@ -19689,6 +20419,39 @@ mod plot3d {
          PlotStyle -> {Thickness[0.005], Orange}]",
       );
       assert!(svg.contains("stroke=\"#FF8000\""));
+    }
+
+    /// A slot that gives `None` for part of the parameter range leaves a gap
+    /// in that curve only: the other curves are still drawn over the whole
+    /// range instead of losing every sample where the hidden slot is absent.
+    #[test]
+    fn none_slot_only_gaps_its_own_curve() {
+      assert_eq!(
+        interpret(
+          "f[t_] := {t, t (2 - t)}; h[t_] := If[t >= 1, {t, 1}, None]; \
+           p = ParametricPlot[{f[t], h[t]}, {t, 0, 2}]; \
+           Map[Round[MinMax[#[[All, 1]]], 0.01] &, \
+             Cases[p, Line[pts_] :> pts, Infinity]]"
+        )
+        .unwrap(),
+        "{{0., 2.}, {1., 2.}}"
+      );
+    }
+
+    /// The same holds for three curves of which two start late.
+    #[test]
+    fn none_slots_keep_the_full_first_curve() {
+      assert_eq!(
+        interpret(
+          "f[t_] := {t, t (2 - t)}; h[t_] := If[t >= 1, {t, 1}, None]; \
+           k[t_] := If[t >= 1, {1, t}, None]; \
+           p = ParametricPlot[{f[t], h[t], k[t]}, {t, 0, 2}]; \
+           Map[Round[MinMax[#[[All, 1]]], 0.01] &, \
+             Cases[p, Line[pts_] :> pts, Infinity]]"
+        )
+        .unwrap(),
+        "{{0., 2.}, {1., 2.}, {1., 1.}}"
+      );
     }
 
     /// A `Row` plot label typesets its items in TraditionalForm, as a
@@ -22814,18 +23577,21 @@ mod plot3d {
         ),
         19.0
       );
-      // Absolute sizes and the named ones stay put at any image size.
+      // Absolute sizes and the named ones stay put at any image size. (The
+      // middle point keeps one whole dot: the big dots at the extremes
+      // overhang the plot region and are drawn clipped.)
       for size in ["{500, 350}", "{250, 175}"] {
         assert_eq!(
           radius(&format!(
-            "ListPlot[{{{{0, 0}}, {{1, 1}}}}, \
+            "ListPlot[{{{{0, 0}}, {{0.5, 0.5}}, {{1, 1}}}}, \
              PlotStyle -> AbsolutePointSize[12], ImageSize -> {size}]"
           )),
           60.0
         );
         assert_eq!(
           radius(&format!(
-            "ListPlot[{{{{0, 0}}, {{1, 1}}}}, PlotStyle -> PointSize[Large], \
+            "ListPlot[{{{{0, 0}}, {{0.5, 0.5}}, {{1, 1}}}}, \
+             PlotStyle -> PointSize[Large], \
              ImageSize -> {size}]"
           )),
           35.0
@@ -22934,6 +23700,59 @@ mod plot3d {
         ),
         "PlotLabel not typeset: {svg}"
       );
+    }
+
+    /// The y coordinates of the fraction rules in an SVG.
+    fn fraction_rule_ys(svg: &str) -> Vec<String> {
+      svg
+        .split("<line x1=\"0\" y1=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_string())
+        .collect()
+    }
+
+    // A `Text[…]` line of a `Column` (or `Row`) label is running text just
+    // like a label that is a `Text[…]` as a whole: its fraction is set tight
+    // around the rule. Regression: the `Text` was dropped when the label was
+    // boxed, so every fraction of a two-line `Column` title of `Text` rows
+    // got the loose display spacing and the title grew too tall.
+    #[test]
+    fn text_lines_of_a_label_set_fractions_as_running_text() {
+      let row = r#"Text[Row[{Style[("a" <> "1")/"b", Large]}]]"#;
+      let whole = export_svg(&format!("Graphics[{{}}, PlotLabel -> {row}]"));
+      let expected = fraction_rule_ys(&whole);
+      assert_eq!(expected.len(), 1, "{whole}");
+      let single =
+        export_svg(&format!("Graphics[{{}}, PlotLabel -> Column[{{{row}}}]]"));
+      assert_eq!(fraction_rule_ys(&single), expected, "{single}");
+      let column = export_svg(&format!(
+        "Graphics[{{}}, PlotLabel -> Column[{{{row}, {row}}}]]"
+      ));
+      assert_eq!(
+        fraction_rule_ys(&column),
+        vec![expected[0].clone(), expected[0].clone()],
+        "{column}"
+      );
+      // Without `Text` the lines keep the looser spacing.
+      let plain = export_svg(
+        r#"Graphics[{}, PlotLabel -> Column[{Row[{Style[("a" <> "1")/"b",
+             Large]}], Row[{Style[("a" <> "1")/"b", Large]}]}]]"#,
+      );
+      assert_ne!(fraction_rule_ys(&plain)[0], expected[0], "{plain}");
+    }
+
+    // A `"Text"` style sets its content as running text too.
+    #[test]
+    fn text_style_sets_fractions_as_running_text() {
+      let text = export_svg(
+        r#"Graphics[{}, PlotLabel -> Text[Row[{Style[("a" <> "1")/"b",
+             Large]}]]]"#,
+      );
+      let styled = export_svg(
+        r#"Graphics[{}, PlotLabel -> Column[{Style[Row[{Style[("a" <> "1")/"b",
+             Large]}], "Text"], 1}]]"#,
+      );
+      assert_eq!(fraction_rule_ys(&styled), fraction_rule_ys(&text));
     }
 
     // `Polygon`/`Arrow` accept a *list of* paths, one primitive each — the
@@ -24970,7 +25789,7 @@ mod plot3d {
 
     /// A plot label is set in `TraditionalForm`, where a lowercase Greek
     /// letter standing alone as a word of a string is italic while the rest
-    /// of the text — a Greek letter inside a word, `π`, a capital — stays
+    /// of the text — a Greek letter inside a word, a capital — stays
     /// upright. As part of a scheduled QA routine, Woxi Studio was tested
     /// against a randomly sampled Wolfram Demonstration notebook whose
     /// `PlotLabel` was a `Row` of strings naming Greek parameters; its
@@ -24996,10 +25815,48 @@ mod plot3d {
       }
       let svg =
         export_svg("Graphics[Circle[], PlotLabel -> \"αβ, π, Ω and γ2\"]");
-      assert!(svg.contains(">αβ, π, Ω and γ2</text>"), "{svg}");
+      assert!(
+        svg.contains(&format!(">αβ, {}, Ω and γ2</text>", italic("π"))),
+        "{svg}"
+      );
       // Exported text outside graphics keeps its letters upright.
       let svg = export_svg("Style[\"Within α\", 12]");
       assert!(!svg.contains(&italic("α")), "{svg}");
+    }
+
+    /// A `π` standing alone as a word of a `PlotLabel` string is just a
+    /// character of text set in `TraditionalForm`, so it is italic like any
+    /// other lone lowercase Greek letter (only the symbol `Pi` reads as the
+    /// upright constant), while a `π` inside a word or next to a digit stays
+    /// upright. As part of a scheduled QA routine, Woxi Studio was tested
+    /// against a randomly sampled Wolfram Demonstration notebook whose
+    /// `PlotLabel` switched between a degree and a `π` total; its snapshot
+    /// shows the `π` italic, Woxi drew it upright. This is a self-authored,
+    /// construct-equivalent example.
+    #[test]
+    fn plot_label_strings_set_a_lone_pi_in_italics() {
+      let italic =
+        |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+      for code in [
+        "Graphics[Circle[], PlotLabel -> \"sum: π\"]",
+        "Graphics[Circle[], PlotLabel -> Style[Row[{\"sum: \", \"π\"}], 16]]",
+        "Plot[s, {s, 0, 1}, PlotLabel -> \"sum: π\"]",
+      ] {
+        let svg = export_svg(code);
+        assert!(
+          svg.contains(&format!("sum: {}", italic("π"))),
+          "{code}: {svg}"
+        );
+      }
+      let svg = export_svg("Graphics[Circle[], PlotLabel -> \"2π and πr\"]");
+      assert!(svg.contains(">2π and πr</text>"), "{svg}");
+      // A `Text[…]` display keeps a lone `π` upright.
+      clear_state();
+      let svg = interpret_with_stdout("Text[\"sum: π\"]")
+        .unwrap()
+        .output_svg
+        .unwrap_or_default();
+      assert!(!svg.contains(&italic("π")), "{svg}");
     }
 
     /// A subscripted symbol in a label is typeset in `TraditionalForm`
@@ -27711,23 +28568,33 @@ mod plot3d {
     #[test]
     fn list_plot_style_wrapper_series() {
       // Style around a whole series is stripped so its points still plot;
-      // the two 3-point series give six markers.
+      // the two 3-point series give six markers (the large dots at the
+      // extremes are drawn clipped, as polygons).
       let svg = export_svg(
         "ListPlot[{Style[{1, 2, 3}, Green], {4, 5, 6}}, \
          PlotStyle -> PointSize[0.05]]",
       );
-      assert_eq!(svg.matches("<circle").count(), 6);
+      assert_eq!(
+        svg.matches("<circle").count()
+          + svg.matches("<polygon opacity").count(),
+        6
+      );
     }
 
     #[test]
     fn list_plot_nested_style_values() {
       // A Style wrapper around an individual value inside a series is stripped
-      // too, so no point is dropped.
+      // too, so no point is dropped. The large dots at the lowest and highest
+      // values overhang the plot region and are drawn clipped (as polygons).
       let svg = export_svg(
         "ListPlot[{{1, Style[2, Red], 3}, {4, 5, 6}}, \
          PlotStyle -> PointSize[0.05]]",
       );
-      assert_eq!(svg.matches("<circle").count(), 6);
+      assert_eq!(
+        svg.matches("<circle").count()
+          + svg.matches("<polygon opacity").count(),
+        6
+      );
     }
 
     #[test]
@@ -31071,6 +31938,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(four, slots);
     }
 
+    /// Regression: the constant-color runs of a `ColorFunction` parametric
+    /// curve only met end to end, so their butt-capped strokes left a notch
+    /// at every join where the curve bends (a jagged, "hairy" outline on a
+    /// thick, tightly sampled curve). Like `Plot`'s, each run now reaches
+    /// one step into the next one, which is drawn over it.
+    #[test]
+    fn parametric_curve_color_runs_overlap_at_their_joins() {
+      let svg = export_svg(
+        "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 3}, \
+         ColorFunction -> (Hue[#3] &), Axes -> False]",
+      );
+      let runs: Vec<Vec<&str>> = svg
+        .split("<polyline")
+        .skip(1)
+        .filter_map(|el| {
+          let pts = el.split("points=\"").nth(1)?.split('"').next()?;
+          Some(pts.split_whitespace().collect())
+        })
+        .collect();
+      assert!(runs.len() > 10, "{svg}");
+      for pair in runs.windows(2) {
+        assert!(pair[0].len() >= 3, "{:?}", pair[0]);
+        // The run ends where the next one's first step does.
+        assert_eq!(pair[0].last(), pair[1].get(1), "{pair:?}");
+      }
+    }
+
     /// Regression: `ColorFunctionScaling` rescaled a parametric curve's `x`
     /// over the explicit `PlotRange`, so a curve filling only part of a wide
     /// plot never reached either end of the gradient. Like `Plot`, the
@@ -33125,6 +34019,28 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert!(svg.contains("stroke=\"#0000FF\""), "{svg}");
       assert!(svg.contains("stroke-width=\"108\""), "{svg}");
+    }
+
+    #[test]
+    fn polar_plot_held_body_evaluating_to_a_list_draws_each_curve() {
+      // The held body is no list as written, but evaluates to one: each
+      // element is a curve, all sharing the one function's style.
+      for body in [
+        "If[a > 0, {1, 2, 3}, {1}]",
+        "Table[k (1 + Cos[t]), {k, 3}]",
+        "h[t]",
+      ] {
+        let svg = export_svg(&format!(
+          "a = 1; h[s_] := {{1, 2 + Cos[s], 3}}; \
+           PolarPlot[{body}, {{t, 0, 2 Pi}}]"
+        ));
+        assert_eq!(svg.matches("<polyline").count(), 3, "{body}: {svg}");
+        assert_eq!(
+          svg.matches("stroke=\"#3D99CC\"").count(),
+          3,
+          "{body}: {svg}"
+        );
+      }
     }
 
     #[test]
@@ -39547,6 +40463,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: a font size in a field plot's `PlotLabel` style dropped
+    /// the other directives with it, drawing a `Black` or `Red` title in
+    /// the default gray.
+    #[test]
+    fn contour_plot_label_keeps_color_beside_font_size() {
+      let svg = export_svg(
+        "ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+         PlotLabel -> Style[\"title\", 16, Red, Bold]]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan fill=\"rgb(255,0,0)\" font-weight=\"bold\">title</tspan>"
+        ),
+        "PlotLabel lost its color:\n{svg}"
+      );
+      assert!(svg.contains("font-size=\"160\""), "font size lost:\n{svg}");
+    }
+
     /// Regression: a `Framed[…]` `PlotLabel` of a `ContourPlot` /
     /// `DensityPlot` lost its box (only `Plot`-style charts drew it), also
     /// when wrapped in a `Style`.
@@ -40916,15 +41850,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
-    /// `ColorFunction` also colors the line arrows a `VectorScale` gives.
+    /// `ColorFunction` also colors the solid arrows a `VectorScale` resizes.
     #[test]
     fn vector_plot3d_color_function_with_vector_scale() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> 2, VectorScale -> 0.2, \
-         ColorFunction -> Function[Blue]]",
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorScale -> 0.2, \
+           ColorFunction -> Function[Blue]], _RGBColor, Infinity]]"
+        )
+        .unwrap(),
+        "{RGBColor[0, 0, 1]}"
       );
-      assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
     }
 
     /// Regression: `VectorColorFunction` got only the scaled magnitude, so
@@ -41023,34 +41960,6 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.matches("<polygon").count() > 100);
     }
 
-    /// The arrow lines — as opposed to the box/axis lines, always drawn in
-    /// the fixed axis gray `rgb(102,102,102)` — in a rendered `VectorPlot3D`
-    /// SVG.
-    fn arrow_lines(svg: &str) -> Vec<String> {
-      svg
-        .split("<line ")
-        .skip(1)
-        .filter(|tag| !tag.contains("rgb(102,102,102)"))
-        .map(|tag| tag.split('/').next().unwrap().to_string())
-        .collect()
-    }
-
-    fn line_length(tag: &str) -> f64 {
-      let attr = |name: &str| -> f64 {
-        tag
-          .split(&format!("{name}=\""))
-          .nth(1)
-          .unwrap()
-          .split('"')
-          .next()
-          .unwrap()
-          .parse()
-          .unwrap()
-      };
-      let (x1, y1, x2, y2) = (attr("x1"), attr("y1"), attr("x2"), attr("y2"));
-      ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
-    }
-
     /// Regression: `VectorPlot3D` always sampled its own uniform 7x7x7 grid
     /// and drew every arrow at roughly one pixel long (an unrelated scale
     /// heuristic), so a field's actual arrows were invisible dots regardless
@@ -41058,29 +41967,43 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     /// exactly the given points instead of the automatic grid.
     #[test]
     fn vector_plot3d_vector_points_uses_explicit_samples() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, VectorScale -> 0.5]",
-      );
-      // One arrowhead polygon per sample point — not the default grid's 512.
+      // One arrow per sample point — not the default grid's 216.
       assert_eq!(
-        svg.matches("<polygon").count(),
-        2,
-        "expected exactly the 2 explicit VectorPoints samples, got: {svg}"
+        interpret(
+          "Count[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+           VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, VectorScale -> 0.5], \
+           _Arrow, Infinity]"
+        )
+        .unwrap(),
+        "2"
       );
     }
 
     /// `VectorScale -> s` sets the longest arrow's length to `s` times the
-    /// plot's overall width; previously ignored entirely; every arrow was
-    /// ~1px long no matter the field or this option.
+    /// box side; previously ignored entirely; every arrow was ~1px long no
+    /// matter the field or this option.
     #[test]
     fn vector_plot3d_vector_scale_widens_arrows() {
       let base = "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
                    VectorPoints -> {{0, 0, 0}}";
       let small = export_svg(&format!("{base}, VectorScale -> 0.02]"));
       let large = export_svg(&format!("{base}, VectorScale -> 0.3]"));
-      let small_len = line_length(&arrow_lines(&small)[0]);
-      let large_len = line_length(&arrow_lines(&large)[0]);
+      let width = |svg: &str| {
+        let xs: Vec<f64> = svg
+          .split(" points=\"")
+          .skip(1)
+          .filter_map(|r| r.split('"').next())
+          .flat_map(|pts| {
+            pts
+              .split_whitespace()
+              .filter_map(|p| p.split(',').next()?.parse::<f64>().ok())
+              .collect::<Vec<_>>()
+          })
+          .collect();
+        xs.iter().copied().fold(f64::MIN, f64::max)
+          - xs.iter().copied().fold(f64::MAX, f64::min)
+      };
+      let (small_len, large_len) = (width(&small), width(&large));
       assert!(
         large_len > small_len * 3.0,
         "expected VectorScale -> 0.3 to draw a much longer arrow than 0.02: \
@@ -41088,29 +42011,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `VectorScale -> s` switched to thin line arrows with flat
+    /// heads, while Wolfram keeps its solid arrows (a tube with a cone head)
+    /// and only resizes them, the longest `s` of the box side.
+    #[test]
+    fn vector_plot3d_vector_scale_keeps_solid_arrows() {
+      assert_eq!(
+        interpret(
+          "ToString[InputForm[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> {{0, 0, 0}, {0.5, 0.5, 0.5}}, \
+           VectorScale -> 0.5][[1]]]]"
+        )
+        .unwrap(),
+        "{CapForm[\"Butt\"], Arrowheads[{{0.15, 1.}}, Appearance -> \"Projected\"], \
+         {RGBColor[0.24, 0.6, 0.8], Arrow[Tube[{{-0.5, 0., 0.}, {0.5, 0., 0.}}, 0.05]]}, \
+         {RGBColor[0.24, 0.6, 0.8], Arrow[Tube[{{0., 0.5, 0.5}, {1., 0.5, 0.5}}, 0.05]]}}"
+      );
+      // The length follows each axis' side; of `{smax, …}` only `smax`
+      // counts.
+      assert_eq!(
+        interpret(
+          "Cases[VectorPlot3D[{1, 0, 0}, {x, -2, 2}, {y, -1, 1}, {z, -1, 1}, \
+           VectorPoints -> {{0, 0, 0}}, VectorScale -> {0.25, Automatic}], \
+           _Tube, Infinity]"
+        )
+        .unwrap(),
+        "{Tube[{{-0.5, 0., 0.}, {0.5, 0., 0.}}, 0.05]}"
+      );
+    }
+
     /// `VectorStyle -> {color, Thickness[t], Arrowheads[a]}` was silently
     /// dropped — every arrow used the automatic color/size regardless.
     #[test]
     fn vector_plot3d_vector_style_sets_color_and_thickness() {
-      let svg = export_svg(
-        "VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
-         VectorPoints -> {{0, 0, 0}}, VectorScale -> 0.3, \
-         VectorStyle -> {Orange, Thickness[0.01], Arrowheads[0.05]}, \
-         ImageSize -> 400]",
-      );
-      let lines = arrow_lines(&svg);
-      assert_eq!(lines.len(), 1, "{svg}");
-      assert!(
-        lines[0].contains("stroke=\"rgb(255,128,0)\""),
-        "expected the VectorStyle color (Woxi's Orange), got: {}",
-        lines[0]
-      );
-      // Thickness[0.01] on a 400px image is 4px, not the built-in default
-      // of 1.2px.
-      assert!(
-        lines[0].contains("stroke-width=\"4\""),
-        "expected a VectorStyle-derived stroke width, got: {}",
-        lines[0]
+      // The style follows the automatic directives, so its color and
+      // `Arrowheads` win over the automatic ones.
+      assert_eq!(
+        interpret(
+          "ToString[InputForm[VectorPlot3D[{1, 0, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> {{0, 0, 0}}, VectorScale -> 0.3, \
+           VectorStyle -> {Orange, Thickness[0.01], Arrowheads[0.05]}][[1, 3]]]]"
+        )
+        .unwrap(),
+        "{RGBColor[1, 0.5, 0], Thickness[0.01], Arrowheads[0.05], \
+         Arrow[Tube[{{-0.3, 0., 0.}, {0.3, 0., 0.}}, 0.03]]}"
       );
     }
 
@@ -41130,11 +42074,19 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          Graphics3D[{Green, Cuboid[{-1, -1, -1}, {-0.5, -0.5, -0.5}]}]]",
       );
       // The merged scene draws the arrow through the general Graphics3D
-      // primitive renderer (a stroked polyline plus an arrowhead polygon),
-      // not VectorPlot3D's own standalone `<line>` shorthand.
+      // primitive renderer: a lit orange tube (red over green over blue).
+      let has_orange_face = svg
+        .split("fill=\"rgb(")
+        .skip(1)
+        .filter_map(|s| s.split(')').next())
+        .filter_map(|rgb| {
+          let mut it =
+            rgb.split(',').filter_map(|n| n.trim().parse::<u32>().ok());
+          Some((it.next()?, it.next()?, it.next()?))
+        })
+        .any(|(r, g, b)| r > 90 && r > g && g > b && b < 10);
       assert!(
-        (svg.contains("<polyline") || svg.contains("<line"))
-          && svg.contains("rgb(255,128,0)"),
+        has_orange_face,
         "expected the VectorPlot3D arrow to survive the merge: {svg}"
       );
       // The cuboid's faces are lit (each a different shade of green, not a
@@ -41422,6 +42374,90 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "{225, {Arrow[{{1., 1.}, {2.414213562373095, 2.414213562373095}}]}, \
          VectorFieldPlots`, {HoldFirst}}"
       );
+    }
+
+    // Older Demonstrations load the legacy `Splines`` package and draw
+    // `Spline[pts, type]` primitives. The primitive evaluates to the spline
+    // with its fitted `SplineFunction` and prints with that data elided.
+    #[test]
+    fn legacy_splines_package_fits_and_formats() {
+      let run = |code: &str| {
+        interpret(&format!("Quiet[Needs[\"Splines`\"]]\n{code}")).unwrap()
+      };
+      let pts = "{{0, 0}, {0, 2}, {2, 0}, {2, 2}}";
+      assert_eq!(
+        run(&format!("Spline[{pts}, Cubic]")),
+        format!("Spline[{pts},Cubic,<>]")
+      );
+      assert_eq!(
+        run(&format!("SplineFit[{pts}, Bezier]")),
+        "SplineFunction[Bezier, {0., 3.}, <>]"
+      );
+      // Natural cubic spline: exact coefficients per span and coordinate.
+      assert_eq!(
+        run(&format!("SplineFit[{pts}, Cubic][[4]]")),
+        "{{{0, -2/3, 0, 2/3}, {0, 10/3, 0, -4/3}}, \
+         {{0, 4/3, 2, -4/3}, {2, -2/3, -4, 8/3}}, \
+         {{2, 4/3, -2, 2/3}, {0, -2/3, 4, -4/3}}}"
+      );
+      // It interpolates the points at the integer parameters.
+      assert_eq!(
+        run(&format!(
+          "f = SplineFit[{pts}, Cubic]; {{f[0], f[1], f[2], f[3], f[3/2]}}"
+        )),
+        "{{0, 0}, {0, 2}, {2, 0}, {2, 2}, {1, 1}}"
+      );
+      // A Bézier curve only passes through its end points.
+      assert_eq!(
+        run(&format!(
+          "g = SplineFit[{pts}, Bezier]; {{g[0], g[3/2], g[3]}}"
+        )),
+        "{{0, 0}, {1, 1}, {2, 2}}"
+      );
+      // Composite Bézier pieces join at every other point; an odd count
+      // of points repeats the last one.
+      assert_eq!(
+        run(
+          "h = SplineFit[{{0, 0}, {0, 2}, {2, 0}, {2, 2}, {3, 1}}, \
+             CompositeBezier]; {h[0], h[2], h[4], Length[h[[4]]]}"
+        ),
+        "{{0, 0}, {2, 0}, {3, 1}, 2}"
+      );
+      // Out of the domain the call stays unevaluated.
+      assert_eq!(
+        run(&format!("SplineFit[{pts}, Cubic][5]")),
+        "SplineFunction[Cubic, {0., 3.}, <>][5]"
+      );
+      // Symbolic points cannot be fitted.
+      assert_eq!(
+        run("Spline[{{a, b}, {c, d}}, Cubic]"),
+        "Spline[{{a, b}, {c, d}}, Cubic, SplineFit[{{a, b}, {c, d}}, Cubic]]"
+      );
+      assert_eq!(run("Context[Spline]"), "Splines`");
+    }
+
+    // A `Spline` primitive is drawn as its sampled curve, through the
+    // points for `Cubic` and only touching the end points for `Bezier`.
+    #[test]
+    fn legacy_spline_primitive_is_drawn_as_its_curve() {
+      let svg = |code: &str| {
+        interpret(&format!(
+          "Quiet[Needs[\"Splines`\"]]\nExportString[{code}, \"SVG\"]"
+        ))
+        .unwrap()
+      };
+      let pts = "{{0, 0}, {0, 2}, {2, 0}, {2, 2}}";
+      let cubic = svg(&format!("Graphics[Spline[{pts}, Cubic]]"));
+      let bezier = svg(&format!("Graphics[Spline[{pts}, Bezier]]"));
+      for s in [&cubic, &bezier] {
+        assert_eq!(s.matches("<polyline").count(), 1, "{s}");
+      }
+      assert_ne!(cubic, bezier);
+      // `SplineDots` adds the points.
+      let dotted = svg(&format!(
+        "Graphics[Spline[{pts}, Cubic, SplineDots -> Automatic]]"
+      ));
+      assert!(dotted.matches("<circle").count() >= 4, "{dotted}");
     }
 
     // Demonstrations predating the modern `PieChart` load the legacy
@@ -42506,6 +43542,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn styled_column_plot_label_stacks_its_fraction() {
+      // Regression: a `Style[Column[…], size]` title whose line holds a
+      // fraction (here in an exponent) was set as flat text spans, as
+      // `10^(a-b/(x+c))`, instead of stacking the fraction like the
+      // unstyled `Column` title does.
+      for label in [
+        "Column[{\"k\", Row[{\"p = \", 10^(a - b/(x + c))}]}]",
+        "Style[Column[{\"k\", Row[{\"p = \", 10^(a - b/(x + c))}]}], 17]",
+        "Style[Style[Column[{\"k\", 10^(a - b/(x + c))}], 17], Bold]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[Point[{{0, 0}}], PlotLabel -> {label}]"
+        ));
+        assert!(svg.contains("<line"), "{label}: {svg}");
+        assert!(!svg.contains("b/("), "{label}: {svg}");
+      }
+      // The styling carries into the picture.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], \
+         PlotLabel -> Style[Column[{\"k\", a - b/c}], 17]]",
+      );
+      assert!(svg.contains("font-size=\"17"), "{svg}");
+    }
+
+    #[test]
+    fn typeset_label_sets_a_sum_sign_string_as_text() {
+      // Regression: a `"∑"` string in a typeset title (one with a fraction)
+      // was drawn as a display-size summation operator; a string is literal
+      // text, set at the size of the text around it.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> \
+         Row[{\"\\[Sum]\", \"k = \", a/b}]]",
+      );
+      assert!(svg.contains("<line"), "{svg}");
+      assert!(svg.contains(">\u{2211}</text>"), "{svg}");
+      assert!(!svg.contains("font-family=\"serif\""), "{svg}");
+      // A sum keeps its display-size operator.
+      let svg = export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> Sum[a[i], {i, 1, n}]/b]",
+      );
+      assert!(svg.contains("font-family=\"serif\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_plot_label_keeps_runs_of_spaces() {
       // Regression: SVG collapses whitespace unless told otherwise, which
       // squashed labels that are spaced out with padding.
@@ -43142,6 +44222,101 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "ArrayPlot[{{1, 0, 1}, {0, 1, 0}}, FrameTicks -> Automatic]",
       );
       assert!(cells.contains(">1<") && cells.contains(">2<"));
+    }
+
+    /// The `<text>` labels of an SVG with their `x`/`y` coordinates.
+    fn svg_text_labels(svg: &str) -> Vec<(f64, f64, String)> {
+      let attr = |tag: &str, name: &str| -> f64 {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+      };
+      svg
+        .split("<text")
+        .skip(1)
+        .map(|rest| {
+          let tag_end = rest.find('>').unwrap();
+          let tag = &rest[..tag_end];
+          let text = &rest[tag_end + 1..rest.find("</text>").unwrap()];
+          (attr(tag, "x"), attr(tag, "y"), text.to_string())
+        })
+        .collect()
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_edge_pairs_of_bare_positions() {
+      // `{{left, right}, {bottom, top}}` with bare position lists labels
+      // the left edge with the row indices and the top with the columns.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0, 1, 0}, {0, 1, 0, 1}, {1, 1, 0, 0}}, \
+         FrameTicks -> {{Range[3], None}, {None, Range[4]}}]",
+      );
+      let labels = svg_text_labels(&svg);
+      assert_eq!(labels.len(), 7, "{svg}");
+      let (left, top): (Vec<_>, Vec<_>) =
+        labels.iter().partition(|(x, _, _)| *x < labels[3].0);
+      let texts = |v: &[&(f64, f64, String)]| {
+        v.iter().map(|(_, _, t)| t.clone()).collect::<Vec<_>>()
+      };
+      assert_eq!(texts(&left), ["1", "2", "3"]);
+      assert_eq!(texts(&top), ["1", "2", "3", "4"]);
+      // Rows run down the left edge at one x; columns along the top at one y.
+      assert!(left.windows(2).all(|w| w[0].0 == w[1].0 && w[0].1 < w[1].1));
+      assert!(top.windows(2).all(|w| w[0].1 == w[1].1 && w[0].0 < w[1].0));
+      assert!(top[0].1 < left[0].1);
+      // The flat `{rowTicks, columnTicks}` form still puts rows on the left
+      // and columns at the bottom.
+      let flat = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameTicks -> {{1, 2}, {1, 2}}]",
+      ));
+      assert_eq!(flat.len(), 4);
+      assert!(flat[2].1 > flat[1].1, "column labels below the rows");
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_explicit_tick_pairs_stay_one_edge() {
+      // Two `{pos, label}` ticks in a slot are one edge's tick list, not an
+      // edge pair.
+      let labels = svg_text_labels(&export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, \
+         FrameTicks -> {{{1, \"a\"}, {2, \"b\"}}, None}]",
+      ));
+      let texts: Vec<_> = labels.iter().map(|(_, _, t)| t.as_str()).collect();
+      assert_eq!(texts, ["a", "b"]);
+      assert_eq!(labels[0].0, labels[1].0, "both on the left edge");
+    }
+
+    #[test]
+    fn array_plot_frame_style_colors_and_sizes_tick_labels() {
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
+         FrameTicks -> {{{1, 2}, None}, {None, None}}]",
+      );
+      assert!(svg.contains("font-size=\"15\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      // `FrameTicksStyle` takes precedence over `FrameStyle`.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameStyle -> Directive[Red, 15], \
+         FrameTicksStyle -> Blue, FrameTicks -> {{{1, 2}, None}, {None, None}}]",
+      );
+      assert!(svg.contains("font-size=\"15\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+    }
+
+    #[test]
+    fn array_plot_frame_ticks_inset_by_whole_pixels() {
+      // A fractional inset would let `crispEdges` round the thin frame away.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 0}, {0, 1}}, FrameTicks -> {{{1, 2}, None}, {None, {1, 2}}}]",
+      );
+      let inner = &svg[svg.find("<svg x=\"").unwrap()..];
+      let tag = &inner[..inner.find('>').unwrap()];
+      for name in ["x", "y"] {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = start + tag[start..].find('"').unwrap();
+        let v: f64 = tag[start..end].parse().unwrap();
+        assert_eq!(v.fract(), 0.0, "{tag}");
+      }
     }
 
     #[test]
@@ -46107,6 +47282,37 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )),
         centers(&pane("Graphics[{PointSize[0.05], Point[{0, 0}]}]")),
       );
+    }
+
+    // An `Appearance` picture with `ImageSize -> n` is `n` pixels across
+    // however the pane's `PlotRange` is spelled: a lone `r` means `{-r, r}`
+    // on both axes, the same as writing both pairs out. Regression: the lone
+    // form was not read, so the marker was drawn several times too small.
+    #[test]
+    fn locator_pane_sized_appearance_follows_a_scalar_plot_range() {
+      let marker_radius = |range: &str| -> f64 {
+        let svg = woxi::interpret_with_stdout(&format!(
+          "LocatorPane[Dynamic[{{{{0.5, 0.5}}}}], \
+           Graphics[{{Circle[]}}, PlotRange -> {range}], \
+           Appearance -> Graphics[{{Blue, Disk[]}}, ImageSize -> 10]]"
+        ))
+        .unwrap()
+        .graphics
+        .expect("a picture");
+        let blue = svg
+          .split('<')
+          .find(|e| e.contains("fill=\"rgb(0,0,255)\""))
+          .unwrap_or_else(|| panic!("a blue marker: {svg}"));
+        let start = blue.find("rx=\"").or_else(|| blue.find("r=\"")).unwrap();
+        let value = &blue[start..];
+        let value = &value[value.find('"').unwrap() + 1..];
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      let scalar = marker_radius("2.1");
+      let pairs = marker_radius("{{-2.1, 2.1}, {-2.1, 2.1}}");
+      assert!((scalar - pairs).abs() < 0.01, "{scalar} vs {pairs}");
+      // About half of the 10 pixels the appearance asks for.
+      assert!(scalar > 4.0 && scalar < 6.0, "radius {scalar}");
     }
 
     // A visual host shows the picture an interactive pane wraps even when
@@ -50584,6 +51790,32 @@ mod tree_form_graphics {
     assert!(near(x_of("f"), x_of("x").midpoint(x_of("g"))), "{svg}");
   }
 
+  /// `VertexRenderingFunction -> f` draws each vertex as `f[{x, y}, label]`
+  /// in place of the default framed label box.
+  #[test]
+  fn tree_form_vertex_rendering_function() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[TreeForm[12[2, 6[2, 3]], VertexRenderingFunction -> \
+       (Style[Text[#2, #1, Background -> White], 24] &)], \"SVG\"]",
+    )
+    .unwrap();
+    for label in ["12", "6", "2", "3"] {
+      assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
+    assert!(svg.contains("font-size=\"24\""), "{svg}");
+    // No light-yellow default boxes, only the white label backgrounds.
+    assert!(!svg.contains("rgb(255,255,222)"), "{svg}");
+    assert!(svg.contains("fill=\"rgb(255,255,255)\""), "{svg}");
+    // `Automatic` keeps the default boxes.
+    let svg = interpret(
+      "ExportString[TreeForm[f[x], VertexRenderingFunction -> Automatic], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("rgb(255,255,222)"), "{svg}");
+  }
+
   #[test]
   fn tree_form_nested() {
     clear_state();
@@ -51500,6 +52732,56 @@ mod graphics_grid {
     );
   }
 
+  /// A slight overlap of a tall narrow picture and a plot keeps each at
+  /// its own width, the plot a little over the picture, instead of
+  /// setting both at the even pitch of the wider one.
+  #[test]
+  fn graphics_row_slight_negative_spacing_keeps_own_widths() {
+    let svg = export_svg(
+      "GraphicsRow[{Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 6}]], \
+       Plot[Sin[t], {t, 0, 9}]}, Spacings -> -10, ImageSize -> 600]",
+    );
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 2, "{svg}");
+    let (narrow, wide) = (cells[0], cells[1]);
+    assert!(wide[2] > 3.0 * narrow[2], "widths: {svg}");
+    // The plot starts just before the end of the picture.
+    let overlap = narrow[0] + narrow[2] - wide[0];
+    assert!(overlap > 0.0 && overlap < 20.0, "overlap {overlap}: {svg}");
+    assert!((wide[0] + wide[2] - 600.0).abs() <= 1.0, "{svg}");
+  }
+
+  /// A 3D picture with a fixed `ImageSize -> {w, h}` (and an automatic
+  /// `AspectRatio`) takes a row cell of the shape of its content, not a
+  /// cell of the shape of its box: a tall object gets a narrow cell. This
+  /// holds for a `Show` of a 3D picture held in a variable too.
+  #[test]
+  fn graphics_row_3d_cell_follows_content_not_fixed_box() {
+    for item in [
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 6}], ImageSize -> {50, 50}]",
+      "Show[g, Boxed -> False, ImageSize -> {50, 50}]",
+    ] {
+      let svg = export_svg(&format!(
+        "g = Graphics3D[Cuboid[{{0, 0, 0}}, {{1, 1, 6}}]]; \
+         GraphicsRow[{{{item}, Graphics[Rectangle[{{0, 0}}, {{3, 1}}]]}}, \
+         ImageSize -> 600]"
+      ));
+      let cells = layout_cells(&svg);
+      assert_eq!(cells.len(), 2, "{svg}");
+      let tall = cells[0];
+      assert!(tall[3] > 3.0 * tall[2], "{item}: {svg}");
+      assert!(cells[1][2] > 2.0 * tall[2], "{item}: {svg}");
+    }
+    // An explicit `AspectRatio` keeps the box's shape.
+    let svg = export_svg(
+      "GraphicsRow[{Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 6}], \
+       AspectRatio -> 1, ImageSize -> {50, 50}], \
+       Graphics[Rectangle[{0, 0}, {3, 1}]]}, ImageSize -> 600]",
+    );
+    let cells = layout_cells(&svg);
+    assert!((cells[0][2] - cells[0][3]).abs() <= 1.0, "{svg}");
+  }
+
   /// `Spacings -> {{s1, s2, …}, v}` sets each horizontal gap on its own:
   /// position `i` is the gap to the left of column `i`, so `s2` separates
   /// the first two cells and `s3` the next two. Before, a list was ignored
@@ -51768,6 +53050,43 @@ mod graphics_grid {
         assert!(tag.contains("font-size=\"12\""), "{code}: {tag}");
         assert!(!tag.contains("monospace"), "{code}: {tag}");
       }
+    }
+  }
+
+  /// The `"GenericButton"` stylesheet style (the face of button labels)
+  /// sets text at 12 points in a proportional face; explicit sizes and
+  /// weights written next to it still apply.
+  #[test]
+  fn generic_button_named_style_sets_sans_text() {
+    let tags_of = |code: &str| -> Vec<String> {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      svg
+        .match_indices("<text")
+        .map(|(i, _)| svg[i..i + svg[i..].find('>').unwrap()].to_string())
+        .collect()
+    };
+    for code in [
+      "Style[\"steps\", \"GenericButton\"]",
+      "Grid[{{Style[\"steps\", \"GenericButton\"]}}]",
+    ] {
+      let tags = tags_of(code);
+      assert!(!tags.is_empty(), "{code}: no text");
+      for tag in tags {
+        assert!(tag.contains("font-size=\"12\""), "{code}: {tag}");
+        assert!(!tag.contains("monospace"), "{code}: {tag}");
+      }
+    }
+    for code in [
+      "Style[\"steps\", \"GenericButton\", Bold, 20]",
+      "Labeled[Graphics[Disk[], ImageSize -> 100], \
+       Style[\"steps\", \"GenericButton\", Bold, 20], Top]",
+    ] {
+      let tags = tags_of(code);
+      let tag = tags.iter().find(|t| !t.is_empty()).expect("a text element");
+      assert!(tag.contains("font-size=\"20\""), "{code}: {tag}");
+      assert!(tag.contains("font-weight=\"bold\""), "{code}: {tag}");
+      assert!(!tag.contains("monospace"), "{code}: {tag}");
     }
   }
 
@@ -55476,6 +56795,23 @@ mod framed {
   }
 
   #[test]
+  fn framed_translucent_background_keeps_its_opacity() {
+    // A `Background` color with an alpha fills the frame translucently,
+    // both for a lone `Framed` and for one nested inside an expression.
+    for code in [
+      "Framed[x, Background -> Hue[0.5, 1, 1, 0.15]]",
+      "Framed[Framed[x, Background -> Hue[0.5, 1, 1, 0.15]] + y]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      assert!(
+        svg.contains("fill=\"rgb(0,255,255)\" fill-opacity=\"0.15\""),
+        "{code} should fill its frame translucently, got: {svg}"
+      );
+    }
+  }
+
+  #[test]
   fn framed_without_background_has_unfilled_frame() {
     clear_state();
     let result = interpret_with_stdout("Framed[x]").unwrap();
@@ -57909,6 +59245,35 @@ mod log_linear_plot {
 
 mod contour_plot_3d {
   use super::*;
+
+  // `MaxRecursion -> r` halves the cells a curved surface bends across up
+  // to `r` times, and the default mesh follows the halved cells' faces,
+  // so a sphere's x mesh planes get twice as dense per level. A flat
+  // surface needs no halving and keeps the initial grid's planes.
+  #[test]
+  fn max_recursion_refines_curved_surfaces_and_their_mesh() {
+    clear_state();
+    let x_planes = |surface: &str, opts: &str| {
+      interpret(&format!(
+        "g = ContourPlot3D[{surface}, {{x, -2, 2}}, {{y, -2, 2}}, \
+         {{z, -2, 2}}, PlotPoints -> 5{opts}]; \
+         Union[Flatten[First[Cases[g, Line[_], Infinity]][[1, All, All, 1]]]]"
+      ))
+      .unwrap()
+    };
+    let sphere = "x^2 + y^2 + z^2 == 1";
+    assert_eq!(x_planes(sphere, ""), "{0.}");
+    assert_eq!(x_planes(sphere, ", MaxRecursion -> 0"), "{0.}");
+    assert_eq!(x_planes(sphere, ", MaxRecursion -> 1"), "{-0.5, 0., 0.5}");
+    assert_eq!(
+      x_planes(sphere, ", MaxRecursion -> 2"),
+      "{-0.75, -0.5, -0.25, 0., 0.25, 0.5, 0.75}"
+    );
+    assert_eq!(
+      x_planes("x + y + z == 1", ", MaxRecursion -> 2"),
+      "{-2., -1., 0., 1., 2.}"
+    );
+  }
 
   // An equation no point of the box satisfies still gives a picture: the
   // empty box with its axes and labels, as Wolfram draws it. It used to be
@@ -60693,9 +62058,13 @@ mod timeline_plot {
   }
 
   #[test]
-  fn empty_returns_unevaluated() {
-    // No interpretable dates: Wolfram leaves the expression unevaluated.
-    assert_eq!(interpret("TimelinePlot[{}]").unwrap(), "TimelinePlot[{}]");
+  fn without_dates_is_empty_timeline() {
+    for data in ["{}", "x", "f[1]", "{x, y}", "FrobeniusNumber[1, 2]"] {
+      assert_eq!(
+        interpret(&format!("TimelinePlot[{data}]")).unwrap(),
+        "-Graphics-"
+      );
+    }
   }
 }
 
@@ -61428,6 +62797,36 @@ mod manipulate {
     assert_eq!(result, "10");
   }
 
+  /// Regression: an `Initialization` that sizes an array by hidden
+  /// `ControlType -> None` controls runs with those controls at their
+  /// starting values (a DynamicModule sets its variables before its
+  /// Initialization), instead of reporting `RandomInteger::array` for the
+  /// bare control symbols. The controls themselves stay unbound afterwards.
+  #[test]
+  fn initialization_sees_control_starting_values() {
+    let out = woxi::interpret_with_stdout(
+      "Manipulate[m, {{rows, 3}, ControlType -> None}, \
+       {{cols, 4}, ControlType -> None}, {k, 2, 5}, \
+       Initialization :> {m = RandomInteger[{-9, 9}, {rows, cols}]; \
+       len = k + Length[m]}]; {Dimensions[m], len, rows, cols, k}",
+    )
+    .unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert_eq!(out.result, "{{3, 4}, 5, rows, cols, k}");
+  }
+
+  /// Regression: an `Initialization` defining a helper with a pattern
+  /// variable named like a control keeps that variable a pattern.
+  #[test]
+  fn initialization_pattern_variable_named_like_control() {
+    let result = interpret(
+      "Manipulate[g[t], {{t, 2}, 0, 5}, \
+       Initialization :> (g[t_] := t^2)]; g[x]",
+    )
+    .unwrap();
+    assert_eq!(result, "x^2");
+  }
+
   /// Regression: a variable spec's bound (`Length[func]`) that references a
   /// symbol only `Initialization :> …` defines must still resolve, even
   /// though the spec appears earlier in the argument list than the
@@ -61726,9 +63125,10 @@ mod manipulate {
       assert!(svg.starts_with("<svg"), "choice {i}: {svg:?}");
       assert!(svg.contains("<line"), "fraction bar for choice {i}: {svg}");
     }
-    // Labels are typeset in TraditionalForm: `BesselJ[1, k Pi]` is `J₁(π k)`.
+    // Labels are typeset in StandardForm, as the FrontEnd shows a value:
+    // `BesselJ[1, k π]`, not TraditionalForm's `J₁(π k)`.
     let bessel = value_label_svgs[0].as_deref().unwrap();
-    assert!(bessel.contains(">J</text>"), "{bessel}");
+    assert!(bessel.contains(">BesselJ</text>"), "{bessel}");
     for i in [3, 4] {
       assert!(value_label_svgs[i].is_none(), "choice {i} stays text");
     }
@@ -64050,6 +65450,33 @@ mod manipulate {
         // sorts first (`"rest" + Row[…]` in wolframscript).
         assert_eq!(value_labels[0], "(a1)/(b2)");
         assert_eq!(value_labels[1], "rest + m\u{2081}+");
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  /// A quotient or negative power of styled text is typeset with a fraction
+  /// bar on its button, as the FrontEnd stacks it, while its text column
+  /// keeps the flat spelling.
+  #[test]
+  fn spec_styled_reciprocal_choice_labels_stack() {
+    let expr = interpret_to_expr(
+      "Manipulate[k, {{k, 1}, {1 -> Row[{Style[\"a\", Italic], \"1\"}] / \
+       Row[{Style[\"b\", Italic], \"2\"}], 2 -> Style[\"k\", Italic]^(-2), \
+       3 -> Style[\"k\", Italic]^2}}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a setter spec");
+    match &spec.controls[0] {
+      ManipulateControl::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert_eq!(value_labels[0], "(a1)/(b2)");
+        assert!(value_label_svgs[0].is_some(), "{value_labels:?}");
+        assert!(value_label_svgs[1].is_some(), "{value_labels:?}");
+        assert!(value_label_svgs[2].is_none(), "{value_labels:?}");
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
@@ -74756,6 +76183,32 @@ mod graphics3d_cylinder_scene_ring_cap {
     assert!(n <= 2 * (200 * 48 * 2 + 2 * 48), "{n} polygons");
   }
 
+  /// Regression: a `Cylinder` exactly as wide as an explicit `PlotRange`
+  /// (radius 1.4 in a range of ±1.4) was cut along the four sides of the
+  /// box it touches, because its facets lie on the circumscribed polygon
+  /// and so reach just past its round surface. The slivers left along the
+  /// cuts showed as light seams through a translucent drum. It is drawn
+  /// uncut, as in a slightly wider range.
+  #[test]
+  fn cylinder_touching_the_plot_range_is_not_cut() {
+    let drum = |r: &str| {
+      polygons(&format!(
+        "Graphics3D[{{Opacity[0.2], \
+         Cylinder[{{{{0, 0, 0.7}}, {{0, 0, -2.1}}}}, 1.4]}}, \
+         PlotRange -> {{{{-{r}, {r}}}, {{-{r}, {r}}}, {{-2.4, 1}}}}]"
+      ))
+    };
+    assert_eq!(drum("1.4"), drum("1.5"));
+    // Cut in one direction only, it is still cut there and kept in the
+    // other.
+    let cut = polygons(
+      "Graphics3D[Cylinder[{{0, 0, 0.7}, {0, 0, -2.1}}, 1.4], \
+       PlotRange -> {{-1, 1.4}, {-1.4, 1.4}, {-2.4, 1}}]",
+    );
+    assert_ne!(cut, drum("1.5"));
+    assert!(cut > 48, "the cut drum is missing: {cut} polygons");
+  }
+
   /// A crowd of thin rods standing on the floor of an explicit `PlotRange`
   /// (the legs of a frame) is throttled like an uncut crowd.
   #[test]
@@ -74802,6 +76255,25 @@ mod revolution_plot3d_part_extraction {
       )
       .unwrap(),
       "{1., 3., 2.}"
+    );
+  }
+
+  /// A scalar body that varies with θ is still the height `z = f(t, θ)`
+  /// above the point at radius `t`: the surface spans the disk of radius
+  /// `t_max` and its heights take the body's values, rather than the body
+  /// being read as the radius.
+  #[test]
+  fn revolution_plot3d_scalar_height_depending_on_theta() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "pts = First[RevolutionPlot3D[t^2 Cos[th]^2, {t, 0, 2}, \
+         {th, 0, 3 Pi/2}]][[1]]; \
+         {Round[Max[Norm /@ pts[[All, 1 ;; 2]]], 0.01], \
+         Round[Min[pts[[All, 3]]], 0.01], Round[Max[pts[[All, 3]]], 0.01]}"
+      )
+      .unwrap(),
+      "{2., 0., 4.}"
     );
   }
 
@@ -77186,6 +78658,76 @@ mod grid_text_in_graphics {
       svg.contains("x1=\"0.00\" y1=\"109.00\" x2=\"218.00\""),
       "{svg}"
     );
+  }
+
+  /// The `<svg x=… y=…>` origins of the pictures nested in a grid's SVG.
+  fn nested_picture_origins(svg: &str) -> Vec<(f64, f64)> {
+    svg
+      .split("<svg x=\"")
+      .skip(1)
+      .map(|rest| {
+        let x: f64 = rest.split('"').next().unwrap().parse().unwrap();
+        let y: f64 = rest
+          .split("y=\"")
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+          .parse()
+          .unwrap();
+        (x, y)
+      })
+      .collect()
+  }
+
+  /// An `Alignment` option must not move the pictures of a grid apart: a
+  /// framed grid of 40-pixel pictures keeps them 9 pixels apart (and 4.5
+  /// pixels inside the frame) with or without it, and an unframed one 6
+  /// pixels apart with no margin. Regression: with `Alignment -> Top` the
+  /// table engine spaced them as text cells, 12 pixels apart horizontally
+  /// and 2 vertically.
+  #[test]
+  fn grid_alignment_keeps_picture_spacing() {
+    let grid = |opts: &str| {
+      interpret(&format!(
+        r#"g = Graphics[Disk[], ImageSize -> 40]; ExportString[Grid[{{{{g, g, g}}, {{g, g, g}}}}{opts}], "SVG"]"#
+      ))
+      .unwrap()
+    };
+    for opts in [
+      ", Frame -> True, Alignment -> Top",
+      ", Frame -> All, Alignment -> Left",
+    ] {
+      let svg = grid(opts);
+      let origins = nested_picture_origins(&svg);
+      assert_eq!(origins.len(), 6, "{svg}");
+      let (x0, y0) = origins[0];
+      assert!((x0 - 4.5).abs() <= 0.5 && (y0 - 4.5).abs() <= 0.5, "{svg}");
+      assert_eq!(origins[1].0 - x0, 49.0, "{svg}");
+      assert_eq!(origins[2].0 - origins[1].0, 49.0, "{svg}");
+      assert_eq!(origins[3].1 - y0, 49.0, "{svg}");
+    }
+    let svg = grid(", Alignment -> Top");
+    let origins = nested_picture_origins(&svg);
+    assert_eq!(origins[0].0, 0.0, "{svg}");
+    assert_eq!(origins[1].0, 46.0, "{svg}");
+    assert_eq!(origins[2].0, 92.0, "{svg}");
+    assert_eq!(origins[3].1 - origins[0].1, 46.0, "{svg}");
+    assert!(svg.starts_with("<svg width=\"132\""), "{svg}");
+  }
+
+  /// A picture centered in a grid column sits in the middle of the cell's
+  /// own area, not of the column run with its uneven outer gaps.
+  #[test]
+  fn grid_picture_centered_between_uneven_gaps() {
+    let svg = interpret(
+      r#"g = Graphics[Disk[], ImageSize -> 40]; ExportString[Grid[{{g, "a"}}, Spacings -> {{1 -> 0, 2 -> 2}, Automatic}, Alignment -> Center], "SVG"]"#,
+    )
+    .unwrap();
+    let origins = nested_picture_origins(&svg);
+    assert_eq!(origins.len(), 1, "{svg}");
+    assert_eq!(origins[0].0, 0.0, "{svg}");
   }
 
   #[test]
@@ -83387,7 +84929,7 @@ mod generalized_bar_chart {
     let plain = export_svg(
       r#"Graphics[Text[Row[{"v = ", TraditionalForm[NumberForm[{1., 2.123}, {3, 2}]]}], {0, 0}]]"#,
     );
-    assert!(plain.contains("v = {1.00,2.12}"), "{plain}");
+    assert!(plain.contains("v = {1.00, 2.12}"), "{plain}");
   }
 
   /// `Epilog` primitives are drawn over a `Histogram`, in its data
@@ -85747,6 +87289,34 @@ mod plot_content_regressions {
     );
   }
 
+  /// A user function whose symbolic value still depends on an unbound
+  /// symbol (a `Block` local left in a held `If` branch) is not analyzed
+  /// for jumps: Wolfram draws its curve joined across them.
+  #[test]
+  fn conditional_jumps_with_free_symbols_are_joined() {
+    let pieces = |code: &str| {
+      clear_state();
+      export_svg(code)
+        .lines()
+        .filter(|l| l.starts_with("<polyline") && l.contains("#3D99CC"))
+        .count()
+    };
+    assert_eq!(
+      pieces(
+        "g[x_, c_] := x + c; f[x_] := Block[{c = 1}, If[x > c, g[x, c], 0]]; \
+         Plot[f[x], {x, 0, 2}]"
+      ),
+      1
+    );
+    // Once the local is substituted everywhere the jump is excluded.
+    assert_eq!(
+      pieces(
+        "f[x_] := Block[{c = 1}, If[x > c, x + 1, 0]]; Plot[f[x], {x, 0, 2}]"
+      ),
+      2
+    );
+  }
+
   /// A jump much smaller than the change of a steep branch beside it is
   /// still found: the boundaries the conditions name are tested directly
   /// instead of relying on the bisection, which follows the larger change.
@@ -85890,6 +87460,38 @@ mod plot_content_regressions {
     );
     assert!(svg.contains(">6</text>") && svg.contains(">-6</text>"));
     assert!(!svg.contains(">5000</text>") && !svg.contains(">20000</text>"));
+  }
+
+  /// A bare `PlotRange -> {y0, y1}` given to `Show` itself limits only the
+  /// vertical axis: horizontally the picture spans every plot shown, not
+  /// just the domain of the first one.
+  #[test]
+  fn show_own_y_range_spans_all_plots_horizontally() {
+    for range in ["{-3, 5}", "{5, -3}"] {
+      let svg = export_svg(&format!(
+        "Show[{{Plot[1, {{x, -1, 1}}], Plot[x, {{x, -2, 2}}]}}, \
+         PlotRange -> {range}]"
+      ));
+      assert!(
+        svg.contains(">-2</text>") && svg.contains(">2</text>"),
+        "{range}: {svg}"
+      );
+      assert!(!svg.contains(">-0.5</text>"), "{range}: {svg}");
+    }
+  }
+
+  /// The same with primitive graphics shown beside the plots.
+  #[test]
+  fn show_own_y_range_with_primitives_spans_all_plots_horizontally() {
+    let svg = export_svg(
+      "Show[{Plot[1, {x, -1, 1}], Plot[x, {x, -3, 3}], \
+       Graphics[Point[{0, 0}]]}, PlotRange -> {-4, 5}]",
+    );
+    assert!(
+      svg.contains(">-3</text>") && svg.contains(">3</text>"),
+      "{svg}"
+    );
+    assert!(!svg.contains(">-0.5</text>"), "{svg}");
   }
 }
 
@@ -89502,6 +91104,85 @@ mod plot_option_lists_and_merged_contour_styles {
     assert!(contours.iter().all(|(_, dashed)| *dashed), "{svg}");
   }
 
+  /// An explicit contour level at or below the bottom of the value range
+  /// draws no line but still bounds an (empty) band, so the
+  /// `ContourShading` colors of the visible bands start after it.
+  #[test]
+  fn contour_level_below_the_range_shifts_the_shading_colors() {
+    let fills = |code: &str| {
+      let svg = export_svg(code);
+      (
+        svg.matches("fill=\"rgb(0,0,255)\"").count(),
+        svg.matches("fill=\"rgb(255,0,0)\"").count(),
+      )
+    };
+    let (blue, red) = fills(
+      "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {1, 0}, ContourShading -> {Blue, Red}]",
+    );
+    let (swapped_blue, swapped_red) = fills(
+      "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {1}, ContourShading -> {Red, Blue}]",
+    );
+    assert!(blue > 0 && red > 0);
+    assert_eq!((blue, red), (swapped_blue, swapped_red));
+    // Levels below the range count once each, however often they repeat.
+    assert_eq!(
+      fills(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         Contours -> {1, -1, -2, -2}, ContourShading -> {Blue, Red}]"
+      ),
+      fills(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         Contours -> {1}, ContourShading -> {Blue, Red}]"
+      )
+    );
+  }
+
+  /// The contour lines carry the parts of the default look their
+  /// `ContourStyle` leaves unset, so `plot[[1]]` drawn in another
+  /// `Graphics` keeps them gray and translucent.
+  #[test]
+  fn contour_lines_keep_the_default_color_in_their_primitives() {
+    let heads = |style: &str| {
+      interpret(&format!(
+        "Cases[ContourPlot[x^2 + y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+         Contours -> {{0.5}}, PlotPoints -> 5{style}][[1, 1, 2]], \
+         {{d___, _Line}} :> {{d}}]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(heads(""), "{{GrayLevel[0], Opacity[0.5]}}");
+    assert_eq!(
+      heads(", ContourStyle -> Thickness[0.01]"),
+      "{{GrayLevel[0], Opacity[0.5], Thickness[0.01]}}"
+    );
+    assert_eq!(heads(", ContourStyle -> Red"), "{{RGBColor[1, 0, 0]}}");
+    assert_eq!(heads(", ContourShading -> None"), "{{GrayLevel[0]}}");
+  }
+
+  /// An equation curve whose `ContourStyle` gives only a color keeps the
+  /// default 2-point width in its primitives, and one that gives only a
+  /// width keeps the default color.
+  #[test]
+  fn equation_curves_keep_the_default_width_in_their_primitives() {
+    let primitives = |style: &str| {
+      interpret(&format!(
+        "ContourPlot[x == y, {{x, -1, 1}}, {{y, -1, 1}}, \
+         ContourStyle -> {style}][[1, 1, 2]] /. Line[_] -> Line"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      primitives("Green"),
+      "{AbsoluteThickness[2], RGBColor[0, 1, 0], Line}"
+    );
+    assert_eq!(
+      primitives("Thickness[0.01]"),
+      "{Thickness[0.01], RGBColor[0.24, 0.6, 0.8], Line}"
+    );
+  }
+
   /// The nested style becomes one `Directive` in the plot's primitives.
   #[test]
   fn nested_contour_style_becomes_a_directive() {
@@ -89818,6 +91499,35 @@ mod display_form_fraction_boxes_in_layouts {
     assert_eq!(bars(&svg), 3, "{svg}");
     assert!(!svg.contains(">12<"), "{svg}");
     assert!(svg.contains("font-size=\"18.0\""), "{svg}");
+  }
+
+  /// Regression: a `Graphics` `Text` label laid out as a `Column` with a
+  /// `Row` holding a rational (`Row[{"R = ", 1/2, "F"}]`) set the
+  /// fraction's numerator, bar and denominator as text lines of their own.
+  #[test]
+  fn graphics_text_column_stacks_rational_in_row() {
+    let svg = svg_of(
+      "Graphics[Text[Style[Column[{\"first line\", \
+         Row[{\"R = \", 1/2, \"F\"}], \"last line\"}], 18], {0, 0}]]",
+    );
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(!svg.contains(">-<"), "{svg}");
+    assert!(svg.contains(">first line<"), "{svg}");
+    assert!(svg.contains(">last line<"), "{svg}");
+    // The plain lines keep the graphic's proportional text face.
+    assert!(!svg.contains("monospace"), "{svg}");
+  }
+
+  /// A styled `Row` line with a symbolic quotient stacks it in place too.
+  #[test]
+  fn graphics_text_column_stacks_quotient_in_styled_row() {
+    let svg = svg_of(
+      "Graphics[Text[Column[{\"z\", Style[Row[{\"v = \", x/y}], Red]}], \
+       {0, 0}]]",
+    );
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(svg.contains(">z<"), "{svg}");
+    assert!(!svg.contains(">-<"), "{svg}");
   }
 
   /// A box shown through `DisplayForm` without a fraction keeps its
@@ -90274,7 +91984,7 @@ mod column_text_label_fractions {
 }
 
 /// `AxesEdge -> Automatic` puts each 3-D axis on the exposed (silhouette)
-/// box edge nearest the viewer. For a cube seen from the default
+/// box edge longest on screen (usually the one nearest the viewer). For a cube seen from the default
 /// `ViewPoint` that is the upper-left edge for the y axis; for a flat box
 /// it is the lower-right one. The x axis, along the front face, stays on
 /// the bottom edge even of a tall box.
@@ -90327,6 +92037,27 @@ mod automatic_axes_edge_3d {
     assert_eq!(
       tall(""),
       tall(", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}")
+    );
+  }
+
+  #[test]
+  fn nearly_frontal_view_puts_y_axis_on_longer_edge() {
+    // Seen nearly face-on, the upper-left y edge of a cube is nearer the
+    // eye but more foreshortened than the lower-right one; Wolfram takes
+    // the longer one on screen.
+    let frontal = |extra: &str| {
+      export_svg(&format!(
+        "Graphics3D[Cuboid[], Axes -> True, ViewPoint -> {{1, -3.4, 2}}, \
+         PlotRange -> {{{{-2, 2}}, {{-2, 2}}, {{-2, 2}}}}{extra}]"
+      ))
+    };
+    assert_eq!(
+      frontal(""),
+      frontal(", AxesEdge -> {{-1, -1}, {1, -1}, {-1, -1}}")
+    );
+    assert_ne!(
+      frontal(""),
+      frontal(", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}")
     );
   }
 
@@ -92637,6 +94368,27 @@ fn plot_epilog_inset_of_rotated_graphic() {
   );
   assert!(!svg.contains("Rotate"), "{svg}");
   assert!(svg.contains("<g transform=\"rotate(-45.000"), "{svg}");
+}
+
+/// `Inset[picture, pos, opos, size, {dx, dy}]` in a plot's `Epilog` turns
+/// the picture about `pos` so its x axis points along `{dx, dy}`.
+#[test]
+fn plot_epilog_inset_turned_by_a_direction_vector() {
+  let svg = export_svg(
+    "ParametricPlot[{t, t}, {t, 0, 4}, Epilog -> Inset[Graphics[\
+       Rectangle[{0, -0.5}, {1.5, 0.5}]], {2, 2}, {0.75, 0}, 1, {0, -1}]]",
+  );
+  assert!(svg.contains("<g transform=\"rotate(90.000"), "{svg}");
+  let svg = export_svg(
+    "ParametricPlot[{t, t}, {t, 0, 4}, Epilog -> Inset[Graphics[\
+       Rectangle[{0, -0.5}, {1.5, 0.5}]], {2, 2}, {0.75, 0}, 1, {1, 1}]]",
+  );
+  assert!(svg.contains("<g transform=\"rotate(-45.000"), "{svg}");
+  let svg = export_svg(
+    "ParametricPlot[{t, t}, {t, 0, 4}, Epilog -> Inset[Graphics[\
+       Rectangle[{0, -0.5}, {1.5, 0.5}]], {2, 2}, {0.75, 0}, 1, {1, 0}]]",
+  );
+  assert!(!svg.contains("<g transform=\"rotate("), "{svg}");
 }
 
 /// A `ScientificForm` (or `NumberForm`) in a frame label sets on one line,
@@ -98425,4 +100177,40 @@ mod saved_initialization_session_definitions {
     );
     assert_eq!(interpret("{scale, shift}").unwrap(), "{2, 1}");
   }
+}
+
+/// An explicit `PlotRangePadding` does not widen the sphere that
+/// `SphericalRegion -> True` frames an automatic range by. Regression: an
+/// unboxed 11 × 11 × 11 heap of unit cubes under `PlotRangePadding -> 1`
+/// at `ImageSize -> {400, 300}` was drawn 209 × 226 px (the sphere around
+/// the padded box), where Wolfram's snapshot has it about 243 × 267 pt.
+#[test]
+fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
+  let scene = |opts: &str| {
+    export_svg(&format!(
+      "Graphics3D[Cuboid /@ Tuples[Range[11], 3], Boxed -> False, \
+       ImageSize -> {{400, 300}}, SphericalRegion -> True{opts}]"
+    ))
+  };
+  let plain = polygon_extent(&scene(""));
+  for padding in ["1", "3", "Scaled[0.1]"] {
+    let (width, height) =
+      polygon_extent(&scene(&format!(", PlotRangePadding -> {padding}")));
+    assert!(
+      (width - plain.0).abs() < 1.0,
+      "{padding}: {width} vs {plain:?}"
+    );
+    assert!((height - plain.1).abs() < 1.0, "{padding}: {height}");
+    assert!(width > 235.0 && width < 255.0, "{padding}: {width}");
+    assert!(height > 255.0 && height < 280.0, "{padding}: {height}");
+  }
+  // A pinned `PlotRange` still frames the sphere around its padded box.
+  let pinned = |padding: &str| {
+    polygon_extent(&scene(&format!(
+      ", PlotRange -> {{{{1, 12}}, {{1, 12}}, {{1, 12}}}}, \
+       PlotRangePadding -> {padding}"
+    )))
+  };
+  let (wide, narrow) = (pinned("0"), pinned("3"));
+  assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }

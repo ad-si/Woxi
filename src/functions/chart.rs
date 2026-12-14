@@ -148,7 +148,8 @@ fn extract_grouped<T>(
   value: impl Fn(&Expr) -> Option<T>,
 ) -> Result<Vec<Vec<T>>, InterpreterError> {
   let chart_datum_value = value;
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
@@ -6417,7 +6418,8 @@ fn labeling_function_result(
 /// row; a matrix `{{v1, v2, ...}, {w1, w2, ...}, ...}` becomes one row
 /// per sublist and renders as concentric rings (one ring per dataset).
 fn extract_pie_rows(arg: &Expr) -> Result<Vec<Vec<f64>>, InterpreterError> {
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
@@ -10137,7 +10139,8 @@ fn date_list_plot_ast_impl(
   kind: DateListKind,
 ) -> Result<Expr, InterpreterError> {
   let log_y = kind == DateListKind::Log;
-  let data = evaluate_expr_to_expr(&args[0])?;
+  // (Evaluated already: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A TimeSeries plots as its {date, value} path, and a list of them as one
   // dataset per series.
   let path_of = |pairs: Vec<(Expr, Expr)>| {
@@ -10613,7 +10616,30 @@ pub fn candlestick_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashMap;
 
-  let data = evaluate_expr_to_expr(&args[0])?;
+  // A mask is an image, a graphic, a region, Automatic or None.
+  if let Some(mask) = args.get(1)
+    && !matches!(mask, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+    && !matches!(mask, Expr::Image { .. } | Expr::Graphics { .. })
+    && !matches!(mask, Expr::Identifier(s) if s == "Automatic" || s == "None")
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "RegionQ",
+        std::slice::from_ref(mask)
+      ),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WordCloud::invmsk: ",
+      mask,
+      " is not a valid mask specification. Expecting an Image, a Graphics, \
+       a Region, Automatic or None.",
+    ));
+    return Ok(unevaluated("WordCloud", args));
+  }
+
+  // (Evaluated already: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A string is the text its words come from, stopwords deleted; any other
   // non-list is a single item.
   let data = match &data {
@@ -10666,7 +10692,8 @@ pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let mut freq: HashMap<String, f64> = HashMap::new();
           let mut first_seen: Vec<String> = Vec::new();
           for item in items {
-            let ev = evaluate_expr_to_expr(item).unwrap_or(item.clone());
+            let ev = crate::quietly(|| evaluate_expr_to_expr(item))
+              .unwrap_or(item.clone());
             let w = word_text(&ev);
             let count = freq.entry(w.clone()).or_insert(0.0);
             if *count == 0.0 {

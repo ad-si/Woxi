@@ -993,6 +993,22 @@ fn map_at_rebuilt(
       out.push(prefix.clone());
       return Some(());
     }
+    // An integer level of a list reaches its part without copying the
+    // siblings, which would make expanding many positions quadratic.
+    if let Expr::List(items) = expr
+      && let Some(i) = expr_to_i128(&spec[0])
+      && i != 0
+    {
+      let len = items.len() as i128;
+      let idx = if i > 0 { i - 1 } else { len + i };
+      prefix.push(i);
+      match usize::try_from(idx).ok().and_then(|u| items.get(u)) {
+        Some(c) => expand_spec(c, &spec[1..], prefix, out)?,
+        None => out.push(prefix.clone()),
+      }
+      prefix.pop();
+      return Some(());
+    }
     let parts = path_parts(expr);
     for i in level_indices(expr, &spec[0])? {
       prefix.push(i);
@@ -1084,6 +1100,9 @@ fn map_at_rebuilt(
   ) -> Result<Result<Expr, Vec<String>>, InterpreterError> {
     let mut order: Vec<&(Vec<i128>, Vec<String>)> = paths.iter().collect();
     order.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
+    if let Some(result) = apply_list_paths_batched(func, expr, &order)? {
+      return Ok(Ok(result));
+    }
     let mut result = expr.clone();
     for (path, spec) in order {
       match apply_path(func, &result, path)? {
@@ -1092,6 +1111,109 @@ fn map_at_rebuilt(
       }
     }
     Ok(Ok(result))
+  }
+
+  // The 0-based child indices of a path that only descends through lists,
+  // or `None` when it leaves them, addresses a head or runs past an end.
+  fn list_path_indices(expr: &Expr, path: &[i128]) -> Option<Vec<usize>> {
+    let mut node = expr;
+    let mut indices = Vec::with_capacity(path.len());
+    for &n in path {
+      let Expr::List(items) = node else {
+        return None;
+      };
+      let len = items.len() as i128;
+      let idx = if n > 0 { n - 1 } else { len + n };
+      if n == 0 || idx < 0 || idx >= len {
+        return None;
+      }
+      indices.push(idx as usize);
+      node = &items[idx as usize];
+    }
+    Some(indices)
+  }
+
+  fn list_target<'a>(expr: &'a Expr, indices: &[usize]) -> &'a Expr {
+    indices.iter().fold(expr, |node, &i| match node {
+      Expr::List(items) => &items[i],
+      _ => unreachable!("paths are validated before they are followed"),
+    })
+  }
+
+  // Put the transformed parts back into nested lists in one pass, copying
+  // each list on the way to a replaced part only once.
+  fn put_list_parts(expr: &Expr, mut entries: Vec<(&[usize], Expr)>) -> Expr {
+    if let Some(pos) = entries.iter().position(|(p, _)| p.is_empty()) {
+      return entries.swap_remove(pos).1;
+    }
+    let Expr::List(items) = expr else {
+      unreachable!("paths are validated before they are followed")
+    };
+    let mut items = items.to_vec();
+    let mut groups: std::collections::BTreeMap<usize, Vec<(&[usize], Expr)>> =
+      std::collections::BTreeMap::new();
+    for (path, value) in entries {
+      groups.entry(path[0]).or_default().push((&path[1..], value));
+    }
+    for (i, sub) in groups {
+      items[i] = put_list_parts(&items[i], sub);
+    }
+    Expr::List(items.into())
+  }
+
+  // Apply f at many paths without rebuilding the whole expression once per
+  // path (which made `MapAt[f, expr, Position[expr, pattern]]` quadratic).
+  // Handles the common case of paths that only run through lists; anything
+  // else returns `None` for the general one-path-at-a-time code. The paths
+  // arrive deepest first, and f is called in exactly that order: paths of
+  // equal depth address disjoint parts (or the same part, which is then
+  // transformed again), and a shallower path only ever reaches parts that a
+  // deeper one has already transformed, so each depth is put back at once.
+  fn apply_list_paths_batched(
+    func: &Expr,
+    expr: &Expr,
+    order: &[&(Vec<i128>, Vec<String>)],
+  ) -> Result<Option<Expr>, InterpreterError> {
+    if order.len() < 2 {
+      return Ok(None);
+    }
+    let mut indexed: Vec<Vec<usize>> = Vec::with_capacity(order.len());
+    for (path, _) in order {
+      if path.is_empty() {
+        return Ok(None);
+      }
+      match list_path_indices(expr, path) {
+        Some(indices) => indexed.push(indices),
+        None => return Ok(None),
+      }
+    }
+    let mut result = expr.clone();
+    let mut start = 0;
+    while start < indexed.len() {
+      let depth = indexed[start].len();
+      let end = start
+        + indexed[start..]
+          .iter()
+          .take_while(|p| p.len() == depth)
+          .count();
+      let mut replaced: Vec<(&[usize], Expr)> = Vec::new();
+      let mut slot: std::collections::HashMap<&[usize], usize> =
+        std::collections::HashMap::new();
+      for path in &indexed[start..end] {
+        let path = path.as_slice();
+        if let Some(&k) = slot.get(path) {
+          let value = apply_func_ast(func, &replaced[k].1)?;
+          replaced[k].1 = value;
+        } else {
+          let value = apply_func_ast(func, list_target(&result, path))?;
+          slot.insert(path, replaced.len());
+          replaced.push((path, value));
+        }
+      }
+      result = put_list_parts(&result, replaced);
+      start = end;
+    }
+    Ok(Some(result))
   }
 
   // How a position specification is written, for diagnostics.
