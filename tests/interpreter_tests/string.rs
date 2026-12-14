@@ -6632,6 +6632,22 @@ mod make_expression {
     );
   }
 
+  // A `StyleBox` inside a row reads as the boxes it styles, also when it
+  // styles a comment between arguments. Regression: the whole row came
+  // back unread.
+  #[test]
+  fn style_box_inside_row_box_is_read_as_its_content() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{\"1\", \"+\", StyleBox[\"x\", FontWeight -> \"Bold\"]}]], \
+         ToExpression[RowBox[{\"f\", \"[\", StyleBox[RowBox[{\"(*\", \"c\", \"*)\"}], \
+           FontWeight -> \"Plain\"], \"1\", \"]\"}], StandardForm, HoldForm]}"
+      )
+      .unwrap(),
+      "{1 + x, HoldForm[f[1]]}"
+    );
+  }
+
   // `Evaluate[lhs] := rhs` assigns to what `lhs` evaluates to.
   #[test]
   fn evaluate_on_the_left_of_set_delayed() {

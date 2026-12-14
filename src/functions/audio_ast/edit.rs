@@ -43,6 +43,15 @@ pub fn audio_trim_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("AudioTrim", args));
   }
   let Some(audio) = parse_audio(&args[0]) else {
+    if !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if name == "Audio" || name == "Sound")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "AudioTrim::audio: Expecting an audio object instead of ",
+        &args[0],
+        ".",
+      ));
+    }
     return Ok(unevaluated("AudioTrim", args));
   };
   let n = audio.len();

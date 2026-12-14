@@ -2722,6 +2722,32 @@ mod differentiate_piecewise {
     );
   }
 
+  /// A condition in another variable with a machine bound keeps the
+  /// condition, without the `Reduce::ratnz` the internal splitting of the
+  /// line at `0.2` would raise.
+  #[test]
+  fn condition_with_machine_bound_in_another_variable() {
+    clear_state();
+    let result =
+      interpret_with_stdout("D[Piecewise[{{s t^2, t < 0.2}}, 3], s]").unwrap();
+    assert_eq!(result.result, "Piecewise[{{t^2, t < 0.2}}, 0]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result = interpret_with_stdout(
+      "f[s_, t_] := Piecewise[{{s t^2, t < 0.2}}, 3]; \
+       Derivative[1, 0][f][2, 0.1]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "0.010000000000000002");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result =
+      interpret_with_stdout("PiecewiseExpand[Piecewise[{{2 x, y < 0.5}}, 3]]")
+        .unwrap();
+    assert_eq!(result.result, "Piecewise[{{3, y >= 0.5}}, 2*x]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -6068,6 +6094,31 @@ mod pade_approximant {
 
 mod nintegrate {
   use super::*;
+
+  // An integrand with a removable 0/0 at the lower limit (here
+  // `(2 - 2 Cos[x])/(1 - Cos[x])`, which is 2 everywhere) is `1/0.` only
+  // where `1 - Cos[x]` rounds to 0. The integral is quiet: probing the
+  // integrand for breakpoints or stepping past such a point must not report
+  // `Power::infy` or `Infinity::indet`.
+  #[test]
+  fn removable_singularity_at_limit_is_silent() {
+    for code in [
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 10^-14, 1}] - Sqrt[2]",
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 0, Pi}] - Pi Sqrt[2]",
+      "NIntegrate[x^2/(1 - Cos[x]), {x, 10^-14, 1}] - 2.0572707844",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code}] < 10^-8")).unwrap(),
+        "True",
+        "for {code}"
+      );
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(msgs.is_empty(), "{code} reported {msgs:?}");
+    }
+  }
 
   // A symmetric range is folded onto its right half (even-odd
   // subdivision). The first wide panel over {-20, 20} only sampled the
@@ -12200,6 +12251,45 @@ mod ndsolve {
       .unwrap(),
       "{{2, 3}, {4, 5}}"
     );
+  }
+
+  /// Data mixing exact and machine numbers is stored as machine reals, as
+  /// wolframscript packs it, so an exact value at a grid point comes back
+  /// as a machine number and the exact value does not make every
+  /// evaluation of a long table rescan it.
+  #[test]
+  fn interpolation_of_mixed_exact_and_machine_data_is_machine() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0., 1}, {1., 2.}, {2., 5.}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2], f[\"ValuesOnGrid\"]}"
+      )
+      .unwrap(),
+      "{1., 1.5, {1., 2., 5.}}"
+    );
+    // All-exact data stays exact.
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 5}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2]}"
+      )
+      .unwrap(),
+      "{1, 3/2}"
+    );
+    // A long machine table whose first value is exact evaluates quickly.
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[Prepend[Table[{i/1000., 100. + Sin[i]}, \
+         {i, 1, 10000}], {0., 100}], InterpolationOrder -> 1]; \
+         Length[Table[f[x], {x, 0.1, 0.4, 0.001}]]"
+      )
+      .unwrap(),
+      "301"
+    );
+    assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
   }
 
   /// `PeriodicInterpolation -> True` treats the data as one period: a point
@@ -27437,6 +27527,33 @@ mod interpolation_with_derivatives {
       "{1.0625, 1.5, 2.}"
     );
   }
+
+  #[test]
+  fn stored_kernel_form_keeps_its_derivative_order() {
+    // The `y'` of a stored NDSolve solution carries the derivative order
+    // `{1}` in the sixth slot of its header; it used to be read as `y`.
+    let ifn = "InterpolatingFunction[{{0., 1.}}, {5, 7, 1, {3}, {4}, {1}, 0, 0, 0, Automatic, {}, {}, False}, {{0., 0.5, 1.}}, {Developer`PackedArrayForm, {0, 2, 4, 6}, {1., 0., 1.25, 1., 2., 2.}}, {Automatic}]";
+    // f = 1 + t^2, so this is f' = 2 t and its derivative is f'' = 2.
+    assert_eq!(
+      interpret(&format!(
+        "s = {ifn}; {{s[0.25], s[{{0.5, 0.75}}], s'[0.75], s[\"DerivativeOrder\"]}}"
+      ))
+      .unwrap(),
+      "{0.5, {1., 1.5}, 2., Derivative[1]}"
+    );
+  }
+
+  #[test]
+  fn ndsolve_solution_reports_its_derivative_order() {
+    assert_eq!(
+      interpret(
+        "sol = First[NDSolve[{x''[t] == -x[t], x[0] == 1, x'[0] == 0}, \
+         {x, x'}, {t, 0, 1}]]; #[\"DerivativeOrder\"] & /@ Values[sol]"
+      )
+      .unwrap(),
+      "{0, Derivative[1]}"
+    );
+  }
 }
 
 mod interpolation_n_dimensional {
@@ -34256,6 +34373,94 @@ mod surplus_argument_nonopt_sweep {
     assert_eq!(
       interpret("ToString[HoldForm[ReplaceAll[a, b, c]], InputForm]").unwrap(),
       "HoldForm[a /. Sequence[b, c]]"
+    );
+  }
+}
+
+mod limits_through_vanishing_radicands {
+  use super::*;
+
+  // A radicand with a double zero at the point has no Taylor series there;
+  // from one side its leading power factors out of the radical.
+  #[test]
+  fn one_sided_double_zero() {
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromBelow\"]"
+      )
+      .unwrap(),
+      "-1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[1 - Cos[x]]/x, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  // The radicand itself contains a radical, and only cancels to second
+  // order at the irrational point.
+  #[test]
+  fn nested_radicand_at_irrational_point() {
+    let z = "(Sqrt[4 - t^2 - t Sqrt[8 - 3 t^2]] (2 + t Sqrt[8 - 3 t^2]))/\
+             (2 Sqrt[6] (t^2 - 2))";
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> 1]")).unwrap(),
+      "-Sqrt[2/3]"
+    );
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> -1]")).unwrap(),
+      "Sqrt[2/3]"
+    );
+    // The two sides disagree.
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2]]")).unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn exact_instead_of_numeric() {
+    assert_eq!(
+      interpret("Limit[Sqrt[1 - x]/Sqrt[1 - x^2], x -> 1, Direction -> 1]")
+        .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  #[test]
+  fn two_sided_needs_agreeing_sides() {
+    assert_eq!(
+      interpret("Limit[Sqrt[x^2]/x, x -> 0]").unwrap(),
+      "Indeterminate"
+    );
+  }
+}
+
+mod limit_threads_over_lists {
+  use super::*;
+
+  #[test]
+  fn each_element_takes_its_own_limit() {
+    assert_eq!(
+      interpret("Limit[{1, (x^2 - 1)/(x - 1)}, x -> 1]").unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[{Sin[x]/x, {x, 1/x}}, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "{1, {0, Infinity}}"
     );
   }
 }

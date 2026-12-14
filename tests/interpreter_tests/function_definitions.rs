@@ -389,6 +389,83 @@ mod set_list_call_target {
   }
 }
 
+mod evaluated_lhs_head {
+  use super::*;
+
+  /// The head of an assignment's left-hand side is evaluated, so a symbol
+  /// bound to another symbol defines the rule on that symbol.
+  #[test]
+  fn set_delayed_defines_rule_on_bound_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = f; g[x_] := x^2; {g[3], f[3], DownValues[f], DownValues[g]}"
+      )
+      .unwrap(),
+      "{9, 9, {HoldPattern[f[x_]] :> x^2}, {}}"
+    );
+  }
+
+  #[test]
+  fn set_defines_rule_on_bound_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret("g = f; g[x_] = x^3; {g[2], f[2]}").unwrap(),
+      "{8, 8}"
+    );
+  }
+
+  #[test]
+  fn chain_of_bound_symbols_is_followed() {
+    clear_state();
+    assert_eq!(
+      interpret("g = f; k = g; k[x_] := 2 x; {f[4], DownValues[k]}").unwrap(),
+      "{8, {}}"
+    );
+  }
+
+  #[test]
+  fn conditional_definition_on_bound_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret("g = f; g[x_] /; x > 0 := 1; {f[1], f[-1]}").unwrap(),
+      "{1, f[-1]}"
+    );
+  }
+
+  #[test]
+  fn head_bound_to_call_defines_subvalue() {
+    clear_state();
+    assert_eq!(
+      interpret("g = h[1]; g[x_] := x + 1; {h[1][2], SubValues[h]}").unwrap(),
+      "{3, {HoldPattern[h[1][x_]] :> x + 1}}"
+    );
+  }
+
+  /// A Manipulate-style local variable initialized to a placeholder
+  /// symbol and then given a definition in the body.
+  #[test]
+  fn module_variable_bound_to_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret("Module[{g = f}, g[a_, b_] := a - b; g[5, 2]]").unwrap(),
+      "3"
+    );
+  }
+
+  #[test]
+  fn head_bound_to_protected_symbol_fails() {
+    clear_state();
+    let r = woxi::interpret_with_stdout("g = Sin; g[x_] := 1").unwrap();
+    assert_eq!(r.result, "$Failed");
+    assert!(
+      r.warnings
+        .iter()
+        .any(|w| w.contains("Tag Sin in Sin[x_] is Protected"))
+    );
+  }
+}
+
 mod set_delayed {
   use super::*;
 
@@ -973,9 +1050,17 @@ mod compile {
       .unwrap(),
       "{}"
     );
+    // A finite result stays compiled and agrees with the uncompiled
+    // `1/Tan[x]` bit for bit. Its last digit is the platform libm's (see
+    // "Cross-platform libm differences" in conformance_gaps.md), so it is
+    // compared against Woxi's own evaluation rather than a literal.
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      "0.6420926159343306"
+      interpret("1/Tan[1.]").unwrap()
+    );
+    assert_eq!(
+      interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
+      "642093"
     );
   }
 
@@ -1360,6 +1445,43 @@ mod compile {
     )
     .unwrap();
     assert_eq!(r.result, "CompiledFunction");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
+  // Re-evaluating a compiled function read back from its source form (as a
+  // notebook front end does with a stored variable) is no wrong argument
+  // count: it stays the same callable value, without a
+  // `CompiledFunction::argrx` message.
+  #[test]
+  fn compiled_function_source_form_reevaluates_silently() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      r#"cf = Compile[{{v, _Integer, 1}}, Total[v]];
+         cf2 = ToExpression[ToString[cf, InputForm]];
+         lst = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}];
+         lst2 = ToExpression[ToString[lst, InputForm]];
+         {Head[cf2], cf2[{1, 2, 3}], lst2[{1., 2.}]}"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
+  // Re-evaluating a compiled function (Woxi's own two-part form, its
+  // Listable variant, or a version-less notebook dump) does not report
+  // `CompiledFunction::argrx` for its argument count.
+  #[test]
+  fn compiled_function_reevaluation_is_silent() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "{CompiledFunction[{x}, x^2][3], \
+        CompiledFunction[{{x, _Real, 0}}, 2 x, Listable][{1., 2.}], \
+        CompiledFunction[{{Blank[Real], 1}}, {{3, 1, 0}}, {0, 1, 1, 0, 1}, \
+          {{1, 5}, {2}}, Function[{p}, -p], Evaluate][{1., 2.}]}",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{9., {2., 4.}, {-1., -2.}}");
     assert!(
       r.warnings.is_empty(),
       "unexpected messages: {:?}",
