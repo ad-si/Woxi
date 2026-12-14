@@ -8527,9 +8527,12 @@ fn parse_ticks_style_3d(
       .and_then(|style| style.color)
       .map(super::graphics::Color::to_svg_rgb)
   };
+  // A size of zero or less draws nothing, so Wolfram keeps the tick labels
+  // at their usual size then (`TicksStyle -> 0`).
   let size = |e: &Expr| {
     crate::functions::plot::LabelStyleSpec::parse(e)
       .and_then(|spec| spec.font_size)
+      .filter(|&s| s > 0.0)
   };
   let styles: [&Expr; 3] = match &value {
     Expr::List(items) if items.len() == 3 => [&items[0], &items[1], &items[2]],
@@ -19457,6 +19460,187 @@ fn whole_scene_view_angle(
   (half > 0.0 && half < std::f64::consts::FRAC_PI_2).then_some(2.0 * half)
 }
 
+/// `rgb(r,g,b)` (the form the axis colors are kept in) as a color triple.
+fn parse_svg_rgb(color: &str) -> Option<(u8, u8, u8)> {
+  let inner = color.trim().strip_prefix("rgb(")?.strip_suffix(')')?;
+  let mut parts = inner.split(',').map(|c| c.trim().parse::<u8>().ok());
+  let rgb = (parts.next()??, parts.next()??, parts.next()??);
+  parts.next().is_none().then_some(rgb)
+}
+
+/// The axes of a scene seen through a `ViewVector` camera, as ordinary
+/// lines and labels of the scene, so the perspective warp draws them like
+/// everything else (Wolfram keeps the axes, tick labels included, in such
+/// a view). Each shown axis runs over the whole `bounds` range of its
+/// coordinate: through `AxesOrigin` when one is given, otherwise along the
+/// box edge `AxesEdge` names (the low edge by default). Tick labels sit
+/// next to the axis, displaced away from the box center.
+fn perspective_axes(
+  bounds: &[(f64, f64); 3],
+  origin: Option<&[Option<f64>; 3]>,
+  edges: Option<&AxesEdges>,
+  look: &AxesLook,
+  ticks: &[Option<TickList3D>; 3],
+  labels: &[Option<String>; 3],
+) -> Vec<Primitive3D> {
+  let lo = bounds.map(|(a, _)| a);
+  let hi = bounds.map(|(_, b)| b);
+  if (0..3).any(|d| !lo[d].is_finite() || !hi[d].is_finite()) {
+    return Vec::new();
+  }
+  let center: [f64; 3] = std::array::from_fn(|d| f64::midpoint(lo[d], hi[d]));
+  let span = (0..3).map(|d| hi[d] - lo[d]).fold(0.0_f64, f64::max);
+  let (_, axis_rgb, _, _, _) = crate::functions::plot::plot_theme();
+  let axis_rgb = (axis_rgb.0, axis_rgb.1, axis_rgb.2);
+  let to_point = |p: [f64; 3]| Point3D {
+    x: p[0],
+    y: p[1],
+    z: p[2],
+  };
+  let mut prims = Vec::new();
+  for k in 0..3 {
+    if !look.shown[k] {
+      continue;
+    }
+    // Where the axis crosses the planes of the other two coordinates.
+    let mut at = lo;
+    let mut side = 0;
+    for d in 0..3 {
+      if d == k {
+        continue;
+      }
+      at[d] = match origin.and_then(|o| o[d]) {
+        Some(v) => v,
+        None => match edges.and_then(|e| e[k]) {
+          Some(sides) if sides[side] > 0.0 => hi[d],
+          _ => lo[d],
+        },
+      };
+      side += 1;
+    }
+    let color = look.axis_colors[k]
+      .as_deref()
+      .and_then(parse_svg_rgb)
+      .unwrap_or(axis_rgb);
+    let tick_color = look.tick_colors[k]
+      .as_deref()
+      .and_then(parse_svg_rgb)
+      .unwrap_or(color);
+    let line_style = StyleState3D {
+      color: Some(color),
+      opacity: look.axis_opacities[k],
+      thickness: Some(1.0),
+      ..StyleState3D::default()
+    };
+    let (mut start, mut end) = (at, at);
+    start[k] = lo[k];
+    end[k] = hi[k];
+    prims.push(Primitive3D::Line3D {
+      segments: vec![vec![to_point(start), to_point(end)]],
+      style: line_style,
+    });
+
+    // The labels are pushed off the axis, away from the box center.
+    let mut away = [0.0; 3];
+    for d in 0..3 {
+      if d != k {
+        let off = at[d] - center[d];
+        away[d] = if off.abs() > 1e-12 * span.max(1.0) {
+          off.signum()
+        } else {
+          -1.0
+        };
+      }
+    }
+    let gap = 0.04 * span;
+    let label_at = |v: f64, scale: f64| {
+      let mut p = at;
+      p[k] = v;
+      for d in 0..3 {
+        p[d] += away[d] * gap * scale;
+      }
+      to_point(p)
+    };
+    let tick_size = look.tick_sizes[k]
+      .or(look.axis_sizes[k])
+      .or(look.label_size)
+      .unwrap_or(f64::from(TICK_FONT_SIZE));
+    let text =
+      |label: String, pos: Point3D, size: f64, rgb, face: (bool, bool)| {
+        Primitive3D::Text3D {
+          width_chars: label.chars().count(),
+          label: crate::functions::graphics::svg_escape(&label),
+          pos,
+          offset: (0.0, 0.0),
+          font_size: size,
+          picture: None,
+          bold: face.0,
+          italic: face.1,
+          panel: TextPanel3D::default(),
+          style: StyleState3D {
+            color: Some(rgb),
+            ..StyleState3D::default()
+          },
+        }
+      };
+    let (min, max) = (lo[k].min(hi[k]), lo[k].max(hi[k]));
+    let tick_labels: Vec<(f64, String)> = match &ticks[k] {
+      Some(list) => list
+        .iter()
+        .filter(|(v, _)| *v >= min && *v <= max)
+        .map(|(v, label)| {
+          (
+            *v,
+            label
+              .clone()
+              .unwrap_or_else(|| crate::functions::plot::format_tick(*v)),
+          )
+        })
+        .collect(),
+      None => {
+        let values = tick_values(min, max);
+        let step = match values.as_slice() {
+          [a, b, ..] => b - a,
+          _ => 0.0,
+        };
+        values
+          .into_iter()
+          .map(|v| {
+            let label = if step > 0.0 {
+              crate::functions::plot::format_tick_with_step(v, step)
+            } else {
+              crate::functions::plot::format_tick(v)
+            };
+            (v, label)
+          })
+          .collect()
+      }
+    };
+    for (v, label) in tick_labels {
+      if !label.is_empty() {
+        prims.push(text(
+          label,
+          label_at(v, 1.0),
+          tick_size,
+          tick_color,
+          look.tick_faces[k],
+        ));
+      }
+    }
+    if let Some(label) = labels[k].as_deref().filter(|l| !l.is_empty()) {
+      let size = look.axis_sizes[k].or(look.label_size).unwrap_or(13.0);
+      prims.push(text(
+        label.to_string(),
+        label_at(f64::midpoint(lo[k], hi[k]), 2.5),
+        size,
+        color,
+        look.label_faces[k],
+      ));
+    }
+  }
+  prims
+}
+
 /// Moves the contents into the screen space of a perspective camera at
 /// `eye` looking at `target`: a point at camera-space `(x, y, z)` (`z`
 /// the distance along the view axis) becomes `(x/z, -D/z, y/z)`, `D` being
@@ -20894,8 +21078,10 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     prims.extend(cut_rims);
 
-    // Points, and text anchored at a point, outside the box are not drawn
-    // (e.g. a label placed above a plot whose range `Show` inherits).
+    // Points outside the box are not drawn. Text is not clipped by the
+    // box: a label anchored just past an explicit range (e.g. an axis name
+    // at `{3, 0, 0}` with `PlotRange -> {{0, 2.5}, …}`) is still drawn, as
+    // in Wolfram; one anchored far outside simply lands off the canvas.
     let slack = |(lo, hi): (f64, f64)| 1e-9 * (hi - lo).abs().max(1.0);
     let inside_range = |p: &Point3D| {
       [p.x, p.y, p.z]
@@ -20913,7 +21099,6 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     prims.retain(|p| match p {
       Primitive3D::Point3DPrim { points, .. } => !points.is_empty(),
-      Primitive3D::Text3D { pos, .. } => inside_range(pos),
       _ => true,
     });
   }
@@ -21098,12 +21283,23 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if view_angle_all {
         view_angle = whole_scene_view_angle(eye, target, &bounds);
       }
+      if show_axes {
+        prims.extend(perspective_axes(
+          &bounds,
+          axes_origin.as_ref(),
+          axes_edge.as_ref(),
+          &axes_look,
+          &tick_spec,
+          &axes_labels,
+        ));
+      }
       perspective_warp(&mut prims, eye, target, vertical);
       // The warped scene is framed by what it shows.
       anchored_bounds.set(None);
       camera.azimuth = -std::f64::consts::FRAC_PI_2;
       camera.elevation = 0.0;
       camera.vertical = Camera::DEFAULT_VERTICAL;
+      // The axes are now part of the warped scene (above).
       show_axes = false;
       if prims.is_empty() {
         let empty_svg = format!(

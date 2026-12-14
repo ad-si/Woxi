@@ -2204,24 +2204,128 @@ mod plot_range_clipping {
     assert!(!plain.contains("<rect x="), "{plain}");
   }
 
-  // Text and points anchored outside an explicit range are not drawn.
+  /// The `x` and `y` attributes of the `<text>` element drawing `label`.
+  fn text_xy(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg.find(&format!(">{label}<")).expect(label);
+    let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let k = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[k..k + tag[k..].find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  // Points anchored outside an explicit range are not drawn. Text is not
+  // clipped by the range: a label far outside it lands off the canvas.
   #[test]
-  fn text_and_points_outside_the_range_are_dropped() {
+  fn points_outside_the_range_are_dropped_and_text_is_not_clipped() {
     let clipped = svg(
       "Graphics3D[{Text[\"far\", {0, 0, 5}], Text[\"near\", {0, 0, 0}], \
        Point[{0, 0, 0}], Point[{3, 3, 3}]}, PlotRange -> 1]",
     );
-    assert!(clipped.contains("near"), "{clipped}");
-    assert!(!clipped.contains("far"), "{clipped}");
+    assert!(text_xy(&clipped, "near").1 > 0.0, "{clipped}");
+    assert!(text_xy(&clipped, "far").1 < 0.0, "{clipped}");
     let shown = svg(
       "Graphics3D[{Text[\"far\", {0, 0, 5}], Point[{0, 0, 0}]}, \
        PlotRange -> 6]",
     );
-    assert!(shown.contains("far"), "{shown}");
+    assert!(text_xy(&shown, "far").1 > 0.0, "{shown}");
     let one = svg("Graphics3D[{Point[{0, 0, 0}]}, PlotRange -> 1]");
     let two =
       svg("Graphics3D[{Point[{0, 0, 0}], Point[{3, 3, 3}]}, PlotRange -> 1]");
     assert_eq!(one, two);
+  }
+
+  /// Axis names placed with `Text` just past the ends of an explicit
+  /// `PlotRange` are drawn, in the padding beside the picture, as in
+  /// Wolfram. Regression: text anchored outside the range was dropped.
+  #[test]
+  fn axis_names_just_past_the_range_are_drawn() {
+    let out = svg(
+      "Graphics3D[{Cuboid[{0, 0, 0}, {2, 4, 4}], Text[\"xx\", {3, 0, 0}], \
+       Text[\"yy\", {0, 4.5, 0}]}, PlotRange -> {{0, 2.5}, {0, 4.2}, {0, 4}}, \
+       Boxed -> False, ViewPoint -> {3, 2, 1}, ImagePadding -> 15, \
+       ImageSize -> 200]",
+    );
+    let (xx, _) = text_xy(&out, "xx");
+    let (yy, _) = text_xy(&out, "yy");
+    // The x axis comes toward the viewer on the left, the y axis on the
+    // right; both names stay on the canvas.
+    assert!((0.0..100.0).contains(&xx), "{xx}: {out}");
+    assert!((100.0..=200.0).contains(&yy), "{yy}: {out}");
+  }
+}
+
+mod perspective_axes {
+  use super::*;
+
+  /// Every `<text>` element's content and font size.
+  fn texts(svg: &str) -> Vec<(String, f64)> {
+    svg
+      .match_indices("<text")
+      .filter_map(|(i, _)| {
+        let tag_end = i + svg[i..].find('>')?;
+        let tag = &svg[i..tag_end];
+        let k = tag.find("font-size=\"")? + 11;
+        let size = tag[k..k + tag[k..].find('"')?].parse().ok()?;
+        let body = &svg[tag_end + 1..];
+        Some((body[..body.find('<')?].to_string(), size))
+      })
+      .collect()
+  }
+
+  /// A scene seen through a `ViewVector` camera keeps its axes: Wolfram
+  /// draws them in perspective with their tick labels. Regression: the
+  /// axes were dropped from every `ViewVector` view.
+  #[test]
+  fn view_vector_scenes_keep_their_axes() {
+    let with = svg(
+      "Graphics3D[Cuboid[], Axes -> True, ViewVector -> {{3, 2, 1.5}, \
+       {0, 0, 0}}]",
+    );
+    let labels: Vec<String> = texts(&with).into_iter().map(|t| t.0).collect();
+    for tick in ["0.0", "0.5", "1.0"] {
+      assert!(labels.iter().any(|l| l == tick), "{tick}: {labels:?}");
+    }
+    let without =
+      svg("Graphics3D[Cuboid[], ViewVector -> {{3, 2, 1.5}, {0, 0, 0}}]");
+    assert!(texts(&without).is_empty(), "{without}");
+    // `Axes -> {True, False, False}` keeps only the x axis and its three
+    // tick labels.
+    let x_only = svg(
+      "Graphics3D[Cuboid[], Axes -> {True, False, False}, \
+       ViewVector -> {{3, 2, 1.5}, {0, 0, 0}}]",
+    );
+    assert_eq!(texts(&x_only).len(), 3, "{x_only}");
+  }
+
+  /// The axes of a perspective view cross at `AxesOrigin` and take the
+  /// tick positions `Ticks` gives.
+  #[test]
+  fn perspective_axes_follow_axes_origin_and_ticks() {
+    let out = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {2, 4, 4}], Axes -> True, \
+       AxesOrigin -> {0, 0, 0}, Ticks -> {{1, 2}, {1, 2, 3}, {2}}, \
+       ViewVector -> {{6, 8, 6}, {1, 2, 2}}]",
+    );
+    let mut labels: Vec<String> =
+      texts(&out).into_iter().map(|t| t.0).collect();
+    labels.sort();
+    assert_eq!(labels, ["1", "1", "2", "2", "2", "3"], "{out}");
+  }
+
+  /// `TicksStyle -> 0` names no usable font size, so the tick labels keep
+  /// their usual size instead of shrinking to nothing.
+  #[test]
+  fn a_zero_ticks_style_size_keeps_the_usual_size() {
+    for view in ["", ", ViewVector -> {{3, 2, 1.5}, {0, 0, 0}}"] {
+      let out = svg(&format!(
+        "Graphics3D[Cuboid[], Axes -> True, TicksStyle -> 0{view}]"
+      ));
+      let sizes: Vec<f64> = texts(&out).into_iter().map(|t| t.1).collect();
+      assert!(!sizes.is_empty(), "{out}");
+      assert!(sizes.iter().all(|&s| s > 1.0), "{sizes:?}");
+    }
   }
 }
 

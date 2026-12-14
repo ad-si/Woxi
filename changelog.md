@@ -2,6 +2,16 @@
 
 # Unreleased
 
+- A `Graphics3D` seen through a `ViewVector` camera keeps its axes: each
+    axis is drawn in perspective through `AxesOrigin` (or along its box
+    edge) with its tick labels, as in the Wolfram front end. They used to
+    be left out of every `ViewVector` view.
+- `Text` in `Graphics3D` is no longer dropped when its anchor lies outside
+    an explicit `PlotRange`, so axis names placed just past the ends of
+    the range show beside the picture as in Wolfram.
+- `TicksStyle -> 0` in 3D graphics keeps the tick labels at their usual
+    size instead of shrinking them to nothing.
+
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a

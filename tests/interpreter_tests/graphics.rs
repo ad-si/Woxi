@@ -76295,8 +76295,9 @@ mod revolution_plot3d_part_extraction {
     assert_ne!(inherited, boxed);
   }
 
-  /// The plot's range travels with it too: what lies outside it is cut
-  /// off when the plot is shown together with other graphics.
+  /// The plot's range travels with it too: a label anchored far above it
+  /// lands off the canvas when the plot is shown with other graphics,
+  /// rather than the picture growing to take it in.
   #[test]
   fn show_inherits_the_plot_range() {
     clear_state();
@@ -76304,8 +76305,14 @@ mod revolution_plot3d_part_extraction {
       "Show[RevolutionPlot3D[t, {t, 0, 1}], \
        Graphics3D[{Text[\"outside\", {0, 0, 5}], Text[\"inside\", {0, 0, 0.5}]}]]",
     );
-    assert!(svg.contains("inside"), "{svg}");
-    assert!(!svg.contains("outside"), "{svg}");
+    let y_of = |label: &str| -> f64 {
+      let end = svg.find(&format!(">{label}<")).unwrap();
+      let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+      let k = tag.find(" y=\"").unwrap() + 4;
+      tag[k..k + tag[k..].find('"').unwrap()].parse().unwrap()
+    };
+    assert!(y_of("inside") > 0.0, "{svg}");
+    assert!(y_of("outside") < 0.0, "{svg}");
   }
 
   /// The surface keeps its mesh and shading when shown with other
