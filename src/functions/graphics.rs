@@ -87994,10 +87994,16 @@ mod manipulate_traditional_form_choice_svg_tests {
   /// `Control[…]`) selects it rather than becoming an overflow value.
   #[test]
   fn arithmetic_choices_are_evaluated_and_match_the_initial_value() {
-    for code in [
-      "Manipulate[g, {{g, y^3 - y + 1}, {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}}]",
-      "Manipulate[g, Grid[{{Control[{{g, 4 y/Sqrt[y^2 + 3]}, \
+    for (code, expected) in [
+      (
+        "Manipulate[g, {{g, y^3 - y + 1}, {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}}]",
+        0,
+      ),
+      (
+        "Manipulate[g, Grid[{{Control[{{g, 4 y/Sqrt[y^2 + 3]}, \
         {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}, ControlType -> PopupMenu}]}}]]",
+        1,
+      ),
     ] {
       let control = discrete_control(code);
       match &control {
@@ -88008,7 +88014,6 @@ mod manipulate_traditional_form_choice_svg_tests {
           ..
         } => {
           assert_eq!(values, &["1 - y + y^3", "(4*y)/Sqrt[3 + y^2]"], "{code}");
-          let expected = if code.contains("Grid") { 1 } else { 0 };
           assert_eq!(*initial_index, expected, "{code}");
           assert_eq!(initial_overflow, &None, "{code}");
         }
