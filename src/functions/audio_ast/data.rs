@@ -419,6 +419,17 @@ pub fn duration_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
 
+  // A unit that is no unit name is reported first.
+  if let Some(unit) = args.get(1)
+    && !matches!(unit, Expr::String(_) | Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Duration::unkunit: Unable to interpret unit specification ",
+      unit,
+      ".",
+    ));
+    return unev();
+  }
   let Expr::FunctionCall { name, args: oargs } = &args[0] else {
     durinv(&args[0]);
     return unev();
@@ -542,9 +553,12 @@ pub fn duration_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 fn audio_argument(name: &str, args: &[Expr]) -> Option<AudioData> {
   let audio = args.first().and_then(parse_audio);
   if audio.is_none() {
-    crate::emit_message(&format!(
-      "{name}::audio: Expecting an audio object instead of {}.",
-      args.first().map_or_default(expr_to_string)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::audio: Expecting an audio object instead of "),
+      args
+        .first()
+        .unwrap_or(&Expr::Identifier("Null".to_string())),
+      ".",
     ));
   }
   audio
