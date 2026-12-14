@@ -13242,7 +13242,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     };
     let svg = state.current_svg().expect("the result is drawn");
     assert!(!svg.contains(">2/3<") && !svg.contains(">2/4<"), "{svg}");
-    assert_eq!(bars(&svg), 2, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 2, "one fraction bar per label: {svg}");
     assert!(
       svg.contains(">3</text>") && svg.contains(">4</text>"),
       "{svg}"
@@ -13250,7 +13250,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(state.slide_continuous(0, 4.0));
     state.reevaluate();
     let svg = state.current_svg().expect("the result is redrawn");
-    assert_eq!(bars(&svg), 4, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 4, "one fraction bar per label: {svg}");
     assert!(svg.contains(">6</text>"), "{svg}");
   }
 

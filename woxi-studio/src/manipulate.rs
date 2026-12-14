@@ -1169,6 +1169,10 @@ pub struct HandleRegion {
   to_local: resvg::usvg::Transform,
 }
 
+/// A cached slider value readout: the value's bits, whether it binds as a
+/// machine real, and the slider's unit, with the typeset icon.
+type ValueIconEntry = ((u64, bool, SliderUnit), Option<LabelIcon>);
+
 impl HandleRegion {
   fn contains(&self, px: f32, py: f32) -> bool {
     px >= self.x
@@ -2134,8 +2138,7 @@ pub struct ManipulateState {
   /// keyed by the value's bits, whether it binds as a machine real, and the
   /// slider's unit.
   /// Filled lazily from `view`, hence the interior mutability.
-  value_icons:
-    std::cell::RefCell<Vec<((u64, bool, SliderUnit), Option<LabelIcon>)>>,
+  value_icons: std::cell::RefCell<Vec<ValueIconEntry>>,
   /// `(control name, reset code)` for a `LocatorPane` variable promoted from
   /// a body-local `var = expr;` assignment (see
   /// `woxi::functions::graphics::ManipulateSpec::dynamic_locator_defaults`).
@@ -3671,20 +3674,33 @@ impl ManipulateState {
         // validation (e.g. a degenerate-triangle check) sees the old state.
         let bindings = self.bindings();
         let value_code = self.drag_point_code(ctrl_idx, candidate);
-        woxi::functions::graphics::apply_manipulate_callback(
+        // The callback may write other variables too (a dial's setter
+        // storing the point and the angle it stands for): those writes are
+        // kept, while this control's own value is what it stored for it.
+        let updated = woxi::functions::graphics::apply_manipulate_button_action(
           &bindings,
-          &cb,
-          &value_code,
-          &name,
-        )
-        .and_then(|v| {
-          let exact = woxi::interpret_to_expr(&v).map_or([false; 2], |e| {
-            woxi::functions::graphics::exact_pair_components(&e)
-          });
-          woxi::functions::graphics::parse_manipulate_point(&v)
-            .map(|p| (p, exact))
-        })
-        .unwrap_or((candidate, [false; 2]))
+          &format!("({cb})[{value_code}]"),
+        );
+        let own = updated
+          .iter()
+          .find(|(n, _)| *n == name)
+          .map(|(_, v)| v.clone());
+        let others: Vec<(String, String)> = updated
+          .into_iter()
+          .filter(|(n, v)| {
+            *n != name && !bindings.iter().any(|(bn, bv)| bn == n && bv == v)
+          })
+          .collect();
+        self.apply_variable_updates(others);
+        own
+          .and_then(|v| {
+            let exact = woxi::interpret_to_expr(&v).map_or([false; 2], |e| {
+              woxi::functions::graphics::exact_pair_components(&e)
+            });
+            woxi::functions::graphics::parse_manipulate_point(&v)
+              .map(|p| (p, exact))
+          })
+          .unwrap_or((candidate, [false; 2]))
       }
       None => (candidate, [false; 2]),
     };
@@ -4848,7 +4864,7 @@ impl ManipulateState {
         let explicitly_tracked = self
           .tracked_symbols
           .as_ref()
-          .is_some_and(|t| t.iter().any(|n| *n == name));
+          .is_some_and(|t| t.contains(&name));
         // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
         // `Manipulate` variable it reads outside its inner `Dynamic`s,
         // hidden `ControlType -> None` state included: a body stepping
@@ -4888,7 +4904,7 @@ impl ManipulateState {
       let tracked = self
         .tracked_symbols
         .as_ref()
-        .is_none_or(|t| t.iter().any(|n| *n == name));
+        .is_none_or(|t| t.contains(&name));
       for ctrl in &mut self.controls {
         if ctrl.name() == name {
           let before = ctrl.current_code();
@@ -6438,6 +6454,96 @@ mod tests {
       "the custom slider must expose a locator control, got {:?}",
       state.controls
     );
+  }
+
+  /// A custom control for an angle `d` drawing a dial (a `LocatorPane` over
+  /// the hidden point `pt`, whose setter also writes `d`) next to a preset
+  /// `PopupMenu[Dynamic[d, setter], …]`. The pane drives `pt`, not `d`, so
+  /// `d`'s control is the layout itself: its popup stays a live pick list,
+  /// and `pt` is dragged over the dial's own picture rather than over the
+  /// picture the body draws.
+  #[test]
+  fn dial_pane_over_another_variable_keeps_the_angle_popup() {
+    let code = r#"Manipulate[
+      ArrayPlot[Table[Sin[d Degree] i + j, {i, 20}, {j, 20}]],
+      {{d, 0, "angle"}, 0, 90, ControlType -> None},
+      {{d, 0, "angle"}, Row[{
+        LocatorPane[
+          Dynamic[pt, Function[{p}, pt = Normalize[p];
+            d = N[ArcTan @@ p/Degree]]],
+          Graphics[{LightBlue, Disk[], Black, Point[Dynamic[0.7 pt]],
+            Line@Table[{1.1 {Cos[t], Sin[t]}, 1.2 {Cos[t], Sin[t]}},
+              {t, 0, 2 Pi - Pi/6, Pi/6}]}, ImageSize -> 50],
+          Appearance -> None],
+        Spacer[12],
+        Row[{"set to ", PopupMenu[Dynamic[d,
+          Function[{i}, pt = {Cos[i Degree], Sin[i Degree]}; d = i]],
+          Table[i -> ToString[i], {i, {0, 30, 45, 90}}]]}]}] &},
+      {{pt, {1, 0}}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    fn popups(node: &DisplayNode, out: &mut Vec<DisplayNode>) {
+      match node {
+        DisplayNode::Popup { .. } => out.push(node.clone()),
+        DisplayNode::Row(children) | DisplayNode::Column(children) => {
+          for child in children {
+            popups(child, out);
+          }
+        }
+        _ => {}
+      }
+    }
+    let mut found = Vec::new();
+    for tree in &state.display_trees {
+      popups(tree, &mut found);
+    }
+    match found.as_slice() {
+      [
+        DisplayNode::Popup {
+          target,
+          choices,
+          setter,
+          ..
+        },
+      ] => {
+        assert_eq!(target, "d");
+        assert_eq!(choices.len(), 4);
+        assert!(setter.as_deref().is_some_and(|s| s.contains("Cos")));
+      }
+      other => panic!("expected the angle popup, got {other:?}"),
+    }
+    let pt = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pt")
+      .expect("pt control");
+    match &state.controls[pt] {
+      ControlState::Slider2D {
+        x_min,
+        x_max,
+        y_min,
+        y_max,
+        ..
+      } => {
+        for bound in [x_min, y_min] {
+          assert!((*bound + 1.2).abs() < 1e-9, "got {bound}");
+        }
+        for bound in [x_max, y_max] {
+          assert!((*bound - 1.2).abs() < 1e-9, "got {bound}");
+        }
+      }
+      other => panic!("expected a 2D control for pt, got {other:?}"),
+    }
+    // Dragging the dial runs the pane's setter, which updates the angle.
+    state.slider2d_change(pt, 1, 1.0);
+    state.slider2d_change(pt, 0, 0.0);
+    let d = state
+      .bindings()
+      .into_iter()
+      .find(|(n, _)| n == "d")
+      .map(|(_, v)| v);
+    assert_eq!(d.as_deref(), Some("90."));
   }
 
   /// A complex wave-equation explorer: the body solves a periodic nonlinear
