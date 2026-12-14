@@ -118,6 +118,17 @@ mod arithmetic {
   mod float {
     use super::*;
 
+    // A machine real times `Degree`, `Pi` or `E` takes the constant's
+    // machine value, beside symbols and imaginary factors too.
+    #[test]
+    fn times_real_constants() {
+      assert_eq!(interpret("60. Degree").unwrap(), "1.0471975511965976");
+      assert_eq!(interpret("2.5 Pi").unwrap(), "7.853981633974483");
+      assert_eq!(interpret("1.5 E").unwrap(), "4.077422742688568");
+      assert_eq!(interpret("2 x 30. Degree").unwrap(), "1.0471975511965976*x");
+      assert_eq!(interpret("2. E I").unwrap(), "0. + 5.43656365691809*I");
+    }
+
     #[test]
     fn addition() {
       assert_eq!(interpret("1.5 + 2.7").unwrap(), "4.2");
@@ -3275,6 +3286,28 @@ mod exact_value_returns {
 mod infinity_arithmetic {
   use super::*;
 
+  /// Infinite terms order in a sum as the `DirectedInfinity[…]` calls they
+  /// are, and a negative direction prints inside the term.
+  #[test]
+  fn infinite_terms_in_sums() {
+    assert_eq!(
+      interpret(
+        "{x Infinity + y, y + Infinity f[x], f[x] + x Infinity, \
+       a + x Infinity + z^2 + g[1], x^2 Infinity + x, Infinity x + Sqrt[x], \
+       Infinity x + a b, x I Infinity + y}"
+      )
+      .unwrap(),
+      "{y + x*Infinity, y + Infinity*f[x], x*Infinity + f[x], \
+       a + z^2 + x*Infinity + g[1], x + x^2*Infinity, Sqrt[x] + x*Infinity, \
+       a*b + x*Infinity, y + x*DirectedInfinity[I]}"
+    );
+    assert_eq!(interpret("b + x*(-Infinity)").unwrap(), "b + x*-Infinity");
+    assert_eq!(
+      interpret("f[y] - x Infinity").unwrap(),
+      "x*-Infinity + f[y]"
+    );
+  }
+
   #[test]
   fn infinity_plus_finite() {
     assert_eq!(interpret("Infinity + 100").unwrap(), "Infinity");
@@ -3923,6 +3956,39 @@ mod chained_order_comparisons {
       )
       .unwrap(),
       "{s + x, s + x, s + 2*x, s + f[x], 1 + s, 1 + a + b + x}"
+    );
+  }
+
+  // A power of a string orders by its base, and a string base comes before
+  // every symbol: `"c"^n + n`, `1/"c" + n`, `("c"^(-1))^n + n`.
+  #[test]
+  fn string_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + \"c\"^n, n + \"c\"^2, n + 1/\"c\", \
+         n + (1/\"c\")^n, x^3 + 2 \"c\"^n}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[\"c\", n], n], Plus[Power[\"c\", 2], n], \
+       Plus[Power[\"c\", -1], n], Plus[Power[Power[\"c\", -1], n], n], \
+       Plus[Times[2, Power[\"c\", n]], Power[x, 3]]]"
+    );
+  }
+
+  // A power of a power orders by its base, itself a power: `(a^2)^n + n`,
+  // `(1/a)^n + b`, but `a + (1/b)^n`.
+  #[test]
+  fn powers_of_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + (a^2)^n, b + (a^-1)^n, a + (b^-1)^n, \
+         y + Sqrt[x^2], x + Sqrt[x^2]}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[Power[a, 2], n], n], Plus[Power[Power[a, -1], n], b], \
+       Plus[a, Power[Power[b, -1], n]], \
+       Plus[Power[Power[x, 2], Rational[1, 2]], y], \
+       Plus[x, Power[Power[x, 2], Rational[1, 2]]]]"
     );
   }
 
@@ -5994,6 +6060,24 @@ mod expand_threading {
       .unwrap(),
       "6.295178477670105*^-7"
     );
+  }
+
+  /// Regression: a machine matrix's 2-norm came from the Gram matrix's
+  /// eigenvalues, which lose digits; it is the SVD's largest singular value.
+  #[test]
+  fn norm_machine_matrix_matches_singular_value_list() {
+    for m in [
+      "{{1., 2.}, {3., 4.}}",
+      "{{2., -1., 0.}, {-1., 2., -1.}, {0., -1., 2.}}",
+      "{{1.5, 0.25, 3.}, {0.5, 2., 1.}}",
+    ] {
+      assert_eq!(
+        interpret(&format!("Norm[{m}] === First[SingularValueList[{m}]]"))
+          .unwrap(),
+        "True",
+        "Norm[{m}]"
+      );
+    }
   }
 
   #[test]
@@ -8121,6 +8205,25 @@ mod min_max_identity {
   }
 
   #[test]
+  fn min_max_of_stored_list() {
+    // The stored list was marked as evaluating to itself; `Min[…]` and
+    // `Max[…]` built from the same elements must still be evaluated.
+    assert_eq!(interpret("x = {3, 1, 2}; MinMax[x]").unwrap(), "{1, 3}");
+    assert_eq!(
+      interpret("x = {0., 1.5, -2.}; MinMax[x]").unwrap(),
+      "{-2., 1.5}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; f[l_] := MinMax[l]; f[x]").unwrap(),
+      "{1, 3}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; {MinMax[x, 1], MinMax[x]}").unwrap(),
+      "{{0, 4}, {1, 3}}"
+    );
+  }
+
+  #[test]
   fn min_max_with_integer_expansion() {
     assert_eq!(
       interpret("MinMax[{3, 1, 4, 1, 5, 9, 2, 6}, 1]").unwrap(),
@@ -8863,6 +8966,20 @@ mod cases {
     assert_case(
       r#"ToExpression[ToString[TraditionalForm[a == b], InputForm], InputForm, Hold]"#,
       "Hold[a == b]",
+    );
+  }
+
+  /// `Cross` sets infix with `\[Cross]` between its operands, any number of
+  /// them, and parenthesizes an operand binding less tightly: `(a + b)×c`.
+  #[test]
+  fn traditional_form_cross_is_infix() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a, b, c]]]"#,
+      "TagBox[FormBox[RowBox[{a, \u{F4A0}, b, \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a + b, c]]]"#,
+      "TagBox[FormBox[RowBox[{RowBox[{(, RowBox[{a, +, b}], )}], \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
     );
   }
 
@@ -9987,6 +10104,30 @@ mod cases {
     assert_case(
       "ToString[a - 2 b/3, TraditionalForm]",
       "DisplayForm[FormBox[RowBox[{a, -, FractionBox[RowBox[{2,  , b}], 3]}], TraditionalForm]]",
+    );
+  }
+
+  /// Numeric constants such as `π` and `√3` are not explicit numbers in
+  /// TraditionalForm's term order: they rank by their box among the other
+  /// terms of power 0, ahead of plain numbers, so a plot label of
+  /// `6 π/(8 π + 3 √3)` reads as Wolfram sets it.
+  #[test]
+  fn traditional_form_sum_orders_numeric_constants_before_numbers() {
+    assert_case(
+      "ToString[3 Sqrt[3] + 8 Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[6 Pi/(3 Sqrt[3] + 8 Pi), TraditionalForm]",
+      "DisplayForm[FormBox[FractionBox[RowBox[{6,  , π}], RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}]], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{π, +, 1}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Sqrt[2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{SqrtBox[2], +, 1}], TraditionalForm]]",
     );
   }
 

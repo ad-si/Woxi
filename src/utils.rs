@@ -251,6 +251,7 @@ const STANDARD_DISTRIBUTION_CONTEXTS: &[&str] = &[
   "Quaternions",
   "RegressionCommon",
   "ResourceLocator",
+  "Splines",
   "StatisticalPlots",
   "SymbolicC",
   "TetGenLink",

@@ -713,120 +713,102 @@ pub fn accumulate_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   Ok(wrap(results))
 }
 
-/// AST-based Differences: successive differences.
-pub fn differences_ast(list: &Expr) -> Result<Expr, InterpreterError> {
-  differences_n_ast(list, 1)
+/// The successive-element family: `Differences` subtracts and `Ratios`
+/// divides; everything else about the two is shared.
+#[derive(Clone, Copy)]
+pub enum Successive {
+  Differences,
+  Ratios,
 }
 
-/// Differences[list, n] - n-th order differences
-pub fn differences_n_ast(
-  list: &Expr,
-  n: usize,
-) -> Result<Expr, InterpreterError> {
-  differences_step_ast(list, n, 1)
-}
-
-/// Differences[list, n, s] - n-th order differences with step `s`.
-///
-/// Each pass replaces the list with `Drop[#, s] - Drop[#, -s]`, i.e.
-/// `{list[s+1] - list[1], list[s+2] - list[2], ...}`, applied `n` times.
-/// `s = 1` gives the ordinary successive differences.
-pub fn differences_step_ast(
-  list: &Expr,
-  n: usize,
-  s: usize,
-) -> Result<Expr, InterpreterError> {
-  let items = match list {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(call1("Differences", list.clone()));
+impl Successive {
+  pub fn name(self) -> &'static str {
+    match self {
+      Successive::Differences => "Differences",
+      Successive::Ratios => "Ratios",
     }
-  };
-
-  let s = s.max(1);
-  let mut current = items;
-  for _ in 0..n {
-    if current.len() <= s {
-      return Ok(Expr::List(vec![].into()));
-    }
-    let mut next = Vec::new();
-    for i in s..current.len() {
-      let diff = crate::evaluator::evaluate_function_call_ast(
-        "Subtract",
-        &[current[i].clone(), current[i - s].clone()],
-      )?;
-      next.push(diff);
-    }
-    current = next.into();
   }
 
-  Ok(Expr::List(current))
-}
-
-/// Ratios[list, n, s] — n-th successive ratios taken between elements that are
-/// `s` apart (`list[[i + s]] / list[[i]]`), applied `n` times. Mirrors
-/// [`differences_step_ast`] with division in place of subtraction.
-pub fn ratios_step_ast(
-  list: &Expr,
-  n: usize,
-  s: usize,
-) -> Result<Expr, InterpreterError> {
-  let items = match list {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(call1("Ratios", list.clone()));
+  /// The noun of the `::depth` message: "Requested differences …".
+  pub fn noun(self) -> &'static str {
+    match self {
+      Successive::Differences => "differences",
+      Successive::Ratios => "ratios",
     }
-  };
-
-  let s = s.max(1);
-  let mut current = items;
-  for _ in 0..n {
-    if current.len() <= s {
-      return Ok(Expr::List(vec![].into()));
-    }
-    let mut next = Vec::new();
-    for i in s..current.len() {
-      let ratio = crate::evaluator::evaluate_function_call_ast(
-        "Divide",
-        &[current[i].clone(), current[i - s].clone()],
-      )?;
-      next.push(ratio);
-    }
-    current = next.into();
   }
 
-  Ok(Expr::List(current))
+  /// Through `Divide`, not `a * b^-1`: a zero denominator reports
+  /// `Divide::infy` / `Divide::indet`, as wolframscript's `Ratios` does.
+  fn combine(self, a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
+    let head = match self {
+      Successive::Differences => "Subtract",
+      Successive::Ratios => "Divide",
+    };
+    crate::evaluator::evaluate_function_call_ast(head, &[a.clone(), b.clone()])
+  }
 }
 
-/// Differences[list, {n1, n2, ...}] - apply `ni` differences at level `i`.
-///
-/// At the top level we take `n1` successive differences. Each element of
-/// the resulting list is then recursively passed to
-/// `differences_spec_ast(_, {n2, ...})` which applies the next level of
-/// differencing. A single-element spec `{n}` is equivalent to
-/// `Differences[list, n]`.
-pub fn differences_spec_ast(
+/// `n` passes of `Drop[#, s] op Drop[#, -s]` over a list: `s = 1` is the
+/// ordinary successive differences (or ratios), `s = 0` combines each
+/// element with itself and a negative `s` runs the pairs the other way.
+fn successive_level(
+  op: Successive,
+  items: &[Expr],
+  n: usize,
+  s: i64,
+) -> Result<Expr, InterpreterError> {
+  let k = s.unsigned_abs() as usize;
+  let mut current = items.to_vec();
+  for _ in 0..n {
+    if current.len() < k || (k > 0 && current.len() == k) {
+      return Ok(Expr::List(vec![].into()));
+    }
+    let len = current.len();
+    let (later, earlier) = if s >= 0 {
+      (&current[k..], &current[..len - k])
+    } else {
+      (&current[..len - k], &current[k..])
+    };
+    let next = later
+      .iter()
+      .zip(earlier)
+      .map(|(a, b)| op.combine(a, b))
+      .collect::<Result<Vec<_>, _>>()?;
+    current = next;
+  }
+  Ok(Expr::List(current.into()))
+}
+
+/// `Differences[list, {n1, n2, …}, {s1, s2, …}]` (and `Ratios`): `ni`
+/// passes with step `si` at level `i`. A level with no step uses 1.
+pub fn successive_ast(
+  op: Successive,
   list: &Expr,
   spec: &[usize],
+  steps: &[i64],
 ) -> Result<Expr, InterpreterError> {
-  if spec.is_empty() {
+  let Some((&first, rest)) = spec.split_first() else {
     return Ok(list.clone());
-  }
-  let first = spec[0];
-  let outer = differences_n_ast(list, first)?;
-  if spec.len() == 1 {
+  };
+  let Expr::List(items) = list else {
+    return Ok(list.clone());
+  };
+  let step = steps.first().copied().unwrap_or(1);
+  let outer = successive_level(op, items, first, step)?;
+  if rest.is_empty() {
     return Ok(outer);
   }
-  let rest = &spec[1..];
-  let items: Vec<Expr> = match &outer {
-    Expr::List(items) => items.to_vec(),
-    _ => return Ok(outer),
-  };
-  let mut result = Vec::with_capacity(items.len());
-  for item in items {
-    result.push(differences_spec_ast(&item, rest)?);
+  let rest_steps = steps.get(1..).unwrap_or(&[]);
+  match &outer {
+    Expr::List(items) => Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| successive_ast(op, item, rest, rest_steps))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    )),
+    _ => Ok(outer),
   }
-  Ok(Expr::List(result.into()))
 }
 
 /// AST-based Scan: apply function to each element for side effects.
@@ -1175,6 +1157,10 @@ pub fn sparse_array_parts(expr: &Expr) -> Option<Vec<Expr>> {
 /// Extract the children of any expression in Wolfram canonical form.
 /// Returns None for atomic expressions (Integer, Real, String, Symbol).
 pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
+  // The infinities are DirectedInfinity calls.
+  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
+    return Some(children);
+  }
   // Rational and Complex are atoms: Apply on them returns them unchanged.
   if crate::functions::predicate_ast::is_atomic_number(expr) {
     return None;
@@ -1283,6 +1269,11 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
     // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`.
     Expr::Slot(n) | Expr::SlotSequence(n) => {
       Some(vec![Expr::Integer(*n as i128)])
+    }
+    // `x_h` is `Pattern[x, Blank[h]]`.
+    Expr::Pattern { .. } => {
+      crate::functions::list_helpers_ast::expr_to_head_args(expr)
+        .map(|(_, args)| args)
     }
     // Atomic expressions have no children
     _ => None,
