@@ -74858,6 +74858,9 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       "Plus" if contains_presentation_head(expr) => {
         joined_label_runs(args, " + ", false, italic)
       }
+      // Evaluated arithmetic (`Times[15, Degree]`, a choice list
+      // `Manipulate` evaluated) typesets like its held form below.
+      "Times" | "Plus" => standard_form_text_runs(expr, italic, output_run),
       // `Cross[a, b]` typesets as the infix `a×b`, which is what a label's
       // `\[Cross]` between two box atoms reads back as
       // (`9\[Cross]\*SuperscriptBox[\(10\), \(9\)]` is `9×10⁹`).
@@ -75027,34 +75030,41 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       runs.extend(manipulate_label_runs(replacement, italic));
       runs
     }
-    // A label is typeset in StandardForm, which draws the named constants
-    // of a number as their glyphs: an angle choice `15 Degree` reads
-    // `15 °` and `Pi/2` reads `π/2`, not their OutputForm names. Only a
-    // label free of strings is rewritten, so text that merely spells a
-    // constant's name (`f["I"]`) keeps it.
-    _ => {
-      if crate::syntax::expr_to_source_form(expr).contains('"') {
-        return output_run(italic);
-      }
-      // `ToString` spaces a product the way the notebook does (`15 Degree`);
-      // a quotient it stacks over several lines keeps the one-line
-      // OutputForm (`Pi/2`) instead.
-      let mut runs = match crate::functions::string_ast::to_string_ast(
-        std::slice::from_ref(expr),
-      ) {
-        Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
-          text: s.clone(),
-          italic,
-          ..Default::default()
-        }],
-        _ => output_run(italic),
-      };
-      for run in &mut runs {
-        run.text = typeset_constants_in_text(&run.text);
-      }
-      runs
-    }
+    // Typeset in StandardForm (see `standard_form_text_runs`).
+    _ => standard_form_text_runs(expr, italic, output_run),
   }
+}
+
+/// A label typeset in StandardForm, which draws the named constants of a
+/// number as their glyphs: an angle choice `15 Degree` reads `15 °` and
+/// `Pi/2` reads `π/2`, not their OutputForm names. Only a label free of
+/// strings is rewritten, so text that merely spells a constant's name
+/// (`f["I"]`) keeps it; such a label gets `output_run`'s text instead.
+fn standard_form_text_runs(
+  expr: &Expr,
+  italic: bool,
+  output_run: impl Fn(bool) -> Vec<LabelRun>,
+) -> Vec<LabelRun> {
+  if crate::syntax::expr_to_source_form(expr).contains('"') {
+    return output_run(italic);
+  }
+  // `ToString` spaces a product the way the notebook does (`15 Degree`);
+  // a quotient it stacks over several lines keeps the one-line OutputForm
+  // (`Pi/2`) instead.
+  let mut runs =
+    match crate::functions::string_ast::to_string_ast(std::slice::from_ref(expr))
+    {
+      Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
+        text: s.clone(),
+        italic,
+        ..Default::default()
+      }],
+      _ => output_run(italic),
+    };
+  for run in &mut runs {
+    run.text = typeset_constants_in_text(&run.text);
+  }
+  runs
 }
 
 /// The "∞"/"-∞" glyph for an infinity expression, in any of the shapes it
