@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In `Graphics3D`, the outline edge between two faces lying in one plane
+    (a flat sheet split into faces, or faces folded flat onto each other)
+    stays visible over the other faces of that plane, as the Wolfram front
+    end's depth offset draws it. Such an edge used to count as hidden
+    inside a solid, so the faces drawn after it painted over it.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a

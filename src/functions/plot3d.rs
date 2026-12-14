@@ -1030,7 +1030,16 @@ fn front_outline_edges(
       let v = &verts[k];
       let n = triangle_normal(v[0], v[1], v[2]);
       let far = verts[other][(oe + 2) % 3];
-      let inward = v_dot(n, [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z]);
+      let reach = [far.x - v[0].x, far.y - v[0].y, far.z - v[0].z];
+      let inward = v_dot(n, reach);
+      // A neighbor lying in the face's own plane (a flat sheet split into
+      // faces, or faces folded flat onto one another) makes no solid
+      // whose front could hide the edge: the edge shows, as the depth
+      // offset of the Wolfram front end lifts it over every face in that
+      // plane.
+      if inward.abs() <= 1e-9 * v_len(reach) {
+        continue;
+      }
       let toward = v_dot(n, toward_viewer(v[0]));
       front[k * 3 + e] = inward * toward < 0.0;
     }
