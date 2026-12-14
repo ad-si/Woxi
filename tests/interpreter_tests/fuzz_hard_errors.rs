@@ -16249,7 +16249,26 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
-    check("DateDifference[{2020, 1, 1}]", "-2538 days", &[]);
+    // The one-date form measures from the date to now, so the day count
+    // grows every day: compare it with the days elapsed since 2020-01-01
+    // (allowing one day of slack for the time zone).
+    clear_state();
+    let r = interpret_with_stdout("DateDifference[{2020, 1, 1}]").unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let days: i64 = r
+      .result
+      .strip_prefix('-')
+      .and_then(|rest| rest.strip_suffix(" days"))
+      .and_then(|n| n.parse().ok())
+      .unwrap_or_else(|| panic!("unexpected result {}", r.result));
+    let unix_days = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap()
+      .as_secs() as i64
+      / 86_400;
+    // 2020-01-01 is day 18262 after the Unix epoch.
+    let elapsed = unix_days - 18_262;
+    assert!((days - elapsed).abs() <= 1, "{days} vs {elapsed}");
   }
 
   #[test]
