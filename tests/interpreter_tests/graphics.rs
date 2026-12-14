@@ -72073,6 +72073,33 @@ fn plot_legends_placed_top_custom_labels() {
   );
 }
 
+/// A legend placed `Below` (or `Above`) the plot stacks its entries in a
+/// column, as WL's default `LegendLayout` does, left-aligned in a block
+/// centered under the plot (they used to share a single row).
+#[test]
+fn plot_legends_placed_below_stack_in_a_column() {
+  for place in ["Below", "Above", "Bottom", "Top"] {
+    let svg = export_svg(&format!(
+      r#"Plot[{{x, 2 x, 3 x}}, {{x, 0, 1}}, PlotLegends -> Placed[{{"short", "a longer label", "mid"}}, {place}]]"#
+    ));
+    let (x1, y1) = text_position(&svg, "short");
+    let (x2, y2) = text_position(&svg, "a longer label");
+    let (x3, y3) = text_position(&svg, "mid");
+    assert_eq!(x1, x2, "{place}: labels not left-aligned");
+    assert_eq!(x2, x3, "{place}: labels not left-aligned");
+    assert!(
+      y1 < y2 && y2 < y3,
+      "{place}: entries not stacked: {y1} {y2} {y3}"
+    );
+    // The block is centered: the widest label ends as far from the right
+    // edge as the swatches start from the left one, roughly.
+    assert!(
+      x1 > 1000.0 && x1 < 2600.0,
+      "{place}: block not centered: {x1}"
+    );
+  }
+}
+
 #[test]
 fn plot_legends_expressions_right_regression() {
   // Regression test: default PlotLegends -> "Expressions" should still work (right side)
