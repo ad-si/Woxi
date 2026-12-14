@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `ChemicalData` describes cholesterol, testosterone, norethindrone,
+    strychnine, amygdalin and beta-carotene as their natural
+    stereoisomers, as Wolfram does. Their `"MoleculePlot"`,
+    `"SpaceFillingMoleculePlot"` and `"AtomPositions"` used to be
+    `Missing["NotAvailable"]`, because PubChem has no 3-D conformer for the
+    stereo-less records the table pointed at.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a
