@@ -35448,6 +35448,11 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
         {
           " | ".to_string()
         }
+        // A comma separating items is followed by a space, as the front end
+        // lays out `RowBox[{"4", ",", "1"}]` (`{4, 1}`).
+        Expr::String(op) if spaced && op == "," && i + 1 < items.len() => {
+          ", ".to_string()
+        }
         Expr::String(op)
           if spaced
             && matches!(
