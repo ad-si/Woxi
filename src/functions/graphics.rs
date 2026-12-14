@@ -32876,8 +32876,11 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
         i += 1;
       }
     } else if c.is_alphabetic() || c == '$' {
+      // An invisible operator (`d\[InvisibleSpace]M`) takes no room and
+      // keeps the letters around it one word.
       while i < cs.len()
-        && (cs[i].is_alphanumeric() || cs[i] == '$' || cs[i] == '`')
+        && (cs[i].is_alphanumeric()
+          || matches!(cs[i], '$' | '`' | '\u{200B}' | '\u{2061}'..='\u{2064}'))
       {
         i += 1;
       }
@@ -32894,7 +32897,14 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
     }
     out.push(cs[start..i].iter().collect());
   }
-  if out.is_empty() {
+  // Text without a number or a symbol (an accent such as `..` or `~`)
+  // stays one piece.
+  let has_word = out.iter().any(|t| {
+    t.chars()
+      .next()
+      .is_some_and(|c| c.is_alphanumeric() || c == '$')
+  });
+  if out.is_empty() || !has_word {
     vec![s.to_string()]
   } else {
     out

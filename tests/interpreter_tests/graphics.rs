@@ -10238,8 +10238,9 @@ mod graphics {
            \\(2\\ r\\)]\\)|\", Italic]}]}, {1.5}}, Frame -> All]",
         );
         assert!(!svg.contains(")/("), "flattened to text: {svg}");
-        assert!(svg.contains(">p + q<"), "numerator missing: {svg}");
-        assert!(svg.contains(">2 r<"), "denominator missing: {svg}");
+        for token in ["p", "+", "q", "2", "r"] {
+          assert!(svg.contains(&format!(">{token}<")), "{token}: {svg}");
+        }
       }
 
       /// The `x1`/`y1`/`x2`/`y2` coordinates of every `<line>` in `svg`.
@@ -25069,7 +25070,7 @@ mod plot3d {
         ))
       };
       let plain = label("dM", "dx");
-      assert!(plain.contains(">dM <"), "{plain}");
+      assert!(plain.contains(">dM<"), "{plain}");
       assert_eq!(label(r"d\[InvisibleSpace]M", r"d\[InvisibleSpace]x"), plain);
     }
 
@@ -78324,7 +78325,9 @@ mod grid_text_in_graphics {
       r#"ExportString[Graphics[Text["\!\(\*FractionBox[\(a*b*c\), \(2\)]\)", {0, 0}]], "SVG"]"#,
     ).unwrap();
     let (num, den) = svg.split_once("<line ").expect("a fraction bar");
-    assert!(num.contains(">a*b*c</text>"), "{svg}");
+    for token in ["a", "*", "b", "c"] {
+      assert!(num.contains(&format!(">{token}</text>")), "{token}: {svg}");
+    }
     assert!(den.contains(">2</text>"), "{svg}");
   }
 
@@ -78393,8 +78396,10 @@ mod grid_text_in_graphics {
       r#"ExportString[Graphics[Text["\!\(\*FractionBox[\(my\ height\), \(my\ shadow\ length\)]\)=\!\(\*FractionBox[\(a\), \(b\)]\)", {0, 0}]], "SVG"]"#,
     )
     .unwrap();
-    assert!(svg.contains(">my height</text>"), "{svg}");
-    assert!(svg.contains(">my shadow length</text>"), "{svg}");
+    for word in ["my", "height", "shadow", "length"] {
+      assert!(svg.contains(&format!(">{word}</text>")), "{word}: {svg}");
+    }
+    assert!(!svg.contains(">my*"), "{svg}");
     assert!(svg.contains(">=</text>"), "{svg}");
     // Both fractions are stacked over a bar of their own.
     assert_eq!(svg.matches("<line ").count(), 2, "{svg}");
