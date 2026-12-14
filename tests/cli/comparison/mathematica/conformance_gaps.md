@@ -2041,6 +2041,33 @@ y == 2)`), but `Reduce[{x^2 == 1, y == 1}, {x, y}]` distributes and puts `y`
 first (`(y == 1 && x == -1) || (y == 1 && x == 1)`), and Woxi does the
 opposite in both.
 
+### Rational antiderivatives: factor grouping and logarithm orientation
+
+```sh
+wolframscript -code 'Integrate[1/(x (x^2 - 4)), x]'
+# -1/4*Log[x] + Log[4 - x^2]/8
+woxi eval 'Integrate[1/(x (x^2 - 4)), x]'
+# Log[2 - x]/8 - Log[x]/4 + Log[2 + x]/8
+wolframscript -code 'Integrate[1/((x - 1) (x^2 - 2)), x]'
+# (-(Sqrt[2]*ArcTanh[x/Sqrt[2]]) - 2*Log[-1 + x] + Log[2 - x^2])/2
+woxi eval 'Integrate[1/((x - 1) (x^2 - 2)), x]'
+# -(ArcTanh[x/Sqrt[2]]/Sqrt[2]) - Log[1 - x] + Log[2 - x^2]/2
+wolframscript -code 'Integrate[1/((2 x + 1) (x^2 - 2)), x]'
+# (Sqrt[2]*ArcTanh[x/Sqrt[2]] - 4*Log[1 + 2*x] + 2*Log[8 - 4*x^2])/14
+wolframscript -code 'Integrate[3/(-4 x - 2 x^3), x]'
+# -3*(Log[x]/4 - Log[2 + x^2]/8)            Woxi: 3*(-1/4*Log[x] + …)
+wolframscript -code 'Integrate[3/(2 x + 2 x^3), x]'
+# (3*(Log[x] - Log[1 + x^2]/2))/2           Woxi: 3*(Log[x]/2 - …)
+```
+
+WL keeps a quadratic factor whose roots share a residue unsplit
+(`Log[4 - x^2]`, `Log[1 - x^2]`), sometimes returns the whole antiderivative
+over a common denominator, and pulls a denominator's content out of the
+integrand by a rule not decoded (`3/(2 x + 2 x^3)` but not
+`3/(4 x + 2 x^3)`). The orientation of a lone `f'/f` logarithm is not
+decoded either: `(2 x - 1)/(x^2 - x - 1)` gives `Log[1 + x - x^2]` but
+`(2 x + 1)/(x^2 + x - 3)` gives `Log[-3 + x + x^2]`.
+
 ### A definite integral up to a symbol carries no condition
 
 ```sh
