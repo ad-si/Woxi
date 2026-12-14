@@ -180,12 +180,23 @@ fn main() {
   // Rust ignores SIGPIPE, so printing to a pipe whose reader has gone
   // (`woxi eval '…' | head -c 100`) panicked with "failed printing to
   // stdout: Broken pipe" and a backtrace. Like other command-line tools,
-  // just end quietly when the output is no longer read.
+  // just end quietly when the output is no longer read. The signal mask is
+  // inherited across exec, so a parent that blocks SIGPIPE would still turn
+  // the signal into an EPIPE error (and the panic): unblock it as well.
   #[cfg(unix)]
   // SAFETY: called once at startup, before any other thread exists;
-  // restoring the default disposition of a signal has no other effect.
+  // restoring the default disposition of a signal and removing it from
+  // this thread's mask (which spawned threads inherit) has no other effect.
   unsafe {
     libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    let mut set: libc::sigset_t = std::mem::zeroed();
+    libc::sigemptyset(&raw mut set);
+    libc::sigaddset(&raw mut set, libc::SIGPIPE);
+    libc::pthread_sigmask(
+      libc::SIG_UNBLOCK,
+      &raw const set,
+      std::ptr::null_mut(),
+    );
   }
   let cli = Cli::parse();
   // Run all work on a worker thread with a large stack. The interpreter and

@@ -1318,3 +1318,41 @@ fn eval_output_into_closed_pipe_does_not_panic() {
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(!stderr.contains("panicked"), "stderr={stderr}");
 }
+
+/// The same with SIGPIPE blocked by the parent: the signal mask survives
+/// exec, and a blocked SIGPIPE turns the write into an EPIPE error.
+/// Regression: this made the test above flaky under test runners.
+#[cfg(unix)]
+#[test]
+fn eval_output_into_closed_pipe_with_sigpipe_blocked() {
+  use std::io::Read;
+  use std::os::unix::process::CommandExt;
+  use std::process::Stdio;
+  let mut command = Command::new(woxi_bin());
+  command
+    .args(["eval", "StringRepeat[\"a\", 1000000]"])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  // SAFETY: only async-signal-safe calls between fork and exec.
+  unsafe {
+    command.pre_exec(|| {
+      let mut set: libc::sigset_t = std::mem::zeroed();
+      libc::sigemptyset(&raw mut set);
+      libc::sigaddset(&raw mut set, libc::SIGPIPE);
+      libc::pthread_sigmask(
+        libc::SIG_BLOCK,
+        &raw const set,
+        std::ptr::null_mut(),
+      );
+      Ok(())
+    });
+  }
+  let mut child = command.spawn().expect("failed to spawn woxi");
+  let mut stdout = child.stdout.take().expect("stdout");
+  let mut head = [0u8; 10];
+  stdout.read_exact(&mut head).expect("read output");
+  drop(stdout);
+  let output = child.wait_with_output().expect("wait for woxi");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(!stderr.contains("panicked"), "stderr={stderr}");
+}
