@@ -8872,6 +8872,157 @@ fn rational_root_partial_fractions(
   }
 }
 
+/// ∫ c x^n F[a x + b] dx for `F` one of Sin, Cos, Sinh, Cosh, exact
+/// numbers `c`, `a`, `b` and `n ≥ 1`, in Wolfram's collected form: the
+/// repeated integration by parts gathered into `A(x) F₁[u] + B(x) F₂[u]`
+/// with each polynomial factored, `∫ x^3 Sin[x] dx =
+/// -(x*(-6 + x^2)*Cos[x]) + 3*(-2 + x^2)*Sin[x]`. A shifted argument with
+/// fractional coefficients is put over one denominator:
+/// `∫ x^2 Sin[2 x + 1] dx = ((1 - 2*x^2)*Cos[1 + 2*x] + 2*x*Sin[1 + 2*x])/4`.
+/// The constant `c` stays outside, `3*(…)`, except that `-1` distributes.
+fn try_integrate_monomial_times_trig(expr: &Expr, var: &str) -> Option<Expr> {
+  let eval = |head: &str, a: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &a).ok()
+  };
+  let is_exact = |e: &Expr| {
+    matches!(e, Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let mut trig: Option<(&'static str, Expr)> = None;
+  let mut rest = Vec::new();
+  for f in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    if let Expr::FunctionCall { name, args } = &f
+      && let [arg] = args.as_slice()
+      && contains_var(arg, var)
+    {
+      let head = match name.as_str() {
+        "Sin" => "Sin",
+        "Cos" => "Cos",
+        "Sinh" => "Sinh",
+        "Cosh" => "Cosh",
+        _ => {
+          rest.push(f.clone());
+          continue;
+        }
+      };
+      if trig.is_some() {
+        return None;
+      }
+      trig = Some((head, arg.clone()));
+    } else {
+      rest.push(f);
+    }
+  }
+  let (head, arg) = trig?;
+  let x = id_expr(var);
+  let coefficients = |p: &Expr| -> Option<Vec<Expr>> {
+    if !matches!(
+      eval("PolynomialQ", vec![p.clone(), x.clone()]),
+      Some(Expr::Identifier(ref t)) if t == "True"
+    ) {
+      return None;
+    }
+    let list = eval("CoefficientList", vec![p.clone(), x.clone()])?;
+    match &list {
+      Expr::List(items) if items.iter().all(is_exact) => {
+        Some(items.iter().cloned().collect())
+      }
+      _ => None,
+    }
+  };
+  let [b, a] = coefficients(&arg)?.try_into().ok()?;
+  let monomial =
+    crate::evaluator::evaluate_expr_to_expr(&times(rest.clone())).ok()?;
+  let poly = coefficients(&monomial)?;
+  let n = poly.len().checked_sub(1)?;
+  if n == 0 || poly[..n].iter().any(|c| !matches!(c, Expr::Integer(0))) {
+    return None;
+  }
+  let c = poly[n].clone();
+  // Coefficients of the two functions: Σ ± (x^n)^(k) / a^(k+1) over the
+  // even and the odd derivative orders k.
+  let hyperbolic = matches!(head, "Sinh" | "Cosh");
+  let mut even = Vec::new();
+  let mut odd = Vec::new();
+  let mut falling = 1i128;
+  for k in 0..=n {
+    // (x^n)^(k) = n!/(n-k)! x^(n-k), alternating in sign every second
+    // order for the circular functions.
+    let sign = if !hyperbolic && (k / 2) % 2 == 1 {
+      -1
+    } else {
+      1
+    };
+    let term = times(vec![
+      Expr::Integer(sign * falling),
+      pow(a.clone(), Expr::Integer(-(k as i128) - 1)),
+      pow(x.clone(), Expr::Integer((n - k) as i128)),
+    ]);
+    if k % 2 == 0 {
+      even.push(term);
+    } else {
+      odd.push(term);
+    }
+    falling = falling.checked_mul((n - k) as i128)?;
+  }
+  let hyperbolic_shift = hyperbolic && !matches!(b, Expr::Integer(0));
+  if hyperbolic_shift {
+    // Wolfram switches to exponentials for these.
+    return None;
+  }
+  let (even, odd) = (plus(even), plus(odd));
+  // Sin: -Cos[u] E + Sin[u] O;  Cos: Sin[u] E + Cos[u] O;
+  // Sinh: Cosh[u] E - Sinh[u] O;  Cosh: Sinh[u] E - Cosh[u] O.
+  let (f1, s1, f2, s2) = match head {
+    "Sin" => ("Cos", -1, "Sin", 1),
+    "Cos" => ("Sin", 1, "Cos", 1),
+    "Sinh" => ("Cosh", 1, "Sinh", -1),
+    _ => ("Sinh", 1, "Cosh", -1),
+  };
+  let f = |name: &str| call1(name, arg.clone());
+  let denominator = |e: &Expr| match eval("Denominator", vec![e.clone()]) {
+    Some(Expr::Integer(d)) if d > 0 => Some(d),
+    _ => None,
+  };
+  let lcm = {
+    let (d1, d2) = (
+      denominator(&eval("Together", vec![even.clone()])?)?,
+      denominator(&eval("Together", vec![odd.clone()])?)?,
+    );
+    (d1 / gcd_i128(d1, d2)).checked_mul(d2)?
+  };
+  let primitive = if !matches!(b, Expr::Integer(0)) && lcm > 1 {
+    // Over the common denominator, each signed coefficient factored.
+    let scaled = |e: &Expr, sign: i128| {
+      eval("Factor", vec![times2(Expr::Integer(sign * lcm), e.clone())])
+    };
+    let numerator = plus2(
+      times2(scaled(&even, s1)?, f(f1)),
+      times2(scaled(&odd, s2)?, f(f2)),
+    );
+    div2(numerator, Expr::Integer(lcm))
+  } else {
+    // A negative sign stays a factor of its own: `-((-2 + x^2)*Cos[x])`.
+    let term = |e: &Expr, sign: i128, name: &str| -> Option<Expr> {
+      let factored = eval("Factor", vec![e.clone()])?;
+      Some(if sign < 0 {
+        times(vec![Expr::Integer(-1), factored, f(name)])
+      } else {
+        times2(factored, f(name))
+      })
+    };
+    plus2(term(&even, s1, f1)?, term(&odd, s2, f2)?)
+  };
+  let primitive = crate::evaluator::evaluate_expr_to_expr(&primitive).ok()?;
+  Some(match c {
+    Expr::Integer(1) => primitive,
+    Expr::Integer(-1) => distribute_numeric_multiple(times2(c, primitive)),
+    c => times2(c, primitive),
+  })
+}
+
 /// `c/p(x)` in the form Wolfram integrates: divided through by the integer
 /// content of `c` and the polynomial `p`, and, for a linear `p`, with a
 /// negative `c` moved into a non-monic denominator. `None` when neither
@@ -12294,6 +12445,9 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
     && let Some(reduced) = cancel_constant_over_polynomial(*c, factor, var)
   {
     return integrate(&reduced, var);
+  }
+  if let Some(result) = try_integrate_monomial_times_trig(expr, var) {
+    return Some(result);
   }
   // Polynomial products should integrate coefficient by coefficient before
   // the integration-by-parts fallback can produce an uncollected primitive.

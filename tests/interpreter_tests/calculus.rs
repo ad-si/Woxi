@@ -34524,3 +34524,76 @@ mod integrate_rational_partial_fraction_forms {
     );
   }
 }
+
+mod integrate_monomial_times_trig {
+  use super::*;
+
+  // ∫ x^n F[a x + b] collects the repeated integration by parts into one
+  // factored polynomial per function, as wolframscript prints it.
+  #[test]
+  fn collected_and_factored() {
+    for (code, expected) in [
+      (
+        "Integrate[x^2 Sin[x], x]",
+        "-((-2 + x^2)*Cos[x]) + 2*x*Sin[x]",
+      ),
+      (
+        "Integrate[x^4 Sin[x], x]",
+        "-((24 - 12*x^2 + x^4)*Cos[x]) + 4*x*(-6 + x^2)*Sin[x]",
+      ),
+      (
+        "Integrate[x^5 Cos[x], x]",
+        "5*(24 - 12*x^2 + x^4)*Cos[x] + x*(120 - 20*x^2 + x^4)*Sin[x]",
+      ),
+      (
+        "Integrate[x^2 Sin[2 x], x]",
+        "-1/4*((-1 + 2*x^2)*Cos[2*x]) + (x*Sin[2*x])/2",
+      ),
+      (
+        "Integrate[x^2 Sinh[x], x]",
+        "(2 + x^2)*Cosh[x] - 2*x*Sinh[x]",
+      ),
+      (
+        "Integrate[x^3 Cosh[x/3], x]",
+        "-27*(18 + x^2)*Cosh[x/3] + 3*x*(54 + x^2)*Sinh[x/3]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A shifted argument with fractional coefficients goes over one
+  // denominator.
+  #[test]
+  fn shifted_argument_common_denominator() {
+    assert_eq!(
+      interpret("Integrate[x^3 Cos[3 x + 1], x]").unwrap(),
+      "((-2 + 9*x^2)*Cos[1 + 3*x] + 3*x*(-2 + 3*x^2)*Sin[1 + 3*x])/27"
+    );
+    assert_eq!(
+      interpret("Integrate[x^2 Cos[-2 x + 1], x]").unwrap(),
+      "(2*x*Cos[1 - 2*x] + (1 - 2*x^2)*Sin[1 - 2*x])/4"
+    );
+    assert_eq!(
+      interpret("Integrate[x^2 Sin[x + 1], x]").unwrap(),
+      "-((-2 + x^2)*Cos[1 + x]) + 2*x*Sin[1 + x]"
+    );
+  }
+
+  // The numeric factor stays outside, except -1, which distributes.
+  #[test]
+  fn constant_factor() {
+    assert_eq!(
+      interpret("Integrate[3 x^2 Sin[x], x]").unwrap(),
+      "3*(-((-2 + x^2)*Cos[x]) + 2*x*Sin[x])"
+    );
+    assert_eq!(
+      interpret("Integrate[-x^2 Sin[x], x]").unwrap(),
+      "(-2 + x^2)*Cos[x] - 2*x*Sin[x]"
+    );
+    assert_eq!(
+      interpret("Integrate[-2 x^3 Cos[x], x]").unwrap(),
+      "-2*(3*(-2 + x^2)*Cos[x] + x*(-6 + x^2)*Sin[x])"
+    );
+  }
+}
