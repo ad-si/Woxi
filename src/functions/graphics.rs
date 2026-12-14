@@ -75051,16 +75051,16 @@ fn standard_form_text_runs(
   // `ToString` spaces a product the way the notebook does (`15 Degree`);
   // a quotient it stacks over several lines keeps the one-line OutputForm
   // (`Pi/2`) instead.
-  let mut runs =
-    match crate::functions::string_ast::to_string_ast(std::slice::from_ref(expr))
-    {
-      Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
-        text: s.clone(),
-        italic,
-        ..Default::default()
-      }],
-      _ => output_run(italic),
-    };
+  let mut runs = match crate::functions::string_ast::to_string_ast(
+    std::slice::from_ref(expr),
+  ) {
+    Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
+      text: s.clone(),
+      italic,
+      ..Default::default()
+    }],
+    _ => output_run(italic),
+  };
   for run in &mut runs {
     run.text = typeset_constants_in_text(&run.text);
   }
