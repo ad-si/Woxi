@@ -309,6 +309,11 @@ enum Arg {
   UnitNum,
   /// Strictly positive numeric (Log, Gamma, GeometricMean, …)
   PosNum,
+  /// Strictly positive exact number, for the functions whose machine values
+  /// wolframscript does not round correctly (Bessel, exponential integrals,
+  /// PolyGamma): a machine argument would only compare last digits, where
+  /// Woxi is the correctly rounded one (see conformance_gaps.md).
+  PosExactNum,
   /// Complex number `a + b I`
   ComplexNum,
   /// Odd integer in 1..=max (JacobiSymbol's modulus, …)
@@ -636,7 +641,7 @@ const FN_SPECS: &[FnSpec] = &[
   f("Gamma", &[Arg::IntIn(1, 6), Arg::IntIn(0, 6)]),
   f("LogGamma", &[Arg::PosNum]),
   f("Beta", &[Arg::IntIn(1, 8), Arg::IntIn(1, 8)]),
-  f("PolyGamma", &[Arg::PosNum]),
+  f("PolyGamma", &[Arg::PosExactNum]),
   f("PolyGamma", &[Arg::Nat(3), Arg::IntIn(1, 6)]),
   f("Erf", &[Arg::ExactNum]),
   f("Erfc", &[Arg::ExactNum]),
@@ -644,21 +649,21 @@ const FN_SPECS: &[FnSpec] = &[
   f("InverseErf", &[Arg::UnitNum]),
   f("Zeta", &[Arg::IntIn(-6, 8)]),
   f("PolyLog", &[Arg::IntIn(-2, 4), Arg::UnitNum]),
-  f("ExpIntegralE", &[Arg::Nat(4), Arg::PosNum]),
+  f("ExpIntegralE", &[Arg::Nat(4), Arg::PosExactNum]),
   f("ExpIntegralEi", &[Arg::ExactNum]),
-  f("LogIntegral", &[Arg::PosNum]),
+  f("LogIntegral", &[Arg::PosExactNum]),
   f("SinIntegral", &[Arg::ExactNum]),
-  f("CosIntegral", &[Arg::PosNum]),
+  f("CosIntegral", &[Arg::PosExactNum]),
   f("SinhIntegral", &[Arg::ExactNum]),
-  f("CoshIntegral", &[Arg::PosNum]),
+  f("CoshIntegral", &[Arg::PosExactNum]),
   f("FresnelS", &[Arg::ExactNum]),
   f("FresnelC", &[Arg::ExactNum]),
   f("AiryAi", &[Arg::ExactNum]),
   f("AiryBi", &[Arg::ExactNum]),
   f("BesselJ", &[Arg::IntIn(0, 4), Arg::ExactNum]),
-  f("BesselY", &[Arg::IntIn(0, 4), Arg::PosNum]),
+  f("BesselY", &[Arg::IntIn(0, 4), Arg::PosExactNum]),
   f("BesselI", &[Arg::IntIn(0, 4), Arg::ExactNum]),
-  f("BesselK", &[Arg::IntIn(0, 4), Arg::PosNum]),
+  f("BesselK", &[Arg::IntIn(0, 4), Arg::PosExactNum]),
   f("ArithmeticGeometricMean", &[Arg::PosNum, Arg::PosNum]),
   f(
     "Hypergeometric2F1",
@@ -1061,6 +1066,12 @@ impl Generator {
       Arg::TrigNum => gen_trig_arg(rng),
       Arg::UnitNum => gen_unit_num(rng),
       Arg::PosNum => gen_pos_num(rng),
+      Arg::PosExactNum => loop {
+        let n = gen_pos_num(rng);
+        if !matches!(n, Expr::RealTenths(_)) {
+          break n;
+        }
+      },
       Arg::ComplexNum => gen_complex(rng),
       Arg::OddNat(max) => Expr::Int(2 * rng.range(0, (max - 1) / 2) + 1),
       Arg::Frac(max_k, den) => Expr::Call(
