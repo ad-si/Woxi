@@ -16249,7 +16249,16 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
-    check("DateDifference[{2020, 1, 1}]", "-2538 days", &[]);
+    // The one-argument form measures from today back to the date, so the
+    // expected day count moves with the calendar.
+    let days = (chrono::Local::now().date_naive()
+      - chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap())
+    .num_days();
+    check(
+      "DateDifference[{2020, 1, 1}]",
+      &format!("-{days} days"),
+      &[],
+    );
   }
 
   #[test]
