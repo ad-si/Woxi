@@ -12202,7 +12202,8 @@ mod plot3d {
       plain,
       export_svg(
         "Graphics3D[{RGBColor[0.880722, 0.611041, 0.142051], \
-         First[SphericalPlot3D[1, {t, 0, Pi}, {p, 0, 2 Pi}, Mesh -> None]]}, \
+         First[SphericalPlot3D[1, {t, 0, Pi}, {p, 0, 2 Pi}, Mesh -> None, \
+         PlotRange -> 0.6]]}, \
          PlotRange -> 0.6, Boxed -> False, Axes -> None]"
       )
     );
@@ -12212,6 +12213,41 @@ mod plot3d {
       export_svg("SphericalPlot3D[1, {t, 0, Pi}, {p, 0, 2 Pi}]")
         .contains("<line")
     );
+  }
+
+  /// An explicit `PlotRange` cuts a `SphericalPlot3D` surface where it
+  /// leaves the box, tracing the cut on the surface. A sheet running off to
+  /// infinity at a singular point (`Log[t]` at `t = 0`, where the first
+  /// sample row is not even finite) still reaches the face of the box, as in
+  /// Wolfram; regression: every cell touching the singular row was dropped,
+  /// so the sheet stopped well short of the box.
+  #[test]
+  fn spherical_plot_cut_at_plot_range_reaches_the_box_face() {
+    clear_state();
+    let extent = |code: &str| {
+      interpret(&format!(
+        "pts = First[First[{code}]]; \
+         {{Min[pts[[All, 3]]], Max[pts[[All, 3]]], \
+           Max[Abs[pts[[All, 1]]]] <= 1.5, Max[Abs[pts[[All, 2]]]] <= 1.5}}"
+      ))
+      .unwrap()
+    };
+    // `r = Log[t]` is negative for t < 1, so near t = 0 the surface runs
+    // to z = r cos t = -Infinity; the box cuts it at z = -2. (The finite
+    // samples alone reach only z = -0.86.)
+    let cut = extent(
+      "SphericalPlot3D[Log[t], {t, 0, Pi/2}, {p, 0, 2 Pi}, \
+       PlotPoints -> 5, MaxRecursion -> 0, Mesh -> None, \
+       PlotRange -> {{-1.5, 1.5}, {-1.5, 1.5}, {-2, 2}}]",
+    );
+    let Some(inner) = cut.strip_prefix('{').and_then(|s| s.strip_suffix('}'))
+    else {
+      panic!("{cut}");
+    };
+    let parts: Vec<&str> = inner.split(", ").collect();
+    let z_min: f64 = parts[0].parse().unwrap();
+    assert!((z_min + 2.0).abs() < 1e-6, "{cut}");
+    assert_eq!(parts[2..], ["True", "True"], "{cut}");
   }
 
   /// Faces shared by two touching opaque boxes are interior to the union;

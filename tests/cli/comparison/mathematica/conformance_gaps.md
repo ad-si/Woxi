@@ -14213,6 +14213,18 @@ pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
 (the spacing its top-level framed picture grids use). Whether the front
 end's smaller gap comes from the Manipulate pane's base style (grid
 spacings counted in ems of a smaller font) is not yet verified.
+
+### Grazing intersections of coarsely sampled 3D surfaces
+
+Two sheets of one `SphericalPlot3D` that meet at a grazing angle (the
+sheets of `Log[t] + Sin[p]` for `t` in `0 .. π` and `π .. 2 π` at
+`PlotPoints -> 8, MaxRecursion -> 2`) intersect along a smooth curve in a
+Demonstration snapshot. Woxi samples the surface on a uniform grid of
+`(PlotPoints - 1) 2^MaxRecursion` cells per direction, and the
+intersection of the two faceted sheets zigzags into a row of teeth one cell
+wide; at `PlotPoints -> 15` it is smooth. Which cells Wolfram's adaptive
+sampling refines (by curvature, or by where sheets cross) is not yet
+verified.
 ## `CylindricalDecomposition` beyond one-variable rational formulas
 
 Found by fuzzing (2026-12-12). Woxi checks the input as Wolfram does
