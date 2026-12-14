@@ -16249,7 +16249,18 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
-    check("DateDifference[{2020, 1, 1}]", "-2538 days", &[]);
+    // The difference runs from now back to the date, so it grows by a day
+    // each day: count the days since 2020-01-01 (day 18262 of the epoch).
+    let today = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap()
+      .as_secs()
+      / 86_400;
+    check(
+      "DateDifference[{2020, 1, 1}]",
+      &format!("-{} days", today - 18_262),
+      &[],
+    );
   }
 
   #[test]

@@ -25459,8 +25459,8 @@ fn inline_large_operator(
     svg_escape(glyph),
     cx = sign_w / 2.0,
   );
-  let sub = layout_box_nested(under, font_size * 0.7);
-  let sup = over.map(|o| layout_box_nested(o, font_size * 0.7));
+  let sub = layout_script_box(under, font_size * 0.7);
+  let sup = over.map(|o| layout_script_box(o, font_size * 0.7));
   let gap = font_size * 0.06;
   // The upper limit sits on the sign's top, the lower one hangs from its
   // foot; the sign moves down when the upper limit reaches above it.
@@ -25931,6 +25931,10 @@ thread_local! {
   /// the level-0 size ([`BOX_ROOT_FONT_SIZE`]): the third tier of a
   /// continued fraction is as large as the second.
   static BOX_SCRIPT_LEVEL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+  /// Set while typesetting a sub-/superscript or the limits of an under-
+  /// or overscript, where Wolfram sets binary operators and relations tight
+  /// (`x₍ₙ₊₁₎`, `∑ᵢ₌₁`) instead of with the medium space they get on the line.
+  static BOX_IN_SCRIPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
   /// The proportional font family a `StyleBox[…, FontFamily -> f]` (or a
   /// grid's `BaseStyle`) sets its text atoms in; `None` keeps the
   /// monospace default.
@@ -26124,6 +26128,20 @@ fn layout_box_nested(expr: &Expr, font_size: f64) -> BoxLayout {
   BOX_SCRIPT_LEVEL.with(|l| l.set(l.get() + 1));
   let _restore = Restore;
   layout_box(expr, font_size)
+}
+
+/// Lay out a script (a sub- or superscript, an under- or overscript) one
+/// script level deeper, with its operators set tight (see
+/// [`BOX_IN_SCRIPT`]).
+fn layout_script_box(expr: &Expr, font_size: f64) -> BoxLayout {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      BOX_IN_SCRIPT.with(|c| c.set(self.0));
+    }
+  }
+  let _restore = Restore(BOX_IN_SCRIPT.with(|c| c.replace(true)));
+  layout_box_nested(expr, font_size)
 }
 
 /// Recursively lay out a box expression into a `BoxLayout`.
@@ -26877,11 +26895,19 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
 
         let mut elements = String::new();
         let mut x = 0.0_f64;
+        let in_script = BOX_IN_SCRIPT.with(std::cell::Cell::get);
         for (i, child) in children.iter().enumerate() {
           // Medium space around binary operators / relations (but not around a
           // leading unary sign, which has no left operand).
+          // Inside a script the symbol operators are set tight; a word
+          // operator (`mod`) keeps its space so it does not run into its
+          // operands.
           let op_space = match &items[i] {
-            Expr::String(s) if i > 0 && i + 1 < items.len() => {
+            Expr::String(s)
+              if i > 0
+                && i + 1 < items.len()
+                && !(in_script && s.chars().any(|c| !c.is_alphabetic())) =>
+            {
               operator_space(s) * ch
             }
             _ => 0.0,
@@ -26974,7 +27000,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // SuperscriptBox: base with raised exponent
       "SuperscriptBox" if args.len() == 2 => {
         let base = layout_script_base(&args[0], font_size);
-        let sup = layout_box_nested(&args[1], script_font_size(font_size));
+        let sup = layout_script_box(&args[1], script_font_size(font_size));
         // Wolfram raises a superscript's baseline 0.39 em above a text
         // base's; a taller base (a fraction, a parenthesized sum) lifts it
         // by as much as the base rises above a text line (ascent 0.8 em).
@@ -27007,7 +27033,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // SubscriptBox: base with lowered subscript
       "SubscriptBox" if args.len() == 2 => {
         let base = layout_script_base(&args[0], font_size);
-        let sub = layout_box_nested(&args[1], script_font_size(font_size));
+        let sub = layout_script_box(&args[1], script_font_size(font_size));
         // A text base (ascent 0.8 em, height 1.05 em) drops its subscript
         // to 0.4 of its height, i.e. 0.38 em above the base's baseline. A
         // base with an accent stacked on it (`OverDot[θ]`) keeps that
@@ -27036,8 +27062,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // SubsuperscriptBox: base with both
       "SubsuperscriptBox" if args.len() == 3 => {
         let base = layout_script_base(&args[0], font_size);
-        let sub = layout_box_nested(&args[1], script_font_size(font_size));
-        let sup = layout_box_nested(&args[2], script_font_size(font_size));
+        let sub = layout_script_box(&args[1], script_font_size(font_size));
+        let sup = layout_script_box(&args[2], script_font_size(font_size));
         // A large-operator base (∫) carries its limits like a display
         // integral: the upper bound at the top-right tip and the lower bound
         // at the bottom, nudged left to sit under the slanted stem (the sign's
@@ -27228,7 +27254,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         if let Some(letter) = composed_accent_letter(&args[0], &args[1]) {
           return layout_box(&Expr::String(letter), font_size);
         }
-        let over = layout_box_nested(&args[1], font_size * 0.7);
+        let over = layout_script_box(&args[1], font_size * 0.7);
         let base_y = over.height;
         let elements = format!(
           "{}{}",
@@ -27282,7 +27308,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         if let Some(brace) = stretchy_brace_script(&args[1], false, font_size) {
           return brace.attach(&base, false);
         }
-        let under = layout_box_nested(&args[1], font_size * 0.7);
+        let under = layout_script_box(&args[1], font_size * 0.7);
         let under_y = base.height;
         let elements = format!(
           "{}{}",
@@ -27298,8 +27324,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       }
       "UnderoverscriptBox" if args.len() >= 3 => {
         let base = layout_script_base(&args[0], font_size);
-        let under = layout_box_nested(&args[1], font_size * 0.7);
-        let over = layout_box_nested(&args[2], font_size * 0.7);
+        let under = layout_script_box(&args[1], font_size * 0.7);
+        let over = layout_script_box(&args[2], font_size * 0.7);
         let base_y = over.height;
         let under_y = base_y + base.height;
         let w = base.width.max(under.width).max(over.width);
