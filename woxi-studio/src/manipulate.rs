@@ -10399,6 +10399,52 @@ mod tests {
     );
   }
 
+  /// `Enabled -> cond` written among the variable's own items, after the
+  /// caption (`{{v, init, "caption", Enabled -> cond}, {True, False}}`),
+  /// gates the checkbox the same way a trailing option does, also when the
+  /// control sits in a `Row` of `Control[…]`s next to an ungated sibling.
+  #[test]
+  fn enabled_option_inside_variable_head_gates_checkbox() {
+    let code = r#"Manipulate[
+      Graphics[{If[marked, Disk[{0, 0}, d], Circle[{0, 0}, d]]}],
+      {{d, 0.2, "size"}, 0, 1},
+      Row[{
+        Control[{{marked, False, "mark", Enabled -> d > 0.5}, {True, False}}],
+        "  ",
+        Control[{{other, False, "other"}, {True, False}}]
+      }]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let idx = |state: &ManipulateState, name: &str| {
+      state
+        .controls
+        .iter()
+        .position(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no {name} control: {:?}", state.controls))
+    };
+    let (d, marked, other) = (
+      idx(&state, "d"),
+      idx(&state, "marked"),
+      idx(&state, "other"),
+    );
+    assert!(
+      !state.control_is_enabled[marked],
+      "the head's Enabled condition is False at d = 0.2"
+    );
+    assert!(state.control_is_enabled[other], "the sibling is ungated");
+
+    assert!(state.slide_continuous(d, 0.8));
+    state.reevaluate();
+    assert!(
+      state.control_is_enabled[marked],
+      "the checkbox must enable itself once d > 0.5, got: {:?}",
+      state.control_is_enabled
+    );
+    assert!(state.control_is_enabled[other]);
+  }
+
   /// Checked a randomly-sampled Wolfram Demonstrations Project notebook
   /// ("Mixing and Infection in a Two-Group SIS Model") whose control panel
   /// lays its two sliders out as `Row[{Style[…], Spacer[…],
