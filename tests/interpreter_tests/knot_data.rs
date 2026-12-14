@@ -361,15 +361,17 @@ mod knot_data_tests {
   }
 
   // KnotData[knot, "BraidImage"] draws a tube along every strand of the
-  // braid, and "BraidDiagram" draws the braid flat, each crossing's lower
+  // braid, one GraphicsGroup per strand, and "BraidDiagram" draws the braid flat, each crossing's lower
   // strand broken: one line per strand, plus one more per crossing.
   #[test]
   fn knot_data_braid_pictures() {
     assert_eq!(
       interpret(
         r#"{Head[KnotData["Trefoil", "BraidImage"]],
-            Count[KnotData["Trefoil", "BraidImage"], _Tube, Infinity],
-            Count[KnotData["FigureEight", "BraidImage"], _Tube, Infinity]}"#
+            Count[KnotData["Trefoil", "BraidImage"], _GraphicsGroup,
+              Infinity],
+            Count[KnotData["FigureEight", "BraidImage"], _GraphicsGroup,
+              Infinity]}"#
       )
       .unwrap(),
       "{Graphics3D, 2, 3}"
@@ -390,12 +392,112 @@ mod knot_data_tests {
   #[test]
   fn knot_data_missing_picture_stays_unevaluated() {
     assert_eq!(
-      interpret(r#"Head[KnotData[{6, 2}, "BraidImage"]]"#).unwrap(),
+      interpret(r#"Head[KnotData["Unknot", "BraidImage"]]"#).unwrap(),
       "KnotData"
     );
     assert_eq!(
-      interpret(r#"Head[KnotData[{4, 1}, "KnotDiagram"]]"#).unwrap(),
+      interpret(r#"Head[KnotData["Unknot", "KnotDiagram"]]"#).unwrap(),
       "KnotData"
+    );
+  }
+
+  // Every knot of the table up to ten crossings has a braid word, and
+  // the braid closes up into the knot itself, a single loop: the
+  // permutation of its strands is one cycle.
+  #[test]
+  fn knot_data_braid_word_for_every_table_knot() {
+    assert_eq!(
+      interpret(
+        r#"Union[Function[k, With[{w = KnotData[k, "BraidWord"]},
+             With[{p = Fold[Permute[#1, Cycles[{{Abs[#2], Abs[#2] + 1}}]] &,
+                 Range[Max[Abs[w]] + 1], w]},
+               ListQ[w] && Length[PermutationCycles[p][[1]]] == 1 &&
+                 Length[PermutationCycles[p][[1, 1]]] == Length[p]]]] /@
+             Rest[KnotData[All]]]"#
+      )
+      .unwrap(),
+      "{True}"
+    );
+    assert_eq!(
+      interpret(r#"KnotData[#, "BraidWord"] & /@ {{6, 1}, {7, 7}, {8, 17}}"#)
+        .unwrap(),
+      "{{1, 1, 2, -1, -3, 2, -3}, {-1, 2, -1, 2, -3, 2, -3}, \
+       {1, 1, -2, 1, -2, 1, -2, -2}}"
+    );
+  }
+
+  // Knots without a curve formula are drawn from their braid's closure:
+  // their tube picture and knot diagram exist too.
+  #[test]
+  fn knot_data_pictures_from_braid_closure() {
+    assert_eq!(
+      interpret(
+        r#"Head /@ {KnotData[{6, 2}, "Image"], KnotData[{8, 21}],
+             KnotData[{4, 1}, "KnotDiagram"]}"#
+      )
+      .unwrap(),
+      "{Graphics3D, Graphics3D, Graphics}"
+    );
+    // The closure adds no crossings to the braid's: the loop is broken
+    // once per crossing, into one line per crossing.
+    assert_eq!(
+      interpret(r#"Count[KnotData[{6, 2}, "KnotDiagram"], _Line, Infinity]"#)
+        .unwrap(),
+      "6"
+    );
+  }
+
+  // KnotData[knot] is the shaded tube: a GraphicsGroup holding the list of
+  // its faces, each a quadrilateral Polygon with VertexNormals.
+  #[test]
+  fn knot_data_default_picture_groups_tube_faces() {
+    assert_eq!(
+      interpret(
+        r#"Cases[KnotData["Trefoil"], GraphicsGroup[{l_List}] :>
+             {Length[l] > 100, Union[Head /@ l],
+              Union[Length[#[[1]]] & /@ l],
+              Union[#[[2, 1]] & /@ l]}, Infinity]"#
+      )
+      .unwrap(),
+      "{{True, {Polygon}, {4}, {VertexNormals}}}"
+    );
+  }
+
+  // KnotData[knot, "BraidImage"] keeps each strand's tube faces in a
+  // GraphicsGroup of its own, running from z = 0 down two units per
+  // crossing.
+  #[test]
+  fn knot_data_braid_image_strand_groups() {
+    assert_eq!(
+      interpret(
+        r#"With[{g = KnotData[{6, 2}, "BraidImage"]},
+           {Count[g, _GraphicsGroup, Infinity],
+            Round[Min[Cases[g, Polygon[p_, _] :> p[[-1, -1]], Infinity]]],
+            Union[Cases[g, Polygon[_, r_] :> Length[r[[2]]], Infinity]]}]"#
+      )
+      .unwrap(),
+      "{3, -12, {4}}"
+    );
+  }
+
+  // KnotData[knot, "BraidDiagramData"] gives one Line per strand, so each
+  // strand can be styled on its own; the lower strand of every crossing
+  // is broken, so the pieces add up to strands + crossings.
+  #[test]
+  fn knot_data_braid_diagram_data() {
+    assert_eq!(
+      interpret(
+        r#"With[{d = KnotData[#, "BraidDiagramData"]},
+             {Length[d], Union[Head /@ d], Total[Length[First[#]] & /@ d]}] & /@
+           {"Trefoil", {6, 2}}"#
+      )
+      .unwrap(),
+      "{{2, {Line}, 5}, {3, {Line}, 9}}"
+    );
+    assert_eq!(
+      interpret(r#"MemberQ[KnotData["Properties"], "BraidDiagramData"]"#)
+        .unwrap(),
+      "True"
     );
   }
 }
