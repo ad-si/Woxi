@@ -7872,8 +7872,13 @@ fn tf_times(expr: &Expr) -> Expr {
     mut numerators,
     mut denominators,
   } = product;
-  // A literal `1` factor is no factor at all: `a/b 1/c` sets as `a/(b c)`.
-  numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  // A literal `1` factor is no factor at all under a fraction bar: `a/b
+  // 1/c` sets as `a/(b c)`. A held product without one keeps the `1` it
+  // was written with, as StandardForm does: `HoldForm[1 f[n]]` sets as
+  // `1 f(n)`.
+  if !TF_HELD.get() || !denominators.is_empty() {
+    numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  }
   // A minus in front of a product led (in canonical order) by a sum
   // negates the whole parenthesized product, as in StandardForm:
   // `-(x - 4) (x - 1)^2` is set as `-((x - 4) (x - 1)²)`, since `-(x - 4)`
