@@ -2302,7 +2302,7 @@ fn good_gram_point_below(t: f64) -> Option<(f64, i64)> {
 /// Convert an astro-float number to the nearest f64 (for finite values in
 /// the normal f64 range). The mantissa words are little-endian with the top
 /// bit of the last word set, and the value is `0.mantissa * 2^exponent`.
-fn bigfloat_to_f64_nearest(bf: &astro_float::BigFloat) -> f64 {
+pub(crate) fn bigfloat_to_f64_nearest(bf: &astro_float::BigFloat) -> f64 {
   let Some((words, _, sign, exp, _)) = bf.as_raw_parts() else {
     return f64::NAN;
   };

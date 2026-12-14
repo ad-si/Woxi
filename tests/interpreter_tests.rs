@@ -2761,6 +2761,155 @@ mod interpreter_tests {
     );
   }
 
+  /// The SVG `ExportString` gives for `code`.
+  fn exported_svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// Whether `svg` sets the source text of a `head[…]` call, either as one
+  /// string or typeset as boxes (the head a text node of its own).
+  fn shows_source(svg: &str, head: &str) -> bool {
+    svg.contains(&format!("{head}[")) || svg.contains(&format!(">{head}<"))
+  }
+
+  #[test]
+  fn test_styled_tooltip_button_renders_as_button() {
+    // `Style[Tooltip[Button[…], tip], …]` (also what a `Column` with a
+    // `BaseStyle` makes of a tooltipped button item) printed the source
+    // text of the `Tooltip` call instead of the button.
+    for code in [
+      "Style[Tooltip[Button[\"go\", x = 1], \"tip\"], Bold]",
+      "Column[{Tooltip[Button[\"go\", x = 1], \"tip\"]}, BaseStyle -> Red]",
+      "Row[{Tooltip[Button[\"go\", x = 1], \"tip\"], \"b\"}, BaseStyle -> Red]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        !shows_source(&svg, "Tooltip") && !shows_source(&svg, "Button"),
+        "{code} must not fall back to source text:\n{svg}"
+      );
+      assert!(svg.contains(">go<"), "{code} must draw its label:\n{svg}");
+      assert!(!svg.contains(">tip<"), "{code} must hide its tip:\n{svg}");
+    }
+  }
+
+  #[test]
+  fn test_nested_styled_button_renders_as_button() {
+    // Nested `Style`s around a `Button` (a layout's `BaseStyle` inside a
+    // styled grid) printed the button's source text.
+    for code in [
+      "Style[Style[Button[\"go\", x = 1], Red], Bold]",
+      "Style[Column[{Button[\"go\", x = 1]}, BaseStyle -> Red], Bold]",
+      "Column[{Style[Style[Button[\"go\", x = 1], Red], Bold]}]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        !shows_source(&svg, "Button"),
+        "{code} must not fall back to source text:\n{svg}"
+      );
+      assert!(svg.contains(">go<"), "{code} must draw its label:\n{svg}");
+    }
+    // The innermost directive wins, as with nested `Style`s on text.
+    let svg = exported_svg("Style[Style[Button[\"go\", x = 1], Red], Blue]");
+    assert!(svg.contains("rgb(255,0,0)"), "inner Red must win:\n{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_button_in_narrow_pane_is_not_reflowed_as_text() {
+    // A tooltipped button wider than a `{w, h}` pane, its tip a `Row` of a
+    // list, was broken into lines as the source text of the `Tooltip` call.
+    let svg = exported_svg(
+      "Pane[Column[{Tooltip[Button[\"a very long label here\", x = 1], \
+       Row[{\"a\", \"b\"}, \" \"]]}, BaseStyle -> Red], {50, 100}]",
+    );
+    assert!(
+      !shows_source(&svg, "Tooltip") && !shows_source(&svg, "Button"),
+      "must not fall back to source text:\n{svg}"
+    );
+    assert!(svg.contains(">a very long label here<"), "label:\n{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_export_shows_only_its_content() {
+    // A static export has no hover, so `Tooltip[content, tip]` shows its
+    // content alone, not the source text of the call.
+    for code in [
+      "Tooltip[\"go\", \"tip\"]",
+      "Tooltip[Button[\"go\", x = 1], \"tip\"]",
+      "Row[{Tooltip[\"go\", \"tip\"], \"b\"}]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(!shows_source(&svg, "Tooltip"), "{code}:\n{svg}");
+      assert!(svg.contains(">go<"), "{code} must draw its content:\n{svg}");
+      assert!(!svg.contains(">tip<"), "{code} must hide its tip:\n{svg}");
+    }
+  }
+
+  #[test]
+  fn test_button_appearance_none_string_draws_no_plate() {
+    // `Appearance -> "None"` drops the plate just like `Appearance -> None`.
+    let plate = |appearance: &str| {
+      exported_svg(&format!(
+        "Button[\"go\", x = 1, Appearance -> {appearance}]"
+      ))
+      .matches("<rect")
+      .count()
+    };
+    assert_eq!(plate("\"None\""), plate("None"));
+    assert!(plate("\"None\"") < plate("Automatic"));
+  }
+
+  #[test]
+  fn test_frameless_button_label_measured_in_text_face() {
+    // A frameless button's label is drawn in the proportional text face, so
+    // its box is measured in that face, not the wider monospace one.
+    let svg = exported_svg(
+      "Button[\"a much longer label\", x = 1, Appearance -> None]",
+    );
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|w| w.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    let mono = exported_svg(
+      "Style[\"a much longer label\", FontFamily -> \"Atkinson Hyperlegible Mono\"]",
+    );
+    let mono_width: f64 = mono
+      .split("width=\"")
+      .nth(1)
+      .and_then(|w| w.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    assert!(
+      width < mono_width,
+      "{width} vs monospace {mono_width}:\n{svg}"
+    );
+  }
+
+  #[test]
+  fn test_framed_fixed_size_pane_places_content_top_left() {
+    // A `{w, h}` pane inside a `Panel`/`Framed` places its content at the
+    // top left by default, as a pane on its own does.
+    for code in [
+      "Panel[Pane[Column[{\"a\", \"b\"}], {100, 100}]]",
+      "Framed[Pane[Column[{\"a\", \"b\"}], {100, 100}]]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        svg.contains("<svg x=\"0.0\" y=\"0.0\""),
+        "{code} must place its content at the top left:\n{svg}"
+      );
+    }
+    let svg = exported_svg(
+      "Panel[Pane[Column[{\"a\", \"b\"}], {100, 100}, Alignment -> Center]]",
+    );
+    assert!(
+      !svg.contains("<svg x=\"0.0\" y=\"0.0\""),
+      "an explicit Alignment still centers:\n{svg}"
+    );
+  }
+
   #[test]
   fn test_bare_trigger_in_layout_renders_as_play_button() {
     // A `Trigger[Dynamic[v], {from, to}]` control drawn as a layout item
@@ -6679,6 +6828,65 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_traditional_form_total_differential_boxes() {
+    // Regression: a one-argument `Dt[x]` was typeset as the call
+    // `Dt[x]` instead of the total differential `ⅆx`.
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Dt[x], TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{\u{2146}, x}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Dt[y]/Dt[x], TraditionalForm]").unwrap(),
+      "FormBox[FractionBox[RowBox[{\u{2146}, y}], RowBox[{\u{2146}, x}]], TraditionalForm]"
+    );
+    // As the base of a power the differential is parenthesized.
+    assert_eq!(
+      interpret("ToBoxes[Dt[x]^2, TraditionalForm]").unwrap(),
+      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{\u{2146}, x}], )}], 2], TraditionalForm]"
+    );
+    // StandardForm keeps the call.
+    assert_eq!(
+      interpret("ToBoxes[Dt[x], StandardForm]").unwrap(),
+      "RowBox[{Dt, [, x, ]}]"
+    );
+  }
+
+  #[test]
+  fn test_tooltip_boxes_as_tagged_tooltip_box() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
+      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
+      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+    );
+  }
+
+  #[test]
+  fn test_typeset_tooltip_draws_only_its_content() {
+    // Regression: a `Tooltip[n, value]` in a typeset result (e.g. a
+    // Manipulate body listing `Framed[Tooltip[…]]` items) was drawn as the
+    // literal `Tooltip[n, value]` source instead of just `n`.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Text[{Framed[Tooltip[2, 1]], Style[Tooltip[4, 7/4], Gray]}]",
+    )
+    .unwrap();
+    let svg = r
+      .output_svg
+      .or(r.graphics)
+      .expect("the result must be typeset");
+    assert!(!svg.contains("Tooltip"), "{svg}");
+    assert!(svg.contains(">2<"), "{svg}");
+    assert!(svg.contains(">4<"), "{svg}");
+    // The hover label is not drawn in place.
+    assert!(!svg.contains(">7<"), "{svg}");
+  }
+
+  #[test]
   fn test_invisible_traditional_boxes_hide_contents() {
     clear_state();
     assert_eq!(
@@ -7046,6 +7254,48 @@ font-size=\"90%\">i</tspan>"
     .unwrap();
     // The tip is stored hex-encoded: "value = 42".
     assert!(svg.contains("76616c7565203d203432"), "{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_label_shows_private_use_characters_visibly() {
+    // A tooltip label is shown in an ordinary UI font, which has no glyph
+    // for Wolfram's private-use characters. Regression: `\[Wolf]` (U+F720)
+    // and `\[LightBulb]` (U+F723) were passed through raw and drawn as
+    // empty boxes; they now become their visible stand-ins 🐺 and 💡,
+    // whether bare symbols, styled, or inside strings and rows.
+    clear_state();
+    let tip_hex = |code: &str| -> Vec<String> {
+      let svg =
+        interpret(&format!("ExportString[Graphics[{code}], \"SVG\"]")).unwrap();
+      svg
+        .match_indices("woxi-tip-")
+        .map(|(i, _)| {
+          svg[i + 9..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .collect()
+        })
+        .collect()
+    };
+    let hex = |s: &str| {
+      s.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      })
+    };
+    assert_eq!(
+      tip_hex("Tooltip[Rectangle[], Style[\\[Wolf], 60]]"),
+      vec![hex("\u{1F43A}")]
+    );
+    assert_eq!(
+      tip_hex("Tooltip[Disk[], \"a\\[LightBulb]b\"]"),
+      vec![hex("a\u{1F4A1}b")]
+    );
+    assert_eq!(
+      tip_hex("Tooltip[Point[{0, 0}], Row[{\\[Wolf], \"x\"}]]"),
+      vec![hex("\u{1F43A}x")]
+    );
   }
 
   #[test]
@@ -7551,6 +7801,42 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_dense_color_function_line_shades_each_step_along_itself() {
+    // A joined ListPlot whose steps are narrower than the stroke used to be
+    // painted with one horizontal gradient, which colors a steep step by
+    // its x position only: an oscillating series came out as vertical
+    // stripes instead of shading from the low to the high color.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListPlot[Table[Mod[k, 2], {k, 0, 399}], Joined -> True, \
+         ColorFunction -> Function[{x, y}, If[y < 1/2, Red, Blue]]], \
+         \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("cfgrad"), "{svg}");
+    // One line per step, each with its own gradient running along it
+    // from the color at its first vertex to the color at its second.
+    assert_eq!(svg.matches("stroke=\"url(#cfseg").count(), 399);
+    let first = svg.split("id=\"cfseg").nth(1).unwrap();
+    let first = first.split("</linearGradient>").next().unwrap();
+    assert!(
+      first.contains("offset=\"0\" stop-color=\"#FF0000\"")
+        && first.contains("offset=\"1\" stop-color=\"#0000FF\""),
+      "{first}"
+    );
+
+    // Sparse steps keep the single horizontal gradient.
+    clear_state();
+    let sparse = interpret(
+      "ExportString[ListPlot[{1, 3, 2, 5, 4}, Joined -> True, \
+         ColorFunction -> Function[{x, y}, Hue[y]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(sparse.contains("stroke=\"url(#cfgrad"), "{sparse}");
+    assert!(!sparse.contains("cfseg"), "{sparse}");
+  }
+
+  #[test]
   fn test_plot_label_string_with_newlines_stacks_lines() {
     clear_state();
     let svg = interpret(
@@ -7776,6 +8062,48 @@ font-size=\"90%\">i</tspan>"
     )
     .unwrap();
     assert_eq!(svg.matches("<circle").count(), 3, "{svg}");
+  }
+
+  #[test]
+  fn test_list_plot_clips_dots_on_plot_range_edge() {
+    // A dot sitting exactly on an edge of an explicit `PlotRange` was drawn
+    // whole, spilling over the axis; Wolfram clips it to the plot region,
+    // so only the part inside the range is drawn.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ListPlot[{{1, 0}, {2, 0.5}, {3, 1}}, \
+         PlotRange -> {{0, 4}, {0, 1}}], \"SVG\"]",
+    )
+    .unwrap();
+    // Only the middle dot lies wholly inside the range.
+    assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+    let pieces: Vec<&str> = svg
+      .match_indices("<polygon")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .filter(|p| p.contains("fill=\"#3D99CC\""))
+      .collect();
+    assert_eq!(pieces.len(), 2, "{svg}");
+    // Each clipped dot keeps one half: its points span the dot's full
+    // width but only half its height.
+    for piece in pieces {
+      let pts: Vec<(f64, f64)> = piece
+        .split("points=\"")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .filter_map(|xy| {
+          let (x, y) = xy.trim_end_matches('"').split_once(',')?;
+          Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect();
+      let span = |f: fn(&(f64, f64)) -> f64| {
+        let vs: Vec<f64> = pts.iter().map(f).collect();
+        vs.iter().copied().fold(f64::MIN, f64::max)
+          - vs.iter().copied().fold(f64::MAX, f64::min)
+      };
+      let (w, h) = (span(|p| p.0), span(|p| p.1));
+      assert!((h / w - 0.5).abs() < 0.1, "not a half dot: {piece}");
+    }
   }
 
   #[test]
@@ -9317,6 +9645,31 @@ font-size=\"90%\">i</tspan>"
     assert_eq!(interpret("+x").unwrap(), "x");
     assert_eq!(interpret("1 + +2").unwrap(), "3");
     assert_eq!(interpret("+x^2").unwrap(), "x^2");
+    assert_eq!(interpret("2^+3").unwrap(), "8");
+  }
+
+  #[test]
+  fn test_unary_plus_parses_as_plus() {
+    clear_state();
+    // `+x` is `Plus[x]`: invisible once evaluated, but kept in held code.
+    assert_eq!(interpret("Hold[+a] /. Plus -> f").unwrap(), "Hold[f[a]]");
+    assert_eq!(
+      interpret("Hold[a + +b] /. Plus -> f").unwrap(),
+      "Hold[f[a, f[b]]]"
+    );
+    assert_eq!(
+      interpret("Hold[+a^2, +a*b, 2^+c, g@+d] /. Plus -> f").unwrap(),
+      "Hold[f[a^2], f[a]*b, 2^f[c], g[f[d]]]"
+    );
+    // The idiom for an unevaluated sum in a chosen term order.
+    assert_eq!(
+      interpret("HoldForm[+##] & @@ {y^2, x y, 2 y}").unwrap(),
+      "HoldForm[y^2 + x*y + 2*y]"
+    );
+    assert_eq!(
+      interpret("ReleaseHold[HoldForm[+##] & @@ {x^3, 1, x}]").unwrap(),
+      "1 + x + x^3"
+    );
   }
 
   #[test]
@@ -9542,9 +9895,12 @@ font-size=\"90%\">i</tspan>"
       ("Animate[x]", "Animate[x]"),
       ("Animator[0]", "Animator[0]"),
       ("ListAnimate[{1, 2, 3}]", "ListAnimate[{1, 2, 3}]"),
+      // ControllerManipulate is a Manipulate with its controller options.
       (
         "ControllerManipulate[x, {x, 0, 1}]",
-        "ControllerManipulate[x, {x, 0, 1}]",
+        "Manipulate[x, {x, 0, 1}, AppearanceElements -> None, \
+         ControllerMethod -> Automatic, ControlType -> None, \
+         Paneled -> False, SynchronousUpdating -> True]",
       ),
       ("Trigger[Dynamic[x]]", "Trigger[Dynamic[x]]"),
       ("SetterBar[1, {1, 2, 3}]", "SetterBar[1, {1, 2, 3}]"),

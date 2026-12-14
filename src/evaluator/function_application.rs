@@ -1,36 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// MapAll[f, expr] - apply f to every subexpression in expr (bottom-up)
-pub fn map_all_ast(f: &Expr, expr: &Expr) -> Result<Expr, InterpreterError> {
-  // First, recursively apply to subexpressions
-  let mapped = match expr {
-    Expr::FunctionCall { name, args } => {
-      // Map over the arguments
-      let new_args: Vec<Expr> = args
-        .iter()
-        .map(|a| map_all_ast(f, a))
-        .collect::<Result<Vec<_>, _>>()?;
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: new_args.into(),
-      }
-    }
-    Expr::List(items) => {
-      let new_items: Vec<Expr> = items
-        .iter()
-        .map(|a| map_all_ast(f, a))
-        .collect::<Result<Vec<_>, _>>()?;
-      Expr::List(new_items.into())
-    }
-    // Atoms: just return as-is (will be wrapped by f below)
-    _ => expr.clone(),
-  };
-
-  // Then apply f to the result
-  apply_function_to_arg(f, &mapped)
-}
-
 /// AST-based Distribute implementation
 /// Distribute[f[x1, x2, ...]] distributes f over Plus in the xi
 /// Distribute[expr, g] distributes over g instead of Plus
@@ -388,6 +358,14 @@ fn serialized_vm_signature<'a>(
   Some((params, &fargs[1], real_arg))
 }
 
+/// Whether `CompiledFunction[args…]` is Woxi's own form of a compiled
+/// function: the argument specs and the body, optionally followed by a
+/// runtime attribute (`Listable`), as `Compile` returns it.
+pub(crate) fn is_own_compiled_function_form(args: &[Expr]) -> bool {
+  args.len() == 2
+    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
+}
+
 /// The machine program of a `CompiledFunction[…]` value (Woxi's own
 /// two-part form or one saved in a notebook), for compiled numerics that
 /// call it at every sample point.
@@ -400,9 +378,7 @@ pub(crate) fn compiled_function_program(
   if name != "CompiledFunction" {
     return None;
   }
-  if args.len() == 2
-    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
-  {
+  if is_own_compiled_function_form(args) {
     let specs: Vec<&Expr> = match &args[0] {
       Expr::List(items) => items.iter().collect(),
       other => vec![other],
@@ -1610,6 +1586,7 @@ fn is_subject_first_operator(name: &str) -> bool {
       | "CountDistinctBy"
       | "KeyExistsQ"
       | "KeyMemberQ"
+      | "KeyFreeQ"
       | "ReverseSortBy"
       | "ReplaceList"
       | "AllSameBy"
@@ -3340,6 +3317,24 @@ body,
           "BezierFunction: invalid structured form".into(),
         ))
       }
+    }
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if crate::functions::splines_package::is_splines_head(
+      name,
+      "SplineFunction",
+    ) =>
+    {
+      Ok(
+        crate::functions::splines_package::apply_spline_function(
+          func_args, args,
+        )?
+        .unwrap_or_else(|| Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        }),
+      )
     }
     Expr::FunctionCall {
       name,

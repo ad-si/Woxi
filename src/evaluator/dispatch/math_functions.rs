@@ -67,6 +67,20 @@ fn quartile_stat_with_params(
   let [data, param] = args else {
     return None;
   };
+  // A symbol may still be data; other atoms are no array.
+  if !matches!(data, Expr::List(_) | Expr::Identifier(_))
+    && !matches!(data, Expr::FunctionCall { .. })
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::rectt: Rectangular array expected at position 1 in "),
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if !matches!(data, Expr::List(_)) {
+    return Some(Ok(unevaluated(name, args)));
+  }
   if !is_quantile_param(param) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::parm: The Quantile parameters "),
@@ -155,6 +169,27 @@ fn flatten_coordinate_points(expr: &Expr, out: &mut Vec<Vec<Expr>>) {
 /// than a vector is `::nv`, two vectors of different lengths `::bldim`.
 /// The refused call, unevaluated, or `None`.
 fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
+  if let Some(refused) = vector_argument_depth_check(name, args) {
+    return Some(refused);
+  }
+  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
+    && !u.is_empty()
+    && !v.is_empty()
+    && u.len() != v.len()
+  {
+    return Some(crate::functions::math_ast::numerical::distance_bldim(
+      name, args,
+    ));
+  }
+  None
+}
+
+/// `::nv` for an argument of a distance or dissimilarity deeper than a
+/// vector; the refused call, unevaluated, or `None`.
+pub(crate) fn vector_argument_depth_check(
+  name: &str,
+  args: &[Expr],
+) -> Option<Expr> {
   use crate::syntax::MessagePiece;
   {
     for (i, a) in args.iter().enumerate() {
@@ -171,15 +206,6 @@ fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
         return Some(unevaluated(name, args));
       }
     }
-  }
-  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
-    && !u.is_empty()
-    && !v.is_empty()
-    && u.len() != v.len()
-  {
-    return Some(crate::functions::math_ast::numerical::distance_bldim(
-      name, args,
-    ));
   }
   None
 }
@@ -1627,6 +1653,13 @@ pub fn dispatch_math_functions(
     "RiemannSiegelTheta" if args.len() == 1 => {
       return Some(crate::functions::math_ast::riemann_siegel_theta_ast(args));
     }
+    // A pattern is not rewritten to `PolyGamma[0, …]`.
+    "PolyGamma"
+      if args.len() == 1
+        && crate::evaluator::pattern_matching::contains_pattern(&args[0]) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "PolyGamma" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::polygamma_ast(args));
     }
@@ -2381,6 +2414,8 @@ crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-siz
         Expr::Integer(0) => id_expr("EulerGamma"),
         Expr::Integer(n) if *n >= 1 => unevaluated,
         Expr::Identifier(n) if n != "I" => unevaluated,
+        // A symbolic expression may still become an order.
+        other if is_symbolic_compound(other) => unevaluated,
         other => {
           crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in StieltjesGamma[".to_string()),
@@ -2410,6 +2445,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
         Expr::Integer(n) if *n >= 1 => unevaluated,
         Expr::Identifier(n) if n != "I" => unevaluated,
+        other if is_symbolic_compound(other) => unevaluated,
         _ => {
           crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("StieltjesGamma::intnm: Non-negative machine-sized integer expected at position 1 in ".to_string()),
@@ -3456,6 +3492,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // PrimitiveRoot[n] — smallest primitive root modulo n
     "PrimitiveRoot" if args.len() == 1 => {
+      // A number that is no integer is no modulus either.
+      // (A symbolic constant, as `Pi`, stays silently.)
+      if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+        || matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in ",
+          &unevaluated("PrimitiveRoot", args),
+          ".",
+        ));
+        return Some(Ok(unevaluated("PrimitiveRoot", args)));
+      }
       if let Expr::Integer(n) = &args[0] {
         if *n <= 1 {
           crate::emit_message(&format!(
@@ -4369,6 +4418,17 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         }
       }
     }
+    // Only a list is an iterator.
+    "ContinuedFractionK"
+      if args.len() == 3 && !matches!(&args[2], Expr::List(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFractionK::itform: Argument ",
+        &args[2],
+        " at position 3 does not have the correct form for an iterator.",
+      ));
+      return Some(Ok(unevaluated("ContinuedFractionK", args)));
+    }
     "ContinuedFractionK" if args.len() == 3 => {
       // ContinuedFractionK[f, g, {n, nmin, nmax}] =
       //   f1/(g1 + f2/(g2 + ... + fk/gk)), with fi, gi = f, g at n = i.
@@ -4865,34 +4925,16 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       // CosineDistance[u, v] = 1 - (u . Conjugate[v]) / (Norm[u] * Norm[v])
       // Scalar form: CosineDistance[x, y] = 1 - (x * Conjugate[y]) / (|x| * |y|).
       let is_scalar = |e: &Expr| !matches!(e, Expr::List(_));
-      // Treat the scalar form only when at least one argument is a number
-      // (Integer/Real/BigInt/BigFloat, possibly combined with I via Plus/Times).
-      // Pure-symbolic pairs like CosineDistance[a, b] stay unevaluated
-      // (matching wolframscript).
+      // The scalar form takes two numbers; anything symbolic stays
+      // unevaluated (matching wolframscript).
       fn is_zero_scalar(e: &Expr) -> bool {
         matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(f) if *f == 0.0)
       }
-      fn has_numeric_atom(e: &Expr) -> bool {
-        match e {
-          Expr::Integer(_)
-          | Expr::Real(_)
-          | Expr::BigInteger(_)
-          | Expr::BigFloat(_, _) => true,
-          Expr::FunctionCall { name, args }
-            if name == "Rational" || name == "Complex" =>
-          {
-            args.iter().any(has_numeric_atom)
-          }
-          Expr::BinaryOp { left, right, .. } => {
-            has_numeric_atom(left) || has_numeric_atom(right)
-          }
-          Expr::UnaryOp { operand, .. } => has_numeric_atom(operand),
-          _ => false,
-        }
-      }
+      // (Both have to be numbers: `CosineDistance[1/2, x + y]` stays.)
       if is_scalar(&args[0])
         && is_scalar(&args[1])
-        && (has_numeric_atom(&args[0]) || has_numeric_atom(&args[1]))
+        && crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
       {
         if is_zero_scalar(&args[0]) || is_zero_scalar(&args[1]) {
           let any_real = matches!(&args[0], Expr::Real(_))
@@ -5357,8 +5399,9 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // DMSList[degrees] — convert decimal degrees to {d, m, s}.
     // DMSList[{d, m, s}] — re-normalize an unnormalized DMS triple.
     "DMSList" if args.len() == 1 => {
-      let val =
-        evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+      // The argument is evaluated already; evaluating it again would repeat
+      // its messages.
+      let val = args[0].clone();
       // An angle Quantity or a DMS string stands for its decimal degrees.
       let degrees = match &val {
         Expr::String(s) => crate::functions::geo_math::dms_string_degrees(s),
@@ -5492,6 +5535,89 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           .into(),
         )));
       }
+      // A positive exact real (`Pi`) splits exactly: whole degrees and
+      // minutes, and the seconds left symbolic (`60*(-8 + 60*(-3 + Pi))`).
+      // A negative one is the negated split of its magnitude.
+      if crate::functions::predicate_ast::is_numeric_q(&val)
+        && crate::functions::math_ast::try_eval_to_f64(&val)
+          .is_some_and(|v| v < 0.0 && v.is_finite())
+      {
+        let split = evaluate_expr_to_expr(&call1(
+          "DMSList",
+          times(vec![Expr::Integer(-1), val.clone()]),
+        ));
+        return Some(split.and_then(|s| {
+          match &s {
+            Expr::List(items) => Ok(Expr::List(
+              items
+                .iter()
+                .map(|i| {
+                  evaluate_expr_to_expr(&times(vec![
+                    Expr::Integer(-1),
+                    i.clone(),
+                  ]))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .into(),
+            )),
+            _ => Ok(s.clone()),
+          }
+        }));
+      }
+      if crate::functions::predicate_ast::is_numeric_q(&val)
+        && crate::functions::math_ast::try_eval_to_f64(&val)
+          .is_some_and(|v| v > 0.0 && v.is_finite())
+      {
+        let eval = |e: Expr| evaluate_expr_to_expr(&e);
+        let split = (|| -> Result<Expr, InterpreterError> {
+          let d = eval(call1("Floor", val.clone()))?;
+          let minutes = eval(times(vec![
+            Expr::Integer(60),
+            plus(vec![val.clone(), times(vec![Expr::Integer(-1), d.clone()])]),
+          ]))?;
+          let m = eval(call1("Floor", minutes.clone()))?;
+          let seconds = eval(times(vec![
+            Expr::Integer(60),
+            plus(vec![minutes, times(vec![Expr::Integer(-1), m.clone()])]),
+          ]))?;
+          Ok(Expr::List(vec![d, m, seconds].into()))
+        })();
+        return Some(split);
+      }
+      // Anything else is reported by its kind.
+      use crate::syntax::MessagePiece;
+      let kind = match &val {
+        Expr::String(_) => {
+          // (wolframscript first trips over its own accumulation of the
+          // string's parts.)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Accumulate::normal: Nonatomic expression expected at position 1 \
+             in ",
+            &call1("Accumulate", val.clone()),
+            ".",
+          ));
+          Some(("str", "degree-minute-second string"))
+        }
+        Expr::List(_) => Some(("dms", "degree-minute-second list")),
+        v if crate::functions::predicate_ast::is_numeric_q(v) => {
+          let complex = crate::functions::math_ast::try_eval_to_f64(v)
+            .is_none()
+            && crate::functions::math_ast::try_extract_complex_float(v)
+              .is_some_and(|(_, im)| im != 0.0);
+          complex.then_some(("num", "numerical angle"))
+        }
+        _ => Some(("ang", "degree-minute-second angle")),
+      };
+      if let Some((tag, what)) = kind {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("DMSList::{tag}: ")),
+          MessagePiece::Expr(&val),
+          MessagePiece::Text(format!(
+            " cannot be interpreted as a {what} specification."
+          )),
+        ]));
+      }
+      return Some(Ok(unevaluated("DMSList", args)));
     }
     // AlternatingFactorial[n] = n! - (n-1)! + (n-2)! - ... + (-1)^n * 0!
     // Actually: af(0)=0, af(n) = n! - af(n-1) for n >= 1
@@ -5732,24 +5858,10 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         return Some(guard_equation_scale(&args[0], &args[1], scaled));
       }
     }
-    // ApplySides[f, rel] — apply function f to both sides of a relation
+    // ApplySides[f, rel] — apply function f to both sides of a relation,
+    // and to those of each relation in a logical combination of them.
     "ApplySides" if args.len() == 2 => {
-      if let Expr::Comparison {
-        operands,
-        operators,
-      } = &args[1]
-      {
-        let new_operands: Vec<Expr> = operands
-          .iter()
-          .map(|op| Expr::FunctionCall {
-            name: expr_to_string(&args[0]),
-            args: vec![op.clone()].into(),
-          })
-          .collect();
-        let result = Expr::Comparison {
-          operands: new_operands,
-          operators: operators.clone(),
-        };
+      if let Some(result) = apply_sides(&args[0], &args[1]) {
         return Some(evaluate_expr_to_expr(&result));
       }
     }
@@ -5759,6 +5871,22 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     // FromDMS[{d, m, s}] — convert degrees/minutes/seconds to decimal degrees
     "FromDMS" if args.len() == 1 => {
       match &args[0] {
+        // Only {d}, {d, m} or {d, m, s} of numeric quantities is read.
+        Expr::List(parts)
+          if parts.is_empty()
+            || parts.len() > 3
+            || !parts
+              .iter()
+              .all(crate::functions::predicate_ast::is_numeric_q) =>
+        {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FromDMS::dms: ",
+            &args[0],
+            " cannot be interpreted as a degree-minute-second list \
+             specification.",
+          ));
+          return Some(Ok(unevaluated("FromDMS", args)));
+        }
         Expr::List(parts) => {
           // {d}, {d, m}, or {d, m, s}
           let d = parts.first().cloned().unwrap_or(Expr::Integer(0));
@@ -5783,8 +5911,24 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           {
             return Some(Ok(degrees));
           }
+          crate::emit_message(&format!(
+            "FromDMS::str: {s} cannot be interpreted as a degree-minute-second \
+             string specification."
+          ));
+          return Some(Ok(unevaluated("FromDMS", args)));
         }
-        _ => {}
+        // A pattern may still become an angle.
+        other
+          if crate::evaluator::pattern_matching::contains_pattern(other) => {}
+        other => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FromDMS::ang: ",
+            other,
+            " cannot be interpreted as a degree-minute-second angle \
+             specification.",
+          ));
+          return Some(Ok(unevaluated("FromDMS", args)));
+        }
       }
     }
     // NArgMin[f, x] — numerical arg min
@@ -5961,6 +6105,27 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       }
       if args.iter().any(definite_non_integer) {
         return Some(Ok(Expr::Integer(0)));
+      }
+      // The multivariate comb is the product of the univariate ones, once
+      // a coordinate is a number (`DiracComb[x, y]` stays).
+      if args.len() > 1
+        && args
+          .iter()
+          .any(crate::functions::predicate_ast::is_numeric_q)
+        && !args.iter().any(|a| {
+          matches!(
+            a,
+            Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+          )
+        })
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "Times",
+          &args
+            .iter()
+            .map(|a| call1("DiracComb", a.clone()))
+            .collect::<Vec<_>>(),
+        ));
       }
       // DiracComb is even in each argument: DiracComb[-x] is DiracComb[x].
       // (Machine reals are not rewritten; strip_negation skips them.)
@@ -7597,6 +7762,21 @@ fn rewrite_to_targets(expr: &Expr, targets: &[String]) -> Expr {
 
 /// w^p for a non-integer rational p and a w with a nonzero imaginary part:
 /// (re^2 + im^2)^(p/2) Cos[p Arg[w]] + I (re^2 + im^2)^(p/2) Sin[p Arg[w]].
+/// True for an explicit negative Integer or Rational.
+fn is_negative_exact_rational(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(n) => *n < 0,
+    Expr::BigInteger(n) => n.sign() == num_bigint::Sign::Minus,
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      matches!(&args[0], Expr::Integer(n) if *n < 0)
+        || matches!(&args[0], Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Minus)
+    }
+    _ => false,
+  }
+}
+
 fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = exp else {
     return None;
@@ -7605,7 +7785,9 @@ fn complex_fractional_power(base: &Expr, exp: &Expr) -> Option<Expr> {
     return None;
   }
   let (re, im) = split_real_imag(base)?;
-  if matches!(im, Expr::Integer(0)) {
+  // A real base only expands when it is an explicit negative rational,
+  // whose argument is Pi: ComplexExpand[(-1)^(1/3)] = 1/2 + I Sqrt[3]/2.
+  if matches!(im, Expr::Integer(0)) && !is_negative_exact_rational(base) {
     return None;
   }
   let modulus = pow2(
@@ -9610,6 +9792,11 @@ fn pairwise_column_statistic(
       return uneval();
     };
     if r.is_empty() || width.is_some_and(|w| w != r.len()) {
+      // Rows without entries (`{{}}`) or of unequal lengths make no pairs.
+      crate::emit_message(&format!(
+        "{name}::rctneqln: The arguments to {name} are not a pair of vectors \
+         or matrices of equal length."
+      ));
       return uneval();
     }
     width = Some(r.len());
@@ -10073,4 +10260,112 @@ fn smallest_primitive_root(
     g += 1;
   }
   None
+}
+
+/// A compound expression that is not numeric, such as `f[x]` or `x + 1`.
+fn is_symbolic_compound(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+  ) && !crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// The parts of a logical combination (`a && b`, `Xor[a, b]`, …) that
+/// ApplySides goes into, or `None` for anything else.
+pub(crate) fn logical_parts(e: &Expr) -> Option<Vec<Expr>> {
+  match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      left,
+      right,
+    } => Some(vec![left.as_ref().clone(), right.as_ref().clone()]),
+    Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      operand,
+    } => Some(vec![operand.as_ref().clone()]),
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "And"
+          | "Or"
+          | "Xor"
+          | "Nand"
+          | "Nor"
+          | "Not"
+          | "Implies"
+          | "Equivalent"
+      ) =>
+    {
+      Some(args.to_vec())
+    }
+    _ => None,
+  }
+}
+
+/// The first part of a (possibly nested) logical combination of relations
+/// that is no relation, or the whole expression when it is neither.
+pub(crate) fn first_non_relation(e: &Expr) -> Option<Expr> {
+  if apply_sides(&Expr::Identifier("f".to_string()), e).is_some() {
+    return None;
+  }
+  match logical_parts(e) {
+    Some(parts) => parts.iter().find_map(first_non_relation),
+    None => Some(e.clone()),
+  }
+}
+
+/// `f` applied to both sides of the relation `rel`, or of each relation of
+/// a logical combination of them; `None` when `rel` is no such thing.
+fn apply_sides(f: &Expr, rel: &Expr) -> Option<Expr> {
+  let applied = |x: &Expr| match f {
+    Expr::Identifier(h) => Expr::FunctionCall {
+      name: h.clone(),
+      args: vec![x.clone()].into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(f.clone()),
+      args: vec![x.clone()],
+    },
+  };
+  match rel {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => Some(Expr::Comparison {
+      operands: operands.iter().map(applied).collect(),
+      operators: operators.clone(),
+    }),
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+      ) =>
+    {
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(applied).collect::<Vec<_>>().into(),
+      })
+    }
+    _ => {
+      let parts = logical_parts(rel)?;
+      let mapped = parts
+        .iter()
+        .map(|p| apply_sides(f, p))
+        .collect::<Option<Vec<_>>>()?;
+      let head = match rel {
+        Expr::BinaryOp {
+          op: BinaryOperator::And,
+          ..
+        } => "And".to_string(),
+        Expr::BinaryOp { .. } => "Or".to_string(),
+        Expr::UnaryOp { .. } => "Not".to_string(),
+        Expr::FunctionCall { name, .. } => name.clone(),
+        _ => return None,
+      };
+      Some(Expr::FunctionCall {
+        name: head,
+        args: mapped.into(),
+      })
+    }
+  }
 }

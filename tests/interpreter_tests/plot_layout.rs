@@ -172,6 +172,45 @@ mod image_size {
     assert!((80.0..88.0).contains(&h), "frame height {h}");
   }
 
+  // An empty-string `FrameLabel` is a blank label that keeps its room
+  // beside the frame, unlike `None`: `{"", "y"}` leaves the same frame as
+  // `{"x", "y"}`, so stacked plots with and without a bottom label line up.
+  #[test]
+  fn empty_string_frame_label_keeps_its_room() {
+    let frame = |label: &str| {
+      let svg = svg_of(&format!(
+        "Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4]"
+      ));
+      curve_extent(&svg)
+    };
+    let labeled = frame("{\"x\", \"y\"}");
+    assert_eq!(frame("{\"\", \"y\"}"), labeled);
+    assert!(frame("{None, \"y\"}").1 > labeled.1);
+    // `Show` draws the plot's labels itself and keeps the blank one too.
+    let frame_rect_height = |label: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Show[Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4], Graphics[{{}}]]"
+      ));
+      let tag = svg
+        .split("<rect ")
+        .find(|t| t.contains("fill=\"none\" stroke=\"#666666\""))
+        .expect("frame");
+      let rest = &tag[tag.find("height=\"").unwrap() + 8..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    assert_eq!(
+      frame_rect_height("{\"\", \"y\"}"),
+      frame_rect_height("{\"x\", \"y\"}")
+    );
+    assert!(
+      frame_rect_height("{None, \"y\"}") > frame_rect_height("{\"x\", \"y\"}")
+    );
+  }
+
   // A top `FrameLabel` drawn as a picture (a `Row` holding an inline
   // `Graphics`) gets its room above the frame like a text label does,
   // instead of being placed above the image's top edge.
@@ -823,6 +862,36 @@ mod pane_relative_size {
     assert_eq!(svg_size(&svg), (300.0, 200.0));
     assert!(svg.contains("width=\"120\""), "{svg}");
     assert!(!svg.contains("width=\"360"), "{svg}");
+  }
+
+  /// Regression: an automatically sized plot larger than a fixed-size pane
+  /// was drawn at its default 360-point width and scaled down as a whole,
+  /// shrinking its labels with it. It is redrawn at the pane's width, so
+  /// its tick labels and title keep their absolute font size.
+  #[test]
+  fn auto_sized_plot_shrunk_to_a_pane_keeps_its_font_size() {
+    for plot in [
+      "ListPlot[{1, 2, 3}, PlotLabel -> Style[\"title\", 13]]",
+      "Plot[x, {x, 0, 1}, PlotLabel -> Style[\"title\", 13]]",
+    ] {
+      let svg = svg_of(&format!("Pane[{plot}, {{200, 200}}]"));
+      assert_eq!(svg_size(&svg), (200.0, 200.0), "{plot}");
+      let (w, _) = nested_size(&svg);
+      assert_eq!(w, 200.0, "{plot}");
+      // Drawn in tenths of a point: the viewBox is ten times the size.
+      assert!(svg.contains("viewBox=\"0 0 2000 "), "{plot}: {svg}");
+      assert!(svg.contains("font-size=\"130\""), "{plot}: {svg}");
+    }
+  }
+
+  /// A plot that fits the pane, or sets its own `ImageSize`, keeps its
+  /// size.
+  #[test]
+  fn plot_that_fits_or_sets_its_size_is_not_redrawn() {
+    let svg = svg_of("Pane[ListPlot[{1, 2, 3}], {400, 400}]");
+    assert_eq!(nested_size(&svg).0, 360.0);
+    let svg = svg_of("Pane[ListPlot[{1, 2, 3}, ImageSize -> 300], {200, 200}]");
+    assert!(svg.contains("viewBox=\"0 0 3000 "), "{svg}");
   }
 
   /// The same in a notebook, where a pane of `Text` content is laid out by
