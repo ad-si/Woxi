@@ -340,13 +340,15 @@ pub fn dispatch_calculus_functions(
       // argument that is a number belongs to the multi-index form
       // `Derivative[n1, n2][f]`, which flattens the same way and must not be
       // read as a function to differentiate.
-      if matches!(
-        &args[1],
-        Expr::FunctionCall { .. }
-          | Expr::CurriedCall { .. }
-          | Expr::Function { .. }
-          | Expr::NamedFunction { .. }
-      ) && let Some(value) =
+      if matches!(&args[0], Expr::Integer(_))
+        && matches!(
+          &args[1],
+          Expr::FunctionCall { .. }
+            | Expr::CurriedCall { .. }
+            | Expr::Function { .. }
+            | Expr::NamedFunction { .. }
+        )
+        && let Some(value) =
         apply_derivative_of_value(&args[0], &args[1], &args[2])
       {
         return Some(value);
@@ -529,7 +531,7 @@ pub fn dispatch_calculus_functions(
     "Curl" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::curl_ast(args));
     }
-    "FrenetSerretSystem" if args.len() == 2 => {
+    "FrenetSerretSystem" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::frenet_serret_system_ast(
         args,
       ));

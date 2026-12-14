@@ -2027,7 +2027,7 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
 /// Whether `a` and `b` are the same expression in every detail that could
 /// show in output or steer evaluation. Variants it does not know are never
 /// identical, which only costs a missed reuse.
-fn identical_exprs(a: &Expr, b: &Expr) -> bool {
+pub(crate) fn identical_exprs(a: &Expr, b: &Expr) -> bool {
   fn same_lists(x: &crate::ExprList, y: &crate::ExprList) -> bool {
     x.same_shared(y)
       || x.len() == y.len()
@@ -3740,8 +3740,9 @@ fn evaluate_expr_to_expr_uncached(
           });
           return Ok(new_val);
         }
-        // Special handling for Return - raises ReturnValue to short-circuit evaluation
-        if name == "Return" {
+        // Special handling for Return - raises ReturnValue to short-circuit
+        // evaluation (with too many arguments it stays, and says so).
+        if name == "Return" && args.len() <= 2 {
           let val = if args.is_empty() {
             null_expr()
           } else {

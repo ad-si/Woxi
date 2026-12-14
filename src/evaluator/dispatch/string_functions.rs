@@ -267,9 +267,9 @@ pub fn dispatch_string_functions(
       }
       if !is_valid_codepoint_arg(&args[0]) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
-          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[",
-          &args[0],
-          "].",
+          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in ",
+          &unevaluated("FromCharacterCode", args),
+          ".",
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }
@@ -315,6 +315,20 @@ pub fn dispatch_string_functions(
     }
     "CharacterName" if args.len() == 1 => {
       return Some(crate::functions::string_ast::character_name_ast(args));
+    }
+    // A name type must be a string; another names nothing.
+    "CharacterName"
+      if args.len() == 2 && !matches!(&args[1], Expr::String(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CharacterName::nat: The argument ",
+        &args[1],
+        " is not a known character name type.",
+      ));
+      return Some(Ok(Expr::FunctionCall {
+        name: "Missing".to_string(),
+        args: vec![Expr::String("NotAvailable".to_string())].into(),
+      }));
     }
     "IntegerString" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::string_ast::integer_string_ast(args));
@@ -723,7 +737,7 @@ pub fn dispatch_string_functions(
     "BinarySerialize" if args.len() == 1 => {
       return Some(crate::functions::wxf_ast::binary_serialize_ast(args));
     }
-    "BinaryDeserialize" if args.len() == 1 => {
+    "BinaryDeserialize" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::wxf_ast::binary_deserialize_ast(args));
     }
     "BaseEncode" if args.len() == 1 => {
