@@ -15139,6 +15139,41 @@ mod nearest {
     );
   }
 
+  // A list of query points threads by its shape, not by whether the metric
+  // accepts the whole list: ChessboardDistance used to report `::bldim` for
+  // it, and ManhattanDistance measured it as one matrix and answered a single
+  // point.
+  #[test]
+  fn distance_function_threads_over_query_points() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "Nearest[{{0, 0}, {2, 1}, {5, 3}} -> \"Index\", \
+       {{0, 0}, {2, 1}, {5, 3}}, 2, DistanceFunction -> ChessboardDistance]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{{1, 2}, {2, 1}, {3, 2}}");
+    assert_eq!(r.warnings, [] as [std::string::String; 0]);
+    assert_eq!(
+      interpret(
+        "Nearest[{{0, 0}, {1, 0}, {0, 2}, {3, 3}}, {{0, 0}, {3, 2}}, \
+         DistanceFunction -> ManhattanDistance]"
+      )
+      .unwrap(),
+      "{{{0, 0}}, {{3, 3}}}"
+    );
+    // The NearestFunction form, as used for a k-nearest-neighbor search over
+    // the data itself.
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "nf = Nearest[{{0., 0.}, {1., 0.}, {3., 2.}} -> {\"Index\", \"Distance\"}, \
+       DistanceFunction -> ChessboardDistance]; \
+       nf[{{0., 0.}, {3., 2.}}, 2]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{{{1, 0.}, {2, 1.}}, {{3, 0.}, {2, 2.}}}");
+    assert_eq!(r.warnings, [] as [std::string::String; 0]);
+  }
+
   // Any other option is accepted and changes nothing.
   #[test]
   fn other_options_are_accepted() {
@@ -15443,6 +15478,35 @@ mod array_reshape {
 // wolframscript.
 mod sparse_array_list_ops {
   use super::*;
+
+  // The canonical `SparseArray[Automatic, dims, background, {1, {rowptr,
+  // cols}, values}]` form evaluates to itself without complaint, so a
+  // structural operation whose result is rebuilt in that form (Reverse)
+  // reports no `SparseArray::list` message.
+  #[test]
+  fn canonical_form_and_reverse_emit_no_message() {
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(
+      r.result,
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]"
+    );
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{{1, 1} -> 5, {2, 3} -> 7}, {2, 3}]]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{{0, 0, 7}, {5, 0, 0}}");
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{1 -> 2}, {3}], 1]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{0, 0, 2}");
+  }
 
   // A Listable function of a lone SparseArray maps over its stored values
   // and its background, keeping the pattern.

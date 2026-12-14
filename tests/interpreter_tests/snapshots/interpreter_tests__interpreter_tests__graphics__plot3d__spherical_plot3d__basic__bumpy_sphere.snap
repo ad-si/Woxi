@@ -73,7 +73,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polyline points="261.6,223.7 260.8,220.1 256.6,215.1 253.1,212.2 249.6,209.4 245.4,206.5 241.2,203.7 237.1,201.3 232.9,198.9 229.3,197.1 225.7,195.4 219.6,193.4 213.9,192.5 207.7,192.5 200.4,192.9 196.3,193.2 192.3,193.5 188.1,193.8 184.0,194.1 176.5,194.8 170.5,195.4 165.7,196.3 161.2,198.0 156.0,200.9 152.7,203.2 149.3,205.5 145.5,208.6 141.6,211.7 137.9,215.2 134.1,218.7 131.4,222.2 128.6,225.7 126.3,231.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="146.9,261.4 148.3,266.5 149.8,271.6 152.6,275.4 155.4,279.3 159.5,280.9 163.6,282.5 168.4,281.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="239.8,275.2 244.3,275.3 250.9,270.8 252.5,266.5 254.1,262.4 254.3,257.2 254.5,252.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="169.3" y1="76.7" x2="168.5" y2="80.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="168.2,85.0 168.1,90.6 168.4,96.7 168.9,103.1 169.5,109.4 170.1,115.4 170.7,121.0 171.1,126.0 171.3,130.5 171.3,134.6 171.1,138.4 170.8,142.2 170.5,146.1 170.2,150.4 170.0,155.1 170.1,160.2 170.4,165.7 171.1,171.6 172.0,177.6 173.3,183.5 174.8,189.3 176.5,194.8 178.4,199.8 180.3,204.3 182.1,208.4 183.9,212.2 185.6,215.8 187.2,219.5 188.6,223.5 190.1,227.8 191.5,232.7 193.0,238.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="334.6" y1="231.0" x2="335.6" y2="223.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="331.2" y1="236.5" x2="334.6" y2="231.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -115,13 +114,14 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polyline points="117.2,168.9 118.9,173.9 120.9,178.9 123.1,183.8 125.7,188.7 128.4,193.5 131.4,198.2 134.6,202.8 138.0,207.3 141.6,211.7 145.4,215.9 149.4,220.0 153.6,223.9" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="340.0" y1="191.4" x2="341.1" y2="183.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="297.4,156.6 292.9,153.6 288.0,151.2 283.1,148.8 279.0,146.6 275.0,144.3 269.7,139.0 266.6,132.1 265.0,128.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="244.3,108.6 238.7,107.0 232.2,107.1 225.8,107.1 219.4,108.5 213.0,109.8 207.2,111.5 201.5,113.3 196.3,114.7 191.1,116.0 186.1,116.3 181.1,116.7 175.6,116.1 170.1,115.4 163.9,114.5 157.6,113.5 151.0,113.1 144.3,112.6 138.0,113.4" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="244.3,108.6 238.7,107.0 232.2,107.1 225.8,107.1 219.4,108.5 213.0,109.8 207.2,111.5 201.5,113.3 196.3,114.7 191.1,116.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="186.1,116.3 181.1,116.7 175.6,116.1 170.1,115.4 163.9,114.5 157.6,113.5 151.0,113.1 144.3,112.6 138.0,113.4" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="131.6" y1="114.2" x2="126.7" y2="116.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="112.9,150.2 109.9,156.3 106.9,159.1 103.9,162.0 100.1,165.0 96.4,168.2 93.4,171.8" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="313.3,190.6 309.3,196.0 303.5,200.6 296.5,204.3 292.6,205.8 288.8,207.3 284.9,208.4 281.1,209.6" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="249.0,247.3 245.8,252.6 241.4,257.1 236.1,260.4 229.9,262.1 223.1,262.4 216.0,261.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="312.9" y1="265.8" x2="316.7" y2="259.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="341.1" y1="183.1" x2="342.2" y2="174.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="313.3,190.6 309.3,196.0 303.5,200.6 296.5,204.3 292.6,205.8 288.8,207.3 284.9,208.4 281.1,209.6" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="249.0,247.3 245.8,252.6 241.4,257.1 236.1,260.4 229.9,262.1 223.1,262.4" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="287.4,137.3 285.3,143.2 283.1,148.8 281.2,154.0 279.8,158.8 279.1,163.2 279.1,167.6 279.8,171.9 281.0,176.4 282.3,181.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="261.6,223.7 255.3,226.1 248.8,228.0 242.5,229.4 236.5,230.5 230.9,231.7 225.7,233.1 220.8,234.9" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="155.7" y1="4.1" x2="164.9" y2="6.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -597,7 +597,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="233.9,105.2 238.8,106.4 240.4,106.7 236.4,105.6 223.4,103.1" fill="url(#sd01d66d626)" stroke="url(#sd01d66d626)" stroke-width="0.5"/>
 <linearGradient id="sf8ccef95e0" gradientUnits="userSpaceOnUse" x1="265.1" y1="153.6" x2="262.9" y2="154.6"><stop stop-color="#a45407"/><stop offset="1" stop-color="#bc6008"/></linearGradient>
 <polygon points="264.0,155.2 264.9,159.3 262.7,148.1" fill="url(#sf8ccef95e0)" stroke="url(#sf8ccef95e0)" stroke-width="0.5"/>
-<line x1="236.4" y1="105.6" x2="238.7" y2="107.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sbf9c749023" gradientUnits="userSpaceOnUse" x1="239.2" y1="106.2" x2="239.1" y2="106.5"><stop stop-color="#b75e08"/><stop offset="1" stop-color="#c46409"/></linearGradient>
 <polygon points="236.4,105.6 224.1,103.2 223.9,103.2 233.9,105.2 243.9,108.0 243.9,108.0 247.1,108.5" fill="url(#sbf9c749023)" stroke="url(#sbf9c749023)" stroke-width="0.5"/>
 <linearGradient id="sbc2a85c17b" gradientUnits="userSpaceOnUse" x1="189.2" y1="257.8" x2="187.8" y2="255.1"><stop stop-color="#904c08"/><stop offset="1" stop-color="#9d5309"/></linearGradient>
@@ -691,6 +690,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="206.5" y1="253.5" x2="201.4" y2="252.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s616a60accf" gradientUnits="userSpaceOnUse" x1="241.7" y1="107.1" x2="241.6" y2="107.4"><stop stop-color="#c16309"/><stop offset="1" stop-color="#cc690a"/></linearGradient>
 <polygon points="243.9,108.0 245.7,108.8 248.5,109.3 247.1,108.5 236.4,105.6 236.4,105.6 233.9,105.2 232.6,105.3 237.8,106.8" fill="url(#s616a60accf)" stroke="url(#s616a60accf)" stroke-width="0.5"/>
+<line x1="236.4" y1="105.6" x2="238.7" y2="107.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s2bad4e1215" gradientUnits="userSpaceOnUse" x1="267.9" y1="218.7" x2="268.7" y2="219.9"><stop stop-color="#7b4006"/><stop offset="1" stop-color="#683505"/></linearGradient>
 <polygon points="268.0,218.7 266.4,219.4 263.0,222.5 263.9,222.4 267.6,220.6 267.6,220.6 272.9,216.9 273.7,216.0 269.8,217.5" fill="url(#s2bad4e1215)" stroke="url(#s2bad4e1215)" stroke-width="0.5"/>
 <polyline points="272.9,216.9 267.6,220.6 261.6,223.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -700,7 +700,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="263.8,138.2 263.9,133.4 263.4,146.9 263.5,151.1 263.5,151.1" fill="url(#sb847c7954f)" stroke="url(#sb847c7954f)" stroke-width="0.5"/>
 <linearGradient id="s7b4990713c" gradientUnits="userSpaceOnUse" x1="249.2" y1="109.5" x2="248.9" y2="110.3"><stop stop-color="#c46409"/><stop offset="1" stop-color="#cd6909"/></linearGradient>
 <polygon points="247.1,108.5 240.5,106.9 238.9,106.6 243.9,108.0 256.0,113.5" fill="url(#s7b4990713c)" stroke="url(#s7b4990713c)" stroke-width="0.5"/>
-<line x1="186.2" y1="246.0" x2="191.3" y2="248.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4482ba8473" gradientUnits="userSpaceOnUse" x1="192.5" y1="248.7" x2="191.8" y2="250.0"><stop stop-color="#8f4b08"/><stop offset="1" stop-color="#975009"/></linearGradient>
 <polygon points="193.3,249.2 191.8,248.3 191.8,248.3 190.7,247.9 190.4,248.4 192.1,250.5 192.7,250.5 193.3,250.5 193.8,249.4" fill="url(#s4482ba8473)" stroke="url(#s4482ba8473)" stroke-width="0.5"/>
 <linearGradient id="s52e90c2ede" gradientUnits="userSpaceOnUse" x1="178.4" y1="266.0" x2="178.6" y2="258.8"><stop stop-color="#814407"/><stop offset="1" stop-color="#944e08"/></linearGradient>
@@ -742,7 +741,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="240.6,260.9 244.9,256.8 241.6,257.8 241.4,257.8 237.0,260.4 235.9,260.8 238.7,261.2" fill="url(#se699bfc4c6)" stroke="url(#se699bfc4c6)" stroke-width="0.5"/>
 <linearGradient id="s6991d63ecc" gradientUnits="userSpaceOnUse" x1="263.5" y1="145.4" x2="263.6" y2="145.4"><stop stop-color="#a35307"/><stop offset="1" stop-color="#ac5808"/></linearGradient>
 <polygon points="263.4,146.9 263.5,151.1 263.8,138.2 263.9,133.4 263.9,133.4" fill="url(#s6991d63ecc)" stroke="url(#s6991d63ecc)" stroke-width="0.5"/>
-<polyline points="263.6,142.5 263.8,138.2 262.4,133.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="sfa3ecaf47f" gradientUnits="userSpaceOnUse" x1="140.0" y1="111.3" x2="140.0" y2="111.3"><stop stop-color="#914a06"/><stop offset="1" stop-color="#9b4f07"/></linearGradient>
 <polygon points="135.0,112.4 133.9,113.1 136.9,112.5 138.9,111.5 146.1,110.0" fill="url(#sfa3ecaf47f)" stroke="url(#sfa3ecaf47f)" stroke-width="0.5"/>
 <polygon points="211.6,254.7 212.4,255.3 217.0,256.2 216.7,255.6 216.0,254.3 209.9,248.7 209.2,248.7 208.6,248.8 210.8,254.0" fill="rgb(77,40,4)" stroke="rgb(77,40,4)" stroke-width="0.5"/>
@@ -770,6 +768,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="205.1,249.2 205.6,249.7 209.4,249.2 209.2,248.7 208.8,248.1 204.5,246.4 203.9,246.7 203.4,247.0 204.5,249.1" fill="rgb(76,40,4)" stroke="rgb(76,40,4)" stroke-width="0.5"/>
 <linearGradient id="sdfee22d636" gradientUnits="userSpaceOnUse" x1="266.9" y1="132.3" x2="260.2" y2="138.0"><stop stop-color="#b25b08"/><stop offset="1" stop-color="#9d5007"/></linearGradient>
 <polygon points="263.9,133.4 263.8,128.7 264.0,142.4" fill="url(#sdfee22d636)" stroke="url(#sdfee22d636)" stroke-width="0.5"/>
+<polyline points="263.6,142.5 263.8,138.2 262.4,133.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="265.1" y1="137.5" x2="264.0" y2="142.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sac134432b8" gradientUnits="userSpaceOnUse" x1="259.8" y1="225.0" x2="260.2" y2="225.5"><stop stop-color="#8c4807"/><stop offset="1" stop-color="#653404"/></linearGradient>
 <polygon points="259.6,225.9 263.7,223.2 265.8,221.5 263.9,222.4 262.8,222.6 257.0,226.5 256.4,227.5 256.0,228.3 258.7,226.9" fill="url(#sac134432b8)" stroke="url(#sac134432b8)" stroke-width="0.5"/>
@@ -848,7 +847,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="209.2,248.7 209.7,249.2 213.4,249.1 213.1,248.6 212.5,247.7 207.9,245.1 207.2,245.2 206.7,245.4 208.4,248.5" fill="rgb(75,38,4)" stroke="rgb(75,38,4)" stroke-width="0.5"/>
 <linearGradient id="s74beb39aef" gradientUnits="userSpaceOnUse" x1="258.5" y1="223.6" x2="261.7" y2="225.7"><stop stop-color="#8f4a07"/><stop offset="1" stop-color="#723b05"/></linearGradient>
 <polygon points="258.8,223.2 256.6,226.1 255.3,228.5 256.4,227.5 259.6,225.9 259.6,225.9 263.9,222.4 264.6,221.8 260.3,222.5" fill="url(#s74beb39aef)" stroke="url(#s74beb39aef)" stroke-width="0.5"/>
-<line x1="131.6" y1="114.2" x2="129.1" y2="117.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="138.0" y1="113.4" x2="131.6" y2="114.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9bc8012e67" gradientUnits="userSpaceOnUse" x1="130.0" y1="114.4" x2="130.5" y2="115.4"><stop stop-color="#8a4706"/><stop offset="1" stop-color="#9a5007"/></linearGradient>
 <polygon points="125.6,116.7 124.9,117.4 128.6,116.5 130.1,115.6 133.1,114.2 136.3,112.1 135.0,112.4" fill="url(#s9bc8012e67)" stroke="url(#s9bc8012e67)" stroke-width="0.5"/>
@@ -869,7 +867,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="268.0,218.7 270.0,217.3 273.0,214.3 271.8,214.8 269.9,215.0 262.1,218.4 261.4,219.3 261.0,219.8 266.7,219.3" fill="url(#s18e19b461d)" stroke="url(#s18e19b461d)" stroke-width="0.5"/>
 <linearGradient id="s3e78760388" gradientUnits="userSpaceOnUse" x1="231.8" y1="256.6" x2="231.8" y2="260.4"><stop stop-color="#4f2904"/><stop offset="1" stop-color="#613205"/></linearGradient>
 <polygon points="231.6,256.6 230.8,256.1 226.3,256.0 226.7,256.5 227.5,257.4 236.2,260.7 237.0,260.4 237.5,260.1 232.7,256.7" fill="url(#s3e78760388)" stroke="url(#s3e78760388)" stroke-width="0.5"/>
-<line x1="227.5" y1="260.7" x2="231.8" y2="257.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0632455b8d" gradientUnits="userSpaceOnUse" x1="227.2" y1="102.8" x2="226.4" y2="105.5"><stop stop-color="#c96609"/><stop offset="1" stop-color="#e3770c"/></linearGradient>
 <polygon points="228.5,106.1 229.8,106.3 232.1,105.8 231.1,105.5 220.6,101.0" fill="url(#s0632455b8d)" stroke="url(#s0632455b8d)" stroke-width="0.5"/>
 <linearGradient id="sd9e94a19dd" gradientUnits="userSpaceOnUse" x1="143.6" y1="111.2" x2="143.2" y2="109.4"><stop stop-color="#a55608"/><stop offset="1" stop-color="#8f4906"/></linearGradient>
@@ -897,7 +894,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="163.7" y1="99.1" x2="159.0" y2="101.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="188.2,246.8 188.4,247.5 190.4,248.3 190.7,247.9 191.8,248.3 191.8,248.3 189.8,247.5" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <line x1="115.8" y1="163.9" x2="117.2" y2="168.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="191.3" y1="248.3" x2="196.3" y2="250.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="186.2,246.0 191.3,248.3 196.3,250.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="189.8,247.5 191.8,248.3 193.9,249.4" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="189.8" y1="247.5" x2="191.3" y2="252.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se002637640" gradientUnits="userSpaceOnUse" x1="115.0" y1="166.5" x2="116.5" y2="166.9"><stop stop-color="#442303"/><stop offset="1" stop-color="#512a04"/></linearGradient>
@@ -911,7 +908,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="242.4" y1="105.5" x2="237.1" y2="106.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdec5ce5e5f" gradientUnits="userSpaceOnUse" x1="266.7" y1="153.1" x2="262.8" y2="159.4"><stop stop-color="#ac5808"/><stop offset="1" stop-color="#c26309"/></linearGradient>
 <polygon points="264.2,157.6 265.7,161.3 263.5,151.1" fill="url(#sdec5ce5e5f)" stroke="url(#sdec5ce5e5f)" stroke-width="0.5"/>
-<line x1="263.5" y1="151.1" x2="264.0" y2="155.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc3847f6557" gradientUnits="userSpaceOnUse" x1="168.7" y1="264.6" x2="175.5" y2="261.4"><stop stop-color="#773e06"/><stop offset="1" stop-color="#8c4a08"/></linearGradient>
 <polygon points="174.9,260.3 175.1,259.7 171.2,260.8 170.7,261.4 170.1,262.1 169.6,267.5 170.1,267.5 170.9,267.3 175.0,261.1" fill="url(#sc3847f6557)" stroke="url(#sc3847f6557)" stroke-width="0.5"/>
 <line x1="170.1" y1="267.5" x2="175.4" y2="265.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -990,8 +986,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="114.6" y1="158.9" x2="115.8" y2="163.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc657d500df" gradientUnits="userSpaceOnUse" x1="263.6" y1="152.8" x2="264.1" y2="152.8"><stop stop-color="#a35307"/><stop offset="1" stop-color="#bb6008"/></linearGradient>
 <polygon points="263.9,153.8 264.2,157.6 263.4,146.9" fill="url(#sc657d500df)" stroke="url(#sc657d500df)" stroke-width="0.5"/>
-<polyline points="264.0,142.4 263.4,146.9 263.5,151.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="264.0" y1="155.2" x2="264.9" y2="159.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="264.0,142.4 263.4,146.9 263.5,151.1 264.0,155.2 264.9,159.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="268.6,158.9 263.9,153.8 263.4,146.9 263.6,142.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="sebf1116810" gradientUnits="userSpaceOnUse" x1="235.4" y1="106.5" x2="235.3" y2="108.4"><stop stop-color="#e3770c"/><stop offset="1" stop-color="#bd6109"/></linearGradient>
 <polygon points="237.1,108.5 239.4,108.7 242.1,108.4 240.4,108.1 235.9,106.8 229.8,105.8 228.5,106.1 227.4,106.3 231.7,107.5" fill="url(#sebf1116810)" stroke="url(#sebf1116810)" stroke-width="0.5"/>
@@ -1184,7 +1179,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="180.6" y1="249.6" x2="183.8" y2="250.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s75d5043a59" gradientUnits="userSpaceOnUse" x1="222.5" y1="104.2" x2="223.7" y2="103.2"><stop stop-color="#c66509"/><stop offset="1" stop-color="#e1750b"/></linearGradient>
 <polygon points="224.4,106.2 230.1,107.7 230.9,107.8 226.2,106.5 218.2,98.8" fill="url(#s75d5043a59)" stroke="url(#s75d5043a59)" stroke-width="0.5"/>
-<polyline points="221.3,102.5 218.2,98.8 214.6,93.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="218.2" y1="98.8" x2="214.6" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s411790a54f" gradientUnits="userSpaceOnUse" x1="149.3" y1="110.3" x2="155.7" y2="104.8"><stop stop-color="#984f08"/><stop offset="1" stop-color="#6b3705"/></linearGradient>
 <polygon points="155.3,104.3 155.9,103.4 154.0,104.4 153.1,105.5 152.1,106.5 149.8,111.6 150.4,111.6 151.1,111.4 154.8,106.0" fill="url(#s411790a54f)" stroke="url(#s411790a54f)" stroke-width="0.5"/>
 <line x1="154.9" y1="104.0" x2="150.7" y2="106.6" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -1201,7 +1196,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="134.9,115.2 135.5,114.6 131.4,115.0 130.1,115.6 122.2,120.3 122.2,120.3 126.0,118.2" fill="url(#s8730c8738e)" stroke="url(#s8730c8738e)" stroke-width="0.5"/>
 <linearGradient id="sbb08201d81" gradientUnits="userSpaceOnUse" x1="125.2" y1="117.2" x2="126.9" y2="118.9"><stop stop-color="#7e4006"/><stop offset="1" stop-color="#9a5007"/></linearGradient>
 <polygon points="122.2,120.3 126.0,118.2 128.0,117.5 131.2,115.5 130.1,115.6 128.4,116.0 123.4,119.0" fill="url(#sbb08201d81)" stroke="url(#sbb08201d81)" stroke-width="0.5"/>
-<line x1="135.0" y1="112.4" x2="131.6" y2="114.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="135.0,112.4 131.6,114.2 129.1,117.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="130.4" y1="116.7" x2="126.0" y2="118.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5a5260b0ac" gradientUnits="userSpaceOnUse" x1="118.4" y1="162.0" x2="117.2" y2="168.0"><stop stop-color="#4b2704"/><stop offset="1" stop-color="#522a04"/></linearGradient>
 <polygon points="117.2,161.8 116.8,161.3 116.3,164.9 116.6,166.1 116.7,166.8 119.1,168.9 119.3,168.4 119.5,167.1 118.0,162.6" fill="url(#s5a5260b0ac)" stroke="url(#s5a5260b0ac)" stroke-width="0.5"/>
@@ -1229,7 +1224,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <linearGradient id="s85d2652aa3" gradientUnits="userSpaceOnUse" x1="114.2" y1="148.7" x2="115.2" y2="148.4"><stop stop-color="#472503"/><stop offset="1" stop-color="#442303"/></linearGradient>
 <polygon points="116.5,153.0 115.2,148.2 114.7,146.3 113.0,143.1 113.0,144.1 113.1,145.7 115.5,151.8" fill="url(#s85d2652aa3)" stroke="url(#s85d2652aa3)" stroke-width="0.5"/>
 <polyline points="112.1,139.8 112.7,144.4 113.2,149.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="113.0" y1="144.1" x2="113.2" y2="149.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="115.0,176.6 114.8,176.0 112.8,179.0 111.9,181.2 111.5,182.0 111.7,183.4 112.1,182.8 114.4,179.1 114.9,178.0" fill="rgb(95,49,4)" stroke="rgb(95,49,4)" stroke-width="0.5"/>
 <linearGradient id="s031fa0cc90" gradientUnits="userSpaceOnUse" x1="241.1" y1="256.6" x2="241.2" y2="254.7"><stop stop-color="#442303"/><stop offset="1" stop-color="#623204"/></linearGradient>
 <polygon points="241.2,255.7 245.8,254.8 236.5,256.5" fill="url(#s031fa0cc90)" stroke="url(#s031fa0cc90)" stroke-width="0.5"/>
@@ -1260,7 +1254,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="153.0,262.4 153.8,262.6 152.5,261.1 150.1,259.0 149.8,258.6 148.5,259.8 148.7,260.3 149.2,261.1 152.8,262.9" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <linearGradient id="sc6baea5717" gradientUnits="userSpaceOnUse" x1="114.4" y1="139.3" x2="112.3" y2="138.7"><stop stop-color="#442303"/><stop offset="1" stop-color="#4e2804"/></linearGradient>
 <polygon points="113.4,134.6 113.4,130.0 113.4,130.0 113.1,139.3 113.4,143.0" fill="url(#sc6baea5717)" stroke="url(#sc6baea5717)" stroke-width="0.5"/>
-<polyline points="114.1,130.0 113.4,134.6 113.1,139.3 113.0,144.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="114.1,130.0 113.4,134.6 113.1,139.3 113.0,144.1 113.2,149.0" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="114.5,130.3 113.4,134.6 113.4,138.8 113.4,143.0 112.9,150.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polygon points="146.6,254.9 146.3,255.6 147.2,257.9 148.7,260.3 149.2,260.5 150.4,259.4 150.1,259.0 148.2,256.0 147.5,255.2" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <line x1="146.1" y1="256.1" x2="148.7" y2="260.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -1304,8 +1298,8 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="170.5,74.4 170.1,75.3 171.4,74.5 172.0,73.6 178.8,68.4 180.5,67.0 179.7,67.0" fill="url(#s6a2fd53d3c)" stroke="url(#s6a2fd53d3c)" stroke-width="0.5"/>
 <linearGradient id="seb34cd4e8c" gradientUnits="userSpaceOnUse" x1="219.9" y1="103.3" x2="222.7" y2="102.1"><stop stop-color="#c36308"/><stop offset="1" stop-color="#cb6809"/></linearGradient>
 <polygon points="223.0,104.8 224.4,106.2 217.3,96.9" fill="url(#seb34cd4e8c)" stroke="url(#seb34cd4e8c)" stroke-width="0.5"/>
+<polyline points="224.4,106.2 221.3,102.5 218.2,98.8" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="222.2,102.0 223.0,104.8 224.4,106.2 226.2,106.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="224.4" y1="106.2" x2="221.3" y2="102.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s6663c42668" gradientUnits="userSpaceOnUse" x1="263.1" y1="214.9" x2="263.3" y2="215.3"><stop stop-color="#613204"/><stop offset="1" stop-color="#6d3805"/></linearGradient>
 <polygon points="262.7,215.2 259.0,217.7 261.7,216.7 266.2,214.2 268.1,212.6 270.6,210.9 268.3,211.9" fill="url(#s6663c42668)" stroke="url(#s6663c42668)" stroke-width="0.5"/>
 <polyline points="261.6,220.5 262.7,215.2 268.1,212.6 275.3,210.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -1370,6 +1364,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="161.7" y1="91.4" x2="159.5" y2="97.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdac69a0981" gradientUnits="userSpaceOnUse" x1="166.3" y1="81.3" x2="167.2" y2="81.7"><stop stop-color="#5b2f04"/><stop offset="1" stop-color="#663405"/></linearGradient>
 <polygon points="164.2,86.1 163.5,88.0 164.7,86.3 165.6,83.9 169.0,78.4 171.3,74.0 170.5,74.4" fill="url(#sdac69a0981)" stroke="url(#sdac69a0981)" stroke-width="0.5"/>
+<line x1="169.3" y1="76.7" x2="168.5" y2="80.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="119.7,164.4 118.7,160.2 118.0,157.9 117.0,156.1 117.2,157.5 117.2,159.0 118.9,163.5" fill="rgb(69,36,3)" stroke="rgb(69,36,3)" stroke-width="0.5"/>
 <polyline points="115.2,153.2 117.2,157.5 119.7,164.4 117.0,170.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="s3d1d117e89" gradientUnits="userSpaceOnUse" x1="123.7" y1="225.0" x2="125.5" y2="228.6"><stop stop-color="#442303"/><stop offset="1" stop-color="#472503"/></linearGradient>
@@ -1456,7 +1451,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <linearGradient id="sa2432be645" gradientUnits="userSpaceOnUse" x1="196.1" y1="282.3" x2="199.0" y2="279.3"><stop stop-color="#442303"/><stop offset="1" stop-color="#603205"/></linearGradient>
 <polygon points="199.5,283.4 200.0,283.1 200.2,279.9 199.7,279.9 197.5,279.3 192.9,278.9 193.0,279.4 193.4,279.9 193.4,279.9" fill="url(#sa2432be645)" stroke="url(#sa2432be645)" stroke-width="0.5"/>
 <line x1="168.5" y1="80.3" x2="168.2" y2="85.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="168.5" y1="80.3" x2="165.1" y2="85.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s41c7708cdb" gradientUnits="userSpaceOnUse" x1="169.7" y1="76.0" x2="172.5" y2="77.1"><stop stop-color="#663405"/><stop offset="1" stop-color="#995008"/></linearGradient>
 <polygon points="173.8,74.0 174.2,73.6 172.5,73.2 172.0,73.6 166.3,82.9 166.3,82.9 167.2,82.1 169.0,80.5 169.0,80.5" fill="url(#s41c7708cdb)" stroke="url(#s41c7708cdb)" stroke-width="0.5"/>
 <line x1="172.0" y1="73.6" x2="170.5" y2="74.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -1500,7 +1494,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="115.7" y1="219.8" x2="120.7" y2="222.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="scf274866d5" gradientUnits="userSpaceOnUse" x1="164.5" y1="85.2" x2="165.6" y2="85.7"><stop stop-color="#5c2f04"/><stop offset="1" stop-color="#663405"/></linearGradient>
 <polygon points="167.2,82.1 166.3,82.9 166.3,82.9 165.6,83.9 162.2,90.4" fill="url(#scf274866d5)" stroke="url(#scf274866d5)" stroke-width="0.5"/>
-<line x1="165.6" y1="83.9" x2="163.4" y2="89.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s69af535421" gradientUnits="userSpaceOnUse" x1="178.5" y1="71.1" x2="182.7" y2="73.7"><stop stop-color="#c6690c"/><stop offset="1" stop-color="#ff9413"/></linearGradient>
 <polygon points="183.4,72.4 183.9,72.2 182.5,68.8 182.0,68.9 180.4,69.9 175.3,75.3 175.7,75.6 176.1,76.0 182.5,73.3" fill="url(#s69af535421)" stroke="url(#s69af535421)" stroke-width="0.5"/>
 <polygon points="132.6,225.8 127.7,224.6 125.8,223.9 123.9,223.7 125.1,224.3 126.1,225.0 131.6,226.1" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
@@ -1510,6 +1503,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="213.0,275.9 213.7,275.5 214.7,273.1 214.1,273.3 213.1,273.5 206.7,278.6 206.6,279.3 206.5,279.9 211.8,277.2" fill="url(#scf9afb3430)" stroke="url(#scf9afb3430)" stroke-width="0.5"/>
 <linearGradient id="s66eafe566f" gradientUnits="userSpaceOnUse" x1="168.7" y1="78.4" x2="171.6" y2="79.5"><stop stop-color="#663405"/><stop offset="1" stop-color="#995008"/></linearGradient>
 <polygon points="167.2,82.1 168.2,81.2 168.2,81.2 169.0,80.5 170.3,79.6 174.2,74.3 173.8,74.0 173.2,73.9 168.7,79.5" fill="url(#s66eafe566f)" stroke="url(#s66eafe566f)" stroke-width="0.5"/>
+<line x1="165.6" y1="83.9" x2="163.4" y2="89.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="176.3" y1="73.5" x2="173.0" y2="68.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0c219035b6" gradientUnits="userSpaceOnUse" x1="213.7" y1="273.0" x2="220.1" y2="274.6"><stop stop-color="#6b3705"/><stop offset="1" stop-color="#542b04"/></linearGradient>
 <polygon points="214.1,273.3 213.3,274.0 212.3,276.3 213.0,275.9 220.9,271.4" fill="url(#s0c219035b6)" stroke="url(#s0c219035b6)" stroke-width="0.5"/>
@@ -1548,6 +1542,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="175.7,75.6 175.3,75.9 177.2,78.1 177.8,78.0 178.6,77.9 183.6,72.9 183.4,72.4 183.3,71.9 176.6,74.7" fill="url(#sbc2eb32b8d)" stroke="url(#sbc2eb32b8d)" stroke-width="0.5"/>
 <linearGradient id="s928c585d51" gradientUnits="userSpaceOnUse" x1="166.2" y1="83.0" x2="166.2" y2="83.1"><stop stop-color="#653304"/><stop offset="1" stop-color="#763c05"/></linearGradient>
 <polygon points="167.2,82.1 163.1,85.8 168.2,81.2 169.0,80.5 169.0,80.5" fill="url(#s928c585d51)" stroke="url(#s928c585d51)" stroke-width="0.5"/>
+<line x1="168.5" y1="80.3" x2="165.1" y2="85.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="168.8" y1="78.7" x2="165.6" y2="83.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s268c0ac5c5" gradientUnits="userSpaceOnUse" x1="192.5" y1="75.1" x2="199.7" y2="76.2"><stop stop-color="#ffaf18"/><stop offset="1" stop-color="#ff8d10"/></linearGradient>
 <polygon points="199.6,76.7 200.1,76.8 200.5,74.3 200.0,74.1 199.1,73.8 192.2,76.2 192.2,76.7 192.3,77.2 198.9,77.2" fill="url(#s268c0ac5c5)" stroke="url(#s268c0ac5c5)" stroke-width="0.5"/>
@@ -2085,7 +2080,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="194.2,97.1 193.7,97.2 193.9,97.5 194.5,97.5 197.6,89.8 197.9,88.2 197.9,88.2" fill="url(#seb89d41242)" stroke="url(#seb89d41242)" stroke-width="0.5"/>
 <line x1="197.9" y1="88.2" x2="195.9" y2="91.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="196.5,90.3 196.9,90.7 197.2,90.6 197.6,89.8 197.9,88.2" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<polyline points="198.1,86.0 196.9,90.7 194.7,96.5 192.7,96.6" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="198.1,86.0 196.9,90.7 194.7,96.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="s4e65090ef5" gradientUnits="userSpaceOnUse" x1="232.6" y1="93.5" x2="240.2" y2="97.4"><stop stop-color="#ffe623"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
 <polygon points="234.5,98.7 235.7,98.6 241.7,95.6 241.3,95.2 241.0,94.6 233.9,92.0 233.2,92.3 232.7,92.5 233.9,98.2" fill="url(#s4e65090ef5)" stroke="url(#s4e65090ef5)" stroke-width="0.5"/>
 <line x1="237.2" y1="89.9" x2="234.6" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -2105,7 +2100,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="299.6,211.6 300.8,210.4 303.4,206.0 302.4,206.7 300.3,207.3 286.1,215.1 285.9,215.7 285.8,216.3 297.7,212.6" fill="url(#s51dc2ca61d)" stroke="url(#s51dc2ca61d)" stroke-width="0.5"/>
 <linearGradient id="s5e8d42973e" gradientUnits="userSpaceOnUse" x1="221.3" y1="258.4" x2="229.1" y2="270.1"><stop stop-color="#442303"/><stop offset="1" stop-color="#492604"/></linearGradient>
 <polygon points="219.9,259.3 219.4,259.0 218.2,259.9 218.6,260.1 221.4,262.1 232.8,267.8 233.2,267.4 233.5,267.0 222.8,260.4" fill="url(#s5e8d42973e)" stroke="url(#s5e8d42973e)" stroke-width="0.5"/>
-<line x1="218.6" y1="260.1" x2="217.6" y2="261.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="213.3" y1="259.7" x2="219.3" y2="259.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc6716526b4" gradientUnits="userSpaceOnUse" x1="228.2" y1="71.5" x2="229.0" y2="83.7"><stop stop-color="#ff9111"/><stop offset="1" stop-color="#ffb619"/></linearGradient>
 <polygon points="227.9,82.8 228.2,83.4 231.9,84.0 231.9,83.5 231.0,80.4 227.5,72.6 226.5,71.6 225.9,71.3 227.1,80.9" fill="url(#sc6716526b4)" stroke="url(#sc6716526b4)" stroke-width="0.5"/>
@@ -2174,7 +2168,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="93.2" y1="122.6" x2="94.4" y2="129.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb2449abf3e" gradientUnits="userSpaceOnUse" x1="194.8" y1="260.4" x2="193.8" y2="258.9"><stop stop-color="#793e06"/><stop offset="1" stop-color="#592d04"/></linearGradient>
 <polygon points="191.1,261.8 190.7,262.2 191.0,262.9 191.4,262.5 200.2,255.2 200.2,255.2 200.5,254.8" fill="url(#sb2449abf3e)" stroke="url(#sb2449abf3e)" stroke-width="0.5"/>
-<line x1="191.4" y1="262.5" x2="191.6" y2="264.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="195.8,258.3 200.5,254.8 204.9,254.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="s7f03b99df8" gradientUnits="userSpaceOnUse" x1="295.4" y1="164.9" x2="299.8" y2="161.2"><stop stop-color="#ffc71c"/><stop offset="1" stop-color="#ffa615"/></linearGradient>
 <polygon points="300.5,161.9 299.8,161.0 293.1,157.0 293.1,157.6 293.0,158.4 298.5,169.0 299.4,169.6 299.8,170.0 300.8,162.9" fill="url(#s7f03b99df8)" stroke="url(#s7f03b99df8)" stroke-width="0.5"/>
@@ -3518,7 +3511,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="250.7" y1="215.3" x2="251.0" y2="219.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc6254df491" gradientUnits="userSpaceOnUse" x1="256.9" y1="116.4" x2="258.2" y2="116.5"><stop stop-color="#d5700b"/><stop offset="1" stop-color="#bb6109"/></linearGradient>
 <polygon points="257.0,115.2 257.2,121.9 257.6,124.8 257.9,123.0 258.4,120.8 258.4,115.1 258.0,111.1 257.7,110.0 256.9,113.6" fill="url(#sc6254df491)" stroke="url(#sc6254df491)" stroke-width="0.5"/>
-<line x1="202.4" y1="72.1" x2="200.9" y2="76.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1884bfc64f" gradientUnits="userSpaceOnUse" x1="202.9" y1="78.8" x2="200.5" y2="73.8"><stop stop-color="#ffae1a"/><stop offset="1" stop-color="#ffb31a"/></linearGradient>
 <polygon points="202.0,73.1 197.8,82.9 197.8,82.9 198.7,80.9 199.2,81.1 201.0,78.5 203.7,73.5 204.0,73.1 202.4,72.7" fill="url(#s1884bfc64f)" stroke="url(#s1884bfc64f)" stroke-width="0.5"/>
 <linearGradient id="s6258364cb3" gradientUnits="userSpaceOnUse" x1="104.1" y1="223.4" x2="116.5" y2="213.1"><stop stop-color="#6f3c07"/><stop offset="1" stop-color="#9e580c"/></linearGradient>
@@ -3539,7 +3531,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <linearGradient id="sc1a2b272de" gradientUnits="userSpaceOnUse" x1="199.5" y1="79.0" x2="199.5" y2="79.0"><stop stop-color="#542b04"/><stop offset="1" stop-color="#592d04"/></linearGradient>
 <polygon points="198.7,80.9 200.2,78.7 202.5,73.2 202.0,73.1 200.1,77.0 200.1,77.0 197.8,82.9 196.1,88.2 196.3,87.8" fill="url(#sc1a2b272de)" stroke="url(#sc1a2b272de)" stroke-width="0.5"/>
 <line x1="199.1" y1="79.8" x2="199.6" y2="76.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="205.5" y1="66.6" x2="202.4" y2="72.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="205.5,66.6 202.4,72.1 200.9,76.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <polyline points="200.4,77.0 202.0,73.1 205.5,66.6" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="sa6058e8820" gradientUnits="userSpaceOnUse" x1="183.7" y1="73.5" x2="180.9" y2="75.8"><stop stop-color="#b3650e"/><stop offset="1" stop-color="#9f590c"/></linearGradient>
 <polygon points="184.8,74.7 183.9,73.2 179.3,68.9 178.8,69.1 178.7,70.0 183.3,79.1 184.1,79.6 184.5,79.9 185.2,75.4" fill="url(#sa6058e8820)" stroke="url(#sa6058e8820)" stroke-width="0.5"/>
@@ -3651,8 +3643,10 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="195.7,89.5 197.8,82.9 195.7,89.5" fill="rgb(255,157,20)" stroke="rgb(255,157,20)" stroke-width="0.5"/>
 <linearGradient id="sd9ff5e2055" gradientUnits="userSpaceOnUse" x1="223.9" y1="260.6" x2="223.9" y2="260.5"><stop stop-color="#4e2804"/><stop offset="1" stop-color="#5d2f04"/></linearGradient>
 <polygon points="227.3,260.0 229.3,259.6 215.0,262.2" fill="url(#sd9ff5e2055)" stroke="url(#sd9ff5e2055)" stroke-width="0.5"/>
+<line x1="223.1" y1="262.4" x2="216.0" y2="261.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="227.5" y1="260.7" x2="231.8" y2="257.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="227.3" y1="260.0" x2="225.2" y2="259.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="217.6" y1="261.8" x2="216.7" y2="264.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="218.6,260.1 217.6,261.8 216.7,264.1" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="225.2" y1="259.8" x2="231.5" y2="259.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdb9c2027cb" gradientUnits="userSpaceOnUse" x1="197.3" y1="89.6" x2="198.3" y2="80.9"><stop stop-color="#bb690f"/><stop offset="1" stop-color="#ffad1a"/></linearGradient>
 <polygon points="198.7,80.9 197.8,82.9 197.8,82.9 195.7,89.5 197.1,87.6 199.7,81.9 199.5,81.1 199.7,80.7 199.0,80.5" fill="url(#sdb9c2027cb)" stroke="url(#sdb9c2027cb)" stroke-width="0.5"/>
@@ -3743,6 +3737,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="204.4" y1="100.5" x2="205.5" y2="107.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s717c0befd1" gradientUnits="userSpaceOnUse" x1="250.2" y1="219.5" x2="247.0" y2="216.8"><stop stop-color="#ad5a09"/><stop offset="1" stop-color="#964e07"/></linearGradient>
 <polygon points="247.2,219.2 246.4,221.8 246.1,225.4 246.7,223.6 249.7,217.5 250.9,214.3 251.5,211.5 253.3,208.0 253.3,208.0" fill="url(#s717c0befd1)" stroke="url(#s717c0befd1)" stroke-width="0.5"/>
+<line x1="194.7" y1="96.5" x2="192.7" y2="96.6" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="248.7" y1="219.4" x2="250.7" y2="215.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sbbcbd5ffbd" gradientUnits="userSpaceOnUse" x1="192.3" y1="97.9" x2="196.2" y2="89.7"><stop stop-color="#ff9a17"/><stop offset="1" stop-color="#bb690f"/></linearGradient>
 <polygon points="193.0,98.0 195.7,89.5 192.3,97.9 192.1,98.3 192.7,98.5" fill="url(#sbbcbd5ffbd)" stroke="url(#sbbcbd5ffbd)" stroke-width="0.5"/>
@@ -3926,6 +3921,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="187.6,101.5 188.9,100.6 191.7,96.2 191.5,95.6 191.4,95.1 186.4,94.5 185.7,94.9 185.3,95.2 187.0,101.2" fill="rgb(255,158,22)" stroke="rgb(255,158,22)" stroke-width="0.5"/>
 <linearGradient id="sa2e895cbf5" gradientUnits="userSpaceOnUse" x1="188.2" y1="113.6" x2="188.2" y2="113.6"><stop stop-color="#552b04"/><stop offset="1" stop-color="#522a04"/></linearGradient>
 <polygon points="188.4,113.1 187.5,114.1 185.8,118.8 186.3,118.9 188.2,114.2 188.2,114.2 190.0,108.8 191.8,102.7 191.8,102.7" fill="url(#sa2e895cbf5)" stroke="url(#sa2e895cbf5)" stroke-width="0.5"/>
+<line x1="191.1" y1="116.0" x2="186.1" y2="116.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5e5bd19a0c" gradientUnits="userSpaceOnUse" x1="102.5" y1="209.0" x2="118.2" y2="203.6"><stop stop-color="#bc6a0f"/><stop offset="1" stop-color="#9d570c"/></linearGradient>
 <polygon points="117.6,208.8 118.1,208.7 118.5,203.2 118.0,203.1 116.9,202.7 101.4,204.5 101.1,205.0 101.0,205.5 116.3,209.0" fill="url(#s5e5bd19a0c)" stroke="url(#s5e5bd19a0c)" stroke-width="0.5"/>
 <line x1="101.1" y1="205.0" x2="99.5" y2="211.6" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -3938,7 +3934,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="195.7" y1="89.5" x2="196.1" y2="89.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="195.7" y1="89.5" x2="200.9" y2="91.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="195.7" y1="89.5" x2="202.0" y2="92.2" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="195.7" y1="89.5" x2="189.8" y2="88.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5 195.7,89.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="195.7" y1="89.5" x2="197.7" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="195.7" y1="89.5" x2="194.3" y2="93.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -3986,7 +3981,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <linearGradient id="sb9fce5a1ab" gradientUnits="userSpaceOnUse" x1="193.8" y1="263.8" x2="193.7" y2="263.9"><stop stop-color="#442303"/><stop offset="1" stop-color="#492503"/></linearGradient>
 <polygon points="189.0,263.1 187.4,263.0 187.8,263.2 189.4,263.3 202.8,265.2" fill="url(#sb9fce5a1ab)" stroke="url(#sb9fce5a1ab)" stroke-width="0.5"/>
 <line x1="189.4" y1="263.3" x2="189.9" y2="262.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="191.6" y1="264.0" x2="191.8" y2="266.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="191.4,262.5 191.6,264.0 191.8,266.3" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <line x1="183.6" y1="264.1" x2="189.9" y2="262.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s97a962a393" gradientUnits="userSpaceOnUse" x1="180.9" y1="112.0" x2="180.1" y2="117.7"><stop stop-color="#ffa617"/><stop offset="1" stop-color="#ffb119"/></linearGradient>
 <polygon points="180.4,111.9 180.0,111.7 176.5,115.7 176.8,116.2 177.2,116.8 183.7,118.6 183.9,118.2 184.2,117.6 181.0,112.0" fill="url(#s97a962a393)" stroke="url(#s97a962a393)" stroke-width="0.5"/>
@@ -4015,7 +4010,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="165.8,240.7 165.3,240.7 164.9,246.4 165.4,246.8 166.7,247.8 175.5,250.9 175.4,250.4 175.4,249.6 167.3,241.5" fill="url(#s6156a50cbd)" stroke="url(#s6156a50cbd)" stroke-width="0.5"/>
 <linearGradient id="se2977f2121" gradientUnits="userSpaceOnUse" x1="221.7" y1="123.5" x2="221.0" y2="126.9"><stop stop-color="#ff9d16"/><stop offset="1" stop-color="#e1740c"/></linearGradient>
 <polygon points="224.2,125.0 224.2,124.5 219.7,122.6 219.4,123.1 219.0,123.3 220.0,126.5 220.7,126.9 221.3,127.1 224.3,125.5" fill="url(#se2977f2121)" stroke="url(#se2977f2121)" stroke-width="0.5"/>
-<polyline points="216.5,124.6 219.4,123.1 221.9,119.7" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="219.4" y1="123.1" x2="221.9" y2="119.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se62b982a87" gradientUnits="userSpaceOnUse" x1="205.4" y1="84.4" x2="205.0" y2="82.8"><stop stop-color="#985008"/><stop offset="1" stop-color="#b05e0a"/></linearGradient>
 <polygon points="202.6,85.0 203.4,85.2 210.2,82.2 210.3,81.6 210.5,80.9 208.1,81.9 202.8,84.6 202.1,85.1 201.9,85.5" fill="url(#se62b982a87)" stroke="url(#se62b982a87)" stroke-width="0.5"/>
 <linearGradient id="s2063702a71" gradientUnits="userSpaceOnUse" x1="134.7" y1="114.7" x2="137.7" y2="115.8"><stop stop-color="#683605"/><stop offset="1" stop-color="#592e04"/></linearGradient>
@@ -4033,8 +4028,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <pattern id="rgb22bd85b87a1aa49f" patternUnits="userSpaceOnUse" x="251.1552" y="94.4826" width="5.0281" height="13.6145"><image width="5.0281" height="13.6145" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAsAAAAcCAIAAAA4HdJSAAABjklEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a/ufuup1UEe7rfD3bZeZglCkgghAdRSFZVSFAVAICGBACRqqSpVpVKqQkgSCAQSgloqpapUlaoISUhISAiQolSVqtKpdKqdJCQkBJIEtVTVTqWqVtVKSySEJARAAKWqdqqdaieJkCQECIkK1E61U62qVZMkkAAAiQooKJ1qp9ophMSzQQWAWlU71U61UzbzLFABoFbVSq2qnaY0gDEAlft1nWqnWpWDDICwoXKFXau6TrXTFNgYQEAFMBiFalVXNYoEgwETPIupnWpHrQohIRGiApjLXIpqp9opE9IGQ3CFARC1qlYVESEJicBgc7/aqXaKIERIEpXnJKl2KiHbAFbFABgMgKhVtWDLaYkKYB6oVGqnlg6DCJ6XVDsVEaEIKjYPJIBaVUJpW1QAg3k2oVApNBNW8LwEohYVKUTl+RKlUIJmAvMcBAJBqARFCp4vgShFEfwjyeFZebTgrkgAAAAASUVORK5CYII="/></pattern><polygon points="252.2,99.1 252.1,100.5 254.9,107.6 255.2,107.1 255.5,105.9 254.0,97.8 253.1,95.5 252.7,94.9 251.9,98.3" fill="url(#rgb22bd85b87a1aa49f)" stroke="url(#rgb22bd85b87a1aa49f)" stroke-width="0.5"/>
 <linearGradient id="s08e768115c" gradientUnits="userSpaceOnUse" x1="208.0" y1="94.0" x2="212.4" y2="89.7"><stop stop-color="#92510b"/><stop offset="1" stop-color="#a65d0d"/></linearGradient>
 <polygon points="207.5,93.5 207.7,94.1 213.3,96.5 213.5,96.0 213.7,95.3 209.7,86.4 209.2,86.4 208.6,86.5 207.1,93.0" fill="url(#s08e768115c)" stroke="url(#s08e768115c)" stroke-width="0.5"/>
-<line x1="201.6" y1="91.3" x2="207.5" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="201.6" y1="91.3" x2="207.5" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4b61b9d98b" gradientUnits="userSpaceOnUse" x1="117.4" y1="206.5" x2="132.2" y2="205.3"><stop stop-color="#a15a0c"/><stop offset="1" stop-color="#5a2f05"/></linearGradient>
 <polygon points="118.0,203.1 117.5,203.1 117.1,208.7 117.6,208.8 119.4,209.0 132.5,206.8 132.3,206.3 132.1,205.8 119.6,202.9" fill="url(#s4b61b9d98b)" stroke="url(#s4b61b9d98b)" stroke-width="0.5"/>
 <linearGradient id="se9698e3029" gradientUnits="userSpaceOnUse" x1="187.9" y1="87.5" x2="188.5" y2="92.3"><stop stop-color="#ffad19"/><stop offset="1" stop-color="#ff9b15"/></linearGradient>
@@ -4156,7 +4149,6 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="166.1,235.2 165.6,235.1 165.4,240.3 165.8,240.7 167.0,241.9 175.2,246.3 175.2,245.7 175.1,244.9 167.5,236.0" fill="url(#s34ae6edae5)" stroke="url(#s34ae6edae5)" stroke-width="0.5"/>
 <linearGradient id="scc2f855c90" gradientUnits="userSpaceOnUse" x1="184.4" y1="82.8" x2="186.0" y2="89.3"><stop stop-color="#ffb81b"/><stop offset="1" stop-color="#ffa918"/></linearGradient>
 <polygon points="183.8,88.0 184.7,88.6 190.0,88.8 189.9,88.3 189.8,87.6 184.3,84.1 182.3,83.4 181.7,83.3 183.1,87.6" fill="url(#scc2f855c90)" stroke="url(#scc2f855c90)" stroke-width="0.5"/>
-<line x1="195.7" y1="89.5" x2="188.8" y2="87.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="195.7" y1="89.5" x2="189.9" y2="88.3" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s88582191d8" gradientUnits="userSpaceOnUse" x1="139.0" y1="110.3" x2="137.7" y2="108.6"><stop stop-color="#5f3105"/><stop offset="1" stop-color="#633305"/></linearGradient>
 <polygon points="138.1,111.1 139.1,108.0 139.4,107.3 138.0,108.0 137.5,108.8 137.2,109.5 137.6,111.5" fill="url(#s88582191d8)" stroke="url(#s88582191d8)" stroke-width="0.5"/>
@@ -4224,8 +4216,8 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="256.0" y1="204.7" x2="260.1" y2="202.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s76a040e070" gradientUnits="userSpaceOnUse" x1="195.3" y1="89.5" x2="195.3" y2="89.5"><stop stop-color="#532a04"/><stop offset="1" stop-color="#582d04"/></linearGradient>
 <polygon points="195.2,89.8 194.7,91.0 196.5,87.3 196.5,87.3 196.1,87.7" fill="url(#s76a040e070)" stroke="url(#s76a040e070)" stroke-width="0.5"/>
-<polyline points="195.7,89.5 197.2,85.2 198.7,80.9" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="195.7" y1="89.5" x2="192.5" y2="92.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="195.7" y1="89.5" x2="189.8" y2="88.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="195.7" y1="89.5" x2="188.8" y2="87.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3a5fc5359c" gradientUnits="userSpaceOnUse" x1="139.9" y1="107.3" x2="138.1" y2="105.3"><stop stop-color="#623305"/><stop offset="1" stop-color="#673505"/></linearGradient>
 <polygon points="139.1,108.0 140.9,102.9 137.5,108.8 137.6,109.3 138.9,108.7" fill="url(#s3a5fc5359c)" stroke="url(#s3a5fc5359c)" stroke-width="0.5"/>
 <line x1="138.8" y1="107.6" x2="137.5" y2="108.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -4374,9 +4366,11 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="119.9,191.2 119.4,191.2 118.3,196.9 118.8,197.2 119.9,197.6 128.9,197.2 128.8,196.7 128.6,196.0 120.8,191.1" fill="url(#s010dcc8555)" stroke="url(#s010dcc8555)" stroke-width="0.5"/>
 <linearGradient id="sb9c683a9f6" gradientUnits="userSpaceOnUse" x1="243.3" y1="85.8" x2="245.1" y2="99.5"><stop stop-color="#ffea24"/><stop offset="1" stop-color="#ffbe1d"/></linearGradient>
 <polygon points="247.7,91.9 246.7,90.3 242.0,85.5 241.8,86.0 241.4,86.8 242.6,99.3 243.1,99.8 243.5,100.2 247.7,92.9" fill="url(#sb9c683a9f6)" stroke="url(#sb9c683a9f6)" stroke-width="0.5"/>
-<line x1="195.7" y1="89.5" x2="195.2" y2="89.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfb6e4c75a2" gradientUnits="userSpaceOnUse" x1="195.5" y1="88.6" x2="196.1" y2="88.8"><stop stop-color="#542b04"/><stop offset="1" stop-color="#5c2f04"/></linearGradient>
 <polygon points="196.5,87.3 196.1,87.7 195.2,89.8 195.2,89.8 194.7,91.0 194.3,93.0 194.7,92.2" fill="url(#sfb6e4c75a2)" stroke="url(#sfb6e4c75a2)" stroke-width="0.5"/>
+<polyline points="195.7,89.5 197.2,85.2 198.7,80.9" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="195.7" y1="89.5" x2="192.5" y2="92.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="195.7" y1="89.5" x2="195.2" y2="89.8" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se13e64bf97" gradientUnits="userSpaceOnUse" x1="175.2" y1="82.1" x2="181.4" y2="89.9"><stop stop-color="#ffc21d"/><stop offset="1" stop-color="#ffad19"/></linearGradient>
 <polygon points="177.4,88.9 178.0,89.3 183.9,88.5 183.8,88.0 183.6,87.3 175.9,82.6 174.7,82.5 174.2,82.5 176.7,88.5" fill="url(#se13e64bf97)" stroke="url(#se13e64bf97)" stroke-width="0.5"/>
 <line x1="189.9" y1="88.3" x2="183.8" y2="88.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -4522,11 +4516,10 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <polygon points="174.7,82.5 172.5,82.3 166.7,83.1 167.1,83.5 167.5,84.3 176.7,89.1 177.4,88.9 177.9,88.8 175.5,82.9" fill="url(#sfb54cad5e4)" stroke="url(#sfb54cad5e4)" stroke-width="0.5"/>
 <linearGradient id="s3a27a16599" gradientUnits="userSpaceOnUse" x1="160.5" y1="122.1" x2="164.0" y2="116.5"><stop stop-color="#ffdb22"/><stop offset="1" stop-color="#ffc91f"/></linearGradient>
 <polygon points="161.4,114.8 160.8,114.7 156.4,119.4 156.8,119.7 157.6,120.5 168.2,123.5 168.7,123.1 169.1,122.8 162.5,115.3" fill="url(#s3a27a16599)" stroke="url(#s3a27a16599)" stroke-width="0.5"/>
-<line x1="188.4" y1="113.1" x2="186.3" y2="118.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s34a403be27" gradientUnits="userSpaceOnUse" x1="188.9" y1="112.2" x2="188.3" y2="111.9"><stop stop-color="#562c04"/><stop offset="1" stop-color="#522a04"/></linearGradient>
 <polygon points="189.2,111.1 191.5,103.9 192.1,101.5 190.5,106.0 186.4,119.0" fill="url(#s34a403be27)" stroke="url(#s34a403be27)" stroke-width="0.5"/>
 <line x1="186.5" y1="112.6" x2="188.4" y2="113.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="186.3" y1="118.9" x2="184.1" y2="123.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="188.4,113.1 186.3,118.9 184.1,123.5" fill="none" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round" stroke-linejoin="round"/>
 <linearGradient id="s879b999e54" gradientUnits="userSpaceOnUse" x1="243.0" y1="130.3" x2="244.8" y2="125.1"><stop stop-color="#ff9112"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
 <polygon points="248.0,126.9 247.9,126.3 241.8,123.6 241.4,123.9 241.0,124.3 242.5,130.1 243.1,130.3 243.7,130.5 248.2,127.3" fill="url(#s879b999e54)" stroke="url(#s879b999e54)" stroke-width="0.5"/>
 <line x1="241.4" y1="123.9" x2="247.0" y2="118.4" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
@@ -4767,6 +4760,7 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <line x1="155.7" y1="127.3" x2="159.1" y2="129.7" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf07544d157" gradientUnits="userSpaceOnUse" x1="217.7" y1="123.6" x2="217.3" y2="123.8"><stop stop-color="#c46408"/><stop offset="1" stop-color="#fd860e"/></linearGradient>
 <polygon points="215.8,120.3 215.5,120.8 217.8,125.7 218.5,126.0 219.1,126.4 218.9,125.3 218.3,124.8" fill="url(#sf07544d157)" stroke="url(#sf07544d157)" stroke-width="0.5"/>
+<line x1="216.5" y1="124.6" x2="219.4" y2="123.1" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s133fc63d0f" gradientUnits="userSpaceOnUse" x1="237.1" y1="230.3" x2="241.9" y2="231.8"><stop stop-color="#fa8a12"/><stop offset="1" stop-color="#c0650b"/></linearGradient>
 <polygon points="242.6,229.5 243.1,228.3 243.0,223.1 242.5,223.8 241.4,224.9 234.1,239.1 234.2,240.0 234.2,240.8 241.6,231.6" fill="url(#s133fc63d0f)" stroke="url(#s133fc63d0f)" stroke-width="0.5"/>
 <linearGradient id="scfbe15833d" gradientUnits="userSpaceOnUse" x1="241.8" y1="211.4" x2="249.7" y2="212.9"><stop stop-color="#ff9814"/><stop offset="1" stop-color="#9c5109"/></linearGradient>
@@ -4856,6 +4850,8 @@ expression: "export_svg(\"SphericalPlot3D[1 + Sin[5 theta] Sin[5 phi]/5, {theta,
 <linearGradient id="s83b9565522" gradientUnits="userSpaceOnUse" x1="201.4" y1="91.1" x2="201.5" y2="91.0"><stop stop-color="#c86609"/><stop offset="1" stop-color="#bc6008"/></linearGradient>
 <polygon points="200.1,88.4 199.7,88.9 201.2,91.7 201.7,91.7 202.6,93.0" fill="url(#s83b9565522)" stroke="url(#s83b9565522)" stroke-width="0.5"/>
 <line x1="200.9" y1="91.1" x2="205.7" y2="92.9" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="201.6" y1="91.3" x2="207.5" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="201.6" y1="91.3" x2="207.5" y2="93.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="202.6" y1="93.0" x2="204.4" y2="100.5" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="200.1" y1="90.7" x2="202.6" y2="93.0" stroke="rgb(51,51,51)" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5110d8fcde" gradientUnits="userSpaceOnUse" x1="209.4" y1="165.9" x2="219.4" y2="167.3"><stop stop-color="#ec8714"/><stop offset="1" stop-color="#aa5f0d"/></linearGradient>

@@ -25778,15 +25778,17 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
     .expect("the body must render")
     .graphics
     .expect("the body must produce a graphic");
-    // One point per k in 0..NumTrials. The dots of the tiny values sit on
-    // the bottom edge of `PlotRange -> {0, 1}` and are clipped there,
-    // which draws them as polygons rather than circles.
-    let clipped = svg
-      .split("<polygon ")
-      .skip(1)
-      .filter(|p| p.contains("fill=\"#0000FF\""))
-      .count();
-    assert_eq!(svg.matches("<circle").count() + clipped, 11, "{svg}");
+    // One point per k in 0..NumTrials. The dots of the nearly zero
+    // probabilities sit on the bottom edge of the plot range, so they are
+    // drawn as the part of the disk inside it (a polygon).
+    assert_eq!(
+      svg.matches("<circle").count()
+        + svg
+          .matches("<polygon opacity=\"1\" fill=\"#0000FF\"")
+          .count(),
+      11,
+      "{svg}"
+    );
     // The title and both axis labels are drawn; the y label keeps the
     // subscript its inline box spells out.
     assert!(
