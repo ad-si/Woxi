@@ -174,6 +174,26 @@ pub fn is_side_effecting_builtin(name: &str) -> bool {
   SIDE_EFFECTING_BUILTINS.contains(name)
 }
 
+/// Built-ins whose `effect_level` in functions.csv is `pure`: their value
+/// depends on nothing but their arguments (unlike `RandomReal`, which is
+/// `contextual`).
+static PURE_BUILTINS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+  FUNCTIONS_CSV
+    .lines()
+    .skip(1)
+    .filter_map(|line| {
+      let fields: Vec<&str> = line.rsplitn(5, ',').collect();
+      let name = fields.last()?.split(',').next()?.trim();
+      (fields.get(2)?.trim() == "pure").then_some(name)
+    })
+    .collect()
+});
+
+/// True if functions.csv lists the built-in `name` as `pure`.
+pub fn is_pure_builtin(name: &str) -> bool {
+  PURE_BUILTINS.contains(name)
+}
+
 /// Information about a built-in Wolfram Language function.
 pub struct BuiltinFunctionInfo {
   pub description: &'static str,
