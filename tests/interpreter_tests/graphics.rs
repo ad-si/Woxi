@@ -54648,6 +54648,48 @@ mod graphics_grid {
     );
   }
 
+  /// Graphics have no background by default, so a plot stacked on top of
+  /// another layer leaves the layer below visible. The upper layer used to
+  /// keep the opaque white plate its renderer paints, hiding everything
+  /// beneath it; only an explicit `Background` covers the lower layers.
+  #[test]
+  fn overlay_upper_plot_layers_are_transparent() {
+    let plates =
+      |code: &str| export_svg(code).matches("fill=\"#FFFFFF\"").count();
+    let base = "Graphics[{Red, Rectangle[]}, ImageSize -> 100]";
+    assert_eq!(
+      plates(&format!(
+        "Overlay[{{{base}, Plot[x, {{x, 0, 1}}, ImageSize -> 100]}}]"
+      )),
+      0,
+      "the plot on top must not cover the red square"
+    );
+    assert_eq!(
+      plates(&format!(
+        "Overlay[{{{base}, Plot[x, {{x, 0, 1}}, ImageSize -> 100], \
+         ListLinePlot[{{1, 2, 3}}, ImageSize -> 100]}}]"
+      )),
+      0,
+      "every upper layer is transparent"
+    );
+    // The bottom layer keeps its plate.
+    assert_eq!(
+      plates(&format!(
+        "Overlay[{{Plot[x, {{x, 0, 1}}, ImageSize -> 100], {base}}}]"
+      )),
+      1
+    );
+    // An explicit background stays opaque.
+    let svg = export_svg(&format!(
+      "Overlay[{{{base}, Plot[x, {{x, 0, 1}}, ImageSize -> 100, \
+       Background -> Yellow]}}]"
+    ));
+    assert!(
+      svg.contains("#FFFF00") || svg.contains("rgb(255,255,0)"),
+      "{svg}"
+    );
+  }
+
   #[test]
   fn overlay_of_an_empty_list_is_a_blank_picture() {
     clear_state();
