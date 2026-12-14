@@ -37702,7 +37702,7 @@ pub(crate) fn clip_segment_to_y_range(
     return vec![seg.to_vec()];
   }
   let (band_lo, band_hi) = (lo, hi);
-  let pad = (hi - lo) * 1e-9;
+  let pad = crate::functions::plot::range_edge_noise(lo, hi);
   let (lo, hi) = (lo - pad, hi + pad);
   let mut pieces: Vec<Vec<(f64, f64)>> = Vec::new();
   let mut cur: Vec<(f64, f64)> = Vec::new();
