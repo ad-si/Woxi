@@ -7725,6 +7725,40 @@ fn box_axis_tick_directions(
   })
 }
 
+/// The ticks of a 3D axis over `lo..hi`, each with its label: the given
+/// `Ticks` positions inside the range, or the automatic ones, which share
+/// the decimals their step needs (`-1.0, -0.5, 0.0`), as Wolfram writes
+/// them.
+fn axis_tick_labels(
+  ticks: Option<&TickList3D>,
+  lo: f64,
+  hi: f64,
+) -> Vec<(f64, String)> {
+  if let Some(positions) = ticks {
+    return positions
+      .iter()
+      .filter(|(v, _)| *v >= lo.min(hi) && *v <= lo.max(hi))
+      .map(|(v, label)| (*v, label.clone().unwrap_or_else(|| format_tick(*v))))
+      .collect();
+  }
+  let values = tick_values(lo, hi);
+  let step = match values.as_slice() {
+    [a, b, ..] => b - a,
+    _ => 0.0,
+  };
+  values
+    .into_iter()
+    .map(|v| {
+      let label = if step > 0.0 {
+        crate::functions::plot::format_tick_with_step(v, step)
+      } else {
+        format_tick(v)
+      };
+      (v, label)
+    })
+    .collect()
+}
+
 /// `draw_axes_on_box` with per-axis explicit tick positions (`Ticks`).
 #[allow(clippy::too_many_arguments)]
 fn draw_axes_on_box_with_ticks(
@@ -7975,34 +8009,8 @@ fn draw_axes_on_box_with_ticks(
 
   // Each tick with its label. Automatic ticks share the decimals their
   // step needs (`-1.0, -0.5, 0.0`), as Wolfram writes them.
-  let axis_ticks = |ai: usize, lo: f64, hi: f64| -> Vec<(f64, String)> {
-    if let Some(positions) = &ticks[ai] {
-      positions
-        .iter()
-        .filter(|(v, _)| *v >= lo.min(hi) && *v <= lo.max(hi))
-        .map(|(v, label)| {
-          (*v, label.clone().unwrap_or_else(|| format_tick(*v)))
-        })
-        .collect()
-    } else {
-      let values = tick_values(lo, hi);
-      let step = match values.as_slice() {
-        [a, b, ..] => b - a,
-        _ => 0.0,
-      };
-      values
-        .into_iter()
-        .map(|v| {
-          let label = if step > 0.0 {
-            crate::functions::plot::format_tick_with_step(v, step)
-          } else {
-            format_tick(v)
-          };
-          (v, label)
-        })
-        .collect()
-    }
-  };
+  let axis_ticks =
+    |ai: usize, lo: f64, hi: f64| axis_tick_labels(ticks[ai].as_ref(), lo, hi);
 
   for (ai, &(axis_origin, end, (val_min, val_max), flipped)) in
     axes.iter().enumerate()
@@ -19584,38 +19592,7 @@ fn perspective_axes(
         }
       };
     let (min, max) = (lo[k].min(hi[k]), lo[k].max(hi[k]));
-    let tick_labels: Vec<(f64, String)> = match &ticks[k] {
-      Some(list) => list
-        .iter()
-        .filter(|(v, _)| *v >= min && *v <= max)
-        .map(|(v, label)| {
-          (
-            *v,
-            label
-              .clone()
-              .unwrap_or_else(|| crate::functions::plot::format_tick(*v)),
-          )
-        })
-        .collect(),
-      None => {
-        let values = tick_values(min, max);
-        let step = match values.as_slice() {
-          [a, b, ..] => b - a,
-          _ => 0.0,
-        };
-        values
-          .into_iter()
-          .map(|v| {
-            let label = if step > 0.0 {
-              crate::functions::plot::format_tick_with_step(v, step)
-            } else {
-              crate::functions::plot::format_tick(v)
-            };
-            (v, label)
-          })
-          .collect()
-      }
-    };
+    let tick_labels = axis_tick_labels(ticks[k].as_ref(), min, max);
     for (v, label) in tick_labels {
       if !label.is_empty() {
         prims.push(text(

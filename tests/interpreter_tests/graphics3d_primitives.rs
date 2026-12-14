@@ -2025,12 +2025,12 @@ mod plot_range_clipping {
     assert!(!fills(&blue).contains(&gray));
   }
 
-  /// A label is cut off by the box the scene displays, which is the plot
-  /// range widened by its padding: `Show` inheriting the padded automatic
-  /// range of a `ParametricPlot3D` keeps a label set just off the surface,
-  /// and drops one further out. With no padding the range itself cuts.
+  /// Labels are not cut off by the box the scene displays: `Show`
+  /// inheriting the range of a `ParametricPlot3D` keeps labels set just
+  /// off the surface, with or without the range's padding, as Wolfram
+  /// draws axis names placed past the ends of an explicit range.
   #[test]
-  fn text_is_cut_off_by_the_padded_box() {
+  fn text_is_not_cut_off_by_the_box() {
     let labels = |options: &str| {
       let s = svg(&format!(
         "Show[{{ParametricPlot3D[{{(3 + Cos[v]) Cos[u], (3 + Cos[v]) Sin[u], \
@@ -2040,11 +2040,8 @@ mod plot_range_clipping {
       ));
       ["Qa", "Qb", "Qc", "Qd"].map(|l| s.contains(&format!(">{l}<")))
     };
-    assert_eq!(labels(""), [true, true, false, false]);
-    assert_eq!(
-      labels(", PlotRangePadding -> None"),
-      [false, false, false, false]
-    );
+    assert_eq!(labels(""), [true; 4]);
+    assert_eq!(labels(", PlotRangePadding -> None"), [true; 4]);
   }
 
   /// An axis given an interval of no extent (`{0, 0}`) is framed by the
