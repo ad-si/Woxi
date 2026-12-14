@@ -4238,26 +4238,15 @@ fn scaled_sum_vs_product_order(
   {
     return None;
   }
-  let Expr::FunctionCall { args: terms, .. } = &sum else {
-    return None;
-  };
-  let mut sorted = product.clone();
-  crate::functions::list_helpers_ast::stable_sort_by(
-    &mut sorted,
-    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  // As `Sort` orders the sum against the product (`C[2]*Sin[x]` before
+  // `(… + Sin[x])/4`, `x^2*ArcTan[x]` before `(-x + ArcTan[x])/2`).
+  let ord = crate::functions::list_helpers_ast::sorting::canonical_cmp(
+    &sum,
+    &times(product),
   );
-  // From the back: the sum's terms against the product's factors, the
-  // first difference deciding (`C[2]*Sin[x]` before `(… + Sin[x])/4`).
-  let ord = terms
-    .iter()
-    .rev()
-    .zip(sorted.iter().rev())
-    .map(|(t, f)| {
-      let t = factors_of(t);
-      let t = if t.len() == 1 { t[0].clone() } else { times(t) };
-      crate::functions::list_helpers_ast::sorting::canonical_cmp(&t, f)
-    })
-    .find(|o| *o != std::cmp::Ordering::Equal)?;
+  if ord == std::cmp::Ordering::Equal {
+    return None;
+  }
   Some(if sum_is_a { ord } else { ord.reverse() })
 }
 

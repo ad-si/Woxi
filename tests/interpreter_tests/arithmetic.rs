@@ -19297,3 +19297,22 @@ mod constant_sum_order {
     assert_case("ToString[2 + 3 I, TeXForm]", "2+3 i");
   }
 }
+
+mod plus_order_scaled_sum_against_product {
+  use super::*;
+
+  // A numeric multiple of a sum against a product holding a call orders
+  // as `Sort` does. Regression: the sum's terms were compared with the
+  // product's factors from the back, putting `(-x + ArcTan[x])/2` first.
+  #[test]
+  fn as_sort_orders_them() {
+    assert_eq!(
+      interpret("(-x + ArcTan[x])/2 + x^2 ArcTan[x]").unwrap(),
+      "x^2*ArcTan[x] + (-x + ArcTan[x])/2"
+    );
+    assert_eq!(
+      interpret("C[2] Sin[x] + (a + Sin[x])/4").unwrap(),
+      "C[2]*Sin[x] + (a + Sin[x])/4"
+    );
+  }
+}
