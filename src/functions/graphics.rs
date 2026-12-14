@@ -43602,23 +43602,58 @@ fn text_display_layout_cell_width(
         };
         items.iter().map(run_markup).collect()
       }
+      // Typeset math set inline in the text (`TraditionalForm[HoldForm[n R
+      // T]]`, `Subscript[Style["V", Italic], "i"]`) draws as runs of
+      // glyphs, its scripts in spans of a relative size, so it is measured
+      // glyph by glyph like the text around it.
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "TraditionalForm" | "Subscript" | "Superscript"
+        ) && !args.is_empty() =>
+      {
+        let markup = expr_to_svg_markup(e);
+        (!markup.contains('\n') && only_inline_spans(&markup)).then_some(markup)
+      }
       _ => None,
     }
   }
-  // Only color spans may mark the text up: a span that resizes or
-  // re-weights its glyphs is not measured by the plain text widths.
-  fn only_color_spans(markup: &str) -> bool {
-    markup.match_indices('<').all(|(i, _)| {
-      let tag =
-        &markup[i..markup[i..].find('>').map_or(markup.len(), |e| i + e)];
-      (tag.starts_with("<tspan") || tag.starts_with("</tspan"))
-        && !tag.contains("font-size")
-        && !tag.contains("font-weight")
-        && !tag.contains("font-family")
+  /// The tags of label markup, each without its closing `>`.
+  fn tags(markup: &str) -> impl Iterator<Item = &str> {
+    markup.match_indices('<').map(move |(i, _)| {
+      &markup[i..markup[i..].find('>').map_or(markup.len(), |e| i + e)]
     })
   }
-  let run_width = |markup: &str| -> Option<f64> {
-    if !only_color_spans(markup) {
+  // Only spans that color, slant or resize the glyphs relative to the text
+  // may mark it up: a span that re-weights its glyphs, changes their face
+  // or sets an absolute size is not measured by the plain text widths.
+  fn only_inline_spans(markup: &str) -> bool {
+    tags(markup).all(|tag| {
+      (tag.starts_with("<tspan") || tag.starts_with("</tspan"))
+        && !tag.contains("font-weight")
+        && !tag.contains("font-family")
+        && tag.find("font-size=\"").is_none_or(|at| {
+          let value = &tag[at + "font-size=\"".len()..];
+          value[..value.find('"').unwrap_or(value.len())].ends_with('%')
+        })
+    })
+  }
+  // `scripts`: the markup is one `Row` line, whose scripts
+  // (`V<tspan font-size="70%">i</tspan>`) are measured at their reduced
+  // size.
+  let run_width = |markup: &str, scripts: bool| -> Option<f64> {
+    if !only_inline_spans(markup) {
+      return None;
+    }
+    if scripts
+      && !markup.contains('\n')
+      && tags(markup).any(|t| t.contains("font-size"))
+    {
+      return Some(crate::functions::plot_padding::sized_text_width(
+        markup, font_size, 1.0,
+      ));
+    }
+    if tags(markup).any(|t| t.contains("font-size")) {
       return None;
     }
     // The text of a span may carry on across a line break, so the lines
@@ -43661,12 +43696,14 @@ fn text_display_layout_cell_width(
     // as its widest line.
     Expr::String(text) if text.contains('\n') && !text.contains("\\!") => text
       .split('\n')
-      .map(|line| run_width(&expr_to_svg_markup(&Expr::String(line.into()))))
+      .map(|line| {
+        run_width(&expr_to_svg_markup(&Expr::String(line.into())), false)
+      })
       .collect::<Option<Vec<f64>>>()?
       .into_iter()
       .fold(0.0, f64::max),
     Expr::FunctionCall { name, .. } if name == "Row" => {
-      run_width(&run_markup(layout)?)?
+      run_width(&run_markup(layout)?, true)?
     }
     Expr::FunctionCall { name, args }
       if name == "Column" && args.len() == 1 =>
@@ -43676,7 +43713,7 @@ fn text_display_layout_cell_width(
       };
       items
         .iter()
-        .map(|item| run_width(&run_markup(item)?))
+        .map(|item| run_width(&run_markup(item)?, false))
         .collect::<Option<Vec<f64>>>()?
         .into_iter()
         .fold(0.0, f64::max)
