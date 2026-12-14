@@ -16249,7 +16249,18 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
-    check("DateDifference[{2020, 1, 1}]", "-2538 days", &[]);
+    // The one-argument form measures from today, so compare it with the
+    // explicit two-date form rather than a day count that changes daily.
+    check(
+      "DateDifference[{2020, 1, 1}] === DateDifference[Today, {2020, 1, 1}]",
+      "True",
+      &[],
+    );
+    check(
+      "DateDifference[{2020, 1, 1}] < Quantity[-2500, \"Days\"]",
+      "True",
+      &[],
+    );
   }
 
   #[test]
