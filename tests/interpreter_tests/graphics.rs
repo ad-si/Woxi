@@ -20343,6 +20343,32 @@ mod plot3d {
         literal.matches("<polyline").count()
       );
     }
+
+    /// Regression: the curves of a held body with several solutions
+    /// cycled through the `PlotStyle` list one entry each, but the body is
+    /// one function, so every curve takes the whole list, in one color.
+    #[test]
+    fn several_solutions_share_one_style() {
+      let styles = interpret(
+        "p = ParametricPlot[{a t, t^2} /. {{a -> 1}, {a -> 2}}, {t, 0, 1}, \
+         PlotStyle -> {Red, Thickness[0.02]}]; \
+         Union[Cases[p, _Directive, Infinity]]",
+      )
+      .unwrap();
+      assert_eq!(styles, "{Directive[RGBColor[1., 0., 0.], Thickness[0.02]]}");
+      let colors = interpret(
+        "p = ParametricPlot[{a t, t^2} /. {{a -> 1}, {a -> 2}}, {t, 0, 1}]; \
+         Length[Union[Cases[p, _Directive, Infinity]]]",
+      )
+      .unwrap();
+      assert_eq!(colors, "1");
+      let literal = interpret(
+        "p = ParametricPlot[{{t, t^2}, {2 t, t^2}}, {t, 0, 1}]; \
+         Length[Union[Cases[p, _Directive, Infinity]]]",
+      )
+      .unwrap();
+      assert_eq!(literal, "2");
+    }
   }
 
   mod parametric_plot_point_valued_slots {
@@ -99985,6 +100011,41 @@ mod parametric_plot3d_shapes_seams_and_lighting {
     )
     .unwrap();
     assert_eq!(styles, "1");
+  }
+
+  #[test]
+  fn held_replacement_body_is_one_function_for_plot_style() {
+    // Regression: a held `{x, y, z} /. sols` body with two solutions was
+    // split into two styled curves, so `PlotStyle -> {Red, Thickness[…]}`
+    // made the first one red and thin and the second one thick and blue.
+    let styles = interpret(
+      "p = ParametricPlot3D[{a u, u^2, u} /. {{a -> 1}, {a -> 2}}, \
+       {u, 0, 1}, PlotStyle -> {Red, Thickness[0.02]}]; \
+       Count[Cases[p, Directive[s___] :> Flatten[{s}], Infinity], \
+       {RGBColor[1, 0, 0], Thickness[0.02]}]",
+    )
+    .unwrap();
+    assert_eq!(styles, "2");
+    // Without a `PlotStyle`, both take the first palette color.
+    let colors = interpret(
+      "p = ParametricPlot3D[{a u, u^2, u} /. {{a -> 1}, {a -> 2}}, \
+       {u, 0, 1}]; Length[Union[Cases[p, _Directive, Infinity]]]",
+    )
+    .unwrap();
+    assert_eq!(colors, "1");
+  }
+
+  #[test]
+  fn literal_or_symbol_curve_lists_keep_a_style_per_curve() {
+    for body in ["{{u, u^2, u}, {2 u, u^2, u}}", "cs"] {
+      let styles = interpret(&format!(
+        "cs = {{{{u, u^2, u}}, {{2 u, u^2, u}}}}; \
+         p = ParametricPlot3D[{body}, {{u, 0, 1}}]; \
+         Length[Union[Cases[p, _Directive, Infinity]]]"
+      ))
+      .unwrap();
+      assert_eq!(styles, "2", "{body}");
+    }
   }
 
   #[test]

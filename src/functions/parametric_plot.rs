@@ -1433,8 +1433,16 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // set, not a per-curve cycle: `ParametricPlot[c, …, PlotStyle -> {Thick,
   // Red}]` draws one thick red curve. A group with a single slot counts as
   // a single curve; one with more slots keeps its per-slot cycle even when
-  // only one of them was drawn.
-  if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
+  // only one of them was drawn. A held non-list body (`{fx, fy} /. sols`
+  // with several solutions) is one function however many curves it gives,
+  // so they all share one combined style and color, as in `Plot`; a bare
+  // symbol holding a list counts as that list.
+  if nonlist_ok && !matches!(body, Expr::Identifier(_)) {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
+  } else if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
     plot_opts.plot_style =
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
