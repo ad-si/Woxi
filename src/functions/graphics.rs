@@ -32876,11 +32876,11 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
         i += 1;
       }
     } else if c.is_alphabetic() || c == '$' {
-      // An invisible operator (`d\[InvisibleSpace]M`) takes no room and
+      // An invisible space (`d\[InvisibleSpace]M`) takes no room and
       // keeps the letters around it one word.
       while i < cs.len()
         && (cs[i].is_alphanumeric()
-          || matches!(cs[i], '$' | '`' | '\u{200B}' | '\u{2061}'..='\u{2064}'))
+          || matches!(cs[i], '$' | '`' | '\u{200B}' | '\u{F360}'))
       {
         i += 1;
       }
