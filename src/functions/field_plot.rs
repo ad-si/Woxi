@@ -9870,7 +9870,12 @@ pub(crate) fn matrix_data_range(
         try_eval_to_f64(&ys[1]),
       )
     {
-      return ((x0, x1), (y0, y1));
+      // A zero-width (or non-finite) axis is not a valid range: the data
+      // keeps its index positions, as when no `DataRange` is given.
+      let valid = |a: f64, b: f64| a.is_finite() && b.is_finite() && a != b;
+      if valid(x0, x1) && valid(y0, y1) {
+        return ((x0, x1), (y0, y1));
+      }
     }
   }
   (default_x, default_y)
@@ -10799,6 +10804,11 @@ enum ArrayCell {
   // approximation is NaN for a non-real number.
   Value(f64, Expr),
   Color(GfxColor),
+  // A list of three or four reals (`{r, g, b}` or `{r, g, b, a}`): each
+  // color channel is shaded on the array's value scale, from white at the
+  // minimum to none at the maximum, like a scalar cell's gray level, so
+  // larger channel values are darker.
+  Channels(Vec<f64>),
 }
 
 /// Wolfram accepts a gradient's name without its trailing word in a
@@ -11524,6 +11534,14 @@ fn array_plot_ast_inset(
           // Try as color first
           if let Some(color) = parse_color(&v) {
             ArrayCell::Color(color)
+          } else if let Expr::List(channels) = &v
+            && (3..=4).contains(&channels.len())
+            && let Some(channels) = channels
+              .iter()
+              .map(|c| try_eval_to_f64(c).filter(|x| x.is_finite()))
+              .collect::<Option<Vec<f64>>>()
+          {
+            ArrayCell::Channels(channels)
           } else {
             // A non-real number has no place on the color scale: it is
             // marked NaN, which keeps it out of the value range and
@@ -11540,11 +11558,20 @@ fn array_plot_ast_inset(
         })
         .collect();
       for cell in &cells {
-        if let ArrayCell::Value(v, _) = cell
-          && v.is_finite()
-        {
-          v_min = v_min.min(*v);
-          v_max = v_max.max(*v);
+        match cell {
+          ArrayCell::Value(v, _) if v.is_finite() => {
+            v_min = v_min.min(*v);
+            v_max = v_max.max(*v);
+          }
+          // The color channels share the value scale (an alpha channel
+          // does not take part in it).
+          ArrayCell::Channels(channels) => {
+            for v in &channels[..3] {
+              v_min = v_min.min(*v);
+              v_max = v_max.max(*v);
+            }
+          }
+          _ => {}
         }
       }
       matrix.push(cells);
@@ -11723,6 +11750,18 @@ fn array_plot_ast_inset(
             (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
             (color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
           ),
+          ArrayCell::Channels(channels) => {
+            let range = v_max - v_min;
+            let shade = |v: f64| {
+              let t = if range.abs() < f64::EPSILON {
+                0.5
+              } else {
+                ((v - v_min) / range).clamp(0.0, 1.0)
+              };
+              ((1.0 - t) * 255.0).round() as u8
+            };
+            (shade(channels[0]), shade(channels[1]), shade(channels[2]))
+          }
           ArrayCell::Value(val, cell_expr) => {
             // Check ColorRules first — matched with the same `Replace`
             // semantics as `/.` (exact value or pattern), not `f64`

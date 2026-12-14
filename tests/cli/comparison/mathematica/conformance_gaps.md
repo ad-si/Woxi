@@ -1520,6 +1520,13 @@ the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.
 
+A further hint, also **not verified** with wolframscript: a Demonstration
+takes `NSolve[D[f[x], x] == 0, x][[1, 1, 2]]` for a rational `f = 6 (x - 1)
+(x - 2) … (x - 5)/x^6` as its maximum, and its stored snapshot shows the
+largest root (≈ 18.77, rounded to 19) where Woxi lists the smallest
+(≈ 1.13) first. The snapshot may predate the current kernel, so the order
+was left ascending.
+
 ### `NSolve` of a univariate radical equation with an irrational constant
 
 ```sh
@@ -7039,6 +7046,11 @@ draw the same surfaces, but the primitive tree differs from wolframscript's:
 - `ContourPlot3D` meshes its `PlotPoints` grid only, while wolframscript
   refines it adaptively (`MaxRecursion`): with `PlotPoints -> 15` an
   ellipsoid shows a 2–3× finer mesh in wolframscript.
+- `ContourPlot3D` halves the grid cells that may hide a sheet thinner than
+  themselves (a narrow neck such as `v^2/2 - 1/Sqrt[x^2 + y^2] == -0.53`
+  near its axis) but not their neighbors, so the surface traced in a halved
+  cell does not meet the one in the cell beside it: a thin slit shows where
+  they adjoin. wolframscript's surface is closed there.
 - `RevolutionPlot3D` samples a hair inside the parameter range
   (`1.0000001428…`), and an explicit `RevolutionAxis -> {0, 0, 1}` gives a
   different (rotated) mesh than the default axis.
@@ -7387,7 +7399,15 @@ custom `ViewPoint` is about 1.02× the sphere framing and 0.86× the box fit.
 A `Manipulate` frame sphere-frames such explicitly aimed or pinned scenes
 whatever their box and size (boxed scenes in a pinned `PlotRange` switched
 between view points, `ViewPoint -> Below` and a skew view, measure about
-0.7× the outline fit).
+0.7× the outline fit). That holds for a picture given only a width too
+when the scene is unboxed, pinned to a box at most 3.5 times longer than
+it is thick and aimed from a skew `ViewPoint`, however far away: a
+Demonstration's three polyhedra in a row, pinned to a 25 × 10 × 10
+`PlotRange` at `ImageSize -> 550` from `ViewPoint -> {3, 5, 1}` (5.9 box
+sides away), are drawn in a 550 × 550 picture where the sphere framing puts
+them (to within 2 px). Why the fixed-size snapshots of scenes seen from 5.1
+and 7.07 away (see `PINNED_DISTANT_VIEW_POINT`) fit their outlines instead
+is unverified with wolframscript.
 
 Without a `PlotRange` or `ViewPoint` the outline fit stays, inside a
 `Manipulate` too: a plain `Boxed -> False` `Graphics3D` of a tall
@@ -7551,9 +7571,12 @@ A Demonstration's snapshots of a `Graphics3D` with `BoxRatios -> {2, 1, 1}`,
 the default `ViewPoint`, `PlotRange -> {All, {-5, 5}, {-5, 5}}` and
 `ImageSize -> {500, 400}` put the y axis on the upper-left box edge
 (x low, z high) and the z axis on the left vertical edge (x low, y low).
-Woxi's `AxesEdge -> Automatic` takes the exposed edge nearest the viewer,
-which for this box is the lower-right y edge and the right vertical z edge;
-it matches Wolfram for a cube and for a `{1, 1, 0.4}` box. The same snapshots
+Woxi's `AxesEdge -> Automatic` takes the exposed edge longest on screen
+(ties going to the one nearest the viewer), which for this box is, by a
+hair, the lower-right y edge and the right vertical z edge; it matches
+Wolfram for a cube and for a `{1, 1, 0.4}` box, and for a cube seen
+nearly face-on from `ViewPoint -> {1, -3.4, 2}`, where Wolfram puts the y
+axis on the longer lower-right edge although the upper-left one is nearer. The same snapshots
 label the two short axes `-5, 0, 5`, where Woxi steps by 2.5 (`-5.0, -2.5,
 …`), so Wolfram seems to thin the ticks of a short box side. One box shape
 doesn't pin down either rule, so both stay as they are. (A Demonstration
@@ -9973,6 +9996,15 @@ a `GraphicsComplex` over de-duplicated 2D points (the shape a Demonstration
 indexing `p[[1, #]] & /@ p[[2, 1]]` expects) — inferred from that usage, not
 checked directly.
 
+### `PolyhedronData` `"Faces"`/`"Edges"` forms are unverified
+
+`PolyhedronData[p, "Faces", "Polygon"]` and `PolyhedronData[p, "Edges",
+"Line"]` return a flat list with one primitive per face/edge over the exact
+vertex coordinates (what Woxi's `Normal` makes of the `GraphicsComplex`
+form). This was implemented without access to `wolframscript`: Wolfram may
+instead return a single multi-face `Polygon[{{…}, …}]`/`Line[{{…}, …}]`,
+which draws the same, but `Length` or `Part` on the result would differ.
+
 ### `PolyhedronData` nets of Archimedean solids are laid out differently
 
 Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean
@@ -11642,7 +11674,10 @@ the GeoNames cities (CC BY 4.0) of at least 100 000 people. Their entity
 names are GeoNames' ASCII names in CamelCase, so regions can be spelled
 differently from WL (`"NorthHolland"` where WL writes `"NoordHolland"`),
 their populations are GeoNames' figures, and `CityData[{All, country}]`
-lists only those cities (WL lists every town it knows).
+and `CityData[{All, region, country}]` list only those cities (WL lists
+every town it knows). `CountryData[country, "Regions"]` is derived from the
+same table, so it lists only the divisions those cities lie in (complete for
+the U.S. states, whose towns are covered down to 500 people).
 
 ### ChemicalData curated data
 

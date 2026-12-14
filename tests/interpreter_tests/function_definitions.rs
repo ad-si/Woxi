@@ -1050,9 +1050,17 @@ mod compile {
       .unwrap(),
       "{}"
     );
+    // A finite result stays compiled and agrees with the uncompiled
+    // `1/Tan[x]` bit for bit. Its last digit is the platform libm's (see
+    // "Cross-platform libm differences" in conformance_gaps.md), so it is
+    // compared against Woxi's own evaluation rather than a literal.
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      "0.6420926159343308"
+      interpret("1/Tan[1.]").unwrap()
+    );
+    assert_eq!(
+      interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
+      "642093"
     );
   }
 
@@ -1444,6 +1452,22 @@ mod compile {
     );
   }
 
+  // Re-evaluating a compiled function read back from its source form (as a
+  // notebook front end does with a stored variable) is no wrong argument
+  // count: it stays the same callable value, without a
+  // `CompiledFunction::argrx` message.
+  #[test]
+  fn compiled_function_source_form_reevaluates_silently() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      r#"cf = Compile[{{v, _Integer, 1}}, Total[v]];
+         cf2 = ToExpression[ToString[cf, InputForm]];
+         lst = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}];
+         lst2 = ToExpression[ToString[lst, InputForm]];
+         {Head[cf2], cf2[{1, 2, 3}], lst2[{1., 2.}]}"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
   // Re-evaluating a compiled function (Woxi's own two-part form, its
   // Listable variant, or a version-less notebook dump) does not report
   // `CompiledFunction::argrx` for its argument count.

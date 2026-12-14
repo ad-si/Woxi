@@ -1365,6 +1365,37 @@ mod line_depth_offset {
     assert!(total > 0, "{s}");
     assert_eq!(covered, 0, "{s}");
   }
+
+  /// Regression: the offset lifted a line a little inside a translucent
+  /// solid over its front faces, so it showed at full strength instead of
+  /// dimmed through them. The offset only applies against opaque faces.
+  #[test]
+  fn line_just_inside_a_translucent_cylinder_is_dimmed() {
+    let s = svg(
+      "Graphics3D[{Red, Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[0.8], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
+
+  /// Regression: a translucent line lifted over an opaque solid just in
+  /// front of it was drawn across the solid. Only opaque lines are
+  /// offset.
+  #[test]
+  fn translucent_line_just_behind_an_opaque_solid_stays_hidden() {
+    let s = svg(
+      "Graphics3D[{Red, Opacity[0.7], \
+       Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[1], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
 }
 
 mod vertex_colors {
@@ -6696,6 +6727,47 @@ mod translucent_layers {
     );
     assert!(!has_translucent_polygon(&s));
     assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
+  }
+
+  /// Solids of different opacities whose facets interleave in depth keep
+  /// a layer per opacity. Regression: each change of opacity closed every
+  /// open layer, so two solids side by side were split into a layer per
+  /// facet and showed the tessellation as seams.
+  #[test]
+  fn solids_of_different_opacities_keep_their_layers() {
+    let pair = |second: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Opacity[0.7], Ellipsoid[{{0, 0, 0}}, {{1, 6, 1}}], \
+         Opacity[{second}], Ellipsoid[{{3, 0, 0}}, {{1, 6, 1}}]}}, \
+         Boxed -> False]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      layers(&s)
+    };
+    let (same, different) = (pair("0.7"), pair("0.3"));
+    assert!((1..=3).contains(&same), "{same}");
+    assert!(different <= 2 * same, "{different} vs {same}");
+  }
+
+  /// Mesh lines drawn on a translucent surface wait over its open layers
+  /// instead of closing them. Regression: every mesh line piece closed the
+  /// layers, so the facets were painted in hundreds of layers whose cuts
+  /// traced the tessellation across the surface.
+  #[test]
+  fn mesh_lines_on_a_translucent_surface_keep_its_layers() {
+    let surface = |mesh: &str| {
+      let s = svg(&format!(
+        "Show[ParametricPlot3D[{{2 Cos[t] Sin[p], 2 Sin[t] Sin[p], \
+         2 Cos[p]}}, {{t, Pi/3, 2 Pi/3}}, {{p, Pi/3, 2 Pi/3}}, \
+         Mesh -> {mesh}, PlotStyle -> Opacity[0.7]]]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      (layers(&s), s.matches("<line ").count())
+    };
+    let (plain, _) = surface("None");
+    let (meshed, mesh_lines) = surface("{3, 3}");
+    assert!(mesh_lines > 10, "{mesh_lines}");
+    assert!(meshed <= plain + 4, "{meshed} vs {plain}");
   }
 
   /// Translucent pieces that cover each other still stack: overlapping
