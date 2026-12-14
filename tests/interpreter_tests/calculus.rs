@@ -34597,3 +34597,52 @@ mod integrate_monomial_times_trig {
     );
   }
 }
+
+mod integrate_monomial_times_squared_tangent {
+  use super::*;
+
+  // Regression (diff fuzzer): `∫ x Tan[x]^2 dx` stayed unevaluated. It goes
+  // through Tan² = Sec² - 1, with the polynomial terms factored together.
+  #[test]
+  fn through_the_reciprocal_square() {
+    for (code, expected) in [
+      (
+        "Integrate[x Tan[x]^2, x]",
+        "-1/2*x^2 + Log[Cos[x]] + x*Tan[x]",
+      ),
+      (
+        "Integrate[x Cot[x]^2, x]",
+        "-1/2*x^2 - x*Cot[x] + Log[Sin[x]]",
+      ),
+      (
+        "Integrate[x Tanh[x]^2, x]",
+        "x^2/2 + Log[Cosh[x]] - x*Tanh[x]",
+      ),
+      (
+        "Integrate[x Coth[x]^2, x]",
+        "x^2/2 - x*Coth[x] + Log[Sinh[x]]",
+      ),
+      (
+        "Integrate[x^2 Tan[x]^2, x]",
+        "-1/3*(x^2*(3*I + x)) + 2*x*Log[1 + E^((2*I)*x)] - \
+         I*PolyLog[2, -E^((2*I)*x)] + x^2*Tan[x]",
+      ),
+      (
+        "Integrate[3 x Tan[x]^2, x]",
+        "3*(-1/2*x^2 + Log[Cos[x]] + x*Tan[x])",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A numeric multiple of a sum in the by-parts integral is distributed.
+  #[test]
+  fn by_parts_distributes_the_inner_multiple() {
+    assert_eq!(
+      interpret("Integrate[x^2 Sec[x]^2, x]").unwrap(),
+      "-I*x^2 + 2*x*Log[1 + E^((2*I)*x)] - I*PolyLog[2, -E^((2*I)*x)] + \
+       x^2*Tan[x]"
+    );
+  }
+}

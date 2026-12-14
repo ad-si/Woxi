@@ -9023,6 +9023,144 @@ fn try_integrate_monomial_times_trig(expr: &Expr, var: &str) -> Option<Expr> {
   })
 }
 
+/// ∫ P(x) Tan[u]^2 dx through Tan² = Sec² - 1 (and Cot² = Csc² - 1,
+/// Tanh² = 1 - Sech², Coth² = 1 + Csch²) for a polynomial `P` in the
+/// variable: `∫ x Tan[x]^2 dx = -1/2*x^2 + Log[Cos[x]] + x*Tan[x]`. The
+/// polynomial terms of the result are combined and factored, as Wolfram
+/// writes `∫ x^2 Tan[x]^2 dx` with `-1/3*(x^2*(3*I + x))`.
+fn try_integrate_poly_times_squared_tangent(
+  expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  let mut found: Option<(&'static str, &'static str, i128, Expr)> = None;
+  let mut rest = Vec::new();
+  for f in factors {
+    let squared = match &f {
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && args.len() == 2
+          && matches!(args[1], Expr::Integer(2)) =>
+      {
+        Some(&args[0])
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } if matches!(right.as_ref(), Expr::Integer(2)) => Some(left.as_ref()),
+      _ => None,
+    };
+    let rewrite = squared.and_then(|base| match base {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1 && contains_var(&args[0], var) =>
+      {
+        // (squared head, reciprocal-squared head, sign of the constant)
+        let (other, sign) = match name.as_str() {
+          "Tan" => ("Sec", -1),
+          "Cot" => ("Csc", -1),
+          "Tanh" => ("Sech", 1),
+          "Coth" => ("Csch", 1),
+          _ => return None,
+        };
+        let head: &'static str = match name.as_str() {
+          "Tan" => "Tan",
+          "Cot" => "Cot",
+          "Tanh" => "Tanh",
+          _ => "Coth",
+        };
+        Some((head, other, sign, args[0].clone()))
+      }
+      _ => None,
+    });
+    match rewrite {
+      Some(r) if found.is_none() => found = Some(r),
+      Some(_) => return None,
+      None => rest.push(f),
+    }
+  }
+  let (head, other, sign, arg) = found?;
+  // An argument `a x`: Wolfram writes a shifted one over a common
+  // denominator with a constant of integration in it.
+  try_match_linear_arg(&arg, var)?;
+  // A monomial `c x^n`; the constant `c` stays outside, as Wolfram
+  // writes `3*(-1/2*x^2 + Log[Cos[x]] + x*Tan[x])`.
+  let (constants, powers): (Vec<Expr>, Vec<Expr>) =
+    rest.into_iter().partition(|f| !contains_var(f, var));
+  let c = crate::evaluator::evaluate_expr_to_expr(&times(constants)).ok()?;
+  if !matches!(c, Expr::Integer(_))
+    && !matches!(&c, Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return None;
+  }
+  let p = crate::evaluator::evaluate_expr_to_expr(&times(powers)).ok()?;
+  let is_power_of_var = match &p {
+    Expr::Identifier(n) => n == var,
+    Expr::FunctionCall { name, args } if name == "Power" => {
+      matches!(&args[0], Expr::Identifier(n) if n == var)
+        && matches!(args[1], Expr::Integer(k) if k > 1)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => {
+      matches!(left.as_ref(), Expr::Identifier(n) if n == var)
+        && matches!(right.as_ref(), Expr::Integer(k) if *k > 1)
+    }
+    _ => false,
+  };
+  if !is_power_of_var {
+    return None;
+  }
+  if !matches!(c, Expr::Integer(1)) {
+    let monic = times2(p, pow2(call1(head, arg), Expr::Integer(2)));
+    let primitive = try_integrate_poly_times_squared_tangent(&monic, var)?;
+    return Some(if matches!(c, Expr::Integer(-1)) {
+      distribute_numeric_multiple(times2(c, primitive))
+    } else {
+      times2(c, primitive)
+    });
+  }
+  // Tan² = Sec² - 1, Cot² = Csc² - 1, Tanh² = 1 - Sech², Coth² = 1 + Csch².
+  let reciprocal = times2(p.clone(), pow2(call1(other, arg), Expr::Integer(2)));
+  let reciprocal = crate::evaluator::evaluate_expr_to_expr(&reciprocal).ok()?;
+  let reciprocal_sign = if head == "Tanh" { -1 } else { 1 };
+  let primitive_reciprocal = integrate(&reciprocal, var)?;
+  let primitive_p = integrate(&p, var)?;
+  let terms = [
+    distribute_numeric_multiple(times2(
+      Expr::Integer(reciprocal_sign),
+      primitive_reciprocal,
+    )),
+    distribute_numeric_multiple(times2(Expr::Integer(sign), primitive_p)),
+  ];
+  let sum =
+    crate::evaluator::evaluate_expr_to_expr(&plus(terms.to_vec())).ok()?;
+  // Gather the terms that are polynomial in the variable into one factored
+  // term.
+  let mut polynomial = Vec::new();
+  let mut others = Vec::new();
+  for t in crate::functions::collect_additive_terms(&sum) {
+    if crate::functions::polynomial_ast::is_polynomial(&t, var) {
+      polynomial.push(t);
+    } else {
+      others.push(t);
+    }
+  }
+  if polynomial.len() > 1 {
+    let combined = crate::evaluator::evaluate_function_call_ast(
+      "Factor",
+      &[plus(polynomial)],
+    )
+    .ok()?;
+    others.push(combined);
+    return crate::evaluator::evaluate_expr_to_expr(&plus(others)).ok();
+  }
+  Some(sum)
+}
+
 /// `c/p(x)` in the form Wolfram integrates: divided through by the integer
 /// content of `c` and the polynomial `p`, and, for a linear `p`, with a
 /// negative `c` moved into a non-monic denominator. `None` when neither
@@ -11201,6 +11339,18 @@ fn try_integration_by_parts(factors: &[&Expr], var: &str) -> Option<Expr> {
     return Some(result);
   }
 
+  // A numeric multiple of a sum in `∫ v du` is distributed, as
+  // wolframscript writes `∫ x^2 Sec[x]^2 dx = -I*x^2 + 2*x*Log[…] - … +
+  // x^2*Tan[x]`, not `-2*(I/2*x^2 - x*Log[…] + …) + x^2*Tan[x]`.
+  if let Expr::FunctionCall { name, .. } = &int_v_du
+    && name == "Times"
+  {
+    let distributed = distribute_numeric_multiple(neg1(int_v_du.clone()));
+    if matches!(&distributed, Expr::FunctionCall { name, .. } if name == "Plus")
+    {
+      return Some(simplify(plus2(uv, distributed)));
+    }
+  }
   Some(simplify(minus2(uv, int_v_du)))
 }
 
@@ -12447,6 +12597,9 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
     return integrate(&reduced, var);
   }
   if let Some(result) = try_integrate_monomial_times_trig(expr, var) {
+    return Some(result);
+  }
+  if let Some(result) = try_integrate_poly_times_squared_tangent(expr, var) {
     return Some(result);
   }
   // Polynomial products should integrate coefficient by coefficient before
