@@ -1858,6 +1858,36 @@ mod framing {
     );
   }
 
+  /// Regression: with an explicit `AspectRatio` the tick labels' reach was
+  /// measured at the unstretched scale, so a box stretched taller than its
+  /// natural shape pushed the labels at its top and bottom corners past
+  /// the picture's edges, where they were cut off.
+  #[test]
+  fn stretched_box_keeps_its_tick_labels_inside_the_picture() {
+    for ratio in ["1", "1.2", "3/2"] {
+      let s = svg(&format!(
+        "Graphics3D[Arrow[{{{{0, 0, 0}}, {{5, 5, 0}}}}], Axes -> True, \
+         PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{-5, 10}}}}, \
+         AspectRatio -> {ratio}]"
+      ));
+      let (_, height) = size(&s);
+      let ys: Vec<f64> = s
+        .split("<text ")
+        .skip(1)
+        .filter_map(|t| t.split("y=\"").nth(1)?.split('"').next())
+        .filter_map(|v| v.parse::<f64>().ok())
+        .collect();
+      assert!(ys.len() > 10, "{ratio}: {s}");
+      // A 10-point label centered on its `y` reaches about 5 px each way.
+      for y in ys {
+        assert!(
+          (5.0..=height - 5.0).contains(&y),
+          "{ratio}: label at y = {y} in a {height} px picture"
+        );
+      }
+    }
+  }
+
   /// The x range of the drawn `<line>` endpoints in an SVG.
   fn line_x_extent(svg: &str) -> (f64, f64) {
     let mut xs = Vec::new();

@@ -6641,26 +6641,28 @@ fn generate_svg(
   let look = AxesLook::from_options(options);
   // The frame is fitted to the axes exactly as they are drawn below — the
   // same ticks and label size — so wide or large tick labels stay inside.
-  let axes_extent = |scale: f64, cx: f64, cy: f64| -> Option<AxesExtent> {
-    show_axes.then(|| {
-      let to_svg =
-        |px: f64, py: f64| (cx + (px - p_cx) * scale, cy - (py - p_cy) * scale);
-      draw_axes_on_box_with_ticks(
-        &mut String::new(),
-        camera,
-        &to_svg,
-        &bbox_for_axes,
-        x_range,
-        y_range,
-        z_range,
-        axes_labels,
-        &ticks,
-        None,
-        axes_edge.as_ref(),
-        &look,
-      )
-    })
-  };
+  let axes_extent =
+    |(scale, scale_y): (f64, f64), cx: f64, cy: f64| -> Option<AxesExtent> {
+      show_axes.then(|| {
+        let to_svg = |px: f64, py: f64| {
+          (cx + (px - p_cx) * scale, cy - (py - p_cy) * scale_y)
+        };
+        draw_axes_on_box_with_ticks(
+          &mut String::new(),
+          camera,
+          &to_svg,
+          &bbox_for_axes,
+          x_range,
+          y_range,
+          z_range,
+          axes_labels,
+          &ticks,
+          None,
+          axes_edge.as_ref(),
+          &look,
+        )
+      })
+    };
   let [pad_left, pad_right, pad_bottom, pad_top] =
     image_padding.unwrap_or([0.0; 4]);
   let pad_w = (pad_left + pad_right).round() as u32;
@@ -8630,7 +8632,7 @@ fn fit_3d_frame(
   height: Option<u32>,
   p: (f64, f64, f64, f64),
   stretch: bool,
-  extent_at: &dyn Fn(f64, f64, f64) -> Option<AxesExtent>,
+  extent_at: &dyn Fn((f64, f64), f64, f64) -> Option<AxesExtent>,
 ) -> ((f64, f64), f64, f64, u32, u32) {
   let (px_min, px_max, py_min, py_max) = p;
   let p_width = (px_max - px_min).max(1e-15);
@@ -8656,7 +8658,10 @@ fn fit_3d_frame(
     let cx = pads[0] + (w as f64 - pad_w) / 2.0;
     let cy = pads[2] + (h as f64 - pad_h) / 2.0;
     result = ((sx, sy), cx, cy, w, h);
-    let Some(ext) = extent_at(sx.min(sy), cx, cy) else {
+    // The labels' reach is measured with the box drawn as it will be: a
+    // stretched box is taller (or wider) than at the uniform scale, and
+    // the tick labels at its top and bottom move out with it.
+    let Some(ext) = extent_at((sx, sy), cx, cy) else {
       break;
     };
     // How far the axes reach beyond the box on each side.
@@ -22289,16 +22294,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !spherical_region
     && !perspective;
   // The reach of the axes and their labels with the projected point
-  // `(p_cx, p_cy)` drawn at `(cx, cy)` at `scale`.
-  let axes_extent_about = |scale: f64,
+  // `(p_cx, p_cy)` drawn at `(cx, cy)` at the horizontal and vertical
+  // `scales`.
+  let axes_extent_about = |(scale, scale_y): (f64, f64),
                            cx: f64,
                            cy: f64,
                            p_cx: f64,
                            p_cy: f64|
    -> Option<AxesExtent> {
     show_axes.then(|| {
-      let to_svg =
-        |px: f64, py: f64| (cx + (px - p_cx) * scale, cy - (py - p_cy) * scale);
+      let to_svg = |px: f64, py: f64| {
+        (cx + (px - p_cx) * scale, cy - (py - p_cy) * scale_y)
+      };
       draw_axes_on_box_with_ticks(
         &mut String::new(),
         &camera,
@@ -22320,11 +22327,11 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // into the bands around it (clipped where they reach past the picture)
   // rather than shrinking the scene until they fit.
   let explicit_padding = image_padding.is_some();
-  let axes_extent = |scale: f64, cx: f64, cy: f64| {
+  let axes_extent = |scales: (f64, f64), cx: f64, cy: f64| {
     if explicit_padding {
       None
     } else {
-      axes_extent_about(scale, cx, cy, p_cx, p_cy)
+      axes_extent_about(scales, cx, cy, p_cx, p_cy)
     }
   };
   // With an `ImagePadding` the scene is fitted into the region inside the
@@ -22478,7 +22485,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if explicit_padding {
         break;
       }
-      let Some(ext) = axes_extent_about(scale, cx, cy, p_cx, p_cy) else {
+      let Some(ext) = axes_extent_about((scale, scale), cx, cy, p_cx, p_cy)
+      else {
         break;
       };
       let (w, h) = (svg_width as f64, svg_height as f64);
