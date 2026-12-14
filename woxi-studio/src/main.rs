@@ -11707,15 +11707,28 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       "the Dynamic caption cell must become one display tree: {:?}",
       state.display_trees
     );
-    let woxi::functions::graphics::DisplayNode::Text { runs } =
-      &state.display_trees[0]
-    else {
+    // The caption cell and the readout beside it share one line of the
+    // panel, the readout typeset as rich text.
+    use woxi::functions::graphics::DisplayNode;
+    let DisplayNode::Row(cells) = &state.display_trees[0] else {
       panic!(
-        "the Subscript caption must typeset as rich text, not a raw leaf: {:?}",
+        "the caption and its readout must share one line: {:?}",
         state.display_trees[0]
       );
     };
-    let flattened: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let mut flattened = String::new();
+    for cell in cells {
+      let DisplayNode::Text { runs } = cell else {
+        panic!(
+          "the Subscript caption must typeset as rich text, not a raw leaf: {cell:?}"
+        );
+      };
+      flattened.extend(runs.iter().map(|r| r.text.as_str()));
+    }
+    assert!(
+      flattened.starts_with("current: "),
+      "the caption cell must lead the line: {flattened:?}"
+    );
     assert!(
       !flattened.contains("Subscript["),
       "the caption must not show the raw `Subscript[…]` source: {flattened:?}"
@@ -25778,8 +25791,14 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
     .expect("the body must render")
     .graphics
     .expect("the body must produce a graphic");
-    // One point per k in 0..NumTrials.
-    assert_eq!(svg.matches("<circle").count(), 11, "{svg}");
+    // One point per k in 0..NumTrials: the dots of the tiny probabilities
+    // overhang the axis at the bottom of `PlotRange -> {0, 1}` and are
+    // drawn clipped to the plot region, as polygons, the rest whole.
+    let dots = svg.matches("<circle").count()
+      + svg
+        .matches("<polygon opacity=\"1\" fill=\"#0000FF\"")
+        .count();
+    assert_eq!(dots, 11, "{svg}");
     // The title and both axis labels are drawn; the y label keeps the
     // subscript its inline box spells out.
     assert!(
