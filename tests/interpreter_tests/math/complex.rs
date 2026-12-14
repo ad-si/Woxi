@@ -482,6 +482,37 @@ mod re_tests {
     assert_eq!(interpret("Re[E^(I*x)]").unwrap(), "Re[E^(I*x)]");
   }
 
+  // A fractional power of a negative rational is expanded in polar form
+  // with argument Pi: (-r)^(p/q) = r^(p/q) (Cos[p Pi/q] + I Sin[p Pi/q]).
+  #[test]
+  fn complex_expand_fractional_power_of_negative_rational() {
+    for (input, expected) in [
+      ("ComplexExpand[(-1)^(1/3)]", "1/2 + I/2*Sqrt[3]"),
+      ("ComplexExpand[-(-1)^(1/3)]", "-1/2 - I/2*Sqrt[3]"),
+      ("ComplexExpand[(-1)^(1/4)]", "(1 + I)/Sqrt[2]"),
+      ("ComplexExpand[(-1)^(1/6)]", "I/2 + Sqrt[3]/2"),
+      (
+        "ComplexExpand[(-1)^(2/5)]",
+        "-1/4 + Sqrt[5]/4 + I*Sqrt[5/8 + Sqrt[5]/8]",
+      ),
+      ("ComplexExpand[-(-1)^(1/7)]", "-Cos[Pi/7] - I*Sin[Pi/7]"),
+      (
+        "ComplexExpand[(-2)^(1/3)]",
+        "2^(-2/3) + (I*Sqrt[3])/2^(2/3)",
+      ),
+      ("ComplexExpand[(-1/8)^(1/3)]", "1/4 + I/4*Sqrt[3]"),
+      ("ComplexExpand[x + (-1)^(1/3)]", "1/2 + I/2*Sqrt[3] + x"),
+      // Positive bases are already real.
+      ("ComplexExpand[2^(1/3)]", "2^(1/3)"),
+      (
+        "ComplexExpand[x /. Solve[x^3 == 1, x]]",
+        "{1, -1/2 - I/2*Sqrt[3], -1/2 + I/2*Sqrt[3]}",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // A negative power of a complex quantity is taken over its conjugate, and
   // the imaginary terms of the result gather under one factor of I.
   #[test]
