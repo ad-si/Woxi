@@ -78429,6 +78429,28 @@ fn enumerate_range(bounds: &[&Expr]) -> Option<Vec<Expr>> {
 /// choice list holds it; any other item stays as written, so a value such
 /// as `Pi` or `355/113` keeps its exact form.
 fn computed_choice_rule(item: &Expr) -> Expr {
+  /// A held compound choice value (`x^2 - x - 2`, `5 x/Sqrt[x^2 + 1]`) is
+  /// evaluated, as `Manipulate` evaluates its choice list: the stored
+  /// `Typeset`specs$$` of a saved widget holds `-2 - x + x^2` and
+  /// `(5 x) (1 + x^2)^(-1/2)`, and the popup draws those forms. Without
+  /// this an initial value written the same way as a choice (and evaluated
+  /// once a `Grid` panel evaluates its `Control[…]`) matched none of the
+  /// held choices. Atoms and rules stay as written.
+  fn evaluated_choice_value(item: &Expr) -> Expr {
+    let compound = match item {
+      Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+      Expr::FunctionCall { name, .. } => matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Sqrt" | "Minus" | "Subtract" | "Divide"
+      ),
+      _ => false,
+    };
+    if !compound {
+      return item.clone();
+    }
+    crate::evaluator::evaluate_expr_to_expr(item)
+      .unwrap_or_else(|_| item.clone())
+  }
   // A built-in's call (`Graphics[…]`, `Style[…]`) is a value or a label
   // of its own, never a rule, and is left to the choice renderer.
   let computes = match item {
@@ -78439,7 +78461,7 @@ fn computed_choice_rule(item: &Expr) -> Expr {
     _ => false,
   };
   if !computes {
-    return item.clone();
+    return evaluated_choice_value(item);
   }
   match crate::evaluator::evaluate_expr_to_expr(item) {
     Ok(rule) if discrete_choice_rule(&rule).is_some() => rule,
@@ -87953,6 +87975,35 @@ mod manipulate_traditional_form_choice_svg_tests {
         assert_eq!(initial_overflow, &None);
       }
       other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  /// Arithmetic choice values are evaluated like `Manipulate`'s choice
+  /// list, so the popup shows their evaluated forms and an initial value
+  /// written as one of them (evaluated when a `Grid` panel evaluates its
+  /// `Control[…]`) selects it rather than becoming an overflow value.
+  #[test]
+  fn arithmetic_choices_are_evaluated_and_match_the_initial_value() {
+    for code in [
+      "Manipulate[g, {{g, y^3 - y + 1}, {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}}]",
+      "Manipulate[g, Grid[{{Control[{{g, 4 y/Sqrt[y^2 + 3]}, \
+        {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}, ControlType -> PopupMenu}]}}]]",
+    ] {
+      let control = discrete_control(code);
+      match &control {
+        ManipulateControl::Discrete {
+          values,
+          initial_index,
+          initial_overflow,
+          ..
+        } => {
+          assert_eq!(values, &["1 - y + y^3", "(4*y)/Sqrt[3 + y^2]"], "{code}");
+          let expected = if code.contains("Grid") { 1 } else { 0 };
+          assert_eq!(*initial_index, expected, "{code}");
+          assert_eq!(initial_overflow, &None, "{code}");
+        }
+        other => panic!("expected a discrete control, got {other:?}"),
+      }
     }
   }
 
