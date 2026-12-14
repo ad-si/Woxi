@@ -87,7 +87,8 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
 /// Pick the displayed x/y ranges and the SVG height for a parametric-style
 /// plot: explicit PlotRange components override the data extents, and the
 /// image aspect follows the displayed data (so circles render round) unless
-/// an explicit AspectRatio was given.
+/// an explicit AspectRatio was given (or `AspectRatio -> Full`, which
+/// stretches the plotting area over the whole image).
 fn apply_ranges_and_aspect(
   plot_opts: &mut PlotOptions,
   overrides: &PlotRangeOverrides,
@@ -101,7 +102,7 @@ fn apply_ranges_and_aspect(
     // Explicit AspectRatio sizes the plotting area; the total height is
     // derived in generate_svg_with_options once margins are known.
     plot_opts.aspect_ratio = Some(ar);
-  } else {
+  } else if !plot_opts.aspect_full {
     // `AspectRatio -> Automatic`, the default here: the plotting area takes
     // the proportions of the displayed ranges (circles stay round).
     plot_opts.aspect_automatic = true;
@@ -1393,7 +1394,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     samples = extend_to_domain_edges(&samples, &sample_at);
@@ -1432,8 +1433,16 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // set, not a per-curve cycle: `ParametricPlot[c, …, PlotStyle -> {Thick,
   // Red}]` draws one thick red curve. A group with a single slot counts as
   // a single curve; one with more slots keeps its per-slot cycle even when
-  // only one of them was drawn.
-  if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
+  // only one of them was drawn. A held non-list body (`{fx, fy} /. sols`
+  // with several solutions) is one function however many curves it gives,
+  // so they all share one combined style and color, as in `Plot`; a bare
+  // symbol holding a list counts as that list.
+  if nonlist_ok && !matches!(body, Expr::Identifier(_)) {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
+  } else if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
     plot_opts.plot_style =
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
@@ -3129,7 +3138,7 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     let mut samples = extend_to_domain_edges(&samples, &sample_at);

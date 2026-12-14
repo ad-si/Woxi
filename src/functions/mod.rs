@@ -152,6 +152,7 @@ pub mod smooth_shading;
 pub mod socket_ast;
 pub mod sound;
 pub mod spline_interpolation;
+pub mod splines_package;
 pub mod streamlines;
 pub mod string_ast;
 pub mod sum_convergence_ast;

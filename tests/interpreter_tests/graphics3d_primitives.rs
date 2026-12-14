@@ -1365,6 +1365,37 @@ mod line_depth_offset {
     assert!(total > 0, "{s}");
     assert_eq!(covered, 0, "{s}");
   }
+
+  /// Regression: the offset lifted a line a little inside a translucent
+  /// solid over its front faces, so it showed at full strength instead of
+  /// dimmed through them. The offset only applies against opaque faces.
+  #[test]
+  fn line_just_inside_a_translucent_cylinder_is_dimmed() {
+    let s = svg(
+      "Graphics3D[{Red, Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[0.8], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
+
+  /// Regression: a translucent line lifted over an opaque solid just in
+  /// front of it was drawn across the solid. Only opaque lines are
+  /// offset.
+  #[test]
+  fn translucent_line_just_behind_an_opaque_solid_stays_hidden() {
+    let s = svg(
+      "Graphics3D[{Red, Opacity[0.7], \
+       Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[1], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
 }
 
 mod vertex_colors {
@@ -5119,14 +5150,84 @@ mod internal_cut_seams {
     assert!(counts.iter().all(|&n| n == 3), "{s}");
   }
 
-  /// Without a drawn outline nothing would cover a band leaving a flat
-  /// face, so its halves keep their exact corners.
+  /// The polygons' corners, parsed from their `points` attributes.
+  fn polygon_points(svg: &str) -> Vec<Vec<(f64, f64)>> {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .filter_map(|s| s.split('"').next())
+      .map(|pts| {
+        pts
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect()
+      })
+      .collect()
+  }
+
+  /// Without a drawn outline, each opaque half of a flat face still
+  /// reaches across the diagonal, but only into the other half (the band
+  /// slides along its edges), so the face keeps its exact outline.
   #[test]
-  fn edgeless_flat_faces_keep_three_corners() {
+  fn edgeless_flat_halves_overlap_within_the_face() {
     let s = svg(&format!(
       "Graphics3D[{{EdgeForm[], {SQUARE}}}, Boxed -> False]"
     ));
-    assert_eq!(polygon_point_counts(&s), vec![3, 3], "{s}");
+    let halves = polygon_points(&s);
+    assert_eq!(halves.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5]);
+    // The diagonal's ends are the corners both halves share; each half's
+    // own corner is the point farthest from that diagonal.
+    let diagonal: Vec<(f64, f64)> = halves[0]
+      .iter()
+      .filter(|p| halves[1].contains(p))
+      .copied()
+      .collect();
+    assert_eq!(diagonal.len(), 2, "{s}");
+    let (d0, d1) = (diagonal[0], diagonal[1]);
+    let off = |p: &(f64, f64)| {
+      ((d1.0 - d0.0) * (p.1 - d0.1) - (d1.1 - d0.1) * (p.0 - d0.0)).abs()
+    };
+    let corner = |half: &Vec<(f64, f64)>| {
+      *half
+        .iter()
+        .max_by(|a, b| off(a).total_cmp(&off(b)))
+        .unwrap()
+    };
+    let quad = [d0, corner(&halves[0]), d1, corner(&halves[1])];
+    // Every point lies inside the quad, up to the 0.1 rounding.
+    let area = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+      (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let orientation = area(quad[0], quad[1], quad[2]).signum();
+    for p in halves.iter().flatten() {
+      for i in 0..4 {
+        let (a, b) = (quad[i], quad[(i + 1) % 4]);
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        assert!(
+          orientation * area(a, b, *p) / len > -0.15,
+          "{p:?} leaves the face: {s}"
+        );
+      }
+    }
+  }
+
+  /// The halves of a side of an edgeless `Cuboid` overlap each other, but
+  /// never the neighboring sides, which are lit in other colors: each
+  /// triangle gains exactly the two corners of the band across its one
+  /// diagonal.
+  #[test]
+  fn edgeless_cuboid_sides_overlap_only_their_own_halves() {
+    for scene in [
+      "{EdgeForm[], Cuboid[]}",
+      "{EdgeForm[], Red, Cuboid[{0, 0, 0}, {2, 1, 3}]}",
+    ] {
+      let s = svg(&format!("Graphics3D[{scene}, Boxed -> False]"));
+      assert_eq!(polygon_point_counts(&s), vec![5; 12], "{s}");
+      assert!(!s.contains("<line "), "{s}");
+    }
   }
 }
 
@@ -6628,6 +6729,47 @@ mod translucent_layers {
     assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
   }
 
+  /// Solids of different opacities whose facets interleave in depth keep
+  /// a layer per opacity. Regression: each change of opacity closed every
+  /// open layer, so two solids side by side were split into a layer per
+  /// facet and showed the tessellation as seams.
+  #[test]
+  fn solids_of_different_opacities_keep_their_layers() {
+    let pair = |second: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Opacity[0.7], Ellipsoid[{{0, 0, 0}}, {{1, 6, 1}}], \
+         Opacity[{second}], Ellipsoid[{{3, 0, 0}}, {{1, 6, 1}}]}}, \
+         Boxed -> False]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      layers(&s)
+    };
+    let (same, different) = (pair("0.7"), pair("0.3"));
+    assert!((1..=3).contains(&same), "{same}");
+    assert!(different <= 2 * same, "{different} vs {same}");
+  }
+
+  /// Mesh lines drawn on a translucent surface wait over its open layers
+  /// instead of closing them. Regression: every mesh line piece closed the
+  /// layers, so the facets were painted in hundreds of layers whose cuts
+  /// traced the tessellation across the surface.
+  #[test]
+  fn mesh_lines_on_a_translucent_surface_keep_its_layers() {
+    let surface = |mesh: &str| {
+      let s = svg(&format!(
+        "Show[ParametricPlot3D[{{2 Cos[t] Sin[p], 2 Sin[t] Sin[p], \
+         2 Cos[p]}}, {{t, Pi/3, 2 Pi/3}}, {{p, Pi/3, 2 Pi/3}}, \
+         Mesh -> {mesh}, PlotStyle -> Opacity[0.7]]]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      (layers(&s), s.matches("<line ").count())
+    };
+    let (plain, _) = surface("None");
+    let (meshed, mesh_lines) = surface("{3, 3}");
+    assert!(mesh_lines > 10, "{mesh_lines}");
+    assert!(meshed <= plain + 4, "{meshed} vs {plain}");
+  }
+
   /// Translucent pieces that cover each other still stack: overlapping
   /// solids are split over more layers, each painted over the ones behind.
   #[test]
@@ -6950,6 +7092,30 @@ mod text3d_face_and_frame {
     // The panel sits exactly where the picture does.
     assert_eq!(attr(panel, "x"), attr(picture, "x"));
     assert_eq!(attr(panel, "y"), attr(picture, "y"));
+  }
+
+  /// The text of a `Row` label holding a matrix is set in the proportional
+  /// text face, as the 2D `Text` sets it, not the monospace face of
+  /// typeset output; a `FontFamily` directive still picks its face.
+  #[test]
+  fn row_with_matrix_label_uses_the_text_face() {
+    let tag_of = |svg: &str, text: &str| -> String {
+      let at = svg.find(&format!(">{text}</text>")).expect("label text");
+      svg[svg[..at].rfind("<text").unwrap()..at].to_string()
+    };
+    for (head, pos) in [("Graphics3D", "{0, 0, 1}"), ("Graphics", "{0, 0}")] {
+      let svg = export(&format!(
+        r#"{head}[{{Text[Style[Row[{{"ab=", MatrixForm[{{1, 0}}]}}], 14, Bold], {pos}]}}]"#
+      ));
+      let tag = tag_of(&svg, "ab=");
+      assert!(tag.contains("sans-serif"), "{head}: {tag}");
+      assert!(!tag.contains("monospace"), "{head}: {tag}");
+    }
+    let svg = export(
+      r#"Graphics3D[{FontFamily -> "Courier", Text[Row[{"ab=", MatrixForm[{1, 0}]}], {0, 0, 1}]}]"#,
+    );
+    let tag = tag_of(&svg, "ab=");
+    assert!(tag.contains("Courier"), "{tag}");
   }
 
   /// A `Grid` without a frame is still set as lines of text.
