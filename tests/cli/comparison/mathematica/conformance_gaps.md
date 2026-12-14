@@ -24,6 +24,14 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### `ListPlot3D` of a height array with a three-range `DataRange`
+
+`ListPlot3D[matrix, DataRange -> {{x0, x1}, {y0, y1}, {z0, z1}}]` reports
+`ListPlot3D::invdrange` in both engines. After the message, Mathematica draws
+a flat surface at height 0 over the unit square, inside a unit box, whatever
+the data is. Woxi draws the data as usual, over its default index ranges.
+The rule behind Mathematica's degenerate surface is unknown.
+
 ### StandardForm boxes of `Piecewise` are its plain call
 
 `ToBoxes[Piecewise[{{a, b}, {c, d}}, 0]]` is
