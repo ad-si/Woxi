@@ -75093,6 +75093,18 @@ mod plot_body_resolution {
 mod color_data_indexed {
   use super::*;
 
+  /// A Manipulate Locator marker without a range.
+  fn marker(
+    var: &str,
+    appearance: Option<&str>,
+  ) -> woxi::functions::graphics::ManipulateLocatorMarker {
+    woxi::functions::graphics::ManipulateLocatorMarker {
+      var: var.to_string(),
+      appearance: appearance.map(str::to_string),
+      bounds: None,
+    }
+  }
+
   #[test]
   fn scheme_one_is_generated() {
     clear_state();
@@ -75254,14 +75266,18 @@ mod color_data_indexed {
         "Manipulate[Graphics[Point[p], PlotRange -> 1], \
          {{p, {0, 0}}, {-1, -1}, {1, 1}, Locator, Appearance -> \"\\[CirclePlus]\"}]"
       ),
-      vec![("p".to_string(), Some("\"\u{2295}\"".to_string()))]
+      vec![woxi::functions::graphics::ManipulateLocatorMarker {
+        var: "p".to_string(),
+        appearance: Some("\"\u{2295}\"".to_string()),
+        bounds: Some(("{-1, -1}".to_string(), "{1, 1}".to_string())),
+      }]
     );
     assert_eq!(
       parse(
         "Manipulate[Graphics[Point[p], PlotRange -> 1], \
          {{p, {0, 0}}, Locator, Appearance -> \"Labeled\"}]"
       ),
-      vec![("p".to_string(), None)]
+      vec![marker("p", None)]
     );
   }
 
@@ -75281,7 +75297,7 @@ mod color_data_indexed {
          PaneSelector[{1 -> Grid[{{Control[{{q, True}, {True, False}}],
          Control[{{p, {0, 0}}, Locator}]}}], 2 -> "none"}, Dynamic[m]]}}]]"#
       ),
-      vec![("p".to_string(), None)]
+      vec![marker("p", None)]
     );
     assert_eq!(
       parse(
@@ -75291,11 +75307,8 @@ mod color_data_indexed {
          "b" :> OpenerView[{"more", Pane[Control[{{r, {1, 1}}, Locator}]]}]}]]"#
       ),
       vec![
-        (
-          "p".to_string(),
-          Some("Graphics[Disk[], ImageSize -> 8]".to_string())
-        ),
-        ("r".to_string(), None)
+        marker("p", Some("Graphics[Disk[], ImageSize -> 8]")),
+        marker("r", None)
       ]
     );
   }
@@ -75336,7 +75349,7 @@ mod color_data_indexed {
   #[test]
   fn manipulate_locator_markers_join_the_outermost_graphic() {
     clear_state();
-    let markers = vec![("pt".to_string(), None)];
+    let markers = vec![marker("pt", None)];
     let wrap = |body: &str| {
       woxi::functions::graphics::locator_marker_body(body, &markers)
     };
@@ -75347,12 +75360,72 @@ mod color_data_indexed {
     );
     assert_eq!(
       interpret(&format!("Options[{nested}, Epilog]")).unwrap(),
-      "{Epilog -> {Locator[{1, 0}]}}"
+      "{Epilog -> {Locator[Dynamic[pt, (pt = #1) & ]]}}"
     );
     assert_eq!(
       interpret(&format!("FreeQ[{nested}[[1, 1, 1]], Locator]")).unwrap(),
       "True"
     );
+  }
+
+  // A `Locator[Dynamic[p, setter]]` handle whose point sits on the edge of
+  // the plot range is drawn whole outside the clipped area; its handle
+  // group must still hold the marker, or a live widget has nothing to drag.
+  #[test]
+  fn locator_handle_on_the_plot_range_edge_keeps_its_marker() {
+    clear_state();
+    interpret("p = {2, 0}").unwrap();
+    let svg = export_svg(
+      "Graphics[Line[{{0, 0}, {20, 14}}], PlotRange -> {{0, 20}, {0, 14}}, \
+       ImageSize -> 300, Epilog -> {Locator[Dynamic[p, (p = #1) &]]}]",
+    );
+    let groups: Vec<&str> = svg
+      .match_indices("<g id=\"woxi-loc-")
+      .map(|(start, _)| {
+        let group = &svg[start..];
+        &group[..group.find("</g>").unwrap()]
+      })
+      .collect();
+    assert!(!groups.is_empty(), "a handle group: {svg}");
+    assert!(
+      groups.iter().any(|g| g.contains("<circle")),
+      "the marker is inside its handle group: {svg}"
+    );
+  }
+
+  // A ranged Manipulate Locator (`{{p, init}, pmin, pmax, Locator}`) is
+  // drawn as a draggable `Locator[Dynamic[p, setter]]` whose setter keeps
+  // the point inside the corners' box — a range with equal y corners only
+  // slides along x — for one point and for each of a list of points.
+  #[test]
+  fn manipulate_locator_marker_drag_stays_inside_its_range() {
+    clear_state();
+    let expr = woxi::syntax::string_to_expr(
+      "Manipulate[Graphics[Point[{a, b}], PlotRange -> 20], \
+       {{a, {2, 0}}, {0, 0}, {20, 0}, Locator}, \
+       {{b, {{1, 1}, {2, 2}}}, {5, 5}, {0, 0}, Locator}]",
+    )
+    .unwrap();
+    let markers = woxi::functions::graphics::manipulate_locator_markers(&expr);
+    assert_eq!(
+      markers[0].bounds,
+      Some(("{0, 0}".to_string(), "{20, 0}".to_string()))
+    );
+    interpret("a = {2, 0}; b = {{1, 1}, {2, 2}}").unwrap();
+    let wrapped = woxi::functions::graphics::locator_marker_body(
+      "Graphics[Point[{a, b}], PlotRange -> 20]",
+      &markers,
+    );
+    interpret(&format!(
+      "locs = Cases[Options[{wrapped}, Epilog], _Locator, Infinity]"
+    ))
+    .unwrap();
+    assert_eq!(interpret("Length[locs]").unwrap(), "3");
+    // Drag each handle the way the widget does: `setter[point, target]`.
+    interpret("locs[[1, 1, 2]][{8.5, 5.}, a]").unwrap();
+    interpret("locs[[3, 1, 2]][{-3., 7.}, b[[2]]]").unwrap();
+    assert_eq!(interpret("a").unwrap(), "{8.5, 0.}");
+    assert_eq!(interpret("b").unwrap(), "{{1, 1}, {0., 5.}}");
   }
 
   // `ContourPlot[lhs == rhs, …]` draws the implicit curve `lhs - rhs = 0`,
