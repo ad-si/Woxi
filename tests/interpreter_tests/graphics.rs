@@ -47053,6 +47053,41 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    // A tooltip label shows numbers with the digits the front end displays:
+    // a machine real to six significant figures and an arbitrary-precision
+    // real to its precision, never the `` 3.14…`10. `` InputForm marker or
+    // the round-off tail of `0.1 + 0.2`.
+    #[test]
+    fn tooltip_labels_show_display_digits_of_numbers() {
+      use woxi::functions::graphics::tooltip_text_from_hit_id;
+      let labels = |svg: &str| -> Vec<String> {
+        svg
+          .split("id=\"")
+          .skip(1)
+          .filter_map(|rest| {
+            tooltip_text_from_hit_id(rest.split('"').next().unwrap())
+          })
+          .collect()
+      };
+      let svg = export_svg(
+        "a = N[Pi, 10]; b = 0.1 + 0.2; \
+         Plot[Evaluate[{Tooltip[x, Row[{\"Mean: \", Style[a, Red]}]], \
+         Tooltip[1 - x, {b, 1.23456789}]}], {x, 0, 1}]",
+      );
+      let found = labels(&svg);
+      assert!(
+        found.contains(&"Mean: 3.141592654".to_string()),
+        "{found:?}"
+      );
+      assert!(found.contains(&"{0.3, 1.23457}".to_string()), "{found:?}");
+      assert!(found.iter().all(|l| !l.contains('`')), "{found:?}");
+
+      let svg = export_svg(
+        "Graphics[{Tooltip[Disk[], N[E, 5]], Tooltip[Point[{2, 2}], 2/3.]}]",
+      );
+      assert_eq!(labels(&svg), ["2.7183", "0.666667"], "{svg}");
+    }
+
     // `Button[shape, action]` used as a primitive draws `shape` and records
     // its action on a group around it, like `EventHandler`. Drawing the
     // picture must not run the held action.
