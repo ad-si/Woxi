@@ -14335,12 +14335,21 @@ fn resolve_complex_indices(
         args: new_args.into(),
       }
     }
-    // `Text[expr, i, …]` anchors its label at point `i`.
-    Expr::FunctionCall { name, args } if name == "Text" && args.len() >= 2 => {
-      let mut new_args = args.to_vec();
-      if matches!(args[1], Expr::Integer(_)) {
-        new_args[1] = substitute(&args[1], points);
-      }
+    // Shapes whose positional arguments are single points:
+    // `Cuboid[i, j]` spans points `i` and `j`, `Text[expr, i, …]` anchors
+    // its label at point `i`.
+    Expr::FunctionCall { name, args }
+      if let Some(slots) =
+        crate::functions::graphics::complex_point_slots(name) =>
+    {
+      let new_args: Vec<Expr> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| match a {
+          Expr::Integer(_) if slots.contains(&i) => substitute(a, points),
+          _ => resolve_complex_indices(a, points, colors, tex, normals),
+        })
+        .collect();
       Expr::FunctionCall {
         name: name.clone(),
         args: new_args.into(),

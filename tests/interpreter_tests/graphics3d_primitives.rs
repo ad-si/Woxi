@@ -3699,6 +3699,39 @@ mod fields_and_graphs {
     assert!(s.contains(">Qz<"), "{s}");
   }
 
+  // `Cuboid[i]` and `Cuboid[i, j]` inside a `GraphicsComplex` take their
+  // corners from the indexed points, so each index gives its own box,
+  // drawn exactly like the explicit-coordinate cuboids.
+  #[test]
+  fn graphics_complex_cuboid_by_index() {
+    let pts = "{{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {0, 1, 0}, {3, 1, 1}}";
+    let indexed = svg(&format!(
+      "Graphics3D[GraphicsComplex[{pts}, {{Green, Cuboid /@ {{1, 2, 4}}}}]]"
+    ));
+    let explicit = svg(
+      "Graphics3D[{Green, Cuboid[{0, 0, 0}], Cuboid[{1, 0, 0}], \
+       Cuboid[{0, 1, 0}]}]",
+    );
+    assert_eq!(indexed, explicit);
+    let span =
+      svg(&format!("Graphics3D[GraphicsComplex[{pts}, Cuboid[2, 5]]]"));
+    assert_eq!(span, svg("Graphics3D[Cuboid[{1, 0, 0}, {3, 1, 1}]]"));
+  }
+
+  // The primitives of a `GraphicsComplex` may be wrapped in `Dynamic`, as a
+  // `Manipulate` redraw does.
+  #[test]
+  fn graphics_complex_cuboid_by_index_in_dynamic() {
+    let pts = "{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}";
+    let s = svg(&format!(
+      "Graphics3D[GraphicsComplex[{pts}, Dynamic[{{Red, Cuboid /@ {{1, 3}}}}]]]"
+    ));
+    assert_eq!(
+      s,
+      svg("Graphics3D[{Red, Cuboid[{0, 0, 0}], Cuboid[{0, 1, 0}]}]")
+    );
+  }
+
   #[test]
   fn list_plot3d_mesh_style() {
     let s = svg(

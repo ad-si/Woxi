@@ -5127,6 +5127,20 @@ pub(crate) const POINT_TAKING_PRIMITIVES: &[&str] = &[
   "Prism",
 ];
 
+/// For a primitive whose positional arguments are single points (rather
+/// than point lists), the argument slots that a `GraphicsComplex` index may
+/// stand in: `Cuboid[i, j]` and `Rectangle[i, j]` take two corners,
+/// `Disk[i, r]` a center and `Text[expr, i]` an anchor.
+pub(crate) fn complex_point_slots(name: &str) -> Option<&'static [usize]> {
+  match name {
+    "Rectangle" | "Cuboid" => Some(&[0, 1]),
+    // A contour label `Text[c, k]` sits at vertex `k`.
+    "Inset" | "Text" => Some(&[1]),
+    "Disk" | "Circle" | "Ball" => Some(&[0]),
+    _ => None,
+  }
+}
+
 /// `Normal[GraphicsComplex[pts, data, opts]]`: substitute each integer index
 /// in `data` with its (exact, symbolic) coordinate list from `pts`, the way
 /// wolframscript does — a primitive holding several index lists
@@ -5263,17 +5277,8 @@ fn substitute_complex_indices(
     }
     // Shapes whose positional arguments are single points.
     Expr::FunctionCall { name, args }
-      if matches!(
-        name.as_str(),
-        "Disk" | "Circle" | "Rectangle" | "Cuboid" | "Inset" | "Ball" | "Text"
-      ) =>
+      if let Some(point_slots) = complex_point_slots(name) =>
     {
-      let point_slots: &[usize] = match name.as_str() {
-        "Rectangle" | "Cuboid" => &[0, 1],
-        // A contour label `Text[c, k]` sits at vertex `k`.
-        "Inset" | "Text" => &[1],
-        _ => &[0],
-      };
       let new_args: Vec<Expr> = args
         .iter()
         .enumerate()
