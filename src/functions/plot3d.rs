@@ -1445,13 +1445,15 @@ fn scene_extent(verts: &[[Point3D; 3]]) -> f64 {
 /// How far a face of longest edge `size` must lie in front of a point of a
 /// line to count as clearly in front of it. A line on a curved surface lies
 /// a little off the planes of the facets it runs across, by a small
-/// fraction of their size. A large flat face is no such facet, so the
+/// fraction of their size: a few percent where the surface bends sharply
+/// within one facet (an orbit traced on a contour surface near its narrow
+/// neck must not be broken up by the facets it lies on). A large flat face is no such facet, so the
 /// tolerance is capped by a small fraction of the whole scene: a separate
 /// solid just behind a big polygon (a roller under a table top) must still
 /// count as behind it, or the outlines of its hidden caps are drawn over
 /// the polygon.
 fn in_front_tolerance(size: f64, scene_extent: f64) -> f64 {
-  let tol = 1e-2 * size.max(1e-300);
+  let tol = 3e-2 * size.max(1e-300);
   if scene_extent > 0.0 {
     tol.min(1e-3 * scene_extent)
   } else {
@@ -37022,6 +37024,37 @@ mod painter_order_tests {
     assert_eq!(slots[0], (3, usize::MAX));
   }
 
+  /// A line traced on a sharply bent surface (an orbit on a contour
+  /// surface near its narrow neck) lies a little behind the plane of the
+  /// facet it crosses, by a few percent of the facet's size. It is still
+  /// drawn after that facet rather than broken up by it.
+  #[test]
+  fn line_slightly_behind_a_bent_facet_is_drawn_over_it() {
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = vec![
+      // The facet the line runs across, about one unit wide.
+      [p(0.0, -0.5, 0.0), p(1.0, -0.5, 0.0), p(0.5, 0.5, 0.0)],
+      // A far-off face that makes the scene large.
+      [p(40.0, 0.0, 0.0), p(50.0, 0.0, 0.0), p(45.0, 20.0, 0.0)],
+    ];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    // 2% of the facet's size behind it.
+    let seg = [p(0.3, -0.1, -0.025), p(0.7, -0.1, -0.025)];
+    let slots = line_draw_slots(&verts, &tris, &[seg], &[], &camera, None);
+    assert_eq!(slots, vec![1]);
+    // Clearly behind the facet, the line stays hidden.
+    let seg = [p(0.3, -0.1, -0.2), p(0.7, -0.1, -0.2)];
+    let slots = line_draw_slots(&verts, &tris, &[seg], &[], &camera, None);
+    assert_eq!(slots, vec![0]);
+  }
+
   /// A hidden outline edge ending in a corner of a face in front of it
   /// (solids packed together, the edge running on behind a face of the
   /// next solid from the corner they share) stays under that face, though
@@ -37263,12 +37296,12 @@ mod painter_order_tests {
     let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
     let verts = [[p(0.0, 0.0, 0.0), p(3.0, 0.0, 0.0), p(3.0, 4.0, 0.0)]];
     assert!((scene_extent(&verts) - 5.0).abs() < 1e-12);
-    // A small facet keeps 1% of its size.
-    assert!((in_front_tolerance(0.1, 5.0) - 1e-3).abs() < 1e-15);
+    // A small facet keeps 3% of its size.
+    assert!((in_front_tolerance(0.1, 5.0) - 3e-3).abs() < 1e-15);
     // A face as large as the scene is capped at 0.1% of it.
     assert!((in_front_tolerance(5.0, 5.0) - 5e-3).abs() < 1e-15);
     // Without a scene extent the size alone decides.
-    assert!((in_front_tolerance(5.0, 0.0) - 5e-2).abs() < 1e-15);
+    assert!((in_front_tolerance(5.0, 0.0) - 1.5e-1).abs() < 1e-15);
   }
 
   /// A face seen at a grazing angle is drawn in triangles thinner on
