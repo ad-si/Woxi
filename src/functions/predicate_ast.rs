@@ -2635,6 +2635,11 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(Expr::Integer(*d));
   }
+  if let Some(children) =
+    crate::functions::expr_form::infinity_children(stripped)
+  {
+    return Ok(Expr::Integer(children.len() as i128));
+  }
   // Rational[n, d] and Complex[re, im] are atoms: Length is 0 however the
   // number is spelled (`2 + 3 I` as well as `Complex[2, 3]`).
   if is_complex_number(stripped) {
@@ -2999,21 +3004,16 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let head = &args[0];
   let func_args = &args[1..];
 
-  // Build the function name from the head expression
-  let head_name = match head {
-    Expr::Identifier(name) => name.clone(),
-    Expr::FunctionCall {
-      name,
-      args: inner_args,
-    } if inner_args.is_empty() => name.clone(),
-    // If head is already a function call like f[a], we need to use it as string for nested application
-    _ => expr_to_string(head),
-  };
-
-  // Construct[f, a, b, c] => f[a, b, c]
-  Ok(Expr::FunctionCall {
-    name: head_name,
-    args: func_args.to_vec().into(),
+  // Construct[f, a, b, c] => f[a, b, c]; any other head h gives h[a, b, c].
+  Ok(match head {
+    Expr::Identifier(name) => Expr::FunctionCall {
+      name: name.clone(),
+      args: func_args.to_vec().into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(head.clone()),
+      args: func_args.to_vec(),
+    },
   })
 }
 
@@ -3177,6 +3177,17 @@ fn same_head_elements<'a>(
         crate::emit_message(&format!(
           "{fname}::heads: Heads {h1} and {h2} at positions 1 and 2 are expected to be the same."
         ));
+        // An atom other than a symbol is no set at all.
+        if let Some(atom) = args.iter().find(|a| {
+          !matches!(a, Expr::Identifier(_))
+            && crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        }) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{fname}::lsa: List or association expected instead of "),
+            atom,
+            ".",
+          ));
+        }
         return Err(unevaluated(fname, args));
       }
       Ok(None)
@@ -3294,8 +3305,14 @@ fn intersecting_or_disjoint(
   };
   // Associations are compared by their VALUES as sets (like SubsetQ), and
   // either argument may be a list or an association.
-  let pair_args =
-    [assoc_to_value_list(&args[0]), assoc_to_value_list(&args[1])];
+  // Against anything else an association keeps its head, for the `heads`
+  // message.
+  let collection = |e: &Expr| matches!(e, Expr::List(_) | Expr::Association(_));
+  let pair_args = if collection(&args[0]) && collection(&args[1]) {
+    [assoc_to_value_list(&args[0]), assoc_to_value_list(&args[1])]
+  } else {
+    [args[0].clone(), args[1].clone()]
+  };
   let (a, b) = match same_head_elements(fname, &pair_args) {
     Ok(Some(pair)) => pair,
     Ok(None) => {

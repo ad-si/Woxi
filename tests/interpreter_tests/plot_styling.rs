@@ -173,6 +173,35 @@ mod legends {
     assert!(y < height * 0.2, "near the top: {y} of {height}");
   }
 
+  /// `Placed[legend, {x, y}]` takes `{x, y}` as fractions of the plot
+  /// region inside the `ImagePadding`, not of the whole image.
+  /// Regression: with a wide left padding the legend was centered at a
+  /// fraction of the full image width and overlapped the tick labels.
+  #[test]
+  fn placed_scaled_position_is_relative_to_the_plot_region() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, ImageSize -> 400, ImagePadding -> {{200, 10}, {10, 10}}, PlotLegends -> Placed["lbl", {0.5, 0.5}]]"#,
+    );
+    let scale = root_attr(&svg, "width") / 400.0 * 10.0;
+    let end = svg.find(">lbl</text>").unwrap();
+    let tag = &svg[svg[..end].rfind("<text ").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[start..start + tag[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+        / scale
+    };
+    // The region spans x = 200 … 390, so the legend is centered at 295
+    // (its text sits right of the swatch); the old image-relative
+    // placement centered it at 200.
+    let x = attr("x");
+    assert!((280.0..310.0).contains(&x), "label x = {x}");
+    // The region spans y = 10 … 127, centered at 68.5.
+    let y = attr("y");
+    assert!((60.0..80.0).contains(&y), "label y = {y}");
+  }
+
   /// A named `Placed` position aligns the legend inside the plot's frame,
   /// not the whole image: the frame labels stay clear of it.
   /// Regression: the legend sat in the image's top margin, over the label.
@@ -399,6 +428,68 @@ fn epilog_rectangle_far_past_the_plot_range_is_cut_down() {
   let outside = epilog_shapes("Rectangle[{2, 2}, {3, 3}]");
   let drawn = outside.split_once("<g clip-path").unwrap().1;
   assert!(!drawn.contains("<rect "), "{outside}");
+}
+
+/// `Scaled[{dx, dy}, pos]` in a plot `Epilog` is `pos` moved by those
+/// fractions of the plot range, and `Line` takes `Scaled` vertices. Lines
+/// with such vertices used to draw nothing, and a `Rectangle` corner given
+/// that way fell back to one unit from the other corner.
+#[test]
+fn epilog_scaled_offset_positions() {
+  let offset = epilog_shapes(
+    "Line[{Scaled[{0.25, 0.5}], Scaled[{0.5, 0}, Scaled[{0.25, 0.5}]]}]",
+  );
+  assert!(offset.contains("<polyline"), "{offset}");
+  assert_eq!(
+    offset,
+    epilog_shapes("Line[{Scaled[{0.25, 0.5}], Scaled[{0.75, 0.5}]}]")
+  );
+  // From a data point straight up by a quarter of the range: as far as
+  // from the bottom of the range to a quarter of the way up.
+  let points = |shapes: &str| -> Vec<(f64, f64)> {
+    let pts = shapes.split_once("points=\"").unwrap().1;
+    pts
+      .split('"')
+      .next()
+      .unwrap()
+      .split_whitespace()
+      .map(|p| {
+        let (x, y) = p.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+      })
+      .collect()
+  };
+  let up = points(&epilog_shapes(
+    "Line[{{0.5, 0}, Scaled[{0, 1/4}, {0.5, 0}]}]",
+  ));
+  let quarter =
+    points(&epilog_shapes("Line[{Scaled[{0, 0}], Scaled[{0, 1/4}]}]"));
+  assert_eq!(up[0].0, up[1].0, "{up:?}");
+  assert!(
+    ((up[0].1 - up[1].1) - (quarter[0].1 - quarter[1].1)).abs() < 0.2,
+    "{up:?} {quarter:?}"
+  );
+  assert_eq!(
+    epilog_shapes(
+      "Rectangle[Scaled[{0.5, 0.5}], Scaled[{0.25, 0.5}, Scaled[{0.5, 0.5}]]]"
+    ),
+    epilog_shapes("Rectangle[Scaled[{0.5, 0.5}], Scaled[{0.75, 1}]]")
+  );
+}
+
+/// `AbsoluteDashing` in a plot `Epilog` dashes the lines after it, and
+/// `AbsoluteDashing[{}]` makes them solid again after `Dotted` (a legend
+/// swatch drawn after dotted guide lines). It used to be ignored.
+#[test]
+fn epilog_absolute_dashing() {
+  let line = "Line[{{0, 0}, {1, 1}}]";
+  assert_eq!(
+    epilog_shapes(&format!("Dotted, AbsoluteDashing[{{}}], {line}")),
+    epilog_shapes(line)
+  );
+  let dashed = epilog_shapes(&format!("AbsoluteDashing[{{2, 4}}], {line}"));
+  assert!(dashed.contains("stroke-dasharray"), "{dashed}");
+  assert!(!epilog_shapes(line).contains("stroke-dasharray"));
 }
 
 /// An angle range of a full turn or more in an `Epilog` is the whole

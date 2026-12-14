@@ -910,9 +910,10 @@ pub fn reverse_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     _ => {
       if let Some((head, mut args)) = reverse_head_args(list) {
         args.reverse();
-        // Evaluate so the reversed arguments are canonicalized again
+        // The caller (`list_function_on_call_form`) evaluates the result,
+        // which canonicalizes the reversed arguments again
         // (Reverse[a + b + c] is a + b + c, Reverse[x :> y] is y :> x).
-        crate::evaluator::evaluate_expr_to_expr(&rebuild_head_args(head, args))
+        Ok(rebuild_head_args(head, args))
       } else {
         emit_nonatomic_normal_message("Reverse", std::slice::from_ref(list));
         Ok(call1("Reverse", list.clone()))
@@ -2159,6 +2160,10 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Association(result));
   }
 
+  // One expression joins to itself, evaluated already.
+  if let [only @ (Expr::List(_) | Expr::FunctionCall { .. })] = lists {
+    return Ok(only.clone());
+  }
   // Determine the common head
   let head: Option<&str> = match &lists[0] {
     Expr::List(_) => None, // List head
@@ -2186,10 +2191,22 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
         // Emit Join::heads error if the mismatched argument has an
         // explicit head (List or FunctionCall). Bare symbols/atoms don't
         // trigger the error in wolframscript.
-        let other_head: Option<&str> = match list {
-          Expr::List(_) => Some("List"),
-          Expr::FunctionCall { name, .. } => Some(name.as_str()),
-          _ => None,
+        // (Any normal expression has one: `Sqrt[2]` is a Power.)
+        let other_head: Option<String> = match list {
+          Expr::List(_) => Some("List".to_string()),
+          Expr::FunctionCall { name, .. }
+            if name != "Rational" && name != "Complex" =>
+          {
+            Some(name.clone())
+          }
+          e if matches!(
+            crate::functions::predicate_ast::atom_q_ast(std::slice::from_ref(e)),
+            Ok(Expr::Identifier(ref t)) if t == "True"
+          ) =>
+          {
+            None
+          }
+          e => Some(crate::evaluator::pattern_matching::get_expr_head(e)),
         };
         if let Some(other) = other_head {
           crate::emit_message(&format!(
@@ -2296,6 +2313,13 @@ pub fn append_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
         args: new_args,
       })
     }
+    // A rule, a pattern or an operator form is a call like any other.
+    _ if let Some((head, mut parts)) =
+      crate::functions::list_helpers_ast::expr_to_head_args(list) =>
+    {
+      parts.push(elem.clone());
+      crate::evaluator::evaluate_function_call_ast(&head, &parts)
+    }
     _ => Ok(call("Append", vec![list.clone(), elem.clone()])),
   }
 }
@@ -2346,6 +2370,12 @@ pub fn prepend_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
         name: name.clone(),
         args: new_args,
       })
+    }
+    _ if let Some((head, mut parts)) =
+      crate::functions::list_helpers_ast::expr_to_head_args(list) =>
+    {
+      parts.insert(0, elem.clone());
+      crate::evaluator::evaluate_function_call_ast(&head, &parts)
     }
     _ => Ok(call("Prepend", vec![list.clone(), elem.clone()])),
   }

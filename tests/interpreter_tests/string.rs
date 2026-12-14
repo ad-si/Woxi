@@ -4977,6 +4977,20 @@ mod compress {
     );
   }
 
+  // Symbol names are kept ASCII the same way: `σ` arrives as `\\:03C3` and
+  // must become the same symbol a parsed `σ` is.
+  #[test]
+  fn uncompress_binary_symbol_escapes() {
+    assert_eq!(
+      interpret(
+        "u = Uncompress[\"1:eJxTTMoPSmNiYGAo5gQSwaVJxclFmQUlxWxAXoyVgbGzcSZIFgCwUQg7\"]; \
+         {u === Subscript[σ, 2], SymbolName[First[u]]}"
+      )
+      .unwrap(),
+      "{True, σ}"
+    );
+  }
+
   // wolframscript's binary payload stores an arbitrary-precision real as an
   // `R` token holding its input form.
   #[test]
@@ -6615,6 +6629,22 @@ mod make_expression {
       .unwrap(),
       "{HoldComplete[bar], HoldComplete[bar], HoldComplete[1 + x], \
        HoldComplete[f[x]], 3, x^2, 1/3}"
+    );
+  }
+
+  // A `StyleBox` inside a row reads as the boxes it styles, also when it
+  // styles a comment between arguments. Regression: the whole row came
+  // back unread.
+  #[test]
+  fn style_box_inside_row_box_is_read_as_its_content() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{\"1\", \"+\", StyleBox[\"x\", FontWeight -> \"Bold\"]}]], \
+         ToExpression[RowBox[{\"f\", \"[\", StyleBox[RowBox[{\"(*\", \"c\", \"*)\"}], \
+           FontWeight -> \"Plain\"], \"1\", \"]\"}], StandardForm, HoldForm]}"
+      )
+      .unwrap(),
+      "{1 + x, HoldForm[f[1]]}"
     );
   }
 
@@ -9954,6 +9984,20 @@ mod string_contains_free_patterns {
     assert_eq!(
       interpret(r#"InsertLinebreaks["hello worldlongword", 5]"#).unwrap(),
       "hello\nworld\nlongw\nord"
+    );
+  }
+
+  #[test]
+  fn insert_linebreaks_keeps_existing_line_breaks() {
+    // A line break already in the string ends its line, so each line is
+    // wrapped on its own and a line that fits stays whole.
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["aaa bbb\nccc ddd eee", 8]"#).unwrap(),
+      "aaa bbb\nccc ddd\neee"
+    );
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["ab\n\ncd ef", 5]"#).unwrap(),
+      "ab\n\ncd ef"
     );
   }
 
@@ -16930,6 +16974,39 @@ mod typeset_boxes_regressions {
     }
     assert!(!svg.contains(">NumberForm<"), "{svg}");
     assert!(!svg.contains("ExponentFunction"), "{svg}");
+  }
+
+  /// Regression: a list under `NumberForm` with an entry that is no plain
+  /// real (a complex number, a symbol, a string) was boxed as the literal
+  /// `NumberForm[…]` call. Each entry is now set as the form sets it alone.
+  #[test]
+  fn number_form_boxes_thread_over_lists_with_non_real_entries() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[NumberForm[{0.7, 0.5 I, x, \"a\"}, {4, 3}]], InputForm]"
+      )
+      .unwrap(),
+      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"0.700\"", ShowStringCharacters -> False], 0.7, AutoDelete -> True], ",", RowBox[{InterpretationBox[StyleBox["\"0.500\"", ShowStringCharacters -> False], 0.5, AutoDelete -> True], " ", "ⅈ"}], ",", "x", ",", "\"a\""}], "}"}], NumberForm[#1, {4, 3}] & ]"#
+    );
+    // An invalid spec still leaves the call symbolic.
+    assert_eq!(
+      interpret("ToString[ToBoxes[NumberForm[{\"a\"}, {4, a}]], InputForm]")
+        .unwrap(),
+      r#"RowBox[{"NumberForm", "[", RowBox[{RowBox[{"{", "\"a\"", "}"}], ",", RowBox[{"{", RowBox[{"4", ",", "a"}], "}"}]}], "]"}]"#
+    );
+    // A `TraditionalForm` column vector with a complex entry shows the
+    // formatted digits of both of its parts.
+    let svg = interpret(
+      "ExportString[TraditionalForm[NumberForm[{{0.707107}, \
+       {-0.175892 - 0.684881 I}}, {4, 3}]], \"SVG\"]",
+    )
+    .unwrap();
+    for entry in [">0.707<", ">-0.176<", ">0.685<"] {
+      assert!(svg.contains(entry), "{entry} missing: {svg}");
+    }
+    assert!(!svg.contains("NumberForm"), "{svg}");
+    assert!(!svg.contains("0.684881"), "{svg}");
   }
 
   /// Strings compare with their whitespace left out first, so a product of

@@ -2797,7 +2797,7 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } = &args[0]
   else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "ImageEffect::imginv: Expecting an image or graphics instead of ",
+      "ImageEffect::imgvinv: Expecting an image, graphics or video instead of ",
       &args[0],
       ".",
     ));
@@ -3120,7 +3120,7 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if !matches!(&args[0], Expr::Image { .. }) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "Thumbnail::imginv: Expecting an image or graphics instead of ",
+      "Thumbnail::imginv: Expecting an image or a file name instead of ",
       &args[0],
       ".",
     ));
@@ -4969,6 +4969,15 @@ pub fn image_pad_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return echo();
   }
   if !matches!(&args[0], Expr::Image { .. }) {
+    if !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video" | "Image3D"))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ImagePad::imgvinv: Expecting an image, graphics or video instead of ",
+        &args[0],
+        ".",
+      ));
+    }
     return echo();
   }
 
@@ -5856,14 +5865,24 @@ pub fn image_apply_ast(
   let mut mask: Option<Vec<bool>> = None;
   let mut interleaving = true;
   for opt in &args[2..] {
+    let unknown_option = |name: &Expr| {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ImageApply::optx: Unknown option ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(name),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated("ImageApply", args)),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
+      Ok(unevaluated("ImageApply", args))
+    };
     let Expr::Rule {
       pattern,
       replacement,
     } = opt
     else {
-      return Err(InterpreterError::EvaluationError(
-        "ImageApply: unsupported option".into(),
-      ));
+      return unknown_option(opt);
     };
     match pattern.as_ref() {
       Expr::Identifier(s) if s == "Masking" => {
@@ -5873,11 +5892,7 @@ pub fn image_apply_ast(
         interleaving =
           !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False");
       }
-      _ => {
-        return Err(InterpreterError::EvaluationError(
-          "ImageApply: unsupported option".into(),
-        ));
-      }
+      other => return unknown_option(other),
     }
   }
   // Without interleaving a pixel's channels are mapped one value at a time.
@@ -5924,12 +5939,42 @@ pub fn image_apply_ast(
     )
   };
 
-  // Probe the first *included* pixel (pixel 0 when there's no mask) to
-  // determine the output channel count. An image masked out everywhere
-  // has nothing to probe, so it keeps the source channel count.
-  let first_included = (0..num_pixels).find(|&i| included(i));
+  // A result that is no number or list of numbers is `bdf`, naming the
+  // pixel value `f` was applied to.
+  let numeric = |r: &Expr| match r {
+    Expr::List(vs) => vs.iter().all(|v| expr_to_f64(v).is_ok()),
+    other => expr_to_f64(other).is_ok(),
+  };
+  let bad_function = |input: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ImageApply::bdf: Applying ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(func),
+      crate::syntax::MessagePiece::Text(" to ".to_string()),
+      crate::syntax::MessagePiece::Expr(input),
+      crate::syntax::MessagePiece::Text(
+        " does not yield a number or list of numbers.".to_string(),
+      ),
+    ]));
+    Ok(unevaluated("ImageApply", args))
+  };
+
+  // Probe the first *included* pixel to determine the output channel
+  // count, scanning from the bottom row up as wolframscript does. An image
+  // masked out everywhere has nothing to probe, so it keeps the source
+  // channel count.
+  let first_included = (0..h)
+    .rev()
+    .flat_map(|r| (0..w).map(move |c| r * w + c))
+    .find(|&i| included(i));
   let first_result =
     first_included.map(|i| apply(pixel_input(i))).transpose()?;
+  if let (Some(i), Some(r)) = (first_included, &first_result)
+    && !numeric(r)
+  {
+    return bad_function(&probe_input(pixel_input(i), interleaving));
+  }
   let out_ch = match &first_result {
     Some(Expr::List(vs)) => vs.len(),
     Some(_) => 1,
@@ -5970,6 +6015,9 @@ pub fn image_apply_ast(
       push_result(first_result.as_ref().unwrap(), &mut new_data)?;
     } else {
       let result = apply(pixel_input(i))?;
+      if !numeric(&result) {
+        return bad_function(&probe_input(pixel_input(i), interleaving));
+      }
       push_result(&result, &mut new_data)?;
     }
   }
@@ -5985,6 +6033,17 @@ pub fn image_apply_ast(
     data: Arc::new(new_data),
     image_type: *image_type,
   })
+}
+
+/// The value `f` was applied to first for a pixel: the pixel itself, or
+/// its first channel value without interleaving.
+fn probe_input(pixel: Expr, interleaving: bool) -> Expr {
+  match &pixel {
+    Expr::List(values) if !interleaving && !values.is_empty() => {
+      values[0].clone()
+    }
+    _ => pixel,
+  }
 }
 
 /// Extract `(r, g, b, optional_alpha)` from a color directive (RGBColor
@@ -9285,6 +9344,14 @@ fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
 /// product of the 1D discrete-Gaussian kernel (`gaussian_filter_kernel`)
 /// with itself, matching wolframscript byte-for-byte. With the integer
 /// form `GaussianMatrix[r]`, the standard deviation defaults to `r/2`.
+/// A GaussianMatrix radius: a non-negative number, rounded half up to the
+/// matrix's radius (its standard deviation stays half the number given).
+fn gaussian_matrix_radius(e: &Expr) -> Option<usize> {
+  crate::functions::math_ast::try_eval_to_f64(e)
+    .filter(|v| *v >= 0.0 && v.is_finite())
+    .map(|v| (v + 0.5).floor() as usize)
+}
+
 pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The radius is the argument itself or the first part of {r, σ}.
   let radius = match args.first() {
@@ -9311,16 +9378,16 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Expr::List(radii) = &spec[0]
     && radii.len() == 2
   {
-    let radius = |e: &Expr| match expr_to_f64_opt(e) {
-      Some(v) if v >= 0.0 && v.fract() == 0.0 => Some(v as usize),
-      _ => None,
-    };
+    let radius = gaussian_matrix_radius;
     let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v > 0.0);
     let (Some(r1), Some(r2)) = (radius(&radii[0]), radius(&radii[1])) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
+    let half = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e).unwrap_or(0.0) / 2.0
+    };
     let sigmas = match spec.get(1) {
-      None => Some((r1 as f64 / 2.0, r2 as f64 / 2.0)),
+      None => Some((half(&radii[0]), half(&radii[1]))),
       Some(Expr::List(s)) if s.len() == 2 => {
         positive(&s[0]).zip(positive(&s[1]))
       }
@@ -9342,23 +9409,42 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (radius, sigma): (usize, f64) = match &args[0] {
     // GaussianMatrix[{r, sigma}]
     Expr::List(spec) if spec.len() == 2 => {
-      let r = match expr_to_f64_opt(&spec[0]) {
-        Some(v) if v >= 0.0 && v.fract() == 0.0 => v as usize,
-        _ => return Ok(symbolic_gaussian_matrix(args)),
+      let Some(r) = gaussian_matrix_radius(&spec[0]) else {
+        return Ok(symbolic_gaussian_matrix(args));
       };
       let s = match expr_to_f64_opt(&spec[1]) {
-        Some(v) if v > 0.0 => v,
+        Some(v) if v >= 0.0 => v,
         _ => return Ok(symbolic_gaussian_matrix(args)),
       };
       (r, s)
     }
-    // GaussianMatrix[r] with integer r; sigma defaults to r/2.
-    other => match expr_to_f64_opt(other) {
-      Some(v) if v >= 0.0 && v.fract() == 0.0 => (v as usize, v / 2.0),
+    // GaussianMatrix[r]; sigma defaults to r/2.
+    other => match (
+      gaussian_matrix_radius(other),
+      crate::functions::math_ast::try_eval_to_f64(other),
+    ) {
+      (Some(r), Some(v)) => (r, v / 2.0),
       _ => return Ok(symbolic_gaussian_matrix(args)),
     },
   };
 
+  // Without spread the kernel is the unit impulse at its center.
+  if sigma == 0.0 && args.len() == 1 {
+    let n = 2 * radius + 1;
+    return Ok(Expr::List(
+      (0..n)
+        .map(|i| {
+          Expr::List(
+            (0..n)
+              .map(|j| {
+                Expr::Real(if i == radius && j == radius { 1.0 } else { 0.0 })
+              })
+              .collect(),
+          )
+        })
+        .collect(),
+    ));
+  }
   if sigma <= 0.0 {
     return Ok(symbolic_gaussian_matrix(args));
   }
@@ -10677,8 +10763,8 @@ pub fn watershed_components_ast(
   }
   let Some((w, h, gray)) = image_gray_plane(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "WatershedComponents::imginv: Expecting an image or graphics instead \
-       of ",
+      "WatershedComponents::imgvinv: Expecting an image, graphics or video \
+       instead of ",
       &args[0],
       ".",
     ));
@@ -11659,7 +11745,9 @@ pub fn delete_small_components_ast(
 /// component of a label matrix (each distinct nonzero value is a component).
 /// Returns a list of `label -> value` rules sorted by label. Supported
 /// properties: "Count" (pixel count), "Area" (count as a real), and "Label"
-/// (the label itself), and "LabelCount" (the number of components); a list of properties yields a tuple per component.
+/// (the label itself), "LabelCount" (the number of components) and
+/// "Centroid" (the mean pixel center in image coordinates, for matrices);
+/// a list of properties yields a tuple per component.
 pub fn component_measurements_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -11709,7 +11797,23 @@ pub fn component_measurements_ast(
   if !leaves(&args[0], rank, &mut cells) {
     return unevaluated();
   }
-  for c in cells {
+  // Sums of the pixel-center coordinates per label (matrices only), in the
+  // standard image coordinate system: column `j` (0-based) is centered at
+  // x = j + 1/2 and row `i` (top row first) at y = height - i - 1/2.
+  let mut coord_sums: std::collections::BTreeMap<i128, (f64, f64)> =
+    std::collections::BTreeMap::new();
+  let (height, width) = match rows.first() {
+    Some(Expr::List(r))
+      if rank == 2
+        && rows
+          .iter()
+          .all(|row| matches!(row, Expr::List(x) if x.len() == r.len())) =>
+    {
+      (rows.len(), r.len())
+    }
+    _ => (0, 0),
+  };
+  for (idx, c) in cells.into_iter().enumerate() {
     let Some(v) = crate::functions::math_ast::try_eval_to_f64(c) else {
       return unevaluated();
     };
@@ -11720,6 +11824,12 @@ pub fn component_measurements_ast(
       return unevaluated(); // non-integer labels are not supported
     }
     *counts.entry(v as i128).or_insert(0) += 1;
+    if let Some(i) = idx.checked_div(width) {
+      let j = idx % width;
+      let sum = coord_sums.entry(v as i128).or_insert((0.0, 0.0));
+      sum.0 += j as f64 + 0.5;
+      sum.1 += height as f64 - i as f64 - 0.5;
+    }
   }
 
   // Which properties to report (a single property or a list of them).
@@ -11750,6 +11860,11 @@ pub fn component_measurements_ast(
         Some(Expr::Real((count as f64 / std::f64::consts::PI).sqrt()))
       }
       "Label" => Some(Expr::Integer(label)),
+      // The mean of the component's pixel centers.
+      "Centroid" => coord_sums.get(&label).map(|&(sx, sy)| {
+        let n = count as f64;
+        Expr::List(vec![Expr::Real(sx / n), Expr::Real(sy / n)].into())
+      }),
       _ => None,
     }
   };
@@ -15253,9 +15368,15 @@ pub fn same_style_fallback_selector()
 fn graphics_svg(expr: &Expr) -> Option<String> {
   match expr {
     Expr::Graphics { svg, .. } => Some(svg.clone()),
-    Expr::FunctionCall { name, args }
-      if name == "Graphics" || name == "Graphics3D" =>
-    {
+    // A symbolic `Graphics3D[…]` is drawn as the 3D scene it describes,
+    // not read as 2D primitives (which leaves a blank raster).
+    Expr::FunctionCall { name, .. } if name == "Graphics3D" => {
+      match crate::functions::plot3d::render_graphics3d_call(expr.clone()) {
+        Ok(Expr::Graphics { ref svg, .. }) => Some(svg.clone()),
+        _ => None,
+      }
+    }
+    Expr::FunctionCall { name, args } if name == "Graphics" => {
       match crate::functions::graphics::graphics_ast(args) {
         Ok(Expr::Graphics { ref svg, .. }) => Some(svg.clone()),
         _ => None,
@@ -18954,6 +19075,44 @@ fn has_alpha_channel(channels: u8, space: Option<&str>) -> bool {
   color_space_channels(space).is_some_and(|n| channels == n + 1)
 }
 
+/// AlphaChannel of something other than an image: a color directive gives
+/// its opacity (1 when it has none), graphics and videos stay as they are,
+/// and anything else is reported.
+fn alpha_of_non_image(args: &[Expr]) -> Expr {
+  let a = &args[0];
+  // The channel count of each color directive without its opacity.
+  let opaque_channels = match a {
+    Expr::FunctionCall { name, .. } => match name.as_str() {
+      "GrayLevel" => Some(1),
+      "RGBColor" | "Hue" | "XYZColor" | "LABColor" | "LCHColor"
+      | "LUVColor" => Some(3),
+      "CMYKColor" => Some(4),
+      _ => None,
+    },
+    _ => None,
+  };
+  if let (Some(n), Expr::FunctionCall { args: c, .. }) = (opaque_channels, a) {
+    let alpha = c.get(n).cloned().unwrap_or(Expr::Integer(1));
+    let numeric =
+      crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+        name: "N".to_string(),
+        args: vec![alpha].into(),
+      });
+    return numeric.unwrap_or_else(|_| unevaluated("AlphaChannel", args));
+  }
+  if !matches!(a, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Image3D" | "Video"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AlphaChannel::imginv: Expecting an image, a video, graphics or a \
+       color directive instead of ",
+      a,
+      ".",
+    ));
+  }
+  unevaluated("AlphaChannel", args)
+}
+
 /// AlphaChannel[image]: the opacity of each pixel as a one-channel image
 /// (all ones for an image without an alpha channel).
 pub fn alpha_channel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -18966,7 +19125,7 @@ pub fn alpha_channel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ..
   } = &args[0]
   else {
-    return Ok(unevaluated("AlphaChannel", args));
+    return Ok(alpha_of_non_image(args));
   };
   let ch = *channels as usize;
   let n = (*width as usize) * (*height as usize);
@@ -19049,6 +19208,48 @@ pub fn remove_alpha_channel_ast(
 /// SetAlphaChannel[image, a] one with opacity `a` (a number, or a
 /// grayscale image of the same size). An existing alpha channel is replaced.
 pub fn set_alpha_channel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A color directive takes the opacity as its alpha component (opaque by
+  // default): `SetAlphaChannel[Red, 0.5]` is `RGBColor[1, 0, 0, 0.5]`.
+  if let Expr::FunctionCall { name, args: comps } = &args[0]
+    && let Some((colors, pad)) = match name.as_str() {
+      "RGBColor" => Some((3, 0)),
+      "GrayLevel" => Some((1, 0)),
+      "Hue" => Some((3, 1)),
+      "CMYKColor" => Some((4, 0)),
+      _ => None,
+    }
+    && (1..=colors + 1).contains(&comps.len())
+  {
+    let alpha = match args.get(1) {
+      None => Expr::Integer(1),
+      Some(a) => match crate::functions::math_ast::try_eval_to_f64(a) {
+        Some(v)
+          if (0.0..=1.0).contains(&v)
+            && crate::functions::predicate_ast::is_numeric_q(a) =>
+        {
+          Expr::Real(v)
+        }
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SetAlphaChannel::invalpha2: Expecting a number between 0 and 1 \
+             for the alpha channel specification instead of ",
+            a,
+            ".",
+          ));
+          return Ok(unevaluated("SetAlphaChannel", args));
+        }
+      },
+    };
+    let mut color: Vec<Expr> = comps.iter().take(colors).cloned().collect();
+    while color.len() < colors {
+      color.push(Expr::Integer(pad));
+    }
+    color.push(alpha);
+    return Ok(Expr::FunctionCall {
+      name: name.clone(),
+      args: color.into(),
+    });
+  }
   let Expr::Image {
     width,
     height,

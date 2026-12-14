@@ -4317,7 +4317,99 @@ fn literal_vs_constant_coefficient_order(
   })
 }
 
+/// Whether a Plus term is a single power (times a numeric coefficient)
+/// whose innermost base is a string: `"c"^n`, `2/"c"`, `("c"^(-1))^n`.
+fn string_based_power(e: &Expr) -> bool {
+  let (_, factors) = wl_coeff_and_factors(e);
+  let [factor] = factors.as_slice() else {
+    return false;
+  };
+  let (mut base, exp) = wl_base_exp(factor);
+  if matches!(exp.as_ref(), Expr::Integer(1)) {
+    return false;
+  }
+  loop {
+    let (inner, inner_exp) = wl_base_exp(base);
+    if matches!(inner_exp.as_ref(), Expr::Integer(1)) {
+      break;
+    }
+    base = inner;
+  }
+  matches!(base, Expr::String(_))
+}
+
+/// The base of a Plus term that is a power of a power (`(a^-1)^n`, `2
+/// (a^2)^n`), i.e. the inner power, if the term is one.
+fn power_of_power_base(e: &Expr) -> Option<&Expr> {
+  let is_power =
+    |f: &Expr| !matches!(wl_base_exp(f).1.as_ref(), Expr::Integer(1));
+  let factor: &Expr = match e {
+    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        &args[1]
+      } else {
+        return None;
+      }
+    }
+    other => other,
+  };
+  let (base, _) = wl_base_exp(factor);
+  (is_power(factor) && is_power(base)).then_some(base)
+}
+
+fn contains_string(e: &Expr) -> bool {
+  matches!(e, Expr::String(_))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(contains_string)
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An infinite factor orders as the `DirectedInfinity[…]` call it is:
+  // `y + x*Infinity`, `x*Infinity + f[x]`.
+  {
+    fn infinity_call(e: &Expr) -> Option<Expr> {
+      match e {
+        Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+          Some(Expr::FunctionCall {
+            name: "DirectedInfinity".to_string(),
+            args: vec![Expr::Integer(1)].into(),
+          })
+        }
+        Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+          Some(Expr::FunctionCall {
+            name: "DirectedInfinity".to_string(),
+            args: vec![].into(),
+          })
+        }
+        _ => None,
+      }
+    }
+    fn as_call(e: &Expr) -> Option<Expr> {
+      if let Some(call) = infinity_call(e) {
+        return Some(call);
+      }
+      let Expr::FunctionCall { name, args } = e else {
+        return None;
+      };
+      if name != "Times" || !args.iter().any(|f| infinity_call(f).is_some()) {
+        return None;
+      }
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: args
+          .iter()
+          .map(|f| infinity_call(f).unwrap_or_else(|| f.clone()))
+          .collect(),
+      })
+    }
+    match (as_call(a), as_call(b)) {
+      (Some(ca), Some(cb)) => return compare_plus_terms(&ca, &cb),
+      (Some(ca), None) => return compare_plus_terms(&ca, b),
+      (None, Some(cb)) => return compare_plus_terms(a, &cb),
+      (None, None) => {}
+    }
+  }
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
   if matches!(a, Expr::Comparison { .. })
@@ -4358,6 +4450,36 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (other, Expr::String(_)) if !numeric(other) => {
       return std::cmp::Ordering::Greater;
+    }
+    _ => {}
+  }
+  // A power of a string (`"c"^n`, `1/"c"`, `("c"^-1)^n`) orders by its base
+  // like any power does, and a string base comes before every symbol:
+  // `"c"^n + n`, `("c"^(-1))^n + n`, `"c"^2 + x^3`.
+  match (string_based_power(a), string_based_power(b)) {
+    (true, false) if !numeric(b) && !contains_string(b) => {
+      return std::cmp::Ordering::Less;
+    }
+    (false, true) if !numeric(a) && !contains_string(a) => {
+      return std::cmp::Ordering::Greater;
+    }
+    _ => {}
+  }
+  // A power of a power (`(a^-1)^n`, `(a^2)^n`) orders by its base, itself a
+  // power, against a term that is no such power: `(a^(-1))^n + b`,
+  // `(a^2)^n + n`, but `a + (b^(-1))^n`.
+  match (power_of_power_base(a), power_of_power_base(b)) {
+    (Some(base), None) if !numeric(b) => {
+      let ord = compare_plus_terms(base, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+    (None, Some(base)) if !numeric(a) => {
+      let ord = compare_plus_terms(a, base);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
     }
     _ => {}
   }
@@ -5368,7 +5490,6 @@ fn is_arithmetic_head(name: &str) -> bool {
       | "Sequence"
       | "Underflow"
       | "Overflow"
-      | "DirectedInfinity"
       | "Interval"
   )
 }
@@ -7433,6 +7554,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // head name. Return the implied head when `e` is a pattern-like atom.
   fn pattern_compound_head(e: &Expr) -> Option<&'static str> {
     match e {
+      // An anonymous pattern is the bare blank (`_` is `Blank[]`).
+      Expr::Pattern {
+        name, blank_type, ..
+      } if name.is_empty() => Some(match blank_type {
+        2 => "BlankSequence",
+        3 => "BlankNullSequence",
+        _ => "Blank",
+      }),
       Expr::Pattern { .. } => Some("Pattern"),
       Expr::PatternOptional { .. } => Some("Optional"),
       Expr::PatternTest { .. } => Some("PatternTest"),
@@ -7473,15 +7602,17 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       _ => None,
     }
   };
+  // Heads compare as Wolfram orders symbol names (`f` < `Pattern`).
+  let head_cmp = call_head_cmp;
   match (pattern_compound_head(a), pattern_compound_head(b)) {
     (Some(ha), None) => {
       if let Some(hb) = cross_head(b) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: nb, .. } = b {
-        let cmp = ha.cmp(nb.as_str());
+        let cmp = head_cmp(ha, nb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -7489,12 +7620,12 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (None, Some(hb)) => {
       if let Some(ha) = cross_head(a) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: na, .. } = a {
-        let cmp = na.as_str().cmp(hb);
+        let cmp = head_cmp(na, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -8630,6 +8761,7 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       Expr::Slot(_)
       | Expr::SlotSequence(_)
       | Expr::Part { .. }
+      | Expr::Pattern { .. }
       | Expr::Rule { .. }
       | Expr::RuleDelayed { .. }
       | Expr::Comparison { .. } => true,
@@ -8735,6 +8867,30 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
 }
 
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
+  // `x^2` and `(1 + x)`, before `f[x]`.
+  {
+    let as_call = |e: &Expr| match e {
+      Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+        Some(Expr::FunctionCall {
+          name: "DirectedInfinity".to_string(),
+          args: vec![Expr::Integer(1)].into(),
+        })
+      }
+      Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+        Some(Expr::FunctionCall {
+          name: "DirectedInfinity".to_string(),
+          args: vec![].into(),
+        })
+      }
+      _ => None,
+    };
+    match (as_call(a), as_call(b)) {
+      (Some(ca), None) => return times_factor_order(&ca, b),
+      (None, Some(cb)) => return times_factor_order(a, &cb),
+      _ => {}
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {
@@ -9660,6 +9816,12 @@ fn is_numeric_like(expr: &Expr) -> bool {
     } => is_numeric_like(left) && is_numeric_like(right),
     _ => false,
   }
+}
+
+thread_local! {
+  /// Set while a radical merged with a numeric sum is being built.
+  static SUM_RADICAL_MERGE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
 }
 
 /// x → (x, 1), x^n → (x, n), Sqrt[x] → (x, 1/2)
@@ -10677,7 +10839,17 @@ fn combine_like_bases_depth(
     }
     // Only combine bases that are numeric-like (integers, constants, or products thereof)
     // This avoids combining purely symbolic expressions like Sqrt[x]*Sqrt[y]
+    // A positive numeric sum (`1 + Sqrt[5]`) joins a radical too:
+    // Sqrt[2] Sqrt[1 + Sqrt[5]] is Sqrt[2 (1 + Sqrt[5])].
+    // (Not while such a merge is being built: its radical may split again.)
+    fn positive_numeric_sum(e: &Expr) -> bool {
+      !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
+        && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+        && crate::functions::predicate_ast::is_numeric_q(e)
+        && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
+    }
     let is_combinable_base = is_numeric_like(&base_i)
+      || positive_numeric_sum(&base_i)
       || (is_negative_exp && numeric_like_with_idents(&base_i));
     let is_rational_exp = matches!(
       exp_i.as_ref(),
@@ -10757,12 +10929,14 @@ fn combine_like_bases_depth(
       usize::from(negative_number_magnitude(&base_i).is_some());
     let exp_i = exp_i.into_owned();
     let mut bases_to_multiply = vec![base_i.into_owned()];
+    let mut merged_js: Vec<usize> = Vec::new();
     for j in (i + 1)..result.len() {
       if used[j] {
         continue;
       }
       let (base_j, exp_j) = extract_base_exponent(&result[j]);
       let combinable_j = is_numeric_like(&base_j)
+        || positive_numeric_sum(&base_j)
         || (is_negative_exp && numeric_like_with_idents(&base_j));
       if combinable_j && expr_to_string(&exp_j) == exp_key {
         if negative_number_magnitude(&base_j).is_some() {
@@ -10773,6 +10947,7 @@ fn combine_like_bases_depth(
         }
         bases_to_multiply.push(base_j);
         used[j] = true;
+        merged_js.push(j);
       }
     }
     if bases_to_multiply.len() == 1 {
@@ -10899,6 +11074,31 @@ fn combine_like_bases_depth(
       match (extracted, merged_negative) {
         (Some(e), _) => combined.push(e),
         (None, Some(e)) => combined.push(e),
+        (None, None)
+          if bases_to_multiply.iter().any(
+            |b| matches!(b, Expr::FunctionCall { name, .. } if name == "Plus"),
+          ) =>
+        {
+          // A merged sum stands only as one radical of the product; when
+          // the power splits it again, the factors stay as they were.
+          SUM_RADICAL_MERGE.with(|m| m.set(true));
+          let merged = power_two(&product, &exp_i);
+          SUM_RADICAL_MERGE.with(|m| m.set(false));
+          let merged = merged?;
+          let (merged_base, merged_exp) = extract_base_exponent_ref(&merged);
+          if crate::evaluator::pattern_matching::expr_equal(
+            &merged_base,
+            &product,
+          ) && crate::evaluator::pattern_matching::expr_equal(
+            &merged_exp,
+            &exp_i,
+          ) {
+            combined.push(merged);
+          } else {
+            combined.push(result[i].clone());
+            combined.extend(merged_js.iter().map(|&j| result[j].clone()));
+          }
+        }
         (None, None) => combined.push(power_two(&product, &exp_i)?),
       }
     }
@@ -11205,6 +11405,13 @@ pub fn nested_exact_const_machine_times(args: &[Expr]) -> Option<Expr> {
     Some((n / g, d / g))
   };
 
+  // Only a machine real next to a nested product folds here; anything else
+  // is left alone before any factor is evaluated numerically.
+  if !args.iter().any(|a| matches!(a, Expr::Real(_)))
+    || !args.iter().any(|a| times_factors(a).is_some())
+  {
+    return None;
+  }
   let mut outer_exact: Option<(i128, i128)> = None;
   let mut first_numeric_exact: Option<bool> = None;
   let mut reals: Vec<f64> = Vec::new();
@@ -11710,6 +11917,7 @@ fn fold_complex_coefficient(
     && !factors.iter().any(|f| matches!(f, Expr::BigFloat(..)));
   let complex_valued = |e: &Expr| {
     machine
+      && super::numeric_utils::real_constant_f64(e).is_none()
       && crate::functions::predicate_ast::is_numeric_q(e)
       && crate::evaluator::evaluate_function_call_ast(
         "N",
@@ -12166,14 +12374,18 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || dirs.iter().any(
         |d| !matches!(try_eval_to_f64(d), Some(v) if v == 1.0 || v == -1.0),
       );
-    let rest_is_nonzero_numeric = rest.iter().all(|r| {
-      matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0)
-    });
+    // (Only checked with an infinity present, so that no factor is
+    // evaluated numerically for nothing.)
+    let rest_is_nonzero_numeric = || {
+      rest.iter().all(|r| {
+        matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0)
+      })
+    };
     if !complex_inf
       && !dirs.is_empty()
       && general
       && (dirs.len() > 1 || !rest.is_empty())
-      && rest_is_nonzero_numeric
+      && rest_is_nonzero_numeric()
     {
       let mut factors = dirs;
       factors.extend(rest);
@@ -12319,6 +12531,24 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         let inf = id_expr("Infinity");
         return Ok(if sign > 0 { inf } else { neg1(inf) });
+      }
+      // With symbolic factors too, the factors of known sign still only
+      // give the infinity its direction: `2 x Infinity` is `x Infinity`,
+      // `-2 x Infinity` is `x (-Infinity)`.
+      let (known, symbolic): (Vec<&Expr>, Vec<&Expr>) =
+        others.iter().partition(|a| real_factor_sign(a).is_some());
+      // (A lone -1 already is the direction of `x (-Infinity)`.)
+      if !known.is_empty()
+        && !symbolic.is_empty()
+        && !matches!(known.as_slice(), [Expr::Integer(-1)])
+      {
+        let sign = known
+          .iter()
+          .fold(inf_sign, |acc, a| acc * real_factor_sign(a).unwrap_or(1));
+        let inf = id_expr("Infinity");
+        let mut rest: Vec<Expr> = symbolic.into_iter().cloned().collect();
+        rest.push(if sign > 0 { inf } else { neg1(inf) });
+        return times_ast(&rest);
       }
     }
   }
@@ -12568,6 +12798,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || !crate::functions::predicate_ast::is_numeric_q(a)
           {
             return None;
+          }
+          if let Some(v) = super::numeric_utils::real_constant_f64(a) {
+            return Some((v, 0.0));
           }
           let n = crate::evaluator::evaluate_function_call_ast(
             "N",
@@ -15834,11 +16067,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // and the exact base 1 raised to a machine real is `1.` — wolframscript.
   // Zero, infinite and indeterminate bases (`0^0.` is Indeterminate) and
   // lists (which thread) take the general path.
-  let special_base = matches!(base, Expr::List(_))
-    || crate::functions::predicate_ast::is_directed_infinity(base)
-    || matches!(base, Expr::Identifier(s) if s == "Indeterminate" || s == "ComplexInfinity")
-    || try_eval_to_f64(base).is_some_and(|b| b == 0.0);
-  if matches!(exp, Expr::Real(e) if *e == 0.0) && !special_base {
+  let special_base = || {
+    matches!(base, Expr::List(_))
+      || crate::functions::predicate_ast::is_directed_infinity(base)
+      || matches!(base, Expr::Identifier(s) if s == "Indeterminate" || s == "ComplexInfinity")
+      || try_eval_to_f64(base).is_some_and(|b| b == 0.0)
+  };
+  if matches!(exp, Expr::Real(e) if *e == 0.0) && !special_base() {
     return Ok(Expr::Real(1.0));
   }
   if matches!(base, Expr::Integer(1))
@@ -17788,9 +18023,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     if let Expr::Integer(n) = exp
       && *n != 0
       && *n != 1
+      && contains_real(base)
       && let Some((a, b)) = try_extract_complex_float(base)
       && (b != 0.0 || contains_imaginary_unit(base))
-      && contains_real(base)
     {
       let (re, im) = wolfram_powi_complex(a, b, *n);
       return Ok(machine_complex_result(re, im));
@@ -17798,14 +18033,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     // Try complex float evaluation: z^w = exp(w * log(z))
     // Only apply when at least one operand contains an actual Real (float),
     // to avoid prematurely converting exact symbolic forms like E^(I*Pi/3).
-    if let (Some((a, b)), Some((c, d))) = (
-      try_extract_complex_float(base),
-      try_extract_complex_float(exp),
-    ) && (b != 0.0
-      || d != 0.0
-      || contains_imaginary_unit(base)
-      || contains_imaginary_unit(exp))
-      && (contains_real(base) || contains_real(exp))
+    if (contains_real(base) || contains_real(exp))
+      && let (Some((a, b)), Some((c, d))) = (
+        try_extract_complex_float(base),
+        try_extract_complex_float(exp),
+      )
+      && (b != 0.0
+        || d != 0.0
+        || contains_imaginary_unit(base)
+        || contains_imaginary_unit(exp))
     {
       // log(z) = ln|z| + i*arg(z); `hypot` stays finite for parts past
       // 1e154, whose squares overflow.
@@ -18737,6 +18973,42 @@ pub fn try_eval_to_f64_with_infinity(expr: &Expr) -> Option<f64> {
 /// SparseArray replaced by its dense form (so Max/Min compare over the
 /// expanded elements). Returns `None` when no argument is a SparseArray.
 fn densify_sparse_args(args: &[Expr]) -> Option<Vec<Expr>> {
+  // A ByteArray, at any depth of the lists, is compared over its bytes.
+  fn bytes_as_lists(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::List(items) => {
+        let mapped: Vec<Option<Expr>> =
+          items.iter().map(bytes_as_lists).collect();
+        mapped.iter().any(Option::is_some).then(|| {
+          Expr::List(
+            items
+              .iter()
+              .zip(mapped)
+              .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+              .collect(),
+          )
+        })
+      }
+      Expr::FunctionCall { name, .. } if name == "ByteArray" => {
+        crate::functions::string_ast::byte_array_bytes(e).map(|bytes| {
+          Expr::List(
+            bytes.into_iter().map(|b| Expr::Integer(b.into())).collect(),
+          )
+        })
+      }
+      _ => None,
+    }
+  }
+  let bytes: Vec<Option<Expr>> = args.iter().map(bytes_as_lists).collect();
+  if bytes.iter().any(Option::is_some) {
+    return Some(
+      args
+        .iter()
+        .zip(bytes)
+        .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+        .collect(),
+    );
+  }
   if !args.iter().any(
     |a| matches!(a, Expr::FunctionCall { name, .. } if name == "SparseArray"),
   ) {
@@ -18811,8 +19083,9 @@ pub(crate) fn unorderable_display(
   // A numeric quantity with a non-zero imaginary part (I Sqrt[2]).
   if try_eval_to_f64(e).is_none()
     && crate::functions::predicate_ast::is_numeric_q(e)
-    && let Ok(n) =
+    && let Ok(n) = crate::quietly(|| {
       crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+    })
     && crate::functions::predicate_ast::is_complex_number(&n)
   {
     return Some(MessagePiece::Expr(e));
