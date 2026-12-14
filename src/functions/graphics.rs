@@ -22623,6 +22623,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // all four sides): the room reserved around the drawing area, replacing the
   // automatic margins that the frame and its tick labels would ask for.
   let mut image_padding: Option<[f64; 4]> = None;
+  // An `ImagePadding` that leaves some sides automatic
+  // (`{{40, Automatic}, {Automatic, Automatic}}`): the given sides, filled
+  // in with the automatic margins once those are known.
+  let mut image_padding_sides: Option<[Option<f64>; 4]> = None;
   // `ImageMargins -> m` (or `{{left, right}, {bottom, top}}`): blank room
   // left around the whole picture, outside its `ImageSize`.
   let mut image_margins: Option<[f64; 4]> = None;
@@ -22844,6 +22848,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "ImagePadding" => {
           image_padding =
             crate::functions::plot::parse_image_padding(replacement);
+          image_padding_sides = if image_padding.is_some() {
+            None
+          } else {
+            crate::functions::plot::parse_image_padding_sides(replacement)
+          };
         }
         "ImageMargins" => {
           image_margins =
@@ -23107,6 +23116,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && plot_range_x.is_none()
         && plot_range_y.is_none()
         && image_padding.is_none()
+        && image_padding_sides.is_none()
         && plot_label.is_none()
         && plot_label_picture.is_none()
         && !axes.0
@@ -23126,6 +23136,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && size_names_height
         && plot_range_x.is_none()
         && image_padding.is_none()
+        && image_padding_sides.is_none()
         && !axes.0
         && !axes.1
         && !frame_edges.iter().any(|&e| e) =>
@@ -23155,8 +23166,13 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // a label running past the plot range spills into that padding (Wolfram
   // keeps the range as the primitives span it) before the range has to
   // grow for it.
-  let [pad_left, pad_right, pad_bottom, pad_top] =
-    image_padding.unwrap_or_default().map(|m| m.max(0.0));
+  // The given sides of a partly automatic padding already hold their room;
+  // the automatic ones are settled with the decorations further down.
+  let [pad_left, pad_right, pad_bottom, pad_top] = image_padding
+    .map(|p| p.map(Some))
+    .or(image_padding_sides)
+    .unwrap_or_default()
+    .map(|m| m.unwrap_or(0.0).max(0.0));
   let (plot_w, plot_h, slack_x, slack_y) = match aspect_ratio {
     Some(r) if size_names_height => {
       let (w, h) = (
@@ -23746,6 +23762,17 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     None => w * drawing_aspect,
   });
+  // A partly automatic `ImagePadding` fixes the sides it gives; the others
+  // keep the room the axes, frame and their labels need, so the padding is
+  // whole from here on.
+  if let Some([left, right, bottom, top]) = image_padding_sides {
+    image_padding = Some([
+      left.unwrap_or(pad.left),
+      right.unwrap_or(pad.right),
+      bottom.unwrap_or(pad.bottom),
+      top.unwrap_or(pad.top),
+    ]);
+  }
   let (margin_left, margin_right, margin_bottom, margin_top) =
     match image_padding {
       // `ImagePadding` states the room around the drawing area outright, so
