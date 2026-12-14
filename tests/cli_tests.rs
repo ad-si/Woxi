@@ -1321,7 +1321,9 @@ fn eval_output_into_closed_pipe_does_not_panic() {
 
 /// The same with SIGPIPE blocked by the parent: the signal mask survives
 /// exec, and a blocked SIGPIPE turns the write into an EPIPE error.
-/// Regression: this made the test above flaky under test runners.
+/// Regression: both tests were flaky under the parallel test runner, as
+/// macOS sends the signal to the process and the writing thread could start
+/// printing the panic before it arrived.
 #[cfg(unix)]
 #[test]
 fn eval_output_into_closed_pipe_with_sigpipe_blocked() {

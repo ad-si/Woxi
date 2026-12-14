@@ -198,6 +198,32 @@ fn main() {
       std::ptr::null_mut(),
     );
   }
+  // On macOS the SIGPIPE of a write to a pipe is sent to the process, not
+  // the writing thread, so the worker below can see the EPIPE error and
+  // start printing the panic before the signal ends the process. Such a
+  // panic ends the process the way the signal would, without a message.
+  let default_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    let payload = info.payload();
+    let message = payload
+      .downcast_ref::<String>()
+      .map(String::as_str)
+      .or_else(|| payload.downcast_ref::<&str>().copied())
+      .unwrap_or("");
+    if message.starts_with("failed printing to stdout")
+      && message.contains("Broken pipe")
+    {
+      #[cfg(unix)]
+      // SAFETY: re-raising the signal whose default action ends the
+      // process; nothing runs after it.
+      unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        libc::raise(libc::SIGPIPE);
+      }
+      std::process::exit(141);
+    }
+    default_hook(info);
+  }));
   let cli = Cli::parse();
   // Run all work on a worker thread with a large stack. The interpreter and
   // its output formatters recurse over the expression tree; `stacker` grows the
