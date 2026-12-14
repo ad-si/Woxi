@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `PlotRange` given to `Show` around a `Plot` pads the plot's range by
+    the same `Scaled[0.02]` margins as Wolfram when the curve is real on
+    part of its domain alone (`Sqrt[1 - x^2]` over `{x, -2, 2}`). Such a
+    curve used to be drawn much too small, because the margins were
+    measured from the sampled points instead of the domain.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a

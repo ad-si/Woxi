@@ -2958,3 +2958,47 @@ mod redrawn_plot_axes_crossing {
     );
   }
 }
+
+/// A `PlotRange` given to `Show` is padded from the ends of the plot's own
+/// range (a function plot's whole domain), not from the points it sampled:
+/// a curve that is real on part of the domain alone keeps WL's
+/// `Scaled[0.02]` margins instead of being shrunk by the gaps.
+mod show_padding_of_partial_curves {
+  use super::*;
+
+  const OPTS: &str = "PlotRange -> {{-2, 2}, {-2, 2}}, Axes -> False, \
+                      AspectRatio -> 1, ImageSize -> {400, 400}";
+
+  #[test]
+  fn padding_is_that_of_the_domain() {
+    clear_state();
+    let padding = interpret(
+      "Options[Show[Plot[Sqrt[1 - x^2], {x, -2, 2}], \
+       PlotRange -> {{-2, 2}, {-2, 2}}], PlotRangePadding] /. \
+       Scaled[s_] :> Scaled[Round[s, 0.01]]",
+    )
+    .unwrap();
+    assert_eq!(
+      padding,
+      "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, \
+       {Scaled[0.05], Scaled[0.05]}}}"
+    );
+  }
+
+  #[test]
+  fn partial_curve_keeps_its_width() {
+    clear_state();
+    let partial = curve_extent(&svg_of(&format!(
+      "Show[Plot[Sqrt[1 - x^2], {{x, -2, 2}}], {OPTS}]"
+    )))
+    .0;
+    let full = curve_extent(&svg_of(&format!(
+      "Show[Plot[Sqrt[Max[0, 1 - x^2]], {{x, -2, 2}}], {OPTS}]"
+    )))
+    .0;
+    assert!(
+      (partial / full - 0.5).abs() < 0.01,
+      "partial {partial} vs full {full}"
+    );
+  }
+}
