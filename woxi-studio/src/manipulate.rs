@@ -10055,12 +10055,8 @@ mod tests {
       } => {
         assert!(value_label_svgs[0].is_none(), "{value_labels:?}");
         assert!(value_label_svgs[1].is_none(), "{value_labels:?}");
-        for i in 2..6 {
-          assert!(
-            value_label_svgs[i].is_some(),
-            "choice {} stacks: {value_labels:?}",
-            i + 1
-          );
+        for (i, svg) in value_label_svgs.iter().enumerate().take(6).skip(2) {
+          assert!(svg.is_some(), "choice {} stacks: {value_labels:?}", i + 1);
         }
       }
       other => panic!("expected a discrete control, got {other:?}"),
