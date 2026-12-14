@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `TransitiveReductionGraph` drops self-loops, so a reflexive order
+    relation (such as `SubsetQ` over all pairs) reduces to its Hasse
+    diagram. It keeps the input graph's options (`VertexLabels`,
+    `ImageSize`, …) and accepts trailing options like `PlotLabel`, which
+    it merges in as `Graph[g, opts]` does. Both cases used to stay
+    unevaluated.
 - A compiled function read back from its source form
     (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
     `Manipulate` variable holding one) stays the same callable value
