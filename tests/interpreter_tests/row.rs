@@ -841,9 +841,10 @@ mod row_visual_mode {
       .unwrap();
     let (w, h) = root_size(&svg);
     assert!(w <= 120.0 && h <= 80.0, "{w}x{h}");
-    // The plot's own 360 x 221 drawing (as in wolframscript), scaled down
-    // whole.
-    assert!(svg.contains("viewBox=\"0 0 3600 2210\""));
+    // The plot is redrawn whole at the pane's width (its canvas in tenths
+    // of a point), so its labels keep their font size.
+    assert!(svg.contains("viewBox=\"0 0 1200 "), "{svg}");
+    assert!(!svg.contains("viewBox=\"0 0 3600"), "{svg}");
     assert!(!svg.contains("paneClip"));
   }
 
@@ -912,15 +913,15 @@ mod row_visual_mode {
       let open = svg[..at].rfind("<svg ").unwrap();
       let tag = &svg[open..open + svg[open..].find('>').unwrap()];
       let view_box = attr(tag, "viewBox");
-      if view_box.starts_with("0 0 3600") {
-        continue; // a plot's own drawing
+      let w: f64 = attr(tag, "width").parse().unwrap();
+      let vb_w: f64 =
+        view_box.split_whitespace().nth(2).unwrap().parse().unwrap();
+      if (vb_w - 10.0 * w).abs() < 10.0 {
+        continue; // a plot's own drawing, in tenths of a point
       }
       legend_lines += 1;
       // Drawn at a grid picture's size and not scaled from a wider copy,
       // so its strokes keep their weight.
-      let w: f64 = attr(tag, "width").parse().unwrap();
-      let vb_w: f64 =
-        view_box.split_whitespace().nth(2).unwrap().parse().unwrap();
       assert!((150.0..=180.0).contains(&w), "legend line {w} wide: {tag}");
       assert!((vb_w - w).abs() < 1.0, "legend line scaled: {tag}");
     }
@@ -2095,5 +2096,81 @@ mod invisible_layout_items {
     let (w, _) = outer_size(&row);
     let expected = format!("translate({:.1} ", (300.0 - w) / 2.0);
     assert!(out.contains(&expected), "{expected}: {out}");
+  }
+}
+
+/// A string whose own text begins and ends with a quote character keeps
+/// those quotes when typeset; only a string box's enclosing quotes are
+/// hidden. Regression: `Style["\"?\"", Red]` in a `Row` was drawn as a bare
+/// `?`.
+mod quoted_string_text {
+  use super::*;
+
+  fn texts(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  #[test]
+  fn styled_item_in_a_row_keeps_its_quotes() {
+    let svg = texts(r#"Row[{"marked ", Style["\"?\"", Red], "."}]"#);
+    assert!(svg.contains(">&quot;?&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn plain_row_item_keeps_its_quotes() {
+    let svg = texts(r#"Row[{"\"ab\"", 1}]"#);
+    assert!(svg.contains(">&quot;ab&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn graphics_text_keeps_its_quotes() {
+    let svg = texts(r#"Graphics[Text["\"x\""]]"#);
+    assert!(svg.contains(">&quot;x&quot;</text>"), "{svg}");
+  }
+
+  #[test]
+  fn unquoted_text_is_unchanged() {
+    let svg = texts(r#"Style["x", Red]"#);
+    assert!(svg.contains(">x</text>"), "{svg}");
+    assert!(!svg.contains("&quot;"), "{svg}");
+  }
+}
+
+mod proportional_row_separator {
+  use super::*;
+
+  fn width(code: &str) -> f64 {
+    clear_state();
+    let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+    let start = svg.find("width=\"").expect("svg width") + 7;
+    let end = start + svg[start..].find('"').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  /// Each blank of a `"    "` separator between the items of a `Text` row
+  /// is set in the proportional text face (0.278 em), not at the much
+  /// wider monospace advance, so the four blanks take about 15.6 points.
+  #[test]
+  fn text_row_blanks_take_the_text_face_width() {
+    let joined = width(r#"Text[Row[{1, 22, 333}]]"#);
+    let spaced = width(r#"Text[Row[{1, 22, 333}, "    "]]"#);
+    let gaps = spaced - joined;
+    let expected = 2.0 * 4.0 * 0.278 * 14.0;
+    assert!((gaps - expected).abs() < 2.0, "{gaps} vs {expected}");
+  }
+
+  /// A separator styled in a proportional `FontFamily` is measured in that
+  /// face too, while a plain row keeps the monospace separator.
+  #[test]
+  fn styled_proportional_separator_is_narrow() {
+    let joined = width(r#"Row[{1, 22, 333}]"#);
+    let mono = width(r#"Row[{1, 22, 333}, "    "]"#);
+    let sans =
+      width(r#"Row[{1, 22, 333}, Style["    ", FontFamily -> "Helvetica"]]"#);
+    assert!(
+      sans - joined < 0.6 * (mono - joined),
+      "{joined} {sans} {mono}"
+    );
   }
 }

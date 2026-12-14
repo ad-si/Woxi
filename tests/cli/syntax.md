@@ -79,6 +79,17 @@ False
 ```
 
 
+## Implicit multiplication inside a list
+
+A space between two operands multiplies them, also inside a list literal,
+so the list below is evaluated rather than printed as typed:
+
+```scrut
+$ wo '{x {1, 2}, 3}'
+{{x, 2*x}, 3}
+```
+
+
 ## Apply (`@@`) and Map (`/@`) inside an implicit product
 
 `@@`, `@@@` and `/@` bind tighter than multiplication, so in `a b @@ c` the
@@ -106,6 +117,24 @@ list` negates the whole applied result rather than negating just `Plus`:
 ```scrut
 $ wo 'x = -Plus @@ {1, 2, 3}'
 -6
+```
+
+
+## Unary plus (`+x`)
+
+A leading `+` is `Plus` with a single argument.
+It evaluates away, but stays visible in held code:
+
+```scrut
+$ wo 'Hold[+a, b + +c] /. Plus -> f'
+Hold[f[a], f[b, f[c]]]
+```
+
+That makes `HoldForm[+##] &` a way to keep a sum in a chosen order:
+
+```scrut
+$ wo 'HoldForm[+##] & @@ {x^3, 1, x}'
+HoldForm[x^3 + 1 + x]
 ```
 
 
