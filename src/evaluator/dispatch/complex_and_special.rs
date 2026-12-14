@@ -7815,14 +7815,13 @@ impl TfProduct {
 /// a fraction bar, so the evaluated `Times[a, Power[b, -1]]` sets as `a/b`
 /// rather than `a b⁻¹`.
 fn tf_times(expr: &Expr) -> Expr {
-  // A rational coefficient of a product holding a sum (or a power of one)
-  // is set as a fraction in front of it, as in StandardForm:
-  // `6/5 (x² - 7x/4)` and `6/5 (x - 7/8)²` rather than one fraction bar
-  // over the whole product. So is one of factors that box too heavily to
-  // go over the bar (see `rational_coefficient_factors_weight`):
-  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`, but `log(x)/2` and `-u²/2`.
-  // A negative coefficient is set behind a minus. Another divisor keeps
-  // the whole product over the bar.
+  // A rational coefficient is folded into one fraction with factors that
+  // box lightly, as TeXForm does (see
+  // `rational_coefficient_factors_weight`): `(n - 1)/3`, `(a b + c)/4`,
+  // `log(x)/2` and `-u²/2` stack over the bar. Factors that box too heavily
+  // keep it as a fraction in front: `1/2 (p² - r²)`, `6/5 (x - 7/8)²`,
+  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`. A negative coefficient is set
+  // behind a minus. Another divisor keeps the whole product over the bar.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Times"
     && args.len() >= 2
@@ -7836,19 +7835,11 @@ fn tf_times(expr: &Expr) -> Expr {
     && *q > 1
   {
     let rest = &args[1..];
-    let sum_like = |f: &Expr| {
-      tf_is_additive(f)
-        || matches!(crate::functions::graphics::as_power(f),
-          Some((base, exp)) if tf_is_additive(base)
-            && matches!(exp, Expr::Integer(n) if *n > 0))
-    };
     let heavy =
       crate::functions::string_ast::rational_coefficient_factors_weight(rest)
         + usize::from(*p < 0)
         > 2;
-    if ((*p > 0 && rest.iter().any(sum_like)) || heavy)
-      && rest.iter().all(|f| tf_reciprocal_factor(f).is_none())
-    {
+    if heavy && rest.iter().all(|f| tf_reciprocal_factor(f).is_none()) {
       let fraction = tf_box(
         "FractionBox",
         vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],

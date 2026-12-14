@@ -8174,11 +8174,11 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
     // it serializes to leaked into the picture as literal source.
     // `RawBoxes[boxes]` / `DisplayForm[boxes]` hand over a box tree, which
     // is drawn as the typeset text it describes, not as the `RowBox[…]`
-    // source.
+    // source, its scripts kept raised (`2⁰`), not run into the base.
     Expr::FunctionCall { name, args }
       if is_box_display_wrapper(name, args) =>
     {
-      box_expr_to_plain(&box_display_content(name, args))
+      box_expr_to_label_text(&box_display_content(name, args))
     }
     Expr::FunctionCall { name, args }
       if matches!(
@@ -8214,7 +8214,8 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
         {
           graphics_text_content(&call1("HoldForm", targs[0].clone()))
         }
-        held => box_expr_to_plain(
+        // Its scripts stay raised: `HoldForm[2^0]` reads `2⁰`, not `20`.
+        held => box_expr_to_label_text(
           &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
             &release_dynamics(held),
           ),

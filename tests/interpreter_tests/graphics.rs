@@ -100021,3 +100021,24 @@ fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
   let (wide, narrow) = (pinned("0"), pinned("3"));
   assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }
+
+/// Box trees shown through `DisplayForm` and held powers in a graphics
+/// `Text` keep their superscripts raised instead of running the exponent
+/// into the base (`2^0` read as `20`).
+#[test]
+fn graphics_text_keeps_superscripts_of_displayed_and_held_boxes() {
+  for (code, text) in [
+    (
+      r#"Text[DisplayForm[RowBox[{"5", " + ", TagBox[SuperscriptBox["2", "3"], HoldForm]}]], {0, 0}]"#,
+      "5 + 2³",
+    ),
+    (
+      r#"Text[DisplayForm[SuperscriptBox["3", "2"]], {0, 0}]"#,
+      "3²",
+    ),
+    ("Text[HoldForm[2^0], {0, 0}]", "2⁰"),
+  ] {
+    let svg = export_svg(&format!("Graphics[{code}]"));
+    assert!(svg.contains(&format!(">{text}</text>")), "{code}: {svg}");
+  }
+}
