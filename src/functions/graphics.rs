@@ -45013,18 +45013,21 @@ fn grid_svg_styled_internal_reporting(
           }
         }
         "TableHeadings" => match replacement.as_ref() {
-          // TableHeadings -> {{row_h...}, {col_h...}} (either may be None)
+          // TableHeadings -> {rows, cols}: each side is a heading list,
+          // `Automatic` (numbered from 1) or `None` (no headings).
           Expr::List(lists) => {
-            if !lists.is_empty()
-              && let Expr::List(rh) = &lists[0]
-            {
-              row_headings = rh.to_vec();
-            }
-            if lists.len() >= 2
-              && let Expr::List(ch) = &lists[1]
-            {
-              col_headings = ch.to_vec();
-            }
+            let side = |spec: Option<&Expr>, count: usize| -> Vec<Expr> {
+              match spec {
+                Some(Expr::List(items)) => items.to_vec(),
+                Some(Expr::Identifier(v)) if v == "Automatic" => {
+                  (1..=count).map(|i| Expr::Integer(i as i128)).collect()
+                }
+                _ => Vec::new(),
+              }
+            };
+            let n_cols = rows.iter().map(std::vec::Vec::len).max().unwrap_or(0);
+            row_headings = side(lists.first(), rows.len());
+            col_headings = side(lists.get(1), n_cols);
           }
           // TableHeadings -> Automatic: label rows and columns with their
           // 1-based indices.

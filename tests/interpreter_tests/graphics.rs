@@ -49837,6 +49837,55 @@ mod graphics_list {
   }
 
   #[test]
+  fn tableform_automatic_headings_on_one_side() {
+    // `Automatic` for one side numbers its rows or columns from 1 while
+    // the other side keeps its explicit heading list.
+    let count =
+      |svg: &str, s: &str| svg.matches(&format!(">{s}</text>")).count();
+    clear_state();
+    let svg = interpret_with_stdout(
+      "TableForm[{{5, 6}, {7, 8}, {9, 0}}, \
+       TableHeadings -> {Automatic, {\"x\", \"y\"}}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(svg.contains(">x</text>") && svg.contains(">y</text>"));
+    for n in ["1", "2", "3"] {
+      assert_eq!(count(&svg, n), 1, "row heading {n} in {svg}");
+    }
+    // Row headings sit in a column left of the body.
+    let x_of = |s: &str| -> f64 {
+      let line = svg
+        .lines()
+        .find(|l| l.contains(&format!(">{s}</text>")))
+        .unwrap();
+      line
+        .split(" x=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+    };
+    assert!(x_of("1") < x_of("5"), "{svg}");
+
+    clear_state();
+    let svg = interpret_with_stdout(
+      "TableForm[{{5, 6, 7}}, TableHeadings -> {{\"r\"}, Automatic}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(svg.contains(">r</text>"));
+    for n in ["1", "2", "3"] {
+      assert_eq!(count(&svg, n), 1, "column heading {n} in {svg}");
+    }
+  }
+
+  #[test]
   fn tableform_3d_list_transposed_blocks() {
     // TableForm on 3D list: each block is transposed (sub-lists become columns),
     // blocks stacked vertically.

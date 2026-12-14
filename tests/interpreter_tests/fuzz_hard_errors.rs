@@ -16249,7 +16249,20 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
-    check("DateDifference[{2020, 1, 1}]", "-2538 days", &[]);
+    // A lone date is measured from today, so the day count changes daily:
+    // compare against the explicit two-date form instead of a fixed value.
+    clear_state();
+    let lone = interpret_with_stdout("DateDifference[{2020, 1, 1}]").unwrap();
+    assert!(lone.warnings.is_empty(), "{:?}", lone.warnings);
+    clear_state();
+    let explicit =
+      interpret_with_stdout("DateDifference[Today, {2020, 1, 1}]").unwrap();
+    assert_eq!(lone.result, explicit.result);
+    assert!(
+      lone.result.starts_with('-') && lone.result.ends_with(" days"),
+      "{}",
+      lone.result
+    );
   }
 
   #[test]
