@@ -52716,6 +52716,15 @@ fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
   if let Some(text) = text_through_items(expr) {
     return resolve_display_item_face(&text);
   }
+  // `TraditionalForm[Style[Text[layout]]]`: the `Text` display face holds
+  // for everything it contains, so it is hoisted outside the form and style
+  // wrappers (`Text[TraditionalForm[Style[layout]]]`), as it is for the
+  // same item at top level. Typesetting the wrapped chain as one formula
+  // would lose what its boxes cannot carry, such as a nested grid's frame
+  // and background.
+  if let Some(hoisted) = hoist_text_display(expr) {
+    return resolve_display_item_face(&hoisted);
+  }
   let merged = merged_nested_styles(expr);
   let expr = &merged;
   let (resolved, shows_text) = resolve_display_item_content(expr);

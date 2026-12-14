@@ -48838,6 +48838,32 @@ mod pane_wrapper_display {
     assert!(svg.contains("left") && svg.contains("right"), "{svg}");
   }
 
+  // `TraditionalForm[Style[Text@Grid[…, opts]]]` as a grid item keeps the
+  // nested grid's own options: the `Text` face is hoisted out of the form
+  // and style wrappers, so the table is drawn with its frame and row
+  // backgrounds instead of being typeset as a bare formula without them.
+  #[test]
+  fn traditional_form_of_styled_text_grid_item_keeps_frame_and_background() {
+    clear_state();
+    let inner = "Grid[{{a, b}, {c, d}}, Frame -> All, \
+      Background -> {None, {{Yellow, White}}}]";
+    let draw = |item: String| {
+      interpret_with_stdout(&format!("Grid[{{{{1, {item}}}}}]"))
+        .unwrap()
+        .graphics
+        .expect("grid should render")
+    };
+    let rules = |svg: &str| svg.matches("<line").count();
+    let plain = draw(inner.to_string());
+    let wrapped = draw(format!("TraditionalForm[Style[Text@{inner}]]"));
+    let sized = draw(format!("TraditionalForm[Style[Text@{inner}, 12]]"));
+    assert!(rules(&plain) > 0, "expected frame lines: {plain}");
+    for svg in [&wrapped, &sized] {
+      assert_eq!(rules(svg), rules(&plain), "frame lost: {svg}");
+      assert!(svg.contains("rgb(255,255,0)"), "row background lost: {svg}");
+    }
+  }
+
   // The same item with a size directive still draws the table.
   #[test]
   fn column_item_styled_text_grid_draws_the_table() {
