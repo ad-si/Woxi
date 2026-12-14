@@ -6417,14 +6417,7 @@ fn parse_paren_extended(pair: Pair<Rule>) -> Expr {
 /// Build a call to a Flat logical head, collapsing a same-head left
 /// operand: Xor[a, b] \[Xor] c becomes Xor[a, b, c].
 fn flat_logical_call(head: &str, left: &Expr, right: &Expr) -> Expr {
-  let mut args: Vec<Expr> = match left {
-    Expr::FunctionCall { name, args } if name == head => {
-      args.iter().cloned().collect()
-    }
-    _ => vec![left.clone()],
-  };
-  args.push(right.clone());
-  call(head, args)
+  call(head, vec![left.clone(), right.clone()])
 }
 
 /// Named-character operators that still need a right-hand operand, in both the
@@ -6819,11 +6812,11 @@ fn build_expr_with_precedence(
   // extending? Only then may `a ⨯ b ⨯ c` collapse to `Cross[a, b, c]`; a
   // `Cross[…]` that came from parentheses or an explicit call is an operand.
   let mut in_cross_chain = false;
-  // The Flat infix operator (`.` or `**`) that built the current `result`
-  // in this loop, if any: `a . b . c` extends that one call to
-  // `Dot[a, b, c]` as in Wolfram, while a parenthesized `(a . b) . c` arrives
-  // as a term and stays nested.
-  let mut flat_chain_op: Option<&str> = None;
+  // The head of the Flat infix operator (`.`, `**`, `~~`, `⋃`, …) that
+  // built the current `result` in this loop, if any: `a . b . c` extends
+  // that one call to `Dot[a, b, c]` as in Wolfram, while a parenthesized
+  // `(a . b) . c` arrives as a term and stays nested.
+  let mut flat_chain_op: Option<&'static str> = None;
 
   while op_idx < operators.len() {
     let op_str = &operators[op_idx];
@@ -6964,15 +6957,14 @@ fn build_expr_with_precedence(
       build_expr_with_precedence(terms, operators, op_idx + 1, next_min_prec);
 
     // Create the binary operation
-    let is_flat_chain_op = matches!(assoc_op_str, "." | "**")
-      || generic_infix_operator(assoc_op_str)
-        .is_some_and(|op| op.4 == InfixGrouping::Flat);
+    let flat_head = flat_chain_head(assoc_op_str);
+    let is_flat_chain_op = flat_head.is_some();
     result = if is_cross_op(op_str) && !in_cross_chain {
       // First ⨯ of a chain: group binary, so `(a ⨯ b) ⨯ c` and
       // `Cross[a, b] ⨯ c` both stay `Cross[Cross[a, b], c]`.
       call("Cross", vec![result.clone(), right.clone()])
     } else if is_flat_chain_op
-      && flat_chain_op == Some(assoc_op_str)
+      && flat_chain_op == flat_head
       && let Expr::FunctionCall { args, .. } = &mut result
     {
       args.push(if op_str.ends_with("_NEG") {
@@ -6989,7 +6981,7 @@ fn build_expr_with_precedence(
       )
     };
     in_cross_chain = is_cross_op(op_str);
-    flat_chain_op = is_flat_chain_op.then_some(assoc_op_str);
+    flat_chain_op = flat_head;
 
     // Count how many terms were consumed on the right
     let mut right_terms = 1;
@@ -7004,6 +6996,43 @@ fn build_expr_with_precedence(
   }
 
   result
+}
+
+/// The head of an infix operator whose chains Wolfram parses into one call,
+/// `a ⋃ b ⋃ c` as `Union[a, b, c]`, while an operand that is such a call
+/// written in parentheses stays nested: `(a ⋃ b) ⋃ c` is
+/// `Union[Union[a, b], c]`. Any spelling of an operator gives its head, so a
+/// chain mixing `\[Union]` and `⋃` is still one call.
+fn flat_chain_head(op: &str) -> Option<&'static str> {
+  Some(match op {
+    "." => "Dot",
+    "**" => "NonCommutativeMultiply",
+    "~~" => "StringExpression",
+    "\\[Xor]" | "\u{22BB}" => "Xor",
+    "\\[Nand]" | "\u{22BC}" => "Nand",
+    "\\[Nor]" | "\u{22BD}" => "Nor",
+    "\\[Equivalent]" | "\u{29E6}" => "Equivalent",
+    "\\[CirclePlus]" | "\u{2295}" => "CirclePlus",
+    "\\[CircleTimes]" | "\u{2297}" => "CircleTimes",
+    "\\[CenterDot]" | "\u{00B7}" => "CenterDot",
+    "\\[Star]" | "\u{22C6}" => "Star",
+    "\\[Diamond]" | "\u{22C4}" => "Diamond",
+    "\\[Backslash]" | "\u{2216}" => "Backslash",
+    "\\[CircleDot]" | "\u{2299}" => "CircleDot",
+    "\\[SmallCircle]" | "\u{2218}" => "SmallCircle",
+    "\\[Union]" | "\u{22C3}" => "Union",
+    "\\[Intersection]" | "\u{22C2}" => "Intersection",
+    "\\[Wedge]" | "\u{22C0}" => "Wedge",
+    "\\[Vee]" | "\u{22C1}" => "Vee",
+    "\\[TensorProduct]" | "\u{F3DA}" => "TensorProduct",
+    "\\[Cap]" | "\u{2322}" => "Cap",
+    "\\[Cup]" | "\u{2323}" => "Cup",
+    _ => {
+      return generic_infix_operator(op)
+        .filter(|row| row.4 == InfixGrouping::Flat)
+        .map(|row| row.1);
+    }
+  })
 }
 
 /// Is this operator token one of the spellings of the `⨯` (`Cross`) infix
@@ -7078,19 +7107,10 @@ fn build_colon(left: &Expr, right: &Expr) -> Expr {
 }
 
 /// Create a binary operation from two expressions and an operator string
-/// Build a flat (associative) binary operator, flattening chains so that
-/// `a op b op c` collapses to `head[a, b, c]`.
+/// The first, binary call of a Flat infix operator's chain; the precedence
+/// climb extends it to `head[a, b, c]` (see `flat_chain_head`).
 fn build_flat_op(head: &str, left: &Expr, right: &Expr) -> Expr {
-  let mut parts = Vec::new();
-  for side in [left, right] {
-    match side {
-      Expr::FunctionCall { name, args } if name == head => {
-        parts.extend(args.iter().cloned());
-      }
-      other => parts.push(other.clone()),
-    }
-  }
-  call(head, parts)
+  call(head, vec![left.clone(), right.clone()])
 }
 
 /// `make_binary_op` for operands the caller no longer needs. The common
@@ -7248,6 +7268,8 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       call("Function", vec![left.clone(), right.clone()])
     }
     // Flat symbolic ring operators: a ⊕ b ⊕ c → CirclePlus[a, b, c], etc.
+    // The precedence climb extends a chain (see `flat_chain_head`); these
+    // build its first, binary call.
     "\\[CirclePlus]" | "\u{2295}" => build_flat_op("CirclePlus", left, right),
     "\\[CircleTimes]" | "\u{2297}" => build_flat_op("CircleTimes", left, right),
     "\\[CenterDot]" | "\u{00B7}" => build_flat_op("CenterDot", left, right),
@@ -7286,56 +7308,10 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       call("Cross", parts)
     }
     "\\[TensorProduct]" | "\u{F3DA}" => {
-      // TensorProduct is Flat: flatten chains a ⊗ b ⊗ c → TensorProduct[a, b, c].
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "TensorProduct" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      match right {
-        Expr::FunctionCall { name, args } if name == "TensorProduct" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(right.clone()),
-      }
-      call("TensorProduct", parts)
+      build_flat_op("TensorProduct", left, right)
     }
-    "\\[Cap]" | "\u{2322}" => {
-      // Cap is Flat/associative — flatten chains: a ⌢ b ⌢ c → Cap[a, b, c].
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "Cap" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      match right {
-        Expr::FunctionCall { name, args } if name == "Cap" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(right.clone()),
-      }
-      call("Cap", parts)
-    }
-    "\\[Cup]" | "\u{2323}" => {
-      // Cup is Flat/associative — flatten chains: a ⌣ b ⌣ c → Cup[a, b, c].
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "Cup" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      match right {
-        Expr::FunctionCall { name, args } if name == "Cup" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(right.clone()),
-      }
-      call("Cup", parts)
-    }
+    "\\[Cap]" | "\u{2322}" => build_flat_op("Cap", left, right),
+    "\\[Cup]" | "\u{2323}" => build_flat_op("Cup", left, right),
     "\\[RightTee]" | "\u{22A2}" => {
       call("RightTee", vec![left.clone(), right.clone()])
     }
@@ -7348,20 +7324,9 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     "\\[DoubleLeftTee]" | "\u{2AE4}" => {
       call("DoubleLeftTee", vec![left.clone(), right.clone()])
     }
-    "~~" => {
-      // A chain `a ~~ b ~~ c` folds left into one StringExpression; a
-      // right operand that is one came from parentheses, `a ~~ (b ~~ c)`,
-      // and stays nested as in Wolfram (evaluation flattens it anyway).
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "StringExpression" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      parts.push(right.clone());
-      call("StringExpression", parts)
-    }
+    // A chain `a ~~ b ~~ c` is extended into one call by the precedence
+    // climb (see `flat_chain_head`); a parenthesized operand stays nested.
+    "~~" => build_flat_op("StringExpression", left, right),
     "/@" => Expr::Map {
       func: Box::new(left.clone()),
       list: Box::new(right.clone()),

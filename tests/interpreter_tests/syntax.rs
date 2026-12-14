@@ -16253,3 +16253,59 @@ fn divide_binds_tighter_than_times() {
     );
   }
 }
+
+mod parenthesized_flat_operator_chains {
+  use super::*;
+
+  fn full(code: &str) -> String {
+    interpret(&format!("ToString[FullForm[Hold[{code}]]]")).unwrap()
+  }
+
+  // Regression (diff fuzzer): a parenthesized operand of a Flat infix
+  // operator was flattened into the chain around it.
+  #[test]
+  fn parentheses_keep_the_group_nested() {
+    assert_eq!(
+      full("(x ~~ 2) ~~ 0"),
+      "Hold[StringExpression[StringExpression[x, 2], 0]]"
+    );
+    assert_eq!(
+      full("(a \\[Union] b) \\[Union] c"),
+      "Hold[Union[Union[a, b], c]]"
+    );
+    assert_eq!(
+      full("a \\[Intersection] (b \\[Intersection] c)"),
+      "Hold[Intersection[a, Intersection[b, c]]]"
+    );
+    assert_eq!(
+      full("(a \\[CirclePlus] b) \\[CirclePlus] c"),
+      "Hold[CirclePlus[CirclePlus[a, b], c]]"
+    );
+    assert_eq!(
+      full("(a \\[TensorProduct] b) \\[TensorProduct] c"),
+      "Hold[TensorProduct[TensorProduct[a, b], c]]"
+    );
+    assert_eq!(full("(a \\[Cap] b) \\[Cap] c"), "Hold[Cap[Cap[a, b], c]]");
+    assert_eq!(full("(a \\[Xor] b) \\[Xor] c"), "Hold[Xor[Xor[a, b], c]]");
+    assert_eq!(
+      full("(a \\[Equivalent] b) \\[Equivalent] c"),
+      "Hold[Equivalent[Equivalent[a, b], c]]"
+    );
+  }
+
+  #[test]
+  fn unparenthesized_chains_are_one_call() {
+    assert_eq!(
+      full("a ~~ b ~~ c ~~ d"),
+      "Hold[StringExpression[a, b, c, d]]"
+    );
+    assert_eq!(
+      full("(a ~~ b) ~~ c ~~ d"),
+      "Hold[StringExpression[StringExpression[a, b], c, d]]"
+    );
+    assert_eq!(full("a \\[Union] b \u{22C3} c"), "Hold[Union[a, b, c]]");
+    assert_eq!(full("a \\[Nand] b \\[Nand] c"), "Hold[Nand[a, b, c]]");
+    assert_eq!(full("a \\[Wedge] b \\[Wedge] c"), "Hold[Wedge[a, b, c]]");
+    assert_eq!(full("a \\[Xor] b \\[Nand] c"), "Hold[Xor[a, Nand[b, c]]]");
+  }
+}
