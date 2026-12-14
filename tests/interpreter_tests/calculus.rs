@@ -34646,3 +34646,43 @@ mod integrate_monomial_times_squared_tangent {
     );
   }
 }
+
+mod integrate_expanded_polynomial_product {
+  use super::*;
+
+  // A polynomial sum times a transcendental factor integrates as the
+  // expanded sum, as wolframscript does.
+  #[test]
+  fn expands_before_integrating() {
+    for (code, expected) in [
+      (
+        "Integrate[(1 + x) Sin[x], x]",
+        "-Cos[x] - x*Cos[x] + Sin[x]",
+      ),
+      (
+        "Integrate[(1 + x^2) Cos[x], x]",
+        "2*x*Cos[x] + Sin[x] + (-2 + x^2)*Sin[x]",
+      ),
+      (
+        "Integrate[(2 + x) Sec[x]^2, x]",
+        "Log[Cos[x]] + 2*Tan[x] + x*Tan[x]",
+      ),
+      (
+        "Integrate[(1 + x) ArcTan[x], x]",
+        "x*ArcTan[x] + (x^2*ArcTan[x])/2 + (-x + ArcTan[x])/2 - \
+         Log[1 + x^2]/2",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // An exponential factor keeps the collected form.
+  #[test]
+  fn exponential_stays_collected() {
+    assert_eq!(
+      interpret("Integrate[(1 + x) E^(2 x), x]").unwrap(),
+      "E^(2*x)*(1/4 + x/2)"
+    );
+  }
+}

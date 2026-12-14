@@ -9161,6 +9161,104 @@ fn try_integrate_poly_times_squared_tangent(
   Some(sum)
 }
 
+/// ∫ P(x) f(x) dx for a polynomial sum `P` times transcendental factors
+/// `f`, integrated as the expanded sum the way Wolfram does it:
+/// `∫ (1 + x) Sin[x] dx = -Cos[x] - x*Cos[x] + Sin[x]`, the sum of
+/// `∫ Sin[x] dx` and `∫ x Sin[x] dx`.
+fn try_integrate_expanded_polynomial_product(
+  expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::is_polynomial;
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  let transcendental_head = |name: &str| {
+    matches!(
+      name,
+      "Sin"
+        | "Cos"
+        | "Tan"
+        | "Cot"
+        | "Sec"
+        | "Csc"
+        | "Sinh"
+        | "Cosh"
+        | "Tanh"
+        | "Coth"
+        | "Sech"
+        | "Csch"
+        | "Log"
+        | "ArcTan"
+        | "ArcSin"
+        | "ArcCos"
+        | "ArcSinh"
+        | "ArcCosh"
+        | "ArcTanh"
+        | "Erf"
+    )
+  };
+  let is_transcendental = |f: &Expr| -> bool {
+    let (base, exponent) = match f {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], Some(&args[1]))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), Some(right.as_ref())),
+      _ => (f, None),
+    };
+    // Not an exponential `b^g(x)`: Wolfram keeps `∫ (1 + x) E^(2 x) dx`
+    // collected, `E^(2*x)*(1/4 + x/2)`.
+    if exponent.is_some_and(|e| !matches!(e, Expr::Integer(k) if *k > 0)) {
+      return false;
+    }
+    matches!(base, Expr::FunctionCall { name, args }
+      if args.len() == 1 && contains_var(&args[0], var)
+        && transcendental_head(name))
+  };
+  let mut has_sum = false;
+  let mut has_transcendental = false;
+  for f in &factors {
+    if !contains_var(f, var) {
+      continue;
+    }
+    if is_transcendental(f) {
+      has_transcendental = true;
+    } else if is_polynomial(f, var) {
+      let base = match f {
+        Expr::FunctionCall { name, args } if name == "Power" => &args[0],
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left.as_ref(),
+        _ => f,
+      };
+      if crate::functions::collect_additive_terms(base).len() > 1 {
+        has_sum = true;
+      }
+    } else {
+      return None;
+    }
+  }
+  if !has_sum || !has_transcendental {
+    return None;
+  }
+  let expanded = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(expr),
+  )
+  .ok()?;
+  if !matches!(&expanded, Expr::FunctionCall { name, .. } if name == "Plus") {
+    return None;
+  }
+  integrate(&expanded, var)
+}
+
 /// `c/p(x)` in the form Wolfram integrates: divided through by the integer
 /// content of `c` and the polynomial `p`, and, for a linear `p`, with a
 /// negative `c` moved into a non-monic denominator. `None` when neither
@@ -12600,6 +12698,9 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
     return Some(result);
   }
   if let Some(result) = try_integrate_poly_times_squared_tangent(expr, var) {
+    return Some(result);
+  }
+  if let Some(result) = try_integrate_expanded_polynomial_product(expr, var) {
     return Some(result);
   }
   // Polynomial products should integrate coefficient by coefficient before
