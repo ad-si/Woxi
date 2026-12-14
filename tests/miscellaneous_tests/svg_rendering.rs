@@ -235,6 +235,24 @@ mod tests {
   }
 
   #[test]
+  fn test_width_bracketing_bars_measure_drawn_bars() {
+    // `BracketingBar[x]` draws as `|x|` (and `DoubleBracketingBar[x]` as
+    // `‖x‖`): its width is the content plus the two bars, not the length
+    // of the `BracketingBar[…]` source, which left a wide gap after it in
+    // a `Row` label.
+    for head in ["BracketingBar", "DoubleBracketingBar"] {
+      for inner in [Expr::Integer(-97), plus2(id_expr("x"), id_expr("y"))] {
+        let inner_w = estimate_display_width(&inner);
+        let w = estimate_display_width(&call1(head, inner));
+        assert!(
+          (w - (inner_w + 2.0)).abs() < 0.01,
+          "{head} width should be content + 2 bars: got {w}, content {inner_w}"
+        );
+      }
+    }
+  }
+
+  #[test]
   fn test_width_power_simple_base_no_parens() {
     // x^2: no parentheses needed
     let base = id_expr("x");
@@ -3693,12 +3711,47 @@ mod tests {
          None, None}]",
       );
       assert!(
-        svg.contains("m/s<tspan baseline-shift=\"super\""),
+        svg.contains(
+          "m/<tspan font-style=\"italic\">s</tspan>\
+<tspan baseline-shift=\"super\""
+        ),
         "expected a typeset exponent: {svg}"
       );
       assert!(
         !svg.contains("SuperscriptBox"),
         "the box source must not be drawn: {svg}"
+      );
+    }
+
+    #[test]
+    fn plot3d_axes_label_box_code_is_set_in_traditional_form() {
+      // A 3-D axis label is set in `TraditionalForm`, like a 2-D one: the
+      // one-letter symbols of the box code a string embeds are italic,
+      // script included, and so is a lone Greek letter of its plain text.
+      let svg = svg_of(
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> \
+         {\"\\!\\(\\*SubscriptBox[\\(k\\), \\(x\\)]\\)\", \
+         \"\\!\\(\\*SubscriptBox[\\(k\\), \\(max\\)]\\)\", \
+         \"\u{3BC} in units\"}]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">k</tspan><tspan \
+baseline-shift=\"sub\" font-size=\"70%\"><tspan \
+font-style=\"italic\">x</tspan></tspan>"
+        ),
+        "expected an italic k with an italic x script: {svg}"
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">k</tspan><tspan \
+baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
+        ),
+        "a longer script stays upright: {svg}"
+      );
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">\u{3BC}</tspan> in units"),
+        "expected an italic lone Greek letter: {svg}"
       );
     }
 
@@ -6236,6 +6289,36 @@ mod tests {
         assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
       }
       assert!(svg.contains(">x</text>"), "the formula is kept: {svg}");
+    }
+
+    /// A `Pane[text, w]` item of a `Column` (or `Row`) that sets a width
+    /// alone breaks its text into lines at `w`, as the same pane does on
+    /// its own, instead of setting it as one long line.
+    #[test]
+    fn width_only_pane_in_a_layout_wraps_at_its_width() {
+      let text = "one two three four five six seven eight nine ten";
+      for layout in [
+        format!(r#"Column[{{Pane["{text}", 100], "x"}}]"#),
+        format!(r#"Column[{{Pane["{text}", 100]}}, Alignment -> Top]"#),
+        format!(r#"Style[Column[{{Pane["{text}", 100]}}], 12]"#),
+        format!(r#"Row[{{Pane["{text}", 100]}}]"#),
+      ] {
+        let svg = woxi::interpret(&format!(r#"ExportString[{layout}, "SVG"]"#))
+          .unwrap();
+        assert!(
+          !svg.contains(&format!(">{text}</text>")),
+          "{layout} is not set on one line: {svg}"
+        );
+        assert!(svg.contains(">one two"), "{layout}: {svg}");
+        assert!(svg.contains("nine ten</text>"), "{layout}: {svg}");
+        let width: f64 = svg
+          .split("width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap();
+        assert!(width <= 120.0, "{layout} is about the pane wide: {svg}");
+      }
     }
 
     /// An embedded `\!\(…\)` box in re-flowed `Pane` text is one unit as
