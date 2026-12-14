@@ -419,6 +419,17 @@ pub fn duration_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
 
+  // A unit that is no unit name is reported first.
+  if let Some(unit) = args.get(1)
+    && !matches!(unit, Expr::String(_) | Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Duration::unkunit: Unable to interpret unit specification ",
+      unit,
+      ".",
+    ));
+    return unev();
+  }
   let Expr::FunctionCall { name, args: oargs } = &args[0] else {
     durinv(&args[0]);
     return unev();
