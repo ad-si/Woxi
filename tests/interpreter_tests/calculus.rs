@@ -34686,3 +34686,73 @@ mod integrate_expanded_polynomial_product {
     );
   }
 }
+
+mod integrate_power_times_log_power {
+  use super::*;
+
+  #[test]
+  fn primitive_forms() {
+    for (code, expected) in [
+      (
+        "Integrate[x Log[x]^2, x]",
+        "(x^2*(1 - 2*Log[x] + 2*Log[x]^2))/4",
+      ),
+      (
+        "Integrate[x^2 Log[x]^3, x]",
+        "(x^3*(-2 + 6*Log[x] - 9*Log[x]^2 + 9*Log[x]^3))/27",
+      ),
+      (
+        "Integrate[Sqrt[x] Log[x]^2, x]",
+        "(2*x^(3/2)*(8 - 12*Log[x] + 9*Log[x]^2))/27",
+      ),
+      (
+        "Integrate[x^(1/3) Log[x], x]",
+        "(3*x^(4/3)*(-3 + 4*Log[x]))/16",
+      ),
+      (
+        "Integrate[Log[x]^3, x]",
+        "x*(-6 + 6*Log[x] - 3*Log[x]^2 + Log[x]^3)",
+      ),
+      (
+        "Integrate[3 x Log[x]^2, x]",
+        "(3*x^2*(1 - 2*Log[x] + 2*Log[x]^2))/4",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A factor of -1/k flips a polynomial with a negative constant term;
+  // other negative constants stay in front.
+  #[test]
+  fn negative_constants() {
+    for (code, expected) in [
+      ("Integrate[-x^2 Log[x], x]", "(x^3*(1 - 3*Log[x]))/9"),
+      (
+        "Integrate[-x Log[x]^3, x]",
+        "(x^2*(3 - 6*Log[x] + 6*Log[x]^2 - 4*Log[x]^3))/8",
+      ),
+      (
+        "Integrate[-x Log[x]^2, x]",
+        "-1/4*(x^2*(1 - 2*Log[x] + 2*Log[x]^2))",
+      ),
+      (
+        "Integrate[-Sqrt[x] Log[x], x]",
+        "(-2*x^(3/2)*(-2 + 3*Log[x]))/9",
+      ),
+      (
+        "Integrate[-3 x Log[x]^3, x]",
+        "(-3*x^2*(-3 + 6*Log[x] - 6*Log[x]^2 + 4*Log[x]^3))/8",
+      ),
+      (
+        "Integrate[-Log[x]^3, x]",
+        "-(x*(-6 + 6*Log[x] - 3*Log[x]^2 + Log[x]^3))",
+      ),
+      ("Integrate[-Log[x], x]", "x - x*Log[x]"),
+      ("Integrate[-Log[x]/2, x]", "(x - x*Log[x])/2"),
+      ("Integrate[-3 Log[x], x]", "-3*x*(-1 + Log[x])"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

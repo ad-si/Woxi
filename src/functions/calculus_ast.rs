@@ -9259,6 +9259,153 @@ fn try_integrate_expanded_polynomial_product(
   integrate(&expanded, var)
 }
 
+/// ∫ c x^n Log[x]^m dx for exact rational `c` and `n > -1` and a positive
+/// integer `m`, in Wolfram's form: `x^(n+1)` times an integer polynomial in
+/// `Log[x]` over one denominator,
+///   ∫ x^n Log[x]^m dx = x^(n+1)/(n+1)^(m+1)
+///                       Σ_k (-1)^k m!/(m-k)! (n+1)^(m-k) Log[x]^(m-k),
+/// `∫ x Log[x]^2 dx = (x^2*(1 - 2*Log[x] + 2*Log[x]^2))/4`. The polynomial
+/// is made primitive.
+fn try_integrate_power_times_log_power(expr: &Expr, var: &str) -> Option<Expr> {
+  use crate::functions::math_ast::expr_to_rational;
+  let mut c = (1i128, 1i128);
+  let mut n = (0i128, 1i128);
+  let mut m: Option<i128> = None;
+  let is_var = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+  let is_log_of_var = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Log" && args.len() == 1 && is_var(&args[0]))
+  };
+  let power_parts = |e: &Expr| -> Option<(Expr, Expr)> {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Some((args[0].clone(), args[1].clone()))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => Some((*left.clone(), *right.clone())),
+      _ => None,
+    }
+  };
+  let mul =
+    |(a, b): (i128, i128), (p, q): (i128, i128)| -> Option<(i128, i128)> {
+      let (num, den) = (a.checked_mul(p)?, b.checked_mul(q)?);
+      let g = gcd_i128(num.abs(), den.abs()).max(1);
+      Some((num / g, den / g))
+    };
+  for f in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    if let Some(r) = expr_to_rational(&f) {
+      c = mul(c, r)?;
+    } else if is_var(&f) {
+      n = (n.0.checked_mul(1)?.checked_add(n.1)?, n.1);
+    } else if is_log_of_var(&f) {
+      m = Some(m.unwrap_or(0) + 1);
+    } else if let Some((base, exponent)) = power_parts(&f) {
+      if is_var(&base) {
+        let (p, q) = expr_to_rational(&exponent)?;
+        // n + p/q
+        let num = n.0.checked_mul(q)?.checked_add(p.checked_mul(n.1)?)?;
+        let den = n.1.checked_mul(q)?;
+        let g = gcd_i128(num.abs(), den.abs()).max(1);
+        n = (num / g, den / g);
+      } else if is_log_of_var(&base) {
+        let Expr::Integer(k) = exponent else {
+          return None;
+        };
+        if k < 1 {
+          return None;
+        }
+        m = Some(m.unwrap_or(0) + k);
+      } else {
+        return None;
+      }
+    } else {
+      return None;
+    }
+  }
+  let m = m?;
+  if m > 30 {
+    return None;
+  }
+  // n + 1 = p/q
+  // Only for n + 1 > 0: below, Wolfram's normalization of the polynomial
+  // varies from case to case (`(-1 - 2*Log[x] - 2*Log[x]^2)/(4*x^2)` but
+  // `(-3*(1 + 2*Log[x] + 2*Log[x]^2 + (4*Log[x]^3)/3))/(8*x^2)`).
+  let (p, q) = (n.0.checked_add(n.1)?, n.1);
+  if p <= 0 {
+    return None;
+  }
+  // q^m times the polynomial: (-1)^k m!/(m-k)! p^(m-k) q^k for Log^(m-k).
+  let mut coefficients = vec![0i128; m as usize + 1];
+  let mut falling = 1i128;
+  for k in 0..=m {
+    let sign = if k % 2 == 0 { 1 } else { -1 };
+    let value = falling
+      .checked_mul(p.checked_pow((m - k) as u32)?)?
+      .checked_mul(q.checked_pow(k as u32)?)?
+      .checked_mul(sign)?;
+    coefficients[(m - k) as usize] = value;
+    falling = falling.checked_mul(m - k)?;
+  }
+  // The factor in front: c q/p^(m+1), times the polynomial's content.
+  let content = coefficients
+    .iter()
+    .copied()
+    .fold(0, |g, v| gcd_i128(g, v.abs()));
+  let mut coefficients: Vec<i128> =
+    coefficients.iter().map(|v| v / content).collect();
+  // ∫ Log[x] dx is `x*(-1 + Log[x])`, and a factor of -1/k makes it
+  // `(x - x*Log[x])/k`: `∫ -Log[x] dx = x - x*Log[x]` but `∫ -3 Log[x] dx
+  // = -3*x*(-1 + Log[x])`.
+  if m == 1 && (p, q) == (1, 1) && c.0 == -1 {
+    let x = id_expr(var);
+    let log = call1("Log", x.clone());
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      crate::functions::math_ast::make_rational(1, c.1),
+      plus(vec![x.clone(), times(vec![Expr::Integer(-1), x, log])]),
+    ))
+    .ok();
+  }
+  let mut factor =
+    mul(c, (q.checked_mul(content)?, p.checked_pow(m as u32 + 1)?))?;
+  // A factor of -1/k takes the sign of a negative constant term with it:
+  // `∫ -x^2 Log[x] dx = (x^3*(1 - 3*Log[x]))/9`, but `∫ -Sqrt[x] Log[x] dx
+  // = (-2*x^(3/2)*(-2 + 3*Log[x]))/9` and `∫ -Log[x]^3 dx = -(x*(-6 + …))`.
+  if factor.0 == -1 && factor.1 > 1 && coefficients[0] < 0 {
+    factor.0 = 1;
+    coefficients = coefficients.iter().map(|v| -v).collect();
+  }
+  let log = call1("Log", id_expr(var));
+  let polynomial = plus(
+    coefficients
+      .iter()
+      .enumerate()
+      .filter(|(_, v)| **v != 0)
+      .map(|(j, v)| {
+        times2(
+          Expr::Integer(*v),
+          pow2(log.clone(), Expr::Integer(j as i128)),
+        )
+      })
+      .collect(),
+  );
+  crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    crate::functions::math_ast::make_rational(factor.0, factor.1),
+    pow2(
+      id_expr(var),
+      crate::functions::math_ast::make_rational(p, q),
+    ),
+    polynomial,
+  ]))
+  .ok()
+}
+
 /// `c/p(x)` in the form Wolfram integrates: divided through by the integer
 /// content of `c` and the polynomial `p`, and, for a linear `p`, with a
 /// negative `c` moved into a non-monic denominator. `None` when neither
@@ -12695,6 +12842,9 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
     return integrate(&reduced, var);
   }
   if let Some(result) = try_integrate_monomial_times_trig(expr, var) {
+    return Some(result);
+  }
+  if let Some(result) = try_integrate_power_times_log_power(expr, var) {
     return Some(result);
   }
   if let Some(result) = try_integrate_poly_times_squared_tangent(expr, var) {
