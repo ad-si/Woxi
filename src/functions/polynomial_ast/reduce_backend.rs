@@ -348,13 +348,13 @@ pub fn cylindrical_decomposition_ast(
   if args.len() != 2 {
     return Ok(unevaluated());
   }
-  // Numbers and strings are no variables.
+  // Numbers, strings and relations are no variables.
   let vars: Vec<&Expr> = match &args[1] {
     Expr::List(items) => items.iter().collect(),
     v => vec![v],
   };
   if let Some(bad) = vars.iter().find(|v| {
-    matches!(v, Expr::String(_))
+    matches!(v, Expr::String(_) | Expr::Comparison { .. })
       || crate::functions::predicate_ast::is_numeric_q(v)
   }) {
     crate::emit_message(&crate::syntax::format_message_with_expr(

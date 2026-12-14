@@ -1324,14 +1324,7 @@ fn break_at_exclusions(
 /// Whether `RegionFunction -> region` accepts the curve point `(x, y)`:
 /// `region[x, y]` evaluates to `True`.
 fn region_function_allows(region: &Expr, x: f64, y: f64) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y])
 }
 
 /// Keep only the stretches of a sampled curve that `RegionFunction ->
@@ -11289,12 +11282,25 @@ pub(crate) fn render_merged_plot_source(
   // shown after a `ListLinePlot` do not cover an `Inset` legend in its
   // `Epilog`). A list of their own keeps their styles from reaching the
   // `Epilog`.
-  let overlay: Vec<Expr> = source
+  // As primitives they are read in the coordinates of the picture, which a
+  // log axis puts in `Log` space: the points of a `ListLogPlot` shown over a
+  // `LogPlot` are drawn at `Log` of their values, as the curves are.
+  let overlay_source =
+    crate::functions::graphics::log_scaled_plot_source(source);
+  let ln = |v: f64| if v > 0.0 { v.ln() } else { f64::NAN };
+  let overlay_y_range = if source.log_y {
+    (ln(y_range.0), ln(y_range.1))
+  } else {
+    y_range
+  };
+  let overlay: Vec<Expr> = overlay_source
     .series
     .iter()
     .enumerate()
     .filter(|(_, s)| s.is_scatter != all_scatter)
-    .flat_map(|(i, _)| scatter_overlay_primitives(&source.series, i, y_range))
+    .flat_map(|(i, _)| {
+      scatter_overlay_primitives(&overlay_source.series, i, overlay_y_range)
+    })
     .collect();
   if !overlay.is_empty() {
     opts.epilog.insert(0, Expr::List(overlay.into()));

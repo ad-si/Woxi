@@ -475,16 +475,36 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     return ord;
   }
 
-  // Handle Infinity/-Infinity separately: they sort after all finite numbers
-  let a_inf = is_infinity_expr(a);
-  let b_inf = is_infinity_expr(b);
+  // Handle Infinity/-Infinity separately: they sort after all numbers, and
+  // against anything else as the `DirectedInfinity[…]` call they are (after
+  // symbols and `z^2`, before `f[x]`).
+  // (A `DirectedInfinity[…]` call already is that call.)
+  let directed_call = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedInfinity");
+  let a_inf = is_infinity_expr(a).filter(|_| !directed_call(a));
+  let b_inf = is_infinity_expr(b).filter(|_| !directed_call(b));
+  let as_call = |dir: i8| match dir {
+    -2 => call("DirectedInfinity", vec![]),
+    d => call("DirectedInfinity", vec![Expr::Integer(d as i128)]),
+  };
+  let is_number = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(e, Expr::FunctionCall { name, args }
+        if (name == "Rational" || name == "Complex") && args.len() == 2)
+  };
   match (a_inf, b_inf) {
     (Some(ai), Some(bi)) => {
       // Both infinity: ComplexInfinity < -Infinity < Infinity
       return ai.cmp(&bi);
     }
-    (Some(_), None) => return std::cmp::Ordering::Greater, // Infinity after everything
-    (None, Some(_)) => return std::cmp::Ordering::Less,
+    (Some(_), None) if is_number(b) => return std::cmp::Ordering::Greater,
+    (None, Some(_)) if is_number(a) => return std::cmp::Ordering::Less,
+    (Some(ai), None) => return canonical_cmp(&as_call(ai), b),
+    (None, Some(bi)) => return canonical_cmp(a, &as_call(bi)),
     (None, None) => {}
   }
 
@@ -1165,6 +1185,20 @@ pub fn position_extreme_ast(
     && !crate::functions::predicate_ast::is_atomic_object(first)
     && !matches!(first, Expr::FunctionCall { name, .. } if name == "SparseArray")
   {
+    // A bad count is reported in the call as given.
+    if let Some(n) = args.get(1)
+      && !matches!(n, Expr::Integer(k) if *k >= 0)
+      && !matches!(n, Expr::Identifier(s) if s == "Automatic")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intpma: Positive machine-sized integer or Automatic expected at position 2 in "
+        ),
+        &crate::helpers::unevaluated(name, args),
+        ".",
+      ));
+      return unevaluated();
+    }
     let mut list_args = args.to_vec();
     list_args[0] = Expr::List(elements.clone());
     let result = position_extreme_ast(&list_args, largest)?;

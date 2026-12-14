@@ -2761,6 +2761,155 @@ mod interpreter_tests {
     );
   }
 
+  /// The SVG `ExportString` gives for `code`.
+  fn exported_svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// Whether `svg` sets the source text of a `head[…]` call, either as one
+  /// string or typeset as boxes (the head a text node of its own).
+  fn shows_source(svg: &str, head: &str) -> bool {
+    svg.contains(&format!("{head}[")) || svg.contains(&format!(">{head}<"))
+  }
+
+  #[test]
+  fn test_styled_tooltip_button_renders_as_button() {
+    // `Style[Tooltip[Button[…], tip], …]` (also what a `Column` with a
+    // `BaseStyle` makes of a tooltipped button item) printed the source
+    // text of the `Tooltip` call instead of the button.
+    for code in [
+      "Style[Tooltip[Button[\"go\", x = 1], \"tip\"], Bold]",
+      "Column[{Tooltip[Button[\"go\", x = 1], \"tip\"]}, BaseStyle -> Red]",
+      "Row[{Tooltip[Button[\"go\", x = 1], \"tip\"], \"b\"}, BaseStyle -> Red]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        !shows_source(&svg, "Tooltip") && !shows_source(&svg, "Button"),
+        "{code} must not fall back to source text:\n{svg}"
+      );
+      assert!(svg.contains(">go<"), "{code} must draw its label:\n{svg}");
+      assert!(!svg.contains(">tip<"), "{code} must hide its tip:\n{svg}");
+    }
+  }
+
+  #[test]
+  fn test_nested_styled_button_renders_as_button() {
+    // Nested `Style`s around a `Button` (a layout's `BaseStyle` inside a
+    // styled grid) printed the button's source text.
+    for code in [
+      "Style[Style[Button[\"go\", x = 1], Red], Bold]",
+      "Style[Column[{Button[\"go\", x = 1]}, BaseStyle -> Red], Bold]",
+      "Column[{Style[Style[Button[\"go\", x = 1], Red], Bold]}]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        !shows_source(&svg, "Button"),
+        "{code} must not fall back to source text:\n{svg}"
+      );
+      assert!(svg.contains(">go<"), "{code} must draw its label:\n{svg}");
+    }
+    // The innermost directive wins, as with nested `Style`s on text.
+    let svg = exported_svg("Style[Style[Button[\"go\", x = 1], Red], Blue]");
+    assert!(svg.contains("rgb(255,0,0)"), "inner Red must win:\n{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_button_in_narrow_pane_is_not_reflowed_as_text() {
+    // A tooltipped button wider than a `{w, h}` pane, its tip a `Row` of a
+    // list, was broken into lines as the source text of the `Tooltip` call.
+    let svg = exported_svg(
+      "Pane[Column[{Tooltip[Button[\"a very long label here\", x = 1], \
+       Row[{\"a\", \"b\"}, \" \"]]}, BaseStyle -> Red], {50, 100}]",
+    );
+    assert!(
+      !shows_source(&svg, "Tooltip") && !shows_source(&svg, "Button"),
+      "must not fall back to source text:\n{svg}"
+    );
+    assert!(svg.contains(">a very long label here<"), "label:\n{svg}");
+  }
+
+  #[test]
+  fn test_tooltip_export_shows_only_its_content() {
+    // A static export has no hover, so `Tooltip[content, tip]` shows its
+    // content alone, not the source text of the call.
+    for code in [
+      "Tooltip[\"go\", \"tip\"]",
+      "Tooltip[Button[\"go\", x = 1], \"tip\"]",
+      "Row[{Tooltip[\"go\", \"tip\"], \"b\"}]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(!shows_source(&svg, "Tooltip"), "{code}:\n{svg}");
+      assert!(svg.contains(">go<"), "{code} must draw its content:\n{svg}");
+      assert!(!svg.contains(">tip<"), "{code} must hide its tip:\n{svg}");
+    }
+  }
+
+  #[test]
+  fn test_button_appearance_none_string_draws_no_plate() {
+    // `Appearance -> "None"` drops the plate just like `Appearance -> None`.
+    let plate = |appearance: &str| {
+      exported_svg(&format!(
+        "Button[\"go\", x = 1, Appearance -> {appearance}]"
+      ))
+      .matches("<rect")
+      .count()
+    };
+    assert_eq!(plate("\"None\""), plate("None"));
+    assert!(plate("\"None\"") < plate("Automatic"));
+  }
+
+  #[test]
+  fn test_frameless_button_label_measured_in_text_face() {
+    // A frameless button's label is drawn in the proportional text face, so
+    // its box is measured in that face, not the wider monospace one.
+    let svg = exported_svg(
+      "Button[\"a much longer label\", x = 1, Appearance -> None]",
+    );
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|w| w.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    let mono = exported_svg(
+      "Style[\"a much longer label\", FontFamily -> \"Atkinson Hyperlegible Mono\"]",
+    );
+    let mono_width: f64 = mono
+      .split("width=\"")
+      .nth(1)
+      .and_then(|w| w.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    assert!(
+      width < mono_width,
+      "{width} vs monospace {mono_width}:\n{svg}"
+    );
+  }
+
+  #[test]
+  fn test_framed_fixed_size_pane_places_content_top_left() {
+    // A `{w, h}` pane inside a `Panel`/`Framed` places its content at the
+    // top left by default, as a pane on its own does.
+    for code in [
+      "Panel[Pane[Column[{\"a\", \"b\"}], {100, 100}]]",
+      "Framed[Pane[Column[{\"a\", \"b\"}], {100, 100}]]",
+    ] {
+      let svg = exported_svg(code);
+      assert!(
+        svg.contains("<svg x=\"0.0\" y=\"0.0\""),
+        "{code} must place its content at the top left:\n{svg}"
+      );
+    }
+    let svg = exported_svg(
+      "Panel[Pane[Column[{\"a\", \"b\"}], {100, 100}, Alignment -> Center]]",
+    );
+    assert!(
+      !svg.contains("<svg x=\"0.0\" y=\"0.0\""),
+      "an explicit Alignment still centers:\n{svg}"
+    );
+  }
+
   #[test]
   fn test_bare_trigger_in_layout_renders_as_play_button() {
     // A `Trigger[Dynamic[v], {from, to}]` control drawn as a layout item
@@ -7001,6 +7150,47 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_text_tooltip_displays_only_its_expression() {
+    // A notebook shows `Tooltip[expr, tip, opts]` as `expr`, whatever it
+    // is; the tip only appears on hover. Regression: a `Tooltip` around
+    // text (rather than a picture) was drawn as its source text, options
+    // and all.
+    clear_state();
+    for code in [
+      "ExportString[Tooltip[\"Hx\", \"tip text\"], \"SVG\"]",
+      "ExportString[Tooltip[Style[Row[{Superscript[\"\", 3], \"Hx\"}], \
+       Blue], Text[Column[{\"tip text\"}]], Background -> False], \"SVG\"]",
+      "ExportString[Tooltip[\"Hx\"], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(svg.contains("Hx"), "{code}: {svg}");
+      assert!(!svg.contains("Tooltip"), "{code}: {svg}");
+      assert!(!svg.contains("tip text"), "{code}: {svg}");
+      assert!(!svg.contains("Background"), "{code}: {svg}");
+    }
+  }
+
+  #[test]
+  fn test_grid_of_text_tooltips_is_not_reflowed_as_source_text() {
+    // A grid of tooltipped labels is narrow enough for a content area, so
+    // fitting it to that width must not touch it. Regression: each cell
+    // was measured as the source text of its `Tooltip[…]` call, found too
+    // wide and broken into lines of that source text.
+    clear_state();
+    let grid = woxi::interpret_to_expr(
+      "Grid[Table[Tooltip[Style[\"Hx\", Blue], Text[Column[{Row[{\"n: \", \
+       i, \"  \", \"Z: \", j}], Grid[{{\"electron emission\", \
+       \"18.591 keV\", \"100%\"}}, Alignment -> Left]}]], Background -> \
+       False], {i, 3}, {j, 3}], Spacings -> 0, ItemSize -> 3.25]",
+    )
+    .unwrap();
+    assert!(
+      woxi::functions::graphics::wrap_wide_text_to_width(&grid, 530.0)
+        .is_none()
+    );
+  }
+
+  #[test]
   fn test_inset_mouseover_graphic_embeds_picture() {
     clear_state();
     let svg = interpret(
@@ -9705,9 +9895,12 @@ font-size=\"90%\">i</tspan>"
       ("Animate[x]", "Animate[x]"),
       ("Animator[0]", "Animator[0]"),
       ("ListAnimate[{1, 2, 3}]", "ListAnimate[{1, 2, 3}]"),
+      // ControllerManipulate is a Manipulate with its controller options.
       (
         "ControllerManipulate[x, {x, 0, 1}]",
-        "ControllerManipulate[x, {x, 0, 1}]",
+        "Manipulate[x, {x, 0, 1}, AppearanceElements -> None, \
+         ControllerMethod -> Automatic, ControlType -> None, \
+         Paneled -> False, SynchronousUpdating -> True]",
       ),
       ("Trigger[Dynamic[x]]", "Trigger[Dynamic[x]]"),
       ("SetterBar[1, {1, 2, 3}]", "SetterBar[1, {1, 2, 3}]"),

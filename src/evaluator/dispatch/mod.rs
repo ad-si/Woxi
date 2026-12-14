@@ -14,7 +14,7 @@ mod interval_functions;
 pub(crate) mod io_functions;
 pub(crate) mod linear_algebra_functions;
 pub(crate) mod list_operations;
-mod math_functions;
+pub(crate) mod math_functions;
 mod music_functions;
 mod plotting;
 mod polynomial_functions;

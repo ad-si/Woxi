@@ -2867,6 +2867,25 @@ mod cases {
   // At modulus m == 1 the Jacobi amplitude is the Gudermannian, and the Jacobi
   // epsilon function is Tanh. JacobiEpsilon also reduces at m == 0 (to its first
   // argument) and at phi == 0 (to 0).
+  /// Machine JacobiEpsilon for a modulus inside (0, 1), above 1 and
+  /// negative, within a few ulps of wolframscript.
+  #[test]
+  fn jacobi_epsilon_machine_values() {
+    for (code, expected) in [
+      ("JacobiEpsilon[2., -0.5]", 2.584386681842707),
+      ("JacobiEpsilon[0.3, 1.]", 0.2913126124515909),
+      ("JacobiEpsilon[1.2, 0.7]", 0.9296886063987388),
+      ("JacobiEpsilon[0.8, 3.]", 0.4698491045474702),
+      ("JacobiEpsilon[-1.5, 0.4]", -1.231176086688638),
+    ] {
+      let got: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!(
+        ((got - expected) / expected).abs() < 1e-13,
+        "{code}: {got} vs {expected}"
+      );
+    }
+  }
+
   #[test]
   fn jacobi_modulus_one() {
     assert_case("JacobiAmplitude[u, 1]", "Gudermannian[u]");

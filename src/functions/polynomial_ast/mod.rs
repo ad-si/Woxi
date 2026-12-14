@@ -9,7 +9,7 @@ use crate::functions::math_ast::{
 
 mod apart;
 mod cancel;
-mod coefficient;
+pub mod coefficient;
 mod collect;
 pub(crate) mod complex_numeric;
 pub(crate) mod cyclotomic;

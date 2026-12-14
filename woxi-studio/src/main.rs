@@ -7855,8 +7855,19 @@ fn instantiate_stored_manipulate(
   // session) is dropped from the widget. The dump's own `"Specifications"`
   // hold every control's choices already resolved, so when rebuilding from
   // them recovers controls the live source lost, use that widget instead.
-  if let Some(rebuilt) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
+  // The controls are compared first without the dump's body, which is only
+  // read once that widget is the one used (see
+  // `reconstruct_manipulate_controls_from_box_dump`).
+  let dump_has_more_controls =
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
+    .and_then(|controls| woxi::interpret_to_expr(&controls).ok())
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
+    .is_some_and(|rebuilt| rebuilt.controls.len() > state.controls.len());
+  if dump_has_more_controls
+    && let Some(rebuilt) =
+      woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
     && let Ok(rebuilt_expr) = woxi::interpret_to_expr(&rebuilt)
     && let Some(rebuilt_state) =
       manipulate::ManipulateState::from_expr_unrendered(&rebuilt_expr)
@@ -7898,11 +7909,11 @@ fn clamp_restored_values_to_live_ranges(
     return;
   }
   let Some(saved) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
-      .and_then(|code| woxi::interpret_to_expr(&code).ok())
-      .and_then(|expr| {
-        manipulate::ManipulateState::from_expr_unrendered(&expr)
-      })
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
+    .and_then(|code| woxi::interpret_to_expr(&code).ok())
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
   else {
     return;
   };
@@ -7957,7 +7968,9 @@ fn repair_degenerate_ranges(
     return;
   }
   let Some(rebuilt) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
   else {
     return;
   };
@@ -11316,6 +11329,37 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
   /// defined (`Length[scratchList]`) resolved to a range narrower than its
   /// own step (`0..1` stepping by 50). The saved "Specifications" hold the
   /// real bounds, so the slider must take its range from them.
+  /// Regression: the widget rebuilt from the dump (to compare its controls
+  /// with the live source's) was read with the dump's saved body, whose
+  /// symbols the author's session had placed in a package's context
+  /// (`` ShadowTestPkg`w `` while that package was current). Reading it
+  /// created those symbols next to the live source's `` Global`w `` and, with
+  /// the package on `$ContextPath`, reported `w::shdw` for each of them.
+  /// The controls are now compared without the saved body.
+  #[test]
+  fn instantiate_stored_manipulate_does_not_read_the_saved_body() {
+    let _ = woxi::interpret(
+      "BeginPackage[\"ShadowTestPkg`\"]; shadowTestFn::usage = \"u\"; \
+       EndPackage[]",
+    );
+    let code = "Manipulate[w = 2 k; w, {{k, 1}, 0, 5}]";
+    let stored = "DynamicModuleBox[{$CellContext`k$$ = 1}, \
+      DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+      \"Variables\" :> {$CellContext`k$$ = 1}, \
+      \"Body\" :> (ShadowTestPkg`w = 2 $CellContext`k$$; ShadowTestPkg`w), \
+      \"Specifications\" :> {{{$CellContext`k$$, 1}, 0, 5}}, \
+      \"Options\" :> {}], DynamicModuleValues:>{}]]";
+    let state = instantiate_stored_manipulate(code, stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.controls.len(), 1);
+    assert_eq!(
+      woxi::interpret("Names[\"ShadowTestPkg`w\"]").unwrap(),
+      "{}",
+      "the dump's saved body must not be read when the live source \
+       already has every control"
+    );
+  }
+
   #[test]
   fn instantiate_stored_manipulate_reads_stored_solution_derivatives() {
     // A simulation that solved its ODE before the notebook was saved keeps
@@ -12887,6 +12931,45 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 0.1}, \"\\[Ellipsis]\"]"], "O
     let _ = render_manipulate_widget(0, widget, false);
   }
 
+  /// A slider and a popup of preset values bound to the same variable,
+  /// where only the popup asks for `ControlPlacement -> Left`: the slider
+  /// stays in the top panel and only the popup moves beside the output.
+  /// The body draws the binary digits of the value with `ArrayPlot`
+  /// (independently written, not copied from any notebook).
+  /// Regression: the side was filed under the variable, so the slider
+  /// followed the popup to the left.
+  #[test]
+  fn manipulate_per_control_placement_is_not_shared_by_the_variable() {
+    let nb_src = r##"Notebook[{
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[ArrayPlot[{IntegerDigits[n, 2, 8], IntegerDigits[m, 2, 8]}],\n{{n, 30, \"value\"}, 0, 255, 1, Appearance -> \"Labeled\"},\n{{n, 0, \"preset\"}, {0, 4, 36, 68, 76, 77, 85, 132, 204, 255}, ControlPlacement -> Left},\n{{m, 1, \"other\"}, 0, 255, 1}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`n$$ = 30}, \"\\[Ellipsis]\"]"], "Output"]
+}, Open]]
+}]"##;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the Manipulate cell must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let sides: Vec<(&str, manipulate::ControlPlacement)> = widget
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| (c.name(), widget.placement_of(i)))
+      .collect();
+    assert_eq!(
+      sides,
+      [
+        ("n", manipulate::ControlPlacement::Top),
+        ("n", manipulate::ControlPlacement::Left),
+        ("m", manipulate::ControlPlacement::Top),
+      ]
+    );
+    let _ = render_manipulate_widget(0, widget, false);
+  }
+
   /// A widget-level `ControlPlacement -> {Left, Right}` shorter than the
   /// panel is dealt out over and over: the items go alternately into a
   /// column on the left of the output and one on its right, so two sets of
@@ -13159,7 +13242,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     };
     let svg = state.current_svg().expect("the result is drawn");
     assert!(!svg.contains(">2/3<") && !svg.contains(">2/4<"), "{svg}");
-    assert_eq!(bars(&svg), 2, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 2, "one fraction bar per label: {svg}");
     assert!(
       svg.contains(">3</text>") && svg.contains(">4</text>"),
       "{svg}"
@@ -13167,7 +13250,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(state.slide_continuous(0, 4.0));
     state.reevaluate();
     let svg = state.current_svg().expect("the result is redrawn");
-    assert_eq!(bars(&svg), 4, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 4, "one fraction bar per label: {svg}");
     assert!(svg.contains(">6</text>"), "{svg}");
   }
 
