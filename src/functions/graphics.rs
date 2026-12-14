@@ -3560,6 +3560,11 @@ pub(crate) fn named_style_appearance(
     "Menu" => (12.0, None),
     // The face of button labels, set like menus in the controls' font.
     "GenericButton" => (12.0, None),
+    // The absolute size names double as style names: `Style[x, "Large"]`
+    // is set as large as `Style[x, Large]`.
+    "Tiny" | "Small" | "Medium" | "Large" => {
+      (named_font_size(name, 0.0)?, None)
+    }
     _ => return None,
   })
 }
@@ -27514,6 +27519,21 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               running_text = true;
               continue;
             }
+            // Any other named style ("Large", "Section", "Label", …) brings
+            // its stylesheet size and color, as `Style[expr, "Large"]`
+            // boxes it.
+            Expr::String(s) if named_style_appearance(s).is_some() => {
+              let (size, rgb) = named_style_appearance(s).unwrap();
+              effective_font_size = size;
+              if let Some((r, g, b)) = rgb {
+                font_color = Some(Color::new(
+                  f64::from(r) / 255.0,
+                  f64::from(g) / 255.0,
+                  f64::from(b) / 255.0,
+                ));
+              }
+              continue;
+            }
             // A named size (`Large`, `Small`, `Larger`, …), as
             // `Style[expr, Large]` boxes it.
             Expr::Identifier(n)
@@ -32790,7 +32810,94 @@ fn parse_box_group(cs: &[char]) -> Expr {
     Some(text) if !text.is_empty() && !text.contains("\\!\\(") => {
       Expr::String(format!("\"{text}\""))
     }
-    _ => parse_box_to_expr(&collapse_box_group_spaces(cs)),
+    _ => {
+      split_group_text_tokens(parse_box_to_expr(&collapse_box_group_spaces(cs)))
+    }
+  }
+}
+
+/// A `\(…\)` group is read as input, so its plain text is a row of tokens,
+/// not one string: `\(4 π A\)` is `RowBox[{"4", " ", "π", " ", "A"}]` and
+/// `\(x+y\)` is `RowBox[{"x", "+", "y"}]`. Each letter then gets its own
+/// slant, as in Wolfram, instead of the whole run being set upright.
+fn split_group_text_tokens(e: Expr) -> Expr {
+  match &e {
+    Expr::String(s) => {
+      let tokens = linear_text_tokens(s);
+      if tokens.len() > 1 {
+        call1(
+          "RowBox",
+          Expr::List(tokens.into_iter().map(Expr::String).collect()),
+        )
+      } else {
+        e
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "RowBox"
+        && args.len() == 1
+        && matches!(&args[0], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      let items: Vec<Expr> = items
+        .iter()
+        .flat_map(|item| match item {
+          Expr::String(s) => linear_text_tokens(s)
+            .into_iter()
+            .map(Expr::String)
+            .collect(),
+          other => vec![other.clone()],
+        })
+        .collect();
+      call1("RowBox", Expr::List(items.into()))
+    }
+    _ => e,
+  }
+}
+
+/// The tokens of a run of linear-syntax input text: numbers (`2`, `0.5`),
+/// symbols (`x`, `abc1`, `π`), `"…"` string literals and single blanks are
+/// one token each, and any other character is an operator token of its
+/// own. A run with nothing to split comes back as itself.
+fn linear_text_tokens(s: &str) -> Vec<String> {
+  let cs: Vec<char> = s.chars().collect();
+  if cs.first() == Some(&'"') && cs.last() == Some(&'"') && cs.len() >= 2 {
+    return vec![s.to_string()];
+  }
+  let mut out = Vec::new();
+  let mut i = 0;
+  while i < cs.len() {
+    let c = cs[i];
+    let start = i;
+    if c.is_ascii_digit() {
+      while i < cs.len() && (cs[i].is_ascii_digit() || cs[i] == '.') {
+        i += 1;
+      }
+    } else if c.is_alphabetic() || c == '$' {
+      while i < cs.len()
+        && (cs[i].is_alphanumeric() || cs[i] == '$' || cs[i] == '`')
+      {
+        i += 1;
+      }
+    } else if c == '"' {
+      i = skip_quoted_box_literal(&cs, i);
+    } else if c.is_whitespace() {
+      while i < cs.len() && cs[i].is_whitespace() {
+        i += 1;
+      }
+      out.push(" ".to_string());
+      continue;
+    } else {
+      i += 1;
+    }
+    out.push(cs[start..i].iter().collect());
+  }
+  if out.is_empty() {
+    vec![s.to_string()]
+  } else {
+    out
   }
 }
 
@@ -61449,6 +61556,8 @@ fn style_directive_font_size<'a>(
       {
         named_font_size(name, 0.0)
       }
+      // A named style (`"Large"`, `"Label"`, …) brings its stylesheet size.
+      Expr::String(name) => named_style_appearance(name).map(|(size, _)| size),
       Expr::Rule {
         pattern,
         replacement,
