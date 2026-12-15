@@ -16379,3 +16379,37 @@ mod held_nested_flat_heads {
     }
   }
 }
+
+mod implicit_times_power_tower {
+  use super::*;
+
+  // Regression for #3868: a power tower inside an implicit product groups
+  // from the right, like a bare one.
+  #[test]
+  fn power_tower_after_implicit_multiplication() {
+    assert_eq!(
+      interpret("ToString[FullForm[2 E^x^2]]").unwrap(),
+      "Times[2, Power[E, Power[x, 2]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[a b^c^d]]]").unwrap(),
+      "Hold[Times[a, Power[b, Power[c, d]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^y^z^w]]]").unwrap(),
+      "Hold[Times[2, Power[x, Power[y, Power[z, w]]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^-b^c]]]").unwrap(),
+      "Hold[Times[2, Power[x, Times[-1, Power[b, c]]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^-b!]]]").unwrap(),
+      "Hold[Times[2, Power[x, Times[-1, Factorial[b]]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^y[[1]]^z]]]").unwrap(),
+      "Hold[Times[2, Power[x, Power[Part[y, 1], z]]]]"
+    );
+  }
+}

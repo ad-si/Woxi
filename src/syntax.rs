@@ -2085,18 +2085,21 @@ fn apply_part_groups(base: Expr, groups: Vec<Pair<Rule>>) -> Expr {
 fn implicit_power_exponent(pair: Pair<Rule>) -> Expr {
   let inners: Vec<_> = pair.into_inner().collect();
   let first = inners[0].clone();
-  let mut expr = match first.as_rule() {
-    Rule::NegSimpleTerm => {
-      let neg_inners: Vec<_> = first.into_inner().collect();
-      let mut base = pair_to_expr(neg_inners[0].clone());
-      for p in neg_inners.iter().skip(1) {
-        if p.as_rule() == Rule::PartIndexSuffix {
-          base = apply_part_index_suffix(base, p.clone());
-        }
+  // A negated exponent is negated last: `x^-b!` is `x^(-(b!))` and
+  // `x^-b^c` is `x^(-(b^c))`, as Factorial and Power bind tighter than
+  // the unary minus.
+  let negated = first.as_rule() == Rule::NegSimpleTerm;
+  let mut expr = if negated {
+    let neg_inners: Vec<_> = first.into_inner().collect();
+    let mut base = pair_to_expr(neg_inners[0].clone());
+    for p in neg_inners.iter().skip(1) {
+      if p.as_rule() == Rule::PartIndexSuffix {
+        base = apply_part_index_suffix(base, p.clone());
       }
-      neg1(base)
     }
-    _ => pair_to_expr(first),
+    base
+  } else {
+    pair_to_expr(first)
   };
   for p in inners.iter().skip(1) {
     if p.as_rule() == Rule::PartIndexSuffix {
@@ -2109,9 +2112,12 @@ fn implicit_power_exponent(pair: Pair<Rule>) -> Expr {
         "Factorial"
       };
       expr = call1(func_name, expr);
+    } else if p.as_rule() == Rule::ImplicitPowerSuffix {
+      // Power is right-associative: `a^b^c` is `a^(b^c)`.
+      expr = pow2(expr, implicit_power_exponent(p.clone()));
     }
   }
-  expr
+  if negated { neg1(expr) } else { expr }
 }
 
 /// True if an AssociationItem source slice uses `:>` as its separator
