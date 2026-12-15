@@ -10457,8 +10457,9 @@ mod graphics {
            \\(2\\ r\\)]\\)|\", Italic]}]}, {1.5}}, Frame -> All]",
         );
         assert!(!svg.contains(")/("), "flattened to text: {svg}");
-        assert!(svg.contains(">p + q<"), "numerator missing: {svg}");
-        assert!(svg.contains(">2 r<"), "denominator missing: {svg}");
+        for token in ["p", "+", "q", "2", "r"] {
+          assert!(svg.contains(&format!(">{token}<")), "{token}: {svg}");
+        }
       }
 
       /// The `x1`/`y1`/`x2`/`y2` coordinates of every `<line>` in `svg`.
@@ -25597,7 +25598,7 @@ mod plot3d {
         ))
       };
       let plain = label("dM", "dx");
-      assert!(plain.contains(">dM <"), "{plain}");
+      assert!(plain.contains(">dM<"), "{plain}");
       assert_eq!(label(r"d\[InvisibleSpace]M", r"d\[InvisibleSpace]x"), plain);
     }
 
@@ -79278,7 +79279,9 @@ mod grid_text_in_graphics {
       r#"ExportString[Graphics[Text["\!\(\*FractionBox[\(a*b*c\), \(2\)]\)", {0, 0}]], "SVG"]"#,
     ).unwrap();
     let (num, den) = svg.split_once("<line ").expect("a fraction bar");
-    assert!(num.contains(">a*b*c</text>"), "{svg}");
+    for token in ["a", "*", "b", "c"] {
+      assert!(num.contains(&format!(">{token}</text>")), "{token}: {svg}");
+    }
     assert!(den.contains(">2</text>"), "{svg}");
   }
 
@@ -79347,8 +79350,10 @@ mod grid_text_in_graphics {
       r#"ExportString[Graphics[Text["\!\(\*FractionBox[\(my\ height\), \(my\ shadow\ length\)]\)=\!\(\*FractionBox[\(a\), \(b\)]\)", {0, 0}]], "SVG"]"#,
     )
     .unwrap();
-    assert!(svg.contains(">my height</text>"), "{svg}");
-    assert!(svg.contains(">my shadow length</text>"), "{svg}");
+    for word in ["my", "height", "shadow", "length"] {
+      assert!(svg.contains(&format!(">{word}</text>")), "{word}: {svg}");
+    }
+    assert!(!svg.contains(">my*"), "{svg}");
     assert!(svg.contains(">=</text>"), "{svg}");
     // Both fractions are stacked over a bar of their own.
     assert_eq!(svg.matches("<line ").count(), 2, "{svg}");
@@ -101238,6 +101243,74 @@ fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
   };
   let (wide, narrow) = (pinned("0"), pinned("3"));
   assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
+}
+
+mod named_size_styles_and_linear_syntax_tokens {
+  use super::*;
+
+  fn export_svg(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `<text …>` element whose content is exactly `content`.
+  fn text_tag<'a>(svg: &'a str, content: &str) -> &'a str {
+    let end = svg
+      .find(&format!(">{content}</text>"))
+      .unwrap_or_else(|| panic!("no text {content:?} in {svg}"));
+    &svg[svg[..end].rfind("<text").unwrap()..end]
+  }
+
+  #[test]
+  fn string_size_name_sets_a_plot_label_as_large_as_the_symbol() {
+    // Regression: `Style[…, "Large"]` (the size name as a string) left a
+    // plot label at the default size, while `Style[…, Large]` enlarged it.
+    for size in ["\"Large\"", "Large"] {
+      let svg = export_svg(&format!(
+        "Graphics[Circle[], PlotLabel -> Style[\"abc\", {size}]]"
+      ));
+      assert!(svg.contains("font-size=\"24\""), "{size}: {svg}");
+    }
+  }
+
+  #[test]
+  fn string_size_name_sets_a_stacked_plot_label_large() {
+    // Regression: a `Row` label holding an inline fraction ignored the
+    // `"Large"` named style, so every run stayed at 12 points.
+    let svg = export_svg(
+      "Graphics[Circle[], PlotLabel -> Style[Row[{\"\\!\\(\\*FractionBox[\\(a\\), \\(b\\)]\\) = \", 0.5}], \"Large\"]]",
+    );
+    for run in ["a", "b", "0.5"] {
+      assert!(
+        text_tag(&svg, run).contains("font-size=\"24.0\""),
+        "{run}: {svg}"
+      );
+    }
+    // A named style with a color brings that color along.
+    let svg = export_svg(
+      "Graphics[Circle[], PlotLabel -> Style[Row[{\"\\!\\(\\*FractionBox[\\(a\\), \\(b\\)]\\)\", 1}], \"Section\"]]",
+    );
+    assert!(text_tag(&svg, "a").contains("font-size=\"28.0\""), "{svg}");
+  }
+
+  #[test]
+  fn linear_syntax_group_is_split_into_tokens() {
+    // Regression: the text of a `\(…\)` group was kept as one upright run
+    // (`4 π A`), so its single letters were not set in italics.
+    let svg = export_svg(
+      "Graphics[Circle[], PlotLabel -> \"\\!\\(\\*FractionBox[\\(4  \\[Pi] A\\), \\(x+y\\)]\\)\"]",
+    );
+    assert!(!svg.contains(">4 π A<"), "{svg}");
+    assert!(!svg.contains(">x+y<"), "{svg}");
+    for letter in ["A", "x", "y"] {
+      assert!(
+        text_tag(&svg, letter).contains("font-style=\"italic\""),
+        "{letter}: {svg}"
+      );
+    }
+    assert!(!text_tag(&svg, "4").contains("italic"), "{svg}");
+    assert!(!text_tag(&svg, "+").contains("italic"), "{svg}");
+  }
 }
 
 #[test]
