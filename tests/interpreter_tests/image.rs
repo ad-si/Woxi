@@ -3267,20 +3267,48 @@ mod image_processing {
     )));
   }
 
-  // The iterative methods ("RichardsonLucy", "TSVD", "Hybrid",
-  // "SteepestDescent", "TotalVariation") aren't implemented, so the call
-  // echoes unevaluated rather than silently falling back to a different
-  // method.
+  // The iterative methods start from the blurred image; with the identity
+  // kernel (padded to 3×3 like Wolfram, which shifts it by a pixel) they
+  // give wolframscript's shifted result.
   #[test]
-  fn image_deconvolve_unimplemented_method_echoes_unevaluated() {
+  fn image_deconvolve_iterative_methods_identity_kernel() {
+    clear_state();
+    for method in ["RichardsonLucy", "SteepestDescent", "Hybrid"] {
+      for preconditioned in ["False", "True"] {
+        assert_eq!(
+          interpret(&format!(
+            "ImageData[ImageDeconvolve[Image[{{{{0.1, 0.5, 0.9}}}}], {{{{1}}}}, \
+             Method -> {{\"{method}\", \"Preconditioned\" -> {preconditioned}}}]]"
+          ))
+          .unwrap(),
+          "{{0.5, 0.8999999761581421, 0.8999999761581421}}",
+          "{method} {preconditioned}"
+        );
+      }
+    }
+  }
+
+  // Every iterative method sharpens a blurred image: the squared error to
+  // the original shrinks.
+  #[test]
+  fn image_deconvolve_iterative_methods_restore() {
     clear_state();
     assert_eq!(
       interpret(
-        "ImageDeconvolve[Image[{{0.1, 0.5, 0.9}}], {{1}}, \
-         Method -> \"RichardsonLucy\"]"
+        "img = Image[Table[Boole[(x - 12)^2 + (y - 12)^2 < 40] + \
+         0.5 Boole[3 < x < 8], {y, 24}, {x, 24}]/1.5]; \
+         psf = GaussianMatrix[2]; b = ImageConvolve[img, psf]; \
+         err[i_] := Total[Flatten[(ImageData[i] - ImageData[img])^2]]; \
+         Union[Table[err[ImageDeconvolve[b, psf, Method -> m, \
+         MaxIterations -> 10]] < err[b], {m, {\"RichardsonLucy\", \
+         \"SteepestDescent\", \"Hybrid\", \"TotalVariation\", \
+         {\"RichardsonLucy\", \"Preconditioned\" -> True}, \
+         {\"SteepestDescent\", \"Preconditioned\" -> True}, \
+         {\"Hybrid\", \"Preconditioned\" -> True}, \
+         {\"TotalVariation\", \"Regularization\" -> 0.01}}}]]"
       )
       .unwrap(),
-      "ImageDeconvolve[-Image-, {{1}}, Method -> RichardsonLucy]"
+      "{True}"
     );
   }
 
@@ -12386,6 +12414,74 @@ mod synthetic_oblique_text {
       .unwrap()
     };
     assert_ne!(pixels("Bold"), pixels("Bold, Italic"));
+  }
+}
+
+/// `baseline-shift="sub"`/`"super"` is pinned to the bundled faces' script
+/// offsets before usvg parses an SVG, so a face with a small `OS/2`
+/// subscript offset (Liberation Serif, drawn for `FontFamily -> "Times"`)
+/// still lowers its subscripts in a centrally aligned line.
+#[cfg(not(target_arch = "wasm32"))]
+mod pinned_script_shifts {
+  use resvg::usvg::fontdb::Database;
+  use std::borrow::Cow;
+  use std::sync::Arc;
+  use woxi::functions::image_ast::{
+    load_embedded_fonts, pin_script_baseline_shifts, svg_render_options,
+  };
+
+  fn script_svg(shift: &str) -> String {
+    format!(
+      "<svg width=\"80\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-family=\"sans-serif\" font-size=\"20\" dominant-baseline=\"central\">d<tspan baseline-shift=\"{shift}\" font-size=\"70%\">a</tspan></text></svg>"
+    )
+  }
+
+  /// Rasterize `svg` with resvg itself (no preprocessing), using only the
+  /// bundled fonts.
+  fn pixels(svg: &str) -> Vec<u8> {
+    let mut db = Database::new();
+    load_embedded_fonts(&mut db);
+    let opts = svg_render_options(Arc::new(db));
+    let tree = resvg::usvg::Tree::from_str(svg, &opts).unwrap();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(80, 40).unwrap();
+    resvg::render(
+      &tree,
+      resvg::tiny_skia::Transform::default(),
+      &mut pixmap.as_mut(),
+    );
+    pixmap.data().to_vec()
+  }
+
+  #[test]
+  fn keyword_shifts_become_explicit_ems() {
+    let out = pin_script_baseline_shifts(
+      "<text>x<tspan baseline-shift=\"sub\">1</tspan><tspan baseline-shift=\"super\">2</tspan></text>",
+    );
+    assert_eq!(
+      out,
+      "<text>x<tspan baseline-shift=\"-0.4em\">1</tspan><tspan baseline-shift=\"0.35em\">2</tspan></text>"
+    );
+  }
+
+  #[test]
+  fn markup_without_keyword_shifts_is_borrowed() {
+    let input = "<text>x<tspan baseline-shift=\"-0.2em\">1</tspan></text>";
+    assert!(matches!(
+      pin_script_baseline_shifts(input),
+      Cow::Borrowed(s) if s == input
+    ));
+  }
+
+  #[test]
+  fn pinned_shifts_render_like_the_bundled_faces_keywords() {
+    for shift in ["sub", "super"] {
+      let keyword = script_svg(shift);
+      assert_eq!(
+        pixels(&keyword),
+        pixels(&pin_script_baseline_shifts(&keyword)),
+        "{shift}"
+      );
+    }
   }
 }
 

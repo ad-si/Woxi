@@ -98,15 +98,6 @@ wolframscript check. The single letters of `ToString[f[n], TraditionalForm]`
 in the same snapshot (`Cₙ`) are italic, while Woxi sets them upright, as
 noted for inline box code above.
 
-### A typeset sum in a graphics label is drawn without operator spacing
-
-`ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
-`σ(n) − n` in a published Demonstration snapshot: the binary `+`/`−` of a
-sum gets space on both sides, as relations (`x = 5`) already do in Woxi.
-Woxi draws the label as `σ(n)-n`, and its unit tests assert the unspaced
-form (`(x-4)`) for TraditionalForm labels. Changing it shifts the width and
-placement of many typeset labels, so it waits for a wolframscript check.
-
 ### `Sum` does not give its index a value seen by other definitions
 
 `f[] := k; Sum[f[], {k, 4}]` is `10` in Wolfram, whose `Sum` gives `k`
@@ -1519,6 +1510,13 @@ real (`y == -0.809`) keeps the descending order of a general system. This rule i
 the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.
+
+A further hint, also **not verified** with wolframscript: a Demonstration
+takes `NSolve[D[f[x], x] == 0, x][[1, 1, 2]]` for a rational `f = 6 (x - 1)
+(x - 2) … (x - 5)/x^6` as its maximum, and its stored snapshot shows the
+largest root (≈ 18.77, rounded to 19) where Woxi lists the smallest
+(≈ 1.13) first. The snapshot may predate the current kernel, so the order
+was left ascending.
 
 ### `NSolve` of a univariate radical equation with an irrational constant
 
@@ -7032,13 +7030,21 @@ draw the same surfaces, but the primitive tree differs from wolframscript's:
   is sampled on a uniform grid of `(n - 1) 2^r` cells per direction (at
   most the automatic grid); wolframscript refines only where the surface
   bends (the figure-eight Klein bottle at `n = 20, r = 1`: 2286 triangles
-  against Woxi's 2888). Where a surface folds over at its silhouette
+  against Woxi's 2888). With `PlotPoints -> n` alone (default
+  `MaxRecursion`), Woxi halves the whole grid up to twice when a cell's
+  center strays from its corners' average by more than a thousandth of the
+  surface's extent, instead of refining only the cells that bend. Where a surface folds over at its silhouette
   (that Klein bottle's outer rim), the facets straddling the fold show as
   small teeth between the lit outside and the darker inside, which
   wolframscript's finer facets there keep too small to see.
 - `ContourPlot3D` meshes its `PlotPoints` grid only, while wolframscript
   refines it adaptively (`MaxRecursion`): with `PlotPoints -> 15` an
   ellipsoid shows a 2–3× finer mesh in wolframscript.
+- `ContourPlot3D` halves the grid cells that may hide a sheet thinner than
+  themselves (a narrow neck such as `v^2/2 - 1/Sqrt[x^2 + y^2] == -0.53`
+  near its axis) but not their neighbors, so the surface traced in a halved
+  cell does not meet the one in the cell beside it: a thin slit shows where
+  they adjoin. wolframscript's surface is closed there.
 - `RevolutionPlot3D` samples a hair inside the parameter range
   (`1.0000001428…`), and an explicit `RevolutionAxis -> {0, 0, 1}` gives a
   different (rotated) mesh than the default axis.
@@ -7100,6 +7106,12 @@ reproduce wolframscript's primitive tree:
   instead of wolframscript's `VertexColors` shading (and its
   `LightDarkSwitched` pairs), and the scaled backdrop polygons, face grids
   and options are missing.
+- `RectangleChart` `ChartLabels` are `Text` primitives just below the
+  baseline, and no image padding is reserved for them: under an explicit
+  `PlotRange` that starts at the baseline (with `ImageSize -> {w, h}` and
+  `AspectRatio -> Full`) labels in a large `LabelStyle` run past the bottom
+  edge and are cut off, where Wolfram's picture keeps them whole below the
+  frame.
 - `RectangleChart` `Callout` labels sit 19 printer points past the bar,
   or 20 when the label has an ascender. That rule is read off a few labels
   (wolframscript measures the text). Woxi draws the leader curves and the
@@ -7387,7 +7399,15 @@ custom `ViewPoint` is about 1.02× the sphere framing and 0.86× the box fit.
 A `Manipulate` frame sphere-frames such explicitly aimed or pinned scenes
 whatever their box and size (boxed scenes in a pinned `PlotRange` switched
 between view points, `ViewPoint -> Below` and a skew view, measure about
-0.7× the outline fit).
+0.7× the outline fit). That holds for a picture given only a width too
+when the scene is unboxed, pinned to a box at most 3.5 times longer than
+it is thick and aimed from a skew `ViewPoint`, however far away: a
+Demonstration's three polyhedra in a row, pinned to a 25 × 10 × 10
+`PlotRange` at `ImageSize -> 550` from `ViewPoint -> {3, 5, 1}` (5.9 box
+sides away), are drawn in a 550 × 550 picture where the sphere framing puts
+them (to within 2 px). Why the fixed-size snapshots of scenes seen from 5.1
+and 7.07 away (see `PINNED_DISTANT_VIEW_POINT`) fit their outlines instead
+is unverified with wolframscript.
 
 Without a `PlotRange` or `ViewPoint` the outline fit stays, inside a
 `Manipulate` too: a plain `Boxed -> False` `Graphics3D` of a tall
@@ -7551,9 +7571,12 @@ A Demonstration's snapshots of a `Graphics3D` with `BoxRatios -> {2, 1, 1}`,
 the default `ViewPoint`, `PlotRange -> {All, {-5, 5}, {-5, 5}}` and
 `ImageSize -> {500, 400}` put the y axis on the upper-left box edge
 (x low, z high) and the z axis on the left vertical edge (x low, y low).
-Woxi's `AxesEdge -> Automatic` takes the exposed edge nearest the viewer,
-which for this box is the lower-right y edge and the right vertical z edge;
-it matches Wolfram for a cube and for a `{1, 1, 0.4}` box. The same snapshots
+Woxi's `AxesEdge -> Automatic` takes the exposed edge longest on screen
+(ties going to the one nearest the viewer), which for this box is, by a
+hair, the lower-right y edge and the right vertical z edge; it matches
+Wolfram for a cube and for a `{1, 1, 0.4}` box, and for a cube seen
+nearly face-on from `ViewPoint -> {1, -3.4, 2}`, where Wolfram puts the y
+axis on the longer lower-right edge although the upper-left one is nearer. The same snapshots
 label the two short axes `-5, 0, 5`, where Woxi steps by 2.5 (`-5.0, -2.5,
 …`), so Wolfram seems to thin the ticks of a short box side. One box shape
 doesn't pin down either rule, so both stay as they are. (A Demonstration
@@ -8585,11 +8608,16 @@ woxi eval 'ImageData[ImageDeconvolve[Image[{{0.1, 0.2, 0.3, 0.4, 0.5}}], {{1}}, 
 # {{0.0990099, 0.19802, 0.29703, 0.39604, 0.49505}}
 ```
 
-The default `"DampedLS"` is an iterative method whose output
-(`{{0.207692, 0.3, 0.392308, 0.430769, 0.369231}}` for the row above) cannot
-be derived from these samples, and `"RichardsonLucy"`, `"TSVD"`, `"Hybrid"`,
-`"SteepestDescent"` and `"TotalVariation"` are unimplemented (the call stays
-unevaluated). **Not reproducible** without WL's implementation.
+The iterative methods `"RichardsonLucy"`, `"SteepestDescent"` and
+`"Hybrid"` reproduce the shifted identity-kernel result above, but in
+general they are Woxi's own iterations on the spectral blur operator
+(exact-step steepest descent, Richardson–Lucy with Biggs–Andrews
+extrapolation for `"Preconditioned" -> True`, Golub–Kahan bidiagonalization
+with a GCV-regularized projected problem, and lagged-diffusivity total
+variation with `"Regularization" -> Automatic` taken as 0.002), not
+transcriptions of WL's, so after a few iterations their values differ from
+wolframscript's. The default `MaxIterations -> Automatic` runs 10
+iterations. **Not reproducible** without WL's implementation.
 
 ### TotalVariationFilter runs its own descent
 
@@ -8901,6 +8929,17 @@ internal hash order. Woxi keeps input order.
   unit grid of the widest layer (halves to the right), so the drawing is
   balanced like WL's; WL's exact coordinate assignment is not decoded, so
   a symmetric drawing (a diamond) can come out half a unit off center.
+  An edge listed in both directions is layered as one edge from the
+  vertex listed first, so a symmetric digraph layers from its first
+  vertex; WL's own cycle breaking for such pairs is not decoded (a stored
+  picture of an 18-vertex cubic graph has six layers like Woxi's, but
+  with two vertices one layer lower).
+- **Pictures in fixed `ItemSize` columns inside a `Pane`**: a picture with
+  its own width widens its column, but only as far as the enclosing pane
+  leaves room; the room is shared in proportion to how much each picture
+  overhangs. Read off one stored picture (eight 55-point pictures with
+  5-point padding in 3-em columns of a 400-point pane); WL's exact
+  column widths in that case are not decoded.
 - **Complete graphs with doubled edges** (every pair of vertices adjacent
   and some pair joined more than once, e.g. a complete digraph listing
   both directions) are laid out as a regular polygon in
@@ -9973,6 +10012,15 @@ a `GraphicsComplex` over de-duplicated 2D points (the shape a Demonstration
 indexing `p[[1, #]] & /@ p[[2, 1]]` expects) — inferred from that usage, not
 checked directly.
 
+### `PolyhedronData` `"Faces"`/`"Edges"` forms are unverified
+
+`PolyhedronData[p, "Faces", "Polygon"]` and `PolyhedronData[p, "Edges",
+"Line"]` return a flat list with one primitive per face/edge over the exact
+vertex coordinates (what Woxi's `Normal` makes of the `GraphicsComplex`
+form). This was implemented without access to `wolframscript`: Wolfram may
+instead return a single multi-face `Polygon[{{…}, …}]`/`Line[{{…}, …}]`,
+which draws the same, but `Length` or `Part` on the result would differ.
+
 ### `PolyhedronData` nets of Archimedean solids are laid out differently
 
 Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean
@@ -10034,6 +10082,15 @@ styling, layout and lighting of these pictures differ. `"NetGraph"` is the
 vertex-edge graph of the `"NetCoordinates"`/`"NetFaceIndices"` net, with
 `VertexCoordinates` set to the net's points and edges sorted; Wolfram's
 vertex and edge order may differ.
+
+### `PolyhedronData` `"SkeletonRules"` is unverified; naming properties are missing
+
+`"SkeletonRules"` gives the `"EdgeIndices"` pairs as `i -> j` rules (lower
+index first, in the same sorted order), implemented without access to
+`wolframscript`; Wolfram's rule order may differ. `"AlternateNames"`,
+`"AlternateStandardNames"` and `"NotationRules"` have no data in Woxi, so
+`PolyhedronData[e, p]` stays unevaluated for them (a Demonstration's "specs"
+panel shows those rows as the unevaluated call).
 
 ### `PolyhedronData[]` lists fewer entities than Wolfram, so positions differ
 
@@ -11642,7 +11699,10 @@ the GeoNames cities (CC BY 4.0) of at least 100 000 people. Their entity
 names are GeoNames' ASCII names in CamelCase, so regions can be spelled
 differently from WL (`"NorthHolland"` where WL writes `"NoordHolland"`),
 their populations are GeoNames' figures, and `CityData[{All, country}]`
-lists only those cities (WL lists every town it knows).
+and `CityData[{All, region, country}]` list only those cities (WL lists
+every town it knows). `CountryData[country, "Regions"]` is derived from the
+same table, so it lists only the divisions those cities lie in (complete for
+the U.S. states, whose towns are covered down to 500 people).
 
 ### ChemicalData curated data
 
@@ -13033,6 +13093,15 @@ scene about 4% larger than wolframscript, so the outermost solids touch the
 picture's top and bottom edges. With an explicit `ViewAngle` the scale comes
 from the view volume alone (calibrated without `SphericalRegion`); how
 wolframscript combines the two has not been measured.
+
+Four saved snapshots of an unboxed scene under `SphericalRegion -> True`,
+`ViewAngle -> Pi/30`, `ViewPoint -> {5, -5, -4}`, `ImageSize -> 300` and
+an explicit `PlotRange -> 5 {{-1, 1}, {-1, 1}, {-0.4, 1}}` draw it 0.958
+times Woxi's size in width and height alike (247 × 188 px against 258 ×
+196 px), so Woxi is again about 4% too large. A cube under the same two
+options with a cubic `PlotRange -> 9` seen from `{7, 20, 0}` matches
+wolframscript, so the factor may depend on the box shape or the view
+direction.
 
 ### `WaveletScalogram` frame coordinates are inferred
 
