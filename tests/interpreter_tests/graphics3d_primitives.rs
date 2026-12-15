@@ -1365,6 +1365,37 @@ mod line_depth_offset {
     assert!(total > 0, "{s}");
     assert_eq!(covered, 0, "{s}");
   }
+
+  /// Regression: the offset lifted a line a little inside a translucent
+  /// solid over its front faces, so it showed at full strength instead of
+  /// dimmed through them. The offset only applies against opaque faces.
+  #[test]
+  fn line_just_inside_a_translucent_cylinder_is_dimmed() {
+    let s = svg(
+      "Graphics3D[{Red, Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[0.8], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
+
+  /// Regression: a translucent line lifted over an opaque solid just in
+  /// front of it was drawn across the solid. Only opaque lines are
+  /// offset.
+  #[test]
+  fn translucent_line_just_behind_an_opaque_solid_stays_hidden() {
+    let s = svg(
+      "Graphics3D[{Red, Opacity[0.7], \
+       Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[1], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
 }
 
 mod vertex_colors {
@@ -6698,6 +6729,47 @@ mod translucent_layers {
     assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
   }
 
+  /// Solids of different opacities whose facets interleave in depth keep
+  /// a layer per opacity. Regression: each change of opacity closed every
+  /// open layer, so two solids side by side were split into a layer per
+  /// facet and showed the tessellation as seams.
+  #[test]
+  fn solids_of_different_opacities_keep_their_layers() {
+    let pair = |second: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Opacity[0.7], Ellipsoid[{{0, 0, 0}}, {{1, 6, 1}}], \
+         Opacity[{second}], Ellipsoid[{{3, 0, 0}}, {{1, 6, 1}}]}}, \
+         Boxed -> False]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      layers(&s)
+    };
+    let (same, different) = (pair("0.7"), pair("0.3"));
+    assert!((1..=3).contains(&same), "{same}");
+    assert!(different <= 2 * same, "{different} vs {same}");
+  }
+
+  /// Mesh lines drawn on a translucent surface wait over its open layers
+  /// instead of closing them. Regression: every mesh line piece closed the
+  /// layers, so the facets were painted in hundreds of layers whose cuts
+  /// traced the tessellation across the surface.
+  #[test]
+  fn mesh_lines_on_a_translucent_surface_keep_its_layers() {
+    let surface = |mesh: &str| {
+      let s = svg(&format!(
+        "Show[ParametricPlot3D[{{2 Cos[t] Sin[p], 2 Sin[t] Sin[p], \
+         2 Cos[p]}}, {{t, Pi/3, 2 Pi/3}}, {{p, Pi/3, 2 Pi/3}}, \
+         Mesh -> {mesh}, PlotStyle -> Opacity[0.7]]]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      (layers(&s), s.matches("<line ").count())
+    };
+    let (plain, _) = surface("None");
+    let (meshed, mesh_lines) = surface("{3, 3}");
+    assert!(mesh_lines > 10, "{mesh_lines}");
+    assert!(meshed <= plain + 4, "{meshed} vs {plain}");
+  }
+
   /// Translucent pieces that cover each other still stack: overlapping
   /// solids are split over more layers, each painted over the ones behind.
   #[test]
@@ -7022,6 +7094,30 @@ mod text3d_face_and_frame {
     assert_eq!(attr(panel, "y"), attr(picture, "y"));
   }
 
+  /// The text of a `Row` label holding a matrix is set in the proportional
+  /// text face, as the 2D `Text` sets it, not the monospace face of
+  /// typeset output; a `FontFamily` directive still picks its face.
+  #[test]
+  fn row_with_matrix_label_uses_the_text_face() {
+    let tag_of = |svg: &str, text: &str| -> String {
+      let at = svg.find(&format!(">{text}</text>")).expect("label text");
+      svg[svg[..at].rfind("<text").unwrap()..at].to_string()
+    };
+    for (head, pos) in [("Graphics3D", "{0, 0, 1}"), ("Graphics", "{0, 0}")] {
+      let svg = export(&format!(
+        r#"{head}[{{Text[Style[Row[{{"ab=", MatrixForm[{{1, 0}}]}}], 14, Bold], {pos}]}}]"#
+      ));
+      let tag = tag_of(&svg, "ab=");
+      assert!(tag.contains("sans-serif"), "{head}: {tag}");
+      assert!(!tag.contains("monospace"), "{head}: {tag}");
+    }
+    let svg = export(
+      r#"Graphics3D[{FontFamily -> "Courier", Text[Row[{"ab=", MatrixForm[{1, 0}]}], {0, 0, 1}]}]"#,
+    );
+    let tag = tag_of(&svg, "ab=");
+    assert!(tag.contains("Courier"), "{tag}");
+  }
+
   /// A `Grid` without a frame is still set as lines of text.
   #[test]
   fn unframed_grid_label_stays_text() {
@@ -7150,6 +7246,73 @@ mod list_volume_plots {
       )
       .unwrap(),
       "{48, 24}"
+    );
+  }
+}
+
+mod translucent_surface_seams {
+  use super::*;
+
+  /// The translucent layers (`<g opacity="…">` groups) an SVG paints.
+  fn layer_count(svg: &str) -> usize {
+    svg.matches("<g opacity=").count()
+  }
+
+  /// How many facets are widened across a cut into their neighbor (drawn
+  /// with more than three corners), which hides the anti-aliasing seam.
+  fn widened_count(svg: &str) -> usize {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .filter(|p| p.split('"').next().unwrap().split_whitespace().count() > 3)
+      .count()
+  }
+
+  const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, \
+    PlotStyle -> Opacity[0.5], Mesh -> None, \
+    RegionFunction -> Function[{x, y, z}, x^2 + y^2 < 1]]";
+
+  /// The boundary line of a translucent surface cut by a `RegionFunction`
+  /// no longer closes the open translucent layer at every piece, which
+  /// split the surface into over a hundred layers with light seams along
+  /// every cut between them; its facets are widened across their cuts.
+  #[test]
+  fn region_boundary_keeps_one_translucent_layer() {
+    let s = svg(SURFACE);
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(
+      widened_count(&s) * 2 > polygon_count(&s),
+      "{} of {} facets widened",
+      widened_count(&s),
+      polygon_count(&s)
+    );
+  }
+
+  /// The same holds when the surface is combined with other primitives by
+  /// `Show`, which renders it as a general `Graphics3D` scene.
+  #[test]
+  fn region_boundary_keeps_layers_in_a_shown_scene() {
+    let s = svg(&format!(
+      "Show[{SURFACE}, Graphics3D[{{Blue, \
+       Line[{{{{0.5, 0.5, 0}}, {{0.5, 0.5, 1}}}}]}}]]"
+    ));
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(s.contains("stroke=\"rgb(0,0,255)\""), "{s}");
+  }
+
+  /// A line behind a translucent surface is still painted before the
+  /// surface facets in front of it, so it shows through them dimmed.
+  #[test]
+  fn line_behind_translucent_surface_stays_beneath_it() {
+    let s = svg(
+      "Graphics3D[{{Opacity[0.5], Red, Sphere[{0, 0, 0}, 1]}, \
+       {Blue, Line[{{0, 0, -0.5}, {0, 0, 0.5}}]}}, ViewPoint -> {3, 1, 0.7}]",
+    );
+    let line = s.find("stroke=\"rgb(0,0,255)\"").expect("the line");
+    let last_layer = s.rfind("<g opacity=").expect("a translucent layer");
+    assert!(
+      line < last_layer,
+      "the line is painted over the front facets"
     );
   }
 }

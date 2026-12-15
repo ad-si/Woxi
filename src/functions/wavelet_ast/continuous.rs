@@ -493,10 +493,11 @@ pub fn inverse_continuous_wavelet_transform_ast(
     ));
     return Ok(unevaluated(fname, args));
   }
-  let Some(cwd) = Cwd::from_expr(positional[0]) else {
+  // The first argument is checked as it stands, even when it is a rule.
+  let Some(cwd) = Cwd::from_expr(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{fname}::cwd: The first argument "),
-      positional[0],
+      &args[0],
       &format!(" to {fname} should be a ContinuousWaveletData object."),
     ));
     return Ok(unevaluated(fname, args));

@@ -2754,6 +2754,36 @@ fn styled_framed_keeps_its_frame() {
   assert!(svg.contains("rgb(255,0,0)"), "{svg}");
 }
 
+/// `Style[s, Bold]` / `Style[s, Italic]` around a string whose inline box
+/// notation stacks a fraction sets the fraction in that face, as it does
+/// plain text, alone or among the parts of a `Row`.
+#[test]
+fn styled_inline_fraction_string_keeps_its_face() {
+  clear_state();
+  let frac = r#""\!\(\*FractionBox[\(1\), SqrtBox[\(2\)]]\)""#;
+  for (directive, attr) in [
+    ("Bold", "font-weight=\"bold\""),
+    ("Italic", "font-style=\"italic\""),
+  ] {
+    let svg = interpret(&format!(
+      r#"ExportString[Style[{frac}, {directive}], "SVG"]"#
+    ))
+    .unwrap();
+    assert!(svg.contains(attr), "{directive}: {svg}");
+    // The plain fraction carries neither.
+    let plain = interpret(&format!(r#"ExportString[{frac}, "SVG"]"#)).unwrap();
+    assert!(!plain.contains(attr), "plain: {plain}");
+  }
+  let svg = interpret(&format!(
+    r#"ExportString[Style[Row[{{{frac}, MatrixForm[{{1, 1}}]}}], 14, Bold], "SVG"]"#
+  ))
+  .unwrap();
+  // The fraction's digits sit inside the bold group.
+  let bold = svg.find("<g font-weight=\"bold\">").expect("bold group");
+  let one = svg.find(">1</text>").expect("numerator");
+  assert!(bold < one, "{svg}");
+}
+
 /// `Style[Panel[…], …]` likewise keeps the panel box around the content.
 #[test]
 fn styled_panel_keeps_its_box() {
@@ -3058,6 +3088,37 @@ mod text_in_fixed_panes {
       line_widths(&svg_of("Style[HoldForm[4]/HoldForm[66], 70]")),
       vec![4.0]
     );
+  }
+
+  /// A fixed-size `Pane` styled at several levels (an item size inside a
+  /// color, or the text face a `Text` row hands its items) takes all the
+  /// directives onto its content. It used to recurse without end: the
+  /// styled-text path drew the item as a row, whose item renderer handed
+  /// the same styled pane straight back.
+  #[test]
+  fn nested_styles_around_a_fixed_size_pane_style_its_content() {
+    let direct = svg_of(r#"Pane[Style["a", 16, Red], {420, 30}]"#);
+    assert_eq!(root_size(&direct), ("420".to_string(), "30".to_string()));
+    for nested in [
+      r#"Style[Style[Pane["a", {420, 30}], 16], Red]"#,
+      r#"Style[Style[Style[Pane["a", {420, 30}], 16], Red], Bold]"#,
+    ] {
+      let svg = svg_of(nested);
+      assert_eq!(root_size(&svg), root_size(&direct), "{nested}");
+      let text = body(&svg);
+      let end = text.find(">a</text>").expect("the content is drawn");
+      let tag = &text[text[..end].rfind("<text").unwrap()..end];
+      assert!(tag.contains("font-size=\"16\""), "{nested}: {svg}");
+      assert!(tag.contains("fill=\"rgb(255,0,0)\""), "{nested}: {svg}");
+    }
+    // As the item of a text row or column, the pane keeps its box.
+    for laid_out in [
+      r#"Text[Row[{Style[Pane["a", {420, 30}], 16]}]]"#,
+      r#"Text[Column[{Style[Pane["", ImageSize -> {420, 30}], 16]}]]"#,
+    ] {
+      let svg = svg_of(laid_out);
+      assert!(svg.contains("width=\"420"), "{laid_out}: {svg}");
+    }
   }
 }
 
@@ -3996,5 +4057,117 @@ mod pane_fitting_and_label_faces {
         assert!(!t.contains("monospace"), "{code}: {t}");
       }
     }
+  }
+}
+
+/// A grid of tile buttons, as in a sliding picture puzzle: frameless
+/// buttons whose labels are images or sized graphics, laid out with
+/// `Spacings -> {0, 0}` and `ItemSize -> All`.
+mod frameless_tile_button_grid {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `(x, y, width, height)` of each nested `<svg …>` placed in the
+  /// grid (the ones that carry an `x` attribute).
+  fn placed_boxes(svg: &str) -> Vec<(f64, f64, f64, f64)> {
+    let attr = |tag: &str, name: &str| -> Option<f64> {
+      let key = format!(" {name}=\"");
+      let start = tag.find(&key)? + key.len();
+      let rest = &tag[start..];
+      rest[..rest.find('"')?].parse().ok()
+    };
+    svg
+      .match_indices("<svg x=")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>')?];
+        Some((
+          attr(tag, "x")?,
+          attr(tag, "y")?,
+          attr(tag, "width")?,
+          attr(tag, "height")?,
+        ))
+      })
+      .collect()
+  }
+
+  const TILE: &str = "Button[Image[ConstantArray[{1, 0, 0}, {40, 40}]], \
+    Null, FrameMargins -> 0, Appearance -> \"Frameless\"]";
+
+  /// Regression: a picture row kept a 1 px pad above and below its tiles
+  /// even with `Spacings -> {0, 0}`, leaving white seams between the rows.
+  #[test]
+  fn zero_spacings_leave_no_seams_between_picture_rows() {
+    let svg = svg_of(&format!(
+      "Grid[{{{{{TILE}, {TILE}}}, {{{TILE}, {TILE}}}}}, \
+       Spacings -> {{0, 0}}, ItemSize -> All]"
+    ));
+    assert!(svg.starts_with("<svg width=\"80\" height=\"80\""), "{svg}");
+    let mut ys: Vec<f64> = placed_boxes(&svg).iter().map(|b| b.1).collect();
+    ys.dedup();
+    assert_eq!(ys, vec![0.0, 40.0], "{svg}");
+  }
+
+  /// Without `Spacings` a picture row keeps its usual padding.
+  #[test]
+  fn picture_rows_keep_their_padding_without_spacings() {
+    let svg = svg_of(&format!(
+      "Grid[{{{{{TILE}}}, {{{TILE}}}}}, ItemSize -> All]"
+    ));
+    let boxes = placed_boxes(&svg);
+    assert_eq!(boxes.len(), 2, "{svg}");
+    assert!(boxes[1].1 - boxes[0].1 > 40.0, "{svg}");
+  }
+
+  /// Regression: an empty `Appearance -> "Frameless"` button (the puzzle's
+  /// hole) was drawn as a default button plate.
+  #[test]
+  fn empty_frameless_button_draws_no_plate() {
+    for appearance in ["\"Frameless\"", "Frameless"] {
+      let svg = svg_of(&format!(
+        "Grid[{{{{{TILE}, Button[\"\", Null, Enabled -> False, \
+         Appearance -> {appearance}]}}}}, Spacings -> {{0, 0}}]"
+      ));
+      assert!(!svg.contains("rx=\"4\""), "{appearance}: {svg}");
+      assert!(!svg.contains("#FDFDFD"), "{appearance}: {svg}");
+    }
+    // A text label of a frameless button is still shown.
+    let svg = svg_of("Button[\"go\", Null, Appearance -> \"Frameless\"]");
+    assert!(svg.contains(">go</text>"), "{svg}");
+    assert!(!svg.contains("#FDFDFD"), "{svg}");
+  }
+
+  /// Regression: a picture label given its own `ImageSize` was shrunk to
+  /// the 18 px of an unsized inline picture.
+  #[test]
+  fn graphic_label_keeps_its_own_image_size() {
+    let sized = svg_of(
+      "Button[Graphics[Disk[], ImageSize -> 80], Null, \
+       Appearance -> \"Frameless\"]",
+    );
+    assert!(
+      sized.starts_with("<svg width=\"80\" height=\"80\""),
+      "{sized}"
+    );
+    let in_grid = svg_of(
+      "Grid[{{Button[Graphics[Disk[], ImageSize -> 60], Null], \
+       Button[Graphics[Disk[], ImageSize -> 60], Null]}}, \
+       Spacings -> {0, 0}]",
+    );
+    let boxes = placed_boxes(&in_grid);
+    assert_eq!(boxes.len(), 2, "{in_grid}");
+    assert!(
+      boxes.iter().all(|b| b.2 == 60.0 && b.3 == 60.0),
+      "{in_grid}"
+    );
+    // Without any `ImageSize` the picture stays inline at text height.
+    let inline = svg_of("Button[Graphics[Disk[]], Null]");
+    assert!(
+      inline.starts_with("<svg width=\"18\" height=\"18\""),
+      "{inline}"
+    );
   }
 }

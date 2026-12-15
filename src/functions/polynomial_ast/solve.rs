@@ -19233,6 +19233,20 @@ pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
   }
 }
 
+/// `minimize_first_invalid_var` for the numerical optimizers, which also
+/// take a variable with its search region, `{x, a, b}`, in a list.
+pub(crate) fn numeric_minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
+  match expr {
+    Expr::List(items) => items.iter().find_map(|it| match it {
+      Expr::List(spec) if (2..=4).contains(&spec.len()) => {
+        minimize_first_invalid_var(&spec[0])
+      }
+      other => minimize_first_invalid_var(other),
+    }),
+    _ => minimize_first_invalid_var(expr),
+  }
+}
+
 /// Parse var list returning (string_names, original_exprs).
 /// Accepts plain identifiers AND FunctionCall expressions like n[1].
 fn minimize_parse_vars_full(
@@ -23998,10 +24012,36 @@ fn find_minimum_indexed_variables(
   };
   let mut new_args = vec![renamed, spec_arg];
   new_args.extend_from_slice(&args[2..]);
-  Some(
-    find_minimum_ast(&new_args, maximize)
-      .map(|result| find_root_rename_vars(&result, &fresh, &vars)),
-  )
+  // Messages name the variables as written.
+  let names: Vec<(String, Expr)> = fresh
+    .iter()
+    .zip(&vars)
+    .filter_map(|(f, v)| match f {
+      Expr::Identifier(n) => Some((n.clone(), v.clone())),
+      _ => None,
+    })
+    .collect();
+  let saved = FIND_MINIMUM_VARIABLE_NAMES.with(|m| m.replace(names));
+  let result = find_minimum_ast(&new_args, maximize);
+  FIND_MINIMUM_VARIABLE_NAMES.with(|m| m.replace(saved));
+  Some(result.map(|result| find_root_rename_vars(&result, &fresh, &vars)))
+}
+
+thread_local! {
+  /// The variables a `FindMinimum` search renamed, by their stand-in names,
+  /// so its messages can name them as written.
+  static FIND_MINIMUM_VARIABLE_NAMES: std::cell::RefCell<Vec<(String, Expr)>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A `FindMinimum` variable as its messages name it.
+fn find_minimum_variable_shown(name: &str) -> Expr {
+  FIND_MINIMUM_VARIABLE_NAMES.with(|m| {
+    m.borrow()
+      .iter()
+      .find(|(n, _)| n == name)
+      .map_or_else(|| Expr::Identifier(name.to_string()), |(_, v)| v.clone())
+  })
 }
 
 /// Largest variable count for which `FindMinimum` builds the Hessian
@@ -24730,7 +24770,10 @@ fn find_minimum_inner(
       "{head}::nrnum: The function value {} is not a real number at {} = {}.",
       fmt(&value),
       fmt(&Expr::List(
-        vars.iter().map(|v| Expr::Identifier(v.clone())).collect()
+        vars
+          .iter()
+          .map(|v| find_minimum_variable_shown(v))
+          .collect()
       )),
       fmt(&Expr::List(point.iter().map(|v| Expr::Real(*v)).collect()))
     ));
@@ -26191,6 +26234,31 @@ pub fn nminimize_ast(
         crate::syntax::MessagePiece::Text(".".to_string()),
       ]));
       Ok(unevaluated(func_name, args))
+    }
+    // An unconstrained variable the objective does not depend on stays at
+    // 0, where the search starts it.
+    Ok(Expr::List(ref parts))
+      if !matches!(args.first(), Some(Expr::List(_)))
+        && let [value, Expr::List(rules)] = parts.as_slice() =>
+    {
+      let rules: Vec<Expr> = rules
+        .iter()
+        .map(|r| match r {
+          Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(v)
+              if !crate::functions::polynomial_ast::contains_var(&args[0], v)) =>
+          {
+            Expr::Rule {
+              pattern: pattern.clone(),
+              replacement: Box::new(Expr::Real(0.0)),
+            }
+          }
+          other => other.clone(),
+        })
+        .collect();
+      Ok(Expr::List(
+        vec![value.clone(), Expr::List(rules.into())].into(),
+      ))
     }
     other => other,
   }

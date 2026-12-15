@@ -787,7 +787,7 @@ mod tests {
       let expr = plus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x+y");
+      assert_eq!(svg, "x + y");
     }
 
     #[test]
@@ -795,7 +795,7 @@ mod tests {
       let expr = minus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x-y");
+      assert_eq!(svg, "x - y");
     }
 
     #[test]
@@ -6289,6 +6289,36 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
         assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
       }
       assert!(svg.contains(">x</text>"), "the formula is kept: {svg}");
+    }
+
+    /// A `Pane[text, w]` item of a `Column` (or `Row`) that sets a width
+    /// alone breaks its text into lines at `w`, as the same pane does on
+    /// its own, instead of setting it as one long line.
+    #[test]
+    fn width_only_pane_in_a_layout_wraps_at_its_width() {
+      let text = "one two three four five six seven eight nine ten";
+      for layout in [
+        format!(r#"Column[{{Pane["{text}", 100], "x"}}]"#),
+        format!(r#"Column[{{Pane["{text}", 100]}}, Alignment -> Top]"#),
+        format!(r#"Style[Column[{{Pane["{text}", 100]}}], 12]"#),
+        format!(r#"Row[{{Pane["{text}", 100]}}]"#),
+      ] {
+        let svg = woxi::interpret(&format!(r#"ExportString[{layout}, "SVG"]"#))
+          .unwrap();
+        assert!(
+          !svg.contains(&format!(">{text}</text>")),
+          "{layout} is not set on one line: {svg}"
+        );
+        assert!(svg.contains(">one two"), "{layout}: {svg}");
+        assert!(svg.contains("nine ten</text>"), "{layout}: {svg}");
+        let width: f64 = svg
+          .split("width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap();
+        assert!(width <= 120.0, "{layout} is about the pane wide: {svg}");
+      }
     }
 
     /// An embedded `\!\(…\)` box in re-flowed `Pane` text is one unit as

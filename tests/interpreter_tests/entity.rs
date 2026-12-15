@@ -590,6 +590,75 @@ mod city_data_tests {
   }
 
   #[test]
+  fn country_regions_and_region_cities() {
+    clear_state();
+    // The 50 U.S. states and the District of Columbia, alphabetically.
+    assert_eq!(
+      interpret("CountryData[\"UnitedStates\", \"Regions\"][[;; 2]]").unwrap(),
+      "{Entity[AdministrativeDivision, {Alabama, UnitedStates}], \
+       Entity[AdministrativeDivision, {Alaska, UnitedStates}]}"
+    );
+    assert_eq!(
+      interpret("Length[CountryData[Entity[\"Country\", \"UnitedStates\"], \"Regions\"]]")
+        .unwrap(),
+      "51"
+    );
+    // `{All, region, country}` lists the region's cities, largest first;
+    // the region may be a name or an AdministrativeDivision entity.
+    assert_eq!(
+      interpret("CityData[{All, \"NewHampshire\", \"UnitedStates\"}][[;; 2]]")
+        .unwrap(),
+      "{Entity[City, {Manchester, NewHampshire, UnitedStates}], \
+       Entity[City, {Nashua, NewHampshire, UnitedStates}]}"
+    );
+    assert_eq!(
+      interpret(
+        "CityData[{All, Entity[\"AdministrativeDivision\", \
+           {\"Wyoming\", \"UnitedStates\"}], \"UnitedStates\"}] === \
+         CityData[{All, \"Wyoming\", \"UnitedStates\"}] && \
+         AllTrue[CityData[{All, \"Wyoming\", \"UnitedStates\"}], \
+           #[[2, 2]] === \"Wyoming\" &]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("CityData[{All, \"Atlantis\", \"UnitedStates\"}]").unwrap(),
+      "{}"
+    );
+  }
+
+  #[test]
+  fn city_full_name() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "CityData[Entity[\"City\", {\"Nashua\", \"NewHampshire\", \
+           \"UnitedStates\"}], \"FullName\"]"
+      )
+      .unwrap(),
+      "Nashua, New Hampshire, United States"
+    );
+    assert_eq!(
+      interpret(
+        "CityData[Entity[\"City\", {\"Washington\", \"DistrictOfColumbia\", \
+           \"UnitedStates\"}], \"FullName\"]"
+      )
+      .unwrap(),
+      "Washington, District of Columbia, United States"
+    );
+    // A secondary identity without bundled data still has a full name.
+    assert_eq!(
+      interpret(
+        "CityData[Entity[\"City\", {\"Washington\", \"NewHampshire\", \
+           \"UnitedStates\"}], \"FullName\"]"
+      )
+      .unwrap(),
+      "Washington, New Hampshire, United States"
+    );
+  }
+
+  #[test]
   fn unknown_city_property_is_missing() {
     clear_state();
     assert_eq!(

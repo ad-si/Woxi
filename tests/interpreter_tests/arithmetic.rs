@@ -3286,6 +3286,28 @@ mod exact_value_returns {
 mod infinity_arithmetic {
   use super::*;
 
+  /// Infinite terms order in a sum as the `DirectedInfinity[…]` calls they
+  /// are, and a negative direction prints inside the term.
+  #[test]
+  fn infinite_terms_in_sums() {
+    assert_eq!(
+      interpret(
+        "{x Infinity + y, y + Infinity f[x], f[x] + x Infinity, \
+       a + x Infinity + z^2 + g[1], x^2 Infinity + x, Infinity x + Sqrt[x], \
+       Infinity x + a b, x I Infinity + y}"
+      )
+      .unwrap(),
+      "{y + x*Infinity, y + Infinity*f[x], x*Infinity + f[x], \
+       a + z^2 + x*Infinity + g[1], x + x^2*Infinity, Sqrt[x] + x*Infinity, \
+       a*b + x*Infinity, y + x*DirectedInfinity[I]}"
+    );
+    assert_eq!(interpret("b + x*(-Infinity)").unwrap(), "b + x*-Infinity");
+    assert_eq!(
+      interpret("f[y] - x Infinity").unwrap(),
+      "x*-Infinity + f[y]"
+    );
+  }
+
   #[test]
   fn infinity_plus_finite() {
     assert_eq!(interpret("Infinity + 100").unwrap(), "Infinity");
@@ -8982,6 +9004,39 @@ mod cases {
       r#"ToBoxes[TraditionalForm[x^-0.5]]"#,
       r#"TagBox[FormBox[FractionBox[1, SuperscriptBox[x, 0.5`]], TraditionalForm], TraditionalForm, Editable -> True]"#,
     );
+  }
+
+  /// A style wrapper or a `Row` adds no weight of its own to the factors of
+  /// a rational coefficient: `Style[a, Red]/2` stacks over the bar like
+  /// `a/2`, and so does a `Row` of styled letters, rather than setting the
+  /// `1/2` as a separate fraction in front.
+  #[test]
+  fn traditional_form_styled_factor_over_rational_coefficient() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[3 Style[a, Red]/4]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{3,  , StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False]}], 4], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Style[a, Red] x/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False],  , x}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Row[{Style["a", Italic], "+", Style["b", Italic]}]/2]]"#,
+      r#"TagBox[FormBox[FractionBox[TemplateBox[{StyleBox["a", Italic, StripOnInput -> False], "+", StyleBox["b", Italic, StripOnInput -> False]}, RowDefault], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(r#"ToString[TeXForm[Style[a, Red]/2]]"#, r#"\frac{a}{2}"#);
+  }
+
+  /// A grid cell holding `Row[{styled letters}]/2` beside a caption draws
+  /// the row over a fraction bar above the 2, not a lone `1/2` in front.
+  #[test]
+  fn grid_cell_styled_row_over_two_stacks() {
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{Row[{Style["a", Italic], "+", Style["b", Italic]}]/2, " = s"}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains(">2</text>"), "{svg}");
   }
 
   /// `Subscript[p, x]^0` stacks both scripts on the base, and `SuperStar`/

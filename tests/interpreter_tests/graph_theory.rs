@@ -3803,6 +3803,52 @@ mod transitive_reduction_graph {
       "TransitiveReductionGraph[x]"
     );
   }
+
+  #[test]
+  fn drops_self_loops() {
+    // A reflexive order relation (e.g. SubsetQ over all pairs) reduces to
+    // its Hasse diagram.
+    assert_eq!(
+      interpret(
+        "EdgeList[TransitiveReductionGraph[Graph[{1 -> 1, 1 -> 2, 2 -> 2, \
+         2 -> 3, 1 -> 3, 3 -> 3}]]]"
+      )
+      .unwrap(),
+      "{1 \u{f3d5} 2, 2 \u{f3d5} 3}"
+    );
+  }
+
+  #[test]
+  fn keeps_graph_options() {
+    assert_eq!(
+      interpret(
+        "Options[TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}, \
+         VertexLabels -> {1 -> \"a\"}]], VertexLabels]"
+      )
+      .unwrap(),
+      "{VertexLabels -> {1 -> a}}"
+    );
+  }
+
+  #[test]
+  fn merges_trailing_options() {
+    assert_eq!(
+      interpret(
+        "g = TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}], \
+         PlotLabel -> \"x\"]; {EdgeList[g], Options[g, PlotLabel]}"
+      )
+      .unwrap(),
+      "{{1 \u{f3d5} 2, 2 \u{f3d5} 3}, {PlotLabel -> x}}"
+    );
+  }
+
+  #[test]
+  fn non_option_second_argument_unevaluated() {
+    assert_eq!(
+      interpret("TransitiveReductionGraph[Graph[{1 -> 2}], x]").unwrap(),
+      "TransitiveReductionGraph[Graph[<2>, <1>], x]"
+    );
+  }
 }
 
 mod find_independent_vertex_set {
@@ -12364,6 +12410,28 @@ mod automatic_layout_of_dags {
     assert_eq!(interpret(code).unwrap(), "{0., 1., 2., 3., 4.}");
   }
 
+  /// A small directed acyclic graph whose only undirected cycle is no
+  /// cycle of its edges is layered too, not drawn around a circle.
+  #[test]
+  fn small_dag_with_one_undirected_cycle_is_layered() {
+    let g = "Graph[{1 -> 2, 1 -> 3, 1 -> 5, 1 -> 7, 2 -> 4, 2 -> 6, \
+             3 -> 6, 4 -> 8}]";
+    assert_eq!(
+      interpret(&format!("Last /@ GraphEmbedding[{g}]")).unwrap(),
+      "{3., 2., 2., 2., 2., 1., 1., 0.}"
+    );
+    // The same holds for the adjacency matrix GraphPlot is given: its
+    // eight vertices lie on four levels.
+    assert_eq!(
+      interpret(
+        "Length[Union[Last /@ GraphPlot[Table[If[PrimeQ[n/m], 1, 0], \
+         {m, 8}, {n, 8}], DirectedEdges -> True][[1, 1]]]]"
+      )
+      .unwrap(),
+      "4"
+    );
+  }
+
   /// A directed graph with a cycle still gets the spring embedding.
   #[test]
   fn cyclic_digraph_is_not_layered() {
@@ -13188,6 +13256,51 @@ mod graph_vertices_from_edges {
     assert_eq!(
       interpret("AcyclicGraphQ[Graph[{1, 2}, {1 -> 2, 3 -> 1}]]").unwrap(),
       "True"
+    );
+  }
+}
+
+/// Vertex names shown only as tooltips of the vertex markers.
+mod vertex_label_tooltips {
+  use super::*;
+
+  /// `GraphPlot`'s legacy `VertexLabeling -> Tooltip` wraps each vertex
+  /// disk in a `Tooltip` with its name and draws no label text.
+  #[test]
+  fn vertex_labeling_tooltip() {
+    let plot = "GraphPlot[{{0, 1, 1}, {0, 0, 1}, {0, 0, 0}}, \
+                DirectedEdges -> True, VertexLabeling -> Tooltip]";
+    assert_eq!(
+      interpret(&format!(
+        "{{Cases[{plot}, Tooltip[_Disk, l_] :> l, Infinity], \
+         Count[{plot}, _Text, Infinity]}}"
+      ))
+      .unwrap(),
+      "{{1, 2, 3}, 0}"
+    );
+  }
+
+  /// `VertexLabels -> Placed["Name", Tooltip]` does the same for a graph,
+  /// and a per-vertex rule may name its own tooltip.
+  #[test]
+  fn placed_tooltip_vertex_labels() {
+    assert_eq!(
+      interpret(
+        "Cases[GraphPlot[Graph[{a -> b, b -> c}, \
+         VertexLabels -> Placed[\"Name\", Tooltip]]], \
+         Tooltip[_Disk, l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{a, b, c}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[GraphPlot[Graph[{a -> b}, \
+         VertexLabels -> {a -> Placed[\"first\", Tooltip]}]], \
+         Tooltip[_Disk, l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{first}"
     );
   }
 }

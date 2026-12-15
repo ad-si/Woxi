@@ -589,6 +589,43 @@ pub fn dispatch_complex_and_special(
       );
       return Some(Ok(id_expr("$Failed")));
     }
+    // `NotebookClose[opts]` closes the evaluation notebook, which without
+    // a front end is `$Failed`: it becomes the first argument, and what
+    // follows it is one argument too many unless it is options (an empty
+    // list is no option).
+    "NotebookClose"
+      if !crate::is_visual_mode()
+        && args.iter().all(|a| {
+          matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            || matches!(a, Expr::List(items) if items.iter().all(|r| {
+              matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            }))
+        }) =>
+    {
+      crate::emit_message(
+        "FrontEndObject::notavail: A front end is not available; certain \
+         operations require a front end.",
+      );
+      let mut closed = vec![id_expr("$Failed")];
+      closed.extend(args.iter().cloned());
+      let positional = closed
+        .iter()
+        .filter(|a| {
+          !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+            && !matches!(a, Expr::List(items) if !items.is_empty())
+        })
+        .count();
+      if positional > 1 {
+        crate::emit_message(&format!(
+          "NotebookClose::argt: NotebookClose called with {positional} \
+           arguments; 0 or 1 arguments are expected."
+        ));
+      }
+      return Some(Ok(Expr::FunctionCall {
+        name: "NotebookClose".to_string(),
+        args: closed.into(),
+      }));
+    }
     "MousePosition" => {
       // A live widget delivering a mouse event over a graphic sets the
       // pointer's graphics coordinates for the event's action.
@@ -1033,10 +1070,15 @@ pub fn dispatch_complex_and_special(
       }
       // Re-evaluate the result so e.g. {1 + 2} becomes {3} after substitution.
       // This matches the /. operator form, which re-evaluates via TailCall.
-      return Some(
-        apply_replace_all_ast(&args[0], rules)
-          .and_then(|r| evaluate_expr_to_expr(&r)),
-      );
+      // Nothing replaced: the (evaluated) expression is the result, and
+      // evaluating it again would repeat its messages.
+      return Some(apply_replace_all_ast(&args[0], rules).and_then(|r| {
+        if crate::evaluator::core_eval::identical_exprs(&r, &args[0]) {
+          Ok(r)
+        } else {
+          evaluate_expr_to_expr(&r)
+        }
+      }));
     }
     "ReplaceRepeated" if args.len() == 2 || args.len() == 3 => {
       let rules = unwrap_dispatch(&args[1]);
@@ -1392,6 +1434,28 @@ pub fn dispatch_complex_and_special(
     }
     // MakeBoxes[expr] / MakeBoxes[expr, form] — convert unevaluated expression to box form
     // MakeBoxes has HoldAllComplete so its argument is not evaluated first.
+    // Boxes are made for the forms in $BoxForms.
+    "MakeBoxes"
+      if args.len() == 2
+        && !matches!(&args[1], Expr::Identifier(f)
+          if f == "StandardForm" || f == "TraditionalForm")
+        && !crate::functions::string_ast::TEX_BOXES
+          .with(std::cell::Cell::get) =>
+    {
+      let call = unevaluated("MakeBoxes", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("MakeBoxes::boxfmt: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call),
+        crate::syntax::MessagePiece::Text(
+          " is not a box formatting type. A box formatting type is any \
+           member of $BoxForms."
+            .to_string(),
+        ),
+      ]));
+      return Some(Ok(call));
+    }
     "MakeBoxes" if args.len() == 1 || args.len() == 2 => {
       if matches!(args.get(1), Some(Expr::Identifier(f)) if f == "TraditionalForm")
       {
@@ -1793,6 +1857,12 @@ pub fn dispatch_complex_and_special(
     | "RegionUnion"
     | "RegionDifference"
     | "RegionSymmetricDifference" => {
+      // A union or intersection of a list of regions is that of the regions.
+      if matches!(name, "RegionIntersection" | "RegionUnion")
+        && let [Expr::List(regions)] = args
+      {
+        return Some(compute_region_set_op(name, regions));
+      }
       return Some(compute_region_set_op(name, args));
     }
     "RegionProduct" => {
@@ -2155,6 +2225,12 @@ pub fn dispatch_complex_and_special(
       {
         let rendered = crate::syntax::expr_to_output_form_2d(&args[0]);
         return Some(Ok(Expr::Raw(rendered)));
+      }
+      // A second argument that names no form leaves the call as it is.
+      if args.len() == 2
+        && !matches!(&args[1], Expr::Identifier(f) if f.ends_with("Form"))
+      {
+        return Some(Ok(unevaluated("Format", args)));
       }
       return Some(Ok(args[0].clone()));
     }
@@ -12073,7 +12149,10 @@ fn disjoint_shapes_intersect(a: &DisjointShape, b: &DisjointShape) -> bool {
 /// held expression or a call of an undefined function. (A symbol may stand
 /// for one.)
 fn surely_no_region(e: &Expr) -> bool {
-  matches!(e, Expr::FunctionCall { name, .. }
+  // (A list of numbers is a point, no region.)
+  matches!(e, Expr::List(items) if !items.is_empty()
+    && items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+    || matches!(e, Expr::FunctionCall { name, .. }
     if !crate::evaluator::functions::is_builtin_symbol(name))
     || matches!(
       e,
@@ -12082,6 +12161,9 @@ fn surely_no_region(e: &Expr) -> bool {
         | Expr::Real(_)
         | Expr::BigFloat(_, _)
         | Expr::String(_)
+        | Expr::Slot(_)
+        | Expr::SlotSequence(_)
+        | Expr::Association(_)
     )
     || matches!(e, Expr::Identifier(s)
     if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
@@ -19002,7 +19084,7 @@ fn region_point_list(expr: &Expr, allow_line: bool) -> Option<Vec<Vec<Expr>>> {
 /// region whose bounding ball simply is not computed here from an argument that
 /// is no region at all — wolframscript stays silent for the former and reports
 /// an invalid specification for the latter.
-fn is_region_head(expr: &Expr) -> bool {
+pub(crate) fn is_region_head(expr: &Expr) -> bool {
   let Expr::FunctionCall { name, .. } = expr else {
     return false;
   };
@@ -19766,7 +19848,24 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
   let Expr::List(points) = expr else {
+    // An atom specifies nothing to circumscribe.
+    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(expr) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Circumsphere::spec: ",
+        expr,
+        " is not a valid Circumsphere specification.",
+      ));
+    }
     return uneval();
+  };
+  // Points that determine no single sphere through them all.
+  let no_sphere = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Circumsphere::indep: Circumsphere does not exist for ",
+      expr,
+      ".",
+    ));
+    uneval()
   };
   // Every point must be a coordinate list of the same dimension d, and there
   // must be exactly d + 1 of them.
@@ -19785,8 +19884,11 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
     return uneval();
   }
   let d = coords[0].len();
-  if d == 0 || n != d + 1 || coords.iter().any(|c| c.len() != d) {
+  if d == 0 || coords.iter().any(|c| c.len() != d) {
     return uneval();
+  }
+  if n != d + 1 {
+    return no_sphere();
   }
 
   // Exact path when every coordinate is an integer or rational.
@@ -19814,7 +19916,7 @@ fn compute_circumsphere(expr: &Expr) -> Result<Expr, InterpreterError> {
       b.push(rhs);
     }
     let Some(center) = solve_bigrat_system(a, &b) else {
-      return uneval();
+      return no_sphere();
     };
     // radius^2 = sum (center_j - p0_j)^2
     let mut r2 = BigRat::zero();

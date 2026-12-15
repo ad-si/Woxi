@@ -666,13 +666,31 @@ fn differentiate_wrt_expr(
   };
   let result = differentiate(&body, fresh)?;
   let result = simplify(result);
+  let restored = replace_subexpr_simple(&result, &id_expr(fresh), var_expr);
+  // A derivative left unevaluated would only be taken again, without end.
+  fn holds_d_in(e: &Expr, var: &str) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        (name == "D"
+          && args
+            .get(1)
+            .is_some_and(|v| matches!(v, Expr::Identifier(n) if n == var)))
+          || args.iter().any(|a| holds_d_in(a, var))
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        holds_d_in(left, var) || holds_d_in(right, var)
+      }
+      Expr::UnaryOp { operand, .. } => holds_d_in(operand, var),
+      Expr::List(items) => items.iter().any(|a| holds_d_in(a, var)),
+      _ => false,
+    }
+  }
+  if holds_d_in(&result, fresh) {
+    return Ok(restored);
+  }
   // `x[k]` sorts differently from the fresh symbol it stood in for, so the
   // result is re-evaluated into canonical order.
-  crate::evaluator::evaluate_expr_to_expr(&replace_subexpr_simple(
-    &result,
-    &id_expr(fresh),
-    var_expr,
-  ))
+  crate::evaluator::evaluate_expr_to_expr(&restored)
 }
 
 /// Integrate[expr, var] or Integrate[expr, {var, lo, hi}] - Symbolic integration
@@ -3179,6 +3197,17 @@ pub fn is_constant_wrt(expr: &Expr, var: &str) -> bool {
     | Expr::Constant(_) => true,
     Expr::Identifier(name) => name != var,
     Expr::List(items) => items.iter().all(|e| is_constant_wrt(e, var)),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .all(|(k, v)| is_constant_wrt(k, var) && is_constant_wrt(v, var)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => is_constant_wrt(pattern, var) && is_constant_wrt(replacement, var),
     Expr::BinaryOp { left, right, .. } => {
       is_constant_wrt(left, var) && is_constant_wrt(right, var)
     }
@@ -3930,6 +3959,8 @@ fn elliptic_parameter_derivative(
 fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   match expr {
+    // An association is not differentiated, not even when constant.
+    Expr::Association(_) => Ok(call("D", vec![expr.clone(), id_expr(var)])),
     // Constants
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
       Ok(Expr::Integer(0))
@@ -23346,16 +23377,19 @@ fn piecewise_breakpoints(integrand: &Expr, var: &str) -> Vec<f64> {
       walk(child, var, out);
     }
   }
+  // The search only probes the integrand: `linear_root` samples a
+  // power's base at fixed points, where `1/(1 - Cos[x])` is `1/0.`, so
+  // nothing it evaluates may report a message.
   let snapshot = crate::snapshot_warnings();
   crate::push_quiet();
   let symbolic = crate::evaluator::evaluate_expr_to_expr(integrand);
-  crate::pop_quiet();
-  crate::restore_warnings(snapshot);
   let mut out = Vec::new();
   walk(integrand, var, &mut out);
   if let Ok(symbolic) = symbolic {
     walk(&symbolic, var, &mut out);
   }
+  crate::pop_quiet();
+  crate::restore_warnings(snapshot);
   out.retain(|v| v.is_finite());
   out
 }
@@ -24779,17 +24813,23 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
       })
       .filter(|v| v.is_finite())
   };
-  let sample = |point: &Expr| -> Option<f64> {
-    if let Some(m) = &monitor {
-      let substituted = crate::syntax::substitute_variable(m, &var_name, point);
-      let _ = crate::evaluator::evaluate_expr_to_expr(&substituted);
-    }
+  // The integrand at a point with its messages silenced: a sample is only
+  // a number to the quadrature, so `1/0.` there must not report
+  // `Power::infy` (the kernel never samples such a point at all).
+  let quiet_raw = |point: &Expr| -> Option<f64> {
     let snapshot = crate::snapshot_warnings();
     crate::push_quiet();
     let value = raw(point);
     crate::pop_quiet();
     crate::restore_warnings(snapshot);
     value
+  };
+  let sample = |point: &Expr| -> Option<f64> {
+    if let Some(m) = &monitor {
+      let substituted = crate::syntax::substitute_variable(m, &var_name, point);
+      let _ = crate::evaluator::evaluate_expr_to_expr(&substituted);
+    }
+    quiet_raw(point)
   };
   let eval_at = |x: f64| -> Option<f64> {
     if let Some(node) = &compiled {
@@ -24800,7 +24840,7 @@ crate::syntax::MessagePiece::Text("}}.".to_string()),
     }
     sample(&Expr::Real(x)).or_else(|| {
       let d = x.abs().max(1.0) * 1e-10;
-      raw(&Expr::Real(x + d)).or_else(|| raw(&Expr::Real(x - d)))
+      quiet_raw(&Expr::Real(x + d)).or_else(|| quiet_raw(&Expr::Real(x - d)))
     })
   };
   // Keep a DE node's distance from a nonzero endpoint when adding it in
@@ -29120,7 +29160,7 @@ fn frenet_serret_system_for(
   head: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  if args.len() == 2
+  if (args.len() == 2 || args.len() == 3)
     && !matches!(&args[1], Expr::Identifier(s)
       if !matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"))
   {
@@ -29130,6 +29170,15 @@ fn frenet_serret_system_for(
       " is not a valid variable.",
     ));
     return Ok(unevaluated(head, args));
+  }
+  // In Cartesian coordinates the system is the plain one; other charts
+  // are not implemented.
+  if args.len() == 3 {
+    return if matches!(&args[2], Expr::String(c) if c == "Cartesian") {
+      frenet_serret_system_for(head, &args[..2])
+    } else {
+      Ok(unevaluated(head, args))
+    };
   }
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(

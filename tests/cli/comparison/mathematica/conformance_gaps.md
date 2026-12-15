@@ -98,15 +98,6 @@ wolframscript check. The single letters of `ToString[f[n], TraditionalForm]`
 in the same snapshot (`Cₙ`) are italic, while Woxi sets them upright, as
 noted for inline box code above.
 
-### A typeset sum in a graphics label is drawn without operator spacing
-
-`ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
-`σ(n) − n` in a published Demonstration snapshot: the binary `+`/`−` of a
-sum gets space on both sides, as relations (`x = 5`) already do in Woxi.
-Woxi draws the label as `σ(n)-n`, and its unit tests assert the unspaced
-form (`(x-4)`) for TraditionalForm labels. Changing it shifts the width and
-placement of many typeset labels, so it waits for a wolframscript check.
-
 ### `Sum` does not give its index a value seen by other definitions
 
 `f[] := k; Sum[f[], {k, 4}]` is `10` in Wolfram, whose `Sum` gives `k`
@@ -1519,6 +1510,13 @@ real (`y == -0.809`) keeps the descending order of a general system. This rule i
 the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.
+
+A further hint, also **not verified** with wolframscript: a Demonstration
+takes `NSolve[D[f[x], x] == 0, x][[1, 1, 2]]` for a rational `f = 6 (x - 1)
+(x - 2) … (x - 5)/x^6` as its maximum, and its stored snapshot shows the
+largest root (≈ 18.77, rounded to 19) where Woxi lists the smallest
+(≈ 1.13) first. The snapshot may predate the current kernel, so the order
+was left ascending.
 
 ### `NSolve` of a univariate radical equation with an irrational constant
 
@@ -6068,6 +6066,9 @@ Woxi's two-part `CompiledFunction[specs, body]` is nothing like WL's
 eight-part bytecode object, so the printed form can never match. The binding
 rules (untyped defaults to `_Real`, element-by-element conversion of rank-n
 real arguments, result type following the signature) do conform.
+Since that two-part form (and a version-less notebook dump) is not WL's
+eight-part one, evaluating it again does not report
+`CompiledFunction::argrx`; other argument counts still do.
 
 ### `TimeSeries` and `TemporalData`
 
@@ -7036,6 +7037,11 @@ draw the same surfaces, but the primitive tree differs from wolframscript's:
 - `ContourPlot3D` meshes its `PlotPoints` grid only, while wolframscript
   refines it adaptively (`MaxRecursion`): with `PlotPoints -> 15` an
   ellipsoid shows a 2–3× finer mesh in wolframscript.
+- `ContourPlot3D` halves the grid cells that may hide a sheet thinner than
+  themselves (a narrow neck such as `v^2/2 - 1/Sqrt[x^2 + y^2] == -0.53`
+  near its axis) but not their neighbors, so the surface traced in a halved
+  cell does not meet the one in the cell beside it: a thin slit shows where
+  they adjoin. wolframscript's surface is closed there.
 - `RevolutionPlot3D` samples a hair inside the parameter range
   (`1.0000001428…`), and an explicit `RevolutionAxis -> {0, 0, 1}` gives a
   different (rotated) mesh than the default axis.
@@ -7276,6 +7282,11 @@ first). The 4–8 % shortfall of the first two is not decoded. Whether an
 explicit `SphericalRegion -> True` with an automatic range should use the
 contents sphere too is open: the morphing-surface snapshots above fit the
 box sphere, but it is not recorded whether their `PlotRange` was pinned.
+An explicit `PlotRangePadding` at least does not widen that sphere: an
+unboxed 11 × 11 × 11 heap of unit cubes under `SphericalRegion -> True`,
+`PlotRangePadding -> 1` at `ImageSize -> {400, 300}` is drawn about
+243 × 267 pt in Wolfram's snapshot, as the contents sphere gives (Woxi now
+245 × 266; the sphere around the padded box gave 209 × 226).
 
 ### A `ParametricPlot3D` surface is not clipped to a smaller `PlotRange`
 
@@ -7379,7 +7390,15 @@ custom `ViewPoint` is about 1.02× the sphere framing and 0.86× the box fit.
 A `Manipulate` frame sphere-frames such explicitly aimed or pinned scenes
 whatever their box and size (boxed scenes in a pinned `PlotRange` switched
 between view points, `ViewPoint -> Below` and a skew view, measure about
-0.7× the outline fit).
+0.7× the outline fit). That holds for a picture given only a width too
+when the scene is unboxed, pinned to a box at most 3.5 times longer than
+it is thick and aimed from a skew `ViewPoint`, however far away: a
+Demonstration's three polyhedra in a row, pinned to a 25 × 10 × 10
+`PlotRange` at `ImageSize -> 550` from `ViewPoint -> {3, 5, 1}` (5.9 box
+sides away), are drawn in a 550 × 550 picture where the sphere framing puts
+them (to within 2 px). Why the fixed-size snapshots of scenes seen from 5.1
+and 7.07 away (see `PINNED_DISTANT_VIEW_POINT`) fit their outlines instead
+is unverified with wolframscript.
 
 Without a `PlotRange` or `ViewPoint` the outline fit stays, inside a
 `Manipulate` too: a plain `Boxed -> False` `Graphics3D` of a tall
@@ -7543,9 +7562,12 @@ A Demonstration's snapshots of a `Graphics3D` with `BoxRatios -> {2, 1, 1}`,
 the default `ViewPoint`, `PlotRange -> {All, {-5, 5}, {-5, 5}}` and
 `ImageSize -> {500, 400}` put the y axis on the upper-left box edge
 (x low, z high) and the z axis on the left vertical edge (x low, y low).
-Woxi's `AxesEdge -> Automatic` takes the exposed edge nearest the viewer,
-which for this box is the lower-right y edge and the right vertical z edge;
-it matches Wolfram for a cube and for a `{1, 1, 0.4}` box. The same snapshots
+Woxi's `AxesEdge -> Automatic` takes the exposed edge longest on screen
+(ties going to the one nearest the viewer), which for this box is, by a
+hair, the lower-right y edge and the right vertical z edge; it matches
+Wolfram for a cube and for a `{1, 1, 0.4}` box, and for a cube seen
+nearly face-on from `ViewPoint -> {1, -3.4, 2}`, where Wolfram puts the y
+axis on the longer lower-right edge although the upper-left one is nearer. The same snapshots
 label the two short axes `-5, 0, 5`, where Woxi steps by 2.5 (`-5.0, -2.5,
 …`), so Wolfram seems to thin the ticks of a short box side. One box shape
 doesn't pin down either rule, so both stay as they are. (A Demonstration
@@ -7570,6 +7592,20 @@ corner). Woxi turns the edges with the view and puts the y axis on the
 bottom front edge, the x axis on the upper-left one and the z axis on the
 left silhouette edge. The edges may thus not follow the view the way Woxi
 assumes, but one more viewpoint doesn't settle the rule either.
+
+A fourth Demonstration's snapshots, of a `Plot3D` in a `Manipulate` with a
+pinned z range, `ImageSize -> {420, 420}` and `ViewPoint -> {-1, 2, 0.6}`,
+use those same edges again: the x axis on the bottom edge at y low (hidden
+behind the surface), the y axis on the top edge at x low (an inner edge from
+there) and the z axis on the vertical edge at x low, y low. All four sets of
+snapshots that disagree with the nearest-exposed-edge rule are of
+sphere-framed pictures (an explicit `SphericalRegion -> True`, or the
+`Manipulate` frame's default for a fixed `{w, h}` picture), so Woxi now gives
+sphere-framed pictures these fixed edges and keeps the view-dependent rule
+for the others. The same snapshots set the y axis's label on the far side of
+the axis from its tick labels, near the axis's top end, where Woxi puts it
+past the tick labels on their side, and draw the box about 10 % smaller than
+Woxi does (its width is 330 px against Woxi's 370 px).
 
 ### Direction of 3D tick marks
 
@@ -7758,6 +7794,21 @@ also reports the spring layout scaled into `[-1, 1]`, while Wolfram reports
 edges about 1 long with the lowest coordinates at 0. A `Graph` drawn with an
 explicit `PlotRange` already uses Wolfram's units, so the window shows the
 same region of the drawing.
+
+### Automatic layout of directed acyclic graphs: size cutoff and vertex order
+
+```sh
+woxi eval 'GraphPlot[Table[If[PrimeQ[n/m], 1, 0], {m, 51}, {n, 51}],
+  DirectedEdges -> True]'
+```
+
+Woxi lays out connected directed acyclic graphs in layers whatever their size.
+Wolfram's front end (from a notebook's stored renderings) does so for the
+graph above up to 34 vertices but switches to a spring-electrical embedding
+at 51 vertices; the exact cutoff was not determined. Within a layer Wolfram
+also orders the vertices differently (vertices without successors tend to
+come first), by a crossing-reduction heuristic that is internal. **Not
+reproducible** from the available output.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
@@ -9947,6 +9998,15 @@ a `GraphicsComplex` over de-duplicated 2D points (the shape a Demonstration
 indexing `p[[1, #]] & /@ p[[2, 1]]` expects) — inferred from that usage, not
 checked directly.
 
+### `PolyhedronData` `"Faces"`/`"Edges"` forms are unverified
+
+`PolyhedronData[p, "Faces", "Polygon"]` and `PolyhedronData[p, "Edges",
+"Line"]` return a flat list with one primitive per face/edge over the exact
+vertex coordinates (what Woxi's `Normal` makes of the `GraphicsComplex`
+form). This was implemented without access to `wolframscript`: Wolfram may
+instead return a single multi-face `Polygon[{{…}, …}]`/`Line[{{…}, …}]`,
+which draws the same, but `Length` or `Part` on the result would differ.
+
 ### `PolyhedronData` nets of Archimedean solids are laid out differently
 
 Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean
@@ -11616,7 +11676,10 @@ the GeoNames cities (CC BY 4.0) of at least 100 000 people. Their entity
 names are GeoNames' ASCII names in CamelCase, so regions can be spelled
 differently from WL (`"NorthHolland"` where WL writes `"NoordHolland"`),
 their populations are GeoNames' figures, and `CityData[{All, country}]`
-lists only those cities (WL lists every town it knows).
+and `CityData[{All, region, country}]` list only those cities (WL lists
+every town it knows). `CountryData[country, "Regions"]` is derived from the
+same table, so it lists only the divisions those cities lie in (complete for
+the U.S. states, whose towns are covered down to 500 people).
 
 ### ChemicalData curated data
 
@@ -14178,6 +14241,15 @@ x[[1]][[2]]
   Woxi:    1
 ```
 
+### Studio: framed picture `Grid` spacing inside a Manipulate
+
+A Demonstration snapshot of a Manipulate body framing a row of 40-pixel
+pictures in `Grid[{…}, Frame -> True, Alignment -> Top]` shows them about
+5.5 pixels apart and about 3 pixels inside the frame. Woxi sets the
+pictures of a framed grid 9 pixels apart and 4.5 pixels inside the frame
+(the spacing its top-level framed picture grids use). Whether the front
+end's smaller gap comes from the Manipulate pane's base style (grid
+spacings counted in ems of a smaller font) is not yet verified.
 ## `CylindricalDecomposition` beyond one-variable rational formulas
 
 Found by fuzzing (2026-12-12). Woxi checks the input as Wolfram does
@@ -14320,4 +14392,72 @@ together with undeclared ones, Woxi leaves the call unevaluated.
 Reduce[Element[x, Integers] && x > y, {x, y}]
   Wolfram: Element[x, Integers] && y < x
   Woxi:    Reduce[Element[x, Integers] && x > y, {x, y}]
+```
+
+## `GaussianMatrix` with a negative radius
+
+Found by fuzzing (2026-12-13). A non-negative radius is rounded half up for
+the matrix size (`GaussianMatrix[1/2]` is `GaussianMatrix[{1, 1/4}]`);
+negative radii follow a rule not yet decoded, so Woxi leaves them alone.
+
+```text
+GaussianMatrix[-1/2]
+  Wolfram: {{1.}}
+  Woxi:    GaussianMatrix[-1/2]
+GaussianMatrix[-2]
+  Wolfram: a 3×3 matrix with center 0.6419839889366777
+  Woxi:    GaussianMatrix::size message, unevaluated
+```
+
+## `x (-Infinity)` is stored as `Times[-1, x, Infinity]`
+
+Found by fuzzing (2026-12-13). Wolfram folds the sign into the infinity
+(`Times[x, DirectedInfinity[-1]]`); Woxi keeps a `-1` factor. It prints the
+same, but structural operations see the difference.
+
+```text
+Apply[List, x (-Infinity)]
+  Wolfram: {x, -Infinity}
+  Woxi:    {-1, x, Infinity}
+```
+
+## `TensorWedge` of one vector and `PolarCurve` with a symbolic variable
+
+Found by fuzzing (2026-12-13). Both evaluate to objects Woxi does not model.
+`TensorWedge[v]` is a `SymmetrizedArray` (Woxi gives the vector itself), and
+`PolarCurve[r, x]` becomes a parametric `Region` (Woxi leaves it unevaluated).
+
+```text
+TensorWedge[{1, 2}]
+  Wolfram: SymmetrizedArray[StructuredArray`StructuredData[{2}, {{{1} -> 1, {2} -> 2}, {}}]]
+  Woxi:    {1, 2}
+PolarCurve[r, x]
+  Wolfram: Region[ParametricRegion[{{r*Cos[x], r*Sin[x]}, 0 <= x <= 2*Pi}, {x}]]
+  Woxi:    PolarCurve[r, x]
+```
+
+## Free variables of a constrained `NMinimize`
+
+Found by fuzzing (2026-12-13). Without constraints a variable the objective
+does not depend on stays at 0 in both. With constraints, Wolfram's search
+moves such variables (and finishes the others inexactly); Woxi solves
+exactly and leaves them at the edge of its search box.
+
+```text
+NMinimize[{x^2, y > 3}, {x, y, z}]
+  Wolfram: {5.626021699738615*^-17, {x -> 7.500681102232393*^-9, y -> 103.90812366996701, z -> 10.}}
+  Woxi:    {0., {x -> 0., y -> 3., z -> -10.}}
+```
+
+## `RegionDistance` of a point list
+
+Found by fuzzing (2026-12-13). Wolfram asks `RegionEmbeddingDimension` of
+each coordinate before it rejects the list, so a matrix of points also prints
+`RegionEmbeddingDimension::reg` for its entries; Woxi reports only
+`RegionDistance::reg`.
+
+```text
+RegionDistance[{1, 2}, {3, 0}]
+  Wolfram: RegionEmbeddingDimension::reg (for 1 and for 2), RegionDistance::reg
+  Woxi:    RegionDistance::reg
 ```
