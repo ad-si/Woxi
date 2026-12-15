@@ -19484,6 +19484,22 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || matches!(&den_val, Ok(Expr::Real(f)) if *f == 0.0);
 
     if num_is_zero && den_is_zero {
+      // A common factor that vanishes at the point cancels first:
+      // `Sqrt[2 - x] (x^2 - 4)/(x - 2)` is `Sqrt[2 - x] (2 + x)`, where
+      // L'Hôpital would only trade it for another 0/0 under the radical.
+      let canceled = crate::evaluator::evaluate_function_call_ast(
+        "Cancel",
+        std::slice::from_ref(&args[0]),
+      )?;
+      if expr_to_string(&canceled) != expr_to_string(&args[0]) {
+        let mut next_args = args.to_vec();
+        next_args[0] = canceled;
+        let limit = limit_ast(&next_args)?;
+        if !matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit")
+        {
+          return Ok(limit);
+        }
+      }
       // Apply L'Hôpital: Limit[f'/g', x -> x0]
       if let (Ok(df), Ok(dg)) = (
         differentiate(&numerator, &var_name),

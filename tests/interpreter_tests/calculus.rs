@@ -34787,3 +34787,18 @@ mod limit_continuous_factors {
     }
   }
 }
+
+mod limit_cancels_before_lhopital {
+  use super::*;
+
+  #[test]
+  fn common_factor_under_a_radical_product() {
+    for (code, expected) in [
+      ("Limit[Sqrt[2 - x] (x^2 - 4)/(x - 2), x -> 2]", "0"),
+      ("Limit[E^x (x^2 - 4)/(x - 2), x -> 2]", "4*E^2"),
+      ("Limit[Log[x] (x - 1)/(x^2 - 1), x -> 1]", "0"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
