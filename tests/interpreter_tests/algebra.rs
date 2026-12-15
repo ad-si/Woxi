@@ -30569,3 +30569,34 @@ mod cancel_factorwise {
     }
   }
 }
+
+mod simplify_sine_power_reduction {
+  use super::*;
+
+  // Regression for #3971: an even power of Sin reduces to cosines with
+  // alternating signs (Sin[x]^2 = (1 - Cos[2 x])/2), not to Sin[2 x].
+  #[test]
+  fn sin_squared_minus_cos_squared() {
+    assert_eq!(
+      interpret("Simplify[Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(interpret("Simplify[-Cos[2 x]]").unwrap(), "-Cos[2*x]");
+    assert_eq!(
+      interpret("FullSimplify[Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[Sin[2 x]^2 - Cos[2 x]^2]").unwrap(),
+      "-Cos[4*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[Sin[x]^4 - Cos[x]^4]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[3 Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "1 - 2*Cos[2*x]"
+    );
+  }
+}
