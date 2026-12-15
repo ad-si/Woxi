@@ -1468,6 +1468,13 @@ mod compile {
     )
     .unwrap();
     assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
   // Re-evaluating a compiled function (Woxi's own two-part form, its
   // Listable variant, or a version-less notebook dump) does not report
   // `CompiledFunction::argrx` for its argument count.
