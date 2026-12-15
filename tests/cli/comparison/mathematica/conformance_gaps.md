@@ -10359,7 +10359,10 @@ Text is measured at a fixed 8.4 px per character, which is wider than the
 proportional face the FrontEnd uses for digits and spaces. A `Pane[…, {450,
 300}]` holding `Row[{Grid[…], Graphics[…], Grid[…]}]` captions (the
 `Power versus Work` Demonstration) therefore lays out wider than the pane and
-clips its right-hand column, where the FrontEnd fits it.
+clips its right-hand column, where the FrontEnd fits it. Inside a
+`Text[Grid[…]]` the text face is measured glyph by glyph instead, also for a
+`Row` cell that mixes strings with inline typeset math (`TraditionalForm`,
+`Subscript`, `Superscript`); outside `Text` the fixed advance remains.
 
 The same fixed advance (0.6 em per character) under-measures wide capitals,
 so narrow `Spacings` look uneven: in

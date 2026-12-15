@@ -5618,6 +5618,38 @@ mod graphics {
       }
     }
 
+    /// Regression: a `Row` cell of a `Text[Grid[…]]` mixing text with
+    /// inline typeset math (`TraditionalForm[HoldForm[…]]`, a `Subscript`,
+    /// a `Superscript`) was measured at the fixed output-text advance, so
+    /// its column came out about a third wider than the drawn line. It is
+    /// measured glyph by glyph like a plain string cell, its scripts at
+    /// their reduced size.
+    #[test]
+    fn text_grid_row_cell_with_typeset_math_measured_proportionally() {
+      fn width(svg: &str) -> f64 {
+        let at = svg.find("width=\"").unwrap() + "width=\"".len();
+        let rest = &svg[at..];
+        rest[..rest.find('"').unwrap()].parse().unwrap()
+      }
+      let row = "Row[{\"w = \", TraditionalForm[HoldForm[-n R T]], \" log(\", \
+                 Subscript[Style[\"V\", Italic], \"i\"], \"/\", \
+                 Superscript[\"x\", 2], \")\"}]";
+      let typeset = width(&export_svg(&format!(
+        "Text[Grid[{{{{Style[{row}, 14]}}}}]]"
+      )));
+      // The same glyphs as one string, without and with full-size scripts.
+      let bare = width(&export_svg(
+        "Text[Grid[{{Style[\"w = -n R T log(V/x)\", 14]}}]]",
+      ));
+      let full = width(&export_svg(
+        "Text[Grid[{{Style[\"w = -n R T log(Vi/x2)\", 14]}}]]",
+      ));
+      assert!(bare < typeset && typeset < full, "{bare} {typeset} {full}");
+      // The math itself is still drawn.
+      let svg = export_svg(&format!("Text[Grid[{{{{Style[{row}, 14]}}}}]]"));
+      assert!(svg.contains("-n\u{2009}R\u{2009}T log("), "{svg}");
+    }
+
     /// Box text set in Times is measured by Times' own advances: a run of
     /// wide capitals (`M` is 0.889 em) gets a fraction bar as long as the
     /// run, rather than the narrower scaled-Arial estimate that clipped the
