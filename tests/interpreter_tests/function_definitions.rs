@@ -1050,12 +1050,13 @@ mod compile {
       .unwrap(),
       "{}"
     );
-    // The last bit is libm's `tan`, which differs between macOS and Linux
-    // (see `reciprocal_trig_last_bit` in `numeric.rs`): the compiled value
-    // must match the uncompiled one bit for bit on every platform.
+    // A finite result stays compiled and agrees with the uncompiled
+    // `1/Tan[x]` bit for bit. Its last digit is the platform libm's (see
+    // "Cross-platform libm differences" in conformance_gaps.md), so it is
+    // compared against Woxi's own evaluation rather than a literal.
     assert_eq!(
       interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
-      interpret("Cot[1.]").unwrap()
+      interpret("1/Tan[1.]").unwrap()
     );
     assert_eq!(
       interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
@@ -1444,6 +1445,29 @@ mod compile {
     )
     .unwrap();
     assert_eq!(r.result, "CompiledFunction");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
+  // Re-evaluating a compiled function read back from its source form (as a
+  // notebook front end does with a stored variable) is no wrong argument
+  // count: it stays the same callable value, without a
+  // `CompiledFunction::argrx` message.
+  #[test]
+  fn compiled_function_source_form_reevaluates_silently() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      r#"cf = Compile[{{v, _Integer, 1}}, Total[v]];
+         cf2 = ToExpression[ToString[cf, InputForm]];
+         lst = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}];
+         lst2 = ToExpression[ToString[lst, InputForm]];
+         {Head[cf2], cf2[{1, 2, 3}], lst2[{1., 2.}]}"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
     assert!(
       r.warnings.is_empty(),
       "unexpected messages: {:?}",

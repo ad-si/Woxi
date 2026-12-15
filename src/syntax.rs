@@ -10547,7 +10547,9 @@ fn mentions_system_context(expr: &Expr) -> bool {
 /// The delimiters a bracketing head prints between: `AngleBracket[a, b]` is
 /// `〈 a, b 〉`, `BracketingBar[x]` is `\[LeftBracketingBar] x
 /// \[RightBracketingBar]` (private-use glyphs, as in wolframscript).
-fn bracket_display_glyphs(name: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn bracket_display_glyphs(
+  name: &str,
+) -> Option<(&'static str, &'static str)> {
   match name {
     "AngleBracket" => Some(("\u{2329}", "\u{232A}")),
     "BracketingBar" => Some(("\u{F603}", "\u{F604}")),
@@ -23213,7 +23215,9 @@ fn full_definition_non_symbols(args: &[Expr]) -> bool {
     }
   }
   let mut all = Vec::new();
-  args.iter().for_each(|a| leaves(a, &mut all));
+  for a in args {
+    leaves(a, &mut all);
+  }
   let bad: Vec<&Expr> = all
     .into_iter()
     .filter(|e| !matches!(e, Expr::Identifier(_)))

@@ -1507,9 +1507,20 @@ pub(crate) fn plot_decorations(
         (label_width(t, size), block_height(label_lines(t), size))
       })
     };
+    // A subscript on the y label's last line hangs below it, and the
+    // label rises by that much above the axis (see `axes_label_svg_at`).
+    let y_label = measure(ly).map(|(w, h)| {
+      let sub =
+        if crate::functions::graphics::axes_label_picture_size(ly).is_some() {
+          0.0
+        } else {
+          crate::functions::plot::label_subscript_drop(ly, font_of(ly))
+        };
+      (w, h + sub)
+    });
     d.axes_labels = (
       measure(lx).filter(|_| opts.axes.0),
-      measure(ly).filter(|_| opts.axes.1),
+      y_label.filter(|_| opts.axes.1),
     );
   }
   d
