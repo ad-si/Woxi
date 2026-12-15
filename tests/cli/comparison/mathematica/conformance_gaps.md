@@ -1157,7 +1157,14 @@ wolframscript -code 'TrigReduce[Tan[x] - Sin[x]]'    # -Sin[x] + Tan[x]
 wolframscript -code 'TrigReduce[Sin[x]^2 + Tan[x]]'  # (1 - Cos[3*x]*Sec[x] + 4*Tan[x])/4
 wolframscript -code 'TrigReduce[Cot[x] + Sin[x]]'    # (1 + Cot[x]*Csc[x])*Sin[x]
 wolframscript -code 'TrigReduce[Cos[x] + Sec[x]^2]'  # (1 + Cos[x]^3)*Sec[x]^2
+wolframscript -code 'TrigReduce[Tan[x + y] - Sin[2 x]^2 - Cos[x + y]]'
+# (Sec[x + y]*(-Cos[x + y] + Cos[4*x]*Cos[x + y] - 2*Cos[x + y]^2 + 2*Sin[x + y]))/2
 ```
+
+Woxi gives `(-1 + Cos[4*x] - 2*Cos[x + y] + 2*Tan[x + y])/2` for the last
+one (diff fuzzer, 2026-12-15, seed 1797308595986968000). WL merges the
+`Tan` with the other angle's terms over `Cos[x + y]`, but it does not
+reduce `Cos[x + y]^2`.
 
 ### `TrigExpand` reduction trigger and `Tan` quotients
 
