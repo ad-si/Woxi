@@ -7842,7 +7842,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // TransitiveReductionGraph[graph | edgeList] → minimal same-reachability graph
-  if name == "TransitiveReductionGraph" && args.len() == 1 {
+  if name == "TransitiveReductionGraph" && !args.is_empty() {
     return crate::functions::graph::transitive_reduction_graph_ast(args);
   }
 

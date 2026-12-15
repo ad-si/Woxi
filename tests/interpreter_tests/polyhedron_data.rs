@@ -2268,4 +2268,55 @@ mod polyhedron_data_tests {
       "Graphics3D"
     );
   }
+
+  // `PolyhedronData[name, "Faces", form]` and `PolyhedronData[name, "Edges",
+  // form]`: the index lists, the `GraphicsComplex`, or one explicit
+  // `Polygon`/`Line` per face/edge (what `Normal` makes of the complex),
+  // so `Graphics3D[PolyhedronData[p, "Faces", "Polygon"]]` draws the solid.
+  #[test]
+  fn polyhedron_data_faces_and_edges_forms() {
+    assert_eq!(
+      interpret(r#"PolyhedronData["Cube", "Faces", "Polygon"][[1]]"#).unwrap(),
+      "Polygon[{{1/2, 1/2, 1/2}, {-1/2, 1/2, 1/2}, {-1/2, -1/2, 1/2}, \
+       {1/2, -1/2, 1/2}}]"
+    );
+    assert_eq!(
+      interpret(
+        r#"Table[{Normal[PolyhedronData[p, "Faces"]] ===
+             {PolyhedronData[p, "Faces", "Polygon"]},
+           PolyhedronData[p, "Faces", "GraphicsComplex"] ===
+             PolyhedronData[p, "Faces"],
+           PolyhedronData[p, "Faces", "FaceIndices"] ===
+             PolyhedronData[p, "FaceIndices"],
+           Length[PolyhedronData[p, "Faces", "Polygon"]] ==
+             PolyhedronData[p, "FaceCount"]},
+           {p, {"Tetrahedron", "SnubCube", "TruncatedCube", "Dodecahedron"}}]"#
+      )
+      .unwrap(),
+      "{{True, True, True, True}, {True, True, True, True}, \
+       {True, True, True, True}, {True, True, True, True}}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["Tetrahedron", "Edges", "Line"][[1]]"#)
+        .unwrap(),
+      "Line[{{0, 0, Sqrt[2/3] - 1/(2*Sqrt[6])}, {-1/2*1/Sqrt[3], -1/2, \
+       -1/2*1/Sqrt[6]}}]"
+    );
+    assert_eq!(
+      interpret(
+        r#"{Normal[PolyhedronData["Icosahedron", "Edges", "GraphicsComplex"]] ===
+            {PolyhedronData["Icosahedron", "Edges", "Line"]},
+          PolyhedronData["Icosahedron", "Edges", "EdgeIndices"] ===
+            PolyhedronData["Icosahedron", "EdgeIndices"],
+          Length[PolyhedronData["Icosahedron", "Edges", "Line"]]}"#
+      )
+      .unwrap(),
+      "{True, True, 30}"
+    );
+    // An unknown form leaves the call unevaluated.
+    assert_eq!(
+      interpret(r#"PolyhedronData["Cube", "Faces", "Bogus"]"#).unwrap(),
+      "PolyhedronData[Cube, Faces, Bogus]"
+    );
+  }
 }

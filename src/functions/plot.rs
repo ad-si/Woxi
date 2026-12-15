@@ -646,12 +646,23 @@ fn marker_in_view(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
   x.is_finite() && y.is_finite() && near(x, xr) && near(y, yr)
 }
 
+/// How far a value may lie outside the range `lo..hi` and still count as
+/// on its edge: the floating-point noise of a value computed there (e.g.
+/// a running total ending at 100.00000000000003 under
+/// `PlotRange -> {0, 100}`). The noise scales with the magnitude of the
+/// edge values, not with the height of the range. A genuine excursion,
+/// however small relative to the range (an interpolant dipping to
+/// -2*^-11 below `PlotRange -> {0, 30}`), lies outside and is clipped.
+pub(crate) fn range_edge_noise(lo: f64, hi: f64) -> f64 {
+  lo.abs().max(hi.abs()).max((hi - lo).abs()) * 1e-13
+}
+
 /// Whether the point `(x, y)` lies in the shown range, up to the
 /// floating-point noise of a point computed on its edge.
 fn point_in_range(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
   let within = |v: f64, (lo, hi): (f64, f64)| {
     let (lo, hi) = (lo.min(hi), lo.max(hi));
-    let pad = (hi - lo) * 1e-9;
+    let pad = range_edge_noise(lo, hi);
     v >= lo - pad && v <= hi + pad
   };
   within(x, xr) && within(y, yr)
@@ -1922,13 +1933,12 @@ fn clip_segments_to_y_range(
   join_across_jumps: bool,
 ) -> Vec<Vec<(f64, f64)>> {
   // A sample that overshoots a range edge only by floating-point noise
-  // (e.g. a running total ending at 100.00000000000003 under
-  // `PlotRange -> {0, 100}`) lies on the edge, so a curve running along the
-  // edge stays drawn instead of vanishing. Matches the tolerance of the
-  // `Show` clipper (`clip_segment_to_y_range` in graphics.rs).
+  // lies on the edge, so a curve running along the edge stays drawn
+  // instead of vanishing (see `range_edge_noise`). Matches the tolerance
+  // of the `Show` clipper (`clip_segment_to_y_range` in graphics.rs).
   let (y_min, y_max) =
     if y_min.is_finite() && y_max.is_finite() && y_min < y_max {
-      let pad = (y_max - y_min) * 1e-9;
+      let pad = range_edge_noise(y_min, y_max);
       (y_min - pad, y_max + pad)
     } else {
       (y_min, y_max)
@@ -2836,11 +2846,15 @@ pub(crate) fn axes_label_svg_at(
     let lx = axis_x.max(half_width + font_size * 0.2);
     // The last line sits 6 pt above the top of the axis; the lines of a
     // multi-line label stack upward from it.
+    // A subscript on the last line hangs below its descenders; the label
+    // rises by it so that the script stays clear of the top tick label.
     let lines = label_markup_lines(y_label);
     let pitch = plot_padding::line_pitch(font_size);
+    let subscript = label_subscript_drop(y_label, font_size);
     let first_baseline = y0
       - plot_padding::AXES_LABEL_GAP_Y * gap_unit
       - plot_padding::descent(font_size)
+      - subscript
       - (lines.len() - 1) as f64 * pitch;
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
@@ -2850,6 +2864,14 @@ pub(crate) fn axes_label_svg_at(
     ));
   }
   svg
+}
+
+/// How far (at `size`) a subscript on the last line of an axis label
+/// reaches below that line's descenders; 0 without one.
+pub(crate) fn label_subscript_drop(label: &str, size: f64) -> f64 {
+  label_markup_lines(label).last().map_or(0.0, |line| {
+    size * crate::functions::graphics::subscript_overshoot_em(line)
+  })
 }
 
 /// The SVG markup of an axis label, one entry per line of the label (a
@@ -7137,7 +7159,9 @@ fn with_frame_tick_functions(
       Expr::List(vec![Expr::List(vec![resolve(&lr[0], y), resolve(&lr[1], y)].into()),
         Expr::List(vec![resolve(&bt[0], x), resolve(&bt[1], x)].into())].into())
     }
-    Expr::List(items) if items.len() == 4 => Expr::List(items.iter().enumerate().map(|(i, e)| resolve(e, if i % 2 == 0 { x } else { y })).collect()),
+    // A flat `{b, l, t, r}` list is not a valid setting (see
+    // `parse_frame_ticks`), so its edges are left unresolved.
+    Expr::List(items) if items.len() == 4 => spec.clone(),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
     // A lone tick function gives each axis its own list; a lone symbol
     // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
@@ -8627,7 +8651,7 @@ fn generate_svg_with_options(
               let in_plot_range = |&(x, y): &(f64, f64)| {
                 let within = |v: f64, lo: f64, hi: f64| {
                   let (lo, hi) = (lo.min(hi), lo.max(hi));
-                  let pad = (hi - lo) * 1e-9;
+                  let pad = range_edge_noise(lo, hi);
                   v >= lo - pad && v <= hi + pad
                 };
                 within(x, x_min, x_max) && within(y, clip_min, clip_max)
@@ -11282,12 +11306,25 @@ pub(crate) fn render_merged_plot_source(
   // shown after a `ListLinePlot` do not cover an `Inset` legend in its
   // `Epilog`). A list of their own keeps their styles from reaching the
   // `Epilog`.
-  let overlay: Vec<Expr> = source
+  // As primitives they are read in the coordinates of the picture, which a
+  // log axis puts in `Log` space: the points of a `ListLogPlot` shown over a
+  // `LogPlot` are drawn at `Log` of their values, as the curves are.
+  let overlay_source =
+    crate::functions::graphics::log_scaled_plot_source(source);
+  let ln = |v: f64| if v > 0.0 { v.ln() } else { f64::NAN };
+  let overlay_y_range = if source.log_y {
+    (ln(y_range.0), ln(y_range.1))
+  } else {
+    y_range
+  };
+  let overlay: Vec<Expr> = overlay_source
     .series
     .iter()
     .enumerate()
     .filter(|(_, s)| s.is_scatter != all_scatter)
-    .flat_map(|(i, _)| scatter_overlay_primitives(&source.series, i, y_range))
+    .flat_map(|(i, _)| {
+      scatter_overlay_primitives(&overlay_source.series, i, overlay_y_range)
+    })
     .collect();
   if !overlay.is_empty() {
     opts.epilog.insert(0, Expr::List(overlay.into()));
@@ -16604,8 +16641,8 @@ impl FrameEdgeTicks {
 }
 
 /// The `(bottom, left, top, right)` edges of a `FrameTicks` value written
-/// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
-/// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
+/// as `None | All | Automatic`, `{{l, r}, {b, t}}` or `{xspec, yspec}`
+/// — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
 /// edge and only marks the top and right one, and `True` (alone, as an
 /// `xspec` / `yspec` or for one edge) reads the same way; `All` labels any
@@ -16635,12 +16672,10 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     _ => false,
   };
   match value {
-    Expr::List(items) if items.len() == 4 => [
-      one(&items[0], true),
-      one(&items[1], true),
-      one(&items[2], false),
-      one(&items[3], false),
-    ],
+    // A plot normalizes its frame ticks and no longer takes the
+    // pre-version-6 flat `{b, l, t, r}` list: Wolfram ignores it and draws
+    // the automatic ticks.
+    Expr::List(items) if items.len() == 4 => FrameEdgeTicks::defaults(),
     Expr::List(items) if items.len() == 2 && items.iter().all(is_pair) => {
       match (&items[0], &items[1]) {
         (Expr::List(lr), Expr::List(bt)) => [
