@@ -2,6 +2,16 @@
 
 # Unreleased
 
+- A `Graphics3D` seen through a `ViewVector` camera keeps its axes: each
+    axis is drawn in perspective through `AxesOrigin` (or along its box
+    edge) with its tick labels, as in the Wolfram front end. They used to
+    be left out of every `ViewVector` view.
+- `Text` in `Graphics3D` is no longer dropped when its anchor lies outside
+    an explicit `PlotRange`, so axis names placed just past the ends of
+    the range show beside the picture as in Wolfram.
+- `TicksStyle -> 0` in 3D graphics keeps the tick labels at their usual
+    size instead of shrinking them to nothing.
+
 - A `PlotRange` given to `Show` around a `Plot` pads the plot's range by
     the same `Scaled[0.02]` margins as Wolfram when the curve is real on
     part of its domain alone (`Sqrt[1 - x^2]` over `{x, -2, 2}`). Such a
