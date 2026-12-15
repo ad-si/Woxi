@@ -3803,6 +3803,52 @@ mod transitive_reduction_graph {
       "TransitiveReductionGraph[x]"
     );
   }
+
+  #[test]
+  fn drops_self_loops() {
+    // A reflexive order relation (e.g. SubsetQ over all pairs) reduces to
+    // its Hasse diagram.
+    assert_eq!(
+      interpret(
+        "EdgeList[TransitiveReductionGraph[Graph[{1 -> 1, 1 -> 2, 2 -> 2, \
+         2 -> 3, 1 -> 3, 3 -> 3}]]]"
+      )
+      .unwrap(),
+      "{1 \u{f3d5} 2, 2 \u{f3d5} 3}"
+    );
+  }
+
+  #[test]
+  fn keeps_graph_options() {
+    assert_eq!(
+      interpret(
+        "Options[TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}, \
+         VertexLabels -> {1 -> \"a\"}]], VertexLabels]"
+      )
+      .unwrap(),
+      "{VertexLabels -> {1 -> a}}"
+    );
+  }
+
+  #[test]
+  fn merges_trailing_options() {
+    assert_eq!(
+      interpret(
+        "g = TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}], \
+         PlotLabel -> \"x\"]; {EdgeList[g], Options[g, PlotLabel]}"
+      )
+      .unwrap(),
+      "{{1 \u{f3d5} 2, 2 \u{f3d5} 3}, {PlotLabel -> x}}"
+    );
+  }
+
+  #[test]
+  fn non_option_second_argument_unevaluated() {
+    assert_eq!(
+      interpret("TransitiveReductionGraph[Graph[{1 -> 2}], x]").unwrap(),
+      "TransitiveReductionGraph[Graph[<2>, <1>], x]"
+    );
+  }
 }
 
 mod find_independent_vertex_set {

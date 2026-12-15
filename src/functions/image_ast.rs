@@ -3120,7 +3120,7 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if !matches!(&args[0], Expr::Image { .. }) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
-      "Thumbnail::imginv: Expecting an image or graphics instead of ",
+      "Thumbnail::imginv: Expecting an image or a file name instead of ",
       &args[0],
       ".",
     ));
@@ -9344,6 +9344,14 @@ fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
 /// product of the 1D discrete-Gaussian kernel (`gaussian_filter_kernel`)
 /// with itself, matching wolframscript byte-for-byte. With the integer
 /// form `GaussianMatrix[r]`, the standard deviation defaults to `r/2`.
+/// A GaussianMatrix radius: a non-negative number, rounded half up to the
+/// matrix's radius (its standard deviation stays half the number given).
+fn gaussian_matrix_radius(e: &Expr) -> Option<usize> {
+  crate::functions::math_ast::try_eval_to_f64(e)
+    .filter(|v| *v >= 0.0 && v.is_finite())
+    .map(|v| (v + 0.5).floor() as usize)
+}
+
 pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The radius is the argument itself or the first part of {r, σ}.
   let radius = match args.first() {
@@ -9370,16 +9378,16 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Expr::List(radii) = &spec[0]
     && radii.len() == 2
   {
-    let radius = |e: &Expr| match expr_to_f64_opt(e) {
-      Some(v) if v >= 0.0 && v.fract() == 0.0 => Some(v as usize),
-      _ => None,
-    };
+    let radius = gaussian_matrix_radius;
     let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v > 0.0);
     let (Some(r1), Some(r2)) = (radius(&radii[0]), radius(&radii[1])) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
+    let half = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e).unwrap_or(0.0) / 2.0
+    };
     let sigmas = match spec.get(1) {
-      None => Some((r1 as f64 / 2.0, r2 as f64 / 2.0)),
+      None => Some((half(&radii[0]), half(&radii[1]))),
       Some(Expr::List(s)) if s.len() == 2 => {
         positive(&s[0]).zip(positive(&s[1]))
       }
@@ -9401,23 +9409,42 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (radius, sigma): (usize, f64) = match &args[0] {
     // GaussianMatrix[{r, sigma}]
     Expr::List(spec) if spec.len() == 2 => {
-      let r = match expr_to_f64_opt(&spec[0]) {
-        Some(v) if v >= 0.0 && v.fract() == 0.0 => v as usize,
-        _ => return Ok(symbolic_gaussian_matrix(args)),
+      let Some(r) = gaussian_matrix_radius(&spec[0]) else {
+        return Ok(symbolic_gaussian_matrix(args));
       };
       let s = match expr_to_f64_opt(&spec[1]) {
-        Some(v) if v > 0.0 => v,
+        Some(v) if v >= 0.0 => v,
         _ => return Ok(symbolic_gaussian_matrix(args)),
       };
       (r, s)
     }
-    // GaussianMatrix[r] with integer r; sigma defaults to r/2.
-    other => match expr_to_f64_opt(other) {
-      Some(v) if v >= 0.0 && v.fract() == 0.0 => (v as usize, v / 2.0),
+    // GaussianMatrix[r]; sigma defaults to r/2.
+    other => match (
+      gaussian_matrix_radius(other),
+      crate::functions::math_ast::try_eval_to_f64(other),
+    ) {
+      (Some(r), Some(v)) => (r, v / 2.0),
       _ => return Ok(symbolic_gaussian_matrix(args)),
     },
   };
 
+  // Without spread the kernel is the unit impulse at its center.
+  if sigma == 0.0 && args.len() == 1 {
+    let n = 2 * radius + 1;
+    return Ok(Expr::List(
+      (0..n)
+        .map(|i| {
+          Expr::List(
+            (0..n)
+              .map(|j| {
+                Expr::Real(if i == radius && j == radius { 1.0 } else { 0.0 })
+              })
+              .collect(),
+          )
+        })
+        .collect(),
+    ));
+  }
   if sigma <= 0.0 {
     return Ok(symbolic_gaussian_matrix(args));
   }
