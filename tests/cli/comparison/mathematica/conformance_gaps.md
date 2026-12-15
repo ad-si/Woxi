@@ -13096,9 +13096,22 @@ for fully numeric arguments instead of returning an exact integer.
 ### Hypergeometric rational arguments retain different scalar content
 
 Verified on 2026-11-07, diff-fuzz seed 1794044812549838000:
-`Hypergeometric2F1[2,3,4,-1/2]` gives `16*(5/4-3*Log[3/2])` in Woxi
-and `-4*(-5+12*Log[3/2])` in Wolfram. These are exactly equal, but the
-numeric content and sign remain grouped differently.
+`Hypergeometric2F1[2,3,4,-1/2]` gave `16*(5/4-3*Log[3/2])` in Woxi
+and `-4*(-5+12*Log[3/2])` in Wolfram. Fixed 2026-12-15: below z = 1 both
+Log closed forms pull out their integer content (`FactorTerms`). Still
+different:
+
+```sh
+wolframscript -code 'Hypergeometric2F1[1, 1, 4, 1/2]'  # 3*(-1 + Log[4])     (Woxi 3*(-1 + 2*Log[2]))
+wolframscript -code 'Hypergeometric2F1[1, 1, 2, -1]'   # Log[4]/2            (Woxi Log[2])
+wolframscript -code 'Hypergeometric2F1[1, 1, 2, 3]'    # (-1/3*I)*(Pi - I*Log[2])  (Woxi (-I*Pi - Log[2])/3)
+wolframscript -code 'Hypergeometric2F1[2, 3, 5, z]'    # (6*(-6*z + z^2 - 6*Log[1 - z] + 4*z*Log[1 - z]))/z^4  (Woxi unevaluated)
+```
+
+WL keeps some logarithms of squares unsplit, and past z = 1 it factors
+`-I` out of the complex value. With both numerator parameters above 1,
+Woxi has no closed form.
+
 The minimized `Hypergeometric2F1[1,1,4,1]` endpoint bug is fixed: the
 Gauss endpoint formula returns `3/2` before the logarithmic closed form
 can produce canceling infinities.

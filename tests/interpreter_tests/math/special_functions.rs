@@ -13641,3 +13641,28 @@ mod kronecker_delta_equal_semantics {
     }
   }
 }
+
+mod hypergeometric2f1_log_forms_at_rational_points {
+  use super::*;
+
+  // Below z = 1 the Log closed forms pull out their integer content.
+  #[test]
+  fn integer_content_is_factored() {
+    for (code, expected) in [
+      ("Hypergeometric2F1[2, 1, 4, 1/2]", "-6*(-3 + 4*Log[2])"),
+      ("Hypergeometric2F1[1, 2, 4, 1/3]", "-9*(-5 + 12*Log[3/2])"),
+      ("Hypergeometric2F1[1, 1, 3, 1/2]", "-4*(-1 + Log[2])"),
+      ("Hypergeometric2F1[1, 2, 5, 1/2]", "16*(-2 + 3*Log[2])"),
+      ("Hypergeometric2F1[1, 2, 4, -1]", "-3*(-3 + 4*Log[2])"),
+      ("Hypergeometric2F1[2, 3, 4, -1/2]", "-4*(-5 + 12*Log[3/2])"),
+      (
+        "Hypergeometric2F1[1, 3, 6, 2/5]",
+        "(25*(-344 + 675*Log[5/3]))/16",
+      ),
+      // Past the branch point the complex value keeps its form.
+      ("Hypergeometric2F1[1, 2, 4, 2]", "(-3*I)/4*Pi"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

@@ -2719,9 +2719,20 @@ fn hypergeometric2f1_1_n_np1(
   ]);
 
   let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
-  if matches!(z, Expr::Integer(_))
-    || matches!(z, Expr::FunctionCall { name, .. } if name == "Rational")
-  {
+  factor_terms_at_rational_point(z, result)
+}
+
+/// At a rational point below the branch point a Log closed form is written
+/// with its integer content pulled out: `Hypergeometric2F1[1, 2, 4, 1/2]`
+/// is `-6*(-3 + 4*Log[2])`, not `-24*(-3/4 + Log[2])`. (Past z = 1 the
+/// value is complex and keeps its form: `(-3*I)/4*Pi` at z = 2.)
+fn factor_terms_at_rational_point(
+  z: &Expr,
+  result: Expr,
+) -> Result<Expr, InterpreterError> {
+  let rational = matches!(z, Expr::Integer(_))
+    || matches!(z, Expr::FunctionCall { name, .. } if name == "Rational");
+  if rational && try_eval_to_f64(z).is_some_and(|v| v < 1.0) {
     crate::evaluator::evaluate_function_call_ast("FactorTerms", &[result])
   } else {
     Ok(result)
@@ -2917,7 +2928,8 @@ fn hypergeometric2f1_1_b_c(
   };
 
   // Evaluate to get canonical form
-  crate::evaluator::evaluate_expr_to_expr(&result)
+  let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
+  factor_terms_at_rational_point(z, result)
 }
 
 /// Where the defining series is summed directly; beyond it 2F1 is continued
