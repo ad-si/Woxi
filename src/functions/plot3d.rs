@@ -31716,6 +31716,9 @@ const SPHERICAL_GRID: usize = 50;
 /// Grid density of a textured `SphericalPlot3D`, whose facets are the
 /// texture's pixels.
 const SPHERICAL_TEXTURE_GRID: usize = 80;
+/// How many times finer (per direction) a `SphericalPlot3D` samples the
+/// cells its `PlotRange` box or `RegionFunction` cuts.
+const SPHERICAL_CUT_REFINEMENT: usize = 8;
 
 /// SphericalPlot3D[r, {theta, t0, t1}, {phi, p0, p1}]
 /// Plots r(theta, phi) in spherical coordinates.
@@ -31778,6 +31781,11 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // x, y, z and the angles arrive rescaled to 0..1 over their ranges.
   let mut color_fn: Option<Expr> = None;
   let mut color_scaling = true;
+  // An explicit `PlotRange` box: the surface is cut where it leaves the
+  // box, the cut traced on the surface itself (as for a `RegionFunction`),
+  // so a sheet running off to infinity at a singular point (`Log[θ]` at
+  // θ = 0) still reaches the box's face, as in Wolfram.
+  let mut clip_box: Option<[(f64, f64); 3]> = None;
   let scene = Scene::new(&Camera::default(), &args[3..]);
 
   for opt in &args[3..] {
@@ -31846,6 +31854,11 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "BoundaryStyle" => {
           boundary_style =
             parse_surface_boundary_style(replacement).map(|(expr, _)| expr);
+        }
+        Expr::Identifier(name) if name == "PlotRange" => {
+          let value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.as_ref().clone());
+          clip_box = parse_cube_or_axis_ranges(&value);
         }
         _ => {}
       }
@@ -31924,6 +31937,18 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Some((p, r)) = surface_at(theta, phi) else {
         return false;
       };
+      if let Some(bounds) = &clip_box {
+        let in_range = |v: f64, (lo, hi): (f64, f64)| {
+          let slack = 1e-9 * (hi - lo);
+          v >= lo - slack && v <= hi + slack
+        };
+        if !(in_range(p.x, bounds[0])
+          && in_range(p.y, bounds[1])
+          && in_range(p.z, bounds[2]))
+        {
+          return false;
+        }
+      }
       let Some(region) = &region_fn else {
         return true;
       };
@@ -31936,15 +31961,20 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Sample the function on a theta x phi grid
     let mut grid_pts: Vec<Vec<Option<Point3D>>> =
       vec![vec![None; n_phi + 1]; n_theta + 1];
+
     let mut grid_inside: Vec<Vec<bool>> =
       vec![vec![false; n_phi + 1]; n_theta + 1];
+    // Whether cells are cut in parameter space: by the region function or
+    // the `PlotRange` box.
+    let clipping = region_fn.is_some() || clip_box.is_some();
 
     for i in 0..=n_theta {
       for j in 0..=n_phi {
         let (theta, phi) = param_at(i, j);
         if let Some((p, _)) = surface_at(theta, phi) {
           grid_pts[i][j] = Some(p);
-          grid_inside[i][j] = if region_fn.is_some() {
+
+          grid_inside[i][j] = if clipping {
             inside_at(theta, phi)
           } else {
             true
@@ -31995,58 +32025,91 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut tri_vparams: Vec<[(f64, f64); 3]> = Vec::new();
     for i in 0..n_theta {
       for j in 0..n_phi {
-        // The cell's two triangles in grid corners:
-        // (i,j), (i+1,j), (i,j+1) and (i+1,j+1), (i,j+1), (i+1,j).
-        for corner_set in [
-          [(i, j), (i + 1, j), (i, j + 1)],
-          [(i + 1, j + 1), (i, j + 1), (i + 1, j)],
-        ] {
-          if corner_set
-            .iter()
-            .any(|&(ci, cj)| grid_pts[ci][cj].is_none())
-          {
-            continue;
-          }
-          let verts =
-            corner_set.map(|(ci, cj)| (param_at(ci, cj), grid_inside[ci][cj]));
-          let polygon = if region_fn.is_some() {
-            clip_triangle(verts)
-          } else {
-            verts.iter().map(|(p, _)| *p).collect()
-          };
-          if polygon.len() < 3 {
-            continue;
-          }
-          // Fan-triangulate the clipped polygon back into world space.
-          let (points, params): (Vec<Point3D>, Vec<(f64, f64)>) = polygon
-            .iter()
-            .filter_map(|&(th, ph)| {
-              surface_at(th, ph).map(|(p, _)| (p, (th, ph)))
-            })
-            .unzip();
-          if points.len() < 3 {
-            continue;
-          }
-          for k in 1..points.len() - 1 {
-            let (a, b, c) = (points[0], points[k], points[k + 1]);
-            // Skip degenerate slivers (e.g. the collapsed pole edge).
-            let n = triangle_normal(a, b, c);
-            let ab =
-              ((b.x - a.x).powi(2) + (b.y - a.y).powi(2) + (b.z - a.z).powi(2))
-                .sqrt();
-            let ac =
-              ((c.x - a.x).powi(2) + (c.y - a.y).powi(2) + (c.z - a.z).powi(2))
-                .sqrt();
-            let area2 = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if area2 < 1e-12 * (ab * ac).max(1e-300) {
+        // A cell the cut runs through is sampled finer, so the cut and the
+        // surface along it (a sheet narrowing towards a singular point)
+        // keep their curved shape, as Wolfram's adaptive sampling does.
+        let corners = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)];
+        let corners_inside = corners.map(|(ci, cj)| grid_inside[ci][cj]);
+        let m = if clipping
+          && corners_inside.contains(&true)
+          && corners_inside.contains(&false)
+        {
+          SPHERICAL_CUT_REFINEMENT
+        } else {
+          1
+        };
+        let sub_grid: Vec<((f64, f64), bool)> = (0..=m)
+          .flat_map(|a| (0..=m).map(move |b| (a, b)))
+          .map(|(a, b)| {
+            // The cell's own corners were sampled already.
+            if m == 1 || (a == 0 || a == m) && (b == 0 || b == m) {
+              let (ci, cj) = (i + a / m, j + b / m);
+              return (param_at(ci, cj), grid_inside[ci][cj]);
+            }
+            let theta = theta_min
+              + ((i as f64 + a as f64 / m as f64) / n_theta as f64)
+                * theta_range;
+            let phi = phi_min
+              + ((j as f64 + b as f64 / m as f64) / n_phi as f64) * phi_range;
+            ((theta, phi), inside_at(theta, phi))
+          })
+          .collect();
+        for (a, b) in (0..m).flat_map(|a| (0..m).map(move |b| (a, b))) {
+          // The sub-cell's two triangles in grid corners:
+          // (a,b), (a+1,b), (a,b+1) and (a+1,b+1), (a,b+1), (a+1,b).
+          for corner_set in [
+            [(a, b), (a + 1, b), (a, b + 1)],
+            [(a + 1, b + 1), (a, b + 1), (a + 1, b)],
+          ] {
+            // Without clipping a cell needs all its corners. With it, a
+            // missing corner (a singular point, where the surface runs off
+            // to infinity) lies outside like one past the box, and the
+            // edges towards it are cut where the surface leaves the box.
+            let verts = corner_set.map(|(ca, cb)| sub_grid[ca * (m + 1) + cb]);
+            if !clipping && verts.iter().any(|(_, inside)| !inside) {
               continue;
             }
-            tris.push([a, b, c]);
-            tri_vparams.push([params[0], params[k], params[k + 1]]);
-            tri_params.push((
-              (params[0].0 + params[k].0 + params[k + 1].0) / 3.0,
-              (params[0].1 + params[k].1 + params[k + 1].1) / 3.0,
-            ));
+            let polygon = if clipping {
+              clip_triangle(verts)
+            } else {
+              verts.iter().map(|(p, _)| *p).collect()
+            };
+            if polygon.len() < 3 {
+              continue;
+            }
+            // Fan-triangulate the clipped polygon back into world space.
+            let (points, params): (Vec<Point3D>, Vec<(f64, f64)>) = polygon
+              .iter()
+              .filter_map(|&(th, ph)| {
+                surface_at(th, ph).map(|(p, _)| (p, (th, ph)))
+              })
+              .unzip();
+            if points.len() < 3 {
+              continue;
+            }
+            for k in 1..points.len() - 1 {
+              let (a, b, c) = (points[0], points[k], points[k + 1]);
+              // Skip degenerate slivers (e.g. the collapsed pole edge).
+              let n = triangle_normal(a, b, c);
+              let ab = ((b.x - a.x).powi(2)
+                + (b.y - a.y).powi(2)
+                + (b.z - a.z).powi(2))
+              .sqrt();
+              let ac = ((c.x - a.x).powi(2)
+                + (c.y - a.y).powi(2)
+                + (c.z - a.z).powi(2))
+              .sqrt();
+              let area2 = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+              if area2 < 1e-12 * (ab * ac).max(1e-300) {
+                continue;
+              }
+              tris.push([a, b, c]);
+              tri_vparams.push([params[0], params[k], params[k + 1]]);
+              tri_params.push((
+                (params[0].0 + params[k].0 + params[k + 1].0) / 3.0,
+                (params[0].1 + params[k].1 + params[k + 1].1) / 3.0,
+              ));
+            }
           }
         }
       }
