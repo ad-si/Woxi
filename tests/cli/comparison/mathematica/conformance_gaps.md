@@ -6960,6 +6960,20 @@ with `PlotPoints -> 5`, and 27 with `PlotPoints -> 5, MaxRecursion -> 0`.
 Woxi makes 10000 every time. The pictures look alike, but an expensive body
 (a compiled iteration, say) runs about 10–50 times longer than in Wolfram.
 
+### `DensityPlot`: automatic exclusions and the edge of clipped peaks
+
+Seen in a Demonstration plotting a probability density built from
+`Sec[δ + t Ω]` over `{x, -10, 10}, {t, -4, 4}`, compared with its stored
+snapshot (made with Mathematica 14.1, not yet checked with wolframscript):
+
+- The snapshot leaves a thin blank stripe across the whole plot at each
+  `t` where `Sec` has a pole: the default `Exclusions -> Automatic` cuts
+  the mesh along the singular lines. Woxi has no automatic exclusions in
+  `DensityPlot`, so the colors run through those lines.
+- The peaks above the automatic value range are left blank in both, but
+  Woxi clips whole cells of its fixed 100×100 grid, so the edge of a hole
+  is stepped, while Wolfram's refined mesh gives it a smooth outline.
+
 ### Frameless `ContourPlot`: band colors and side padding
 
 Seen in the UnsteadyStateHeatConductionInACylinder Demonstration

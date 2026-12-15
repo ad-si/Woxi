@@ -4882,23 +4882,25 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // An explicit `PlotRange -> {zmin, zmax}` fixes the values the colors
-  // span; cells beyond it follow `ClippingStyle` (blank by default).
-  // Otherwise the colors span the sampled values.
-  let (v_min, v_max) = opts
-    .value_range
-    .unwrap_or_else(|| opts.sampled_range(&samples));
-  let clipping = if opts.value_range.is_some() {
-    opts.clipping
-  } else {
-    Clipping::Saturate
-  };
+  // span; otherwise they span the sampled values with WL's automatic
+  // outlier rule (the peaks near a pole are cut off, as in `Plot3D`).
+  // Either way, cells beyond the range follow `ClippingStyle`, blank by
+  // default, as Wolfram leaves the clipped peaks of an automatic range
+  // unpainted.
+  let (v_min, v_max) = opts.value_range.unwrap_or_else(|| {
+    crate::functions::plot::list_value_extent(
+      samples.iter().copied(),
+      opts.full_value_range,
+    )
+    .unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
+  });
   let colors = (v_min.is_finite() && v_max.is_finite()).then(|| {
     cell_colors(
       &grid,
       (v_min, v_max),
       opts.color_function.as_deref(),
       opts.cf_expr(),
-      clipping,
+      opts.clipping,
     )
   });
 

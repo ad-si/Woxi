@@ -39770,9 +39770,9 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     /// `PlotRange -> All` (or `{Full, Full, All}`) stretches the colors
-    /// over every sampled value: the flanks of a ridge over a flat
-    /// background keep their gradient instead of saturating at the end
-    /// color, as they do under the automatic outlier-clipping range.
+    /// over every sampled value: the crest of a ridge over a flat
+    /// background is painted, instead of being cut off (and left blank)
+    /// as an outlier by the automatic range.
     #[test]
     fn density_plot_plot_range_all_keeps_every_value() {
       clear_state();
@@ -39787,12 +39787,48 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         .unwrap()
       };
       let (blue, red) = ("{46, 78, 238, 255}", "{208, 34, 42, 255}");
-      assert_eq!(cells(""), format!("{{{blue}, {red}, {red}, {red}}}"));
+      assert_eq!(
+        cells(""),
+        format!(
+          "{{{blue}, {{0, 0, 0, 0}}, {{218, 105, 51, 255}}, \
+           {{180, 196, 248, 255}}}}"
+        )
+      );
       let full = format!(
         "{{{blue}, {red}, {{253, 253, 205, 255}}, {{115, 144, 242, 255}}}}"
       );
       assert_eq!(cells(", PlotRange -> All"), full);
       assert_eq!(cells(", PlotRange -> {Full, Full, All}"), full);
+    }
+
+    /// The automatic value range cuts off outlying peaks (the values near a
+    /// pole) with WL's quantile rule, and the cells above it follow
+    /// `ClippingStyle` as under an explicit range: blank by default, the
+    /// end color with `ClippingStyle -> Automatic`.
+    #[test]
+    fn density_plot_automatic_range_leaves_clipped_peaks_blank() {
+      clear_state();
+      // Cells of row 50 at x ≈ 0.05 (the pole), 1.05 and 9.95.
+      let cells = |clipping: &str| {
+        interpret(&format!(
+          "r = First[DensityPlot[1/x, {{x, 0, 10}}, {{y, 0, 1}}, \
+           ColorFunction -> \"TemperatureMap\" {clipping}]][[1]]; \
+           Round[255 r[[1, 50, {{1, 11, 100}}]]]"
+        ))
+        .unwrap()
+      };
+      let blank = "{0, 0, 0, 0}";
+      let red = "{208, 34, 42, 255}";
+      let default = cells("");
+      assert!(default.starts_with(&format!("{{{blank}, ")), "{default}");
+      assert!(!default.contains(red), "{default}");
+      let saturated = cells(", ClippingStyle -> Automatic");
+      assert!(saturated.starts_with(&format!("{{{red}, ")), "{saturated}");
+      // Below the cut the colors are the same either way.
+      assert_eq!(
+        default.split_once("}, ").unwrap().1,
+        saturated.split_once("}, ").unwrap().1
+      );
     }
 
     /// Field plots clip to their range (`PlotRangeClipping -> True`, as
