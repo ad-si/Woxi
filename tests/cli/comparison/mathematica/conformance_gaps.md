@@ -4552,6 +4552,25 @@ writes `(λ1 - s) b1^(1 + n)` with the bases `b = -1/λ` of the
 characteristic roots. As in wolframscript, `C[1]` goes with one root for
 numeric coefficients and with the other for symbolic ones.
 
+### `RSolve` of a constant-coefficient recurrence is not simplified
+
+```sh
+wolframscript -code 'RSolve[{a[n] == a[n-1] + 2 a[n-2], a[0] == 1, a[1] == 1}, a[n], n]'
+# {{a[n] -> ((-1)^n + 2^(1 + n))/3}}
+woxi eval 'RSolve[{a[n] == a[n-1] + 2 a[n-2], a[0] == 1, a[1] == 1}, a[n], n]'
+# {{a[n] -> ((-1)^n + 2*2^n)/3}}
+wolframscript -code 'RSolve[{a[n] == -a[n-1] + 2 a[n-2], a[0] == 4, a[1] == -2}, a[n], n]'
+# {{a[n] -> 2*(1 + (-2)^n)}}
+wolframscript -code 'RSolve[{a[n] == 4 a[n-1] - 4 a[n-2], a[0] == 2, a[1] == 8}, a[n], n]'
+# {{a[n] -> 2^(1 + n)*(1 + n)}}
+```
+
+Woxi writes `c r^n` per characteristic root over a common denominator.
+wolframscript simplifies the sum: integer factors of `c` move into the
+exponent (`2^(2 + n)*3^(1 + n)`, `2^(3 + 2*n)` for `4^n`), a negative root
+splits as `(-1)^n*2^n`, and common factors are pulled out. The values agree
+(found with #4011, 2026-12-15).
+
 ### `NDEigensystem` digits and scope
 
 Woxi discretizes a one-dimensional operator `a u'' + c(x) u` by finite

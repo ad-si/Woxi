@@ -9342,6 +9342,21 @@ mod reduce_generalized_variables {
 mod rsolve {
   use super::*;
 
+  // Regression for #4011: a chained initial condition is one condition per
+  // link. The result is compared by value, since its form differs from
+  // wolframscript's (see conformance_gaps.md).
+  #[test]
+  fn chained_initial_condition() {
+    assert_eq!(
+      interpret(
+        "sol = RSolve[{a[n] == a[n - 1] + 2 a[n - 2], a[0] == a[1] == 1}, \
+         a[n], n]; Table[Expand[a[n] /. First[sol]], {n, 0, 5}]"
+      )
+      .unwrap(),
+      "{1, 1, 3, 5, 11, 21}"
+    );
+  }
+
   // The Riccati recurrence k0 + k1 x[n] + k2 x[n+1] + x[n] x[n+1] == 0. Its
   // closed form is written differently from wolframscript's, but C[1] means
   // the same (which root it goes with differs between numeric and symbolic

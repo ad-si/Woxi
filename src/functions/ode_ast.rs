@@ -3623,7 +3623,7 @@ fn solve_parameter_ode_group(
 /// makes every pairwise equation a valid consequence of the chain, so this
 /// expansion is lossless. Equations that aren't a longer chain pass through
 /// unchanged.
-fn flatten_chained_equalities(items: &[Expr]) -> Vec<Expr> {
+pub(crate) fn flatten_chained_equalities(items: &[Expr]) -> Vec<Expr> {
   let mut out = Vec::with_capacity(items.len());
   for item in items {
     if let Expr::Comparison {
