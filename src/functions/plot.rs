@@ -15303,7 +15303,7 @@ fn inject_legend(
         .plot_legends
         .iter()
         .map(|s| {
-          swatch_len + swatch_gap + legend_label_width(opts, s, font_size)
+          swatch_len + swatch_gap + legend_label_advance(opts, s, font_size)
         })
         .collect();
       let entry_spacing = legend_padding;
@@ -15580,6 +15580,41 @@ fn legend_label_width(opts: &PlotOptions, label: &str, font_size: f64) -> f64 {
   }
 }
 
+/// The width a legend label takes in a row of entries side by side: its
+/// text measured glyph by glyph, so the entries sit as close together as
+/// their drawn labels allow instead of being spread apart by a uniform
+/// per-character estimate.
+fn legend_label_advance(
+  opts: &PlotOptions,
+  label: &str,
+  font_size: f64,
+) -> f64 {
+  if opts.legend_placeholders
+    || crate::functions::graphics::legend_picture(label).is_some()
+  {
+    return legend_label_width(opts, label, font_size);
+  }
+  // Styled parts carry absolute (already scaled) sizes of their own.
+  crate::functions::plot_padding::sized_text_width(
+    &legend_label_markup(label),
+    font_size,
+    1.0,
+  )
+}
+
+/// The SVG text markup of a plain or styled legend label. Legend entries
+/// are typeset in TraditionalForm.
+fn legend_label_markup(label: &str) -> String {
+  if label.starts_with(crate::functions::graphics::STYLED_LABEL_MARKER) {
+    crate::functions::graphics::box_string_to_svg_scaled(
+      label,
+      RESOLUTION_SCALE as f64,
+    )
+  } else {
+    crate::functions::graphics::traditional_box_string_to_svg(label)
+  }
+}
+
 /// A legend entry's label, starting at `x` and centered vertically on `y`:
 /// its text, or for a `"Placeholder"` legend its number in italics on a
 /// pale yellow box with a dotted golden edge.
@@ -15618,16 +15653,7 @@ fn legend_label_svg(
       x + w / 2.0,
     );
   }
-  // Legend entries are typeset in TraditionalForm.
-  let markup =
-    if label.starts_with(crate::functions::graphics::STYLED_LABEL_MARKER) {
-      crate::functions::graphics::box_string_to_svg_scaled(
-        label,
-        RESOLUTION_SCALE as f64,
-      )
-    } else {
-      crate::functions::graphics::traditional_box_string_to_svg(label)
-    };
+  let markup = legend_label_markup(label);
   format!(
     "<text x=\"{x:.1}\" y=\"{text_y:.1}\" \
      font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
