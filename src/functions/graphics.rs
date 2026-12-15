@@ -77792,9 +77792,16 @@ fn parse_manipulate_control(
   apply_label_style(&mut label_runs, &label_style_option_directives(items));
   let label = flatten_label_runs(&label_runs);
 
-  // `Enabled -> cond` / `Enabled :> cond` gates the control.
-  let enabled: Option<String> =
-    extract_enabled_condition(items).map(crate::syntax::expr_to_source_form);
+  // `Enabled -> cond` / `Enabled :> cond` gates the control. Wolfram also
+  // takes it among the variable's own items, after the caption
+  // (`{{u, init, "caption", Enabled -> cond}, {True, False}}`).
+  let head_options: &[Expr] = match &items[0] {
+    Expr::List(head_items) if head_items.len() > 3 => &head_items[3..],
+    _ => &[],
+  };
+  let enabled: Option<String> = extract_enabled_condition(items)
+    .or_else(|| extract_enabled_condition(head_options))
+    .map(crate::syntax::expr_to_source_form);
 
   // `TrackingFunction -> f` / `:> f` runs `f[newValue]` whenever this
   // control's value changes, so a Demonstration can reset a companion
