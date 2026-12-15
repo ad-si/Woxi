@@ -10714,6 +10714,16 @@ mod to_rules {
 }
 
 mod reduce {
+  // Regression for #4014: a statement without variables is its own answer.
+  #[test]
+  fn boolean_statement_without_variables() {
+    assert_eq!(interpret("Reduce[True]").unwrap(), "True");
+    assert_eq!(interpret("Reduce[False]").unwrap(), "False");
+    assert_eq!(interpret("Reduce[x == x]").unwrap(), "True");
+    assert_eq!(interpret("Reduce[2 > 3]").unwrap(), "False");
+    assert_eq!(interpret("Reduce[True, {}]").unwrap(), "True");
+  }
+
   #[test]
   fn linear_equations_back_substitute_expanded() {
     assert_eq!(

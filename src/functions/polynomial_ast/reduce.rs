@@ -253,6 +253,11 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     default_reduce_variables(expr)
   };
   if vars.is_empty() {
+    // A statement with nothing left to reduce is its own answer:
+    // `Reduce[True]` is True and `Reduce[2 > 3]` is False.
+    if matches!(expr, Expr::Identifier(b) if b == "True" || b == "False") {
+      return Ok(expr.clone());
+    }
     return Ok(unevaluated("Reduce", args));
   }
 
