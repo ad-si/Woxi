@@ -52301,6 +52301,45 @@ mod list_plot_3d {
     assert!(!ranged.iter().any(|t| t == "40" || t == "30"), "{ranged:?}");
   }
 
+  // A height matrix takes only an x and a y range: a `DataRange` with a
+  // third (z) range is reported with `::invdrange`
+  // (outside the plot's own Quiet) and the plot is still drawn. `{x, y, z}`
+  // points and valid ranges are not reported.
+  #[test]
+  fn list_plot3d_invalid_matrix_data_range() {
+    let data = "Table[i + j^2, {i, 0, 4}, {j, 0, 6}]";
+    for (range, shown) in [
+      ("{{0, 5}, {0, 2}, {0, 1}}", "{{0, 5}, {0, 2}, {0, 1}}"),
+      ("{{0, 2 + 3}, {0, 2}, {0, 1}}", "{{0, 5}, {0, 2}, {0, 1}}"),
+    ] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(&format!(
+        "ListPlot3D[{data}, DataRange -> {range}]"
+      ))
+      .unwrap();
+      assert_eq!(r.result, "-Graphics3D-");
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "ListPlot3D::invdrange: {shown} must be of the form \
+           {{{{xmin, xmax}}, {{ymin, ymax}}, {{zmin, zmax}}}}."
+        )]
+      );
+    }
+    for code in [
+      format!("ListPlot3D[{data}, DataRange -> {{{{0, 5}}, {{0, 2}}}}]"),
+      format!("ListPlot3D[{data}, DataRange -> All]"),
+      "ListPlot3D[{{0, 0, 0}, {1, 0, 1}, {0, 1, 2}, {1, 1, 3}}, \
+       DataRange -> {{0, 5}, {0, 2}, {0, 1}}]"
+        .to_string(),
+    ] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(&code).unwrap();
+      assert_eq!(r.result, "-Graphics3D-", "{code}");
+      assert!(r.warnings.is_empty(), "{code}: {:?}", r.warnings);
+    }
+  }
+
   // Regression: a zero-width axis in `DataRange` (`{10, 10}`) collapsed
   // every row of the height matrix onto one line, so the `MeshFunctions`
   // contours were stacked along a single edge. Such a range is invalid and

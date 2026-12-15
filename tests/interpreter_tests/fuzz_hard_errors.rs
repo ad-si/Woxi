@@ -16274,6 +16274,17 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
+    // One date is measured against the current date, so the day count
+    // grows each day: check its form, not a fixed count.
+    clear_state();
+    let r = interpret_with_stdout("DateDifference[{2020, 1, 1}]").unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let days = r
+      .result
+      .strip_prefix('-')
+      .and_then(|s| s.strip_suffix(" days"))
+      .and_then(|s| s.parse::<u32>().ok());
+    assert!(days.is_some_and(|d| d >= 2538), "{}", r.result);
     // The one-date form measures from the date to now, so the day count
     // grows every day: compare it with the days elapsed since 2020-01-01
     // (allowing one day of slack for the time zone).

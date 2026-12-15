@@ -25438,6 +25438,60 @@ fn list_plot3d_multi(
 /// Accepts two formats:
 /// - `{{x1,y1,z1}, {x2,y2,z2}, ...}` — explicit 3D coordinates
 /// - `{{z11,z12,...}, {z21,z22,...}, ...}` — 2D matrix where indices → x,y, values → z
+/// `ListPlot3D::invdrange`: a height array takes a `DataRange` of an x and
+/// a y range only; a list of some other number of ranges (such as one with
+/// a third, z range) is reported, as wolframscript does, and the array keeps
+/// its default ranges.
+/// `{x, y, z}` point data ignores `DataRange`, so it is not checked.
+pub fn list_plot3d_report_invalid_data_range(args: &[Expr]) {
+  let data =
+    evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+  let Expr::List(rows) = &data else {
+    return;
+  };
+  let is_height_array = !rows.is_empty()
+    && rows.iter().all(|r| {
+      matches!(r, Expr::List(row)
+        if !row.is_empty() && row.iter().all(|e| !matches!(e, Expr::List(_))))
+    })
+    && !is_xyz_point_list(rows)
+    && !rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(row) if row.len() == 3));
+  if !is_height_array {
+    return;
+  }
+  for opt in &args[1..] {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+    else {
+      continue;
+    };
+    if !matches!(pattern.as_ref(), Expr::Identifier(n) if n == "DataRange") {
+      continue;
+    }
+    let value = evaluate_expr_to_expr(replacement)
+      .unwrap_or_else(|_| (**replacement).clone());
+    let Expr::List(axes) = &value else {
+      return;
+    };
+    let is_range = |e: &Expr| {
+      matches!(e, Expr::List(ends)
+        if ends.len() == 2 && ends.iter().all(|v| try_eval_to_f64(v).is_some()))
+    };
+    if axes.len() != 2 && !axes.is_empty() && axes.iter().all(is_range) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ListPlot3D::invdrange: ",
+        &value,
+        " must be of the form {{xmin, xmax}, {ymin, ymax}, {zmin, zmax}}.",
+      ));
+    }
+    return;
+  }
+}
+
 pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data = &args[0];
 
