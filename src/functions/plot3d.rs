@@ -414,10 +414,10 @@ const TRANSLUCENT_LAYERS_MAX: usize = 16;
 struct TranslucentLayers {
   layers: Vec<(f64, Vec<LayerFacet>)>,
   facets: usize,
-  /// The lines waiting to be painted over the layers, and the areas they
-  /// cover on screen.
+  /// The lines waiting to be painted over the layers, and their on-screen
+  /// segments: a later facet crossing one is painted after it.
   lines: String,
-  line_areas: Vec<[(f64, f64); 3]>,
+  line_segments: Vec<[(f64, f64); 2]>,
 }
 
 /// A facet of a translucent layer: its corners on screen (in pixels), which
@@ -427,13 +427,6 @@ struct LayerFacet {
   boundary: [bool; 3],
   paint: String,
 }
-
-/// How far to either side of a waiting line (see `TranslucentLayers`) a
-/// later facet must reach to be painted after it. Only a facet crossing
-/// the stroke itself hides part of it: one merely beside it (a surface
-/// facet next to the mesh line drawn on the surface) leaves it whole and
-/// may join the layers painted beneath it.
-const WAITING_LINE_HALF_WIDTH_PX: f64 = 0.25;
 
 /// The area a line from `a` to `b` (on screen, in pixels) covers up to
 /// `half_width` to either side and beyond its ends, as two triangles.
@@ -485,6 +478,38 @@ fn facets_overlap(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool {
     })
 }
 
+/// Whether the segment `s` (on screen, in pixels) passes through the
+/// interior of the facet `t`, beyond touching its edges or corners: a line
+/// along the boundary of a surface only touches the facets it borders.
+fn segment_crosses_facet(s: &[(f64, f64); 2], t: &[(f64, f64); 3]) -> bool {
+  const SLACK_PX: f64 = 0.01;
+  let range = |points: &[(f64, f64)], (nx, ny): (f64, f64)| {
+    points
+      .iter()
+      .fold((f64::MAX, f64::MIN), |(lo, hi), &(x, y)| {
+        let v = x * nx + y * ny;
+        (lo.min(v), hi.max(v))
+      })
+  };
+  let edges = (0..3)
+    .map(|i| (t[i], t[(i + 1) % 3]))
+    .chain(std::iter::once((s[0], s[1])));
+  for ((x0, y0), (x1, y1)) in edges {
+    let (nx, ny) = (y1 - y0, x0 - x1);
+    let len = nx.hypot(ny);
+    if len < 1e-12 {
+      continue;
+    }
+    let axis = (nx / len, ny / len);
+    let (slo, shi) = range(s, axis);
+    let (tlo, thi) = range(t, axis);
+    if shi <= tlo + SLACK_PX || thi <= slo + SLACK_PX {
+      return false;
+    }
+  }
+  true
+}
+
 impl TranslucentLayers {
   /// Whether a facet with on-screen `corners` covers part of an open layer.
   /// One that does not may be painted before the layers instead of after.
@@ -497,9 +522,9 @@ impl TranslucentLayers {
   /// Whether a facet with on-screen `corners` covers part of a waiting line.
   fn covers_lines(&self, corners: &[(f64, f64); 3]) -> bool {
     self
-      .line_areas
+      .line_segments
       .iter()
-      .any(|area| facets_overlap(area, corners))
+      .any(|s| segment_crosses_facet(s, corners))
   }
 
   /// Paint thin lines (`svg`) running along the on-screen `segments`,
@@ -519,11 +544,7 @@ impl TranslucentLayers {
       || segments.iter().any(|&[a, b]| self.covers_segment(a, b))
     {
       self.lines.push_str(lines);
-      for &[a, b] in segments {
-        self
-          .line_areas
-          .extend(segment_areas(a, b, WAITING_LINE_HALF_WIDTH_PX));
-      }
+      self.line_segments.extend_from_slice(segments);
     } else {
       svg.push_str(lines);
     }
@@ -581,7 +602,7 @@ impl TranslucentLayers {
     self.facets = 0;
     svg.push_str(&self.lines);
     self.lines.clear();
-    self.line_areas.clear();
+    self.line_segments.clear();
   }
 
   /// Whether a line from `a` to `b` (on screen, in pixels) crosses part of
@@ -7113,7 +7134,9 @@ fn generate_svg(
             tri.opacity,
             LayerFacet {
               corners: [(x0, y0), (x1, y1), (x2, y2)],
-              boundary: tri.boundary,
+              // A surface's facets draw no outline here: every edge is a
+              // cut the facet may be widened across into its neighbor.
+              boundary: [false; 3],
               paint,
             },
           );

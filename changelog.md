@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- A translucent 3D surface is painted as one smooth sheet even when lines
+    are drawn over it, such as the boundary of a `RegionFunction` cut or a
+    `Line` combined with it by `Show`. Each line used to close the surface's
+    translucent layer, splitting it into hundreds of pieces with light
+    seams tracing the tessellation between them. A `Plot3D` surface also
+    no longer shows seams between its own translucent facets.
 - `TransitiveReductionGraph` drops self-loops, so a reflexive order
     relation (such as `SubsetQ` over all pairs) reduces to its Hasse
     diagram. It keeps the input graph's options (`VertexLabels`,

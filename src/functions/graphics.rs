@@ -78085,9 +78085,7 @@ fn parse_manipulate_control(
     // The choices may arrive spliced (`Sequence @@ #2`); expand them the
     // way evaluation would.
     let (choices, options) = spliced_widget_choices(&built_args[1..])
-      .unwrap_or_else(|| {
-        (built_args[1].clone(), built_args[2..].to_vec())
-      });
+      .unwrap_or_else(|| (built_args[1].clone(), built_args[2..].to_vec()));
     let mut restated = vec![items[0].clone(), choices];
     restated.push(Expr::Rule {
       pattern: Box::new(Expr::Identifier("ControlType".to_string())),

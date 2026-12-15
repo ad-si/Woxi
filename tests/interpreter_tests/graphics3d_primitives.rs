@@ -7249,3 +7249,70 @@ mod list_volume_plots {
     );
   }
 }
+
+mod translucent_surface_seams {
+  use super::*;
+
+  /// The translucent layers (`<g opacity="…">` groups) an SVG paints.
+  fn layer_count(svg: &str) -> usize {
+    svg.matches("<g opacity=").count()
+  }
+
+  /// How many facets are widened across a cut into their neighbor (drawn
+  /// with more than three corners), which hides the anti-aliasing seam.
+  fn widened_count(svg: &str) -> usize {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .filter(|p| p.split('"').next().unwrap().split_whitespace().count() > 3)
+      .count()
+  }
+
+  const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, \
+    PlotStyle -> Opacity[0.5], Mesh -> None, \
+    RegionFunction -> Function[{x, y, z}, x^2 + y^2 < 1]]";
+
+  /// The boundary line of a translucent surface cut by a `RegionFunction`
+  /// no longer closes the open translucent layer at every piece, which
+  /// split the surface into over a hundred layers with light seams along
+  /// every cut between them; its facets are widened across their cuts.
+  #[test]
+  fn region_boundary_keeps_one_translucent_layer() {
+    let s = svg(SURFACE);
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(
+      widened_count(&s) * 2 > polygon_count(&s),
+      "{} of {} facets widened",
+      widened_count(&s),
+      polygon_count(&s)
+    );
+  }
+
+  /// The same holds when the surface is combined with other primitives by
+  /// `Show`, which renders it as a general `Graphics3D` scene.
+  #[test]
+  fn region_boundary_keeps_layers_in_a_shown_scene() {
+    let s = svg(&format!(
+      "Show[{SURFACE}, Graphics3D[{{Blue, \
+       Line[{{{{0.5, 0.5, 0}}, {{0.5, 0.5, 1}}}}]}}]]"
+    ));
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(s.contains("stroke=\"rgb(0,0,255)\""), "{s}");
+  }
+
+  /// A line behind a translucent surface is still painted before the
+  /// surface facets in front of it, so it shows through them dimmed.
+  #[test]
+  fn line_behind_translucent_surface_stays_beneath_it() {
+    let s = svg(
+      "Graphics3D[{{Opacity[0.5], Red, Sphere[{0, 0, 0}, 1]}, \
+       {Blue, Line[{{0, 0, -0.5}, {0, 0, 0.5}}]}}, ViewPoint -> {3, 1, 0.7}]",
+    );
+    let line = s.find("stroke=\"rgb(0,0,255)\"").expect("the line");
+    let last_layer = s.rfind("<g opacity=").expect("a translucent layer");
+    assert!(
+      line < last_layer,
+      "the line is painted over the front facets"
+    );
+  }
+}
