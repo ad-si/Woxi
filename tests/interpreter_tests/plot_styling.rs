@@ -477,6 +477,44 @@ fn epilog_scaled_offset_positions() {
   );
 }
 
+/// `Point` in a plot `Epilog` takes `Scaled`, `Offset` and `ImageScaled`
+/// positions like `Line` does, alone or in a list. Such points used to be
+/// dropped without drawing anything.
+#[test]
+fn epilog_point_takes_scaled_positions() {
+  let circle = |shapes: &str| -> String {
+    shapes
+      .split("<circle")
+      .nth(1)
+      .unwrap_or_else(|| panic!("no point in {shapes}"))
+      .split("/>")
+      .next()
+      .unwrap()
+      .to_string()
+  };
+  // The plot range is {-1, 1} both ways, so the middle is {0, 0}.
+  assert_eq!(
+    circle(&epilog_shapes("Point[Scaled[{0.5, 0.5}]]")),
+    circle(&epilog_shapes("Point[{0, 0}]"))
+  );
+  assert_eq!(
+    circle(&epilog_shapes(
+      "Point[Scaled[{0.25, 0}, Scaled[{0.5, 0.5}]]]"
+    )),
+    circle(&epilog_shapes("Point[Scaled[{0.75, 0.5}]]"))
+  );
+  let both = epilog_shapes("Point[{Scaled[{0.75, 0.75}], {-0.5, -0.5}}]");
+  assert_eq!(both.matches("<circle").count(), 2, "{both}");
+  assert!(
+    both.contains(&circle(&epilog_shapes("Point[Scaled[{0.75, 0.75}]]"))),
+    "{both}"
+  );
+  assert!(
+    both.contains(&circle(&epilog_shapes("Point[{-0.5, -0.5}]"))),
+    "{both}"
+  );
+}
+
 /// `AbsoluteDashing` in a plot `Epilog` dashes the lines after it, and
 /// `AbsoluteDashing[{}]` makes them solid again after `Dotted` (a legend
 /// swatch drawn after dotted guide lines). It used to be ignored.

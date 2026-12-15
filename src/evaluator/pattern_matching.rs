@@ -4787,6 +4787,7 @@ fn match_args_driven_by_sequence(
   expr_args: &[Expr],
   pat_args: &[Expr],
   idx: usize,
+  prior: Option<&PriorBindings>,
 ) -> Option<Vec<(String, Expr)>> {
   let seq = get_sequence_info(&pat_args[idx])?;
   let (pre, post) = (&pat_args[..idx], &pat_args[idx + 1..]);
@@ -4810,17 +4811,30 @@ fn match_args_driven_by_sequence(
       else {
         continue;
       };
+      if conflicts_with_prior(prior, &bindings) {
+        continue;
+      }
+      let window_prior = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
       let Some(pre_bindings) =
-        match_args_with_sequences(&expr_args[..start], pre)
+        match_args_with_prior(&expr_args[..start], pre, Some(&window_prior))
       else {
         continue;
       };
       if !merge_bindings(&mut bindings, pre_bindings) {
         continue;
       }
-      let Some(post_bindings) =
-        match_args_with_sequences(&expr_args[start + count..], post)
-      else {
+      let pre_prior = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
+      let Some(post_bindings) = match_args_with_prior(
+        &expr_args[start + count..],
+        post,
+        Some(&pre_prior),
+      ) else {
         continue;
       };
       if !merge_bindings(&mut bindings, post_bindings) {
@@ -4847,6 +4861,49 @@ fn match_args_with_sequences(
   expr_args: &[Expr],
   pat_args: &[Expr],
 ) -> Option<Vec<(String, Expr)>> {
+  match_args_with_prior(expr_args, pat_args, None)
+}
+
+/// The bindings the patterns to the left of the current position already
+/// made, as a chain of borrowed frames (one per recursion step) so that
+/// passing them down costs no copying.
+struct PriorBindings<'a> {
+  bindings: &'a [(String, Expr)],
+  parent: Option<&'a PriorBindings<'a>>,
+}
+
+/// Whether `bindings` gives a pattern variable a different value than the
+/// patterns to its left already gave it (`z` in `{z_, w___, z_, u___}`).
+fn conflicts_with_prior(
+  prior: Option<&PriorBindings>,
+  bindings: &[(String, Expr)],
+) -> bool {
+  let mut frame = prior;
+  while let Some(f) = frame {
+    for (name, value) in bindings {
+      if name.is_empty() || name == "__OptionsPattern__" {
+        continue;
+      }
+      if let Some((_, old)) = f.bindings.iter().find(|(n, _)| n == name)
+        && !expr_equal(old, value)
+      {
+        return true;
+      }
+    }
+    frame = f.parent;
+  }
+  false
+}
+
+/// `match_args_with_sequences` for the arguments right of a position whose
+/// patterns already bound `prior`. A candidate split that contradicts those
+/// bindings is rejected here, so the matcher backtracks to the next split
+/// instead of returning one the caller can only throw away.
+fn match_args_with_prior(
+  expr_args: &[Expr],
+  pat_args: &[Expr],
+  prior: Option<&PriorBindings>,
+) -> Option<Vec<(String, Expr)>> {
   // Base case: no more patterns
   if pat_args.is_empty() {
     return if expr_args.is_empty() {
@@ -4857,7 +4914,7 @@ fn match_args_with_sequences(
   }
 
   if let Some(idx) = ordering_sequence_index(pat_args) {
-    return match_args_driven_by_sequence(expr_args, pat_args, idx);
+    return match_args_driven_by_sequence(expr_args, pat_args, idx, prior);
   }
 
   let pat = &pat_args[0];
@@ -4893,10 +4950,15 @@ fn match_args_with_sequences(
           break;
         }
       }
-      if !ok {
+      if !ok || conflicts_with_prior(prior, &bindings) {
         continue;
       }
-      if let Some(rest) = match_args_with_sequences(&expr_args[k..], rest_pats)
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
+      if let Some(rest) =
+        match_args_with_prior(&expr_args[k..], rest_pats, Some(&next))
         && merge_bindings(&mut bindings, rest)
       {
         return Some(bindings);
@@ -4993,11 +5055,15 @@ fn match_args_with_sequences(
           break;
         }
       }
-      if !matched {
+      if !matched || conflicts_with_prior(prior, &bindings) {
         continue;
       }
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
       if let Some(rest) =
-        match_args_with_sequences(&expr_args[consumed..], rest_pats)
+        match_args_with_prior(&expr_args[consumed..], rest_pats, Some(&next))
         && merge_bindings(&mut bindings, rest)
       {
         return Some(bindings);
@@ -5037,7 +5103,14 @@ fn match_args_with_sequences(
         return None;
       }
     }
-    let rest = match_args_with_sequences(&expr_args[k..], rest_pats)?;
+    if conflicts_with_prior(prior, &bindings) {
+      return None;
+    }
+    let next = PriorBindings {
+      bindings: &bindings,
+      parent: prior,
+    };
+    let rest = match_args_with_prior(&expr_args[k..], rest_pats, Some(&next))?;
     if !merge_bindings(&mut bindings, rest) {
       return None;
     }
@@ -5076,7 +5149,14 @@ fn match_args_with_sequences(
     if !merge_bindings(&mut bindings, vec![(bind_name.clone(), bound)]) {
       return None;
     }
-    let rest = match_args_with_sequences(&expr_args[k..], rest_pats)?;
+    if conflicts_with_prior(prior, &bindings) {
+      return None;
+    }
+    let next = PriorBindings {
+      bindings: &bindings,
+      parent: prior,
+    };
+    let rest = match_args_with_prior(&expr_args[k..], rest_pats, Some(&next))?;
     if !merge_bindings(&mut bindings, rest) {
       return None;
     }
@@ -5113,10 +5193,17 @@ fn match_args_with_sequences(
       else {
         continue;
       };
+      if conflicts_with_prior(prior, &bindings) {
+        continue;
+      }
 
       // Recursively match the rest
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
       let Some(rest_bindings) =
-        match_args_with_sequences(&expr_args[count..], rest_pats)
+        match_args_with_prior(&expr_args[count..], rest_pats, Some(&next))
       else {
         continue;
       };
@@ -5147,8 +5234,15 @@ fn match_args_with_sequences(
       return None;
     }
     if let Some(mut bindings) = match_pattern(&expr_args[0], pat)
-      && let Some(rest_bindings) =
-        match_args_with_sequences(&expr_args[1..], rest_pats)
+      && !conflicts_with_prior(prior, &bindings)
+      && let Some(rest_bindings) = match_args_with_prior(
+        &expr_args[1..],
+        rest_pats,
+        Some(&PriorBindings {
+          bindings: &bindings,
+          parent: prior,
+        }),
+      )
       && merge_bindings(&mut bindings, rest_bindings)
     {
       if lhs_condition_definitely_fails(&bindings) {

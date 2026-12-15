@@ -2167,6 +2167,7 @@ pub fn dispatch_predicate_functions(
         }
         return Some(Ok(Expr::List(vec![].into())));
       };
+      let func_name = func_name.clone();
       let stored =
         crate::FUNC_OPTIONS.with(|m| m.borrow().get(&func_name).cloned());
       let opts = stored.unwrap_or_else(|| builtin_default_options(&func_name));
