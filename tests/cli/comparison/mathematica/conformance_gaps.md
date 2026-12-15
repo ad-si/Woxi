@@ -1161,6 +1161,18 @@ neither treats `Sec`/`Tan` as denominators when merging nor separates
 the classes, and `TrigExpand` Together-merges across classes after
 its reduction pass.
 
+The parity classes do not explain every merge. `Tan[x]` (even) and
+`Cos[x]` (odd) are merged, unreduced, and other sums reduce in ways that
+are not decoded (diff fuzzer, 2026-12-15):
+
+```sh
+wolframscript -code 'TrigReduce[Tan[x] + Cos[x]]'    # Sec[x]*(Cos[x]^2 + Sin[x])
+wolframscript -code 'TrigReduce[Tan[x] - Sin[x]]'    # -Sin[x] + Tan[x]
+wolframscript -code 'TrigReduce[Sin[x]^2 + Tan[x]]'  # (1 - Cos[3*x]*Sec[x] + 4*Tan[x])/4
+wolframscript -code 'TrigReduce[Cot[x] + Sin[x]]'    # (1 + Cot[x]*Csc[x])*Sin[x]
+wolframscript -code 'TrigReduce[Cos[x] + Sec[x]^2]'  # (1 + Cos[x]^3)*Sec[x]^2
+```
+
 ### `TrigExpand` reduction trigger and `Tan` quotients
 
 Found while fixing #3693 (2026-12-10). Woxi runs the `TrigReduce` pass when
