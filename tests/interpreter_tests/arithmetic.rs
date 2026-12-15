@@ -19622,3 +19622,29 @@ mod machine_power_rounding {
     }
   }
 }
+
+mod power_infy_rational_exponent {
+  use super::*;
+
+  fn message(code: &str) -> String {
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.result, "ComplexInfinity", "{code}");
+    result.warnings.join("\n")
+  }
+
+  // A negative fraction in the superscript is parenthesized, -1/2 is the
+  // reciprocal square root, and only an exact -1 is the fraction 1/0.
+  #[test]
+  fn typesetting() {
+    let m = message("0^(-7/5)");
+    assert!(m.contains("-(7/5)"), "{m}");
+    let m = message("0.^(-3/2)");
+    assert!(m.contains("-(3/2)") && m.contains("0. "), "{m}");
+    let m = message("0^(-1/2)");
+    assert!(m.contains("Sqrt[0]") && m.contains("-------"), "{m}");
+    let m = message("0.^(-1.)");
+    assert!(m.contains("-1.") && !m.contains("--"), "{m}");
+    let m = message("0^(-1)");
+    assert!(m.contains(" - encountered"), "{m}");
+  }
+}

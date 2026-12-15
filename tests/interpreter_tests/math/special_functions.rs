@@ -13551,3 +13551,59 @@ fn terminating_hypergeometric_machine_polynomials_round_once() {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
   }
 }
+
+mod hypergeometric2f1_at_one {
+  use super::*;
+
+  // Gauss's theorem for rational parameters.
+  #[test]
+  fn gauss_values() {
+    for (code, expected) in [
+      (
+        "Hypergeometric2F1[1/2, 1/3, 2, 1]",
+        "(2*Gamma[7/6])/(Sqrt[Pi]*Gamma[5/3])",
+      ),
+      ("Hypergeometric2F1[1/2, 1/2, 3/2, 1]", "Pi/2"),
+      ("Hypergeometric2F1[1, 1/2, 5/2, 1]", "3/2"),
+      ("Hypergeometric2F1[1, 1, 3, 1]", "2"),
+      ("Hypergeometric2F1[1/2, 1/2, 1, 1]", "Infinity"),
+      ("Hypergeometric2F1[-1/2, 1, 1/2, 1]", "-Infinity"),
+      ("Hypergeometric2F1[-3/2, 5/2, 1, 1]", "Infinity"),
+      ("Hypergeometric2F1[3/2, 1/2, 1, 1]", "ComplexInfinity"),
+      ("Hypergeometric2F1[3, 3, -1/2, 1]", "ComplexInfinity"),
+      ("Hypergeometric2F1[2, 3, 4, 1]", "ComplexInfinity"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Below c - a - b = 0 a terminating Euler transform evaluates its
+  // 0^(c-a-b), with Power::infy.
+  #[test]
+  fn terminating_euler_transform_reports_the_pole() {
+    for (code, message) in [
+      ("Hypergeometric2F1[3, 3, 1, 1]", "0^-5"),
+      ("Hypergeometric2F1[1/2, 3, 1, 1]", "0^-(5/2)"),
+      ("Hypergeometric2F1[3, 3, 1, 1.]", "0.^-5."),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "ComplexInfinity", "{code}");
+      assert_eq!(result.warnings.len(), 1, "{code}: {message}");
+      assert!(result.warnings[0].contains("Power::infy"), "{code}");
+    }
+  }
+
+  #[test]
+  fn machine_values() {
+    for (code, expected) in [
+      ("Hypergeometric2F1[1/2, 1/3, 2, 1.]", "1.1595952669639285"),
+      ("Hypergeometric2F1[0.5, 0.5, 1.5, 1]", "1.5707963267948968"),
+      ("Hypergeometric2F1[2.5, 1, 4, 1.]", "6."),
+      ("Hypergeometric2F1[1, 1, 2, 1.]", "Infinity"),
+      ("Hypergeometric2F1[-0.5, 1, 0.5, 1]", "-Infinity"),
+      ("Hypergeometric2F1[2, 3, 4, 1.]", "ComplexInfinity"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

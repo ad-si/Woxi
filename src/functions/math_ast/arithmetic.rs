@@ -17856,11 +17856,34 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && e < 0.0
   {
     let base_str = expr_to_string(base);
-    if e == -1.0 {
+    let rational_exp = match exp {
+      Expr::FunctionCall { name, args } if name == "Rational" => {
+        match args.as_slice() {
+          [Expr::Integer(p), Expr::Integer(q)] => Some((*p, *q)),
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    // (Only an exact -1: `0^-1.` keeps its superscript.)
+    if matches!(exp, Expr::Integer(-1)) {
       crate::emit_message(&format_infy_fraction_2d(
         "Power::infy: Infinite expression ",
         "1",
         &base_str,
+      ));
+    } else if rational_exp == Some((-1, 2)) {
+      // `0^(-1/2)` is typeset as the reciprocal square root `1/Sqrt[0]`.
+      crate::emit_message(&format_infy_fraction_2d(
+        "Power::infy: Infinite expression ",
+        "1",
+        &format!("Sqrt[{base_str}]"),
+      ));
+    } else if let Some((p, q)) = rational_exp {
+      // A negative fraction in a superscript is parenthesized: `0^-(3/2)`.
+      crate::emit_message(&format_power_infy_2d(
+        &base_str,
+        &format!("-({}/{q})", -p),
       ));
     } else {
       let exp_str = expr_to_string(exp);
