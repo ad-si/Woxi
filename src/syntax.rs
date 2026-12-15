@@ -11073,9 +11073,11 @@ fn format_map_apply_shorthand(
 ) -> String {
   let func_str = format_expr(func, ExprForm::Input);
   // `!` (610) binds looser than the shorthands (620): `(x!) @@ a`.
+  // A negative number heads in parentheses too: `(-9) @@ x`.
   let func_needs_parens = matches!(func, Expr::NamedFunction { .. })
     || printed_infix_precedence(func).is_some_and(|p| p <= prec)
-    || is_factorial_call(func);
+    || is_factorial_call(func)
+    || is_negative_or_fraction_literal(func);
   let func_display = if func_needs_parens && !prints_as_call(&func_str) {
     format!("({func_str})")
   } else {

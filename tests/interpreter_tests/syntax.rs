@@ -16309,3 +16309,29 @@ mod parenthesized_flat_operator_chains {
     assert_eq!(full("a \\[Xor] b \\[Nand] c"), "Hold[Xor[a, Nand[b, c]]]");
   }
 }
+
+mod map_apply_shorthand_negative_head {
+  use super::*;
+
+  // A negative number heading `@@`, `/@`, `@@@` or `//@` is bracketed.
+  #[test]
+  fn negative_head_is_bracketed() {
+    for (code, expected) in [
+      ("Hold[(-9) @@ x]", "Hold[(-9) @@ x]"),
+      ("Hold[(-9) /@ x]", "Hold[(-9) /@ x]"),
+      ("Hold[(-9) @@@ x]", "Hold[(-9) @@@ x]"),
+      ("Hold[(-9) //@ x]", "Hold[(-9) //@ x]"),
+      ("Hold[(-9.5) @@ x]", "Hold[(-9.5) @@ x]"),
+      ("Hold[9 @@ x]", "Hold[9 @@ x]"),
+      (
+        "Hold[(-9) @@ (!-2) - a . a]",
+        "Hold[(-9) @@ ( !-2) - a . a]",
+      ),
+      ("With[{r = -1/2}, Hold[r /@ x]]", "Hold[(-1/2) /@ x]"),
+      ("With[{r = 1/2}, Hold[r @@ x]]", "Hold[(1/2) @@ x]"),
+      ("With[{r = -I}, Hold[r /@ x]]", "Hold[(-I) /@ x]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
