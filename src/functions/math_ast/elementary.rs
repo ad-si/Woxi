@@ -4533,40 +4533,47 @@ pub fn kronecker_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
   }
 
-  // Multi argument: check if all are equal
-  // First check if any are symbolic (non-numeric)
+  // Multi argument: 0 as soon as two arguments are certainly unequal, 1
+  // when all are certainly equal, unevaluated otherwise. Beyond identical
+  // and machine-comparable arguments, `Equal` decides:
+  // `KroneckerDelta[1, Infinity]` is 0, `KroneckerDelta[1 + I, 1 - I]` is
+  // 0, but `ComplexInfinity == ComplexInfinity` stays undecided and so
+  // does `KroneckerDelta[ComplexInfinity, ComplexInfinity]`.
   let mut has_symbolic = false;
-  let mut all_equal = true;
   let first_str = expr_to_string(&args[0]);
+  let is_complex_infinity =
+    |e: &Expr| matches!(e, Expr::Identifier(n) if n == "ComplexInfinity");
   for arg in &args[1..] {
-    let s = expr_to_string(arg);
-    if s != first_str {
-      all_equal = false;
-      // Lists are compared as wholes: a differing length or a pair of
-      // unequal numeric entries decides KroneckerDelta[{1, 0}, {0, 1}] = 0.
-      if kronecker_lists_differ(&args[0], arg) {
+    if expr_to_string(arg) == first_str && !is_complex_infinity(arg) {
+      continue;
+    }
+    // Lists are compared as wholes: a differing length or a pair of
+    // unequal numeric entries decides KroneckerDelta[{1, 0}, {0, 1}] = 0.
+    if kronecker_lists_differ(&args[0], arg) {
+      return Ok(Expr::Integer(0));
+    }
+    if let (Some(a), Some(b)) =
+      (try_eval_to_f64(&args[0]), try_eval_to_f64(arg))
+    {
+      if a != b {
         return Ok(Expr::Integer(0));
       }
-      // Check if both are numeric and compare numerically
-      if let (Some(a), Some(b)) =
-        (try_eval_to_f64(&args[0]), try_eval_to_f64(arg))
-      {
-        if a == b {
-          all_equal = true;
-        } else {
-          return Ok(Expr::Integer(0));
-        }
-      } else {
-        has_symbolic = true;
-      }
+      continue;
+    }
+    let equal = crate::evaluator::evaluate_function_call_ast(
+      "Equal",
+      &[args[0].clone(), arg.clone()],
+    )?;
+    match &equal {
+      Expr::Identifier(t) if t == "False" => return Ok(Expr::Integer(0)),
+      Expr::Identifier(t) if t == "True" => {}
+      _ => has_symbolic = true,
     }
   }
   if has_symbolic {
     Ok(unevaluated("KroneckerDelta", args))
-  } else if all_equal {
-    Ok(Expr::Integer(1))
   } else {
-    Ok(Expr::Integer(0))
+    Ok(Expr::Integer(1))
   }
 }
 

@@ -13607,3 +13607,37 @@ mod hypergeometric2f1_at_one {
     }
   }
 }
+
+mod kronecker_delta_equal_semantics {
+  use super::*;
+
+  // Pairwise Equal decides: False gives 0, all True gives 1, anything
+  // undecided (ComplexInfinity == ComplexInfinity) stays unevaluated.
+  #[test]
+  fn infinities_and_complex_numbers() {
+    for (code, expected) in [
+      ("KroneckerDelta[ComplexInfinity, 1]", "0"),
+      ("KroneckerDelta[Infinity, 1]", "0"),
+      ("KroneckerDelta[Infinity, -Infinity]", "0"),
+      ("KroneckerDelta[I Infinity, 1]", "0"),
+      ("KroneckerDelta[1, 1, Infinity]", "0"),
+      ("KroneckerDelta[1 + I, 1 - I]", "0"),
+      ("KroneckerDelta[\"a\", \"b\"]", "0"),
+      ("KroneckerDelta[Infinity, Infinity]", "1"),
+      ("KroneckerDelta[I Infinity, I Infinity]", "1"),
+      ("KroneckerDelta[1 + I, 1 + I]", "1"),
+      (
+        "KroneckerDelta[ComplexInfinity, ComplexInfinity]",
+        "KroneckerDelta[ComplexInfinity, ComplexInfinity]",
+      ),
+      (
+        "KroneckerDelta[Infinity, ComplexInfinity]",
+        "KroneckerDelta[ComplexInfinity, Infinity]",
+      ),
+      ("KroneckerDelta[f[1], f[2]]", "KroneckerDelta[f[1], f[2]]"),
+      ("KroneckerDelta[(-5.*53)/(-13/2*0), 1]", "0"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
