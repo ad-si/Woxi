@@ -1473,6 +1473,25 @@ mod line_depth_offset {
     assert_eq!(covered, 0, "{s}");
   }
 
+  /// Regression: an outline edge shared with a face folded flat onto its
+  /// own (both in one plane) counted as an edge hidden inside a solid, so
+  /// the faces drawn after it in that plane painted over it. Wolfram's
+  /// depth offset lifts it over every face of the plane.
+  #[test]
+  fn edge_between_faces_folded_flat_stays_visible() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[Red], \
+       Polygon[{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}], \
+       EdgeForm[Black], \
+       Polygon[{{2, 0, 0}, {2, 2, 0}, {1, 2, 0}, {1, 0, 0}}], \
+       Polygon[{{3/2, -1, 0}, {3, -1, 0}, {3, 3, 0}, {3/2, 3, 0}}]}, \
+       Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, 0, "{s}");
+  }
+
   /// Regression: the offset lifted a line a little inside a translucent
   /// solid over its front faces, so it showed at full strength instead of
   /// dimmed through them. The offset only applies against opaque faces.

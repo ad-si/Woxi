@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- In `Graphics3D`, the outline edge between two faces lying in one plane
+    (a flat sheet split into faces, or faces folded flat onto each other)
+    stays visible over the other faces of that plane, as the Wolfram front
+    end's depth offset draws it. Such an edge used to count as hidden
+    inside a solid, so the faces drawn after it painted over it.
 - `ChemicalData` describes cholesterol, testosterone, norethindrone,
     strychnine, amygdalin and beta-carotene as their natural
     stereoisomers, as Wolfram does. Their `"MoleculePlot"`,
