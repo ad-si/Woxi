@@ -21256,7 +21256,9 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `PlotRange` at `ImageSize -> {290, 290}`, seen from `ViewPoint ->
   // {0, 0, 6}`, draws the 24 units about 250 px wide, as the outline fit
   // below their `PlotLabel` does (sphere framing would span 180). The
-  // layout draws such a cell again (see `outline_fitted_cell_svg`).
+  // layout draws such a cell again (see `outline_fitted_cell_svg`),
+  // unless it is a `Manipulate` frame's pinned scene seen from the default
+  // camera (see `pinned_frame_at_default_size`), which keeps its sphere.
   // An elongated box around an automatic range keeps the outline fit when
   // it is seen from an explicit but distant `ViewPoint` (see
   // `DISTANT_VIEW_POINT`), as it does under the default camera (see
@@ -24006,7 +24008,18 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // not be read as one.
   let svg = with_plot_label(svg, &args[1..], svg_width, svg_height);
   let result = crate::graphics3d_result_with_structure(svg, structure);
-  if automatic_sphere && let Expr::Graphics { svg, .. } = &result {
+  // A `Manipulate` frame's pinned scene seen from the default camera keeps
+  // its sphere framing as a cell of a layout too, so it is not offered to
+  // `outline_fitted_cell_svg`: Wolfram's snapshots of a Demonstration's
+  // `Grid` holding a boxed scene pinned to a 16 × 10 × 12 `PlotRange` at
+  // `ImageSize -> {250, 300}` next to two plots draw the box about 185 px
+  // wide, as the sphere framing does (the outline fit would draw it 242 px
+  // wide). The layout cells that keep the outline fit are aimed from an
+  // explicit `ViewPoint`.
+  if automatic_sphere
+    && !pinned_frame_at_default_size
+    && let Expr::Graphics { svg, .. } = &result
+  {
     AUTOMATIC_SPHERE_FRAMED.with_borrow_mut(|keys| {
       if keys.len() >= AUTOMATIC_SPHERE_MEMORY {
         keys.pop_front();

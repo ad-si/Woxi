@@ -93710,6 +93710,46 @@ fn pinned_3d_scene_in_a_layout_cell_fits_its_outline() {
   assert_ne!(held(""), held(", SphericalRegion -> True"));
 }
 
+/// Regression: a `Manipulate` frame's boxed scene pinned by an explicit
+/// `PlotRange` and seen from the default camera keeps its sphere framing as
+/// a cell of a layout. Wolfram's snapshots of a Demonstration's `Grid` of
+/// such a scene (a 16 × 10 × 12 range at `ImageSize -> {250, 300}`) next to
+/// two plots draw the box at the sphere-framed size; Woxi drew it by its
+/// box outline, about 1.1× as large.
+#[test]
+fn default_camera_pinned_3d_scene_in_a_manipulate_layout_cell_keeps_its_sphere()
+{
+  let scene = |extra: &str| {
+    format!(
+      "Graphics3D[{{Cuboid[{{-2, 0, -2}}, {{2, 2, 0}}]}}, \
+       PlotRange -> {{{{-8, 8}}, {{-4, 6}}, {{-4, 8}}}}, \
+       ImageSize -> {{250, 300}}, Axes -> True{extra}]"
+    )
+  };
+  for layout in ["Grid[{{#, 1}}]", "Row[{#, 1}]", "Column[{#, 1}]", "{#, 1}"] {
+    let cell = |extra: &str| {
+      woxi::with_manipulate_frame(|| {
+        export_svg(&layout.replace('#', &scene(extra)))
+      })
+    };
+    let automatic = cell("");
+    let sphere = cell(", SphericalRegion -> True");
+    let outline = cell(", SphericalRegion -> False");
+    assert_ne!(sphere, outline, "{layout}");
+    assert_eq!(automatic, sphere, "{layout}");
+  }
+  // Aimed from an explicit `ViewPoint`, the cell keeps the outline fit.
+  let aimed = |extra: &str| {
+    woxi::with_manipulate_frame(|| {
+      export_svg(&format!(
+        "Grid[{{{{{}, 1}}}}]",
+        scene(&format!(", ViewPoint -> {{1, -2, 1}}{extra}"))
+      ))
+    })
+  };
+  assert_eq!(aimed(""), aimed(", SphericalRegion -> False"));
+}
+
 /// Regression: a `Column` shown as a result of its own (the way a notebook
 /// cell or a `Manipulate` frame displays it, not through `ExportString`)
 /// draws its items beforehand, and a 3D scene of fixed size among them was
