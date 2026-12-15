@@ -39038,12 +39038,18 @@ fn plot_source_axes_crossing(
 }
 
 /// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
-/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
-/// extent and its displayed range, each as a fraction of the displayed
+/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its reported
+/// (unpadded) range and its displayed range, each as a fraction of the displayed
 /// span. `None` when the plot reports no data extent or shows less than
 /// all of it.
 fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
-  let (data_x, data_y) = plot_source_data_extent(ps)?;
+  // The padding lies around the range the plot reports (a function plot's
+  // whole domain), not around the points it sampled: a curve defined on
+  // part of the domain alone is still padded from the domain's ends.
+  let (data_x, data_y) = match ps.plot_range {
+    Some(range) => range,
+    None => plot_source_data_extent(ps)?,
+  };
   let side = |(dlo, dhi): (f64, f64), (rlo, rhi): (f64, f64)| {
     let span = rhi - rlo;
     let (below, above) = ((dlo - rlo) / span, (rhi - dhi) / span);
