@@ -8037,6 +8037,16 @@ fn tex_box_weight(expr: &Expr) -> usize {
       "Derivative" if args.len() == 2 => 1 + tex_box_weight(&args[1]),
       "Derivative" if args.len() > 2 => 2 + sum_of(&args[2..]),
       "Plus" | "Times" | "Star" | "Sqrt" | "Abs" => 1 + sum_of(args),
+      // A style wrapper adds no box structure of its own: `Style[a, Red]`
+      // weighs what `a` does, so `Style[a, Red]/2` stacks like `a/2`.
+      "Style" if !args.is_empty() => tex_box_weight(&args[0]),
+      // A `Row[{…}]` is one row of its items, like a product's.
+      "Row" if matches!(args.first(), Some(Expr::List(_))) => {
+        let Some(Expr::List(items)) = args.first() else {
+          unreachable!()
+        };
+        1 + sum_of(items)
+      }
       // An inverse function is written with a script on its name
       // (`\tan ^{-1}`), one box more than a plain call.
       "ArcSin" | "ArcCos" | "ArcTan" | "ArcCot" | "ArcSec" | "ArcCsc"
@@ -9380,13 +9390,17 @@ fn tex_function_call(name: &str, args: &[Expr]) -> String {
       // the numbers do: `x+\pi `, `1+e`; an imaginary term comes last of
       // all (`\pi +i`).
       let mut imaginary: Vec<&Expr> = Vec::new();
+      // A sum of numeric constants alone (`4 + Sqrt[3]`) has no variable
+      // term to put first, so it keeps its canonical order: `4+\sqrt{3}`.
+      let all_constant = args.iter().all(
+        crate::evaluator::dispatch::complex_and_special::tf_is_constant_term,
+      );
       for arg in args {
         if is_imaginary_term(arg) {
           imaginary.push(arg);
-        } else if matches!(
-          arg,
-          Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_)
-        ) || matches!(arg, Expr::Identifier(s) if s == "Pi" || s == "E")
+        } else if all_constant
+          || matches!(arg, Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_))
+          || matches!(arg, Expr::Identifier(s) if s == "Pi" || s == "E")
         {
           numeric.push(arg);
         } else {
@@ -11461,6 +11475,25 @@ fn graphics_box_to_input(e: &Expr) -> Option<String> {
   }
 }
 
+/// Joins the input text of a `RowBox`'s elements. Each element is a token
+/// of its own, so two that would run together into one name (`"#"` next to
+/// `SuperscriptBox[…]`, `"x"` next to `"2"`) are kept apart by a space:
+/// the juxtaposition is a product, not the slot `#Power` or the symbol `x2`.
+fn join_row_box_tokens(parts: &[String]) -> String {
+  let word_end = |c: char| c.is_alphanumeric() || matches!(c, '$' | '#' | '`');
+  let word_start = |c: char| c.is_alphanumeric() || matches!(c, '$' | '`');
+  let mut out = String::new();
+  for part in parts {
+    if out.chars().next_back().is_some_and(word_end)
+      && part.chars().next().is_some_and(word_start)
+    {
+      out.push(' ');
+    }
+    out.push_str(part);
+  }
+  out
+}
+
 pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
   // A picture typed into an input line (`x = <picture>` stores it as
   // `RowBox[{"x", "=", Graphics3DBox[…]}]`) reads as the graphics it shows.
@@ -11487,11 +11520,11 @@ pub(crate) fn boxes_to_input(e: &Expr) -> Option<String> {
       let [Expr::List(items)] = args.as_slice() else {
         return None;
       };
-      return items
+      let parts = items
         .iter()
         .map(boxes_to_input)
-        .collect::<Option<Vec<_>>>()
-        .map(|p| p.concat());
+        .collect::<Option<Vec<_>>>()?;
+      return Some(join_row_box_tokens(&parts));
     }
     // Styling inside a row (a bold word, a comment set in a plain font)
     // reads as the boxes it styles; the style options are no input.
