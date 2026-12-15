@@ -44170,6 +44170,17 @@ fn break_row_items_into_lines(
   // when an item of it is two-dimensional and as a row of text otherwise.
   let directives: Vec<Expr> =
     layers.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
+  // The innermost `FontFamily` in force sets the face the text is drawn in.
+  let serif_scale = directives
+    .iter()
+    .rev()
+    .find_map(|d| match option_kv(d) {
+      Some(("FontFamily", Expr::String(f) | Expr::Identifier(f))) => {
+        Some(proportional_family_scale(f))
+      }
+      _ => None,
+    })
+    .unwrap_or(1.0);
   let width_of = |part: &[Expr]| -> Option<f64> {
     let line = call1("Row", Expr::List(line_items(part).into()));
     let styled_line = call(
@@ -44202,7 +44213,10 @@ fn break_row_items_into_lines(
       })
       .collect();
     let svg = row_to_svg(&[Expr::List(styled.into())])?;
-    parse_svg_dimensions(&svg).map(|d| d.nat_w)
+    // The row of text is laid out in the embedded sans face's advances; a
+    // serif face (`FontFamily -> "Times"`) is drawn narrower, as the text
+    // cells of a grid measure it, or a line that fits its column breaks.
+    parse_svg_dimensions(&svg).map(|d| d.nat_w * serif_scale)
   };
   if width_of(items)? <= max_w {
     return Some(vec![call1("Row", Expr::List(line_items(items).into()))]);

@@ -12417,6 +12417,74 @@ mod synthetic_oblique_text {
   }
 }
 
+/// `baseline-shift="sub"`/`"super"` is pinned to the bundled faces' script
+/// offsets before usvg parses an SVG, so a face with a small `OS/2`
+/// subscript offset (Liberation Serif, drawn for `FontFamily -> "Times"`)
+/// still lowers its subscripts in a centrally aligned line.
+#[cfg(not(target_arch = "wasm32"))]
+mod pinned_script_shifts {
+  use resvg::usvg::fontdb::Database;
+  use std::borrow::Cow;
+  use std::sync::Arc;
+  use woxi::functions::image_ast::{
+    load_embedded_fonts, pin_script_baseline_shifts, svg_render_options,
+  };
+
+  fn script_svg(shift: &str) -> String {
+    format!(
+      "<svg width=\"80\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-family=\"sans-serif\" font-size=\"20\" dominant-baseline=\"central\">d<tspan baseline-shift=\"{shift}\" font-size=\"70%\">a</tspan></text></svg>"
+    )
+  }
+
+  /// Rasterize `svg` with resvg itself (no preprocessing), using only the
+  /// bundled fonts.
+  fn pixels(svg: &str) -> Vec<u8> {
+    let mut db = Database::new();
+    load_embedded_fonts(&mut db);
+    let opts = svg_render_options(Arc::new(db));
+    let tree = resvg::usvg::Tree::from_str(svg, &opts).unwrap();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(80, 40).unwrap();
+    resvg::render(
+      &tree,
+      resvg::tiny_skia::Transform::default(),
+      &mut pixmap.as_mut(),
+    );
+    pixmap.data().to_vec()
+  }
+
+  #[test]
+  fn keyword_shifts_become_explicit_ems() {
+    let out = pin_script_baseline_shifts(
+      "<text>x<tspan baseline-shift=\"sub\">1</tspan><tspan baseline-shift=\"super\">2</tspan></text>",
+    );
+    assert_eq!(
+      out,
+      "<text>x<tspan baseline-shift=\"-0.4em\">1</tspan><tspan baseline-shift=\"0.35em\">2</tspan></text>"
+    );
+  }
+
+  #[test]
+  fn markup_without_keyword_shifts_is_borrowed() {
+    let input = "<text>x<tspan baseline-shift=\"-0.2em\">1</tspan></text>";
+    assert!(matches!(
+      pin_script_baseline_shifts(input),
+      Cow::Borrowed(s) if s == input
+    ));
+  }
+
+  #[test]
+  fn pinned_shifts_render_like_the_bundled_faces_keywords() {
+    for shift in ["sub", "super"] {
+      let keyword = script_svg(shift);
+      assert_eq!(
+        pixels(&keyword),
+        pixels(&pin_script_baseline_shifts(&keyword)),
+        "{shift}"
+      );
+    }
+  }
+}
+
 /// On screen the Wolfram front end draws no line thinner than a device
 /// pixel, so Woxi Studio widens hairlines (0.2 pt grid lines, mesh lines)
 /// to one device pixel before rasterizing.

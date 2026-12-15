@@ -4171,3 +4171,42 @@ mod frameless_tile_button_grid {
     );
   }
 }
+
+/// A `Row` of text in a fixed-width `Grid` column set in a serif face is
+/// measured in that face's narrower advances: it stays on one line when
+/// it fits the column, and still breaks between its words when it does
+/// not.
+mod serif_rows_in_fixed_width_columns {
+  use super::*;
+
+  fn text_lines(expr: &str) -> usize {
+    clear_state();
+    let svg = interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap();
+    let body = svg.find("</defs>").map_or(svg.as_str(), |i| &svg[i..]);
+    body.matches("<text ").count()
+  }
+
+  fn grid(row: &str) -> String {
+    format!(
+      "Text@Grid[{{{{{row}}}}}, ItemSize -> {{{{8.64}}}}, Frame -> All, \
+       BaseStyle -> {{FontFamily -> \"Times\", FontSize -> 14}}]"
+    )
+  }
+
+  #[test]
+  fn fitting_row_stays_on_one_line() {
+    assert_eq!(text_lines(&grid(r#"Row[{"|AX55|", " = ", 8.51179}]"#)), 1);
+    assert_eq!(
+      text_lines(&grid(r#"Row[{Subscript["AX", "55"], " = ", 8.51179}]"#)),
+      1
+    );
+  }
+
+  #[test]
+  fn row_wider_than_the_column_still_breaks() {
+    assert!(
+      text_lines(&grid(r#"Row[{"a much longer caption", " = ", 8.51179}]"#))
+        > 1
+    );
+  }
+}
