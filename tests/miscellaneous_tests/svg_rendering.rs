@@ -6953,6 +6953,26 @@ mod grid_item_style_tests {
   }
 
   #[test]
+  fn test_inline_boxes_space_infix_plus_and_minus() {
+    // An infix plus or minus in a one-line box row is set off by spaces,
+    // like a relation, as the front end draws `a + b`; a leading (unary)
+    // minus stays tight to its operand.
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{"q: ", TraditionalForm[HoldForm[x == Subscript[n, k] + c - d]]}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains("</tspan> + "), "{svg}");
+    assert!(svg.contains(" - "), "{svg}");
+    assert!(!svg.contains("</tspan>+"), "{svg}");
+    let raw = woxi::interpret(
+      r#"ExportString[Grid[{{RawBoxes[RowBox[{"u", "+", "v"}]], RawBoxes[RowBox[{"-", "w"}]]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(raw.contains(">u + v</text>"), "{raw}");
+    assert!(raw.contains(">-w</text>"), "{raw}");
+  }
+
+  #[test]
   fn test_traditional_form_styled_label_typesets_inline_box_notation() {
     // A styled string with inline `\!\(\*SubscriptBox[…]\)` notation inside
     // `TraditionalForm` draws the subscript, not the escape source.

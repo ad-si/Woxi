@@ -95149,7 +95149,7 @@ fn frame_label_scientific_form_is_one_line() {
 /// An arithmetic frame label with lettered subscripts that TraditionalForm
 /// sets as a quotient is a stacked fraction picture, not inline
 /// `(ω-ωσ)/γσ` text; a sum of subscripted letters stays inline text with
-/// lowered, italic subscripts.
+/// lowered, italic subscripts and a spaced binary operator.
 #[test]
 fn frame_label_arithmetic_with_letter_subscripts() {
   let svg = export_svg(
