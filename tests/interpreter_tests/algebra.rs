@@ -30493,3 +30493,54 @@ mod trig_to_exp_reciprocal_hyperbolics {
     }
   }
 }
+
+mod cancel_factorwise {
+  use super::*;
+
+  // Cancel works factor by factor on products: content comes out of each
+  // sum factor, gcds split numerator and denominator factors, and factors
+  // with nothing to cancel stay as written.
+  #[test]
+  fn products_cancel_factor_by_factor() {
+    for (code, expected) in [
+      ("Cancel[(x + 1) (x^2 - 1)/(x - 1)]", "(1 + x)^2"),
+      ("Cancel[(x + 2) (x^2 - 1)/(x - 1)]", "(1 + x)*(2 + x)"),
+      (
+        "Cancel[(x^2 - 1) (y^2 - 1)/((x - 1) (y - 1))]",
+        "(1 + x)*(1 + y)",
+      ),
+      ("Cancel[2 (x^2 - 1)/(x - 1)]", "2*(1 + x)"),
+      ("Cancel[a (x^2 - 1)/(x + 2)]", "(a*(-1 + x^2))/(2 + x)"),
+      ("Cancel[(1 + a) (x^2 - 1)/(x - 1)]", "(1 + a)*(1 + x)"),
+      (
+        "Cancel[Sqrt[2 - x] (x^2 - 4)/(x - 2)]",
+        "Sqrt[2 - x]*(2 + x)",
+      ),
+      ("Cancel[(2 x + 2) y/(4 x)]", "((1 + x)*y)/(2*x)"),
+      ("Cancel[a (2 x + 2)]", "2*a*(1 + x)"),
+      ("Cancel[a (2 x + 2)/(4 x + 6)]", "(a*(1 + x))/(3 + 2*x)"),
+      (
+        "Cancel[(2 x + 2 y) (x - 1)/(x + 3)]",
+        "(2*(-1 + x)*(x + y))/(3 + x)",
+      ),
+      ("Cancel[(x^2 - 1)/((1 - x) y)]", "(-1 - x)/y"),
+      ("Cancel[(x^2 - 1)/(2 (x - 1))]", "(1 + x)/2"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A power b^k with gcd g against the denominator splits into
+  // g^k (b/g)^k.
+  #[test]
+  fn powers_split_by_the_gcd() {
+    for (code, expected) in [
+      ("Cancel[(x^2 - 1)^2/(x - 1)]", "(-1 + x)*(1 + x)^2"),
+      ("Cancel[(x^2 - 1)^3/(x - 1)^2]", "(-1 + x)*(1 + x)^3"),
+      ("Cancel[(x^2 - 1)^2/(x^2 + 2 x + 1)]", "(-1 + x)^2"),
+      ("Cancel[(2 x + 2)^2/(4 x)]", "(1 + x)^2/x"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

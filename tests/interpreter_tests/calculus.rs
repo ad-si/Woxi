@@ -34756,3 +34756,34 @@ mod integrate_power_times_log_power {
     }
   }
 }
+
+mod limit_continuous_factors {
+  use super::*;
+
+  // A factor continuous at the point with a finite nonzero value there
+  // comes out of the limit, which then resolves exactly.
+  #[test]
+  fn radical_factor_comes_out() {
+    let p = "8 - 12*Sqrt[2]*h + 45*h^2 - 99*Sqrt[2]*h^3 + (945*h^4)/2 \
+             - 1188*Sqrt[2]*h^5 + (12393*h^6)/2";
+    assert_eq!(
+      interpret(&format!(
+        "Limit[h Sqrt[{p}]/(-2 + (Sqrt[2] - h)^2), h -> 0]"
+      ))
+      .unwrap(),
+      "-1"
+    );
+    for (code, expected) in [
+      ("Limit[x Sqrt[1 + x]/Sin[x], x -> 0]", "1"),
+      ("Limit[Sqrt[a + x] Sin[x]/x, x -> 0]", "Sqrt[a]"),
+      (
+        "Limit[(3 + x)^(1/3) Sin[x]/x, x -> 0, Direction -> \"FromAbove\"]",
+        "3^(1/3)",
+      ),
+      ("Limit[(2 + x)^2 (x^2 - 1)/(x - 1), x -> 1]", "18"),
+      ("Limit[(2 + x) Floor[x], x -> 0]", "Indeterminate"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

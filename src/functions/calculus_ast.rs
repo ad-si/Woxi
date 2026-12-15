@@ -18607,6 +18607,127 @@ fn abs_deriv_to_sign(expr: &Expr) -> Expr {
   }
 }
 
+/// `Limit` of a product as the values at the point of its continuous
+/// factors with finite nonzero values there times the limit of the rest.
+/// Only factors built from arithmetic and powers qualify, and only when
+/// every fractional power in one has a positive base at the point, so the
+/// factor is continuous along the real line through it.
+fn limit_pulling_out_continuous_factors(
+  args: &[Expr],
+  var: &str,
+  point: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::polynomial_ast::contains_var;
+  let factors = crate::functions::polynomial_ast::together::flatten_times_args(
+    std::slice::from_ref(&args[0]),
+  );
+  if factors.len() < 2 {
+    return Ok(None);
+  }
+  let value_at = |e: &Expr| -> Option<Expr> {
+    let substituted = crate::syntax::substitute_variable(e, var, point);
+    let saved = crate::snapshot_warnings();
+    crate::push_quiet();
+    let value = crate::evaluator::evaluate_expr_to_expr(&substituted).ok();
+    crate::pop_quiet();
+    crate::restore_warnings(saved);
+    value
+  };
+  // Built from arithmetic, with every fractional power's base positive at
+  // the point.
+  fn continuous(
+    e: &Expr,
+    var: &str,
+    value_at: &dyn Fn(&Expr) -> Option<Expr>,
+  ) -> bool {
+    use crate::functions::polynomial_ast::contains_var;
+    if !contains_var(e, var) {
+      return true;
+    }
+    let power_parts = |e: &Expr| -> Option<(Expr, Expr)> {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          Some((args[0].clone(), args[1].clone()))
+        }
+        Expr::FunctionCall { name, args }
+          if name == "Sqrt" && args.len() == 1 =>
+        {
+          Some((args[0].clone(), make_rational(1, 2)))
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          right,
+        } => Some((*left.clone(), *right.clone())),
+        _ => None,
+      }
+    };
+    if let Some((base, exponent)) = power_parts(e) {
+      if contains_var(&exponent, var) || !continuous(&base, var, value_at) {
+        return false;
+      }
+      return match exponent {
+        Expr::Integer(_) => true,
+        Expr::FunctionCall { ref name, .. } if name == "Rational" => {
+          value_at(&base)
+            .and_then(|v| crate::functions::math_ast::try_eval_to_f64(&v))
+            .is_some_and(|v| v > 0.0)
+        }
+        _ => false,
+      };
+    }
+    match e {
+      Expr::Identifier(_) => true,
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times") =>
+      {
+        args.iter().all(|a| continuous(a, var, value_at))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+        left,
+        right,
+      } => continuous(left, var, value_at) && continuous(right, var, value_at),
+      _ => false,
+    }
+  }
+  let mut values = Vec::new();
+  let mut rest = Vec::new();
+  for factor in &factors {
+    if contains_var(factor, var)
+      && continuous(factor, var, &value_at)
+      && let Some(value) = value_at(factor)
+      && crate::functions::math_ast::try_eval_to_f64(&value)
+        .is_some_and(|v| v != 0.0 && v.is_finite())
+    {
+      values.push(value);
+    } else {
+      rest.push(factor.clone());
+    }
+  }
+  if values.is_empty() || rest.is_empty() {
+    return Ok(None);
+  }
+  let mut rest_args = args.to_vec();
+  rest_args[0] = crate::evaluator::evaluate_function_call_ast("Times", &rest)?;
+  let limit = limit_ast(&rest_args)?;
+  if matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit")
+    || (crate::functions::math_ast::numeric_utils::contains_inexact_real(
+      &limit,
+    ) && !crate::functions::math_ast::numeric_utils::contains_inexact_real(
+      &args[0],
+    ))
+  {
+    return Ok(None);
+  }
+  values.push(limit);
+  Ok(Some(crate::evaluator::evaluate_function_call_ast(
+    "Times", &values,
+  )?))
+}
+
 /// A function head that Limit may safely substitute through: a structural or
 /// arithmetic head, or any built-in function. An undefined user symbol (e.g.
 /// `f`) is not — its continuity at the limit point is unknown.
@@ -19319,6 +19440,16 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
         neg1(id_expr("Infinity"))
       });
     }
+  }
+
+  // A factor continuous at the point with a finite nonzero value there
+  // comes out of the limit: `h Sqrt[8 - 12 Sqrt[2] h + …]/(…)` is
+  // `2 Sqrt[2]` times the limit of the rest, which L'Hôpital resolves where
+  // the radical's derivative would have swamped it.
+  if let Some(result) =
+    limit_pulling_out_continuous_factors(args, &var_name, &point)?
+  {
+    return Ok(result);
   }
 
   // Try L'Hôpital's rule for 0/0 forms
