@@ -5806,6 +5806,101 @@ fn kmeans_colors(
   centers
 }
 
+/// Replace each largest part of a pure function's `body` that does not
+/// depend on the function's arguments by its value, when evaluating it once
+/// is indistinguishable from evaluating it on every call: the part holds no
+/// slot, calls only built-ins that functions.csv lists as `pure`, mentions
+/// only protected symbols (so no user value can change between calls), and
+/// its evaluation leaves the epoch alone (no message or assignment). Parts
+/// held by their parent (`If` branches) and nested functions stay as they
+/// are, so nothing is evaluated that the call would not evaluate.
+fn hoist_pixel_invariants(
+  body: &Expr,
+  eval_fn: &dyn Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  fn invariant(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+      | Expr::Image { .. } => true,
+      Expr::Identifier(s) => {
+        crate::evaluator::pattern_matching::is_symbol_protected(s)
+      }
+      Expr::List(items) => items.iter().all(invariant),
+      Expr::FunctionCall { name, args } => {
+        crate::evaluator::is_pure_builtin(name)
+          && crate::evaluator::pattern_matching::is_symbol_protected(name)
+          && !matches!(name.as_str(), "Slot" | "SlotSequence")
+          && args.iter().all(invariant)
+      }
+      Expr::BinaryOp { left, right, .. } => invariant(left) && invariant(right),
+      Expr::UnaryOp { operand, .. } => invariant(operand),
+      _ => false,
+    }
+  }
+  let hoist = |e: &Expr| hoist_pixel_invariants(e, eval_fn);
+  match body {
+    Expr::FunctionCall { .. }
+    | Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }
+      if invariant(body) =>
+    {
+      let before = crate::epoch::current_epoch();
+      let value = eval_fn(body)?;
+      Ok(if crate::epoch::current_epoch() == before {
+        value
+      } else {
+        body.clone()
+      })
+    }
+    Expr::FunctionCall { name, args } => {
+      let attrs = crate::evaluator::get_builtin_attributes(name);
+      let holds = [
+        crate::evaluator::Attributes::HoldAll,
+        crate::evaluator::Attributes::HoldAllComplete,
+        crate::evaluator::Attributes::HoldFirst,
+        crate::evaluator::Attributes::HoldRest,
+      ]
+      .into_iter()
+      .any(|a| attrs.contains(a) || crate::func_attrs_contains(name, a));
+      if holds {
+        return Ok(body.clone());
+      }
+      let args = args.iter().map(hoist).collect::<Result<Vec<_>, _>>()?;
+      Ok(Expr::FunctionCall {
+        name: name.clone(),
+        args: args.into(),
+      })
+    }
+    Expr::List(items) => Ok(Expr::List(
+      items
+        .iter()
+        .map(hoist)
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    )),
+    // `And` and `Or` stop at the first deciding operand, so the operands
+    // after it must not be evaluated in advance.
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+      ..
+    } => Ok(body.clone()),
+    Expr::BinaryOp { op, left, right } => Ok(Expr::BinaryOp {
+      op: *op,
+      left: Box::new(hoist(left)?),
+      right: Box::new(hoist(right)?),
+    }),
+    Expr::UnaryOp { op, operand } => Ok(Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(hoist(operand)?),
+    }),
+    _ => Ok(body.clone()),
+  }
+}
+
 /// ImageApply[f, img] — apply f to each pixel. Grayscale images pass
 /// the scalar pixel value as f's single argument. Multi-channel images
 /// pass the channel list (as a List) as f's single argument; if f
@@ -5824,7 +5919,16 @@ pub fn image_apply_ast(
     ));
   }
 
-  let func = &args[0];
+  // A pure function's parts that do not depend on the pixel are evaluated
+  // once, not once per pixel: `Max[ImageData[img]]` in a normalizing
+  // `#/Max[ImageData[img]] &` would otherwise rescan the image per pixel.
+  let hoisted = match &args[0] {
+    Expr::Function { body } => Some(Expr::Function {
+      body: Box::new(hoist_pixel_invariants(body, eval_fn)?),
+    }),
+    _ => None,
+  };
+  let func = hoisted.as_ref().unwrap_or(&args[0]);
   // Any function: a pure function, a symbol, an InterpolatingFunction, ….
   let apply = |arg: Expr| -> Result<Expr, InterpreterError> {
     match func {
@@ -5950,7 +6054,7 @@ pub fn image_apply_ast(
       crate::syntax::MessagePiece::Text(
         "ImageApply::bdf: Applying ".to_string(),
       ),
-      crate::syntax::MessagePiece::Expr(func),
+      crate::syntax::MessagePiece::Expr(&args[0]),
       crate::syntax::MessagePiece::Text(" to ".to_string()),
       crate::syntax::MessagePiece::Expr(input),
       crate::syntax::MessagePiece::Text(
@@ -14723,6 +14827,62 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
   fontdb.set_fantasy_family("Atkinson Hyperlegible Next");
 }
 
+/// Prepare the text of `svg` for usvg (rasterization or PDF export):
+/// pin its script shifts ([`pin_script_baseline_shifts`]) and slant
+/// italic text whose face has no italic ([`synthesize_oblique_text`]).
+/// Call this on every SVG before it is parsed with usvg.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_svg_text<'a>(
+  svg: &'a str,
+  fontdb: &resvg::usvg::fontdb::Database,
+) -> std::borrow::Cow<'a, str> {
+  use std::borrow::Cow;
+  match pin_script_baseline_shifts(svg) {
+    Cow::Borrowed(s) => synthesize_oblique_text(s, fontdb),
+    Cow::Owned(s) => {
+      Cow::Owned(synthesize_oblique_text(&s, fontdb).into_owned())
+    }
+  }
+}
+
+/// How far a subscript (`baseline-shift="sub"`) is lowered, in ems of the
+/// script itself: the `OS/2` subscript offset of the bundled Atkinson
+/// Hyperlegible faces, which the text layout assumes.
+pub const SUBSCRIPT_SHIFT_EM: f64 = 0.4;
+
+/// How far a superscript (`baseline-shift="super"`) is raised, in ems of
+/// the script itself (the bundled faces' `OS/2` superscript offset).
+pub const SUPERSCRIPT_SHIFT_EM: f64 = 0.35;
+
+/// Replace the keyword shifts `baseline-shift="sub"` and `"super"` of `svg`
+/// with the explicit shifts of the bundled faces ([`SUBSCRIPT_SHIFT_EM`],
+/// [`SUPERSCRIPT_SHIFT_EM`]).
+///
+/// usvg takes a keyword shift from the `OS/2` table of the face the span
+/// is drawn in, and in a centrally aligned line (`dominant-baseline=
+/// "central"`) also lifts a smaller span by the difference of its central
+/// baseline. Serif faces such as Liberation Serif (what `FontFamily ->
+/// "Times"` resolves to) have so small a subscript offset that the lift
+/// cancels it, and a `Subscript` in a Times `Grid` cell sat on the
+/// baseline. With explicit shifts every face places its scripts the way
+/// the layout measured them; the bundled faces render unchanged.
+pub fn pin_script_baseline_shifts(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  const SUB: &str = "baseline-shift=\"sub\"";
+  const SUPER: &str = "baseline-shift=\"super\"";
+  if !svg.contains(SUB) && !svg.contains(SUPER) {
+    return Cow::Borrowed(svg);
+  }
+  Cow::Owned(
+    svg
+      .replace(SUB, &format!("baseline-shift=\"-{SUBSCRIPT_SHIFT_EM}em\""))
+      .replace(
+        SUPER,
+        &format!("baseline-shift=\"{SUPERSCRIPT_SHIFT_EM}em\""),
+      ),
+  )
+}
+
 /// Slant of synthesized oblique text: the 14° CSS uses for
 /// `font-style: oblique` when a font family has no slanted face.
 #[cfg(not(target_arch = "wasm32"))]
@@ -15710,7 +15870,7 @@ fn rasterize_svg_with(
   fontdb.load_system_fonts();
   load_embedded_fonts(&mut fontdb);
 
-  let svg_str = &synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &prepare_svg_text(svg_str, &fontdb);
 
   // Parse SVG
   let opt = svg_render_options(StdArc::new(fontdb));
@@ -15892,7 +16052,7 @@ fn rasterize_mask_svg(
   let mut fontdb = resvg::usvg::fontdb::Database::new();
   fontdb.load_system_fonts();
   load_embedded_fonts(&mut fontdb);
-  let svg_str = &synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &prepare_svg_text(svg_str, &fontdb);
   let opt = svg_render_options(StdArc::new(fontdb));
 
   let tree = resvg::usvg::Tree::from_str(svg_str, &opt).map_err(|e| {
