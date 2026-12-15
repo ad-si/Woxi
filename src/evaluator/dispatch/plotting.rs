@@ -1615,24 +1615,26 @@ pub fn dispatch_plotting(
     }
     "ListPlot3D" if !args.is_empty() => Some(
       not_an_array(name, args, " or a list of valid arrays").map_or_else(
-        || match quiet_plot(|| crate::functions::plot3d::list_plot3d_ast(args))
-        {
-          // Data with no surface to draw (`{}`, `{{}}`) is no array either.
-          Err(InterpreterError::EvaluationError(_)) => {
-            let shown = crate::evaluator::evaluate_function_call_ast(
-              "N",
-              std::slice::from_ref(&args[0]),
-            )
-            .unwrap_or_else(|_| args[0].clone());
-            crate::emit_message(&crate::syntax::format_message_with_expr(
-              "ListPlot3D::arrayerr: ",
-              &shown,
-              " must be a valid array or a list of \
+        || {
+          crate::functions::plot3d::list_plot3d_report_invalid_data_range(args);
+          match quiet_plot(|| crate::functions::plot3d::list_plot3d_ast(args)) {
+            // Data with no surface to draw (`{}`, `{{}}`) is no array either.
+            Err(InterpreterError::EvaluationError(_)) => {
+              let shown = crate::evaluator::evaluate_function_call_ast(
+                "N",
+                std::slice::from_ref(&args[0]),
+              )
+              .unwrap_or_else(|_| args[0].clone());
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                "ListPlot3D::arrayerr: ",
+                &shown,
+                " must be a valid array or a list of \
                valid arrays.",
-            ));
-            Ok(unevaluated(name, args))
+              ));
+              Ok(unevaluated(name, args))
+            }
+            other => other,
           }
-          other => other,
         },
         Ok,
       ),

@@ -2,6 +2,73 @@
 
 # Unreleased
 
+- In `Graphics3D`, the outline edge between two faces lying in one plane
+    (a flat sheet split into faces, or faces folded flat onto each other)
+    stays visible over the other faces of that plane, as the Wolfram front
+    end's depth offset draws it. Such an edge used to count as hidden
+    inside a solid, so the faces drawn after it painted over it.
+- `ChemicalData` describes cholesterol, testosterone, norethindrone,
+    strychnine, amygdalin and beta-carotene as their natural
+    stereoisomers, as Wolfram does. Their `"MoleculePlot"`,
+    `"SpaceFillingMoleculePlot"` and `"AtomPositions"` used to be
+    `Missing["NotAvailable"]`, because PubChem has no 3-D conformer for the
+    stereo-less records the table pointed at.
+- A `Graphics3D` seen through a `ViewVector` camera keeps its axes: each
+    axis is drawn in perspective through `AxesOrigin` (or along its box
+    edge) with its tick labels, as in the Wolfram front end. They used to
+    be left out of every `ViewVector` view.
+- `Text` in `Graphics3D` is no longer dropped when its anchor lies outside
+    an explicit `PlotRange`, so axis names placed just past the ends of
+    the range show beside the picture as in Wolfram.
+- `TicksStyle -> 0` in 3D graphics keeps the tick labels at their usual
+    size instead of shrinking them to nothing.
+
+- A `PlotRange` given to `Show` around a `Plot` pads the plot's range by
+    the same `Scaled[0.02]` margins as Wolfram when the curve is real on
+    part of its domain alone (`Sqrt[1 - x^2]` over `{x, -2, 2}`). Such a
+    curve used to be drawn much too small, because the margins were
+    measured from the sampled points instead of the domain.
+- In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn with
+    the same depth offset toward the viewer as a `Line`, as in the Wolfram
+    front end, so the edge of a panel sunk a little into a thin rod laid
+    along it shows over the rod. The creases between the polygons of an
+    open surface seen from its hollow side (an umbrella seen from below)
+    are no longer taken for hidden edges on the far side of a solid.
+- `Show[image, Graphics[…], PlotRange -> All]` shows the whole image, as
+    Wolfram does, with the range covering both the image and the overlay.
+    The image used to be cropped to the extent of the overlaid lines and
+    points, so a route drawn over a map showed only the stretch of map
+    under it.
+- A flat pair `Frame -> {x, y}` sets the horizontal edges (bottom and top)
+    from `x` and the vertical edges (left and right) from `y`, as Wolfram
+    draws it. `Frame -> {True, False}` on a color-bar legend now puts the
+    tick labels under the bar instead of stacking them on its left side.
+- A translucent 3D surface is painted as one smooth sheet even when lines
+    are drawn over it, such as the boundary of a `RegionFunction` cut or a
+    `Line` combined with it by `Show`. Each line used to close the surface's
+    translucent layer, splitting it into hundreds of pieces with light
+    seams tracing the tessellation between them. A `Plot3D` surface also
+    no longer shows seams between its own translucent facets.
+- `TransitiveReductionGraph` drops self-loops, so a reflexive order
+    relation (such as `SubsetQ` over all pairs) reduces to its Hasse
+    diagram. It keeps the input graph's options (`VertexLabels`,
+    `ImageSize`, …) and accepts trailing options like `PlotLabel`, which
+    it merges in as `Graph[g, opts]` does. Both cases used to stay
+    unevaluated.
+- A compiled function read back from its source form
+    (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
+    `Manipulate` variable holding one) stays the same callable value
+    instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` custom control whose builder draws a choice
+    widget bound to its variable (`{{k, 1, "pick"}, choices,
+    PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
+    level or as a `Control[…]` in a `Grid` layout, is drawn as that menu and
+    runs the builder's setter when a choice is picked. It used to be
+    dropped, leaving no way to change the variable.
+- `RegionPlot3D` draws regions combined with `Nand`, `Nor`, `Implies`,
+    `Xor` or `Equivalent` as smooth surfaces, like `And`, `Or` and `Not`.
+    They used to fall back to a staircase of voxel faces, so a
+    cylindrical hole cut with `Nand` came out as stacked cubes.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a

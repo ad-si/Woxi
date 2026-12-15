@@ -1089,10 +1089,14 @@ fn render_item(
         render_circle_like(name == "Disk", args, style, area, out);
       }
       "Point" if !args.is_empty() => {
-        let points: Vec<(f64, f64)> = match point2(&args[0]) {
+        // Each position may be `{x, y}` or a `Scaled`/`Offset`/
+        // `ImageScaled` one, as in `Point[Scaled[{0.8, 0.9}]]`.
+        let points: Vec<(f64, f64)> = match vertex2(&args[0], area) {
           Some(p) => vec![p],
           None => match &args[0] {
-            Expr::List(items) => items.iter().filter_map(point2).collect(),
+            Expr::List(items) => {
+              items.iter().filter_map(|p| vertex2(p, area)).collect()
+            }
             _ => Vec::new(),
           },
         };
