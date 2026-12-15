@@ -98149,6 +98149,29 @@ mod contours_automatic_with_maximum {
     assert_ne!(plot("{Automatic, 3}"), plot("{3}"));
     assert_eq!(plot("{Automatic, 3}"), plot("{2, 4, 6}"));
   }
+
+  /// Automatic levels step by 2.5 times a power of ten when that is the
+  /// round step nearest the range over eleven: values from 0 to 25 get
+  /// the levels 2.5, 5, …, 22.5 (Wolfram labels such a legend 17.5, 20,
+  /// 22.5, …). They used to jump to a step of 5.
+  #[test]
+  fn automatic_levels_can_step_by_two_and_a_half() {
+    let plot = |contours: &str| {
+      export_svg(&format!(
+        "ContourPlot[x + y, {{x, 0, 12.5}}, {{y, 0, 12.5}}, \
+         Contours -> {contours}]"
+      ))
+    };
+    assert_eq!(plot("Automatic"), plot("Table[2.5 k, {k, 9}]"));
+    assert_ne!(plot("Automatic"), plot("{5., 10., 15., 20.}"));
+    let list_plot = |contours: &str| {
+      export_svg(&format!(
+        "ListContourPlot[Table[i + j, {{i, 0, 25, 1/2}}, {{j, 0, 25, 1/2}}] \
+         / 2, Contours -> {contours}]"
+      ))
+    };
+    assert_eq!(list_plot("Automatic"), list_plot("Table[2.5 k, {k, 9}]"));
+  }
 }
 
 mod rotate_label {
