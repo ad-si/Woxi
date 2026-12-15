@@ -1299,6 +1299,32 @@ mod elliptic_exp {
   }
 }
 
+mod elliptic_e_complete_near_one {
+  use super::*;
+
+  fn value(code: &str) -> f64 {
+    interpret(code).unwrap().parse().unwrap()
+  }
+
+  // The power series in m converges far too slowly near m = 1; these
+  // values once came out as 1.0005… instead of approaching 1.
+  #[test]
+  fn parameter_close_to_one() {
+    assert!((value("EllipticE[0.999]") - 1.0021707908344446).abs() < 1e-13);
+    assert!((value("EllipticE[0.9999999]") - 1.0000004472671264).abs() < 1e-13);
+    assert!((value("EllipticE[1. - 1.*^-14]") - 1.0).abs() < 1e-12);
+  }
+
+  #[test]
+  fn matches_incomplete_integral_at_right_angle() {
+    for m in ["0.6", "0.9", "0.99", "0.99999"] {
+      let complete = value(&format!("EllipticE[{m}]"));
+      let incomplete = value(&format!("EllipticE[Pi/2, {m}]"));
+      assert!((complete - incomplete).abs() < 1e-12, "m = {m}");
+    }
+  }
+}
+
 mod elliptic_e_incomplete {
   use super::*;
 
