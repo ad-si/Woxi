@@ -7658,8 +7658,8 @@ expression: "export_svg(\"Plot3D[{Sin[x y], Cos[x y]}, {x, -3, 3}, {y, -3, 3}]\"
 <line x1="114.4" y1="58.1" x2="118.1" y2="58.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s060594d9b2" gradientUnits="userSpaceOnUse" x1="315.2" y1="60.3" x2="320.5" y2="56.2"><stop stop-color="#1a2e56"/><stop offset="1" stop-color="#253f71"/></linearGradient>
 <polygon points="319.6,55.0 314.8,59.7 317.4,61.4" fill="url(#s060594d9b2)" stroke="url(#s060594d9b2)" stroke-width="0.5"/>
-<line x1="94.1" y1="93.0" x2="95.5" y2="78.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="94.1" y1="93.0" x2="95.5" y2="78.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
+<line x1="94.1" y1="93.0" x2="95.5" y2="78.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s791a7c9c27" gradientUnits="userSpaceOnUse" x1="96.7" y1="87.9" x2="103.7" y2="78.6"><stop stop-color="#294477"/><stop offset="1" stop-color="#34548f"/></linearGradient>
 <polygon points="102.6,77.8 99.0,78.0 101.1,91.2" fill="url(#s791a7c9c27)" stroke="url(#s791a7c9c27)" stroke-width="0.5"/>
 <linearGradient id="sf21984a40e" gradientUnits="userSpaceOnUse" x1="160.9" y1="67.2" x2="161.3" y2="70.4"><stop stop-color="#142240"/><stop offset="1" stop-color="#162748"/></linearGradient>
