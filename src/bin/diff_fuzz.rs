@@ -1703,8 +1703,44 @@ fn mask_module_numbers(s: &str) -> String {
   LOCAL.replace_all(s, "${1}$$N").into_owned()
 }
 
+/// Cuts an arbitrary-precision number's mantissa to the digits its
+/// precision vouches for, less one (`2.718281828459045235360287471`21.` →
+/// `2.7182818284590452353`21.`). The guard digits past them are noise
+/// that depends on Wolfram's internal working precision, and even on the
+/// route a number took (see conformance_gaps.md).
+fn mask_guard_digits(s: &str) -> String {
+  static BIGFLOAT: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+      regex::Regex::new(r"([0-9]*\.[0-9]*)`([0-9]+(?:\.[0-9]*)?)").unwrap()
+    });
+  BIGFLOAT
+    .replace_all(s, |caps: &regex::Captures| {
+      let mantissa = &caps[1];
+      let precision = &caps[2];
+      let Ok(p) = precision.parse::<f64>() else {
+        return caps[0].to_string();
+      };
+      let keep = (p.floor() as usize).saturating_sub(1).max(1);
+      let mut out = String::new();
+      let mut significant = 0;
+      for c in mantissa.chars() {
+        if c.is_ascii_digit() {
+          if significant >= keep {
+            continue;
+          }
+          if c != '0' || significant > 0 {
+            significant += 1;
+          }
+        }
+        out.push(c);
+      }
+      format!("{out}`{precision}")
+    })
+    .into_owned()
+}
+
 fn canonicalize(out: &RunOutput, mode: CompareMode) -> String {
-  mask_module_numbers(&canonicalize_streams(out, mode))
+  mask_guard_digits(&mask_module_numbers(&canonicalize_streams(out, mode)))
 }
 
 fn canonicalize_streams(out: &RunOutput, mode: CompareMode) -> String {
@@ -2283,6 +2319,15 @@ mod tests {
       mask_module_numbers("If[{-2, 0} == -1, b$17270, x$1 + $Line + a$b]"),
       "If[{-2, 0} == -1, b$N, x$N + $Line + a$b]"
     );
+  }
+
+  #[test]
+  fn guard_digits_are_masked() {
+    assert_eq!(
+      mask_guard_digits("{2.71828182845904523536028747135`21., 0.0012345`5.5}"),
+      "{2.7182818284590452353`21., 0.001234`5.5}"
+    );
+    assert_eq!(mask_guard_digits("x`2 + 3.``30"), "x`2 + 3.``30");
   }
 
   /// Every curated function must be marked implemented in functions.csv —
