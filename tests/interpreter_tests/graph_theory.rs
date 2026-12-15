@@ -2715,6 +2715,56 @@ mod graph_rendering {
     assert!(result.starts_with("<svg"));
   }
 
+  /// `GraphStyle -> "SmallNetwork"` draws every vertex as a gold rounded
+  /// square of one size in points with its name in the middle, joined by
+  /// opaque slate-blue edges.
+  #[test]
+  fn graph_style_small_network() {
+    let svg_of = |size: &str| {
+      interpret(&format!(
+        "ExportString[Graph[{{1 <-> 3, 2 <-> 3, 3 <-> 4}}, \
+         GraphStyle -> \"SmallNetwork\", ImageSize -> {size}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for size in ["200", "{500, 400}"] {
+      let svg = svg_of(size);
+      let boxes: Vec<&str> = svg
+        .split("<rect ")
+        .skip(1)
+        .filter(|t| t.contains("fill=\"rgb(230,189,69)\""))
+        .collect();
+      assert_eq!(boxes.len(), 4, "{svg}");
+      for b in &boxes {
+        assert!(
+          b.contains(r#"width="22.00" height="22.00""#)
+            && b.contains(r#"rx="4.40""#),
+          "{b}"
+        );
+      }
+      // The names are centered on their vertices.
+      for name in ["1", "2", "3", "4"] {
+        assert!(svg.contains(&format!(">{name}</text>")), "{svg}");
+      }
+      assert!(svg.contains("stroke=\"rgb(89,112,179)\""), "{svg}");
+      assert!(!svg.contains("opacity=\"0.7\""), "{svg}");
+    }
+  }
+
+  /// Options given directly override a `GraphStyle`'s base settings.
+  #[test]
+  fn graph_style_yields_to_explicit_options() {
+    let svg = interpret(
+      "ExportString[Graph[{1 <-> 2}, GraphStyle -> \"SmallNetwork\", \
+       VertexStyle -> Red, VertexLabels -> None, EdgeStyle -> Green], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+    assert!(!svg.contains("fill=\"rgb(230,189,69)\""), "{svg}");
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains("stroke=\"rgb(0,255,0)\""), "{svg}");
+  }
+
   #[test]
   fn directed_self_loop() {
     let result = interpret(

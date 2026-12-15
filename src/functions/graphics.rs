@@ -1825,8 +1825,14 @@ fn expr_to_radii(expr: &Expr) -> Option<(f64, f64)> {
     && args.len() == 1
   {
     let (a, b) = pair(&args[0])?;
-    let CoordMode::Known(f) = COORD_MODE.with(std::cell::Cell::get) else {
-      return None;
+    let f = match COORD_MODE.with(std::cell::Cell::get) {
+      CoordMode::Known(f) => f,
+      // Sized once the frame is known, in the second pass.
+      CoordMode::Pending => {
+        DEFERRED_COORDS.with(|c| c.set(true));
+        return None;
+      }
+      CoordMode::Unsupported => return None,
     };
     let (bw, bh) = (f.bb.width(), f.bb.height());
     return Some(if name == "Scaled" {
@@ -6012,7 +6018,9 @@ fn parse_rectangle(
     (x_min + 1.0, y_min + 1.0)
   };
   // `RoundingRadius -> r` rounds every corner with radius `r`;
-  // `RoundingRadius -> {rx, ry}` uses elliptical corners.
+  // `RoundingRadius -> {rx, ry}` uses elliptical corners. Either can be
+  // `Scaled[…]` (fractions of the plot range) or `Offset[…]` (printer's
+  // points), as a disk radius can.
   let rounding = args
     .iter()
     .find_map(|a| match a {
@@ -6025,7 +6033,9 @@ fn parse_rectangle(
             try_eval_to_f64(&items[0])?,
             try_eval_to_f64(&items[1])?,
           )),
-          r => try_eval_to_f64(r).map(|v| (v, v)),
+          r => try_eval_to_f64(r)
+            .map(|v| (v, v))
+            .or_else(|| expr_to_radii(r)),
         }
       }
       _ => None,

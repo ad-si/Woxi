@@ -1034,7 +1034,7 @@ LocatorPane,"Draggable locator over a graphic; renders as an interactive 2D pane
 DirectedEdges,"Option saying whether graph edges are drawn as arrows",✅,none,6.0,986
 ViewVertical,"Option for 3D up direction on screen",✅,pure,2.0,986
 StyleDefinitions,"",🚫,,3.0,987
-RoundingRadius,"",🚫,,7.0,988
+RoundingRadius,"Option giving the corner radius of a Rectangle or frame, also in printer's points as Offset[r]",✅,none,7.0,988
 Ball,"Geometric primitive representing a ball (filled sphere); drawn in Graphics and Graphics3D; a list of centers draws one ball per center",✅,none,10.0,989
 FormBox,"Low-level box tagging content with a form such as TraditionalForm (stays symbolic)",✅,unevaluated,3.0,991
 RegionDifference,"Region left after removing one region from another",✅,pure,10.0,991
@@ -6485,3 +6485,4 @@ NDSolve`StateData,"Represents the state of a step-wise NDSolve problem set up by
 ChartElementData,"Lists the built-in ChartElementFunction names of a chart function",✅,pure,7.0,
 PolynomialForm,"Typesets a polynomial with its terms in standard (ascending) order, or in traditional (descending) order with TraditionalOrder -> True",🚧,pure,2.0,
 StrokeForm,"Specifies stroke styling (color and opacity) for curve graphics primitives",✅,pure,6.0,
+GraphStyle,"Option giving a graph the base vertex and edge styling of a named style (SmallNetwork); options given directly override it",🚧,none,8.0,
