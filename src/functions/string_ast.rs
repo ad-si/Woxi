@@ -9390,13 +9390,17 @@ fn tex_function_call(name: &str, args: &[Expr]) -> String {
       // the numbers do: `x+\pi `, `1+e`; an imaginary term comes last of
       // all (`\pi +i`).
       let mut imaginary: Vec<&Expr> = Vec::new();
+      // A sum of numeric constants alone (`4 + Sqrt[3]`) has no variable
+      // term to put first, so it keeps its canonical order: `4+\sqrt{3}`.
+      let all_constant = args.iter().all(
+        crate::evaluator::dispatch::complex_and_special::tf_is_constant_term,
+      );
       for arg in args {
         if is_imaginary_term(arg) {
           imaginary.push(arg);
-        } else if matches!(
-          arg,
-          Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_)
-        ) || matches!(arg, Expr::Identifier(s) if s == "Pi" || s == "E")
+        } else if all_constant
+          || matches!(arg, Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_))
+          || matches!(arg, Expr::Identifier(s) if s == "Pi" || s == "E")
         {
           numeric.push(arg);
         } else {

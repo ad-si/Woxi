@@ -100979,6 +100979,30 @@ fn spherical_region_ignores_explicit_padding_of_an_automatic_range() {
   assert!(narrow.0 < wide.0 - 20.0, "{narrow:?} vs {wide:?}");
 }
 
+/// The vinculum of a radical in a parenthesized power base does not lift
+/// the exponent above it: `(4 + √3)²` keeps the height and baseline of
+/// `4 + √3`, its exponent level with the parentheses under the bar.
+#[test]
+fn radical_vinculum_does_not_lift_superscript() {
+  let open_tag = |f: &str| {
+    let svg = export_svg(&format!("Text[Style[TraditionalForm[{f}], 16]]"));
+    let tag = svg[..svg.find('>').unwrap()].to_string();
+    let attr = |name: &str| {
+      let at = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[at..at + tag[at..].find('"').unwrap()].to_string()
+    };
+    (attr("height"), attr("data-baseline"))
+  };
+  assert_eq!(open_tag("(4 + Sqrt[3])^2"), open_tag("4 + Sqrt[3]"));
+  // A fraction in the base still lifts the exponent.
+  let (frac_h, _) = open_tag("(Sqrt[3]/b + 1)^2");
+  let (bare_h, _) = open_tag("Sqrt[3]/b + 1");
+  assert!(
+    frac_h.parse::<f64>().unwrap() > bare_h.parse::<f64>().unwrap(),
+    "{frac_h} vs {bare_h}"
+  );
+}
+
 mod tables_inside_brackets_and_stirling_numbers {
   use super::*;
 
