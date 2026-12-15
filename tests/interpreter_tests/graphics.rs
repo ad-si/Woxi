@@ -45371,6 +45371,58 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// The mesh lines of a density or contour plot carry the plot's mesh
+    /// style in its symbolic form, so `Show` draws them as the standalone
+    /// plot does: Wolfram's translucent black by default, the
+    /// `MeshStyle` when one is given, and none for `MeshStyle -> None`.
+    #[test]
+    fn mesh_lines_keep_mesh_style_in_symbolic_form() {
+      for plot in ["DensityPlot", "ContourPlot"] {
+        let style = |opts: &str| {
+          interpret(&format!(
+            "g = {plot}[x y, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> 2{opts}]; \
+             Union[Cases[g, {{s_, __Line}} :> s, Infinity]]"
+          ))
+          .unwrap()
+        };
+        assert_eq!(
+          style(""),
+          "{Directive[Opacity[0.3], GrayLevel[0]]}",
+          "{plot}"
+        );
+        assert_eq!(
+          style(", MeshStyle -> Red"),
+          "{RGBColor[1, 0, 0]}",
+          "{plot}"
+        );
+        assert_eq!(
+          style(", MeshStyle -> {Blue, Dashed}"),
+          "{Directive[RGBColor[0, 0, 1], Dashing[{Small, Small}]]}",
+          "{plot}"
+        );
+        assert_eq!(style(", MeshStyle -> None"), "{}", "{plot}");
+      }
+    }
+
+    /// `Show` over a meshed DensityPlot draws its mesh lines in the
+    /// default translucent black, not a light gray.
+    #[test]
+    fn show_keeps_density_plot_mesh_color() {
+      let svg = export_svg(
+        "Show[Plot[0, {t, 0, 1}, PlotRange -> {{0, 1}, {0, 1}}], \
+         DensityPlot[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> 3]]",
+      );
+      assert!(
+        !svg.contains("rgb(176,176,176)"),
+        "mesh lines must not be light gray: {svg}"
+      );
+      assert!(
+        svg.contains("stroke=\"rgb(0,0,0)\"")
+          && svg.contains("opacity=\"0.3\""),
+        "mesh lines must be translucent: {svg}"
+      );
+    }
+
     /// A rendering that kept its symbolic form merges into a `Show` as
     /// those primitives, instead of being dropped for not being a plot.
     #[test]

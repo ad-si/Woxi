@@ -4156,21 +4156,56 @@ fn push_mesh_grids(
   }
 }
 
-/// The mesh lines as data-space `Line` primitives under a light gray
-/// thin-line style, in their own list so the gray does not leak onto
-/// whatever is drawn after them. Empty when there are no mesh lines.
+/// The style of the mesh lines of a density or contour plot: the
+/// `MeshStyle -> …` option of the call (a directive list becomes one
+/// `Directive[…]`), or Wolfram's default translucent black,
+/// `Directive[Opacity[0.3], GrayLevel[0]]`, which is also what the
+/// standalone SVG draws. `None` for `MeshStyle -> None`.
+fn mesh_style_directive(args: &[Expr]) -> Option<Expr> {
+  let given = args.iter().find_map(|arg| match arg {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "MeshStyle") => {
+      Some(replacement.as_ref().clone())
+    }
+    _ => None,
+  });
+  match &given {
+    Some(Expr::Identifier(s)) if s == "None" => None,
+    Some(Expr::List(items)) => Some(call("Directive", items.to_vec())),
+    Some(style) if !matches!(style, Expr::Identifier(s) if s == "Automatic") => {
+      Some(style.clone())
+    }
+    _ => Some(call(
+      "Directive",
+      vec![
+        call1("Opacity", Expr::Real(0.3)),
+        call1("GrayLevel", Expr::Integer(0)),
+      ],
+    )),
+  }
+}
+
+/// The mesh lines as data-space `Line` primitives under the plot's mesh
+/// style (see [`mesh_style_directive`]), in their own list so the style
+/// does not leak onto whatever is drawn after them. Empty when there are
+/// no mesh lines or the style is `None`.
 fn mesh_structure_items(
   mesh_grids: &[MeshGrid],
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
+  args: &[Expr],
 ) -> Option<Expr> {
+  let style = mesh_style_directive(args)?;
   let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
   let step_x = (x_max - x_min) / FIELD_GRID as f64;
   let step_y = (y_max - y_min) / FIELD_GRID as f64;
-  let mut mesh_items: Vec<Expr> = vec![
-    call1("GrayLevel", Expr::Real(0.69)),
-    call1("AbsoluteThickness", Expr::Real(0.4)),
-  ];
+  let mut mesh_items: Vec<Expr> = vec![style];
   for mesh_grid in mesh_grids {
     for &level in &mesh_grid.levels {
       let segments = marching_squares_segments(
@@ -4190,7 +4225,7 @@ fn mesh_structure_items(
       }
     }
   }
-  (mesh_items.len() > 2).then(|| Expr::List(mesh_items.into()))
+  (mesh_items.len() > 1).then(|| Expr::List(mesh_items.into()))
 }
 
 /// Evaluate a mesh function at one grid point, whether it is written as a
@@ -4929,6 +4964,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &mesh_grids,
     (x_min, x_max),
     (y_min, y_max),
+    args,
   ));
   let structure = field_plot_structure(
     structure_items,
@@ -5538,7 +5574,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
 
   let mesh_items =
-    mesh_structure_items(&mesh_grids, (x_min, x_max), (y_min, y_max));
+    mesh_structure_items(&mesh_grids, (x_min, x_max), (y_min, y_max), args);
   // The symbolic primitives cover the region proper only: they carry no
   // clipping outline for the points sampled just past its edge.
   let inside_grid: Vec<Vec<f64>> = grid
