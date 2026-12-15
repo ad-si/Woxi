@@ -7677,6 +7677,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z: (v0.z + v1.z + v2.z) / 3.0,
         };
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -7894,6 +7895,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z: (v0.z + v1.z + v2.z) / 3.0,
         };
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -8707,6 +8709,7 @@ fn build_cylindrical_sector(
         z: (v0.z + v1.z + v2.z) / 3.0,
       };
       all.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8752,6 +8755,7 @@ fn build_cylindrical_sector(
         z: (v0.z + v1.z + v2.z) / 3.0,
       };
       all.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8877,6 +8881,7 @@ fn build_torus_sector(
         z: (v0.z + v1.z + v2.z) / 3.0,
       };
       all.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,

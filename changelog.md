@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn with
+    the same depth offset toward the viewer as a `Line`, as in the Wolfram
+    front end, so the edge of a panel sunk a little into a thin rod laid
+    along it shows over the rod. The creases between the polygons of an
+    open surface seen from its hollow side (an umbrella seen from below)
+    are no longer taken for hidden edges on the far side of a solid.
 - `Show[image, Graphics[…], PlotRange -> All]` shows the whole image, as
     Wolfram does, with the range covering both the image and the overlay.
     The image used to be cropped to the extent of the overlaid lines and
