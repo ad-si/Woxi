@@ -22723,6 +22723,48 @@ mod plot3d {
       }
     }
 
+    /// An `ImagePadding` of `Graphics` that leaves some sides `Automatic`
+    /// fixes the sides it gives and keeps the automatic room (for the tick
+    /// labels and the `PlotLabel`) on the others. Such a padding used to be
+    /// dropped as a whole, so the y tick labels ran off the left edge.
+    #[test]
+    fn graphics_partly_automatic_image_padding_keeps_automatic_sides() {
+      let svg_for = |padding: &str| {
+        export_svg(&format!(
+          "Graphics[{{Point[{{{{1, 1}}, {{10, 5}}}}]}}, Axes -> True, \
+           ImageSize -> 300, AspectRatio -> 1/GoldenRatio, \
+           PlotLabel -> \"t\"{padding}]"
+        ))
+      };
+      let automatic = svg_for("");
+      assert!(
+        automatic.contains("<g transform=\"translate(3.23,13.91)\">"),
+        "{automatic}"
+      );
+      // The left side takes the given 40 pt; the top keeps the automatic
+      // title band and the bottom the room of the x tick labels: a
+      // 258 pt wide drawing at 1/GoldenRatio (160) plus 14 above and 10
+      // below.
+      let partly =
+        svg_for(", ImagePadding -> {{40, Automatic}, {Automatic, Automatic}}");
+      assert!(
+        partly.starts_with("<svg width=\"300\" height=\"184\""),
+        "{}",
+        &partly[..80]
+      );
+      assert!(
+        partly.contains("<g transform=\"translate(40.00,13.91)\">"),
+        "{partly}"
+      );
+      // A bottom given as 0 takes the tick labels' room away again.
+      let no_bottom = svg_for(", ImagePadding -> {{40, Automatic}, {0, All}}");
+      assert!(
+        no_bottom.starts_with("<svg width=\"300\" height=\"174\""),
+        "{}",
+        &no_bottom[..80]
+      );
+    }
+
     /// With an explicit `ImagePadding` and only an image width, a
     /// `PlotLabel` sits above the padding and the image grows by its band:
     /// the plotting area keeps the full `AspectRatio` height of the width
