@@ -55077,7 +55077,8 @@ mod graphics_grid {
   /// larger items' shared canvas — the same fractional positioning `Column`
   /// uses, but on both axes at once since items overlap rather than stack.
   /// A Demonstrations Project notebook commonly spells `Center` as the
-  /// fraction pair `{0.5, 0.5}` rather than the symbol.
+  /// fraction pair `{0.5, 0.5}` rather than the symbol. The default
+  /// `{Automatic, Automatic}` pins the items' top-left corners together.
   #[test]
   fn overlay_alignment_positions_the_smaller_item() {
     let xy_of = |code: &str| -> Vec<(f64, f64)> {
@@ -55095,8 +55096,25 @@ mod graphics_grid {
                  Graphics[{Rectangle[]}, ImageSize -> {40, 40}]}";
     assert_eq!(
       xy_of(&format!("Overlay[{items}]")),
+      vec![(0.0, 0.0), (0.0, 0.0)],
+      "default alignment pins the smaller item to the top-left corner"
+    );
+    assert_eq!(
+      xy_of(&format!("Overlay[{items}, Alignment -> Automatic]")),
+      vec![(0.0, 0.0), (0.0, 0.0)],
+      "Automatic is the top-left default"
+    );
+    assert_eq!(
+      xy_of(&format!(
+        "Overlay[{items}, Alignment -> {{Center, Automatic}}]"
+      )),
+      vec![(0.0, 0.0), (80.0, 0.0)],
+      "an Automatic vertical axis keeps a centered item at the top"
+    );
+    assert_eq!(
+      xy_of(&format!("Overlay[{items}, Alignment -> Center]")),
       vec![(0.0, 0.0), (80.0, 80.0)],
-      "default alignment centers the smaller item on both axes"
+      "Center centers the smaller item on both axes"
     );
     assert_eq!(
       xy_of(&format!("Overlay[{items}, Alignment -> {{0.5, 0.5}}]")),
@@ -99284,6 +99302,29 @@ mod legend_label_style {
     assert_eq!(font_size_of(&plain, "aa"), 140.0);
     assert_eq!(font_size_of(&small, "aa"), 100.0);
     assert_eq!(font_size_of(&small, "bb"), 100.0);
+  }
+
+  /// Legend labels written as `Style[text, FontSize -> n]` are measured at
+  /// their own size when deciding whether the entries share a row below
+  /// the plot (they were measured at the default size, so two labels that
+  /// fit side by side were stacked).
+  #[test]
+  fn styled_small_labels_share_a_legend_row() {
+    let svg = export_svg(
+      "Plot[{x, 1 - x}, {x, 0, 1}, ImageSize -> {300, 350}, \
+         PlotLegends -> Placed[{Style[\"Return if Team A Wins\", FontSize -> 10], \
+         Style[\"Return if Team B Wins\", FontSize -> 10]}, Below]]",
+    );
+    let text_y = |label: &str| -> String {
+      let end = svg.find(&format!("{label}</tspan>")).expect("the label");
+      let start = svg[..end].rfind("<text").unwrap();
+      let rest = svg[start..end].split_once(" y=\"").unwrap().1;
+      rest.split_once('"').unwrap().0.to_string()
+    };
+    assert_eq!(
+      text_y("Return if Team A Wins"),
+      text_y("Return if Team B Wins")
+    );
   }
 }
 
