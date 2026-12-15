@@ -8805,11 +8805,17 @@ fn squares_r(k: u64, n: i128) -> Result<num_bigint::BigInt, InterpreterError> {
   if n == 0 {
     return Ok(BigInt::from(1));
   }
-  let divisors = || (1..=n).filter(move |d| n % d == 0);
+  // From the prime factorization; scan 1..=n only if that is unavailable.
+  let divisors: Vec<i128> =
+    crate::functions::math_ast::divisors_u128(n as u128).map_or_else(
+      || (1..=n).filter(|d| n % d == 0).collect(),
+      |divs| divs.into_iter().map(|d| d as i128).collect(),
+    );
   match k {
     // 4 (d1(n) - d3(n)), with di the divisors ≡ i mod 4
     2 => {
-      let s: i128 = divisors()
+      let s: i128 = divisors
+        .into_iter()
         .map(|d| match d % 4 {
           1 => 1,
           3 => -1,
@@ -8820,12 +8826,17 @@ fn squares_r(k: u64, n: i128) -> Result<num_bigint::BigInt, InterpreterError> {
     }
     // 8 Σ d over the divisors not divisible by 4
     4 => {
-      let s: BigInt = divisors().filter(|d| d % 4 != 0).map(BigInt::from).sum();
+      let s: BigInt = divisors
+        .into_iter()
+        .filter(|d| d % 4 != 0)
+        .map(BigInt::from)
+        .sum();
       return Ok(s * 8);
     }
     // 16 Σ (-1)^(n+d) d³
     8 => {
-      let s: BigInt = divisors()
+      let s: BigInt = divisors
+        .into_iter()
         .map(|d| {
           let cube = BigInt::from(d).pow(3);
           if (n + d) % 2 == 0 { cube } else { -cube }

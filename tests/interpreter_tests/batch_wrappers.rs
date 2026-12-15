@@ -8391,6 +8391,75 @@ mod batch_unevaluated_wrappers_2 {
   fn squares_r_4_5() {
     assert_eq!(interpret("SquaresR[4, 5]").unwrap(), "48");
   }
+  // The expected values follow from the prime factorization: for n = Π p^e,
+  // r_2 = 4 Π (e + 1) over p ≡ 1 mod 4 (0 if some p ≡ 3 mod 4 has an odd e),
+  // and r_4 and r_8 are products over the p^e of geometric sums in p and p^3.
+  #[test]
+  fn squares_r_large_n() {
+    // 2^12 * 5^12
+    assert_eq!(
+      interpret("SquaresR[{2, 4, 8}, 10^12]").unwrap(),
+      "{52, 7324218744, 18433179722999357768604832300696645424}"
+    );
+  }
+  #[test]
+  fn squares_r_large_prime_factors() {
+    // 5 * 13 * 17 * 29 * 37 * 41 * 53 * 61
+    assert_eq!(
+      interpret("SquaresR[{2, 4, 8}, 157163452745]").unwrap(),
+      "{1024, 1939015895040, 62655432199259074866103464551485440}"
+    );
+    // A product of two primes, past 2^53
+    assert_eq!(
+      interpret("SquaresR[{2, 4, 8}, 999999937 * 1000000009]").unwrap(),
+      "{16, 7999999583999995040, \
+       15999997408000112752000419935936067023166894909079462720}"
+    );
+  }
+  #[test]
+  fn squares_r_matches_a_scan_of_all_divisors() {
+    // The same formulas over every d in 1..=n.
+    let by_scan = |k: u32, n: i128| -> i128 {
+      if n == 0 {
+        return 1;
+      }
+      let divisors = (1..=n as u64)
+        .filter(|d| (n as u64).is_multiple_of(*d))
+        .map(i128::from);
+      match k {
+        2 => {
+          4 * divisors
+            .map(|d| match d % 4 {
+              1 => 1,
+              3 => -1,
+              _ => 0,
+            })
+            .sum::<i128>()
+        }
+        4 => 8 * divisors.filter(|d| d % 4 != 0).sum::<i128>(),
+        _ => {
+          16 * divisors
+            .map(|d| {
+              if (n + d) % 2 == 0 {
+                d.pow(3)
+              } else {
+                -d.pow(3)
+              }
+            })
+            .sum::<i128>()
+        }
+      }
+    };
+    for k in [2, 4, 8] {
+      let expected: Vec<String> =
+        (0..=10000).map(|n| by_scan(k, n).to_string()).collect();
+      assert_eq!(
+        interpret(&format!("Table[SquaresR[{k}, n], {{n, 0, 10000}}]"))
+          .unwrap(),
+        format!("{{{}}}", expected.join(", "))
+      );
+    }
+  }
 
   // SavitzkyGolayMatrix — least-squares smoothing kernels. Values carry
   // solver float noise, so they are rounded (WL and Woxi round to the same
