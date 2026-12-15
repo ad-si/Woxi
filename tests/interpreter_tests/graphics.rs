@@ -44463,6 +44463,27 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_symbolic_cells_are_dark_red_and_unscaled() {
+      // Regression: a cell that is no number at all (`Null` from a padded
+      // row, a symbol, …) was read as 0.0 and drawn white like a zero.
+      // Wolfram draws it in `RGBColor[0.5, 0, 0]`, as a non-real cell.
+      let svg = export_svg("ArrayPlot[{{Null, Null, x}, {0, 1, 0}}]");
+      assert_eq!(svg.matches("fill=\"#800000\"").count(), 3, "{svg}");
+      assert_eq!(svg.matches("fill=\"#000000\"").count(), 1, "{svg}");
+      // Left out of the value range: 2 and 4 stay the ends of the scale.
+      let svg = export_svg(
+        "ArrayPlot[{{2, a}, {4, Null}}, ColorFunction -> \"Rainbow\"]",
+      );
+      assert_eq!(svg.matches("fill=\"#800000\"").count(), 2, "{svg}");
+      assert!(svg.contains("fill=\"#781C86\""), "{svg}");
+      assert!(svg.contains("fill=\"#DB2122\""), "{svg}");
+      // A ColorRules entry for the symbol still takes precedence.
+      let svg = export_svg("ArrayPlot[{{0, a}}, ColorRules -> {a -> Blue}]");
+      assert!(svg.contains("fill=\"#0000FF\""), "{svg}");
+      assert!(!svg.contains("fill=\"#800000\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_color_rules_directive_lists() {
       // Regression: a ColorRules right-hand side mixing a color with other
       // directives (`{Hue[h], AbsoluteThickness[t]}` or `Directive[…]`)
