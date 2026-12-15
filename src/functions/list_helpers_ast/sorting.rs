@@ -769,6 +769,33 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           }
         }
       }
+      // A power with a symbolic exponent against a sum compares its base
+      // with the sum: `Sort[{1 - E^(-2 t), E^(-t)}]` puts the power first
+      // (`E` precedes `E^(-2 t)`, the sum's greatest term), while
+      // `Sort[{a + b, w^z}]` keeps the sum first.
+      {
+        let symbolic_power = |e: &Expr| {
+          power_parts(e).filter(|(base, exp)| {
+            sum_terms_list(base).is_none()
+              && crate::functions::math_ast::try_eval_to_f64(exp).is_none()
+          })
+        };
+        match (symbolic_power(a), symbolic_power(b)) {
+          (Some((base, _)), None) if sum_terms_list(b).is_some() => {
+            let ord = canonical_cmp(&base, b);
+            if ord != std::cmp::Ordering::Equal {
+              return ord;
+            }
+          }
+          (None, Some((base, _))) if sum_terms_list(a).is_some() => {
+            let ord = canonical_cmp(a, &base);
+            if ord != std::cmp::Ordering::Equal {
+              return ord;
+            }
+          }
+          _ => {}
+        }
+      }
       // A power of a sum against another sum compares its base with that
       // sum, the power last on a tie: Sort[{(1 - x)^2, -1 + x}] keeps the
       // power first, as 1 - x orders before -1 + x.
@@ -3027,16 +3054,13 @@ fn sum_lead_variable_order(
   terms: &[Expr],
   monomial: &Expr,
 ) -> Option<std::cmp::Ordering> {
+  // Only the bases matter: distinct symbols decide whatever the exponents
+  // (`Sort[{a + b, w^z}]` keeps the sum first); one symbol is left to the
+  // degree rules.
   let symbol_of = |e: &Expr| -> Option<Expr> {
     let (_, rest) = numeric_coeff_and_rest_expr(e);
     let core = rest.map_or_else(|| e.clone(), std::borrow::Cow::into_owned);
-    let base = match power_parts(&core) {
-      Some((base, exp)) => {
-        crate::functions::math_ast::try_eval_to_f64(&exp)?;
-        base
-      }
-      None => core,
-    };
+    let base = power_parts(&core).map_or(core, |(base, _)| base);
     // A named constant orders like a symbol: `Sort[{q, 1 + Pi}]` puts the
     // sum first, `Sort[{a, 1 + Pi}]` puts it last.
     matches!(base, Expr::Identifier(_) | Expr::Constant(_)).then_some(base)

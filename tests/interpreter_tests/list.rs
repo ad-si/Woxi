@@ -28190,3 +28190,32 @@ fn take_largest_by_operator_form_is_no_subject() {
   assert_eq!(r.result, "{1}");
   assert_eq!(r.warnings, Vec::<String>::new());
 }
+
+mod sort_sum_against_symbolic_power {
+  use super::*;
+
+  // A power with a symbolic exponent against a sum compares its base with
+  // the sum: distinct symbols decide whatever the exponent.
+  #[test]
+  fn base_against_sum() {
+    for (code, expected) in [
+      ("Sort[{a + b, w^z}]", "{a + b, w^z}"),
+      ("Sort[{a + b, w^(-z)}]", "{a + b, w^(-z)}"),
+      ("Sort[{1 + b, w^z}]", "{1 + b, w^z}"),
+      ("Sort[{a + b, E^-z}]", "{a + b, E^(-z)}"),
+      ("Sort[{a + f, E^z}]", "{E^z, a + f}"),
+      ("Sort[{1 - E^(-t), E^-t}]", "{E^(-t), 1 - E^(-t)}"),
+      ("Sort[{1 - E^(-2 t), E^-t}]", "{E^(-t), 1 - E^(-2*t)}"),
+      ("Sort[{1 - 2 w^t, w^t}]", "{w^t, 1 - 2*w^t}"),
+      ("Sort[{1 - w^t, w^s}]", "{w^s, 1 - w^t}"),
+      ("Sort[{1 - x, x}]", "{1 - x, x}"),
+      ("Sort[{1 - Sqrt[x], Sqrt[x]}]", "{1 - Sqrt[x], Sqrt[x]}"),
+      (
+        "Sort[{(a + b) E^z, (c + d)/E^z}]",
+        "{(c + d)/E^z, (a + b)*E^z}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
