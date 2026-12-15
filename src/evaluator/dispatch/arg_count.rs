@@ -3027,6 +3027,16 @@ pub(crate) fn check_arg_count_with_message(
     ));
     return Some(Ok(unevaluated(name, args)));
   }
+  // Woxi's own compiled functions are values with fewer parts than the
+  // eight of a Mathematica `CompiledFunction`: re-evaluating one (e.g. a
+  // compiled function stored in a variable and read back) is no wrong count.
+  if name == "CompiledFunction"
+    && crate::evaluator::function_application::is_own_compiled_function_form(
+      args,
+    )
+  {
+    return None;
+  }
   let (min, max) = get_arg_count_range(name)?;
   // A function plot takes no rule as an argument: all its trailing rules
   // are options, and `f, vars ∈ region` stands for the iterators.
@@ -4092,12 +4102,12 @@ pub fn check_argument_kind(
     // Dates come as a list or in a temporal data structure (MidDate
     // reports a fraction outside [0, 1] first).
     "DateBounds" | "MidDate"
-      if !(args.is_empty()
-        || (name == "MidDate"
-          && args.get(2).is_some_and(|x| {
+      if !args.is_empty()
+        && (name != "MidDate"
+          || args.get(2).is_none_or(|x| {
             crate::functions::math_ast::try_eval_to_f64(x)
-              .is_none_or(|v| !(0.0..=1.0).contains(&v))
-          }))) =>
+              .is_some_and(|v| (0.0..=1.0).contains(&v))
+          })) =>
     {
       let a = &args[0];
       let dated = match a {

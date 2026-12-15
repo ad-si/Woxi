@@ -6981,10 +6981,15 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
       else {
         return expr;
       };
-      if inner_name == "Column" {
-        render_column_if_needed(styled)
-      } else {
-        render_row_if_needed(styled)
+      // A `Column` laid out as a one-column `Grid` (row backgrounds,
+      // dividers) comes back as that `Grid`, styled through its
+      // `BaseStyle`, so it is drawn by the grid renderer.
+      match &styled {
+        syntax::Expr::FunctionCall { name, .. } if name == "Grid" => {
+          render_grid_if_needed(styled)
+        }
+        _ if inner_name == "Column" => render_column_if_needed(styled),
+        _ => render_row_if_needed(styled),
       }
     }
     // `Style[Dynamic[…], directives…]` — a Demonstration idiom that styles
