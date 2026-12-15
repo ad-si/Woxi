@@ -5823,3 +5823,30 @@ mod complex_struve_and_hermite {
     );
   }
 }
+
+mod rounding_of_cancelling_exact_sums {
+  use super::*;
+
+  // Regression for #3967: an exact sum whose terms cancel has a machine
+  // value of 0., so IntegerPart and Round must not decide in f64.
+  #[test]
+  fn integer_part_and_round_use_exact_arithmetic() {
+    let e = "(10^17 Sqrt[3] - 173205080756887720)";
+    for (f, want) in [
+      ("Floor", "9"),
+      ("Ceiling", "10"),
+      ("Round", "9"),
+      ("IntegerPart", "9"),
+    ] {
+      assert_eq!(interpret(&format!("{f}[{e}]")).unwrap(), want, "{f}");
+    }
+    for (f, want) in [("Floor", "-10"), ("Round", "-9"), ("IntegerPart", "-9")]
+    {
+      assert_eq!(interpret(&format!("{f}[-{e}]")).unwrap(), want, "{f}");
+    }
+    assert_eq!(
+      interpret("Round[10^17 Sqrt[3] - 173205080756887709 - 1/2]").unwrap(),
+      "20"
+    );
+  }
+}

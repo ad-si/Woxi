@@ -2063,7 +2063,34 @@ fn is_ambiguous_near_integer(expr: &Expr, approx: f64) -> bool {
     return false;
   }
   let distance = (approx - approx.round()).abs();
-  distance < 1e-9 * approx.abs().max(1.0)
+  distance < (1e-9 * approx.abs().max(1.0)).max(cancellation_error(expr))
+}
+
+/// A bound on the absolute error of the machine value of an exact sum.
+/// Terms that cancel leave a value much smaller than the terms, and its
+/// error is relative to them: `10^17 Sqrt[3] - 173205080756887720` is
+/// 9.37 but comes out as 0. in double precision.
+fn cancellation_error(expr: &Expr) -> f64 {
+  if crate::functions::predicate_ast::contains_real_literal(expr) {
+    return 0.0;
+  }
+  let terms: Vec<&Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      args.iter().collect()
+    }
+    Expr::BinaryOp {
+      op:
+        crate::syntax::BinaryOperator::Plus | crate::syntax::BinaryOperator::Minus,
+      left,
+      right,
+    } => vec![left.as_ref(), right.as_ref()],
+    _ => return 0.0,
+  };
+  let magnitude: f64 = terms
+    .iter()
+    .map(|t| try_eval_to_f64(t).map_or(f64::INFINITY, f64::abs))
+    .sum();
+  magnitude * 1e-14
 }
 
 /// Floor[x] - Floor function
@@ -2733,7 +2760,8 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A machine real rounds in f64. So does a small exact value that is
     // clearly away from a half-integer; anything else (an arbitrary-precision
     // number, a big magnitude, a near-tie) is rounded exactly.
-    let near_tie = ((n - n.trunc()).abs() - 0.5).abs() < 1e-6;
+    let near_tie = ((n - n.trunc()).abs() - 0.5).abs()
+      < 1e-6_f64.max(cancellation_error(&args[0]));
     if matches!(&args[0], Expr::Real(_))
       || (n.abs() < 1e15
         && !near_tie
@@ -3617,6 +3645,27 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {
       if let Some(f) = try_eval_to_f64(&args[0]) {
+        // An exact sum whose terms cancel has a machine value too inexact
+        // for its sign or integer part: truncate through the exact Floor,
+        // and through Ceiling when that shows the value is negative.
+        if cancellation_error(&args[0]) >= f.abs().min(f.fract().abs()) {
+          let fl = floor_ast(std::slice::from_ref(&args[0]))?;
+          let negative = match &fl {
+            Expr::Integer(n) => Some(*n < 0),
+            Expr::BigInteger(b) => Some(b.sign() == Sign::Minus),
+            _ => None,
+          };
+          match negative {
+            Some(false) => return Ok(fl),
+            Some(true) => {
+              let r = ceiling_ast(std::slice::from_ref(&args[0]))?;
+              if matches!(r, Expr::Integer(_) | Expr::BigInteger(_)) {
+                return Ok(r);
+              }
+            }
+            None => {}
+          }
+        }
         // f64 cannot hold the integer part of an arbitrary-precision number
         // or of a big value: truncate exactly through Floor/Ceiling.
         if matches!(&args[0], Expr::BigFloat(..)) || f.abs() >= 1e15 {
