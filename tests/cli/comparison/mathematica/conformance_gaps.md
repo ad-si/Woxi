@@ -3403,6 +3403,14 @@ seed 8080123): `Integrate[(x^3 + x)/(2 + x + 2 x^3), x]` is
 is `x/2 - RootSum[…]/2`; WL combines when the `RootSum` keeps a plus sign.
 Woxi writes both term by term.
 
+The diff fuzzer (2026-12-15, seed 1797303052619108000) found a partial
+collection: `Integrate[x^3/(3 x^2 - 4 x + 5), x]` is
+`(-58*ArcTan[(-2 + 3*x)/Sqrt[11]])/(27*Sqrt[11]) + (3*x*(8 + 3*x) + Log[5 - 4*x + 3*x^2])/54`.
+WL collects the polynomial and the logarithm over `54` and keeps the
+`ArcTan` term apart. `Integrate[x^3/(2 x^2 + x + 1), x]` collects all three
+terms over `112`, with `28*(-1 + x)*x` factored. `x^2/(3 x^2 - 4 x + 5)`
+stays term by term, and Woxi matches it.
+
 ### `Integrate` of a product of cosines uses the product-to-sum form
 
 ```sh
@@ -12893,6 +12901,13 @@ including the tangent square:
 E^((2*I)*x)/(E^(-I*x) + E^(I*x))^2`. Woxi keeps the grouped form. The
 expanded form is not the smaller one (LeafCount 124 against 85), so a
 leaf-count rule does not explain it.
+
+The same seed (2026-12-15) found a product with a difference of cosines:
+`TrigToExp[x (Cos[y] - Cos[x])]` and `TrigToExp[Cos[x] (Cos[x] + 1)]`
+are fully expanded in WL, while `TrigToExp[Cos[x] Sin[y]]` keeps its
+factors. `TrigToExp[(Cos[x] + 1)^2]` keeps the inner sum unexpanded,
+`(1 + (E^(-I*x) + E^(I*x))/2)^2`. Woxi distributes the `1/2` there and
+keeps both products factored.
 
 Higher circular/hyperbolic powers now preserve grouping inside sums
 (seed 1794036713376450000, 2026-11-07). This resolves
