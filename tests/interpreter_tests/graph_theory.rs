@@ -2715,6 +2715,56 @@ mod graph_rendering {
     assert!(result.starts_with("<svg"));
   }
 
+  /// `GraphStyle -> "SmallNetwork"` draws every vertex as a gold rounded
+  /// square of one size in points with its name in the middle, joined by
+  /// opaque slate-blue edges.
+  #[test]
+  fn graph_style_small_network() {
+    let svg_of = |size: &str| {
+      interpret(&format!(
+        "ExportString[Graph[{{1 <-> 3, 2 <-> 3, 3 <-> 4}}, \
+         GraphStyle -> \"SmallNetwork\", ImageSize -> {size}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for size in ["200", "{500, 400}"] {
+      let svg = svg_of(size);
+      let boxes: Vec<&str> = svg
+        .split("<rect ")
+        .skip(1)
+        .filter(|t| t.contains("fill=\"rgb(230,189,69)\""))
+        .collect();
+      assert_eq!(boxes.len(), 4, "{svg}");
+      for b in &boxes {
+        assert!(
+          b.contains(r#"width="22.00" height="22.00""#)
+            && b.contains(r#"rx="4.40""#),
+          "{b}"
+        );
+      }
+      // The names are centered on their vertices.
+      for name in ["1", "2", "3", "4"] {
+        assert!(svg.contains(&format!(">{name}</text>")), "{svg}");
+      }
+      assert!(svg.contains("stroke=\"rgb(89,112,179)\""), "{svg}");
+      assert!(!svg.contains("opacity=\"0.7\""), "{svg}");
+    }
+  }
+
+  /// Options given directly override a `GraphStyle`'s base settings.
+  #[test]
+  fn graph_style_yields_to_explicit_options() {
+    let svg = interpret(
+      "ExportString[Graph[{1 <-> 2}, GraphStyle -> \"SmallNetwork\", \
+       VertexStyle -> Red, VertexLabels -> None, EdgeStyle -> Green], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+    assert!(!svg.contains("fill=\"rgb(230,189,69)\""), "{svg}");
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains("stroke=\"rgb(0,255,0)\""), "{svg}");
+  }
+
   #[test]
   fn directed_self_loop() {
     let result = interpret(
@@ -3801,6 +3851,52 @@ mod transitive_reduction_graph {
     assert_eq!(
       interpret("TransitiveReductionGraph[x]").unwrap(),
       "TransitiveReductionGraph[x]"
+    );
+  }
+
+  #[test]
+  fn drops_self_loops() {
+    // A reflexive order relation (e.g. SubsetQ over all pairs) reduces to
+    // its Hasse diagram.
+    assert_eq!(
+      interpret(
+        "EdgeList[TransitiveReductionGraph[Graph[{1 -> 1, 1 -> 2, 2 -> 2, \
+         2 -> 3, 1 -> 3, 3 -> 3}]]]"
+      )
+      .unwrap(),
+      "{1 \u{f3d5} 2, 2 \u{f3d5} 3}"
+    );
+  }
+
+  #[test]
+  fn keeps_graph_options() {
+    assert_eq!(
+      interpret(
+        "Options[TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}, \
+         VertexLabels -> {1 -> \"a\"}]], VertexLabels]"
+      )
+      .unwrap(),
+      "{VertexLabels -> {1 -> a}}"
+    );
+  }
+
+  #[test]
+  fn merges_trailing_options() {
+    assert_eq!(
+      interpret(
+        "g = TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}], \
+         PlotLabel -> \"x\"]; {EdgeList[g], Options[g, PlotLabel]}"
+      )
+      .unwrap(),
+      "{{1 \u{f3d5} 2, 2 \u{f3d5} 3}, {PlotLabel -> x}}"
+    );
+  }
+
+  #[test]
+  fn non_option_second_argument_unevaluated() {
+    assert_eq!(
+      interpret("TransitiveReductionGraph[Graph[{1 -> 2}], x]").unwrap(),
+      "TransitiveReductionGraph[Graph[<2>, <1>], x]"
     );
   }
 }
@@ -11806,6 +11902,93 @@ mod wolfram_graph_layouts {
       )
       .unwrap(),
       "{True, True}"
+    );
+  }
+
+  /// Regression: a digraph listing every edge in both directions (a
+  /// symmetric digraph, as old `GraphPlot` inputs spell an undirected
+  /// graph) had no source, so the depth-first walk strung its vertices
+  /// out in one column. The pairs are read as edges from the vertex
+  /// listed first, so the diamond layers like its directed version.
+  #[test]
+  fn layered_digraph_embedding_of_edge_pairs() {
+    let diamond = "{1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4}";
+    let pairs = "{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 2 -> 4, 4 -> 2, \
+                 3 -> 4, 4 -> 3}";
+    let embedding = |edges: &str| {
+      interpret(&format!(
+        "GraphEmbedding[Graph[{edges}, \
+         GraphLayout -> \"LayeredDigraphEmbedding\"]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(embedding(pairs), embedding(diamond));
+    // Three layers: 1 on top, 2 and 3 side by side, 4 at the bottom.
+    assert_eq!(
+      interpret(&format!(
+        "e = GraphEmbedding[Graph[{pairs}, \
+         GraphLayout -> \"LayeredDigraphEmbedding\"]]; \
+         {{Length[Union[e[[All, 2]]]], e[[2, 2]] == e[[3, 2]], \
+         e[[1, 2]] > e[[2, 2]] > e[[4, 2]]}}"
+      ))
+      .unwrap(),
+      "{3, True, True}"
+    );
+  }
+
+  /// `GraphPlot`'s legacy `Method -> "LayeredDigraphDrawing"` is the
+  /// layered digraph embedding, drawn on its unit grid (neighbors in a
+  /// layer one unit apart) rather than rescaled to unit mean edge length,
+  /// so a vertex shape of radius 0.3 fits between neighbors.
+  #[test]
+  fn graph_plot_layered_digraph_drawing_keeps_unit_grid() {
+    assert_eq!(
+      interpret(
+        "GraphPlot[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, 4 -> 5}, \
+         Method -> \"LayeredDigraphDrawing\"][[1, 1]] == \
+         GraphEmbedding[Graph[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, \
+         4 -> 5}, GraphLayout -> \"LayeredDigraphEmbedding\"]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "e = GraphPlot[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, 4 -> 5}, \
+         Method -> \"LayeredDigraphDrawing\"][[1, 1]]; \
+         Differences[Sort[e[[2 ;; 4, 1]]]]"
+      )
+      .unwrap(),
+      "{1., 1.}"
+    );
+  }
+
+  /// `MultiedgeStyle -> False` (GraphPlot's older spelling of `None`)
+  /// draws an edge and its reverse on top of each other as straight
+  /// lines instead of two curves bulging apart.
+  #[test]
+  fn graph_plot_multiedge_style_false_draws_straight_lines() {
+    assert_eq!(
+      interpret(
+        "Length /@ Cases[GraphPlot[{1 -> 2, 2 -> 1}, \
+         MultiedgeStyle -> False, VertexShapeFunction -> (Disk[#, .1] &)], \
+         Line[p_] :> p, Infinity]"
+      )
+      .unwrap(),
+      "{2, 2}"
+    );
+  }
+
+  /// `ImagePadding` given to a graph plot is the drawing's margin, as for
+  /// any graphic.
+  #[test]
+  fn graph_plot_passes_image_padding() {
+    assert_eq!(
+      interpret(
+        "Options[GraphPlot[{1 -> 2}, ImagePadding -> 5], ImagePadding]"
+      )
+      .unwrap(),
+      "{ImagePadding -> 5}"
     );
   }
 
