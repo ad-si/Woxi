@@ -9587,6 +9587,25 @@ mod cases {
     );
   }
 
+  /// A rational coefficient of a lightly boxed sum folds into one stacked
+  /// fraction in TraditionalForm, as in TeXForm; a heavily boxed sum keeps
+  /// the coefficient in front.
+  #[test]
+  fn traditional_form_light_sum_over_number_is_one_fraction() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(n - 1)/3]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{n, -, 1}], 3], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(a + b)/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{a, +, b}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(p^2 - r^2)/2]]"#,
+      r#"TagBox[FormBox[RowBox[{FractionBox[1, 2],  , RowBox[{(, RowBox[{SuperscriptBox[p, 2], -, SuperscriptBox[r, 2]}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   #[test]
   fn traditional_form_negative_rational_sign_precedes_the_bar() {
     assert_case(
