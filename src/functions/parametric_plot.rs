@@ -87,7 +87,8 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
 /// Pick the displayed x/y ranges and the SVG height for a parametric-style
 /// plot: explicit PlotRange components override the data extents, and the
 /// image aspect follows the displayed data (so circles render round) unless
-/// an explicit AspectRatio was given.
+/// an explicit AspectRatio was given (or `AspectRatio -> Full`, which
+/// stretches the plotting area over the whole image).
 fn apply_ranges_and_aspect(
   plot_opts: &mut PlotOptions,
   overrides: &PlotRangeOverrides,
@@ -101,7 +102,7 @@ fn apply_ranges_and_aspect(
     // Explicit AspectRatio sizes the plotting area; the total height is
     // derived in generate_svg_with_options once margins are known.
     plot_opts.aspect_ratio = Some(ar);
-  } else {
+  } else if !plot_opts.aspect_full {
     // `AspectRatio -> Automatic`, the default here: the plotting area takes
     // the proportions of the displayed ranges (circles stay round).
     plot_opts.aspect_automatic = true;
@@ -1393,7 +1394,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     samples = extend_to_domain_edges(&samples, &sample_at);
@@ -1432,8 +1433,16 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // set, not a per-curve cycle: `ParametricPlot[c, …, PlotStyle -> {Thick,
   // Red}]` draws one thick red curve. A group with a single slot counts as
   // a single curve; one with more slots keeps its per-slot cycle even when
-  // only one of them was drawn.
-  if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
+  // only one of them was drawn. A held non-list body (`{fx, fy} /. sols`
+  // with several solutions) is one function however many curves it gives,
+  // so they all share one combined style and color, as in `Plot`; a bare
+  // symbol holding a list counts as that list.
+  if nonlist_ok && !matches!(body, Expr::Identifier(_)) {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
+  } else if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
     plot_opts.plot_style =
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
@@ -1442,17 +1451,34 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  let plot_range = unpadded_plot_range(&all_points, &plot_opts, &overrides);
 
   render_curves(
     &all_points,
     &all_params,
     None,
     &mut plot_opts,
-    x_range,
-    y_range,
+    (x_range, y_range),
+    plot_range,
     (t_min, t_max),
     args,
   )
+}
+
+/// The `PlotRange` a parametric plot reports: the extent of its curves
+/// (stretched to the levels they are filled to), before the
+/// `Scaled[0.05]` padding it is drawn with, with explicit `PlotRange`
+/// components as given. `Show[p, …, PlotRange -> All]` pads the combined
+/// range by the same fractions, as Wolfram keeps the plot's
+/// `PlotRangePadding`.
+fn unpadded_plot_range(
+  all_points: &[Vec<(f64, f64)>],
+  plot_opts: &PlotOptions,
+  overrides: &PlotRangeOverrides,
+) -> Option<((f64, f64), (f64, f64))> {
+  let (x0, x1, y0, y1) = crate::functions::plot::data_extents(all_points)?;
+  let y = crate::functions::plot::include_filling_levels(plot_opts, (y0, y1));
+  Some((overrides.x.unwrap_or((x0, x1)), overrides.y.unwrap_or(y)))
 }
 
 /// Draw sampled parametric curves and attach them as a `PlotSource`.
@@ -1463,8 +1489,8 @@ fn render_curves(
   all_params: &[Vec<f64>],
   radii: Option<&[Vec<f64>]>,
   plot_opts: &mut PlotOptions,
-  x_range: (f64, f64),
-  y_range: (f64, f64),
+  (x_range, y_range): ((f64, f64), (f64, f64)),
+  plot_range: Option<((f64, f64), (f64, f64))>,
   (t_min, t_max): (f64, f64),
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -1564,7 +1590,7 @@ fn render_curves(
   } else {
     None
   };
-  let source = build_plot_source(
+  let mut source = build_plot_source(
     points,
     styles,
     x_range,
@@ -1575,6 +1601,7 @@ fn render_curves(
     plot_opts.filling_style,
     options,
   );
+  source.plot_range = plot_range;
   if color_function.is_some() {
     plot_opts.color_function = color_function;
   }
@@ -3129,7 +3156,7 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     let mut samples = extend_to_domain_edges(&samples, &sample_at);
@@ -3163,7 +3190,9 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   let (mut data_x, mut data_y) = compute_data_ranges(&all_points);
-  if let Some(axes) = PolarAxesSpec::from_options(&args[2..]) {
+  let polar_axes_spec = PolarAxesSpec::from_options(&args[2..]);
+  let polar_axes = polar_axes_spec.is_some();
+  if let Some(axes) = polar_axes_spec {
     // The farthest corner of the curve's bounding box.
     let corner = |(lo, hi): (f64, f64)| lo.abs().max(hi.abs());
     let r_max = corner(data_x).hypot(corner(data_y));
@@ -3195,14 +3224,20 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  // Polar axes span their own unpadded square, which is the range itself.
+  let plot_range = if polar_axes {
+    Some((x_range, y_range))
+  } else {
+    unpadded_plot_range(&all_points, &plot_opts, &overrides)
+  };
 
   render_curves(
     &all_points,
     &all_params,
     Some(&all_radii),
     &mut plot_opts,
-    x_range,
-    y_range,
+    (x_range, y_range),
+    plot_range,
     (t_min, t_max),
     args,
   )

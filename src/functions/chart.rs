@@ -6783,22 +6783,12 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   )
 }
 
-/// Hue, saturation and brightness in `0..=1` as an 8-bit RGB color.
+/// Hue, saturation and brightness as an 8-bit RGB color, through the one
+/// conversion `Hue[…]` itself paints with.
 fn hsb_to_rgb(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
-  let h6 = (h.rem_euclid(1.0)) * 6.0;
-  let i = h6.floor();
-  let f = h6 - i;
-  let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
-  let (r, g, b) = match i as i32 {
-    0 => (v, t, p),
-    1 => (q, v, p),
-    2 => (p, v, t),
-    3 => (p, q, v),
-    4 => (t, p, v),
-    _ => (v, p, q),
-  };
+  let c = crate::functions::graphics::Color::from_hue(h, s, v);
   let ch = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-  (ch(r), ch(g), ch(b))
+  (ch(c.r), ch(c.g), ch(c.b))
 }
 
 /// PieChart[{v1, v2, ...}] or PieChart[{{v1, v2, ...}, ...}]
