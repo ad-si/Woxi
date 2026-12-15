@@ -26695,6 +26695,24 @@ mod plot3d {
       assert!(n > 12, "expected refined samples around the well, got {n}");
     }
 
+    /// A curve rising over several orders of magnitude must still refine a
+    /// knee whose bends are tiny against the whole height: drawn in a
+    /// narrower window (by `Show` with another plot's range) the knee would
+    /// otherwise show the corners of the initial grid.
+    #[test]
+    fn plot_refines_knee_small_against_curve_height() {
+      let n: usize = interpret(
+        "Length[Select[First[Cases[LogLinearPlot[(20 + 5*10^5/v^2) \
+         (v - 30)/8, {v, 35, 10^5}], Line[p_] :> p, Infinity]], \
+         Log[80] < #[[1]] < Log[200] &]]",
+      )
+      .unwrap()
+      .parse()
+      .unwrap();
+      // The 50-point grid alone puts 5 samples there.
+      assert!(n > 8, "expected refined samples around the knee, got {n}");
+    }
+
     /// A bend at a sample refines the stretches on both sides of it. Only
     /// the stretch before it was split, so where a sigmoid leaves its flat
     /// foot the stretch after the knee (whose far end lies on the straight
