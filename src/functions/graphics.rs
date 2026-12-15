@@ -54302,7 +54302,9 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
   // drawn as itself — a pressable button — rather than printed as its
   // `Button[…]` source text.
   if let Expr::List(items) = expr
-    && items.iter().any(holds_control_item)
+    && items
+      .iter()
+      .any(|i| holds_control_item(i) || holds_grid_layout_item(i))
   {
     let cells = items
       .iter()
@@ -54346,6 +54348,14 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       }
       "Row" => return row_to_svg(&args),
       "Column" => return column_to_svg(&args),
+      // `AngleBracket[…]` around a laid-out table (`AngleBracket[TableForm[
+      // {{n}, {k}}]]`) sets the table between the two angle brackets, its
+      // arguments separated by commas, instead of printing its source.
+      "AngleBracket" => {
+        if let Some(row) = angle_bracket_layout_row(expr) {
+          return nested_layout_svg(&row);
+        }
+      }
       // `Text[Row[…]]` sets the layout's items in the text face.
       "Text"
         if text_layout_face(expr).is_some_and(|(layout, family)| {
@@ -54510,6 +54520,16 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
               .collect(),
           ));
         }
+        // `Style[AngleBracket[TableForm[…]], 20]`: the brackets and the
+        // table they enclose are a row, which takes the style.
+        if let Some(row) = angle_bracket_layout_row(&args[0]) {
+          return nested_layout_svg(&call(
+            name.as_str(),
+            std::iter::once(row)
+              .chain(args[1..].iter().cloned())
+              .collect(),
+          ));
+        }
         // `Style[Style[Column[…], Blue], 12]`: the directives of both
         // wrappers apply to the vertical layout, the inner ones taking
         // precedence. So they do to a `Row` holding a stacked fraction or
@@ -54650,6 +54670,47 @@ fn holds_control_item(expr: &Expr) -> bool {
       "Checkbox" => !args.is_empty(),
       _ => false,
     },
+    _ => false,
+  }
+}
+
+/// `AngleBracket[a, b, …]` as the `Row` it displays as: its arguments
+/// separated by commas between the two angle brackets, so
+/// `AngleBracket[TableForm[{{n}, {k}}]]` shows the table inside `〈…〉` and
+/// `AngleBracket[x, y]` reads `〈x,y〉` rather than its source text.
+/// `None` for anything else.
+fn angle_bracket_layout_row(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "AngleBracket" || args.is_empty() {
+    return None;
+  }
+  let mut items = vec![str_expr("\u{2329}")];
+  for (k, a) in args.iter().enumerate() {
+    if k > 0 {
+      items.push(str_expr(","));
+    }
+    items.push(a.clone());
+  }
+  items.push(str_expr("\u{232A}"));
+  Some(call1("Row", Expr::List(items.into())))
+}
+
+/// Whether `expr` is, or (as a list) holds at any depth, a two-dimensional
+/// layout — a `TableForm`, `Grid`, `Column` or `MatrixForm` — possibly under
+/// `Style[…]` wrappers. A list holding one is laid out item by item (see
+/// `nested_layout_svg`), so `{TableForm[{{a}, {b}}]}` shows its table inside
+/// the braces rather than the `TableForm[…]` source text.
+fn holds_grid_layout_item(expr: &Expr) -> bool {
+  match strip_style_wrappers(expr) {
+    Expr::List(items) => items.iter().any(holds_grid_layout_item),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "TableForm" | "Grid" | "Column" | "MatrixForm"
+      ) && matches!(args.first(), Some(Expr::List(_)))
+    }
     _ => false,
   }
 }
