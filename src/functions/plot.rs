@@ -19792,29 +19792,52 @@ impl FrameEdges {
 }
 
 /// The edges a `Frame` value draws: all of them for `True | All`, the
-/// named ones for `{{left, right}, {bottom, top}}` and for the older
-/// `{bottom, left, top, right}`.
+/// named ones for `{{left, right}, {bottom, top}}` (a bare entry setting
+/// both edges of its side) and for the older `{bottom, left, top, right}`.
+/// A flat pair of settings `{x, y}` is read like `Axes`: `x` sets the
+/// horizontal edges (bottom and top), `y` the vertical ones (left and
+/// right), so `Frame -> {True, False}` frames only the bottom and the top.
 pub(crate) fn parse_frame_edges(value: &Expr) -> FrameEdges {
   let on = |e: &Expr| frame_edge_is_drawn(e);
+  let pair = |e: &Expr| match e {
+    Expr::List(p) if p.len() == 2 => (on(&p[0]), on(&p[1])),
+    other => (on(other), on(other)),
+  };
   match value {
-    Expr::List(items) if items.len() == 2 => match (&items[0], &items[1]) {
-      (Expr::List(lr), Expr::List(bt)) if lr.len() == 2 && bt.len() == 2 => {
-        FrameEdges {
-          left: on(&lr[0]),
-          right: on(&lr[1]),
-          bottom: on(&bt[0]),
-          top: on(&bt[1]),
-        }
+    Expr::List(items) if items.len() == 2 => {
+      if items.iter().all(|e| !matches!(e, Expr::List(_))) {
+        let (x, y) = (on(&items[0]), on(&items[1]));
+        return FrameEdges {
+          left: y,
+          right: y,
+          bottom: x,
+          top: x,
+        };
       }
-      _ => FrameEdges::ALL,
-    },
+      let (left, right) = pair(&items[0]);
+      let (bottom, top) = pair(&items[1]);
+      FrameEdges {
+        left,
+        right,
+        bottom,
+        top,
+      }
+    }
     Expr::List(items) if items.len() == 4 => FrameEdges {
       bottom: on(&items[0]),
       left: on(&items[1]),
       top: on(&items[2]),
       right: on(&items[3]),
     },
-    _ => FrameEdges::ALL,
+    other => {
+      let v = on(other);
+      FrameEdges {
+        left: v,
+        right: v,
+        bottom: v,
+        top: v,
+      }
+    }
   }
 }
 

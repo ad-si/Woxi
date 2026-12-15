@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A flat pair `Frame -> {x, y}` sets the horizontal edges (bottom and top)
+    from `x` and the vertical edges (left and right) from `y`, as Wolfram
+    draws it. `Frame -> {True, False}` on a color-bar legend now puts the
+    tick labels under the bar instead of stacking them on its left side.
 - A translucent 3D surface is painted as one smooth sheet even when lines
     are drawn over it, such as the boundary of a `RegionFunction` cut or a
     `Line` combined with it by `Show`. Each line used to close the surface's
