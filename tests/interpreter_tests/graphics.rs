@@ -80977,6 +80977,21 @@ fn grid_column_width_follows_displayed_text() {
   let typed =
     first_divider("Grid[{{\"10 \\[LeftRightArrow] 1\", 1}}, Frame -> All]");
   assert!((infix - typed).abs() < 1.0, "{infix} vs {typed}");
+  // A mathematical constant is measured as the glyph it is drawn as
+  // (`°`, `π`, `∞`, `ϕ`), not as its name: a column of `Degree` units
+  // was six characters wide, pushing the grid's dividers far past the `°`.
+  for (constant, glyph) in [
+    ("Degree", "\\[Degree]"),
+    ("Pi", "\\[Pi]"),
+    ("Infinity", "\\[Infinity]"),
+    ("GoldenRatio", "\\[Phi]"),
+  ] {
+    let sym =
+      first_divider(&format!("Grid[{{{{{constant}, 1}}}}, Frame -> All]"));
+    let text =
+      first_divider(&format!("Grid[{{{{\"{glyph}\", 1}}}}, Frame -> All]"));
+    assert!((sym - text).abs() < 1.0, "{constant}: {sym} vs {text}");
+  }
   let chain = first_divider("Grid[{{Equilibrium[x, y, z], 1}}, Frame -> All]");
   let chain_typed = first_divider(
     "Grid[{{\"x \\[Equilibrium] y \\[Equilibrium] z\", 1}}, Frame -> All]",
