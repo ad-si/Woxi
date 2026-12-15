@@ -8715,6 +8715,23 @@ mod cases {
     );
   }
 
+  #[test]
+  fn matrix_power_rotation_symbolic_n() {
+    // Gaussian-rational eigenvalues ±I, ±2 I, 1/2 ± I.
+    assert_case(
+      r#"MatrixPower[{{0, 1}, {-1, 0}}, n]"#,
+      r#"{{(-I)^n/2 + I^n/2, I/2*(-I)^n - I/2*I^n}, {(-1/2*I)*(-I)^n + I/2*I^n, (-I)^n/2 + I^n/2}}"#,
+    );
+    assert_case(
+      r#"MatrixPower[{{0, 2}, {-2, 0}}, n]"#,
+      r#"{{(-I)^n*2^(-1 + n) + I^n*2^(-1 + n), I*(-I)^n*2^(-1 + n) - I*I^n*2^(-1 + n)}, {(-I)^(1 + n)*2^(-1 + n) + I^(1 + n)*2^(-1 + n), (-I)^n*2^(-1 + n) + I^n*2^(-1 + n)}}"#,
+    );
+    assert_case(
+      r#"MatrixPower[{{1/2, 1}, {-1, 1/2}}, n]"#,
+      r#"{{(1 - 2*I)^n*2^(-1 - n) + (1 + 2*I)^n*2^(-1 - n), I*(1 - 2*I)^n*2^(-1 - n) - I*(1 + 2*I)^n*2^(-1 - n)}, {-I*(1 - 2*I)^n*2^(-1 - n) + I*(1 + 2*I)^n*2^(-1 - n), (1 - 2*I)^n*2^(-1 - n) + (1 + 2*I)^n*2^(-1 - n)}}"#,
+    );
+  }
+
   // Verifying that substituting integer values into the symbolic result
   // gives the same answer as `MatrixPower` with that integer directly.
   // This sanity-checks that the closed-form formula is correct even when

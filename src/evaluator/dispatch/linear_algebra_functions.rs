@@ -7512,7 +7512,7 @@ const SYMBOLIC_MATRIX_POWER_WL: &str = r#"Function[{m$mp, k$mp}, Module[{dim$mp 
   If[!FreeQ[ev$mp, Eigenvalues | Root] || MemberQ[ev$mp[[All, 1]], 0], Return[$Failed, Module]];
   If[!(And @@ Flatten[Table[m$mp[[i$mp, j$mp]] === 0, {i$mp, dim$mp}, {j$mp, i$mp - 1}]] ||
        (MatrixQ[m$mp, IntegerQ[#] || Head[#] === Rational &] &&
-        AllTrue[ev$mp[[All, 1]], IntegerQ[#] || Head[#] === Rational &])),
+        AllTrue[ev$mp[[All, 1]], IntegerQ[#] || Head[#] === Rational || Head[#] === Complex &])),
     Return[$Failed, Module]];
   jd$mp = JordanDecomposition[m$mp];
   If[MatchQ[jd$mp, {_?MatrixQ, _?MatrixQ}],

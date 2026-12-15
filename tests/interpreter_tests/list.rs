@@ -28219,3 +28219,24 @@ mod sort_sum_against_symbolic_power {
     }
   }
 }
+
+mod sort_powers_of_complex_numbers {
+  use super::*;
+
+  // A power of an exact complex number orders by its base as a number.
+  #[test]
+  fn by_base_as_number() {
+    for (code, expected) in [
+      ("Sort[{2^n, I^n}]", "{I^n, 2^n}"),
+      ("Sort[{3^n, (1 + 2 I)^n}]", "{(1 + 2*I)^n, 3^n}"),
+      ("Sort[{x, I^n}]", "{I^n, x}"),
+      ("Sort[{I^n, (-I)^n}]", "{(-I)^n, I^n}"),
+      (
+        "Sort[{(-I)^n, (2 + I)^n, 2^n, (1/2)^n}]",
+        "{(-I)^n, 2^(-n), 2^n, (2 + I)^n}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

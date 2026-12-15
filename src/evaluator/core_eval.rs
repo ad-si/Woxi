@@ -5756,7 +5756,48 @@ fn evaluate_flat_chain(
     }
   }
   let mut values = Vec::with_capacity(operands.len());
+  // Whether a subtracted product was negated already (below): the values no
+  // longer follow the tree, so they are not folded along it.
+  let mut negated_product = false;
   for (e, inverted) in &operands {
+    // A subtracted product is one flat `Times[-1, b, c]`, as `a - b c`
+    // parses, so the -1 joins its factors: `x - I/2 (2 I)^n` is
+    // `x - I*I^n*2^(-1 + n)`, not the negated `I^(1 + n)*2^(-1 + n)`.
+    if *inverted
+      && head == "Plus"
+      && !numeric_tree(e)
+      && let Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        ..
+      } = e
+    {
+      let mut factors = vec![Expr::Integer(-1)];
+      let mut stack = vec![*e];
+      let mut leaves = Vec::new();
+      while let Some(node) = stack.pop() {
+        match node {
+          Expr::BinaryOp {
+            op: BinaryOperator::Times,
+            left,
+            right,
+          } => {
+            stack.push(right);
+            stack.push(left);
+          }
+          other => leaves.push(other),
+        }
+      }
+      for leaf in leaves {
+        let value = evaluate_expr_to_expr(leaf)?;
+        factors.push(match strip_unevaluated_ref(&value) {
+          inner if std::ptr::eq(inner, &raw const value) => value,
+          inner => inner.clone(),
+        });
+      }
+      values.push((evaluate_function_call_ast("Times", &factors)?, false));
+      negated_product = true;
+      continue;
+    }
     let value = evaluate_expr_to_expr(e)?;
     // Copy only an `Unevaluated` wrapper's content, not every operand.
     let value = match strip_unevaluated_ref(&value) {
@@ -5780,7 +5821,7 @@ fn evaluate_flat_chain(
   };
   // A grouped dividend is the leftmost subtree, so folding the values left
   // to right applies the operators in the same order the tree does.
-  if grouped && values.iter().all(|(v, _)| is_number(v)) {
+  if grouped && !negated_product && values.iter().all(|(v, _)| is_number(v)) {
     let mut values = values.into_iter();
     let (mut acc, _) = values.next().expect("chain: no operand");
     for (v, inverted) in values {
@@ -5792,7 +5833,7 @@ fn evaluate_flat_chain(
     }
     return Ok(acc);
   }
-  if values.iter().all(|(v, _)| is_number(v)) {
+  if !negated_product && values.iter().all(|(v, _)| is_number(v)) {
     return fold_chain_pairwise(
       root_op,
       root_left,

@@ -8890,6 +8890,27 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       _ => {}
     }
   }
+  // Powers of exact numbers, one of them complex, order by their bases as
+  // numbers, as Sort orders them: `I^n*2^(1 + n)`, `(1 + 2*I)^n*2^(-1 - n)`.
+  {
+    let number_power = |e: &Expr| {
+      let (base, exp) = extract_base_exponent_ref(e);
+      if matches!(exp.as_ref(), Expr::Integer(1)) {
+        return None;
+      }
+      crate::functions::math_ast::try_extract_complex_exact(base.as_ref())
+        .map(|(_, (im, _))| im != 0)
+    };
+    if let (Some(ca), Some(cb)) = (number_power(a), number_power(b))
+      && (ca || cb)
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {
@@ -10477,6 +10498,250 @@ fn split_shared_prime_radicals(
 /// that prime combine, as in wolframscript:
 /// `1/2 ((-1 + Sqrt[5])/2)^(-1 - n)` is `2^n*(-1 + Sqrt[5])^(-1 - n)`, while
 /// `3 ((-1 + Sqrt[5])/2)^(-1 - n)` stays.
+/// A power of a Gaussian rational `c = g u` (`g` its positive rational
+/// content, `u` a Gaussian integer with coprime parts) to a symbolic
+/// exponent, in a product, as wolframscript writes it:
+///
+/// - the part `s` of `g` made of primes that the other number factors
+///   share splits off: `(6 I)^n/4` is `(3*I)^n*2^(-2 + n)`, `2 (2 I)^n`
+///   is `I^n*2^(1 + n)`, `(2 I)^n 2^m` is `I^n*2^(m + n)`;
+/// - otherwise, when the coefficient is `u` itself,
+///   all of `g` does: `I (2 I)^n` is `I^(1 + n)*2^n` (but `I/2 (-3 I)^n`
+///   stays).
+///
+/// `3 (2 I)^n` and `2 (3 + 4 I)^n` stay. `None` when nothing splits.
+fn split_gaussian_powers(
+  args: &[Expr],
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  use crate::functions::math_ast::{
+    build_complex_expr, expr_to_rational, try_extract_complex_exact,
+  };
+  let gcd = |mut a: i128, mut b: i128| {
+    (a, b) = (a.abs(), b.abs());
+    while b != 0 {
+      (a, b) = (b, a % b);
+    }
+    a
+  };
+  let gcd_u = |mut a: u128, mut b: u128| {
+    while b != 0 {
+      (a, b) = (b, a % b);
+    }
+    a
+  };
+  // The largest divisor of `g` made of primes that divide `r`.
+  let shared_part = |g: u128, r: u128| {
+    let (mut rest, mut shared) = (g, 1u128);
+    loop {
+      let h = gcd_u(rest, r);
+      if h <= 1 {
+        return shared;
+      }
+      while rest % h == 0 {
+        rest /= h;
+        shared = shared.saturating_mul(h);
+      }
+    }
+  };
+  let gaussian =
+    |e: &Expr| try_extract_complex_exact(e).filter(|(_, (im, _))| *im != 0);
+  let symbolic_power = |f: &Expr| {
+    let (base, exp) = extract_base_exponent_ref(f);
+    if crate::functions::predicate_ast::is_numeric_q(exp.as_ref()) {
+      return None;
+    }
+    gaussian(base.as_ref()).map(|parts| (parts, exp.into_owned()))
+  };
+  if !args.iter().any(|f| symbolic_power(f).is_some()) {
+    return Ok(None);
+  }
+  // Nested products take part with their factors: the -1 of
+  // `Times[-1, 2^(-1 + n)]` belongs to the coefficient.
+  let flattened: Vec<Expr>;
+  let args = if args
+    .iter()
+    .any(|f| matches!(f, Expr::FunctionCall { name, .. } if name == "Times"))
+  {
+    flattened = args
+      .iter()
+      .flat_map(|f| match f {
+        Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+        other => vec![other.clone()],
+      })
+      .collect();
+    &flattened[..]
+  } else {
+    args
+  };
+  // A coefficient equal to the base is one more factor of it, before any
+  // split: `-I (-I)^n` is `(-I)^(1 + n)`, `2 I (2 I)^n` is `(2*I)^(1 + n)`.
+  let whole_coefficient = {
+    let is_number =
+      |f: &Expr| expr_to_rational(f).is_some() || gaussian(f).is_some();
+    let numbers: Vec<Expr> =
+      args.iter().filter(|f| is_number(f)).cloned().collect();
+    let reduce = |((a, b), (c, d)): ((i128, i128), (i128, i128))| {
+      let r = |(n, d): (i128, i128)| {
+        let g = gcd(n, d).max(1);
+        (n / g * d.signum(), d.abs() / g)
+      };
+      (r((a, b)), r((c, d)))
+    };
+    let coefficient = match numbers.as_slice() {
+      [] => None,
+      [one] => try_extract_complex_exact(one),
+      many => try_extract_complex_exact(&Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: many.to_vec().into(),
+      }),
+    }
+    .map(reduce);
+    if let Some(coefficient) = coefficient
+      && let Some(index) = args.iter().position(|f| {
+        symbolic_power(f).is_some_and(|(parts, _)| reduce(parts) == coefficient)
+      })
+    {
+      let (base, exp) = extract_base_exponent_ref(&args[index]);
+      let merged = power_two(
+        base.as_ref(),
+        &plus_ast(&[Expr::Integer(1), exp.into_owned()])?,
+      )?;
+      let mut out = vec![merged];
+      out.extend(
+        args
+          .iter()
+          .enumerate()
+          .filter(|(j, f)| *j != index && !is_number(f))
+          .map(|(_, f)| f.clone()),
+      );
+      return Ok(Some(out));
+    }
+    coefficient
+  };
+  // The primes of the other number factors (a power of a positive rational
+  // counts with its base), and the complex part of the coefficient.
+  let mut sign = 1i128;
+  let mut rational_part: u128 = 1;
+  let mut complex_part = ((1i128, 1i128), (0i128, 1i128));
+  for f in args {
+    if let Some((n, d)) = expr_to_rational(f) {
+      sign *= n.signum() * d.signum();
+      rational_part = rational_part
+        .saturating_mul(n.unsigned_abs())
+        .saturating_mul(d.unsigned_abs());
+    } else if let Some(((rn, rd), (inn, id))) = gaussian(f) {
+      let (re, im) = (rn.checked_mul(id), inn.checked_mul(rd));
+      let (Some(re), Some(im)) = (re, im) else {
+        return Ok(None);
+      };
+      let g = gcd(re, im);
+      rational_part = rational_part
+        .saturating_mul(g.unsigned_abs())
+        .saturating_mul((rd * id).unsigned_abs());
+      let ((ar, ad), (ai, aid)) = complex_part;
+      let (br, bi) = (re / g, im / g);
+      complex_part = (
+        (ar * aid * br - ai * ad * bi, ad * aid),
+        (ar * aid * bi + ai * ad * br, ad * aid),
+      );
+    } else {
+      let (base, _) = extract_base_exponent_ref(f);
+      if let Some((n, d)) = expr_to_rational(base.as_ref())
+        && n > 0
+        && d > 0
+      {
+        rational_part = rational_part
+          .saturating_mul(n.unsigned_abs())
+          .saturating_mul(d.unsigned_abs());
+      }
+    }
+  }
+  let normalize = |(n, d): (i128, i128)| {
+    let g = gcd(n, d).max(1);
+    (n / g * d.signum(), d.abs() / g)
+  };
+  let complex_part = (
+    normalize((complex_part.0.0 * sign, complex_part.0.1)),
+    normalize((complex_part.1.0 * sign, complex_part.1.1)),
+  );
+  let mut out = Vec::with_capacity(args.len() + 1);
+  let mut changed = false;
+  for f in args {
+    let split = symbolic_power(f).and_then(|(((rn, rd), (inn, id)), exp)| {
+      // c = (re + im i)/den = (gn/gd) u
+      let (re, im, den) = (
+        rn.checked_mul(id)?,
+        inn.checked_mul(rd)?,
+        rd.checked_mul(id)?,
+      );
+      let content = gcd(re, im);
+      let (gn, gd) = normalize((content, den));
+      if (gn, gd) == (1, 1) {
+        return None;
+      }
+      let u = ((re / content, 1), (im / content, 1));
+      let (sn, sd) = (
+        shared_part(gn.unsigned_abs(), rational_part) as i128,
+        shared_part(gd.unsigned_abs(), rational_part) as i128,
+      );
+      let (sn, sd) = if (sn, sd) != (1, 1) {
+        (sn, sd)
+      } else if complex_part == u && whole_coefficient == Some(u) {
+        (gn, gd)
+      } else {
+        return None;
+      };
+      // c/s = (re sd + im sd i)/(den sn)
+      let rest_den = den.checked_mul(sn)?;
+      let rest = build_complex_expr(
+        re.checked_mul(sd)?,
+        rest_den,
+        im.checked_mul(sd)?,
+        rest_den,
+      );
+      Some((make_rational(sn, sd), rest, exp))
+    });
+    match split {
+      Some((s, rest, exp)) => {
+        out.push(power_two(&s, &exp)?);
+        out.push(power_two(&rest, &exp)?);
+        changed = true;
+      }
+      None => out.push(f.clone()),
+    }
+  }
+  if !changed {
+    return Ok(None);
+  }
+  // The rational factors are absorbed into the split-off powers first, as
+  // `2^n I^n` would otherwise fold back into `(2 I)^n`: `2 (2 I)^n` is
+  // `I^n*2^(1 + n)`.
+  // A complex number factor takes part with its content: `I/2` as `1/2`
+  // and `I`.
+  let mut numbers = Vec::new();
+  let mut rest = Vec::new();
+  for f in out {
+    let (base, _) = extract_base_exponent_ref(&f);
+    if expr_to_rational(base.as_ref()).is_some() {
+      numbers.push(f);
+    } else if let Some(((rn, rd), (inn, id))) = gaussian(&f)
+      && let (Some(re), Some(im), Some(den)) =
+        (rn.checked_mul(id), inn.checked_mul(rd), rd.checked_mul(id))
+    {
+      let content = gcd(re, im);
+      numbers.push(make_rational(content, den));
+      rest.push(build_complex_expr(re / content, 1, im / content, 1));
+    } else {
+      rest.push(f);
+    }
+  }
+  let mut out = rest;
+  if !numbers.is_empty() {
+    out.insert(0, times_ast(&numbers)?);
+  }
+  Ok(Some(out))
+}
+
 fn split_scaled_powers_sharing_a_prime(
   args: Vec<Expr>,
 ) -> Result<Vec<Expr>, InterpreterError> {
@@ -10541,15 +10806,15 @@ fn split_scaled_powers_sharing_a_prime(
       Some((i, fs[0].clone(), fs[1].clone(), exp.into_owned()))
     })
     .collect();
-  if scaled.is_empty() {
-    return Ok(args);
-  }
   let gcd = |mut a: u128, mut b: u128| {
     while b != 0 {
       (a, b) = (b, a % b);
     }
     a
   };
+  if scaled.is_empty() {
+    return Ok(args);
+  }
   let mut out = args.clone();
   let mut changed = false;
   for (i, q, rest, exp) in scaled.iter().rev() {
@@ -11833,6 +12098,9 @@ pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(indeterminate) = zero_times_infinity(args) {
     return Ok(indeterminate);
+  }
+  if let Some(split) = split_gaussian_powers(args)? {
+    return times_ast(&split);
   }
   if let Some(product) = fold_complex_coefficient(args)? {
     return Ok(product);
@@ -13439,7 +13707,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if big_product == BigInt::from(0) {
       return Ok(Expr::Integer(0));
     }
-    sym_args = combine_like_bases(sym_args)?;
+    sym_args = combine_like_bases_with_coefficient(
+      sym_args,
+      &big_product,
+      &BigInt::from(1),
+    )?;
     sort_symbolic_factors(&mut sym_args);
     let mut final_args: Vec<Expr> = Vec::new();
     if big_product != BigInt::from(1) {

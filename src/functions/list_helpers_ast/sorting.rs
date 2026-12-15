@@ -2763,6 +2763,9 @@ fn number_base_power(e: &Expr) -> Option<(Expr, Expr)> {
     matches!(base, Expr::Integer(_) | Expr::BigInteger(_))
       || matches!(base, Expr::FunctionCall { name, args }
         if name == "Rational" && args.len() == 2)
+      // An exact complex number too: `Sort[{2^n, I^n}]` is `{I^n, 2^n}`.
+      || crate::functions::math_ast::try_extract_complex_exact(base)
+        .is_some_and(|(_, (im, _))| im != 0)
   })
 }
 

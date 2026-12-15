@@ -19371,3 +19371,82 @@ mod times_coefficient_against_power_of_itself {
     }
   }
 }
+
+mod times_gaussian_power_split {
+  use super::*;
+
+  // A power of a Gaussian rational g u splits off the part of its content
+  // g the other number factors share a prime with, as in wolframscript.
+  #[test]
+  fn shared_prime_part_splits_off() {
+    for (code, expected) in [
+      ("2 (2 I)^n", "I^n*2^(1 + n)"),
+      ("x (2 I)^n/2", "I^n*2^(-1 + n)*x"),
+      ("2 (4 I)^n", "I^n*2^(1 + 2*n)"),
+      ("(4 I)^n/2", "I^n*2^(-1 + 2*n)"),
+      ("(6 I)^n/4", "(3*I)^n*2^(-2 + n)"),
+      ("(6 + 6 I)^n/4", "2^(-2 + n)*(3 + 3*I)^n"),
+      ("2 (-6 I)^n", "(-3*I)^n*2^(1 + n)"),
+      ("(3/2 I)^n 3", "(I/2)^n*3^(1 + n)"),
+      ("(3/2 I)^n 2", "(3*I)^n*2^(1 - n)"),
+      ("(1/2 + I)^n/2", "(1 + 2*I)^n*2^(-1 - n)"),
+      ("(2 + 4 I)^n/4", "(1 + 2*I)^n*2^(-2 + n)"),
+      ("(2 I)^n 2^m", "I^n*2^(m + n)"),
+      ("I/2 (2 I)^n", "I^(1 + n)*2^(-1 + n)"),
+      ("-I/2 (2 I)^n", "-I*I^n*2^(-1 + n)"),
+      ("I/2 (-2 I)^n", "I*(-I)^n*2^(-1 + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A coefficient equal to the base, or to its primitive part, is one
+  // more factor of it.
+  #[test]
+  fn coefficient_equal_to_base() {
+    for (code, expected) in [
+      ("-I (-I)^n", "(-I)^(1 + n)"),
+      ("2 I (2 I)^n", "(2*I)^(1 + n)"),
+      ("I (2 I)^n", "I^(1 + n)*2^n"),
+      ("(1 + I) (2 + 2 I)^n", "(1 + I)^(1 + n)*2^n"),
+      ("-I/2 (-2 I)^n", "(-I)^(1 + n)*2^(-1 + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn stays_without_a_shared_prime() {
+    for (code, expected) in [
+      ("3 (2 I)^n", "3*(2*I)^n"),
+      ("2 (3 + 4 I)^n", "2*(3 + 4*I)^n"),
+      ("-I/2 (-3 I)^n", "(-1/2*I)*(-3*I)^n"),
+      ("I (-I)^n", "I*(-I)^n"),
+      ("-I I^n", "-I*I^n"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod subtracted_product_is_flat {
+  use super::*;
+
+  // `a - b c` is `Plus[a, Times[-1, b, c]]`: the -1 joins the factors.
+  #[test]
+  fn minus_joins_the_factors() {
+    for (code, expected) in [
+      ("x - I/2 (2 I)^n", "-I*I^n*2^(-1 + n) + x"),
+      (
+        "I/2 (-2 I)^n - I/2 (2 I)^n",
+        "I*(-I)^n*2^(-1 + n) - I*I^n*2^(-1 + n)",
+      ),
+      ("1 - 2 3", "-5"),
+      ("1 - 2 E^0", "-1"),
+      ("1.5 - 2 I", "1.5 - 2.*I"),
+      ("a - b c", "a - b*c"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
