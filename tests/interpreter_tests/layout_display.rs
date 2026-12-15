@@ -1015,6 +1015,51 @@ mod layout_display {
     }
   }
 
+  /// Regression: a fixed-width `Grid` column only broke bare strings, so
+  /// cells that `ItemStyle -> 14` wraps in `Style`, and `NumberForm`
+  /// numbers, ran past their column. A decimal number breaks like a run
+  /// of digits, each piece but the last ending in a hyphen, as the front
+  /// end shows `0.50-` over `0` in three ems of 14-point text.
+  #[test]
+  fn grid_item_size_breaks_styled_cells_and_decimal_numbers() {
+    let svg = svg_of(
+      "Text[Grid[{{NumberForm[0.5, {5, 3}], \"b\"}}, Frame -> All, \
+       ItemStyle -> 14, ItemSize -> {{3, 3}}]]",
+    );
+    let first = texts(&svg)[0];
+    assert!(
+      first.contains(">0.50-</tspan>") && first.contains(">0</tspan>"),
+      "{first}"
+    );
+
+    // A bare decimal string breaks into hyphenated pieces too, rather
+    // than between arbitrary characters.
+    let svg =
+      svg_of("Grid[{{\"0.500\", \"b\"}}, Frame -> All, ItemSize -> {{2, 3}}]");
+    let first = texts(&svg)[0];
+    assert!(
+      first.contains(">0.5-</tspan>") && first.contains(">00</tspan>"),
+      "{first}"
+    );
+
+    // A styled word too wide for its column is broken as a bare one is.
+    let svg = svg_of(
+      "Grid[{{Style[\"abcdefgh\", Bold], \"b\"}}, ItemSize -> {{3, 3}}]",
+    );
+    let first = texts(&svg)[0];
+    assert!(
+      first.contains("font-weight=\"bold\"")
+        && first.contains(">abcdef</tspan>")
+        && first.contains(">gh</tspan>"),
+      "{first}"
+    );
+
+    // A cell that fits keeps its one line.
+    let svg =
+      svg_of("Grid[{{Style[\"0.5\", 14], \"b\"}}, ItemSize -> {{3, 3}}]");
+    assert!(!texts(&svg)[0].contains("<tspan"), "{svg}");
+  }
+
   /// Regression: `ItemSize` units are the advance of an `M` in the grid's
   /// face, so a grid set in Times (whose `M` is 0.889 em against the
   /// default face's 0.775) gets proportionally wider fixed columns.
