@@ -600,6 +600,28 @@ mod column_visual_mode {
     assert_eq!(compound, centered);
   }
 
+  /// Regression: a styled or `Text`-wrapped `Column` with per-row
+  /// backgrounds (`Text@Column[…, Background -> {k -> color}]`) is laid out
+  /// as a one-column `Grid`, and that `Grid` was then handed to the column
+  /// renderer, which left the whole display as its source text.
+  #[test]
+  fn styled_column_with_row_backgrounds_is_drawn() {
+    for code in [
+      "Text@Column[{7, 8, 9}, Right, Frame -> All, \
+       Background -> {2 -> RGBColor[1, 0, 0]}]",
+      "Style[Column[{7, 8, 9}, Background -> {2 -> RGBColor[1, 0, 0]}], 14]",
+      "Text[Column[{7, 8, 9}, Background -> {RGBColor[1, 0, 0], \
+       RGBColor[0, 0, 1]}]]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "-Graphics-", "{code}");
+      let svg = result.graphics.unwrap();
+      assert!(svg.contains(">8</text>"), "{code}: {svg}");
+      assert!(svg.contains("rgb(255,0,0)"), "{code}: {svg}");
+    }
+  }
+
   /// Count the horizontal rules (`<line … y1 == y2 …>`) in an SVG.
   fn horizontal_lines(svg: &str) -> Vec<f64> {
     svg
