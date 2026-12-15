@@ -71245,6 +71245,11 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
         // live readouts, `Dynamic[a], "×", Dynamic[b]`) form one caption
         // like the pieces of a `Row` do (see `joined_line_controls`).
         let row_holds_control = contains_control_call(item);
+        // A control-free row of captions with a live readout among them
+        // (`{"total: ", Dynamic[n]}`) is one line of text too, the same
+        // line `Row[{"total: ", Dynamic[n]}]` draws, rather than a heading
+        // row with the readout below it.
+        let joins_caption = row_holds_control || grid_row_is_live_caption(row);
         let mut row_caption: Vec<Expr> = Vec::new();
         for cell in row {
           // A blank cell (`""`) only pads the grid layout (e.g. the empty
@@ -71261,7 +71266,7 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
             }
             _ => cell,
           };
-          if row_holds_control && is_grid_line_caption_piece(content) {
+          if joins_caption && is_grid_line_caption_piece(content) {
             row_caption.push(content.clone());
             continue;
           }
@@ -71311,6 +71316,29 @@ fn is_grid_line_caption_piece(cell: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether a `Grid` row holding no control is a caption with a live
+/// readout in it: every cell that is not blank padding is a caption piece
+/// (see [`is_grid_line_caption_piece`]) and one of them is a `Dynamic[…]`.
+fn grid_row_is_live_caption(row: &[Expr]) -> bool {
+  let cells: Vec<&Expr> = row
+    .iter()
+    .map(|cell| match cell {
+      Expr::FunctionCall { name, args }
+        if name == "Item" && !args.is_empty() =>
+      {
+        &args[0]
+      }
+      _ => cell,
+    })
+    .filter(|cell| !matches!(cell, Expr::String(s) if s.trim().is_empty()))
+    .collect();
+  !row.iter().any(contains_control_call)
+    && cells.iter().all(|cell| is_grid_line_caption_piece(cell))
+    && cells.iter().any(
+      |cell| matches!(cell, Expr::FunctionCall { name, .. } if name == "Dynamic"),
+    )
 }
 
 /// Head of the item [`control_group_items`] puts in place of the label of an
@@ -88464,6 +88492,35 @@ mod manipulate_control_placement_tests {
       joined,
       vec![row_joined_display_key(0), row_joined_display_key(1)]
     );
+  }
+
+  /// A control-free `Grid` row of a caption and a live readout
+  /// (`{"value: ", Dynamic[2 a]}`) is one line of the panel, like
+  /// `Row[{"value: ", Dynamic[2 a]}]`. Regression: the caption became a
+  /// heading row of its own with the readout on a line below it. A row of
+  /// static captions still lists each cell as a heading.
+  #[test]
+  fn grid_row_of_caption_and_readout_is_one_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b}, \
+       Grid[{{Control[{{a, 1, \"a\"}, {0, 1}}], SpanFromLeft}, \
+         {Style[\"one\", Blue], Style[\"two\", Red]}, \
+         {\"value: \", Dynamic[2 a]}, \
+         {Item[Style[\"twice \", 9]], Dynamic[4 a], \"\"}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["a", "", ""]);
+    assert_eq!(
+      spec.displays,
+      vec![
+        "Row[{\"value: \", Dynamic[2*a]}]",
+        "Row[{Style[\"twice \", 9], Dynamic[4*a]}]"
+      ]
+    );
+    assert_eq!(spec.panel_displays, vec![(0, 3), (1, 3)]);
   }
 
   /// Text between two controls of one `Row` becomes a heading row that

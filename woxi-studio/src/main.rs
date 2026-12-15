@@ -11703,15 +11703,28 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       "the Dynamic caption cell must become one display tree: {:?}",
       state.display_trees
     );
-    let woxi::functions::graphics::DisplayNode::Text { runs } =
-      &state.display_trees[0]
-    else {
+    // The caption cell and the readout beside it share one line of the
+    // panel, the readout typeset as rich text.
+    use woxi::functions::graphics::DisplayNode;
+    let DisplayNode::Row(cells) = &state.display_trees[0] else {
       panic!(
-        "the Subscript caption must typeset as rich text, not a raw leaf: {:?}",
+        "the caption and its readout must share one line: {:?}",
         state.display_trees[0]
       );
     };
-    let flattened: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let mut flattened = String::new();
+    for cell in cells {
+      let DisplayNode::Text { runs } = cell else {
+        panic!(
+          "the Subscript caption must typeset as rich text, not a raw leaf: {cell:?}"
+        );
+      };
+      flattened.extend(runs.iter().map(|r| r.text.as_str()));
+    }
+    assert!(
+      flattened.starts_with("current: "),
+      "the caption cell must lead the line: {flattened:?}"
+    );
     assert!(
       !flattened.contains("Subscript["),
       "the caption must not show the raw `Subscript[…]` source: {flattened:?}"
