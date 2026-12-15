@@ -10364,7 +10364,6 @@ pub fn erlang_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// return the value belonging to the central key.
 pub fn central_feature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("CentralFeature", args));
-  let call_display = || expr_to_string(&unevaluated("CentralFeature", args));
 
   if args.is_empty() {
     crate::emit_message(
@@ -10378,14 +10377,20 @@ pub fn central_feature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
     );
     if !is_opt {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "CentralFeature::nonopt: Options expected (instead of ",
-        extra,
-        &format!(
-          ") beyond position 1 in {}. An option must be a rule or a list of rules.",
-          call_display()
+      let call = unevaluated("CentralFeature", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "CentralFeature::nonopt: Options expected (instead of ".to_string(),
         ),
-      ));
+        crate::syntax::MessagePiece::Expr(extra),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 1 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&call),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return uneval();
     }
   }

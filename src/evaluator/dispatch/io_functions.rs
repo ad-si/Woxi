@@ -4081,6 +4081,21 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     // Skip[stream, type] / Skip[stream, type, n] — read and discard `n`
     // (default 1) values of the given type, advancing the stream position.
+    // What is no stream is named first.
+    "Skip"
+      if (1..=3).contains(&args.len())
+        && !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "InputStream" | "OutputStream" | "SocketObject")
+            && !args.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Skip::stream: ",
+        &args[0],
+        " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ));
+      return Some(Ok(unevaluated("Skip", args)));
+    }
     "Skip" if args.len() == 2 || args.len() == 3 => {
       let stream = &args[0];
       let stream_id = match stream {
@@ -9107,6 +9122,21 @@ pub(crate) fn expr_to_svg(expr: &Expr) -> String {
 
 /// [`expr_to_svg`] for an expression whose `StyleForm`s are already
 /// respelled as `Style`.
+/// Whether `expr` is a `Pane[content, …]`, possibly under further
+/// `Style[…, directives…]` wrappers: the directives of each level are merged
+/// onto the pane's content.
+fn is_styled_pane(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Pane" => !args.is_empty(),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      is_styled_pane(&args[0])
+    }
+    _ => false,
+  }
+}
+
 fn styled_expr_to_svg(expr: &Expr) -> String {
   // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
   // it evaluates to.
@@ -9729,8 +9759,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
     // White], FontFamily -> …]`, how a graphic insets a colored grid in its
-    // text face) — a grid (or a typeset
-    // `TraditionalForm` formula) styled at two levels (an outer label size
+    // text face) — a grid (a typeset `TraditionalForm` formula, or a
+    // `Pane`, whose arm above then styles its content inside the box)
+    // styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
     Expr::FunctionCall { name, args }
@@ -9742,7 +9773,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             && (styled_table_core(&inner_args[0])
               || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
-                if tf == "TraditionalForm" && tf_args.len() == 1))) =>
+                if tf == "TraditionalForm" && tf_args.len() == 1)
+              || is_styled_pane(&inner_args[0]))) =>
     {
       let Expr::FunctionCall {
         args: inner_args, ..
@@ -10139,9 +10171,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           &[]
         };
         // The front end sets a `Row`'s items side by side and a `Grid`'s
-        // or `Column`'s cells a fixed distance apart, about 5.5 points —
-        // kept to whole points so the cells stay on the pixel grid.
-        let gap = if name == "Row" { 0.0 } else { 6.0 };
+        // or `Column`'s cells a fixed distance apart.
+        let gap = if name == "Row" {
+          0.0
+        } else {
+          crate::functions::graphics::GRID_ITEM_GAP
+        };
         // A `Column` sets its items at the left (its default `Alignment`),
         // or where an `Item[…, Alignment -> …]` asks; a `Grid` centers each
         // cell in its column.

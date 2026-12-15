@@ -209,6 +209,18 @@ pub fn dispatch_boolean_functions(
         args,
       ));
     }
+    // A symbol specifies no Boolean function.
+    "BooleanFunction"
+      if args.len() == 1 && matches!(&args[0], Expr::Identifier(_)) =>
+    {
+      let call = unevaluated("BooleanFunction", args);
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BooleanFunction::bspec: ",
+        &call,
+        " is not a valid BooleanFunction specification.",
+      ));
+      return Some(Ok(call));
+    }
     "BooleanFunction" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::boolean_ast::boolean_function_ast(args));
     }

@@ -6123,10 +6123,13 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
   }
   // A fixed-size `Pane` of text keeps its box as well: the text is set in
   // it by the Pane's `Alignment`, and the box is as tall as the Pane says,
-  // not as tall as the text.
-  if let syntax::Expr::FunctionCall { name, .. } = expr
+  // not as tall as the text. A `Pane[text, w]` that sets a width alone is
+  // `w` wide, its text broken into lines there.
+  if let syntax::Expr::FunctionCall { name, args } = expr
     && name == "Pane"
-    && pane_fixed_size(expr).is_some()
+    && (pane_fixed_size(expr).is_some()
+      || (evaluator::dispatch::io_functions::pane_width_only(args).is_some()
+        && !evaluator::lays_out_a_graphic(&args[0])))
   {
     let svg = evaluator::expr_to_svg(expr);
     if svg.starts_with("<svg") {
@@ -6978,10 +6981,15 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
       else {
         return expr;
       };
-      if inner_name == "Column" {
-        render_column_if_needed(styled)
-      } else {
-        render_row_if_needed(styled)
+      // A `Column` laid out as a one-column `Grid` (row backgrounds,
+      // dividers) comes back as that `Grid`, styled through its
+      // `BaseStyle`, so it is drawn by the grid renderer.
+      match &styled {
+        syntax::Expr::FunctionCall { name, .. } if name == "Grid" => {
+          render_grid_if_needed(styled)
+        }
+        _ if inner_name == "Column" => render_column_if_needed(styled),
+        _ => render_row_if_needed(styled),
       }
     }
     // `Style[Dynamic[…], directives…]` — a Demonstration idiom that styles

@@ -8037,6 +8037,16 @@ fn tex_box_weight(expr: &Expr) -> usize {
       "Derivative" if args.len() == 2 => 1 + tex_box_weight(&args[1]),
       "Derivative" if args.len() > 2 => 2 + sum_of(&args[2..]),
       "Plus" | "Times" | "Star" | "Sqrt" | "Abs" => 1 + sum_of(args),
+      // A style wrapper adds no box structure of its own: `Style[a, Red]`
+      // weighs what `a` does, so `Style[a, Red]/2` stacks like `a/2`.
+      "Style" if !args.is_empty() => tex_box_weight(&args[0]),
+      // A `Row[{…}]` is one row of its items, like a product's.
+      "Row" if matches!(args.first(), Some(Expr::List(_))) => {
+        let Some(Expr::List(items)) = args.first() else {
+          unreachable!()
+        };
+        1 + sum_of(items)
+      }
       // An inverse function is written with a script on its name
       // (`\tan ^{-1}`), one box more than a plain call.
       "ArcSin" | "ArcCos" | "ArcTan" | "ArcCot" | "ArcSec" | "ArcCsc"
@@ -18168,12 +18178,14 @@ fn url_encode_with(
       Expr::String(String::new())
     }
     Expr::List(items) => {
-      // Thread over lists
+      // Thread over lists, whose every element has to encode
+      // (`URLEncode[{a -> 1}]` stays as it is).
       let mut encoded = Vec::with_capacity(items.len());
       for item in items {
-        encoded.push(url_encode_with(item, charset)?.unwrap_or_else(|| {
-          unevaluated("URLEncode", std::slice::from_ref(item))
-        }));
+        let Some(e) = url_encode_with(item, charset)? else {
+          return Ok(None);
+        };
+        encoded.push(e);
       }
       Expr::List(encoded.into())
     }

@@ -1455,10 +1455,12 @@ pub fn max_min_date_ast(
 ) -> Result<Expr, InterpreterError> {
   let head = if want_max { "MaxDate" } else { "MinDate" };
   let unevaluated = || Ok(unevaluated(head, args));
-  if args.len() != 1 {
+  if args.is_empty() || args.len() > 2 {
     return unevaluated();
   }
   match &args[0] {
+    // The two-argument form is only checked for its data.
+    Expr::List(_) if args.len() == 2 => unevaluated(),
     Expr::List(items) => {
       if items.is_empty() {
         return unevaluated();
@@ -1481,9 +1483,24 @@ pub fn max_min_date_ast(
       Ok(items[best].clone())
     }
     Expr::FunctionCall { name, args: iargs }
-      if name == "DateInterval" && !iargs.is_empty() =>
+      if name == "DateInterval" && !iargs.is_empty() && args.len() == 1 =>
     {
       date_interval_endpoint(iargs, want_max).map_or_else(unevaluated, Ok)
+    }
+    // What holds no dates is named.
+    other
+      if !matches!(other, Expr::FunctionCall { name, .. } if matches!(
+        name.as_str(),
+        "TimeSeries" | "TemporalData" | "EventSeries" | "DateObject"
+      )) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{head}::arg: Argument "),
+        other,
+        " is not a list of date specifications or a recognized data \
+         structure with dates.",
+      ));
+      unevaluated()
     }
     _ => unevaluated(),
   }
@@ -2431,7 +2448,10 @@ fn add_months_clamped(y: i64, m: i64, d: i64, k: i64) -> (i64, i64, i64) {
 /// Numbers, strings and lists are left to the normal date extractors.
 fn is_uninterpretable_date_spec(e: &Expr) -> bool {
   match e {
-    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::Rule { .. }
+    | Expr::RuleDelayed { .. }
+    | Expr::Function { .. }
+    | Expr::NamedFunction { .. } => true,
     // A date list names at least its year.
     Expr::List(items) => items.is_empty(),
     Expr::Identifier(name) => {
@@ -4223,11 +4243,34 @@ pub fn day_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn time_object_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("TimeObject", args));
 
-  // Only the single date-list argument form is handled here; option forms
-  // (TimeZone, string parsing, …) fall through unevaluated.
-  if args.len() != 1 {
+  // The time list, then optionally a granularity (a unit name, or
+  // Automatic for the one the list's length gives) and a time zone, whose
+  // number is made approximate. Option forms (TimeZone, string parsing, …)
+  // fall through unevaluated.
+  if args.is_empty() || args.len() > 3 {
     return unevaluated();
   }
+  let requested: Option<&str> = match args.get(1) {
+    None => None,
+    Some(Expr::String(g))
+      if matches!(g.as_str(), "Hour" | "Minute" | "Second" | "Instant") =>
+    {
+      Some(g.as_str())
+    }
+    Some(Expr::Identifier(a)) if a == "Automatic" => None,
+    Some(_) => return unevaluated(),
+  };
+  let zone = match args.get(2) {
+    None => None,
+    Some(z) if crate::functions::predicate_ast::is_numeric_q(z) => {
+      match crate::functions::math_ast::try_eval_to_f64(z) {
+        Some(v) => Some(Expr::Real(v)),
+        None => return unevaluated(),
+      }
+    }
+    Some(z @ Expr::String(_)) => Some(z.clone()),
+    Some(_) => return unevaluated(),
+  };
 
   let arg = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
   let items = match &arg {
@@ -4260,7 +4303,14 @@ pub fn time_object_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  let (fields, granularity): (Vec<Expr>, &str) = match n {
+  let granularity_rank = |g: &str| match g {
+    "Hour" => 1,
+    "Minute" => 2,
+    "Second" => 3,
+    _ => 4,
+  };
+  let rank = requested.map_or(n.min(3) + usize::from(n >= 3), granularity_rank);
+  let (fields, granularity): (Vec<Expr>, &str) = match rank {
     1 => {
       let h = (total / 3600.0).floor();
       (vec![Expr::Integer(h as i128)], "Hour")
@@ -4272,6 +4322,21 @@ pub fn time_object_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (
         vec![Expr::Integer(h as i128), Expr::Integer(m as i128)],
         "Minute",
+      )
+    }
+    // Whole seconds.
+    3 => {
+      let total_s = total.floor();
+      let h = (total_s / 3600.0).floor();
+      let rem = total_s - h * 3600.0;
+      let m = (rem / 60.0).floor();
+      (
+        vec![
+          Expr::Integer(h as i128),
+          Expr::Integer(m as i128),
+          Expr::Integer((rem - m * 60.0) as i128),
+        ],
+        "Second",
       )
     }
     _ => {
@@ -4286,10 +4351,9 @@ pub fn time_object_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  Ok(call(
-    "TimeObject",
-    vec![Expr::List(fields.into()), str_expr(granularity)],
-  ))
+  let mut parts = vec![Expr::List(fields.into()), str_expr(granularity)];
+  parts.extend(zone);
+  Ok(call("TimeObject", parts))
 }
 
 /// DateRange[start, end] / DateRange[start, end, increment]

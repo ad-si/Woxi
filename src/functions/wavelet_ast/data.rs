@@ -540,7 +540,10 @@ pub fn wavelet_transform_ast(
     // What is no list at all is `wlist` for these two.
     if matches!(
       fname,
-      "DiscreteWaveletTransform" | "StationaryWaveletTransform"
+      "DiscreteWaveletTransform"
+        | "StationaryWaveletTransform"
+        | "DiscreteWaveletPacketTransform"
+        | "StationaryWaveletPacketTransform"
     ) && !is_image
       && !matches!(positional[0], Expr::List(_))
     {
@@ -1650,20 +1653,47 @@ pub fn wavelet_map_indexed_ast(
 
 pub fn wavelet_best_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let fname = "WaveletBestBasis";
-  if args.is_empty() || args.len() > 2 {
+  let all_args = args;
+  let is_option =
+    |a: &Expr| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let positional = args.iter().take_while(|a| !is_option(a)).count();
+  let options = &args[positional..];
+  let args = &args[..positional];
+  if args.is_empty() || args.len() > 2 || !options.iter().all(is_option) {
     crate::emit_message(&format!(
       "{fname}::argt: {fname} called with an invalid number of arguments."
     ));
-    return Ok(unevaluated(fname, args));
+    return Ok(unevaluated(fname, all_args));
   }
+  // Method is the only option; all the options are named when another is
+  // given.
+  let unknown_options = || {
+    if options.iter().any(|o| {
+      !matches!(o, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method"))
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::woptx: Unknown option "),
+        &Expr::List(options.to_vec().into()),
+        " is not one of {Method}.",
+      ));
+      true
+    } else {
+      false
+    }
+  };
   let Some(dwd) = Dwd::from_expr(&args[0]) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{fname}::dwd: The first argument "),
       &args[0],
       " to WaveletBestBasis should be a DiscreteWaveletData object.",
     ));
-    return Ok(unevaluated(fname, args));
+    unknown_options();
+    return Ok(unevaluated(fname, all_args));
   };
+  if unknown_options() {
+    return Ok(unevaluated(fname, all_args));
+  }
   if !dwd.kind.is_packet() {
     crate::emit_message(&format!(
       "{fname}::invtrans: The wavelet data should come from a wavelet packet transform."

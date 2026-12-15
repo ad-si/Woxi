@@ -2158,20 +2158,16 @@ pub fn dispatch_predicate_functions(
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
           };
-          if let Some(names) = requested_option_names(&opt) {
-            for opt_name in names {
-              crate::emit_message(&crate::syntax::format_message_pieces(&[
-                crate::syntax::MessagePiece::Text(format!(
-                  "Options::optnf: {opt_name} is not a known option for "
-                )),
-                crate::syntax::MessagePiece::Expr(&func_arg),
-                crate::syntax::MessagePiece::Text(".".into()),
-              ]));
-            }
+          let Some(names) = requested_option_names(&opt) else {
+            return Some(Ok(options_opsym(args)));
+          };
+          for opt_name in names {
+            options_optnf(&opt_name, &func_arg);
           }
         }
         return Some(Ok(Expr::List(vec![].into())));
       };
+      let func_name = func_name.clone();
       let stored =
         crate::FUNC_OPTIONS.with(|m| m.borrow().get(&func_name).cloned());
       let opts = stored.unwrap_or_else(|| builtin_default_options(&func_name));
@@ -2184,12 +2180,16 @@ pub fn dispatch_predicate_functions(
         Err(e) => return Some(Err(e)),
       };
       let Some(opt_names) = requested_option_names(&opt_arg) else {
-        return Some(Ok(Expr::List(vec![].into())));
+        return Some(Ok(options_opsym(args)));
       };
-      let matching: Vec<Expr> = opt_names
-        .iter()
-        .flat_map(|opt_name| rules_named(&opts, opt_name))
-        .collect();
+      let mut matching: Vec<Expr> = Vec::new();
+      for opt_name in &opt_names {
+        let found = rules_named(&opts, opt_name);
+        if found.is_empty() {
+          options_optnf(opt_name, &func_arg);
+        }
+        matching.extend(found);
+      }
       return Some(Ok(Expr::List(matching.into())));
     }
     // OptionValue[name] - look up option value from current OptionsPattern context.
@@ -3014,16 +3014,39 @@ pub(crate) const DEFINITION_SECTIONS: &[&str] = &[
 /// of them (`Options[obj, {a, b}]`), answered in the order requested.
 fn requested_option_names(spec: &Expr) -> Option<Vec<String>> {
   match spec {
-    Expr::Identifier(name) => Some(vec![name.clone()]),
+    Expr::Identifier(name) | Expr::String(name) => Some(vec![name.clone()]),
     Expr::List(items) => items
       .iter()
       .map(|item| match item {
-        Expr::Identifier(name) => Some(name.clone()),
+        Expr::Identifier(name) | Expr::String(name) => Some(name.clone()),
         _ => None,
       })
       .collect(),
     _ => None,
   }
+}
+
+/// `Options::opsym` for a second argument of `Options` that names no
+/// options, leaving the call unevaluated.
+fn options_opsym(args: &[Expr]) -> Expr {
+  let call = crate::helpers::unevaluated("Options", args);
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Options::opsym: Second argument in ",
+    &call,
+    " should be a symbol or a list of symbols.",
+  ));
+  call
+}
+
+/// `Options::optnf` for an option `subject` does not have.
+fn options_optnf(opt_name: &str, subject: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!(
+      "Options::optnf: {opt_name} is not a known option for "
+    )),
+    crate::syntax::MessagePiece::Expr(subject),
+    crate::syntax::MessagePiece::Text(".".into()),
+  ]));
 }
 
 /// The rules among `rules` whose left-hand side is the symbol `name`.

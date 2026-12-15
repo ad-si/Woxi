@@ -911,6 +911,8 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // data[[i, j]]]` collapses to the cell's value and loses the reference
     // an interactive control (e.g. a Checkbox) needs to write back to.
     | "Dynamic"
+    // Once looks at its persistence location before evaluating.
+    | "Once"
     | "Enclose" => A::HoldFirst | A::Protected | A::ReadProtected,
 
     // HoldFirst + Protected
@@ -927,7 +929,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     // are evaluated like any other option list.
     | "BlockRandom"
     | "Catch" | "Pattern" | "SetAttributes"
-    | "ApplyTo" | "KnownUnitQ" => A::HoldFirst | A::Protected,
+    | "ApplyTo" | "KnownUnitQ" | "Stack" => A::HoldFirst | A::Protected,
 
     "Set" | "UpSet"
     | "RepeatedTiming" => A::HoldFirst | A::Protected | A::SequenceHold,
