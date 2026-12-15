@@ -10077,6 +10077,15 @@ vertex-edge graph of the `"NetCoordinates"`/`"NetFaceIndices"` net, with
 `VertexCoordinates` set to the net's points and edges sorted; Wolfram's
 vertex and edge order may differ.
 
+### `PolyhedronData` `"SkeletonRules"` is unverified; naming properties are missing
+
+`"SkeletonRules"` gives the `"EdgeIndices"` pairs as `i -> j` rules (lower
+index first, in the same sorted order), implemented without access to
+`wolframscript`; Wolfram's rule order may differ. `"AlternateNames"`,
+`"AlternateStandardNames"` and `"NotationRules"` have no data in Woxi, so
+`PolyhedronData[e, p]` stays unevaluated for them (a Demonstration's "specs"
+panel shows those rows as the unevaluated call).
+
 ### `PolyhedronData[]` lists fewer entities than Wolfram, so positions differ
 
 `PolyhedronData[]` holds the 172 solids Woxi knows, while Wolfram's list

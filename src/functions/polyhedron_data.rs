@@ -1046,6 +1046,32 @@ fn skeleton_graph(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
   ))
 }
 
+/// `"SkeletonRules"`: the skeleton's edges as `i -> j` rules (lower vertex
+/// index first, in `"EdgeIndices"` order), the form `GraphPlot` and
+/// `GraphPlot3D` take.
+fn skeleton_rules(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
+  let edge_list = edge_indices(info)?;
+  let Expr::List(edges) = &edge_list else {
+    return Err(InterpreterError::EvaluationError(format!(
+      "PolyhedronData: edge data for {} is not a list",
+      info.name
+    )));
+  };
+  Ok(Expr::List(
+    edges
+      .iter()
+      .map(|edge| match edge {
+        Expr::List(ends) if ends.len() == 2 => Expr::Rule {
+          pattern: Box::new(ends[0].clone()),
+          replacement: Box::new(ends[1].clone()),
+        },
+        other => other.clone(),
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  ))
+}
+
 /// `"NetGraph"`: the vertex-edge graph of the solid's planar net (see
 /// `"NetCoordinates"` / `"NetFaceIndices"`), laid out at the net's 2D
 /// vertex positions. Every side of every net face is an edge; sides two
@@ -1787,6 +1813,7 @@ static PROPERTIES: &[&str] = &[
   "Skeleton",
   "SkeletonGraph",
   "SkeletonImage",
+  "SkeletonRules",
   "SurfaceArea",
   "VertexCoordinates",
   "VertexCount",
@@ -1993,6 +2020,7 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "NetFaceIndices" => net_data(info, NetPart::FaceIndices),
         "Insphere" => insphere(info),
         "Skeleton" | "SkeletonGraph" => skeleton_graph(info),
+        "SkeletonRules" => skeleton_rules(info),
         "Dual" => Ok(dual(info)),
         "Image" => polyhedron_graphics(info),
         "SkeletonImage" => skeleton_image(info),
