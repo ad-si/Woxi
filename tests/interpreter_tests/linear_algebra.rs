@@ -14210,3 +14210,81 @@ mod euler_and_companion_messages {
     );
   }
 }
+
+mod matrix_power_singular {
+  use super::*;
+
+  // A zeroth or negative power of a singular matrix is MatrixPower::sing,
+  // left unevaluated, as in wolframscript.
+  #[test]
+  fn zeroth_and_negative_powers() {
+    for (code, matrix) in [
+      ("MatrixPower[{{0, 4}, {0, 2}}, 0]", "{{0, 4}, {0, 2}}"),
+      ("MatrixPower[{{1, 2}, {2, 4}}, -1]", "{{1, 2}, {2, 4}}"),
+      ("MatrixPower[{{1, 2}, {2, 4}}, -2]", "{{1, 2}, {2, 4}}"),
+      ("MatrixPower[{{a, a}, {a, a}}, 0]", "{{a, a}, {a, a}}"),
+      ("MatrixPower[{{0}}, 0]", "{{0}}"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code, "{code}");
+      assert_eq!(
+        r.warnings,
+        vec![format!("MatrixPower::sing: Matrix {matrix} is singular.")],
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn with_a_vector() {
+    let r = interpret_with_stdout("MatrixPower[{{1, 2}, {2, 4}}, 0, {1, 1}]")
+      .unwrap();
+    assert_eq!(r.result, "MatrixPower[{{1, 2}, {2, 4}}, 0, {1, 1}]");
+    assert_eq!(
+      r.warnings,
+      vec!["MatrixPower::sing: Matrix {{1, 2}, {2, 4}} is singular."]
+    );
+  }
+
+  #[test]
+  fn regular_matrices_still_power() {
+    assert_eq!(
+      interpret("MatrixPower[{{a, b}, {c, d}}, 0]").unwrap(),
+      "{{1, 0}, {0, 1}}"
+    );
+    assert_eq!(
+      interpret("MatrixPower[{{1, 2}, {3, 4}}, -2]").unwrap(),
+      "{{11/2, -5/2}, {-15/4, 7/4}}"
+    );
+    assert_eq!(
+      interpret("MatrixPower[{{1, 2}, {2, 4}}, 3]").unwrap(),
+      "{{25, 50}, {50, 100}}"
+    );
+  }
+
+  // The message shows a machine matrix converted to machine numbers.
+  #[test]
+  fn machine_matrix_in_the_message() {
+    for (code, message) in [
+      (
+        "MatrixPower[{{0., 0}, {0, 0}}, 0]",
+        "MatrixPower::sing: Matrix {{0., 0.}, {0., 0.}} is singular.",
+      ),
+      (
+        "Inverse[{{1., 2}, {2, 4}}]",
+        "Inverse::sing: Matrix {{1., 2.}, {2., 4.}} is singular.",
+      ),
+      (
+        "Inverse[{{1/2, 1.}, {1, 2}}]",
+        "Inverse::sing: Matrix {{0.5, 1.}, {1., 2.}} is singular.",
+      ),
+      (
+        "Inverse[{{1., I}, {2 I, -2}}]",
+        "Inverse::sing: Matrix {{1. + 0. I, 0. + 1. I}, {0. + 2. I, -2. + 0. I}} is singular.",
+      ),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+    }
+  }
+}

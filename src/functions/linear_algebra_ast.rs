@@ -2725,6 +2725,61 @@ fn pfaffian(m: &[Vec<Expr>]) -> Expr {
   result
 }
 
+/// The matrix a `::sing` message shows: a machine-number matrix converted
+/// to machine reals, or to machine complex numbers when any entry is
+/// complex (`{{1., 2.}, {2., 4.}}`, `{{1. + 0. I, 0. + 1. I}, …}`), as
+/// wolframscript prints it; any other matrix as it is.
+pub(crate) fn singular_message_matrix(expr: &Expr) -> Expr {
+  let Some(matrix) = expr_to_matrix(expr) else {
+    return expr.clone();
+  };
+  if let Some(m) = machine_real_matrix(&matrix) {
+    return Expr::List(
+      m.into_iter()
+        .map(|row| Expr::List(row.into_iter().map(Expr::Real).collect()))
+        .collect(),
+    );
+  }
+  if matrix
+    .iter()
+    .flatten()
+    .any(crate::functions::math_ast::numeric_utils::contains_inexact_real)
+    && let Some(m) = matrix
+      .iter()
+      .map(|row| {
+        row
+          .iter()
+          .map(machine_complex_parts)
+          .collect::<Option<Vec<(f64, f64)>>>()
+      })
+      .collect::<Option<Vec<_>>>()
+  {
+    return Expr::List(
+      m.into_iter()
+        .map(|row| {
+          Expr::List(
+            row
+              .into_iter()
+              .map(|(re, im)| {
+                crate::evaluator::evaluate_function_call_ast(
+                  "Complex",
+                  &[Expr::Real(re), Expr::Real(im)],
+                )
+                .unwrap_or_else(|_| {
+                  crate::functions::math_ast::numeric_utils::machine_complex_result(
+                    re, im,
+                  )
+                })
+              })
+              .collect(),
+          )
+        })
+        .collect(),
+    );
+  }
+  expr.clone()
+}
+
 /// Inverse[matrix] - matrix inverse (integer matrices → rational entries)
 pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
@@ -2754,7 +2809,7 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "Inverse::sing: Matrix ",
-        &args[0],
+        &singular_message_matrix(&args[0]),
         " is singular.",
       ));
       unevaluated("Inverse", args)
@@ -2796,7 +2851,7 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "Inverse::sing: Matrix ",
-        &args[0],
+        &singular_message_matrix(&args[0]),
         " is singular.",
       ));
       unevaluated("Inverse", args)

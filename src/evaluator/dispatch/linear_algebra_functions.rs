@@ -2548,6 +2548,33 @@ pub fn dispatch_linear_algebra_functions(
             return Some(Ok(unevaluated("MatrixPower", args)));
           }
 
+          // A zeroth or negative power needs the inverse: of a singular
+          // matrix it is `MatrixPower::sing` and stays unevaluated, as
+          // `MatrixPower[{{1, 2}, {2, 4}}, 0]` does.
+          let inverse = if n <= 0 {
+            crate::push_quiet();
+            let inv = crate::functions::linear_algebra_ast::inverse_ast(
+              std::slice::from_ref(mat),
+            );
+            crate::pop_quiet();
+            match inv {
+              Ok(Expr::FunctionCall { ref name, .. }) if name == "Inverse" => {
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "MatrixPower::sing: Matrix ",
+                  &crate::functions::linear_algebra_ast::singular_message_matrix(
+                    mat,
+                  ),
+                  " is singular.",
+                ));
+                return Some(Ok(unevaluated("MatrixPower", args)));
+              }
+              Ok(inv) => Some(inv),
+              Err(e) => return Some(Err(e)),
+            }
+          } else {
+            None
+          };
+
           if n == 0 {
             // Return identity matrix
             return Some(
@@ -2557,14 +2584,8 @@ pub fn dispatch_linear_algebra_functions(
             );
           }
 
-          let (base, exp) = if n < 0 {
-            // Compute inverse first
-            match crate::functions::linear_algebra_ast::inverse_ast(
-              std::slice::from_ref(mat),
-            ) {
-              Ok(inv) => (inv, (-n) as u64),
-              Err(e) => return Some(Err(e)),
-            }
+          let (base, exp) = if let Some(inv) = inverse {
+            (inv, (-n) as u64)
           } else {
             (mat.clone(), n as u64)
           };

@@ -2237,6 +2237,25 @@ normalization of its components that Woxi could copy (`{{-1., 0.}, {0.,
 {0., 3.}}`). Anything built on them inherits it, e.g. the directions of
 `MultivariateStatistics`EllipsoidQuantile`. **Not reproducible.**
 
+### Machine `Inverse` differs in the last bits
+
+```sh
+wolframscript -code 'Inverse[{{1., 2}, {3, 4}}]'
+# {{-1.9999999999999996, 0.9999999999999998}, {1.4999999999999998, -0.4999999999999999}}
+woxi eval 'Inverse[{{1., 2}, {3, 4}}]'
+# {{-1.9999999999999998, 1.}, {1.4999999999999998, -0.49999999999999994}}
+```
+
+Woxi solves `L U x = P e_k` column by column. A port of LAPACK's
+`dgetri` (invert `U`, then solve `X L = U^-1`, then undo the column
+interchanges) reproduces this 2×2 matrix and
+`{{0.3, 1.7, 2.2}, {4.1, 0.5, 6.9}, {7.3, 8.8, 1.1}}` bit for bit. It
+does not reproduce `{{1., 2, 3}, {4, 5, 6}, {7, 8, 10}}`,
+`{{0.1, 0.2}, {0.3, 0.7}}` (WL `{{70., -20.000000000000004}, {-30.,
+10.000000000000002}}`) or larger matrices. Variants did not help either:
+reciprocal pivot scaling, row-wise `dgemv`, or `dgetrs` against the
+identity. Negative machine `MatrixPower`s inherit the difference.
+
 ### Equations in a radical and its reciprocal
 
 ```sh
