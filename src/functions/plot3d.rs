@@ -37254,11 +37254,13 @@ mod painter_order_tests {
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     // 2% of the facet's size behind it.
     let seg = [p(0.3, -0.1, -0.025), p(0.7, -0.1, -0.025)];
-    let slots = line_draw_slots(&verts, &tris, &[seg], &[], &camera, None);
+    let slots =
+      line_draw_slots(&verts, &tris, &[seg], &[], &camera, None, None);
     assert_eq!(slots, vec![1]);
     // Clearly behind the facet, the line stays hidden.
     let seg = [p(0.3, -0.1, -0.2), p(0.7, -0.1, -0.2)];
-    let slots = line_draw_slots(&verts, &tris, &[seg], &[], &camera, None);
+    let slots =
+      line_draw_slots(&verts, &tris, &[seg], &[], &camera, None, None);
     assert_eq!(slots, vec![0]);
   }
 
