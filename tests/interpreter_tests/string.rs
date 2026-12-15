@@ -6669,6 +6669,22 @@ mod make_expression {
     );
   }
 
+  // Each element of a `RowBox` is a token of its own, so neighbors that
+  // would run together into one name multiply. Regression: `"#"` next to a
+  // `SuperscriptBox` read as the named slot `#Power`.
+  #[test]
+  fn row_box_neighbors_are_separate_tokens() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{RowBox[{\"#\", SuperscriptBox[\"#\", \"2\"]}], \"&\"}]][3], \
+         ToExpression[RowBox[{\"x\", \"2\"}]] /. x -> 5, \
+         ToExpression[RowBox[{\"a\", \"b\"}]]}"
+      )
+      .unwrap(),
+      "{27, 10, a*b}"
+    );
+  }
+
   // `Evaluate[lhs] := rhs` assigns to what `lhs` evaluates to.
   #[test]
   fn evaluate_on_the_left_of_set_delayed() {

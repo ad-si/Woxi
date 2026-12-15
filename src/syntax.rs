@@ -18998,7 +18998,14 @@ pub fn collect_identifier_names<S: std::hash::BuildHasher>(
       collect_identifier_names(e, out);
       collect_identifier_names(index, out);
     }
-    _ => {}
+    // Every other node (an applied pure function `(t = #) &[x]`, `/.`,
+    // `/@`, an association, …) mentions the symbols of its children: a
+    // value whose symbol hides there must still not be captured.
+    other => {
+      for child in expr_children(other) {
+        collect_identifier_names(child, out);
+      }
+    }
   }
 }
 

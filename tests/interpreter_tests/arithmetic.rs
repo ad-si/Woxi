@@ -7253,6 +7253,45 @@ mod expand_threading {
   }
 
   #[test]
+  fn hyperbolic_negative_sum_with_real_coefficients() {
+    // Regression: negating a term with a machine-real coefficient stacked a
+    // -1 on it, so the flipped sum still looked negative and recursed.
+    assert_eq!(
+      interpret("Sinh[-2.*a - 2.*b]").unwrap(),
+      "-Sinh[2.*a + 2.*b]"
+    );
+    assert_eq!(
+      interpret("Cosh[-2.*a - 2.*b]").unwrap(),
+      "Cosh[2.*a + 2.*b]"
+    );
+    assert_eq!(interpret("Tanh[-2.*a - b]").unwrap(), "-Tanh[2.*a + b]");
+    assert_eq!(interpret("Sinh[-2*a - 2.*b]").unwrap(), "-Sinh[2*a + 2.*b]");
+    assert_eq!(
+      interpret("Sin[I*(-2.*a - 2.*b)]").unwrap(),
+      "-I*Sinh[2.*a + 2.*b]"
+    );
+  }
+
+  #[test]
+  fn sin_of_sum_whose_negation_also_leads_negative() {
+    // Regression: the leading-sign flip of an argument whose negation
+    // re-sorts with a negative term in front again recursed forever.
+    assert_eq!(
+      interpret("Sin[-2*(1 - t) + I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}")
+        .unwrap(),
+      "Sin[4 - 3*I]"
+    );
+    assert_eq!(
+      interpret(
+        "Chop[N[Sin[2*(1 - t) - I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}] \
+         - N[Sin[-4 + 3*I]]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
   fn cosh_negative_arg() {
     assert_eq!(interpret("Cosh[-1]").unwrap(), "Cosh[1]");
     assert_eq!(interpret("Cosh[-x]").unwrap(), "Cosh[x]");
