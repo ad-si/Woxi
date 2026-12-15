@@ -6020,6 +6020,34 @@ woxi eval 'Derivative[1, a]'
 The same goes for `Derivative[{1, 2, 3}, Foo -> 1]`, which Woxi prints as
 `Derivative[{1, 2, 3}][Foo -> 1]`.
 
+### Canonical order of strings is a multi-level collation
+
+```sh
+wolframscript -code 'ToCharacterCode[Sort[FromCharacterCode /@ {9825, 9824, 9827, 9826}]]'
+# {{9827}, {9826}, {9825}, {9824}}
+woxi eval 'ToCharacterCode[Sort[FromCharacterCode /@ {9825, 9824, 9827, 9826}]]'
+# {{9824}, {9825}, {9826}, {9827}}
+wolframscript -code 'ToCharacterCode[Sort[{"!&", "@", "!"}]]'   # {{33}, {64}, {33, 38}}
+```
+
+Woxi compares strings character by character (case-insensitively, then
+lowercase first) with code-point ranks plus a few hand-placed letters.
+WL's order (#3988, analyzed 2026-12-15):
+
+- Single characters follow a fixed table that is neither code-point nor
+  Unicode (DUCET) order: `!@#%^&*()_-+=~`{[}]|\<>.,;"?'/:`, then the
+  control characters, …; suits run ♣ ♦ ♥ ♠. Exporting
+  `Sort[FromCharacterCode /@ Range[65533]]` gives the table; it has about
+  1100 code-point runs. Within a case pair WL's choice differs from
+  `char::to_lowercase` (`Ą` before `ą`, and `ÿ`/`Ÿ` are not adjacent).
+- Longer strings are not compared lexicographically by that table.
+  Punctuation, symbols and several letters (`ą`, `Ł`'s neighbors, Cyrillic
+  `а`, `☆`) are ignorable at the first level: `"ąL[B"` and `"аL[ñ"` sort
+  among the words starting with `L`, and `"@"` sorts before `"!&"`.
+
+Matching it needs an implementation of that collation (levels and the
+ignorable set), validated on random strings against wolframscript.
+
 ## Lists, associations and structured objects
 
 ### `BinCounts` with more bins than fit in memory
