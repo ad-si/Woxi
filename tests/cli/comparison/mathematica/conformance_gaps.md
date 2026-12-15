@@ -1092,6 +1092,31 @@ combined fractions further than Woxi does (collecting in `x` with factored
 coefficients), so Woxi keeps a sum of quotients where WL prints one fraction —
 `Together` alone matches exactly on the same inputs.
 
+### `Simplify` picks a different sign or content form of a univariate quotient
+
+The SimplifyCount candidate selection (`simplify_quotient_select`) matches
+about 89% of random univariate integer quotients: 56 of 500 differ (numerator
+degree ≤ 2, denominator degree 1–3, coefficients in -4..4; 2026-12-15).
+`Simplify`SimplifyCount` gives a tie in 31 of them; in 16 WL's form is cheaper
+and Woxi lacks that candidate; in 9 Woxi's form is cheaper but WL never
+generates it. WL does not take the cheapest form either. It keeps an
+already-canonical `-(x/(1 - 2*x + 3*x^2))` (cost 18) over
+`x/(-1 + 2*x - 3*x^2)` (17), and `(2 - 3*x)/(3 - 3*x)` (16) over its `Apart`
+(13). Its answer also depends on the input's sign form, so the candidate set
+must follow WL's transformation sequence, not every sign/content variant. No
+tie order (`Order`, `LeafCount`, `ByteCount`, string length) explains the
+ties (diff fuzzer, seed 1797319343336058000):
+
+```sh
+wolframscript -code 'Simplify[x/(-1 + 2 x - 2 x^2 - 3 x^3)]'  # -(x/(1 - 2*x + 2*x^2 + 3*x^3)); Woxi keeps the input
+wolframscript -code 'Simplify[-(x/(1 - 2 x + 3 x^2))]'        # unchanged; Woxi gives x/(-1 + 2*x - 3*x^2)
+wolframscript -code 'Simplify[-2 x/(-2 + 2 x)]'               # x/(1 - x); Woxi gives -(x/(-1 + x))
+wolframscript -code 'Simplify[(3 x^2)/(-1 + 3 x - 4 x^2)]'    # (-3*x^2)/(1 - 3*x + 4*x^2); Woxi keeps the input
+wolframscript -code 'Simplify[(-3 + 3 x)/(2 - 4 x)]'          # (3*(-1 + x))/(2 - 4*x); Woxi keeps the input
+wolframscript -code 'Simplify[(3 - 3 x)/(-2 + 4 x)]'          # unchanged; Woxi gives (-3*(-1 + x))/(-2 + 4*x)
+wolframscript -code 'Simplify[-3/(4 x + 4 x^2)]'              # unchanged; Woxi gives -3/(4*(x + x^2))
+```
+
 ### `Simplify`, `FullSimplify` and `TrigReduce` pick a different form
 
 Found by the differential fuzzer (2026-11-12):
