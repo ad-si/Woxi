@@ -8915,6 +8915,17 @@ internal hash order. Woxi keeps input order.
   unit grid of the widest layer (halves to the right), so the drawing is
   balanced like WL's; WL's exact coordinate assignment is not decoded, so
   a symmetric drawing (a diamond) can come out half a unit off center.
+  An edge listed in both directions is layered as one edge from the
+  vertex listed first, so a symmetric digraph layers from its first
+  vertex; WL's own cycle breaking for such pairs is not decoded (a stored
+  picture of an 18-vertex cubic graph has six layers like Woxi's, but
+  with two vertices one layer lower).
+- **Pictures in fixed `ItemSize` columns inside a `Pane`**: a picture with
+  its own width widens its column, but only as far as the enclosing pane
+  leaves room; the room is shared in proportion to how much each picture
+  overhangs. Read off one stored picture (eight 55-point pictures with
+  5-point padding in 3-em columns of a 400-point pane); WL's exact
+  column widths in that case are not decoded.
 - **Complete graphs with doubled edges** (every pair of vertices adjacent
   and some pair joined more than once, e.g. a complete digraph listing
   both directions) are laid out as a regular polygon in

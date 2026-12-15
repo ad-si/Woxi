@@ -11855,6 +11855,93 @@ mod wolfram_graph_layouts {
     );
   }
 
+  /// Regression: a digraph listing every edge in both directions (a
+  /// symmetric digraph, as old `GraphPlot` inputs spell an undirected
+  /// graph) had no source, so the depth-first walk strung its vertices
+  /// out in one column. The pairs are read as edges from the vertex
+  /// listed first, so the diamond layers like its directed version.
+  #[test]
+  fn layered_digraph_embedding_of_edge_pairs() {
+    let diamond = "{1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4}";
+    let pairs = "{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 2 -> 4, 4 -> 2, \
+                 3 -> 4, 4 -> 3}";
+    let embedding = |edges: &str| {
+      interpret(&format!(
+        "GraphEmbedding[Graph[{edges}, \
+         GraphLayout -> \"LayeredDigraphEmbedding\"]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(embedding(pairs), embedding(diamond));
+    // Three layers: 1 on top, 2 and 3 side by side, 4 at the bottom.
+    assert_eq!(
+      interpret(&format!(
+        "e = GraphEmbedding[Graph[{pairs}, \
+         GraphLayout -> \"LayeredDigraphEmbedding\"]]; \
+         {{Length[Union[e[[All, 2]]]], e[[2, 2]] == e[[3, 2]], \
+         e[[1, 2]] > e[[2, 2]] > e[[4, 2]]}}"
+      ))
+      .unwrap(),
+      "{3, True, True}"
+    );
+  }
+
+  /// `GraphPlot`'s legacy `Method -> "LayeredDigraphDrawing"` is the
+  /// layered digraph embedding, drawn on its unit grid (neighbors in a
+  /// layer one unit apart) rather than rescaled to unit mean edge length,
+  /// so a vertex shape of radius 0.3 fits between neighbors.
+  #[test]
+  fn graph_plot_layered_digraph_drawing_keeps_unit_grid() {
+    assert_eq!(
+      interpret(
+        "GraphPlot[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, 4 -> 5}, \
+         Method -> \"LayeredDigraphDrawing\"][[1, 1]] == \
+         GraphEmbedding[Graph[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, \
+         4 -> 5}, GraphLayout -> \"LayeredDigraphEmbedding\"]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "e = GraphPlot[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, 4 -> 5}, \
+         Method -> \"LayeredDigraphDrawing\"][[1, 1]]; \
+         Differences[Sort[e[[2 ;; 4, 1]]]]"
+      )
+      .unwrap(),
+      "{1., 1.}"
+    );
+  }
+
+  /// `MultiedgeStyle -> False` (GraphPlot's older spelling of `None`)
+  /// draws an edge and its reverse on top of each other as straight
+  /// lines instead of two curves bulging apart.
+  #[test]
+  fn graph_plot_multiedge_style_false_draws_straight_lines() {
+    assert_eq!(
+      interpret(
+        "Length /@ Cases[GraphPlot[{1 -> 2, 2 -> 1}, \
+         MultiedgeStyle -> False, VertexShapeFunction -> (Disk[#, .1] &)], \
+         Line[p_] :> p, Infinity]"
+      )
+      .unwrap(),
+      "{2, 2}"
+    );
+  }
+
+  /// `ImagePadding` given to a graph plot is the drawing's margin, as for
+  /// any graphic.
+  #[test]
+  fn graph_plot_passes_image_padding() {
+    assert_eq!(
+      interpret(
+        "Options[GraphPlot[{1 -> 2}, ImagePadding -> 5], ImagePadding]"
+      )
+      .unwrap(),
+      "{ImagePadding -> 5}"
+    );
+  }
+
   #[test]
   fn layered_digraph_embedding() {
     assert_eq!(
