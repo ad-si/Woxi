@@ -24775,6 +24775,45 @@ fn stacked_overscript_svg(base: &str, over: &str) -> String {
   )
 }
 
+/// How far a stacked underscript's baseline sits below its base's, in ems
+/// of the base.
+pub(crate) const STACKED_UNDERSCRIPT_DROP_EM: f64 = 0.8;
+
+/// An underscript and an overscript set *below* and *above* their base,
+/// each centered on the widest of the three, as the FrontEnd typesets
+/// `Underoverscript[base, under, over]` (a `⟷` with rate constants above
+/// and below it), in inline SVG markup. As in [`stacked_overscript_svg`],
+/// the pen visits the over- and the underscript (at 70%) first and then
+/// steps back to set the base on the baseline, so the text that follows
+/// runs on after the base unshifted.
+fn stacked_underoverscript_svg(base: &str, under: &str, over: &str) -> String {
+  const SCALE: f64 = 0.7;
+  const RAISE: f64 = STACKED_OVERSCRIPT_RAISE_EM;
+  const DROP: f64 = STACKED_UNDERSCRIPT_DROP_EM;
+  let width =
+    |m: &str| crate::functions::plot_padding::sized_text_width(m, 1.0, 1.0);
+  let base_w = width(base);
+  let over_w = width(over) * SCALE;
+  let under_w = width(under) * SCALE;
+  let w = base_w.max(over_w).max(under_w);
+  let over_lead = (w - over_w) / 2.0;
+  let under_lead = (w - under_w) / 2.0;
+  let base_lead = (w - base_w) / 2.0;
+  format!(
+    "<tspan dx=\"{:.3}em\" dy=\"{:.3}em\" font-size=\"70%\" \
+     data-stack=\"over\">{over}</tspan>\
+     <tspan dx=\"{:.3}em\" dy=\"{:.3}em\" font-size=\"70%\" \
+     data-stack=\"under\">{under}</tspan>\
+     <tspan dx=\"{:.3}em\" dy=\"{:.3}em\">{base}</tspan>",
+    over_lead / SCALE,
+    -RAISE / SCALE,
+    (under_lead - over_lead - over_w) / SCALE,
+    (RAISE + DROP) / SCALE,
+    base_lead - under_lead - under_w,
+    -DROP,
+  )
+}
+
 /// A rendered box layout node. Each node carries its pixel dimensions,
 /// the vertical offset of the baseline from the top, and the SVG elements
 /// needed to draw it (positioned relative to (0, 0) of the node).
@@ -32224,15 +32263,13 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
         )
       }
 
-      // UnderoverscriptBox[base, under, over] → base with both
+      // UnderoverscriptBox[base, under, over] → base with the underscript
+      // stacked below it and the overscript above it.
       "UnderoverscriptBox" if args.len() >= 3 => {
         let base_svg = boxes_to_svg(&args[0]);
         let under_svg = boxes_to_svg(&args[1]);
         let over_svg = boxes_to_svg(&args[2]);
-        format!(
-          "{base_svg}<tspan baseline-shift=\"sub\" font-size=\"70%\">{under_svg}</tspan>\
-           <tspan baseline-shift=\"super\" font-size=\"70%\">{over_svg}</tspan>"
-        )
+        stacked_underoverscript_svg(&base_svg, &under_svg, &over_svg)
       }
 
       // FrameBox[content, ...] → content with frame markers
@@ -35955,11 +35992,13 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         estimate_box_display_width(&args[0])
           + estimate_box_display_width(&args[1]) * 0.7
       }
+      // Both scripts are stacked on the base (see
+      // `stacked_underoverscript_svg`).
       "UnderoverscriptBox" if args.len() >= 3 => {
         let base = estimate_box_display_width(&args[0]);
         let under = estimate_box_display_width(&args[1]) * 0.7;
         let over = estimate_box_display_width(&args[2]) * 0.7;
-        base + under.max(over)
+        base.max(under).max(over)
       }
       "FrameBox" if !args.is_empty() => {
         estimate_box_display_width(&args[0]) + 2.0
@@ -40796,6 +40835,28 @@ fn annotation_lays_out_a_graphic(expr: &Expr) -> bool {
       }
   }
   evaluate_expr_to_expr(expr).is_ok_and(|e| holds_graphic(&e))
+}
+
+/// Whether a static annotation row stacks a script under its base
+/// (`Underoverscript[⟷, k₁, k₂]`, or the same written as an embedded
+/// `\!\(\*UnderoverscriptBox[…]\)` in one of its strings, as a reaction
+/// scheme names its rate constants). Heading text sets its runs on one
+/// line, so such a row is typeset as a display in its place instead.
+fn annotation_stacks_scripts(expr: &Expr) -> bool {
+  match expr {
+    Expr::String(s) => {
+      // The `\!` opener is kept as typed or, read from a notebook, as its
+      // private-use character.
+      (s.contains("\\!") || s.contains('\u{f7c1}'))
+        && (s.contains("UnderoverscriptBox[") || s.contains("UnderscriptBox["))
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "Underoverscript" | "Underscript")
+        || args.iter().any(annotation_stacks_scripts)
+    }
+    Expr::List(items) => items.iter().any(annotation_stacks_scripts),
+    _ => false,
+  }
 }
 
 /// Whether `expr` has a `Control[…]` call anywhere inside it.
@@ -53954,6 +54015,9 @@ fn box_has_stacked_script(boxes: &Expr) -> bool {
             None => !mark.trim().is_empty(),
           }
         };
+      // Rate constants under and over a reaction arrow always stack.
+      let stacked =
+        stacked || (name == "UnderoverscriptBox" && args.len() >= 3);
       stacked || args.iter().any(box_has_stacked_script)
     }
     Expr::List(items) => items.iter().any(box_has_stacked_script),
@@ -64933,7 +64997,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       Expr::FunctionCall { name, .. }
         if is_manipulate_annotation_head(name)
           && !annotation_contains_dynamic(spec)
-          && annotation_lays_out_a_graphic(spec) =>
+          && (annotation_lays_out_a_graphic(spec)
+            || annotation_stacks_scripts(spec)) =>
       {
         push_panel_display(
           crate::syntax::expr_to_source_form(spec),
@@ -82122,6 +82187,20 @@ fn styled_text_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
     // denominators instead of flattening them to a line of `a/b` text.
     Some(evaluated)
       if let Some(svg) = inline_fraction_string_svg(&evaluated) =>
+    {
+      DisplayNode::Static {
+        svg: Some(svg),
+        text: flatten_label_runs(&manipulate_label_runs(&evaluated, false)),
+      }
+    }
+    // A caption that stacks scripts on a base (`O + e ⟷ X` with the rate
+    // constants under and over the arrow) is typeset whole: text runs
+    // would set the scripts on the line beside the arrow.
+    Some(evaluated)
+      if annotation_stacks_scripts(&evaluated)
+        && let svg =
+          crate::evaluator::expr_to_svg(&caption_in_panel_face(&evaluated))
+        && svg.starts_with("<svg") =>
     {
       DisplayNode::Static {
         svg: Some(svg),

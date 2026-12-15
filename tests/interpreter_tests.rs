@@ -6542,6 +6542,44 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_manipulate_annotation_with_stacked_scripts_is_typeset_display() {
+    // A static annotation row whose inline box notation stacks scripts
+    // under and over a base (a reaction arrow with its rate constants) is
+    // a display in its place among the controls, typeset whole, not a
+    // heading that sets the scripts on one line beside the arrow.
+    clear_state();
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[a, Text@Style[Row[{"A", " + e \!\(\*UnderoverscriptBox[\(\[LongLeftRightArrow]\), SubscriptBox[\(k\), \(b\)], SubscriptBox[\(k\), \(f\)]]\) B"}], Medium], {{a, 1}, 0, 2}]"#,
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    assert_eq!(spec.panel_displays, vec![(0, 0)]);
+    assert_eq!(spec.displays.len(), 1, "{:?}", spec.displays);
+    match woxi::functions::graphics::build_manipulate_display(
+      &spec.displays[0],
+      &[],
+    ) {
+      woxi::functions::graphics::DisplayNode::Static {
+        svg: Some(svg), ..
+      } => {
+        assert!(svg.contains("data-stack=\"over\""), "{svg}");
+        assert!(svg.contains("data-stack=\"under\""), "{svg}");
+        assert!(svg.contains("sans-serif"), "panel face: {svg}");
+      }
+      other => panic!("expected a typeset display, got {other:?}"),
+    }
+    // A plain text row stays a heading.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[a, Text@Style[Row[{\"A\", \" + e \", \"B\"}], Medium], {{a, 1}, 0, 2}]",
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    assert_eq!(spec.displays, Vec::<String>::new());
+  }
+
+  #[test]
   fn test_manipulate_picture_captions_are_caption_code() {
     // Both a `Dynamic[…]` picture caption and a static `Graphics[…]` one
     // travel as caption code, since neither has text to store on the

@@ -22863,7 +22863,7 @@ mod plot3d {
       let ticks = export_svg(
         r#"right = Table[{v/4, "r" <> ToString[v]}, {v, 0, 4}];
           Plot[x, {x, 0, 1}, Frame -> True,
-            FrameTicks -> {Automatic, Automatic, None, right}]"#,
+            FrameTicks -> {{Automatic, right}, {Automatic, None}}]"#,
       );
       for label in [">r0<", ">r2<", ">r4<"] {
         assert!(ticks.contains(label), "missing {label}: {ticks}");
@@ -22872,7 +22872,7 @@ mod plot3d {
       let in_module = export_svg(
         r#"Module[{right = {{0.5, "half"}}},
           Show[Plot[x, {x, 0, 1}, Frame -> True,
-            FrameTicks -> {Automatic, Automatic, None, right}]]]"#,
+            FrameTicks -> {{Automatic, right}, {Automatic, None}}]]]"#,
       );
       assert!(in_module.contains(">half<"), "{in_module}");
       assert!(!in_module.contains("100%,33%,33%"), "{in_module}");
@@ -23075,7 +23075,7 @@ mod plot3d {
       let plain = export_svg(
         r#"Graphics[{Line[{{0, 0}, {40, 40}}]}, Frame -> True,
           PlotRange -> {{0, 40}, {0, 40}},
-          FrameTicks -> {{0, 15, 30}, {0, 5, 35}, None, None}]"#,
+          FrameTicks -> {{{0, 5, 35}, None}, {{0, 15, 30}, None}}]"#,
       );
       assert_eq!(
         labels(&plain),
@@ -23085,7 +23085,7 @@ mod plot3d {
       let shown = export_svg(
         r#"Show[ListPlot[{{1, 2}, {3, 9}}, Frame -> True,
           PlotRange -> {{-3, 40}, {-3, 40}},
-          FrameTicks -> {{0, 5, 10}, {0, 5, 10}, None, None}],
+          FrameTicks -> {{{0, 5, 10}, None}, {{0, 5, 10}, None}}],
           Graphics[{Line[{{0, 0}, {40, 40}}]}]]"#,
       );
       assert_eq!(
@@ -23093,6 +23093,61 @@ mod plot3d {
         vec!["0", "5", "10", "0", "5", "10"],
         "{shown}"
       );
+    }
+
+    // Inline `UnderoverscriptBox` notation in text stacks the underscript
+    // below and the overscript above the base, centered on it, rather than
+    // setting them as a subscript and a superscript beside it; the label
+    // is as wide as the widest of the three, not their sum, and leaves room
+    // for the scripts above and below its line.
+    #[test]
+    fn text_underoverscript_box_stacks_its_scripts() {
+      let stacked = export_svg(
+        r#"Text[Row[{"A + e \!\(\*UnderoverscriptBox[\(\[LongLeftRightArrow]\), SubscriptBox[\(k\), \(b\)], SubscriptBox[\(k\), \(f\)]]\) B"}]]"#,
+      );
+      assert!(stacked.contains("data-stack=\"over\""), "{stacked}");
+      assert!(stacked.contains("data-stack=\"under\""), "{stacked}");
+      assert!(!stacked.contains("baseline-shift=\"super\""), "{stacked}");
+      let plain = export_svg(r#"Text[Row[{"A + e \[LongLeftRightArrow] B"}]]"#);
+      let size = |svg: &str| -> (f64, f64) {
+        let attr = |name: &str| -> f64 {
+          let at = svg.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+          svg[at..at + svg[at..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("width"), attr("height"))
+      };
+      let (sw, sh) = size(&stacked);
+      let (pw, ph) = size(&plain);
+      // The scripts (`k_b`, `k_f`) are no wider than the arrow they sit on.
+      assert!((sw - pw).abs() <= 2.0, "{sw} vs {pw}: {stacked}");
+      assert!(sh > ph, "{sh} vs {ph}: {stacked}");
+    }
+
+    // A plot normalizes its `FrameTicks` and no longer accepts the
+    // pre-version-6 flat `{b, l, t, r}` list: Wolfram ignores it and draws
+    // the automatic frame ticks, labeled on the bottom and left edges and
+    // marked on the top and right ones.
+    #[test]
+    fn frame_ticks_flat_four_edge_list_falls_back_to_automatic() {
+      for (flat, auto) in [
+        (
+          "Plot[x, {x, -0.8, 0.6}, Frame -> True, \
+           FrameTicks -> {{-0.5, 0, 0.5}, {-1., 0}, None, None}]",
+          "Plot[x, {x, -0.8, 0.6}, Frame -> True]",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, Frame -> True, \
+           FrameTicks -> {{{0.5, \"half\"}}, {0, 1}, Automatic, None}]",
+          "Plot[x, {x, 0, 1}, Frame -> True]",
+        ),
+        (
+          "ListPlot[{{1, 2}, {3, 9}}, Frame -> True, \
+           FrameTicks -> {{0, 5}, {0, 5}, None, None}]",
+          "ListPlot[{{1, 2}, {3, 9}}, Frame -> True]",
+        ),
+      ] {
+        assert_eq!(export_svg(flat), export_svg(auto), "{flat}");
+      }
     }
 
     // Bare tick positions in a plot's `FrameTicks` are evaluated, so a tick
@@ -56014,8 +56069,9 @@ mod grid_frame_and_background {
     let plot = |head: &str| {
       export_svg(&format!(
         r#"Plot[x, {{x, 0, 2}}, Frame -> True, FrameLabel -> {head}["abc", Bold],
-          FrameTicks -> {{Automatic, Automatic, Automatic,
-            {{{{0, {head}[3]}}, {{1, {head}[12]}}, {{2, {head}[7, Red]}}}}}}]"#
+          FrameTicks -> {{{{Automatic,
+            {{{{0, {head}[3]}}, {{1, {head}[12]}}, {{2, {head}[7, Red]}}}}}},
+            {{Automatic, Automatic}}}}]"#
       ))
     };
     let svg = plot("StyleForm");
