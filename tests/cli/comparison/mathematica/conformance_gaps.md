@@ -1312,6 +1312,20 @@ Needs parser-level `Times` flattening.
 in WL, which keeps integer coefficients.
 
 
+### Built-ins receive the `Unevaluated` wrapper instead of its content
+
+```sh
+wolframscript -code 'Map[Hold, Unevaluated[{1 + 1, 2}]]'   # {Hold[1 + 1], Hold[2]}
+woxi eval 'Map[Hold, Unevaluated[{1 + 1, 2}]]'             # Unevaluated[Hold[{1 + 1, 2}]]
+wolframscript -code 'Scan[Print, Unevaluated[{1 + 1, 2}]]' # prints 2 twice
+woxi eval 'Scan[Print, Unevaluated[{1 + 1, 2}]]'           # prints {1 + 1, 2} once
+```
+
+WL strips a literal `Unevaluated` from each argument before applying a
+built-in and puts it back only when the call stays unevaluated. Woxi keeps
+the wrapper as part of the argument, and only a few built-ins (`Length`,
+pure functions, some predicates) strip it themselves (found 2026-12-15).
+
 ### Unevaluated calls are re-evaluated wherever they are copied
 
 ```wl
