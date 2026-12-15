@@ -1,6 +1,5 @@
 ---
 source: tests/interpreter_tests/graphics.rs
-assertion_line: 10220
 expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 ---
 <svg width="360" height="289" viewBox="0 0 360 289" xmlns="http://www.w3.org/2000/svg">
@@ -5418,6 +5417,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="63.7,170.8 60.0,169.7 61.0,173.7" fill="rgb(255,150,19)" stroke="rgb(255,150,19)" stroke-width="0.5"/>
 <linearGradient id="se6feb3bb37" gradientUnits="userSpaceOnUse" x1="276.5" y1="162.6" x2="278.7" y2="161.0"><stop stop-color="#ffba19"/><stop offset="1" stop-color="#ffb719"/></linearGradient>
 <polygon points="275.7,161.6 279.9,164.1 277.6,159.4" fill="url(#se6feb3bb37)" stroke="url(#se6feb3bb37)" stroke-width="0.5"/>
+<line x1="187.6" y1="61.6" x2="189.5" y2="73.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s097ee8f05c" gradientUnits="userSpaceOnUse" x1="176.2" y1="62.7" x2="175.1" y2="67.6"><stop stop-color="#924f09"/><stop offset="1" stop-color="#874908"/></linearGradient>
 <polygon points="177.1,68.1 174.3,62.9 176.0,62.7" fill="url(#s097ee8f05c)" stroke="url(#s097ee8f05c)" stroke-width="0.5"/>
 <line x1="269.4" y1="153.8" x2="271.2" y2="151.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -5429,7 +5429,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s1bad9bc61f" gradientUnits="userSpaceOnUse" x1="127.7" y1="133.1" x2="131.6" y2="130.3"><stop stop-color="#783f06"/><stop offset="1" stop-color="#6d3905"/></linearGradient>
 <polygon points="128.3,133.9 132.0,130.9 130.6,128.9" fill="url(#s1bad9bc61f)" stroke="url(#s1bad9bc61f)" stroke-width="0.5"/>
 <line x1="293.5" y1="161.9" x2="297.7" y2="164.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="187.3" y1="61.9" x2="189.5" y2="73.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="300.1,168.4 295.9,166.3 298.4,170.8" fill="rgb(255,175,24)" stroke="rgb(255,175,24)" stroke-width="0.5"/>
 <linearGradient id="s295fd2b864" gradientUnits="userSpaceOnUse" x1="76.8" y1="170.4" x2="79.0" y2="167.0"><stop stop-color="#ff9313"/><stop offset="1" stop-color="#ff9013"/></linearGradient>
 <polygon points="80.1,167.8 76.4,166.9 77.5,170.8" fill="url(#s295fd2b864)" stroke="url(#s295fd2b864)" stroke-width="0.5"/>
@@ -5528,6 +5527,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="90.2,166.3 94.0,167.0 92.7,163.1" fill="url(#s8e90d042e2)" stroke="url(#s8e90d042e2)" stroke-width="0.5"/>
 <linearGradient id="s8d1aa91778" gradientUnits="userSpaceOnUse" x1="168.1" y1="70.1" x2="164.1" y2="68.3"><stop stop-color="#954f09"/><stop offset="1" stop-color="#a1560a"/></linearGradient>
 <polygon points="168.0,64.7 164.8,77.5 165.4,65.4" fill="url(#s8d1aa91778)" stroke="url(#s8d1aa91778)" stroke-width="0.5"/>
+<line x1="201.9" y1="63.0" x2="203.6" y2="76.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="181.1,62.8 178.9,62.2 177.4,62.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="46.2" y1="169.2" x2="49.9" y2="170.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se0b7ea26da" gradientUnits="userSpaceOnUse" x1="145.5" y1="93.5" x2="153.1" y2="88.4"><stop stop-color="#854406"/><stop offset="1" stop-color="#924b07"/></linearGradient>
@@ -5539,7 +5539,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="109.0,157.2 112.8,157.2 111.4,153.4" fill="url(#s049d7bedd5)" stroke="url(#s049d7bedd5)" stroke-width="0.5"/>
 <linearGradient id="s4d1ce71263" gradientUnits="userSpaceOnUse" x1="250.4" y1="135.9" x2="248.8" y2="141.3"><stop stop-color="#ff9712"/><stop offset="1" stop-color="#ffa815"/></linearGradient>
 <polygon points="251.4,140.4 247.5,135.1 249.6,141.5" fill="url(#s4d1ce71263)" stroke="url(#s4d1ce71263)" stroke-width="0.5"/>
-<line x1="201.7" y1="63.2" x2="203.6" y2="76.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s737cdac80a" gradientUnits="userSpaceOnUse" x1="264.7" y1="153.4" x2="262.9" y2="156.0"><stop stop-color="#ffb819"/><stop offset="1" stop-color="#ffbe1a"/></linearGradient>
 <polygon points="261.6,154.5 265.7,157.8 263.5,152.5" fill="url(#s737cdac80a)" stroke="url(#s737cdac80a)" stroke-width="0.5"/>
 <line x1="306.1" y1="168.0" x2="307.8" y2="165.6" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
@@ -5748,6 +5747,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="282.2,168.9 286.4,171.3 284.0,166.6" fill="rgb(255,184,25)" stroke="rgb(255,184,25)" stroke-width="0.5"/>
 <linearGradient id="s8003fc9a26" gradientUnits="userSpaceOnUse" x1="262.8" y1="155.3" x2="260.9" y2="158.1"><stop stop-color="#ffbd1a"/><stop offset="1" stop-color="#ffc21b"/></linearGradient>
 <polygon points="259.7,156.5 263.8,160.0 261.6,154.5" fill="url(#s8003fc9a26)" stroke="url(#s8003fc9a26)" stroke-width="0.5"/>
+<line x1="170.9" y1="71.1" x2="172.9" y2="63.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="141.1" y1="108.5" x2="143.4" y2="103.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s439a5bc901" gradientUnits="userSpaceOnUse" x1="132.1" y1="131.0" x2="135.1" y2="125.7"><stop stop-color="#6d3906"/><stop offset="1" stop-color="#663505"/></linearGradient>
 <polygon points="132.0,130.9 135.7,127.1 134.3,125.2" fill="url(#s439a5bc901)" stroke="url(#s439a5bc901)" stroke-width="0.5"/>
@@ -5772,7 +5772,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s212984ddd6" gradientUnits="userSpaceOnUse" x1="254.3" y1="146.7" x2="252.8" y2="151.7"><stop stop-color="#ffb217"/><stop offset="1" stop-color="#ffbe1a"/></linearGradient>
 <polygon points="251.6,148.1 255.7,152.6 253.5,146.4" fill="url(#s212984ddd6)" stroke="url(#s212984ddd6)" stroke-width="0.5"/>
 <polygon points="292.4,171.1 288.2,168.9 290.6,173.6" fill="rgb(255,180,24)" stroke="rgb(255,180,24)" stroke-width="0.5"/>
-<line x1="170.9" y1="71.1" x2="174.8" y2="63.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="267.5" y1="155.8" x2="271.6" y2="158.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc4b62c2bfd" gradientUnits="userSpaceOnUse" x1="236.9" y1="110.6" x2="235.2" y2="111.8"><stop stop-color="#be6108"/><stop offset="1" stop-color="#d46e0b"/></linearGradient>
 <polygon points="237.7,115.1 233.8,106.1 235.9,112.8" fill="url(#sc4b62c2bfd)" stroke="url(#sc4b62c2bfd)" stroke-width="0.5"/>
@@ -5798,6 +5797,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="267.9,163.2 272.0,166.1 269.8,160.9" fill="url(#s4b49b04d7c)" stroke="url(#s4b49b04d7c)" stroke-width="0.5"/>
 <line x1="243.6" y1="129.0" x2="245.4" y2="129.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="189.2,65.2 185.1,64.0 186.9,67.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
+<line x1="168.9" y1="64.4" x2="170.9" y2="71.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfee200bfa4" gradientUnits="userSpaceOnUse" x1="100.7" y1="167.6" x2="103.0" y2="164.0"><stop stop-color="#f78912"/><stop offset="1" stop-color="#ed8311"/></linearGradient>
 <polygon points="104.1,164.6 100.3,164.1 101.6,168.2" fill="url(#sfee200bfa4)" stroke="url(#sfee200bfa4)" stroke-width="0.5"/>
 <line x1="90.2" y1="166.3" x2="92.7" y2="163.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -5830,7 +5830,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="286.4,171.3 290.6,173.6 288.2,168.9" fill="rgb(255,182,25)" stroke="rgb(255,182,25)" stroke-width="0.5"/>
 <polygon points="168.5,64.8 165.4,65.4 166.2,67.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="209.9,65.6 211.8,66.2 210.1,65.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="168.5" y1="64.8" x2="170.9" y2="71.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="64.1" y1="66.2" x2="71.2" y2="60.5" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <polygon points="199.5,65.4 195.4,64.2 197.3,67.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s0dd3060b89" gradientUnits="userSpaceOnUse" x1="93.1" y1="170.8" x2="94.3" y2="167.1"><stop stop-color="#ff8f13"/><stop offset="1" stop-color="#fb8b12"/></linearGradient>
@@ -5842,6 +5841,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s7e2b19a261" gradientUnits="userSpaceOnUse" x1="149.8" y1="82.6" x2="158.1" y2="78.4"><stop stop-color="#924b07"/><stop offset="1" stop-color="#9a5008"/></linearGradient>
 <polygon points="151.5,86.0 154.8,71.8 153.9,84.6" fill="url(#s7e2b19a261)" stroke="url(#s7e2b19a261)" stroke-width="0.5"/>
 <line x1="138.8" y1="113.8" x2="141.1" y2="108.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="197.6" y1="64.0" x2="199.8" y2="62.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="217.9,75.5 213.9,68.8 214.3,67.3" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <linearGradient id="s91740bbd64" gradientUnits="userSpaceOnUse" x1="138.9" y1="113.8" x2="143.0" y2="106.5"><stop stop-color="#5c2f04"/><stop offset="1" stop-color="#572c04"/></linearGradient>
 <polygon points="142.4,106.1 138.8,113.8 140.1,113.1" fill="url(#s91740bbd64)" stroke="url(#s91740bbd64)" stroke-width="0.5"/>
@@ -5865,7 +5865,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="85.1,172.7 88.9,173.5 87.7,169.5" fill="url(#scdf2064c4f)" stroke="url(#scdf2064c4f)" stroke-width="0.5"/>
 <polygon points="51.9,178.3 48.1,177.1 49.1,181.2" fill="rgb(255,153,20)" stroke="rgb(255,153,20)" stroke-width="0.5"/>
 <line x1="80.1" y1="167.8" x2="83.9" y2="168.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="197.6" y1="64.0" x2="201.7" y2="63.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="163.7,66.2 166.2,67.0 165.4,65.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="253.5" y1="146.4" x2="255.4" y2="144.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="scf539c4693" gradientUnits="userSpaceOnUse" x1="135.0" y1="126.9" x2="137.4" y2="120.0"><stop stop-color="#673605"/><stop offset="1" stop-color="#613205"/></linearGradient>
@@ -5929,7 +5928,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="71.2" y1="172.9" x2="73.8" y2="169.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="217.9,75.5 214.3,67.3 217.3,68.8" fill="rgb(68,35,3)" stroke="rgb(68,35,3)" stroke-width="0.5"/>
 <line x1="233.8" y1="106.1" x2="235.6" y2="109.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="185.1" y1="64.0" x2="187.3" y2="61.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="211.8,66.2 209.9,65.6 211.9,69.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="203.6,66.6 199.5,65.4 201.4,68.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="55.6,179.5 59.3,180.6 58.3,176.6" fill="rgb(255,152,20)" stroke="rgb(255,152,20)" stroke-width="0.5"/>
@@ -6017,7 +6015,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s9cf1631baf" gradientUnits="userSpaceOnUse" x1="266.6" y1="166.6" x2="269.0" y2="165.2"><stop stop-color="#ffc61c"/><stop offset="1" stop-color="#ffc21b"/></linearGradient>
 <polygon points="266.0,165.5 270.2,168.5 267.9,163.2" fill="url(#s9cf1631baf)" stroke="url(#s9cf1631baf)" stroke-width="0.5"/>
 <polygon points="88.9,173.5 85.1,172.7 86.3,176.8" fill="rgb(255,147,19)" stroke="rgb(255,147,19)" stroke-width="0.5"/>
-<line x1="201.7" y1="63.2" x2="205.8" y2="64.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="170.2,68.2 174.3,69.4 172.5,66.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s268f3636c9" gradientUnits="userSpaceOnUse" x1="234.1" y1="106.8" x2="233.5" y2="107.1"><stop stop-color="#be6108"/><stop offset="1" stop-color="#d46e0b"/></linearGradient>
 <polygon points="232.1,101.9 235.9,112.8 233.8,106.1" fill="url(#s268f3636c9)" stroke="url(#s268f3636c9)" stroke-width="0.5"/>
@@ -6059,11 +6056,9 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="245.7,144.6 249.7,150.0 247.6,142.9" fill="url(#s8b4b20b219)" stroke="url(#s8b4b20b219)" stroke-width="0.5"/>
 <linearGradient id="s84ed7b3af7" gradientUnits="userSpaceOnUse" x1="241.1" y1="121.7" x2="239.0" y2="129.2"><stop stop-color="#ee7e0e"/><stop offset="1" stop-color="#ff9011"/></linearGradient>
 <polygon points="241.7,129.0 237.8,120.8 239.8,129.4" fill="url(#s84ed7b3af7)" stroke="url(#s84ed7b3af7)" stroke-width="0.5"/>
-<line x1="199.5" y1="65.4" x2="201.7" y2="63.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="288.2" y1="168.9" x2="292.4" y2="171.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s921d42fa98" gradientUnits="userSpaceOnUse" x1="232.2" y1="101.0" x2="231.8" y2="101.2"><stop stop-color="#b85e08"/><stop offset="1" stop-color="#c06209"/></linearGradient>
 <polygon points="233.8,106.1 230.0,95.4 232.1,101.9" fill="url(#s921d42fa98)" stroke="url(#s921d42fa98)" stroke-width="0.5"/>
-<line x1="174.8" y1="63.8" x2="178.8" y2="65.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="42.6,182.8 46.3,184.1 45.4,180.0" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
 <polygon points="201.4,68.8 205.6,70.0 203.6,66.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="76.1,178.0 79.9,179.0 78.7,174.9" fill="rgb(255,149,20)" stroke="rgb(255,149,20)" stroke-width="0.5"/>
@@ -6118,7 +6113,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sc66f9cce51" gradientUnits="userSpaceOnUse" x1="96.5" y1="175.2" x2="97.2" y2="171.4"><stop stop-color="#ff9113"/><stop offset="1" stop-color="#ff8e13"/></linearGradient>
 <polygon points="99.1,171.7 95.2,171.0 96.5,175.2" fill="url(#sc66f9cce51)" stroke="url(#sc66f9cce51)" stroke-width="0.5"/>
 <polygon points="69.6,179.9 73.4,181.0 72.3,176.9" fill="rgb(255,151,20)" stroke="rgb(255,151,20)" stroke-width="0.5"/>
-<line x1="205.8" y1="64.4" x2="209.9" y2="65.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="138.8" y1="113.8" x2="142.4" y2="106.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="174.3,69.4 178.3,70.6 176.6,67.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s99a2ca1a30" gradientUnits="userSpaceOnUse" x1="227.4" y1="90.2" x2="228.4" y2="89.9"><stop stop-color="#bc6008"/><stop offset="1" stop-color="#b85e08"/></linearGradient>
@@ -6132,7 +6126,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s651b09be9a" gradientUnits="userSpaceOnUse" x1="94.5" y1="174.8" x2="95.4" y2="171.0"><stop stop-color="#ff9113"/><stop offset="1" stop-color="#ff8e13"/></linearGradient>
 <polygon points="92.7,174.4 96.5,175.2 95.2,171.0" fill="url(#s651b09be9a)" stroke="url(#s651b09be9a)" stroke-width="0.5"/>
 <line x1="87.7" y1="169.5" x2="91.4" y2="170.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="182.9" y1="66.2" x2="185.1" y2="64.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc2f8fb8b87" gradientUnits="userSpaceOnUse" x1="113.3" y1="165.8" x2="114.6" y2="161.4"><stop stop-color="#e78011"/><stop offset="1" stop-color="#d9780f"/></linearGradient>
 <polygon points="111.7,165.3 115.6,165.6 114.1,161.3" fill="url(#sc2f8fb8b87)" stroke="url(#sc2f8fb8b87)" stroke-width="0.5"/>
 <polygon points="201.4,68.8 197.3,67.6 199.2,71.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -6176,7 +6169,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="52.8,182.4 49.1,181.2 50.1,185.3" fill="rgb(255,153,20)" stroke="rgb(255,153,20)" stroke-width="0.5"/>
 <polygon points="163.9,69.1 159.9,68.2 161.5,71.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="293.1,178.3 297.3,180.4 294.9,175.7" fill="rgb(255,179,24)" stroke="rgb(255,179,24)" stroke-width="0.5"/>
-<line x1="178.8" y1="65.0" x2="182.9" y2="66.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4ce81e0556" gradientUnits="userSpaceOnUse" x1="147.6" y1="87.1" x2="149.4" y2="87.3"><stop stop-color="#874506"/><stop offset="1" stop-color="#8d4806"/></linearGradient>
 <polygon points="146.9,93.7 150.3,78.8 149.2,89.1" fill="url(#s4ce81e0556)" stroke="url(#s4ce81e0556)" stroke-width="0.5"/>
 <linearGradient id="s4cdafca56e" gradientUnits="userSpaceOnUse" x1="259.2" y1="159.9" x2="257.2" y2="162.2"><stop stop-color="#ffc61c"/><stop offset="1" stop-color="#ffcb1d"/></linearGradient>
@@ -6199,14 +6191,12 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="46.3,184.1 50.1,185.3 49.1,181.2" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
 <line x1="125.1" y1="147.1" x2="127.4" y2="141.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="36.0,184.4 32.3,183.1 33.2,187.3" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
-<line x1="209.9" y1="65.6" x2="213.9" y2="68.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd30e400078" gradientUnits="userSpaceOnUse" x1="260.7" y1="165.8" x2="263.2" y2="164.2"><stop stop-color="#ffcb1d"/><stop offset="1" stop-color="#ffc71c"/></linearGradient>
 <polygon points="260.0,164.7 264.1,168.0 261.9,162.3" fill="url(#sd30e400078)" stroke="url(#sd30e400078)" stroke-width="0.5"/>
 <line x1="132.0" y1="130.9" x2="135.7" y2="127.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="290.6" y1="173.6" x2="292.4" y2="171.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="79.9,179.0 83.7,180.0 82.5,175.8" fill="rgb(255,149,20)" stroke="rgb(255,149,20)" stroke-width="0.5"/>
 <polygon points="157.5,70.1 161.5,71.4 159.9,68.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="166.2" y1="67.0" x2="168.5" y2="64.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="184.7,69.6 180.6,68.4 182.4,71.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="216.0,70.2 219.8,70.8 217.3,68.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="274.3,171.3 270.2,168.5 272.4,173.8" fill="rgb(255,194,27)" stroke="rgb(255,194,27)" stroke-width="0.5"/>
@@ -6226,6 +6216,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="29.5,186.0 33.2,187.3 32.3,183.1" fill="rgb(255,155,20)" stroke="rgb(255,155,20)" stroke-width="0.5"/>
 <linearGradient id="s9a2b93b3a8" gradientUnits="userSpaceOnUse" x1="147.0" y1="93.4" x2="146.1" y2="93.1"><stop stop-color="#562c04"/><stop offset="1" stop-color="#512a04"/></linearGradient>
 <polygon points="144.6,99.5 148.1,86.7 146.9,93.7" fill="url(#s9a2b93b3a8)" stroke="url(#s9a2b93b3a8)" stroke-width="0.5"/>
+<line x1="211.8" y1="66.2" x2="213.9" y2="68.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc6d8f918de" gradientUnits="userSpaceOnUse" x1="250.8" y1="150.5" x2="248.6" y2="155.5"><stop stop-color="#ffbd1a"/><stop offset="1" stop-color="#ffc91c"/></linearGradient>
 <polygon points="247.7,152.1 251.8,156.9 249.7,150.0" fill="url(#sc6d8f918de)" stroke="url(#sc6d8f918de)" stroke-width="0.5"/>
 <linearGradient id="se871519b98" gradientUnits="userSpaceOnUse" x1="264.4" y1="168.9" x2="266.9" y2="167.8"><stop stop-color="#ffc91c"/><stop offset="1" stop-color="#ffc61c"/></linearGradient>
@@ -6253,13 +6244,13 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="101.6" y1="168.2" x2="104.1" y2="164.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="73.4,181.0 77.2,182.1 76.1,178.0" fill="rgb(255,151,20)" stroke="rgb(255,151,20)" stroke-width="0.5"/>
 <polygon points="188.8,70.8 192.9,72.0 191.0,68.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
+<line x1="213.8" y1="67.0" x2="213.9" y2="68.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8b336524e9" gradientUnits="userSpaceOnUse" x1="104.6" y1="172.9" x2="105.7" y2="168.8"><stop stop-color="#fe8d13"/><stop offset="1" stop-color="#f58812"/></linearGradient>
 <polygon points="102.9,172.4 106.8,173.1 105.4,168.7" fill="url(#s8b336524e9)" stroke="url(#s8b336524e9)" stroke-width="0.5"/>
 <linearGradient id="s8b40f3268b" gradientUnits="userSpaceOnUse" x1="106.2" y1="172.9" x2="107.7" y2="168.7"><stop stop-color="#fd8d13"/><stop offset="1" stop-color="#f38712"/></linearGradient>
 <polygon points="109.2,169.3 105.4,168.7 106.8,173.1" fill="url(#s8b40f3268b)" stroke="url(#s8b40f3268b)" stroke-width="0.5"/>
 <polygon points="293.1,178.3 288.8,176.1 291.2,180.8" fill="rgb(255,181,25)" stroke="rgb(255,181,25)" stroke-width="0.5"/>
 <polygon points="39.8,185.7 43.5,187.0 42.6,182.8" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
-<line x1="197.3" y1="67.6" x2="199.5" y2="65.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="216.0,70.2 211.9,69.0 213.9,72.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s232f80ff36" gradientUnits="userSpaceOnUse" x1="268.6" y1="171.8" x2="271.1" y2="170.8"><stop stop-color="#ffc61c"/><stop offset="1" stop-color="#ffc31b"/></linearGradient>
 <polygon points="268.2,171.0 272.4,173.8 270.2,168.5" fill="url(#s232f80ff36)" stroke="url(#s232f80ff36)" stroke-width="0.5"/>
@@ -6293,7 +6284,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="243.7,146.6 247.7,152.1 245.7,144.6" fill="url(#sef2cb4742a)" stroke="url(#sef2cb4742a)" stroke-width="0.5"/>
 <linearGradient id="s3b679ca87c" gradientUnits="userSpaceOnUse" x1="93.8" y1="178.6" x2="94.7" y2="174.8"><stop stop-color="#ff9514"/><stop offset="1" stop-color="#ff9113"/></linearGradient>
 <polygon points="96.5,175.2 92.7,174.4 94.0,178.6" fill="url(#s3b679ca87c)" stroke="url(#s3b679ca87c)" stroke-width="0.5"/>
-<line x1="182.9" y1="66.2" x2="186.9" y2="67.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="73.4,181.0 69.6,179.9 70.7,184.1" fill="rgb(255,152,20)" stroke="rgb(255,152,20)" stroke-width="0.5"/>
 <polygon points="56.6,183.6 52.8,182.4 53.9,186.6" fill="rgb(255,153,20)" stroke="rgb(255,153,20)" stroke-width="0.5"/>
 <polygon points="209.7,71.2 213.9,72.4 211.9,69.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -6338,7 +6328,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s8f5ca6eeaf" gradientUnits="userSpaceOnUse" x1="142.7" y1="113.5" x2="140.4" y2="105.8"><stop stop-color="#5c2f04"/><stop offset="1" stop-color="#562c04"/></linearGradient>
 <polygon points="143.7,104.8 140.1,113.1 141.6,113.8" fill="url(#s8f5ca6eeaf)" stroke="url(#s8f5ca6eeaf)" stroke-width="0.5"/>
 <line x1="45.4" y1="180.0" x2="49.1" y2="181.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="180.6" y1="68.4" x2="182.9" y2="66.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="199.2,71.0 195.1,69.8 197.0,73.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="se98744adb0" gradientUnits="userSpaceOnUse" x1="85.5" y1="176.9" x2="86.1" y2="181.2"><stop stop-color="#ff9414"/><stop offset="1" stop-color="#ff9714"/></linearGradient>
 <polygon points="83.7,180.0 87.5,181.0 86.3,176.8" fill="url(#se98744adb0)" stroke="url(#se98744adb0)" stroke-width="0.5"/>
@@ -6356,13 +6345,13 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="66.9,183.0 63.1,181.8 64.2,186.0" fill="rgb(255,153,20)" stroke="rgb(255,153,20)" stroke-width="0.5"/>
 <linearGradient id="sb3909bbc72" gradientUnits="userSpaceOnUse" x1="250.6" y1="152.9" x2="248.9" y2="159.1"><stop stop-color="#ffc31b"/><stop offset="1" stop-color="#ffce1d"/></linearGradient>
 <polygon points="251.8,156.9 247.7,152.1 249.8,159.3" fill="url(#sb3909bbc72)" stroke="url(#sb3909bbc72)" stroke-width="0.5"/>
-<line x1="211.9" y1="69.0" x2="213.9" y2="68.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="209.7,71.2 205.6,70.0 207.5,73.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="22.8" y1="188.7" x2="22.2" y2="185.0" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <linearGradient id="se5e3dff619" gradientUnits="userSpaceOnUse" x1="151.2" y1="79.2" x2="151.5" y2="79.3"><stop stop-color="#8d4806"/><stop offset="1" stop-color="#954d07"/></linearGradient>
 <polygon points="149.2,89.1 152.3,74.5 152.5,74.2" fill="url(#se5e3dff619)" stroke="url(#se5e3dff619)" stroke-width="0.5"/>
 <polygon points="50.1,185.3 46.3,184.1 47.3,188.2" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
 <line x1="299.1" y1="177.8" x2="300.9" y2="175.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
+<line x1="159.9" y1="69.9" x2="160.2" y2="68.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5da58eb601" gradientUnits="userSpaceOnUse" x1="240.2" y1="123.0" x2="236.2" y2="129.2"><stop stop-color="#f5830f"/><stop offset="1" stop-color="#ff9612"/></linearGradient>
 <polygon points="239.8,129.4 235.9,120.3 237.8,130.3" fill="url(#s5da58eb601)" stroke="url(#s5da58eb601)" stroke-width="0.5"/>
 <polygon points="83.7,180.0 79.9,179.0 81.0,183.2" fill="rgb(255,151,20)" stroke="rgb(255,151,20)" stroke-width="0.5"/>
@@ -6395,7 +6384,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="239.7,139.9 243.7,146.6 241.7,138.1" fill="url(#sa6b8e668f6)" stroke="url(#sa6b8e668f6)" stroke-width="0.5"/>
 <linearGradient id="saf76b28036" gradientUnits="userSpaceOnUse" x1="253.2" y1="157.7" x2="250.8" y2="161.6"><stop stop-color="#ffc91c"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="249.8,159.3 253.9,163.5 251.8,156.9" fill="url(#saf76b28036)" stroke="url(#saf76b28036)" stroke-width="0.5"/>
-<line x1="186.9" y1="67.4" x2="191.0" y2="68.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="155.1,72.4 159.1,73.6 157.5,70.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sc9d8df8ed8" gradientUnits="userSpaceOnUse" x1="125.2" y1="161.0" x2="126.6" y2="155.6"><stop stop-color="#cc710f"/><stop offset="1" stop-color="#b5640d"/></linearGradient>
 <polygon points="128.1,156.0 124.2,156.4 125.7,161.2" fill="url(#sc9d8df8ed8)" stroke="url(#sc9d8df8ed8)" stroke-width="0.5"/>
@@ -6405,14 +6393,12 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sac2f446059" gradientUnits="userSpaceOnUse" x1="246.5" y1="147.1" x2="245.0" y2="154.4"><stop stop-color="#ffb919"/><stop offset="1" stop-color="#ffc91c"/></linearGradient>
 <polygon points="247.7,152.1 243.7,146.6 245.7,154.5" fill="url(#sac2f446059)" stroke="url(#sac2f446059)" stroke-width="0.5"/>
 <polygon points="152.3,74.5 149.2,89.1 150.3,78.8" fill="rgb(142,72,6)" stroke="rgb(142,72,6)" stroke-width="0.5"/>
-<line x1="163.9" y1="69.1" x2="166.2" y2="67.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="154.4,72.2 155.1,72.4 154.8,71.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="182.4,71.8 178.3,70.6 180.1,74.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="99.1" y1="171.7" x2="101.6" y2="168.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9fe30216f3" gradientUnits="userSpaceOnUse" x1="108.6" y1="173.4" x2="109.3" y2="169.3"><stop stop-color="#fd8d13"/><stop offset="1" stop-color="#f38712"/></linearGradient>
 <polygon points="106.8,173.1 110.6,173.7 109.2,169.3" fill="url(#s9fe30216f3)" stroke="url(#s9fe30216f3)" stroke-width="0.5"/>
 <line x1="288.8" y1="176.1" x2="290.6" y2="173.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="159.9" y1="69.9" x2="163.9" y2="69.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfe2f0350ba" gradientUnits="userSpaceOnUse" x1="104.0" y1="176.8" x2="105.0" y2="172.7"><stop stop-color="#ff9214"/><stop offset="1" stop-color="#fd8d13"/></linearGradient>
 <polygon points="106.8,173.1 102.9,172.4 104.2,176.8" fill="url(#sfe2f0350ba)" stroke="url(#sfe2f0350ba)" stroke-width="0.5"/>
 <linearGradient id="s9a624c468f" gradientUnits="userSpaceOnUse" x1="110.4" y1="173.7" x2="111.3" y2="169.4"><stop stop-color="#fd8d13"/><stop offset="1" stop-color="#f28712"/></linearGradient>
@@ -6475,7 +6461,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="94.0,178.6 90.1,177.7 91.4,182.0" fill="url(#s2a95bbd7e9)" stroke="url(#s2a95bbd7e9)" stroke-width="0.5"/>
 <polygon points="186.5,73.0 190.7,74.2 188.8,70.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="266.0" y1="165.5" x2="270.2" y2="168.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="195.1" y1="69.8" x2="197.3" y2="67.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="213.9,72.4 209.7,71.2 211.7,74.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="291.2,180.8 287.0,178.6 289.4,183.5" fill="rgb(255,183,25)" stroke="rgb(255,183,25)" stroke-width="0.5"/>
 <linearGradient id="se6c195b077" gradientUnits="userSpaceOnUse" x1="89.3" y1="181.5" x2="90.3" y2="177.8"><stop stop-color="#ff9714"/><stop offset="1" stop-color="#ff9414"/></linearGradient>
@@ -6517,7 +6502,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="232.1" y1="101.9" x2="235.9" y2="112.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="47.3,188.2 51.1,189.5 50.1,185.3" fill="rgb(255,155,20)" stroke="rgb(255,155,20)" stroke-width="0.5"/>
 <line x1="270.2" y1="168.5" x2="274.3" y2="171.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="191.0" y1="68.6" x2="195.1" y2="69.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="295.9" y1="195.4" x2="300.6" y2="188.3" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <polygon points="285.1,181.2 289.4,183.5 287.0,178.6" fill="rgb(255,184,25)" stroke="rgb(255,184,25)" stroke-width="0.5"/>
 <polygon points="159.1,73.6 163.2,74.8 161.5,71.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -6546,7 +6530,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sb354b73cd4" gradientUnits="userSpaceOnUse" x1="276.7" y1="179.0" x2="280.9" y2="178.9"><stop stop-color="#ffc01b"/><stop offset="1" stop-color="#ffbc1a"/></linearGradient>
 <polygon points="280.9,178.9 276.6,176.4 279.0,181.5" fill="url(#sb354b73cd4)" stroke="url(#sb354b73cd4)" stroke-width="0.5"/>
 <polygon points="64.2,186.0 60.4,184.8 61.5,189.0" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
-<line x1="178.3" y1="70.6" x2="180.6" y2="68.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="197.0,73.2 192.9,72.0 194.8,75.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s401d229b25" gradientUnits="userSpaceOnUse" x1="132.0" y1="155.4" x2="132.3" y2="149.1"><stop stop-color="#b1620d"/><stop offset="1" stop-color="#95510a"/></linearGradient>
 <polygon points="134.3,149.2 130.4,150.3 132.0,155.4" fill="url(#s401d229b25)" stroke="url(#s401d229b25)" stroke-width="0.5"/>
@@ -6579,7 +6562,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="99.1" y1="171.7" x2="102.9" y2="172.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="135.7" y1="127.1" x2="139.4" y2="122.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="74.5,185.3 78.4,186.4 77.2,182.1" fill="rgb(255,153,20)" stroke="rgb(255,153,20)" stroke-width="0.5"/>
-<line x1="163.9" y1="69.1" x2="167.9" y2="70.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="scb4a547813" gradientUnits="userSpaceOnUse" x1="239.5" y1="131.4" x2="235.6" y2="137.1"><stop stop-color="#ff9712"/><stop offset="1" stop-color="#ffac17"/></linearGradient>
 <polygon points="235.8,131.7 239.7,139.9 237.8,130.3" fill="url(#scb4a547813)" stroke="url(#scb4a547813)" stroke-width="0.5"/>
 <linearGradient id="s3b02c371ab" gradientUnits="userSpaceOnUse" x1="114.3" y1="174.4" x2="115.2" y2="169.9"><stop stop-color="#fe8e13"/><stop offset="1" stop-color="#f18712"/></linearGradient>
@@ -6613,7 +6595,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s491173d6a6" gradientUnits="userSpaceOnUse" x1="129.5" y1="161.1" x2="130.1" y2="155.2"><stop stop-color="#ca700f"/><stop offset="1" stop-color="#b1620d"/></linearGradient>
 <polygon points="132.0,155.4 128.1,156.0 129.6,161.1" fill="url(#s491173d6a6)" stroke="url(#s491173d6a6)" stroke-width="0.5"/>
 <line x1="241.7" y1="138.1" x2="245.7" y2="144.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="209.7" y1="71.2" x2="211.9" y2="69.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="115.6" y1="165.6" x2="118.0" y2="161.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s793b05fdb0" gradientUnits="userSpaceOnUse" x1="230.8" y1="95.6" x2="229.8" y2="96.0"><stop stop-color="#b35b08"/><stop offset="1" stop-color="#c46509"/></linearGradient>
 <polygon points="232.1,101.9 228.3,88.2 230.2,97.3" fill="url(#s793b05fdb0)" stroke="url(#s793b05fdb0)" stroke-width="0.5"/>
@@ -6630,12 +6611,11 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="152.7,74.6 156.8,75.8 155.1,72.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s47ba4361f6" gradientUnits="userSpaceOnUse" x1="256.5" y1="170.9" x2="259.2" y2="169.6"><stop stop-color="#ffd31f"/><stop offset="1" stop-color="#ffcf1e"/></linearGradient>
 <polygon points="256.0,169.9 260.2,173.2 258.0,167.2" fill="url(#s47ba4361f6)" stroke="url(#s47ba4361f6)" stroke-width="0.5"/>
+<line x1="149.2" y1="89.1" x2="152.3" y2="74.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="211.7,74.6 215.9,75.9 213.9,72.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="161.5" y1="71.4" x2="163.9" y2="69.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="180.1,74.0 176.0,72.8 177.8,76.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s3136756be1" gradientUnits="userSpaceOnUse" x1="244.9" y1="150.0" x2="242.6" y2="156.9"><stop stop-color="#ffc01b"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="245.7,154.5 241.7,148.9 243.7,157.3" fill="url(#s3136756be1)" stroke="url(#s3136756be1)" stroke-width="0.5"/>
-<line x1="149.2" y1="89.1" x2="152.7" y2="74.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s55aaed38f7" gradientUnits="userSpaceOnUse" x1="241.1" y1="140.5" x2="238.0" y2="147.3"><stop stop-color="#ffac17"/><stop offset="1" stop-color="#ffc01b"/></linearGradient>
 <polygon points="237.7,142.2 241.7,148.9 239.7,139.9" fill="url(#s55aaed38f7)" stroke="url(#s55aaed38f7)" stroke-width="0.5"/>
 <line x1="287.0" y1="178.6" x2="288.8" y2="176.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -6644,7 +6624,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="278.5" y1="173.9" x2="282.7" y2="176.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s555a3fd2c2" gradientUnits="userSpaceOnUse" x1="266.4" y1="176.4" x2="270.5" y2="176.4"><stop stop-color="#ffc91d"/><stop offset="1" stop-color="#ffc51c"/></linearGradient>
 <polygon points="270.5,176.4 266.3,173.6 268.6,179.1" fill="url(#s555a3fd2c2)" stroke="url(#s555a3fd2c2)" stroke-width="0.5"/>
-<line x1="195.1" y1="69.8" x2="199.2" y2="71.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="163.2,74.8 167.3,76.0 165.6,72.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="51.1,189.5 54.9,190.8 53.9,186.6" fill="rgb(255,155,20)" stroke="rgb(255,155,20)" stroke-width="0.5"/>
 <line x1="118.0" y1="161.3" x2="121.8" y2="161.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -6679,7 +6658,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="68.0,187.2 64.2,186.0 65.3,190.3" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
 <polygon points="184.3,75.2 188.4,76.5 186.5,73.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="152.7,74.6 152.3,74.5 151.6,75.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="192.9" y1="72.0" x2="195.1" y2="69.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="211.7,74.6 207.5,73.4 209.5,76.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="60.4" y1="184.8" x2="63.1" y2="181.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1626d61948" gradientUnits="userSpaceOnUse" x1="127.2" y1="166.3" x2="127.7" y2="160.9"><stop stop-color="#e07d11"/><stop offset="1" stop-color="#ca700f"/></linearGradient>
@@ -6693,7 +6671,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="274.7,179.1 270.5,176.4 272.8,181.8" fill="url(#s46b58639f6)" stroke="url(#s46b58639f6)" stroke-width="0.5"/>
 <line x1="29.5" y1="186.0" x2="33.2" y2="187.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="29.5" y1="186.0" x2="33.2" y2="187.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
-<line x1="167.9" y1="70.4" x2="172.0" y2="71.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s6fe81b7e41" gradientUnits="userSpaceOnUse" x1="136.8" y1="148.6" x2="135.4" y2="142.6"><stop stop-color="#95510a"/><stop offset="1" stop-color="#814508"/></linearGradient>
 <polygon points="134.3,149.2 138.2,148.1 136.5,142.4" fill="url(#s6fe81b7e41)" stroke="url(#s6fe81b7e41)" stroke-width="0.5"/>
 <polygon points="194.8,75.4 199.0,76.7 197.0,73.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -6711,6 +6688,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="132.0,155.4 135.9,154.9 134.3,149.2" fill="url(#s318bc7d57a)" stroke="url(#s318bc7d57a)" stroke-width="0.5"/>
 <line x1="142.4" y1="106.1" x2="145.9" y2="95.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="44.5,191.2 48.3,192.5 47.3,188.2" fill="rgb(255,155,20)" stroke="rgb(255,155,20)" stroke-width="0.5"/>
+<line x1="223.2" y1="73.8" x2="224.1" y2="81.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="205.3,75.7 209.5,76.9 207.5,73.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="237.8" y1="130.3" x2="239.8" y2="129.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s684746d343" gradientUnits="userSpaceOnUse" x1="151.5" y1="76.4" x2="151.3" y2="76.3"><stop stop-color="#8d4806"/><stop offset="1" stop-color="#934b07"/></linearGradient>
@@ -6752,7 +6730,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="251.9,166.2 247.8,162.0 249.9,169.1" fill="url(#sf73f4fcc2f)" stroke="url(#sf73f4fcc2f)" stroke-width="0.5"/>
 <linearGradient id="s3563171d5a" gradientUnits="userSpaceOnUse" x1="99.3" y1="179.4" x2="99.9" y2="183.9"><stop stop-color="#ff9514"/><stop offset="1" stop-color="#ff9815"/></linearGradient>
 <polygon points="101.7,180.5 97.8,179.6 99.2,184.0" fill="url(#s3563171d5a)" stroke="url(#s3563171d5a)" stroke-width="0.5"/>
-<line x1="199.2" y1="71.0" x2="203.4" y2="72.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="258.0" y1="167.2" x2="260.0" y2="164.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="167.3,76.0 171.4,77.3 169.6,73.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="94.0" y1="178.6" x2="96.5" y2="175.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -6761,7 +6738,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="150.6,77.0 152.7,74.6 151.6,75.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s2b026d8a8c" gradientUnits="userSpaceOnUse" x1="97.1" y1="183.6" x2="97.9" y2="179.6"><stop stop-color="#ff9815"/><stop offset="1" stop-color="#ff9514"/></linearGradient>
 <polygon points="95.3,183.0 99.2,184.0 97.8,179.6" fill="url(#s2b026d8a8c)" stroke="url(#s2b026d8a8c)" stroke-width="0.5"/>
-<line x1="176.0" y1="72.8" x2="178.3" y2="70.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="194.8,75.4 190.7,74.2 192.6,77.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sc2cebd4895" gradientUnits="userSpaceOnUse" x1="131.8" y1="161.1" x2="131.5" y2="155.5"><stop stop-color="#ca710f"/><stop offset="1" stop-color="#b1620d"/></linearGradient>
 <polygon points="129.6,161.1 133.6,161.0 132.0,155.4" fill="url(#sc2cebd4895)" stroke="url(#sc2cebd4895)" stroke-width="0.5"/>
@@ -6770,7 +6746,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="71.9,188.4 75.7,189.6 74.5,185.3" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
 <linearGradient id="sc1057a3976" gradientUnits="userSpaceOnUse" x1="256.4" y1="173.3" x2="260.1" y2="172.8"><stop stop-color="#ffd31f"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="260.2,173.2 256.0,169.9 258.2,176.1" fill="url(#sc1057a3976)" stroke="url(#sc1057a3976)" stroke-width="0.5"/>
-<line x1="222.2" y1="74.9" x2="224.1" y2="81.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd8b27a2781" gradientUnits="userSpaceOnUse" x1="123.0" y1="171.1" x2="123.1" y2="166.1"><stop stop-color="#f28813"/><stop offset="1" stop-color="#e17d11"/></linearGradient>
 <polygon points="120.9,170.7 124.9,171.2 123.3,166.1" fill="url(#sd8b27a2781)" stroke="url(#sd8b27a2781)" stroke-width="0.5"/>
 <line x1="237.8" y1="130.3" x2="241.7" y2="138.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -6809,7 +6784,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s0fc74f6cf2" gradientUnits="userSpaceOnUse" x1="149.5" y1="80.9" x2="149.8" y2="81.0"><stop stop-color="#512a04"/><stop offset="1" stop-color="#542b04"/></linearGradient>
 <polygon points="148.1,86.7 150.5,77.3 150.3,78.8" fill="url(#s0fc74f6cf2)" stroke="url(#s0fc74f6cf2)" stroke-width="0.5"/>
 <polygon points="71.9,188.4 68.0,187.2 69.1,191.5" fill="rgb(255,154,20)" stroke="rgb(255,154,20)" stroke-width="0.5"/>
-<line x1="172.0" y1="71.6" x2="176.0" y2="72.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="245.7" y1="154.5" x2="247.7" y2="152.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s412b0ee136" gradientUnits="userSpaceOnUse" x1="133.9" y1="161.0" x2="133.7" y2="155.0"><stop stop-color="#ca710f"/><stop offset="1" stop-color="#af610d"/></linearGradient>
 <polygon points="135.9,154.9 132.0,155.4 133.6,161.0" fill="url(#s412b0ee136)" stroke="url(#s412b0ee136)" stroke-width="0.5"/>
@@ -6829,7 +6803,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s9f4aab5b52" gradientUnits="userSpaceOnUse" x1="249.4" y1="163.7" x2="247.0" y2="166.2"><stop stop-color="#ffd41f"/><stop offset="1" stop-color="#ffd920"/></linearGradient>
 <polygon points="245.7,164.9 249.9,169.1 247.8,162.0" fill="url(#s9f4aab5b52)" stroke="url(#s9f4aab5b52)" stroke-width="0.5"/>
 <polygon points="167.3,76.0 163.2,74.8 164.9,78.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="207.5" y1="73.4" x2="209.7" y2="71.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfed794d1d7" gradientUnits="userSpaceOnUse" x1="254.1" y1="173.3" x2="257.5" y2="172.6"><stop stop-color="#ffd61f"/><stop offset="1" stop-color="#ffd21e"/></linearGradient>
 <polygon points="254.0,172.7 258.2,176.1 256.0,169.9" fill="url(#sfed794d1d7)" stroke="url(#sfed794d1d7)" stroke-width="0.5"/>
 <linearGradient id="sfdbb3916cd" gradientUnits="userSpaceOnUse" x1="86.5" y1="184.2" x2="86.8" y2="188.7"><stop stop-color="#ff9814"/><stop offset="1" stop-color="#ff9b15"/></linearGradient>
@@ -6846,7 +6819,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="209.5,76.9 213.7,78.1 211.7,74.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s223768b5a7" gradientUnits="userSpaceOnUse" x1="129.4" y1="166.6" x2="129.3" y2="161.1"><stop stop-color="#e17e11"/><stop offset="1" stop-color="#ca700f"/></linearGradient>
 <polygon points="127.2,166.3 131.2,166.6 129.6,161.1" fill="url(#s223768b5a7)" stroke="url(#s223768b5a7)" stroke-width="0.5"/>
-<line x1="159.1" y1="73.6" x2="161.5" y2="71.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="177.8,76.3 173.7,75.0 175.5,78.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="48.3,192.5 52.1,193.8 51.1,189.5" fill="rgb(255,155,20)" stroke="rgb(255,155,20)" stroke-width="0.5"/>
 <linearGradient id="s983e0d146d" gradientUnits="userSpaceOnUse" x1="239.3" y1="143.0" x2="235.9" y2="149.8"><stop stop-color="#ffb418"/><stop offset="1" stop-color="#ffc81d"/></linearGradient>
@@ -6870,7 +6842,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="291.2" y1="180.8" x2="295.5" y2="183.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="270.5" y1="176.4" x2="272.4" y2="173.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="132.7" y1="144.2" x2="136.5" y2="142.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="203.4" y1="72.2" x2="207.5" y2="73.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="171.4,77.3 175.5,78.5 173.7,75.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s390760d806" gradientUnits="userSpaceOnUse" x1="131.6" y1="166.6" x2="131.4" y2="161.0"><stop stop-color="#e17e11"/><stop offset="1" stop-color="#ca700f"/></linearGradient>
 <polygon points="133.6,161.0 129.6,161.1 131.2,166.6" fill="url(#s390760d806)" stroke="url(#s390760d806)" stroke-width="0.5"/>
@@ -6904,7 +6875,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="182.0,77.5 186.1,78.7 184.3,75.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="58.7,192.1 62.6,193.3 61.5,189.0" fill="rgb(255,155,20)" stroke="rgb(255,155,20)" stroke-width="0.5"/>
 <polygon points="75.7,189.6 79.6,190.8 78.4,186.4" fill="rgb(255,154,21)" stroke="rgb(255,154,21)" stroke-width="0.5"/>
-<line x1="190.7" y1="74.2" x2="192.9" y2="72.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s730bf8ccc2" gradientUnits="userSpaceOnUse" x1="262.4" y1="179.0" x2="266.8" y2="179.2"><stop stop-color="#ffce1e"/><stop offset="1" stop-color="#ffc91d"/></linearGradient>
 <polygon points="262.4,179.1 266.6,181.9 264.4,176.3" fill="url(#s730bf8ccc2)" stroke="url(#s730bf8ccc2)" stroke-width="0.5"/>
 <polygon points="209.5,76.9 205.3,75.7 207.3,79.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -6938,7 +6908,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="148.1,86.7 149.4,79.6 150.5,77.3" fill="url(#s7eec8b3222)" stroke="url(#s7eec8b3222)" stroke-width="0.5"/>
 <linearGradient id="se8be6a8eb6" gradientUnits="userSpaceOnUse" x1="239.0" y1="146.1" x2="236.3" y2="154.4"><stop stop-color="#ffbd1a"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="239.6,151.7 235.6,145.0 237.5,154.8" fill="url(#se8be6a8eb6)" stroke="url(#se8be6a8eb6)" stroke-width="0.5"/>
-<line x1="176.0" y1="72.8" x2="180.1" y2="74.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5c6ba6f838" gradientUnits="userSpaceOnUse" x1="138.4" y1="154.7" x2="137.2" y2="148.3"><stop stop-color="#b0620d"/><stop offset="1" stop-color="#94510a"/></linearGradient>
 <polygon points="135.9,154.9 139.8,154.4 138.2,148.1" fill="url(#s5c6ba6f838)" stroke="url(#s5c6ba6f838)" stroke-width="0.5"/>
 <polygon points="203.1,77.9 207.3,79.2 205.3,75.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -6988,7 +6957,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="164.9,78.3 169.1,79.6 167.3,76.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s419e5a43f5" gradientUnits="userSpaceOnUse" x1="254.2" y1="176.0" x2="258.2" y2="175.8"><stop stop-color="#ffd61f"/><stop offset="1" stop-color="#ffd21e"/></linearGradient>
 <polygon points="258.2,176.1 254.0,172.7 256.2,179.0" fill="url(#s419e5a43f5)" stroke="url(#s419e5a43f5)" stroke-width="0.5"/>
-<line x1="173.7" y1="75.0" x2="176.0" y2="72.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="192.6,77.7 188.4,76.5 190.3,80.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="86.1,188.7 90.0,189.8 88.8,185.4" fill="rgb(255,154,21)" stroke="rgb(255,154,21)" stroke-width="0.5"/>
 <linearGradient id="s1b53d2fa1b" gradientUnits="userSpaceOnUse" x1="230.9" y1="99.5" x2="229.5" y2="99.9"><stop stop-color="#c46509"/><stop offset="1" stop-color="#de750c"/></linearGradient>
@@ -6996,7 +6964,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="64.2" y1="186.0" x2="68.0" y2="187.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="224.3,78.4 226.3,78.9 225.5,77.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="291.9,188.3 287.6,186.2 290.0,191.1" fill="rgb(255,183,25)" stroke="rgb(255,183,25)" stroke-width="0.5"/>
-<line x1="207.5" y1="73.4" x2="211.7" y2="74.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="175.5,78.5 179.7,79.8 177.8,76.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s28f8b78c16" gradientUnits="userSpaceOnUse" x1="235.6" y1="111.3" x2="229.6" y2="119.6"><stop stop-color="#e77b0e"/><stop offset="1" stop-color="#ff8d11"/></linearGradient>
 <polygon points="233.9,120.3 230.1,107.4 231.9,121.3" fill="url(#s28f8b78c16)" stroke="url(#s28f8b78c16)" stroke-width="0.5"/>
@@ -7057,7 +7024,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="164.9,78.3 160.8,77.1 162.6,80.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s6851c0e02e" gradientUnits="userSpaceOnUse" x1="106.7" y1="181.0" x2="108.2" y2="185.7"><stop stop-color="#ff9614"/><stop offset="1" stop-color="#ff9b15"/></linearGradient>
 <polygon points="109.6,182.3 105.6,181.4 107.0,186.1" fill="url(#s6851c0e02e)" stroke="url(#s6851c0e02e)" stroke-width="0.5"/>
-<line x1="205.3" y1="75.7" x2="207.5" y2="73.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="224.3,78.4 220.1,77.1 222.2,80.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="108.1" y1="177.6" x2="110.6" y2="173.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s11942002a2" gradientUnits="userSpaceOnUse" x1="276.7" y1="186.3" x2="281.3" y2="187.1"><stop stop-color="#ffbf1b"/><stop offset="1" stop-color="#ffbc1a"/></linearGradient>
@@ -7067,13 +7033,11 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="239.5,163.5 243.7,168.1 241.6,160.2" fill="url(#sb0c4daeb08)" stroke="url(#sb0c4daeb08)" stroke-width="0.5"/>
 <linearGradient id="s470412fba3" gradientUnits="userSpaceOnUse" x1="104.7" y1="181.6" x2="105.7" y2="186.3"><stop stop-color="#ff9614"/><stop offset="1" stop-color="#ff9b15"/></linearGradient>
 <polygon points="103.1,185.0 107.0,186.1 105.6,181.4" fill="url(#s470412fba3)" stroke="url(#s470412fba3)" stroke-width="0.5"/>
-<line x1="180.1" y1="74.0" x2="184.3" y2="75.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s571ebe3ddc" gradientUnits="userSpaceOnUse" x1="142.4" y1="147.0" x2="142.1" y2="138.4"><stop stop-color="#93510a"/><stop offset="1" stop-color="#743e07"/></linearGradient>
 <polygon points="144.3,138.4 140.4,140.4 142.1,147.0" fill="url(#s571ebe3ddc)" stroke="url(#s571ebe3ddc)" stroke-width="0.5"/>
 <linearGradient id="s7e0f0d3ac1" gradientUnits="userSpaceOnUse" x1="124.4" y1="176.3" x2="124.9" y2="171.2"><stop stop-color="#ff9114"/><stop offset="1" stop-color="#f28813"/></linearGradient>
 <polygon points="122.4,175.7 126.4,176.4 124.9,171.2" fill="url(#s7e0f0d3ac1)" stroke="url(#s7e0f0d3ac1)" stroke-width="0.5"/>
 <polygon points="207.3,79.2 211.6,80.4 209.5,76.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="156.8" y1="75.8" x2="159.1" y2="73.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="175.5,78.5 171.4,77.3 173.2,80.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s60a04e1f72" gradientUnits="userSpaceOnUse" x1="135.7" y1="166.9" x2="135.3" y2="160.9"><stop stop-color="#e48012"/><stop offset="1" stop-color="#ca710f"/></linearGradient>
 <polygon points="137.5,161.0 133.6,161.0 135.2,166.9" fill="url(#s60a04e1f72)" stroke="url(#s60a04e1f72)" stroke-width="0.5"/>
@@ -7130,8 +7094,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="146.8,109.3 143.1,116.4 144.7,121.3" fill="url(#s78e8c1df48)" stroke="url(#s78e8c1df48)" stroke-width="0.5"/>
 <linearGradient id="s44ef64dea0" gradientUnits="userSpaceOnUse" x1="239.1" y1="155.6" x2="236.0" y2="161.7"><stop stop-color="#ffd01e"/><stop offset="1" stop-color="#ffdc21"/></linearGradient>
 <polygon points="235.4,158.2 239.5,163.5 237.5,154.8" fill="url(#s44ef64dea0)" stroke="url(#s44ef64dea0)" stroke-width="0.5"/>
-<line x1="152.7" y1="74.6" x2="156.8" y2="75.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="211.7" y1="74.6" x2="215.9" y2="75.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="243.7" y1="157.3" x2="247.8" y2="162.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="179.7,79.8 183.8,81.0 182.0,77.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s390229793d" gradientUnits="userSpaceOnUse" x1="260.6" y1="181.3" x2="265.3" y2="182.9"><stop stop-color="#ffcf1e"/><stop offset="1" stop-color="#ffca1d"/></linearGradient>
@@ -7141,7 +7103,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s75541df5fb" gradientUnits="userSpaceOnUse" x1="266.0" y1="183.7" x2="270.7" y2="185.2"><stop stop-color="#ffc91d"/><stop offset="1" stop-color="#ffc41c"/></linearGradient>
 <polygon points="270.9,184.6 266.6,181.9 268.9,187.4" fill="url(#s75541df5fb)" stroke="url(#s75541df5fb)" stroke-width="0.5"/>
 <line x1="88.8" y1="185.4" x2="91.4" y2="182.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="188.4" y1="76.5" x2="190.7" y2="74.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="68.0" y1="187.2" x2="71.9" y2="188.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="207.3,79.2 203.1,77.9 205.1,81.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="90.0,189.8 94.0,191.0 92.7,186.5" fill="rgb(255,155,21)" stroke="rgb(255,155,21)" stroke-width="0.5"/>
@@ -7187,7 +7148,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="279.5,189.4 283.8,191.7 281.4,186.6" fill="url(#s22d65506d4)" stroke="url(#s22d65506d4)" stroke-width="0.5"/>
 <linearGradient id="seebb25e62b" gradientUnits="userSpaceOnUse" x1="264.9" y1="184.1" x2="269.5" y2="185.7"><stop stop-color="#ffca1d"/><stop offset="1" stop-color="#ffc51c"/></linearGradient>
 <polygon points="264.7,184.8 268.9,187.4 266.6,181.9" fill="url(#seebb25e62b)" stroke="url(#seebb25e62b)" stroke-width="0.5"/>
-<line x1="184.3" y1="75.2" x2="188.4" y2="76.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="264.4" y1="176.3" x2="268.6" y2="179.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="151.9,80.4 156.0,81.6 154.4,78.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="83.5,192.0 87.4,193.2 86.1,188.7" fill="rgb(255,156,21)" stroke="rgb(255,156,21)" stroke-width="0.5"/>
@@ -7201,7 +7161,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="113.5,183.2 117.5,184.2 116.0,179.2" fill="url(#s29c397123f)" stroke="url(#s29c397123f)" stroke-width="0.5"/>
 <linearGradient id="sc602e7f7e5" gradientUnits="userSpaceOnUse" x1="251.2" y1="177.9" x2="256.0" y2="179.5"><stop stop-color="#ffd920"/><stop offset="1" stop-color="#ffd41f"/></linearGradient>
 <polygon points="256.2,179.0 252.0,175.7 254.2,182.0" fill="url(#sc602e7f7e5)" stroke="url(#sc602e7f7e5)" stroke-width="0.5"/>
-<line x1="220.1" y1="77.1" x2="222.2" y2="74.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="190.3,80.0 188.2,79.4 189.2,81.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sb642561662" gradientUnits="userSpaceOnUse" x1="121.9" y1="175.8" x2="122.3" y2="181.1"><stop stop-color="#ff9014"/><stop offset="1" stop-color="#ff9915"/></linearGradient>
 <polygon points="120.0,180.1 124.0,180.9 122.4,175.7" fill="url(#sb642561662)" stroke="url(#sb642561662)" stroke-width="0.5"/>
@@ -7220,7 +7179,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="222.2,80.6 226.5,81.9 224.3,78.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s76db534664" gradientUnits="userSpaceOnUse" x1="228.1" y1="87.3" x2="228.0" y2="87.3"><stop stop-color="#b35b08"/><stop offset="1" stop-color="#c46509"/></linearGradient>
 <polygon points="230.2,97.3 227.0,82.0 226.9,82.6" fill="url(#s76db534664)" stroke="url(#s76db534664)" stroke-width="0.5"/>
-<line x1="171.4" y1="77.3" x2="173.7" y2="75.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="saa69b520d6" gradientUnits="userSpaceOnUse" x1="136.8" y1="161.1" x2="137.6" y2="167.6"><stop stop-color="#cb720f"/><stop offset="1" stop-color="#e88312"/></linearGradient>
 <polygon points="135.2,166.9 139.2,167.4 137.5,161.0" fill="url(#saa69b520d6)" stroke="url(#saa69b520d6)" stroke-width="0.5"/>
 <polygon points="188.2,79.4 187.1,80.5 189.2,81.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7257,14 +7215,12 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sd0120ec4ae" gradientUnits="userSpaceOnUse" x1="102.6" y1="185.0" x2="102.7" y2="189.8"><stop stop-color="#ff9915"/><stop offset="1" stop-color="#ff9d15"/></linearGradient>
 <polygon points="100.5,188.6 104.5,189.7 103.1,185.0" fill="url(#sd0120ec4ae)" stroke="url(#sd0120ec4ae)" stroke-width="0.5"/>
 <line x1="268.6" y1="179.1" x2="272.8" y2="181.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="156.8" y1="75.8" x2="160.8" y2="77.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se5d7b107b1" gradientUnits="userSpaceOnUse" x1="130.1" y1="171.4" x2="131.5" y2="176.9"><stop stop-color="#f48a13"/><stop offset="1" stop-color="#ff9515"/></linearGradient>
 <polygon points="132.8,172.3 128.8,171.7 130.4,177.2" fill="url(#se5d7b107b1)" stroke="url(#se5d7b107b1)" stroke-width="0.5"/>
 <polygon points="151.9,80.4 149.4,79.6 149.2,82.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="76.9,194.0 80.8,195.2 79.6,190.8" fill="rgb(255,156,21)" stroke="rgb(255,156,21)" stroke-width="0.5"/>
 <linearGradient id="sd415889609" gradientUnits="userSpaceOnUse" x1="238.5" y1="168.2" x2="241.4" y2="165.5"><stop stop-color="#ffe222"/><stop offset="1" stop-color="#ffdc21"/></linearGradient>
 <polygon points="237.4,167.0 241.6,171.4 239.5,163.5" fill="url(#sd415889609)" stroke="url(#sd415889609)" stroke-width="0.5"/>
-<line x1="215.9" y1="75.9" x2="220.1" y2="77.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="185.9,81.7 187.1,80.5 185.0,79.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="59.8,196.4 63.7,197.7 62.6,193.3" fill="rgb(255,156,21)" stroke="rgb(255,156,21)" stroke-width="0.5"/>
 <linearGradient id="sa2100d9e03" gradientUnits="userSpaceOnUse" x1="269.1" y1="186.8" x2="273.8" y2="188.0"><stop stop-color="#ffc51c"/><stop offset="1" stop-color="#ffc11b"/></linearGradient>
@@ -7294,7 +7250,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="94.0,191.0 97.9,192.1 96.6,187.5" fill="rgb(255,156,21)" stroke="rgb(255,156,21)" stroke-width="0.5"/>
 <linearGradient id="sf2a8f6ec9b" gradientUnits="userSpaceOnUse" x1="274.7" y1="187.8" x2="278.8" y2="190.5"><stop stop-color="#ffc01b"/><stop offset="1" stop-color="#ffbd1a"/></linearGradient>
 <polygon points="279.5,189.4 275.2,187.0 277.6,192.3" fill="url(#sf2a8f6ec9b)" stroke="url(#sf2a8f6ec9b)" stroke-width="0.5"/>
-<line x1="203.1" y1="77.9" x2="205.3" y2="75.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s343f590ba8" gradientUnits="userSpaceOnUse" x1="233.3" y1="141.7" x2="229.7" y2="151.4"><stop stop-color="#ffb81a"/><stop offset="1" stop-color="#ffce1e"/></linearGradient>
 <polygon points="233.5,148.3 229.5,140.3 231.3,152.0" fill="url(#s343f590ba8)" stroke="url(#s343f590ba8)" stroke-width="0.5"/>
 <polygon points="222.2,80.6 218.0,79.4 220.1,82.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7307,9 +7262,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s6ed5d0840d" gradientUnits="userSpaceOnUse" x1="254.4" y1="181.3" x2="259.1" y2="182.9"><stop stop-color="#ffd51f"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="254.2,182.0 258.4,185.0 256.2,179.0" fill="url(#s6ed5d0840d)" stroke="url(#s6ed5d0840d)" stroke-width="0.5"/>
 <polygon points="76.9,194.0 73.0,192.8 74.2,197.2" fill="rgb(255,156,21)" stroke="rgb(255,156,21)" stroke-width="0.5"/>
-<line x1="224.3" y1="78.4" x2="228.3" y2="88.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="205.1,81.5 209.4,82.7 207.3,79.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="154.4" y1="78.1" x2="156.8" y2="75.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="173.2,80.8 169.1,79.6 170.8,83.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sb5db693c1a" gradientUnits="userSpaceOnUse" x1="237.1" y1="159.1" x2="233.9" y2="165.1"><stop stop-color="#ffd720"/><stop offset="1" stop-color="#ffe222"/></linearGradient>
 <polygon points="233.3,162.0 237.4,167.0 235.4,158.2" fill="url(#sb5db693c1a)" stroke="url(#sb5db693c1a)" stroke-width="0.5"/>
@@ -7319,7 +7272,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="231.9,121.3 228.1,107.5 229.8,123.2" fill="url(#s71e45df4f9)" stroke="url(#s71e45df4f9)" stroke-width="0.5"/>
 <polygon points="189.2,81.1 188.1,80.8 188.6,81.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="69.1" y1="191.5" x2="71.9" y2="188.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="188.4" y1="76.5" x2="192.6" y2="77.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="156.0,81.6 160.2,82.9 158.4,79.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="272.8" y1="181.8" x2="277.1" y2="184.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="235.6" y1="145.0" x2="239.6" y2="151.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -7333,6 +7285,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="183.8,81.0 179.7,79.8 181.5,83.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s742cf3ed07" gradientUnits="userSpaceOnUse" x1="136.7" y1="166.7" x2="137.7" y2="172.9"><stop stop-color="#e48012"/><stop offset="1" stop-color="#fd8f14"/></linearGradient>
 <polygon points="139.2,167.4 135.2,166.9 136.8,173.0" fill="url(#s742cf3ed07)" stroke="url(#s742cf3ed07)" stroke-width="0.5"/>
+<line x1="226.3" y1="78.9" x2="228.3" y2="88.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="266.6" y1="181.9" x2="268.6" y2="179.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4d3f07bd07" gradientUnits="userSpaceOnUse" x1="273.4" y1="189.2" x2="278.0" y2="190.5"><stop stop-color="#ffc11b"/><stop offset="1" stop-color="#ffbd1a"/></linearGradient>
 <polygon points="273.2,189.9 277.6,192.3 275.2,187.0" fill="url(#s4d3f07bd07)" stroke="url(#s4d3f07bd07)" stroke-width="0.5"/>
@@ -7377,7 +7330,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sbe9eb7a172" gradientUnits="userSpaceOnUse" x1="112.4" y1="183.6" x2="113.9" y2="188.5"><stop stop-color="#ff9915"/><stop offset="1" stop-color="#ff9e16"/></linearGradient>
 <polygon points="111.0,187.1 115.0,188.2 113.5,183.2" fill="url(#sbe9eb7a172)" stroke="url(#sbe9eb7a172)" stroke-width="0.5"/>
 <polygon points="188.6,81.7 187.5,81.4 188.0,82.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="186.1" y1="78.7" x2="188.4" y2="76.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="205.1,81.5 200.9,80.2 202.9,83.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s3e5a8285b3" gradientUnits="userSpaceOnUse" x1="279.0" y1="191.2" x2="283.6" y2="192.4"><stop stop-color="#ffbd1a"/><stop offset="1" stop-color="#ffb91a"/></linearGradient>
 <polygon points="283.8,191.7 279.5,189.4 281.9,194.5" fill="url(#s3e5a8285b3)" stroke="url(#s3e5a8285b3)" stroke-width="0.5"/>
@@ -7392,7 +7344,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="141.5,161.2 145.6,161.5 143.8,154.1" fill="url(#sb49d2d7587)" stroke="url(#sb49d2d7587)" stroke-width="0.5"/>
 <polygon points="87.4,193.2 83.5,192.0 84.7,196.5" fill="rgb(255,156,21)" stroke="rgb(255,156,21)" stroke-width="0.5"/>
 <polygon points="187.0,82.0 188.0,82.3 187.5,81.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="160.8" y1="77.1" x2="164.9" y2="78.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3fd75ee94b" gradientUnits="userSpaceOnUse" x1="148.0" y1="120.4" x2="145.2" y2="109.8"><stop stop-color="#633405"/><stop offset="1" stop-color="#5b2f04"/></linearGradient>
 <polygon points="144.7,121.3 148.6,116.0 146.8,109.3" fill="url(#s3fd75ee94b)" stroke="url(#s3fd75ee94b)" stroke-width="0.5"/>
 <linearGradient id="s35e8af38a3" gradientUnits="userSpaceOnUse" x1="245.2" y1="178.1" x2="249.9" y2="179.1"><stop stop-color="#ffdf21"/><stop offset="1" stop-color="#ffdb20"/></linearGradient>
@@ -7401,7 +7352,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="111.0,187.1 107.0,186.1 108.4,190.9" fill="url(#s8047e028b8)" stroke="url(#s8047e028b8)" stroke-width="0.5"/>
 <linearGradient id="sf91538ba31" gradientUnits="userSpaceOnUse" x1="149.7" y1="105.3" x2="144.4" y2="101.5"><stop stop-color="#5b2f04"/><stop offset="1" stop-color="#552c04"/></linearGradient>
 <polygon points="148.9,95.2 145.2,105.6 146.8,109.3" fill="url(#sf91538ba31)" stroke="url(#sf91538ba31)" stroke-width="0.5"/>
-<line x1="220.1" y1="77.1" x2="224.3" y2="78.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="190.1,82.9 191.2,81.8 189.2,81.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="156.0,81.6 151.9,80.4 153.6,83.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="215.8,81.7 211.6,80.4 213.6,84.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7462,7 +7412,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="97.9,192.1 101.9,193.3 100.5,188.6" fill="url(#s4ccf596e28)" stroke="url(#s4ccf596e28)" stroke-width="0.5"/>
 <linearGradient id="s6d63deb7b5" gradientUnits="userSpaceOnUse" x1="268.4" y1="189.3" x2="273.1" y2="190.6"><stop stop-color="#ffc51c"/><stop offset="1" stop-color="#ffc11b"/></linearGradient>
 <polygon points="273.2,189.9 268.9,187.4 271.3,192.8" fill="url(#s6d63deb7b5)" stroke="url(#s6d63deb7b5)" stroke-width="0.5"/>
-<line x1="218.0" y1="79.4" x2="220.1" y2="77.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="187.0,82.0 186.4,82.5 187.4,82.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="188.0,82.3 187.4,82.9 188.0,82.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="187.4,82.9 188.0,82.3 188.0,82.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7474,7 +7423,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="235.3,170.6 239.4,174.8 237.4,167.0" fill="url(#se51767145b)" stroke="url(#se51767145b)" stroke-width="0.5"/>
 <linearGradient id="sb9f6695be2" gradientUnits="userSpaceOnUse" x1="144.7" y1="153.8" x2="147.3" y2="160.8"><stop stop-color="#b3640d"/><stop offset="1" stop-color="#d67911"/></linearGradient>
 <polygon points="147.9,154.0 143.8,154.1 145.6,161.5" fill="url(#sb9f6695be2)" stroke="url(#sb9f6695be2)" stroke-width="0.5"/>
-<line x1="192.6" y1="77.7" x2="196.7" y2="79.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="160.2,82.9 164.3,84.2 162.6,80.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="133.6" y1="161.0" x2="137.5" y2="161.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3f3cb680dd" gradientUnits="userSpaceOnUse" x1="230.0" y1="144.8" x2="228.6" y2="156.0"><stop stop-color="#ffc11c"/><stop offset="1" stop-color="#ffd620"/></linearGradient>
@@ -7482,7 +7430,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s854a6be6a6" gradientUnits="userSpaceOnUse" x1="142.5" y1="160.8" x2="144.8" y2="167.5"><stop stop-color="#cf7410"/><stop offset="1" stop-color="#ef8813"/></linearGradient>
 <polygon points="145.6,161.5 141.5,161.2 143.2,168.0" fill="url(#s854a6be6a6)" stroke="url(#s854a6be6a6)" stroke-width="0.5"/>
 <polygon points="220.1,82.9 224.3,84.2 222.2,80.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="169.1" y1="79.6" x2="171.4" y2="77.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="185.9,81.7 184.8,82.8 186.9,83.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sd24f05ec28" gradientUnits="userSpaceOnUse" x1="253.4" y1="183.1" x2="257.8" y2="185.9"><stop stop-color="#ffd51f"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="258.4,185.0 254.2,182.0 256.4,188.0" fill="url(#sd24f05ec28)" stroke="url(#sd24f05ec28)" stroke-width="0.5"/>
@@ -7494,13 +7441,13 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="239.5" y1="163.5" x2="241.6" y2="160.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="149.5,82.7 149.0,82.5 149.1,83.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="170.8,83.1 175.0,84.4 173.2,80.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
+<line x1="145.9" y1="95.6" x2="149.0" y2="82.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb96644ceb9" gradientUnits="userSpaceOnUse" x1="138.8" y1="167.4" x2="139.1" y2="173.9"><stop stop-color="#e88312"/><stop offset="1" stop-color="#ff9315"/></linearGradient>
 <polygon points="136.8,173.0 140.9,173.8 139.2,167.4" fill="url(#sb96644ceb9)" stroke="url(#sb96644ceb9)" stroke-width="0.5"/>
 <polygon points="187.4,82.9 188.5,83.2 188.0,82.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="140.4" y1="140.4" x2="144.3" y2="138.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se7c58f539a" gradientUnits="userSpaceOnUse" x1="248.1" y1="181.3" x2="252.8" y2="182.9"><stop stop-color="#ffdc21"/><stop offset="1" stop-color="#ffd61f"/></linearGradient>
 <polygon points="247.9,182.0 252.1,185.1 249.9,178.8" fill="url(#se7c58f539a)" stroke="url(#se7c58f539a)" stroke-width="0.5"/>
-<line x1="145.9" y1="95.6" x2="149.5" y2="82.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s99d84c305f" gradientUnits="userSpaceOnUse" x1="231.1" y1="156.1" x2="231.3" y2="165.9"><stop stop-color="#ffd620"/><stop offset="1" stop-color="#ffe323"/></linearGradient>
 <polygon points="233.3,162.0 229.2,156.1 231.1,165.9" fill="url(#s99d84c305f)" stroke="url(#s99d84c305f)" stroke-width="0.5"/>
 <polygon points="198.7,82.5 194.5,81.2 196.4,84.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7531,7 +7478,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="52.1" y1="193.8" x2="55.9" y2="195.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="52.1" y1="193.8" x2="55.9" y2="195.1" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="231.6" y1="136.7" x2="235.6" y2="145.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="164.9" y1="78.3" x2="169.1" y2="79.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="281.9,194.5 286.3,196.7 283.8,191.7" fill="rgb(255,185,26)" stroke="rgb(255,185,26)" stroke-width="0.5"/>
 <polygon points="147.3,93.6 149.2,85.7 149.1,83.1" fill="rgb(82,42,4)" stroke="rgb(82,42,4)" stroke-width="0.5"/>
 <polygon points="74.2,197.2 70.3,195.9 71.5,200.4" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
@@ -7557,7 +7503,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="228.4" y1="93.1" x2="230.2" y2="97.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sefed89bd8c" gradientUnits="userSpaceOnUse" x1="116.4" y1="184.5" x2="117.8" y2="189.6"><stop stop-color="#ff9b16"/><stop offset="1" stop-color="#ffa016"/></linearGradient>
 <polygon points="115.0,188.2 119.0,189.3 117.5,184.2" fill="url(#sefed89bd8c)" stroke="url(#sefed89bd8c)" stroke-width="0.5"/>
-<line x1="200.9" y1="80.2" x2="203.1" y2="77.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="91.3,194.4 87.4,193.2 88.7,197.8" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
 <polygon points="220.1,82.9 215.8,81.7 217.9,85.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="19.2" y1="166.0" x2="18.6" y2="162.2" stroke="rgb(102,102,102)" stroke-width="0.5"/>
@@ -7575,7 +7520,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="115.0,188.2 111.0,187.1 112.4,192.0" fill="url(#s63537290d9)" stroke="url(#s63537290d9)" stroke-width="0.5"/>
 <polygon points="202.9,83.8 207.2,85.0 205.1,81.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="67.5,199.1 71.5,200.4 70.3,195.9" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
-<line x1="151.9" y1="80.4" x2="154.4" y2="78.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="170.8,83.1 166.7,81.8 168.5,85.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="83.5" y1="192.0" x2="86.1" y2="188.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="84.7,196.5 88.7,197.8 87.4,193.2" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
@@ -7621,7 +7565,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s2089a68619" gradientUnits="userSpaceOnUse" x1="257.1" y1="187.0" x2="261.3" y2="189.8"><stop stop-color="#ffd01e"/><stop offset="1" stop-color="#ffcb1d"/></linearGradient>
 <polygon points="256.4,188.0 260.7,190.7 258.4,185.0" fill="url(#s2089a68619)" stroke="url(#s2089a68619)" stroke-width="0.5"/>
 <polygon points="149.2,85.7 149.5,82.7 149.1,83.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="196.7" y1="79.0" x2="200.9" y2="80.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="164.3,84.2 168.5,85.4 166.7,81.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="103.1" y1="185.0" x2="107.0" y2="186.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s64ea638350" gradientUnits="userSpaceOnUse" x1="144.1" y1="161.9" x2="146.3" y2="169.1"><stop stop-color="#d67911"/><stop offset="1" stop-color="#f88d14"/></linearGradient>
@@ -7648,7 +7591,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="175.0,84.4 179.2,85.7 177.3,82.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s2eec9717a7" gradientUnits="userSpaceOnUse" x1="277.1" y1="193.0" x2="281.2" y2="195.6"><stop stop-color="#ffbd1a"/><stop offset="1" stop-color="#ffba1a"/></linearGradient>
 <polygon points="281.9,194.5 277.6,192.3 280.0,197.4" fill="url(#s2eec9717a7)" stroke="url(#s2eec9717a7)" stroke-width="0.5"/>
-<line x1="183.8" y1="81.0" x2="186.1" y2="78.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="202.9,83.8 198.7,82.5 200.7,86.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="78.1,198.5 82.0,199.8 80.8,195.2" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
 <linearGradient id="s01bcf24d8c" gradientUnits="userSpaceOnUse" x1="147.5" y1="146.7" x2="151.7" y2="154.5"><stop stop-color="#9c560b"/><stop offset="1" stop-color="#c36d0f"/></linearGradient>
@@ -7677,7 +7619,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="151.9,154.3 147.9,154.0 149.6,162.1" fill="url(#s3cbcd932aa)" stroke="url(#s3cbcd932aa)" stroke-width="0.5"/>
 <linearGradient id="s9e73e5414e" gradientUnits="userSpaceOnUse" x1="261.4" y1="189.7" x2="265.6" y2="192.5"><stop stop-color="#ffcb1d"/><stop offset="1" stop-color="#ffc61c"/></linearGradient>
 <polygon points="260.7,190.7 265.0,193.3 262.7,187.7" fill="url(#s9e73e5414e)" stroke="url(#s9e73e5414e)" stroke-width="0.5"/>
-<line x1="169.1" y1="79.6" x2="173.2" y2="80.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="185.7,84.6 187.8,85.2 186.9,83.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="196.4,84.8 200.7,86.1 198.7,82.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="249.9" y1="178.8" x2="252.0" y2="175.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -7719,7 +7660,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="132.0,182.9 128.0,181.9 129.6,187.4" fill="url(#s65de12b96c)" stroke="url(#s65de12b96c)" stroke-width="0.5"/>
 <linearGradient id="sb2e1b5a3f5" gradientUnits="userSpaceOnUse" x1="120.0" y1="185.9" x2="122.3" y2="190.7"><stop stop-color="#ff9d16"/><stop offset="1" stop-color="#ffa317"/></linearGradient>
 <polygon points="119.0,189.3 123.0,190.4 121.5,185.2" fill="url(#sb2e1b5a3f5)" stroke="url(#sb2e1b5a3f5)" stroke-width="0.5"/>
-<line x1="215.8" y1="81.7" x2="218.0" y2="79.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb94963bb98" gradientUnits="userSpaceOnUse" x1="251.4" y1="186.2" x2="255.7" y2="189.0"><stop stop-color="#ffd61f"/><stop offset="1" stop-color="#ffd01e"/></linearGradient>
 <polygon points="256.4,188.0 252.1,185.1 254.3,191.2" fill="url(#sb94963bb98)" stroke="url(#sb94963bb98)" stroke-width="0.5"/>
 <polygon points="71.5,200.4 75.4,201.7 74.2,197.2" fill="rgb(255,157,21)" stroke="rgb(255,157,21)" stroke-width="0.5"/>
@@ -7736,7 +7676,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="119.0,189.3 115.0,188.2 116.5,193.2" fill="url(#sb0640e8c14)" stroke="url(#sb0640e8c14)" stroke-width="0.5"/>
 <polygon points="88.7,197.8 92.7,199.0 91.3,194.4" fill="rgb(255,158,21)" stroke="rgb(255,158,21)" stroke-width="0.5"/>
 <polygon points="217.9,85.3 222.2,86.5 220.1,82.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="166.7" y1="81.8" x2="169.1" y2="79.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdff60961be" gradientUnits="userSpaceOnUse" x1="135.3" y1="177.8" x2="137.6" y2="183.4"><stop stop-color="#ff9916"/><stop offset="1" stop-color="#ffa317"/></linearGradient>
 <polygon points="138.5,179.1 134.4,178.1 136.1,184.0" fill="url(#sdff60961be)" stroke="url(#sdff60961be)" stroke-width="0.5"/>
 <polygon points="185.7,84.6 181.5,83.3 183.4,86.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7745,7 +7684,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="112.4,192.0 116.5,193.2 115.0,188.2" fill="url(#s05861221c0)" stroke="url(#s05861221c0)" stroke-width="0.5"/>
 <line x1="286.2" y1="210.0" x2="291.1" y2="202.6" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <polygon points="187.8,85.2 189.9,85.9 189.0,84.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="200.9" y1="80.2" x2="205.1" y2="81.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="168.5,85.4 172.6,86.7 170.8,83.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="scf6a9e12d5" gradientUnits="userSpaceOnUse" x1="227.8" y1="160.6" x2="226.0" y2="169.5"><stop stop-color="#ffdd22"/><stop offset="1" stop-color="#ffe824"/></linearGradient>
 <polygon points="224.7,165.0 228.9,170.0 227.0,160.5" fill="url(#scf6a9e12d5)" stroke="url(#scf6a9e12d5)" stroke-width="0.5"/>
@@ -7806,20 +7744,17 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="82.0,199.8 86.0,201.1 84.7,196.5" fill="rgb(255,158,21)" stroke="rgb(255,158,21)" stroke-width="0.5"/>
 <polygon points="233.1,174.4 228.9,170.0 230.9,178.3" fill="rgb(255,232,36)" stroke="rgb(255,232,36)" stroke-width="0.5"/>
 <polygon points="157.7,85.2 153.6,83.9 155.3,87.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="198.7" y1="82.5" x2="200.9" y2="80.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="217.9,85.3 213.6,84.0 215.7,87.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="105.9,194.5 101.9,193.3 103.3,198.1" fill="rgb(255,160,22)" stroke="rgb(255,160,22)" stroke-width="0.5"/>
 <linearGradient id="sb2d14f2a44" gradientUnits="userSpaceOnUse" x1="236.3" y1="180.1" x2="241.0" y2="182.9"><stop stop-color="#ffe623"/><stop offset="1" stop-color="#ffe122"/></linearGradient>
 <polygon points="241.5,182.0 237.3,178.4 239.4,185.5" fill="url(#sb2d14f2a44)" stroke="url(#sb2d14f2a44)" stroke-width="0.5"/>
 <linearGradient id="se7e0e1d05a" gradientUnits="userSpaceOnUse" x1="222.9" y1="140.7" x2="223.1" y2="154.1"><stop stop-color="#ffbd1c"/><stop offset="1" stop-color="#ffd320"/></linearGradient>
 <polygon points="225.1,149.1 221.0,140.7 222.8,154.1" fill="url(#se7e0e1d05a)" stroke="url(#se7e0e1d05a)" stroke-width="0.5"/>
-<line x1="173.2" y1="80.8" x2="177.3" y2="82.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="249.9" y1="178.8" x2="254.2" y2="182.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="143.8" y1="154.1" x2="146.1" y2="146.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="139.2" y1="167.4" x2="141.5" y2="161.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="200.7,86.1 204.9,87.4 202.9,83.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="144.3" y1="138.4" x2="148.3" y2="136.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="149.5" y1="82.7" x2="151.9" y2="80.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="99.3,196.9 103.3,198.1 101.9,193.3" fill="rgb(255,160,22)" stroke="rgb(255,160,22)" stroke-width="0.5"/>
 <polygon points="168.5,85.4 164.3,84.2 166.1,87.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s62b46529d6" gradientUnits="userSpaceOnUse" x1="223.1" y1="135.2" x2="223.1" y2="149.2"><stop stop-color="#ffb41a"/><stop offset="1" stop-color="#ffcb1e"/></linearGradient>
@@ -7848,7 +7783,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="82.0,199.8 78.1,198.5 79.3,203.1" fill="rgb(255,158,21)" stroke="rgb(255,158,21)" stroke-width="0.5"/>
 <linearGradient id="s84c644c97d" gradientUnits="userSpaceOnUse" x1="229.2" y1="113.3" x2="222.0" y2="118.8"><stop stop-color="#ff8b11"/><stop offset="1" stop-color="#ffa115"/></linearGradient>
 <polygon points="223.8,112.3 227.7,126.2 226.0,109.1" fill="url(#s84c644c97d)" stroke="url(#s84c644c97d)" stroke-width="0.5"/>
-<line x1="147.3" y1="93.6" x2="149.5" y2="82.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="179.2,85.7 175.0,84.4 176.8,88.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s24c94d45b0" gradientUnits="userSpaceOnUse" x1="223.3" y1="154.2" x2="222.2" y2="164.7"><stop stop-color="#ffd320"/><stop offset="1" stop-color="#ffe323"/></linearGradient>
 <polygon points="220.6,159.3 224.7,165.0 222.8,154.1" fill="url(#s24c94d45b0)" stroke="url(#s24c94d45b0)" stroke-width="0.5"/>
@@ -7875,6 +7809,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="149.2,85.7 148.9,95.2 149.8,87.5" fill="url(#s75b9082a6d)" stroke="url(#s75b9082a6d)" stroke-width="0.5"/>
 <linearGradient id="sbeb14c548b" gradientUnits="userSpaceOnUse" x1="130.4" y1="183.7" x2="133.1" y2="188.9"><stop stop-color="#ff9f17"/><stop offset="1" stop-color="#ffa718"/></linearGradient>
 <polygon points="129.6,187.4 133.6,188.6 132.0,182.9" fill="url(#sbeb14c548b)" stroke="url(#sbeb14c548b)" stroke-width="0.5"/>
+<line x1="147.3" y1="93.6" x2="149.1" y2="83.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9bbd7ec471" gradientUnits="userSpaceOnUse" x1="126.3" y1="185.9" x2="128.6" y2="191.0"><stop stop-color="#ffa017"/><stop offset="1" stop-color="#ffa618"/></linearGradient>
 <polygon points="129.6,187.4 125.5,186.2 127.1,191.6" fill="url(#s9bbd7ec471)" stroke="url(#s9bbd7ec471)" stroke-width="0.5"/>
 <polygon points="75.4,201.7 79.3,203.1 78.1,198.5" fill="rgb(255,158,21)" stroke="rgb(255,158,21)" stroke-width="0.5"/>
@@ -7888,7 +7823,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="280.0,197.4 275.6,195.2 278.0,200.4" fill="url(#s39db6ef0fe)" stroke="url(#s39db6ef0fe)" stroke-width="0.5"/>
 <linearGradient id="s2ed88ffde2" gradientUnits="userSpaceOnUse" x1="137.1" y1="179.6" x2="139.3" y2="185.5"><stop stop-color="#ff9d17"/><stop offset="1" stop-color="#ffa718"/></linearGradient>
 <polygon points="136.1,184.0 140.2,185.2 138.5,179.1" fill="url(#s2ed88ffde2)" stroke="url(#s2ed88ffde2)" stroke-width="0.5"/>
-<line x1="205.1" y1="81.5" x2="209.4" y2="82.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="172.6,86.7 176.8,88.0 175.0,84.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s918d703b4e" gradientUnits="userSpaceOnUse" x1="119.3" y1="189.0" x2="122.1" y2="193.3"><stop stop-color="#ffa016"/><stop offset="1" stop-color="#ffa517"/></linearGradient>
 <polygon points="123.0,190.4 119.0,189.3 120.5,194.4" fill="url(#s918d703b4e)" stroke="url(#s918d703b4e)" stroke-width="0.5"/>
@@ -7898,7 +7832,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s1995de89c5" gradientUnits="userSpaceOnUse" x1="138.8" y1="178.9" x2="142.0" y2="184.1"><stop stop-color="#ff9d17"/><stop offset="1" stop-color="#ffa718"/></linearGradient>
 <polygon points="142.6,180.2 138.5,179.1 140.2,185.2" fill="url(#s1995de89c5)" stroke="url(#s1995de89c5)" stroke-width="0.5"/>
 <line x1="141.5" y1="161.2" x2="145.6" y2="161.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="181.5" y1="83.3" x2="183.8" y2="81.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s687e1869b7" gradientUnits="userSpaceOnUse" x1="117.5" y1="190.1" x2="120.0" y2="194.7"><stop stop-color="#ffa016"/><stop offset="1" stop-color="#ffa517"/></linearGradient>
 <polygon points="116.5,193.2 120.5,194.4 119.0,189.3" fill="url(#s687e1869b7)" stroke="url(#s687e1869b7)" stroke-width="0.5"/>
 <polygon points="200.7,86.1 196.4,84.8 198.4,88.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7961,7 +7894,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="86.0,201.1 90.0,202.4 88.7,197.8" fill="rgb(255,159,21)" stroke="rgb(255,159,21)" stroke-width="0.5"/>
 <linearGradient id="s39b42b3e2b" gradientUnits="userSpaceOnUse" x1="153.6" y1="156.3" x2="157.8" y2="164.3"><stop stop-color="#cf7511"/><stop offset="1" stop-color="#f98f15"/></linearGradient>
 <polygon points="153.8,163.0 157.9,164.3 156.0,155.0" fill="url(#s39b42b3e2b)" stroke="url(#s39b42b3e2b)" stroke-width="0.5"/>
-<line x1="177.3" y1="82.1" x2="181.5" y2="83.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sded5dbe4da" gradientUnits="userSpaceOnUse" x1="153.7" y1="145.5" x2="159.3" y2="152.5"><stop stop-color="#a65c0c"/><stop offset="1" stop-color="#cf7511"/></linearGradient>
 <polygon points="158.3,145.5 154.2,145.1 156.0,155.0" fill="url(#sded5dbe4da)" stroke="url(#sded5dbe4da)" stroke-width="0.5"/>
 <linearGradient id="sd34d15eafd" gradientUnits="userSpaceOnUse" x1="152.9" y1="111.3" x2="146.6" y2="105.4"><stop stop-color="#603205"/><stop offset="1" stop-color="#592e04"/></linearGradient>
@@ -7971,7 +7903,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sfc8b98da14" gradientUnits="userSpaceOnUse" x1="106.2" y1="194.3" x2="108.9" y2="198.3"><stop stop-color="#ffa016"/><stop offset="1" stop-color="#ffa316"/></linearGradient>
 <polygon points="109.9,195.7 105.9,194.5 107.3,199.4" fill="url(#sfc8b98da14)" stroke="url(#sfc8b98da14)" stroke-width="0.5"/>
 <polygon points="172.6,86.7 168.5,85.4 170.2,89.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="213.6" y1="84.0" x2="215.8" y2="81.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s987132bf25" gradientUnits="userSpaceOnUse" x1="221.0" y1="159.3" x2="220.0" y2="169.4"><stop stop-color="#ffdb22"/><stop offset="1" stop-color="#ffe824"/></linearGradient>
 <polygon points="218.3,164.5 222.5,169.7 220.6,159.3" fill="url(#s987132bf25)" stroke="url(#s987132bf25)" stroke-width="0.5"/>
 <polygon points="222.2,86.5 226.1,87.7 226.2,87.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -7983,7 +7914,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="284.3,199.6 280.0,197.4 282.4,202.6" fill="rgb(255,185,26)" stroke="rgb(255,185,26)" stroke-width="0.5"/>
 <line x1="63.7" y1="197.7" x2="67.5" y2="199.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="63.7" y1="197.7" x2="67.5" y2="199.1" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
-<line x1="164.3" y1="84.2" x2="166.7" y2="81.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfd498b8fb2" gradientUnits="userSpaceOnUse" x1="226.5" y1="88.2" x2="225.9" y2="88.4"><stop stop-color="#cf6d0b"/><stop offset="1" stop-color="#dc740c"/></linearGradient>
 <polygon points="226.1,87.7 226.4,89.8 226.2,87.3" fill="url(#sfd498b8fb2)" stroke="url(#sfd498b8fb2)" stroke-width="0.5"/>
 <polygon points="183.4,86.9 179.2,85.7 181.0,89.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -8027,14 +7957,12 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="155.6,171.2 151.4,169.9 153.2,177.4" fill="url(#s0e5337a0ec)" stroke="url(#s0e5337a0ec)" stroke-width="0.5"/>
 <linearGradient id="s62ca01f759" gradientUnits="userSpaceOnUse" x1="254.1" y1="191.4" x2="258.0" y2="195.7"><stop stop-color="#ffd01e"/><stop offset="1" stop-color="#ffca1d"/></linearGradient>
 <polygon points="258.6,193.8 254.3,191.2 256.6,197.0" fill="url(#s62ca01f759)" stroke="url(#s62ca01f759)" stroke-width="0.5"/>
-<line x1="149.5" y1="82.7" x2="153.6" y2="83.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s11e145e704" gradientUnits="userSpaceOnUse" x1="154.5" y1="121.8" x2="148.3" y2="113.5"><stop stop-color="#683706"/><stop offset="1" stop-color="#5f3205"/></linearGradient>
 <polygon points="150.4,124.8 154.4,121.8 152.5,110.4" fill="url(#s11e145e704)" stroke="url(#s11e145e704)" stroke-width="0.5"/>
 <line x1="78.1" y1="198.5" x2="80.8" y2="195.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="79.3,203.1 83.3,204.4 82.0,199.8" fill="rgb(255,158,21)" stroke="rgb(255,158,21)" stroke-width="0.5"/>
 <linearGradient id="s05ba407b92" gradientUnits="userSpaceOnUse" x1="224.5" y1="125.6" x2="218.3" y2="139.5"><stop stop-color="#ffa617"/><stop offset="1" stop-color="#ffbd1c"/></linearGradient>
 <polygon points="223.3,135.2 219.3,123.3 221.0,140.7" fill="url(#s05ba407b92)" stroke="url(#s05ba407b92)" stroke-width="0.5"/>
-<line x1="209.4" y1="82.7" x2="213.6" y2="84.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="176.8,88.0 181.0,89.3 179.2,85.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s2ca08246c0" gradientUnits="userSpaceOnUse" x1="134.5" y1="184.8" x2="137.2" y2="190.1"><stop stop-color="#ffa317"/><stop offset="1" stop-color="#ffab19"/></linearGradient>
 <polygon points="133.6,188.6 137.8,189.9 136.1,184.0" fill="url(#s2ca08246c0)" stroke="url(#s2ca08246c0)" stroke-width="0.5"/>
@@ -8076,7 +8004,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="155.3,87.6 151.1,86.3 152.8,89.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sdf0d5e7c62" gradientUnits="userSpaceOnUse" x1="238.9" y1="185.9" x2="243.2" y2="190.5"><stop stop-color="#ffe122"/><stop offset="1" stop-color="#ffda20"/></linearGradient>
 <polygon points="243.7,188.6 239.4,185.5 241.6,192.1" fill="url(#sdf0d5e7c62)" stroke="url(#sdf0d5e7c62)" stroke-width="0.5"/>
-<line x1="196.4" y1="84.8" x2="198.7" y2="82.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="215.7,87.6 211.4,86.3 213.5,90.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="225.1" y1="149.1" x2="229.2" y2="156.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf5ea2e2a58" gradientUnits="userSpaceOnUse" x1="233.4" y1="184.1" x2="238.0" y2="188.2"><stop stop-color="#ffe623"/><stop offset="1" stop-color="#ffdf22"/></linearGradient>
@@ -8111,7 +8038,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="145.6" y1="161.5" x2="149.6" y2="162.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s5dbc49b8f3" gradientUnits="userSpaceOnUse" x1="148.9" y1="176.2" x2="153.0" y2="181.1"><stop stop-color="#ff9f17"/><stop offset="1" stop-color="#ffad1a"/></linearGradient>
 <polygon points="153.2,177.4 149.1,176.0 150.9,182.9" fill="url(#s5dbc49b8f3)" stroke="url(#s5dbc49b8f3)" stroke-width="0.5"/>
-<line x1="181.5" y1="83.3" x2="185.7" y2="84.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s96da820809" gradientUnits="userSpaceOnUse" x1="218.6" y1="164.5" x2="217.9" y2="174.2"><stop stop-color="#ffe223"/><stop offset="1" stop-color="#ffeb25"/></linearGradient>
 <polygon points="216.1,169.7 220.3,174.3 218.3,164.5" fill="url(#s96da820809)" stroke="url(#s96da820809)" stroke-width="0.5"/>
 <linearGradient id="s8bf8e03e68" gradientUnits="userSpaceOnUse" x1="158.7" y1="156.6" x2="161.1" y2="166.2"><stop stop-color="#df7e12"/><stop offset="1" stop-color="#ff9817"/></linearGradient>
@@ -8163,7 +8089,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s11a2a4c54e" gradientUnits="userSpaceOnUse" x1="257.2" y1="195.1" x2="261.1" y2="199.3"><stop stop-color="#ffcb1d"/><stop offset="1" stop-color="#ffc51c"/></linearGradient>
 <polygon points="256.6,197.0 260.9,199.5 258.6,193.8" fill="url(#s11a2a4c54e)" stroke="url(#s11a2a4c54e)" stroke-width="0.5"/>
 <polygon points="90.0,202.4 86.0,201.1 87.3,205.8" fill="rgb(255,160,22)" stroke="rgb(255,160,22)" stroke-width="0.5"/>
-<line x1="179.2" y1="85.7" x2="181.5" y2="83.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="198.4,88.4 194.1,87.2 196.1,90.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="224.5,178.5 220.3,174.3 222.3,182.8" fill="rgb(255,235,37)" stroke="rgb(255,235,37)" stroke-width="0.5"/>
 <linearGradient id="s640fa483e0" gradientUnits="userSpaceOnUse" x1="159.3" y1="157.1" x2="165.1" y2="162.9"><stop stop-color="#e07e12"/><stop offset="1" stop-color="#ff9817"/></linearGradient>
@@ -8174,11 +8099,9 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="159.8,172.9 155.6,171.2 157.4,179.0" fill="url(#s6175c407a0)" stroke="url(#s6175c407a0)" stroke-width="0.5"/>
 <linearGradient id="s8c6d0bac20" gradientUnits="userSpaceOnUse" x1="226.2" y1="178.3" x2="227.0" y2="186.2"><stop stop-color="#ffeb25"/><stop offset="1" stop-color="#ffe724"/></linearGradient>
 <polygon points="228.8,182.3 224.5,178.5 226.6,186.3" fill="url(#s8c6d0bac20)" stroke="url(#s8c6d0bac20)" stroke-width="0.5"/>
-<line x1="153.6" y1="83.9" x2="157.7" y2="85.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="271.3" y1="192.8" x2="275.6" y2="195.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s265933e11f" gradientUnits="userSpaceOnUse" x1="211.8" y1="159.8" x2="216.5" y2="169.5"><stop stop-color="#ffd822"/><stop offset="1" stop-color="#ffe724"/></linearGradient>
 <polygon points="211.9,164.6 216.1,169.7 214.1,158.7" fill="url(#s265933e11f)" stroke="url(#s265933e11f)" stroke-width="0.5"/>
-<line x1="213.6" y1="84.0" x2="217.9" y2="85.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s02fa0efe8f" gradientUnits="userSpaceOnUse" x1="242.1" y1="190.2" x2="246.3" y2="194.5"><stop stop-color="#ffdb21"/><stop offset="1" stop-color="#ffd41f"/></linearGradient>
 <polygon points="241.6,192.1 245.9,194.9 243.7,188.6" fill="url(#s02fa0efe8f)" stroke="url(#s02fa0efe8f)" stroke-width="0.5"/>
 <polygon points="181.0,89.3 185.3,90.6 183.4,86.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -8256,7 +8179,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="237.3,189.0 233.0,185.8 235.1,192.7" fill="url(#sed50dc28af)" stroke="url(#sed50dc28af)" stroke-width="0.5"/>
 <linearGradient id="s25c002d7b4" gradientUnits="userSpaceOnUse" x1="214.4" y1="170.4" x2="217.7" y2="179.1"><stop stop-color="#ffe724"/><stop offset="1" stop-color="#ffec25"/></linearGradient>
 <polygon points="213.8,174.8 218.0,178.9 216.1,169.7" fill="url(#s25c002d7b4)" stroke="url(#s25c002d7b4)" stroke-width="0.5"/>
-<line x1="211.4" y1="86.3" x2="213.6" y2="84.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s6dff4cc55b" gradientUnits="userSpaceOnUse" x1="153.2" y1="177.4" x2="157.1" y2="183.0"><stop stop-color="#ffa719"/><stop offset="1" stop-color="#ffb41b"/></linearGradient>
 <polygon points="157.4,179.0 153.2,177.4 155.0,184.5" fill="url(#s6dff4cc55b)" stroke="url(#s6dff4cc55b)" stroke-width="0.5"/>
 <linearGradient id="sdc01bdd0d8" gradientUnits="userSpaceOnUse" x1="246.4" y1="193.2" x2="250.6" y2="197.2"><stop stop-color="#ffd51f"/><stop offset="1" stop-color="#ffce1e"/></linearGradient>
@@ -8265,7 +8187,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="124.6,195.7 120.5,194.4 122.1,199.6" fill="url(#sd7ae877d03)" stroke="url(#sd7ae877d03)" stroke-width="0.5"/>
 <polygon points="282.4,202.6 278.0,200.4 280.5,205.6" fill="rgb(255,185,26)" stroke="rgb(255,185,26)" stroke-width="0.5"/>
 <line x1="95.3" y1="195.6" x2="99.3" y2="196.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="185.7" y1="84.6" x2="189.9" y2="85.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="152.8,89.9 157.0,91.2 155.3,87.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="100.7,201.6 96.6,200.3 98.0,205.1" fill="rgb(255,161,22)" stroke="rgb(255,161,22)" stroke-width="0.5"/>
 <linearGradient id="s5455f169cc" gradientUnits="userSpaceOnUse" x1="227.1" y1="183.2" x2="230.7" y2="189.6"><stop stop-color="#ffe924"/><stop offset="1" stop-color="#ffe323"/></linearGradient>
@@ -8277,7 +8198,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="213.5,90.0 217.8,91.3 215.7,87.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s116ce5ce01" gradientUnits="userSpaceOnUse" x1="209.4" y1="146.3" x2="215.3" y2="158.1"><stop stop-color="#ffc21d"/><stop offset="1" stop-color="#ffd822"/></linearGradient>
 <polygon points="210.0,152.0 214.1,158.7 212.3,144.8" fill="url(#s116ce5ce01)" stroke="url(#s116ce5ce01)" stroke-width="0.5"/>
-<line x1="161.9" y1="86.5" x2="164.3" y2="84.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="181.0,89.3 176.8,88.0 178.7,91.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s65c2f93193" gradientUnits="userSpaceOnUse" x1="118.8" y1="195.7" x2="121.9" y2="199.7"><stop stop-color="#ffa517"/><stop offset="1" stop-color="#ffa818"/></linearGradient>
 <polygon points="118.0,198.3 122.1,199.6 120.5,194.4" fill="url(#s65c2f93193)" stroke="url(#s65c2f93193)" stroke-width="0.5"/>
@@ -8336,15 +8256,12 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="156.4,133.9 160.5,133.7 158.5,119.6" fill="url(#s83784c91a5)" stroke="url(#s83784c91a5)" stroke-width="0.5"/>
 <line x1="138.5" y1="179.1" x2="142.6" y2="180.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="223.8" y1="112.3" x2="227.7" y2="126.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="157.7" y1="85.2" x2="161.9" y2="86.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="94.0,203.8 90.0,202.4 91.3,207.2" fill="rgb(255,161,22)" stroke="rgb(255,161,22)" stroke-width="0.5"/>
 <linearGradient id="sb4c20f4b40" gradientUnits="userSpaceOnUse" x1="250.8" y1="195.8" x2="254.8" y2="200.0"><stop stop-color="#ffcf1e"/><stop offset="1" stop-color="#ffc91d"/></linearGradient>
 <polygon points="250.2,197.6 254.5,200.2 252.3,194.4" fill="url(#sb4c20f4b40)" stroke="url(#sb4c20f4b40)" stroke-width="0.5"/>
-<line x1="217.9" y1="85.3" x2="222.2" y2="86.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="185.3,90.6 189.5,91.9 187.6,88.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sc1611d2ca2" gradientUnits="userSpaceOnUse" x1="214.1" y1="179.2" x2="218.0" y2="178.9"><stop stop-color="#ffe925"/><stop offset="1" stop-color="#ffec25"/></linearGradient>
 <polygon points="218.0,178.9 213.8,174.8 215.8,183.5" fill="url(#sc1611d2ca2)" stroke="url(#sc1611d2ca2)" stroke-width="0.5"/>
-<line x1="194.1" y1="87.2" x2="196.4" y2="84.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0dd9b87a73" gradientUnits="userSpaceOnUse" x1="221.3" y1="180.6" x2="218.5" y2="186.2"><stop stop-color="#ffec25"/><stop offset="1" stop-color="#ffe824"/></linearGradient>
 <polygon points="222.3,182.8 218.0,178.9 220.1,187.0" fill="url(#s0dd9b87a73)" stroke="url(#s0dd9b87a73)" stroke-width="0.5"/>
 <polygon points="213.5,90.0 209.2,88.7 211.3,92.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -8428,7 +8345,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="150.6,101.0 153.8,93.4 151.7,91.0" fill="rgb(88,46,4)" stroke="rgb(88,46,4)" stroke-width="0.5"/>
 <linearGradient id="s5efee92f13" gradientUnits="userSpaceOnUse" x1="201.7" y1="153.9" x2="208.5" y2="163.0"><stop stop-color="#ffc51f"/><stop offset="1" stop-color="#ffda22"/></linearGradient>
 <polygon points="207.6,158.9 203.4,152.6 205.3,165.4" fill="url(#s5efee92f13)" stroke="url(#s5efee92f13)" stroke-width="0.5"/>
-<line x1="189.9" y1="85.9" x2="194.1" y2="87.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8a37e6a034" gradientUnits="userSpaceOnUse" x1="168.2" y1="152.0" x2="172.8" y2="162.7"><stop stop-color="#ee8714"/><stop offset="1" stop-color="#ffa218"/></linearGradient>
 <polygon points="168.6,160.1 172.8,162.7 170.9,150.8" fill="url(#s8a37e6a034)" stroke="url(#s8a37e6a034)" stroke-width="0.5"/>
 <polygon points="157.0,91.2 161.2,92.5 159.5,88.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -8459,7 +8375,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="99.3" y1="196.9" x2="103.3" y2="198.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8f69281a43" gradientUnits="userSpaceOnUse" x1="219.7" y1="108.7" x2="222.9" y2="108.1"><stop stop-color="#ff9d15"/><stop offset="1" stop-color="#ff9413"/></linearGradient>
 <polygon points="223.8,112.3 220.1,95.3 221.6,117.2" fill="url(#s8f69281a43)" stroke="url(#s8f69281a43)" stroke-width="0.5"/>
-<line x1="222.2" y1="86.5" x2="226.4" y2="89.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc719e9036a" gradientUnits="userSpaceOnUse" x1="163.4" y1="175.2" x2="168.2" y2="180.7"><stop stop-color="#ffaf1b"/><stop offset="1" stop-color="#ffbe1d"/></linearGradient>
 <polygon points="168.2,176.9 163.9,174.7 165.8,182.8" fill="url(#sc719e9036a)" stroke="url(#sc719e9036a)" stroke-width="0.5"/>
 <linearGradient id="sd1feeae0cf" gradientUnits="userSpaceOnUse" x1="199.4" y1="161.8" x2="206.0" y2="168.7"><stop stop-color="#ffce20"/><stop offset="1" stop-color="#ffdf23"/></linearGradient>
@@ -8475,7 +8390,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="201.1,160.1 205.3,165.4 203.4,152.6" fill="url(#sdde8d5ee18)" stroke="url(#sdde8d5ee18)" stroke-width="0.5"/>
 <linearGradient id="s9e102b373c" gradientUnits="userSpaceOnUse" x1="246.0" y1="194.8" x2="249.5" y2="199.9"><stop stop-color="#ffd41f"/><stop offset="1" stop-color="#ffcc1e"/></linearGradient>
 <polygon points="250.2,197.6 245.9,194.9 248.1,200.9" fill="url(#s9e102b373c)" stroke="url(#s9e102b373c)" stroke-width="0.5"/>
-<line x1="176.8" y1="88.0" x2="179.2" y2="85.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="196.1,90.8 191.9,89.5 193.8,93.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="281.2" y1="217.6" x2="286.2" y2="210.0" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <polygon points="98.0,205.1 102.1,206.5 100.7,201.6" fill="rgb(255,162,22)" stroke="rgb(255,162,22)" stroke-width="0.5"/>
@@ -8521,7 +8435,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="207.3,175.8 203.0,171.5 205.0,181.0" fill="url(#s83d0b80b6b)" stroke="url(#s83d0b80b6b)" stroke-width="0.5"/>
 <linearGradient id="s40fe0244b4" gradientUnits="userSpaceOnUse" x1="206.5" y1="179.4" x2="211.4" y2="180.5"><stop stop-color="#ffe624"/><stop offset="1" stop-color="#ffea25"/></linearGradient>
 <polygon points="211.5,179.8 207.3,175.8 209.2,184.6" fill="url(#s40fe0244b4)" stroke="url(#s40fe0244b4)" stroke-width="0.5"/>
-<line x1="161.9" y1="86.5" x2="166.1" y2="87.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="115.4,202.1 119.5,203.4 118.0,198.3" fill="rgb(255,167,23)" stroke="rgb(255,167,23)" stroke-width="0.5"/>
 <line x1="75.4" y1="201.7" x2="79.3" y2="203.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="75.4" y1="201.7" x2="79.3" y2="203.1" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
@@ -8539,6 +8452,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="217.8,91.3 213.5,90.0 215.6,93.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sbf6d7b447c" gradientUnits="userSpaceOnUse" x1="203.9" y1="139.2" x2="212.8" y2="149.7"><stop stop-color="#ffb31b"/><stop offset="1" stop-color="#ffcb1f"/></linearGradient>
 <polygon points="205.8,144.4 210.0,152.0 208.1,135.6" fill="url(#sbf6d7b447c)" stroke="url(#sbf6d7b447c)" stroke-width="0.5"/>
+<line x1="226.1" y1="87.7" x2="226.4" y2="89.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1948cbdc31" gradientUnits="userSpaceOnUse" x1="244.4" y1="196.0" x2="248.0" y2="201.0"><stop stop-color="#ffd41f"/><stop offset="1" stop-color="#ffcc1e"/></linearGradient>
 <polygon points="243.7,198.3 248.1,200.9 245.9,194.9" fill="url(#s1948cbdc31)" stroke="url(#s1948cbdc31)" stroke-width="0.5"/>
 <linearGradient id="s4a19e1ca59" gradientUnits="userSpaceOnUse" x1="194.9" y1="156.3" x2="202.1" y2="163.8"><stop stop-color="#ffbf1e"/><stop offset="1" stop-color="#ffd522"/></linearGradient>
@@ -8588,7 +8502,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sde2812fcf8" gradientUnits="userSpaceOnUse" x1="204.9" y1="177.9" x2="210.2" y2="183.8"><stop stop-color="#ffe624"/><stop offset="1" stop-color="#ffe925"/></linearGradient>
 <polygon points="205.0,181.0 209.2,184.6 207.3,175.8" fill="url(#sde2812fcf8)" stroke="url(#sde2812fcf8)" stroke-width="0.5"/>
 <polygon points="91.3,207.2 95.3,208.6 94.0,203.8" fill="rgb(255,161,22)" stroke="rgb(255,161,22)" stroke-width="0.5"/>
-<line x1="209.2" y1="88.7" x2="211.4" y2="86.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="280.5,205.6 276.1,203.4 278.5,208.6" fill="rgb(255,185,26)" stroke="rgb(255,185,26)" stroke-width="0.5"/>
 <line x1="146.7" y1="181.5" x2="149.1" y2="176.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="83.2" y1="212.6" x2="93.7" y2="216.7" stroke="rgb(102,102,102)" stroke-width="0.5"/>
@@ -8622,7 +8535,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="243.7" y1="188.6" x2="248.0" y2="191.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="scafe75a303" gradientUnits="userSpaceOnUse" x1="180.5" y1="163.9" x2="186.7" y2="171.5"><stop stop-color="#ffb41c"/><stop offset="1" stop-color="#ffca20"/></linearGradient>
 <polygon points="181.3,169.0 185.6,172.4 183.7,161.3" fill="url(#scafe75a303)" stroke="url(#scafe75a303)" stroke-width="0.5"/>
-<line x1="159.5" y1="88.8" x2="161.9" y2="86.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="178.7,91.7 174.5,90.4 176.3,94.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s989c4b27f4" gradientUnits="userSpaceOnUse" x1="154.0" y1="99.3" x2="153.0" y2="99.1"><stop stop-color="#5f3205"/><stop offset="1" stop-color="#592e04"/></linearGradient>
 <polygon points="153.8,93.4 152.5,110.4 154.3,93.9" fill="url(#s989c4b27f4)" stroke="url(#s989c4b27f4)" stroke-width="0.5"/>
@@ -8646,7 +8558,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="192.2,169.4 187.9,165.4 189.9,175.8" fill="url(#s972322e0f5)" stroke="url(#s972322e0f5)" stroke-width="0.5"/>
 <linearGradient id="sc9930d8d2c" gradientUnits="userSpaceOnUse" x1="157.1" y1="121.6" x2="165.1" y2="127.2"><stop stop-color="#723e07"/><stop offset="1" stop-color="#98540b"/></linearGradient>
 <polygon points="162.6,118.6 158.5,119.6 160.5,133.7" fill="url(#sc9930d8d2c)" stroke="url(#sc9930d8d2c)" stroke-width="0.5"/>
-<line x1="194.1" y1="87.2" x2="198.4" y2="88.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="161.2,92.5 165.4,93.8 163.6,90.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s5340a0a854" gradientUnits="userSpaceOnUse" x1="158.0" y1="126.1" x2="166.6" y2="131.5"><stop stop-color="#7d4408"/><stop offset="1" stop-color="#a95f0d"/></linearGradient>
 <polygon points="160.5,133.7 164.7,134.6 162.6,118.6" fill="url(#s5340a0a854)" stroke="url(#s5340a0a854)" stroke-width="0.5"/>
@@ -8681,6 +8592,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="282.4" y1="202.6" x2="284.3" y2="199.6" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <linearGradient id="sc76aa0f5e1" gradientUnits="userSpaceOnUse" x1="195.2" y1="176.4" x2="200.2" y2="178.5"><stop stop-color="#ffda23"/><stop offset="1" stop-color="#ffe224"/></linearGradient>
 <polygon points="200.7,177.3 196.4,173.4 198.4,182.7" fill="url(#sc76aa0f5e1)" stroke="url(#sc76aa0f5e1)" stroke-width="0.5"/>
+<line x1="225.3" y1="89.1" x2="226.4" y2="89.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3d19205dd4" gradientUnits="userSpaceOnUse" x1="182.3" y1="156.4" x2="189.8" y2="163.4"><stop stop-color="#ffa91a"/><stop offset="1" stop-color="#ffc31e"/></linearGradient>
 <polygon points="183.7,161.3 187.9,165.4 186.0,152.5" fill="url(#s3d19205dd4)" stroke="url(#s3d19205dd4)" stroke-width="0.5"/>
 <linearGradient id="sf17c51f452" gradientUnits="userSpaceOnUse" x1="154.8" y1="99.7" x2="153.1" y2="99.4"><stop stop-color="#5f3205"/><stop offset="1" stop-color="#5c3005"/></linearGradient>
@@ -8734,7 +8646,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s2333b3b310" gradientUnits="userSpaceOnUse" x1="264.0" y1="203.0" x2="267.6" y2="207.3"><stop stop-color="#ffc11b"/><stop offset="1" stop-color="#ffbc1a"/></linearGradient>
 <polygon points="263.3,205.0 267.7,207.3 265.3,201.9" fill="url(#s2333b3b310)" stroke="url(#s2333b3b310)" stroke-width="0.5"/>
 <line x1="157.9" y1="164.3" x2="162.1" y2="165.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="191.9" y1="89.5" x2="194.1" y2="87.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="211.3,92.3 207.0,91.0 209.0,94.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s7366bc6859" gradientUnits="userSpaceOnUse" x1="225.6" y1="190.0" x2="227.2" y2="197.0"><stop stop-color="#ffe523"/><stop offset="1" stop-color="#ffdc21"/></linearGradient>
 <polygon points="228.6,193.4 224.3,190.3 226.4,197.2" fill="url(#s7366bc6859)" stroke="url(#s7366bc6859)" stroke-width="0.5"/>
@@ -8753,7 +8664,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="198.4,182.7 202.7,186.0 200.7,177.3" fill="url(#s5b270be22e)" stroke="url(#s5b270be22e)" stroke-width="0.5"/>
 <linearGradient id="s000427b101" gradientUnits="userSpaceOnUse" x1="176.5" y1="178.1" x2="181.7" y2="183.6"><stop stop-color="#ffc61f"/><stop offset="1" stop-color="#ffd121"/></linearGradient>
 <polygon points="176.6,181.7 180.9,184.4 179.0,175.7" fill="url(#s000427b101)" stroke="url(#s000427b101)" stroke-width="0.5"/>
-<line x1="166.1" y1="87.8" x2="170.2" y2="89.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf286cc8082" gradientUnits="userSpaceOnUse" x1="171.4" y1="180.7" x2="176.4" y2="184.1"><stop stop-color="#ffc21e"/><stop offset="1" stop-color="#ffcc20"/></linearGradient>
 <polygon points="176.6,181.7 172.4,179.2 174.3,187.3" fill="url(#sf286cc8082)" stroke="url(#sf286cc8082)" stroke-width="0.5"/>
 <linearGradient id="s0d0b9855dc" gradientUnits="userSpaceOnUse" x1="170.1" y1="182.0" x2="175.1" y2="186.3"><stop stop-color="#ffc21e"/><stop offset="1" stop-color="#ffcc20"/></linearGradient>
@@ -8767,7 +8677,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="222.9,92.8 222.1,92.6 222.5,93.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s16c838eb84" gradientUnits="userSpaceOnUse" x1="158.5" y1="187.9" x2="162.6" y2="189.9"><stop stop-color="#ffba1c"/><stop offset="1" stop-color="#ffc01d"/></linearGradient>
 <polygon points="163.4,188.2 159.2,186.3 161.0,193.1" fill="url(#s16c838eb84)" stroke="url(#s16c838eb84)" stroke-width="0.5"/>
-<line x1="224.3" y1="90.2" x2="226.4" y2="89.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="161.2,92.5 157.0,91.2 158.7,94.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="144.3" y1="186.5" x2="146.7" y2="181.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa58d330edb" gradientUnits="userSpaceOnUse" x1="221.6" y1="100.9" x2="221.3" y2="100.9"><stop stop-color="#ff8c12"/><stop offset="1" stop-color="#ff9413"/></linearGradient>
@@ -8842,7 +8751,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="207.0,189.2 211.3,192.3 209.2,184.6" fill="url(#sccff9fb47d)" stroke="url(#sccff9fb47d)" stroke-width="0.5"/>
 <linearGradient id="sb51d578af1" gradientUnits="userSpaceOnUse" x1="192.3" y1="140.1" x2="201.1" y2="151.0"><stop stop-color="#ffa519"/><stop offset="1" stop-color="#ffbf1e"/></linearGradient>
 <polygon points="199.2,145.6 195.0,137.9 196.9,154.4" fill="url(#sb51d578af1)" stroke="url(#sb51d578af1)" stroke-width="0.5"/>
-<line x1="198.4" y1="88.4" x2="202.7" y2="89.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="165.4,93.8 169.6,95.2 167.8,91.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sb02f67a1f8" gradientUnits="userSpaceOnUse" x1="215.6" y1="188.0" x2="215.6" y2="195.3"><stop stop-color="#ffe824"/><stop offset="1" stop-color="#ffe123"/></linearGradient>
 <polygon points="217.8,191.2 213.5,188.0 215.6,195.3" fill="url(#sb02f67a1f8)" stroke="url(#sb02f67a1f8)" stroke-width="0.5"/>
@@ -8854,7 +8762,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="192.6,148.4 196.9,154.4 195.0,137.9" fill="url(#s74953826a3)" stroke="url(#s74953826a3)" stroke-width="0.5"/>
 <line x1="158.3" y1="145.5" x2="160.5" y2="133.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="226.6" y1="186.3" x2="228.8" y2="182.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="174.5" y1="90.4" x2="176.8" y2="88.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="16.1" y1="146.4" x2="15.5" y2="142.4" stroke="rgb(102,102,102)" stroke-width="0.5"/>
 <polygon points="193.8,93.2 189.5,91.9 191.5,95.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="219.9,95.0 222.5,93.2 222.1,92.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -8927,7 +8834,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="166.9,119.2 162.6,118.6 164.7,134.6" fill="url(#s4902739edd)" stroke="url(#s4902739edd)" stroke-width="0.5"/>
 <linearGradient id="s24d93e0a65" gradientUnits="userSpaceOnUse" x1="202.8" y1="192.3" x2="205.8" y2="188.3"><stop stop-color="#ffe123"/><stop offset="1" stop-color="#ffe524"/></linearGradient>
 <polygon points="207.0,189.2 202.7,186.0 204.7,193.7" fill="url(#s24d93e0a65)" stroke="url(#s24d93e0a65)" stroke-width="0.5"/>
-<line x1="170.2" y1="89.1" x2="174.5" y2="90.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf8dfd15f88" gradientUnits="userSpaceOnUse" x1="222.8" y1="104.3" x2="211.7" y2="116.2"><stop stop-color="#ff9915"/><stop offset="1" stop-color="#ffa617"/></linearGradient>
 <polygon points="215.3,107.6 219.3,123.3 217.7,99.4" fill="url(#sf8dfd15f88)" stroke="url(#sf8dfd15f88)" stroke-width="0.5"/>
 <linearGradient id="sccc455ef3f" gradientUnits="userSpaceOnUse" x1="125.8" y1="202.8" x2="130.0" y2="203.7"><stop stop-color="#ffaa18"/><stop offset="1" stop-color="#ffad19"/></linearGradient>
@@ -8941,7 +8847,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="165.4,93.8 161.2,92.5 163.0,96.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s34b1911a35" gradientUnits="userSpaceOnUse" x1="154.8" y1="194.5" x2="159.2" y2="195.8"><stop stop-color="#ffbb1c"/><stop offset="1" stop-color="#ffbf1d"/></linearGradient>
 <polygon points="154.4,196.0 158.6,197.8 156.8,191.3" fill="url(#s34b1911a35)" stroke="url(#s34b1911a35)" stroke-width="0.5"/>
-<line x1="207.0" y1="91.0" x2="209.2" y2="88.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="131.2" y1="192.9" x2="135.3" y2="194.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="158.7,94.9 154.5,93.6 154.9,94.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sb76eee62dc" gradientUnits="userSpaceOnUse" x1="199.8" y1="132.8" x2="209.2" y2="137.6"><stop stop-color="#ffa619"/><stop offset="1" stop-color="#ffbc1d"/></linearGradient>
@@ -8967,7 +8872,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="200.4,190.8 204.7,193.7 202.7,186.0" fill="url(#saccbf1e53d)" stroke="url(#saccbf1e53d)" stroke-width="0.5"/>
 <linearGradient id="s8dc3553691" gradientUnits="userSpaceOnUse" x1="192.7" y1="188.7" x2="196.1" y2="187.8"><stop stop-color="#ffdd22"/><stop offset="1" stop-color="#ffe023"/></linearGradient>
 <polygon points="196.1,187.8 191.8,184.7 193.7,192.6" fill="url(#s8dc3553691)" stroke="url(#s8dc3553691)" stroke-width="0.5"/>
-<line x1="157.0" y1="91.2" x2="159.5" y2="88.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="219.9,95.0 220.4,95.1 222.5,93.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="176.3,94.1 172.1,92.8 173.9,96.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="106.1,207.9 102.1,206.5 103.5,211.4" fill="rgb(255,164,22)" stroke="rgb(255,164,22)" stroke-width="0.5"/>
@@ -9013,7 +8917,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="166.3" y1="167.9" x2="170.5" y2="170.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sdb254b7ff4" gradientUnits="userSpaceOnUse" x1="172.0" y1="191.2" x2="176.5" y2="191.7"><stop stop-color="#ffcb1f"/><stop offset="1" stop-color="#ffce20"/></linearGradient>
 <polygon points="171.9,192.4 176.2,194.6 174.3,187.3" fill="url(#sdb254b7ff4)" stroke="url(#sdb254b7ff4)" stroke-width="0.5"/>
-<line x1="202.7" y1="89.7" x2="207.0" y2="91.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="169.6,95.2 173.9,96.5 172.1,92.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="141.1,201.4 145.3,203.0 143.6,197.2" fill="rgb(255,180,26)" stroke="rgb(255,180,26)" stroke-width="0.5"/>
 <line x1="239.4" y1="195.6" x2="241.6" y2="192.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -9048,7 +8951,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="235.1,202.6 239.5,205.2 237.3,199.1" fill="url(#s2219669931)" stroke="url(#s2219669931)" stroke-width="0.5"/>
 <linearGradient id="s6aa6a213d4" gradientUnits="userSpaceOnUse" x1="165.5" y1="193.8" x2="170.0" y2="194.6"><stop stop-color="#ffc51e"/><stop offset="1" stop-color="#ffc81e"/></linearGradient>
 <polygon points="165.3,195.1 169.5,197.1 167.7,190.2" fill="url(#s6aa6a213d4)" stroke="url(#s6aa6a213d4)" stroke-width="0.5"/>
-<line x1="189.5" y1="91.9" x2="191.9" y2="89.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="150.6" y1="101.0" x2="153.8" y2="93.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="209.0,94.8 204.7,93.4 206.8,97.2" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="220.4,95.1 219.9,95.0 220.1,95.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s1267540055" gradientUnits="userSpaceOnUse" x1="187.2" y1="133.4" x2="197.5" y2="143.2"><stop stop-color="#ff9516"/><stop offset="1" stop-color="#ffaf1b"/></linearGradient>
@@ -9059,7 +8962,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="184.0,136.0 179.7,130.2 181.7,147.8" fill="url(#s9d2aec8268)" stroke="url(#s9d2aec8268)" stroke-width="0.5"/>
 <linearGradient id="s4797ec258f" gradientUnits="userSpaceOnUse" x1="193.1" y1="134.4" x2="202.4" y2="138.9"><stop stop-color="#ff9e17"/><stop offset="1" stop-color="#ffb51c"/></linearGradient>
 <polygon points="195.0,137.9 199.2,145.6 197.3,125.6" fill="url(#s4797ec258f)" stroke="url(#s4797ec258f)" stroke-width="0.5"/>
-<line x1="150.6" y1="101.0" x2="154.5" y2="93.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="182.8,192.2 187.1,194.7 185.2,187.1" fill="rgb(255,214,33)" stroke="rgb(255,214,33)" stroke-width="0.5"/>
 <linearGradient id="s7ea29cd2b1" gradientUnits="userSpaceOnUse" x1="213.2" y1="116.1" x2="203.6" y2="133.0"><stop stop-color="#ffa218"/><stop offset="1" stop-color="#ffb31b"/></linearGradient>
 <polygon points="210.5,126.3 206.4,112.2 208.1,135.6" fill="url(#s7ea29cd2b1)" stroke="url(#s7ea29cd2b1)" stroke-width="0.5"/>
@@ -9088,7 +8990,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s555008d6a5" gradientUnits="userSpaceOnUse" x1="241.9" y1="201.5" x2="245.2" y2="206.8"><stop stop-color="#ffcf1e"/><stop offset="1" stop-color="#ffc81d"/></linearGradient>
 <polygon points="246.0,204.3 241.6,201.7 243.8,207.6" fill="url(#s555008d6a5)" stroke="url(#s555008d6a5)" stroke-width="0.5"/>
 <polygon points="110.2,209.3 114.3,210.8 112.8,205.7" fill="rgb(255,166,23)" stroke="rgb(255,166,23)" stroke-width="0.5"/>
-<line x1="174.5" y1="90.4" x2="178.7" y2="91.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="205.8" y1="144.4" x2="210.0" y2="152.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="207.3" y1="175.8" x2="211.5" y2="179.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="220.1,95.3 219.9,95.0 218.9,96.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -9116,7 +9017,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="213.4,96.1 217.6,97.1 215.6,93.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sf6e671f672" gradientUnits="userSpaceOnUse" x1="225.4" y1="197.5" x2="227.5" y2="203.9"><stop stop-color="#ffdc21"/><stop offset="1" stop-color="#ffd31f"/></linearGradient>
 <polygon points="224.2,200.9 228.6,203.6 226.4,197.2" fill="url(#sf6e671f672)" stroke="url(#sf6e671f672)" stroke-width="0.5"/>
-<line x1="152.5" y1="110.4" x2="154.5" y2="93.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="159.2" y1="186.3" x2="161.6" y2="180.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="135.3" y1="194.2" x2="139.4" y2="195.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="127.7,206.3 131.9,207.9 130.3,202.4" fill="rgb(255,173,25)" stroke="rgb(255,173,25)" stroke-width="0.5"/>
@@ -9134,9 +9034,9 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s193c3fc843" gradientUnits="userSpaceOnUse" x1="217.5" y1="195.2" x2="217.9" y2="202.1"><stop stop-color="#ffe123"/><stop offset="1" stop-color="#ffd821"/></linearGradient>
 <polygon points="219.9,198.2 215.6,195.3 217.6,202.1" fill="url(#s193c3fc843)" stroke="url(#s193c3fc843)" stroke-width="0.5"/>
 <line x1="198.8" y1="167.0" x2="203.0" y2="171.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="152.5" y1="110.4" x2="154.3" y2="93.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="87.3" y1="205.8" x2="91.3" y2="207.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="87.3" y1="205.8" x2="91.3" y2="207.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
-<line x1="222.1" y1="92.6" x2="224.3" y2="90.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="201.1" y1="160.1" x2="203.4" y2="152.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="198.8" y1="167.0" x2="201.1" y2="160.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb267724980" gradientUnits="userSpaceOnUse" x1="168.5" y1="126.2" x2="177.7" y2="131.1"><stop stop-color="#aa5f0d"/><stop offset="1" stop-color="#d57911"/></linearGradient>
@@ -9161,13 +9061,11 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="176.2,194.6 171.9,192.4 173.8,199.3" fill="url(#s7ba2c79002)" stroke="url(#s7ba2c79002)" stroke-width="0.5"/>
 <linearGradient id="s04074834d8" gradientUnits="userSpaceOnUse" x1="147.9" y1="201.4" x2="152.0" y2="201.2"><stop stop-color="#ffb71b"/><stop offset="1" stop-color="#ffba1b"/></linearGradient>
 <polygon points="152.0,200.5 147.8,198.8 149.5,204.7" fill="url(#s04074834d8)" stroke="url(#s04074834d8)" stroke-width="0.5"/>
-<line x1="172.1" y1="92.8" x2="174.5" y2="90.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="191.5,95.6 187.2,94.3 189.1,98.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="220.1" y1="187.0" x2="224.3" y2="190.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9e9b8312fd" gradientUnits="userSpaceOnUse" x1="159.8" y1="101.6" x2="155.9" y2="97.8"><stop stop-color="#613305"/><stop offset="1" stop-color="#5c3005"/></linearGradient>
 <polygon points="156.5,105.1 160.2,98.2 157.2,96.4" fill="url(#s9e9b8312fd)" stroke="url(#s9e9b8312fd)" stroke-width="0.5"/>
 <polygon points="127.7,206.3 123.6,204.9 125.2,210.1" fill="rgb(255,171,24)" stroke="rgb(255,171,24)" stroke-width="0.5"/>
-<line x1="219.9" y1="95.0" x2="223.8" y2="112.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s95fd5f164f" gradientUnits="userSpaceOnUse" x1="202.1" y1="122.4" x2="212.0" y2="126.6"><stop stop-color="#ffa218"/><stop offset="1" stop-color="#ffb31b"/></linearGradient>
 <polygon points="204.0,124.5 208.1,135.6 206.4,112.2" fill="url(#s95fd5f164f)" stroke="url(#s95fd5f164f)" stroke-width="0.5"/>
 <polygon points="103.5,211.4 107.6,212.9 106.1,207.9" fill="rgb(255,165,23)" stroke="rgb(255,165,23)" stroke-width="0.5"/>
@@ -9176,8 +9074,8 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="145.3,203.0 149.5,204.7 147.8,198.8" fill="url(#s456fbf06d4)" stroke="url(#s456fbf06d4)" stroke-width="0.5"/>
 <linearGradient id="s54ff811251" gradientUnits="userSpaceOnUse" x1="169.5" y1="196.9" x2="172.9" y2="195.9"><stop stop-color="#ffc81e"/><stop offset="1" stop-color="#ffcb1f"/></linearGradient>
 <polygon points="169.5,197.1 173.8,199.3 171.9,192.4" fill="url(#s54ff811251)" stroke="url(#s54ff811251)" stroke-width="0.5"/>
+<line x1="220.4" y1="95.1" x2="223.8" y2="112.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="209.2" y1="184.6" x2="211.5" y2="179.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="207.0" y1="91.0" x2="211.3" y2="92.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="173.9,96.5 178.2,97.8 176.3,94.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="194.5" y1="162.3" x2="198.8" y2="167.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="196.4" y1="173.4" x2="198.8" y2="167.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -9231,7 +9129,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="190.3" y1="157.4" x2="194.5" y2="162.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="195.8,96.9 200.1,98.3 198.1,94.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="121.0,208.6 116.9,207.2 118.4,212.3" fill="rgb(255,169,23)" stroke="rgb(255,169,23)" stroke-width="0.5"/>
-<line x1="204.7" y1="93.4" x2="207.0" y2="91.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="269.7" y1="204.2" x2="274.1" y2="206.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s75007e93b8" gradientUnits="userSpaceOnUse" x1="214.1" y1="113.4" x2="206.5" y2="116.6"><stop stop-color="#ffa117"/><stop offset="1" stop-color="#ffab19"/></linearGradient>
 <polygon points="212.9,116.7 209.0,101.3 210.5,126.3" fill="url(#s75007e93b8)" stroke="url(#s75007e93b8)" stroke-width="0.5"/>
@@ -9244,7 +9141,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="239.5,205.2 235.1,202.6 237.3,208.6" fill="url(#s751274ada7)" stroke="url(#s751274ada7)" stroke-width="0.5"/>
 <line x1="156.8" y1="191.3" x2="159.2" y2="186.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="160.5" y1="133.7" x2="162.6" y2="118.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="178.7" y1="91.7" x2="182.9" y2="93.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="194.1" y1="179.3" x2="196.4" y2="173.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa8a6febd68" gradientUnits="userSpaceOnUse" x1="159.4" y1="200.9" x2="162.9" y2="199.8"><stop stop-color="#ffbf1c"/><stop offset="1" stop-color="#ffc21d"/></linearGradient>
 <polygon points="162.9,199.7 158.6,197.8 160.4,204.1" fill="url(#sa8a6febd68)" stroke="url(#sa8a6febd68)" stroke-width="0.5"/>
@@ -9257,7 +9153,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="170.9" y1="150.8" x2="173.2" y2="139.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="205.8" y1="144.4" x2="208.1" y2="135.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="213.4,96.1 217.3,97.3 217.6,97.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
-<line x1="154.5" y1="93.6" x2="157.0" y2="91.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s38dd21dd9b" gradientUnits="userSpaceOnUse" x1="219.5" y1="198.2" x2="220.1" y2="204.9"><stop stop-color="#ffdd22"/><stop offset="1" stop-color="#ffd420"/></linearGradient>
 <polygon points="217.6,202.1 222.0,204.7 219.9,198.2" fill="url(#s38dd21dd9b)" stroke="url(#s38dd21dd9b)" stroke-width="0.5"/>
 <polygon points="173.9,96.5 169.6,95.2 171.5,98.9" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -9328,7 +9223,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="184.7,199.3 189.1,201.7 187.1,194.7" fill="url(#sa9cc4394fd)" stroke="url(#sa9cc4394fd)" stroke-width="0.5"/>
 <linearGradient id="sdb027642f5" gradientUnits="userSpaceOnUse" x1="170.1" y1="200.7" x2="173.7" y2="199.1"><stop stop-color="#ffc71e"/><stop offset="1" stop-color="#ffcb1f"/></linearGradient>
 <polygon points="173.8,199.3 169.5,197.1 171.4,203.7" fill="url(#sdb027642f5)" stroke="url(#sdb027642f5)" stroke-width="0.5"/>
-<line x1="211.3" y1="92.3" x2="215.6" y2="93.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="178.2,97.8 182.5,99.2 180.6,95.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="sfa4886985c" gradientUnits="userSpaceOnUse" x1="199.1" y1="195.8" x2="197.2" y2="201.3"><stop stop-color="#ffdd22"/><stop offset="1" stop-color="#ffd721"/></linearGradient>
 <polygon points="195.7,199.8 200.0,202.3 198.0,195.4" fill="url(#sfa4886985c)" stroke="url(#sfa4886985c)" stroke-width="0.5"/>
@@ -9338,7 +9232,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s033830d713" gradientUnits="userSpaceOnUse" x1="216.3" y1="97.7" x2="217.1" y2="99.7"><stop stop-color="#fe8d12"/><stop offset="1" stop-color="#ff9915"/></linearGradient>
 <polygon points="217.7,99.4 217.3,97.3 214.9,98.8" fill="url(#s033830d713)" stroke="url(#s033830d713)" stroke-width="0.5"/>
 <line x1="181.7" y1="147.8" x2="186.0" y2="152.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="187.2" y1="94.3" x2="189.5" y2="91.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="206.8,97.2 202.4,95.8 204.5,99.6" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s419315fbcb" gradientUnits="userSpaceOnUse" x1="239.8" y1="205.0" x2="243.1" y2="210.2"><stop stop-color="#ffcd1e"/><stop offset="1" stop-color="#ffc61d"/></linearGradient>
 <polygon points="243.8,207.6 239.5,205.2 241.7,211.0" fill="url(#s419315fbcb)" stroke="url(#s419315fbcb)" stroke-width="0.5"/>
@@ -9406,7 +9299,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="213.8,99.3 215.3,107.6 214.9,98.8" fill="url(#s63ee35c690)" stroke="url(#s63ee35c690)" stroke-width="0.5"/>
 <linearGradient id="s5f8bc85f87" gradientUnits="userSpaceOnUse" x1="179.0" y1="202.2" x2="182.2" y2="198.5"><stop stop-color="#ffcd1f"/><stop offset="1" stop-color="#ffd120"/></linearGradient>
 <polygon points="178.1,201.4 182.4,203.7 180.5,196.9" fill="url(#s5f8bc85f87)" stroke="url(#s5f8bc85f87)" stroke-width="0.5"/>
-<line x1="182.9" y1="93.0" x2="187.2" y2="94.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8d2a53142f" gradientUnits="userSpaceOnUse" x1="254.7" y1="209.1" x2="258.5" y2="213.4"><stop stop-color="#ffc21c"/><stop offset="1" stop-color="#ffbd1b"/></linearGradient>
 <polygon points="259.2,211.4 254.7,209.1 257.1,214.6" fill="url(#s8d2a53142f)" stroke="url(#s8d2a53142f)" stroke-width="0.5"/>
 <linearGradient id="s416c9899c5" gradientUnits="userSpaceOnUse" x1="160.4" y1="203.9" x2="163.8" y2="202.9"><stop stop-color="#ffbf1c"/><stop offset="1" stop-color="#ffc21d"/></linearGradient>
@@ -9423,7 +9315,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="119.5" y1="203.4" x2="123.6" y2="204.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s0bc98f5daa" gradientUnits="userSpaceOnUse" x1="202.2" y1="198.1" x2="202.3" y2="204.9"><stop stop-color="#ffdc22"/><stop offset="1" stop-color="#ffd420"/></linearGradient>
 <polygon points="200.0,202.3 204.4,204.9 202.4,198.1" fill="url(#s0bc98f5daa)" stroke="url(#s0bc98f5daa)" stroke-width="0.5"/>
-<line x1="219.9" y1="95.0" x2="222.1" y2="92.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="237.3" y1="199.1" x2="241.6" y2="201.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sa827085a79" gradientUnits="userSpaceOnUse" x1="190.5" y1="202.5" x2="192.9" y2="198.1"><stop stop-color="#ffd320"/><stop offset="1" stop-color="#ffd821"/></linearGradient>
 <polygon points="189.1,201.7 193.4,204.1 191.4,197.3" fill="url(#sa827085a79)" stroke="url(#sa827085a79)" stroke-width="0.5"/>
@@ -9439,7 +9330,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="143.6" y1="197.2" x2="147.8" y2="198.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s41601a1d1e" gradientUnits="userSpaceOnUse" x1="227.3" y1="204.2" x2="230.0" y2="210.0"><stop stop-color="#ffd31f"/><stop offset="1" stop-color="#ffcb1e"/></linearGradient>
 <polygon points="226.3,207.3 230.7,209.7 228.6,203.6" fill="url(#s41601a1d1e)" stroke="url(#s41601a1d1e)" stroke-width="0.5"/>
-<line x1="169.6" y1="95.2" x2="172.1" y2="92.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="189.1,98.0 184.8,96.7 186.8,100.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s23ea43ef99" gradientUnits="userSpaceOnUse" x1="156.6" y1="205.8" x2="160.2" y2="203.7"><stop stop-color="#ffbc1c"/><stop offset="1" stop-color="#ffbf1c"/></linearGradient>
 <polygon points="160.4,204.1 156.2,202.2 158.0,208.3" fill="url(#s23ea43ef99)" stroke="url(#s23ea43ef99)" stroke-width="0.5"/>
@@ -9467,7 +9357,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="189.5" y1="189.9" x2="191.8" y2="184.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s3345092b2a" gradientUnits="userSpaceOnUse" x1="208.9" y1="200.8" x2="208.7" y2="207.3"><stop stop-color="#ffda21"/><stop offset="1" stop-color="#ffd21f"/></linearGradient>
 <polygon points="211.0,203.4 206.7,200.8 208.7,207.3" fill="url(#s3345092b2a)" stroke="url(#s3345092b2a)" stroke-width="0.5"/>
-<line x1="154.5" y1="93.6" x2="158.7" y2="94.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="171.9" y1="192.4" x2="174.3" y2="187.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="136.1,209.4 131.9,207.9 133.5,213.3" fill="rgb(255,175,25)" stroke="rgb(255,175,25)" stroke-width="0.5"/>
 <line x1="104.3" y1="220.9" x2="115.1" y2="225.1" stroke="rgb(102,102,102)" stroke-width="0.5"/>
@@ -9477,7 +9366,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="189.1,201.7 184.7,199.3 186.7,205.9" fill="url(#s6258edfbf9)" stroke="url(#s6258edfbf9)" stroke-width="0.5"/>
 <linearGradient id="sfd6e837acb" gradientUnits="userSpaceOnUse" x1="214.7" y1="103.5" x2="207.1" y2="109.5"><stop stop-color="#ff9915"/><stop offset="1" stop-color="#ffa417"/></linearGradient>
 <polygon points="209.3,101.1 212.9,116.7 212.1,100.3" fill="url(#sfd6e837acb)" stroke="url(#sfd6e837acb)" stroke-width="0.5"/>
-<line x1="215.6" y1="93.7" x2="219.9" y2="95.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="182.5,99.2 186.8,100.5 184.8,96.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="274.5,214.8 270.1,212.6 272.5,217.9" fill="rgb(255,184,25)" stroke="rgb(255,184,25)" stroke-width="0.5"/>
 <line x1="167.7" y1="190.2" x2="171.9" y2="192.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -9514,7 +9402,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="171.4,203.7 167.1,201.7 169.0,207.9" fill="url(#sa217058e0c)" stroke="url(#sa217058e0c)" stroke-width="0.5"/>
 <linearGradient id="sf0c80e3205" gradientUnits="userSpaceOnUse" x1="259.4" y1="211.2" x2="262.8" y2="215.8"><stop stop-color="#ffbe1b"/><stop offset="1" stop-color="#ffba1a"/></linearGradient>
 <polygon points="263.6,213.6 259.2,211.4 261.5,216.8" fill="url(#sf0c80e3205)" stroke="url(#sf0c80e3205)" stroke-width="0.5"/>
-<line x1="202.4" y1="95.8" x2="204.7" y2="93.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc0a7083d18" gradientUnits="userSpaceOnUse" x1="210.7" y1="106.3" x2="210.2" y2="106.4"><stop stop-color="#ff9c16"/><stop offset="1" stop-color="#ffa417"/></linearGradient>
 <polygon points="212.9,116.7 209.3,101.1 209.0,101.3" fill="url(#sc0a7083d18)" stroke="url(#sc0a7083d18)" stroke-width="0.5"/>
 <linearGradient id="sd036b934bb" gradientUnits="userSpaceOnUse" x1="196.0" y1="199.8" x2="195.3" y2="206.2"><stop stop-color="#ffd821"/><stop offset="1" stop-color="#ffd11f"/></linearGradient>
@@ -9536,7 +9423,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s75aefc4437" gradientUnits="userSpaceOnUse" x1="248.9" y1="209.7" x2="251.7" y2="215.0"><stop stop-color="#ffc41c"/><stop offset="1" stop-color="#ffbe1b"/></linearGradient>
 <polygon points="252.6,212.3 248.2,210.0 250.5,215.7" fill="url(#s75aefc4437)" stroke="url(#s75aefc4437)" stroke-width="0.5"/>
 <line x1="200.4" y1="190.8" x2="204.7" y2="193.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="187.2" y1="94.3" x2="191.5" y2="95.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sc7bffe7d3b" gradientUnits="userSpaceOnUse" x1="168.8" y1="101.9" x2="162.9" y2="117.7"><stop stop-color="#7e4408"/><stop offset="1" stop-color="#94520b"/></linearGradient>
 <polygon points="164.9,100.4 166.9,119.2 168.6,101.8" fill="url(#sc7bffe7d3b)" stroke="url(#sc7bffe7d3b)" stroke-width="0.5"/>
 <linearGradient id="s3ec6a8079e" gradientUnits="userSpaceOnUse" x1="178.4" y1="206.6" x2="181.3" y2="202.9"><stop stop-color="#ffc91e"/><stop offset="1" stop-color="#ffce1f"/></linearGradient>
@@ -9588,7 +9474,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sef3bb6be3f" gradientUnits="userSpaceOnUse" x1="189.9" y1="201.9" x2="188.3" y2="207.4"><stop stop-color="#ffd320"/><stop offset="1" stop-color="#ffcd1f"/></linearGradient>
 <polygon points="186.7,205.9 191.0,208.2 189.1,201.7" fill="url(#sef3bb6be3f)" stroke="url(#sef3bb6be3f)" stroke-width="0.5"/>
 <line x1="212.9" y1="116.7" x2="215.3" y2="107.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="184.8" y1="96.7" x2="187.2" y2="94.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="204.5,99.6 200.1,98.3 202.2,102.1" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s375242abfa" gradientUnits="userSpaceOnUse" x1="200.7" y1="202.5" x2="199.4" y2="208.3"><stop stop-color="#ffd721"/><stop offset="1" stop-color="#ffcf1f"/></linearGradient>
 <polygon points="197.7,206.5 202.1,208.9 200.0,202.3" fill="url(#s375242abfa)" stroke="url(#s375242abfa)" stroke-width="0.5"/>
@@ -9597,7 +9482,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="122.6,213.8 118.4,212.3 120.0,217.5" fill="rgb(255,170,24)" stroke="rgb(255,170,24)" stroke-width="0.5"/>
 <linearGradient id="sc4156ce807" gradientUnits="userSpaceOnUse" x1="227.2" y1="206.9" x2="229.6" y2="212.8"><stop stop-color="#ffd01f"/><stop offset="1" stop-color="#ffc81d"/></linearGradient>
 <polygon points="230.7,209.7 226.3,207.3 228.5,213.3" fill="url(#sc4156ce807)" stroke="url(#sc4156ce807)" stroke-width="0.5"/>
-<line x1="158.7" y1="94.9" x2="163.0" y2="96.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="99.4" y1="210.0" x2="103.5" y2="211.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="99.4" y1="210.0" x2="103.5" y2="211.4" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <polygon points="140.3,211.1 136.1,209.4 137.7,214.9" fill="rgb(255,177,25)" stroke="rgb(255,177,25)" stroke-width="0.5"/>
@@ -9608,7 +9492,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="175.7,205.8 171.4,203.7 173.3,210.0" fill="url(#s4659f8e799)" stroke="url(#s4659f8e799)" stroke-width="0.5"/>
 <linearGradient id="sbeb17e217e" gradientUnits="userSpaceOnUse" x1="236.4" y1="208.9" x2="238.3" y2="214.9"><stop stop-color="#ffca1d"/><stop offset="1" stop-color="#ffc31c"/></linearGradient>
 <polygon points="235.1,212.1 239.5,214.5 237.3,208.6" fill="url(#sbeb17e217e)" stroke="url(#sbeb17e217e)" stroke-width="0.5"/>
-<line x1="217.7" y1="99.4" x2="219.9" y2="95.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s56157fda93" gradientUnits="userSpaceOnUse" x1="154.2" y1="209.8" x2="157.8" y2="207.9"><stop stop-color="#ffb91b"/><stop offset="1" stop-color="#ffbc1c"/></linearGradient>
 <polygon points="158.0,208.3 153.7,206.4 155.5,212.3" fill="url(#s56157fda93)" stroke="url(#s56157fda93)" stroke-width="0.5"/>
 <polygon points="164.9,100.4 164.8,100.0 164.5,100.3" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -9657,9 +9540,9 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sef065e736e" gradientUnits="userSpaceOnUse" x1="214.6" y1="206.1" x2="216.0" y2="212.5"><stop stop-color="#ffd320"/><stop offset="1" stop-color="#ffcb1e"/></linearGradient>
 <polygon points="213.1,209.8 217.5,212.2 215.4,206.0" fill="url(#sef065e736e)" stroke="url(#sef065e736e)" stroke-width="0.5"/>
 <polygon points="133.5,213.3 129.4,211.7 131.0,217.0" fill="rgb(255,174,24)" stroke="rgb(255,174,24)" stroke-width="0.5"/>
+<line x1="217.7" y1="99.4" x2="218.9" y2="96.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="250.3" y1="206.7" x2="254.7" y2="209.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="176.2" y1="194.6" x2="180.5" y2="196.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="191.5" y1="95.6" x2="195.8" y2="96.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="131.9" y1="207.9" x2="134.4" y2="203.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="217.6" y1="202.1" x2="219.9" y2="198.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1a326541ef" gradientUnits="userSpaceOnUse" x1="165.0" y1="210.8" x2="167.9" y2="207.1"><stop stop-color="#ffbf1c"/><stop offset="1" stop-color="#ffc31d"/></linearGradient>
@@ -9669,7 +9552,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="250.5,215.7 255.0,217.9 252.6,212.3" fill="url(#s486f984d0d)" stroke="url(#s486f984d0d)" stroke-width="0.5"/>
 <linearGradient id="s48aab5fbf7" gradientUnits="userSpaceOnUse" x1="147.5" y1="212.1" x2="151.0" y2="210.1"><stop stop-color="#ffb51a"/><stop offset="1" stop-color="#ffb81b"/></linearGradient>
 <polygon points="151.3,210.5 147.0,208.8 148.8,214.5" fill="url(#s48aab5fbf7)" stroke="url(#s48aab5fbf7)" stroke-width="0.5"/>
-<line x1="167.2" y1="97.6" x2="169.6" y2="95.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="186.8,100.5 182.5,99.2 184.4,103.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s2d0c026498" gradientUnits="userSpaceOnUse" x1="204.7" y1="204.9" x2="204.0" y2="210.9"><stop stop-color="#ffd420"/><stop offset="1" stop-color="#ffcd1e"/></linearGradient>
 <polygon points="202.1,208.9 206.4,211.2 204.4,204.9" fill="url(#s2d0c026498)" stroke="url(#s2d0c026498)" stroke-width="0.5"/>
@@ -9725,7 +9607,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="sfa6501a983" gradientUnits="userSpaceOnUse" x1="158.3" y1="211.9" x2="161.9" y2="209.6"><stop stop-color="#ffbb1b"/><stop offset="1" stop-color="#ffbe1c"/></linearGradient>
 <polygon points="162.2,210.1 158.0,208.3 159.8,214.1" fill="url(#sfa6501a983)" stroke="url(#sfa6501a983)" stroke-width="0.5"/>
 <polygon points="144.5,212.7 140.3,211.1 142.0,216.6" fill="rgb(255,179,25)" stroke="rgb(255,179,25)" stroke-width="0.5"/>
-<line x1="163.0" y1="96.3" x2="167.2" y2="97.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9d07c59bff" gradientUnits="userSpaceOnUse" x1="211.0" y1="207.4" x2="210.7" y2="213.6"><stop stop-color="#ffd21f"/><stop offset="1" stop-color="#ffca1e"/></linearGradient>
 <polygon points="213.1,209.8 208.7,207.3 210.8,213.6" fill="url(#s9d07c59bff)" stroke="url(#s9d07c59bff)" stroke-width="0.5"/>
 <linearGradient id="s17af35c6b1" gradientUnits="userSpaceOnUse" x1="174.8" y1="210.7" x2="176.9" y2="206.4"><stop stop-color="#ffc41d"/><stop offset="1" stop-color="#ffc81e"/></linearGradient>
@@ -9738,7 +9619,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="103.5" y1="211.4" x2="107.6" y2="212.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <linearGradient id="s5031fdb8c1" gradientUnits="userSpaceOnUse" x1="200.2" y1="206.9" x2="199.3" y2="212.7"><stop stop-color="#ffd11f"/><stop offset="1" stop-color="#ffca1e"/></linearGradient>
 <polygon points="202.1,208.9 197.7,206.5 199.7,212.8" fill="url(#s5031fdb8c1)" stroke="url(#s5031fdb8c1)" stroke-width="0.5"/>
-<line x1="200.1" y1="98.3" x2="202.4" y2="95.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="208.8,101.0 206.0,102.4 208.4,101.4" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <polygon points="266.0,219.0 270.5,221.1 268.1,215.8" fill="rgb(255,183,25)" stroke="rgb(255,183,25)" stroke-width="0.5"/>
 <line x1="314.0" y1="102.3" x2="318.7" y2="95.9" stroke="rgb(102,102,102)" stroke-width="0.5"/>
@@ -9753,7 +9633,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="250.5,215.7 246.1,213.4 248.4,219.0" fill="url(#scf1a8ded7f)" stroke="url(#scf1a8ded7f)" stroke-width="0.5"/>
 <polygon points="120.0,217.5 124.2,219.1 122.6,213.8" fill="rgb(255,170,24)" stroke="rgb(255,170,24)" stroke-width="0.5"/>
 <line x1="180.5" y1="196.9" x2="184.7" y2="199.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="162.6" y1="118.6" x2="164.8" y2="100.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="254.7" y1="209.1" x2="259.2" y2="211.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="274.5" y1="214.8" x2="276.5" y2="211.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <polygon points="169.3,102.0 169.0,101.4 168.6,101.8" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -9761,6 +9640,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="184.3,210.1 188.7,212.3 186.7,205.9" fill="url(#s31529a68d8)" stroke="url(#s31529a68d8)" stroke-width="0.5"/>
 <linearGradient id="s2f293cde15" gradientUnits="userSpaceOnUse" x1="208.7" y1="207.3" x2="208.6" y2="213.5"><stop stop-color="#ffd21f"/><stop offset="1" stop-color="#ffca1e"/></linearGradient>
 <polygon points="206.4,211.2 210.8,213.6 208.7,207.3" fill="url(#s2f293cde15)" stroke="url(#s2f293cde15)" stroke-width="0.5"/>
+<line x1="162.6" y1="118.6" x2="164.5" y2="100.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s986ada35ac" gradientUnits="userSpaceOnUse" x1="256.3" y1="214.8" x2="258.1" y2="220.5"><stop stop-color="#ffbd1b"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
 <polygon points="255.0,217.9 259.5,220.1 257.1,214.6" fill="url(#s986ada35ac)" stroke="url(#s986ada35ac)" stroke-width="0.5"/>
 <linearGradient id="sf373cb96e8" gradientUnits="userSpaceOnUse" x1="198.1" y1="206.5" x2="197.3" y2="212.5"><stop stop-color="#ffd11f"/><stop offset="1" stop-color="#ffca1e"/></linearGradient>
@@ -9781,7 +9661,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="155.5,212.3 151.3,210.5 153.0,216.2" fill="rgb(255,184,27)" stroke="rgb(255,184,27)" stroke-width="0.5"/>
 <polygon points="137.7,214.9 133.5,213.3 135.2,218.7" fill="rgb(255,175,25)" stroke="rgb(255,175,25)" stroke-width="0.5"/>
 <line x1="217.6" y1="202.1" x2="222.0" y2="204.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="195.8" y1="96.9" x2="200.1" y2="98.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sf5489cb78c" gradientUnits="userSpaceOnUse" x1="167.6" y1="212.9" x2="170.5" y2="209.1"><stop stop-color="#ffbf1c"/><stop offset="1" stop-color="#ffc31d"/></linearGradient>
 <polygon points="166.5,212.0 170.8,214.0 169.0,207.9" fill="url(#sf5489cb78c)" stroke="url(#sf5489cb78c)" stroke-width="0.5"/>
 <linearGradient id="sfb41498190" gradientUnits="userSpaceOnUse" x1="225.3" y1="210.5" x2="227.2" y2="216.6"><stop stop-color="#ffcc1e"/><stop offset="1" stop-color="#ffc51c"/></linearGradient>
@@ -9805,16 +9684,15 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="131.9" y1="207.9" x2="136.1" y2="209.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s95bc072ecf" gradientUnits="userSpaceOnUse" x1="261.8" y1="216.6" x2="265.2" y2="221.2"><stop stop-color="#ffba1a"/><stop offset="1" stop-color="#ffb619"/></linearGradient>
 <polygon points="266.0,219.0 261.5,216.8 263.9,222.2" fill="url(#s95bc072ecf)" stroke="url(#s95bc072ecf)" stroke-width="0.5"/>
-<line x1="182.5" y1="99.2" x2="184.8" y2="96.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s28bca0aec3" gradientUnits="userSpaceOnUse" x1="193.7" y1="208.9" x2="192.3" y2="214.3"><stop stop-color="#ffcd1f"/><stop offset="1" stop-color="#ffc71d"/></linearGradient>
 <polygon points="195.4,210.5 191.0,208.2 193.0,214.5" fill="url(#s28bca0aec3)" stroke="url(#s28bca0aec3)" stroke-width="0.5"/>
 <linearGradient id="s25c7046a53" gradientUnits="userSpaceOnUse" x1="204.5" y1="209.2" x2="203.8" y2="215.0"><stop stop-color="#ffcf1f"/><stop offset="1" stop-color="#ffc81d"/></linearGradient>
 <polygon points="206.4,211.2 202.1,208.9 204.1,215.1" fill="url(#s25c7046a53)" stroke="url(#s25c7046a53)" stroke-width="0.5"/>
-<line x1="208.8" y1="101.0" x2="212.9" y2="116.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s42c8833183" gradientUnits="userSpaceOnUse" x1="179.1" y1="212.8" x2="181.2" y2="208.5"><stop stop-color="#ffc41d"/><stop offset="1" stop-color="#ffc91e"/></linearGradient>
 <polygon points="177.6,212.0 181.9,214.1 180.0,207.9" fill="url(#s42c8833183)" stroke="url(#s42c8833183)" stroke-width="0.5"/>
 <linearGradient id="sf2e4992946" gradientUnits="userSpaceOnUse" x1="223.8" y1="210.9" x2="224.3" y2="217.0"><stop stop-color="#ffcc1e"/><stop offset="1" stop-color="#ffc51c"/></linearGradient>
 <polygon points="221.9,214.5 226.3,216.8 224.1,210.9" fill="url(#sf2e4992946)" stroke="url(#sf2e4992946)" stroke-width="0.5"/>
+<line x1="209.3" y1="101.1" x2="212.9" y2="116.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="173.3,102.7 169.3,102.0 173.1,103.0" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <line x1="184.7" y1="199.3" x2="189.1" y2="201.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="111.7" y1="214.4" x2="114.3" y2="210.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -9835,7 +9713,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="210.8,213.6 215.2,215.9 213.1,209.8" fill="url(#se2ec9f72ea)" stroke="url(#se2ec9f72ea)" stroke-width="0.5"/>
 <linearGradient id="sb02140eb67" gradientUnits="userSpaceOnUse" x1="191.7" y1="208.4" x2="190.4" y2="213.8"><stop stop-color="#ffcd1f"/><stop offset="1" stop-color="#ffc71d"/></linearGradient>
 <polygon points="188.7,212.3 193.0,214.5 191.0,208.2" fill="url(#sb02140eb67)" stroke="url(#sb02140eb67)" stroke-width="0.5"/>
-<line x1="167.2" y1="97.6" x2="171.5" y2="98.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="131.0,217.0 126.8,215.4 128.4,220.7" fill="rgb(255,172,24)" stroke="rgb(255,172,24)" stroke-width="0.5"/>
 <linearGradient id="s8252f3b454" gradientUnits="userSpaceOnUse" x1="198.9" y1="105.8" x2="201.1" y2="106.4"><stop stop-color="#fa8e14"/><stop offset="1" stop-color="#ff9c17"/></linearGradient>
 <polygon points="199.4,103.8 199.8,111.2 200.9,103.4" fill="url(#s8252f3b454)" stroke="url(#s8252f3b454)" stroke-width="0.5"/>
@@ -9895,7 +9772,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="221.9,214.5 217.5,212.2 219.6,218.2" fill="url(#s8695f1514e)" stroke="url(#s8695f1514e)" stroke-width="0.5"/>
 <linearGradient id="s1e24c53aed" gradientUnits="userSpaceOnUse" x1="186.9" y1="210.7" x2="185.6" y2="216.0"><stop stop-color="#ffc91e"/><stop offset="1" stop-color="#ffc41d"/></linearGradient>
 <polygon points="188.7,212.3 184.3,210.1 186.3,216.2" fill="url(#s1e24c53aed)" stroke="url(#s1e24c53aed)" stroke-width="0.5"/>
-<line x1="164.8" y1="100.0" x2="167.2" y2="97.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="160.4" y1="204.1" x2="164.7" y2="206.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sfb43ba73cd" gradientUnits="userSpaceOnUse" x1="192.0" y1="107.6" x2="194.4" y2="108.0"><stop stop-color="#e38113"/><stop offset="1" stop-color="#fe9115"/></linearGradient>
 <polygon points="192.6,104.7 193.1,114.5 194.4,104.4" fill="url(#sfb43ba73cd)" stroke="url(#sfb43ba73cd)" stroke-width="0.5"/>
@@ -9913,7 +9789,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <line x1="189.1" y1="201.7" x2="193.4" y2="204.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s4b77c3ecc4" gradientUnits="userSpaceOnUse" x1="180.9" y1="107.1" x2="183.2" y2="107.6"><stop stop-color="#b2640e"/><stop offset="1" stop-color="#d47811"/></linearGradient>
 <polygon points="181.5,104.4 182.0,113.2 182.9,104.5" fill="url(#s4b77c3ecc4)" stroke="url(#s4b77c3ecc4)" stroke-width="0.5"/>
-<line x1="200.1" y1="98.3" x2="204.5" y2="99.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="270.5,221.1 266.0,219.0 268.5,224.3" fill="rgb(255,182,25)" stroke="rgb(255,182,25)" stroke-width="0.5"/>
 <linearGradient id="s921cd5c592" gradientUnits="userSpaceOnUse" x1="227.6" y1="213.6" x2="229.5" y2="219.5"><stop stop-color="#ffc81d"/><stop offset="1" stop-color="#ffc11c"/></linearGradient>
 <polygon points="226.3,216.8 230.7,219.1 228.5,213.3" fill="url(#s921cd5c592)" stroke="url(#s921cd5c592)" stroke-width="0.5"/>
@@ -9956,7 +9831,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="188.7,104.3 184.4,103.0 185.3,104.7" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
 <linearGradient id="s969f54de0d" gradientUnits="userSpaceOnUse" x1="149.2" y1="217.9" x2="152.7" y2="215.7"><stop stop-color="#ffb41a"/><stop offset="1" stop-color="#ffb71a"/></linearGradient>
 <polygon points="153.0,216.2 148.8,214.5 150.5,220.1" fill="url(#s969f54de0d)" stroke="url(#s969f54de0d)" stroke-width="0.5"/>
-<line x1="197.8" y1="100.7" x2="200.1" y2="98.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="se591cd10de" gradientUnits="userSpaceOnUse" x1="165.7" y1="216.7" x2="167.6" y2="212.5"><stop stop-color="#ffbc1b"/><stop offset="1" stop-color="#ffbf1c"/></linearGradient>
 <polygon points="164.1,216.0 168.4,217.9 166.5,212.0" fill="url(#se591cd10de)" stroke="url(#se591cd10de)" stroke-width="0.5"/>
 <polygon points="185.3,104.7 184.4,103.0 182.9,104.5" fill="rgb(204,204,204)" stroke="rgb(204,204,204)" stroke-width="0.5"/>
@@ -9968,7 +9842,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="scdfa70330a" gradientUnits="userSpaceOnUse" x1="253.7" y1="218.8" x2="257.0" y2="223.6"><stop stop-color="#ffbb1a"/><stop offset="1" stop-color="#ffb71a"/></linearGradient>
 <polygon points="252.9,221.2 257.4,223.3 255.0,217.9" fill="url(#scdfa70330a)" stroke="url(#scdfa70330a)" stroke-width="0.5"/>
 <polygon points="135.2,218.7 131.0,217.0 132.6,222.4" fill="rgb(255,173,24)" stroke="rgb(255,173,24)" stroke-width="0.5"/>
-<line x1="171.5" y1="98.9" x2="175.8" y2="100.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s67d7d567f1" gradientUnits="userSpaceOnUse" x1="178.3" y1="217.5" x2="180.3" y2="213.3"><stop stop-color="#ffc01c"/><stop offset="1" stop-color="#ffc41d"/></linearGradient>
 <polygon points="181.9,214.1 177.6,212.0 179.5,218.0" fill="url(#s67d7d567f1)" stroke="url(#s67d7d567f1)" stroke-width="0.5"/>
 <polygon points="146.2,218.3 150.5,220.1 148.8,214.5" fill="rgb(255,180,26)" stroke="rgb(255,180,26)" stroke-width="0.5"/>
@@ -10018,9 +9891,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s4fda69127e" gradientUnits="userSpaceOnUse" x1="199.8" y1="212.8" x2="199.5" y2="218.7"><stop stop-color="#ffca1e"/><stop offset="1" stop-color="#ffc41d"/></linearGradient>
 <polygon points="197.4,216.7 201.8,218.8 199.7,212.8" fill="url(#s4fda69127e)" stroke="url(#s4fda69127e)" stroke-width="0.5"/>
 <line x1="144.5" y1="212.7" x2="147.0" y2="208.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="204.5" y1="99.6" x2="208.8" y2="101.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="162.2" y1="210.1" x2="164.7" y2="206.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="180.1" y1="101.6" x2="182.5" y2="99.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd6f695376b" gradientUnits="userSpaceOnUse" x1="249.5" y1="218.6" x2="251.7" y2="224.1"><stop stop-color="#ffbd1b"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
 <polygon points="252.9,221.2 248.4,219.0 250.7,224.5" fill="url(#sd6f695376b)" stroke="url(#sd6f695376b)" stroke-width="0.5"/>
 <linearGradient id="sf16781a7a0" gradientUnits="userSpaceOnUse" x1="171.6" y1="219.4" x2="173.5" y2="215.2"><stop stop-color="#ffbc1b"/><stop offset="1" stop-color="#ffc01c"/></linearGradient>
@@ -10050,7 +9921,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="139.4,220.3 135.2,218.7 136.9,224.1" fill="rgb(255,175,24)" stroke="rgb(255,175,24)" stroke-width="0.5"/>
 <linearGradient id="sbb5c3ec730" gradientUnits="userSpaceOnUse" x1="206.5" y1="215.3" x2="206.0" y2="221.0"><stop stop-color="#ffc81d"/><stop offset="1" stop-color="#ffc21c"/></linearGradient>
 <polygon points="208.5,217.3 204.1,215.1 206.2,221.0" fill="url(#sbb5c3ec730)" stroke="url(#sbb5c3ec730)" stroke-width="0.5"/>
-<line x1="175.8" y1="100.3" x2="180.1" y2="101.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sb897904139" gradientUnits="userSpaceOnUse" x1="151.4" y1="220.9" x2="154.4" y2="217.5"><stop stop-color="#ffb41a"/><stop offset="1" stop-color="#ffb71a"/></linearGradient>
 <polygon points="150.5,220.1 154.8,221.9 153.0,216.2" fill="url(#sb897904139)" stroke="url(#sb897904139)" stroke-width="0.5"/>
 <linearGradient id="sca31ecea82" gradientUnits="userSpaceOnUse" x1="237.4" y1="217.9" x2="237.3" y2="223.5"><stop stop-color="#ffc11c"/><stop offset="1" stop-color="#ffbc1b"/></linearGradient>
@@ -10106,7 +9976,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="201.8,218.8 197.4,216.7 199.4,222.6" fill="url(#sa7e20f3f7e)" stroke="url(#sa7e20f3f7e)" stroke-width="0.5"/>
 <linearGradient id="s35c20dc5c1" gradientUnits="userSpaceOnUse" x1="209.9" y1="217.0" x2="211.4" y2="223.0"><stop stop-color="#ffc61d"/><stop offset="1" stop-color="#ffc01c"/></linearGradient>
 <polygon points="212.9,219.6 208.5,217.3 210.6,223.2" fill="url(#s35c20dc5c1)" stroke="url(#s35c20dc5c1)" stroke-width="0.5"/>
-<line x1="195.5" y1="103.2" x2="197.8" y2="100.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s60287d4874" gradientUnits="userSpaceOnUse" x1="158.2" y1="223.3" x2="159.9" y2="219.2"><stop stop-color="#ffb51a"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
 <polygon points="161.6,219.9 157.3,218.0 159.1,223.7" fill="url(#s60287d4874)" stroke="url(#s60287d4874)" stroke-width="0.5"/>
 <line x1="239.5" y1="214.5" x2="243.9" y2="216.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -10120,7 +9989,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s85a7725439" gradientUnits="userSpaceOnUse" x1="229.7" y1="219.5" x2="231.8" y2="225.2"><stop stop-color="#ffc11c"/><stop offset="1" stop-color="#ffbc1b"/></linearGradient>
 <polygon points="228.5,222.6 232.9,224.8 230.7,219.1" fill="url(#s85a7725439)" stroke="url(#s85a7725439)" stroke-width="0.5"/>
 <line x1="142.0" y1="216.6" x2="144.5" y2="212.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="193.1" y1="114.5" x2="195.5" y2="103.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="124.2" y1="219.1" x2="126.8" y2="215.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="173.3" y1="210.0" x2="177.6" y2="212.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s55eb04bf13" gradientUnits="userSpaceOnUse" x1="156.5" y1="222.6" x2="158.2" y2="218.4"><stop stop-color="#ffb51a"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
@@ -10130,10 +9998,8 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="195.0,220.5 199.4,222.6 197.4,216.7" fill="url(#sb64fc100d9)" stroke="url(#sb64fc100d9)" stroke-width="0.5"/>
 <linearGradient id="s408b57e8ac" gradientUnits="userSpaceOnUse" x1="218.9" y1="218.3" x2="220.3" y2="224.3"><stop stop-color="#ffc41c"/><stop offset="1" stop-color="#ffbe1b"/></linearGradient>
 <polygon points="217.3,221.8 221.8,224.0 219.6,218.2" fill="url(#s408b57e8ac)" stroke="url(#s408b57e8ac)" stroke-width="0.5"/>
-<line x1="180.1" y1="101.6" x2="184.4" y2="103.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s7c578827a1" gradientUnits="userSpaceOnUse" x1="208.6" y1="217.3" x2="208.2" y2="223.0"><stop stop-color="#ffc61d"/><stop offset="1" stop-color="#ffc01c"/></linearGradient>
 <polygon points="206.2,221.0 210.6,223.2 208.5,217.3" fill="url(#s7c578827a1)" stroke="url(#s7c578827a1)" stroke-width="0.5"/>
-<line x1="177.7" y1="106.1" x2="180.1" y2="101.6" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s09681bb91b" gradientUnits="userSpaceOnUse" x1="169.2" y1="223.2" x2="171.1" y2="219.1"><stop stop-color="#ffb91a"/><stop offset="1" stop-color="#ffbc1b"/></linearGradient>
 <polygon points="172.7,219.9 168.4,217.9 170.3,223.7" fill="url(#s09681bb91b)" stroke="url(#s09681bb91b)" stroke-width="0.5"/>
 <polygon points="136.9,224.1 141.1,225.8 139.4,220.3" fill="rgb(255,176,25)" stroke="rgb(255,176,25)" stroke-width="0.5"/>
@@ -10150,10 +10016,11 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="183.9,220.1 179.5,218.0 181.4,223.9" fill="url(#s430851accd)" stroke="url(#s430851accd)" stroke-width="0.5"/>
 <linearGradient id="s3ad3f6f537" gradientUnits="userSpaceOnUse" x1="150.9" y1="224.5" x2="153.8" y2="221.0"><stop stop-color="#ffb219"/><stop offset="1" stop-color="#ffb51a"/></linearGradient>
 <polygon points="154.8,221.9 150.5,220.1 152.3,225.6" fill="url(#s3ad3f6f537)" stroke="url(#s3ad3f6f537)" stroke-width="0.5"/>
-<line x1="188.7" y1="104.3" x2="193.1" y2="114.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="193.1" y1="114.5" x2="194.4" y2="104.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s1ae6568e44" gradientUnits="userSpaceOnUse" x1="237.0" y1="221.1" x2="237.8" y2="226.9"><stop stop-color="#ffbe1b"/><stop offset="1" stop-color="#ffba1a"/></linearGradient>
 <polygon points="239.6,223.6 235.1,221.4 237.4,227.0" fill="url(#s1ae6568e44)" stroke="url(#s1ae6568e44)" stroke-width="0.5"/>
 <line x1="226.3" y1="216.8" x2="228.5" y2="213.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="189.5" y1="104.6" x2="193.1" y2="114.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s9d5f4984a8" gradientUnits="userSpaceOnUse" x1="193.3" y1="219.0" x2="192.0" y2="224.1"><stop stop-color="#ffc31c"/><stop offset="1" stop-color="#ffbe1b"/></linearGradient>
 <polygon points="195.0,220.5 190.6,218.3 192.6,224.2" fill="url(#s9d5f4984a8)" stroke="url(#s9d5f4984a8)" stroke-width="0.5"/>
 <linearGradient id="s2af8708e9d" gradientUnits="userSpaceOnUse" x1="226.1" y1="220.3" x2="226.4" y2="226.1"><stop stop-color="#ffc11c"/><stop offset="1" stop-color="#ffbc1b"/></linearGradient>
@@ -10185,6 +10052,7 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <polygon points="199.4,222.6 203.8,224.7 201.8,218.8" fill="url(#sf16659488c)" stroke="url(#sf16659488c)" stroke-width="0.5"/>
 <linearGradient id="s6cc789026d" gradientUnits="userSpaceOnUse" x1="212.6" y1="219.6" x2="213.1" y2="225.5"><stop stop-color="#ffc31c"/><stop offset="1" stop-color="#ffbe1b"/></linearGradient>
 <polygon points="210.6,223.2 215.0,225.4 212.9,219.6" fill="url(#s6cc789026d)" stroke="url(#s6cc789026d)" stroke-width="0.5"/>
+<line x1="177.7" y1="106.1" x2="177.9" y2="103.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sca04aaaf60" gradientUnits="userSpaceOnUse" x1="160.1" y1="224.5" x2="163.1" y2="221.2"><stop stop-color="#ffb51a"/><stop offset="1" stop-color="#ffb81a"/></linearGradient>
 <polygon points="159.1,223.7 163.4,225.6 161.6,219.9" fill="url(#sca04aaaf60)" stroke="url(#sca04aaaf60)" stroke-width="0.5"/>
 <line x1="309.1" y1="108.8" x2="314.0" y2="102.3" stroke="rgb(102,102,102)" stroke-width="0.5"/>
@@ -10193,7 +10061,6 @@ expression: "export_svg(\"Plot3D[1/(x^2 + y^2), {x, -1, 1}, {y, -1, 1}]\")"
 <linearGradient id="s072ae55fcf" gradientUnits="userSpaceOnUse" x1="173.6" y1="225.2" x2="175.4" y2="221.1"><stop stop-color="#ffb91a"/><stop offset="1" stop-color="#ffbc1b"/></linearGradient>
 <polygon points="177.1,221.9 172.7,219.9 174.6,225.7" fill="url(#s072ae55fcf)" stroke="url(#s072ae55fcf)" stroke-width="0.5"/>
 <line x1="241.8" y1="220.1" x2="243.9" y2="216.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="184.4" y1="103.0" x2="188.7" y2="104.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="266.4,227.5 261.9,225.4 264.3,230.8" fill="rgb(255,180,25)" stroke="rgb(255,180,25)" stroke-width="0.5"/>
 <line x1="175.2" y1="216.0" x2="177.6" y2="212.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="s8a9ef9f574" gradientUnits="userSpaceOnUse" x1="251.3" y1="224.2" x2="254.3" y2="229.2"><stop stop-color="#ffb81a"/><stop offset="1" stop-color="#ffb519"/></linearGradient>

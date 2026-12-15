@@ -412,6 +412,17 @@ fn country_centroid(name: &str) -> Option<(f64, f64)> {
   Some((c.lat, c.lon))
 }
 
+/// The (local) names of a country's administrative subdivisions, or none
+/// when the gazetteer does not know the country.
+pub fn subdivision_names(country: &str) -> Vec<&'static str> {
+  find_country(country).map_or_default(|c| {
+    c.subdivisions
+      .iter()
+      .filter_map(|s| s.names.first().copied())
+      .collect()
+  })
+}
+
 /// The center `(lat, lon)` of a `country`'s administrative subdivision named
 /// `region`, matched case-insensitively against the subdivision's local name,
 /// any of its translated names, or its ISO 3166-2 code (so `"Bavaria"`,
