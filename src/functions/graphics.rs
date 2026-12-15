@@ -50201,9 +50201,12 @@ pub fn tooltip_text_from_hit_id(id: &str) -> Option<String> {
 /// through, and anything else in its output form. Wolfram's private-use
 /// characters (`\[Wolf]`, `\[LightBulb]`, …) become their visible
 /// stand-ins, since the widget shows the text in an ordinary font that
-/// has no glyph for them.
+/// has no glyph for them. Numbers show the digits the front end displays
+/// (`0.3`, not `0.30000000000000004`; `0.714`-style precision digits, not
+/// the `` 0.7142857…`2.85 `` InputForm).
 pub fn tooltip_label_text(label: &Expr) -> String {
-  crate::syntax::substitute_private_use_glyphs(&tooltip_label_raw_text(label))
+  let shown = crate::to_display_precision(label);
+  crate::syntax::substitute_private_use_glyphs(&tooltip_label_raw_text(&shown))
     .into_owned()
 }
 
