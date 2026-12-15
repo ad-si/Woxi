@@ -14827,6 +14827,62 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
   fontdb.set_fantasy_family("Atkinson Hyperlegible Next");
 }
 
+/// Prepare the text of `svg` for usvg (rasterization or PDF export):
+/// pin its script shifts ([`pin_script_baseline_shifts`]) and slant
+/// italic text whose face has no italic ([`synthesize_oblique_text`]).
+/// Call this on every SVG before it is parsed with usvg.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_svg_text<'a>(
+  svg: &'a str,
+  fontdb: &resvg::usvg::fontdb::Database,
+) -> std::borrow::Cow<'a, str> {
+  use std::borrow::Cow;
+  match pin_script_baseline_shifts(svg) {
+    Cow::Borrowed(s) => synthesize_oblique_text(s, fontdb),
+    Cow::Owned(s) => {
+      Cow::Owned(synthesize_oblique_text(&s, fontdb).into_owned())
+    }
+  }
+}
+
+/// How far a subscript (`baseline-shift="sub"`) is lowered, in ems of the
+/// script itself: the `OS/2` subscript offset of the bundled Atkinson
+/// Hyperlegible faces, which the text layout assumes.
+pub const SUBSCRIPT_SHIFT_EM: f64 = 0.4;
+
+/// How far a superscript (`baseline-shift="super"`) is raised, in ems of
+/// the script itself (the bundled faces' `OS/2` superscript offset).
+pub const SUPERSCRIPT_SHIFT_EM: f64 = 0.35;
+
+/// Replace the keyword shifts `baseline-shift="sub"` and `"super"` of `svg`
+/// with the explicit shifts of the bundled faces ([`SUBSCRIPT_SHIFT_EM`],
+/// [`SUPERSCRIPT_SHIFT_EM`]).
+///
+/// usvg takes a keyword shift from the `OS/2` table of the face the span
+/// is drawn in, and in a centrally aligned line (`dominant-baseline=
+/// "central"`) also lifts a smaller span by the difference of its central
+/// baseline. Serif faces such as Liberation Serif (what `FontFamily ->
+/// "Times"` resolves to) have so small a subscript offset that the lift
+/// cancels it, and a `Subscript` in a Times `Grid` cell sat on the
+/// baseline. With explicit shifts every face places its scripts the way
+/// the layout measured them; the bundled faces render unchanged.
+pub fn pin_script_baseline_shifts(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  const SUB: &str = "baseline-shift=\"sub\"";
+  const SUPER: &str = "baseline-shift=\"super\"";
+  if !svg.contains(SUB) && !svg.contains(SUPER) {
+    return Cow::Borrowed(svg);
+  }
+  Cow::Owned(
+    svg
+      .replace(SUB, &format!("baseline-shift=\"-{SUBSCRIPT_SHIFT_EM}em\""))
+      .replace(
+        SUPER,
+        &format!("baseline-shift=\"{SUPERSCRIPT_SHIFT_EM}em\""),
+      ),
+  )
+}
+
 /// Slant of synthesized oblique text: the 14° CSS uses for
 /// `font-style: oblique` when a font family has no slanted face.
 #[cfg(not(target_arch = "wasm32"))]
@@ -15814,7 +15870,7 @@ fn rasterize_svg_with(
   fontdb.load_system_fonts();
   load_embedded_fonts(&mut fontdb);
 
-  let svg_str = &synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &prepare_svg_text(svg_str, &fontdb);
 
   // Parse SVG
   let opt = svg_render_options(StdArc::new(fontdb));
@@ -15996,7 +16052,7 @@ fn rasterize_mask_svg(
   let mut fontdb = resvg::usvg::fontdb::Database::new();
   fontdb.load_system_fonts();
   load_embedded_fonts(&mut fontdb);
-  let svg_str = &synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &prepare_svg_text(svg_str, &fontdb);
   let opt = svg_render_options(StdArc::new(fontdb));
 
   let tree = resvg::usvg::Tree::from_str(svg_str, &opt).map_err(|e| {

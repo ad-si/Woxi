@@ -22,7 +22,7 @@ use crate::helpers::call1;
 /// `Truncate[expr]` truncates to this fraction of each edge's length.
 pub(crate) const DEFAULT_TRUNCATE_RATIO: f64 = 0.3;
 /// `Stellate[expr]` raises each face's pyramid to this ratio.
-pub(crate) const DEFAULT_STELLATE_RATIO: f64 = 2.0;
+pub(crate) const DEFAULT_STELLATE_RATIO: i128 = 2;
 
 type Vec3 = [f64; 3];
 
@@ -259,22 +259,6 @@ fn truncate_face(pts: &[Vec3], ratio: f64) -> Expr {
   polygon_expr(&cut)
 }
 
-/// Replace each face's polygon by a pyramid with the polygon as its base:
-/// the apex sits at `ratio` times the face's centroid (so `ratio = 1`
-/// degenerates to the face itself, and `ratio < 1` pulls the apex toward —
-/// or past — the solid's center, the "concave" stellation the reference
-/// documents).
-fn stellate_face(pts: &[Vec3], ratio: f64) -> Expr {
-  let n = pts.len();
-  let sum = pts.iter().fold([0.0; 3], |acc, &p| add(acc, p));
-  let centroid = scale(sum, 1.0 / n as f64);
-  let apex = scale(centroid, ratio);
-  let triangles: Vec<Expr> = (0..n)
-    .map(|i| polygon_expr(&[pts[i], pts[(i + 1) % n], apex]))
-    .collect();
-  Expr::List(triangles.into())
-}
-
 /// Every `Polygon[…]` face inside an already-resolved `expr`, as points.
 fn collect_faces(expr: &Expr, out: &mut Vec<Vec<Vec3>>) {
   match expr {
@@ -483,7 +467,278 @@ pub(crate) fn geodesate(
   })
 }
 
-/// `` PolyhedronOperations`Stellate[expr, ratio] ``.
-pub(crate) fn stellate(expr: &Expr, ratio: f64) -> Expr {
-  map_faces(&resolve_transforms(expr), &|pts| stellate_face(pts, ratio))
+/// `` PolyhedronOperations`Stellate[expr, ratio] ``: replace every polygon
+/// in `expr` by a pyramid with the polygon as its base and its apex at
+/// `ratio` times the polygon's centroid (so `ratio = 1` leaves a flat fan
+/// of triangles and `ratio < 1` gives a concave figure).
+///
+/// Like the package's replacement rules, this rewrites the faces in place —
+/// inside lists and any wrapper such as `Rotate`, `Translate` or `Style` —
+/// and flattens the result:
+/// - a `GraphicsComplex[pts, prims]` stays a `GraphicsComplex`: the apexes
+///   are appended to its points and each indexed face becomes the index
+///   triangles `{apex, a_i, a_(i+1)}`, so code that later rewrites the
+///   complex (perforating its faces, say) still finds it;
+/// - a `Polygon[pts]` becomes the triangles `{apex, p_i, p_(i+1)}`, with
+///   the apex numericized and the base points left as given.
+pub(crate) fn stellate(
+  expr: &Expr,
+  ratio: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let replaced = stellate_rewrite(expr, ratio)?;
+  Ok(match &replaced {
+    Expr::List(items) => {
+      let mut flat = Vec::new();
+      flatten_lists(items, &mut flat);
+      Expr::List(flat.into())
+    }
+    _ => replaced,
+  })
+}
+
+fn flatten_lists(items: &[Expr], out: &mut Vec<Expr>) {
+  for item in items {
+    match item {
+      Expr::List(inner) => flatten_lists(inner, out),
+      other => out.push(other.clone()),
+    }
+  }
+}
+
+fn stellate_rewrite(
+  expr: &Expr,
+  ratio: &Expr,
+) -> Result<Expr, InterpreterError> {
+  match expr {
+    Expr::List(items) => Ok(Expr::List(
+      items
+        .iter()
+        .map(|e| stellate_rewrite(e, ratio))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    )),
+    Expr::FunctionCall { name, args }
+      if name == "GraphicsComplex" && args.len() >= 2 =>
+    {
+      match &args[0] {
+        Expr::List(pts) => stellate_graphics_complex(pts, &args[1], ratio),
+        _ => Ok(expr.clone()),
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Polygon" && args.len() == 1 =>
+    {
+      match &args[0] {
+        Expr::List(pts) if is_point_list(pts) => stellate_polygon(pts, ratio),
+        _ => Ok(expr.clone()),
+      }
+    }
+    Expr::FunctionCall { name, args } => Ok(Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .map(|e| stellate_rewrite(e, ratio))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    }),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Ok(rule_expr(
+      stellate_rewrite(pattern, ratio)?,
+      stellate_rewrite(replacement, ratio)?,
+    )),
+    other => Ok(other.clone()),
+  }
+}
+
+/// A non-empty list of points, each a `List` of coordinates (not itself a
+/// list of lists, which would be a multi-polygon).
+fn is_point_list(pts: &[Expr]) -> bool {
+  !pts.is_empty()
+    && pts.iter().all(|p| {
+      matches!(p, Expr::List(cs) if !cs.iter().any(|c| matches!(c, Expr::List(_))))
+    })
+}
+
+/// The pyramid over a `Polygon[pts]` face, as a list of triangles.
+fn stellate_polygon(
+  pts: &[Expr],
+  ratio: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr;
+  use crate::helpers::call;
+  let n = pts.len();
+  let apex = evaluate_expr_to_expr(&call1(
+    "N",
+    call(
+      "Divide",
+      vec![
+        call("Times", vec![ratio.clone(), call("Plus", pts.to_vec())]),
+        Expr::Integer(n as i128),
+      ],
+    ),
+  ))?;
+  Ok(Expr::List(
+    (0..n)
+      .map(|i| {
+        call1(
+          "Polygon",
+          Expr::List(
+            vec![apex.clone(), pts[i].clone(), pts[(i + 1) % n].clone()].into(),
+          ),
+        )
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  ))
+}
+
+/// The vertex list of a `GraphicsComplex`, growing as apexes are added. A
+/// point equal to one already present reuses its index instead.
+struct ComplexPoints {
+  points: Vec<Expr>,
+  index: std::collections::HashMap<String, usize>,
+}
+
+impl ComplexPoints {
+  fn index_of(&mut self, pt: &Expr) -> usize {
+    let key = crate::syntax::expr_to_string(pt);
+    if let Some(&i) = self.index.get(&key) {
+      return i;
+    }
+    self.points.push(pt.clone());
+    let i = self.points.len();
+    self.index.insert(key, i);
+    i
+  }
+}
+
+/// The index triangles of the pyramid over the face with vertex indices
+/// `face` (1-based into `pts`), `None` when an index is out of range.
+fn stellate_indexed_face(
+  face: &[Expr],
+  pts: &[Expr],
+  ratio: &Expr,
+  points: &mut ComplexPoints,
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  use crate::helpers::call;
+  let mut face_pts = Vec::with_capacity(face.len());
+  for i in face {
+    match i {
+      Expr::Integer(i) if *i >= 1 && (*i as usize) <= pts.len() => {
+        face_pts.push(pts[*i as usize - 1].clone());
+      }
+      _ => return Ok(None),
+    }
+  }
+  let apex = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Times",
+    vec![ratio.clone(), call1("Mean", Expr::List(face_pts.into()))],
+  ))?;
+  let apex_index = Expr::Integer(points.index_of(&apex) as i128);
+  let n = face.len();
+  Ok(Some(
+    (0..n)
+      .map(|i| {
+        Expr::List(
+          vec![
+            apex_index.clone(),
+            face[i].clone(),
+            face[(i + 1) % n].clone(),
+          ]
+          .into(),
+        )
+      })
+      .collect(),
+  ))
+}
+
+/// A non-empty list of `Integer` vertex indices.
+fn index_list(expr: &Expr) -> Option<&[Expr]> {
+  match expr {
+    Expr::List(items)
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+    {
+      Some(items)
+    }
+    _ => None,
+  }
+}
+
+fn stellate_complex_prims(
+  prims: &Expr,
+  pts: &[Expr],
+  ratio: &Expr,
+  points: &mut ComplexPoints,
+) -> Result<Expr, InterpreterError> {
+  match prims {
+    Expr::List(items) => Ok(Expr::List(
+      items
+        .iter()
+        .map(|e| stellate_complex_prims(e, pts, ratio, points))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    )),
+    Expr::FunctionCall { name, args }
+      if name == "Polygon" && args.len() == 1 =>
+    {
+      // `Polygon[{i1, i2, …}]`: one face.
+      if let Some(face) = index_list(&args[0]) {
+        return Ok(match stellate_indexed_face(face, pts, ratio, points)? {
+          Some(tris) => call1("Polygon", Expr::List(tris.into())),
+          None => prims.clone(),
+        });
+      }
+      // `Polygon[{{i1, i2, …}, …}]`: several faces, whose triangles are
+      // gathered into one multi-polygon.
+      if let Expr::List(faces) = &args[0]
+        && !faces.is_empty()
+        && let Some(faces) =
+          faces.iter().map(index_list).collect::<Option<Vec<_>>>()
+      {
+        let mut tris = Vec::new();
+        for face in faces {
+          match stellate_indexed_face(face, pts, ratio, points)? {
+            Some(t) => tris.extend(t),
+            None => return Ok(prims.clone()),
+          }
+        }
+        return Ok(call1("Polygon", Expr::List(tris.into())));
+      }
+      Ok(prims.clone())
+    }
+    Expr::FunctionCall { name, args } => Ok(Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .map(|e| stellate_complex_prims(e, pts, ratio, points))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    }),
+    other => Ok(other.clone()),
+  }
+}
+
+/// `GraphicsComplex[pts, prims]` with every indexed polygon in `prims`
+/// stellated: the complex keeps its points (a repeated point is listed
+/// once), followed by the apexes the faces add.
+fn stellate_graphics_complex(
+  pts: &[Expr],
+  prims: &Expr,
+  ratio: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let mut points = ComplexPoints {
+    points: Vec::new(),
+    index: std::collections::HashMap::new(),
+  };
+  for p in pts {
+    points.index_of(p);
+  }
+  let new_prims = stellate_complex_prims(prims, pts, ratio, &mut points)?;
+  Ok(Expr::FunctionCall {
+    name: "GraphicsComplex".to_string(),
+    args: vec![Expr::List(points.points.into()), new_prims].into(),
+  })
 }
