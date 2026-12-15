@@ -63,16 +63,20 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
         &mut plot_opts,
         &mut overrides,
       );
-      // A scalar-pair `PlotRange -> {min, max}` is the *y* range only, as
-      // in `Plot` and `Graphics`: the x range still follows the curve.
-      // A bare `PlotRange -> r` is the square `{{-r, r}, {-r, r}}`.
+      // Unlike in `Plot`, the curve of a parametric plot has no preferred
+      // axis, so a scalar-pair `PlotRange -> {min, max}` limits both axes,
+      // like `{{min, max}, {min, max}}`; a curve running past `min` or
+      // `max` horizontally is clipped there too. Verified against
+      // FrontEnd-saved rasters. A bare `PlotRange -> r` is likewise the
+      // square `{{-r, r}, {-r, r}}`.
       if name == "PlotRange" && overrides.x.is_none() {
-        let scalar = try_eval_to_f64(
-          &evaluate_expr_to_expr(replacement)
-            .unwrap_or_else(|_| replacement.clone()),
-        )
-        .is_some_and(|r| r > 0.0);
-        if scalar {
+        let val = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.clone());
+        let scalar = try_eval_to_f64(&val).is_some_and(|r| r > 0.0);
+        let scalar_pair = matches!(&val, Expr::List(items)
+          if items.len() == 2
+            && items.iter().all(|e| try_eval_to_f64(e).is_some()));
+        if scalar || scalar_pair {
           overrides.x = overrides.y;
         }
       }
