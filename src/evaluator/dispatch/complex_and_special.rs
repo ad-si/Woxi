@@ -6453,6 +6453,27 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
         expr_to_box_form(&args[1]),
       ])
     }
+    // A bracketing head sets its arguments between its two delimiters:
+    // `AngleBracket[x, y]` → RowBox[{"〈", RowBox[{x, ",", y}], "〉"}].
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && crate::syntax::bracket_display_glyphs(name).is_some() =>
+    {
+      let (open, close) = crate::syntax::bracket_display_glyphs(name).unwrap();
+      let inner = if args.len() == 1 {
+        box_subexpr_via_user_rules(&args[0])
+      } else {
+        let mut inner = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+          if i > 0 {
+            inner.push(str_expr(","));
+          }
+          inner.push(box_subexpr_via_user_rules(arg));
+        }
+        row_box(inner)
+      };
+      row_box(vec![str_expr(open), inner, str_expr(close)])
+    }
     // General function call f[x, y] → RowBox[{f, "[", RowBox[{x, ",", y}], "]"}]
     Expr::FunctionCall { name, args } => {
       let mut parts = Vec::new();
@@ -6832,11 +6853,18 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("AiryBi", "Bi"),
 ];
 
+/// Functions TraditionalForm writes under a one-letter name that does not
+/// read back as the function: `FresnelS[x]` is S(x), but the text `S(x)`
+/// is the symbol `S` applied to `x`.
+const TF_WRITE_ONLY_FUNCTION_NAMES: &[(&str, &str)] =
+  &[("FresnelS", "S"), ("FresnelC", "C")];
+
 /// TraditionalForm display name for a well-known function (lowercase roman),
 /// or `None` if the head should be shown verbatim.
 pub(crate) fn tf_known_func(name: &str) -> Option<&'static str> {
   TF_FUNCTION_NAMES
     .iter()
+    .chain(TF_WRITE_ONLY_FUNCTION_NAMES)
     .find(|(function, _)| *function == name)
     .map(|(_, display)| *display)
 }
@@ -7815,14 +7843,13 @@ impl TfProduct {
 /// a fraction bar, so the evaluated `Times[a, Power[b, -1]]` sets as `a/b`
 /// rather than `a b⁻¹`.
 fn tf_times(expr: &Expr) -> Expr {
-  // A rational coefficient of a product holding a sum (or a power of one)
-  // is set as a fraction in front of it, as in StandardForm:
-  // `6/5 (x² - 7x/4)` and `6/5 (x - 7/8)²` rather than one fraction bar
-  // over the whole product. So is one of factors that box too heavily to
-  // go over the bar (see `rational_coefficient_factors_weight`):
-  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`, but `log(x)/2` and `-u²/2`.
-  // A negative coefficient is set behind a minus. Another divisor keeps
-  // the whole product over the bar.
+  // A rational coefficient is folded into one fraction with factors that
+  // box lightly, as TeXForm does (see
+  // `rational_coefficient_factors_weight`): `(n - 1)/3`, `(a b + c)/4`,
+  // `log(x)/2` and `-u²/2` stack over the bar. Factors that box too heavily
+  // keep it as a fraction in front: `1/2 (p² - r²)`, `6/5 (x - 7/8)²`,
+  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`. A negative coefficient is set
+  // behind a minus. Another divisor keeps the whole product over the bar.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Times"
     && args.len() >= 2
@@ -7836,19 +7863,11 @@ fn tf_times(expr: &Expr) -> Expr {
     && *q > 1
   {
     let rest = &args[1..];
-    let sum_like = |f: &Expr| {
-      tf_is_additive(f)
-        || matches!(crate::functions::graphics::as_power(f),
-          Some((base, exp)) if tf_is_additive(base)
-            && matches!(exp, Expr::Integer(n) if *n > 0))
-    };
     let heavy =
       crate::functions::string_ast::rational_coefficient_factors_weight(rest)
         + usize::from(*p < 0)
         > 2;
-    if ((*p > 0 && rest.iter().any(sum_like)) || heavy)
-      && rest.iter().all(|f| tf_reciprocal_factor(f).is_none())
-    {
+    if heavy && rest.iter().all(|f| tf_reciprocal_factor(f).is_none()) {
       let fraction = tf_box(
         "FractionBox",
         vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],
@@ -7872,8 +7891,13 @@ fn tf_times(expr: &Expr) -> Expr {
     mut numerators,
     mut denominators,
   } = product;
-  // A literal `1` factor is no factor at all: `a/b 1/c` sets as `a/(b c)`.
-  numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  // A literal `1` factor is no factor at all under a fraction bar: `a/b
+  // 1/c` sets as `a/(b c)`. A held product without one keeps the `1` it
+  // was written with, as StandardForm does: `HoldForm[1 f[n]]` sets as
+  // `1 f(n)`.
+  if !TF_HELD.get() || !denominators.is_empty() {
+    numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  }
   // A minus in front of a product led (in canonical order) by a sum
   // negates the whole parenthesized product, as in StandardForm:
   // `-(x - 4) (x - 1)^2` is set as `-((x - 4) (x - 1)²)`, since `-(x - 4)`
@@ -8282,9 +8306,16 @@ pub(crate) fn tf_descending_sum(expr: &Expr) -> Option<Expr> {
 
 fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   use crate::functions::list_helpers_ast::sorting::canonical_cmp;
+  // In a sum of numeric constants alone (`4 + √3`, `8 π + 3 √3`) an
+  // explicit number does not go last: every term ranks by its box, so
+  // `4 + √3` keeps the number first, as Wolfram sets it.
+  let all_constant = terms.iter().all(|(_, t)| tf_is_constant_term(t));
   let mut keyed: Vec<((bool, f64), Option<Expr>, (bool, Expr))> = terms
     .iter()
-    .map(|(neg, t)| ((tf_is_number(t), -tf_degree(t)), None, (*neg, t.clone())))
+    .map(|(neg, t)| {
+      let number = tf_is_number(t) && !all_constant;
+      ((number, -tf_degree(t)), None, (*neg, t.clone()))
+    })
     .collect();
   // The box of a term is only built for the terms that tie.
   for i in 0..keyed.len() {
@@ -8361,6 +8392,32 @@ fn tf_without_numeric_coefficient(term: &Expr) -> Expr {
 fn tf_is_number(t: &Expr) -> bool {
   use crate::functions::predicate_ast::{is_numeric_expr, is_numeric_q};
   is_numeric_expr(t) || (is_numeric_q(t) && tf_mentions_imaginary_unit(t))
+}
+
+/// Whether a term of a sum is built from numbers and the constants
+/// TraditionalForm does not rank as variables (π, ⅇ, ⅈ, ℽ) by arithmetic
+/// alone: `5`, `√3`, `2 π`, `3 ⅈ`.
+pub(crate) fn tf_is_constant_term(t: &Expr) -> bool {
+  match t {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => true,
+    Expr::Identifier(n) | Expr::Constant(n) => {
+      matches!(n.as_str(), "Pi" | "E" | "I" | "EulerGamma")
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Times" | "Power" | "Plus" | "Rational" | "Complex" | "Sqrt"
+      ) && args.iter().all(tf_is_constant_term)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      tf_is_constant_term(left) && tf_is_constant_term(right)
+    }
+    Expr::UnaryOp { operand, .. } => tf_is_constant_term(operand),
+    _ => false,
+  }
 }
 
 /// Whether an expression has the imaginary unit `I` (or a `Complex`
@@ -10239,6 +10296,17 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
       ),
       tf_string(")"),
     ]),
+    // The Stirling numbers are their letter (an upright `S` for the first
+    // kind, a script `𝒮` for the second) with the first argument as a
+    // subscript and the parenthesized second one as a superscript.
+    "StirlingS1" | "StirlingS2" if args.len() == 2 => tf_box(
+      "SubsuperscriptBox",
+      vec![
+        tf_string(if name == "StirlingS1" { "S" } else { "\u{F782}" }),
+        tf(&args[0]),
+        tf_row(vec![tf_string("("), tf(&args[1]), tf_string(")")]),
+      ],
+    ),
     // `InputForm[expr]` keeps its one-line input text inside traditional
     // typesetting (`1/2` stays linear), the boxes StandardForm gives it.
     "InputForm" if args.len() == 1 => {

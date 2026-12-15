@@ -19094,6 +19094,33 @@ pub(crate) fn unorderable_display(
 }
 
 /// Shared implementation of Max (`is_max`) and Min.
+/// The first largest (`is_max`) or smallest item when every item is an
+/// `Integer` or a finite `Real`, or `None` when any item is anything else.
+fn plain_number_extremum<'a>(
+  items: &[&'a Expr],
+  is_max: bool,
+) -> Option<&'a Expr> {
+  let value = |e: &Expr| match e {
+    // Integers that convert to f64 exactly, so ties stay ties.
+    Expr::Integer(n) if n.unsigned_abs() <= 1 << 53 => Some(*n as f64),
+    Expr::Real(f) if f.is_finite() => Some(*f),
+    _ => None,
+  };
+  let mut best: Option<(&'a Expr, f64)> = None;
+  for &item in items {
+    let v = value(item)?;
+    let better = match best {
+      None => true,
+      Some((_, b)) if is_max => v > b,
+      Some((_, b)) => v < b,
+    };
+    if better {
+      best = Some((item, v));
+    }
+  }
+  best.map(|(e, _)| e)
+}
+
 fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   let head = if is_max { "Max" } else { "Min" };
   let identity = || {
@@ -19131,6 +19158,13 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   let items = flatten_lists(args);
   if items.is_empty() {
     return Ok(identity());
+  }
+
+  // Only machine integers and reals (an image's pixel data, a list of
+  // samples): one linear pass picks the first extreme item, as the general
+  // path below does, without its canonical sorting of every item.
+  if let Some(best) = plain_number_extremum(&items, is_max) {
+    return Ok(best.clone());
   }
 
   // All-Quantity case: compare magnitudes after unit conversion and return the

@@ -7253,6 +7253,45 @@ mod expand_threading {
   }
 
   #[test]
+  fn hyperbolic_negative_sum_with_real_coefficients() {
+    // Regression: negating a term with a machine-real coefficient stacked a
+    // -1 on it, so the flipped sum still looked negative and recursed.
+    assert_eq!(
+      interpret("Sinh[-2.*a - 2.*b]").unwrap(),
+      "-Sinh[2.*a + 2.*b]"
+    );
+    assert_eq!(
+      interpret("Cosh[-2.*a - 2.*b]").unwrap(),
+      "Cosh[2.*a + 2.*b]"
+    );
+    assert_eq!(interpret("Tanh[-2.*a - b]").unwrap(), "-Tanh[2.*a + b]");
+    assert_eq!(interpret("Sinh[-2*a - 2.*b]").unwrap(), "-Sinh[2*a + 2.*b]");
+    assert_eq!(
+      interpret("Sin[I*(-2.*a - 2.*b)]").unwrap(),
+      "-I*Sinh[2.*a + 2.*b]"
+    );
+  }
+
+  #[test]
+  fn sin_of_sum_whose_negation_also_leads_negative() {
+    // Regression: the leading-sign flip of an argument whose negation
+    // re-sorts with a negative term in front again recursed forever.
+    assert_eq!(
+      interpret("Sin[-2*(1 - t) + I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}")
+        .unwrap(),
+      "Sin[4 - 3*I]"
+    );
+    assert_eq!(
+      interpret(
+        "Chop[N[Sin[2*(1 - t) - I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}] \
+         - N[Sin[-4 + 3*I]]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
   fn cosh_negative_arg() {
     assert_eq!(interpret("Cosh[-1]").unwrap(), "Cosh[1]");
     assert_eq!(interpret("Cosh[-x]").unwrap(), "Cosh[x]");
@@ -8185,6 +8224,26 @@ mod min_max_identity {
     assert_eq!(interpret("Max[5]").unwrap(), "5");
   }
 
+  // Lists of plain numbers (an image's pixel data) are scanned once rather
+  // than sorted, so a large matrix is reduced quickly.
+  #[test]
+  fn max_min_plain_number_matrix() {
+    assert_eq!(interpret("Max[{{3, 7.5}, {-2, 7}}, 1]").unwrap(), "7.5");
+    assert_eq!(interpret("Min[{{3, 7.5}, {-2, 7}}, 1]").unwrap(), "-2");
+    assert_eq!(interpret("Max[{4, 9, 2}, {8}]").unwrap(), "9");
+    assert_eq!(interpret("Min[{0.25, 0.5}, 0.125]").unwrap(), "0.125");
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "d = Table[Mod[x y, 251]/250., {x, 300}, {y, 300}]; \
+         Table[{Max[d], Min[d]}, {20}] // Union"
+      )
+      .unwrap(),
+      "{{1., 0.}}"
+    );
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+  }
+
   #[test]
   fn max_min_deduplicate_symbolic_args() {
     // Max/Min are idempotent: duplicate symbolic arguments are removed.
@@ -9006,6 +9065,39 @@ mod cases {
     );
   }
 
+  /// A style wrapper or a `Row` adds no weight of its own to the factors of
+  /// a rational coefficient: `Style[a, Red]/2` stacks over the bar like
+  /// `a/2`, and so does a `Row` of styled letters, rather than setting the
+  /// `1/2` as a separate fraction in front.
+  #[test]
+  fn traditional_form_styled_factor_over_rational_coefficient() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[3 Style[a, Red]/4]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{3,  , StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False]}], 4], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Style[a, Red] x/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False],  , x}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Row[{Style["a", Italic], "+", Style["b", Italic]}]/2]]"#,
+      r#"TagBox[FormBox[FractionBox[TemplateBox[{StyleBox["a", Italic, StripOnInput -> False], "+", StyleBox["b", Italic, StripOnInput -> False]}, RowDefault], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(r#"ToString[TeXForm[Style[a, Red]/2]]"#, r#"\frac{a}{2}"#);
+  }
+
+  /// A grid cell holding `Row[{styled letters}]/2` beside a caption draws
+  /// the row over a fraction bar above the 2, not a lone `1/2` in front.
+  #[test]
+  fn grid_cell_styled_row_over_two_stacks() {
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{Row[{Style["a", Italic], "+", Style["b", Italic]}]/2, " = s"}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains(">2</text>"), "{svg}");
+  }
+
   /// `Subscript[p, x]^0` stacks both scripts on the base, and `SuperStar`/
   /// `SuperDagger` set their mark as an exponent.
   #[test]
@@ -9177,6 +9269,34 @@ mod cases {
          SyntaxForm -> SuperscriptBox]",
         t("a")
       ),
+    );
+  }
+
+  /// A held product keeps the literal coefficient `1` it was written with
+  /// in TraditionalForm, as in StandardForm (e.g. a `With` substituting
+  /// `1` into a held formula), while `-1` still sets as a bare minus and a
+  /// `1` next to a fraction bar still vanishes.
+  #[test]
+  fn held_unit_coefficient_is_kept_in_traditional_form() {
+    assert_case(
+      r#"ToBoxes[HoldForm[1 g[n]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{1,  , RowBox[{g, (, n, )}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[With[{b = 1}, HoldForm[n - b g[n - 1]]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{n, -, RowBox[{1,  , RowBox[{g, (, RowBox[{n, -, 1}], )}]}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[1 a b], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{1,  , a,  , b}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[-1 g[n]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{-, RowBox[{g, (, n, )}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[a/b 1/c], TraditionalForm]"#,
+      r#"FormBox[TagBox[FractionBox[a, RowBox[{b,  , c}]], HoldForm], TraditionalForm]"#,
     );
   }
 
@@ -9464,6 +9584,25 @@ mod cases {
     assert_case(
       r#"ToBoxes[TraditionalForm[x Subscript[y, "A"] + b z]]"#,
       r#"TagBox[FormBox[RowBox[{RowBox[{x,  , SubscriptBox[y, "A"]}], +, RowBox[{b,  , z}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
+  /// A rational coefficient of a lightly boxed sum folds into one stacked
+  /// fraction in TraditionalForm, as in TeXForm; a heavily boxed sum keeps
+  /// the coefficient in front.
+  #[test]
+  fn traditional_form_light_sum_over_number_is_one_fraction() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(n - 1)/3]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{n, -, 1}], 3], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(a + b)/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{a, +, b}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(p^2 - r^2)/2]]"#,
+      r#"TagBox[FormBox[RowBox[{FractionBox[1, 2],  , RowBox[{(, RowBox[{SuperscriptBox[p, 2], -, SuperscriptBox[r, 2]}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
     );
   }
 
@@ -10076,8 +10215,10 @@ mod cases {
 
   /// Numeric constants such as `π` and `√3` are not explicit numbers in
   /// TraditionalForm's term order: they rank by their box among the other
-  /// terms of power 0, ahead of plain numbers, so a plot label of
-  /// `6 π/(8 π + 3 √3)` reads as Wolfram sets it.
+  /// terms of power 0, so a plot label of `6 π/(8 π + 3 √3)` reads as
+  /// Wolfram sets it. In a sum of constants alone an explicit number ranks
+  /// by its box too and stays first: `(4 + √3)^2` in a stored Demonstration
+  /// output.
   #[test]
   fn traditional_form_sum_orders_numeric_constants_before_numbers() {
     assert_case(
@@ -10090,11 +10231,11 @@ mod cases {
     );
     assert_case(
       "ToString[1 + Pi, TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{π, +, 1}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{1, +, π}], TraditionalForm]]",
     );
     assert_case(
       "ToString[1 + Sqrt[2], TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{SqrtBox[2], +, 1}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{1, +, SqrtBox[2]}], TraditionalForm]]",
     );
   }
 
@@ -19113,5 +19254,46 @@ mod zero_to_numeric_powers {
       interpret("ToString[N[I - Pi, $MachinePrecision]]").unwrap(),
       "-3.141592653589793 + 1.000000000000000 I"
     );
+  }
+}
+
+/// A sum of numeric constants alone (`4 + Sqrt[3]`, `1 + Pi`) has no
+/// variable to rank its terms by, so TraditionalForm and TeXForm keep its
+/// canonical order instead of moving the number behind the radical; a
+/// two-term sum still does not lead with its negative term.
+mod constant_sum_order {
+  use crate::interpreter_tests::case_helpers::assert_case;
+
+  #[test]
+  fn traditional_form_keeps_constant_sum_order() {
+    assert_case(
+      "ToBoxes[4 + Sqrt[3], TraditionalForm]",
+      "FormBox[RowBox[{4, +, SqrtBox[3]}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[1 + Pi, TraditionalForm]",
+      "FormBox[RowBox[{1, +, π}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[-1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{SqrtBox[2], -, 1}], TraditionalForm]",
+    );
+    // A variable term still leads and the number still trails it.
+    assert_case(
+      "ToBoxes[x + 1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{x, +, SqrtBox[2], +, 1}], TraditionalForm]",
+    );
+  }
+
+  #[test]
+  fn tex_form_keeps_constant_sum_order() {
+    assert_case("ToString[4 + Sqrt[3], TeXForm]", "4+\\sqrt{3}");
+    assert_case(
+      "ToString[5 Sqrt[3] Pi/(4 + Sqrt[3])^2, TeXForm]",
+      "\\frac{5 \\sqrt{3} \\pi }{\\left(4+\\sqrt{3}\\right)^2}",
+    );
+    assert_case("ToString[-1 + Sqrt[2], TeXForm]", "\\sqrt{2}-1");
+    assert_case("ToString[1 - Sqrt[2], TeXForm]", "1-\\sqrt{2}");
+    assert_case("ToString[2 + 3 I, TeXForm]", "2+3 i");
   }
 }
