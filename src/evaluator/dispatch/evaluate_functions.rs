@@ -3189,16 +3189,18 @@ fn evaluate_function_call_ast_inner(
   if name == "PolyhedronOperations`Stellate"
     && (args.len() == 1 || args.len() == 2)
   {
+    // The package's `NumberQ[N[ratio]]` condition; the ratio itself stays
+    // exact, so an exact `GraphicsComplex` keeps exact apexes.
     let ratio = match args.get(1) {
-      Some(r) => match crate::functions::math_ast::try_eval_to_f64(r) {
-        Some(v) => v,
-        None => return Ok(unevaluated(name, args)),
-      },
-      None => crate::functions::polyhedron_operations::DEFAULT_STELLATE_RATIO,
+      Some(r) if crate::functions::math_ast::try_eval_to_f64(r).is_some() => {
+        r.clone()
+      }
+      Some(_) => return Ok(unevaluated(name, args)),
+      None => Expr::Integer(
+        crate::functions::polyhedron_operations::DEFAULT_STELLATE_RATIO,
+      ),
     };
-    return Ok(crate::functions::polyhedron_operations::stellate(
-      &args[0], ratio,
-    ));
+    return crate::functions::polyhedron_operations::stellate(&args[0], &ratio);
   }
 
   // Chemistry: molecules and their properties
@@ -7842,7 +7844,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // TransitiveReductionGraph[graph | edgeList] → minimal same-reachability graph
-  if name == "TransitiveReductionGraph" && args.len() == 1 {
+  if name == "TransitiveReductionGraph" && !args.is_empty() {
     return crate::functions::graph::transitive_reduction_graph_ast(args);
   }
 

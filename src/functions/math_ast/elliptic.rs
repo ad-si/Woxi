@@ -290,21 +290,22 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Compute complete elliptic integral E(m).
+/// Compute complete elliptic integral E(m) for any m < 1.
 ///
-/// For m < 0 the power series below (in powers of m) diverges, so that
-/// range is delegated to the incomplete integral's numeric quadrature at
-/// phi = Pi/2, which stays accurate for any m < 1.
+/// Uses Carlson's symmetric form E(m) = R_F(0, 1-m, 1) - m/3 R_D(0, 1-m, 1),
+/// which stays accurate over the whole range, including m close to 1 where
+/// the power series in m converges far too slowly to be usable. Small
+/// non-negative m keep the quickly converging power series.
 fn elliptic_e(m: f64) -> f64 {
-  if m < 0.0 {
-    let delta = 1.0 - m;
-    return carlson_rf(0.0, delta, 1.0) - m / 3.0 * carlson_rd(0.0, delta, 1.0);
+  if (0.0..=0.5).contains(&m) {
+    return elliptic_e_series(m);
   }
-  elliptic_e_series(m)
+  let delta = 1.0 - m;
+  carlson_rf(0.0, delta, 1.0) - m / 3.0 * carlson_rd(0.0, delta, 1.0)
 }
 
-/// Compute complete elliptic integral E(m) via series expansion, valid for
-/// 0 <= m < 1.
+/// Compute complete elliptic integral E(m) via series expansion, used for
+/// 0 <= m <= 1/2 where it converges quickly.
 /// E(m) = (pi/2) * [1 - sum_{n=1}^inf ((2n-1)!!/(2n)!!)^2 * m^n / (2n-1)]
 fn elliptic_e_series(m: f64) -> f64 {
   // E(m) = (pi/2) * Σ_{n=0}^∞ ((2n)!/(2^n n!))^2 * (-m^n)/((2n-1)*4^n)

@@ -433,6 +433,113 @@ mod solids {
     );
   }
 
+  /// The `<line>` outline edges of `svg` longer than 50 px whose middle lies
+  /// within 5 px of the middle of the yellow rod, and the position (in
+  /// elements) of each, with the position of the rod's last facet.
+  fn outline_over_rod(svg: &str) -> (Vec<usize>, usize) {
+    let points = |el: &str| -> Vec<(f64, f64)> {
+      el.split("points=\"")
+        .nth(1)
+        .and_then(|p| p.split('"').next())
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|p| {
+          let (x, y) = p.split_once(',')?;
+          Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect()
+    };
+    let attr = |el: &str, name: &str| -> f64 {
+      el.split(&format!("{name}=\""))
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap()
+    };
+    // The rod's facets are shaded in yellow gradients, the panels are not.
+    let is_rod = |el: &str| {
+      el.starts_with("<polygon")
+        && (el.contains("fill=\"url(")
+          || el.split("fill=\"rgb(").nth(1).is_some_and(|c| {
+            let c: Vec<u32> = c
+              .split(')')
+              .next()
+              .unwrap_or("")
+              .split(',')
+              .filter_map(|v| v.parse().ok())
+              .collect();
+            c.len() == 3 && c[2] < 100 && c[0] > 150
+          }))
+    };
+    let elements: Vec<&str> = svg.lines().collect();
+    let rod: Vec<(f64, f64)> = elements
+      .iter()
+      .filter(|el| is_rod(el))
+      .flat_map(|el| points(el))
+      .collect();
+    assert!(!rod.is_empty(), "the rod is drawn");
+    let center = (
+      rod.iter().map(|p| p.0).sum::<f64>() / rod.len() as f64,
+      rod.iter().map(|p| p.1).sum::<f64>() / rod.len() as f64,
+    );
+    let last_rod = elements.iter().rposition(|el| is_rod(el)).unwrap();
+    let lines = elements
+      .iter()
+      .enumerate()
+      .filter(|(_, el)| el.starts_with("<line "))
+      .filter(|(_, el)| {
+        let (x1, y1) = (attr(el, "x1"), attr(el, "y1"));
+        let (x2, y2) = (attr(el, "x2"), attr(el, "y2"));
+        let mid = (f64::midpoint(x1, x2), f64::midpoint(y1, y2));
+        (x2 - x1).hypot(y2 - y1) > 50.0
+          && (mid.0 - center.0).hypot(mid.1 - center.1) < 5.0
+      })
+      .map(|(i, _)| i)
+      .collect();
+    (lines, last_rod)
+  }
+
+  /// The outline of a polygon is drawn with the same depth offset toward
+  /// the viewer as a `Line`, so the edge of a panel sunk a little into a
+  /// thin rod laid along it shows over the rod, as in Wolfram (the edges of
+  /// an umbrella's panels run down the middle of its ribs). Regression: the
+  /// edge lay a hair behind the rod's front and was painted over by it.
+  #[test]
+  fn polygon_outline_is_drawn_over_a_thin_rod_along_it() {
+    let s = svg(
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.03}, {4, 0, 0.03}}, 0.05]}, \
+       Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {2, 5, 0}, {0, 4, 0}}]}, \
+       Boxed -> False, ViewPoint -> {0.3, -1, 3}, ImageSize -> 300]",
+    );
+    let (lines, last_rod) = outline_over_rod(&s);
+    assert!(!lines.is_empty(), "the edge along the rod is drawn");
+    assert!(
+      lines.iter().all(|&i| i > last_rod),
+      "edge at {lines:?} drawn before the rod's last facet at {last_rod}"
+    );
+  }
+
+  /// Two panels of an open surface seen from its hollow side both turn
+  /// away from the viewer, yet nothing hides the crease between them: its
+  /// edge is lifted over a rod laid along it like any polygon edge.
+  /// Regression: the crease was taken for an edge on the far side of a
+  /// closed solid and stayed under the rod (an umbrella seen from below).
+  #[test]
+  fn crease_of_an_open_surface_seen_from_inside_is_drawn_over_a_rod() {
+    let s = svg(
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, -0.03}, {0, 4, -0.03}}, 0.05]}, \
+       Polygon[{{0, 0, 0}, {0, 4, 0}, {3, 4, 1}, {3, 0, 1}}], \
+       Polygon[{{0, 0, 0}, {0, 4, 0}, {-3, 4, 1}, {-3, 0, 1}}]}, \
+       Boxed -> False, ViewPoint -> {0.5, -1, 3}, ImageSize -> 300]",
+    );
+    let (lines, last_rod) = outline_over_rod(&s);
+    assert!(!lines.is_empty(), "the crease is drawn");
+    assert!(
+      lines.iter().all(|&i| i > last_rod),
+      "crease at {lines:?} drawn before the rod's last facet at {last_rod}"
+    );
+  }
+
   /// `Axes -> Automatic` draws the three labeled axes of a 3D scene, the
   /// same as `Axes -> True` (Demonstrations often pass it to `Show`).
   /// Regression: it was ignored, leaving the box without ticks or labels.
@@ -1856,6 +1963,36 @@ mod framing {
       "{} vs {expected}\n{s}",
       hi - lo
     );
+  }
+
+  /// Regression: with an explicit `AspectRatio` the tick labels' reach was
+  /// measured at the unstretched scale, so a box stretched taller than its
+  /// natural shape pushed the labels at its top and bottom corners past
+  /// the picture's edges, where they were cut off.
+  #[test]
+  fn stretched_box_keeps_its_tick_labels_inside_the_picture() {
+    for ratio in ["1", "1.2", "3/2"] {
+      let s = svg(&format!(
+        "Graphics3D[Arrow[{{{{0, 0, 0}}, {{5, 5, 0}}}}], Axes -> True, \
+         PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{-5, 10}}}}, \
+         AspectRatio -> {ratio}]"
+      ));
+      let (_, height) = size(&s);
+      let ys: Vec<f64> = s
+        .split("<text ")
+        .skip(1)
+        .filter_map(|t| t.split("y=\"").nth(1)?.split('"').next())
+        .filter_map(|v| v.parse::<f64>().ok())
+        .collect();
+      assert!(ys.len() > 10, "{ratio}: {s}");
+      // A 10-point label centered on its `y` reaches about 5 px each way.
+      for y in ys {
+        assert!(
+          (5.0..=height - 5.0).contains(&y),
+          "{ratio}: label at y = {y} in a {height} px picture"
+        );
+      }
+    }
   }
 
   /// The x range of the drawn `<line>` endpoints in an SVG.
@@ -6581,6 +6718,32 @@ mod perspective_scenes {
     assert!(!scene("EdgeForm[None]").contains("<line "));
   }
 
+  /// A cylinder or cone stretched unevenly by `Scale` keeps the outlined
+  /// end circles of the analytic primitive: its rims are stroked in the
+  /// `EdgeForm` color, about as many segments as the unscaled solid draws,
+  /// while its side (and a cone's apex) stays free of facet lines.
+  #[test]
+  fn anisotropically_scaled_round_solids_keep_their_rims() {
+    let red_strokes = |solid: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[Red], {solid}}}, Boxed -> False]"
+      ))
+      .matches("stroke=\"rgb(255,0,0)\"")
+      .count()
+    };
+    for solid in ["Cylinder[]", "Cone[]"] {
+      let plain = red_strokes(solid);
+      let scaled = red_strokes(&format!("Scale[{solid}, {{2, 1, 1}}]"));
+      assert!(plain > 0, "{solid}");
+      assert!(
+        scaled.abs_diff(plain) <= plain / 4,
+        "{solid}: {scaled} rim segments vs {plain} unscaled"
+      );
+    }
+    // A sphere has no rim to outline, scaled or not.
+    assert_eq!(red_strokes("Scale[Sphere[], {2, 1, 1}]"), 0);
+  }
+
   /// `ViewAngle -> All` opens the camera just far enough to hold the
   /// sphere around the box: for a cube of side 2 seen from 20 away, the
   /// half angle is `ArcSin[Sqrt[3]/20]`, and the cube's near face (19
@@ -7246,6 +7409,73 @@ mod list_volume_plots {
       )
       .unwrap(),
       "{48, 24}"
+    );
+  }
+}
+
+mod translucent_surface_seams {
+  use super::*;
+
+  /// The translucent layers (`<g opacity="…">` groups) an SVG paints.
+  fn layer_count(svg: &str) -> usize {
+    svg.matches("<g opacity=").count()
+  }
+
+  /// How many facets are widened across a cut into their neighbor (drawn
+  /// with more than three corners), which hides the anti-aliasing seam.
+  fn widened_count(svg: &str) -> usize {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .filter(|p| p.split('"').next().unwrap().split_whitespace().count() > 3)
+      .count()
+  }
+
+  const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, \
+    PlotStyle -> Opacity[0.5], Mesh -> None, \
+    RegionFunction -> Function[{x, y, z}, x^2 + y^2 < 1]]";
+
+  /// The boundary line of a translucent surface cut by a `RegionFunction`
+  /// no longer closes the open translucent layer at every piece, which
+  /// split the surface into over a hundred layers with light seams along
+  /// every cut between them; its facets are widened across their cuts.
+  #[test]
+  fn region_boundary_keeps_one_translucent_layer() {
+    let s = svg(SURFACE);
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(
+      widened_count(&s) * 2 > polygon_count(&s),
+      "{} of {} facets widened",
+      widened_count(&s),
+      polygon_count(&s)
+    );
+  }
+
+  /// The same holds when the surface is combined with other primitives by
+  /// `Show`, which renders it as a general `Graphics3D` scene.
+  #[test]
+  fn region_boundary_keeps_layers_in_a_shown_scene() {
+    let s = svg(&format!(
+      "Show[{SURFACE}, Graphics3D[{{Blue, \
+       Line[{{{{0.5, 0.5, 0}}, {{0.5, 0.5, 1}}}}]}}]]"
+    ));
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(s.contains("stroke=\"rgb(0,0,255)\""), "{s}");
+  }
+
+  /// A line behind a translucent surface is still painted before the
+  /// surface facets in front of it, so it shows through them dimmed.
+  #[test]
+  fn line_behind_translucent_surface_stays_beneath_it() {
+    let s = svg(
+      "Graphics3D[{{Opacity[0.5], Red, Sphere[{0, 0, 0}, 1]}, \
+       {Blue, Line[{{0, 0, -0.5}, {0, 0, 0.5}}]}}, ViewPoint -> {3, 1, 0.7}]",
+    );
+    let line = s.find("stroke=\"rgb(0,0,255)\"").expect("the line");
+    let last_layer = s.rfind("<g opacity=").expect("a translucent layer");
+    assert!(
+      line < last_layer,
+      "the line is painted over the front facets"
     );
   }
 }
