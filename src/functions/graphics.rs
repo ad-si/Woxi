@@ -75790,6 +75790,9 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       "Plus" if contains_presentation_head(expr) => {
         joined_label_runs(args, " + ", false, italic)
       }
+      // Evaluated arithmetic (`Times[15, Degree]`, a choice list
+      // `Manipulate` evaluated) typesets like its held form below.
+      "Times" | "Plus" => standard_form_text_runs(expr, italic, output_run),
       // `Cross[a, b]` typesets as the infix `a×b`, which is what a label's
       // `\[Cross]` between two box atoms reads back as
       // (`9\[Cross]\*SuperscriptBox[\(10\), \(9\)]` is `9×10⁹`).
@@ -75959,34 +75962,41 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       runs.extend(manipulate_label_runs(replacement, italic));
       runs
     }
-    // A label is typeset in StandardForm, which draws the named constants
-    // of a number as their glyphs: an angle choice `15 Degree` reads
-    // `15 °` and `Pi/2` reads `π/2`, not their OutputForm names. Only a
-    // label free of strings is rewritten, so text that merely spells a
-    // constant's name (`f["I"]`) keeps it.
-    _ => {
-      if crate::syntax::expr_to_source_form(expr).contains('"') {
-        return output_run(italic);
-      }
-      // `ToString` spaces a product the way the notebook does (`15 Degree`);
-      // a quotient it stacks over several lines keeps the one-line
-      // OutputForm (`Pi/2`) instead.
-      let mut runs = match crate::functions::string_ast::to_string_ast(
-        std::slice::from_ref(expr),
-      ) {
-        Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
-          text: s.clone(),
-          italic,
-          ..Default::default()
-        }],
-        _ => output_run(italic),
-      };
-      for run in &mut runs {
-        run.text = typeset_constants_in_text(&run.text);
-      }
-      runs
-    }
+    // Typeset in StandardForm (see `standard_form_text_runs`).
+    _ => standard_form_text_runs(expr, italic, output_run),
   }
+}
+
+/// A label typeset in StandardForm, which draws the named constants of a
+/// number as their glyphs: an angle choice `15 Degree` reads `15 °` and
+/// `Pi/2` reads `π/2`, not their OutputForm names. Only a label free of
+/// strings is rewritten, so text that merely spells a constant's name
+/// (`f["I"]`) keeps it; such a label gets `output_run`'s text instead.
+fn standard_form_text_runs(
+  expr: &Expr,
+  italic: bool,
+  output_run: impl Fn(bool) -> Vec<LabelRun>,
+) -> Vec<LabelRun> {
+  if crate::syntax::expr_to_source_form(expr).contains('"') {
+    return output_run(italic);
+  }
+  // `ToString` spaces a product the way the notebook does (`15 Degree`);
+  // a quotient it stacks over several lines keeps the one-line OutputForm
+  // (`Pi/2`) instead.
+  let mut runs = match crate::functions::string_ast::to_string_ast(
+    std::slice::from_ref(expr),
+  ) {
+    Ok(Expr::String(ref s)) if !s.contains('\n') => vec![LabelRun {
+      text: s.clone(),
+      italic,
+      ..Default::default()
+    }],
+    _ => output_run(italic),
+  };
+  for run in &mut runs {
+    run.text = typeset_constants_in_text(&run.text);
+  }
+  runs
 }
 
 /// The "∞"/"-∞" glyph for an infinity expression, in any of the shapes it
@@ -79365,6 +79375,28 @@ fn enumerate_range(bounds: &[&Expr]) -> Option<Vec<Expr>> {
 /// choice list holds it; any other item stays as written, so a value such
 /// as `Pi` or `355/113` keeps its exact form.
 fn computed_choice_rule(item: &Expr) -> Expr {
+  /// A held compound choice value (`x^2 - x - 2`, `5 x/Sqrt[x^2 + 1]`) is
+  /// evaluated, as `Manipulate` evaluates its choice list: the stored
+  /// `Typeset`specs$$` of a saved widget holds `-2 - x + x^2` and
+  /// `(5 x) (1 + x^2)^(-1/2)`, and the popup draws those forms. Without
+  /// this an initial value written the same way as a choice (and evaluated
+  /// once a `Grid` panel evaluates its `Control[…]`) matched none of the
+  /// held choices. Atoms and rules stay as written.
+  fn evaluated_choice_value(item: &Expr) -> Expr {
+    let compound = match item {
+      Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+      Expr::FunctionCall { name, .. } => matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Sqrt" | "Minus" | "Subtract" | "Divide"
+      ),
+      _ => false,
+    };
+    if !compound {
+      return item.clone();
+    }
+    crate::evaluator::evaluate_expr_to_expr(item)
+      .unwrap_or_else(|_| item.clone())
+  }
   // A built-in's call (`Graphics[…]`, `Style[…]`) is a value or a label
   // of its own, never a rule, and is left to the choice renderer.
   let computes = match item {
@@ -79375,7 +79407,7 @@ fn computed_choice_rule(item: &Expr) -> Expr {
     _ => false,
   };
   if !computes {
-    return item.clone();
+    return evaluated_choice_value(item);
   }
   match crate::evaluator::evaluate_expr_to_expr(item) {
     Ok(rule) if discrete_choice_rule(&rule).is_some() => rule,
@@ -88903,6 +88935,40 @@ mod manipulate_traditional_form_choice_svg_tests {
         assert_eq!(initial_overflow, &None);
       }
       other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  /// Arithmetic choice values are evaluated like `Manipulate`'s choice
+  /// list, so the popup shows their evaluated forms and an initial value
+  /// written as one of them (evaluated when a `Grid` panel evaluates its
+  /// `Control[…]`) selects it rather than becoming an overflow value.
+  #[test]
+  fn arithmetic_choices_are_evaluated_and_match_the_initial_value() {
+    for (code, expected) in [
+      (
+        "Manipulate[g, {{g, y^3 - y + 1}, {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}}]",
+        0,
+      ),
+      (
+        "Manipulate[g, Grid[{{Control[{{g, 4 y/Sqrt[y^2 + 3]}, \
+        {y^3 - y + 1, 4 y/Sqrt[y^2 + 3]}, ControlType -> PopupMenu}]}}]]",
+        1,
+      ),
+    ] {
+      let control = discrete_control(code);
+      match &control {
+        ManipulateControl::Discrete {
+          values,
+          initial_index,
+          initial_overflow,
+          ..
+        } => {
+          assert_eq!(values, &["1 - y + y^3", "(4*y)/Sqrt[3 + y^2]"], "{code}");
+          assert_eq!(*initial_index, expected, "{code}");
+          assert_eq!(initial_overflow, &None, "{code}");
+        }
+        other => panic!("expected a discrete control, got {other:?}"),
+      }
     }
   }
 
