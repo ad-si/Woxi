@@ -6853,11 +6853,18 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("AiryBi", "Bi"),
 ];
 
+/// Functions TraditionalForm writes under a one-letter name that does not
+/// read back as the function: `FresnelS[x]` is S(x), but the text `S(x)`
+/// is the symbol `S` applied to `x`.
+const TF_WRITE_ONLY_FUNCTION_NAMES: &[(&str, &str)] =
+  &[("FresnelS", "S"), ("FresnelC", "C")];
+
 /// TraditionalForm display name for a well-known function (lowercase roman),
 /// or `None` if the head should be shown verbatim.
 pub(crate) fn tf_known_func(name: &str) -> Option<&'static str> {
   TF_FUNCTION_NAMES
     .iter()
+    .chain(TF_WRITE_ONLY_FUNCTION_NAMES)
     .find(|(function, _)| *function == name)
     .map(|(_, display)| *display)
 }

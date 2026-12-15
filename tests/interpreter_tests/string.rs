@@ -5219,6 +5219,27 @@ mod string_form {
   }
 
   #[test]
+  fn to_string_traditional_form_names_fresnel_integrals() {
+    // `FresnelS[x]` is written S(x) and `FresnelC[x]` C(x) ...
+    assert_eq!(
+      interpret("ToString[ToString[FresnelS[x], TraditionalForm], InputForm]")
+        .unwrap(),
+      r#""\!\(\*FormBox[RowBox[{\"S\", \"(\", \"x\", \")\"}], TraditionalForm]\)""#
+    );
+    assert_eq!(
+      interpret("ToString[ToString[FresnelC[x], TraditionalForm], InputForm]")
+        .unwrap(),
+      r#""\!\(\*FormBox[RowBox[{\"C\", \"(\", \"x\", \")\"}], TraditionalForm]\)""#
+    );
+    // ... but the text S(x) does not read back as the Fresnel integral.
+    assert!(
+      !interpret("ToExpression[\"S(x)\", TraditionalForm]")
+        .unwrap()
+        .contains("Fresnel")
+    );
+  }
+
+  #[test]
   fn to_string_traditional_form_typesets_functions() {
     assert_eq!(
       interpret("ToString[ToString[Sin[x], TraditionalForm], InputForm]")

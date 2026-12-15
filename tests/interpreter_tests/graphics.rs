@@ -88459,6 +88459,24 @@ mod plot_range_clipping_and_exclusions {
   }
 
   #[test]
+  fn plot_keeps_a_sparsely_sampled_peak() {
+    // The quantiles are those of the drawn polyline, not of the samples
+    // alone: the flanks of a peak count for the values they sweep through,
+    // so the top of a bell curve is no outlier.
+    for body in ["Exp[-x^2]", "E^-(#^2) &[N[x]]"] {
+      assert_eq!(
+        interpret(&format!(
+          "Last[Last[PlotRange /. AbsoluteOptions[Plot[{body}, {{x, -2 Pi, 2 Pi}}, \
+             MaxRecursion -> 3], PlotRange]]]"
+        ))
+        .unwrap(),
+        "1.",
+        "{body}"
+      );
+    }
+  }
+
+  #[test]
   fn plot_clips_poles_by_quantiles() {
     let labels = y_tick_labels(&export_svg(
       "Plot[{Sin[x], Cos[x], Tan[x]}, {x, -6 Pi, 6 Pi}]",
