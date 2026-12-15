@@ -13076,7 +13076,7 @@ mod plot3d {
     // Regression: a subscripted label whose script has letters lost its
     // `TraditionalForm` typesetting: `Subscript[x, n + 1]` was drawn with an
     // upright x. Base and script are typeset like any expression label,
-    // with italic letters and the sum ordered `n+1`, in a subscript as in
+    // with italic letters and the sum ordered `n + 1`, in a subscript as in
     // an exponent or a label of its own (wolframscript rasterizes the
     // label exactly like the held `n + 1`).
     #[test]
@@ -13240,7 +13240,7 @@ mod plot3d {
     }
 
     // A factorial in a legend entry or axis label is set postfix (`n!`,
-    // `(n+1)!!`) in TraditionalForm italics, not as a `Factorial(n)` call.
+    // `(n + 1)!!`) in TraditionalForm italics, not as a `Factorial(n)` call.
     #[test]
     fn factorial_label_typesets_postfix() {
       const FN: &str = "<tspan font-style=\"italic\">f</tspan>(<tspan \
@@ -20602,7 +20602,7 @@ mod plot3d {
     /// A `Row` plot label typesets its items in TraditionalForm, as a
     /// graphic's `FormatType` asks: `==` is `=`, a sum puts its constant
     /// last, `Mod` is the infix `mod`, and relations and arrows are spaced.
-    /// The sum inside a subscript is ordered the same way (`n+1`).
+    /// The sum inside a subscript is ordered the same way (`n + 1`).
     #[test]
     fn plot_label_row_items_are_traditional_form() {
       let svg = export_svg(
@@ -84686,7 +84686,8 @@ mod displayed_color_swatch_boxes {
       )
       .unwrap(),
     );
-    assert_eq!(width, 5.0);
+    // The arrow between two operands is spaced, as it is drawn (`b → x y`).
+    assert_eq!(width, 7.0);
   }
 }
 

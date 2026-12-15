@@ -1758,6 +1758,21 @@ mod traditional_plot_label {
     );
     assert_eq!(title(&svg), "g = x2 + x");
   }
+
+  // The binary `+`/`-` of a typeset sum is set off by spaces, as the front
+  // end draws `y > -5 x² - 5 x - 5`; the leading sign stays tight.
+  #[test]
+  fn sum_operators_are_spaced_in_row_label() {
+    let svg = svg_of(
+      "a = -5; b = -5; c = -5; Plot[x, {x, 0, 1}, PlotLabel -> \
+       Style[Row[{Style[\"y\", Italic], \" > \", \
+       TraditionalForm[a x^2 + b x + c]}], 14]]",
+    );
+    assert_eq!(title(&svg), "y &gt; -5\u{2009}x2 - 5\u{2009}x - 5");
+    let svg =
+      svg_of("Plot[x, {x, 0, 1}, PlotLabel -> TraditionalForm[-x^2 - x + 5]]");
+    assert_eq!(title(&svg), "-x2 - x + 5");
+  }
 }
 
 mod typeset_labels {
