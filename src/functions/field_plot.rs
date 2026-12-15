@@ -570,6 +570,12 @@ struct DensityContourOptions {
   /// numeric `PlotRange`, which `PlotRangePadding -> Automatic` leaves
   /// unpadded (as it does in `Plot`).
   unpadded_axes: (bool, bool),
+  /// `Background -> color`: the fill of the whole picture behind the plot,
+  /// in place of the theme's background.
+  background: Option<RGBColor>,
+  /// `ContourLines -> False` (or `ContourStyle -> None`): the contour
+  /// levels shade their bands but draw no lines between them.
+  contour_lines: bool,
 }
 
 impl DensityContourOptions {
@@ -823,6 +829,8 @@ fn parse_density_contour_options(
   let mut mesh_style = None;
   let mut contour_style = None;
   let mut contour_styles = Vec::new();
+  let mut contour_lines = true;
+  let mut background = None;
   let mut boundary_style = None;
   let mut frame_labels = crate::functions::plot::FrameLabels::default();
   let mut rotate_label = true;
@@ -996,6 +1004,16 @@ fn parse_density_contour_options(
           contour_style =
             crate::functions::plot::parse_style_directives(replacement);
           contour_styles = per_contour_styles(replacement);
+          contour_lines =
+            !matches!(replacement, Expr::Identifier(v) if v == "None");
+        }
+        "Background" => {
+          background =
+            crate::functions::plot::parse_background_option(replacement);
+        }
+        "ContourLines" => {
+          contour_lines =
+            !matches!(replacement, Expr::Identifier(v) if v == "False");
         }
         "BoundaryStyle" => {
           boundary_style = match replacement {
@@ -1145,6 +1163,8 @@ fn parse_density_contour_options(
     clipping,
     range_padding: FIELD_RANGE_PADDING,
     unpadded_axes: (false, false),
+    contour_lines,
+    background,
   }
 }
 
@@ -1828,7 +1848,7 @@ fn field_plot_axes(
   opts.svg_height = svg_height;
   let (render_width, render_height) =
     (svg_width * RESOLUTION_SCALE, svg_height * RESOLUTION_SCALE);
-  let (bg, ..) = plot_theme();
+  let bg = opts.background.unwrap_or_else(|| plot_theme().0);
   let mut svg = format!(
     "<svg width=\"{render_width}\" height=\"{render_height}\" viewBox=\"0 0 {render_width} {render_height}\" xmlns=\"http://www.w3.org/2000/svg\">\n<rect x=\"0\" y=\"0\" width=\"{render_width}\" height=\"{render_height}\" opacity=\"1\" fill=\"#{:02X}{:02X}{:02X}\" stroke=\"none\"/>\n</svg>",
     bg.0, bg.1, bg.2
@@ -3018,7 +3038,9 @@ fn resample_node_grid(
 }
 
 /// Pick ~target contour levels at "nice" round values strictly inside
-/// (v_min, v_max), like Mathematica's Contours -> Automatic.
+/// (v_min, v_max), like Mathematica's Contours -> Automatic. The step is
+/// one of {1, 2, 2.5, 5} times a power of ten (so a value range of about
+/// 25 gets levels 2.5 apart, as in Wolfram).
 fn nice_contour_levels(v_min: f64, v_max: f64, target: usize) -> Vec<f64> {
   let range = v_max - v_min;
   if !range.is_finite() || range <= 0.0 {
@@ -3032,6 +3054,8 @@ fn nice_contour_levels(v_min: f64, v_max: f64, target: usize) -> Vec<f64> {
     1.0
   } else if norm <= 2.0 {
     2.0
+  } else if norm <= 2.5 {
+    2.5
   } else if norm <= 5.0 {
     5.0
   } else {
@@ -4156,21 +4180,56 @@ fn push_mesh_grids(
   }
 }
 
-/// The mesh lines as data-space `Line` primitives under a light gray
-/// thin-line style, in their own list so the gray does not leak onto
-/// whatever is drawn after them. Empty when there are no mesh lines.
+/// The style of the mesh lines of a density or contour plot: the
+/// `MeshStyle -> …` option of the call (a directive list becomes one
+/// `Directive[…]`), or Wolfram's default translucent black,
+/// `Directive[Opacity[0.3], GrayLevel[0]]`, which is also what the
+/// standalone SVG draws. `None` for `MeshStyle -> None`.
+fn mesh_style_directive(args: &[Expr]) -> Option<Expr> {
+  let given = args.iter().find_map(|arg| match arg {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "MeshStyle") => {
+      Some(replacement.as_ref().clone())
+    }
+    _ => None,
+  });
+  match &given {
+    Some(Expr::Identifier(s)) if s == "None" => None,
+    Some(Expr::List(items)) => Some(call("Directive", items.to_vec())),
+    Some(style) if !matches!(style, Expr::Identifier(s) if s == "Automatic") => {
+      Some(style.clone())
+    }
+    _ => Some(call(
+      "Directive",
+      vec![
+        call1("Opacity", Expr::Real(0.3)),
+        call1("GrayLevel", Expr::Integer(0)),
+      ],
+    )),
+  }
+}
+
+/// The mesh lines as data-space `Line` primitives under the plot's mesh
+/// style (see [`mesh_style_directive`]), in their own list so the style
+/// does not leak onto whatever is drawn after them. Empty when there are
+/// no mesh lines or the style is `None`.
 fn mesh_structure_items(
   mesh_grids: &[MeshGrid],
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
+  args: &[Expr],
 ) -> Option<Expr> {
+  let style = mesh_style_directive(args)?;
   let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
   let step_x = (x_max - x_min) / FIELD_GRID as f64;
   let step_y = (y_max - y_min) / FIELD_GRID as f64;
-  let mut mesh_items: Vec<Expr> = vec![
-    call1("GrayLevel", Expr::Real(0.69)),
-    call1("AbsoluteThickness", Expr::Real(0.4)),
-  ];
+  let mut mesh_items: Vec<Expr> = vec![style];
   for mesh_grid in mesh_grids {
     for &level in &mesh_grid.levels {
       let segments = marching_squares_segments(
@@ -4190,7 +4249,7 @@ fn mesh_structure_items(
       }
     }
   }
-  (mesh_items.len() > 2).then(|| Expr::List(mesh_items.into()))
+  (mesh_items.len() > 1).then(|| Expr::List(mesh_items.into()))
 }
 
 /// Evaluate a mesh function at one grid point, whether it is written as a
@@ -4229,6 +4288,9 @@ fn render_contour_levels(
   cell_h: f64,
   opts: &DensityContourOptions,
 ) {
+  if !opts.contour_lines {
+    return;
+  }
   for (level, (color, weight, attrs)) in
     levels.iter().zip(opts.level_strokes(levels))
   {
@@ -4931,6 +4993,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &mesh_grids,
     (x_min, x_max),
     (y_min, y_max),
+    args,
   ));
   let structure = field_plot_structure(
     structure_items,
@@ -5540,7 +5603,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
 
   let mesh_items =
-    mesh_structure_items(&mesh_grids, (x_min, x_max), (y_min, y_max));
+    mesh_structure_items(&mesh_grids, (x_min, x_max), (y_min, y_max), args);
   // The symbolic primitives cover the region proper only: they carry no
   // clipping outline for the points sampled just past its edge.
   let inside_grid: Vec<Vec<f64>> = grid
@@ -9872,7 +9935,12 @@ pub(crate) fn matrix_data_range(
         try_eval_to_f64(&ys[1]),
       )
     {
-      return ((x0, x1), (y0, y1));
+      // A zero-width (or non-finite) axis is not a valid range: the data
+      // keeps its index positions, as when no `DataRange` is given.
+      let valid = |a: f64, b: f64| a.is_finite() && b.is_finite() && a != b;
+      if valid(x0, x1) && valid(y0, y1) {
+        return ((x0, x1), (y0, y1));
+      }
     }
   }
   (default_x, default_y)
@@ -10781,16 +10849,10 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(contour_legend(graphic, &opts, &levels, (v_min, v_max)))
 }
 
-/// The color `ArrayPlot` gives a cell whose value is a non-real number
-/// (`RGBColor[0.5, 0, 0]`) when no `ColorRules` entry matches it.
+/// The color `ArrayPlot` gives a cell whose value is not a real number
+/// (a complex number, `Null`, a symbol, …), `RGBColor[0.5, 0, 0]`, when
+/// no `ColorRules` entry matches it.
 const NON_REAL_CELL_RGB: (u8, u8, u8) = (128, 0, 0);
-
-/// Whether `expr` is a number with a nonzero imaginary part (`I`,
-/// `0.5 + 3.14 I`, …), as opposed to a real number or a symbolic value.
-fn is_non_real_number(expr: &Expr) -> bool {
-  try_extract_complex_f64(expr)
-    .is_some_and(|(re, im)| re.is_finite() && im.is_finite() && im != 0.0)
-}
 
 /// A cell in an ArrayPlot matrix: either a numeric value or an explicit color.
 #[derive(Clone)]
@@ -10798,9 +10860,14 @@ enum ArrayCell {
   // The evaluated cell value, kept alongside its `f64` approximation so
   // `ColorRules` can match it exactly (e.g. `I`/`-I`, which have no
   // real-valued `f64` form and would otherwise collapse to `0.0`). The
-  // approximation is NaN for a non-real number.
+  // approximation is NaN for a cell that is not a real number.
   Value(f64, Expr),
   Color(GfxColor),
+  // A list of three or four reals (`{r, g, b}` or `{r, g, b, a}`): each
+  // color channel is shaded on the array's value scale, from white at the
+  // minimum to none at the maximum, like a scalar cell's gray level, so
+  // larger channel values are darker.
+  Channels(Vec<f64>),
 }
 
 /// Wolfram accepts a gradient's name without its trailing word in a
@@ -11526,27 +11593,39 @@ fn array_plot_ast_inset(
           // Try as color first
           if let Some(color) = parse_color(&v) {
             ArrayCell::Color(color)
+          } else if let Expr::List(channels) = &v
+            && (3..=4).contains(&channels.len())
+            && let Some(channels) = channels
+              .iter()
+              .map(|c| try_eval_to_f64(c).filter(|x| x.is_finite()))
+              .collect::<Option<Vec<f64>>>()
+          {
+            ArrayCell::Channels(channels)
           } else {
-            // A non-real number has no place on the color scale: it is
-            // marked NaN, which keeps it out of the value range and
-            // draws it in the fixed non-real color below.
-            let f = try_eval_to_f64(&v).unwrap_or_else(|| {
-              if is_non_real_number(&v) {
-                f64::NAN
-              } else {
-                0.0
-              }
-            });
+            // A cell that is not a real number (`I`, `Null`, a symbol,
+            // …) has no place on the color scale: it is marked NaN,
+            // which keeps it out of the value range and draws it in the
+            // fixed non-real color below.
+            let f = try_eval_to_f64(&v).unwrap_or(f64::NAN);
             ArrayCell::Value(f, v)
           }
         })
         .collect();
       for cell in &cells {
-        if let ArrayCell::Value(v, _) = cell
-          && v.is_finite()
-        {
-          v_min = v_min.min(*v);
-          v_max = v_max.max(*v);
+        match cell {
+          ArrayCell::Value(v, _) if v.is_finite() => {
+            v_min = v_min.min(*v);
+            v_max = v_max.max(*v);
+          }
+          // The color channels share the value scale (an alpha channel
+          // does not take part in it).
+          ArrayCell::Channels(channels) => {
+            for v in &channels[..3] {
+              v_min = v_min.min(*v);
+              v_max = v_max.max(*v);
+            }
+          }
+          _ => {}
         }
       }
       matrix.push(cells);
@@ -11725,6 +11804,18 @@ fn array_plot_ast_inset(
             (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
             (color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
           ),
+          ArrayCell::Channels(channels) => {
+            let range = v_max - v_min;
+            let shade = |v: f64| {
+              let t = if range.abs() < f64::EPSILON {
+                0.5
+              } else {
+                ((v - v_min) / range).clamp(0.0, 1.0)
+              };
+              ((1.0 - t) * 255.0).round() as u8
+            };
+            (shade(channels[0]), shade(channels[1]), shade(channels[2]))
+          }
           ArrayCell::Value(val, cell_expr) => {
             // Check ColorRules first — matched with the same `Replace`
             // semantics as `/.` (exact value or pattern), not `f64`

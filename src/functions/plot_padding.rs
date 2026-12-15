@@ -70,18 +70,29 @@ pub(crate) fn descent(size: f64) -> f64 {
   line_height(size) - ascent(size)
 }
 
-/// The room a label needs above its line for an overscript stacked over a
-/// base (`Overscript[⟶, k]`, marked `data-stack="over"` in its markup):
-/// how far the script, at 70% and raised by
-/// [`STACKED_OVERSCRIPT_RAISE_EM`](crate::functions::graphics::STACKED_OVERSCRIPT_RAISE_EM),
-/// reaches past the line's own ascent.
+/// The room a label needs beyond its line for a script stacked over or
+/// under a base (`Overscript[⟶, k]` or `Underoverscript[⟷, k₁, k₂]`,
+/// marked `data-stack="over"` / `data-stack="under"` in its markup): how
+/// far the script, at 70% and raised by
+/// [`STACKED_OVERSCRIPT_RAISE_EM`](crate::functions::graphics::STACKED_OVERSCRIPT_RAISE_EM)
+/// or dropped by
+/// [`STACKED_UNDERSCRIPT_DROP_EM`](crate::functions::graphics::STACKED_UNDERSCRIPT_DROP_EM),
+/// reaches past the line's own ascent or descent, whichever is more.
 pub(crate) fn stacked_script_room(markup: &str, size: f64) -> f64 {
-  if markup.contains("data-stack=\"over\"") {
+  let over = if markup.contains("data-stack=\"over\"") {
     let raise = crate::functions::graphics::STACKED_OVERSCRIPT_RAISE_EM;
-    (raise + 0.7 * ASCENT_EM - ASCENT_EM).max(0.0) * size
+    (raise + 0.7 * ASCENT_EM - ASCENT_EM).max(0.0)
   } else {
     0.0
-  }
+  };
+  let under = if markup.contains("data-stack=\"under\"") {
+    let drop = crate::functions::graphics::STACKED_UNDERSCRIPT_DROP_EM;
+    let descent_em = LINE_HEIGHT_EM - ASCENT_EM;
+    (drop + 0.7 * descent_em - descent_em).max(0.0)
+  } else {
+    0.0
+  };
+  over.max(under) * size
 }
 
 /// Height of a block of `lines` lines at `size` points.
@@ -457,15 +468,27 @@ pub(crate) fn spacer_gaps_points(line: &str) -> f64 {
 /// The total horizontal shift, in ems, of the `<tspan dx="…em">` runs in a
 /// line of markup — the thin gaps between the digit groups of a long number
 /// (`1<tspan dx="0.18em">234</tspan>…`), which widen the line beyond its
-/// visible characters.
+/// visible characters, and the steps of a script stacked on its base. An
+/// `em` resolves against the tspan's own size, so the shift of a script set
+/// at `font-size="70%"` counts 70% of its value.
 pub(crate) fn tspan_shift_em(line: &str) -> f64 {
   const OPEN: &str = "<tspan dx=\"";
   line
     .match_indices(OPEN)
     .filter_map(|(i, _)| {
-      let value = &line[i + OPEN.len()..];
-      let value = &value[..value.find('"')?];
-      value.strip_suffix("em")?.parse::<f64>().ok()
+      let tag = &line[i + OPEN.len()..];
+      let tag = &tag[..tag.find('>')?];
+      let shift = tag[..tag.find('"')?]
+        .strip_suffix("em")?
+        .parse::<f64>()
+        .ok()?;
+      let scale = tag
+        .split_once("font-size=\"")
+        .and_then(|(_, v)| {
+          v[..v.find('"')?].strip_suffix('%')?.parse::<f64>().ok()
+        })
+        .map_or(1.0, |pct| pct / 100.0);
+      Some(shift * scale)
     })
     .sum()
 }
@@ -1507,9 +1530,20 @@ pub(crate) fn plot_decorations(
         (label_width(t, size), block_height(label_lines(t), size))
       })
     };
+    // A subscript on the y label's last line hangs below it, and the
+    // label rises by that much above the axis (see `axes_label_svg_at`).
+    let y_label = measure(ly).map(|(w, h)| {
+      let sub =
+        if crate::functions::graphics::axes_label_picture_size(ly).is_some() {
+          0.0
+        } else {
+          crate::functions::plot::label_subscript_drop(ly, font_of(ly))
+        };
+      (w, h + sub)
+    });
     d.axes_labels = (
       measure(lx).filter(|_| opts.axes.0),
-      measure(ly).filter(|_| opts.axes.1),
+      y_label.filter(|_| opts.axes.1),
     );
   }
   d

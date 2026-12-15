@@ -6542,6 +6542,44 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_manipulate_annotation_with_stacked_scripts_is_typeset_display() {
+    // A static annotation row whose inline box notation stacks scripts
+    // under and over a base (a reaction arrow with its rate constants) is
+    // a display in its place among the controls, typeset whole, not a
+    // heading that sets the scripts on one line beside the arrow.
+    clear_state();
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[a, Text@Style[Row[{"A", " + e \!\(\*UnderoverscriptBox[\(\[LongLeftRightArrow]\), SubscriptBox[\(k\), \(b\)], SubscriptBox[\(k\), \(f\)]]\) B"}], Medium], {{a, 1}, 0, 2}]"#,
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    assert_eq!(spec.panel_displays, vec![(0, 0)]);
+    assert_eq!(spec.displays.len(), 1, "{:?}", spec.displays);
+    match woxi::functions::graphics::build_manipulate_display(
+      &spec.displays[0],
+      &[],
+    ) {
+      woxi::functions::graphics::DisplayNode::Static {
+        svg: Some(svg), ..
+      } => {
+        assert!(svg.contains("data-stack=\"over\""), "{svg}");
+        assert!(svg.contains("data-stack=\"under\""), "{svg}");
+        assert!(svg.contains("sans-serif"), "panel face: {svg}");
+      }
+      other => panic!("expected a typeset display, got {other:?}"),
+    }
+    // A plain text row stays a heading.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[a, Text@Style[Row[{\"A\", \" + e \", \"B\"}], Medium], {{a, 1}, 0, 2}]",
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    assert_eq!(spec.displays, Vec::<String>::new());
+  }
+
+  #[test]
   fn test_manipulate_picture_captions_are_caption_code() {
     // Both a `Dynamic[…]` picture caption and a static `Graphics[…]` one
     // travel as caption code, since neither has text to store on the
@@ -6567,6 +6605,43 @@ font-size=\"90%\">i</tspan>"
       assert!(svg.is_some_and(|s| s.starts_with("<svg")), "{code}");
     }
     interpret("Clear[a]").unwrap();
+  }
+
+  #[test]
+  fn test_manipulate_captions_mentioning_controls_follow_their_values() {
+    // A caption that mentions a control variable (`Style[n, Italic]`, or
+    // another control's variable) shows that variable's current value, as
+    // the FrontEnd does, so it travels as caption code re-evaluated on every
+    // change. Regression: the label froze at the initial value. A string
+    // caption and one mentioning only non-control symbols stay static.
+    clear_state();
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{n, m, k, j}, {{n, 1, Style[n, Italic]}, 1, 10, 1}, {{m, 0, Row[{\"m for \", n}]}, 0, 1}, {{k, 0, \"k\"}, 0, 1}, {{j, 0, Style[q, Bold]}, 0, 1}]",
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    let names: Vec<&str> = spec
+      .dynamic_labels
+      .iter()
+      .map(|(n, _)| n.as_str())
+      .collect();
+    assert_eq!(names, ["n", "m"]);
+    interpret("n = 5").unwrap();
+    let text = |code: &str| {
+      let (runs, svg) =
+        woxi::functions::graphics::manipulate_eval_caption(code).unwrap();
+      assert!(svg.is_none(), "a text caption: {code}");
+      runs
+    };
+    let runs = text(&spec.dynamic_labels[0].1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].text, "5");
+    assert!(runs[0].italic);
+    let runs = text(&spec.dynamic_labels[1].1);
+    let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(joined, "m for 5");
+    interpret("Clear[n]").unwrap();
   }
 
   #[test]
@@ -7146,6 +7221,47 @@ font-size=\"90%\">i</tspan>"
     assert!(
       !svg.contains(">tip text<"),
       "the tooltip text must not be drawn into the picture: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_text_tooltip_displays_only_its_expression() {
+    // A notebook shows `Tooltip[expr, tip, opts]` as `expr`, whatever it
+    // is; the tip only appears on hover. Regression: a `Tooltip` around
+    // text (rather than a picture) was drawn as its source text, options
+    // and all.
+    clear_state();
+    for code in [
+      "ExportString[Tooltip[\"Hx\", \"tip text\"], \"SVG\"]",
+      "ExportString[Tooltip[Style[Row[{Superscript[\"\", 3], \"Hx\"}], \
+       Blue], Text[Column[{\"tip text\"}]], Background -> False], \"SVG\"]",
+      "ExportString[Tooltip[\"Hx\"], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(svg.contains("Hx"), "{code}: {svg}");
+      assert!(!svg.contains("Tooltip"), "{code}: {svg}");
+      assert!(!svg.contains("tip text"), "{code}: {svg}");
+      assert!(!svg.contains("Background"), "{code}: {svg}");
+    }
+  }
+
+  #[test]
+  fn test_grid_of_text_tooltips_is_not_reflowed_as_source_text() {
+    // A grid of tooltipped labels is narrow enough for a content area, so
+    // fitting it to that width must not touch it. Regression: each cell
+    // was measured as the source text of its `Tooltip[…]` call, found too
+    // wide and broken into lines of that source text.
+    clear_state();
+    let grid = woxi::interpret_to_expr(
+      "Grid[Table[Tooltip[Style[\"Hx\", Blue], Text[Column[{Row[{\"n: \", \
+       i, \"  \", \"Z: \", j}], Grid[{{\"electron emission\", \
+       \"18.591 keV\", \"100%\"}}, Alignment -> Left]}]], Background -> \
+       False], {i, 3}, {j, 3}], Spacings -> 0, ItemSize -> 3.25]",
+    )
+    .unwrap();
+    assert!(
+      woxi::functions::graphics::wrap_wide_text_to_width(&grid, 530.0)
+        .is_none()
     );
   }
 
