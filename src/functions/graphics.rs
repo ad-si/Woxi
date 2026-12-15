@@ -19521,6 +19521,7 @@ pub(crate) struct StyledRange {
   bold: bool,
   color: Option<(f32, f32, f32)>,
   size: Option<f64>,
+  underline: bool,
 }
 
 /// Character ranges of `text` that `content`'s nested `Style[…]` parts set
@@ -19533,9 +19534,7 @@ pub(crate) struct StyledRange {
 /// still get one.
 fn styled_text_ranges(content: &Expr, text: &str) -> Vec<StyledRange> {
   let runs = with_marked_subscripts(|| manipulate_label_runs(content, false));
-  let styled =
-    |r: &LabelRun| r.italic || r.bold || r.color.is_some() || r.size.is_some();
-  if !runs.iter().any(styled) {
+  if !runs.iter().any(LabelRun::is_text_styled) {
     return Vec::new();
   }
   // The runs spell their text with Wolfram's private-use characters
@@ -19584,7 +19583,7 @@ fn styled_text_ranges(content: &Expr, text: &str) -> Vec<StyledRange> {
         end += 1;
       }
     }
-    if styled(r) && end > pos {
+    if r.is_text_styled() && end > pos {
       ranges.push(StyledRange {
         start: to_text(pos),
         end: to_text_end(end),
@@ -19592,6 +19591,7 @@ fn styled_text_ranges(content: &Expr, text: &str) -> Vec<StyledRange> {
         bold: r.bold,
         color: r.color,
         size: r.size,
+        underline: r.underline,
       });
     }
     pos = end;
@@ -19954,8 +19954,7 @@ fn label_runs_ranges(runs: &[LabelRun]) -> Vec<StyledRange> {
   let mut pos = 0;
   for r in runs {
     let len = r.text.chars().count();
-    if (r.italic || r.bold || r.color.is_some() || r.size.is_some()) && len > 0
-    {
+    if r.is_text_styled() && len > 0 {
       ranges.push(StyledRange {
         start: pos,
         end: pos + len,
@@ -19963,6 +19962,7 @@ fn label_runs_ranges(runs: &[LabelRun]) -> Vec<StyledRange> {
         bold: r.bold,
         color: r.color,
         size: r.size,
+        underline: r.underline,
       });
     }
     pos += len;
@@ -20084,6 +20084,9 @@ fn svg_escape_with_styles(
       && (size - style.font_size).abs() > 1e-9
     {
       attrs.push_str(&format!(" font-size=\"{size}\""));
+    }
+    if r.underline && !style.text_decoration.underline {
+      attrs.push_str(" text-decoration=\"underline\"");
     }
     if attrs.is_empty() {
       continue;
@@ -21681,13 +21684,14 @@ fn render_primitive_smoothing_as_given(
       } else {
         format!(" font-family=\"{}\"", svg_escape(&style.font_family))
       };
+      let deco_attr = style.text_decoration.svg_attrs();
 
       let fraction_lines = fraction_label_parts(text);
       // Draws `<text>` at the center `(x, y)` in the label's font, with
       // the given (already escaped) markup.
       let text_at = |x: f64, y: f64, anchor: &str, markup: &str| {
         format!(
-          "<text x=\"{x:.2}\" y=\"{y:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr} text-anchor=\"{anchor}\" dominant-baseline=\"central\"{}>{markup}</text>",
+          "<text x=\"{x:.2}\" y=\"{y:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{anchor}\" dominant-baseline=\"central\"{}>{markup}</text>",
           color.to_svg_rgb(),
           style.font_weight,
           style.font_style,
@@ -21809,7 +21813,7 @@ fn render_primitive_smoothing_as_given(
           ""
         };
         out.push_str(&format!(
-          "<text x=\"{sx:.2}\" y=\"{sy:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr} text-anchor=\"{line_anchor}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}>",
+          "<text x=\"{sx:.2}\" y=\"{sy:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{line_anchor}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}>",
           color.to_svg_rgb(),
           style.font_weight,
           style.font_style,
@@ -21886,7 +21890,7 @@ fn render_primitive_smoothing_as_given(
           ""
         };
         out.push_str(&format!(
-          "<text x=\"{sx:.2}\" y=\"{sy:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr} text-anchor=\"{anchor_attr}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}{cut_attr}>{}</text>\n",
+          "<text x=\"{sx:.2}\" y=\"{sy:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{anchor_attr}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}{cut_attr}>{}</text>\n",
           color.to_svg_rgb(),
           style.font_weight,
           style.font_style,
@@ -62524,6 +62528,18 @@ pub struct LabelRun {
   pub subscript: bool,
   /// The run is underlined (`Style["t", Underlined]`).
   pub underline: bool,
+}
+
+impl LabelRun {
+  /// Whether the run is drawn differently from plain label text: its own
+  /// slant, weight, color, size or underline.
+  fn is_text_styled(&self) -> bool {
+    self.italic
+      || self.bold
+      || self.color.is_some()
+      || self.size.is_some()
+      || self.underline
+  }
 }
 
 /// The font size a `Style`'s directives set: a bare number or

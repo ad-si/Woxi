@@ -28190,6 +28190,32 @@ mod plot3d {
       );
     }
 
+    /// `Style[…, Underlined]` underlines a graphics text label: the whole
+    /// label when it wraps the label, only its own run inside a `Row`.
+    #[test]
+    fn graphics_text_underlined_style() {
+      let svg = export_svg("Graphics[Text[Style[\"ab\", Underlined]]]");
+      assert!(
+        svg.contains(" text-decoration=\"underline\" text-anchor=\"middle\""),
+        "{svg}"
+      );
+      let svg = export_svg(
+        "Graphics[Inset[Style[Row[{12, \" = \", \
+         Style[34, Underlined], 5}], Red, 30]]]",
+      );
+      assert!(
+        svg.contains("12 = <tspan text-decoration=\"underline\">34</tspan>5"),
+        "{svg}"
+      );
+      // An underline on the whole label is not repeated on its runs.
+      let svg = export_svg(
+        "Graphics[Text[Style[Row[{\"x\", Style[\"ab\", Underlined]}], \
+         Underlined]]]",
+      );
+      assert!(svg.contains(">xab</text>"), "{svg}");
+      assert_eq!(svg.matches("text-decoration").count(), 1, "{svg}");
+    }
+
     #[test]
     fn plot_legends_and_frame_labels_typeset_styled_subscripts() {
       let svg = export_svg(
