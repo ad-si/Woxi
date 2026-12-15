@@ -1490,7 +1490,7 @@ fn f1(f: F1, a: &V) -> R {
       Sin => realf(f64::sin, super::polynomial_ast::complex_numeric::C::sin)(a),
       Cos => realf(f64::cos, super::polynomial_ast::complex_numeric::C::cos)(a),
       Tan => realf(f64::tan, |z| z.sin().div(z.cos()))(a),
-      Cot => realf(|x| x.cos() / x.sin(), |z| z.cos().div(z.sin()))(a),
+      Cot => realf(|x| 1.0 / x.tan(), |z| z.cos().div(z.sin()))(a),
       Sec => realf(|x| 1.0 / x.cos(), |z| C::new(1.0, 0.0).div(z.cos()))(a),
       Csc => realf(|x| 1.0 / x.sin(), |z| C::new(1.0, 0.0).div(z.sin()))(a),
       Exp => realf(f64::exp, super::polynomial_ast::complex_numeric::C::exp)(a),

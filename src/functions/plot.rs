@@ -15363,9 +15363,9 @@ fn inject_legend(
 
   match opts.legend_position {
     LegendPosition::Top | LegendPosition::Bottom => {
-      // Like WL's default `LegendLayout`, a legend above or below the plot
-      // is a column of entries (one per line), left-aligned within a
-      // block that is centered under the plot.
+      // Horizontal legend: entries share a row and wrap onto further rows
+      // once they no longer fit the plot width.
+      // Calculate per-entry widths for horizontal layout
       let entry_widths: Vec<f64> = opts
         .plot_legends
         .iter()
@@ -15373,8 +15373,22 @@ fn inject_legend(
           swatch_len + swatch_gap + legend_label_advance(opts, s, font_size)
         })
         .collect();
-      let rows: Vec<usize> = (0..entry_widths.len()).collect();
-      let block_w = entry_widths.iter().copied().fold(0.0_f64, f64::max);
+      let entry_spacing = legend_padding;
+
+      let mut rows: Vec<Vec<usize>> = Vec::new();
+      let mut row_w = 0.0;
+      for (i, w) in entry_widths.iter().enumerate() {
+        let needed = if row_w > 0.0 { entry_spacing + w } else { *w };
+        if row_w > 0.0 && row_w + needed > vb_w {
+          rows.push(Vec::new());
+          row_w = 0.0;
+        }
+        if rows.is_empty() {
+          rows.push(Vec::new());
+        }
+        row_w += if row_w > 0.0 { entry_spacing + w } else { *w };
+        rows.last_mut().unwrap().push(i);
+      }
       let legend_height = rows.len() as f64 * line_height + legend_padding;
 
       let new_vb_h = vb_h + legend_height;
@@ -15418,23 +15432,32 @@ fn inject_legend(
         vb_h + legend_padding * 0.5 + line_height * 0.5
       };
 
-      // Draw the legend entries, one per line
+      // Draw legend entries horizontally
       if let Some(insert_pos) = buf.rfind("</svg>") {
         let mut legend_svg = String::new();
         let first_row_y = legend_y;
 
-        let x0 = (vb_w - block_w).max(0.0) / 2.0;
-        for (row_idx, &i) in rows.iter().enumerate() {
+        for (row_idx, row) in rows.iter().enumerate() {
           let legend_y = first_row_y + row_idx as f64 * line_height;
-          let label = &opts.plot_legends[i];
-          let si = opts.legend_series.get(i).copied().unwrap_or(i);
-          legend_svg.push_str(&legend_swatch_svg(
-            opts, i, si, x0, legend_y, swatch_len, dash_scale,
-          ));
-          let text_x = x0 + swatch_len + swatch_gap;
-          legend_svg.push_str(&legend_label_svg(
-            opts, label, text_x, legend_y, font_size, label_fill,
-          ));
+          // Center each legend row within the viewBox width
+          let total_w: f64 = row.iter().map(|&i| entry_widths[i]).sum::<f64>()
+            + entry_spacing * (row.len().max(1) - 1) as f64;
+          let mut cursor_x = (vb_w - total_w).max(0.0) / 2.0;
+
+          for &i in row {
+            let label = &opts.plot_legends[i];
+            let si = opts.legend_series.get(i).copied().unwrap_or(i);
+            legend_svg.push_str(&legend_swatch_svg(
+              opts, i, si, cursor_x, legend_y, swatch_len, dash_scale,
+            ));
+
+            let text_x = cursor_x + swatch_len + swatch_gap;
+            legend_svg.push_str(&legend_label_svg(
+              opts, label, text_x, legend_y, font_size, label_fill,
+            ));
+
+            cursor_x += entry_widths[i] + entry_spacing;
+          }
         }
 
         buf.insert_str(insert_pos, &legend_svg);

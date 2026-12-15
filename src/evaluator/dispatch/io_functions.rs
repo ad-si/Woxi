@@ -9523,12 +9523,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       };
       crate::functions::graphics::popup_menu_cell_svg(args)
     }
-    // `Tooltip[content, tip]` displays its content; the tip only appears
-    // on hover, so it has no place in a static export. (Without this arm a
+    // `Tooltip[content]` and `Tooltip[content, tip]` display their
+    // content; the tip only appears on hover, so it has no place in a
+    // static export. (Without this arm a
     // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
     // tooltipped buttons, was set as the source text of each `Tooltip`.)
     Expr::FunctionCall { name, args }
-      if name == "Tooltip" && args.len() >= 2 =>
+      if name == "Tooltip" && !args.is_empty() =>
     {
       expr_to_svg(&args[0])
     }

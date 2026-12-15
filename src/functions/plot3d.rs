@@ -25452,10 +25452,6 @@ fn list_plot3d_multi(
   evaluate_expr_to_expr(&call("Show", surfaces))
 }
 
-/// Implementation of ListPlot3D[data, opts...].
-/// Accepts two formats:
-/// - `{{x1,y1,z1}, {x2,y2,z2}, ...}` — explicit 3D coordinates
-/// - `{{z11,z12,...}, {z21,z22,...}, ...}` — 2D matrix where indices → x,y, values → z
 /// `ListPlot3D::invdrange`: a height array takes a `DataRange` of an x and
 /// a y range only; a list of some other number of ranges (such as one with
 /// a third, z range) is reported, as wolframscript does, and the array keeps
@@ -25510,6 +25506,10 @@ pub fn list_plot3d_report_invalid_data_range(args: &[Expr]) {
   }
 }
 
+/// Implementation of ListPlot3D[data, opts...].
+/// Accepts two formats:
+/// - `{{x1,y1,z1}, {x2,y2,z2}, ...}` — explicit 3D coordinates
+/// - `{{z11,z12,...}, {z21,z22,...}, ...}` — 2D matrix where indices → x,y, values → z
 pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data = &args[0];
 
