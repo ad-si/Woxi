@@ -901,6 +901,12 @@ pub fn country_property(name: &str, property: &str) -> Option<Expr> {
           ));
         }
       }
+      "Regions" => {
+        let regions = crate::functions::city_data::country_regions(r.entity);
+        if !regions.is_empty() {
+          return Some(Expr::List(regions.into()));
+        }
+      }
       "BorderingCountries" => {
         return Some(
           bordering_countries(r)

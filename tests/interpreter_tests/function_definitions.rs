@@ -1452,6 +1452,29 @@ mod compile {
     );
   }
 
+  // Re-evaluating a compiled function read back from its source form (as a
+  // notebook front end does with a stored variable) is no wrong argument
+  // count: it stays the same callable value, without a
+  // `CompiledFunction::argrx` message.
+  #[test]
+  fn compiled_function_source_form_reevaluates_silently() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      r#"cf = Compile[{{v, _Integer, 1}}, Total[v]];
+         cf2 = ToExpression[ToString[cf, InputForm]];
+         lst = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}];
+         lst2 = ToExpression[ToString[lst, InputForm]];
+         {Head[cf2], cf2[{1, 2, 3}], lst2[{1., 2.}]}"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
   // Re-evaluating a compiled function (Woxi's own two-part form, its
   // Listable variant, or a version-less notebook dump) does not report
   // `CompiledFunction::argrx` for its argument count.
@@ -7217,6 +7240,29 @@ mod scoping_capture_avoidance {
       )
       .unwrap(),
       "{a[1], a, {a, 1}, a}"
+    );
+  }
+
+  // Regression: a symbol inside a pure function applied within the value
+  // (`(q[t] &)[#] &`) went unseen, so the local `t` captured it.
+  #[test]
+  fn locals_do_not_capture_symbols_of_applied_functions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "h[x_] := Module[{t}, Hold[x, t]]; \
+         First[h[(q[t] &)[#] &]] === Hold[(q[t] &)[#] &][[1]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "p[{f_, r_}] := Module[{t}, Table[f[t], {t, r}]]; \
+         p[{((t = 2 #; t) &)[#] &, 2}]; t"
+      )
+      .unwrap(),
+      "4"
     );
   }
 }

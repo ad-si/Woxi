@@ -8207,3 +8207,50 @@ mod held_nesting_structure {
     );
   }
 }
+
+mod repeated_names_across_sequences {
+  use super::*;
+
+  // A name repeated after a sequence pattern constrains the split: the
+  // sequences in front of and behind it have to be re-chosen until its
+  // occurrences agree, even when a later sequence would otherwise accept
+  // the first split it tries.
+  #[test]
+  fn top_level_repeat_backtracks_through_later_sequence() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{MatchQ[{1, 3, 1, 4}, {z_, w___, z_, u___}], \
+          MatchQ[f[1, 3, 1, 4], f[z_, w___, z_, u__]], \
+          MatchQ[{1, 3, 2, 4}, {z_, w___, z_, u___}], \
+          {1, 2, 3, 2, 4} /. {a___, x_, b___, x_, c___} :> {x}, \
+          Cases[{f[1, 2, 1, 3], f[1, 2, 3]}, f[x_, ___, x_, ___]]}"
+      )
+      .unwrap(),
+      "{True, True, False, {2}, {f[1, 2, 1, 3]}}"
+    );
+  }
+
+  // The repeated name sits inside a nested element and its first
+  // occurrence inside an earlier one.
+  #[test]
+  fn nested_repeat_chains_edges() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{{1, 2}, {3, 4}, {2, 5}} /. \
+          {{x_, y___, z_}, w___, {z_, t_}, u___} :> {{x, y, z, t}, u, w}"
+      )
+      .unwrap(),
+      "{{1, 2, 5}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret(
+        "Transpose[{Range[12], RotateRight[Range[12], 5]}] //. \
+          {{x_, y___, z_}, w___, {z_, t_}, u___} :> {{x, y, z, t}, u, w}"
+      )
+      .unwrap(),
+      "{{1, 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1}}"
+    );
+  }
+}

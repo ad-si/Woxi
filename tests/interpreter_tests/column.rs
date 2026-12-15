@@ -600,6 +600,28 @@ mod column_visual_mode {
     assert_eq!(compound, centered);
   }
 
+  /// Regression: a styled or `Text`-wrapped `Column` with per-row
+  /// backgrounds (`Text@Column[…, Background -> {k -> color}]`) is laid out
+  /// as a one-column `Grid`, and that `Grid` was then handed to the column
+  /// renderer, which left the whole display as its source text.
+  #[test]
+  fn styled_column_with_row_backgrounds_is_drawn() {
+    for code in [
+      "Text@Column[{7, 8, 9}, Right, Frame -> All, \
+       Background -> {2 -> RGBColor[1, 0, 0]}]",
+      "Style[Column[{7, 8, 9}, Background -> {2 -> RGBColor[1, 0, 0]}], 14]",
+      "Text[Column[{7, 8, 9}, Background -> {RGBColor[1, 0, 0], \
+       RGBColor[0, 0, 1]}]]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "-Graphics-", "{code}");
+      let svg = result.graphics.unwrap();
+      assert!(svg.contains(">8</text>"), "{code}: {svg}");
+      assert!(svg.contains("rgb(255,0,0)"), "{code}: {svg}");
+    }
+  }
+
   /// Count the horizontal rules (`<line … y1 == y2 …>`) in an SVG.
   fn horizontal_lines(svg: &str) -> Vec<f64> {
     svg
@@ -2894,6 +2916,56 @@ mod double_struck_cell_width {
       let w = svg_width(&format!("Style[TableForm[{{{{{wide}}}}}], 18]"));
       let p = svg_width(&format!("Style[TableForm[{{{{{plain}}}}}], 18]"));
       assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+  }
+}
+
+mod text_face_under_form_wrapper {
+  use super::*;
+
+  /// The font family of the `<text>` element that draws `content`.
+  fn text_family(svg: &str, content: &str) -> String {
+    let end = svg
+      .find(&format!(">{content}<"))
+      .unwrap_or_else(|| panic!("no text {content:?} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let from = tag.find("font-family=\"").unwrap() + "font-family=\"".len();
+    tag[from..from + tag[from..].find('"').unwrap()].to_string()
+  }
+
+  /// Regression: a `Text` layout under a form wrapper
+  /// (`TraditionalForm[Text[Column[…]]]`, or `Text[TraditionalForm[…]]`)
+  /// nested in another layout was drawn in the monospace output face
+  /// instead of the proportional text face it has on its own.
+  #[test]
+  fn text_layout_under_form_keeps_text_face() {
+    clear_state();
+    for (code, word) in [
+      (
+        "TraditionalForm[Text[Column[{\"alpha\"}, Frame -> True]]]",
+        "alpha",
+      ),
+      (
+        "Text[TraditionalForm[Column[{\"beta\", \"gamma\"}]]]",
+        "beta",
+      ),
+      ("TraditionalForm[Text[Row[{\"delta\", x}]]]", "delta"),
+      ("StandardForm[Text[Column[{Style[\"eps\", Bold]}]]]", "eps"),
+    ] {
+      for layout in [
+        format!("Column[{{{code}, 1}}]"),
+        format!("Row[{{{code}, 1}}]"),
+      ] {
+        let svg =
+          interpret(&format!("ExportString[{layout}, \"SVG\"]")).unwrap();
+        assert!(
+          text_family(&svg, word).contains("sans-serif"),
+          "{layout}: {svg}"
+        );
+        // The other item keeps the monospace output face.
+        assert!(text_family(&svg, "1").contains("monospace"), "{layout}");
+      }
     }
   }
 }

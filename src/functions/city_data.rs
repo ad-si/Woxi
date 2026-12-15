@@ -76,6 +76,69 @@ fn cities_of_country(country: &str) -> Vec<Expr> {
   found.into_iter().map(|(_, id)| entity(id)).collect()
 }
 
+/// `CityData[{All, region, country}]`: the region's cities, largest first.
+fn cities_of_region(region: &str, country: &str) -> Vec<Expr> {
+  let (region, country) = (normalize(region), normalize(country));
+  let mut found: Vec<(&City, &[String; 3])> = CITIES
+    .iter()
+    .filter_map(|c| {
+      let id = c.entities.first()?;
+      (normalize(&id[1]) == region && normalize(&id[2]) == country)
+        .then_some((c, id))
+    })
+    .collect();
+  found.sort_by_key(|(c, _)| std::cmp::Reverse(c.population));
+  found.into_iter().map(|(_, id)| entity(id)).collect()
+}
+
+/// `CountryData[country, "Regions"]`: the administrative divisions the
+/// bundled cities lie in, as `Entity["AdministrativeDivision", {r, c}]`,
+/// in alphabetical order. `country` is the WL entity name.
+pub fn country_regions(country: &str) -> Vec<Expr> {
+  let key = normalize(country);
+  let regions: std::collections::BTreeSet<&str> = CITIES
+    .iter()
+    .filter_map(|c| c.entities.first())
+    .filter(|id| normalize(&id[2]) == key)
+    .map(|id| id[1].as_str())
+    .collect();
+  regions
+    .into_iter()
+    .map(|r| {
+      call(
+        "Entity",
+        vec![
+          str_expr("AdministrativeDivision"),
+          Expr::List(vec![str_expr(r), str_expr(country)].into()),
+        ],
+      )
+    })
+    .collect()
+}
+
+/// The display name of a region id (`"NewHampshire"` → `"New Hampshire"`):
+/// the gazetteer's name of the subdivision of the country (given by display
+/// name) whose spelling matches,
+/// else the id with a space before each inner capital.
+fn region_display_name(region: &str, country: &str) -> String {
+  crate::functions::geographics::subdivision_names(country)
+    .into_iter()
+    .find(|n| normalize(n) == normalize(region))
+    .map_or_else(
+      || {
+        let mut out = String::new();
+        for (i, ch) in region.chars().enumerate() {
+          if i > 0 && ch.is_uppercase() {
+            out.push(' ');
+          }
+          out.push(ch);
+        }
+        out
+      },
+      str::to_string,
+    )
+}
+
 fn normalize(s: &str) -> String {
   s.chars()
     .filter(|c| c.is_alphanumeric())
@@ -168,6 +231,18 @@ fn property(city: &City, id: &[String; 3], prop: &str) -> Expr {
   if prop == "Country" {
     return call("Entity", vec![str_expr("Country"), str_expr(&id[2])]);
   }
+  if prop == "FullName" {
+    // Names alone, so every identity of the city has one.
+    let name = if normalize(&city.label) == normalize(&id[0]) {
+      city.label.clone()
+    } else {
+      region_display_name(&id[0], "")
+    };
+    let country = crate::functions::country_data::record_display_name(&id[2])
+      .map_or_else(|| region_display_name(&id[2], ""), str::to_string);
+    let region = region_display_name(&id[1], &country);
+    return str_expr(&format!("{name}, {region}, {country}"));
+  }
   if city.entities.first() != Some(id) {
     return missing();
   }
@@ -206,6 +281,34 @@ pub fn city_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let name = crate::functions::country_data::wl_entity_name(&name)
       .map_or(name, str::to_string);
     return Ok(Expr::List(cities_of_country(&name).into()));
+  }
+  // `CityData[{All, region, country}]`, the region given by name or as an
+  // `Entity["AdministrativeDivision", {region, country}]`.
+  if let [Expr::List(spec)] = args
+    && let [Expr::Identifier(all), region, Expr::String(country)] =
+      spec.as_slice()
+    && all == "All"
+  {
+    let region = match region {
+      Expr::String(s) => s.clone(),
+      Expr::FunctionCall { name, args: ea }
+        if name == "Entity"
+          && ea.len() == 2
+          && matches!(&ea[0], Expr::String(t) if t == "AdministrativeDivision") =>
+      {
+        match &ea[1] {
+          Expr::List(parts) => match parts.first() {
+            Some(Expr::String(s)) => s.clone(),
+            _ => return unchanged(),
+          },
+          _ => return unchanged(),
+        }
+      }
+      _ => return unchanged(),
+    };
+    let country = crate::functions::country_data::wl_entity_name(country)
+      .map_or_else(|| country.clone(), str::to_string);
+    return Ok(Expr::List(cities_of_region(&region, &country).into()));
   }
   match args {
     [spec] => {
