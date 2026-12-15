@@ -12822,6 +12822,67 @@ mod plot3d {
       }
     }
 
+    /// The default mesh stops where the surface leaves the vertical
+    /// range: `10 x` cut at height 1 reaches it at `x = 0.1`, and the flat
+    /// cap beyond carries no mesh lines, neither in the render nor in the
+    /// symbolic surface a `Show` draws.
+    #[test]
+    fn plot3d_default_mesh_stays_off_the_caps() {
+      let mesh =
+        top_view_fractions(", PlotRange -> {0, 1}", "<line", "#000000a0");
+      assert!(!mesh.is_empty(), "the mesh must be drawn");
+      for x in mesh {
+        assert!(x <= 0.1 + 0.005, "mesh line on the cap at x = {x}");
+      }
+      assert_eq!(
+        interpret(
+          "z = Cases[Normal[Plot3D[10 x, {x, 0, 1}, {y, 0, 1}, \
+           PlotRange -> {0, 1}, BoundaryStyle -> None]], Line[l_] :> l, \
+           Infinity]; {Length[z] > 0, Max[Flatten[z, 1][[All, 1]]]}"
+        )
+        .unwrap(),
+        "{True, 0.1}"
+      );
+    }
+
+    /// A `ColorFunction` colors the surface at its vertices: a steep wall
+    /// cut off at both ends of the range blends from the color at its foot
+    /// to the color at its top instead of taking the color at its middle.
+    #[test]
+    fn plot3d_color_function_colors_vertices() {
+      assert_eq!(
+        interpret(
+          "p = Plot3D[1000 x, {x, -1, 1}, {y, -1, 1}, PlotRange -> {-1, 1}, \
+           ColorFunction -> \"BlueGreenYellow\"]; \
+           vc = Cases[p, Polygon[_, VertexColors -> c_] :> c[[All, 1]], \
+           Infinity]; {Length[vc] > 0, Max[Max /@ vc - Min /@ vc] > 0.5}"
+        )
+        .unwrap(),
+        "{True, True}"
+      );
+      // Without a `ColorFunction` the surface keeps its plain style.
+      assert_eq!(
+        interpret(
+          "Count[Plot3D[x, {x, -1, 1}, {y, -1, 1}], VertexColors, Infinity]"
+        )
+        .unwrap(),
+        "0"
+      );
+      // The standalone render blends the wall's facets from the low end
+      // of the gradient (dark blue) to its high end (yellow).
+      let svg = export_svg(
+        "Plot3D[1000 x, {x, -1, 1}, {y, -1, 1}, PlotRange -> {-1, 1}, \
+         ColorFunction -> \"BlueGreenYellow\", Mesh -> None]",
+      );
+      let reds: Vec<u8> = svg
+        .split("stop-color=\"#")
+        .skip(1)
+        .filter_map(|s| u8::from_str_radix(&s[..2], 16).ok())
+        .collect();
+      assert!(reds.iter().any(|&r| r < 0x40), "no dark blue: {reds:?}");
+      assert!(reds.iter().any(|&r| r > 0xb0), "no yellow: {reds:?}");
+    }
+
     #[test]
     fn image_size_integer() {
       insta::assert_snapshot!(export_svg(
