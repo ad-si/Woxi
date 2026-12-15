@@ -21056,6 +21056,21 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
     }
     return Some(TextBox::hconcat(&parts));
   }
+  // OutputForm spaces `**` (`ToString[a ** b]` is "a ** b"), unlike the
+  // compact top-level and InputForm spelling `a**b`.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && name == "NonCommutativeMultiply"
+  {
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(" ** "));
+      }
+      parts.push(paren_if(a, bracketed_display_operand(a, 510)));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
   // `&&` and `||` lay out their operands in 2D as well: `a ∈ b && c`.
   if let Expr::FunctionCall { name, args } = expr
     && args.len() >= 2

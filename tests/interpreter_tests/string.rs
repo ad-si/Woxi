@@ -17468,3 +17468,20 @@ mod regular_expression_dot_excludes_newline {
     );
   }
 }
+
+mod to_string_non_commutative_multiply {
+  use super::*;
+
+  #[test]
+  fn output_form_spaces_the_operator() {
+    // Regression for #3966: OutputForm strings space `**`, while the
+    // top-level display and InputForm keep `a**b`.
+    assert_eq!(interpret("ToString[a ** b]").unwrap(), "a ** b");
+    assert_eq!(interpret("ToString[a ** b ** c]").unwrap(), "a ** b ** c");
+    assert_eq!(interpret("ToString[a ** (b + c)]").unwrap(), "a ** (b + c)");
+    assert_eq!(interpret("ToString[f[a ** b]]").unwrap(), "f[a ** b]");
+    assert_eq!(interpret("ToString[c + a ** b]").unwrap(), "c + a ** b");
+    assert_eq!(interpret("ToString[a ** b, InputForm]").unwrap(), "a**b");
+    assert_eq!(interpret("a ** b").unwrap(), "a**b");
+  }
+}
