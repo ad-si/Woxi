@@ -6,6 +6,32 @@
     from `x` and the vertical edges (left and right) from `y`, as Wolfram
     draws it. `Frame -> {True, False}` on a color-bar legend now puts the
     tick labels under the bar instead of stacking them on its left side.
+- A translucent 3D surface is painted as one smooth sheet even when lines
+    are drawn over it, such as the boundary of a `RegionFunction` cut or a
+    `Line` combined with it by `Show`. Each line used to close the surface's
+    translucent layer, splitting it into hundreds of pieces with light
+    seams tracing the tessellation between them. A `Plot3D` surface also
+    no longer shows seams between its own translucent facets.
+- `TransitiveReductionGraph` drops self-loops, so a reflexive order
+    relation (such as `SubsetQ` over all pairs) reduces to its Hasse
+    diagram. It keeps the input graph's options (`VertexLabels`,
+    `ImageSize`, …) and accepts trailing options like `PlotLabel`, which
+    it merges in as `Graph[g, opts]` does. Both cases used to stay
+    unevaluated.
+- A compiled function read back from its source form
+    (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
+    `Manipulate` variable holding one) stays the same callable value
+    instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` custom control whose builder draws a choice
+    widget bound to its variable (`{{k, 1, "pick"}, choices,
+    PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
+    level or as a `Control[…]` in a `Grid` layout, is drawn as that menu and
+    runs the builder's setter when a choice is picked. It used to be
+    dropped, leaving no way to change the variable.
+- `RegionPlot3D` draws regions combined with `Nand`, `Nor`, `Implies`,
+    `Xor` or `Equivalent` as smooth surfaces, like `And`, `Or` and `Not`.
+    They used to fall back to a staircase of voxel faces, so a
+    cylindrical hole cut with `Nand` came out as stacked cubes.
 - In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
     surfaces it runs along applies only between opaque lines and opaque
     faces, as in the Wolfram front end. A line running inside a
