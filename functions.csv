@@ -3210,7 +3210,7 @@ TopologicalSort,"Topological ordering of a directed acyclic graph's vertices (DF
 DynamicUpdating,"",🚫,,6.0,3233
 EvaluatorNames,"",🚫,,4.0,3233
 FindThreshold,"Otsu threshold of an image or data",✅,pure,8.0,3233
-GaugeFrameStyle,"",🚫,,9.0,3233
+GaugeFrameStyle,"Option for the fill of a gauge's bezel",✅,pure,9.0,3233
 GeoBoundingBox,"",🚫,,10.0,3233
 GlobalClusteringCoefficient,"Fraction of connected triples that close into triangles",✅,pure,9.0,3233
 HannWindow,"Hann raised-cosine window (1 + Cos[2 Pi x])/2 on [-1/2 1/2] (exact for exact input)",✅,pure,9.0,3233
@@ -3436,7 +3436,7 @@ TemporalRegularity,"",,,10.0,3462
 BraKet,"",,,13.3,3474
 ButtonBoxOptions,"",🚫,,4.0,3474
 CompoundPoissonProcess,"",🚫,,9.0,3474
-GaugeFrameSize,"",🚫,,9.0,3474
+GaugeFrameSize,"Option for the width of a gauge's bezel",✅,pure,9.0,3474
 HandlerFunctions,"",🚫,,11.0,3474
 LogRankTest,"",,,9.0,3474
 LogSeriesDistribution,"Logarithmic series distribution with parameter theta",✅,pure,6.0,3474
