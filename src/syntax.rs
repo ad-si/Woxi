@@ -5057,7 +5057,23 @@ fn parse_function_call_extended(pair: &Pair<Rule>) -> Expr {
             factors.push(call1(func_name, base));
           }
         } else {
-          factors.push(pair_to_expr(inners[i].clone()));
+          let factor = pair_to_expr(inners[i].clone());
+          // A parenthesized product stays one factor, as in the
+          // `ImplicitTimes` arm: `f[x] (g[y] h[z])` is
+          // `Times[f[x], Times[g[y], h[z]]]`.
+          let factor = if inners[i].as_rule() == Rule::Expression
+            && matches!(
+              factor,
+              Expr::BinaryOp {
+                op: BinaryOperator::Times,
+                ..
+              }
+            ) {
+            times(flatten_times_chain(&factor))
+          } else {
+            factor
+          };
+          factors.push(factor);
         }
         i += 1;
       }
@@ -12518,6 +12534,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                 ..
               }
             ) || matches!(arg, Expr::FunctionCall { name, .. } if name == "And")
+              // A nested `Or` is an explicit group (only held ones stay).
+              || matches!(arg, Expr::FunctionCall { name, args }
+                if name == "Or" && args.len() >= 2)
               || printed_infix_precedence(arg).is_some_and(|p| p < 16)
               || (connective_parens() && is_logical_connective_call(arg));
             if is_and { format!("({s})") } else { s }
@@ -17264,6 +17283,8 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
               ..
             }
           ) || matches!(arg, Expr::FunctionCall { name, .. } if name == "And")
+            || matches!(arg, Expr::FunctionCall { name, args }
+              if name == "Or" && args.len() >= 2)
             || printed_infix_precedence(arg).is_some_and(|p| p < 16)
             || (connective_parens() && is_logical_connective_call(arg));
           if is_and { format!("({s})") } else { s }
@@ -22667,6 +22688,8 @@ pub fn top_level_output(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "HoldForm" && args.len() == 1 =>
     {
+      // Its argument is held: `HoldForm[a*(b*c)]` keeps the inner product.
+      let _held_guard = HeldFormatGuard::enter(expr);
       format!("HoldForm[{}]", expr_to_output(&args[0]))
     }
     Expr::FunctionCall { name, args } if name == "Sequence" => {

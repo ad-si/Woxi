@@ -16335,3 +16335,47 @@ mod map_apply_shorthand_negative_head {
     }
   }
 }
+
+mod held_nested_flat_heads {
+  use super::*;
+
+  // A held nested Or or Times is an explicit group and keeps its
+  // parentheses, under HoldForm as under Hold.
+  #[test]
+  fn nested_groups_keep_parentheses() {
+    for (code, expected) in [
+      ("HoldForm[Or[a, Or[b, c]]]", "HoldForm[a || (b || c)]"),
+      ("HoldForm[Or[Or[a, b], c]]", "HoldForm[(a || b) || c]"),
+      (
+        "HoldForm[x + Or[a, Or[b, c]]]",
+        "HoldForm[x + (a || (b || c))]",
+      ),
+      ("Hold[Or[a, Or[b, c]]]", "Hold[a || (b || c)]"),
+      ("HoldForm[a (b c)]", "HoldForm[a*(b*c)]"),
+      ("HoldForm[Times[Times[a, b], c]]", "HoldForm[(a*b)*c]"),
+      ("HoldForm[{Times[a, Times[b, c]]}]", "HoldForm[{a*(b*c)}]"),
+      (
+        "HoldForm[x ** ({1} || (\"a\" || #2))]",
+        "HoldForm[x**({1} || (a || #2))]",
+      ),
+      ("HoldForm[2 x]", "HoldForm[2*x]"),
+      ("HoldForm[-2 x y]", "HoldForm[-2*x*y]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A parenthesized product after a call is one factor.
+  #[test]
+  fn call_then_parenthesized_product() {
+    for (code, expected) in [
+      ("Hold[f[x] (g[y] h[z])]", "Hold[f[x]*(g[y]*h[z])]"),
+      ("Hold[f[x] (a b) c]", "Hold[f[x]*(a*b)*c]"),
+      ("Hold[f[x] (a b)^2]", "Hold[f[x]*(a*b)^2]"),
+      ("Hold[f[x] g[y] h[z]]", "Hold[f[x]*g[y]*h[z]]"),
+      ("f[x] (g[y] h[z])", "f[x]*g[y]*h[z]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
