@@ -2719,6 +2719,65 @@ mod layout_display {
       );
     }
   }
+
+  /// The x offsets and font sizes of the `<text>` atoms of a typeset
+  /// expression, in drawing order.
+  fn text_atoms(svg: &str) -> Vec<(f64, f64, String)> {
+    svg
+      .split("translate(")
+      .skip(1)
+      .filter_map(|part| {
+        let x: f64 = part.split(',').next()?.parse().ok()?;
+        let (_, rest) = part.split_once(')')?;
+        let text = rest.strip_prefix("\"><text ")?;
+        let size: f64 = text
+          .split("font-size=\"")
+          .nth(1)?
+          .split('"')
+          .next()?
+          .parse()
+          .ok()?;
+        let content = text.split('>').nth(1)?.split('<').next()?;
+        Some((x, size, content.to_string()))
+      })
+      .collect()
+  }
+
+  /// Regression: binary operators and relations inside a subscript were
+  /// set with the medium space they get on the line (`xₙ ₊ ₁`), while
+  /// Wolfram sets them tight (`xₙ₊₁`). A word operator keeps its space.
+  #[test]
+  fn operators_in_scripts_are_set_tight() {
+    // The em offset of the operator after its left operand.
+    let op_offset = |expr: &str, op: &str| {
+      let atoms = text_atoms(&svg_of(expr));
+      let (x, size, _) = atoms
+        .iter()
+        .find(|(_, _, t)| t == op)
+        .unwrap_or_else(|| panic!("{op} in {atoms:?}"))
+        .clone();
+      x / size
+    };
+    let on_line = op_offset("TraditionalForm[n + 1]", "+");
+    for (expr, op) in [
+      ("TraditionalForm[Subscript[x, n + 1]]", "+"),
+      ("TraditionalForm[Subscript[x, n - 1]]", "-"),
+      ("TraditionalForm[Subscript[x, n == 1]]", "="),
+      ("TraditionalForm[Superscript[x, n + 1]]", "+"),
+      ("TraditionalForm[Subsuperscript[x, n + 1, k + 2]]", "+"),
+    ] {
+      let in_script = op_offset(expr, op);
+      assert!(
+        in_script < on_line - 0.2,
+        "{expr}: {in_script} vs {on_line} on the line"
+      );
+    }
+    // The word operator of `n mod 2` keeps its space in a script.
+    let atoms = text_atoms(&svg_of("TraditionalForm[Subscript[x, Mod[n, 2]]]"));
+    let n = atoms.iter().find(|(_, _, t)| t == "n").unwrap();
+    let word = atoms.iter().find(|(_, _, t)| t == "mod").unwrap();
+    assert!(word.0 - n.0 > 1.2 * 0.6 * n.1, "{atoms:?}");
+  }
 }
 
 #[test]
