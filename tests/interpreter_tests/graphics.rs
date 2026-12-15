@@ -39889,6 +39889,62 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `ContourLines -> False` and `ContourStyle -> None` shade the bands
+    /// of a contour plot but draw no lines between them; both used to be
+    /// ignored.
+    #[test]
+    fn contour_plot_without_contour_lines() {
+      for plot in [
+        "ContourPlot[x + y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 5, \
+         MaxRecursion -> 0",
+        "ListContourPlot[{{1, 2, 3}, {2, 3, 4}, {3, 4, 5}}",
+      ] {
+        let lined = export_svg(&format!("{plot}]"));
+        assert!(lined.contains("<polyline"), "{plot}: no contour lines");
+        assert_eq!(
+          export_svg(&format!("{plot}, ContourLines -> True]"))
+            .matches("<polyline")
+            .count(),
+          lined.matches("<polyline").count()
+        );
+        for opt in ["ContourLines -> False", "ContourStyle -> None"] {
+          let bare = export_svg(&format!("{plot}, {opt}]"));
+          assert!(!bare.contains("<polyline"), "{plot}, {opt}: lines drawn");
+          // The bands are still shaded.
+          assert!(bare.contains("<path"), "{plot}, {opt}: no bands");
+        }
+      }
+    }
+
+    /// `Background -> color` fills the whole picture of a density or
+    /// contour plot (it used to stay white), the first setting winning.
+    #[test]
+    fn field_plot_background() {
+      for plot in [
+        "ContourPlot[x + y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 5, \
+         MaxRecursion -> 0",
+        "DensityPlot[x + y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 5, \
+         MaxRecursion -> 0",
+        "ListContourPlot[{{1, 2}, {3, 4}}",
+        "ListDensityPlot[{{1, 2}, {3, 4}}",
+      ] {
+        let plate = |svg: &str| {
+          let start = svg.find("<rect x=\"0\" y=\"0\"").expect("no plate");
+          svg[start..start + svg[start..].find("/>").unwrap()].to_string()
+        };
+        assert!(plate(&export_svg(&format!("{plot}]"))).contains("#FFFFFF"));
+        let colored = export_svg(&format!(
+          "{plot}, Background -> RGBColor[0.4, 0.2, 0.6], \
+           Background -> Blue]"
+        ));
+        assert!(
+          plate(&colored).contains("fill=\"#663399\""),
+          "{plot}: {}",
+          plate(&colored)
+        );
+      }
+    }
+
     /// A one-function list `ContourPlot[{f}, …]` with explicit `Contours`
     /// is shaded like the bare function `f` (without them it draws only the
     /// zero contour, see `contour_plot_function_list_draws_zero_contours`).

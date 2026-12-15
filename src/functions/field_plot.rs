@@ -570,6 +570,12 @@ struct DensityContourOptions {
   /// numeric `PlotRange`, which `PlotRangePadding -> Automatic` leaves
   /// unpadded (as it does in `Plot`).
   unpadded_axes: (bool, bool),
+  /// `Background -> color`: the fill of the whole picture behind the plot,
+  /// in place of the theme's background.
+  background: Option<RGBColor>,
+  /// `ContourLines -> False` (or `ContourStyle -> None`): the contour
+  /// levels shade their bands but draw no lines between them.
+  contour_lines: bool,
 }
 
 impl DensityContourOptions {
@@ -823,6 +829,8 @@ fn parse_density_contour_options(
   let mut mesh_style = None;
   let mut contour_style = None;
   let mut contour_styles = Vec::new();
+  let mut contour_lines = true;
+  let mut background = None;
   let mut boundary_style = None;
   let mut frame_labels = crate::functions::plot::FrameLabels::default();
   let mut rotate_label = true;
@@ -996,6 +1004,16 @@ fn parse_density_contour_options(
           contour_style =
             crate::functions::plot::parse_style_directives(replacement);
           contour_styles = per_contour_styles(replacement);
+          contour_lines =
+            !matches!(replacement, Expr::Identifier(v) if v == "None");
+        }
+        "Background" => {
+          background =
+            crate::functions::plot::parse_background_option(replacement);
+        }
+        "ContourLines" => {
+          contour_lines =
+            !matches!(replacement, Expr::Identifier(v) if v == "False");
         }
         "BoundaryStyle" => {
           boundary_style = match replacement {
@@ -1145,6 +1163,8 @@ fn parse_density_contour_options(
     clipping,
     range_padding: FIELD_RANGE_PADDING,
     unpadded_axes: (false, false),
+    contour_lines,
+    background,
   }
 }
 
@@ -1828,7 +1848,7 @@ fn field_plot_axes(
   opts.svg_height = svg_height;
   let (render_width, render_height) =
     (svg_width * RESOLUTION_SCALE, svg_height * RESOLUTION_SCALE);
-  let (bg, ..) = plot_theme();
+  let bg = opts.background.unwrap_or_else(|| plot_theme().0);
   let mut svg = format!(
     "<svg width=\"{render_width}\" height=\"{render_height}\" viewBox=\"0 0 {render_width} {render_height}\" xmlns=\"http://www.w3.org/2000/svg\">\n<rect x=\"0\" y=\"0\" width=\"{render_width}\" height=\"{render_height}\" opacity=\"1\" fill=\"#{:02X}{:02X}{:02X}\" stroke=\"none\"/>\n</svg>",
     bg.0, bg.1, bg.2
@@ -4264,6 +4284,9 @@ fn render_contour_levels(
   cell_h: f64,
   opts: &DensityContourOptions,
 ) {
+  if !opts.contour_lines {
+    return;
+  }
   for (level, (color, weight, attrs)) in
     levels.iter().zip(opts.level_strokes(levels))
   {
