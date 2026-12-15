@@ -83894,6 +83894,33 @@ mod rectangle_chart {
     );
   }
 
+  /// The `ChartLabels` take the chart's `LabelStyle`, which overrides the
+  /// default small gray tick look.
+  #[test]
+  fn chart_labels_take_the_label_style() {
+    let text = |opts: &str| {
+      let svg = interpret(&format!(
+        "ExportString[RectangleChart[{{{{1, 2}}, {{1, 3}}}}, \
+         ChartLabels -> {{\"vapor\", \"liquid\"}}{opts}], \"SVG\"]"
+      ))
+      .unwrap();
+      let at = svg.find(">vapor<").unwrap();
+      let start = svg[..at].rfind("<text").unwrap();
+      svg[start..at].to_string()
+    };
+    let default = text("");
+    assert!(default.contains("font-size=\"10\""), "{default}");
+    assert!(default.contains("fill=\"rgb(85,85,85)\""), "{default}");
+    for opts in [
+      ", LabelStyle -> {17, Black}",
+      ", LabelStyle -> Directive[17, Black]",
+    ] {
+      let styled = text(opts);
+      assert!(styled.contains("font-size=\"17\""), "{opts}: {styled}");
+      assert!(styled.contains("fill=\"rgb(0,0,0)\""), "{opts}: {styled}");
+    }
+  }
+
   #[test]
   fn rectangles_stand_side_by_side() {
     assert_eq!(

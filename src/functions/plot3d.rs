@@ -14111,7 +14111,29 @@ fn transform_primitive3d(prim: &mut Primitive3D, xf: &Affine3) {
     _ => !xf.is_similarity(),
   };
   if needs_tessellation && let Some(tris) = tessellate_for_transform(prim) {
-    let style = primitive_style(prim).clone();
+    let mut style = primitive_style(prim).clone();
+    // A cylinder or cone keeps its end circles outlined, as the analytic
+    // primitive draws them (an elliptic `Scale`d disk is how a gauge face
+    // is drawn). Those circles are the creases between the caps and the
+    // side, so the corner normals are settled on the solid as given and
+    // carried through the map: the renderer outlines an edge exactly where
+    // the normals on its two sides disagree.
+    let round_solid = matches!(
+      prim,
+      Primitive3D::Cylinder { .. } | Primitive3D::Cone { .. }
+    );
+    if round_solid {
+      let corners: Vec<[Point3D; 3]> =
+        tris.iter().map(|&(a, b, c)| [a, b, c]).collect();
+      let normals = crate::functions::smooth_shading::vertex_normals(&corners);
+      style.vertex_normals = Some(std::sync::Arc::new(
+        normals
+          .iter()
+          .flatten()
+          .map(|&n| v_normalize(xf.apply_normal(n)))
+          .collect(),
+      ));
+    }
     *prim = Primitive3D::Surface3D {
       tris: tris
         .into_iter()
@@ -14121,7 +14143,7 @@ fn transform_primitive3d(prim: &mut Primitive3D, xf: &Affine3) {
       // A tilted box keeps its flat faces and their outline, unlike the
       // curved solids, whose facet cuts must stay invisible.
       smooth: !matches!(prim, Primitive3D::Cuboid { .. }),
-      outlined: matches!(prim, Primitive3D::Surface3D { outlined: true, .. }),
+      outlined: round_solid,
       group: None,
     };
     return;
@@ -18044,29 +18066,71 @@ fn box_edge_flags(tri: &(Point3D, Point3D, Point3D)) -> [bool; 3] {
   ]
 }
 
-/// The rim of an open surface: each triangle edge no other triangle
-/// shares (corners matched to 1e-8, so a closed seam stays shut).
-fn open_rim_flags(tris: &[(Point3D, Point3D, Point3D)]) -> Vec<[bool; 3]> {
+/// The outline of an outlined smooth surface: its open rim (each triangle
+/// edge no other triangle shares, corners matched to 1e-8, so a closed seam
+/// stays shut) and, when the surface carries per-corner `normals` (three
+/// per triangle), every crease — an edge where a neighboring triangle's
+/// normals at both shared corners differ from this one's, as at the end
+/// circles of a tessellated cylinder. A disagreement at one corner only is
+/// no crease: the triangles fanning out from a cone's apex each average
+/// their own neighbors there, yet meet smoothly along their shared side.
+fn outline_flags(
+  tris: &[(Point3D, Point3D, Point3D)],
+  normals: Option<&Vec<[f64; 3]>>,
+) -> Vec<[bool; 3]> {
   use std::collections::HashMap;
+  let normals = normals.filter(|n| n.len() == 3 * tris.len());
   let key = |p: Point3D| {
     let q = |v: f64| (v * 1e8).round() as i64;
     (q(p.x), q(p.y), q(p.z))
   };
-  let edge_key = |a: Point3D, b: Point3D| {
-    let (ka, kb) = (key(a), key(b));
-    if ka <= kb { (ka, kb) } else { (kb, ka) }
+  // Each edge, keyed by its corners in order, lists the triangles using it
+  // with their normals at those two corners.
+  let mut uses: HashMap<_, Vec<(usize, [f64; 3], [f64; 3])>> = HashMap::new();
+  let corner_normal =
+    |i: usize, k: usize| normals.map_or([0.0; 3], |n| n[3 * i + k]);
+  let edges = |t: &(Point3D, Point3D, Point3D)| {
+    [(t.0, t.1, 0, 1), (t.1, t.2, 1, 2), (t.2, t.0, 2, 0)]
   };
-  let mut uses: HashMap<_, usize> = HashMap::new();
-  for t in tris {
-    for (a, b) in [(t.0, t.1), (t.1, t.2), (t.2, t.0)] {
-      *uses.entry(edge_key(a, b)).or_default() += 1;
+  for (i, t) in tris.iter().enumerate() {
+    for (a, b, ka, kb) in edges(t) {
+      let (na, nb) = (corner_normal(i, ka), corner_normal(i, kb));
+      let entry = if key(a) <= key(b) {
+        ((key(a), key(b)), na, nb)
+      } else {
+        ((key(b), key(a)), nb, na)
+      };
+      uses.entry(entry.0).or_default().push((i, entry.1, entry.2));
     }
   }
+  let same = |m: [f64; 3], n: [f64; 3]| {
+    m[0] * n[0] + m[1] * n[1] + m[2] * n[2] > 1.0 - 1e-6
+  };
   tris
     .iter()
-    .map(|t| {
-      let rim = |a: Point3D, b: Point3D| uses[&edge_key(a, b)] == 1;
-      [rim(t.0, t.1), rim(t.1, t.2), rim(t.2, t.0)]
+    .enumerate()
+    .map(|(i, t)| {
+      edges(t).map(|(a, b, _, _)| {
+        let k = if key(a) <= key(b) {
+          (key(a), key(b))
+        } else {
+          (key(b), key(a))
+        };
+        let list = &uses[&k];
+        if list.len() == 1 {
+          return true;
+        }
+        normals.is_some() && {
+          let (_, na, nb) = list
+            .iter()
+            .find(|(j, _, _)| *j == i)
+            .copied()
+            .unwrap_or_default();
+          list
+            .iter()
+            .any(|&(j, ma, mb)| j != i && !same(na, ma) && !same(nb, mb))
+        }
+      })
     })
     .collect()
 }
@@ -21472,7 +21536,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if !*smooth {
             holed_boundaries = coplanar_cut_flags(tris);
           } else if *outlined && style.edges {
-            holed_boundaries = open_rim_flags(tris);
+            holed_boundaries =
+              outline_flags(tris, style.vertex_normals.as_deref());
           }
           (tris.clone(), style)
         }
