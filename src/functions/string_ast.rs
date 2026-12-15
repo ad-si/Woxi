@@ -834,9 +834,27 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => out.push(expr.clone()),
     }
   }
-  let mut leaves = Vec::new();
+  let mut flat = Vec::new();
   for arg in args {
-    flatten_leaves(arg, &mut leaves);
+    flatten_leaves(arg, &mut flat);
+  }
+  // Adjacent strings are joined and empty strings dropped before the
+  // leaves are validated: StringJoin["a", "b", x] is StringJoin["ab", x].
+  let mut leaves: Vec<Expr> = Vec::with_capacity(flat.len());
+  for leaf in flat {
+    if let Expr::String(s) = &leaf {
+      if s.is_empty() {
+        continue;
+      }
+      if let Some(Expr::String(prev)) = leaves.last_mut() {
+        prev.push_str(s);
+        continue;
+      }
+    }
+    leaves.push(leaf);
+  }
+  if leaves.is_empty() {
+    return Ok(Expr::String(String::new()));
   }
 
   // Validate: every leaf must be a string. wolframscript emits one

@@ -90,6 +90,35 @@ mod string_join_arg_errors {
   }
 
   #[test]
+  fn adjacent_strings_are_joined_and_empty_strings_dropped() {
+    // Regression for #3991: wolframscript joins neighboring strings and
+    // drops "" before returning the call unevaluated.
+    assert_eq!(
+      interpret(r#"ToString[StringJoin["a", "b", x], InputForm]"#).unwrap(),
+      r#"StringJoin["ab", x]"#
+    );
+    assert_eq!(
+      interpret(
+        r#"ToString[StringJoin[{"a", "b"}, x, "c", "d", y, "", "e"], InputForm]"#
+      )
+      .unwrap(),
+      r#"StringJoin["ab", x, "cd", y, "e"]"#
+    );
+    assert_eq!(
+      interpret(r#"ToString[StringJoin["", x], InputForm]"#).unwrap(),
+      "StringJoin[x]"
+    );
+    let _ = interpret(r#"StringJoin["a", "b", x]"#).unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains(
+        "StringJoin::string: String expected at position 2 in ab<>x."
+      )),
+      "got {msgs:?}"
+    );
+  }
+
+  #[test]
   fn plain_string_chain_still_works() {
     assert_eq!(interpret(r#""a" <> "b" <> "c""#).unwrap(), "abc");
   }
