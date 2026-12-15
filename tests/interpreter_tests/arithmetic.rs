@@ -19316,3 +19316,58 @@ mod plus_order_scaled_sum_against_product {
     );
   }
 }
+
+mod plus_order_algebraic_terms_canonical {
+  use super::*;
+
+  // Plus is Orderless: purely algebraic terms stand in `Sort` order.
+  #[test]
+  fn as_sort_orders_them() {
+    for (code, expected) in [
+      ("Sqrt[-y] - y", "Sqrt[-y] - y"),
+      ("Sqrt[1 - y] + a y", "Sqrt[1 - y] + a*y"),
+      ("Sqrt[1 - y] + y^2", "Sqrt[1 - y] + y^2"),
+      ("(-x + b)/2 + x^2 b", "(b - x)/2 + b*x^2"),
+      ("Sqrt[3 - y] + (9 - x) x y^2", "Sqrt[3 - y] + (9 - x)*x*y^2"),
+      ("(a + b) E^z + (c + d)/E^z", "(c + d)/E^z + (a + b)*E^z"),
+      ("I^n/2 + (-I)^n/2", "(-I)^n/2 + I^n/2"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod times_coefficient_against_power_of_itself {
+  use super::*;
+
+  // A coefficient equal to a rational base is one more factor of it.
+  #[test]
+  fn rational_base() {
+    for (code, expected) in [
+      ("3/2 (3/2)^n", "(3/2)^(1 + n)"),
+      ("5/3 (5/3)^(n^2)", "(5/3)^(1 + n^2)"),
+      ("9/4 (3/2)^n", "(2/3)^(-2 - n)"),
+      ("2/3 (3/2)^n", "(2/3)^(1 - n)"),
+      ("-3/2 (3/2)^n", "-(2/3)^(-1 - n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // `I` alone folds into a power of `I`; as part of a complex coefficient
+  // it does not.
+  #[test]
+  fn imaginary_unit_base() {
+    for (code, expected) in [
+      ("I I^n", "I^(1 + n)"),
+      ("I x I^n", "I^(1 + n)*x"),
+      ("I/2 I^n", "I/2*I^n"),
+      ("-I I^n", "-I*I^n"),
+      ("2 I I^n", "(2*I)*I^n"),
+      ("-I/2 I^n", "(-1/2*I)*I^n"),
+      ("2 I^m I^n", "2*I^(m + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

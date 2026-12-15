@@ -8696,14 +8696,12 @@ mod cases {
   #[test]
   fn matrix_power_audit_3x3_block_symbolic_n() {
     // Audit case: 1×1 block at index 1 (eigenvalue 2) and a 2×2 block
-    // {{0, 1}, {-1, 0}} on indices 0, 2 (eigenvalues ±I).
-    //
-    // Woxi's terms are logically equivalent to wolframscript's
-    // (`I*I^n = I^(n+1)`, Plus-term ordering differs cosmetically) but
-    // not byte-identical, so test against Woxi's canonical form.
+    // {{0, 1}, {-1, 0}} on indices 0, 2 (eigenvalues ±I). As in
+    // wolframscript, `I/2*I^n` stays apart and the terms are in
+    // canonical order.
     assert_case(
       r#"MatrixPower[{{0, 0, 1}, {0, 2, 0}, {-1, 0, 0}}, n]"#,
-      r#"{{I^n/2 + (-I)^n/2, 0, -1/2*I^(1 + n) + I/2*(-I)^n}, {0, 2^n, 0}, {I^(1 + n)/2 - I/2*(-I)^n, 0, I^n/2 + (-I)^n/2}}"#,
+      r#"{{(-I)^n/2 + I^n/2, 0, I/2*(-I)^n - I/2*I^n}, {0, 2^n, 0}, {(-1/2*I)*(-I)^n + I/2*I^n, 0, (-I)^n/2 + I^n/2}}"#,
     );
   }
 
@@ -8713,7 +8711,7 @@ mod cases {
     // Each 2×2 has trace 0, det 1 ⇒ eigenvalues ±I, same closed form.
     assert_case(
       r#"MatrixPower[{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, -1, 0}}, n]"#,
-      r#"{{I^n/2 + (-I)^n/2, -1/2*I^(1 + n) + I/2*(-I)^n, 0, 0}, {I^(1 + n)/2 - I/2*(-I)^n, I^n/2 + (-I)^n/2, 0, 0}, {0, 0, I^n/2 + (-I)^n/2, -1/2*I^(1 + n) + I/2*(-I)^n}, {0, 0, I^(1 + n)/2 - I/2*(-I)^n, I^n/2 + (-I)^n/2}}"#,
+      r#"{{(-I)^n/2 + I^n/2, I/2*(-I)^n - I/2*I^n, 0, 0}, {(-1/2*I)*(-I)^n + I/2*I^n, (-I)^n/2 + I^n/2, 0, 0}, {0, 0, (-I)^n/2 + I^n/2, I/2*(-I)^n - I/2*I^n}, {0, 0, (-1/2*I)*(-I)^n + I/2*I^n, (-I)^n/2 + I^n/2}}"#,
     );
   }
 

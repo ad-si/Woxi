@@ -4504,6 +4504,16 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return order;
     }
   }
+  // Plus is Orderless, so its terms stand in canonical order; for terms
+  // built from numbers, symbols, sums, products and powers alone `Sort`'s
+  // order is that order: `Sqrt[-y] + y`, `Sqrt[1 - y] + a*y`,
+  // `(b - x)/2 + b*x^2`.
+  if is_purely_algebraic(a) && is_purely_algebraic(b) {
+    let ord = crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+    if ord != std::cmp::Ordering::Equal {
+      return ord;
+    }
+  }
   // A product containing a function-valued sum compares through that
   // compound factor, just as Sort does. Looking only for bare call
   // factors misses expressions such as x*(Sin[x] + Sec[x]^2).
@@ -10565,6 +10575,9 @@ thread_local! {
   /// product whose factors are being combined (1 when there is none).
   static MERGE_COEFFICIENT: std::cell::Cell<u128> =
     const { std::cell::Cell::new(1) };
+  /// Whether that coefficient is exactly 1 (it is when there is none).
+  static MERGE_COEFFICIENT_IS_ONE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(true) };
 }
 
 /// [`combine_like_bases`] for the factors of a product whose exact numeric
@@ -10577,8 +10590,11 @@ fn combine_like_bases_with_coefficient(
   let part =
     num_traits::ToPrimitive::to_u128((numer * denom).magnitude()).unwrap_or(0);
   let previous = MERGE_COEFFICIENT.with(|c| c.replace(part));
+  let is_one = *numer == *denom;
+  let previous_is_one = MERGE_COEFFICIENT_IS_ONE.with(|c| c.replace(is_one));
   let result = combine_like_bases(args);
   MERGE_COEFFICIENT.with(|c| c.set(previous));
+  MERGE_COEFFICIENT_IS_ONE.with(|c| c.set(previous_is_one));
   result
 }
 
@@ -10654,7 +10670,22 @@ fn combine_like_bases_depth(
     let (base, exp) = extract_base_exponent_ref(arg);
     matches!(base.as_ref(), Expr::Integer(-1)) && rational_exponent(&exp)
   });
+  // With another numeric coefficient `I` is part of a complex number,
+  // which a power of `I` with a symbolic exponent does not absorb:
+  // `I I^n` is `I^(1 + n)` but `I/2 I^n` and `-I I^n` stay as they are.
+  let is_unit_i =
+    |e: &Expr| matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "I");
+  let keep_i_apart = !MERGE_COEFFICIENT_IS_ONE.with(std::cell::Cell::get)
+    && args.iter().any(|arg| {
+      let (base, exp) = extract_base_exponent_ref(arg);
+      is_unit_i(base.as_ref())
+        && crate::functions::math_ast::try_eval_to_f64(&exp).is_none()
+    });
   for arg in &args {
+    if keep_i_apart && is_unit_i(arg) {
+      non_combinable.push(arg.clone());
+      continue;
+    }
     // Don't combine Plus, Times, or complex expressions - only identifiers, constants, and powers thereof
     let (base, exp) = extract_base_exponent_ref(arg);
     let (base, exp) = if merges_with_neg_one
@@ -11556,6 +11587,15 @@ fn absorb_coefficient_into_powers(
         && p > BigInt::from(1)
         && q > BigInt::from(1)
       {
+        // A coefficient equal to the base is one more factor of it:
+        // 3/2*(3/2)^x → (3/2)^(1 + x) (but 9/4*(3/2)^x → (2/3)^(-2 - x)).
+        if !negative && num == *p.magnitude() && den == *q.magnitude() {
+          rebuilt.push(power_two(&base, &plus_ast(&[Expr::Integer(1), exp])?)?);
+          num = Nat::from(1u8);
+          den = Nat::from(1u8);
+          changed = true;
+          continue;
+        }
         let pq = (&p * &q).magnitude().clone();
         if !is_one_big(&gcd_big(&pq, &num)) || !is_one_big(&gcd_big(&pq, &den))
         {
