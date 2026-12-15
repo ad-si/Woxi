@@ -2919,3 +2919,53 @@ mod double_struck_cell_width {
     }
   }
 }
+
+mod text_face_under_form_wrapper {
+  use super::*;
+
+  /// The font family of the `<text>` element that draws `content`.
+  fn text_family(svg: &str, content: &str) -> String {
+    let end = svg
+      .find(&format!(">{content}<"))
+      .unwrap_or_else(|| panic!("no text {content:?} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let from = tag.find("font-family=\"").unwrap() + "font-family=\"".len();
+    tag[from..from + tag[from..].find('"').unwrap()].to_string()
+  }
+
+  /// Regression: a `Text` layout under a form wrapper
+  /// (`TraditionalForm[Text[Column[…]]]`, or `Text[TraditionalForm[…]]`)
+  /// nested in another layout was drawn in the monospace output face
+  /// instead of the proportional text face it has on its own.
+  #[test]
+  fn text_layout_under_form_keeps_text_face() {
+    clear_state();
+    for (code, word) in [
+      (
+        "TraditionalForm[Text[Column[{\"alpha\"}, Frame -> True]]]",
+        "alpha",
+      ),
+      (
+        "Text[TraditionalForm[Column[{\"beta\", \"gamma\"}]]]",
+        "beta",
+      ),
+      ("TraditionalForm[Text[Row[{\"delta\", x}]]]", "delta"),
+      ("StandardForm[Text[Column[{Style[\"eps\", Bold]}]]]", "eps"),
+    ] {
+      for layout in [
+        format!("Column[{{{code}, 1}}]"),
+        format!("Row[{{{code}, 1}}]"),
+      ] {
+        let svg =
+          interpret(&format!("ExportString[{layout}, \"SVG\"]")).unwrap();
+        assert!(
+          text_family(&svg, word).contains("sans-serif"),
+          "{layout}: {svg}"
+        );
+        // The other item keeps the monospace output face.
+        assert!(text_family(&svg, "1").contains("monospace"), "{layout}");
+      }
+    }
+  }
+}
