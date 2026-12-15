@@ -1480,6 +1480,11 @@ enum Primitive {
     /// `size` came from `Scaled[…]`: fractions of the plot range rather
     /// than data coordinates.
     size_scaled: bool,
+    /// The picture is an image laid down as a backdrop spanning its `size`
+    /// box (`Show[image, graphics]`), which WL draws as a `Raster`: like a
+    /// raster, the whole box counts toward the plot range, not only the
+    /// anchor.
+    fills_box: bool,
     /// The plot this picture was rendered from, when it can be laid out
     /// anew: an explicit `size` then re-renders it at that width, the way
     /// WL lays an inset plot out at its final size (its labels and lines
@@ -4693,6 +4698,42 @@ fn collect_primitives(
         }
         // `RasterBox` is the box form of `Raster` — the shape a stored
         // Demonstration image arrives in.
+        // `Raster[image, {{x0, y0}, {x1, y1}}]` — the backdrop `Show[image,
+        // graphics]` lays down — draws the image stretched over that box,
+        // which (like any raster) counts toward the plot range in full.
+        "Raster"
+          if args.len() == 2
+            && matches!(peel_style_wrapper(&args[0]), Expr::Image { .. }) =>
+        {
+          if let Expr::List(corners) = &args[1]
+            && let [lo, hi] = corners.as_slice()
+            && let (Some((x0, y0)), Some((x1, y1))) =
+              (expr_to_point(lo), expr_to_point(hi))
+          {
+            let inset = vec![
+              args[0].clone(),
+              Expr::List(
+                vec![
+                  Expr::Real(f64::midpoint(x0, x1)),
+                  Expr::Real(f64::midpoint(y0, y1)),
+                ]
+                .into(),
+              ),
+              id_expr("Center"),
+              Expr::List(
+                vec![Expr::Real((x1 - x0).abs()), Expr::Real((y1 - y0).abs())]
+                  .into(),
+              ),
+            ];
+            let start = prims.len();
+            collect_primitives(&call("Inset", inset), style, prims, errors);
+            for prim in &mut prims[start..] {
+              if let Primitive::InsetGraphic { fills_box, .. } = prim {
+                *fills_box = true;
+              }
+            }
+          }
+        }
         "Raster" | "RasterBox" if !args.is_empty() => {
           parse_raster(args, style.opacity, prims);
         }
@@ -10200,6 +10241,7 @@ fn framed_plot_inset(
     shift: (0.0, 0.0),
     size: Some((width, height)),
     size_scaled: false,
+    fills_box: false,
     source: Some(Box::new(peel_style_wrapper(&args[0]).clone())),
   })
 }
@@ -11317,6 +11359,7 @@ fn inset_primitives(
       shift: (0.0, 0.0),
       size,
       size_scaled: inset_size_is_scaled(args),
+      fills_box: false,
       source,
     }]);
   }
@@ -11349,6 +11392,7 @@ fn inset_primitives(
       shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
+      fills_box: false,
       source: None,
     }]);
   }
@@ -12816,6 +12860,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
+      fills_box: false,
       source: None,
     });
     return;
@@ -12852,6 +12897,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
+        fills_box: false,
         source: None,
       });
       return;
@@ -12899,6 +12945,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
+        fills_box: false,
         source: None,
       });
       return;
@@ -12942,6 +12989,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
+        fills_box: false,
         source: None,
       });
       return;
@@ -13032,6 +13080,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
+      fills_box: false,
       source: None,
     });
     return;
@@ -13169,6 +13218,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
+      fills_box: false,
       source: None,
     });
     return;
@@ -14766,8 +14816,21 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
       bb.include_point(*x_min, *y_min);
       bb.include_point(*x_max, *y_max);
     }
-    // An inset keeps its own pixel size, so it anchors the range at its
-    // position and nothing more.
+    // An image backdrop spans its whole box, the way a `Raster` does.
+    Primitive::InsetGraphic {
+      x,
+      y,
+      scaled: false,
+      size: Some((sw, sh)),
+      size_scaled: false,
+      fills_box: true,
+      ..
+    } => {
+      bb.include_point(x - sw / 2.0, y - sh / 2.0);
+      bb.include_point(x + sw / 2.0, y + sh / 2.0);
+    }
+    // Any other inset keeps its own pixel size, so it anchors the range at
+    // its position and nothing more.
     Primitive::InsetGraphic { x, y, scaled, .. } => {
       if !*scaled {
         bb.include_point(*x, *y);
@@ -15072,6 +15135,7 @@ fn rotate_primitive(
       shift,
       size,
       size_scaled,
+      fills_box,
       source,
     } => {
       // A scaled anchor names a place in the finished frame, not a point in
@@ -15094,6 +15158,8 @@ fn rotate_primitive(
         shift: *shift,
         size,
         size_scaled: *size_scaled,
+        // A turned picture no longer lines up with its box.
+        fills_box: *fills_box && angle.rem_euclid(TAU) == 0.0,
         source,
       }
     }
@@ -15433,6 +15499,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       shift,
       size,
       size_scaled,
+      fills_box,
       source,
     } => Primitive::InsetGraphic {
       svg: svg.clone(),
@@ -15448,6 +15515,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       },
       size: *size,
       size_scaled: *size_scaled,
+      fills_box: *fills_box,
       source: source.clone(),
     },
     Primitive::PointSingle { x, y, style } => Primitive::PointSingle {
@@ -15739,6 +15807,7 @@ fn scale_primitive(
       shift,
       size,
       size_scaled,
+      fills_box,
       source,
     } => {
       let (nx, ny) = if *scaled { (*x, *y) } else { sp(*x, *y) };
@@ -15762,6 +15831,7 @@ fn scale_primitive(
         shift: *shift,
         size: nsize,
         size_scaled: *size_scaled,
+        fills_box: *fills_box,
         source: source.clone(),
       }
     }
@@ -20407,6 +20477,7 @@ fn render_primitive_smoothing_as_given(
       shift,
       size,
       size_scaled,
+      fills_box: _,
       source,
     } => {
       let (ax, ay) = resolve_anchor(*x, *y, *scaled, *shift, bb);
@@ -39371,7 +39442,8 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // An Image shown together with other graphics is a picture whose
       // coordinates are its pixel grid: it fills `{0, w} × {0, h}`, so
-      // primitives in pixel coordinates land on top of it.
+      // primitives in pixel coordinates land on top of it. Like WL's
+      // `Raster` of it, the whole image counts toward `PlotRange -> All`.
       Expr::Image {
         width,
         height,
@@ -39390,13 +39462,14 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .push(rule_expr(id_expr("ImageSize"), Expr::Integer(*dw as i128)));
         }
         layers.push(Layer::Prims(merged_primitives.len()));
+        let corner = |x: f64, y: f64| {
+          Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
+        };
         merged_primitives.push(call(
-          "Inset",
+          "Raster",
           vec![
             expr_ref.clone(),
-            Expr::List(vec![Expr::Real(w / 2.0), Expr::Real(h / 2.0)].into()),
-            id_expr("Center"),
-            Expr::List(vec![Expr::Real(w), Expr::Real(h)].into()),
+            Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
           ],
         ));
         if graphic_count == 1 {

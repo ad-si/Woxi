@@ -81583,6 +81583,41 @@ mod static_dynamic_controls {
     assert!(svg.contains("<ellipse"), "overlay is drawn: {svg}");
   }
 
+  /// Under `PlotRange -> All` the image backdrop of `Show[image, graphics]`
+  /// counts toward the range in full, like a `Raster`: the range is the
+  /// union of the whole image and the overlay, not just the overlay.
+  #[test]
+  fn show_of_image_with_plot_range_all_keeps_the_whole_image() {
+    // The x offset of the nested picture drawing the image.
+    fn image_x(svg: &str) -> f64 {
+      let tag = svg
+        .lines()
+        .find(|l| l.starts_with("<svg x="))
+        .unwrap_or_else(|| panic!("no image picture: {svg}"));
+      tag["<svg x=\"".len()..]
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+    }
+    // An overlay inside the image: the image still shows whole, inside
+    // the default padding, rather than being cropped to the overlay.
+    let inside = export_svg(
+      "Show[Image[Table[0.5, {4}, {8}]], \
+       Graphics[{Red, Line[{{2, 1}, {5, 3}}]}], PlotRange -> All]",
+    );
+    assert!(image_x(&inside) > 0.0, "image not cropped: {inside}");
+    assert!(inside.contains("height=\"188\""), "8:4 + padding: {inside}");
+    // An overlay reaching past the image widens the range beyond it.
+    let past = export_svg(
+      "Show[Image[Table[0.5, {4}, {8}]], \
+       Graphics[{Red, Line[{{2, 1}, {12, 3}}]}], PlotRange -> All]",
+    );
+    assert!(image_x(&past) > 0.0, "image not cropped: {past}");
+    assert!(past.contains("height=\"130\""), "12:4 + padding: {past}");
+  }
+
   /// A leading image's `ImageSize` sizes the combined picture, as the first
   /// graphic's options do in `Show`.
   #[test]

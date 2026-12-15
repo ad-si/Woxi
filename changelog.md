@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Show[image, Graphics[…], PlotRange -> All]` shows the whole image, as
+    Wolfram does, with the range covering both the image and the overlay.
+    The image used to be cropped to the extent of the overlaid lines and
+    points, so a route drawn over a map showed only the stretch of map
+    under it.
 - A flat pair `Frame -> {x, y}` sets the horizontal edges (bottom and top)
     from `x` and the vertical edges (left and right) from `y`, as Wolfram
     draws it. `Frame -> {True, False}` on a color-bar legend now puts the
