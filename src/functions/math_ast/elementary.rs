@@ -3992,6 +3992,49 @@ fn chop_changed(
       })
       .map(Some)
     }
+    // Equations and inequalities: `Chop[x + 1.*^-20 x^2 == 1]` is `x == 1`.
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      let mut changed = false;
+      let mut chopped: Vec<Expr> = Vec::with_capacity(operands.len());
+      for o in operands {
+        match chop_changed(o, tolerance)? {
+          Some(c) => {
+            changed = true;
+            chopped.push(c);
+          }
+          None => chopped.push(o.clone()),
+        }
+      }
+      if !changed {
+        return Ok(None);
+      }
+      crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands: chopped,
+        operators: operators.clone(),
+      })
+      .map(Some)
+    }
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      let (l, r) = (
+        chop_changed(pattern, tolerance)?,
+        chop_changed(replacement, tolerance)?,
+      );
+      if l.is_none() && r.is_none() {
+        return Ok(None);
+      }
+      Ok(Some(Expr::Rule {
+        pattern: Box::new(l.unwrap_or_else(|| pattern.as_ref().clone())),
+        replacement: Box::new(
+          r.unwrap_or_else(|| replacement.as_ref().clone()),
+        ),
+      }))
+    }
     _ => Ok(None),
   }
 }

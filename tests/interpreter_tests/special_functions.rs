@@ -5761,6 +5761,22 @@ mod poly_log_gaussian_rational_argument {
       "{1.5, 2. + 3.*I, 0, x}"
     );
   }
+
+  // Regression for #3970: Chop descends into equations, inequalities and
+  // rules.
+  #[test]
+  fn chop_descends_into_comparisons_and_rules() {
+    assert_eq!(interpret("Chop[x + 1.*^-20 x^2 == 1]").unwrap(), "x == 1");
+    assert_eq!(interpret("Chop[1.*^-12 == 0]").unwrap(), "False");
+    assert_eq!(
+      interpret("Chop[a <= 2.*^-11 x <= c]").unwrap(),
+      "a <= 0 <= c"
+    );
+    assert_eq!(
+      interpret("Chop[{x -> 1.*^-12, a < 1.*^-14 + b}]").unwrap(),
+      "{x -> 0, a < b}"
+    );
+  }
 }
 
 // Machine complex arguments: StruveH by its power series (also through
