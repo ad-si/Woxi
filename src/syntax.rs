@@ -10547,7 +10547,9 @@ fn mentions_system_context(expr: &Expr) -> bool {
 /// The delimiters a bracketing head prints between: `AngleBracket[a, b]` is
 /// `〈 a, b 〉`, `BracketingBar[x]` is `\[LeftBracketingBar] x
 /// \[RightBracketingBar]` (private-use glyphs, as in wolframscript).
-fn bracket_display_glyphs(name: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn bracket_display_glyphs(
+  name: &str,
+) -> Option<(&'static str, &'static str)> {
   match name {
     "AngleBracket" => Some(("\u{2329}", "\u{232A}")),
     "BracketingBar" => Some(("\u{F603}", "\u{F604}")),
@@ -18996,7 +18998,14 @@ pub fn collect_identifier_names<S: std::hash::BuildHasher>(
       collect_identifier_names(e, out);
       collect_identifier_names(index, out);
     }
-    _ => {}
+    // Every other node (an applied pure function `(t = #) &[x]`, `/.`,
+    // `/@`, an association, …) mentions the symbols of its children: a
+    // value whose symbol hides there must still not be captured.
+    other => {
+      for child in expr_children(other) {
+        collect_identifier_names(child, out);
+      }
+    }
   }
 }
 

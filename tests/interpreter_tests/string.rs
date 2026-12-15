@@ -5219,6 +5219,27 @@ mod string_form {
   }
 
   #[test]
+  fn to_string_traditional_form_names_fresnel_integrals() {
+    // `FresnelS[x]` is written S(x) and `FresnelC[x]` C(x) ...
+    assert_eq!(
+      interpret("ToString[ToString[FresnelS[x], TraditionalForm], InputForm]")
+        .unwrap(),
+      r#""\!\(\*FormBox[RowBox[{\"S\", \"(\", \"x\", \")\"}], TraditionalForm]\)""#
+    );
+    assert_eq!(
+      interpret("ToString[ToString[FresnelC[x], TraditionalForm], InputForm]")
+        .unwrap(),
+      r#""\!\(\*FormBox[RowBox[{\"C\", \"(\", \"x\", \")\"}], TraditionalForm]\)""#
+    );
+    // ... but the text S(x) does not read back as the Fresnel integral.
+    assert!(
+      !interpret("ToExpression[\"S(x)\", TraditionalForm]")
+        .unwrap()
+        .contains("Fresnel")
+    );
+  }
+
+  #[test]
   fn to_string_traditional_form_typesets_functions() {
     assert_eq!(
       interpret("ToString[ToString[Sin[x], TraditionalForm], InputForm]")
@@ -6645,6 +6666,22 @@ mod make_expression {
       )
       .unwrap(),
       "{1 + x, HoldForm[f[1]]}"
+    );
+  }
+
+  // Each element of a `RowBox` is a token of its own, so neighbors that
+  // would run together into one name multiply. Regression: `"#"` next to a
+  // `SuperscriptBox` read as the named slot `#Power`.
+  #[test]
+  fn row_box_neighbors_are_separate_tokens() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{RowBox[{\"#\", SuperscriptBox[\"#\", \"2\"]}], \"&\"}]][3], \
+         ToExpression[RowBox[{\"x\", \"2\"}]] /. x -> 5, \
+         ToExpression[RowBox[{\"a\", \"b\"}]]}"
+      )
+      .unwrap(),
+      "{27, 10, a*b}"
     );
   }
 
