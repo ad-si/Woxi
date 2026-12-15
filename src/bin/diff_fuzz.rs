@@ -1691,7 +1691,23 @@ enum CompareMode {
   Stdout,
 }
 
+/// Masks the number of a `Module` local symbol (`b$17270` → `b$N`): it
+/// depends on how many `Module`s the session evaluated before, so the two
+/// sides of a case print different ones for the same symbol (an
+/// unevaluated `If` keeps a local variable in its held branches).
+fn mask_module_numbers(s: &str) -> String {
+  static LOCAL: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+      regex::Regex::new(r"\b([A-Za-z][A-Za-z0-9]*)\$[0-9]+\b").unwrap()
+    });
+  LOCAL.replace_all(s, "${1}$$N").into_owned()
+}
+
 fn canonicalize(out: &RunOutput, mode: CompareMode) -> String {
+  mask_module_numbers(&canonicalize_streams(out, mode))
+}
+
+fn canonicalize_streams(out: &RunOutput, mode: CompareMode) -> String {
   match mode {
     CompareMode::Stdout => out.stdout.trim_end().to_string(),
     CompareMode::Combined => {
@@ -2259,6 +2275,14 @@ mod tests {
     let implemented: HashSet<String> =
       FN_SPECS.iter().map(|s| s.name.to_string()).collect();
     Generator::new(&implemented, 4)
+  }
+
+  #[test]
+  fn module_numbers_are_masked() {
+    assert_eq!(
+      mask_module_numbers("If[{-2, 0} == -1, b$17270, x$1 + $Line + a$b]"),
+      "If[{-2, 0} == -1, b$N, x$N + $Line + a$b]"
+    );
   }
 
   /// Every curated function must be marked implemented in functions.csv —
