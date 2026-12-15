@@ -16280,6 +16280,69 @@ mod list_deconvolve {
         .any(|w| w.contains("ListDeconvolve::nonopt"))
     );
   }
+
+  // Richardson–Lucy keeps the estimate nonnegative and, given enough
+  // iterations, recovers spikes blurred by a symmetric kernel.
+  #[test]
+  fn richardson_lucy_recovers_spikes() {
+    assert_eq!(
+      interpret(
+        "Round[ListDeconvolve[{1/4, 1/2, 1/4}, ListConvolve[{1/4, 1/2, 1/4}, \
+         {0, 0, 1, 3, 1, 0, 0, 2, 0, 0}, 2], Method -> \"RichardsonLucy\", \
+         MaxIterations -> 200], 0.1]"
+      )
+      .unwrap(),
+      "{0., 0., 1., 3., 1., 0., 0., 2., 0., 0.}"
+    );
+  }
+
+  // Every iterative method, plain and preconditioned, gets closer to the
+  // original than the blurred data (a symmetric kernel goes through the
+  // DCT, a lopsided one through the DFT).
+  #[test]
+  fn iterative_methods_reduce_the_error() {
+    for (kernel, padding) in [
+      ("{1, 2, 1}/4", "Automatic"),
+      ("{0, 3, 1}/4", "\"Periodic\""),
+    ] {
+      let code = format!(
+        "x0 = {{0, 0, 1, 3, 1, 0, 0, 2, 0, 0}}; \
+         b = ListConvolve[{kernel}, x0, 2]; \
+         Union[Flatten[Table[Norm[ListDeconvolve[{kernel}, b, \
+         Method -> {{m, \"Preconditioned\" -> p}}, MaxIterations -> 20, \
+         Padding -> {padding}] - x0] < Norm[b - x0], \
+         {{m, {{\"SteepestDescent\", \"RichardsonLucy\", \"Hybrid\"}}}}, \
+         {{p, {{False, True}}}}]]]"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{True}", "{kernel}");
+    }
+    assert_eq!(
+      interpret(
+        "x0 = {0, 0, 1, 3, 1, 0, 0, 2, 0, 0}; \
+         b = ListConvolve[{1, 2, 1}/4, x0, 2]; \
+         Norm[ListDeconvolve[{1, 2, 1}/4, b, Method -> {\"TotalVariation\", \
+         \"Regularization\" -> 0.001}, MaxIterations -> 20] - x0] < \
+         Norm[b - x0]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Without regularization the total variation iteration is a plain
+  // least-squares solve, which inverts an invertible kernel.
+  #[test]
+  fn total_variation_without_regularization_inverts() {
+    assert_eq!(
+      interpret(
+        "Round[ListDeconvolve[{1, 2, 1}/4, ListConvolve[{1, 2, 1}/4, \
+         {0, 0, 1, 3, 1, 0, 0, 2, 0, 0}, 2], Method -> {\"TotalVariation\", \
+         \"Regularization\" -> 0}, MaxIterations -> 1], 10.^-6]"
+      )
+      .unwrap(),
+      "{0., 0., 1., 3., 1., 0., 0., 2., 0., 0.}"
+    );
+  }
 }
 
 mod list_convolve {
