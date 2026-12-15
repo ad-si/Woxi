@@ -19441,9 +19441,11 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
           |f| matches!(f, Expr::FunctionCall { name, .. } if name == "Plus"),
         ) =>
       {
+        // Each term over its multiplied-out denominator, whose factors
+        // the term limits can then cancel.
         crate::evaluator::evaluate_expr_to_expr(&call(
-          "Expand",
-          vec![args[0].clone()],
+          "ExpandDenominator",
+          vec![call("Expand", vec![args[0].clone()])],
         ))
         .ok()
         .filter(

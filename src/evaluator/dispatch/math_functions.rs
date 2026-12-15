@@ -8255,295 +8255,6 @@ fn extract_imaginary_part(z: &Expr) -> Option<Expr> {
   }
 }
 
-/// TrigToExp[expr] — replace trig/hyperbolic functions with exponentials.
-// Products of transformed functions and powered trigonometric quotients
-// retain their exponential factors instead of expanding their numerators.
-// Low-degree products of one harmonic family expand when their angles
-// differ only by exact rational scales. Unrelated angles retain grouping.
-fn trig_to_exp_shared_angle_product(expr: &Expr) -> bool {
-  use crate::functions::polynomial_ast::together::flatten_times_args;
-  let factors = flatten_times_args(std::slice::from_ref(expr));
-  let mut common = None;
-  let mut count = 0;
-  let mut degree = 0;
-  for factor in &factors {
-    let (base, power) = match factor {
-      Expr::FunctionCall { name, args }
-        if name == "Power" && args.len() == 2 =>
-      {
-        let Expr::Integer(n) = args[1] else {
-          return false;
-        };
-        (&args[0], n)
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } => {
-        let Expr::Integer(n) = right.as_ref() else {
-          return false;
-        };
-        (left.as_ref(), *n)
-      }
-      _ => (factor, 1),
-    };
-    let Expr::FunctionCall { name, args } = base else {
-      continue;
-    };
-    if args.len() != 1
-      || !matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh")
-    {
-      if trig_to_exp_grouping(factor).0 > 0 {
-        return false;
-      }
-      continue;
-    }
-    if !(1..=2).contains(&power) {
-      return false;
-    }
-    degree += power;
-    if degree > 3 {
-      return false;
-    }
-    let mut angle = flatten_times_args(std::slice::from_ref(&args[0]));
-    angle.retain(|part| !matches!(part, Expr::Integer(_))
-      && !matches!(part, Expr::FunctionCall { name, .. } if name == "Rational"));
-    if angle.is_empty()
-      || angle.iter().any(|part| {
-        crate::functions::polynomial_ast::collect_additive_terms(part).len() > 1
-      })
-    {
-      return false;
-    }
-    let angle = if angle.len() == 1 {
-      angle.remove(0)
-    } else {
-      call("Times", angle)
-    };
-    let hyperbolic = matches!(name.as_str(), "Sinh" | "Cosh");
-    if let Some((previous_family, previous_angle)) = &common {
-      if *previous_family != hyperbolic
-        || !crate::evaluator::pattern_matching::expr_equal(
-          previous_angle,
-          &angle,
-        )
-      {
-        return false;
-      }
-    } else {
-      common = Some((hyperbolic, angle));
-    }
-    count += 1;
-  }
-  count > 1
-}
-
-fn trig_to_exp_grouping(expr: &Expr) -> (usize, bool) {
-  match expr {
-    Expr::FunctionCall { name, args }
-      if args.len() == 1
-        && matches!(
-          name.as_str(),
-          "Sin"
-            | "Cos"
-            | "Sinh"
-            | "Cosh"
-            | "Tan"
-            | "Cot"
-            | "Sec"
-            | "Csc"
-            | "Tanh"
-            | "Coth"
-            | "Sech"
-            | "Csch"
-        ) =>
-    {
-      (1, false)
-    }
-    Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "Plus" | "Times" | "Power") =>
-    {
-      let parts: Vec<_> = args.iter().map(trig_to_exp_grouping).collect();
-      let count = parts.iter().map(|part| part.0).sum();
-      let powered_quotient = name == "Power"
-        && args.len() == 2
-        && matches!(args[1], Expr::Integer(n) if n > 1)
-        && matches!(&args[0], Expr::FunctionCall { name, .. } if matches!(name.as_str(), "Tan" | "Cot" | "Sec" | "Csc" | "Tanh" | "Coth" | "Sech" | "Csch"));
-      (
-        count,
-        parts.iter().any(|part| part.1)
-          || powered_quotient
-          || (name == "Power"
-            && args.len() == 2
-            && matches!(args[1], Expr::Integer(n) if n > 2)
-            && matches!(&args[0], Expr::FunctionCall { name, .. } if matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh")))
-          || (name == "Times"
-            && count > 1
-            && !trig_to_exp_shared_angle_product(expr)),
-      )
-    }
-    Expr::BinaryOp { op, left, right } => {
-      let name = match op {
-        BinaryOperator::Times => "Times",
-        BinaryOperator::Power => "Power",
-        BinaryOperator::Plus | BinaryOperator::Minus => "Plus",
-        _ => return (0, false),
-      };
-      trig_to_exp_grouping(&call(
-        name,
-        vec![(**left).clone(), (**right).clone()],
-      ))
-    }
-    Expr::UnaryOp { operand, .. } => trig_to_exp_grouping(operand),
-    _ => (0, false),
-  }
-}
-
-// Small powers expand in sums when their harmonics combine with another
-// summand. Otherwise retain the shorter exponential powers. Limit this
-// combination pass to total trigonometric degree four per term.
-fn trig_to_exp_has_combining_harmonics(expr: &Expr) -> bool {
-  let mut terms =
-    crate::functions::polynomial_ast::collect_additive_terms(expr);
-  let product_input = terms.len() == 1;
-  if product_input {
-    let factors =
-      crate::functions::polynomial_ast::together::flatten_times_args(
-        std::slice::from_ref(expr),
-      );
-    if !factors.iter().any(|factor| {
-      crate::functions::polynomial_ast::collect_additive_terms(factor).len() > 1
-        && trig_to_exp_grouping(factor).0 > 0
-    }) {
-      return false;
-    }
-    let Ok(expanded) = crate::evaluator::evaluate_function_call_ast(
-      "Expand",
-      std::slice::from_ref(expr),
-    ) else {
-      return false;
-    };
-    terms = crate::functions::polynomial_ast::collect_additive_terms(&expanded);
-  }
-  if terms.len() < 2 {
-    return false;
-  }
-  let mut spectra = Vec::new();
-  let mut single_power = false;
-  'terms: for term in terms {
-    let factors =
-      crate::functions::polynomial_ast::together::flatten_times_args(
-        std::slice::from_ref(&term),
-      );
-    let trig_count = factors
-      .iter()
-      .filter(|factor| trig_to_exp_grouping(factor).0 != 0)
-      .count();
-    if !product_input && trig_count > 1 {
-      return false;
-    }
-    let mut degree = 0;
-    let mut family = None;
-    let mut harmonics = vec![Expr::Integer(0)];
-    for factor in factors {
-      if trig_to_exp_grouping(&factor).0 == 0 {
-        continue;
-      }
-      let (base, power) = match &factor {
-        Expr::FunctionCall { name, args }
-          if name == "Power" && args.len() == 2 =>
-        {
-          let Expr::Integer(n) = args[1] else {
-            return false;
-          };
-          (&args[0], n)
-        }
-        Expr::BinaryOp {
-          op: BinaryOperator::Power,
-          left,
-          right,
-        } => {
-          let Expr::Integer(n) = right.as_ref() else {
-            return false;
-          };
-          (left.as_ref(), *n)
-        }
-        _ => (&factor, 1),
-      };
-      let Expr::FunctionCall { name, args } = base else {
-        return false;
-      };
-      if args.len() == 1
-        && matches!(name.as_str(), "Tan" | "Cot" | "Tanh" | "Coth")
-        && power == 1
-        && trig_count == 1
-      {
-        continue 'terms;
-      }
-      if args.len() != 1
-        || !(1..=4).contains(&power)
-        || !matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh")
-      {
-        return false;
-      }
-      degree += power;
-      if degree > 4 {
-        return false;
-      }
-      let hyperbolic = matches!(name.as_str(), "Sinh" | "Cosh");
-      if family.is_some_and(|previous| previous != hyperbolic) {
-        return false;
-      }
-      family = Some(hyperbolic);
-      let mut next = Vec::new();
-      for previous in &harmonics {
-        for k in (-power..=power).step_by(2) {
-          let angle = call(
-            "Plus",
-            vec![
-              previous.clone(),
-              call("Times", vec![Expr::Integer(k), args[0].clone()]),
-            ],
-          );
-          let Ok(angle) = crate::evaluator::evaluate_expr_to_expr(&angle)
-          else {
-            return false;
-          };
-          next.push(angle);
-        }
-      }
-      harmonics = next;
-    }
-    if let Some(family) = family {
-      single_power |= trig_count == 1 && degree >= 2;
-      let harmonics: Vec<_> = harmonics
-        .into_iter()
-        .filter(|angle| !matches!(angle, Expr::Integer(0)))
-        .map(|angle| (family, expr_to_string(&angle)))
-        .collect();
-      spectra.push((degree, harmonics));
-    }
-  }
-  if product_input && !single_power {
-    return false;
-  }
-  let threshold = if product_input { 2 } else { 3 };
-  let mut has_power = false;
-  for (i, (power, harmonics)) in spectra.iter().enumerate() {
-    if *power < threshold {
-      continue;
-    }
-    has_power = true;
-    if !spectra.iter().enumerate().any(|(j, (_, other))| {
-      i != j && harmonics.iter().any(|harmonic| other.contains(harmonic))
-    }) {
-      return false;
-    }
-  }
-  has_power
-}
-
 fn trig_to_exp_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = expr {
     return Ok(Expr::List(
@@ -8554,79 +8265,82 @@ fn trig_to_exp_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
         .into(),
     ));
   }
-  // Wolfram expands a single sine/cosine function or square (possibly scaled), but
-  // retains grouped powers in products of trigonometric factors.
-  let factors = crate::functions::polynomial_ast::together::flatten_times_args(
-    std::slice::from_ref(expr),
-  );
-  let mut expandable_count = 0;
-  let mut other_transformed_factor = false;
-  for factor in &factors {
-    let base = match factor {
-      Expr::FunctionCall { name, args }
-        if name == "Power"
-          && args.len() == 2
-          && matches!(args[1], Expr::Integer(2)) =>
-      {
-        Some(&args[0])
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } if matches!(right.as_ref(), Expr::Integer(2)) => Some(left.as_ref()),
-      Expr::FunctionCall { name, args }
-        if args.len() == 1
-          && matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh") =>
-      {
-        Some(factor)
-      }
-      _ => None,
-    };
-    if base.is_some_and(|base| matches!(base, Expr::FunctionCall { name, args }
-      if args.len() == 1 && matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh"))) {
-      expandable_count += 1;
-    } else if expr_to_string(factor) != expr_to_string(&trig_to_exp_recursive(factor)) {
-      other_transformed_factor = true;
+  // Equations, inequalities, rules and logical combinations are
+  // transformed side by side: `TrigToExp[Cos[x] == Sin[x]^2]`.
+  match expr {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      let operands = operands
+        .iter()
+        .map(trig_to_exp_ast)
+        .collect::<Result<Vec<_>, _>>()?;
+      return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands,
+        operators: operators.clone(),
+      });
     }
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      return Ok(Expr::Rule {
+        pattern: Box::new(trig_to_exp_ast(pattern)?),
+        replacement: Box::new(trig_to_exp_ast(replacement)?),
+      });
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Equal"
+          | "Unequal"
+          | "Less"
+          | "LessEqual"
+          | "Greater"
+          | "GreaterEqual"
+          | "Rule"
+          | "And"
+          | "Or"
+          | "Not"
+          | "Xor"
+          | "Nand"
+          | "Nor"
+          | "Implies"
+          | "Equivalent"
+      ) =>
+    {
+      let args = args
+        .iter()
+        .map(trig_to_exp_ast)
+        .collect::<Result<Vec<_>, _>>()?;
+      return crate::evaluator::evaluate_function_call_ast(name, &args);
+    }
+    _ => {}
   }
-  let grouping = trig_to_exp_grouping(expr);
-  let monomial_times_transformed_sum = grouping.0 == 1
-    && factors.len() > 1
-    && factors
-      .iter()
-      .filter(|factor| {
-        crate::functions::polynomial_ast::collect_additive_terms(factor).len()
-          > 1
-          && trig_to_exp_grouping(factor).0 > 0
-      })
-      .count()
-      == 1;
-  let algebraic_sum_factor = factors.iter().any(|factor| {
-    crate::functions::polynomial_ast::collect_additive_terms(factor).len() > 1
-      && trig_to_exp_grouping(factor).0 == 0
-  });
-  let combining_harmonics = trig_to_exp_has_combining_harmonics(expr);
-  let grouped = (grouping.1 || algebraic_sum_factor) && !combining_harmonics;
-  let transformed = trig_to_exp_recursive_impl(expr, grouped);
-  let evaluated = crate::evaluator::evaluate_expr_to_expr(&transformed)?;
-  if !grouped
-    && (combining_harmonics
-      || trig_to_exp_shared_angle_product(expr)
-      || (expandable_count == 1 && !other_transformed_factor)
-      || monomial_times_transformed_sum
-      || matches!(expr, Expr::FunctionCall { name, .. } if name == "Plus")
-      || matches!(
-        expr,
-        Expr::BinaryOp {
-          op: BinaryOperator::Plus | BinaryOperator::Minus,
-          ..
-        }
-      ))
-  {
-    crate::evaluator::evaluate_function_call_ast("Expand", &[evaluated])
+  // Wolfram substitutes each function by its exponential form, a scaled
+  // sum (`Cos[x]` is `(E^(-I*x) + E^(I*x))/2`), and expands the result
+  // when that leaves it less than half again as large by LeafCount:
+  // `Cos[x]^2` is `1/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4`, while
+  // `(1 + Cos[x])^2` stays `(1 + (E^(-I*x) + E^(I*x))/2)^2`.
+  let raw = crate::evaluator::evaluate_expr_to_expr(
+    &trig_to_exp_recursive_impl(expr, true),
+  )?;
+  let expanded = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(&raw),
+  )?;
+  let leaf_count =
+    |e: &Expr| match crate::functions::predicate_ast::leaf_count_ast(
+      std::slice::from_ref(e),
+    ) {
+      Ok(Expr::Integer(n)) => n,
+      _ => i128::MAX / 4,
+    };
+  if 2 * leaf_count(&expanded) < 3 * leaf_count(&raw) {
+    Ok(expanded)
   } else {
-    Ok(evaluated)
+    Ok(raw)
   }
 }
 
@@ -8634,6 +8348,29 @@ fn trig_to_exp_recursive(expr: &Expr) -> Expr {
   trig_to_exp_recursive_impl(expr, false)
 }
 
+/// The phase `I` times `arg` of a circular function's exponentials, taken
+/// term by term over a sum (`Cos[x + y]` has `E^(I*x + I*y)`, `Cos[2 (x +
+/// y)]` has `E^((2*I)*(x + y))`), with its negation.
+fn trig_to_exp_phase(arg: &Expr) -> (Expr, Expr) {
+  let i = id_expr("I");
+  let phase = match arg {
+    Expr::FunctionCall { name, args } if name == "Plus" => plus(
+      args
+        .iter()
+        .map(|t| times(vec![i.clone(), t.clone()]))
+        .collect(),
+    ),
+    _ => times(vec![i, arg.clone()]),
+  };
+  let phase = crate::evaluator::evaluate_expr_to_expr(&phase).unwrap_or(phase);
+  let negated = crate::evaluator::evaluate_expr_to_expr(&neg(phase.clone()))
+    .unwrap_or_else(|_| neg(phase.clone()));
+  (phase, negated)
+}
+
+/// `Sin`, `Cos`, `Sinh` or `Cosh` as Wolfram writes its exponential form,
+/// a coefficient times a sum: `Cos[x]` is `(E^(-I*x) + E^(I*x))/2`,
+/// `Sin[x]` is `I/2*(E^(-I*x) - E^(I*x))`.
 fn trig_to_exp_scalar_and_sum(expr: &Expr) -> Option<(Expr, Expr)> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;
@@ -8644,18 +8381,24 @@ fn trig_to_exp_scalar_and_sum(expr: &Expr) -> Option<(Expr, Expr)> {
     return None;
   }
   let half = call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]);
-  let coefficient = if name == "Sin" {
-    times(vec![id_expr("I"), half])
+  let e = const_expr("E");
+  let arg = trig_to_exp_recursive_impl(&args[0], true);
+  let (forward, backward) = if matches!(name.as_str(), "Sin" | "Cos") {
+    let (phase, negated) = trig_to_exp_phase(&arg);
+    (power(e.clone(), phase), power(e, negated))
   } else {
-    half
+    let negated = crate::evaluator::evaluate_expr_to_expr(&neg(arg.clone()))
+      .unwrap_or_else(|_| neg(arg.clone()));
+    (power(e.clone(), arg), power(e, negated))
   };
-  let transformed = trig_to_exp_recursive(expr);
-  let unscaled = crate::evaluator::evaluate_expr_to_expr(&call1(
-    "Expand",
-    div2(transformed, coefficient.clone()),
-  ))
-  .ok()?;
-  Some((coefficient, unscaled))
+  Some(match name.as_str() {
+    "Cos" | "Cosh" => (half, plus(vec![backward, forward])),
+    "Sin" => (
+      times(vec![id_expr("I"), half]),
+      plus(vec![backward, neg(forward)]),
+    ),
+    _ => (half, plus(vec![neg(backward), forward])),
+  })
 }
 
 fn trig_to_exp_recursive_impl(expr: &Expr, grouped: bool) -> Expr {
@@ -8691,18 +8434,8 @@ fn trig_to_exp_recursive_impl(expr: &Expr, grouped: bool) -> Expr {
       let e = const_expr("E");
       let half = call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]);
       let circular_pair = || {
-        let phase =
-          crate::functions::polynomial_ast::expand_and_combine(&times(vec![
-            i.clone(),
-            arg.clone(),
-          ]));
-        (
-          power(e.clone(), phase.clone()),
-          power(
-            e.clone(),
-            crate::functions::polynomial_ast::expand_and_combine(&neg(phase)),
-          ),
-        )
+        let (phase, negated) = trig_to_exp_phase(&arg);
+        (power(e.clone(), phase), power(e.clone(), negated))
       };
       match name.as_str() {
         // Cos[x] = E^(I*x)/2 + E^(-I*x)/2
@@ -8896,16 +8629,6 @@ fn trig_to_exp_recursive_impl(expr: &Expr, grouped: bool) -> Expr {
             ]),
           ])
         }
-        // NOTE: Coth and Csch are intentionally left to the default recursive
-        // branch. Their exponential forms are value-correct but the denominator
-        // contains a negative *real* E-power (`-E^(-x)`), which Woxi's core
-        // renderer canonicalizes as `-(1/E^x)` rather than wolframscript's
-        // `-E^(-x)`. See the documented negative-E-exponent display divergence.
-        // (Csc is handled above: its denominator uses imaginary exponents
-        // `E^(-I*x) - E^(I*x)`, which render identically to wolframscript.)
-        // ArcSin, ArcCos, ArcCsch and ArcSech are likewise omitted: their Log
-        // arguments are a Plus whose term order Woxi canonicalizes differently
-        // (e.g. `Sqrt[1-x^2] + I x` vs wolframscript's `I x + Sqrt[1-x^2]`).
         // Tanh[x] = E^x/(E^(-x) + E^x) - E^(-x)/(E^(-x) + E^x)
         "Tanh" => {
           let e_x = power(e.clone(), arg.clone());
@@ -8939,6 +8662,37 @@ fn trig_to_exp_recursive_impl(expr: &Expr, grouped: bool) -> Expr {
             ])
           }
         }
+        // ArcCsch[x] = Log[Sqrt[1 + x^-2] + 1/x]
+        "ArcCsch" => {
+          let x_inv = power(arg.clone(), Expr::Integer(-1));
+          log_of(plus(vec![
+            sqrt_of(plus(vec![
+              Expr::Integer(1),
+              power(arg.clone(), Expr::Integer(-2)),
+            ])),
+            x_inv,
+          ]))
+        }
+        // ArcSech[x] = Log[Sqrt[-1 + 1/x] Sqrt[1 + 1/x] + 1/x]
+        "ArcSech" => {
+          let x_inv = power(arg.clone(), Expr::Integer(-1));
+          log_of(plus(vec![
+            times(vec![
+              sqrt_of(plus(vec![Expr::Integer(-1), x_inv.clone()])),
+              sqrt_of(plus(vec![Expr::Integer(1), x_inv.clone()])),
+            ]),
+            x_inv,
+          ]))
+        }
+        // Coth[x] = (E^(-x) + E^x)/(-E^(-x) + E^x)
+        "Coth" => {
+          let e_x = power(e.clone(), arg.clone());
+          let e_nx = power(e.clone(), neg(arg));
+          times(vec![
+            plus(vec![e_nx.clone(), e_x.clone()]),
+            power(plus(vec![neg(e_nx), e_x]), Expr::Integer(-1)),
+          ])
+        }
         // Csch[x] = 2/(E^x - E^(-x))
         "Csch" => {
           let e_x = power(e.clone(), arg.clone());
@@ -8969,11 +8723,28 @@ fn trig_to_exp_recursive_impl(expr: &Expr, grouped: bool) -> Expr {
             )
           }
         }
-        // Unknown function heads are opaque to TrigToExp.
+        // A numeric function exposes its argument (`Log[Cos[x]]` is
+        // `Log[(E^(-I*x) + E^(I*x))/2]`); other heads remain opaque.
+        _ if crate::functions::predicate_ast::is_numeric_function(name) => {
+          call1(name, trig_to_exp_recursive_impl(&args[0], true))
+        }
         _ => expr.clone(),
       }
     }
-    // Arithmetic heads expose their operands; other heads remain opaque.
+    // Arithmetic and numeric-function heads expose their operands; other
+    // heads remain opaque.
+    Expr::FunctionCall { name, args }
+      if !matches!(name.as_str(), "Plus" | "Times" | "Power")
+        && crate::functions::predicate_ast::is_numeric_function(name) =>
+    {
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: args
+          .iter()
+          .map(|arg| trig_to_exp_recursive_impl(arg, true))
+          .collect(),
+      }
+    }
     Expr::FunctionCall { name, args }
       if matches!(name.as_str(), "Plus" | "Times" | "Power") =>
     {

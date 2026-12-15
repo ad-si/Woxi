@@ -1064,20 +1064,6 @@ primes and recombines, choosing between a base and its reciprocal in a way
 not yet pinned down (`4/9 (2/3)^x` → `(3/2)^(-2 - x)`, `2/3 (2/3)^x` →
 `(2/3)^(1 + x)`, `3 (2/3)^x` → `2^x*3^(1 - x)`).
 
-### A complex coefficient blocks the negative-exponent fold
-
-```sh
-wolframscript -code 'ToString[TrigToExp[Sin[x]], InputForm]'   # …I/2/E^(I*x)…
-woxi eval 'ToString[TrigToExp[Sin[x]], InputForm]'             # …I/2*E^(-I*x)…
-```
-
-Real, integer and symbolic coefficients all fold correctly
-(`1/2 E^(-I x)` → `1/(2*E^(I*x))`); only a complex or imaginary coefficient
-fails. `Coth` and `Csch` are left unevaluated by `TrigToExp` for the related
-reason that their denominators carry a negative *real* E-power, which Woxi
-prints as `-(1/E^x)`. `ArcSin`/`ArcCos`/`ArcCsch`/`ArcSech` are omitted because
-the `Log`-argument `Plus` order diverges.
-
 ### `Expand` leaves rational coefficients unfolded
 
 ```sh
@@ -12871,49 +12857,18 @@ A lone square keeps the common denominator in both systems
 (`TrigReduce[Tan[x]^2]` is `(1 - Cos[2*x])/(1 + Cos[2*x])`). The two
 results are equal.
 
-### TrigToExp retains ordering differences
+### `TrigToExp`: when to expand (RESOLVED 2026-12-15)
 
-Isolated circular/hyperbolic sine and cosine squares, scalar multiples,
-and higher integer powers now match the tested Wolfram coefficient forms.
-Products and powered trigonometric quotients now preserve exponential
-factor grouping (seed 1794032979590698000, 2026-11-07), resolving the
-expanded-numerator differences in earlier mixed-product examples.
-
-Low-degree products with rationally scaled shared angles now expand,
-including `Cos[x]*Cos[2*x]`, `Cos[x/2]*Cos[3*x/2]`, and their hyperbolic
-counterparts. This resolves the mixed sine/tangent/cosine-product case
-from seed 1794079366620147000 (2026-11-07). Higher-degree products and
-products of unrelated angles retain their exponential grouping.
-
-The ordering differences of `TrigToExp[Tan[x*y]*Cos[x]-Cos[3*x]+Cos[x+y]]`,
-`TrigToExp[(Sin[x]^3-Tan[x+y]^2)*Sin[2*x]^2*Tan[x*y]]` and
-`TrigToExp[x-Tan[x]]` are resolved (2026-12-09): a sum, or a power or
-product ending in one, now meets a symbol through the sum's greatest term
-(`E^(I x)` before `x`).
-
-When to expand remains undecoded. `TrigToExp[Tan[x]^2 - Sin[3x]]` and
-`TrigToExp[Tan[x]^2 + Sin[x]]` keep the grouped
-`-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2)`, and Woxi matches.
-`TrigToExp[Tan[x]^2 - Sin[3x] + Sin[x]]` expands every term in Wolfram,
-including the tangent square:
-`I/2/E^(I*x) - I/2*E^(I*x) - I/2/E^((3*I)*x) + I/2*E^((3*I)*x) +
-2/(E^(-I*x) + E^(I*x))^2 - 1/(E^((2*I)*x)*(E^(-I*x) + E^(I*x))^2) -
-E^((2*I)*x)/(E^(-I*x) + E^(I*x))^2`. Woxi keeps the grouped form. The
-expanded form is not the smaller one (LeafCount 124 against 85), so a
-leaf-count rule does not explain it.
-
-The same seed (2026-12-15) found a product with a difference of cosines:
-`TrigToExp[x (Cos[y] - Cos[x])]` and `TrigToExp[Cos[x] (Cos[x] + 1)]`
-are fully expanded in WL, while `TrigToExp[Cos[x] Sin[y]]` keeps its
-factors. `TrigToExp[(Cos[x] + 1)^2]` keeps the inner sum unexpanded,
-`(1 + (E^(-I*x) + E^(I*x))/2)^2`. Woxi distributes the `1/2` there and
-keeps both products factored.
-
-Higher circular/hyperbolic powers now preserve grouping inside sums
-(seed 1794036713376450000, 2026-11-07). This resolves
-`TrigToExp[Sin[x]^2+Cos[y]^3]`, `TrigToExp[1-Sin[x]^3]`, and the
-mixed tangent/cubic-sine case while retaining the expansion of sums
-containing only isolated squares.
+Decoded on a random battery of about 360 expressions. WL substitutes each
+function by its exponential form, a coefficient times a sum. `Cos[x]` becomes
+`(E^(-I*x) + E^(I*x))/2` and `Sin[x]` becomes `I/2*(E^(-I*x) - E^(I*x))`.
+The phase is `I` times the argument, threaded over a sum. WL returns
+`Expand` of that when its `LeafCount` is less than 1.5 times the raw form's
+(1.4848 expands, exactly 1.5 does not). It transforms inside
+`NumericFunction` heads and threads over relations, rules and logic, but
+leaves other heads (`g[Cos[x]]`, `Hold`, `:>`) alone. Woxi follows the same
+rule, which also resolves the grouping cases cataloged here before
+(`TrigToExp[Tan[x]^2 - Sin[3x] + Sin[x]]`, `TrigToExp[x (Cos[y] - Cos[x])]`).
 
 ### N of constants prints different guard digits
 

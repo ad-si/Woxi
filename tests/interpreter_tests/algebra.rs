@@ -30349,3 +30349,147 @@ mod solve_inexact_square_polynomial_systems {
     );
   }
 }
+
+mod trig_to_exp_expansion_rule {
+  use super::*;
+
+  // TrigToExp substitutes each function by its scaled-sum exponential form
+  // and expands the result only when that leaves it less than 1.5 times as
+  // large by LeafCount.
+  #[test]
+  fn expands_when_small() {
+    for (code, expected) in [
+      (
+        "TrigToExp[Cos[x]^2]",
+        "1/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[x (Cos[y] - Cos[x])]",
+        "-1/2*x/E^(I*x) - (E^(I*x)*x)/2 + x/(2*E^(I*y)) + (E^(I*y)*x)/2",
+      ),
+      (
+        "TrigToExp[Cos[x] (Cos[x] + 1)]",
+        "1/2 + 1/(2*E^(I*x)) + E^(I*x)/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[(Sin[x] - Cos[x])^3]",
+        "(-3/4 + (3*I)/4)/E^(I*x) - (3/4 + (3*I)/4)*E^(I*x) + (1/4 + I/4)/E^((3*I)*x) + (1/4 - I/4)*E^((3*I)*x)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn keeps_the_scaled_sums_when_large() {
+    for (code, expected) in [
+      (
+        "TrigToExp[(Cos[x] + 1)^2]",
+        "(1 + (E^(-I*x) + E^(I*x))/2)^2",
+      ),
+      ("TrigToExp[(2 Cos[x] + 1)^2]", "(1 + E^(-I*x) + E^(I*x))^2"),
+      (
+        "TrigToExp[Cos[x] Sin[y]]",
+        "I/4*(E^(-I*x) + E^(I*x))*(E^(-I*y) - E^(I*y))",
+      ),
+      (
+        "TrigToExp[(Cos[x] + y)^2 + z]",
+        "((E^(-I*x) + E^(I*x))/2 + y)^2 + z",
+      ),
+      (
+        "TrigToExp[1/(Cos[x] + 1)]",
+        "(1 + (E^(-I*x) + E^(I*x))/2)^(-1)",
+      ),
+      (
+        "TrigToExp[(1 + Cos[2 (x + y)])^2]",
+        "(1 + (E^((-2*I)*(x + y)) + E^((2*I)*(x + y)))/2)^2",
+      ),
+      (
+        "TrigToExp[Sin[x]/(Cos[x] + Sin[x])]",
+        "(I/2*(E^(-I*x) - E^(I*x)))/(I/2*(E^(-I*x) - E^(I*x)) + (E^(-I*x) + E^(I*x))/2)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn inside_numeric_functions_and_relations() {
+    for (code, expected) in [
+      ("TrigToExp[Log[Cos[x]]]", "Log[(E^(-I*x) + E^(I*x))/2]"),
+      ("TrigToExp[Abs[Cos[x]]]", "Abs[E^(-I*x) + E^(I*x)]/2"),
+      (
+        "TrigToExp[Max[Cos[x], 1]]",
+        "Max[1, (E^(-I*x) + E^(I*x))/2]",
+      ),
+      (
+        "TrigToExp[Sin[Cos[x]]]",
+        "I/2/E^(I/2*(E^(-I*x) + E^(I*x))) - I/2*E^(I/2*(E^(-I*x) + E^(I*x)))",
+      ),
+      ("TrigToExp[g[Cos[x]]]", "g[Cos[x]]"),
+      ("TrigToExp[Cos[x] :> Sin[x]]", "Cos[x] :> Sin[x]"),
+      (
+        "TrigToExp[Cos[x] == Sin[x]^2]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 == 1/2 - 1/(4*E^((2*I)*x)) - E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[Cos[x] -> Sin[x]]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 -> I/2/E^(I*x) - I/2*E^(I*x)",
+      ),
+      (
+        "TrigToExp[Cos[x] > 0 && Sin[x] < 1]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 > 0 && I/2/E^(I*x) - I/2*E^(I*x) < 1",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod expand_keeps_denominators {
+  use super::*;
+
+  // Expand multiplies out numerators only; ExpandDenominator and ExpandAll
+  // expand denominators.
+  #[test]
+  fn denominators_stay_as_written() {
+    for (code, expected) in [
+      ("Expand[x/(2 (a + b) + c)]", "x/(2*(a + b) + c)"),
+      (
+        "Expand[(x + y)/(2 (a + b) + c)]",
+        "x/(2*(a + b) + c) + y/(2*(a + b) + c)",
+      ),
+      ("Expand[1/(2 (a + b) + c)]", "(2*(a + b) + c)^(-1)"),
+      ("Expand[(2 (a + b) + c)^-2]", "(2*(a + b) + c)^(-2)"),
+      ("Expand[x/((a + b)^2 + c)]", "x/((a + b)^2 + c)"),
+      ("Expand[1/(I (a + b) + c)]", "(I*(a + b) + c)^(-1)"),
+      ("ExpandAll[x/(2 (a + b) + c)]", "x/(2*a + 2*b + c)"),
+      ("ExpandDenominator[x/(2 (a + b) + c)]", "x/(2*a + 2*b + c)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod trig_to_exp_reciprocal_hyperbolics {
+  use super::*;
+
+  #[test]
+  fn coth_arccsch_arcsech() {
+    for (code, expected) in [
+      ("TrigToExp[Coth[x]]", "(E^(-x) + E^x)/(-E^(-x) + E^x)"),
+      (
+        "TrigToExp[Coth[2 x + y]]",
+        "(E^(-2*x - y) + E^(2*x + y))/(-E^(-2*x - y) + E^(2*x + y))",
+      ),
+      ("TrigToExp[Csch[x]]", "2/(-E^(-x) + E^x)"),
+      ("TrigToExp[ArcCsch[x]]", "Log[Sqrt[1 + x^(-2)] + x^(-1)]"),
+      (
+        "TrigToExp[ArcSech[x]]",
+        "Log[Sqrt[-1 + x^(-1)]*Sqrt[1 + x^(-1)] + x^(-1)]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
