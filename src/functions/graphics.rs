@@ -11991,6 +11991,38 @@ fn shift_inset_picture(
   (padded, pw, ph)
 }
 
+/// `label` with every `SuperStar[x]` / `SuperDagger[x]` spelled as the
+/// `Superscript[x, "*"]` / `Superscript[x, "†"]` it typesets as, or `None`
+/// when it holds neither.
+fn raised_marks_as_superscripts(label: &Expr) -> Option<Expr> {
+  fn walk(e: &Expr, changed: &mut bool) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "SuperStar" | "SuperDagger")
+          && args.len() == 1 =>
+      {
+        *changed = true;
+        let mark = if name == "SuperStar" { "*" } else { "\u{2020}" };
+        call(
+          "Superscript",
+          vec![walk(&args[0], changed), Expr::String(mark.to_string())],
+        )
+      }
+      Expr::FunctionCall { name, args } => call(
+        name.as_str(),
+        args.iter().map(|a| walk(a, changed)).collect(),
+      ),
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|a| walk(a, changed)).collect())
+      }
+      other => other.clone(),
+    }
+  }
+  let mut changed = false;
+  let rewritten = walk(label, &mut changed);
+  changed.then_some(rewritten)
+}
+
 /// `expr` with every `Spacer[w]` resized to the number of blanks of a
 /// `font_size`-point label that comes closest to `w` points, since a label
 /// flattened to text spells a spacer as blanks (see `spacer_gap_text`).
@@ -12488,6 +12520,14 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // `Row` of its parts, so the matrix keeps its rows (see
   // `string_form_grids_as_rows`).
   if let Some(label) = args.first().and_then(string_form_grids_as_rows) {
+    let mut rewritten = args.to_vec();
+    rewritten[0] = label;
+    return parse_text(&rewritten, style, prims);
+  }
+  // `SuperStar[x]` / `SuperDagger[x]` typeset as `SuperscriptBox[x, "*"]`
+  // / `SuperscriptBox[x, "†"]`, so a label holding one (`SuperStar[Style[
+  // "Q", Italic]]`) is set exactly as the equivalent `Superscript`.
+  if let Some(label) = args.first().and_then(raised_marks_as_superscripts) {
     let mut rewritten = args.to_vec();
     rewritten[0] = label;
     return parse_text(&rewritten, style, prims);

@@ -85492,6 +85492,32 @@ mod generalized_bar_chart {
     );
   }
 
+  /// `SuperStar`/`SuperDagger` around a styled base in a `Text` label sets
+  /// on one line like the `Superscript[base, "*"]` it typesets as, rather
+  /// than stacking the mark above the base as 2D text.
+  #[test]
+  fn text_label_with_raised_mark_on_styled_base() {
+    let svg = export_svg(
+      r#"Graphics[{Text[Style[SuperStar[Style["Q", Italic]], 11], {0, 0}], Text[Row[{SuperDagger[Style["A", Red]], " = 1"}], {1, 0}]}]"#,
+    );
+    assert!(!svg.contains("SuperDagger"), "{svg}");
+    assert!(!svg.contains("dy="), "{svg}");
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">Q</tspan>\
+         <tspan baseline-shift=\"super\" font-size=\"81.82%\">*</tspan>"
+      ),
+      "{svg}"
+    );
+    assert!(
+      svg.contains(
+        "<tspan fill=\"rgb(255,0,0)\">A</tspan>\
+         <tspan baseline-shift=\"super\" font-size=\"90%\">\u{2020}</tspan> = 1"
+      ),
+      "{svg}"
+    );
+  }
+
   #[test]
   fn text_label_with_dagger_superscript_box() {
     let svg = export_svg(
