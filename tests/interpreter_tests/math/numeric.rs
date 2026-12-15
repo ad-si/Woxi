@@ -2658,3 +2658,20 @@ mod rationalize_tolerance {
     assert_eq!(interpret("Rationalize[2.7, Sqrt[2]]").unwrap(), "2");
   }
 }
+
+mod n_precision_zero {
+  use super::*;
+
+  /// `N[x, 0]` keeps only the magnitude of `x` as the accuracy
+  /// `-Log10[Abs[x]]`, taken from the digits of `x` rather than from its
+  /// rounded machine value (which is one ulp off for some numbers).
+  #[test]
+  fn accuracy_is_correctly_rounded() {
+    assert_eq!(
+      interpret("N[{1/3, 1/7, 2/3, 1/9, Pi}, 0]").unwrap(),
+      "{0``0.47712125471966244, 0``0.8450980400142568, \
+       0``0.17609125905568124, 0``0.9542425094393249, \
+       0``-0.49714987269413385}"
+    );
+  }
+}

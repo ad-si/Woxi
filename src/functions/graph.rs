@@ -783,6 +783,7 @@ fn graph_render(
   let mut explicit_range: Option<((f64, f64), (f64, f64))> = None;
   let mut draw_directed = true;
   let mut image_size: Option<Expr> = None;
+  let mut image_padding: Option<Expr> = None;
   // `AspectRatio -> r` sets the picture's height-to-width ratio, as it does
   // for `Graphics`; left out, the drawing's own extent decides.
   let mut aspect_ratio: Option<Expr> = None;
@@ -1016,6 +1017,11 @@ fn graph_render(
         "ImageSize" => {
           image_size = Some(replacement.clone());
         }
+        // `ImagePadding -> p` is the blank margin around the drawing, as
+        // for any graphic.
+        "ImagePadding" => {
+          image_padding = Some(replacement.clone());
+        }
         // Like any option, the first setting given wins.
         "AspectRatio" if aspect_ratio.is_none() => {
           aspect_ratio = Some(replacement.clone());
@@ -1036,7 +1042,8 @@ fn graph_render(
         }
         "MultiedgeStyle" => {
           multiedge_spread = match replacement {
-            Expr::Identifier(s) if s == "None" => Some(0.0),
+            // `False` is `GraphPlot`'s older spelling of `None`.
+            Expr::Identifier(s) if s == "None" || s == "False" => Some(0.0),
             other => crate::functions::graphics::expr_to_f64(other)
               .filter(|d| d.is_finite() && *d >= 0.0),
           };
@@ -2158,7 +2165,9 @@ fn graph_render(
   });
   // That window is exact, so the vertex labels — set up and to the right
   // of their markers at a fixed size — get their room as padding there.
-  if layout_window && widest_label > 0.0 {
+  if let Some(padding) = image_padding {
+    graphics_args.push(rule_expr(id_expr("ImagePadding"), padding));
+  } else if layout_window && widest_label > 0.0 {
     let side = Expr::Real(widest_label + LABEL_PADDING_PT);
     let line = Expr::Real(10.0 + LABEL_PADDING_PT);
     graphics_args.push(rule_expr(
@@ -3168,6 +3177,37 @@ fn layered_layout(
     };
   }
 
+  // An edge that comes with its reverse (`u -> v` and `v -> u`) sets no
+  // direction for the layers to follow; left as two edges, the pair is a
+  // cycle, and the depth-first walk below would string a graph made of
+  // such pairs out in one long column. The pair is read as one edge from
+  // the vertex listed first to the one listed later, so a symmetric
+  // digraph layers from its first vertex down.
+  let mut sources = sources;
+  if root.is_none() {
+    let mutual: Vec<Vec<usize>> = (0..n)
+      .map(|v| {
+        successors[v]
+          .iter()
+          .copied()
+          .filter(|&w| w < v && successors[w].binary_search(&v).is_ok())
+          .collect()
+      })
+      .collect();
+    if mutual.iter().any(|m| !m.is_empty()) {
+      for (v, back) in mutual.iter().enumerate() {
+        successors[v].retain(|w| !back.contains(w));
+      }
+      let mut has_pred = vec![false; n];
+      for succ in &successors {
+        for &w in succ {
+          has_pred[w] = true;
+        }
+      }
+      sources = (0..n).filter(|&v| !has_pred[v]).collect();
+    }
+  }
+
   // Layers: breadth-first from an explicit root; otherwise the longest
   // chain of edges from a source (edges closing a cycle are ignored).
   let mut layer: Vec<usize> = vec![usize::MAX; n];
@@ -3236,9 +3276,14 @@ fn layered_layout(
   let layers = layer.iter().max().map_or(1, |m| m + 1);
   let mut rank: Vec<usize> = layer.clone();
   let mut links: Vec<(usize, usize)> = Vec::new();
+  // An edge and its reverse (or a repeated edge) run through the layers
+  // together: one chain of dummy vertices serves them all, so the pair
+  // does not take up twice the room in the layers it crosses.
+  let mut seen_pairs: std::collections::HashSet<(usize, usize)> =
+    std::collections::HashSet::new();
   for edge in graph.edge_references() {
     let (mut s, mut d) = (edge.source().index(), edge.target().index());
-    if s == d {
+    if s == d || !seen_pairs.insert((s.min(d), s.max(d))) {
       continue;
     }
     if rank[s] > rank[d] {
@@ -3437,7 +3482,9 @@ impl LayoutChoice {
     };
     Self {
       plain_lines: false,
-      layered_digraph: names(value, "LayeredDigraphEmbedding"),
+      // `"LayeredDigraphDrawing"` is `GraphPlot`'s older name for it.
+      layered_digraph: names(value, "LayeredDigraphEmbedding")
+        || names(value, "LayeredDigraphDrawing"),
       circular: layered.is_none() && layout_is_circular(value),
       linear: layered.is_none() && layout_is_linear(value),
       planar: layered.is_none() && layout_is_planar(value),
@@ -3455,6 +3502,11 @@ impl LayoutChoice {
   /// drawing, or the components of `graph` embedded one by one and packed
   /// (see [`layout_by_component`]).
   fn is_in_plot_units(&self, graph: &DiGraph<usize, RenderEdgeData>) -> bool {
+    // A layered digraph drawing keeps its unit grid: neighbors in a layer
+    // one unit apart, so a vertex shape of radius 0.3 fits between them.
+    if self.layered.is_some() && self.layered_digraph {
+      return true;
+    }
     if self.layered.is_some() || self.circular {
       return false;
     }
@@ -8887,14 +8939,21 @@ pub fn transitive_closure_graph_ast(
 /// same reachability relation. For a directed acyclic graph this reduction is
 /// unique and is a subgraph: edge (u, v) is kept iff there is no longer path
 /// from u to v. Graphs containing a directed cycle (including any undirected
-/// edge or self-loop) are left unevaluated, since Wolfram's reduction there
-/// relies on an internal strongly-connected-component convention.
+/// edge) are left unevaluated, since Wolfram's reduction there relies on an
+/// internal strongly-connected-component convention. Self-loops carry no
+/// reachability information beyond the trivial path and are dropped. The
+/// input graph's options (VertexLabels, ImageSize, ...) are kept, and any
+/// trailing options are merged in as `Graph[g, opts]` would.
 pub fn transitive_reduction_graph_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated =
     |args: &[Expr]| unevaluated("TransitiveReductionGraph", args);
-  if args.len() != 1 {
+  if args.is_empty()
+    || !args[1..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return Ok(unevaluated(args));
   }
   // Accept raw edge lists like wolframscript does.
@@ -8905,12 +8964,14 @@ pub fn transitive_reduction_graph_ast(
     ))?,
     other => other.clone(),
   };
-  let (vertices, edges) = match &graph {
+  let (vertices, edges, graph_options) = match &graph {
     Expr::FunctionCall { name, args: gargs }
       if name == "Graph" && gargs.len() >= 2 =>
     {
       match (&gargs[0], &gargs[1]) {
-        (Expr::List(v), Expr::List(e)) => (v.clone(), e.clone()),
+        (Expr::List(v), Expr::List(e)) => {
+          (v.clone(), e.clone(), gargs[2..].to_vec())
+        }
         _ => return Ok(unevaluated(args)),
       }
     }
@@ -8934,6 +8995,9 @@ pub fn transitive_reduction_graph_ast(
       match name.as_str() {
         // An undirected edge behaves like a 2-cycle, which triggers the
         // strongly-connected fallback below.
+        // A self-loop only restates the trivial path from a vertex to
+        // itself, so the reduction drops it.
+        "DirectedEdge" | "UndirectedEdge" if u == v => {}
         "DirectedEdge" => adjacency[u][v] = true,
         "UndirectedEdge" => {
           adjacency[u][v] = true;
@@ -8985,10 +9049,16 @@ pub fn transitive_reduction_graph_ast(
     }
   }
 
-  Ok(call(
-    "Graph",
-    vec![Expr::List(vertices), Expr::List(reduced_edges.into())],
-  ))
+  let mut graph_args =
+    vec![Expr::List(vertices), Expr::List(reduced_edges.into())];
+  graph_args.extend(graph_options);
+  let reduced = call("Graph", graph_args);
+  if args.len() == 1 {
+    return Ok(reduced);
+  }
+  let mut merged = vec![reduced];
+  merged.extend(args[1..].iter().cloned());
+  crate::evaluator::evaluate_expr_to_expr(&call("Graph", merged))
 }
 
 /// ReverseGraph[g] - the graph with every directed edge reversed (undirected

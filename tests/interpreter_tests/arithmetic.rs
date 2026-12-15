@@ -9006,6 +9006,39 @@ mod cases {
     );
   }
 
+  /// A style wrapper or a `Row` adds no weight of its own to the factors of
+  /// a rational coefficient: `Style[a, Red]/2` stacks over the bar like
+  /// `a/2`, and so does a `Row` of styled letters, rather than setting the
+  /// `1/2` as a separate fraction in front.
+  #[test]
+  fn traditional_form_styled_factor_over_rational_coefficient() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[3 Style[a, Red]/4]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{3,  , StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False]}], 4], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Style[a, Red] x/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False],  , x}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Row[{Style["a", Italic], "+", Style["b", Italic]}]/2]]"#,
+      r#"TagBox[FormBox[FractionBox[TemplateBox[{StyleBox["a", Italic, StripOnInput -> False], "+", StyleBox["b", Italic, StripOnInput -> False]}, RowDefault], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(r#"ToString[TeXForm[Style[a, Red]/2]]"#, r#"\frac{a}{2}"#);
+  }
+
+  /// A grid cell holding `Row[{styled letters}]/2` beside a caption draws
+  /// the row over a fraction bar above the 2, not a lone `1/2` in front.
+  #[test]
+  fn grid_cell_styled_row_over_two_stacks() {
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{Row[{Style["a", Italic], "+", Style["b", Italic]}]/2, " = s"}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains(">2</text>"), "{svg}");
+  }
+
   /// `Subscript[p, x]^0` stacks both scripts on the base, and `SuperStar`/
   /// `SuperDagger` set their mark as an exponent.
   #[test]
@@ -10076,8 +10109,10 @@ mod cases {
 
   /// Numeric constants such as `π` and `√3` are not explicit numbers in
   /// TraditionalForm's term order: they rank by their box among the other
-  /// terms of power 0, ahead of plain numbers, so a plot label of
-  /// `6 π/(8 π + 3 √3)` reads as Wolfram sets it.
+  /// terms of power 0, so a plot label of `6 π/(8 π + 3 √3)` reads as
+  /// Wolfram sets it. In a sum of constants alone an explicit number ranks
+  /// by its box too and stays first: `(4 + √3)^2` in a stored Demonstration
+  /// output.
   #[test]
   fn traditional_form_sum_orders_numeric_constants_before_numbers() {
     assert_case(
@@ -10090,11 +10125,11 @@ mod cases {
     );
     assert_case(
       "ToString[1 + Pi, TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{π, +, 1}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{1, +, π}], TraditionalForm]]",
     );
     assert_case(
       "ToString[1 + Sqrt[2], TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{SqrtBox[2], +, 1}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{1, +, SqrtBox[2]}], TraditionalForm]]",
     );
   }
 
@@ -19113,5 +19148,46 @@ mod zero_to_numeric_powers {
       interpret("ToString[N[I - Pi, $MachinePrecision]]").unwrap(),
       "-3.141592653589793 + 1.000000000000000 I"
     );
+  }
+}
+
+/// A sum of numeric constants alone (`4 + Sqrt[3]`, `1 + Pi`) has no
+/// variable to rank its terms by, so TraditionalForm and TeXForm keep its
+/// canonical order instead of moving the number behind the radical; a
+/// two-term sum still does not lead with its negative term.
+mod constant_sum_order {
+  use crate::interpreter_tests::case_helpers::assert_case;
+
+  #[test]
+  fn traditional_form_keeps_constant_sum_order() {
+    assert_case(
+      "ToBoxes[4 + Sqrt[3], TraditionalForm]",
+      "FormBox[RowBox[{4, +, SqrtBox[3]}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[1 + Pi, TraditionalForm]",
+      "FormBox[RowBox[{1, +, π}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[-1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{SqrtBox[2], -, 1}], TraditionalForm]",
+    );
+    // A variable term still leads and the number still trails it.
+    assert_case(
+      "ToBoxes[x + 1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{x, +, SqrtBox[2], +, 1}], TraditionalForm]",
+    );
+  }
+
+  #[test]
+  fn tex_form_keeps_constant_sum_order() {
+    assert_case("ToString[4 + Sqrt[3], TeXForm]", "4+\\sqrt{3}");
+    assert_case(
+      "ToString[5 Sqrt[3] Pi/(4 + Sqrt[3])^2, TeXForm]",
+      "\\frac{5 \\sqrt{3} \\pi }{\\left(4+\\sqrt{3}\\right)^2}",
+    );
+    assert_case("ToString[-1 + Sqrt[2], TeXForm]", "\\sqrt{2}-1");
+    assert_case("ToString[1 - Sqrt[2], TeXForm]", "1-\\sqrt{2}");
+    assert_case("ToString[2 + 3 I, TeXForm]", "2+3 i");
   }
 }
