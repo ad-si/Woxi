@@ -9252,6 +9252,34 @@ mod cases {
     );
   }
 
+  /// A held product keeps the literal coefficient `1` it was written with
+  /// in TraditionalForm, as in StandardForm (e.g. a `With` substituting
+  /// `1` into a held formula), while `-1` still sets as a bare minus and a
+  /// `1` next to a fraction bar still vanishes.
+  #[test]
+  fn held_unit_coefficient_is_kept_in_traditional_form() {
+    assert_case(
+      r#"ToBoxes[HoldForm[1 g[n]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{1,  , RowBox[{g, (, n, )}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[With[{b = 1}, HoldForm[n - b g[n - 1]]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{n, -, RowBox[{1,  , RowBox[{g, (, RowBox[{n, -, 1}], )}]}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[1 a b], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{1,  , a,  , b}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[-1 g[n]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{-, RowBox[{g, (, n, )}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[a/b 1/c], TraditionalForm]"#,
+      r#"FormBox[TagBox[FractionBox[a, RowBox[{b,  , c}]], HoldForm], TraditionalForm]"#,
+    );
+  }
+
   /// `HoldForm` draws as its content, so a held sum, product or power used
   /// as a power base or a factor is parenthesized like the bare expression:
   /// `HoldForm[a b/c]^2` sets as `(a b/c)²`, not as `a b/c` with only the
