@@ -3267,20 +3267,48 @@ mod image_processing {
     )));
   }
 
-  // The iterative methods ("RichardsonLucy", "TSVD", "Hybrid",
-  // "SteepestDescent", "TotalVariation") aren't implemented, so the call
-  // echoes unevaluated rather than silently falling back to a different
-  // method.
+  // The iterative methods start from the blurred image; with the identity
+  // kernel (padded to 3×3 like Wolfram, which shifts it by a pixel) they
+  // give wolframscript's shifted result.
   #[test]
-  fn image_deconvolve_unimplemented_method_echoes_unevaluated() {
+  fn image_deconvolve_iterative_methods_identity_kernel() {
+    clear_state();
+    for method in ["RichardsonLucy", "SteepestDescent", "Hybrid"] {
+      for preconditioned in ["False", "True"] {
+        assert_eq!(
+          interpret(&format!(
+            "ImageData[ImageDeconvolve[Image[{{{{0.1, 0.5, 0.9}}}}], {{{{1}}}}, \
+             Method -> {{\"{method}\", \"Preconditioned\" -> {preconditioned}}}]]"
+          ))
+          .unwrap(),
+          "{{0.5, 0.8999999761581421, 0.8999999761581421}}",
+          "{method} {preconditioned}"
+        );
+      }
+    }
+  }
+
+  // Every iterative method sharpens a blurred image: the squared error to
+  // the original shrinks.
+  #[test]
+  fn image_deconvolve_iterative_methods_restore() {
     clear_state();
     assert_eq!(
       interpret(
-        "ImageDeconvolve[Image[{{0.1, 0.5, 0.9}}], {{1}}, \
-         Method -> \"RichardsonLucy\"]"
+        "img = Image[Table[Boole[(x - 12)^2 + (y - 12)^2 < 40] + \
+         0.5 Boole[3 < x < 8], {y, 24}, {x, 24}]/1.5]; \
+         psf = GaussianMatrix[2]; b = ImageConvolve[img, psf]; \
+         err[i_] := Total[Flatten[(ImageData[i] - ImageData[img])^2]]; \
+         Union[Table[err[ImageDeconvolve[b, psf, Method -> m, \
+         MaxIterations -> 10]] < err[b], {m, {\"RichardsonLucy\", \
+         \"SteepestDescent\", \"Hybrid\", \"TotalVariation\", \
+         {\"RichardsonLucy\", \"Preconditioned\" -> True}, \
+         {\"SteepestDescent\", \"Preconditioned\" -> True}, \
+         {\"Hybrid\", \"Preconditioned\" -> True}, \
+         {\"TotalVariation\", \"Regularization\" -> 0.01}}}]]"
       )
       .unwrap(),
-      "ImageDeconvolve[-Image-, {{1}}, Method -> RichardsonLucy]"
+      "{True}"
     );
   }
 
