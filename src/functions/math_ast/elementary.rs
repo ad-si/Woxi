@@ -1697,7 +1697,13 @@ pub fn sqrt_extracting_square_content(expr: &Expr) -> Option<Expr> {
 /// For `z = a + b*I` with rational `a`, `b`, finds `p + q*I` with rational
 /// `p`, `q` such that `(p+qI)^2 = z`, choosing the principal root (`p > 0`,
 /// or `p == 0` and `q > 0`). Returns `None` if no such root exists.
-fn try_sqrt_gaussian(expr: &Expr) -> Option<Expr> {
+/// The square root of a Gaussian rational `w/D` (`w` a Gaussian integer,
+/// `D` its least positive denominator) is `Sqrt[w]/Sqrt[D]`, taken exactly
+/// when `w`, or the primitive part `u` of `w = g u`, is a Gaussian square:
+/// `Sqrt[2 I]` is `1 + I`, `Sqrt[2/3 I]` is `(1 + I)/Sqrt[3]`,
+/// `Sqrt[6 + 8 I]` is `(2 + I)*Sqrt[2]`. `Sqrt[I/8]` stays a power although
+/// `I/8` is the square of `1/4 + I/4`.
+pub(crate) fn try_sqrt_gaussian(expr: &Expr) -> Option<Expr> {
   let ((rn, rd), (in_, id)) = try_extract_complex_exact(expr)?;
   let (rn, rd) = rat_reduce(rn, rd);
   let (in_, id) = rat_reduce(in_, id);
@@ -1705,12 +1711,22 @@ fn try_sqrt_gaussian(expr: &Expr) -> Option<Expr> {
   if in_ == 0 {
     return None;
   }
-  // z = w / D with a common denominator D, so sqrt(z) = sqrt(w * D) / D.
   let den = rd / gcd_i128(rd, id).max(1) * id;
-  let a = rn.checked_mul(den / rd)?.checked_mul(den)?;
-  let b = in_.checked_mul(den / id)?.checked_mul(den)?;
-  let (p, q) = sqrt_gaussian_integer(a, b)?;
-  Some(build_complex_expr(p, den, q, den))
+  let a = rn.checked_mul(den / rd)?;
+  let b = in_.checked_mul(den / id)?;
+  let (root, content) = if let Some((p, q)) = sqrt_gaussian_integer(a, b) {
+    (build_complex_expr(p, 1, q, 1), 1)
+  } else {
+    let g = gcd_i128(a, b).abs();
+    if g <= 1 {
+      return None;
+    }
+    let (p, q) = sqrt_gaussian_integer(a / g, b / g)?;
+    (build_complex_expr(p, 1, q, 1), g)
+  };
+  let scale = crate::functions::math_ast::make_rational(content, den);
+  let scale_root = sqrt_ast(&[scale]).ok()?;
+  times_ast(&[root, scale_root]).ok()
 }
 
 /// Exact principal square root `p + q*I` of the Gaussian integer `a + b*I`

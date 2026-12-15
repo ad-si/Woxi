@@ -10664,9 +10664,57 @@ fn split_gaussian_powers(
     normalize((complex_part.0.0 * sign, complex_part.0.1)),
     normalize((complex_part.1.0 * sign, complex_part.1.1)),
   );
+  let normalize_parts =
+    |(re, im): ((i128, i128), (i128, i128))| (normalize(re), normalize(im));
+  // The content of each Gaussian power's base, which the powers of other
+  // Gaussian bases share primes with too: `(2 I)^n (-2 I)^n` is
+  // `(-I)^n*I^n*2^(2*n)` (while `(2 I)^n (2 I)^m` only combines).
+  let contents: Vec<Option<(((i128, i128), (i128, i128)), u128)>> = args
+    .iter()
+    .map(|f| {
+      let (parts, _) = symbolic_power(f)?;
+      let ((rn, rd), (inn, id)) = parts;
+      let (re, im, den) = (
+        rn.checked_mul(id)?,
+        inn.checked_mul(rd)?,
+        rd.checked_mul(id)?,
+      );
+      let (gn, gd) = normalize((gcd(re, im), den));
+      Some((
+        normalize_parts(parts),
+        gn.unsigned_abs().saturating_mul(gd.unsigned_abs()),
+      ))
+    })
+    .collect();
+  // The primitive part `u` of each Gaussian power's base.
+  let primitives: Vec<
+    Option<(((i128, i128), (i128, i128)), ((i128, i128), (i128, i128)))>,
+  > = args
+    .iter()
+    .map(|f| {
+      let (parts, _) = symbolic_power(f)?;
+      let ((rn, rd), (inn, id)) = parts;
+      let (re, im) = (rn.checked_mul(id)?, inn.checked_mul(rd)?);
+      let content = gcd(re, im);
+      Some((
+        normalize_parts(parts),
+        ((re / content, 1), (im / content, 1)),
+      ))
+    })
+    .collect();
   let mut out = Vec::with_capacity(args.len() + 1);
   let mut changed = false;
-  for f in args {
+  for (i, f) in args.iter().enumerate() {
+    let rational_part =
+      contents
+        .iter()
+        .enumerate()
+        .fold(rational_part, |acc, (j, c)| match (c, &contents[i]) {
+          (Some((base, content)), Some((own, _))) if j != i && base != own => {
+            acc.saturating_mul(*content)
+          }
+          _ => acc,
+        });
     let split = symbolic_power(f).and_then(|(((rn, rd), (inn, id)), exp)| {
       // c = (re + im i)/den = (gn/gd) u
       let (re, im, den) = (
@@ -10680,6 +10728,29 @@ fn split_gaussian_powers(
         return None;
       }
       let u = ((re / content, 1), (im / content, 1));
+      // Another power of a different base with the same primitive part:
+      // all of `g` splits off so the `u` powers combine: `(2 I)^n (3 I)^m`
+      // is `I^(m + n)*2^n*3^m`.
+      let shares_u = primitives.iter().enumerate().any(|(j, p)| {
+        j != i
+          && p.as_ref().is_some_and(|(base, pu)| {
+            *pu == u && contents[i].as_ref().is_some_and(|(own, _)| own != base)
+          })
+      });
+      if shares_u {
+        // `g` itself splits by the primes the other factors share:
+        // `(2 I)^n (6 I)^m` is `(2*I)^(m + n)*3^m`.
+        let (sn, sd) = (
+          shared_part(gn.unsigned_abs(), rational_part) as i128,
+          shared_part(gd.unsigned_abs(), rational_part) as i128,
+        );
+        let mut pieces = vec![make_rational(sn, sd)];
+        if (sn, sd) != (gn, gd) {
+          pieces.push(make_rational(gn / sn, gd / sd));
+        }
+        pieces.push(build_complex_expr(u.0.0, 1, u.1.0, 1));
+        return Some((pieces, exp));
+      }
       let (sn, sd) = (
         shared_part(gn.unsigned_abs(), rational_part) as i128,
         shared_part(gd.unsigned_abs(), rational_part) as i128,
@@ -10699,12 +10770,15 @@ fn split_gaussian_powers(
         im.checked_mul(sd)?,
         rest_den,
       );
-      Some((make_rational(sn, sd), rest, exp))
+      Some((vec![make_rational(sn, sd), rest], exp))
     });
     match split {
-      Some((s, rest, exp)) => {
-        out.push(power_two(&s, &exp)?);
-        out.push(power_two(&rest, &exp)?);
+      Some((pieces, exp)) => {
+        for piece in pieces {
+          if !matches!(piece, Expr::Integer(1)) {
+            out.push(power_two(&piece, &exp)?);
+          }
+        }
         changed = true;
       }
       None => out.push(f.clone()),
@@ -10985,6 +11059,12 @@ fn combine_like_bases_depth(
       // A power base too: `Sqrt[E^x] Sqrt[E^x]` is `E^x`.
       Expr::BinaryOp {
         op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Power,
+        ..
+      } => true,
+      // A product node too, as its `Times[…]` call is: `(2 I)^n (2 I)^m` is
+      // `(2*I)^(m + n)`.
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
         ..
       } => true,
       _ => false,
@@ -16152,6 +16232,77 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     super::fast_machine_complex_binop(BinaryOperator::Power, base, exp)
   {
     return Ok(power);
+  }
+  // Over a half-integer exponent an exact square root of a Gaussian
+  // rational base is raised to the numerator: `(2 I)^(3/2)` is `-2 + 2*I`,
+  // `(2/3 I)^(3/2)` is `(-2/3 + (2*I)/3)/Sqrt[3]`.
+  if let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && rargs.len() == 2
+    && let (Expr::Integer(num), Expr::Integer(2)) = (&rargs[0], &rargs[1])
+    && let Some(root) = super::elementary::try_sqrt_gaussian(base)
+  {
+    return power_two(&root, &Expr::Integer(*num));
+  }
+  // A Gaussian rational base `c u` (`c` its positive rational content, `u`
+  // a primitive Gaussian integer) to a fractional power beyond 1 in
+  // magnitude is `c^r u^r`: `(6 + 2 I)^(3/2)` is `2*Sqrt[2]*(3 + I)^(3/2)`,
+  // `(1/2 + I/3)^(4/3)` is `(3 + 2*I)^(4/3)/(6*6^(1/3))` (while
+  // `(6 + 2 I)^(1/2)` stays).
+  if let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && rargs.len() == 2
+    && let (Expr::Integer(rn), Expr::Integer(rd)) = (&rargs[0], &rargs[1])
+    && rn.abs() > rd.abs()
+    && let Some(((re_n, re_d), (im_n, im_d))) =
+      crate::functions::math_ast::try_extract_complex_exact(base)
+    && re_n != 0
+    && im_n != 0
+    && let (Some(a), Some(b), Some(den)) = (
+      re_n.checked_mul(im_d),
+      im_n.checked_mul(re_d),
+      re_d.checked_mul(im_d),
+    )
+  {
+    let g = {
+      let (mut x, mut y) = (a.abs(), b.abs());
+      while y != 0 {
+        (x, y) = (y, x % y);
+      }
+      x
+    };
+    let den_sign = den.signum();
+    let content = make_rational(g, den.abs());
+    if !matches!(content, Expr::Integer(1)) {
+      let unit = crate::functions::math_ast::build_complex_expr(
+        a / g * den_sign,
+        1,
+        b / g * den_sign,
+        1,
+      );
+      return times_ast(&[power_two(&content, exp)?, power_two(&unit, exp)?]);
+    }
+  }
+  // Otherwise an exact imaginary base `c I` to a fractional power is
+  // `|c|^r (±I)^r`: `(2 I)^(1/3)` is `(-1)^(1/6)*2^(1/3)`, `(-3 I)^(-2/3)`
+  // is `(-1)^(1/3)/3^(2/3)`.
+  if let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && rargs.len() == 2
+    && let Some(((0, _), (im_n, im_d))) =
+      crate::functions::math_ast::try_extract_complex_exact(base)
+    && im_n != 0
+    && (im_n.abs(), im_d.abs()) != (1, 1)
+  {
+    let sign = im_n.signum() * im_d.signum();
+    let magnitude = make_rational(im_n.abs(), im_d.abs());
+    let unit = if sign > 0 {
+      Expr::Identifier("I".to_string())
+    } else {
+      times(vec![Expr::Integer(-1), Expr::Identifier("I".to_string())])
+    };
+    let unit = crate::evaluator::evaluate_expr_to_expr(&unit)?;
+    return times_ast(&[power_two(&magnitude, exp)?, power_two(&unit, exp)?]);
   }
   // A machine imaginary base `c I` is a complex number: to an integer
   // power it stays complex, `(1.5 I)^2` is `-2.25 + 0.*I` (not the real

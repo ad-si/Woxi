@@ -19450,3 +19450,85 @@ mod subtracted_product_is_flat {
     }
   }
 }
+
+mod gaussian_power_canonical_forms {
+  use super::*;
+
+  // Powers of different Gaussian bases split by shared primes and
+  // primitive parts so that like powers combine.
+  #[test]
+  fn products_of_gaussian_powers() {
+    for (code, expected) in [
+      ("(2 I)^n (2 I)^m", "(2*I)^(m + n)"),
+      ("(-2 I)^n (-2 I)^m", "(-2*I)^(m + n)"),
+      ("(2 I)^n (2 I)", "(2*I)^(1 + n)"),
+      ("(2 I)^n (-2 I)^n", "(-I)^n*I^n*2^(2*n)"),
+      ("(2 I)^n (3 I)^m", "I^(m + n)*2^n*3^m"),
+      ("(2 I)^n (6 I)^m", "(2*I)^(m + n)*3^m"),
+      ("(6 I)^n (10 I)^m", "(2*I)^(m + n)*3^n*5^m"),
+      ("(1 + I)^n (2 + 2 I)^m", "(1 + I)^(m + n)*2^m"),
+      ("(3 I)^n (3 + 3 I)^m", "I^n*(1 + I)^m*3^(m + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn imaginary_base_fractional_power() {
+    for (code, expected) in [
+      ("(2 I)^(1/3)", "(-1)^(1/6)*2^(1/3)"),
+      ("2 (2 I)^(1/3)", "2*(-1)^(1/6)*2^(1/3)"),
+      ("(-2 I)^(1/3)", "-((-1)^(5/6)*2^(1/3))"),
+      ("(I/2)^(1/3)", "(-1)^(1/6)/2^(1/3)"),
+      ("(-3 I)^(-2/3)", "(-1)^(1/3)/3^(2/3)"),
+      ("(3 I)^(1/2)", "(-1)^(1/4)*Sqrt[3]"),
+      ("(3 I)^(-1/2)", "-((-1)^(3/4)/Sqrt[3])"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Sqrt[w/D] is Sqrt[w]/Sqrt[D], exact when w or its primitive part is
+  // a Gaussian square.
+  #[test]
+  fn gaussian_square_roots() {
+    for (code, expected) in [
+      ("Sqrt[2 I]", "1 + I"),
+      ("Sqrt[2/9 I]", "1/3 + I/3"),
+      ("Sqrt[2/3 I]", "(1 + I)/Sqrt[3]"),
+      ("Sqrt[-2/3 I]", "(1 - I)/Sqrt[3]"),
+      ("Sqrt[I/8]", "(-1)^(1/4)/(2*Sqrt[2])"),
+      ("Sqrt[I/2]", "(-1)^(1/4)/Sqrt[2]"),
+      ("Sqrt[(3 + 4 I)/2]", "(2 + I)/Sqrt[2]"),
+      ("Sqrt[(3 + 4 I)/8]", "(1 + I/2)/Sqrt[2]"),
+      ("Sqrt[(5 + 12 I)/3]", "(3 + 2*I)/Sqrt[3]"),
+      ("Sqrt[6 + 8 I]", "(2 + I)*Sqrt[2]"),
+      ("Sqrt[-3/4 + I]", "1/2 + I"),
+      ("Sqrt[1/2 + I/3]", "Sqrt[1/2 + I/3]"),
+      ("(2 I)^(3/2)", "-2 + 2*I"),
+      ("(2/3 I)^(3/2)", "(-2/3 + (2*I)/3)/Sqrt[3]"),
+      ("(6 + 8 I)^(3/2)", "(4 + 22*I)*Sqrt[2]"),
+      ("(3 + 4 I)^(-1/2)", "2/5 - I/5"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Beyond 1 in magnitude a fractional power splits off the base's
+  // rational content.
+  #[test]
+  fn content_splits_off_beyond_one() {
+    for (code, expected) in [
+      ("(6 + 2 I)^(3/2)", "2*Sqrt[2]*(3 + I)^(3/2)"),
+      ("(6 + 2 I)^(1/2)", "Sqrt[6 + 2*I]"),
+      ("(2 + 2 I)^(4/3)", "2*(1 + I)^(4/3)*2^(1/3)"),
+      ("(6 + 2 I)^(-4/3)", "1/(2*2^(1/3)*(3 + I)^(4/3))"),
+      ("(1/2 + I/3)^(4/3)", "(3 + 2*I)^(4/3)/(6*6^(1/3))"),
+      ("(1/2 + I/3)^(-3/2)", "(6*Sqrt[6])/(3 + 2*I)^(3/2)"),
+      ("(-6 - 2 I)^(3/2)", "2*(-3 - I)^(3/2)*Sqrt[2]"),
+      ("(3 + I)^(4/3)", "(3 + I)^(4/3)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
