@@ -8712,6 +8712,26 @@ labeling gives the same order), but the rest — including its default
 `"LabeledImage"` is Woxi's `GraphPlot` of the graph with `VertexLabels ->
 "Name"`, not wolframscript's curated drawing.
 
+The "Effective Resistance between an Arbitrary Pair of Nodes in a Graph"
+Demonstration steps through 100 polyhedral graphs. The 18 that Woxi bundles
+(the tetrahedral, cubical and octahedral graphs, wheels, prisms,
+`{"Antiprism", 4}`, `"BislitCube"`, the truncated and triakis tetrahedral
+graphs, and `{"Heptahedral", 6}` and `{"Heptahedral", 26}`) give the same
+resistance matrices as its snapshots. The other 82 answer `notent`. These are
+`{"JohnsonSkeleton", n}`, the remaining `{"Heptahedral", n}` and
+`{"Hexahedral", n}`, `{"Cubic", {n, k}}`, `{"Triangulated", {8, k}}`,
+`{"SelfComplementary", {8, k}}`, `{"Fan", {2, n}}`, `{"Apollonian", 2}`,
+`{"GeneralizedPrism", {3, 3}}`, `{"Configuration", {{9, 3}, 2}}`,
+`{"CubicPolyhedral", 4}`, `{"Quartic", {9, 5}}`, `"SelfDualGraph1"`–`3`,
+`"DuererGraph"`, `"FruchtGraph"`, `"HerschelGraph"` and `"SoiferGraph"`. Their
+Knowledgebase vertex labeling, which orders the matrix entries, and their
+`"Name"` texts are not known here. Even the Johnson skeletons, whose solids
+PolyhedronData carries, can't be tied to their `GraphData` labels without
+wolframscript. Separately, `GraphLayout -> "PlanarEmbedding"` gives a
+crossing-free Tutte drawing, not Wolfram's grid drawing. That drawing has a
+horizontal bottom edge from vertex 1 and puts other vertices on the outer
+face (the tetrahedral graph has 3 inside, not 2).
+
 Classes and indexed entities are not bundled either: `GraphData["Connected",
 ;; 5]` (the first entries of a class), `GraphData[{6, 125}, "Graph",
 "Labeled"]` (the 125th 6-vertex graph) and the `"SpanningTrees"` property all
