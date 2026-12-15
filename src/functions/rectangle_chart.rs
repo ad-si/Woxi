@@ -477,14 +477,31 @@ pub fn rectangle_chart_ast(
   }
   content.extend(prims);
   if !label_prims.is_empty() {
-    content.push(call(
-      "Style",
-      vec![
-        Expr::List(label_prims.into()),
-        Expr::Real(crate::functions::plot_padding::TICK_FONT),
-        call("GrayLevel", vec![Expr::Real(1.0 / 3.0)]),
-      ],
-    ));
+    // The `ChartLabels` take the chart's `LabelStyle`, given after the
+    // default tick look so its size and color win over it.
+    let mut style_args = vec![
+      Expr::List(label_prims.into()),
+      Expr::Real(crate::functions::plot_padding::TICK_FONT),
+      call("GrayLevel", vec![Expr::Real(1.0 / 3.0)]),
+    ];
+    if let Some(spec) = passthrough.iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "LabelStyle") => {
+        Some(replacement.as_ref())
+      }
+      _ => None,
+    }) {
+      style_args.extend(
+        crate::functions::graphics::label_style_spec_directives(spec),
+      );
+    }
+    content.push(call("Style", style_args));
   }
 
   let mut opts = passthrough.clone();

@@ -1790,7 +1790,10 @@ fn promote_result_graphics(expr: &syntax::Expr) {
       layout = &args[0];
     }
     if let syntax::Expr::FunctionCall { name, args } = layout
-      && matches!(name.as_str(), "Grid" | "Column" | "Row" | "Graphics")
+      && matches!(
+        name.as_str(),
+        "Grid" | "Column" | "Row" | "Graphics" | "Graphics3D"
+      )
       && !args.is_empty()
     {
       let svg = evaluator::expr_to_svg(layout);
@@ -6018,6 +6021,32 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
     && name == "Text"
     && args.len() == 1
   {
+    // `Text[TraditionalForm[Column[…]]]` (what a form wrapper around a
+    // `Text` layout hoists to) typesets the layout's items one by one, as
+    // the same layout does on its own, so they stay inside the `Text` and
+    // are set in its face rather than as one monospace picture.
+    // A `StandardForm` around a layout typesets its items as they are.
+    let content = match &args[0] {
+      syntax::Expr::FunctionCall {
+        name: form,
+        args: fargs,
+      } if form == "StandardForm"
+        && fargs.len() == 1
+        && functions::graphics::is_traditional_layout(&fargs[0]) =>
+      {
+        Some(fargs[0].clone())
+      }
+      other if holds_traditional_layout(other) => {
+        Some(push_traditional_form_into_layout(other.clone()))
+      }
+      _ => None,
+    };
+    if let Some(content) = content {
+      return render_inline_display_wrapper(&syntax::Expr::FunctionCall {
+        name: name.clone(),
+        args: vec![content].into(),
+      });
+    }
     // A picture is drawn from the content set in the text face, so the
     // text of a layout inside (`Text[Row[{"Depth = ", x, " m"}]]`) is
     // proportional too.
@@ -6595,6 +6624,25 @@ fn measured_width(content: &syntax::Expr) -> f64 {
   width
 }
 
+/// Whether `push_traditional_form_into_layout` rewrites `expr`: a
+/// `TraditionalForm` around a layout it typesets item by item, possibly
+/// under `Style`/`Text` wrappers.
+fn holds_traditional_layout(expr: &syntax::Expr) -> bool {
+  match expr {
+    syntax::Expr::FunctionCall { name, args }
+      if name == "TraditionalForm" && args.len() == 1 =>
+    {
+      functions::graphics::is_traditional_layout(&args[0])
+    }
+    syntax::Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Style" | "Text") && !args.is_empty() =>
+    {
+      holds_traditional_layout(&args[0])
+    }
+    _ => false,
+  }
+}
+
 /// Rewrite `TraditionalForm[Row[…]]` / `TraditionalForm[Column[…]]` (looking
 /// through `Style`/`Text`) as the layout of `TraditionalForm`-wrapped items,
 /// which the layout renderers below draw item by item.
@@ -6981,10 +7029,15 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
       else {
         return expr;
       };
-      if inner_name == "Column" {
-        render_column_if_needed(styled)
-      } else {
-        render_row_if_needed(styled)
+      // A `Column` laid out as a one-column `Grid` (row backgrounds,
+      // dividers) comes back as that `Grid`, styled through its
+      // `BaseStyle`, so it is drawn by the grid renderer.
+      match &styled {
+        syntax::Expr::FunctionCall { name, .. } if name == "Grid" => {
+          render_grid_if_needed(styled)
+        }
+        _ if inner_name == "Column" => render_column_if_needed(styled),
+        _ => render_row_if_needed(styled),
       }
     }
     // `Style[Dynamic[…], directives…]` — a Demonstration idiom that styles
