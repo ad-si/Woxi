@@ -19683,3 +19683,74 @@ mod factor_vs_sum_topped_by_a_root {
     }
   }
 }
+
+mod divide_head_and_nested_constant_products {
+  use super::*;
+
+  // Divide[a, r] for an exact symbolic a and a machine real r is the
+  // operator's Times[a, Power[r, -1]], rounded the same way.
+  #[test]
+  fn divide_head_matches_the_operator() {
+    for (code, expected) in [
+      (
+        "InputForm[Divide[-46/Pi, 11.7]]",
+        "InputForm[-1.2514747661926815]",
+      ),
+      (
+        "InputForm[Divide[1/Pi, 11.7]]",
+        "InputForm[0.027205973178101767]",
+      ),
+      (
+        "InputForm[Divide[(42 + Pi)/(Pi - 10), 1.1]]",
+        "InputForm[-5.983577444513157]",
+      ),
+      // Machine numbers still divide once.
+      ("InputForm[Divide[7., 10]]", "InputForm[0.7]"),
+      ("InputForm[Divide[5, 3.]]", "InputForm[1.6666666666666667]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A nested product of constants folds its factors in canonical order
+  // after the machine real.
+  #[test]
+  fn nested_constant_product_folds_in_canonical_order() {
+    for (code, expected) in [
+      (
+        "InputForm[Times[Pi/Sqrt[2], 0.1]]",
+        "InputForm[0.2221441469079183]",
+      ),
+      (
+        "InputForm[(Pi/Sqrt[2])/10.]",
+        "InputForm[0.2221441469079183]",
+      ),
+      (
+        "InputForm[(42 + Pi)/(Pi - 10)/0.7]",
+        "InputForm[-9.402764555663532]",
+      ),
+      (
+        "InputForm[((1 + E)/Pi)*0.1]",
+        "InputForm[0.11835658656160558]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A power of a named constant against a sum of constants orders by the
+  // sum's top term.
+  #[test]
+  fn constant_power_against_constant_sum() {
+    for (code, expected) in [
+      ("List @@ ((1 + E)/Pi)", "{1 + E, Pi^(-1)}"),
+      ("List @@ ((1 + E) Sqrt[Pi])", "{1 + E, Sqrt[Pi]}"),
+      ("List @@ ((1 + Sqrt[2])/Pi)", "{1 + Sqrt[2], Pi^(-1)}"),
+      ("List @@ ((1 + E)/Catalan)", "{Catalan^(-1), 1 + E}"),
+      ("List @@ ((1 + Pi)/Pi)", "{Pi^(-1), 1 + Pi}"),
+      ("List @@ ((1 + x)/Pi)", "{Pi^(-1), 1 + x}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

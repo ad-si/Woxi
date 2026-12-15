@@ -9263,17 +9263,27 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         return ord;
       }
     }
+    // A power of a named constant against a sum of constants follows the
+    // same top-term rule: `(1 + E)/Pi` is `Times[1 + E, Pi^-1]`,
+    // `(1 + E)/Catalan` is `Times[Catalan^-1, 1 + E]`.
+    let constant_power_vs_constant_sum = |factor: &Expr, sum: &Expr| {
+      matches!(
+        extract_base_exponent_ref(factor).0.as_ref(),
+        Expr::Constant(_)
+      ) && power_const_base(factor).is_some()
+        && !has_free_variables(sum)
+    };
     if sa == 0
       && sb == 1
       && let Some(pargs) = plus_call_args(b)
-      && ident_base_factor(a)
+      && (ident_base_factor(a) || constant_power_vs_constant_sum(a, b))
     {
       return order_factor_vs_additive(a, pargs);
     }
     if sa == 1
       && sb == 0
       && let Some(pargs) = plus_call_args(a)
-      && ident_base_factor(b)
+      && (ident_base_factor(b) || constant_power_vs_constant_sum(b, a))
     {
       return order_factor_vs_additive(b, pargs).reverse();
     }
@@ -11822,33 +11832,11 @@ pub fn nested_exact_const_machine_times(args: &[Expr]) -> Option<Expr> {
         nested_coeffs.push(e.0 as f64 / e.1 as f64);
         const_tail.extend(consts);
       } else {
-        let is_reciprocal = |e: &Expr| -> bool {
-          let exp = match e {
-            Expr::BinaryOp {
-              op: BinaryOperator::Power,
-              right,
-              ..
-            } => Some(right.as_ref()),
-            Expr::FunctionCall { name, args }
-              if name == "Power" && args.len() == 2 =>
-            {
-              Some(&args[1])
-            }
-            _ => None,
-          };
-          exp.and_then(try_eval_to_f64).is_some_and(|v| v < 0.0)
-        };
-        let mut main: Vec<f64> = Vec::new();
-        let mut recip: Vec<f64> = Vec::new();
-        for (f, v) in factors.iter().zip(consts.iter()) {
-          if is_reciprocal(f) {
-            recip.push(*v);
-          } else {
-            main.push(*v);
-          }
-        }
-        const_tail.extend(main);
-        const_tail.extend(recip);
+        // A constant-only product folds its factors in canonical order:
+        // `Times[Pi/Sqrt[2], 0.1]` is `(0.1*2^(-1/2))*Pi`, and
+        // `Times[(42 + Pi)/(Pi - 10), r]` takes `(-10 + Pi)^-1` before
+        // `42 + Pi` (wolframscript-verified on 140 products).
+        const_tail.extend(consts);
       }
     } else if !contains_real(arg)
       && let Some(v) = try_eval_to_f64(arg)
@@ -13819,6 +13807,21 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // -Pi] multiplies 0.1*0.3 first, Times[0.1, Pi, E] takes E before Pi) —
   // mirroring the numerified-constant tail in Plus.
   if any_real {
+    // Times is Flat: a nested product's factors fold one at a time like
+    // the others (`Times[Pi/Sqrt[2], 0.1]` multiplies 0.1 by 2^(-1/2),
+    // then by Pi), not as one precomputed value.
+    if symbolic_args
+      .iter()
+      .any(|a| matches!(a, Expr::FunctionCall { name, .. } if name == "Times"))
+    {
+      symbolic_args = symbolic_args
+        .drain(..)
+        .flat_map(|a| match &a {
+          Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+          _ => vec![a],
+        })
+        .collect();
+    }
     let slots = numeric_constant_slots(&symbolic_args);
     let mut constants: Vec<Expr> =
       slots.iter().map(|&i| symbolic_args[i].clone()).collect();
@@ -14735,6 +14738,23 @@ fn divide_two_head(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(r) = direct_real_divide(a, b) {
     return Ok(r);
   }
+  // An exact symbolic numerator over a machine real is the quotient the
+  // `/` operator builds, `Times[a, Power[b, -1]]`, rounded the same way:
+  // wolframscript's `Divide[-46/Pi, 11.7]` and `(-46/Pi)/11.7` agree in
+  // every bit.
+  if matches!(b, Expr::Real(y) if *y != 0.0)
+    && !contains_real(a)
+    && !matches!(
+      a,
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::FunctionCall { .. }
+        if expr_to_rational(a).is_some()
+    )
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      a.clone(),
+      pow(b.clone(), Expr::Integer(-1)),
+    ]));
+  }
   divide_two(a, b)
 }
 
@@ -14792,55 +14812,9 @@ fn direct_real_divide(a: &Expr, b: &Expr) -> Option<Expr> {
       use num_traits::ToPrimitive;
       n.to_f64()?
     }
-    // An EXACT symbolic numeric numerator ((42 + Pi)/(Pi - 10)) folds
-    // through N first, then one IEEE division — wolframscript rounds
-    // once, never through a reciprocal multiply (differential fuzzer,
-    // seed 15033838239546239488). N of the exact part is correctly
-    // rounded: 25 digits is comfortably past double precision, so the
-    // final parse rounds once to the true machine value (10π(84+π)/(π-10)
-    // differs by 1 ulp when folded structurally in doubles).
-    _ => {
-      if contains_real(a) {
-        return None;
-      }
-      // An external exact numeric coefficient combines with the machine
-      // reciprocal before evaluating the symbolic factor. Delegate this
-      // form to the same fold as the infix quotient; symbolic denominators
-      // retain the guarded whole-expression evaluation below.
-      let (num, den) =
-        crate::functions::polynomial_ast::together::extract_num_den(a);
-      // Sums, named constants, and unit numerators use the reciprocal fold.
-      // Evaluating the complete exact expression at guarded precision
-      // first changes the last machine digit for these forms.
-      if matches!(a, Expr::FunctionCall { name, .. } if name == "Plus")
-        || matches!(a, Expr::Identifier(_) | Expr::Constant(_))
-        || matches!(num, Expr::Integer(1))
-      {
-        return None;
-      }
-      if expr_to_rational(&den).is_some()
-        && (!matches!(den, Expr::Integer(1))
-          || crate::functions::polynomial_ast::together::flatten_times_args(
-            std::slice::from_ref(&num),
-          )
-          .iter()
-          .any(|factor| expr_to_rational(factor).is_some()))
-      {
-        return None;
-      }
-      let hi = n_eval_arbitrary(a, 25.0).ok().and_then(|e| match &e {
-        Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
-        Expr::Real(x) => Some(*x),
-        _ => None,
-      });
-      match hi {
-        Some(x) if x.is_finite() => x,
-        _ => match n_eval(a) {
-          Ok(Expr::Real(x)) => x,
-          _ => return None,
-        },
-      }
-    }
+    // An exact symbolic numerator is the operator's quotient
+    // `Times[a, Power[b, -1]]` (see `divide_two_head`).
+    _ => return None,
   };
   Some(Expr::Real(x / y))
 }
