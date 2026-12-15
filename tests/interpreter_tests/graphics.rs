@@ -14692,6 +14692,36 @@ mod plot3d {
       }
     }
 
+    /// An explicit `PlotPoints` without `MaxRecursion` keeps Wolfram's
+    /// default recursion: a surface that bends between the samples (a
+    /// sphere, a radially modulated bloom) is sampled finer than the
+    /// `PlotPoints` grid, while a bilinear patch (above) is not. Woxi used
+    /// to stop at the `PlotPoints` grid, drawing such surfaces as a handful
+    /// of jagged facets.
+    #[test]
+    fn parametric_surface_refines_curved_plot_points_grid() {
+      clear_state();
+      for body in [
+        "{Cos[u] Sin[v], Sin[u] Sin[v], Cos[v]}",
+        "(2 + Cos[3 u] Sin[2 v]) {Cos[u] Sin[v], Sin[u] Sin[v], Cos[v]}",
+      ] {
+        let result = interpret(&format!(
+          "Length[ParametricPlot3D[{body}, {{u, 0, 2 Pi}}, {{v, 0, Pi}}, \
+           PlotPoints -> 10, Mesh -> None][[1, 1]]] > 10^2"
+        ))
+        .unwrap();
+        assert_eq!(result, "True", "{body}");
+      }
+      // `MaxRecursion -> 0` still keeps exactly the `PlotPoints` grid.
+      let result = interpret(
+        "Length[ParametricPlot3D[{Cos[u] Sin[v], Sin[u] Sin[v], Cos[v]}, \
+         {u, 0, 2 Pi}, {v, 0, Pi}, PlotPoints -> 10, MaxRecursion -> 0, \
+         Mesh -> None][[1, 1]]]",
+      )
+      .unwrap();
+      assert_eq!(result, "100");
+    }
+
     /// Regression: an extracted `ParametricPlot3D[…][[1]]` complex baked a
     /// height color into every facet. Default facets carry no color of
     /// their own; an explicit `PlotStyle` color still does.
@@ -61131,7 +61161,7 @@ mod parametric_plot3d {
           "cf = Compile[{{{{x, _Real}}, {{y, _Real}}}}, {{x, y, x y}}]; \
            g[{{a_, b_}}] := cf[a, b]; s = {{{{Cos[u], Sin[v]}}}}; \
            gr = ParametricPlot3D[{body}, {{u, 0, 2.}}, {{v, 0, 2.}}, \
-           PlotPoints -> 3, Mesh -> None]; \
+           PlotPoints -> 3, MaxRecursion -> 0, Mesh -> None]; \
            {{Count[gr, _Polygon, Infinity] > 0, Round[MinMax /@ \
            Transpose[First[Cases[gr, GraphicsComplex[p_, ___] :> p, \
            Infinity]]], 0.01]}}"
@@ -83147,7 +83177,7 @@ mod surface_vertex_colors {
       "p = ParametricPlot3D[{Cos[t] Sin[q], Sin[t] Sin[q], -Cos[q]}, \
        {t, 0, 2 Pi}, {q, 0, Pi}, Mesh -> None, \
        ColorFunction -> (RGBColor[#4/7, #5/4, 0.3] &), \
-       ColorFunctionScaling -> False, PlotPoints -> 4]; \
+       ColorFunctionScaling -> False, PlotPoints -> 4, MaxRecursion -> 0]; \
        Take[p[[1, 2]], {3, 4}]",
     )
     .unwrap();
@@ -83164,7 +83194,7 @@ mod surface_vertex_colors {
     let r = interpret(
       "p = ParametricPlot3D[{3 Cos[t], 3 Sin[t], u}, {t, 0, 2 Pi}, {u, 5, 9}, \
        ColorFunction -> (RGBColor[#4, #5, #3] &), PlotPoints -> 3, \
-       Mesh -> None]; Cases[p[[1, 2]], RGBColor[r_, g_, b_] /; 0 <= r <= 1 && 0 <= g <= 1 \
+       MaxRecursion -> 0, Mesh -> None]; Cases[p[[1, 2]], RGBColor[r_, g_, b_] /; 0 <= r <= 1 && 0 <= g <= 1 \
        && 0 <= b <= 1, Infinity] // Length",
     )
     .unwrap();

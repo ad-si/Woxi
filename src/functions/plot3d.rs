@@ -34071,6 +34071,99 @@ fn part_of(body: &Expr, index: i128) -> Expr {
 }
 
 /// Evaluate a parametric triple {fx(u,v), fy(u,v), fz(u,v)} at given u, v values.
+/// How many times Wolfram's default (`MaxRecursion -> Automatic`)
+/// adaptive sampler halves the cells of a `cells[0] x cells[1]` parameter
+/// grid of the surfaces `bodies` (`{fx, fy, fz}` each) for a uniform grid
+/// to keep up with it: 0 when every cell's center lies on the bilinear
+/// patch through its corners, up to 2 where the surface bends between the
+/// samples. Each halving shrinks that gap about fourfold, so the depth is
+/// the fewest halvings that bring the largest gap under a thousandth of
+/// the surface's extent.
+fn default_surface_recursion_depth(
+  bodies: &[[&Expr; 3]],
+  (uvar, u_min, u_max): (&str, f64, f64),
+  (vvar, v_lo, v_hi): (&str, &Expr, &Expr),
+  cells: [usize; 2],
+) -> usize {
+  const MAX_DEPTH: usize = 2;
+  const TOLERANCE: f64 = 1e-3;
+  let [cells_u, cells_v] = cells;
+  if cells_u == 0 || cells_v == 0 {
+    return 0;
+  }
+  let v_bounds = |u: f64| {
+    let bound = |e: &Expr| {
+      let sub = substitute_var(e, uvar, &Expr::Real(u));
+      evaluate_expr_to_expr(&sub)
+        .ok()
+        .and_then(|r| try_eval_to_f64(&r))
+    };
+    Some((bound(v_lo)?, bound(v_hi)?))
+  };
+  let mut worst = 0.0_f64;
+  let mut lo = [f64::INFINITY; 3];
+  let mut hi = [f64::NEG_INFINITY; 3];
+  for body in bodies {
+    let [fx, fy, fz] =
+      body.map(|e| crate::functions::plot::PlotBody2::new(e, uvar, vvar));
+    let at = |s: f64, t: f64| {
+      let u = u_min + s * (u_max - u_min);
+      let (v0, v1) = v_bounds(u)?;
+      evaluate_parametric_at_uv(&fx, &fy, &fz, u, v0 + t * (v1 - v0))
+        .map(|(x, y, z)| [x, y, z])
+    };
+    // Every sample of the initial grid, so each cell's corners are
+    // evaluated once.
+    let grid: Vec<Vec<Option<[f64; 3]>>> = (0..=cells_u)
+      .map(|i| {
+        (0..=cells_v)
+          .map(|j| at(i as f64 / cells_u as f64, j as f64 / cells_v as f64))
+          .collect()
+      })
+      .collect();
+    for p in grid.iter().flatten().flatten() {
+      for k in 0..3 {
+        lo[k] = lo[k].min(p[k]);
+        hi[k] = hi[k].max(p[k]);
+      }
+    }
+    for i in 0..cells_u {
+      for j in 0..cells_v {
+        let (Some(a), Some(b), Some(c), Some(d)) = (
+          grid[i][j],
+          grid[i + 1][j],
+          grid[i][j + 1],
+          grid[i + 1][j + 1],
+        ) else {
+          continue;
+        };
+        let Some(m) = at(
+          (i as f64 + 0.5) / cells_u as f64,
+          (j as f64 + 0.5) / cells_v as f64,
+        ) else {
+          continue;
+        };
+        let gap = (0..3)
+          .map(|k| (m[k] - (a[k] + b[k] + c[k] + d[k]) / 4.0).powi(2))
+          .sum::<f64>()
+          .sqrt();
+        worst = worst.max(gap);
+      }
+    }
+  }
+  let extent = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
+  if !(extent.is_finite() && extent > 0.0) {
+    return 0;
+  }
+  let mut gap = worst / extent;
+  let mut depth = 0;
+  while gap > TOLERANCE && depth < MAX_DEPTH {
+    gap /= 4.0;
+    depth += 1;
+  }
+  depth
+}
+
 fn evaluate_parametric_at_uv(
   fx: &crate::functions::plot::PlotBody2,
   fy: &crate::functions::plot::PlotBody2,
@@ -35198,6 +35291,27 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       GRID_N
     }
   };
+  // An explicit `PlotPoints` without `MaxRecursion` keeps Wolfram's
+  // default recursion, which still halves the cells of the initial grid
+  // where the surface bends between its samples (a coarse
+  // `PlotPoints -> 10` flower comes out with smooth petals) and leaves a
+  // grid that already follows the surface (a plane, a bilinear patch)
+  // alone. Woxi refines uniformly, so the whole grid is halved as often as
+  // its most curved cell asks for.
+  let max_recursion = max_recursion.or_else(|| {
+    let p = plot_points?;
+    let cells_u = p - 1;
+    let cells_v = plot_points_v.unwrap_or(p) - 1;
+    Some(default_surface_recursion_depth(
+      &surfaces
+        .iter()
+        .map(|s| [&s.fx, &s.fy, &s.fz])
+        .collect::<Vec<_>>(),
+      (&uvar, u_min, u_max),
+      (&vvar, &v_lo_expr, &v_hi_expr),
+      [cells_u, cells_v],
+    ))
+  });
   // Wolfram starts `ParametricPlot3D` from 15 samples per direction.
   let recursion_grid = |p: Option<usize>, auto: usize| -> usize {
     match (p, max_recursion) {
