@@ -98,15 +98,6 @@ wolframscript check. The single letters of `ToString[f[n], TraditionalForm]`
 in the same snapshot (`Cₙ`) are italic, while Woxi sets them upright, as
 noted for inline box code above.
 
-### A typeset sum in a graphics label is drawn without operator spacing
-
-`ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
-`σ(n) − n` in a published Demonstration snapshot: the binary `+`/`−` of a
-sum gets space on both sides, as relations (`x = 5`) already do in Woxi.
-Woxi draws the label as `σ(n)-n`, and its unit tests assert the unspaced
-form (`(x-4)`) for TraditionalForm labels. Changing it shifts the width and
-placement of many typeset labels, so it waits for a wolframscript check.
-
 ### `Sum` does not give its index a value seen by other definitions
 
 `f[] := k; Sum[f[], {k, 4}]` is `10` in Wolfram, whose `Sum` gives `k`
