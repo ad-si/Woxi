@@ -200,8 +200,12 @@ impl Color {
   }
 
   pub(crate) fn from_hue(h: f64, s: f64, b: f64) -> Self {
-    // HSB to RGB conversion
+    // HSB to RGB conversion. The hue is cyclic, while saturation and
+    // brightness outside `0..=1` are clipped to that range (so e.g.
+    // `Hue[2.4, 2.1, 3.4]` paints like `Hue[0.4, 1, 1]`).
     let h = ((h % 1.0) + 1.0) % 1.0;
+    let s = if s.is_nan() { 0.0 } else { s.clamp(0.0, 1.0) };
+    let b = if b.is_nan() { 0.0 } else { b.clamp(0.0, 1.0) };
     let i = (h * 6.0).floor() as i32;
     let f = h * 6.0 - i as f64;
     let p = b * (1.0 - s);
