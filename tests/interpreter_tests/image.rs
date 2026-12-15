@@ -4014,6 +4014,57 @@ mod image_processing {
     );
   }
 
+  // A part of f that does not depend on the pixel, such as the normalizing
+  // `Max[ImageData[img]]`, gives the same image as evaluating it per pixel,
+  // and is computed once, so a full-size image is processed quickly.
+  #[test]
+  fn image_apply_with_pixel_independent_part() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "img = Image[{{0.2, 0.4}, {0.8, 0.1}}]; \
+         With[{im = img}, ImageData[ImageApply[#/Max[ImageData[im]] &, im]]]"
+      )
+      .unwrap(),
+      "{{0.25, 0.5}, {1., 0.125}}"
+    );
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "img = Image[Table[Mod[x y, 256], {x, 256}, {y, 256}], \"Byte\"]; \
+         r = With[{im = img}, \
+           ImageApply[1/Max[ImageData[im]]^2 #^2 &, im]]; \
+         {ImageDimensions[r], Max[ImageData[r]]}"
+      )
+      .unwrap(),
+      "{{256, 256}, 1.}"
+    );
+    assert!(start.elapsed().as_secs() < 60, "took {:?}", start.elapsed());
+  }
+
+  // Parts that are not fixed stay per pixel: a random term draws a new
+  // value for every pixel, and a symbol's value is read on every call.
+  #[test]
+  fn image_apply_keeps_pixel_varying_parts() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "SeedRandom[1]; \
+         Length[Union[Flatten[ImageData[ \
+           ImageApply[0 # + RandomReal[] &, Image[ConstantArray[0., {4, 4}]]]]]]]"
+      )
+      .unwrap(),
+      "16"
+    );
+    assert_eq!(
+      interpret(
+        "k = 0; ImageData[ImageApply[(k++; # + k/10) &, Image[{{0., 0., 0.}}]]]"
+      )
+      .unwrap(),
+      interpret("ImageData[Image[{{0.1, 0.2, 0.3}}]]").unwrap()
+    );
+  }
+
   // When f returns a list, the result keeps that channel count.
   #[test]
   fn image_apply_reverse_keeps_three_channels() {

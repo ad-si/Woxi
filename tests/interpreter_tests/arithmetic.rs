@@ -8224,6 +8224,26 @@ mod min_max_identity {
     assert_eq!(interpret("Max[5]").unwrap(), "5");
   }
 
+  // Lists of plain numbers (an image's pixel data) are scanned once rather
+  // than sorted, so a large matrix is reduced quickly.
+  #[test]
+  fn max_min_plain_number_matrix() {
+    assert_eq!(interpret("Max[{{3, 7.5}, {-2, 7}}, 1]").unwrap(), "7.5");
+    assert_eq!(interpret("Min[{{3, 7.5}, {-2, 7}}, 1]").unwrap(), "-2");
+    assert_eq!(interpret("Max[{4, 9, 2}, {8}]").unwrap(), "9");
+    assert_eq!(interpret("Min[{0.25, 0.5}, 0.125]").unwrap(), "0.125");
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "d = Table[Mod[x y, 251]/250., {x, 300}, {y, 300}]; \
+         Table[{Max[d], Min[d]}, {20}] // Union"
+      )
+      .unwrap(),
+      "{{1., 0.}}"
+    );
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+  }
+
   #[test]
   fn max_min_deduplicate_symbolic_args() {
     // Max/Min are idempotent: duplicate symbolic arguments are removed.
