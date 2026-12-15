@@ -5260,6 +5260,14 @@ mod fuzz_hard_errors {
     check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
     check("N[1.5, 0]", "1.5", &[]);
     check("N[1, $MinPrecision]", "0``0", &[]);
+    // The accuracy is -Log10 of the magnitude rounded once, not the
+    // logarithm of the magnitude already rounded to a machine number.
+    check(
+      "N[{1/7, Pi, E, 2/3}, 0]",
+      "{0``0.8450980400142568, 0``-0.49714987269413385, \
+       0``-0.4342944819032518, 0``0.17609125905568124}",
+      &[],
+    );
   }
 
   /// Regression: the magnitude `N[x, 0]` keeps was the platform's `log10`
@@ -5271,6 +5279,23 @@ mod fuzz_hard_errors {
     check("N[1/3, 0]", "0``0.47712125471966244", &[]);
     check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
     check("N[-10^400/3, 0]", "0``-399.52287874528037", &[]);
+  }
+
+  #[test]
+  fn n_precision_zero_accuracy_is_read_off_the_digits() {
+    // The accuracy is -Log10 of the magnitude, rounded once from an
+    // extended-precision value (not from the platform's `log10` of a
+    // rounded machine number), and a magnitude past the machine range
+    // still gives its zero.
+    check("N[Pi, 0]", "0``-0.49714987269413385", &[]);
+    check("N[1/3, 0]", "0``0.47712125471966244", &[]);
+    check("N[10^400, 0]", "0``-400.", &[]);
+    clear_state();
+    let acc: f64 = interpret("Accuracy[N[8/7 10^-400, 0]]")
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!((acc - 399.942_008_053_022_3).abs() < 1e-9, "{acc}");
   }
 
   #[test]
@@ -16249,15 +16274,35 @@ mod fuzz_hard_errors {
         "DateDifference::date: Expression x cannot be interpreted as a date specification.",
       ],
     );
-    // A lone date is measured against today, so the day count changes
-    // daily: compare it with the count back to that date from `Today`.
+    // The one-date form measures from the date to now, so the day count
+    // grows every day: compare it with the days elapsed since 2020-01-01
+    // (allowing one day of slack for the time zone).
     clear_state();
-    let lone = interpret_with_stdout("DateDifference[{2020, 1, 1}]").unwrap();
-    assert!(lone.warnings.is_empty(), "{:?}", lone.warnings);
-    let days =
-      interpret("QuantityMagnitude[DateDifference[Today, {2020, 1, 1}]]")
-        .unwrap();
-    assert_eq!(lone.result, format!("{days} days"));
+    let r = interpret_with_stdout("DateDifference[{2020, 1, 1}]").unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let days: i64 = r
+      .result
+      .strip_prefix('-')
+      .and_then(|rest| rest.strip_suffix(" days"))
+      .and_then(|n| n.parse().ok())
+      .unwrap_or_else(|| panic!("unexpected result {}", r.result));
+    let unix_days = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap()
+      .as_secs() as i64
+      / 86_400;
+    // 2020-01-01 is day 18262 after the Unix epoch.
+    let elapsed = unix_days - 18_262;
+    assert!((days - elapsed).abs() <= 1, "{days} vs {elapsed}");
+    // The one-date form counts from the date to today, so the expected
+    // day count is computed rather than pinned to the day it was written.
+    let start = chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
+    let days = (chrono::Local::now().date_naive() - start).num_days();
+    check(
+      "DateDifference[{2020, 1, 1}]",
+      &format!("-{days} days"),
+      &[],
+    );
   }
 
   #[test]
