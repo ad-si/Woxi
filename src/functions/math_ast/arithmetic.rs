@@ -8593,6 +8593,16 @@ fn order_factor_vs_additive(
   {
     return Ordering::Less;
   }
+  // A top term under a root (exponent strictly between 0 and 1) puts the
+  // sum first, whatever its coefficient: `(a + Sqrt[y])*y`,
+  // `(a + Sqrt[y])*Sqrt[y]`, `(a + b*y^(1/3))*Sqrt[y]` — but
+  // `y^2*(a + y)` (wolframscript-verified).
+  if let (Some(_), Some(h)) = (fe, he)
+    && h > 0.0
+    && h < 1.0
+  {
+    return Ordering::Greater;
+  }
   // A sum topped by a reciprocal power of a positive power's base leads
   // it: `(a + b/k)*k`, `(a + (b*c)/Sqrt[k])*Sqrt[k]`, `(a + b/k)*Sqrt[k]`
   // — but `k^2*(a + b*k)` (wolframscript-verified).

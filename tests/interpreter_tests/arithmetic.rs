@@ -19648,3 +19648,38 @@ mod power_infy_rational_exponent {
     assert!(m.contains(" - encountered"), "{m}");
   }
 }
+
+mod factor_vs_sum_topped_by_a_root {
+  use super::*;
+
+  // A sum whose top term is a root (exponent between 0 and 1) of the
+  // factor's base sorts before the factor.
+  #[test]
+  fn sum_leads() {
+    for (code, expected) in [
+      ("y (Sqrt[y] - x)", "(-x + Sqrt[y])*y"),
+      ("y (Sqrt[y] + 1)", "(1 + Sqrt[y])*y"),
+      ("y^2 (a + Sqrt[y])", "(a + Sqrt[y])*y^2"),
+      ("Sqrt[y] (a + Sqrt[y])", "(a + Sqrt[y])*Sqrt[y]"),
+      ("y^(1/3) (a + y^(1/4))", "(a + y^(1/4))*y^(1/3)"),
+      ("Sqrt[y] (a + b y^(1/3))", "(a + b*y^(1/3))*Sqrt[y]"),
+      ("y (a + I Sqrt[y])", "(a + I*Sqrt[y])*y"),
+      ("y * -2 * (Sqrt[y] - (x - 42))", "-2*(42 - x + Sqrt[y])*y"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn factor_leads() {
+    for (code, expected) in [
+      ("y^2 (a + y)", "y^2*(a + y)"),
+      ("Sqrt[y] (a + y)", "Sqrt[y]*(a + y)"),
+      ("y^(3/2) (a + y)", "y^(3/2)*(a + y)"),
+      ("y^2 (a + y^(3/2))", "y^2*(a + y^(3/2))"),
+      ("y (z + Sqrt[y])", "y*(Sqrt[y] + z)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
