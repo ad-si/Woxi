@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `ChemicalData` describes cholesterol, testosterone, norethindrone,
+    strychnine, amygdalin and beta-carotene as their natural
+    stereoisomers, as Wolfram does. Their `"MoleculePlot"`,
+    `"SpaceFillingMoleculePlot"` and `"AtomPositions"` used to be
+    `Missing["NotAvailable"]`, because PubChem has no 3-D conformer for the
+    stereo-less records the table pointed at.
 - A `Graphics3D` seen through a `ViewVector` camera keeps its axes: each
     axis is drawn in perspective through `AxesOrigin` (or along its box
     edge) with its tick labels, as in the Wolfram front end. They used to
