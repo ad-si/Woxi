@@ -1772,13 +1772,30 @@ zero diverges: Woxi gives `0.`20.` for `0``20 * 2` and `0``20 / Log[10]`
 and `1.`20.` for `0``20 + 1` (wolframscript: `1.0000000000000000000`20.`). So `Log[10, N[1, 20]]` prints `0.`20.`
 instead of `0``20.36221568869946`.
 
-### An accuracy-form literal's precision differs in the last digit
+### Precision and accuracy differ in the last bit
 
 `1.5``20` stores its precision as `20 + log10(1.5)`. Woxi computes that with
-`f64::log10` and gets `20.17609125905568`; wolframscript computes it at
-arbitrary precision and gets `20.176091259055685`. Visible whenever the
-precision tag is printed. `Accuracy[1.5]` differs in the last ULP for the same
-reason.
+`f64::log10` and gets `20.17609125905568`; wolframscript gets
+`20.176091259055685`. Visible whenever the precision tag is printed.
+`Accuracy[1.5]` differs in the last ULP for the same reason.
+
+Decoded 2026-12-15: wolframscript keeps precision in **bits** and converts
+for display. `(20 log2(10) + log2(1.5)) log10(2)` is `20.176091259055685`,
+and `(30 log2(10) - log2(2.5)) log10(2)` is wolframscript's
+`Accuracy[2.5``20 * 0``30]` = `29.60205999132796` (Woxi:
+`29.602059991327963`). Woxi's decimal precision arithmetic differs in
+the last bit in many places:
+
+```sh
+wolframscript -code 'Precision[1.`30 + 2.`20]'      # 20.176091259033974 (Woxi 20.176091259033967)
+wolframscript -code 'Precision[Log[3.`30]]'         # 30.040844452568923 (Woxi 30.04084445256892)
+wolframscript -code 'Precision[1.5`30 + 2.25`30]'   # 29.999999999999996 (Woxi 30.)
+wolframscript -code 'Precision[2.`30^3.5`30]'       # 29.22723724389237 (Woxi 29.227237243892375)
+```
+
+A fix stores precision in bits throughout. The formulas themselves match:
+`x^y` with an arbitrary-precision exponent has relative error
+`|y| 10^-p + |Log[x]| |y| 10^-q`.
 
 ### A symbolic constant raised to a BigFloat exponent stays symbolic
 

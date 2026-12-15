@@ -536,6 +536,10 @@ pub fn real_constant_f64(expr: &Expr) -> Option<f64> {
 /// rationalized system's exact solution is made of) overflow or underflow
 /// in machine arithmetic even when their value is moderate; such an
 /// expression is evaluated at higher precision instead.
+fn is_e_constant(e: &Expr) -> bool {
+  matches!(e, Expr::Constant(name) | Expr::Identifier(name) if name == "E")
+}
+
 pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
   let machine = try_eval_to_f64_machine(expr);
   if machine.is_some_and(|v| v.is_finite() && v != 0.0)
@@ -619,6 +623,11 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           }
         }
         BinaryOperator::Power => {
+          // A power of E is the exponential function, not a power of
+          // E's rounded value: `N[E^2]` is `7.38905609893065`.
+          if is_e_constant(left) {
+            return Some(r.exp());
+          }
           if l > 0.0
             && let Expr::FunctionCall { name, args } = right.as_ref()
             && name == "Rational"
@@ -903,6 +912,9 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       "Log2" if args.len() == 1 => try_eval_to_f64_machine(&args[0])
         .and_then(|v| if v > 0.0 { Some(v.log2()) } else { None }),
       "Power" if args.len() == 2 => {
+        if is_e_constant(&args[0]) {
+          return Some(try_eval_to_f64_machine(&args[1])?.exp());
+        }
         let b = try_eval_to_f64_machine(&args[0])?;
         if b > 0.0
           && let Expr::FunctionCall { name: r, args: ra } = &args[1]

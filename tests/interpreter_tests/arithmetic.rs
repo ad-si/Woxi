@@ -19532,3 +19532,93 @@ mod gaussian_power_canonical_forms {
     }
   }
 }
+
+mod machine_power_rounding {
+  use super::*;
+
+  // A power of E is the exponential function, correctly rounded, not a
+  // power of E's machine value.
+  #[test]
+  fn powers_of_e_are_exponentials() {
+    for (code, expected) in [
+      ("InputForm[N[E^2]]", "InputForm[7.38905609893065]"),
+      ("InputForm[N[E^3]]", "InputForm[20.085536923187668]"),
+      ("InputForm[N[E^10]]", "InputForm[22026.465794806718]"),
+      ("InputForm[N[E^Pi]]", "InputForm[23.140692632779267]"),
+      ("InputForm[N[E^E]]", "InputForm[15.154262241479262]"),
+      ("InputForm[N[2 E^2]]", "InputForm[14.7781121978613]"),
+      ("InputForm[13.9 E^2]", "InputForm[102.70787977513605]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // An inexact real base makes an exact numeric exponent inexact.
+  #[test]
+  fn inexact_base_numericizes_the_exponent() {
+    for (code, expected) in [
+      ("InputForm[2.^Pi]", "InputForm[8.824977827076287]"),
+      ("InputForm[2.^E]", "InputForm[6.5808859910179205]"),
+      ("InputForm[2.5^Sqrt[2]]", "InputForm[3.654030409216537]"),
+      ("InputForm[2.^Log[3]]", "InputForm[2.141486063903278]"),
+      ("InputForm[2.^(Pi x)]", "InputForm[2.^(Pi*x)]"),
+      (
+        "InputForm[2.`30^Pi]",
+        "InputForm[8.8249778270762876238564296042080015817`29.201820131641885]",
+      ),
+      ("InputForm[1.`30^Pi]", "InputForm[1.`29.502850127305866]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A negative machine base: magnitude Exp[b Log[|a|]] for an inexact
+  // exponent, the cosine's rounding noise kept, and a unit imaginary
+  // part still inexact.
+  #[test]
+  fn negative_base_principal_value() {
+    for (code, expected) in [
+      (
+        "InputForm[(-2.)^0.5]",
+        "InputForm[8.659560562354932*^-17 + 1.414213562373095*I]",
+      ),
+      (
+        "InputForm[(-2.)^Pi]",
+        "InputForm[-7.966178303885689 - 3.797398698989752*I]",
+      ),
+      (
+        "InputForm[(-5.)^(-1.3)]",
+        "InputForm[-0.07253668093437604 + 0.09983817620906123*I]",
+      ),
+      (
+        "InputForm[(-8.)^(1/3)]",
+        "InputForm[1.0000000000000002 + 1.7320508075688772*I]",
+      ),
+      (
+        "InputForm[(-1.)^0.5]",
+        "InputForm[6.123233995736766*^-17 + 1.*I]",
+      ),
+      ("InputForm[(-1.)^(1/2)]", "InputForm[0. + 1.*I]"),
+      (
+        "InputForm[Sqrt[-2.]]",
+        "InputForm[0. + 1.4142135623730951*I]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Exp of an accuracy-form zero is 1 at that precision; it used to
+  // recurse between Exp and Power until the stack overflowed.
+  #[test]
+  fn exp_of_accuracy_zero() {
+    for (code, expected) in [
+      ("InputForm[Exp[0``30]]", "InputForm[1.`30.]"),
+      ("InputForm[E^0``30]", "InputForm[1.`30.]"),
+      ("InputForm[Exp[0``0.5]]", "InputForm[1.`0.5]"),
+      ("InputForm[Exp[0``-3]]", "InputForm[0``-3.]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

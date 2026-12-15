@@ -1071,8 +1071,10 @@ pub fn bigfloat_exp(
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
   let x_val: f64 = digits.parse().ok()?;
-  if x_val == 0.0 {
-    return None;
+  // A zero carries its accuracy, which is the result's precision:
+  // `Exp[0``30]` is `1.``30.`, and below one digit it stays `0``a`.
+  if x_val == 0.0 && prec <= 0.0 {
+    return Some(Ok(Expr::BigFloat("0".to_string(), prec)));
   }
   // Past the representable decimal exponent the result is Overflow[] or
   // Underflow[].
@@ -1089,7 +1091,11 @@ pub fn bigfloat_exp(
   };
   let x = parse_bigfloat_digits(digits, bits, rm, &mut cc);
   let result = x.exp(bits, rm, &mut cc);
-  let result_prec = prec - x_val.abs().log10();
+  let result_prec = if x_val == 0.0 {
+    prec
+  } else {
+    prec - x_val.abs().log10()
+  };
   let digits = wl_fraction_digits(&result, result_prec);
   match bigfloat_to_string(&result, Some(digits), rm, &mut cc) {
     Ok(s) => Some(Ok(Expr::BigFloat(s, result_prec))),

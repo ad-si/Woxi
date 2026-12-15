@@ -16226,6 +16226,42 @@ fn machine_imaginary_coefficient(e: &Expr) -> Option<f64> {
 
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
+  // An inexact real base makes an exact numeric exponent inexact at its
+  // precision: `2.^Pi` is `8.824977827076287`, `2.``30^Pi` keeps 30 digits'
+  // worth of it.
+  if matches!(base, Expr::Real(_) | Expr::BigFloat(..))
+    && !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+    && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+    && !super::numeric_utils::contains_inexact_real(exp)
+    && crate::functions::predicate_ast::is_numeric_q(exp)
+  {
+    // An arbitrary-precision base numericizes the exponent so that its
+    // error, magnified by Log[base], matches the base's own:
+    // `Precision[2.``30^Pi]` is `30 - Log10[2 Pi]`.
+    let precision = match base {
+      Expr::BigFloat(digits, p) => {
+        let log_base = digits.parse::<f64>().map(|x| x.abs().ln().abs());
+        Some(match log_base {
+          Ok(l) if l > 0.0 && l.is_finite() => p + l.log10(),
+          _ => p + 20.0,
+        })
+      }
+      _ => None,
+    };
+    let numeric = match precision {
+      Some(p) => crate::evaluator::evaluate_function_call_ast(
+        "N",
+        &[exp.clone(), Expr::Real(p.max(1.0))],
+      )?,
+      None => crate::evaluator::evaluate_function_call_ast(
+        "N",
+        std::slice::from_ref(exp),
+      )?,
+    };
+    if super::numeric_utils::contains_inexact_real(&numeric) {
+      return power_two(base, &numeric);
+    }
+  }
   // A machine-complex power (`2^m` or `m^2` over a complex matrix) is taken
   // directly.
   if let Some(power) =
@@ -18392,49 +18428,53 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       // Negative base with fractional exponent: use complex arithmetic
       // (-x)^r = x^r * e^(i*pi*r) = x^r * (cos(pi*r) + i*sin(pi*r))
       let pos_base = a.abs();
-      let magnitude = match exp {
+      let half_power = match exp {
         Expr::FunctionCall { name, args } if name == "Rational" => {
           match args.as_slice() {
-            [Expr::Integer(p), Expr::Integer(2)] => {
+            [Expr::Integer(p), Expr::Integer(2)] => Some(
               crate::functions::math_ast::numeric_utils::machine_half_power(
                 pos_base, *p,
-              )
-            }
-            _ => pos_base.powf(b),
+              ),
+            ),
+            _ => None,
           }
         }
-        _ => pos_base.powf(b),
+        _ => None,
       };
       let angle = std::f64::consts::PI * b;
-      let re = magnitude * angle.cos();
-      let im = magnitude * angle.sin();
-      // Round components that are noise next to the result's size.
-      let re = if re.abs() < 1e-15 * magnitude {
-        0.0
+      let (re, im) = if let Some(magnitude) = half_power {
+        let re = magnitude * angle.cos();
+        let im = magnitude * angle.sin();
+        // Round components that are noise next to the result's size.
+        (
+          if re.abs() < 1e-15 * magnitude {
+            0.0
+          } else {
+            re
+          },
+          if im.abs() < 1e-15 * magnitude {
+            0.0
+          } else {
+            im
+          },
+        )
       } else {
-        re
-      };
-      let im = if im.abs() < 1e-15 * magnitude {
-        0.0
-      } else {
-        im
+        // Wolfram keeps the cosine's rounding noise, so `(-2.)^0.5` is
+        // `8.659560562354932*^-17 + 1.414213562373095*I`. An inexact
+        // exponent takes the magnitude as Exp[b Log[|a|]], an exact one
+        // as a correctly rounded power (`(-8.)^(1/3)` has magnitude 2).
+        let magnitude = if matches!(exp, Expr::Real(_)) {
+          (b * pos_base.ln()).exp()
+        } else {
+          pos_base.powf(b)
+        };
+        (magnitude * angle.cos(), magnitude * angle.sin())
       };
       if im == 0.0 {
         Ok(Expr::Real(re))
       } else {
-        // Return re + im*I as a complex expression
-        let im_part = if im == 1.0 {
-          id_expr("I")
-        } else if im == -1.0 {
-          neg(id_expr("I"))
-        } else {
-          times(vec![Expr::Real(im), id_expr("I")])
-        };
-        if re == 0.0 {
-          Ok(im_part)
-        } else {
-          Ok(plus(vec![Expr::Real(re), im_part]))
-        }
+        // A machine complex number keeps both parts: `0. + 1.*I`.
+        Ok(build_complex_float_expr_keep_real(re, im))
       }
     } else if has_real {
       // A power past the machine range is promoted to an arbitrary-
@@ -20224,8 +20264,22 @@ fn try_bigfloat_power(
   };
 
   let rm = RoundingMode::ToEven;
-  let result_prec =
-    crate::clamp_to_precision_bounds(base_prec - exp_val.abs().log10());
+  // The base's relative error contributes |y| times itself; an inexact
+  // exponent's error contributes |Log[x]| times its absolute error.
+  let result_prec = crate::clamp_to_precision_bounds(match exp {
+    Expr::BigFloat(_, exp_prec) => {
+      let log_base = match base {
+        Expr::BigFloat(digits, _) => {
+          digits.parse::<f64>().map_or(0.0, |x| x.abs().ln().abs())
+        }
+        _ => 0.0,
+      };
+      let y = exp_val.abs();
+      -(y * 10f64.powf(-base_prec) + log_base * y * 10f64.powf(-exp_prec))
+        .log10()
+    }
+    _ => base_prec - exp_val.abs().log10(),
+  });
   let bits = nominal_bits(base_prec.max(result_prec).ceil() as usize);
   let mut cc = match crate::functions::math_ast::numerical::astro_consts() {
     Ok(c) => c,
