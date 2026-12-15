@@ -10375,6 +10375,34 @@ mod graphics {
         assert!(svg.contains("rx=\"5.00\" ry=\"5.00\""), "{svg}");
       }
 
+      // `Circle[c, Scaled[r]]` and `Circle[c, Offset[r]]` size their outline
+      // like the matching `Disk`, instead of falling back to a unit radius
+      // that also widens the plot range.
+      #[test]
+      fn circle_with_scaled_or_offset_radius_strokes_an_outline() {
+        let svg = export_svg(
+          "Graphics[{Circle[{1, 1}, Scaled[.1]]}, \
+           PlotRange -> {{0, 2}, {0, 2}}, ImageSize -> {200, 200}]",
+        );
+        assert!(
+          svg.contains("rx=\"19.90\" ry=\"19.90\" fill=\"none\""),
+          "expected a 19.9px circle outline, got {svg}"
+        );
+        let svg = export_svg(
+          "Graphics[{Circle[{1, 1}, Offset[5]]}, \
+           PlotRange -> {{0, 40}, {0, 40}}, ImageSize -> {200, 200}]",
+        );
+        assert!(
+          svg.contains("rx=\"5.00\" ry=\"5.00\" fill=\"none\""),
+          "expected a 5pt circle outline, got {svg}"
+        );
+        // Without an explicit range, the scaled circle does not stretch the
+        // automatic range to a unit circle around its center.
+        let svg =
+          export_svg("Graphics[{Circle[{0, 0}, Scaled[.05]], Point[{4, 4}]}]");
+        assert!(!svg.contains("rx=\"172"), "{svg}");
+      }
+
       // A `TableForm` of `Grid`s labeling a point lays the grids out as a
       // table, not as the literal source `Grid[{{…}}]`.
       #[test]

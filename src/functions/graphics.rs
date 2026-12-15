@@ -1362,6 +1362,8 @@ enum Primitive {
     /// `Offset` radius: `frac`/`frac_y` are printer's points on screen, not
     /// a fraction of the plot width.
     offset: bool,
+    /// Stroke only the boundary (`Circle[c, Scaled[r]]`) instead of filling.
+    outline: bool,
     style: StyleState,
   },
   DiskSector {
@@ -5620,6 +5622,10 @@ fn parse_circle(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   } else {
     expr_to_point(&args[0]).unwrap_or((0.0, 0.0))
   };
+  if let Some(prim) = scaled_round_prim(args, cx, cy, true, style) {
+    prims.push(prim);
+    return;
+  }
   let (rx, ry) = match args.get(1) {
     Some(r) => expr_to_radii(r).unwrap_or((1.0, 1.0)),
     None => (1.0, 1.0),
@@ -5637,44 +5643,54 @@ fn parse_circle(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   });
 }
 
+/// `Disk[c, Scaled[r]]` / `Circle[c, Offset[r]]` and friends: a round shape
+/// whose radius is a fraction of the plot range (`Scaled`) or a fixed screen
+/// size (`Offset`), resolved only once the plot range is known. `outline`
+/// strokes the boundary (`Circle`) instead of filling it (`Disk`).
+fn scaled_round_prim(
+  args: &[Expr],
+  cx: f64,
+  cy: f64,
+  outline: bool,
+  style: &StyleState,
+) -> Option<Primitive> {
+  let Some(Expr::FunctionCall { name, args: r }) = args.get(1) else {
+    return None;
+  };
+  if args.len() != 2
+    || r.len() != 1
+    || matches!(COORD_MODE.with(std::cell::Cell::get), CoordMode::Known(_))
+  {
+    return None;
+  }
+  let scaled = match name.as_str() {
+    "Scaled" => true,
+    "Offset" => false,
+    _ => return None,
+  };
+  let (frac, frac_y) = expr_to_f64(&r[0])
+    .map(|v| (v, v))
+    .or_else(|| expr_to_point(&r[0]))?;
+  Some(Primitive::ScaledDisk {
+    cx,
+    cy,
+    frac,
+    frac_y,
+    offset: !scaled,
+    outline,
+    style: style.clone(),
+  })
+}
+
 fn parse_disk(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   let (cx, cy) = if args.is_empty() {
     (0.0, 0.0)
   } else {
     expr_to_point(&args[0]).unwrap_or((0.0, 0.0))
   };
-  if let Some(Expr::FunctionCall { name, args: r }) = args.get(1)
-    && args.len() == 2
-    && r.len() == 1
-    && !matches!(COORD_MODE.with(std::cell::Cell::get), CoordMode::Known(_))
-  {
-    let scaled = name == "Scaled";
-    // `Offset[r]` / `Offset[{rx, ry}]`: a radius in screen points.
-    let offset = if name == "Offset" {
-      expr_to_f64(&r[0])
-        .map(|v| (v, v))
-        .or_else(|| expr_to_point(&r[0]))
-    } else {
-      None
-    };
-    let sizes = if scaled {
-      expr_to_f64(&r[0])
-        .map(|f| (f, f))
-        .or_else(|| expr_to_point(&r[0]))
-    } else {
-      offset
-    };
-    if let Some((frac, frac_y)) = sizes {
-      prims.push(Primitive::ScaledDisk {
-        cx,
-        cy,
-        frac,
-        frac_y,
-        offset: !scaled,
-        style: style.clone(),
-      });
-      return;
-    }
+  if let Some(prim) = scaled_round_prim(args, cx, cy, false, style) {
+    prims.push(prim);
+    return;
   }
   let (rx, ry) = match args.get(1) {
     Some(r) => expr_to_radii(r).unwrap_or((1.0, 1.0)),
@@ -15029,6 +15045,7 @@ fn rotate_primitive(
       frac,
       frac_y,
       offset,
+      outline,
       style,
     } => {
       let (nx, ny) = rp(*cx, *cy);
@@ -15038,6 +15055,7 @@ fn rotate_primitive(
         frac: *frac,
         frac_y: *frac_y,
         offset: *offset,
+        outline: *outline,
         style: style.clone(),
       }
     }
@@ -15394,6 +15412,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       frac,
       frac_y,
       offset,
+      outline,
       style,
     } => Primitive::ScaledDisk {
       cx: cx + dx,
@@ -15401,6 +15420,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       frac: *frac,
       frac_y: *frac_y,
       offset: *offset,
+      outline: *outline,
       style: style.clone(),
     },
     Primitive::InsetGraphic {
@@ -15695,6 +15715,7 @@ fn scale_primitive(
       frac,
       frac_y,
       offset,
+      outline,
       style,
     } => {
       let (nx, ny) = sp(*cx, *cy);
@@ -15704,6 +15725,7 @@ fn scale_primitive(
         frac: *frac,
         frac_y: *frac_y,
         offset: *offset,
+        outline: *outline,
         style: style.clone(),
       }
     }
@@ -20608,6 +20630,7 @@ fn render_primitive_smoothing_as_given(
       frac,
       frac_y,
       offset,
+      outline,
       style,
     } => {
       let (rx, ry) = if *offset {
@@ -20617,14 +20640,25 @@ fn render_primitive_smoothing_as_given(
         // Fractions of the plot range's width and height.
         (frac * bb.width(), frac_y * bb.height())
       };
-      let disk = Primitive::Disk {
-        cx: *cx,
-        cy: *cy,
-        rx,
-        ry,
-        style: style.clone(),
+      let shape = if *outline {
+        Primitive::CircleArc {
+          cx: *cx,
+          cy: *cy,
+          rx,
+          ry,
+          angles: None,
+          style: style.clone(),
+        }
+      } else {
+        Primitive::Disk {
+          cx: *cx,
+          cy: *cy,
+          rx,
+          ry,
+          style: style.clone(),
+        }
       };
-      render_primitive(&disk, prim_index, bb, svg_w, svg_h, out);
+      render_primitive(&shape, prim_index, bb, svg_w, svg_h, out);
     }
     Primitive::Disk {
       cx,
@@ -66944,9 +66978,9 @@ pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
 /// [`manipulate_locator_markers`]) show as markers on the outermost 2D
 /// graphic the body returns, the way Wolfram places a Manipulate's Locators
 /// — a graphic nested inside it (an `Inset` picture) never takes them.
-/// `Sort` orders positions shortest first, so an enclosing graphic wins
-/// over the ones it contains.
-/// The
+/// Among sibling graphics (`Column[{title, plot}]`) the first one spanning
+/// a 2D plot range wins: a text-only title strip has no area to drag a
+/// point in, so the Locators go to the picture below it. The
 /// markers join the graphic's `Epilog`, so they neither move its plot range
 /// nor hide its own epilog; a result with no graphic is returned unchanged.
 /// Each variable may hold one point or a list of points. Every marker is a
@@ -67002,7 +67036,14 @@ pub fn locator_marker_body(
     "Module[{{woxiRes = ({body}), woxiPos, woxiGraphic}}, \
      woxiPos = Position[woxiRes, _Graphics, Heads -> False]; \
      If[woxiPos === {{}}, woxiRes, \
-     woxiPos = First[Sort[woxiPos]]; \
+     woxiPos = Sort[woxiPos]; \
+     woxiPos = Select[woxiPos, Function[woxiQ, NoneTrue[woxiPos, \
+     Function[woxiO, Length[woxiO] < Length[woxiQ] && \
+     Take[woxiQ, Length[woxiO]] === woxiO]]]]; \
+     woxiPos = SelectFirst[woxiPos, Function[woxiQ, \
+     With[{{woxiR = Quiet[PlotRange[Extract[woxiRes, woxiQ]]]}}, \
+     MatrixQ[woxiR, NumericQ] && Dimensions[woxiR] === {{2, 2}} && \
+     Min[Abs[woxiR[[All, 2]] - woxiR[[All, 1]]]] > 0]], First[woxiPos]]; \
      woxiGraphic = If[woxiPos === {{}}, woxiRes, Extract[woxiRes, woxiPos]]; \
      woxiGraphic = Show[woxiGraphic, Epilog -> \
      Join[Flatten[{{Lookup[Options[woxiGraphic, Epilog], Epilog, {{}}]}}], \
