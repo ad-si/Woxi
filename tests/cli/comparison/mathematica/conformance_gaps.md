@@ -9070,15 +9070,26 @@ woxi eval 'KnotData["SolomonSeal", "SpaceCurve"][1.]'            # {-0.950339, 2
 
 Pretzel knots `{"PretzelKnot", {p1, p2, …}}` have no textbook curve, so
 Woxi builds its own: columns of half twists joined by arcs, which shares the
-pretzel's shape but none of wolframscript's coordinates. `"KnotDiagram"`
-projects Woxi's curve onto the plane (so it exists for the same knots as the
-curve), and `"BraidWord"`, `"BraidImage"` and `"BraidDiagram"` are known only
-for the torus knots, two-column pretzels, 4_1 and 5_2, with braid pictures
-drawn by Woxi rather than taken from curated data.
+pretzel's shape but none of wolframscript's coordinates. Every other table
+knot is drawn from the closure of its braid (strands laid around a ring), so
+`"Image"`, `"ImageData"` and `"KnotDiagram"` exist for them too, again with
+Woxi's own geometry. `"KnotDiagram"` projects Woxi's curve onto the plane.
+
+`"BraidWord"` is known for every table knot up to ten crossings: the Knot
+Atlas braid representatives with every generator inverted, which reproduces
+wolframscript's words for 3_1, 4_1 and 5_2; the other knots' words are not
+verified against wolframscript and may differ from its curated ones (by a
+mirror image or an equivalent braid). Torus knots get `(s_1 … s_(p-1))^q`.
+`"BraidImage"`, `"BraidDiagram"` and `"BraidDiagramData"` are drawn by Woxi
+from the word rather than taken from curated data: `"BraidImage"` keeps each
+strand's tube faces (quadrilateral `Polygon`s with `VertexNormals`) in a
+`GraphicsGroup` of its own, running down from z = 0, and
+`"BraidDiagramData"` has one `Line` per strand.
 
 `KnotData["Properties"]` lists only the properties above (wolframscript has
-68), and `KnotData[name]` draws the curve rather than wolframscript's
-pre-built tube mesh.
+68), and `KnotData[name]` draws Woxi's own tube mesh — a `GraphicsGroup`
+holding the list of its faces in order along the knot — rather than
+wolframscript's pre-built one.
 
 ## Chemistry data
 
