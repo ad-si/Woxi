@@ -1162,7 +1162,20 @@ wolframscript -code 'TrigReduce[Tan[x + y] - Sin[2 x]^2 - Cos[x + y]]'
 ```
 
 Woxi gives `(-1 + Cos[4*x] - 2*Cos[x + y] + 2*Tan[x + y])/2` for the last
-one (diff fuzzer, 2026-12-15, seed 1797308595986968000). WL merges the
+one (diff fuzzer, 2026-12-15, seed 1797308595986968000).
+
+Sums of `Tan`/`Cot` terms go over the product of their denominators,
+written as `Sec`/`Csc` factors on each reduced numerator term; Woxi
+leaves them as they are (diff fuzzer, 2026-12-15, seed 1797319017550987000):
+
+```sh
+wolframscript -code 'TrigReduce[Tan[a] + Tan[b]]'     # Sec[a]*Sec[b]*Sin[a + b]
+wolframscript -code 'TrigReduce[Cot[a] + Cot[b]]'     # Csc[a]*Csc[b]*Sin[a + b]
+wolframscript -code 'TrigReduce[Tan[a] + Cot[b]]'     # Cos[a - b]*Csc[b]*Sec[a]
+wolframscript -code 'TrigReduce[2 Tan[a] + Tan[b]]'   # (Sec[a]*Sec[b]*Sin[a - b] + 3*Sec[a]*Sec[b]*Sin[a + b])/2
+wolframscript -code 'TrigReduce[Tan[x] - Tan[2 x]]'   # -(Sec[2*x]*Tan[x])
+wolframscript -code 'TrigReduce[Tan[a] + 1]'          # 1 + Tan[a] (not merged)
+``` WL merges the
 `Tan` with the other angle's terms over `Cos[x + y]`, but it does not
 reduce `Cos[x + y]^2`.
 
