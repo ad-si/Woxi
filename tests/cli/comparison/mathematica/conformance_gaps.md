@@ -12547,6 +12547,9 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   123×94).
 - `ItemSize` text wrapping breaks at spaces using two characters per em,
   and inside a word only when the word is wider than a whole line (as
+  wolframscript does, "cont"/"ent"), so its break points can differ (the
+  desktop front end instead ends such a broken word in a hyphen, e.g.
+  "nam-"/"e" for `ItemSize -> 3` at 16 pt);
   wolframscript does, "cont"/"ent"; a number, decimal point included, is
   cut into pieces ending in a hyphen, "0.50-"/"0"), so its break points
   can differ;
