@@ -171,9 +171,12 @@ pub fn root_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .iter()
         .map(|i| root_reduce_ast(std::slice::from_ref(i)))
         .collect::<Result<Vec<_>, _>>()?;
-      return crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
-        name: name.clone(),
-        args: reduced.into(),
+      // The call was evaluated already: its messages are not repeated.
+      return crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+          name: name.clone(),
+          args: reduced.into(),
+        })
       });
     }
     _ => {}
@@ -2277,9 +2280,10 @@ pub fn number_field_signature_ast(
       ));
     }
   }
-  crate::emit_message(&format!(
-    "NumberFieldSignature::nalg: {} is not an explicit algebraic number.",
-    expr_to_string(&alpha)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "NumberFieldSignature::nalg: ",
+    &alpha,
+    " is not an explicit algebraic number.",
   ));
   Ok(unevaluated("NumberFieldSignature", args))
 }
@@ -2302,9 +2306,10 @@ fn algebraic_minpoly(
 /// path of the AlgebraicNumber* functions (AlgebraicUnitQ instead returns
 /// False without a message).
 fn nalg_unevaluated(head: &str, args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "{head}::nalg: {} is not an explicit algebraic number.",
-    expr_to_string(&args[0])
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::nalg: "),
+    &args[0],
+    " is not an explicit algebraic number.",
   ));
   unevaluated(head, args)
 }
@@ -2564,9 +2569,10 @@ pub fn number_field_discriminant_ast(
   let mp = minimal_polynomial_core(&[args[0].clone(), var.clone()])?;
   if matches!(&mp, Expr::FunctionCall { name, .. } if name == "MinimalPolynomial")
   {
-    crate::emit_message(&format!(
-      "NumberFieldDiscriminant::nalg: {} is not an explicit algebraic number.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "NumberFieldDiscriminant::nalg: ",
+      &args[0],
+      " is not an explicit algebraic number.",
     ));
     return unevaluated();
   }

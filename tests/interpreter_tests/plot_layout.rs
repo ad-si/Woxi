@@ -172,6 +172,45 @@ mod image_size {
     assert!((80.0..88.0).contains(&h), "frame height {h}");
   }
 
+  // An empty-string `FrameLabel` is a blank label that keeps its room
+  // beside the frame, unlike `None`: `{"", "y"}` leaves the same frame as
+  // `{"x", "y"}`, so stacked plots with and without a bottom label line up.
+  #[test]
+  fn empty_string_frame_label_keeps_its_room() {
+    let frame = |label: &str| {
+      let svg = svg_of(&format!(
+        "Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4]"
+      ));
+      curve_extent(&svg)
+    };
+    let labeled = frame("{\"x\", \"y\"}");
+    assert_eq!(frame("{\"\", \"y\"}"), labeled);
+    assert!(frame("{None, \"y\"}").1 > labeled.1);
+    // `Show` draws the plot's labels itself and keeps the blank one too.
+    let frame_rect_height = |label: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Show[Plot[x, {{x, 0, 1}}, Frame -> True, FrameTicks -> None, \
+         Axes -> None, FrameLabel -> {label}, ImageSize -> {{525, 180}}, \
+         AspectRatio -> 0.4], Graphics[{{}}]]"
+      ));
+      let tag = svg
+        .split("<rect ")
+        .find(|t| t.contains("fill=\"none\" stroke=\"#666666\""))
+        .expect("frame");
+      let rest = &tag[tag.find("height=\"").unwrap() + 8..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    assert_eq!(
+      frame_rect_height("{\"\", \"y\"}"),
+      frame_rect_height("{\"x\", \"y\"}")
+    );
+    assert!(
+      frame_rect_height("{None, \"y\"}") > frame_rect_height("{\"x\", \"y\"}")
+    );
+  }
+
   // A top `FrameLabel` drawn as a picture (a `Row` holding an inline
   // `Graphics`) gets its room above the frame like a text label does,
   // instead of being placed above the image's top edge.
@@ -823,6 +862,36 @@ mod pane_relative_size {
     assert_eq!(svg_size(&svg), (300.0, 200.0));
     assert!(svg.contains("width=\"120\""), "{svg}");
     assert!(!svg.contains("width=\"360"), "{svg}");
+  }
+
+  /// Regression: an automatically sized plot larger than a fixed-size pane
+  /// was drawn at its default 360-point width and scaled down as a whole,
+  /// shrinking its labels with it. It is redrawn at the pane's width, so
+  /// its tick labels and title keep their absolute font size.
+  #[test]
+  fn auto_sized_plot_shrunk_to_a_pane_keeps_its_font_size() {
+    for plot in [
+      "ListPlot[{1, 2, 3}, PlotLabel -> Style[\"title\", 13]]",
+      "Plot[x, {x, 0, 1}, PlotLabel -> Style[\"title\", 13]]",
+    ] {
+      let svg = svg_of(&format!("Pane[{plot}, {{200, 200}}]"));
+      assert_eq!(svg_size(&svg), (200.0, 200.0), "{plot}");
+      let (w, _) = nested_size(&svg);
+      assert_eq!(w, 200.0, "{plot}");
+      // Drawn in tenths of a point: the viewBox is ten times the size.
+      assert!(svg.contains("viewBox=\"0 0 2000 "), "{plot}: {svg}");
+      assert!(svg.contains("font-size=\"130\""), "{plot}: {svg}");
+    }
+  }
+
+  /// A plot that fits the pane, or sets its own `ImageSize`, keeps its
+  /// size.
+  #[test]
+  fn plot_that_fits_or_sets_its_size_is_not_redrawn() {
+    let svg = svg_of("Pane[ListPlot[{1, 2, 3}], {400, 400}]");
+    assert_eq!(nested_size(&svg).0, 360.0);
+    let svg = svg_of("Pane[ListPlot[{1, 2, 3}, ImageSize -> 300], {200, 200}]");
+    assert!(svg.contains("viewBox=\"0 0 3000 "), "{svg}");
   }
 
   /// The same in a notebook, where a pane of `Text` content is laid out by
@@ -1621,6 +1690,28 @@ mod clipped_plot_range_sampling {
     let polylines = svg.matches("stroke=\"#3D99CC\"").count();
     assert_eq!(polylines, 2, "{svg}");
   }
+
+  // A dip below the edge that is tiny relative to the range height, but
+  // far larger than rounding noise of the edge value, is clipped too:
+  // the curve is cut where it leaves the range.
+  #[test]
+  fn tiny_real_undershoot_clipped() {
+    let svg = svg_of(
+      "ListPlot[{5, 1, -2.*^-11, -2.*^-11, 1, 5}, PlotRange -> {0, 30}, \
+       Joined -> True]",
+    );
+    let polylines = svg.matches("stroke=\"#3D99CC\"").count();
+    assert_eq!(polylines, 2, "{svg}");
+    // The same in a plotted interpolant whose cubic pieces dip slightly
+    // below zero next to a spike: the flat stretches are cut apart.
+    let svg = svg_of(
+      "Plot[Interpolation[{{0, 0.}, {2, 0.}, {4, 0.}, {6, 3.*^-10}, \
+       {8, 4.*^-7}, {10, 2.*^-4}, {12, 0.05}, {14, 5.}}][x], {x, 0, 14}, \
+       PlotRange -> {0, 30}]",
+    );
+    let polylines = svg.matches("stroke=\"#3D99CC\"").count();
+    assert!(polylines >= 2, "{svg}");
+  }
 }
 
 mod traditional_plot_label {
@@ -1650,14 +1741,14 @@ mod traditional_plot_label {
   #[test]
   fn polynomial_label_descending() {
     let svg = svg_of("Plot[x, {x, 0, 1}, PlotLabel -> x^3 - 2 x^2 - 3 x]");
-    assert_eq!(title(&svg), "x3-2\u{2009}x2-3\u{2009}x");
+    assert_eq!(title(&svg), "x3 - 2\u{2009}x2 - 3\u{2009}x");
   }
 
   #[test]
   fn polynomial_inside_row_label_descending() {
     let svg =
       svg_of("Plot[x, {x, 0, 1}, PlotLabel -> Row[{\"g = \", 1 + y + y^2}]]");
-    assert_eq!(title(&svg), "g = y2+y+1");
+    assert_eq!(title(&svg), "g = y2 + y + 1");
   }
 
   #[test]
@@ -1665,12 +1756,67 @@ mod traditional_plot_label {
     let svg = svg_of(
       "Plot[x, {x, 0, 1}, PlotLabel -> Style[Row[{\"g = \", x + x^2}], Bold]]",
     );
-    assert_eq!(title(&svg), "g = x2+x");
+    assert_eq!(title(&svg), "g = x2 + x");
+  }
+
+  // The binary `+`/`-` of a typeset sum is set off by spaces, as the front
+  // end draws `y > -5 x² - 5 x - 5`; the leading sign stays tight.
+  #[test]
+  fn sum_operators_are_spaced_in_row_label() {
+    let svg = svg_of(
+      "a = -5; b = -5; c = -5; Plot[x, {x, 0, 1}, PlotLabel -> \
+       Style[Row[{Style[\"y\", Italic], \" > \", \
+       TraditionalForm[a x^2 + b x + c]}], 14]]",
+    );
+    assert_eq!(title(&svg), "y &gt; -5\u{2009}x2 - 5\u{2009}x - 5");
+    let svg =
+      svg_of("Plot[x, {x, 0, 1}, PlotLabel -> TraditionalForm[-x^2 - x + 5]]");
+    assert_eq!(title(&svg), "-x2 - x + 5");
   }
 }
 
 mod typeset_labels {
   use super::*;
+
+  /// The `y` of the `<text>` element whose content ends with `tail`, and
+  /// the `y` of the topmost tick label (the largest number on the axis).
+  fn label_and_top_tick_y(svg: &str, tail: &str, top_tick: &str) -> (f64, f64) {
+    let y_of = |needle: &str| -> f64 {
+      let at = svg
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle}: {svg}"));
+      let start = svg[..at].rfind("<text ").unwrap();
+      let tag = &svg[start..at];
+      let y = tag.find(" y=\"").unwrap() + 4;
+      let end = y + tag[y..].find('"').unwrap();
+      tag[y..end].parse().unwrap()
+    };
+    (y_of(tail), y_of(&format!(">{top_tick}</text>")))
+  }
+
+  // A y `AxesLabel` with a subscript (box code in a string) rises above
+  // the axis by the depth of the script, so the script does not run into
+  // the top tick label below it.
+  #[test]
+  fn subscripted_y_axes_label_clears_top_tick() {
+    let plot = |label: &str| {
+      svg_of(&format!(
+        "Plot[30 x, {{x, 0, 1}}, PlotRange -> {{0, 30}}, \
+         AxesLabel -> {{None, {label}}}, ImageSize -> {{500, 300}}]"
+      ))
+    };
+    let plain = plot("\"Vm(mV)\"");
+    let scripted = plot("\"\\!\\(\\*SubscriptBox[\\(V\\), \\(m\\)]\\)(mV)\"");
+    assert!(scripted.contains("baseline-shift=\"sub\""), "{scripted}");
+    let (plain_label, plain_tick) =
+      label_and_top_tick_y(&plain, "Vm(mV)</text>", "30");
+    let (label, tick) = label_and_top_tick_y(&scripted, "(mV)</text>", "30");
+    // Measured from the top tick label, the subscripted label sits higher.
+    assert!(
+      tick - label > plain_tick - plain_label + 10.0,
+      "plain {plain_label}/{plain_tick}, scripted {label}/{tick}"
+    );
+  }
 
   // A label expression that typesets as a fraction is laid out as a
   // stacked picture inline with the rest of the label, not as a multi-line
@@ -2886,6 +3032,101 @@ mod redrawn_plot_axes_crossing {
     assert_eq!(
       shown,
       ["10", "20", "30", "40", "50", "0.1", "0.2", "0.3", "0.4"]
+    );
+  }
+}
+
+/// A `PlotRange` given to `Show` is padded from the ends of the plot's own
+/// range (a function plot's whole domain), not from the points it sampled:
+/// a curve that is real on part of the domain alone keeps WL's
+/// `Scaled[0.02]` margins instead of being shrunk by the gaps.
+mod show_padding_of_partial_curves {
+  use super::*;
+
+  const OPTS: &str = "PlotRange -> {{-2, 2}, {-2, 2}}, Axes -> False, \
+                      AspectRatio -> 1, ImageSize -> {400, 400}";
+
+  #[test]
+  fn padding_is_that_of_the_domain() {
+    clear_state();
+    let padding = interpret(
+      "Options[Show[Plot[Sqrt[1 - x^2], {x, -2, 2}], \
+       PlotRange -> {{-2, 2}, {-2, 2}}], PlotRangePadding] /. \
+       Scaled[s_] :> Scaled[Round[s, 0.01]]",
+    )
+    .unwrap();
+    assert_eq!(
+      padding,
+      "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, \
+       {Scaled[0.05], Scaled[0.05]}}}"
+    );
+  }
+
+  #[test]
+  fn partial_curve_keeps_its_width() {
+    clear_state();
+    let partial = curve_extent(&svg_of(&format!(
+      "Show[Plot[Sqrt[1 - x^2], {{x, -2, 2}}], {OPTS}]"
+    )))
+    .0;
+    let full = curve_extent(&svg_of(&format!(
+      "Show[Plot[Sqrt[Max[0, 1 - x^2]], {{x, -2, 2}}], {OPTS}]"
+    )))
+    .0;
+    assert!(
+      (partial / full - 0.5).abs() < 0.01,
+      "partial {partial} vs full {full}"
+    );
+  }
+}
+
+/// The automatic tick step compares the machine span with the step exactly,
+/// as Wolfram does: a decimal range such as `{0.8, 1.2}` spans
+/// `0.39999999999999997`, a hair under eight 0.05 steps, so it is labeled
+/// every 0.05, while `{-2, 2}` spans exactly eight halves and steps by 1.
+mod decimal_range_tick_step {
+  use super::*;
+
+  fn labels(code: &str) -> Vec<String> {
+    let svg = svg_of(code);
+    svg
+      .split("<text ")
+      .skip(1)
+      .map(|t| {
+        let start = t.find('>').unwrap() + 1;
+        let end = start + t[start..].find("</text>").unwrap();
+        t[start..end].trim().to_string()
+      })
+      .filter(|l| !l.is_empty())
+      .collect()
+  }
+
+  #[test]
+  fn decimal_range_just_under_eight_steps_takes_the_finer_step() {
+    assert_eq!(
+      labels(
+        "ListPlot[{{0.9, 0.1}, {1.1, -0.1}}, \
+         PlotRange -> {{0.8, 1.2}, {-0.4, 0.4}}]"
+      ),
+      [
+        "0.85", "0.90", "0.95", "1.00", "1.05", "1.10", "1.15", "1.20", "-0.4",
+        "-0.2", "0.0", "0.2", "0.4"
+      ]
+    );
+    assert_eq!(
+      labels("Plot[x - 1, {x, 0, 2}, PlotRange -> {{0.8, 1.2}, {-0.4, 0.4}}]"),
+      [
+        "0.85", "0.90", "0.95", "1.00", "1.05", "1.10", "1.15", "1.20", "-0.4",
+        "-0.2", "0.0", "0.2", "0.4"
+      ]
+    );
+  }
+
+  #[test]
+  fn exactly_eight_steps_take_the_coarser_step() {
+    assert_eq!(
+      labels("ListPlot[{{0, 0}}, PlotRange -> {{-2, 2}, {-0.4, 0.4}}]"),
+      ["-2", "-1", "1", "2", "-0.4", "-0.2", "0.2", "0.4"]
     );
   }
 }
