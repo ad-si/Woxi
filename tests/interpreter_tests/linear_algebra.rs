@@ -2677,6 +2677,42 @@ mod eigenvalues {
     assert!((vals[1] - 3.0).abs() < 1e-10);
     assert!((vals[2] - 2.0).abs() < 1e-10);
   }
+
+  /// Regression: the general QR iteration split the repeated eigenvalues of
+  /// a symmetric machine matrix into complex pairs, so all of them came back
+  /// as `x + 0.*I` (and the largest as 4.000000000000027).
+  #[test]
+  fn symmetric_machine_matrix_has_real_eigenvalues() {
+    // The cycle graph C_12 ⊗ C_12 has eigenvalues 2 Cos[2 Pi a/12] +
+    // 2 Cos[2 Pi b/12], most of them repeated. It is bipartite, so 4 and -4
+    // tie in magnitude and either may come first.
+    let m = "Module[{c = Table[If[Mod[i - j, 12] == 1 || Mod[j - i, 12] == 1, \
+             1., 0.], {i, 12}, {j, 12}]}, KroneckerProduct[c, \
+             IdentityMatrix[12]] + KroneckerProduct[IdentityMatrix[12], c]]";
+    assert_eq!(
+      interpret(&format!(
+        "Module[{{ev = Eigenvalues[{m}]}}, {{Length[ev], Count[ev, _Real], \
+         Abs[Abs[First[ev]] - 4] < 10^-13, \
+         Max[Abs[Sort[ev] - Sort[N[Flatten[Table[2 Cos[2 Pi a/12] + \
+         2 Cos[2 Pi b/12], {{a, 12}}, {{b, 12}}]]]]]] < 10^-12}}]"
+      ))
+      .unwrap(),
+      "{144, 144, True, True}"
+    );
+  }
+
+  #[test]
+  fn symmetric_machine_matrix_ordered_by_magnitude() {
+    assert_eq!(
+      interpret(
+        "Module[{ev = Eigenvalues[{{2., -1., 0, 0}, {-1., 2., -1., 0}, \
+         {0, -1., 2., -1.}, {0, 0, -1., 2.}}]}, {Count[ev, _Real], \
+         Max[Abs[ev - Table[2 - 2 Cos[k Pi/5], {k, 4, 1, -1}]]] < 10^-14}]"
+      )
+      .unwrap(),
+      "{4, True}"
+    );
+  }
 }
 
 mod conjugate_transpose {
@@ -3949,6 +3985,65 @@ mod eigenvectors {
     assert_eq!(
       interpret(&code).unwrap(),
       "{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}"
+    );
+  }
+
+  /// The adjacency matrix of an n×n torus grid graph, as machine reals.
+  fn torus_adjacency(n: usize) -> String {
+    format!(
+      "Module[{{k = {n}}}, 1. SparseArray[Flatten[Table[{{\
+       {{i k + j + 1, i k + Mod[j + 1, k] + 1}} -> 1, \
+       {{i k + Mod[j + 1, k] + 1, i k + j + 1}} -> 1, \
+       {{i k + j + 1, Mod[i + 1, k] k + j + 1}} -> 1, \
+       {{Mod[i + 1, k] k + j + 1, i k + j + 1}} -> 1}}, \
+       {{i, 0, k - 1}}, {{j, 0, k - 1}}]]]]"
+    )
+  }
+
+  /// Regression: `Eigenvectors[m, k]` of a machine matrix computed every
+  /// eigenvector before taking k, one dense null-space solve per row, so the
+  /// leading eigenvector of a 441×441 matrix took half a minute.
+  #[test]
+  fn leading_eigenvectors_of_large_machine_matrix() {
+    // An odd side keeps the graph non-bipartite, so -4 is no eigenvalue.
+    let m = torus_adjacency(21);
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(&format!(
+        "Module[{{m = {m}, v}}, v = Eigenvectors[m, 1]; \
+         {{Dimensions[v], Max[Abs[m . v[[1]] - 4 v[[1]]]] < 10^-10, \
+         Max[Abs[Abs[v[[1]]] - 1/21]] < 10^-10}}]"
+      ))
+      .unwrap(),
+      "{{1, 441}, True, True}"
+    );
+    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+  }
+
+  /// `Eigenvectors[m, spec]` takes the same vectors as the full list.
+  #[test]
+  fn count_spec_matches_full_list() {
+    for m in [
+      "{{2., 1., 0}, {1., 3., 1.}, {0, 1., 4.}}",
+      "{{4., 1., 2.}, {0.5, 3., 1.}, {2., 0, 1.}}",
+      "{{0, 1., 0}, {-1., 0, 0}, {0, 0, 0.5}}",
+      "{{1, 2, 0}, {2, 1, 0}, {0, 0, 3}}",
+    ] {
+      for spec in ["1", "2", "-1", "{2}", "{1, 3, 2}"] {
+        assert_eq!(
+          interpret(&format!(
+            "Eigenvectors[{m}, {spec}] === Take[Eigenvectors[{m}], {spec}]"
+          ))
+          .unwrap(),
+          "True",
+          "Eigenvectors[{m}, {spec}]"
+        );
+      }
+    }
+    assert_eq!(
+      interpret("Eigenvectors[{{2., 1., 0}, {1., 3., 1.}, {0, 1., 4.}}, 0]")
+        .unwrap(),
+      "{}"
     );
   }
 }
@@ -7094,8 +7189,13 @@ mod tensor_wedge {
 
   #[test]
   fn symbolic_unevaluated() {
-    // Non-list args should return unevaluated
-    assert_eq!(interpret("TensorWedge[a, b]").unwrap(), "TensorWedge[a, b]");
+    // Non-list args stay unevaluated, shown infix with the wedge operator
+    // (U+F3DB) as in wolframscript.
+    assert_eq!(interpret("TensorWedge[a, b]").unwrap(), "a \u{f3db} b");
+    assert_eq!(
+      interpret("ToString[TensorWedge[a, b], InputForm]").unwrap(),
+      "a \u{f3db} b"
+    );
   }
 }
 
@@ -8596,14 +8696,12 @@ mod cases {
   #[test]
   fn matrix_power_audit_3x3_block_symbolic_n() {
     // Audit case: 1×1 block at index 1 (eigenvalue 2) and a 2×2 block
-    // {{0, 1}, {-1, 0}} on indices 0, 2 (eigenvalues ±I).
-    //
-    // Woxi's terms are logically equivalent to wolframscript's
-    // (`I*I^n = I^(n+1)`, Plus-term ordering differs cosmetically) but
-    // not byte-identical, so test against Woxi's canonical form.
+    // {{0, 1}, {-1, 0}} on indices 0, 2 (eigenvalues ±I). As in
+    // wolframscript, `I/2*I^n` stays apart and the terms are in
+    // canonical order.
     assert_case(
       r#"MatrixPower[{{0, 0, 1}, {0, 2, 0}, {-1, 0, 0}}, n]"#,
-      r#"{{I^n/2 + (-I)^n/2, 0, -1/2*I^(1 + n) + I/2*(-I)^n}, {0, 2^n, 0}, {I^(1 + n)/2 - I/2*(-I)^n, 0, I^n/2 + (-I)^n/2}}"#,
+      r#"{{(-I)^n/2 + I^n/2, 0, I/2*(-I)^n - I/2*I^n}, {0, 2^n, 0}, {(-1/2*I)*(-I)^n + I/2*I^n, 0, (-I)^n/2 + I^n/2}}"#,
     );
   }
 
@@ -8613,7 +8711,24 @@ mod cases {
     // Each 2×2 has trace 0, det 1 ⇒ eigenvalues ±I, same closed form.
     assert_case(
       r#"MatrixPower[{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, -1, 0}}, n]"#,
-      r#"{{I^n/2 + (-I)^n/2, -1/2*I^(1 + n) + I/2*(-I)^n, 0, 0}, {I^(1 + n)/2 - I/2*(-I)^n, I^n/2 + (-I)^n/2, 0, 0}, {0, 0, I^n/2 + (-I)^n/2, -1/2*I^(1 + n) + I/2*(-I)^n}, {0, 0, I^(1 + n)/2 - I/2*(-I)^n, I^n/2 + (-I)^n/2}}"#,
+      r#"{{(-I)^n/2 + I^n/2, I/2*(-I)^n - I/2*I^n, 0, 0}, {(-1/2*I)*(-I)^n + I/2*I^n, (-I)^n/2 + I^n/2, 0, 0}, {0, 0, (-I)^n/2 + I^n/2, I/2*(-I)^n - I/2*I^n}, {0, 0, (-1/2*I)*(-I)^n + I/2*I^n, (-I)^n/2 + I^n/2}}"#,
+    );
+  }
+
+  #[test]
+  fn matrix_power_rotation_symbolic_n() {
+    // Gaussian-rational eigenvalues ±I, ±2 I, 1/2 ± I.
+    assert_case(
+      r#"MatrixPower[{{0, 1}, {-1, 0}}, n]"#,
+      r#"{{(-I)^n/2 + I^n/2, I/2*(-I)^n - I/2*I^n}, {(-1/2*I)*(-I)^n + I/2*I^n, (-I)^n/2 + I^n/2}}"#,
+    );
+    assert_case(
+      r#"MatrixPower[{{0, 2}, {-2, 0}}, n]"#,
+      r#"{{(-I)^n*2^(-1 + n) + I^n*2^(-1 + n), I*(-I)^n*2^(-1 + n) - I*I^n*2^(-1 + n)}, {(-I)^(1 + n)*2^(-1 + n) + I^(1 + n)*2^(-1 + n), (-I)^n*2^(-1 + n) + I^n*2^(-1 + n)}}"#,
+    );
+    assert_case(
+      r#"MatrixPower[{{1/2, 1}, {-1, 1/2}}, n]"#,
+      r#"{{(1 - 2*I)^n*2^(-1 - n) + (1 + 2*I)^n*2^(-1 - n), I*(1 - 2*I)^n*2^(-1 - n) - I*(1 + 2*I)^n*2^(-1 - n)}, {-I*(1 - 2*I)^n*2^(-1 - n) + I*(1 + 2*I)^n*2^(-1 - n), (1 - 2*I)^n*2^(-1 - n) + (1 + 2*I)^n*2^(-1 - n)}}"#,
     );
   }
 
@@ -10665,8 +10780,8 @@ mod frobenius_reduce {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "FrobeniusReduce::nmod: {{PolynomialMod[1/5, 5], 1}, {0, 2}} is \
-         not valid modulo 5."
+        "FrobeniusReduce::nmod: {{PolynomialMod[-, 5], 1}, {0, 2}} is \
+         not valid modulo 5.\n"
       )),
       "got {msgs:?}"
     );
@@ -12834,6 +12949,37 @@ mod sparse_array_negative_positions {
       "{{-s, s, 0}, {0, -s, s}, {s, 0, -s}}"
     );
   }
+
+  /// A band whose condition also excludes some positions (`Mod[j, n] != 0`)
+  /// and reads a symbol's value is filled at exactly the positions the
+  /// whole condition holds, without trying every position of the array.
+  #[test]
+  fn pattern_rules_with_a_gapped_band_condition() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "n = 3; Normal[SparseArray[{{i_, i_} -> -4, \
+         {i_, j_} /; (i - j == 1 && Mod[j, n] != 0) -> 1, \
+         {i_, j_} /; (Mod[i, n] != 0 && i - j == -1) -> 2, \
+         {i_, j_} /; i - j == n -> 3}, {6, 6}]]"
+      )
+      .unwrap(),
+      "{{-4, 2, 0, 0, 0, 0}, {1, -4, 2, 0, 0, 0}, {0, 1, -4, 0, 0, 0}, \
+       {3, 0, 0, -4, 2, 0}, {0, 3, 0, 1, -4, 2}, {0, 0, 3, 0, 1, -4}}"
+    );
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 40; a = SparseArray[{{i_, i_} -> -4., \
+         {i_, j_} /; (i - j == 1 && Mod[j, n] != 0) -> 1., \
+         {i_, j_} /; i - j == n -> 1.}, {n n, n n}]; \
+         {Length[a[\"NonzeroValues\"]], Total[a, 2]}"
+      )
+      .unwrap(),
+      "{4720, -3280.}"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+  }
 }
 
 mod matrix_exp_sparse {
@@ -13854,7 +14000,16 @@ mod levi_civita_tensor_arguments {
     for (code, messages) in [
       ("LeviCivitaTensor[-1]", vec![intp("LeviCivitaTensor[-1]")]),
       ("LeviCivitaTensor[2.5]", vec![intp("LeviCivitaTensor[2.5]")]),
-      ("LeviCivitaTensor[1/2]", vec![intp("LeviCivitaTensor[1/2]")]),
+      (
+        "LeviCivitaTensor[1/2]",
+        vec![format!(
+          "{0}1\n{1}{2}\n{0}2",
+          " ".repeat(84),
+          "LeviCivitaTensor::intp: Positive integer expected at position 1 \
+           in ",
+          "LeviCivitaTensor[-]."
+        )],
+      ),
       ("LeviCivitaTensor[0, x]", vec![intp("LeviCivitaTensor[0, x]")]),
       (
         "LeviCivitaTensor[3, x]",
@@ -13879,7 +14034,7 @@ mod levi_civita_tensor_arguments {
     assert_eq!(result.warnings, vec![intp("LeviCivitaTensor[0, List]")]);
     assert_eq!(
       interpret("Attributes[LeviCivitaTensor]").unwrap(),
-      "{Protected, ReadProtected}"
+      "{Listable, Protected, ReadProtected}"
     );
   }
 }
@@ -14053,5 +14208,83 @@ mod euler_and_companion_messages {
       interpret("CompanionMatrix[x^2 + 3 x + 2, x, Left]").unwrap(),
       "{{-3, 1}, {-2, 0}}"
     );
+  }
+}
+
+mod matrix_power_singular {
+  use super::*;
+
+  // A zeroth or negative power of a singular matrix is MatrixPower::sing,
+  // left unevaluated, as in wolframscript.
+  #[test]
+  fn zeroth_and_negative_powers() {
+    for (code, matrix) in [
+      ("MatrixPower[{{0, 4}, {0, 2}}, 0]", "{{0, 4}, {0, 2}}"),
+      ("MatrixPower[{{1, 2}, {2, 4}}, -1]", "{{1, 2}, {2, 4}}"),
+      ("MatrixPower[{{1, 2}, {2, 4}}, -2]", "{{1, 2}, {2, 4}}"),
+      ("MatrixPower[{{a, a}, {a, a}}, 0]", "{{a, a}, {a, a}}"),
+      ("MatrixPower[{{0}}, 0]", "{{0}}"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code, "{code}");
+      assert_eq!(
+        r.warnings,
+        vec![format!("MatrixPower::sing: Matrix {matrix} is singular.")],
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn with_a_vector() {
+    let r = interpret_with_stdout("MatrixPower[{{1, 2}, {2, 4}}, 0, {1, 1}]")
+      .unwrap();
+    assert_eq!(r.result, "MatrixPower[{{1, 2}, {2, 4}}, 0, {1, 1}]");
+    assert_eq!(
+      r.warnings,
+      vec!["MatrixPower::sing: Matrix {{1, 2}, {2, 4}} is singular."]
+    );
+  }
+
+  #[test]
+  fn regular_matrices_still_power() {
+    assert_eq!(
+      interpret("MatrixPower[{{a, b}, {c, d}}, 0]").unwrap(),
+      "{{1, 0}, {0, 1}}"
+    );
+    assert_eq!(
+      interpret("MatrixPower[{{1, 2}, {3, 4}}, -2]").unwrap(),
+      "{{11/2, -5/2}, {-15/4, 7/4}}"
+    );
+    assert_eq!(
+      interpret("MatrixPower[{{1, 2}, {2, 4}}, 3]").unwrap(),
+      "{{25, 50}, {50, 100}}"
+    );
+  }
+
+  // The message shows a machine matrix converted to machine numbers.
+  #[test]
+  fn machine_matrix_in_the_message() {
+    for (code, message) in [
+      (
+        "MatrixPower[{{0., 0}, {0, 0}}, 0]",
+        "MatrixPower::sing: Matrix {{0., 0.}, {0., 0.}} is singular.",
+      ),
+      (
+        "Inverse[{{1., 2}, {2, 4}}]",
+        "Inverse::sing: Matrix {{1., 2.}, {2., 4.}} is singular.",
+      ),
+      (
+        "Inverse[{{1/2, 1.}, {1, 2}}]",
+        "Inverse::sing: Matrix {{0.5, 1.}, {1., 2.}} is singular.",
+      ),
+      (
+        "Inverse[{{1., I}, {2 I, -2}}]",
+        "Inverse::sing: Matrix {{1. + 0. I, 0. + 1. I}, {0. + 2. I, -2. + 0. I}} is singular.",
+      ),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+    }
   }
 }
