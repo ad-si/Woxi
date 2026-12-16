@@ -131,6 +131,23 @@ mod image_core {
     assert_eq!(result, "{3, 2}");
   }
 
+  // Regression: a `"Bit16"` image saved as
+  // `RawArray["UnsignedInteger16", …]` (an `h` token, which packs signed
+  // 16-bit values) lost every pixel at or above 32768: the values came back
+  // negative and the image clipped them to black. This blob is
+  // Compress[RawArray["UnsignedInteger16", {{5906, 40000, 65535}}]].
+  #[test]
+  fn image_from_compressed_unsigned16_rawarray() {
+    clear_state();
+    let result = interpret(
+      "ImageData[Image[CompressedData[\"\
+       1:eJxTTMoPSmNiYGAo5gASQYnljkVFiZXBgkBOaF5xZnpeaopnXklqemqRoVkGSB\
+       0jEDMDsZC4w5z//wHktw+Y\"], \"Bit16\"], \"Bit16\"]",
+    )
+    .unwrap();
+    assert_eq!(result, "{{5906, 40000, 65535}}");
+  }
+
   // Regression: a picture wrapped in a fixed-size `Pane` (the shape a
   // Manipulate body takes to show a stored snapshot) displayed nothing,
   // because the wrapper was only peeled after the image had been captured.
