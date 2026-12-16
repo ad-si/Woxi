@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Manipulate` with many state variables opens faster: the source of
+    each variable is parsed once and reused, instead of being parsed again
+    every time the variables are bound while the controls are inspected.
+    A Demonstration with about eighty small state tables re-parsed over
+    8000 of them before drawing its first frame.
 - An unboxed 3D scene fitted to its contents at a fixed `ImageSize`
     frames each `Line` by its own bounding box, as Wolfram does, instead
     of by the points it runs through. A curve whose ends don't reach the
