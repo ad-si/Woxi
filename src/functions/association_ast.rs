@@ -418,10 +418,29 @@ pub fn key_drop_from_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ));
       Ok(unevaluated("KeyDropFrom", args))
     }
+    // An atom is no variable.
+    other
+      if matches!(
+        other,
+        Expr::Integer(_)
+          | Expr::BigInteger(_)
+          | Expr::Real(_)
+          | Expr::BigFloat(..)
+          | Expr::String(_)
+      ) || matches!(other, Expr::FunctionCall { name, .. } if name == "Rational") =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KeyDropFrom::rvalue: ",
+        other,
+        " is not a variable with a value, so its value cannot be changed.",
+      ));
+      Ok(unevaluated("KeyDropFrom", args))
+    }
     other => {
-      crate::emit_message(&format!(
-        "KeyDropFrom::rvalue: {} is not a variable with a value, so its value cannot be changed.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "KeyDropFrom::invak: The argument ",
+        other,
+        " is not a valid Association.",
       ));
       Ok(unevaluated("KeyDropFrom", args))
     }
@@ -665,12 +684,18 @@ pub fn association_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::syntax::format_expr(func, crate::syntax::ExprForm::Output);
       for (rule, result) in &applied {
         if !is_valid_rule_result(result) {
-          crate::emit_message(&format!(
-            "AssociationMap::invrlf: Applying {} to {} yields {}, which is not a valid rule, list of rules or association.",
-            func_str,
-            crate::syntax::format_expr(rule, crate::syntax::ExprForm::Output),
-            crate::syntax::format_expr(result, crate::syntax::ExprForm::Output),
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "AssociationMap::invrlf: Applying {func_str} to "
+            )),
+            crate::syntax::MessagePiece::Expr(rule),
+            crate::syntax::MessagePiece::Text(" yields ".to_string()),
+            crate::syntax::MessagePiece::Expr(result),
+            crate::syntax::MessagePiece::Text(
+              ", which is not a valid rule, list of rules or association."
+                .to_string(),
+            ),
+          ]));
         }
       }
       Ok(call(
@@ -715,9 +740,10 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         replacement,
       } => (pattern.as_ref(), replacement.as_ref()),
       other => {
-        crate::emit_message(&format!(
-          "AssociationThread::invrk: The argument {} is not a valid rule.",
-          expr_to_string(other)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "AssociationThread::invrk: The argument ",
+          other,
+          " is not a valid rule.",
         ));
         return Ok(unevaluated("AssociationThread", args));
       }
@@ -744,11 +770,17 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if keys.len() != values.len() {
-    crate::emit_message(&format!(
-      "AssociationThread::idim: {} and {} must have the same length.",
-      crate::syntax::format_expr(keys_expr, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(values_expr, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "AssociationThread::idim: ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(keys_expr),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(values_expr),
+      crate::syntax::MessagePiece::Text(
+        " must have the same length.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("AssociationThread", args));
   }
 
@@ -836,11 +868,16 @@ pub fn merge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
       other => {
-        crate::emit_message(&format!(
-          "Merge::list1: The argument {} is not a valid list of \
-           Associations or rules or lists of rules.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Merge::list1: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid list of Associations or rules or lists of rules."
+              .to_string(),
+          ),
+        ]));
         return Ok(unevaluated("Merge", args));
       }
     }
@@ -1050,6 +1087,41 @@ pub fn key_value_map_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The entries of an association, or of the association a rule or a list
+/// of rules makes (a later rule for a key replacing an earlier one), as the
+/// key set operations take them.
+fn association_items(e: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  fn rule_pair(e: &Expr) -> Option<(Expr, Expr)> {
+    match e {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } => Some((pattern.as_ref().clone(), replacement.as_ref().clone())),
+      _ => None,
+    }
+  }
+  match e {
+    Expr::Association(items) => Some(items.clone()),
+    Expr::List(rules) if rules.iter().all(|r| rule_pair(r).is_some()) => {
+      let mut items: Vec<(Expr, Expr)> = Vec::new();
+      for (k, v) in rules.iter().filter_map(rule_pair) {
+        match items.iter_mut().find(|(k2, _)| {
+          crate::evaluator::pattern_matching::expr_equal(k2, &k)
+        }) {
+          Some(slot) => slot.1 = v,
+          None => items.push((k, v)),
+        }
+      }
+      Some(items)
+    }
+    rule => rule_pair(rule).map(|pair| vec![pair]),
+  }
+}
+
 // ─── KeyUnion ───────────────────────────────────────────────────────
 
 /// KeyUnion[{assoc1, assoc2, ...}] - extends each association with Missing values
@@ -1081,18 +1153,20 @@ pub fn key_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Extract all associations as Vec<Vec<(key, value)>>
   let mut all_assocs: Vec<Vec<(Expr, Expr)>> = Vec::new();
   for assoc in assocs {
-    match assoc {
-      Expr::Association(items) => {
-        all_assocs.push(items.clone());
-      }
-      other => {
-        crate::emit_message(&format!(
-          "KeyUnion::invas: The argument {} is not a valid Association or \
-           rule.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
-        ));
-        return Ok(unevaluated("KeyUnion", args));
-      }
+    if let Some(items) = association_items(assoc) {
+      all_assocs.push(items);
+    } else {
+      let other = assoc;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "KeyUnion::invas: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid Association or rule.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated("KeyUnion", args));
     }
   }
 
@@ -1124,11 +1198,10 @@ pub fn key_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         let missing = match default_fn {
           Some(func) => {
-            let call = Expr::FunctionCall {
-              name: expr_to_string(func),
-              args: vec![key.clone()].into(),
-            };
-            crate::evaluator::evaluate_expr_to_expr(&call)?
+            crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+              func: Box::new(func.clone()),
+              args: vec![key.clone()],
+            })?
           }
           None => call("Missing", vec![str_expr("KeyAbsent"), key.clone()]),
         };
@@ -1159,8 +1232,8 @@ fn key_set_op_assocs(
   };
   let mut all_assocs: Vec<Vec<(Expr, Expr)>> = Vec::new();
   for assoc in assocs {
-    match assoc {
-      Expr::Association(items) => all_assocs.push(items.clone()),
+    match association_items(assoc) {
+      Some(items) => all_assocs.push(items),
       _ => {
         return Err(invalid_subject_message(
           fname,

@@ -21,9 +21,12 @@ pub(crate) fn history_line_index(
     // real, a symbol, a string or a bignum with the same message.
     [Expr::Integer(n)] if i64::try_from(*n).is_ok() => Some(*n),
     [_] => {
-      crate::emit_message(&format!(
-        "{name}::intm: Machine-sized integer expected at position 1 in {}.",
-        expr_to_output(&unevaluated(name, args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::intm: Machine-sized integer expected at position 1 in "
+        ),
+        &unevaluated(name, args),
+        ".",
       ));
       return None;
     }
@@ -210,6 +213,12 @@ pub fn dispatch_evaluation_control(
     "NoncentralChiSquareDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("NoncentralChiSquareDistribution", args)));
     }
+    "ExponentialPowerDistribution" if args.len() == 1 => {
+      return Some(Ok(unevaluated(
+        "ExponentialPowerDistribution",
+        &[args[0].clone(), Expr::Integer(0), Expr::Integer(1)],
+      )));
+    }
     "ExponentialPowerDistribution" if args.len() == 3 => {
       return Some(Ok(unevaluated("ExponentialPowerDistribution", args)));
     }
@@ -253,6 +262,19 @@ pub fn dispatch_evaluation_control(
         "MarchenkoPasturDistribution",
         &[args[0].clone(), Expr::Integer(1)],
       )));
+    }
+    // The standard process has drift 0, volatility 1 and starts at 1.
+    "GeometricBrownianMotionProcess" if args.is_empty() => {
+      return Some(Ok(call(
+        name,
+        vec![Expr::Integer(0), Expr::Integer(1), Expr::Integer(1)],
+      )));
+    }
+    // The standard forms take location 0 and scale 1.
+    "GumbelDistribution" | "MoyalDistribution" | "SechDistribution"
+      if args.is_empty() =>
+    {
+      return Some(Ok(call(name, vec![Expr::Integer(0), Expr::Integer(1)])));
     }
     "MarchenkoPasturDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("MarchenkoPasturDistribution", args)));
@@ -426,6 +448,12 @@ pub fn dispatch_evaluation_control(
         [p1, p2] if is_pt(p1) && is_pt(p2) => {
           vec![Expr::Integer(1), p1.clone(), p2.clone()]
         }
+        // Two times alone are the ends of a bridge pinned at 0.
+        [t1, t2] => {
+          let pinned =
+            |t: &Expr| Expr::List(vec![t.clone(), Expr::Integer(0)].into());
+          vec![Expr::Integer(1), pinned(t1), pinned(t2)]
+        }
         [_] => {
           crate::emit_message(
             "BrownianBridgeProcess::argtu: BrownianBridgeProcess called with 1 argument; 2 or 3 arguments are expected.",
@@ -438,6 +466,19 @@ pub fn dispatch_evaluation_control(
     }
     // Random-process objects are symbolic; their time slices proc[t]
     // are consumed by PDF/CDF/Mean/Variance.
+    // WhiteNoiseProcess[] and WhiteNoiseProcess[sigma] are Gaussian white
+    // noise with that standard deviation.
+    "WhiteNoiseProcess"
+      if args.len() <= 1
+        && !matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+          if name.ends_with("Distribution")) =>
+    {
+      let sigma = args.first().cloned().unwrap_or(Expr::Integer(1));
+      return Some(Ok(call(
+        "WhiteNoiseProcess",
+        vec![call("NormalDistribution", vec![Expr::Integer(0), sigma])],
+      )));
+    }
     "WienerProcess"
     | "GeometricBrownianMotionProcess"
     | "OrnsteinUhlenbeckProcess"
@@ -660,6 +701,18 @@ pub fn dispatch_evaluation_control(
             Err(_) => None,
           }
         }
+        // (A center with a single radius r is the shell of radii {r/2, r};
+        // the center has to be a point: `SphericalShell[a, 1]` stays.)
+        [center @ Expr::List(_), r] if !matches!(r, Expr::List(_)) => {
+          crate::evaluator::evaluate_expr_to_expr(&div2(
+            r.clone(),
+            Expr::Integer(2),
+          ))
+          .ok()
+          .map(|half| {
+            (center.clone(), Expr::List(vec![half, r.clone()].into()))
+          })
+        }
         _ => None,
       };
       return Some(Ok(match normalized {
@@ -783,13 +836,24 @@ pub fn dispatch_evaluation_control(
       return Some(Ok(unevaluated("ChiDistribution", args)));
     }
     "StableDistribution"
-      if args.len() == 2 || args.len() == 4 || args.len() == 5 =>
+      if args.len() == 1
+        || args.len() == 2
+        || args.len() == 4
+        || args.len() == 5 =>
     {
       // Normalize to canonical 5-parameter form: StableDistribution[1, alpha, beta, mu, sigma]
       // 2-param: StableDistribution[alpha, beta] -> StableDistribution[1, alpha, beta, 0, 1]
       // 4-param: StableDistribution[alpha, beta, mu, sigma] -> StableDistribution[1, alpha, beta, mu, sigma]
       // 5-param: already canonical
+      // 1-param: StableDistribution[alpha] -> StableDistribution[1, alpha, 0, 0, 1]
       let canonical_args = match args.len() {
+        1 => vec![
+          Expr::Integer(1),
+          args[0].clone(),
+          Expr::Integer(0),
+          Expr::Integer(0),
+          Expr::Integer(1),
+        ],
         2 => vec![
           Expr::Integer(1),
           args[0].clone(),
@@ -878,9 +942,10 @@ pub fn dispatch_evaluation_control(
           return Some(Ok(unevaluated("ByteArray", args)));
         }
         _ => {
-          crate::emit_message(&format!(
-            "ByteArray::lend: The argument at position 1 in ByteArray[{}] should be a vector of unsigned byte values or a Base64-encoded string.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ByteArray::lend: The argument at position 1 in ByteArray[",
+            &args[0],
+            "] should be a vector of unsigned byte values or a Base64-encoded string.",
           ));
           return Some(Ok(unevaluated("ByteArray", args)));
         }
@@ -906,6 +971,14 @@ pub fn dispatch_evaluation_control(
       let payload = &args[0];
       let dtype: Option<String> = if args.len() == 2 {
         if let Expr::String(s) = &args[1] {
+          if !NUMERIC_ARRAY_TYPES.contains(&s.as_str()) {
+            crate::emit_message(&format!(
+              "NumericArray::natype: Type {s} is not one of the supported \
+               array types {{{}, Automatic}}.",
+              NUMERIC_ARRAY_TYPES.join(", ")
+            ));
+            return Some(Ok(unevaluated("NumericArray", args)));
+          }
           Some(s.clone())
         } else {
           None
@@ -1667,3 +1740,21 @@ fn within_one_edit(a: &[char], b: &[char]) -> bool {
     std::cmp::Ordering::Greater => a[prefix + 1..] == b[prefix..],
   }
 }
+
+/// The element types a `NumericArray` can hold, in the order
+/// `NumericArray::natype` lists them.
+pub(crate) const NUMERIC_ARRAY_TYPES: &[&str] = &[
+  "Integer8",
+  "UnsignedInteger8",
+  "Integer16",
+  "UnsignedInteger16",
+  "Integer32",
+  "UnsignedInteger32",
+  "Integer64",
+  "UnsignedInteger64",
+  "Real32",
+  "Real64",
+  "ComplexReal32",
+  "ComplexReal64",
+  "Real16",
+];
