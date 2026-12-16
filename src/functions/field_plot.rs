@@ -1273,7 +1273,8 @@ pub(crate) fn region_allows(region: &Expr, x: f64, y: f64, z: f64) -> bool {
 /// The `RegionFunction -> value` a plot has to test its points against:
 /// `None` when the value keeps every point anyway (a constant `True`, the
 /// default `True &`, or `Automatic`/`None`), so the plot is drawn exactly
-/// as without the option.
+/// as without the option. A list (`{}`) names no function and is ignored
+/// too, as Wolfram draws the whole plot for it.
 pub(crate) fn restricting_region_function(value: &Expr) -> Option<Expr> {
   let keeps_all = |e: &Expr| {
     matches!(e, Expr::Identifier(s)
@@ -1281,6 +1282,7 @@ pub(crate) fn restricting_region_function(value: &Expr) -> Option<Expr> {
   };
   match value {
     v if keeps_all(v) => None,
+    Expr::List(_) => None,
     Expr::Function { body } if keeps_all(body) => None,
     other => Some(other.clone()),
   }

@@ -21923,16 +21923,13 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       if name == "RegionFunction" {
         // `RegionFunction -> (True &)` is the default: every point drawn.
-        let always = matches!(replacement,
-          Expr::Function { body } if matches!(body.as_ref(), Expr::Identifier(t) if t == "True"));
-        if !always {
-          // Evaluated once, so `Function[{x, y}, Evaluate[D[f, x] > 0]]`
-          // is called with its derivative already worked out.
-          region_function = Some(
-            evaluate_expr_to_expr(replacement)
+        // Evaluated once, so `Function[{x, y}, Evaluate[D[f, x] > 0]]`
+        // is called with its derivative already worked out.
+        region_function =
+          crate::functions::field_plot::restricting_region_function(
+            &evaluate_expr_to_expr(replacement)
               .unwrap_or_else(|_| replacement.clone()),
           );
-        }
         continue;
       }
       apply_common_plot_option(
