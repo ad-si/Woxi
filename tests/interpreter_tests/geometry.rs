@@ -3665,6 +3665,36 @@ mod convex_hull_mesh {
     assert_eq!(interpret("ConvexHullMesh[x]").unwrap(), "ConvexHullMesh[x]");
   }
 
+  // Regression: on a dense, small-scale point cloud with many nearly
+  // coplanar points, the incremental 3D hull used to treat faces that were
+  // not connected to the region a new point sees as visible too, leaving a
+  // non-manifold mesh whose face count blew up (out of memory for a few
+  // thousand points). Every point of a latitude/longitude sphere is a hull
+  // vertex, the planar quads between rings and the two polar caps are the
+  // faces, and the counts satisfy Euler's formula V - E + F = 2.
+  #[test]
+  fn dense_small_sphere_3d() {
+    for (rings, steps, radius) in
+      [(19, 40, "1/10"), (29, 60, "1/10"), (19, 40, "3")]
+    {
+      let code = format!(
+        "pts = N[Flatten[Table[{radius} {{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]}}, \
+         {{t, Pi/{d}, {rings} Pi/{d}, Pi/{d}}}, {{p, 0, 2 Pi - 2 Pi/{steps}, 2 Pi/{steps}}}], 1]]; \
+         m = ConvexHullMesh[pts]; \
+         {{Length[MeshCells[m, 0]], Length[MeshCells[m, 1]], \
+         Length[MeshCells[m, 2]], Union[Length /@ MeshCells[m, 2][[All, 1]]]}}",
+        d = rings + 1
+      );
+      let vertices = rings * steps;
+      let faces = (rings - 1) * steps + 2;
+      let edges = vertices + faces - 2;
+      assert_eq!(
+        interpret(&code).unwrap(),
+        format!("{{{vertices}, {edges}, {faces}, {{4, {steps}}}}}")
+      );
+    }
+  }
+
   #[test]
   fn head_symbol() {
     assert_eq!(interpret("Head[ConvexHullMesh]").unwrap(), "Symbol");
