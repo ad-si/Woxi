@@ -3448,6 +3448,20 @@ mod angle_bracket {
   fn single() {
     assert_eq!(interpret("AngleBracket[x]").unwrap(), "\u{2329} x \u{232A}");
   }
+
+  // Its boxes set the arguments between the two angle brackets rather
+  // than spelling out `AngleBracket[…]`.
+  #[test]
+  fn boxes_between_angle_brackets() {
+    assert_eq!(
+      interpret("ToString[ToBoxes[AngleBracket[x, y]], InputForm]").unwrap(),
+      "RowBox[{\"\u{2329}\", RowBox[{\"x\", \",\", \"y\"}], \"\u{232A}\"}]"
+    );
+    assert_eq!(
+      interpret("ToString[ToBoxes[AngleBracket[x]], InputForm]").unwrap(),
+      "RowBox[{\"\u{2329}\", \"x\", \"\u{232A}\"}]"
+    );
+  }
 }
 
 mod before {

@@ -98,6 +98,35 @@ mod chemical_data_tests {
   }
 
   // Simple amino acids and polyols that Demonstrations compare side by side.
+  // Compounds with stereocenters or stereo double bonds are the natural
+  // stereoisomers (as in Wolfram's ChemicalData), which have a 3-D
+  // conformer, so their molecule plots are drawn instead of being Missing.
+  #[test]
+  fn stereoisomers_have_molecule_plots() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"Head[ChemicalData[#, "MoleculePlot"]] & /@
+           {"Amygdalin", "Beta-Carotene", "Cholesterol", "Norethindrone",
+            "Strychnine", "Testosterone"}"#
+      )
+      .unwrap(),
+      "{Graphics3D, Graphics3D, Graphics3D, Graphics3D, Graphics3D, Graphics3D}"
+    );
+    assert_eq!(
+      interpret(
+        r#"Length /@ {ChemicalData["Cholesterol", "AtomPositions"],
+           ChemicalData["Cholesterol", "VertexTypes"]}"#
+      )
+      .unwrap(),
+      "{74, 74}"
+    );
+    assert_eq!(
+      interpret(r#"ChemicalData["Cholesterol", "ElementTally"]"#).unwrap(),
+      "{{C, 27}, {H, 46}, {O, 1}}"
+    );
+  }
+
   #[test]
   fn glycine_and_glycerol_are_known() {
     clear_state();

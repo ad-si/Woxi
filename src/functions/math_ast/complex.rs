@@ -52,6 +52,28 @@ fn distribute_re_im(
       return Some(crate::evaluator::evaluate_expr_to_expr(&combined));
     }
   }
+  // Plus: the numeric terms' part is taken on its own, the rest of the sum
+  // keeps one head (`Re[x^2 - 1]` is `-1 + Re[x^2]`, `Re[x + y]` stays).
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Plus"
+    && args.len() >= 2
+  {
+    let (numeric, rest): (Vec<Expr>, Vec<Expr>) = args
+      .iter()
+      .cloned()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
+    if !numeric.is_empty() && !rest.is_empty() {
+      let sum = |mut terms: Vec<Expr>| {
+        if terms.len() == 1 {
+          terms.pop().unwrap()
+        } else {
+          plus(terms)
+        }
+      };
+      let combined = plus(vec![apply(sum(numeric)), apply(sum(rest))]);
+      return Some(crate::evaluator::evaluate_expr_to_expr(&combined));
+    }
+  }
   // Plus: split out the terms carrying an explicit I.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Plus"

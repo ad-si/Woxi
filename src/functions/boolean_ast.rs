@@ -162,6 +162,29 @@ pub fn not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(inner[0].clone());
       }
+      // `!(x ∈ d)` is `x ∉ d` and `!(x ∉ d)` is `x ∈ d`, for a single
+      // element (not an `Alternatives` of them).
+      if let Expr::FunctionCall { name, args: inner } = &evaluated
+        && (name == "Element" || name == "NotElement")
+        && inner.len() == 2
+        && !matches!(&inner[0], Expr::FunctionCall { name: a, .. } if a == "Alternatives")
+        && !matches!(
+          &inner[0],
+          Expr::BinaryOp {
+            op: crate::syntax::BinaryOperator::Alternatives,
+            ..
+          }
+        )
+      {
+        let negated = if name == "Element" {
+          "NotElement"
+        } else {
+          "Element"
+        };
+        return evaluate_expr_to_expr(&crate::helpers::unevaluated(
+          negated, inner,
+        ));
+      }
       // Negate a single comparison: Not[a > b] → a <= b, etc.
       if let Expr::Comparison {
         operands,
@@ -1111,6 +1134,15 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
+  // Lists of the same length compare element by element: one pair known to
+  // differ decides False (`{15 Degree, x} == {Infinity, y}`), and every pair
+  // known equal decides True.
+  if args.len() == 2
+    && let Some(verdict) = lists_elementwise_equal(&args[0], &args[1])?
+  {
+    return Ok(bool_expr(verdict));
+  }
+
   // Graphs are equal only when they are the same graph.
   let is_graph =
     |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Graph");
@@ -1244,6 +1276,32 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Decides `a == b` for two lists of the same length from their elements,
+/// as Wolfram does: `Some(false)` as soon as one pair of corresponding
+/// elements is known to differ, `Some(true)` when every pair is known to be
+/// equal, and `None` when the lists are not comparable this way or some pair
+/// stays undecided.
+pub fn lists_elementwise_equal(
+  a: &Expr,
+  b: &Expr,
+) -> Result<Option<bool>, InterpreterError> {
+  let (Expr::List(xs), Expr::List(ys)) = (a, b) else {
+    return Ok(None);
+  };
+  if xs.len() != ys.len() {
+    return Ok(None);
+  }
+  let mut all_true = true;
+  for (x, y) in xs.iter().zip(ys) {
+    match equal_ast(&[x.clone(), y.clone()])? {
+      Expr::Identifier(ref s) if s == "False" => return Ok(Some(false)),
+      Expr::Identifier(ref s) if s == "True" => {}
+      _ => all_true = false,
+    }
+  }
+  Ok(all_true.then_some(true))
+}
+
 /// Unequal[a, b] or a != b - Tests for inequality
 /// Returns False if any args are identical, True if all are numeric and pairwise different,
 /// or stays symbolic (unevaluated) if args contain symbols and aren't identical.
@@ -1355,6 +1413,12 @@ pub fn unequal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(!equal));
   }
 
+  if args.len() == 2
+    && let Some(equal) = lists_elementwise_equal(&args[0], &args[1])?
+  {
+    return Ok(bool_expr(!equal));
+  }
+
   // For the common 2-argument form, a structural shape mismatch (different
   // list lengths, or a `List` lined up against a `Rule`) decides `Unequal`
   // regardless of any free symbol nested inside, mirroring the analogous
@@ -1402,9 +1466,10 @@ pub fn true_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let evaluated = evaluate_expr_to_expr(&args[0])?;
+  // The argument is evaluated already (evaluating it again would repeat
+  // its messages).
   Ok(bool_expr(
-    matches!(&evaluated, Expr::Identifier(s) if s == "True"),
+    matches!(&args[0], Expr::Identifier(s) if s == "True"),
   ))
 }
 
@@ -3533,13 +3598,16 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Determine the variables to enumerate over.
   let var_list: Vec<Expr> = if explicit_vars {
-    let Expr::List(items) = &args[1] else {
-      return unevaluated();
+    // A single variable may stand alone.
+    let items = match &args[1] {
+      Expr::List(items) => items.to_vec(),
+      v @ Expr::Identifier(_) => vec![v.clone()],
+      _ => return unevaluated(),
     };
     if !items.iter().all(|item| matches!(item, Expr::Identifier(_))) {
       return unevaluated();
     }
-    items.to_vec()
+    items
   } else {
     boolean_variable_list(expr)
   };
@@ -5104,11 +5172,17 @@ pub fn satisfiable_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .collect::<Vec<_>>()
             .into(),
         );
-        crate::emit_message(&format!(
-          "SatisfiableQ::boolv: {} is not Boolean valued at {}.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "SatisfiableQ::boolv: ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " is not Boolean valued at ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&shown),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return Ok(unevaluated());
       }
     }
@@ -5265,9 +5339,17 @@ pub fn satisfiability_instances_ast(
   }
   let limit = match args.get(2) {
     None => 1,
-    Some(Expr::Integer(k)) if *k >= 0 => *k as usize,
+    Some(Expr::Integer(k)) if *k >= 1 && i64::try_from(*k).is_ok() => {
+      *k as usize
+    }
     Some(Expr::Identifier(s)) if s == "All" => usize::MAX,
-    Some(_) => return Ok(unevaluated()),
+    Some(_) => {
+      crate::emit_message(
+        "SatisfiabilityInstances::intpm: Positive machine-sized integer \
+         expected at position 3 in SatisfiabilityInstances.",
+      );
+      return Ok(unevaluated());
+    }
   };
   let vars = satisfiability_vars(args);
   match satisfying_assignments(&args[0], &vars, limit)? {
@@ -5280,11 +5362,17 @@ pub fn satisfiability_instances_ast(
     )),
     Some(Err(assignment)) => {
       let shown = Expr::List(assignment.into_iter().map(bool_expr).collect());
-      crate::emit_message(&format!(
-        "SatisfiabilityInstances::boolv: {} is not Boolean valued at {}.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SatisfiabilityInstances::boolv: ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not Boolean valued at ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&shown),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       Ok(unevaluated())
     }
   }
@@ -5578,7 +5666,13 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .filter_map(|s| vars.iter().position(|v| key(v) == key(s)))
       .collect(),
-    Some(_) => return unevaluated(),
+    // A single variable; anything that is none of the function's variables
+    // selects nothing to test (`UnateQ[Xor[x, y], 0]` is True).
+    Some(single) => vars
+      .iter()
+      .position(|v| key(v) == key(single))
+      .into_iter()
+      .collect(),
   };
 
   // Direct truth table via ReplaceAll so opaque variables (like `x + y`,

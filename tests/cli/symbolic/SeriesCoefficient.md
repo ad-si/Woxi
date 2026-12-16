@@ -37,3 +37,11 @@ Piecewise[{{Binomial[5, n], Inequality[0, LessEqual, n, LessEqual, 5]}}, 0]
 $ wo 'SeriesCoefficient[Log[1 + x], {x, 0, n}]'
 Piecewise[{{-((-1)^n/n), n >= 1}}, 0]
 ```
+
+A polynomial whose terms cancel down to a high power has no coefficient
+below that power.
+
+```scrut
+$ wo 'SeriesCoefficient[y^12 + 3 (y + y^2) - 3 (y + y^2), {y, 0, 2}]'
+0
+```

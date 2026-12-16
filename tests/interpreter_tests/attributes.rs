@@ -836,6 +836,67 @@ mod attributes_assignment {
   }
 
   #[test]
+  fn set_attributes_replaces_builtin_attributes() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Attributes[PlotRange] = {ReadProtected}; Attributes[PlotRange]"
+      )
+      .unwrap(),
+      "{ReadProtected}"
+    );
+    assert_eq!(
+      interpret("Attributes[Sin] = {Listable}; Attributes[Sin]").unwrap(),
+      "{Listable}"
+    );
+    assert_eq!(
+      interpret("Attributes[Cos] = {}; Attributes[Cos]").unwrap(),
+      "{}"
+    );
+  }
+
+  #[test]
+  fn set_attributes_restores_dropped_builtin_attributes() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Attributes[Tan] = {}; Attributes[Tan] = {Protected, Listable}; \
+         Attributes[Tan]"
+      )
+      .unwrap(),
+      "{Listable, Protected}"
+    );
+  }
+
+  #[test]
+  fn set_attributes_lifts_builtin_protection() {
+    clear_state();
+    assert_eq!(
+      interpret("Attributes[AspectRatio] = {}; AspectRatio = 3; AspectRatio")
+        .unwrap(),
+      "3"
+    );
+  }
+
+  #[test]
+  fn set_attributes_of_locked_builtin_is_refused() {
+    clear_state();
+    let result = interpret_with_stdout("Attributes[I] = {}").unwrap();
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w.contains("Attributes::locked: Symbol I is locked.")),
+      "unexpected warnings: {:?}",
+      result.warnings
+    );
+    assert_eq!(
+      interpret("Attributes[I]").unwrap(),
+      "{Locked, Protected, ReadProtected}"
+    );
+  }
+
+  #[test]
   fn set_attributes_with_symbol() {
     clear_state();
     assert_eq!(
