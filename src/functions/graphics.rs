@@ -28125,7 +28125,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           if let Expr::Identifier(k) = key {
             match k.as_str() {
               "FontWeight" => {
-                bold = matches!(val, Expr::Identifier(w) if w == "Bold");
+                bold = matches!(val,
+                  Expr::Identifier(w) | Expr::String(w) if w == "Bold");
                 weight_set = true;
               }
               "FontSlant" => {
@@ -55093,6 +55094,33 @@ fn inline_box_svg_where(
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
+  // `Style[…, Bold]` / `Style[…, Italic]` reach every glyph of the boxes —
+  // the numerator and denominator of a fraction too — like the text
+  // beside them, so the boxes are laid out (and measured) in that weight
+  // and slant through the one `StyleBox` path that sets them.
+  let mut weights: Vec<Expr> = Vec::new();
+  if bold {
+    weights.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontWeight".to_string())),
+      replacement: Box::new(Expr::String("Bold".to_string())),
+    });
+  }
+  if italic {
+    weights.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("FontSlant".to_string())),
+      replacement: Box::new(Expr::String("Italic".to_string())),
+    });
+  }
+  let boxes = if weights.is_empty() {
+    boxes
+  } else {
+    let mut args = vec![boxes];
+    args.extend(weights);
+    Expr::FunctionCall {
+      name: "StyleBox".to_string(),
+      args: args.into(),
+    }
+  };
   // `Style[…, FontFamily -> "Times"]` sets the numerator, denominator and
   // scripts in that face too, like the text beside them.
   // Without one, the face the surroundings set (a plot label's) holds.

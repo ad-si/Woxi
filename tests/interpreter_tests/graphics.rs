@@ -83750,6 +83750,8 @@ fn pane_keeps_alignment_on_the_axis_that_still_fits() {
   );
   assert!(svg.contains("paneClip"), "{svg}");
   assert!(svg.contains("translate(100.0 0.0)"), "{svg}");
+  // Overflowing in both directions centers the content on the Pane, cut
+  // off evenly on every side.
   // Overflowing in both directions centers the content on both axes,
   // cutting it off evenly on each side.
   // Overflowing in both directions centers the content on the pane too,
@@ -83760,6 +83762,58 @@ fn pane_keeps_alignment_on_the_axis_that_still_fits() {
   );
   assert!(both.contains("paneClip"), "{both}");
   assert!(both.contains("translate(-50.0 -100.0)"), "{both}");
+  // The default top-left alignment keeps the content at the origin.
+  let corner =
+    export_svg("Pane[Graphics[Circle[], ImageSize -> {400, 400}], {300, 200}]");
+  assert!(corner.contains("paneClip"), "{corner}");
+  assert!(!corner.contains("translate("), "{corner}");
+}
+
+#[test]
+fn pane_centers_a_column_taller_than_its_box() {
+  // Regression: a column taller than a `Pane` with
+  // `Alignment -> {Center, Center}` was pinned to the Pane's top, cutting
+  // off only its bottom rows; it is centered, cut off at both ends.
+  let svg = export_svg(
+    "Pane[Column[{Graphics[Disk[], ImageSize -> {50, 100}], \
+     Graphics[Disk[], ImageSize -> {50, 100}]}], {100, 100}, \
+     Alignment -> {Center, Center}]",
+  );
+  assert!(svg.contains("paneClip_100x100"), "{svg}");
+  let shift = svg
+    .split("translate(")
+    .nth(1)
+    .and_then(|rest| rest.split(')').next())
+    .expect("content is shifted");
+  let y: f64 = shift
+    .split_whitespace()
+    .nth(1)
+    .and_then(|v| v.parse().ok())
+    .expect("vertical shift");
+  assert!(y < -40.0, "{shift}");
+}
+
+#[test]
+fn bold_style_reaches_inline_box_string() {
+  // Regression: a `Style[…, Bold]` string spelling a fraction in inline
+  // `\!\(\*FractionBox[…]\)` notation was set in the regular weight.
+  let svg = export_svg(
+    "Style[\"a = \\!\\(\\*FractionBox[\\(b\\), \\(c\\)]\\) x\", 20, Bold]",
+  );
+  assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+  let plain = export_svg(
+    "Style[\"a = \\!\\(\\*FractionBox[\\(b\\), \\(c\\)]\\) x\", 20]",
+  );
+  assert!(!plain.contains("font-weight=\"bold\""), "{plain}");
+}
+
+#[test]
+fn style_box_accepts_string_font_weight() {
+  // `StyleBox[…, FontWeight -> "Bold"]` is bold like `FontWeight -> Bold`.
+  let svg = export_svg(
+    "DisplayForm[StyleBox[FractionBox[\"a\", \"b\"], FontWeight -> \"Bold\"]]",
+  );
+  assert!(svg.contains("font-weight=\"bold\""), "{svg}");
   // Content taller than the Pane under a `Bottom` alignment keeps its
   // last lines in view and is cut off at the top.
   let bottom = export_svg(
