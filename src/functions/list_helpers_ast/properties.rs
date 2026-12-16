@@ -88,7 +88,20 @@ pub fn array_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("ArrayComponents", args));
 
   // Argument 1 must be a list.
-  if args.is_empty() || !matches!(&args[0], Expr::List(_)) {
+  if args.is_empty() {
+    return unevaluated();
+  }
+  let shown = || {
+    crate::syntax::format_expr(
+      &Expr::List(args.to_vec().into()),
+      crate::syntax::ExprForm::Output,
+    )
+  };
+  if !matches!(&args[0], Expr::List(_)) {
+    crate::emit_message(&format!(
+      "ArrayComponents::list: List expected at position 1 in {}.",
+      shown()
+    ));
     return unevaluated();
   }
 
@@ -96,7 +109,20 @@ pub fn array_components_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let target_level: i128 = if args.len() >= 2 {
     match expr_to_i128(&args[1]) {
       Some(n) if n >= 1 => n,
-      _ => return unevaluated(),
+      _ if matches!(&args[1], Expr::Identifier(n) if n == "Infinity")
+        || matches!(&args[1], Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity") =>
+      {
+        i128::MAX
+      }
+      _ => {
+        crate::emit_message(&format!(
+          "ArrayComponents::intp: Positive integer expected at position 2 \
+           in {}.",
+          shown()
+        ));
+        return unevaluated();
+      }
     }
   } else {
     i128::MAX
@@ -486,12 +512,39 @@ fn expr_as_pos_int(e: &Expr) -> Option<usize> {
 
 pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || call1("TensorSymmetry", expr.clone());
+  let no_symmetry = || Ok(Expr::List(Vec::new().into()));
   let Expr::List(rows) = expr else {
+    // A number or string is no tensor of positive rank.
+    if matches!(
+      expr,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(_, _)
+        | Expr::String(_)
+    ) || crate::functions::predicate_ast::is_numeric_q(expr)
+    {
+      return no_symmetry();
+    }
     return Ok(unevaluated());
   };
+  // A vector has no slots to exchange.
+  if !rows.is_empty() && rows.iter().all(|r| !matches!(r, Expr::List(_))) {
+    return no_symmetry();
+  }
   let n = rows.len();
   if n == 0 {
     return Ok(unevaluated());
+  }
+  // A rectangular matrix that is not square has no symmetry.
+  if let Some(Expr::List(first)) = rows.first()
+    && first.len() != n
+    && rows.iter().all(|r| {
+      matches!(r, Expr::List(c) if c.len() == first.len()
+        && c.iter().all(|x| !matches!(x, Expr::List(_))))
+    })
+  {
+    return no_symmetry();
   }
   // Require a square matrix: every row is a list of length n.
   let mut matrix: Vec<Vec<&Expr>> = Vec::with_capacity(n);
@@ -834,20 +887,27 @@ pub fn to_packed_array_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() > options_start {
     let extras = &args[options_start..];
     if let Some(offender) = extras.iter().rev().find(|e| !is_option_like(e)) {
-      crate::emit_message(&format!(
-        "Developer`ToPackedArray::nonopt: Options expected (instead of {}) \
-         beyond position 2 in {}. An option must be a rule or a list of \
-         rules.",
-        expr_to_output(offender),
-        expr_to_output(&unevaluated_call())
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Developer`ToPackedArray::nonopt: Options expected (instead of "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(offender),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 2 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated_call()),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return Ok(unevaluated_call());
     }
     if let Some(name) = extras.iter().find_map(first_option_name) {
-      crate::emit_message(&format!(
-        "Developer`ToPackedArray::optx: Unknown option {} in {}.",
-        name,
-        expr_to_output(&unevaluated_call())
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Developer`ToPackedArray::optx: Unknown option {name} in "),
+        &unevaluated_call(),
+        ".",
       ));
       return Ok(unevaluated_call());
     }
@@ -987,14 +1047,11 @@ pub fn dimensions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None
       }
       other => {
-        crate::emit_message(&format!(
-          "Dimensions::innf: Non-negative integer or Infinity expected at \
-           position 2 in {}.",
-          crate::syntax::format_expr(
-            &unevaluated("Dimensions", args),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Dimensions::innf: Non-negative integer or Infinity expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("Dimensions", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         let _ = other;
         return Ok(unevaluated("Dimensions", args));
       }
