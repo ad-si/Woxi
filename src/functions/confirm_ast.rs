@@ -339,11 +339,12 @@ fn exception_object(tags: Vec<Expr>, payload: Option<Expr>) -> Expr {
 /// The exception wolframscript builds when the specification is not a tag:
 /// a fully-formed `ErrorHandlingException` describing the refusal.
 fn untagged_exception(spec: &Expr) -> Expr {
-  crate::emit_message(&format!(
+  crate::emit_message(&crate::syntax::format_message_with_expr(
     "Exception::untagged: The construction of the untagged exception from \
-     general expression {} is not supported. Please provide some exception \
+     general expression ",
+    spec,
+    " is not supported. Please provide some exception \
      tag.",
-    expr_to_output(spec)
   ));
   let pairs: Vec<(Expr, Expr)> = vec![
     (str_expr("ErrorType"), str_expr("UnttaggedExceptionPayload")),
