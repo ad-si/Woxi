@@ -235,6 +235,24 @@ mod tests {
   }
 
   #[test]
+  fn test_width_bracketing_bars_measure_drawn_bars() {
+    // `BracketingBar[x]` draws as `|x|` (and `DoubleBracketingBar[x]` as
+    // `‖x‖`): its width is the content plus the two bars, not the length
+    // of the `BracketingBar[…]` source, which left a wide gap after it in
+    // a `Row` label.
+    for head in ["BracketingBar", "DoubleBracketingBar"] {
+      for inner in [Expr::Integer(-97), plus2(id_expr("x"), id_expr("y"))] {
+        let inner_w = estimate_display_width(&inner);
+        let w = estimate_display_width(&call1(head, inner));
+        assert!(
+          (w - (inner_w + 2.0)).abs() < 0.01,
+          "{head} width should be content + 2 bars: got {w}, content {inner_w}"
+        );
+      }
+    }
+  }
+
+  #[test]
   fn test_width_power_simple_base_no_parens() {
     // x^2: no parentheses needed
     let base = id_expr("x");
@@ -769,7 +787,7 @@ mod tests {
       let expr = plus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x+y");
+      assert_eq!(svg, "x + y");
     }
 
     #[test]
@@ -777,7 +795,7 @@ mod tests {
       let expr = minus2(id_expr("x"), id_expr("y"));
       let boxes = expr_to_box_form(&expr);
       let svg = boxes_to_svg(&boxes);
-      assert_eq!(svg, "x-y");
+      assert_eq!(svg, "x - y");
     }
 
     #[test]
@@ -2983,6 +3001,36 @@ mod tests {
     }
 
     #[test]
+    fn named_style_colors_styled_text_and_row_items() {
+      // `Style[x, "Section"]` on its own, in a `Row` or in a `Pane` is set
+      // in the stylesheet's section color as well as its size; the color
+      // used to be dropped, leaving the text black.
+      for code in [
+        "Style[0., \"Section\"]",
+        "Style[\"ab\", \"Section\"]",
+        "Row[{Style[x, \"Section\"], 1}]",
+        "Pane[Style[0., \"Section\"], {150, 30}, Alignment -> Center]",
+      ] {
+        let svg = svg_of(code);
+        let text = svg
+          .lines()
+          .find(|l| l.contains("font-size=\"28\""))
+          .unwrap_or_else(|| panic!("{code}: no section text in {svg}"));
+        assert!(text.contains("fill=\"rgb(202,81,25)\""), "{code}: {text}");
+      }
+      // An explicit color directive still wins over the named style's.
+      for code in ["Style[0., \"Section\", Red]", "Style[0., Red, \"Section\"]"]
+      {
+        let svg = svg_of(code);
+        assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{code}: {svg}");
+        assert!(!svg.contains("rgb(202,81,25)"), "{code}: {svg}");
+      }
+      // A style without a color of its own keeps the text color.
+      let svg = svg_of("Row[{Style[\"ab\", \"Label\"]}]");
+      assert!(svg.contains("fill=\"black\""), "{svg}");
+    }
+
+    #[test]
     fn fraction_cell_takes_the_styled_grid_size() {
       // A quotient cell typeset as a built-up fraction is set from the
       // styled grid's size, like the text cells beside it, not from the
@@ -3663,12 +3711,47 @@ mod tests {
          None, None}]",
       );
       assert!(
-        svg.contains("m/s<tspan baseline-shift=\"super\""),
+        svg.contains(
+          "m/<tspan font-style=\"italic\">s</tspan>\
+<tspan baseline-shift=\"super\""
+        ),
         "expected a typeset exponent: {svg}"
       );
       assert!(
         !svg.contains("SuperscriptBox"),
         "the box source must not be drawn: {svg}"
+      );
+    }
+
+    #[test]
+    fn plot3d_axes_label_box_code_is_set_in_traditional_form() {
+      // A 3-D axis label is set in `TraditionalForm`, like a 2-D one: the
+      // one-letter symbols of the box code a string embeds are italic,
+      // script included, and so is a lone Greek letter of its plain text.
+      let svg = svg_of(
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> \
+         {\"\\!\\(\\*SubscriptBox[\\(k\\), \\(x\\)]\\)\", \
+         \"\\!\\(\\*SubscriptBox[\\(k\\), \\(max\\)]\\)\", \
+         \"\u{3BC} in units\"}]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">k</tspan><tspan \
+baseline-shift=\"sub\" font-size=\"70%\"><tspan \
+font-style=\"italic\">x</tspan></tspan>"
+        ),
+        "expected an italic k with an italic x script: {svg}"
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">k</tspan><tspan \
+baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
+        ),
+        "a longer script stays upright: {svg}"
+      );
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">\u{3BC}</tspan> in units"),
+        "expected an italic lone Greek letter: {svg}"
       );
     }
 
@@ -6208,6 +6291,97 @@ mod tests {
       assert!(svg.contains(">x</text>"), "the formula is kept: {svg}");
     }
 
+    /// A `Pane[text, w]` item of a `Column` (or `Row`) that sets a width
+    /// alone breaks its text into lines at `w`, as the same pane does on
+    /// its own, instead of setting it as one long line.
+    #[test]
+    fn width_only_pane_in_a_layout_wraps_at_its_width() {
+      let text = "one two three four five six seven eight nine ten";
+      for layout in [
+        format!(r#"Column[{{Pane["{text}", 100], "x"}}]"#),
+        format!(r#"Column[{{Pane["{text}", 100]}}, Alignment -> Top]"#),
+        format!(r#"Style[Column[{{Pane["{text}", 100]}}], 12]"#),
+        format!(r#"Row[{{Pane["{text}", 100]}}]"#),
+      ] {
+        let svg = woxi::interpret(&format!(r#"ExportString[{layout}, "SVG"]"#))
+          .unwrap();
+        assert!(
+          !svg.contains(&format!(">{text}</text>")),
+          "{layout} is not set on one line: {svg}"
+        );
+        assert!(svg.contains(">one two"), "{layout}: {svg}");
+        assert!(svg.contains("nine ten</text>"), "{layout}: {svg}");
+        let width: f64 = svg
+          .split("width=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap();
+        assert!(width <= 120.0, "{layout} is about the pane wide: {svg}");
+      }
+    }
+
+    /// A `Row` (also one with a separator) inside a `Panel` or `Framed`
+    /// of a fixed `ImageSize` width breaks onto further lines at that
+    /// width instead of widening the box.
+    #[test]
+    fn row_in_fixed_width_panel_wraps_at_its_width() {
+      let svg_size = |code: &str| -> (f64, f64) {
+        let svg =
+          woxi::interpret(&format!(r#"ExportString[{code}, "SVG"]"#)).unwrap();
+        let attr = |name: &str| -> f64 {
+          svg
+            .split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap()
+        };
+        (attr("width"), attr("height"))
+      };
+      for code in [
+        "Panel[Row[Table[Graphics[Disk[], ImageSize -> 50], 6], Spacer[10]], ImageSize -> 200]",
+        "Framed[Row[Table[Graphics[Disk[], ImageSize -> 50], 6]], ImageSize -> {200, 100}]",
+      ] {
+        let (w, h) = svg_size(code);
+        assert_eq!(w, 200.0, "{code} keeps its width");
+        assert!(h > 100.0, "{code} has more than one line: {h}");
+      }
+      let svg = woxi::interpret(
+        r#"ExportString[Framed[Row[{"one two three", "four five six"}, " "], ImageSize -> 100], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains(">one two</text>"), "{svg}");
+      assert!(!svg.contains("five six</text><"), "{svg}");
+    }
+
+    /// `Labeled[expr, label, {{Top, Left}}]` — a list holding one
+    /// `{side, align}` position — sets the label above, at the left.
+    #[test]
+    fn labeled_single_nested_position_is_top_left() {
+      let svg = woxi::interpret(
+        r#"ExportString[Labeled[Framed["x"], "lab", {{Top, Left}}], "SVG"]"#,
+      )
+      .unwrap();
+      let label = svg.find(">lab<").unwrap();
+      let content = svg.find(">x<").unwrap();
+      assert!(label < content, "the label comes first (above): {svg}");
+      assert!(
+        svg.contains("<svg x=\"0.00\" y=\"0.00\" width=\"27.00\""),
+        "the label sits at the top left corner: {svg}"
+      );
+      assert_eq!(
+        woxi::interpret(
+          r#"ExportString[Labeled[Framed["x"], "lab", {{Top, Left}}], "SVG"]"#
+        )
+        .unwrap(),
+        woxi::interpret(
+          r#"ExportString[Labeled[Framed["x"], "lab", {Top, Left}], "SVG"]"#
+        )
+        .unwrap()
+      );
+    }
+
     /// An embedded `\!\(…\)` box in re-flowed `Pane` text is one unit as
     /// wide as what it shows: the subscripts are neither split nor counted
     /// at the length of their markup.
@@ -6776,6 +6950,26 @@ mod grid_item_style_tests {
     )
     .unwrap();
     assert!(!plain.contains("<line"), "unexpected bar in {plain}");
+  }
+
+  #[test]
+  fn test_inline_boxes_space_infix_plus_and_minus() {
+    // An infix plus or minus in a one-line box row is set off by spaces,
+    // like a relation, as the front end draws `a + b`; a leading (unary)
+    // minus stays tight to its operand.
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{"q: ", TraditionalForm[HoldForm[x == Subscript[n, k] + c - d]]}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(svg.contains("</tspan> + "), "{svg}");
+    assert!(svg.contains(" - "), "{svg}");
+    assert!(!svg.contains("</tspan>+"), "{svg}");
+    let raw = woxi::interpret(
+      r#"ExportString[Grid[{{RawBoxes[RowBox[{"u", "+", "v"}]], RawBoxes[RowBox[{"-", "w"}]]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(raw.contains(">u + v</text>"), "{raw}");
+    assert!(raw.contains(">-w</text>"), "{raw}");
   }
 
   #[test]
