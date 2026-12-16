@@ -90,6 +90,35 @@ mod string_join_arg_errors {
   }
 
   #[test]
+  fn adjacent_strings_are_joined_and_empty_strings_dropped() {
+    // Regression for #3991: wolframscript joins neighboring strings and
+    // drops "" before returning the call unevaluated.
+    assert_eq!(
+      interpret(r#"ToString[StringJoin["a", "b", x], InputForm]"#).unwrap(),
+      r#"StringJoin["ab", x]"#
+    );
+    assert_eq!(
+      interpret(
+        r#"ToString[StringJoin[{"a", "b"}, x, "c", "d", y, "", "e"], InputForm]"#
+      )
+      .unwrap(),
+      r#"StringJoin["ab", x, "cd", y, "e"]"#
+    );
+    assert_eq!(
+      interpret(r#"ToString[StringJoin["", x], InputForm]"#).unwrap(),
+      "StringJoin[x]"
+    );
+    let _ = interpret(r#"StringJoin["a", "b", x]"#).unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains(
+        "StringJoin::string: String expected at position 2 in ab<>x."
+      )),
+      "got {msgs:?}"
+    );
+  }
+
+  #[test]
   fn plain_string_chain_still_works() {
     assert_eq!(interpret(r#""a" <> "b" <> "c""#).unwrap(), "abc");
   }
@@ -4977,6 +5006,20 @@ mod compress {
     );
   }
 
+  // Symbol names are kept ASCII the same way: `σ` arrives as `\\:03C3` and
+  // must become the same symbol a parsed `σ` is.
+  #[test]
+  fn uncompress_binary_symbol_escapes() {
+    assert_eq!(
+      interpret(
+        "u = Uncompress[\"1:eJxTTMoPSmNiYGAo5gQSwaVJxclFmQUlxWxAXoyVgbGzcSZIFgCwUQg7\"]; \
+         {u === Subscript[σ, 2], SymbolName[First[u]]}"
+      )
+      .unwrap(),
+      "{True, σ}"
+    );
+  }
+
   // wolframscript's binary payload stores an arbitrary-precision real as an
   // `R` token holding its input form.
   #[test]
@@ -5202,6 +5245,27 @@ mod string_form {
     );
     // OutputForm keeps the two-line text.
     assert_eq!(interpret("ToString[Subscript[x, 2]]").unwrap(), "x\n 2");
+  }
+
+  #[test]
+  fn to_string_traditional_form_names_fresnel_integrals() {
+    // `FresnelS[x]` is written S(x) and `FresnelC[x]` C(x) ...
+    assert_eq!(
+      interpret("ToString[ToString[FresnelS[x], TraditionalForm], InputForm]")
+        .unwrap(),
+      r#""\!\(\*FormBox[RowBox[{\"S\", \"(\", \"x\", \")\"}], TraditionalForm]\)""#
+    );
+    assert_eq!(
+      interpret("ToString[ToString[FresnelC[x], TraditionalForm], InputForm]")
+        .unwrap(),
+      r#""\!\(\*FormBox[RowBox[{\"C\", \"(\", \"x\", \")\"}], TraditionalForm]\)""#
+    );
+    // ... but the text S(x) does not read back as the Fresnel integral.
+    assert!(
+      !interpret("ToExpression[\"S(x)\", TraditionalForm]")
+        .unwrap()
+        .contains("Fresnel")
+    );
   }
 
   #[test]
@@ -6615,6 +6679,38 @@ mod make_expression {
       .unwrap(),
       "{HoldComplete[bar], HoldComplete[bar], HoldComplete[1 + x], \
        HoldComplete[f[x]], 3, x^2, 1/3}"
+    );
+  }
+
+  // A `StyleBox` inside a row reads as the boxes it styles, also when it
+  // styles a comment between arguments. Regression: the whole row came
+  // back unread.
+  #[test]
+  fn style_box_inside_row_box_is_read_as_its_content() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{\"1\", \"+\", StyleBox[\"x\", FontWeight -> \"Bold\"]}]], \
+         ToExpression[RowBox[{\"f\", \"[\", StyleBox[RowBox[{\"(*\", \"c\", \"*)\"}], \
+           FontWeight -> \"Plain\"], \"1\", \"]\"}], StandardForm, HoldForm]}"
+      )
+      .unwrap(),
+      "{1 + x, HoldForm[f[1]]}"
+    );
+  }
+
+  // Each element of a `RowBox` is a token of its own, so neighbors that
+  // would run together into one name multiply. Regression: `"#"` next to a
+  // `SuperscriptBox` read as the named slot `#Power`.
+  #[test]
+  fn row_box_neighbors_are_separate_tokens() {
+    assert_eq!(
+      interpret(
+        "{ToExpression[RowBox[{RowBox[{\"#\", SuperscriptBox[\"#\", \"2\"]}], \"&\"}]][3], \
+         ToExpression[RowBox[{\"x\", \"2\"}]] /. x -> 5, \
+         ToExpression[RowBox[{\"a\", \"b\"}]]}"
+      )
+      .unwrap(),
+      "{27, 10, a*b}"
     );
   }
 
@@ -9954,6 +10050,20 @@ mod string_contains_free_patterns {
     assert_eq!(
       interpret(r#"InsertLinebreaks["hello worldlongword", 5]"#).unwrap(),
       "hello\nworld\nlongw\nord"
+    );
+  }
+
+  #[test]
+  fn insert_linebreaks_keeps_existing_line_breaks() {
+    // A line break already in the string ends its line, so each line is
+    // wrapped on its own and a line that fits stays whole.
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["aaa bbb\nccc ddd eee", 8]"#).unwrap(),
+      "aaa bbb\nccc ddd\neee"
+    );
+    assert_eq!(
+      interpret(r#"InsertLinebreaks["ab\n\ncd ef", 5]"#).unwrap(),
+      "ab\n\ncd ef"
     );
   }
 
@@ -16932,6 +17042,39 @@ mod typeset_boxes_regressions {
     assert!(!svg.contains("ExponentFunction"), "{svg}");
   }
 
+  /// Regression: a list under `NumberForm` with an entry that is no plain
+  /// real (a complex number, a symbol, a string) was boxed as the literal
+  /// `NumberForm[…]` call. Each entry is now set as the form sets it alone.
+  #[test]
+  fn number_form_boxes_thread_over_lists_with_non_real_entries() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[NumberForm[{0.7, 0.5 I, x, \"a\"}, {4, 3}]], InputForm]"
+      )
+      .unwrap(),
+      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"0.700\"", ShowStringCharacters -> False], 0.7, AutoDelete -> True], ",", RowBox[{InterpretationBox[StyleBox["\"0.500\"", ShowStringCharacters -> False], 0.5, AutoDelete -> True], " ", "ⅈ"}], ",", "x", ",", "\"a\""}], "}"}], NumberForm[#1, {4, 3}] & ]"#
+    );
+    // An invalid spec still leaves the call symbolic.
+    assert_eq!(
+      interpret("ToString[ToBoxes[NumberForm[{\"a\"}, {4, a}]], InputForm]")
+        .unwrap(),
+      r#"RowBox[{"NumberForm", "[", RowBox[{RowBox[{"{", "\"a\"", "}"}], ",", RowBox[{"{", RowBox[{"4", ",", "a"}], "}"}]}], "]"}]"#
+    );
+    // A `TraditionalForm` column vector with a complex entry shows the
+    // formatted digits of both of its parts.
+    let svg = interpret(
+      "ExportString[TraditionalForm[NumberForm[{{0.707107}, \
+       {-0.175892 - 0.684881 I}}, {4, 3}]], \"SVG\"]",
+    )
+    .unwrap();
+    for entry in [">0.707<", ">-0.176<", ">0.685<"] {
+      assert!(svg.contains(entry), "{entry} missing: {svg}");
+    }
+    assert!(!svg.contains("NumberForm"), "{svg}");
+    assert!(!svg.contains("0.684881"), "{svg}");
+  }
+
   /// Strings compare with their whitespace left out first, so a product of
   /// strings keeps `"complex" " roots"` in reading order.
   #[test]
@@ -17323,5 +17466,22 @@ mod regular_expression_dot_excludes_newline {
       .unwrap(),
       "{oo}"
     );
+  }
+}
+
+mod to_string_non_commutative_multiply {
+  use super::*;
+
+  #[test]
+  fn output_form_spaces_the_operator() {
+    // Regression for #3966: OutputForm strings space `**`, while the
+    // top-level display and InputForm keep `a**b`.
+    assert_eq!(interpret("ToString[a ** b]").unwrap(), "a ** b");
+    assert_eq!(interpret("ToString[a ** b ** c]").unwrap(), "a ** b ** c");
+    assert_eq!(interpret("ToString[a ** (b + c)]").unwrap(), "a ** (b + c)");
+    assert_eq!(interpret("ToString[f[a ** b]]").unwrap(), "f[a ** b]");
+    assert_eq!(interpret("ToString[c + a ** b]").unwrap(), "c + a ** b");
+    assert_eq!(interpret("ToString[a ** b, InputForm]").unwrap(), "a**b");
+    assert_eq!(interpret("a ** b").unwrap(), "a**b");
   }
 }

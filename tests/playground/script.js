@@ -831,10 +831,42 @@ function renderManipulate(item) {
           select.disabled = true
         } else {
           select.addEventListener("change", () => {
-            requestUpdate([`${node.target} = ${select.value}`])
+            requestUpdate([dynamicWriteBack(node, select.value)])
           })
         }
         return select
+      }
+      case "inputfield": {
+        // An `InputField[Dynamic[lval], type]` display element: pressing
+        // Enter reads the typed text as `type` and writes it back (through
+        // the `Dynamic[lval, f]` setter when there is one). A `Number` field
+        // ignores text that is not a number.
+        const input = document.createElement("input")
+        input.type = "text"
+        input.className = "manipulate-display-inputfield"
+        input.value = node.text || ""
+        input.style.width = `${(node.width || 20) * 7 + 10}px`
+        input.disabled = node.enabled === false
+        if (!input.disabled) {
+          input.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter") return
+            widget.structureDirty = true
+            const literal = JSON.stringify(input.value)
+            if (node.type === "String") {
+              requestUpdate([dynamicWriteBack(node, literal)])
+              return
+            }
+            const accept =
+              node.type === "Number"
+                ? "NumberQ[woxiInputValue$]"
+                : "woxiInputValue$ =!= $Failed"
+            requestUpdate([
+              `With[{woxiInputValue$ = Quiet[ToExpression[${literal}]]}, ` +
+                `If[${accept}, ${dynamicWriteBack(node, "woxiInputValue$")}]]`,
+            ])
+          })
+        }
+        return input
       }
       case "slider": {
         // A `Manipulator[Dynamic[lval], {min, max, step}]` display element:
@@ -873,6 +905,14 @@ function renderManipulate(item) {
       default:
         return document.createTextNode("")
     }
+  }
+
+  // The code storing `value` through a display element's `Dynamic[target,
+  // setter]`: the setter called as `f[value, target]`, else an assignment.
+  function dynamicWriteBack(node, value) {
+    return node.setter
+      ? `(${node.setter})[${value}, Unevaluated[${node.target}]]`
+      : `${node.target} = ${value}`
   }
 
   function renderDisplays(trees) {

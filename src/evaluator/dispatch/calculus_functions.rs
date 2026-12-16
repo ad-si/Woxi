@@ -292,6 +292,41 @@ fn numeric_derivative(func_name: &str, n: usize, x0: f64) -> Option<f64> {
   best.is_finite().then_some(best)
 }
 
+/// An unevaluated derivative as the Wolfram Language holds it. The operator
+/// form `Derivative[n][f][x]` is flattened to `Derivative[n, f, x]` while it
+/// evaluates; what is left over is curried back, `Derivative[1][f][x]` (and
+/// `Derivative[1][f]`), so its head is `Derivative[1][f]` and its length 1.
+/// A number in the second slot belongs to a multi-index `Derivative[1, 0]`,
+/// which stays as it is.
+fn curried_derivative(args: &[Expr]) -> Expr {
+  let is_number = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    )
+  };
+  if !(2..=3).contains(&args.len())
+    || !is_number(&args[0])
+    || is_number(&args[1])
+  {
+    return unevaluated("Derivative", args);
+  }
+  let operator = Expr::CurriedCall {
+    func: Box::new(call1("Derivative", args[0].clone())),
+    args: vec![args[1].clone()],
+  };
+  match args.get(2) {
+    Some(point) => Expr::CurriedCall {
+      func: Box::new(operator),
+      args: vec![point.clone()],
+    },
+    None => operator,
+  }
+}
+
 pub fn dispatch_calculus_functions(
   name: &str,
   args: &[Expr],
@@ -305,13 +340,15 @@ pub fn dispatch_calculus_functions(
       // argument that is a number belongs to the multi-index form
       // `Derivative[n1, n2][f]`, which flattens the same way and must not be
       // read as a function to differentiate.
-      if matches!(
-        &args[1],
-        Expr::FunctionCall { .. }
-          | Expr::CurriedCall { .. }
-          | Expr::Function { .. }
-          | Expr::NamedFunction { .. }
-      ) && let Some(value) =
+      if matches!(&args[0], Expr::Integer(_))
+        && matches!(
+          &args[1],
+          Expr::FunctionCall { .. }
+            | Expr::CurriedCall { .. }
+            | Expr::Function { .. }
+            | Expr::NamedFunction { .. }
+        )
+        && let Some(value) =
         apply_derivative_of_value(&args[0], &args[1], &args[2])
       {
         return Some(value);
@@ -338,7 +375,7 @@ pub fn dispatch_calculus_functions(
           return Some(Ok(Expr::Real(v)));
         }
       }
-      return Some(Ok(unevaluated("Derivative", args)));
+      return Some(Ok(curried_derivative(args)));
     }
     "Derivative" if args.len() == 2 => {
       // Derivative[m][Derivative[n][f]] → Derivative[m + n][f]
@@ -418,7 +455,7 @@ pub fn dispatch_calculus_functions(
           }));
         }
       }
-      return Some(Ok(unevaluated("Derivative", args)));
+      return Some(Ok(curried_derivative(args)));
     }
     "Derivative" if args.len() == 1 => {
       return Some(Ok(unevaluated("Derivative", args)));
@@ -426,6 +463,43 @@ pub fn dispatch_calculus_functions(
     // D[f] is f itself: the derivative with respect to no variables.
     "D" if args.len() == 1 => {
       return Some(Ok(args[0].clone()));
+    }
+    // D and Dt thread over the sides of a rule.
+    "D" | "Dt"
+      if args.len() >= 2 - usize::from(name == "Dt")
+        && matches!(&args[0], Expr::Rule { .. } | Expr::RuleDelayed { .. }) =>
+    {
+      let (lhs, rhs, delayed) = match &args[0] {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } => (pattern, replacement, false),
+        Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } => (pattern, replacement, true),
+        _ => unreachable!(),
+      };
+      let side = |e: &Expr| {
+        let mut call = vec![e.clone()];
+        call.extend(args[1..].iter().cloned());
+        crate::evaluator::evaluate_function_call_ast(name, &call)
+      };
+      let (l, r) = match (side(lhs), side(rhs)) {
+        (Ok(l), Ok(r)) => (Box::new(l), Box::new(r)),
+        (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+      };
+      return Some(Ok(if delayed {
+        Expr::RuleDelayed {
+          pattern: l,
+          replacement: r,
+        }
+      } else {
+        Expr::Rule {
+          pattern: l,
+          replacement: r,
+        }
+      }));
     }
     "D" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::d_ast(args));
@@ -457,7 +531,7 @@ pub fn dispatch_calculus_functions(
     "Curl" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::curl_ast(args));
     }
-    "FrenetSerretSystem" if args.len() == 2 => {
+    "FrenetSerretSystem" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::frenet_serret_system_ast(
         args,
       ));
@@ -467,6 +541,22 @@ pub fn dispatch_calculus_functions(
     }
     "Laplacian" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::laplacian_ast(args));
+    }
+    // A scalar (what is no list) has no divergence over a list of
+    // variables.
+    "Div"
+      if args.len() == 2
+        && matches!(&args[1], Expr::List(_))
+        && !matches!(&args[0], Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SparseArray") =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Div::sclr: The scalar expression ",
+        &args[0],
+        " does not have a divergence.",
+      ));
+      return Some(Ok(unevaluated("Div", args)));
     }
     "Div" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::div_ast(args));
@@ -611,6 +701,16 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(f));
     }
+    // Anything but a series is its own zeroth coefficient
+    // (`SeriesCoefficient[f[x], 0]` is `f[x]`).
+    "SeriesCoefficient"
+      if args.len() == 2
+        && matches!(args[1], Expr::Integer(0))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SeriesData") =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
     "SeriesCoefficient" if args.len() == 2 => {
       // SeriesCoefficient[SeriesData[x, x0, coeffs, nmin, nmax, den], q]
       // — query a SeriesData directly. `q` may be an Integer or a
@@ -698,6 +798,20 @@ pub fn dispatch_calculus_functions(
               }
               return Some(Ok(Expr::Integer(0)));
             }
+          }
+          // A series free of x (an `f` that cancels to a constant) has
+          // only its zeroth coefficient.
+          Ok(ref constant)
+            if matches!(&spec[0], Expr::Identifier(v)
+              if !crate::functions::polynomial_ast::contains_var(constant, v))
+              && !matches!(constant, Expr::FunctionCall { name, .. }
+                if name == "Series") =>
+          {
+            return Some(Ok(if n == 0 {
+              constant.clone()
+            } else {
+              Expr::Integer(0)
+            }));
           }
           Ok(_) => {}
           Err(e) => return Some(Err(e)),
@@ -844,6 +958,11 @@ pub fn dispatch_calculus_functions(
           Ok(f) => f,
           Err(e) => return Some(Err(e)),
         };
+      // Data that builds no function leaves the call as written.
+      if matches!(&function, Expr::FunctionCall { name: head, .. } if head == name)
+      {
+        return Some(Ok(crate::helpers::unevaluated(name, args)));
+      }
       return Some(evaluate_expr_to_expr(&Expr::CurriedCall {
         func: Box::new(function),
         args: vec![args[1].clone()],
@@ -1315,11 +1434,8 @@ fn unknown_function_of<'a>(expr: &'a Expr, t: &str) -> Option<&'a str> {
 
 /// L[f^(n)(t)] = s^n L[f(t)] - Σ_k s^(n-1-k) f^(k)(0) for an unknown f.
 fn laplace_of_derivative(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
-  // Derivative[n][f][t] is stored flat as Derivative[n, f, t].
-  let Expr::FunctionCall { name, args } = expr else {
-    return None;
-  };
-  if name != "Derivative" || args.len() != 3 {
+  let args = crate::syntax::derivative_call_args(expr)?;
+  if args.len() != 3 {
     return None;
   }
   let (Expr::Integer(n), Expr::Identifier(f), Expr::Identifier(v)) =

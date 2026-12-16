@@ -1071,6 +1071,8 @@ mod inverse_trig_identities {
       ("ArcSech[-1.0000001]", "0. + 3.141145440012779*I"),
       ("ArcSech[1.3]", "0. + 0.6931599075767539*I"),
       ("ArcSech[-3.3]", "0. + 1.87866719519295*I"),
+      // Past the half-angle range the angle is Pi/2 - ArcSin[1/x].
+      ("ArcSech[-2.]", "0. + 2.0943951023931957*I"),
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
