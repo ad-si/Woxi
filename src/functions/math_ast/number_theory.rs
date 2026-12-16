@@ -4443,7 +4443,7 @@ pub(crate) fn prime_factorization_u128(n: u128) -> Option<Vec<(u128, u32)>> {
 
 /// All divisors of `n` (sorted ascending), via fast factorization. Returns
 /// `None` to signal the caller should fall back (only on un-factorable input).
-fn divisors_u128(n: u128) -> Option<Vec<u128>> {
+pub(crate) fn divisors_u128(n: u128) -> Option<Vec<u128>> {
   let factors = prime_factorization_u128(n)?;
   let mut divs = vec![1u128];
   for &(p, e) in &factors {
