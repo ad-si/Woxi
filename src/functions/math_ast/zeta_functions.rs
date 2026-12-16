@@ -273,7 +273,22 @@ fn zeta_negative_a(
       continue;
     }
     terms.push(if signed {
-      pow2(x, times2(Expr::Integer(-1), s.clone()))
+      // A machine term at a negative base: the correctly rounded
+      // |x|^-s on the principal branch (Power's Exp[-s Log[|x|]] loses
+      // the last bit of HurwitzZeta[0.5, -0.5]'s imaginary part).
+      match (&x, s) {
+        (Expr::Real(xv), Expr::Real(sv)) if *xv < 0.0 => {
+          let magnitude = xv.abs().powf(-sv);
+          let angle = -sv * std::f64::consts::PI;
+          let noise =
+            |v: f64| if v.abs() < 1e-15 * magnitude { 0.0 } else { v };
+          crate::functions::math_ast::build_complex_float_expr(
+            noise(magnitude * angle.cos()),
+            noise(magnitude * angle.sin()),
+          )
+        }
+        _ => pow2(x, times2(Expr::Integer(-1), s.clone())),
+      }
     } else if let (true, Expr::Integer(j)) = (integer_a, &x) {
       pow2(Expr::Integer(j.abs()), times2(Expr::Integer(-1), s.clone()))
     } else {
@@ -2302,7 +2317,7 @@ fn good_gram_point_below(t: f64) -> Option<(f64, i64)> {
 /// Convert an astro-float number to the nearest f64 (for finite values in
 /// the normal f64 range). The mantissa words are little-endian with the top
 /// bit of the last word set, and the value is `0.mantissa * 2^exponent`.
-fn bigfloat_to_f64_nearest(bf: &astro_float::BigFloat) -> f64 {
+pub(crate) fn bigfloat_to_f64_nearest(bf: &astro_float::BigFloat) -> f64 {
   let Some((words, _, sign, exp, _)) = bf.as_raw_parts() else {
     return f64::NAN;
   };

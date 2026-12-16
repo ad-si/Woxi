@@ -11,11 +11,19 @@ const ANGLE_PATH_MACHINE_LENGTH: usize = 100;
 /// AnglePath[{θ1, θ2, ...}] - path with unit steps and cumulative turning angles.
 /// AnglePath[{{r1, θ1}, {r2, θ2}, ...}] - path with specified step lengths.
 pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The count is checked by the arity table; the three-argument form is
+  // not supported yet.
   if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "AnglePath expects 1 or 2 arguments".into(),
-    ));
+    return Ok(unevaluated("AnglePath", args));
   }
+  let invalid_steps = |steps: &Expr| {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnglePath::steps: Invalid steps specification ",
+      steps,
+      ".",
+    ));
+    Ok(unevaluated("AnglePath", args))
+  };
 
   // AnglePath[{{x0, y0}, θ0}, steps] form: consume initial position and
   // starting angle from the first argument, then treat the second argument
@@ -25,26 +33,27 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Option<Expr>,
     Vec<Expr>,
   ) = if args.len() == 2 {
+    // The steps are checked before the initialization.
+    if !matches!(&args[1], Expr::List(_)) {
+      return invalid_steps(&args[1]);
+    }
     let Some((pos, theta)) = parse_initial_spec(&args[0]) else {
-      crate::emit_message(&format!(
-        "AnglePath::init: Invalid angle path initialization {}.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "AnglePath::init: Invalid angle path initialization ",
+        &args[0],
+        ".",
       ));
       return Ok(unevaluated("AnglePath", args));
     };
     let step_items = match &args[1] {
       Expr::List(items) => items.clone(),
-      _ => {
-        return Ok(unevaluated("AnglePath", args));
-      }
+      other => return invalid_steps(other),
     };
     (Some(pos), Some(theta), step_items.to_vec())
   } else {
     let step_items = match &args[0] {
       Expr::List(items) => items.clone(),
-      _ => {
-        return Ok(unevaluated("AnglePath", args));
-      }
+      other => return invalid_steps(other),
     };
     (None, None, step_items.to_vec())
   };
@@ -60,6 +69,14 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_pair_form = items
     .first()
     .is_some_and(|item| matches!(item, Expr::List(_)));
+  // Steps are all angles or all `{step, angle}` pairs, never a mix.
+  if items.iter().any(|item| match item {
+    Expr::List(pair) => !is_pair_form || pair.len() != 2,
+    _ => is_pair_form,
+  }) {
+    let spec = if args.len() == 2 { &args[1] } else { &args[0] };
+    return invalid_steps(spec);
+  }
 
   // Use numeric mode only when every input converts to a float AND at least
   // one input is an explicit Real. Integer-only inputs stay symbolic so
@@ -248,8 +265,12 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   `{x0, y0}`       — start point facing angle 0.
 /// Returns None for anything else (the caller emits `AnglePath::init`).
 fn parse_initial_spec(expr: &Expr) -> Option<(Expr, Expr)> {
+  // Anything but a list is the starting angle, from the origin.
   let Expr::List(items) = expr else {
-    return None;
+    return Some((
+      Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()),
+      expr.clone(),
+    ));
   };
   if items.len() != 2 {
     return None;
@@ -989,10 +1010,62 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
 }
 
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) = trivial_iteration(args, "Product")? {
+    return Ok(result);
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return product_ast(&expanded);
   }
   product_ast_expanded(args)
+}
+
+/// An iterator of a multiple Sum or Product: a list or a variable. With one
+/// of another form (`Sum[i, {i, 3}, 0]`) the whole call stays as written.
+fn is_iterator_form(spec: &Expr) -> bool {
+  matches!(spec, Expr::List(_) | Expr::Identifier(_))
+}
+
+/// What Sum and Product make of their summand before reading the
+/// iterators (wolframscript-verified): a sum of 0 is 0 and a product of 1 is
+/// 1 whatever the iterators are, and a summand written as a list gives the
+/// list of the sums of its elements (`Sum[{1, 2}, 0]` is
+/// `{Sum[1, 0], Sum[2, 0]}`) unless a string iterator cannot be localized.
+fn trivial_iteration(
+  args: &[Expr],
+  head: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let [body, specs @ ..] = args else {
+    return Ok(None);
+  };
+  if specs.is_empty() {
+    return Ok(None);
+  }
+  let identity = i128::from(head != "Sum");
+  if matches!(body, Expr::Integer(n) if *n == identity) {
+    return Ok(Some(Expr::Integer(identity)));
+  }
+  let Expr::List(items) = body else {
+    return Ok(None);
+  };
+  if specs.iter().any(|spec| match spec {
+    Expr::String(_) => true,
+    Expr::List(parts) => matches!(parts.first(), Some(Expr::String(_))),
+    _ => false,
+  }) {
+    return Ok(None);
+  }
+  let mut results = Vec::with_capacity(items.len());
+  for item in items {
+    let mut call_args = Vec::with_capacity(args.len());
+    call_args.push(item.clone());
+    call_args.extend_from_slice(specs);
+    results.push(if head == "Sum" {
+      sum_ast(&call_args)?
+    } else {
+      product_ast(&call_args)?
+    });
+  }
+  Ok(Some(Expr::List(results.into())))
 }
 
 /// [`product_ast`] for a call whose factor already had its index-dependent
@@ -1030,6 +1103,9 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Product[Product[expr, {j,...}], {i,...}] (the rightmost iterator is
   // innermost), mirroring multi-index Sum.
   if args.len() > 2 {
+    if args[1..].iter().any(|spec| !is_iterator_form(spec)) {
+      return Ok(unevaluated("Product", args));
+    }
     // See `outer_iteration_values`: enumerate outermost-first when possible.
     if let Some((var, values)) = outer_iteration_values(&args[1..]) {
       let mut acc = Expr::Integer(1);
@@ -1055,6 +1131,26 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut new_args = vec![inner_product];
     new_args.extend_from_slice(&args[1..args.len() - 1]);
     return product_ast(&new_args);
+  }
+
+  // Indefinite product: Product[f[x], x] is the product of f[k] for k from
+  // 1 to x - 1, as wolframscript gives it (`Product[x, x]` is `(-1 + x)!`).
+  // One that does not close stays as written.
+  if args.len() == 2
+    && let Expr::Identifier(var_name) = &args[1]
+  {
+    let fresh_name = format!("$product_indef_{var_name}_$");
+    let fresh = Expr::Identifier(fresh_name.clone());
+    let body =
+      crate::syntax::substitute_index_variable(&args[0], var_name, &fresh);
+    let upper =
+      plus(vec![Expr::Integer(-1), Expr::Identifier(var_name.clone())]);
+    let spec = Expr::List(vec![fresh, Expr::Integer(1), upper].into());
+    let product = product_ast(&[body, spec])?;
+    if crate::functions::polynomial_ast::contains_var(&product, &fresh_name) {
+      return Ok(unevaluated("Product", args));
+    }
+    return Ok(product);
   }
 
   if args.len() == 2 {
@@ -2288,6 +2384,9 @@ fn expand_index_dependent_symbols(args: &[Expr]) -> Option<Vec<Expr>> {
 }
 
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) = trivial_iteration(args, "Sum")? {
+    return Ok(result);
+  }
   if let Some(expanded) = expand_index_dependent_symbols(args) {
     return sum_ast(&expanded);
   }
@@ -2411,6 +2510,14 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 2
     && let Expr::Identifier(var_name) = &args[1]
   {
+    // A summand free of the variable is added var times: `Sum[a, x]` is
+    // `a*x`.
+    if !crate::functions::polynomial_ast::contains_var(&args[0], var_name) {
+      return crate::functions::math_ast::times_ast(&[
+        crate::evaluator::evaluate_expr_to_expr(&args[0])?,
+        args[1].clone(),
+      ]);
+    }
     let fresh_name = format!("$sum_indef_{var_name}_$");
     let fresh = Expr::Identifier(fresh_name.clone());
     let body_in_fresh =
@@ -2452,7 +2559,12 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
       var_name,
       &Expr::Integer(0),
     );
-    let f_at_zero_eval = crate::evaluator::evaluate_expr_to_expr(&f_at_zero)?;
+    // A pole at 0 is only probed here, so its `Infinity::indet`/`Power::infy`
+    // message is not one wolframscript reports.
+    crate::push_quiet();
+    let f_at_zero_eval = crate::evaluator::evaluate_expr_to_expr(&f_at_zero);
+    crate::pop_quiet();
+    let f_at_zero_eval = f_at_zero_eval?;
     if is_nonfinite_boundary_value(&f_at_zero_eval) {
       return Ok(inner_sum);
     }
@@ -2461,6 +2573,9 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Multi-dimensional Sum: Sum[expr, {i,...}, {j,...}, ...] => Sum[Sum[expr, {j,...}], {i,...}]
   if args.len() > 2 {
+    if args[1..].iter().any(|spec| !is_iterator_form(spec)) {
+      return Ok(unevaluated("Sum", args));
+    }
     // Enumerate outermost-first when possible (see `outer_iteration_values`),
     // matching Wolfram's `HoldAll` substitution order.
     if let Some((var, values)) = outer_iteration_values(&args[1..]) {
@@ -3068,6 +3183,33 @@ fn monomial_times_single_harmonic(body: &Expr, var_name: &str) -> Option<i128> {
   }
 }
 
+/// The exponent `s` when `body` is exactly `var^s * PolyGamma[0, var]` (or
+/// the one-argument `PolyGamma[var]`), in either factor order; a bare
+/// `PolyGamma[0, var]` reads as `s = 0` and a bare `var` factor as `s = 1`.
+/// `None` for any other shape, including a higher-order polygamma.
+fn monomial_times_single_digamma(body: &Expr, var_name: &str) -> Option<i128> {
+  let is_digamma = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } if name == "PolyGamma" => match &args[..]
+    {
+      [Expr::Identifier(v)] | [Expr::Integer(0), Expr::Identifier(v)] => {
+        v == var_name
+      }
+      _ => false,
+    },
+    _ => false,
+  };
+  if is_digamma(body) {
+    return Some(0);
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body);
+  match &factors[..] {
+    [a, b] if is_digamma(a) => monomial_power_of_var(b, var_name),
+    [a, b] if is_digamma(b) => monomial_power_of_var(a, var_name),
+    _ => None,
+  }
+}
+
 /// `Sum_{k=1}^{upper} poly(k)` for an arbitrary univariate polynomial `poly`
 /// in `var_name`, by summing each of its monomial terms through
 /// `faulhaber_power_sum` (the constant term contributes `c_0 * upper`).
@@ -3479,6 +3621,57 @@ fn try_symbolic_sum(
         crate::functions::polynomial_ast::factor_ast(&[poly_part_raw])?;
       let result = crate::evaluator::evaluate_expr_to_expr(&plus2(
         times2(h_coeff, h_n1),
+        poly_part,
+      ))?;
+      return Ok(Some(result));
+    }
+  }
+
+  // Sum[k^s * PolyGamma[0, k], {k, 1, n}] via discrete summation by parts,
+  // with T(x) = Sum_{j=1}^x j^s and ΔPolyGamma[0, k] = 1/k:
+  //   Sum_{k=1}^n k^s ψ(k) = T(n) ψ(n + 1) - Sum_{k=1}^n T(k)/k.
+  // T has no constant term, so q(k) = T(k)/k is a polynomial of degree s
+  // whose sum closes term-by-term through Faulhaber's formula. This also
+  // closes the indefinite `Sum[k^s PolyGamma[k], k]` (upper bound k - 1),
+  // which lands on `T(k - 1) PolyGamma[0, k] - Sum_{j=1}^{k-1} q(j)`.
+  if let Some(1) = min_concrete
+    && let Some(s) = monomial_times_single_digamma(body, var_name)
+    && (0..=64).contains(&s)
+  {
+    let k = id_expr(var_name);
+    // `faulhaber_power_sum` counts the `0^0` term at `s == 0`.
+    let t_of = |x: &Expr| -> Result<Expr, InterpreterError> {
+      if s == 0 {
+        Ok(x.clone())
+      } else {
+        faulhaber_power_sum(s, x)
+      }
+    };
+    let qr =
+      crate::functions::polynomial_ast::polynomial_quotient_remainder_ast(&[
+        crate::evaluator::evaluate_expr_to_expr(&t_of(&k)?)?,
+        k.clone(),
+        k,
+      ])?;
+    if let Expr::List(ref qr_list) = qr
+      && qr_list.len() == 2
+      && matches!(qr_list[1], Expr::Integer(0))
+    {
+      let q_sum = sum_polynomial_over_var(&qr_list[0], var_name, max_expr)?;
+      let t_of_n = crate::evaluator::evaluate_expr_to_expr(&t_of(max_expr)?)?;
+      let psi_coeff = crate::functions::polynomial_ast::factor_ast(&[t_of_n])?;
+      let poly_part = crate::functions::polynomial_ast::factor_ast(&[
+        crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Integer(-1),
+          q_sum,
+        ))?,
+      ])?;
+      let psi = call(
+        "PolyGamma",
+        vec![Expr::Integer(0), plus2(max_expr.clone(), Expr::Integer(1))],
+      );
+      let result = crate::evaluator::evaluate_expr_to_expr(&plus2(
+        times2(psi_coeff, psi),
         poly_part,
       ))?;
       return Ok(Some(result));
@@ -6241,9 +6434,10 @@ pub fn angle_path_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return unevaluated();
   }
   let steps_err = || {
-    crate::emit_message(&format!(
-      "AnglePath3D::steps: Invalid steps specification {}.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnglePath3D::steps: Invalid steps specification ",
+      &args[0],
+      ".",
     ));
     unevaluated()
   };

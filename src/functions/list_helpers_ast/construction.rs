@@ -125,6 +125,28 @@ pub fn table_iterators_invalid(name: &str, iters: &[Expr]) -> Option<String> {
   table_iterator_failure(name, iters).map(|(msg, _)| msg)
 }
 
+/// How often a loop reports its failing iterator at position `idx` (of
+/// `iters`), or `None` when the loop never reaches it because an earlier
+/// iterator runs no values (`Table[x, {x, 0}, {y}]` is `{}`). An inner
+/// iterator with bad bounds fails on each attempt (four reports, the last as
+/// General::stop); the first, and a nonlist iterator, once.
+pub fn iterator_failure_reports(
+  iters: &[Expr],
+  idx: usize,
+  message: &str,
+) -> Option<usize> {
+  if idx == 0 {
+    return Some(1);
+  }
+  if iters[..idx]
+    .iter()
+    .any(|it| numeric_iterator_count(it).is_some_and(|c| c < 1.0))
+  {
+    return None;
+  }
+  Some(if message.contains("::iterb:") { 4 } else { 1 })
+}
+
 /// Like [`table_iterators_invalid`], with the position of the offending
 /// iterator in `iters`.
 pub fn table_iterator_failure(
@@ -295,6 +317,23 @@ fn table_iterator_failure_message(
         let second = eval_bound(&items[1]);
         if matches!(second, Expr::List(_)) {
           continue;
+        }
+        // `Do` may run towards an infinite bound, but never from or towards
+        // -Infinity, nor from Infinity to anything finite.
+        if allow_infinite {
+          let value = |e: &Expr| {
+            crate::functions::math_ast::try_eval_to_f64_with_infinity(
+              &eval_bound(e),
+            )
+          };
+          let bounds = &items[1..items.len().min(3)];
+          if bounds.iter().any(|b| value(b) == Some(f64::NEG_INFINITY))
+            || (items.len() >= 3
+              && value(&items[1]) == Some(f64::INFINITY)
+              && value(&items[2]) != Some(f64::INFINITY))
+          {
+            return iterb(iter);
+          }
         }
         // The variable of this iterator is in scope only for later ones, so
         // check the bounds against the earlier variables (all but the last).
@@ -501,9 +540,10 @@ pub fn table_ast(
           // A non-symbol iterator (Table[i, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Table::itraw
           // and returns the call unevaluated rather than raising an error.
-          crate::emit_message(&format!(
-            "Table::itraw: Raw object {} cannot be used as an iterator.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Table::itraw: Raw object ",
+            other,
+            " cannot be used as an iterator.",
           ));
           return Ok(call("Table", vec![body.clone(), iter_spec.clone()]));
         }
@@ -829,6 +869,8 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bound past the machine integers, or more elements than a machine
   // integer counts, is no range; fewer that still cannot fit in memory
   // fail like any other allocation.
+  // (A rational step such as `1/10^30` may have non-machine parts; only
+  // its count matters.)
   if args.iter().any(|a| match a {
     Expr::Integer(n) => i64::try_from(*n).is_err(),
     Expr::BigInteger(_) => true,
@@ -846,7 +888,13 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     let count = ((max - min) / step).floor() + 1.0;
     if step != 0.0 && count.is_finite() && count > 0.0 {
-      if count > i64::MAX as f64 {
+      // (`i64::MAX as f64` rounds up to 2^63, itself too many.)
+      if count >= i64::MAX as f64 {
+        // With bounds and a machine real among them, the count itself
+        // overflows machine arithmetic and the range is empty.
+        if args.len() >= 2 && args.iter().any(|a| matches!(a, Expr::Real(_))) {
+          return Ok(Expr::List(Vec::new().into()));
+        }
         return Ok(range_bounds_failure(args));
       }
       crate::evaluator::reserve_memory(
@@ -877,51 +925,56 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(range_bounds_failure(args));
     }
 
-    let mut results = Vec::new();
-    // Current value as (numerator, denominator)
-    let mut cur_n = min_n;
-    let mut cur_d = min_d;
-    let step_positive = (step_n > 0) == (step_d > 0);
-
-    loop {
-      // Compare cur vs max: cur_n/cur_d vs max_n/max_d
-      // cur_n * max_d vs max_n * cur_d (careful with sign of denominators)
-      let lhs = cur_n * max_d;
-      let rhs = max_n * cur_d;
-      let denom_sign = (cur_d > 0) == (max_d > 0);
-
-      if step_positive {
-        // For positive step: stop when cur > max
-        if denom_sign && lhs > rhs {
-          break;
-        }
-        if !denom_sign && lhs < rhs {
-          break;
-        }
-      } else {
-        // For negative step: stop when cur < max
-        if denom_sign && lhs < rhs {
-          break;
-        }
-        if !denom_sign && lhs > rhs {
-          break;
-        }
-      }
-
-      results.push(crate::functions::math_ast::make_rational(cur_n, cur_d));
-
-      // cur += step: cur_n/cur_d + step_n/step_d = (cur_n*step_d + step_n*cur_d) / (cur_d*step_d)
-      cur_n = cur_n * step_d + step_n * cur_d;
-      cur_d *= step_d;
-
-      // Simplify to avoid overflow
-      (cur_n, cur_d) = rat_reduce(cur_n, cur_d);
-
-      if results.len() > MAX_RANGE_LENGTH {
-        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
-      }
+    // Exact arithmetic over big integers: the element count is
+    // floor((max - min) / step) + 1, the k-th element min + k step.
+    use num_bigint::BigInt;
+    let big = |n: i128| BigInt::from(n);
+    let (min_n, min_d) = (big(min_n), big(min_d));
+    let (step_n, step_d) = (big(step_n), big(step_d));
+    // (max - min) / step = num / den
+    let num = (big(max_n) * &min_d - &min_n * big(max_d)) * &step_d;
+    let den = big(max_d) * &min_d * &step_n;
+    let (num, den) = if den < BigInt::from(0) {
+      (-num, -den)
+    } else {
+      (num, den)
+    };
+    // Floor division (`/` truncates toward zero; den > 0).
+    let quotient = &num / &den;
+    let quotient = if &quotient * &den > num {
+      quotient - 1
+    } else {
+      quotient
+    };
+    let count = quotient + 1;
+    if count <= BigInt::from(0) {
+      return Ok(Expr::List(Vec::new().into()));
+    }
+    // More elements than a machine integer counts is no range.
+    let Ok(count) = i64::try_from(&count) else {
+      return Ok(range_bounds_failure(args));
+    };
+    let count = count as u64;
+    crate::evaluator::reserve_memory(
+      (count as u128).saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
+    if count > MAX_RANGE_LENGTH as u64 {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    }
+    // min + k step = (min_n step_d + k step_n min_d) / (min_d step_d)
+    let base = &min_n * &step_d;
+    let inc = &step_n * &min_d;
+    let denominator = &min_d * &step_d;
+    let mut results = Vec::with_capacity(count as usize);
+    let mut numerator = base;
+    for k in 0..count {
+      results.push(crate::functions::math_ast::make_rational_expr(
+        &numerator,
+        &denominator,
+      ));
+      numerator += &inc;
       // A long range can exceed a MemoryConstrained budget on its way.
-      if results.len() % 4096 == 0 {
+      if k % 4096 == 4095 {
         crate::evaluator::check_limits()?;
       }
     }
@@ -934,9 +987,12 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(f) = expr_to_f64(e) {
       return Some(f);
     }
-    // Try evaluating N[expr] to get a float
+    // Try evaluating N[expr] to get a float (a probe: what it says about
+    // the bound is no message of Range).
     let n_expr = call1("N", e.clone());
-    if let Ok(evaled) = crate::evaluator::evaluate_expr_to_expr(&n_expr) {
+    if let Ok(evaled) =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&n_expr))
+    {
       return expr_to_f64(&evaled);
     }
     None
@@ -1007,8 +1063,10 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Accept rationals (e.g. `5/2`), floats, and symbolic reals like
       // `Pi` — fall through to `try_numeric` (which calls `N[expr]`)
       // when the ratio doesn't reduce to a literal Integer/Rational/Real.
+      // (A probe, like `try_numeric`.)
       let evaled_ratio =
-        crate::evaluator::evaluate_expr_to_expr(&ratio_expr).ok();
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&ratio_expr))
+          .ok();
       let ratio_val = evaled_ratio.as_ref().and_then(|e| {
         expr_to_rational(e)
           .map(|(n, d)| n as f64 / d as f64)
@@ -1132,90 +1190,149 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// PowerRange[min, max] generates {min, min*10, min*100, ...} up to max.
-/// PowerRange[min, max, r] uses factor r instead of 10.
-pub fn power_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() < 2 || args.len() > 3 {
-    return Ok(unevaluated("PowerRange", args));
-  }
-
-  // Try rational arithmetic
-  let all_rational = args.iter().all(|a| expr_to_rational(a).is_some());
-
-  if all_rational {
-    let (min_n, min_d) = expr_to_rational(&args[0]).unwrap();
-    let (max_n, max_d) = expr_to_rational(&args[1]).unwrap();
-    let (fac_n, fac_d) = if args.len() == 3 {
-      expr_to_rational(&args[2]).unwrap()
+/// PowerRange[min, max, r] uses factor r instead of 10. `call_args` are the
+/// arguments as written (`PowerRange[max]` has one), for messages and the
+/// unevaluated call.
+pub fn power_range_ast(
+  args: &[Expr],
+  call_args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let unevaluated_call = || unevaluated("PowerRange", call_args);
+  let range_message = || {
+    // A written pair of bounds that is not numeric is reported with the
+    // default factor 10.
+    let shown = if call_args.len() == 2 && !call_args.iter().all(is_numeric_q) {
+      let mut full = call_args.to_vec();
+      full.push(Expr::Integer(10));
+      unevaluated("PowerRange", &full)
     } else {
-      (10, 1)
+      unevaluated_call()
     };
-
-    // Repeatedly multiplying can only stay between the bounds if both have
-    // the same sign and neither is zero.
-    if (min_n == 0) || (max_n == 0) || ((min_n > 0) != (max_n > 0)) {
-      crate::emit_message(&format!(
-        "PowerRange::range: Range specification in {} does not have \
-         appropriate bounds.",
-        crate::syntax::format_expr(
-          &unevaluated("PowerRange", args),
-          crate::syntax::ExprForm::Output
-        )
-      ));
-      return Ok(unevaluated("PowerRange", args));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "PowerRange::range: Range specification in ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&shown),
+      crate::syntax::MessagePiece::Text(
+        " does not have appropriate bounds.".to_string(),
+      ),
+    ]));
+    Ok(unevaluated_call())
+  };
+  if args.len() < 2 || args.len() > 3 {
+    return Ok(unevaluated_call());
+  }
+  let (min, max) = (&args[0], &args[1]);
+  let factor = args.get(2).cloned().unwrap_or(Expr::Integer(10));
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let real_value = |e: &Expr| -> Option<f64> {
+    if !is_numeric_q(e) {
+      return None;
     }
-    // A factor of 0 collapses and a factor of 1 never advances.
-    if fac_n == 0 || (fac_n == fac_d) {
-      crate::emit_message(&format!(
-        "PowerRange::factor: Factor cannot be {}.",
-        i32::from(fac_n != 0)
-      ));
-      return Ok(unevaluated("PowerRange", args));
+    let im = eval(call1("Im", e.clone())).ok()?;
+    if !matches!(&im, Expr::Integer(0))
+      && !matches!(&im, Expr::Real(v) if *v == 0.0)
+    {
+      return None;
     }
-
-    // Terms are compared by magnitude, and the direction of travel comes
-    // from the factor: a factor bigger than 1 grows toward the bound and
-    // a smaller one shrinks toward it. Comparing magnitudes is what stops
-    // a negative factor one term early -- `PowerRange[1, 5, -2]` is
-    // `{1, -2, 4}`, not `{1, -2, 4, -8}` -- and what makes a range whose
-    // bounds run against the factor come back empty.
-    let magnitude = |n: i128, d: i128| (n.unsigned_abs(), d.unsigned_abs());
-    let (max_mag_n, max_mag_d) = magnitude(max_n, max_d);
-    let (fac_mag_n, fac_mag_d) = magnitude(fac_n, fac_d);
-    let growing = fac_mag_n > fac_mag_d;
-    let mut results = Vec::new();
-    let (mut cur_n, mut cur_d) = (min_n, min_d);
-    loop {
-      let (cur_mag_n, cur_mag_d) = magnitude(cur_n, cur_d);
-      let (Some(left), Some(right)) = (
-        cur_mag_n.checked_mul(max_mag_d),
-        max_mag_n.checked_mul(cur_mag_d),
-      ) else {
-        break;
-      };
-      if if growing { left > right } else { left < right } {
+    crate::functions::math_ast::try_eval_to_f64(e)
+  };
+  // The bounds are real numbers of one sign; the factor any number.
+  let (Some(lo), Some(hi)) = (real_value(min), real_value(max)) else {
+    return range_message();
+  };
+  if !is_numeric_q(&factor)
+    || lo == 0.0
+    || hi == 0.0
+    || (lo > 0.0) != (hi > 0.0)
+  {
+    return range_message();
+  }
+  let factor_abs = eval(call1("Abs", factor.clone()))?;
+  let Some(factor_mag) =
+    crate::functions::math_ast::try_eval_to_f64(&factor_abs)
+  else {
+    return range_message();
+  };
+  // A factor of magnitude 0 collapses and one of magnitude 1 never
+  // advances.
+  if factor_mag == 0.0 || factor_mag == 1.0 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PowerRange::factor: Factor cannot be ",
+      &factor,
+      ".",
+    ));
+    return Ok(unevaluated_call());
+  }
+  let growing = factor_mag > 1.0;
+  let is_machine = |e: &Expr| matches!(e, Expr::Real(_));
+  let any_machine = is_machine(min) || is_machine(max) || is_machine(&factor);
+  let factor_real = real_value(&factor);
+  let mut results = Vec::new();
+  // Terms compare by magnitude with the far bound: a growing range stops
+  // past it, a shrinking one short of it.
+  let past_bound = |mag: f64| {
+    if growing {
+      mag > hi.abs() * (1.0 + 4.0 * f64::EPSILON)
+    } else {
+      mag < hi.abs() * (1.0 - 4.0 * f64::EPSILON)
+    }
+  };
+  // A machine maximum alone leaves the terms exact (`PowerRange[1, 0.5,
+  // 1/2]` is `{1, 1/2}`).
+  if (is_machine(min) || is_machine(&factor))
+    && let Some(r) = factor_real.filter(|r| *r > 0.0)
+  {
+    // Machine terms are `Exp[Log[min] + k Log[r]]`, as in Wolfram.
+    let (log_min, log_r) = (lo.abs().ln(), r.ln());
+    for k in 0.. {
+      let mag = (k as f64).mul_add(log_r, log_min).exp();
+      if past_bound(mag) || !mag.is_finite() {
         break;
       }
-      results.push(crate::functions::math_ast::make_rational(cur_n, cur_d));
-
-      // cur *= factor, stopping rather than wrapping if it no longer fits.
-      let (Some(next_n), Some(next_d)) =
-        (cur_n.checked_mul(fac_n), cur_d.checked_mul(fac_d))
-      else {
-        break;
-      };
-      (cur_n, cur_d) = rat_reduce(next_n, next_d);
-
+      results.push(Expr::Real(mag.copysign(lo)));
       if results.len() > MAX_RANGE_LENGTH {
-        return Err(InterpreterError::EvaluationError(
-          "PowerRange: result too large".into(),
-        ));
+        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
       }
     }
-
     return Ok(Expr::List(results.into()));
   }
-
-  Ok(unevaluated("PowerRange", args))
+  // Otherwise min, min r, min r^2, … as exact (or numeric) products.
+  for k in 0i128.. {
+    let term = if k == 0 {
+      min.clone()
+    } else {
+      eval(call(
+        "Times",
+        vec![
+          min.clone(),
+          call("Power", vec![factor.clone(), Expr::Integer(k)]),
+        ],
+      ))?
+    };
+    let past = if any_machine {
+      let mag = eval(call1("Abs", term.clone()))?;
+      match crate::functions::math_ast::try_eval_to_f64(&mag) {
+        Some(m) => past_bound(m) || !m.is_finite(),
+        None => true,
+      }
+    } else {
+      let test = call(
+        if growing { "Greater" } else { "Less" },
+        vec![call1("Abs", term.clone()), call1("Abs", max.clone())],
+      );
+      !matches!(eval(test)?, Expr::Identifier(ref t) if t == "False")
+    };
+    if past {
+      break;
+    }
+    results.push(term);
+    if results.len() > MAX_RANGE_LENGTH {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    }
+  }
+  Ok(Expr::List(results.into()))
 }
 
 /// AST-based ConstantArray: create array filled with constant.
@@ -1261,12 +1378,10 @@ pub fn constant_array_ast(
       // makes wolframscript emit `::ilsmn` and leave the call unevaluated; a
       // symbolic dimension yields a SymbolicZeros/OnesArray placeholder.
       if crate::functions::predicate_ast::is_numeric_q(d) {
-        crate::emit_message(&format!(
-          "ConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of {}.",
-          expr_to_string(&call(
-            "ConstantArray",
-            vec![elem.clone(), dims.clone()]
-          ))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ConstantArray::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ",
+          &call("ConstantArray", vec![elem.clone(), dims.clone()]),
+          ".",
         ));
         return unevaluated();
       }
@@ -1452,9 +1567,10 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
           // A non-symbol iterator (Do[body, {3, 1, 5}]) is a raw object that
           // cannot be used as an iterator: wolframscript emits Do::itraw and
           // returns the call unevaluated rather than raising an error.
-          crate::emit_message(&format!(
-            "Do::itraw: Raw object {} cannot be used as an iterator.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Do::itraw: Raw object ",
+            other,
+            " cannot be used as an iterator.",
           ));
           return Ok(call("Do", vec![body.clone(), iter_spec.clone()]));
         }
@@ -1678,9 +1794,10 @@ pub fn do_multi_ast(
       && items.len() >= 2
       && !matches!(&items[0], Expr::Identifier(_))
     {
-      crate::emit_message(&format!(
-        "Do::itraw: Raw object {} cannot be used as an iterator.",
-        expr_to_string(&items[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Do::itraw: Raw object ",
+        &items[0],
+        " cannot be used as an iterator.",
       ));
       return Ok(call(
         "Do",
@@ -2378,23 +2495,15 @@ fn expand_band_rules(data: &Expr, dims: &[usize]) -> Option<Expr> {
               args: vec![ints(&start), ints(&end), ints(&vec![1; start.len()])]
                 .into(),
             };
-            crate::emit_message(&format!(
-              "SparseArray::bndtr: There are insufficient positions available \
-               in the {} to fit all the values {} so some of the values will \
-               be omitted in the specification {}.",
-              crate::syntax::format_expr(
-                &band,
-                crate::syntax::ExprForm::Output
-              ),
-              crate::syntax::format_expr(
-                block,
-                crate::syntax::ExprForm::Output
-              ),
-              crate::syntax::format_expr(
-                &rule_expr(band.clone(), (*block).clone()),
-                crate::syntax::ExprForm::Output
-              ),
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("SparseArray::bndtr: There are insufficient positions available in the ".to_string()),
+crate::syntax::MessagePiece::Expr(&band),
+crate::syntax::MessagePiece::Text(" to fit all the values ".to_string()),
+crate::syntax::MessagePiece::Expr(block),
+crate::syntax::MessagePiece::Text(" so some of the values will be omitted in the specification ".to_string()),
+crate::syntax::MessagePiece::Expr(&rule_expr(band.clone(), (*block).clone())),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           }
           let mut entries = Vec::new();
           collect_dense_rules(block, &mut Vec::new(), &mut entries, "\u{0}");
@@ -3001,7 +3110,37 @@ fn pattern_rule_candidates(
   if a == b {
     return Some((1..=rows.min(cols) as i128).map(|i| vec![i, i]).collect());
   }
-  let cond = cond?;
+  // Symbols with numeric values (`i - j == n`) are read once.
+  let cond = fold_constant_arithmetic(cond?, &[a, b]);
+  if let Some(found) = band_candidates(&cond, a, b, rows, cols) {
+    return Some(found);
+  }
+  // The positions of one conjunct of `c1 && c2 && …` hold every position
+  // of the whole condition (each one is checked against it afterwards):
+  // `i - j == 1 && Mod[j, n] != 0` is a band with gaps.
+  let conjuncts: Vec<Expr> = match &cond {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    Expr::BinaryOp {
+      op: crate::syntax::BinaryOperator::And,
+      left,
+      right,
+    } => vec![left.as_ref().clone(), right.as_ref().clone()],
+    _ => return None,
+  };
+  conjuncts
+    .iter()
+    .find_map(|c| band_candidates(c, a, b, rows, cols))
+}
+
+/// The positions `{a, b}` of a `rows`×`cols` array at which `cond` can hold,
+/// found by solving it for `b`, when it is arithmetic in the two indices.
+fn band_candidates(
+  cond: &Expr,
+  a: &str,
+  b: &str,
+  rows: usize,
+  cols: usize,
+) -> Option<Vec<Vec<i128>>> {
   // Solving only finds every position when the condition is arithmetic in
   // the two indices. One that reads data (`w[[i]] == S`) or calls a
   // function would be evaluated with symbolic indices and come back with
@@ -3013,7 +3152,7 @@ fn pattern_rule_candidates(
     crate::push_quiet();
     let r = crate::evaluator::evaluate_expr_to_expr(&call(
       "Solve",
-      vec![cond.clone(), Expr::Identifier((*b).to_string())],
+      vec![cond.clone(), Expr::Identifier(b.to_string())],
     ));
     crate::pop_quiet();
     r.ok()?
@@ -4376,13 +4515,13 @@ pub fn sparse_array_take(
 /// elements in the one-argument form) and invalid specs emit ::ilsmn.
 pub fn tuples_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let original = || unevaluated("Tuples", args);
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
   let emit_normal = |position: &str| {
-    crate::emit_message(&format!(
-      "Tuples::normal: Nonatomic expression expected at position {} in {}.",
-      position,
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "Tuples::normal: Nonatomic expression expected at position {position} in "
+      ),
+      &original(),
+      ".",
     ));
   };
 
@@ -4458,9 +4597,10 @@ pub fn tuples_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     e => machine_nonneg(e).map(|n| vec![n]),
   };
   let Some(dims) = dims else {
-    crate::emit_message(&format!(
-      "Tuples::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of {}.",
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Tuples::ilsmn: Single or list of non-negative machine-sized integers expected at position 2 of ",
+      &original(),
+      ".",
     ));
     return Ok(original());
   };

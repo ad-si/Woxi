@@ -585,6 +585,43 @@ mod container_layout {
     assert!(narrow < 80.0, "narrow run: {narrow}");
     assert!(wide > 160.0, "wide run: {wide}");
   }
+
+  #[test]
+  fn column_or_grid_in_a_row_keeps_the_rows_quarter_size() {
+    // A nested container never enlarges what an outer one reduced: a
+    // `Column` or `Grid` that is an item of a `Row` of several items draws
+    // its automatically sized pictures at the row's quarter size (90 wide).
+    for expr in [
+      "Row[{Column[{Graphics[Disk[]], Graphics[Disk[]]}], \"x\"}]",
+      "Row[{Grid[{{Graphics[Disk[]], Graphics[Disk[]]}}], \"x\"}]",
+      "Row[{Column[{Graphics3D[Sphere[]]}], \"x\"}]",
+    ] {
+      let svg = export_svg(expr);
+      let widths = cell_widths(&svg);
+      assert!(!widths.is_empty(), "{expr}: {svg}");
+      // No picture at the half size of a lone `Column`/`Grid`.
+      assert!(
+        !widths.iter().any(|w| w.parse::<f64>().unwrap() == 180.0),
+        "{expr}: {widths:?}"
+      );
+      assert!(
+        widths
+          .iter()
+          .any(|w| (w.parse::<f64>().unwrap() - 90.0).abs() < 0.5),
+        "{expr}: {widths:?}"
+      );
+    }
+    // Alone, a `Column` still draws them at half size.
+    let svg = export_svg("Column[{Graphics[Disk[]]}]");
+    assert_eq!(root_size(&svg).0, "180");
+    // A picture with its own size keeps it.
+    let svg =
+      export_svg("Row[{Column[{Graphics[Disk[], ImageSize -> 60]}], \"x\"}]");
+    assert!(
+      cell_widths(&svg).iter().any(|w| w.starts_with("60")),
+      "{svg}"
+    );
+  }
 }
 
 mod linear_syntax_string_cells {
@@ -638,12 +675,14 @@ mod linear_syntax_string_cells {
   }
 
   /// A run of bare spaces in a `\(…\)` group is one gap between tokens:
-  /// `\(4  R\)` reads `4 R`.
+  /// `\(4  R\)` reads as the tokens `4`, ` ` and `R`.
   #[test]
   fn spaces_in_a_box_group_collapse_to_one() {
     let svg = shown(r#"Grid[{{"\!\(\*FractionBox[\(a\), \(4  R\)]\)"}}]"#);
     let texts = text_runs(&svg);
-    assert!(texts.iter().any(|(t, _)| t == "4 R"), "{texts:?}");
+    for token in ["4", "R"] {
+      assert!(texts.iter().any(|(t, _)| t == token), "{texts:?}");
+    }
     assert!(!texts.iter().any(|(t, _)| t.contains("  ")), "{texts:?}");
   }
 }

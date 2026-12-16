@@ -177,6 +177,42 @@ mod image_core {
     }
   }
 
+  // Regression: an image larger than its fixed-size `Pane` was cut off at
+  // the pane's edges. With no `ImageSize` of its own it shrinks to the
+  // largest size that fits the box (keeping its aspect ratio), and is then
+  // placed by the pane's `Alignment`.
+  #[test]
+  fn pane_shrinks_an_oversized_image_to_fit() {
+    clear_state();
+    for (code, size, translate) in [
+      (
+        // Taller than wide: the height limits the scale (100/150).
+        "Pane[Image[ConstantArray[0.5, {150, 60}]], {100, 100}, \
+         Alignment -> Center]",
+        "width=\"40.0\" height=\"100.0\"",
+        "translate(30.0 0.0)",
+      ),
+      (
+        // Wider than tall: the width limits it (80/200).
+        "Pane[Image[ConstantArray[0.5, {50, 200}]], ImageSize -> {80, 60}, \
+         Alignment -> {Left, Bottom}]",
+        "width=\"80.0\" height=\"20.0\"",
+        "translate(0.0 40.0)",
+      ),
+    ] {
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      let svg = r.graphics.expect("expected the image as graphics output");
+      assert!(svg.contains("<image"), "{code}: {svg}");
+      assert!(!svg.contains("clipPath"), "{code}: {svg}");
+      assert!(svg.contains(size), "{code}: {svg}");
+      assert!(svg.contains(translate), "{code}: {svg}");
+      let exported =
+        interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(exported.contains(size), "{code}: {exported}");
+      assert!(exported.contains(translate), "{code}: {exported}");
+    }
+  }
+
   // Regression: `Magnify[image, s]` showed no picture at all (only the
   // `Magnify[-Image-, s]` echo), also inside a fixed-size `Pane` — the way a
   // Manipulate body switches to an archived photograph. The image is shown
@@ -1640,7 +1676,7 @@ mod image_processing {
       interpret_with_stdout(r#"ImageResize["hello", {10, 10}]"#).unwrap();
     assert!(
       result.warnings[0].contains(
-        r#"ImageResize::imginv: Expecting an image or graphics instead of "hello"."#
+        "ImageResize::imginv: Expecting an image or graphics instead of hello."
       ),
       "unexpected warnings: {:?}",
       result.warnings
@@ -3231,20 +3267,48 @@ mod image_processing {
     )));
   }
 
-  // The iterative methods ("RichardsonLucy", "TSVD", "Hybrid",
-  // "SteepestDescent", "TotalVariation") aren't implemented, so the call
-  // echoes unevaluated rather than silently falling back to a different
-  // method.
+  // The iterative methods start from the blurred image; with the identity
+  // kernel (padded to 3×3 like Wolfram, which shifts it by a pixel) they
+  // give wolframscript's shifted result.
   #[test]
-  fn image_deconvolve_unimplemented_method_echoes_unevaluated() {
+  fn image_deconvolve_iterative_methods_identity_kernel() {
+    clear_state();
+    for method in ["RichardsonLucy", "SteepestDescent", "Hybrid"] {
+      for preconditioned in ["False", "True"] {
+        assert_eq!(
+          interpret(&format!(
+            "ImageData[ImageDeconvolve[Image[{{{{0.1, 0.5, 0.9}}}}], {{{{1}}}}, \
+             Method -> {{\"{method}\", \"Preconditioned\" -> {preconditioned}}}]]"
+          ))
+          .unwrap(),
+          "{{0.5, 0.8999999761581421, 0.8999999761581421}}",
+          "{method} {preconditioned}"
+        );
+      }
+    }
+  }
+
+  // Every iterative method sharpens a blurred image: the squared error to
+  // the original shrinks.
+  #[test]
+  fn image_deconvolve_iterative_methods_restore() {
     clear_state();
     assert_eq!(
       interpret(
-        "ImageDeconvolve[Image[{{0.1, 0.5, 0.9}}], {{1}}, \
-         Method -> \"RichardsonLucy\"]"
+        "img = Image[Table[Boole[(x - 12)^2 + (y - 12)^2 < 40] + \
+         0.5 Boole[3 < x < 8], {y, 24}, {x, 24}]/1.5]; \
+         psf = GaussianMatrix[2]; b = ImageConvolve[img, psf]; \
+         err[i_] := Total[Flatten[(ImageData[i] - ImageData[img])^2]]; \
+         Union[Table[err[ImageDeconvolve[b, psf, Method -> m, \
+         MaxIterations -> 10]] < err[b], {m, {\"RichardsonLucy\", \
+         \"SteepestDescent\", \"Hybrid\", \"TotalVariation\", \
+         {\"RichardsonLucy\", \"Preconditioned\" -> True}, \
+         {\"SteepestDescent\", \"Preconditioned\" -> True}, \
+         {\"Hybrid\", \"Preconditioned\" -> True}, \
+         {\"TotalVariation\", \"Regularization\" -> 0.01}}}]]"
       )
       .unwrap(),
-      "ImageDeconvolve[-Image-, {{1}}, Method -> RichardsonLucy]"
+      "{True}"
     );
   }
 
@@ -3950,6 +4014,57 @@ mod image_processing {
     );
   }
 
+  // A part of f that does not depend on the pixel, such as the normalizing
+  // `Max[ImageData[img]]`, gives the same image as evaluating it per pixel,
+  // and is computed once, so a full-size image is processed quickly.
+  #[test]
+  fn image_apply_with_pixel_independent_part() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "img = Image[{{0.2, 0.4}, {0.8, 0.1}}]; \
+         With[{im = img}, ImageData[ImageApply[#/Max[ImageData[im]] &, im]]]"
+      )
+      .unwrap(),
+      "{{0.25, 0.5}, {1., 0.125}}"
+    );
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "img = Image[Table[Mod[x y, 256], {x, 256}, {y, 256}], \"Byte\"]; \
+         r = With[{im = img}, \
+           ImageApply[1/Max[ImageData[im]]^2 #^2 &, im]]; \
+         {ImageDimensions[r], Max[ImageData[r]]}"
+      )
+      .unwrap(),
+      "{{256, 256}, 1.}"
+    );
+    assert!(start.elapsed().as_secs() < 60, "took {:?}", start.elapsed());
+  }
+
+  // Parts that are not fixed stay per pixel: a random term draws a new
+  // value for every pixel, and a symbol's value is read on every call.
+  #[test]
+  fn image_apply_keeps_pixel_varying_parts() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "SeedRandom[1]; \
+         Length[Union[Flatten[ImageData[ \
+           ImageApply[0 # + RandomReal[] &, Image[ConstantArray[0., {4, 4}]]]]]]]"
+      )
+      .unwrap(),
+      "16"
+    );
+    assert_eq!(
+      interpret(
+        "k = 0; ImageData[ImageApply[(k++; # + k/10) &, Image[{{0., 0., 0.}}]]]"
+      )
+      .unwrap(),
+      interpret("ImageData[Image[{{0.1, 0.2, 0.3}}]]").unwrap()
+    );
+  }
+
   // When f returns a list, the result keeps that channel count.
   #[test]
   fn image_apply_reverse_keeps_three_channels() {
@@ -4090,12 +4205,21 @@ mod image_processing {
     assert_eq!(center, "0.699999988079071");
   }
 
-  // An unrecognized third argument reports rather than silently
-  // ignoring the option.
+  // An unknown option is `optx`, and the call stays unevaluated.
   #[test]
   fn image_apply_unsupported_option_errors() {
     clear_state();
-    assert!(interpret("ImageApply[1-#&, Image[{{0.5}}], Foo -> 1]").is_err());
+    assert_eq!(
+      interpret("ImageApply[1-#&, Image[{{0.5}}], Foo -> 1]").unwrap(),
+      "ImageApply[1 - #1 & , -Image-, Foo -> 1]"
+    );
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains(
+        "ImageApply::optx: Unknown option Foo in ImageApply[1 - #1 & , -Image-, Foo -> 1]."
+      )),
+      "{msgs:?}"
+    );
   }
 
   // ImageCollage on same-shape images lays them out as a near-square
@@ -8100,6 +8224,29 @@ mod component_measurements {
     );
   }
 
+  // "Centroid": the mean pixel center in the standard image coordinate
+  // system (pixel {i, j} is centered at {j - 1/2, height - i + 1/2}).
+  #[test]
+  fn centroid() {
+    assert_eq!(
+      interpret(
+        "ComponentMeasurements[{{1,1,0,0},{1,1,0,2},{0,0,0,2},{3,0,0,2}}, \"Centroid\"]"
+      )
+      .unwrap(),
+      "{1 -> {1., 3.}, 2 -> {3.5, 1.5}, 3 -> {0.5, 0.5}}"
+    );
+    // Images are measured through their morphological components, and a
+    // property list gives a tuple per component.
+    assert_eq!(
+      interpret(
+        "ComponentMeasurements[Image[{{0,0,0,0,0},{0,1,1,0,0},{0,1,1,0,1}}], \
+         {\"Centroid\", \"Count\"}][[All, 2, 1]]"
+      )
+      .unwrap(),
+      "{{2., 1.}, {4.5, 0.5}}"
+    );
+  }
+
   // Each distinct nonzero value is a component; "Count" gives the pixel count
   // per label as a label -> count rule list.
   #[test]
@@ -8893,6 +9040,56 @@ mod image_filter_and_color_space {
       ))
       .unwrap(),
       "Image"
+    );
+  }
+
+  // With `Interleaving -> True` the function sees whole pixels (lists of
+  // channel values) and answers the new pixel's channel values.
+  #[test]
+  fn interleaving_hands_the_function_whole_pixels() {
+    clear_state();
+    // Reversing the center pixel's channels only works on whole pixels.
+    assert_eq!(
+      form(
+        "ImageData[ImageFilter[Reverse[#[[2, 2]]] &, \
+         Image[{{{1., 0., 0.}, {0., 1., 0.}}}], 1, Interleaving -> True]]"
+          .replace("         ", "")
+          .as_str()
+      ),
+      "{{{0., 0., 1.}, {0., 1., 0.}}}"
+    );
+    // The window is a matrix of pixels, edges repeated as without it.
+    assert_eq!(
+      form(
+        "ImageData[ImageFilter[Mean[Flatten[#, 1]] &, \
+         Image[{{{1., 0., 0.}, {0., 1., 0.}}}], 1, Interleaving -> True]]"
+          .replace("         ", "")
+          .as_str()
+      ),
+      "{{{0.6666666865348816, 0.3333333432674408, 0.}, \
+       {0.3333333432674408, 0.6666666865348816, 0.}}}"
+        .replace("       ", "")
+    );
+    // Picking a random pixel of a one-color image keeps that color.
+    assert_eq!(
+      form(
+        "ImageData[ImageFilter[RandomChoice[Flatten[#, 1]] &, \
+         Image[{{{1., 0., 0.}, {1., 0., 0.}}}], 2, Interleaving -> True]]"
+          .replace("         ", "")
+          .as_str()
+      ),
+      "{{{1., 0., 0.}, {1., 0., 0.}}}"
+    );
+    // `Interleaving -> False` filters each channel on its own, as by default.
+    assert_eq!(
+      form(
+        &format!(
+          "ImageData[ImageFilter[#[[1, 1]] &, {CHECKER}, 1, \
+         Interleaving -> False]]"
+        )
+        .replace("         ", "")
+      ),
+      "{{0., 0., 1.}, {0., 0., 1.}, {1., 1., 0.}}"
     );
   }
 
@@ -9820,14 +10017,11 @@ mod demonstration_image_filters {
       .unwrap(),
       "{{{10, 0, 0}}}"
     );
-    // The two-color spelling means the same thing.
+    // Two colors as separate arguments are no valid spelling (nonopt).
     assert_eq!(
-      interpret(
-        "ImageData[ColorBalance[Image[{{{0., 1., 0.}}}], Green, Red]] == \
-         ImageData[ColorBalance[Image[{{{0., 1., 0.}}}], Green -> Red]]"
-      )
-      .unwrap(),
-      "True"
+      interpret("Head[ColorBalance[Image[{{{0., 1., 0.}}}], Green, Red]]")
+        .unwrap(),
+      "ColorBalance"
     );
   }
 
@@ -10367,6 +10561,30 @@ mod rasterize_any_expression {
 
   // A drawing fitted into a wider ImageSize box keeps its aspect ratio
   // and is centered: the disk's left and right edges stay white.
+  // A `Graphics3D` scene is rasterized as the 3D picture it draws; it used
+  // to go through the 2D renderer, which left a blank white raster.
+  #[test]
+  fn rasterized_graphics3d_draws_the_scene() {
+    assert_eq!(
+      interpret(
+        "r = Rasterize[Graphics3D[{RGBColor[0, 0.3, 1], \
+         Cylinder[{{0, 0, 0}, {0, 0, 5}}, 4]}, Boxed -> False, \
+         ViewPoint -> Front, Lighting -> {{\"Ambient\", White}}]]; \
+         {ImageData[r, \"Byte\"][[1, 1]], ImageData[r, \"Byte\"][[180, 180]]}"
+      )
+      .unwrap(),
+      "{{255, 255, 255}, {0, 77, 255}}"
+    );
+    assert_eq!(
+      interpret(
+        "ImageDimensions[Rasterize[Graphics3D[Sphere[]], \
+         ImageSize -> {105, 250}]]"
+      )
+      .unwrap(),
+      "{105, 250}"
+    );
+  }
+
   #[test]
   fn image_size_box_fits_the_drawing_without_stretching() {
     assert_eq!(
@@ -11552,6 +11770,30 @@ mod image_periodogram {
        40769/1000000}}"
     );
   }
+
+  /// A radius that is no whole number is rounded half up for the size of
+  /// the matrix, while its half stays the standard deviation; without
+  /// spread the matrix is the unit impulse.
+  #[test]
+  fn gaussian_matrix_fractional_radius() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Dimensions /@ {GaussianMatrix[1/2], GaussianMatrix[0.4], \
+         GaussianMatrix[0.6], GaussianMatrix[1.5], GaussianMatrix[2.5]}, \
+         Round[GaussianMatrix[1/2][[2]], 10^-9], \
+         Max[Abs[GaussianMatrix[1.5] - GaussianMatrix[{2, 0.75}]]] < 10^-15, \
+         Max[Abs[GaussianMatrix[{1.5, 1}] - GaussianMatrix[{2, 1}]]] \
+         < 10^-15, GaussianMatrix[0], GaussianMatrix[0.4], \
+         GaussianMatrix[{1, 0}]}"
+      )
+      .unwrap(),
+      "{{{3, 3}, {1, 1}, {3, 3}, {5, 5}, {7, 7}}, \
+       {13834871/500000000, 885864003/1000000000, 13834871/500000000}, \
+       True, True, {{1.}}, {{1.}}, {{0., 0., 0.}, {0., 1., 0.}, \
+       {0., 0., 0.}}}"
+    );
+  }
 }
 
 mod morphological_euler_number {
@@ -12223,6 +12465,74 @@ mod synthetic_oblique_text {
       .unwrap()
     };
     assert_ne!(pixels("Bold"), pixels("Bold, Italic"));
+  }
+}
+
+/// `baseline-shift="sub"`/`"super"` is pinned to the bundled faces' script
+/// offsets before usvg parses an SVG, so a face with a small `OS/2`
+/// subscript offset (Liberation Serif, drawn for `FontFamily -> "Times"`)
+/// still lowers its subscripts in a centrally aligned line.
+#[cfg(not(target_arch = "wasm32"))]
+mod pinned_script_shifts {
+  use resvg::usvg::fontdb::Database;
+  use std::borrow::Cow;
+  use std::sync::Arc;
+  use woxi::functions::image_ast::{
+    load_embedded_fonts, pin_script_baseline_shifts, svg_render_options,
+  };
+
+  fn script_svg(shift: &str) -> String {
+    format!(
+      "<svg width=\"80\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\" font-family=\"sans-serif\" font-size=\"20\" dominant-baseline=\"central\">d<tspan baseline-shift=\"{shift}\" font-size=\"70%\">a</tspan></text></svg>"
+    )
+  }
+
+  /// Rasterize `svg` with resvg itself (no preprocessing), using only the
+  /// bundled fonts.
+  fn pixels(svg: &str) -> Vec<u8> {
+    let mut db = Database::new();
+    load_embedded_fonts(&mut db);
+    let opts = svg_render_options(Arc::new(db));
+    let tree = resvg::usvg::Tree::from_str(svg, &opts).unwrap();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(80, 40).unwrap();
+    resvg::render(
+      &tree,
+      resvg::tiny_skia::Transform::default(),
+      &mut pixmap.as_mut(),
+    );
+    pixmap.data().to_vec()
+  }
+
+  #[test]
+  fn keyword_shifts_become_explicit_ems() {
+    let out = pin_script_baseline_shifts(
+      "<text>x<tspan baseline-shift=\"sub\">1</tspan><tspan baseline-shift=\"super\">2</tspan></text>",
+    );
+    assert_eq!(
+      out,
+      "<text>x<tspan baseline-shift=\"-0.4em\">1</tspan><tspan baseline-shift=\"0.35em\">2</tspan></text>"
+    );
+  }
+
+  #[test]
+  fn markup_without_keyword_shifts_is_borrowed() {
+    let input = "<text>x<tspan baseline-shift=\"-0.2em\">1</tspan></text>";
+    assert!(matches!(
+      pin_script_baseline_shifts(input),
+      Cow::Borrowed(s) if s == input
+    ));
+  }
+
+  #[test]
+  fn pinned_shifts_render_like_the_bundled_faces_keywords() {
+    for shift in ["sub", "super"] {
+      let keyword = script_svg(shift);
+      assert_eq!(
+        pixels(&keyword),
+        pixels(&pin_script_baseline_shifts(&keyword)),
+        "{shift}"
+      );
+    }
   }
 }
 

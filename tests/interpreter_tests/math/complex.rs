@@ -482,6 +482,37 @@ mod re_tests {
     assert_eq!(interpret("Re[E^(I*x)]").unwrap(), "Re[E^(I*x)]");
   }
 
+  // A fractional power of a negative rational is expanded in polar form
+  // with argument Pi: (-r)^(p/q) = r^(p/q) (Cos[p Pi/q] + I Sin[p Pi/q]).
+  #[test]
+  fn complex_expand_fractional_power_of_negative_rational() {
+    for (input, expected) in [
+      ("ComplexExpand[(-1)^(1/3)]", "1/2 + I/2*Sqrt[3]"),
+      ("ComplexExpand[-(-1)^(1/3)]", "-1/2 - I/2*Sqrt[3]"),
+      ("ComplexExpand[(-1)^(1/4)]", "(1 + I)/Sqrt[2]"),
+      ("ComplexExpand[(-1)^(1/6)]", "I/2 + Sqrt[3]/2"),
+      (
+        "ComplexExpand[(-1)^(2/5)]",
+        "-1/4 + Sqrt[5]/4 + I*Sqrt[5/8 + Sqrt[5]/8]",
+      ),
+      ("ComplexExpand[-(-1)^(1/7)]", "-Cos[Pi/7] - I*Sin[Pi/7]"),
+      (
+        "ComplexExpand[(-2)^(1/3)]",
+        "2^(-2/3) + (I*Sqrt[3])/2^(2/3)",
+      ),
+      ("ComplexExpand[(-1/8)^(1/3)]", "1/4 + I/4*Sqrt[3]"),
+      ("ComplexExpand[x + (-1)^(1/3)]", "1/2 + I/2*Sqrt[3] + x"),
+      // Positive bases are already real.
+      ("ComplexExpand[2^(1/3)]", "2^(1/3)"),
+      (
+        "ComplexExpand[x /. Solve[x^3 == 1, x]]",
+        "{1, -1/2 - I/2*Sqrt[3], -1/2 + I/2*Sqrt[3]}",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // A negative power of a complex quantity is taken over its conjugate, and
   // the imaginary terms of the result gather under one factor of I.
   #[test]
@@ -2441,6 +2472,47 @@ mod complex_float_trig_tests {
     assert_eq!(
       interpret("Re[1/Coth[1.+I]]").unwrap(),
       interpret("Re[Tanh[1.+I]]").unwrap()
+    );
+  }
+}
+
+mod re_im_linear_parts_tests {
+  use woxi::interpret;
+
+  #[test]
+  fn re_im_split_sum_with_complex_terms_under_real_factors() {
+    // The complex pieces only appear linearly (each product has at most one
+    // complex factor), so Re/Im split the sum term by term.
+    let z = "3 + (1 + 2 I)/Sqrt[5] - Sqrt[2] (2 - I) Sqrt[3]";
+    assert_eq!(
+      interpret(&format!("FreeQ[{{Re[{z}], Im[{z}]}}, Re | Im]")).unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "Chop[N[{{Re[{z}], Im[{z}]}} - ReIm[N[{z}, 30]], 30], 10^-25]"
+      ))
+      .unwrap(),
+      "{0, 0}"
+    );
+  }
+
+  #[test]
+  fn abs_of_repeated_circle_inversions_stays_fast() {
+    // Repeated inversions in circles with radical centers nest sums of
+    // radicals under real denominators. Re, Im and Abs used to expand the
+    // whole argument with ComplexExpand, which grows exponentially with the
+    // nesting and never finished; the exact Abs must agree with the
+    // high-precision one.
+    let setup = "inv[z_, c_] := (z - c)/Abs[z - c]^2 + c; \
+                 w = Nest[inv[inv[#, Sqrt[3] + 2 I], -1 - I] &, 1/2 + I/3, 2];";
+    assert_eq!(
+      interpret(&format!(
+        "{setup} Chop[N[{{Re[w], Im[w], Abs[w]}} - \
+         Append[ReIm[N[w, 40]], Abs[N[w, 40]]], 30], 10^-25]"
+      ))
+      .unwrap(),
+      "{0, 0, 0}"
     );
   }
 }

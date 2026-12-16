@@ -4599,3 +4599,38 @@ mod slots_in_shared_lists {
     );
   }
 }
+
+mod pure_function_unevaluated_argument {
+  use super::*;
+
+  #[test]
+  fn slot_binds_the_unwrapped_argument() {
+    clear_state();
+    assert_eq!(
+      interpret("(Hold[#] &)[Unevaluated[1 + 1]]").unwrap(),
+      "Hold[1 + 1]"
+    );
+    assert_eq!(
+      interpret("Function[x, Hold[x]][Unevaluated[1 + 1]]").unwrap(),
+      "Hold[1 + 1]"
+    );
+  }
+
+  #[test]
+  fn only_one_layer_comes_off() {
+    clear_state();
+    assert_eq!(
+      interpret("Map[Hold[#] &, {Unevaluated[Unevaluated[1 + 1]]}]").unwrap(),
+      "{Hold[Unevaluated[1 + 1]]}"
+    );
+    // The common idiom for printing held expressions without evaluating them
+    assert_eq!(
+      interpret(
+        "Map[ToString[#, InputForm] &, \
+         Apply[List, Map[Unevaluated, Map[Unevaluated, Hold[1 + 1, a == a]]]]]"
+      )
+      .unwrap(),
+      "{1 + 1, a == a}"
+    );
+  }
+}

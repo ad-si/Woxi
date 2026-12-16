@@ -307,6 +307,38 @@ pub fn has_numeric_array(args: &[Expr]) -> bool {
   })
 }
 
+/// For `Plus` and `Times` with list arguments: the numbers outside the
+/// lists are combined first, in order, and only their result meets each
+/// element, as in wolframscript — which shows in machine rounding:
+/// `{-1} - 3.4 + 159/49` is `{-1.1551020408163266}`, `{0.1} + 0.2 + 0.3`
+/// is `{0.6}`. The combined number leads the returned arguments, as in
+/// the `Thread::tdlen` message for `{1, 2} + {3} + 1 + 2`. `None` when
+/// there are fewer than two such numbers.
+pub fn fold_scalar_numbers(
+  name: &str,
+  args: &[Expr],
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  if !matches!(name, "Plus" | "Times") {
+    return Ok(None);
+  }
+  let is_number = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Complex")
+  };
+  let numbers: Vec<Expr> =
+    args.iter().filter(|a| is_number(a)).cloned().collect();
+  if numbers.len() < 2 {
+    return Ok(None);
+  }
+  let folded = crate::evaluator::evaluate_function_call_ast(name, &numbers)?;
+  Ok(Some(
+    std::iter::once(folded)
+      .chain(args.iter().filter(|a| !is_number(a)).cloned())
+      .collect(),
+  ))
+}
+
 /// Thread a Listable function over list arguments.
 /// Returns Some(result) if threading was applied, None otherwise.
 pub fn thread_listable(
@@ -332,6 +364,8 @@ pub fn thread_listable(
   if has_numeric_array(args) {
     return Ok(None);
   }
+  let folded = fold_scalar_numbers(name, args)?;
+  let args = folded.as_deref().unwrap_or(args);
 
   // A `Threaded[…]` operand broadcasts right-aligned, which Plus and Times
   // implement themselves (`try_threaded_op`); splitting the lists apart here
@@ -430,6 +464,30 @@ pub fn thread_listable(
             MessagePiece::Expr(&call),
             MessagePiece::Text(" cannot be combined.".into()),
           ]));
+          // The call is then evaluated unthreaded, so a wrong argument
+          // count is still reported (`PrimeQ[{{1, 2}, {3, 4}}, {1}]` is
+          // also PrimeQ::nonopt).
+          if !crate::evaluator::core_eval::has_user_rules(name) {
+            let _ =
+              crate::evaluator::dispatch::arg_count::check_arg_count_with_message(
+                name, args,
+              );
+          }
+          // An Orderless head still sorts the arguments it keeps.
+          if is_builtin_orderless(name)
+            || crate::func_attrs_contains(
+              name,
+              crate::evaluator::attributes::Attributes::Orderless,
+            )
+          {
+            return Ok(Some(Expr::FunctionCall {
+              name: name.to_string(),
+              args: crate::evaluator::dispatch::evaluate_functions::orderless_sorted(
+                args,
+              )
+              .into(),
+            }));
+          }
           return Ok(Some(call));
         }
         _ => {}
@@ -817,8 +875,14 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
         // The entry is the `sym::tag` message name itself, held — parsing it
         // keeps it the very expression `sym::tag` writes, so releasing the
         // hold yields the message text as it does in wolframscript.
-        .filter_map(|name| crate::syntax::string_to_expr(name).ok())
-        .map(|message_name| call1("HoldForm", message_name))
+        .filter_map(|name| {
+          match name.strip_prefix(crate::MESSAGE_LIST_RAW_ENTRY) {
+            Some(raw) => crate::syntax::string_to_expr(raw).ok(),
+            None => crate::syntax::string_to_expr(name)
+              .ok()
+              .map(|message_name| call1("HoldForm", message_name)),
+          }
+        })
         .collect::<Vec<_>>()
         .into(),
     )),
@@ -1851,10 +1915,6 @@ pub fn flatten_sequences<'a>(
   name: &str,
   args: &'a [Expr],
 ) -> std::borrow::Cow<'a, [Expr]> {
-  if has_sequence_hold(name) {
-    return std::borrow::Cow::Borrowed(args);
-  }
-
   // Common case: no arg is a Sequence/Splice — return the borrowed slice
   // unchanged so the caller never pays for an O(N) Vec clone of the
   // arguments. Tight user-defined recursion (parseLevel in
@@ -1873,7 +1933,9 @@ pub fn flatten_sequences<'a>(
     }
     _ => false,
   });
-  if !needs_flatten {
+  // The attribute lookups cost more than the scan, so they wait for an
+  // argument that would splice.
+  if !needs_flatten || has_sequence_hold(name) {
     return std::borrow::Cow::Borrowed(args);
   }
 

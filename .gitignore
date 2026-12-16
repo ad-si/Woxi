@@ -17,3 +17,6 @@
 /tests/scripts/_*
 /todos.md
 /scripts/gen_gazetteer/target
+
+# Pending insta snapshots (review with `cargo insta review`)
+*.snap.new

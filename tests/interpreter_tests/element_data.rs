@@ -422,11 +422,72 @@ mod element_data_tests {
   }
 
   #[test]
-  fn element_data_recognized_property_without_data_returns_not_available() {
-    // SpecificHeat, Density, IonizationEnergies, etc. are recognized by name
-    // but not tabulated — return Missing[NotAvailable] rather than NotFound.
+  fn element_data_specific_heat() {
+    clear_state();
     assert_eq!(
-      interpret(r#"ElementData["Tc", "SpecificHeat"]"#).unwrap(),
+      interpret(r#"ElementData["Sulfur", "SpecificHeat"]"#).unwrap(),
+      "Quantity[705.`3., Joules/(Kelvins*Kilograms)]"
+    );
+    assert_eq!(
+      interpret(r#"ElementData[1, "SpecificHeat"]"#).unwrap(),
+      "Quantity[14300.`5., Joules/(Kelvins*Kilograms)]"
+    );
+    assert_eq!(
+      interpret(r#"ToString[InputForm[ElementData["Cu", "SpecificHeat"]]]"#)
+        .unwrap(),
+      r#"Quantity[384.4`4., "Joules"/("Kelvins"*"Kilograms")]"#
+    );
+  }
+
+  #[test]
+  fn element_data_fusion_and_vaporization_heat() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"Map[ElementData["Iron", #] &, {"FusionHeat", "VaporizationHeat"}]"#
+      )
+      .unwrap(),
+      "{Quantity[13.8`3., Kilojoules/Moles], Quantity[347.`3., Kilojoules/Moles]}"
+    );
+    assert_eq!(
+      interpret(r#"ToString[InputForm[ElementData["Sulfur", "FusionHeat"]]]"#)
+        .unwrap(),
+      r#"Quantity[1.73`3., "Kilojoules"/"Moles"]"#
+    );
+    assert_eq!(
+      interpret(r#"ElementData["Oganesson", "VaporizationHeat"]"#).unwrap(),
+      "Missing[NotAvailable]"
+    );
+  }
+
+  #[test]
+  fn element_data_heats_combine_with_quantity_arithmetic() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"ElementData["Iron", "AbsoluteMeltingPoint"] *
+           ElementData["Iron", "SpecificHeat"] // QuantityUnit"#
+      )
+      .unwrap(),
+      "Joules/Kilograms"
+    );
+    assert_eq!(
+      interpret(
+        r#"Count[Map[ElementData[#, "SpecificHeat"] &, Range[118]],
+             _Quantity]"#
+      )
+      .unwrap(),
+      "88"
+    );
+  }
+
+  #[test]
+  fn element_data_recognized_property_without_data_returns_not_available() {
+    // Density, IonizationEnergies, etc. are recognized by name but not
+    // tabulated, and some elements lack a tabulated SpecificHeat — return
+    // Missing[NotAvailable] rather than NotFound.
+    assert_eq!(
+      interpret(r#"ElementData["Promethium", "SpecificHeat"]"#).unwrap(),
       "Missing[NotAvailable]"
     );
     // `IonizationEnergies` is now tabulated for Hydrogen and Carbon.

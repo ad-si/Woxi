@@ -66,6 +66,16 @@ pub fn polylog_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // expression like Pi/4) — not only Integer/Real. `PolyLog[2., 1/2]` must
       // evaluate, matching wolframscript.
       if let Some(zf) = try_eval_to_f64(z_expr) {
+        if sf.fract() == 0.0
+          && (2.0..=200.0).contains(sf)
+          && let Some((re, im)) = polylog_integer_real_f64(*sf as usize, zf)
+        {
+          return Ok(if im == 0.0 {
+            Expr::Real(re)
+          } else {
+            build_complex_float_expr(re, im)
+          });
+        }
         if sf.fract() == 0.0 && (2.0..=60.0).contains(sf) && zf > 1.0 {
           let (re, im) = polylog_integer_above_one(*sf as usize, zf);
           return Ok(build_complex_float_expr(re, im));
@@ -134,6 +144,16 @@ fn polylog_integer_s(
     Expr::Integer(-1) => {
       // PolyLog[s, -1] = -(1 - 2^{1-s}) * Zeta[s]
       return Ok(polylog_at_neg1(s));
+    }
+    Expr::Real(f)
+      if s <= 200
+        && let Some((re, im)) = polylog_integer_real_f64(s as usize, *f) =>
+    {
+      return Ok(if im == 0.0 {
+        Expr::Real(re)
+      } else {
+        build_complex_float_expr(re, im)
+      });
     }
     Expr::Real(f) if *f > 1.0 && s <= 60 => {
       let (re, im) = polylog_integer_above_one(s as usize, *f);
@@ -649,4 +669,247 @@ pub(crate) fn polylog_complex(s: f64, z: (f64, f64)) -> Option<(f64, f64)> {
     }
   }
   Some(sum)
+}
+
+/// Li_n(x) for an integer order `n >= 2` and a real `x`, accurate to about
+/// `bits` bits, as (re, im). The imaginary part is nonzero only for
+/// `x > 1`, on the branch cut, where it is `-Pi Log[x]^(n-1)/(n-1)!` as in
+/// wolframscript.
+///
+/// - |x| <= 1/2: the defining series Σ x^k/k^n.
+/// - 1/2 < x <= 1: the series in μ = Log[x], with coefficients Zeta[n - k]:
+///   Li_n(e^μ) = μ^(n-1)/(n-1)! (H_(n-1) - Log[-μ]) + Σ_(k != n-1) Zeta[n-k] μ^k/k!.
+/// - -1 <= x < -1/2: Li_n(x) = 2^(1-n) Li_n(x^2) - Li_n(-x).
+/// - |x| > 1: the inversion formula
+///   Li_n(z) = -(-1)^n Li_n(1/z) - (2 Pi I)^n/n! BernoulliB[n, 1/2 + Log[-z]/(2 Pi I)].
+pub(crate) fn polylog_integer_real_bigfloat(
+  n: usize,
+  x: &astro_float::BigFloat,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<(astro_float::BigFloat, astro_float::BigFloat)> {
+  use astro_float::BigFloat;
+  if n < 2 || x.is_nan() || x.is_inf() {
+    return None;
+  }
+  let w = bits + 64;
+  let zero = || BigFloat::from_i32(0, w);
+  let one = BigFloat::from_i32(1, w);
+  let half = BigFloat::from_f64(0.5, w);
+  if x.is_zero() {
+    return Some((zero(), zero()));
+  }
+  let ax = x.abs();
+  // astro-float's `cmp` gives the sign of the difference, not -1/0/1.
+  if ax.cmp(&half).is_some_and(|c| c <= 0) {
+    return Some((polylog_direct_series(n, x, w, rm), zero()));
+  }
+  if ax.cmp(&one).is_some_and(|c| c > 0) {
+    return polylog_inversion_bigfloat(n, x, w, rm, cc);
+  }
+  if x.is_positive() {
+    return Some((polylog_log_series(n, x, w, rm, cc)?, zero()));
+  }
+  // -1 <= x < -1/2: x^2 and -x both lie in (1/4, 1].
+  let squared = x.mul(x, w, rm);
+  let (a, _) = polylog_integer_real_bigfloat(n, &squared, w, rm, cc)?;
+  let (b, _) = polylog_integer_real_bigfloat(n, &ax, w, rm, cc)?;
+  let scale = BigFloat::from_i32(2, w).powi(n - 1, w, rm);
+  Some((a.div(&scale, w, rm).sub(&b, bits, rm), zero()))
+}
+
+/// Σ_(k>=1) x^k/k^n for |x| <= 1/2.
+fn polylog_direct_series(
+  n: usize,
+  x: &astro_float::BigFloat,
+  w: usize,
+  rm: astro_float::RoundingMode,
+) -> astro_float::BigFloat {
+  use astro_float::BigFloat;
+  let mut sum = BigFloat::from_i32(0, w);
+  let mut power = x.clone();
+  let threshold = w as i64 + 8;
+  for k in 1..=(4 * w + 16) {
+    let denominator = BigFloat::from_u64(k as u64, w).powi(n, w, rm);
+    let term = power.div(&denominator, w, rm);
+    sum = sum.add(&term, w, rm);
+    if term.is_zero()
+      || (sum.exponent().unwrap_or(0) as i64
+        - term.exponent().unwrap_or(0) as i64)
+        > threshold
+    {
+      break;
+    }
+    power = power.mul(x, w, rm);
+  }
+  sum
+}
+
+/// Li_n(x) for 1/2 < x <= 1 from the series in μ = Log[x].
+fn polylog_log_series(
+  n: usize,
+  x: &astro_float::BigFloat,
+  w: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<astro_float::BigFloat> {
+  use astro_float::BigFloat;
+  let one = BigFloat::from_i32(1, w);
+  let zeta = |m: i64, cc: &mut astro_float::Consts| -> Option<BigFloat> {
+    if m >= 2 {
+      crate::functions::math_ast::hurwitz_zeta_bigfloat(
+        &BigFloat::from_i64(m, w),
+        &BigFloat::from_i32(1, w),
+        false,
+        w,
+        rm,
+        cc,
+      )
+    } else if m == 0 {
+      Some(BigFloat::from_f64(-0.5, w))
+    } else {
+      // Zeta[-j] = -BernoulliB[j + 1]/(j + 1)
+      let j = (-m) as usize;
+      let (num, den) = super::number_theory::bernoulli_big(j + 1);
+      let b =
+        crate::functions::math_ast::numerical::bigint_to_bigfloat(&num, w, rm)
+          .div(
+            &crate::functions::math_ast::numerical::bigint_to_bigfloat(
+              &den, w, rm,
+            ),
+            w,
+            rm,
+          );
+      Some(b.div(&BigFloat::from_u64(j as u64 + 1, w), w, rm).neg())
+    }
+  };
+  if x.cmp(&one) == Some(0) {
+    return zeta(n as i64, cc);
+  }
+  let mu = x.ln(w, rm, cc);
+  // μ^(n-1)/(n-1)! (H_(n-1) - Log[-μ])
+  let mut harmonic = BigFloat::from_i32(0, w);
+  let mut factorial = BigFloat::from_i32(1, w);
+  for k in 1..n {
+    harmonic =
+      harmonic.add(&one.div(&BigFloat::from_u64(k as u64, w), w, rm), w, rm);
+    factorial = factorial.mul(&BigFloat::from_u64(k as u64, w), w, rm);
+  }
+  let log_term = harmonic.sub(&mu.neg().ln(w, rm, cc), w, rm);
+  let mut sum = mu
+    .powi(n - 1, w, rm)
+    .div(&factorial, w, rm)
+    .mul(&log_term, w, rm);
+  // Σ_(k != n-1) Zeta[n - k] μ^k/k!
+  let mut power = BigFloat::from_i32(1, w); // μ^k/k!
+  let threshold = w as i64 + 8;
+  for k in 0..(4 * w + 64) {
+    if k != n - 1 {
+      let z = zeta(n as i64 - k as i64, cc)?;
+      if !z.is_zero() {
+        let term = z.mul(&power, w, rm);
+        sum = sum.add(&term, w, rm);
+        if k > n
+          && (term.is_zero()
+            || (sum.exponent().unwrap_or(0) as i64
+              - term.exponent().unwrap_or(0) as i64)
+              > threshold)
+        {
+          break;
+        }
+      }
+    }
+    power =
+      power
+        .mul(&mu, w, rm)
+        .div(&BigFloat::from_u64(k as u64 + 1, w), w, rm);
+  }
+  Some(sum)
+}
+
+/// Li_n(x) for |x| > 1 by the inversion formula, as (re, im).
+fn polylog_inversion_bigfloat(
+  n: usize,
+  x: &astro_float::BigFloat,
+  w: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Option<(astro_float::BigFloat, astro_float::BigFloat)> {
+  use astro_float::BigFloat;
+  type C = (BigFloat, BigFloat);
+  let mul = |a: &C, b: &C| -> C {
+    (
+      a.0.mul(&b.0, w, rm).sub(&a.1.mul(&b.1, w, rm), w, rm),
+      a.0.mul(&b.1, w, rm).add(&a.1.mul(&b.0, w, rm), w, rm),
+    )
+  };
+  let one = BigFloat::from_i32(1, w);
+  let two_pi = cc.pi(w, rm).mul(&BigFloat::from_i32(2, w), w, rm);
+  // t = 1/2 + Log[-x]/(2 Pi I): 1 - I Log[x]/(2 Pi) for x > 1 (where
+  // Log[-x] = Log[x] + I Pi), 1/2 - I Log[-x]/(2 Pi) for x < -1.
+  let log_abs = x.abs().ln(w, rm, cc);
+  let t: C = (
+    if x.is_positive() {
+      one.clone()
+    } else {
+      BigFloat::from_f64(0.5, w)
+    },
+    log_abs.div(&two_pi, w, rm).neg(),
+  );
+  // BernoulliB[n, t] = Σ_k Binomial[n, k] B_k t^(n-k), by Horner.
+  let mut b: C = (BigFloat::from_i32(0, w), BigFloat::from_i32(0, w));
+  let mut binomial = num_bigint::BigInt::from(1);
+  for k in 0..=n {
+    let (num, den) = super::number_theory::bernoulli_big(k);
+    let to_bf = |v: &num_bigint::BigInt| {
+      crate::functions::math_ast::numerical::bigint_to_bigfloat(v, w, rm)
+    };
+    let coefficient = to_bf(&(&binomial * &num)).div(&to_bf(&den), w, rm);
+    b = mul(&b, &t);
+    b.0 = b.0.add(&coefficient, w, rm);
+    binomial = binomial * num_bigint::BigInt::from(n - k)
+      / num_bigint::BigInt::from(k + 1);
+  }
+  // (2 Pi I)^n/n!
+  let mut factor: C = (one.clone(), BigFloat::from_i32(0, w));
+  for k in 1..=n {
+    factor = mul(
+      &factor,
+      &(
+        BigFloat::from_i32(0, w),
+        two_pi.div(&BigFloat::from_u64(k as u64, w), w, rm),
+      ),
+    );
+  }
+  let tail = mul(&factor, &b);
+  let inverse_x = one.div(x, w, rm);
+  let (inverse, _) =
+    polylog_integer_real_bigfloat(n, &inverse_x, w - 64, rm, cc)?;
+  let inverse = if n.is_multiple_of(2) {
+    inverse.neg()
+  } else {
+    inverse
+  };
+  // Below -1 the value is real; the imaginary part is rounding residue.
+  let im = if x.is_negative() {
+    BigFloat::from_i32(0, w)
+  } else {
+    tail.1.neg()
+  };
+  Some((inverse.sub(&tail.0, w, rm), im))
+}
+
+/// Machine Li_n(x) for an integer order n >= 2 and a real x, rounded from
+/// the arbitrary-precision core, as (re, im).
+pub(crate) fn polylog_integer_real_f64(n: usize, x: f64) -> Option<(f64, f64)> {
+  crate::functions::math_ast::with_thread_consts(|cc| {
+    let rm = astro_float::RoundingMode::ToEven;
+    let xb = crate::functions::math_ast::numerical::bigfloat_from_f64(x, 64);
+    let (re, im) = polylog_integer_real_bigfloat(n, &xb, 64, rm, cc)?;
+    Some((
+      crate::functions::math_ast::bigfloat_to_f64_approx(&re)?,
+      crate::functions::math_ast::bigfloat_to_f64_approx(&im)?,
+    ))
+  })
 }

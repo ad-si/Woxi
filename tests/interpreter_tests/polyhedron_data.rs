@@ -298,7 +298,7 @@ mod polyhedron_data_tests {
       interpret(r#"PolyhedronData["Properties"]"#).unwrap(),
       "{Circumradius, Classes, Dual, EdgeCount, EdgeIndices, Edges, FaceCount, \
        FaceCountRules, FaceIndices, Faces, Image, Inradius, Insphere, Midradius, Name, NetCoordinates, NetFaceIndices, NetFaces, \
-       NetGraph, NetImage, Skeleton, SkeletonGraph, SkeletonImage, SurfaceArea, VertexCoordinates, VertexCount, Volume}"
+       NetGraph, NetImage, Skeleton, SkeletonGraph, SkeletonImage, SkeletonRules, SurfaceArea, VertexCoordinates, VertexCount, Volume}"
     );
   }
 
@@ -2028,6 +2028,295 @@ mod polyhedron_data_tests {
       interpret(r#"PolyhedronData[{"Dodecahedron", "C7"}, "VertexCount"]"#)
         .unwrap(),
       "PolyhedronData[{Dodecahedron, C7}, VertexCount]"
+    );
+  }
+
+  // The tetrahedron and octahedron compounds Wolfram lists in
+  // `PolyhedronData[]`: unit edges, outward-wound triangles, and the
+  // components' counts and metrics.
+  #[test]
+  fn polyhedron_data_tetrahedron_and_octahedron_compounds() {
+    let check = |name: &str| {
+      interpret(&format!(
+        r#"n = "{name}"; v = N[PolyhedronData[n, "VertexCoordinates"]];
+           f = PolyhedronData[n, "FaceIndices"];
+           {{PolyhedronData[n, "VertexCount"], PolyhedronData[n, "EdgeCount"],
+            Length[PolyhedronData[n, "EdgeIndices"]],
+            PolyhedronData[n, "FaceCount"], Length[f],
+            Union[Round[Flatten[Map[Norm[v[[#[[1]]]] - v[[#[[2]]]]] &,
+              Partition[#, 2, 1, 1] & /@ f, {{2}}]], 10.^-9]],
+            Union[Sign[Map[Cross[v[[#[[2]]]] - v[[#[[1]]]],
+              v[[#[[3]]]] - v[[#[[1]]]]] . v[[#[[1]]]] &, f]]],
+            PolyhedronData[n, "SurfaceArea"], PolyhedronData[n, "Volume"],
+            PolyhedronData[n, "Circumradius"], PolyhedronData[n, "Classes"],
+            MemberQ[PolyhedronData[], n],
+            MemberQ[PolyhedronData["Compound"], n]}}"#
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      check("TetrahedronTwoCompound"),
+      "{8, 12, 12, 8, 8, {1.}, {1}, 2*Sqrt[3], Missing[NotApplicable], \
+       Sqrt[3/2]/2, {Amphichiral, Compound, Equilateral}, True, True}"
+    );
+    assert_eq!(
+      check("TetrahedronFiveCompound"),
+      "{20, 30, 30, 20, 20, {1.}, {1}, 5*Sqrt[3], Missing[NotApplicable], \
+       Sqrt[3/2]/2, {Chiral, Compound, Equilateral}, True, True}"
+    );
+    assert_eq!(
+      check("TetrahedronTenCompound"),
+      "{20, 60, 60, 40, 40, {1.}, {1}, 10*Sqrt[3], Missing[NotApplicable], \
+       Sqrt[3/2]/2, {Amphichiral, Compound, Equilateral}, True, True}"
+    );
+    assert_eq!(
+      check("OctahedronFiveCompound"),
+      "{30, 60, 60, 40, 40, {1.}, {1}, 10*Sqrt[3], Missing[NotApplicable], \
+       1/Sqrt[2], {Amphichiral, Compound, Equilateral}, True, True}"
+    );
+  }
+
+  // The five tetrahedra share no vertex and together use all twenty
+  // dodecahedron vertices; the ten-tetrahedra compound uses each of them
+  // twice, and all of them lie on the five-cube compound's vertices.
+  #[test]
+  fn polyhedron_data_tetrahedron_compounds_share_the_dodecahedron() {
+    assert_eq!(
+      interpret(
+        r#"tets[n_] := Union /@ Partition[Flatten[
+             PolyhedronData[n, "FaceIndices"]], 12];
+           {Sort[Flatten[tets["TetrahedronFiveCompound"]]] === Range[20],
+            Union[Tally[Flatten[tets["TetrahedronTenCompound"]]][[All, 2]]],
+            Max[Abs[N[PolyhedronData["TetrahedronFiveCompound",
+                "VertexCoordinates"]] Sqrt[2] -
+              N[PolyhedronData["CubeFiveCompound", "VertexCoordinates"]]]]
+              < 10^-12}"#
+      )
+      .unwrap(),
+      "{True, {2}, True}"
+    );
+    // Each octahedron of the five-octahedra compound is a unit octahedron:
+    // six vertices, three pairs of opposite ones through the center.
+    assert_eq!(
+      interpret(
+        r#"v = N[PolyhedronData["OctahedronFiveCompound", "VertexCoordinates"]];
+           octs = Union /@ Partition[Flatten[
+             PolyhedronData["OctahedronFiveCompound", "FaceIndices"]], 24];
+           {Length /@ octs, Sort[Flatten[octs]] === Range[30],
+            Union[Round[Flatten[Table[Norm[Total[v[[o]]]], {o, octs}]],
+              10.^-9]],
+            Union[Round[Norm /@ v, 10.^-9]] == {Round[1/Sqrt[2.], 10.^-9]}}"#
+      )
+      .unwrap(),
+      "{{6, 6, 6, 6, 6}, True, {0.}, True}"
+    );
+  }
+
+  // The cumulated tetrahedron and dodecahedron: a unit pyramid on each
+  // face, so every face is a unit triangle, and the exact volume and
+  // inradius agree with the vertex coordinates.
+  #[test]
+  fn polyhedron_data_cumulated_tetrahedron_and_dodecahedron() {
+    let check = |name: &str| {
+      interpret(&format!(
+        r#"n = "{name}"; v = N[PolyhedronData[n, "VertexCoordinates"]];
+           f = PolyhedronData[n, "FaceIndices"];
+           normal[t_] := Normalize[Cross[v[[t[[2]]]] - v[[t[[1]]]],
+             v[[t[[3]]]] - v[[t[[1]]]]]];
+           {{PolyhedronData[n, "VertexCount"], PolyhedronData[n, "EdgeCount"],
+            Length[PolyhedronData[n, "EdgeIndices"]],
+            PolyhedronData[n, "FaceCount"],
+            Union[Round[Flatten[Map[Norm[v[[#[[1]]]] - v[[#[[2]]]]] &,
+              Partition[#, 2, 1, 1] & /@ f, {{2}}]], 10.^-9]],
+            Union[Round[Map[normal[#] . v[[#[[1]]]] &, f] -
+              N[PolyhedronData[n, "Inradius"]], 10.^-9]],
+            Round[Total[Map[normal[#] . v[[#[[1]]]] Norm[Cross[
+              v[[#[[2]]]] - v[[#[[1]]]], v[[#[[3]]]] - v[[#[[1]]]]]]/6 &, f]] -
+              N[PolyhedronData[n, "Volume"]], 10.^-9],
+            PolyhedronData[n, "Volume"], PolyhedronData[n, "SurfaceArea"],
+            MemberQ[PolyhedronData[], n]}}"#
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      check("CumulatedTetrahedron"),
+      "{8, 18, 18, 12, {1.}, {0.}, 0., 5/(6*Sqrt[2]), 3*Sqrt[3], True}"
+    );
+    assert_eq!(
+      check("CumulatedDodecahedron"),
+      "{32, 90, 90, 60, {1.}, {0.}, 0., (25 + 9*Sqrt[5])/4, 15*Sqrt[3], True}"
+    );
+  }
+
+  // The cube/octahedron and dodecahedron/icosahedron dual compounds, the
+  // elongated dodecahedron and the rhombic enneacontahedron: counts that
+  // agree with the face lists, outward-wound faces, the edge lengths, and a
+  // surface area and volume that agree with the vertex coordinates.
+  #[test]
+  fn polyhedron_data_dual_compounds_and_zonohedra() {
+    let check = |name: &str| {
+      interpret(&format!(
+        r#"n = "{name}"; v = N[PolyhedronData[n, "VertexCoordinates"]];
+           f = PolyhedronData[n, "FaceIndices"];
+           area[g_] := Norm[Total[Cross @@@ Partition[v[[g]], 2, 1, 1]]]/2;
+           {{PolyhedronData[n, "VertexCount"], Length[v],
+            PolyhedronData[n, "EdgeCount"],
+            Length[PolyhedronData[n, "EdgeIndices"]],
+            PolyhedronData[n, "FaceCount"], Length[f],
+            Union[Round[10^6 Flatten[Map[Norm[v[[#[[1]]]] - v[[#[[2]]]]] &,
+              Partition[#, 2, 1, 1] & /@ f, {{2}}]]]],
+            Union[Sign[Map[Cross[v[[#[[2]]]] - v[[#[[1]]]],
+              v[[#[[3]]]] - v[[#[[1]]]]] . v[[#[[1]]]] &, f]]],
+            Round[Total[area /@ f] - N[PolyhedronData[n, "SurfaceArea"]],
+              10.^-9],
+            PolyhedronData[n, "SurfaceArea"], PolyhedronData[n, "Volume"],
+            PolyhedronData[n, "Classes"], MemberQ[PolyhedronData[], n]}}"#
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      check("CubeOctahedronCompound"),
+      "{14, 14, 24, 24, 14, 14, {1000000, 1414214}, {1}, 0., 6 + 4*Sqrt[3], \
+       Missing[NotApplicable], {Amphichiral, Compound}, True}"
+    );
+    assert_eq!(
+      check("DodecahedronIcosahedronCompound"),
+      "{32, 32, 60, 60, 32, 32, {1000000, 1618034}, {1}, 0., \
+       (5*Sqrt[3]*(3 + Sqrt[5]))/2 + 3*Sqrt[5*(5 + 2*Sqrt[5])], \
+       Missing[NotApplicable], {Amphichiral, Compound}, True}"
+    );
+    assert_eq!(
+      check("ElongatedDodecahedron"),
+      "{18, 18, 28, 28, 12, 12, {1000000}, {1}, 0., 8*Sqrt[2/3] + 8*Sqrt[2], \
+       8/3 + 16/(3*Sqrt[3]), {Convex, Equilateral, SpaceFilling, Zonohedron}, \
+       True}"
+    );
+    assert_eq!(
+      check("RhombicEnneacontahedron"),
+      "{92, 92, 180, 180, 90, 90, {1000000}, {1}, 0., 20 + 40*Sqrt[2], \
+       (140*Sqrt[3] + 80*Sqrt[15])/9, {Convex, Equilateral, Zonohedron}, True}"
+    );
+  }
+
+  // The edges of the two solids of a dual compound bisect each other: every
+  // edge midpoint is shared by exactly one edge of each component.
+  #[test]
+  fn polyhedron_data_dual_compound_edges_bisect() {
+    assert_eq!(
+      interpret(
+        r#"Table[v = N[PolyhedronData[n, "VertexCoordinates"]];
+             m = Round[Mean[v[[#]]] & /@ PolyhedronData[n, "EdgeIndices"],
+               10.^-9];
+             Union[Last /@ Tally[m]],
+           {n, {"CubeOctahedronCompound",
+             "DodecahedronIcosahedronCompound"}}]"#
+      )
+      .unwrap(),
+      "{{2}, {2}}"
+    );
+  }
+
+  // The volume also follows from the divergence theorem over the
+  // outward faces, for the convex zonohedra.
+  #[test]
+  fn polyhedron_data_zonohedra_volume_from_faces() {
+    assert_eq!(
+      interpret(
+        r#"Table[v = N[PolyhedronData[n, "VertexCoordinates"]];
+             Round[Total[Map[Total[Cross @@@ Partition[v[[#]], 2, 1, 1]] .
+               v[[#[[1]]]]/6 &, PolyhedronData[n, "FaceIndices"]]] -
+               N[PolyhedronData[n, "Volume"]], 10.^-9],
+           {n, {"ElongatedDodecahedron", "RhombicEnneacontahedron"}}]"#
+      )
+      .unwrap(),
+      "{0., 0.}"
+    );
+  }
+
+  // "SkeletonRules" lists the skeleton's edges as i -> j rules.
+  #[test]
+  fn polyhedron_data_skeleton_rules() {
+    assert_eq!(
+      interpret(r#"PolyhedronData["Tetrahedron", "SkeletonRules"]"#).unwrap(),
+      "{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 3, 2 -> 4, 3 -> 4}"
+    );
+  }
+
+  // Every solid has one rule per edge, matching "EdgeIndices".
+  #[test]
+  fn polyhedron_data_skeleton_rules_match_edges() {
+    assert_eq!(
+      interpret(
+        r#"Table[List @@@ PolyhedronData[n, "SkeletonRules"] ===
+             PolyhedronData[n, "EdgeIndices"],
+           {n, {"Cube", "TruncatedIcosahedron", "SquareCupola",
+             {"Pyramid", 5}}}]"#
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+  }
+
+  // GraphPlot3D draws the skeleton rules as a 3D picture.
+  #[test]
+  fn polyhedron_data_skeleton_rules_graph_plot_3d() {
+    assert_eq!(
+      interpret(
+        r#"Head[GraphPlot3D[PolyhedronData["Cube", "SkeletonRules"]]]"#
+      )
+      .unwrap(),
+      "Graphics3D"
+    );
+  }
+
+  // `PolyhedronData[name, "Faces", form]` and `PolyhedronData[name, "Edges",
+  // form]`: the index lists, the `GraphicsComplex`, or one explicit
+  // `Polygon`/`Line` per face/edge (what `Normal` makes of the complex),
+  // so `Graphics3D[PolyhedronData[p, "Faces", "Polygon"]]` draws the solid.
+  #[test]
+  fn polyhedron_data_faces_and_edges_forms() {
+    assert_eq!(
+      interpret(r#"PolyhedronData["Cube", "Faces", "Polygon"][[1]]"#).unwrap(),
+      "Polygon[{{1/2, 1/2, 1/2}, {-1/2, 1/2, 1/2}, {-1/2, -1/2, 1/2}, \
+       {1/2, -1/2, 1/2}}]"
+    );
+    assert_eq!(
+      interpret(
+        r#"Table[{Normal[PolyhedronData[p, "Faces"]] ===
+             {PolyhedronData[p, "Faces", "Polygon"]},
+           PolyhedronData[p, "Faces", "GraphicsComplex"] ===
+             PolyhedronData[p, "Faces"],
+           PolyhedronData[p, "Faces", "FaceIndices"] ===
+             PolyhedronData[p, "FaceIndices"],
+           Length[PolyhedronData[p, "Faces", "Polygon"]] ==
+             PolyhedronData[p, "FaceCount"]},
+           {p, {"Tetrahedron", "SnubCube", "TruncatedCube", "Dodecahedron"}}]"#
+      )
+      .unwrap(),
+      "{{True, True, True, True}, {True, True, True, True}, \
+       {True, True, True, True}, {True, True, True, True}}"
+    );
+    assert_eq!(
+      interpret(r#"PolyhedronData["Tetrahedron", "Edges", "Line"][[1]]"#)
+        .unwrap(),
+      "Line[{{0, 0, Sqrt[2/3] - 1/(2*Sqrt[6])}, {-1/2*1/Sqrt[3], -1/2, \
+       -1/2*1/Sqrt[6]}}]"
+    );
+    assert_eq!(
+      interpret(
+        r#"{Normal[PolyhedronData["Icosahedron", "Edges", "GraphicsComplex"]] ===
+            {PolyhedronData["Icosahedron", "Edges", "Line"]},
+          PolyhedronData["Icosahedron", "Edges", "EdgeIndices"] ===
+            PolyhedronData["Icosahedron", "EdgeIndices"],
+          Length[PolyhedronData["Icosahedron", "Edges", "Line"]]}"#
+      )
+      .unwrap(),
+      "{True, True, 30}"
+    );
+    // An unknown form leaves the call unevaluated.
+    assert_eq!(
+      interpret(r#"PolyhedronData["Cube", "Faces", "Bogus"]"#).unwrap(),
+      "PolyhedronData[Cube, Faces, Bogus]"
     );
   }
 }

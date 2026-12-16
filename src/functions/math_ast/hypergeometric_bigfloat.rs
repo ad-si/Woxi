@@ -15,6 +15,7 @@ use crate::functions::math_ast::{
   bigfloat_to_f64_approx, numerical::bigfloat_from_f64, with_thread_consts,
 };
 
+use super::complex_bigfloat::Cbf;
 use super::orthogonal_bigfloat::{
   pfq_bigfloat, pfq_series, rgamma, with_guard,
 };
@@ -94,68 +95,6 @@ pub(crate) fn pfq_f64(a: &[f64], b: &[f64], z: f64) -> Option<f64> {
 /// the extended-precision sum (more than ~10 of its 53 bits).
 pub(crate) fn pfq_needs_extended(a: &[f64], b: &[f64], z: f64) -> bool {
   pfq_cancellation_bits(a, b, z).is_some_and(|bits| bits > 10.0)
-}
-
-/// A complex number as a pair of BigFloats.
-#[derive(Clone)]
-struct Cbf {
-  re: BigFloat,
-  im: BigFloat,
-}
-
-impl Cbf {
-  fn from_f64(c: (f64, f64), w: usize) -> Self {
-    Cbf {
-      re: bigfloat_from_f64(c.0, w),
-      im: bigfloat_from_f64(c.1, w),
-    }
-  }
-  fn add(&self, o: &Cbf, w: usize) -> Cbf {
-    Cbf {
-      re: self.re.add(&o.re, w, RM),
-      im: self.im.add(&o.im, w, RM),
-    }
-  }
-  fn mul(&self, o: &Cbf, w: usize) -> Cbf {
-    Cbf {
-      re: self
-        .re
-        .mul(&o.re, w, RM)
-        .sub(&self.im.mul(&o.im, w, RM), w, RM),
-      im: self
-        .re
-        .mul(&o.im, w, RM)
-        .add(&self.im.mul(&o.re, w, RM), w, RM),
-    }
-  }
-  fn div(&self, o: &Cbf, w: usize) -> Cbf {
-    let d = o.re.mul(&o.re, w, RM).add(&o.im.mul(&o.im, w, RM), w, RM);
-    let num = self.mul(
-      &Cbf {
-        re: o.re.clone(),
-        im: o.im.neg(),
-      },
-      w,
-    );
-    Cbf {
-      re: num.re.div(&d, w, RM),
-      im: num.im.div(&d, w, RM),
-    }
-  }
-  /// The larger binary exponent of the two parts (≈ log2 |z|).
-  fn exp2(&self) -> i64 {
-    let e = |b: &BigFloat| {
-      if b.is_zero() {
-        i64::MIN / 4
-      } else {
-        i64::from(b.exponent().unwrap_or(i32::MIN / 4))
-      }
-    };
-    e(&self.re).max(e(&self.im))
-  }
-  fn is_zero(&self) -> bool {
-    self.re.is_zero() && self.im.is_zero()
-  }
 }
 
 /// The series `pFq(a; b; z)` for complex parameters and argument at `w`

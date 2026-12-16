@@ -11054,6 +11054,34 @@ mod cases {
     );
   }
   #[test]
+  fn to_boxes_relations_use_glyphs() {
+    // StandardForm boxes of a relation carry the typeset glyphs:
+    // `ToBoxes[a >= b]` is `RowBox[{"a", "\[GreaterEqual]", "b"}]`.
+    assert_case(
+      r#"ToBoxes[a >= b] === RowBox[{"a", "\[GreaterEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a <= b] === RowBox[{"a", "\[LessEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a != b] === RowBox[{"a", "\[NotEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a < b <= c] === RowBox[{"a", "<", "b", "\[LessEqual]", "c"}]"#,
+      "True",
+    );
+    // `==`, `<` and `>` keep their ASCII spelling.
+    assert_case(
+      r#"ToBoxes[a == b > c] === RowBox[{"a", "==", "b", ">", "c"}]"#,
+      "True",
+    );
+    // The boxes read back as the same relation.
+    assert_case("ToExpression[ToBoxes[a >= b/c]]", "a >= b/c");
+  }
+  #[test]
   fn to_boxes_fraction_sum_numerator() {
     // Issue #299: (1+x)/10 rendered as `1 (1+x)` over 10 — the unit factor
     // from Rational[1,10]'s numerator leaked into the box-form numerator.
@@ -11238,6 +11266,38 @@ mod cases {
       r#"SuperscriptBox["x", RowBox[{"-", "a"}]]"#,
     );
   }
+  /// A power with a symbolic negative exponent stays a superscript in a
+  /// product (`E^-x x`, `-n x^(-1 - n)`); only a negative number as
+  /// exponent puts it under the fraction bar.
+  #[test]
+  fn to_boxes_symbolic_negative_exponent_in_product() {
+    assert_case(
+      r#"ToBoxes[x Exp[-x]]"#,
+      r#"RowBox[{SuperscriptBox["ⅇ", RowBox[{"-", "x"}]], " ", "x"}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[a/x^n]"#,
+      r#"RowBox[{"a", " ", SuperscriptBox["x", RowBox[{"-", "n"}]]}]"#,
+    );
+    assert_case(
+      r#"ToBoxes[x^-n/y]"#,
+      r#"FractionBox[SuperscriptBox["x", RowBox[{"-", "n"}]], "y"]"#,
+    );
+    assert_case(
+      r#"ToBoxes[-x y^-n/z]"#,
+      r#"RowBox[{"-", FractionBox[RowBox[{"x", " ", SuperscriptBox["y", RowBox[{"-", "n"}]]}], "z"]}]"#,
+    );
+    // A factor hiding a denominator of its own must not be split again.
+    assert_case(
+      r#"ToString[Sqrt[3/(2 Pi)] x/(2 y^n), InputForm]"#,
+      r#"(Sqrt[3/(2*Pi)]*x)/(2*y^n)"#,
+    );
+    assert_case(
+      r#"ToBoxes[a/x^2]"#,
+      r#"FractionBox["a", SuperscriptBox["x", "2"]]"#,
+    );
+  }
+
   #[test]
   fn to_boxes_power_base_parenthesized() {
     assert_case(
@@ -14235,6 +14295,28 @@ mod implicit_times_with_part_call {
     );
   }
 
+  // `2 s[[2]]'[x]` differentiates the extracted function inside a product;
+  // the prime after the part used to fail to parse.
+  #[test]
+  fn derivative_of_an_extracted_part_is_a_product_factor() {
+    assert_eq!(
+      interpret("s = {f, g}; 2 s[[2]]'[3]").unwrap(),
+      "2*Derivative[1][g][3]"
+    );
+    assert_eq!(
+      interpret("s = {Sin, Cos}; 2 s[[1]]'[x] y").unwrap(),
+      "2*y*Cos[x]"
+    );
+    assert_eq!(
+      interpret("s = {Sin, Cos}; a/3 s[[2]]''[x]^2").unwrap(),
+      "(a*Cos[x]^2)/3"
+    );
+    assert_eq!(
+      interpret("Hold[x[[1]] th[[1]]']").unwrap(),
+      "Hold[x[[1]]*Derivative[1][th[[1]]]]"
+    );
+  }
+
   // Regression: the Moon symbol (☾, U+263E) is a legal symbol name, like the
   // other astronomical symbols (☉ ♀ ♂ …).
   #[test]
@@ -15878,6 +15960,28 @@ fn held_negation_and_sum_chain_forms() {
   }
 }
 
+// A looser operator on either side of a held `a + (-b)` keeps its
+// brackets when the sum prints as a subtraction (found by the differential
+// fuzzer: `(5 /. _Integer) + (-Divide[-1, 4])` lost them).
+#[test]
+fn held_subtraction_brackets_looser_operands() {
+  for (input, expected) in [
+    ("Hold[(a /. b) + (-c)]", "Hold[(a /. b) - c]"),
+    ("Hold[(a /. b) + (-2 c)]", "Hold[(a /. b) - 2*c]"),
+    ("Hold[(a /. b) + (-1/4)]", "Hold[(a /. b) - 4^(-1)]"),
+    ("Hold[(a -> b) + -3]", "Hold[(a -> b) - 3]"),
+    ("Hold[(a = b) + (-(c /. d))]", "Hold[(a = b) - (c /. d)]"),
+    ("Hold[a + (-(b + c))]", "Hold[a - (b + c)]"),
+    ("Hold[a + b + (-c)]", "Hold[a + b - c]"),
+    (
+      "HoldForm[((5 /. _Integer) + (-Divide[-1, 4])) ;; 2]",
+      "HoldForm[Span[(5 /. _Integer) - -1/4, 2]]",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
 // A held `a - 0` is `Plus[a, 0]` and `-(0)` is `0`: zero has no sign.
 #[test]
 fn held_subtracted_and_negated_zero() {
@@ -16109,6 +16213,203 @@ mod box_code_inside_linear_syntax_group {
       )
       .unwrap(),
       "True"
+    );
+  }
+}
+
+// Divide (Precedence 470) binds tighter than Times (400), the ring
+// operators up to Backslash (460) and implicit multiplication, and looser
+// than unary minus (480), as in wolframscript's parser.
+#[test]
+fn divide_binds_tighter_than_times() {
+  for (input, expected) in [
+    ("Hold[x*y/z]", "Hold[Times[x, Times[y, Power[z, -1]]]]"),
+    ("Hold[x/y*z]", "Hold[Times[Times[x, Power[y, -1]], z]]"),
+    ("Hold[x*y/z*w]", "Hold[Times[x, Times[y, Power[z, -1]], w]]"),
+    (
+      "Hold[a*b/c/d]",
+      "Hold[Times[a, Times[Times[b, Power[c, -1]], Power[d, -1]]]]",
+    ),
+    ("Hold[2 x/3]", "Hold[Times[2, Times[x, Power[3, -1]]]]"),
+    (
+      "Hold[-x y/z]",
+      "Hold[Times[Times[-1, x], Times[y, Power[z, -1]]]]",
+    ),
+    ("Hold[-a/b]", "Hold[Times[Times[-1, a], Power[b, -1]]]"),
+    ("Hold[a . b/c]", "Hold[Times[Dot[a, b], Power[c, -1]]]"),
+    (
+      "Hold[a \\[CircleTimes] b/c]",
+      "Hold[CircleTimes[a, Times[b, Power[c, -1]]]]",
+    ),
+    (
+      "Hold[2 - 12*y/z]",
+      "Hold[Plus[2, Times[-1, 12, Times[y, Power[z, -1]]]]]",
+    ),
+  ] {
+    assert_eq!(
+      interpret(&format!("ToString[FullForm[{input}]]")).unwrap(),
+      expected,
+      "{input}"
+    );
+  }
+}
+
+mod parenthesized_flat_operator_chains {
+  use super::*;
+
+  fn full(code: &str) -> String {
+    interpret(&format!("ToString[FullForm[Hold[{code}]]]")).unwrap()
+  }
+
+  // Regression (diff fuzzer): a parenthesized operand of a Flat infix
+  // operator was flattened into the chain around it.
+  #[test]
+  fn parentheses_keep_the_group_nested() {
+    assert_eq!(
+      full("(x ~~ 2) ~~ 0"),
+      "Hold[StringExpression[StringExpression[x, 2], 0]]"
+    );
+    assert_eq!(
+      full("(a \\[Union] b) \\[Union] c"),
+      "Hold[Union[Union[a, b], c]]"
+    );
+    assert_eq!(
+      full("a \\[Intersection] (b \\[Intersection] c)"),
+      "Hold[Intersection[a, Intersection[b, c]]]"
+    );
+    assert_eq!(
+      full("(a \\[CirclePlus] b) \\[CirclePlus] c"),
+      "Hold[CirclePlus[CirclePlus[a, b], c]]"
+    );
+    assert_eq!(
+      full("(a \\[TensorProduct] b) \\[TensorProduct] c"),
+      "Hold[TensorProduct[TensorProduct[a, b], c]]"
+    );
+    assert_eq!(full("(a \\[Cap] b) \\[Cap] c"), "Hold[Cap[Cap[a, b], c]]");
+    assert_eq!(full("(a \\[Xor] b) \\[Xor] c"), "Hold[Xor[Xor[a, b], c]]");
+    assert_eq!(
+      full("(a \\[Equivalent] b) \\[Equivalent] c"),
+      "Hold[Equivalent[Equivalent[a, b], c]]"
+    );
+  }
+
+  #[test]
+  fn unparenthesized_chains_are_one_call() {
+    assert_eq!(
+      full("a ~~ b ~~ c ~~ d"),
+      "Hold[StringExpression[a, b, c, d]]"
+    );
+    assert_eq!(
+      full("(a ~~ b) ~~ c ~~ d"),
+      "Hold[StringExpression[StringExpression[a, b], c, d]]"
+    );
+    assert_eq!(full("a \\[Union] b \u{22C3} c"), "Hold[Union[a, b, c]]");
+    assert_eq!(full("a \\[Nand] b \\[Nand] c"), "Hold[Nand[a, b, c]]");
+    assert_eq!(full("a \\[Wedge] b \\[Wedge] c"), "Hold[Wedge[a, b, c]]");
+    assert_eq!(full("a \\[Xor] b \\[Nand] c"), "Hold[Xor[a, Nand[b, c]]]");
+  }
+}
+
+mod map_apply_shorthand_negative_head {
+  use super::*;
+
+  // A negative number heading `@@`, `/@`, `@@@` or `//@` is bracketed.
+  #[test]
+  fn negative_head_is_bracketed() {
+    for (code, expected) in [
+      ("Hold[(-9) @@ x]", "Hold[(-9) @@ x]"),
+      ("Hold[(-9) /@ x]", "Hold[(-9) /@ x]"),
+      ("Hold[(-9) @@@ x]", "Hold[(-9) @@@ x]"),
+      ("Hold[(-9) //@ x]", "Hold[(-9) //@ x]"),
+      ("Hold[(-9.5) @@ x]", "Hold[(-9.5) @@ x]"),
+      ("Hold[9 @@ x]", "Hold[9 @@ x]"),
+      (
+        "Hold[(-9) @@ (!-2) - a . a]",
+        "Hold[(-9) @@ ( !-2) - a . a]",
+      ),
+      ("With[{r = -1/2}, Hold[r /@ x]]", "Hold[(-1/2) /@ x]"),
+      ("With[{r = 1/2}, Hold[r @@ x]]", "Hold[(1/2) @@ x]"),
+      ("With[{r = -I}, Hold[r /@ x]]", "Hold[(-I) /@ x]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod held_nested_flat_heads {
+  use super::*;
+
+  // A held nested Or or Times is an explicit group and keeps its
+  // parentheses, under HoldForm as under Hold.
+  #[test]
+  fn nested_groups_keep_parentheses() {
+    for (code, expected) in [
+      ("HoldForm[Or[a, Or[b, c]]]", "HoldForm[a || (b || c)]"),
+      ("HoldForm[Or[Or[a, b], c]]", "HoldForm[(a || b) || c]"),
+      (
+        "HoldForm[x + Or[a, Or[b, c]]]",
+        "HoldForm[x + (a || (b || c))]",
+      ),
+      ("Hold[Or[a, Or[b, c]]]", "Hold[a || (b || c)]"),
+      ("HoldForm[a (b c)]", "HoldForm[a*(b*c)]"),
+      ("HoldForm[Times[Times[a, b], c]]", "HoldForm[(a*b)*c]"),
+      ("HoldForm[{Times[a, Times[b, c]]}]", "HoldForm[{a*(b*c)}]"),
+      (
+        "HoldForm[x ** ({1} || (\"a\" || #2))]",
+        "HoldForm[x**({1} || (a || #2))]",
+      ),
+      ("HoldForm[2 x]", "HoldForm[2*x]"),
+      ("HoldForm[-2 x y]", "HoldForm[-2*x*y]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A parenthesized product after a call is one factor.
+  #[test]
+  fn call_then_parenthesized_product() {
+    for (code, expected) in [
+      ("Hold[f[x] (g[y] h[z])]", "Hold[f[x]*(g[y]*h[z])]"),
+      ("Hold[f[x] (a b) c]", "Hold[f[x]*(a*b)*c]"),
+      ("Hold[f[x] (a b)^2]", "Hold[f[x]*(a*b)^2]"),
+      ("Hold[f[x] g[y] h[z]]", "Hold[f[x]*g[y]*h[z]]"),
+      ("f[x] (g[y] h[z])", "f[x]*g[y]*h[z]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod implicit_times_power_tower {
+  use super::*;
+
+  // Regression for #3868: a power tower inside an implicit product groups
+  // from the right, like a bare one.
+  #[test]
+  fn power_tower_after_implicit_multiplication() {
+    assert_eq!(
+      interpret("ToString[FullForm[2 E^x^2]]").unwrap(),
+      "Times[2, Power[E, Power[x, 2]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[a b^c^d]]]").unwrap(),
+      "Hold[Times[a, Power[b, Power[c, d]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^y^z^w]]]").unwrap(),
+      "Hold[Times[2, Power[x, Power[y, Power[z, w]]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^-b^c]]]").unwrap(),
+      "Hold[Times[2, Power[x, Times[-1, Power[b, c]]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^-b!]]]").unwrap(),
+      "Hold[Times[2, Power[x, Times[-1, Factorial[b]]]]]"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[2 x^y[[1]]^z]]]").unwrap(),
+      "Hold[Times[2, Power[x, Power[Part[y, 1], z]]]]"
     );
   }
 }

@@ -1,36 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// MapAll[f, expr] - apply f to every subexpression in expr (bottom-up)
-pub fn map_all_ast(f: &Expr, expr: &Expr) -> Result<Expr, InterpreterError> {
-  // First, recursively apply to subexpressions
-  let mapped = match expr {
-    Expr::FunctionCall { name, args } => {
-      // Map over the arguments
-      let new_args: Vec<Expr> = args
-        .iter()
-        .map(|a| map_all_ast(f, a))
-        .collect::<Result<Vec<_>, _>>()?;
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: new_args.into(),
-      }
-    }
-    Expr::List(items) => {
-      let new_items: Vec<Expr> = items
-        .iter()
-        .map(|a| map_all_ast(f, a))
-        .collect::<Result<Vec<_>, _>>()?;
-      Expr::List(new_items.into())
-    }
-    // Atoms: just return as-is (will be wrapped by f below)
-    _ => expr.clone(),
-  };
-
-  // Then apply f to the result
-  apply_function_to_arg(f, &mapped)
-}
-
 /// AST-based Distribute implementation
 /// Distribute[f[x1, x2, ...]] distributes f over Plus in the xi
 /// Distribute[expr, g] distributes over g instead of Plus
@@ -38,49 +8,28 @@ pub fn map_all_ast(f: &Expr, expr: &Expr) -> Result<Expr, InterpreterError> {
 /// Distribute[expr, g, f, gp, fp] writes gp and fp for g and f in the result
 pub fn distribute_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let expr = &args[0];
+  // Any expression is a head here: `Distribute[f[3[a, b]], 3]` splits the
+  // `3[…]` factors. The default inner head is Plus.
+  let plus = Expr::Identifier("Plus".to_string());
+  let distribute_over = args.get(1).unwrap_or(&plus);
 
-  // Determine the inner head to distribute over (default: Plus/addition)
-  let distribute_over = if args.len() >= 2 {
-    match &args[1] {
-      Expr::Identifier(name) => name.clone(),
-      _ => "Plus".to_string(),
-    }
-  } else {
-    "Plus".to_string()
+  // The outer call, or the expression itself when it has no parts.
+  let Some((outer_head, outer_args)) = distribute_head_args(expr) else {
+    return Ok(expr.clone());
   };
 
-  // Get the outer function call (or List)
-  let (outer_name, outer_args) = match expr {
-    Expr::FunctionCall { name, args } => (name.clone(), args.clone()),
-    Expr::List(items) => ("List".to_string(), items.clone()),
-    // Operator forms such as `a -> b` distribute through their canonical
-    // `Head[args…]` shape.
-    _ => match crate::functions::list_helpers_ast::expr_to_head_args(expr) {
-      Some((name, parts)) => (name, parts.into()),
-      // Not a function call - return as-is
-      None => return Ok(expr.clone()),
-    },
-  };
-
-  // If 3 args provided, check that outer head matches
-  if args.len() == 3 {
-    let required_head = match &args[2] {
-      Expr::Identifier(name) => name.clone(),
-      _ => {
-        return Ok(unevaluated("Distribute", args));
-      }
-    };
-    if outer_name != required_head {
-      return Ok(expr.clone());
-    }
+  // Distribute[expr, g, f, …] distributes only an `f[…]`.
+  if let Some(required) = args.get(2)
+    && !distribute_heads_equal(&outer_head, required)
+  {
+    return Ok(expr.clone());
   }
 
   // Split each argument into its parts based on distribute_over head
-  let mut arg_lists: Vec<Vec<Expr>> = Vec::new();
-  for arg in &outer_args {
-    let parts = split_by_head(arg, &distribute_over);
-    arg_lists.push(parts);
-  }
+  let arg_lists: Vec<Vec<Expr>> = outer_args
+    .iter()
+    .map(|arg| split_by_head_expr(arg, distribute_over))
+    .collect();
 
   // Compute cartesian product
   let mut combinations: Vec<Vec<Expr>> = vec![vec![]];
@@ -98,42 +47,63 @@ pub fn distribute_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Distribute[expr, g, f, gp, fp] writes the result with gp in place of g
   // and fp in place of f.
-  let head_arg = |i: usize| match args.get(i) {
-    Some(Expr::Identifier(name)) => Ok(Some(name.clone())),
-    Some(_) => Err(()),
-    None => Ok(None),
-  };
-  let (Ok(new_inner), Ok(new_outer)) = (head_arg(3), head_arg(4)) else {
-    return Ok(unevaluated("Distribute", args));
-  };
-  let outer_name = new_outer.unwrap_or(outer_name);
-  let distribute_over = new_inner.unwrap_or(distribute_over);
+  let outer_head = args.get(4).cloned().unwrap_or(outer_head);
+  let inner_head = args.get(3).unwrap_or(distribute_over);
 
-  // Build result: wrap each combination in outer_name, then combine with distribute_over
   let terms: Vec<Expr> = combinations
     .into_iter()
-    .map(|combo| {
-      if outer_name == "List" {
-        Expr::List(combo.into())
-      } else {
-        Expr::FunctionCall {
-          name: outer_name.clone(),
-          args: combo.into(),
-        }
-      }
-    })
+    .map(|combo| distribute_apply_head(&outer_head, combo))
     .collect();
+  evaluate_expr_to_expr(&distribute_apply_head(inner_head, terms))
+}
 
-  let result = if distribute_over == "List" {
-    Expr::List(terms.into())
-  } else {
-    Expr::FunctionCall {
-      name: distribute_over,
-      args: terms.into(),
+/// The head and the parts of a normal expression; None for an atom.
+fn distribute_head_args(expr: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  match expr {
+    Expr::FunctionCall { name, args } => {
+      Some((Expr::Identifier(name.clone()), args.to_vec()))
     }
-  };
+    Expr::List(items) => {
+      Some((Expr::Identifier("List".to_string()), items.to_vec()))
+    }
+    Expr::CurriedCall { func, args } => Some(((**func).clone(), args.clone())),
+    // Operator forms such as `a -> b` through their `Head[args…]` shape.
+    _ => crate::functions::list_helpers_ast::expr_to_head_args(expr)
+      .map(|(name, parts)| (Expr::Identifier(name), parts.clone())),
+  }
+}
 
-  evaluate_expr_to_expr(&result)
+fn distribute_heads_equal(a: &Expr, b: &Expr) -> bool {
+  match (a, b) {
+    (Expr::Identifier(x), Expr::Identifier(y)) => x == y,
+    _ => crate::syntax::expr_to_string(a) == crate::syntax::expr_to_string(b),
+  }
+}
+
+/// `head[args…]`, with a symbol head as an ordinary call.
+fn distribute_apply_head(head: &Expr, args: Vec<Expr>) -> Expr {
+  match head {
+    Expr::Identifier(name) if name == "List" => Expr::List(args.into()),
+    Expr::Identifier(name) => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.into(),
+    },
+    other => Expr::CurriedCall {
+      func: Box::new(other.clone()),
+      args,
+    },
+  }
+}
+
+/// The parts of `expr` when its head is `head`, else `expr` alone.
+fn split_by_head_expr(expr: &Expr, head: &Expr) -> Vec<Expr> {
+  if let Expr::Identifier(name) = head {
+    return split_by_head(expr, name);
+  }
+  match distribute_head_args(expr) {
+    Some((h, parts)) if distribute_heads_equal(&h, head) => parts,
+    _ => vec![expr.clone()],
+  }
 }
 
 thread_local! {
@@ -388,6 +358,14 @@ fn serialized_vm_signature<'a>(
   Some((params, &fargs[1], real_arg))
 }
 
+/// Whether `CompiledFunction[args…]` is Woxi's own form of a compiled
+/// function: the argument specs and the body, optionally followed by a
+/// runtime attribute (`Listable`), as `Compile` returns it.
+pub(crate) fn is_own_compiled_function_form(args: &[Expr]) -> bool {
+  args.len() == 2
+    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
+}
+
 /// The machine program of a `CompiledFunction[…]` value (Woxi's own
 /// two-part form or one saved in a notebook), for compiled numerics that
 /// call it at every sample point.
@@ -400,9 +378,7 @@ pub(crate) fn compiled_function_program(
   if name != "CompiledFunction" {
     return None;
   }
-  if args.len() == 2
-    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
-  {
+  if is_own_compiled_function_form(args) {
     let specs: Vec<&Expr> = match &args[0] {
       Expr::List(items) => items.iter().collect(),
       other => vec![other],
@@ -1070,8 +1046,12 @@ pub fn apply_function_to_arg(
   func: &Expr,
   arg: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // A `Sequence` argument may fill several slots, and an `Unevaluated`
+  // one loses its wrapper: both are handled by the general application.
   if matches!(func, Expr::Function { .. } | Expr::NamedFunction { .. })
-    && is_sequence_call(arg)
+    && (is_sequence_call(arg)
+      || matches!(arg, Expr::FunctionCall { name, args }
+        if name == "Unevaluated" && args.len() == 1))
   {
     return apply_curried_call(func, std::slice::from_ref(arg));
   }
@@ -1124,13 +1104,17 @@ pub fn apply_function_to_arg(
       // Named-parameter function: substitute params with arg
       if params.len() > 1 {
         // Too many parameters for a single argument — return unevaluated
-        crate::emit_message(&format!(
-          "Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, {}][{}].",
-          params.join(", "),
-          params.join(", "),
-          expr_to_string(body),
-          expr_to_string(arg),
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, ",
+            params.join(", "),
+            params.join(", ")
+          )),
+          crate::syntax::MessagePiece::Expr(body),
+          crate::syntax::MessagePiece::Text("][".to_string()),
+          crate::syntax::MessagePiece::Expr(arg),
+          crate::syntax::MessagePiece::Text("].".to_string()),
+        ]));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
           args: vec![arg.clone()],
@@ -1488,9 +1472,10 @@ fn operator_form_accepts_subject(name: &str, subject: &Expr) -> bool {
   let accepted =
     matches!(subject, Expr::List(items) if items.iter().all(is_assoc_like));
   if !accepted {
-    crate::emit_message(&format!(
-      "Merge::list1: The argument {} is not a valid list of Associations or rules or lists of rules.",
-      expr_to_output(subject)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Merge::list1: The argument ",
+      subject,
+      " is not a valid list of Associations or rules or lists of rules.",
     ));
   }
   accepted
@@ -1601,6 +1586,7 @@ fn is_subject_first_operator(name: &str) -> bool {
       | "CountDistinctBy"
       | "KeyExistsQ"
       | "KeyMemberQ"
+      | "KeyFreeQ"
       | "ReverseSortBy"
       | "ReplaceList"
       | "AllSameBy"
@@ -2181,10 +2167,13 @@ pub fn apply_curried_call(
     && args.len() != 1
     && is_one_subject_operator(name)
   {
-    crate::emit_message(&format!(
-      "{name}::argx: {} called with {} arguments; 1 argument is expected.",
-      crate::syntax::format_expr(func, crate::syntax::ExprForm::Output),
-      args.len()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::argx: "),
+      func,
+      &format!(
+        " called with {} arguments; 1 argument is expected.",
+        args.len()
+      ),
     ));
     return Ok(Expr::CurriedCall {
       func: Box::new(func.clone()),
@@ -2193,6 +2182,24 @@ pub fn apply_curried_call(
   }
   if let Some(result) = try_apply_curry(func, args) {
     return result;
+  }
+  // An unevaluated `Derivative[n][f]` is held curried; applied to
+  // arguments it is the flattened operator `Derivative[n, f]` again, which
+  // every derivative rule below is written for.
+  if let Expr::CurriedCall {
+    func: derivative,
+    args: targets,
+  } = func
+    && let Expr::FunctionCall {
+      name: d_name,
+      args: orders,
+    } = derivative.as_ref()
+    && d_name == "Derivative"
+    && orders.len() == 1
+    && targets.len() == 1
+  {
+    let flat = call("Derivative", vec![orders[0].clone(), targets[0].clone()]);
+    return apply_curried_call(&flat, args);
   }
   // `Derivative[k][BSplineFunction[…]][t]`: the k-th derivative curve.
   if let Expr::CurriedCall {
@@ -2233,6 +2240,7 @@ pub fn apply_curried_call(
       // Anonymous function: substitute #0 with the whole function first,
       // then # with args and evaluate. Skip the self-substitution pass
       // when #0 is absent — avoids a full tree clone per call.
+      let args = &strip_unevaluated_args(args);
       emit_named_slot_messages(body, args);
       let substituted = if crate::syntax::contains_slot_zero(body) {
         let self_substituted =
@@ -2245,19 +2253,18 @@ pub fn apply_curried_call(
     }
     Expr::NamedFunction { params, body, .. } => {
       // Named-parameter function: substitute each param with corresponding arg
+      let args = &strip_unevaluated_args(args);
       if params.len() > args.len() {
         // Too many parameters for the given arguments — return unevaluated
         let args_str: Vec<String> = args.iter().map(expr_to_string).collect();
-        crate::emit_message(&format!(
-          "Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, {}][{}].",
-          params.join(", "),
-          params.join(", "),
-          expr_to_string(body),
-          args_str.join(", "),
-        ));
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+&format!("Function::fpct: Too many parameters in {{{}}} to be filled from Function[{{{}}}, ", params.join(", "), params.join(", ")),
+body,
+&format!("][{}].", args_str.join(", ")),
+));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
-          args: args.to_vec(),
+          args: args.clone(),
         });
       }
       let bindings: Vec<(&str, &Expr)> = params
@@ -3310,6 +3317,24 @@ pub fn apply_curried_call(
           "BezierFunction: invalid structured form".into(),
         ))
       }
+    }
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if crate::functions::splines_package::is_splines_head(
+      name,
+      "SplineFunction",
+    ) =>
+    {
+      Ok(
+        crate::functions::splines_package::apply_spline_function(
+          func_args, args,
+        )?
+        .unwrap_or_else(|| Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        }),
+      )
     }
     Expr::FunctionCall {
       name,
@@ -4819,9 +4844,12 @@ fn apply_transformation_function(
   let is_point =
     coords.len() == dim && !coords.iter().any(|c| matches!(c, Expr::List(_)));
   if !is_point && (coords.is_empty() || !coords.iter().all(fits)) {
-    crate::emit_message(&format!(
-      "TransformationFunction::fdim: {} is not a vector of length {dim} or a list of length {dim} vectors.",
-      crate::syntax::expr_to_string(point)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TransformationFunction::fdim: ",
+      point,
+      &format!(
+        " is not a vector of length {dim} or a list of length {dim} vectors."
+      ),
     ));
     return Ok(Expr::CurriedCall {
       func: Box::new(call1("TransformationFunction", matrix.clone())),
@@ -5153,4 +5181,15 @@ fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Expr> {
     }
     _ => None,
   }
+}
+
+/// The arguments a pure function binds: an `Unevaluated[x]` argument
+/// passes `x` itself, unevaluated, as for any function whose definition
+/// applies (`(Hold[#] &)[Unevaluated[1 + 1]]` is `Hold[1 + 1]`). Only one
+/// layer comes off, so `Unevaluated[Unevaluated[x]]` binds `Unevaluated[x]`.
+fn strip_unevaluated_args(args: &[Expr]) -> Vec<Expr> {
+  args
+    .iter()
+    .map(crate::evaluator::core_eval::strip_unevaluated)
+    .collect()
 }
