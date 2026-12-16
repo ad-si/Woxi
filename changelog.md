@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- An unboxed 3D scene fitted to its contents at a fixed `ImageSize`
+    frames each `Line` by its own bounding box, as Wolfram does, instead
+    of by the points it runs through. A curve whose ends don't reach the
+    corners of its bounding box (an orbit flying radially out of a `Ball`)
+    used to be enlarged until it touched the edges of the picture, and
+    the scene ended up off center.
 - A boxed `Graphics3D` with an automatic range inside a `Manipulate`,
     seen from the default camera, is framed by the sphere around its box,
     so the box keeps one size as the contents change, as in Wolfram. Given
