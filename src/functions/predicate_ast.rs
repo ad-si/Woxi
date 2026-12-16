@@ -681,7 +681,22 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
         .is_some()
     }
     Expr::FunctionCall { name, args, .. } => {
-      is_numeric_function(name) && args.iter().all(is_numeric_q)
+      // A built-in numeric function also takes a list of numbers as a
+      // parameter (the invariants of `WeierstrassP[u, {g2, g3}]`); a
+      // user's function does not.
+      let builtin = crate::evaluator::get_builtin_attributes(name)
+        .contains(Attributes::NumericFunction)
+        && !crate::func_attrs_removed_contains(
+          name,
+          Attributes::NumericFunction,
+        );
+      let numeric_arg = |a: &Expr| {
+        is_numeric_q(a)
+          || (builtin
+            && matches!(a, Expr::List(items)
+              if !items.is_empty() && items.iter().all(is_numeric_q)))
+      };
+      is_numeric_function(name) && args.iter().all(numeric_arg)
     }
     Expr::BinaryOp { left, right, .. } => {
       is_numeric_q(left) && is_numeric_q(right)
@@ -1569,9 +1584,10 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => false,
     };
     if !spec_ok {
-      crate::emit_message(&format!(
-        "FreeQ::level: Level specification {} is not of the form n, {{n}} or {{m, n}}.",
-        crate::syntax::format_expr(&args[2], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FreeQ::level: Level specification ",
+        &args[2],
+        " is not of the form n, {n} or {m, n}.",
       ));
       return Ok(unevaluated("FreeQ", args));
     }
@@ -2142,11 +2158,15 @@ pub fn palindrome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// unevaluated.
 fn divisible_by_zero(a: &Expr, b: &Expr) -> Expr {
   let call = unevaluated("Divisible", &[a.clone(), b.clone()]);
-  crate::emit_message(&format!(
-    "Divisible::divz: The argument {} in {} should be nonzero.",
-    crate::syntax::format_expr(b, crate::syntax::ExprForm::Output),
-    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(
+      "Divisible::divz: The argument ".to_string(),
+    ),
+    crate::syntax::MessagePiece::Expr(b),
+    crate::syntax::MessagePiece::Text(" in ".to_string()),
+    crate::syntax::MessagePiece::Expr(&call),
+    crate::syntax::MessagePiece::Text(" should be nonzero.".to_string()),
+  ]));
   call
 }
 
@@ -2226,11 +2246,15 @@ pub fn divisible_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let exact_message = |e: &Expr| {
-    crate::emit_message(&format!(
-      "Divisible::exact: Argument {} in {} is not an exact number.",
-      expr_to_output(e),
-      expr_to_output(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "Divisible::exact: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(e),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
   };
 
   // Gaussian rationals: Divisible[a, b] is True iff a/b is a Gaussian integer.
@@ -2611,6 +2635,11 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(Expr::Integer(*d));
   }
+  if let Some(children) =
+    crate::functions::expr_form::infinity_children(stripped)
+  {
+    return Ok(Expr::Integer(children.len() as i128));
+  }
   // Rational[n, d] and Complex[re, im] are atoms: Length is 0 however the
   // number is spelled (`2 + 3 I` as well as `Complex[2, 3]`).
   if is_complex_number(stripped) {
@@ -2975,21 +3004,16 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let head = &args[0];
   let func_args = &args[1..];
 
-  // Build the function name from the head expression
-  let head_name = match head {
-    Expr::Identifier(name) => name.clone(),
-    Expr::FunctionCall {
-      name,
-      args: inner_args,
-    } if inner_args.is_empty() => name.clone(),
-    // If head is already a function call like f[a], we need to use it as string for nested application
-    _ => expr_to_string(head),
-  };
-
-  // Construct[f, a, b, c] => f[a, b, c]
-  Ok(Expr::FunctionCall {
-    name: head_name,
-    args: func_args.to_vec().into(),
+  // Construct[f, a, b, c] => f[a, b, c]; any other head h gives h[a, b, c].
+  Ok(match head {
+    Expr::Identifier(name) => Expr::FunctionCall {
+      name: name.clone(),
+      args: func_args.to_vec().into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(head.clone()),
+      args: func_args.to_vec(),
+    },
   })
 }
 
@@ -3153,6 +3177,17 @@ fn same_head_elements<'a>(
         crate::emit_message(&format!(
           "{fname}::heads: Heads {h1} and {h2} at positions 1 and 2 are expected to be the same."
         ));
+        // An atom other than a symbol is no set at all.
+        if let Some(atom) = args.iter().find(|a| {
+          !matches!(a, Expr::Identifier(_))
+            && crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        }) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{fname}::lsa: List or association expected instead of "),
+            atom,
+            ".",
+          ));
+        }
         return Err(unevaluated(fname, args));
       }
       Ok(None)
@@ -3270,8 +3305,14 @@ fn intersecting_or_disjoint(
   };
   // Associations are compared by their VALUES as sets (like SubsetQ), and
   // either argument may be a list or an association.
-  let pair_args =
-    [assoc_to_value_list(&args[0]), assoc_to_value_list(&args[1])];
+  // Against anything else an association keeps its head, for the `heads`
+  // message.
+  let collection = |e: &Expr| matches!(e, Expr::List(_) | Expr::Association(_));
+  let pair_args = if collection(&args[0]) && collection(&args[1]) {
+    [assoc_to_value_list(&args[0]), assoc_to_value_list(&args[1])]
+  } else {
+    [args[0].clone(), args[1].clone()]
+  };
   let (a, b) = match same_head_elements(fname, &pair_args) {
     Ok(Some(pair)) => pair,
     Ok(None) => {
@@ -3313,9 +3354,10 @@ pub fn duplicate_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items,
     Expr::FunctionCall { args: inner, .. } => inner,
     _ => {
-      crate::emit_message(&format!(
-        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in DuplicateFreeQ[{}].",
-        expr_to_output(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DuplicateFreeQ::normal: Nonatomic expression expected at position 1 in ",
+        &unevaluated("DuplicateFreeQ", args),
+        ".",
       ));
       return Ok(unevaluated("DuplicateFreeQ", args));
     }
@@ -3397,23 +3439,31 @@ pub fn possible_zero_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(false));
   }
 
-  // 5. Simplify the expression and check
+  // 5. Evaluate at complex sample points for the free symbols, at growing
+  //    precision (see `zero_test` for how Wolfram's rules are matched).
+  if let Some(zero) =
+    crate::functions::math_ast::zero_test::numeric_zero_test(expr)
+  {
+    return Ok(bool_expr(zero));
+  }
+
+  // 6. Simplify the expression and check
   let simplified = crate::functions::polynomial_ast::simplify_expr(expr);
   if is_structural_zero(&simplified) {
     return Ok(bool_expr(true));
   }
 
-  // 6. Try numeric evaluation on the simplified expression
+  // 7. Try numeric evaluation on the simplified expression
   if let Some(val) = crate::functions::math_ast::try_eval_to_f64(&simplified) {
     return Ok(bool_expr(val.abs() < 1e-10));
   }
 
-  // 7. Try numeric evaluation on the original expression
+  // 8. Try numeric evaluation on the original expression
   if let Some(val) = crate::functions::math_ast::try_eval_to_f64(expr) {
     return Ok(bool_expr(val.abs() < 1e-10));
   }
 
-  // 8. For complex-valued expressions, evaluate via N[] and check magnitude.
+  // 9. For complex-valued expressions, evaluate via N[] and check magnitude.
   let n_call = call1("N", expr.clone());
   if let Ok(num) = crate::evaluator::evaluate_expr_to_expr(&n_call)
     && let Some((re, im)) =
@@ -3423,7 +3473,7 @@ pub fn possible_zero_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
-  // 9. For expressions we can't evaluate numerically, return False
+  // 10. For expressions we can't evaluate numerically, return False
   // (matches Wolfram behavior for symbolic unknowns like x)
   Ok(bool_expr(false))
 }
@@ -3513,11 +3563,14 @@ pub fn mandelbrot_set_iteration_count_ast(
         (&rargs[0], &rargs[1])
       }
       other => {
-        crate::emit_message(&format!(
-          "MandelbrotSetIterationCount::nonopt: Options expected (instead of {}) beyond position {} in {}. An option must be a rule or a list of rules.",
-          expr_to_output(other),
-          i + 1,
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MandelbrotSetIterationCount::nonopt: Options expected (instead of ",
+          other,
+          &format!(
+            ") beyond position {} in {}. An option must be a rule or a list of rules.",
+            i + 1,
+            call_str()
+          ),
         ));
         return unevaluated();
       }
@@ -3530,10 +3583,10 @@ pub fn mandelbrot_set_iteration_count_ast(
       }
       Expr::Identifier(s) if s == "WorkingPrecision" => {}
       _ => {
-        crate::emit_message(&format!(
-          "MandelbrotSetIterationCount::optx: Unknown option {} in {}.",
-          expr_to_output(arg),
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MandelbrotSetIterationCount::optx: Unknown option ",
+          arg,
+          &format!(" in {}.", call_str()),
         ));
         return unevaluated();
       }
@@ -3636,11 +3689,14 @@ pub fn mandelbrot_set_member_q_ast(
 
   // Trailing arguments must be option rules (or lists of rules).
   let nonopt = |offender: &Expr, position: usize| {
-    crate::emit_message(&format!(
-      "MandelbrotSetMemberQ::nonopt: Options expected (instead of {}) beyond position {} in {}. An option must be a rule or a list of rules.",
-      expr_to_output(offender),
-      position,
-      call_str()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MandelbrotSetMemberQ::nonopt: Options expected (instead of ",
+      offender,
+      &format!(
+        ") beyond position {} in {}. An option must be a rule or a list of rules.",
+        position,
+        call_str()
+      ),
     ));
   };
   let mut opts: Vec<&Expr> = Vec::new();
@@ -3689,10 +3745,10 @@ pub fn mandelbrot_set_member_q_ast(
       },
       Expr::Identifier(s) if s == "WorkingPrecision" => {}
       _ => {
-        crate::emit_message(&format!(
-          "MandelbrotSetMemberQ::optx: Unknown option {} in {}.",
-          expr_to_output(opt),
-          call_str()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MandelbrotSetMemberQ::optx: Unknown option ",
+          opt,
+          &format!(" in {}.", call_str()),
         ));
         return unevaluated();
       }

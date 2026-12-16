@@ -36,6 +36,9 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(args[0].clone());
     }
   }
+  if let Some(result) = cancel_factorwise(&args[0])? {
+    return Ok(result);
+  }
   let result = cancel_expr(&args[0]);
   // wolframscript presents Cancel results with the denominator content
   // hoisted — Cancel[(x+1)/(4*x+5*x^2)] → (1+x)/(x*(4+5*x)) — and when
@@ -79,6 +82,195 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(super::together::distribute_unit_negative_numerator(
     &super::together::hoist_result_denominator_content(&base),
   ))
+}
+
+/// `Cancel` of a quotient whose numerator or denominator is a product (or a
+/// power of a sum), done factor by factor as Wolfram does: each sum factor
+/// gives up its numeric content, and the polynomial gcd of a numerator and
+/// a denominator sum splits both, `b^k` becoming `g^k (b/g)^k`, before the
+/// common powers cancel. Factors with nothing to cancel stay as written:
+/// `Cancel[(x + 2) (x^2 - 1)/(x - 1)]` is `(1 + x)*(2 + x)`,
+/// `Cancel[(x^2 - 1)^2/(x - 1)]` is `(-1 + x)*(1 + x)^2` and
+/// `Cancel[a (x^2 - 1)/(x + 2)]` is `(a*(-1 + x^2))/(2 + x)`.
+fn cancel_factorwise(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let (num, den) = super::together::extract_num_den(expr);
+  let is_number = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  let is_sum = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus | BinaryOperator::Minus,
+          ..
+        }
+      )
+  };
+  // (numeric factors, other factors as base and positive integer power)
+  let split = |e: &Expr| -> (Vec<Expr>, Vec<(Expr, i128)>) {
+    let mut numbers = Vec::new();
+    let mut factors = Vec::new();
+    for f in super::together::flatten_times_args(std::slice::from_ref(e)) {
+      if is_number(&f) {
+        numbers.push(f);
+        continue;
+      }
+      let power = match &f {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          Some((&args[0], &args[1]))
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          right,
+        } => Some((left.as_ref(), right.as_ref())),
+        _ => None,
+      };
+      match power {
+        Some((base, Expr::Integer(k))) if *k >= 1 && is_sum(base) => {
+          factors.push((base.clone(), *k));
+        }
+        _ => factors.push((f.clone(), 1)),
+      }
+    }
+    (numbers, factors)
+  };
+  let (num_numbers, mut num_factors) = split(&num);
+  let (den_numbers, mut den_factors) = split(&den);
+  let multi = |factors: &[(Expr, i128)]| {
+    factors.len() >= 2 || factors.iter().any(|(b, k)| *k >= 2 && is_sum(b))
+  };
+  // A number times a sum counts as a product: `Cancel[2 (x^2 - 1)/(x - 1)]`
+  // is `2*(1 + x)`.
+  let scaled_sum = |numbers: &[Expr], factors: &[(Expr, i128)]| {
+    !numbers.is_empty() && factors.iter().any(|(b, _)| is_sum(b))
+  };
+  let product = multi(&num_factors) || multi(&den_factors);
+  if !(product
+    || scaled_sum(&num_numbers, &num_factors)
+    || scaled_sum(&den_numbers, &den_factors))
+    || !num_factors
+      .iter()
+      .chain(&den_factors)
+      .any(|(b, _)| is_sum(b))
+  {
+    return Ok(None);
+  }
+  let eval = |name: &str, args: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(name, &args)
+  };
+  let mut coefficient = eval(
+    "Times",
+    num_numbers
+      .into_iter()
+      .chain(den_numbers.into_iter().map(|n| pow2(n, Expr::Integer(-1))))
+      .collect(),
+  )?;
+  let mut changed = false;
+  // Each sum factor gives up its numeric content.
+  let pull_content = |factors: &mut Vec<(Expr, i128)>,
+                      sign: i128,
+                      coefficient: &mut Expr,
+                      changed: &mut bool|
+   -> Result<(), InterpreterError> {
+    for (base, k) in factors.iter_mut() {
+      if !is_sum(base) {
+        continue;
+      }
+      let listed = eval("FactorTermsList", vec![base.clone()])?;
+      if let Expr::List(parts) = &listed
+        && parts.len() == 2
+        && !matches!(parts[0], Expr::Integer(1))
+        && is_number(&parts[0])
+      {
+        *coefficient = eval(
+          "Times",
+          vec![
+            coefficient.clone(),
+            pow2(parts[0].clone(), Expr::Integer(*k * sign)),
+          ],
+        )?;
+        *base = parts[1].clone();
+        *changed = true;
+      }
+    }
+    Ok(())
+  };
+  pull_content(&mut num_factors, 1, &mut coefficient, &mut changed)?;
+  pull_content(&mut den_factors, -1, &mut coefficient, &mut changed)?;
+  // Split numerator and denominator sums by their polynomial gcds.
+  let mut progress = true;
+  while progress {
+    progress = false;
+    'pairs: for i in 0..num_factors.len() {
+      for j in 0..den_factors.len() {
+        let (b, k) = num_factors[i].clone();
+        let (d, m) = den_factors[j].clone();
+        if !is_sum(&b) || !is_sum(&d) {
+          continue;
+        }
+        if super::mfactor::cancel_polynomial_gcd(&b, &d).is_none() {
+          continue;
+        }
+        let g = eval("PolynomialGCD", vec![b.clone(), d.clone()])?;
+        if is_number(&g) {
+          continue;
+        }
+        // The cofactors b/g and d/g; a number among them joins the
+        // coefficient.
+        let bq = eval("Cancel", vec![div2(b.clone(), g.clone())])?;
+        let dq = eval("Cancel", vec![div2(d.clone(), g.clone())])?;
+        let common = k.min(m);
+        num_factors.remove(i);
+        den_factors.remove(j);
+        for (q, e, list, sign) in
+          [(bq, k, &mut num_factors, 1), (dq, m, &mut den_factors, -1)]
+        {
+          if is_number(&q) {
+            coefficient = eval(
+              "Times",
+              vec![coefficient.clone(), pow2(q, Expr::Integer(e * sign))],
+            )?;
+          } else {
+            list.push((q, e));
+          }
+        }
+        if k > common {
+          num_factors.push((g.clone(), k - common));
+        }
+        if m > common {
+          den_factors.push((g, m - common));
+        }
+        progress = true;
+        changed = true;
+        break 'pairs;
+      }
+    }
+    if progress {
+      pull_content(&mut num_factors, 1, &mut coefficient, &mut changed)?;
+      pull_content(&mut den_factors, -1, &mut coefficient, &mut changed)?;
+    }
+  }
+  if !changed {
+    // A product with nothing to cancel stays as written.
+    return Ok(product.then(|| expr.clone()));
+  }
+  let mut factors = vec![coefficient];
+  for (b, k) in num_factors {
+    factors.push(if k == 1 { b } else { pow2(b, Expr::Integer(k)) });
+  }
+  for (d, m) in den_factors {
+    factors.push(pow2(d, Expr::Integer(-m)));
+  }
+  let result =
+    crate::evaluator::evaluate_expr_to_expr(&call("Times", factors))?;
+  Ok(Some(super::together::distribute_unit_negative_numerator(
+    &result,
+  )))
 }
 
 /// The base of `Power[base, n]` with an integer exponent n ≥ 2 (either
@@ -361,6 +553,9 @@ fn cancel_via_opaque_atoms(
 }
 
 fn cancel_expr_impl(expr: &Expr, canonicalize_sign: bool) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   // Rationals are already in simplest form
   if matches!(expr, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2)
   {

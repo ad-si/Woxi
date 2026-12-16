@@ -8193,7 +8193,7 @@ mod wigner_d_tests {
     let theta: f64 = 1.0;
     let expected = (theta / 2.0).cos();
     let result: f64 =
-      interpret(&format!("WignerD[{{1/2, 1/2, 1/2}}, {theta}]"))
+      interpret(&format!("WignerD[{{1/2, 1/2, 1/2}}, {theta:?}]"))
         .unwrap()
         .parse()
         .unwrap();
@@ -8209,7 +8209,7 @@ mod wigner_d_tests {
     let theta: f64 = 1.0;
     let expected = (theta / 2.0).sin();
     let result: f64 =
-      interpret(&format!("WignerD[{{1/2, 1/2, -1/2}}, {theta}]"))
+      interpret(&format!("WignerD[{{1/2, 1/2, -1/2}}, {theta:?}]"))
         .unwrap()
         .parse()
         .unwrap();
@@ -11528,7 +11528,11 @@ mod cases {
   }
   #[test]
   fn cot_2() {
-    assert_case(r#"Cot[0]; Cot[1.]"#, r#"0.6420926159343308"#);
+    // The last bit of `Cot[1.]` is libm's `tan` and differs between macOS
+    // and Linux (see `reciprocal_trig_last_bit` in `numeric.rs`), so pin
+    // the reciprocal identity and the magnitude instead of the digits.
+    assert_case(r#"Cot[0]; Cot[1.] === 1/Tan[1.]"#, r#"True"#);
+    assert_case(r#"Cot[0]; Round[10^6 Cot[1.]]"#, r#"642093"#);
   }
   #[test]
   fn csc_1() {
@@ -13058,6 +13062,92 @@ mod mathieu_far_arguments {
       "{True, True}"
     );
   }
+
+  // At a characteristic value the computed exponent is an integer only up
+  // to the integration error, on either side of the band edge. It used to
+  // flip between the Floquet and the boundary-anchored scaling from one q
+  // to the next, a jump by a factor of ~6.4 here.
+  #[test]
+  fn continuous_at_characteristic_values() {
+    assert_eq!(
+      interpret(
+        "{Max[Abs[Differences[Table[MathieuC[MathieuCharacteristicA[2, q], \
+           q, 0.3], {q, 13.487, 13.4885, 0.0001}]]]] < 10^-4, \
+          Max[Abs[Differences[Table[MathieuC[MathieuCharacteristicA[2, q], \
+           q, 1.1 I], {q, 13.487, 13.4885, 0.0001}]]]] < 10^-4, \
+          Max[Abs[Differences[Table[Im[MathieuS[MathieuCharacteristicB[1, \
+           q], q, 0.9 I]], {q, 4.5, 4.5005, 0.0001}]]]] < 10^-3}"
+      )
+      .unwrap(),
+      "{True, True, True}"
+    );
+  }
+
+  // The periodic function is the limit of the stable-band values next to
+  // the characteristic value (a_1(q) is the lower edge of its band).
+  #[test]
+  fn characteristic_value_is_limit_of_stable_band() {
+    assert_eq!(
+      interpret(
+        "With[{a1 = MathieuCharacteristicA[1, 0.5]}, \
+          Abs[MathieuC[a1, 0.5, 0.3] - MathieuC[a1 + 10^-8, 0.5, 0.3]] < \
+          10^-3]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Newton's method on a Mathieu function of the characteristic value
+  // (the Dirichlet eigenvalues of an ellipse) converges instead of
+  // stalling at the normalization jumps.
+  #[test]
+  fn find_root_through_characteristic_values() {
+    assert_eq!(
+      interpret(
+        "With[{r = FindRoot[MathieuC[MathieuCharacteristicA[2, 0.1 l], \
+           0.1 l, 1.1 I], {l, 50}]}, \
+          {Abs[(l /. r) - 74.0256] < 0.001, \
+           Abs[MathieuC[MathieuCharacteristicA[2, 0.1 l], 0.1 l, 1.1 I] /. r] \
+           < 10^-8}]"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  // An exact numeric argument (a `Table` over multiples of `Pi`) is
+  // evaluated like its machine value, and `I*0.` is the imaginary-axis
+  // value at 0.
+  #[test]
+  fn exact_numeric_and_complex_zero_arguments() {
+    assert_eq!(
+      interpret(
+        "{MathieuC[1.5, 0.5, Pi/3] == MathieuC[1.5, 0.5, N[Pi/3]], \
+          MathieuS[1.5, 0.5, 2 Pi/3] == MathieuS[1.5, 0.5, N[2 Pi/3]], \
+          MathieuCPrime[1.5, 0.5, Pi/3] == MathieuCPrime[1.5, 0.5, N[Pi/3]], \
+          MathieuC[1.5, 0.5, I 0.] == MathieuC[1.5, 0.5, 0.]}"
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+    assert_eq!(interpret("MathieuS[1.5, 0.5, I 0.]").unwrap(), "0.");
+    // A negative characteristic value (b_1(4.5) ≈ -5.02) has no real √a
+    // slope, but the Floquet normalization applies there.
+    assert_eq!(
+      interpret(
+        "With[{b = MathieuCharacteristicB[1, 4.5]}, {b < 0, \
+          Head[MathieuS[b, 4.5, 0.7]], Head[MathieuSPrime[b, 4.5, 0.7]], \
+          Head[Im[MathieuS[b, 4.5, 0.7 I]]]}]"
+      )
+      .unwrap(),
+      "{True, Real, Real, Real}"
+    );
+    assert_eq!(
+      interpret("MathieuC[1.5, 0.5, x]").unwrap(),
+      "MathieuC[1.5, 0.5, x]"
+    );
+  }
 }
 
 mod weierstrass_lattice_functions {
@@ -13459,5 +13549,120 @@ fn terminating_hypergeometric_machine_polynomials_round_once() {
     ("Hypergeometric2F1[3,-2,4,7/10]", "61/250"),
   ] {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
+mod hypergeometric2f1_at_one {
+  use super::*;
+
+  // Gauss's theorem for rational parameters.
+  #[test]
+  fn gauss_values() {
+    for (code, expected) in [
+      (
+        "Hypergeometric2F1[1/2, 1/3, 2, 1]",
+        "(2*Gamma[7/6])/(Sqrt[Pi]*Gamma[5/3])",
+      ),
+      ("Hypergeometric2F1[1/2, 1/2, 3/2, 1]", "Pi/2"),
+      ("Hypergeometric2F1[1, 1/2, 5/2, 1]", "3/2"),
+      ("Hypergeometric2F1[1, 1, 3, 1]", "2"),
+      ("Hypergeometric2F1[1/2, 1/2, 1, 1]", "Infinity"),
+      ("Hypergeometric2F1[-1/2, 1, 1/2, 1]", "-Infinity"),
+      ("Hypergeometric2F1[-3/2, 5/2, 1, 1]", "Infinity"),
+      ("Hypergeometric2F1[3/2, 1/2, 1, 1]", "ComplexInfinity"),
+      ("Hypergeometric2F1[3, 3, -1/2, 1]", "ComplexInfinity"),
+      ("Hypergeometric2F1[2, 3, 4, 1]", "ComplexInfinity"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Below c - a - b = 0 a terminating Euler transform evaluates its
+  // 0^(c-a-b), with Power::infy.
+  #[test]
+  fn terminating_euler_transform_reports_the_pole() {
+    for (code, message) in [
+      ("Hypergeometric2F1[3, 3, 1, 1]", "0^-5"),
+      ("Hypergeometric2F1[1/2, 3, 1, 1]", "0^-(5/2)"),
+      ("Hypergeometric2F1[3, 3, 1, 1.]", "0.^-5."),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "ComplexInfinity", "{code}");
+      assert_eq!(result.warnings.len(), 1, "{code}: {message}");
+      assert!(result.warnings[0].contains("Power::infy"), "{code}");
+    }
+  }
+
+  #[test]
+  fn machine_values() {
+    for (code, expected) in [
+      ("Hypergeometric2F1[1/2, 1/3, 2, 1.]", "1.1595952669639285"),
+      ("Hypergeometric2F1[0.5, 0.5, 1.5, 1]", "1.5707963267948968"),
+      ("Hypergeometric2F1[2.5, 1, 4, 1.]", "6."),
+      ("Hypergeometric2F1[1, 1, 2, 1.]", "Infinity"),
+      ("Hypergeometric2F1[-0.5, 1, 0.5, 1]", "-Infinity"),
+      ("Hypergeometric2F1[2, 3, 4, 1.]", "ComplexInfinity"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod kronecker_delta_equal_semantics {
+  use super::*;
+
+  // Pairwise Equal decides: False gives 0, all True gives 1, anything
+  // undecided (ComplexInfinity == ComplexInfinity) stays unevaluated.
+  #[test]
+  fn infinities_and_complex_numbers() {
+    for (code, expected) in [
+      ("KroneckerDelta[ComplexInfinity, 1]", "0"),
+      ("KroneckerDelta[Infinity, 1]", "0"),
+      ("KroneckerDelta[Infinity, -Infinity]", "0"),
+      ("KroneckerDelta[I Infinity, 1]", "0"),
+      ("KroneckerDelta[1, 1, Infinity]", "0"),
+      ("KroneckerDelta[1 + I, 1 - I]", "0"),
+      ("KroneckerDelta[\"a\", \"b\"]", "0"),
+      ("KroneckerDelta[Infinity, Infinity]", "1"),
+      ("KroneckerDelta[I Infinity, I Infinity]", "1"),
+      ("KroneckerDelta[1 + I, 1 + I]", "1"),
+      (
+        "KroneckerDelta[ComplexInfinity, ComplexInfinity]",
+        "KroneckerDelta[ComplexInfinity, ComplexInfinity]",
+      ),
+      (
+        "KroneckerDelta[Infinity, ComplexInfinity]",
+        "KroneckerDelta[ComplexInfinity, Infinity]",
+      ),
+      ("KroneckerDelta[f[1], f[2]]", "KroneckerDelta[f[1], f[2]]"),
+      ("KroneckerDelta[(-5.*53)/(-13/2*0), 1]", "0"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod hypergeometric2f1_log_forms_at_rational_points {
+  use super::*;
+
+  // Below z = 1 the Log closed forms pull out their integer content.
+  #[test]
+  fn integer_content_is_factored() {
+    for (code, expected) in [
+      ("Hypergeometric2F1[2, 1, 4, 1/2]", "-6*(-3 + 4*Log[2])"),
+      ("Hypergeometric2F1[1, 2, 4, 1/3]", "-9*(-5 + 12*Log[3/2])"),
+      ("Hypergeometric2F1[1, 1, 3, 1/2]", "-4*(-1 + Log[2])"),
+      ("Hypergeometric2F1[1, 2, 5, 1/2]", "16*(-2 + 3*Log[2])"),
+      ("Hypergeometric2F1[1, 2, 4, -1]", "-3*(-3 + 4*Log[2])"),
+      ("Hypergeometric2F1[2, 3, 4, -1/2]", "-4*(-5 + 12*Log[3/2])"),
+      (
+        "Hypergeometric2F1[1, 3, 6, 2/5]",
+        "(25*(-344 + 675*Log[5/3]))/16",
+      ),
+      // Past the branch point the complex value keeps its form.
+      ("Hypergeometric2F1[1, 2, 4, 2]", "(-3*I)/4*Pi"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
   }
 }

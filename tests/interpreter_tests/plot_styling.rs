@@ -173,6 +173,35 @@ mod legends {
     assert!(y < height * 0.2, "near the top: {y} of {height}");
   }
 
+  /// `Placed[legend, {x, y}]` takes `{x, y}` as fractions of the plot
+  /// region inside the `ImagePadding`, not of the whole image.
+  /// Regression: with a wide left padding the legend was centered at a
+  /// fraction of the full image width and overlapped the tick labels.
+  #[test]
+  fn placed_scaled_position_is_relative_to_the_plot_region() {
+    let svg = svg_of(
+      r#"Plot[x, {x, 0, 1}, ImageSize -> 400, ImagePadding -> {{200, 10}, {10, 10}}, PlotLegends -> Placed["lbl", {0.5, 0.5}]]"#,
+    );
+    let scale = root_attr(&svg, "width") / 400.0 * 10.0;
+    let end = svg.find(">lbl</text>").unwrap();
+    let tag = &svg[svg[..end].rfind("<text ").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[start..start + tag[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+        / scale
+    };
+    // The region spans x = 200 … 390, so the legend is centered at 295
+    // (its text sits right of the swatch); the old image-relative
+    // placement centered it at 200.
+    let x = attr("x");
+    assert!((280.0..310.0).contains(&x), "label x = {x}");
+    // The region spans y = 10 … 127, centered at 68.5.
+    let y = attr("y");
+    assert!((60.0..80.0).contains(&y), "label y = {y}");
+  }
+
   /// A named `Placed` position aligns the legend inside the plot's frame,
   /// not the whole image: the frame labels stay clear of it.
   /// Regression: the legend sat in the image's top margin, over the label.
@@ -399,6 +428,106 @@ fn epilog_rectangle_far_past_the_plot_range_is_cut_down() {
   let outside = epilog_shapes("Rectangle[{2, 2}, {3, 3}]");
   let drawn = outside.split_once("<g clip-path").unwrap().1;
   assert!(!drawn.contains("<rect "), "{outside}");
+}
+
+/// `Scaled[{dx, dy}, pos]` in a plot `Epilog` is `pos` moved by those
+/// fractions of the plot range, and `Line` takes `Scaled` vertices. Lines
+/// with such vertices used to draw nothing, and a `Rectangle` corner given
+/// that way fell back to one unit from the other corner.
+#[test]
+fn epilog_scaled_offset_positions() {
+  let offset = epilog_shapes(
+    "Line[{Scaled[{0.25, 0.5}], Scaled[{0.5, 0}, Scaled[{0.25, 0.5}]]}]",
+  );
+  assert!(offset.contains("<polyline"), "{offset}");
+  assert_eq!(
+    offset,
+    epilog_shapes("Line[{Scaled[{0.25, 0.5}], Scaled[{0.75, 0.5}]}]")
+  );
+  // From a data point straight up by a quarter of the range: as far as
+  // from the bottom of the range to a quarter of the way up.
+  let points = |shapes: &str| -> Vec<(f64, f64)> {
+    let pts = shapes.split_once("points=\"").unwrap().1;
+    pts
+      .split('"')
+      .next()
+      .unwrap()
+      .split_whitespace()
+      .map(|p| {
+        let (x, y) = p.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+      })
+      .collect()
+  };
+  let up = points(&epilog_shapes(
+    "Line[{{0.5, 0}, Scaled[{0, 1/4}, {0.5, 0}]}]",
+  ));
+  let quarter =
+    points(&epilog_shapes("Line[{Scaled[{0, 0}], Scaled[{0, 1/4}]}]"));
+  assert_eq!(up[0].0, up[1].0, "{up:?}");
+  assert!(
+    ((up[0].1 - up[1].1) - (quarter[0].1 - quarter[1].1)).abs() < 0.2,
+    "{up:?} {quarter:?}"
+  );
+  assert_eq!(
+    epilog_shapes(
+      "Rectangle[Scaled[{0.5, 0.5}], Scaled[{0.25, 0.5}, Scaled[{0.5, 0.5}]]]"
+    ),
+    epilog_shapes("Rectangle[Scaled[{0.5, 0.5}], Scaled[{0.75, 1}]]")
+  );
+}
+
+/// `Point` in a plot `Epilog` takes `Scaled`, `Offset` and `ImageScaled`
+/// positions like `Line` does, alone or in a list. Such points used to be
+/// dropped without drawing anything.
+#[test]
+fn epilog_point_takes_scaled_positions() {
+  let circle = |shapes: &str| -> String {
+    shapes
+      .split("<circle")
+      .nth(1)
+      .unwrap_or_else(|| panic!("no point in {shapes}"))
+      .split("/>")
+      .next()
+      .unwrap()
+      .to_string()
+  };
+  // The plot range is {-1, 1} both ways, so the middle is {0, 0}.
+  assert_eq!(
+    circle(&epilog_shapes("Point[Scaled[{0.5, 0.5}]]")),
+    circle(&epilog_shapes("Point[{0, 0}]"))
+  );
+  assert_eq!(
+    circle(&epilog_shapes(
+      "Point[Scaled[{0.25, 0}, Scaled[{0.5, 0.5}]]]"
+    )),
+    circle(&epilog_shapes("Point[Scaled[{0.75, 0.5}]]"))
+  );
+  let both = epilog_shapes("Point[{Scaled[{0.75, 0.75}], {-0.5, -0.5}}]");
+  assert_eq!(both.matches("<circle").count(), 2, "{both}");
+  assert!(
+    both.contains(&circle(&epilog_shapes("Point[Scaled[{0.75, 0.75}]]"))),
+    "{both}"
+  );
+  assert!(
+    both.contains(&circle(&epilog_shapes("Point[{-0.5, -0.5}]"))),
+    "{both}"
+  );
+}
+
+/// `AbsoluteDashing` in a plot `Epilog` dashes the lines after it, and
+/// `AbsoluteDashing[{}]` makes them solid again after `Dotted` (a legend
+/// swatch drawn after dotted guide lines). It used to be ignored.
+#[test]
+fn epilog_absolute_dashing() {
+  let line = "Line[{{0, 0}, {1, 1}}]";
+  assert_eq!(
+    epilog_shapes(&format!("Dotted, AbsoluteDashing[{{}}], {line}")),
+    epilog_shapes(line)
+  );
+  let dashed = epilog_shapes(&format!("AbsoluteDashing[{{2, 4}}], {line}"));
+  assert!(dashed.contains("stroke-dasharray"), "{dashed}");
+  assert!(!epilog_shapes(line).contains("stroke-dasharray"));
 }
 
 /// An angle range of a full turn or more in an `Epilog` is the whole
@@ -1261,5 +1390,104 @@ mod shown_plot_grid_lines {
     let lines = grid_lines(&svg);
     assert!(!lines.is_empty(), "{svg}");
     assert!(lines.iter().all(|l| !l.contains("opacity")), "{svg}");
+  }
+}
+
+mod surface_plot_legends {
+  use super::*;
+
+  /// The `y` of the `<text>` element showing exactly `label`.
+  fn label_y(svg: &str, label: &str) -> f64 {
+    let end = svg.find(&format!(">{label}</text>")).unwrap();
+    let start = svg[..end].rfind("<text ").unwrap();
+    let tag = &svg[start..end];
+    let at = tag.find(" y=\"").unwrap() + 4;
+    tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap()
+  }
+
+  const SURFACE: &str = "x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4";
+
+  #[test]
+  fn legend_placed_below_keeps_the_width_and_adds_a_row() {
+    let plain = svg_of(&format!("Plot3D[{SURFACE}]"));
+    let svg = svg_of(&format!(
+      "Plot3D[{SURFACE}, PlotLegends -> Placed[{{\"QQQ\"}}, Bottom]]"
+    ));
+    assert_eq!(root_attr(&svg, "width"), root_attr(&plain, "width"));
+    let h = root_attr(&plain, "height");
+    assert!(root_attr(&svg, "height") > h, "{svg}");
+    assert!(label_y(&svg, "QQQ") > h);
+  }
+
+  #[test]
+  fn legend_placed_above_moves_the_picture_down() {
+    let plain = svg_of(&format!("Plot3D[{SURFACE}]"));
+    let svg = svg_of(&format!(
+      "Plot3D[{SURFACE}, PlotLegends -> Placed[{{\"QQQ\"}}, Top]]"
+    ));
+    assert_eq!(root_attr(&svg, "width"), root_attr(&plain, "width"));
+    let grown = root_attr(&svg, "height") - root_attr(&plain, "height");
+    assert!(grown > 0.0);
+    assert!(label_y(&svg, "QQQ") < grown);
+    assert!(svg.contains("<g transform=\"translate(0,"), "{svg}");
+  }
+
+  #[test]
+  fn legend_beside_by_default_widens_the_picture() {
+    let plain = svg_of(&format!("Plot3D[{SURFACE}]"));
+    let svg = svg_of(&format!("Plot3D[{SURFACE}, PlotLegends -> {{\"QQQ\"}}]"));
+    assert!(root_attr(&svg, "width") > root_attr(&plain, "width"));
+    assert_eq!(root_attr(&svg, "height"), root_attr(&plain, "height"));
+  }
+
+  #[test]
+  fn show_keeps_the_legends_of_all_surface_plots() {
+    let svg = svg_of(
+      "Show[Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4, \
+       PlotStyle -> Red, PlotLegends -> Placed[{\"QQQ\"}, Bottom]], \
+       Plot3D[x, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4, \
+       PlotStyle -> Blue, PlotLegends -> Placed[{\"ZZZ\"}, Bottom]]]",
+    );
+    // Both entries share one row below the picture, each with the swatch
+    // of its own surface.
+    assert_eq!(label_y(&svg, "QQQ"), label_y(&svg, "ZZZ"));
+    let swatch_before = |label: &str| {
+      let at = svg.find(&format!(">{label}</text>")).unwrap();
+      let rect = svg[..at].rfind("<rect ").unwrap();
+      svg[rect..at].to_string()
+    };
+    assert!(swatch_before("QQQ").contains("fill=\"rgb(255,0,0)\""));
+    assert!(swatch_before("ZZZ").contains("fill=\"rgb(0,0,255)\""));
+  }
+
+  #[test]
+  fn a_pane_fitting_the_plot_keeps_its_legend() {
+    // The 360-wide picture is redrawn to fit the narrower pane from its
+    // symbolic form, which carries the legend.
+    let svg = svg_of(&format!(
+      "Pane[Plot3D[{SURFACE}, PlotLegends -> Placed[{{\"QQQ\"}}, Bottom]], \
+       {{300, 400}}]"
+    ));
+    assert_eq!(root_attr(&svg, "width"), 300.0);
+    assert!(svg.contains(">QQQ</text>"), "{svg}");
+  }
+
+  #[test]
+  fn show_keeps_the_legend_of_a_later_surface_plot() {
+    let svg = svg_of(
+      "Show[Plot3D[x, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4], \
+       Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4, \
+       PlotStyle -> Green, PlotLegends -> {\"QQQ\"}]]",
+    );
+    assert_eq!(svg.matches(">QQQ</text>").count(), 1, "{svg}");
+  }
+
+  #[test]
+  fn show_of_a_surface_plot_without_legends_is_unchanged() {
+    let svg = svg_of(
+      "Show[Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4], \
+       Plot3D[x, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4]]",
+    );
+    assert!(!svg.contains("stroke-opacity=\"0.637\""), "{svg}");
   }
 }

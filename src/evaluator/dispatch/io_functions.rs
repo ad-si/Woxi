@@ -267,9 +267,10 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(p.clone())
     }
     Some(other) => {
-      crate::emit_message(&format!(
-        "RunProcess::pbad: {} is not a valid RunProcess property.",
-        crate::syntax::expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RunProcess::pbad: ",
+        other,
+        " is not a valid RunProcess property.",
       ));
       return Ok(fail_expr());
     }
@@ -580,8 +581,7 @@ pub(crate) fn file_name_separator(args: &[Expr]) -> char {
 /// lets `DirectoryName[$InputFileName]` find a package's own directory there.
 fn directory_name(args: &[Expr]) -> Expr {
   let call = || unevaluated("DirectoryName", args);
-  let display =
-    || crate::syntax::format_expr(&call(), crate::syntax::ExprForm::Output);
+  let call_expr = call();
 
   let split = args
     .iter()
@@ -615,19 +615,28 @@ fn directory_name(args: &[Expr]) -> Expr {
           Expr::String(os) if os == "Windows" => sep = '\\',
           Expr::String(os) if os == "MacOSX" || os == "Unix" => sep = '/',
           // An unknown system is reported and the host's separator kept.
-          _ => crate::emit_message(&format!(
-            "DirectoryName::ostype: The value of the option {} must be one \
-             of \"MacOSX\", \"Windows\" or \"Unix\".",
-            crate::syntax::format_expr(option, crate::syntax::ExprForm::Output)
-          )),
+          _ => crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "DirectoryName::ostype: The value of the option ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(option),
+            crate::syntax::MessagePiece::Text(
+              " must be one of \"MacOSX\", \"Windows\" or \"Unix\"."
+                .to_string(),
+            ),
+          ])),
         }
       }
       other => {
-        crate::emit_message(&format!(
-          "DirectoryName::optx: Unknown option {} in {}.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output),
-          display()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "DirectoryName::optx: Unknown option ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&call_expr),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return call();
       }
     }
@@ -644,10 +653,14 @@ fn directory_name(args: &[Expr]) -> Expr {
       s.as_str()
     }
     _ => {
-      crate::emit_message(&format!(
-        "DirectoryName::string: String expected at position 1 in {}.",
-        display()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "DirectoryName::string: String expected at position 1 in "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return call();
     }
   };
@@ -655,11 +668,11 @@ fn directory_name(args: &[Expr]) -> Expr {
     None => 1,
     Some(Expr::Integer(n)) if *n >= 1 && *n <= i64::MAX as i128 => *n as usize,
     Some(_) => {
-      crate::emit_message(&format!(
-        "DirectoryName::intpm: Positive machine-sized integer expected at \
-         position 2 in {}.",
-        display()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("DirectoryName::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return call();
     }
   };
@@ -1084,6 +1097,57 @@ pub(crate) fn close_socket_streams(uuid: &str) {
   });
 }
 
+/// Open `filename` for reading as a new registered input stream and return
+/// its id; `None` when it cannot be opened. A `"!command"` name opens a pipe
+/// from an external command instead of a file: the command runs through the
+/// shell and the stream reads its standard output.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_read_stream(filename: &str) -> Option<usize> {
+  let kind = if let Some(command) = command_file_spec(filename) {
+    let state = spawn_command_stream(command).ok()?;
+    StreamKind::Command(std::rc::Rc::new(RefCell::new(state)))
+  } else {
+    if !crate::vfs::exists(filename) {
+      return None;
+    }
+    // The stream is bound to the file the name resolves to now, so a later
+    // `SetDirectory` cannot redirect reads from it.
+    StreamKind::File(stream_file_path(filename))
+  };
+  Some(register_stream(filename.to_string(), kind))
+}
+
+/// The open input stream a function reading from a file *name* uses, as
+/// wolframscript's `Read["file"]` does: the one already open on that name,
+/// or a new one, which stays open so the next read continues after this one.
+#[cfg(not(target_arch = "wasm32"))]
+fn implicit_input_stream(filename: &str) -> Option<usize> {
+  let open = STREAM_REGISTRY.with(|reg| {
+    reg
+      .borrow()
+      .values()
+      .filter(|s| {
+        s.name == filename
+          && matches!(s.kind, StreamKind::File(_) | StreamKind::Command(_))
+      })
+      .map(|s| s.id)
+      .min()
+  });
+  open.or_else(|| open_read_stream(filename))
+}
+
+/// The id of the open stream named `name`, for `Close["name"]`.
+fn open_stream_named(name: &str) -> Option<usize> {
+  STREAM_REGISTRY.with(|reg| {
+    reg
+      .borrow()
+      .values()
+      .filter(|s| s.name == name)
+      .map(|s| s.id)
+      .min()
+  })
+}
+
 /// Close a stream by ID, returning the stream name and kind if it was open
 fn close_stream(id: usize) -> Option<(String, StreamKind)> {
   STREAM_REGISTRY
@@ -1422,6 +1486,17 @@ pub fn dispatch_io_functions(
         crate::emit_message(&message);
         return Some(Ok(null_expr()));
       }
+      // Anything but `symbol::tag` names no message.
+      if !matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          &args[0],
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+        return Some(Ok(unevaluated("Message", args)));
+      }
     }
     // EmitSound[sound] — play a sound. Woxi has no audio device of its own,
     // so the synthesized WAV is captured for visual hosts (Woxi Studio plays
@@ -1651,12 +1726,23 @@ pub fn dispatch_io_functions(
     #[cfg(not(target_arch = "wasm32"))]
     "ReadString" if !args.is_empty() => {
       let positional = positional_args(args);
+      // Options alone name no source.
+      if positional.is_empty() {
+        return Some(Ok(unevaluated("ReadString", args)));
+      }
       if positional.len() > 2 {
         crate::emit_message(&format!(
           "ReadString::argt: ReadString called with {} arguments; \
            1 or 2 arguments are expected.",
           args.len()
         ));
+        return Some(Ok(unevaluated("ReadString", args)));
+      }
+      // Without a file or stream to read, the terminator is not looked at.
+      if !matches!(positional[0], Expr::String(_))
+        && !matches!(positional[0], Expr::FunctionCall { name: h, .. }
+          if h == "InputStream")
+      {
         return Some(Ok(unevaluated("ReadString", args)));
       }
       // A terminator is either a literal string — the fast path, which stops
@@ -1673,9 +1759,10 @@ pub fn dispatch_io_functions(
           terminator_pattern = Some(other);
         }
         Some(other) => {
-          crate::emit_message(&format!(
-            "ReadString::iterm: Invalid terminator value {}.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ReadString::iterm: Invalid terminator value ",
+            other,
+            ".",
           ));
           return Some(Ok(unevaluated("ReadString", args)));
         }
@@ -2705,28 +2792,40 @@ pub fn dispatch_io_functions(
       let Some(search) = RecordSearch::parse(&opts) else {
         return Some(Ok(unevaluated("Find", all_args)));
       };
+      let is_stream = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, args }
+          if (name == "InputStream" || name == "OutputStream")
+            && args.len() == 2)
+      };
+      if !matches!(&args[0], Expr::String(_)) && !is_stream(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Find::stream: ",
+          &args[0],
+          " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+        ));
+        return Some(Ok(fail_expr()));
+      }
       let search_terms: Vec<String> = match &args[1] {
         Expr::String(s) => vec![s.clone()],
-        Expr::List(items) => {
-          let mut terms = Vec::with_capacity(items.len());
-          for item in items {
-            match item {
-              Expr::String(s) => terms.push(s.clone()),
-              _ => {
-                return Some(Err(InterpreterError::EvaluationError(
-                  "Find: second argument must be a string or a list of strings"
-                    .into(),
-                )));
-              }
-            }
-          }
-          terms
+        Expr::List(items)
+          if !items.is_empty()
+            && items.iter().all(|it| matches!(it, Expr::String(_))) =>
+        {
+          items
+            .iter()
+            .filter_map(|it| match it {
+              Expr::String(s) => Some(s.clone()),
+              _ => None,
+            })
+            .collect()
         }
         _ => {
-          return Some(Err(InterpreterError::EvaluationError(
-            "Find: second argument must be a string or a list of strings"
-              .into(),
-          )));
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Find::strs: A string or nonempty list of strings is expected at position 2 in ",
+            &unevaluated("Find", all_args),
+            ".",
+          ));
+          return Some(Ok(fail_expr()));
         }
       };
 
@@ -2735,20 +2834,14 @@ pub fn dispatch_io_functions(
         // A `"!command"` name searches the command's output.
         Expr::String(path) => {
           let body = match command_file_spec(path) {
-            Some(command) => run_command_capture(command).ok_or_else(|| {
-              InterpreterError::EvaluationError(format!(
-                "Find: cannot run {command}"
-              ))
-            }),
-            None => {
-              std::fs::read_to_string(crate::vfs::resolve(path)).map_err(|e| {
-                InterpreterError::EvaluationError(format!("Find: {e}"))
-              })
-            }
+            Some(command) => run_command_capture(command),
+            None => std::fs::read_to_string(crate::vfs::resolve(path)).ok(),
           };
-          match body {
-            Ok(c) => (c, 0usize, None),
-            Err(e) => return Some(Err(e)),
+          if let Some(c) = body {
+            (c, 0usize, None)
+          } else {
+            crate::emit_message(&format!("Find::noopen: Cannot open {path}."));
+            return Some(Ok(fail_expr()));
           }
         }
         Expr::FunctionCall {
@@ -2768,13 +2861,7 @@ pub fn dispatch_io_functions(
             return Some(Ok(fail_expr()));
           }
         }
-        _ => {
-          let arg_str = expr_to_string(&args[0]);
-          crate::emit_message(&format!(
-            "Find::stream: {arg_str} is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
-          ));
-          return Some(Ok(fail_expr()));
-        }
+        _ => unreachable!("Find's first argument was checked above"),
       };
 
       for record in search.read.records(&content, start_pos.min(content.len()))
@@ -2798,7 +2885,7 @@ pub fn dispatch_io_functions(
       // $Failed with the matching wolframscript message; a failed file in
       // a file LIST contributes a $Failed element instead.
       let failed = || Some(Ok(fail_expr()));
-      let call_display = || expr_to_output(&unevaluated("FindList", args));
+      let call_expr = unevaluated("FindList", args);
       if args.len() < 2 {
         let (tag, noun) = if args.len() == 1 {
           ("argtu", "1 argument")
@@ -2817,11 +2904,19 @@ pub fn dispatch_io_functions(
             Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
           );
           if !is_opt {
-            crate::emit_message(&format!(
-              "FindList::nonopt: Options expected (instead of {}) beyond position 3 in {}. An option must be a rule or a list of rules.",
-              expr_to_string(extra),
-              call_display()
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(
+                "FindList::nonopt: Options expected (instead of ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(extra),
+              crate::syntax::MessagePiece::Text(
+                ") beyond position 3 in ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(&call_expr),
+              crate::syntax::MessagePiece::Text(
+                ". An option must be a rule or a list of rules.".to_string(),
+              ),
+            ]));
             return failed();
           }
         }
@@ -2839,10 +2934,13 @@ pub fn dispatch_io_functions(
             | "WordSeparators"
         )
       }) {
-        crate::emit_message(&format!(
-          "FindList::optx: Unknown option {unknown} in {}.",
-          call_display()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "FindList::optx: Unknown option {unknown} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&call_expr),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return failed();
       }
       let Some(search) = RecordSearch::parse(&options) else {
@@ -2863,10 +2961,11 @@ pub fn dispatch_io_functions(
             .collect()
         }
         _ => {
-          crate::emit_message(&format!(
-            "FindList::strs: A string or nonempty list of strings is expected at position 2 in {}.",
-            call_display()
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FindList::strs: A string or nonempty list of strings is expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return failed();
         }
       };
@@ -2875,10 +2974,11 @@ pub fn dispatch_io_functions(
         Some(Expr::Rule { .. } | Expr::RuleDelayed { .. }) => usize::MAX,
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
         Some(_) => {
-          crate::emit_message(&format!(
-            "FindList::intnm: Non-negative machine-sized integer expected at position 3 in {}.",
-            call_display()
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FindList::intnm: Non-negative machine-sized integer expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return failed();
         }
       };
@@ -2912,9 +3012,10 @@ pub fn dispatch_io_functions(
         }
         Expr::List(items) => (items.iter().cloned().collect(), true),
         other => {
-          crate::emit_message(&format!(
-            "FindList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FindList::stream: ",
+            other,
+            " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
           ));
           return failed();
         }
@@ -2926,9 +3027,10 @@ pub fn dispatch_io_functions(
           break;
         }
         let Expr::String(path) = f else {
-          crate::emit_message(&format!(
-            "FindList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-            expr_to_string(f)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FindList::stream: ",
+            f,
+            " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
           ));
           if !is_list {
             return failed();
@@ -3020,14 +3122,11 @@ pub fn dispatch_io_functions(
         None => 1,
         Some(Expr::Integer(n)) if *n >= 1 => *n as usize,
         Some(_) => {
-          crate::emit_message(&format!(
-            "ParentDirectory::intpm: Positive machine-sized integer expected \
-             at position 2 in {}.",
-            crate::syntax::format_expr(
-              &unevaluated("ParentDirectory", args),
-              crate::syntax::ExprForm::Output
-            )
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("ParentDirectory::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("ParentDirectory", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return Some(Ok(unevaluated("ParentDirectory", args)));
         }
       };
@@ -3189,7 +3288,22 @@ pub fn dispatch_io_functions(
           normalized.to_string_lossy().into_owned(),
         )));
       }
-      return Some(Ok(unevaluated("ExpandFileName", args)));
+      // File[path] names the file it holds.
+      if let Expr::FunctionCall { name, args: fargs } = &args[0]
+        && name == "File"
+        && fargs.len() == 1
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "ExpandFileName",
+          &fargs[..],
+        ));
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ExpandFileName::badfile: The specified argument, ",
+        &args[0],
+        ", should be a valid string or File object.",
+      ));
+      return Some(Ok(Expr::Identifier("$Failed".to_string())));
     }
     "URLParse" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::http_ast::url_parse_ast(args));
@@ -3284,36 +3398,27 @@ pub fn dispatch_io_functions(
       let (filename_arg, _opts) = io_split_filename_and_options(args);
       let filename = match filename_arg {
         Some(Expr::String(s)) => s.clone(),
+        // Only a string names a file.
         Some(other) => {
-          return Some(Ok(call1("OpenRead", other.clone())));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "OpenRead::noopen: Cannot open ",
+              other,
+              ".",
+            ),
+          );
+          return Some(Ok(fail_expr()));
         }
         None => {
           return Some(Ok(unevaluated("OpenRead", args)));
         }
       };
-      // `"!command"` opens a pipe from an external command instead of a
-      // file: the command runs through the shell and the stream reads its
-      // standard output.
-      let kind = if let Some(command) = command_file_spec(&filename) {
-        let Ok(state) = spawn_command_stream(command) else {
-          crate::emit_message_to_stdout(&format!(
-            "OpenRead::noopen: Cannot open {filename}."
-          ));
-          return Some(Ok(fail_expr()));
-        };
-        StreamKind::Command(std::rc::Rc::new(RefCell::new(state)))
-      } else {
-        if !crate::vfs::exists(&filename) {
-          crate::emit_message_to_stdout(&format!(
-            "OpenRead::noopen: Cannot open {filename}."
-          ));
-          return Some(Ok(fail_expr()));
-        }
-        // The stream is bound to the file the name resolves to now, so a
-        // later `SetDirectory` cannot redirect reads from it.
-        StreamKind::File(stream_file_path(&filename))
+      let Some(id) = open_read_stream(&filename) else {
+        crate::emit_message_to_stdout(&format!(
+          "OpenRead::noopen: Cannot open {filename}."
+        ));
+        return Some(Ok(fail_expr()));
       };
-      let id = register_stream(filename.clone(), kind);
       return Some(Ok(call(
         "InputStream",
         vec![Expr::String(filename), Expr::Integer(id as i128)],
@@ -3326,8 +3431,16 @@ pub fn dispatch_io_functions(
       let (filename_arg, _opts) = io_split_filename_and_options(args);
       let filename = match filename_arg {
         Some(Expr::String(s)) => s.clone(),
+        // Only a string names a file.
         Some(other) => {
-          return Some(Ok(call1("OpenWrite", other.clone())));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "OpenWrite::noopen: Cannot open ",
+              other,
+              ".",
+            ),
+          );
+          return Some(Ok(fail_expr()));
         }
         None => {
           let path = match crate::utils::create_file(None)
@@ -3351,14 +3464,11 @@ pub fn dispatch_io_functions(
         StreamKind::CommandSink(std::rc::Rc::new(RefCell::new(state)))
       } else {
         // Create or truncate the file
-        if let Err(e) = std::fs::File::create(crate::vfs::resolve(&filename))
-          .map_err(|e| {
-            InterpreterError::EvaluationError(format!(
-              "OpenWrite: cannot open {filename}: {e}"
-            ))
-          })
-        {
-          return Some(Err(e));
+        if std::fs::File::create(crate::vfs::resolve(&filename)).is_err() {
+          crate::emit_message_to_stdout(&format!(
+            "OpenWrite::noopen: Cannot open {filename}."
+          ));
+          return Some(Ok(fail_expr()));
         }
         StreamKind::File(stream_file_path(&filename))
       };
@@ -3495,19 +3605,42 @@ pub fn dispatch_io_functions(
       if !(1..=2).contains(&args.len()) {
         return Some(Ok(unevaluated("BinaryRead", all_args)));
       }
-      let Some(path) = io_stream_path(&args[0]) else {
+      if let Some(failure) =
+        check_binary_read_args("BinaryRead", &args[0], args.get(1))
+      {
+        return Some(Ok(
+          failure.unwrap_or_else(|| unevaluated("BinaryRead", all_args)),
+        ));
+      }
+      // A file name reads through the stream open on it, opened on first
+      // use, so consecutive reads continue where the last one stopped.
+      let source = match &args[0] {
+        Expr::String(path) => {
+          if let Some(id) = implicit_input_stream(path) {
+            call(
+              "InputStream",
+              vec![Expr::String(path.clone()), Expr::Integer(id as i128)],
+            )
+          } else {
+            crate::emit_message(&format!(
+              "BinaryRead::noopen: Cannot open {path}."
+            ));
+            return Some(Ok(fail_expr()));
+          }
+        }
+        other => other.clone(),
+      };
+      let Some(path) = io_stream_path(&source) else {
         return Some(Ok(unevaluated("BinaryRead", all_args)));
       };
       // The stream id lets consecutive reads advance the position; an
       // id-less stream always reads from offset 0.
-      let stream_id = io_stream_id(&args[0]);
-      let bytes = match io_binary_bytes(&args[0], &path) {
-        Ok(b) => b,
-        Err(e) => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "BinaryRead: cannot read {path}: {e}"
-          ))));
-        }
+      let stream_id = io_stream_id(&source);
+      let Ok(bytes) = io_binary_bytes(&source, &path) else {
+        crate::emit_message(&format!(
+          "BinaryRead::noopen: Cannot open {path}."
+        ));
+        return Some(Ok(fail_expr()));
       };
       let start_pos = stream_id.and_then(get_stream_position).unwrap_or(0);
       let form = if args.len() == 2 {
@@ -3563,6 +3696,13 @@ pub fn dispatch_io_functions(
       if !(1..=3).contains(&args.len()) {
         return Some(Ok(unevaluated("BinaryReadList", all_args)));
       }
+      if let Some(failure) =
+        check_binary_read_args("BinaryReadList", &args[0], args.get(1))
+      {
+        return Some(Ok(
+          failure.unwrap_or_else(|| unevaluated("BinaryReadList", all_args)),
+        ));
+      }
       let path = match &args[0] {
         Expr::String(s) => s.clone(),
         _ => match io_stream_path(&args[0]) {
@@ -3572,32 +3712,66 @@ pub fn dispatch_io_functions(
           }
         },
       };
-      let ty = match args.get(1) {
-        None => "Byte".to_string(),
-        Some(Expr::String(s)) => s.clone(),
+      // One record is one object of each type of the format, in turn.
+      let types: Vec<String> = match args.get(1) {
+        None => vec!["Byte".to_string()],
+        Some(Expr::String(s)) => vec![s.clone()],
+        Some(Expr::List(items)) => items
+          .iter()
+          .filter_map(|t| match t {
+            Expr::String(s) => Some(s.clone()),
+            _ => None,
+          })
+          .collect(),
         Some(_) => return Some(Ok(unevaluated("BinaryReadList", all_args))),
       };
-      let Some(size) = binary_type_size(&ty) else {
-        return Some(Ok(unevaluated("BinaryReadList", all_args)));
+      let sizes: Vec<usize> =
+        types.iter().filter_map(|t| binary_type_size(t)).collect();
+      let size: usize = sizes.iter().sum();
+      let Ok(bytes) = io_binary_bytes(&args[0], &path) else {
+        crate::emit_message(&format!(
+          "BinaryReadList::noopen: Cannot open {path}."
+        ));
+        return Some(Ok(fail_expr()));
       };
       // BinaryReadList[src, type, n] reads at most n objects.
       let limit = match args.get(2) {
         None => usize::MAX,
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
-        Some(_) => return Some(Ok(unevaluated("BinaryReadList", all_args))),
-      };
-      let bytes = match io_binary_bytes(&args[0], &path) {
-        Ok(b) => b,
-        Err(e) => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "BinaryReadList: cannot read {path}: {e}"
-          ))));
+        Some(Expr::Identifier(inf)) if inf == "Infinity" => usize::MAX,
+        Some(_) => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "BinaryReadList::innf: Non-negative integer or Infinity expected at position 3 in ",
+            &unevaluated("BinaryReadList", all_args),
+            ".",
+          ));
+          return Some(Ok(fail_expr()));
         }
       };
+      if size == 0 {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      let is_list = matches!(args.get(1), Some(Expr::List(_)));
       let out: Option<Vec<Expr>> = bytes
         .chunks_exact(size)
         .take(limit)
-        .map(|chunk| decode_binary(chunk, &ty, big_endian))
+        .map(|chunk| {
+          let mut offset = 0;
+          let mut values = Vec::with_capacity(types.len());
+          for (ty, sz) in types.iter().zip(&sizes) {
+            values.push(decode_binary(
+              &chunk[offset..offset + sz],
+              ty,
+              big_endian,
+            )?);
+            offset += sz;
+          }
+          Some(if is_list {
+            Expr::List(values.into())
+          } else {
+            values.pop()?
+          })
+        })
         .collect();
       return Some(Ok(match out {
         Some(out) => Expr::List(out.into()),
@@ -3618,8 +3792,16 @@ pub fn dispatch_io_functions(
       } else {
         match &args[0] {
           Expr::String(s) => s.clone(),
+          // Only a string names a file.
           other => {
-            return Some(Ok(call1("OpenAppend", other.clone())));
+            crate::emit_message_to_stdout(
+              &crate::syntax::format_message_with_expr(
+                "OpenAppend::noopen: Cannot open ",
+                other,
+                ".",
+              ),
+            );
+            return Some(Ok(fail_expr()));
           }
         }
       };
@@ -3635,17 +3817,16 @@ pub fn dispatch_io_functions(
         StreamKind::CommandSink(std::rc::Rc::new(RefCell::new(state)))
       } else {
         // Open for appending (create if not exists)
-        if let Err(e) = std::fs::OpenOptions::new()
+        if std::fs::OpenOptions::new()
           .create(true)
           .append(true)
           .open(crate::vfs::resolve(&filename))
-          .map_err(|e| {
-            InterpreterError::EvaluationError(format!(
-              "OpenAppend: cannot open {filename}: {e}"
-            ))
-          })
+          .is_err()
         {
-          return Some(Err(e));
+          crate::emit_message_to_stdout(&format!(
+            "OpenAppend::noopen: Cannot open {filename}."
+          ));
+          return Some(Ok(fail_expr()));
         }
         StreamKind::File(stream_file_path(&filename))
       };
@@ -3660,9 +3841,10 @@ pub fn dispatch_io_functions(
       let text = if let Expr::String(s) = &args[0] {
         s.clone()
       } else {
-        crate::emit_message(&format!(
-          "StringToStream::string: String expected at position 1 in {}.",
-          expr_to_string(&unevaluated(name, args))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "StringToStream::string: String expected at position 1 in ",
+          &unevaluated(name, args),
+          ".",
         ));
         return Some(Ok(fail_expr()));
       };
@@ -3728,6 +3910,13 @@ pub fn dispatch_io_functions(
           }
         }
         Expr::String(s) => {
+          if let Some(id) = open_stream_named(s) {
+            let stream = call(
+              "InputStream",
+              vec![Expr::String(s.clone()), Expr::Integer(id as i128)],
+            );
+            return dispatch_io_functions("Close", &[stream]);
+          }
           crate::emit_message(&format!("{s} is not open."));
           return Some(Ok(unevaluated("Close", args)));
         }
@@ -3892,6 +4081,21 @@ pub fn dispatch_io_functions(
     }
     // Skip[stream, type] / Skip[stream, type, n] — read and discard `n`
     // (default 1) values of the given type, advancing the stream position.
+    // What is no stream is named first.
+    "Skip"
+      if (1..=3).contains(&args.len())
+        && !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "InputStream" | "OutputStream" | "SocketObject")
+            && !args.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Skip::stream: ",
+        &args[0],
+        " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ));
+      return Some(Ok(unevaluated("Skip", args)));
+    }
     "Skip" if args.len() == 2 || args.len() == 3 => {
       let stream = &args[0];
       let stream_id = match stream {
@@ -3961,6 +4165,22 @@ pub fn dispatch_io_functions(
         return Some(Ok(unevaluated("Read", all_args)));
       };
       let stream = &args[0];
+      let is_stream = matches!(stream, Expr::FunctionCall { name, args }
+        if (name == "InputStream" || name == "OutputStream")
+          && args.len() == 2);
+      if !is_stream && !matches!(stream, Expr::String(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Read::stream: ",
+          stream,
+          " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+        ));
+        return Some(Ok(unevaluated("Read", all_args)));
+      }
+      if let Some(format) = args.get(1)
+        && crate::functions::string_ast::report_read_format("Read", format)
+      {
+        return Some(Ok(unevaluated("Read", all_args)));
+      }
       let stream_id = match stream {
         Expr::FunctionCall {
           name: stream_head,
@@ -3975,6 +4195,15 @@ pub fn dispatch_io_functions(
             None
           }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Expr::String(path) => {
+          if let Some(id) = implicit_input_stream(path) {
+            Some(id)
+          } else {
+            crate::emit_message(&format!("Read::noopen: Cannot open {path}."));
+            return Some(Ok(fail_expr()));
+          }
+        }
         _ => None,
       };
 
@@ -3984,10 +4213,11 @@ pub fn dispatch_io_functions(
         let remaining = &content[position.min(content.len())..];
 
         // Determine the read type
-        let read_type = if args.len() == 2 {
-          &args[1]
-        } else {
-          &id_expr("Expression")
+        let read_type = &match args.get(1) {
+          Some(format) => {
+            crate::functions::string_ast::normalize_read_format(format)
+          }
+          None => id_expr("Expression"),
         };
 
         take_read_failure();
@@ -4464,6 +4694,24 @@ pub fn dispatch_io_functions(
     // ::fdnfnd for a missing path, ::fdir for a directory, ::badfile for a
     // non-string argument. A File["…"] wrapper is accepted.
     #[cfg(not(target_arch = "wasm32"))]
+    // FileSize maps over a list of files.
+    "FileSize" if matches!(args, [Expr::List(_)]) => {
+      let Expr::List(files) = &args[0] else {
+        unreachable!()
+      };
+      return Some(
+        files
+          .iter()
+          .map(|f| {
+            crate::evaluator::evaluate_function_call_ast(
+              "FileSize",
+              std::slice::from_ref(f),
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|sizes| Expr::List(sizes.into())),
+      );
+    }
     "FileSize" if args.len() == 1 => {
       let unevaluated = || Some(Ok(unevaluated("FileSize", args)));
       let name = match &args[0] {
@@ -4479,9 +4727,10 @@ pub fn dispatch_io_functions(
           }
         }
         other => {
-          crate::emit_message(&format!(
-            "FileSize::badfile: The specified argument, {}, should be a valid string or File object.",
-            expr_to_output(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FileSize::badfile: The specified argument, ",
+            other,
+            ", should be a valid string or File object.",
           ));
           return unevaluated();
         }
@@ -4545,6 +4794,17 @@ pub fn dispatch_io_functions(
     // FindFile["name"] — return the absolute path if the file exists,
     // else `$Failed`. A context string like "MyPaclet`" resolves through
     // the loaded paclet directories and `$Path`, just as `Get` does.
+    // A file is named by a string.
+    "FindFile"
+      if args.first().is_some_and(|a| !matches!(a, Expr::String(_))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindFile::string: String expected at position 1 in ",
+        &unevaluated("FindFile", args),
+        ".",
+      ));
+      return Some(Ok(unevaluated("FindFile", args)));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     "FindFile" if args.len() == 1 => {
       let Expr::String(name) = &args[0] else {
@@ -4836,6 +5096,27 @@ fn read_single_type_with(
   read_type: &Expr,
   opts: &crate::functions::string_ast::TextReadOptions,
 ) -> (Expr, usize) {
+  // `Hold[type]` reads a `type` and wraps it in Hold; an expression read
+  // that way is not evaluated.
+  if let Expr::FunctionCall { name, args } = read_type
+    && name == "Hold"
+    && args.len() == 1
+  {
+    if remaining.is_empty() {
+      return (id_expr("EndOfFile"), 0);
+    }
+    let (value, advance) = match &args[0] {
+      Expr::Identifier(t) if t == "Expression" => {
+        read_expression(remaining, false)
+      }
+      inner => read_single_type_with(remaining, inner, opts),
+    };
+    let wrapped = match &value {
+      Expr::Identifier(s) if s == "EndOfFile" || s == "$Failed" => value,
+      _ => call1("Hold", value),
+    };
+    return (wrapped, advance);
+  }
   let type_name = match read_type {
     Expr::Identifier(s) => s.as_str(),
     _ => "Expression",
@@ -4934,7 +5215,7 @@ fn read_single_type_with(
     // One raw byte, whatever text it is part of.
     "Byte" => (Expr::Integer(i128::from(remaining.as_bytes()[0])), 1),
     // "Expression", and any unrecognized type, reads a whole expression.
-    _ => read_expression(remaining),
+    _ => read_expression(remaining, true),
   }
 }
 
@@ -5026,7 +5307,9 @@ pub(crate) fn stream_description(id: usize) -> String {
 /// the next line break outside brackets and strings. A line of nothing
 /// but blanks or comments reads as `Null`; one that does not parse is
 /// `$Failed`.
-fn read_expression(remaining: &str) -> (Expr, usize) {
+/// Reads one expression; `evaluate` false leaves it as parsed (for
+/// `Hold[Expression]`).
+fn read_expression(remaining: &str, evaluate: bool) -> (Expr, usize) {
   let bytes = remaining.as_bytes();
   let start = bytes
     .iter()
@@ -5072,6 +5355,9 @@ fn read_expression(remaining: &str) -> (Expr, usize) {
   // output form is not its input form — a quoted `"x"` came back as the
   // symbol `x`, since a string prints bare.
   if let Ok(parsed) = crate::syntax::string_to_expr(line) {
+    if !evaluate {
+      return (parsed, advance);
+    }
     match crate::evaluator::evaluate_expr_to_expr(&parsed) {
       Ok(expr) => (expr, advance),
       Err(_) => (fail_expr(), advance),
@@ -5304,9 +5590,10 @@ fn export_string_json(
       ))
     }
     other => {
-      crate::emit_message(&format!(
-        "Export::jsonstrictencoding: Expression {} cannot be exported as JSON.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Export::jsonstrictencoding: Expression ",
+        other,
+        " cannot be exported as JSON.",
       ));
       None
     }
@@ -5413,6 +5700,45 @@ fn byte_ordering_option(opts: &[(String, Expr)]) -> Option<bool> {
 
 /// The number of bytes of an object of a binary type.
 #[cfg(not(target_arch = "wasm32"))]
+/// The argument checks `BinaryRead` and `BinaryReadList` share, in
+/// wolframscript's order: the source must be a file name or a stream
+/// (`::stream`, the call unevaluated: `Some(None)`), and the format a binary
+/// type or a list of them (`::format`, `$Failed`: `Some(Some($Failed))`).
+#[cfg(not(target_arch = "wasm32"))]
+fn check_binary_read_args(
+  caller: &str,
+  source: &Expr,
+  format: Option<&Expr>,
+) -> Option<Option<Expr>> {
+  let is_stream = matches!(source, Expr::FunctionCall { name, args }
+    if (name == "InputStream" || name == "OutputStream") && args.len() == 2);
+  if !is_stream && !matches!(source, Expr::String(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::stream: "),
+      source,
+      " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+    ));
+    return Some(None);
+  }
+  let known =
+    |t: &Expr| matches!(t, Expr::String(s) if binary_type_size(s).is_some());
+  let bad = match format {
+    None => None,
+    Some(Expr::List(items)) => items.iter().find(|t| !known(t)),
+    Some(t) if known(t) => None,
+    Some(t) => Some(t),
+  };
+  if let Some(bad) = bad {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::format: "),
+      bad,
+      " is not a recognized binary format.",
+    ));
+    return Some(Some(fail_expr()));
+  }
+  None
+}
+
 fn binary_type_size(ty: &str) -> Option<usize> {
   Some(match ty {
     "Byte" | "Character8" | "Integer8" | "UnsignedInteger8" => 1,
@@ -6739,18 +7065,14 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
       _ => None,
     })
   };
-  let extents = option("PlotRange").and_then(|range| match range {
-    Expr::List(axes) if axes.len() == 2 => {
-      let extent = |e: &Expr| match e {
-        Expr::List(b) if b.len() == 2 => {
-          let f = crate::functions::math_ast::try_eval_to_f64;
-          Some((f(&b[1])? - f(&b[0])?).abs())
-        }
-        _ => None,
-      };
-      Some((extent(&axes[0])?, extent(&axes[1])?))
-    }
-    _ => None,
+  // Every `PlotRange` form counts — `{{x0, x1}, {y0, y1}}`, a lone `r`
+  // (`{-r, r}` on both axes), or a `{y0, y1}` pair with the horizontal
+  // range following the content — so the range is resolved the way the
+  // body is drawn rather than read off one spelling of the option.
+  let extents = option("PlotRange").and_then(|_| {
+    let ((x0, x1), (y0, y1)) =
+      crate::functions::graphics::absolute_plot_range(&body)?;
+    Some(((x1 - x0).abs(), (y1 - y0).abs()))
   });
   let aspect =
     option("AspectRatio").and_then(crate::functions::math_ast::try_eval_to_f64);
@@ -7418,8 +7740,9 @@ fn evaluated_wrapper_svg(expr: &Expr) -> Option<String> {
     // `Dynamic[expr]` displays the value `expr` has now — a front end
     // shows the content, never the wrapper. (Script-mode *text* output
     // keeps the wrapper, matching wolframscript; this is the picture path,
-    // which is what a notebook shows.)
-    "Dynamic" if args.len() == 1 => {
+    // which is what a notebook shows.) Its options (`TrackedSymbols`,
+    // `UpdateInterval`, …) only say when the front end refreshes it.
+    "Dynamic" if !args.is_empty() => {
       let value = crate::evaluator::evaluate_expr_to_expr(&args[0]).ok()?;
       Some(expr_to_svg(&unquoted_display_string(&value)))
     }
@@ -8515,17 +8838,9 @@ pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
   use crate::functions::graphics::{PaneOverflow, ScrollbarMode};
-  let option = |name: &str| {
-    options.iter().find_map(|opt| match opt {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(&**pattern, Expr::Identifier(n) if n == name) => {
-        Some(&**replacement)
-      }
-      _ => None,
-    })
-  };
+  // Both `name -> value` and `name :> value` set an option.
+  let option =
+    |name: &str| crate::functions::graphics::option_value(options, name);
   let mode = |e: &Expr| match e {
     Expr::Identifier(n) if n == "True" => ScrollbarMode::Always,
     Expr::Identifier(n) if n == "Automatic" => ScrollbarMode::WhenNeeded,
@@ -8849,6 +9164,21 @@ pub(crate) fn expr_to_svg(expr: &Expr) -> String {
 
 /// [`expr_to_svg`] for an expression whose `StyleForm`s are already
 /// respelled as `Style`.
+/// Whether `expr` is a `Pane[content, …]`, possibly under further
+/// `Style[…, directives…]` wrappers: the directives of each level are merged
+/// onto the pane's content.
+fn is_styled_pane(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Pane" => !args.is_empty(),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      is_styled_pane(&args[0])
+    }
+    _ => false,
+  }
+}
+
 fn styled_expr_to_svg(expr: &Expr) -> String {
   // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
   // it evaluates to.
@@ -8955,22 +9285,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Button[label, action, …], directives…]` (a button inside
     // styled text) is still its button, the directives styling the label.
-    Expr::FunctionCall { name, args }
+    // Nested `Style`s (a layout's `BaseStyle` inside a styled grid) all
+    // reach the label, the innermost directives last so that they win.
+    Expr::FunctionCall { name, .. }
       if name == "Style"
-        && args.len() >= 2
-        && matches!(&args[0], Expr::FunctionCall { name: b, args: bargs }
-          if b == "Button" && bargs.len() >= 2) =>
+        && let Some(button_args) =
+          crate::functions::graphics::styled_button_args(expr) =>
     {
-      let Expr::FunctionCall { args: bargs, .. } = &args[0] else {
-        unreachable!("guarded by the match arm")
-      };
-      let mut button_args = bargs.to_vec();
-      button_args[0] = call(
-        "Style",
-        std::iter::once(bargs[0].clone())
-          .chain(args[1..].iter().cloned())
-          .collect(),
-      );
       crate::functions::graphics::button_svg(&button_args)
     }
     // `TogglerBar[Dynamic[var], choices]` draws as its row of toggle
@@ -9006,11 +9327,15 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     {
       // `Pane[content, BaseStyle -> directives]` sets its content in those
       // directives, the way a `Framed` or `Panel` with a `BaseStyle` does.
+      // A `Background` among them fills the whole pane box.
       if name == "Pane"
         && let Some(styled) =
           crate::functions::graphics::frame_base_styled_args(args)
       {
-        return expr_to_svg(&call("Pane", styled));
+        return crate::functions::graphics::with_pane_base_style_background(
+          expr_to_svg(&call("Pane", styled)),
+          &args[1..],
+        );
       }
       let pane_size = pane_fixed_size(args);
       // A grid in a Pane of known width sizes its `ItemSize -> Scaled[f]`
@@ -9081,6 +9406,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               .then(|| {
                 crate::functions::graphics::grid_wrapped_to_pane_width(
                   &args[0],
+                  w,
                   natural - w,
                 )
               })
@@ -9160,6 +9486,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             .then(|| {
               crate::functions::graphics::grid_wrapped_to_pane_width(
                 &args[0],
+                w,
                 natural - w,
               )
             })
@@ -9238,14 +9565,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       };
       crate::functions::graphics::popup_menu_cell_svg(args)
     }
-    // `Tooltip[picture, tip]` displays the picture; the tip only appears
-    // on hover, so it has no place in a static export. (Without this arm a
-    // Demonstration's `GraphicsGrid` of tooltipped plots was set as the
-    // source text of each `Tooltip` call.)
+    // `Tooltip[content]` and `Tooltip[content, tip]` display their
+    // content; the tip only appears on hover, so it has no place in a
+    // static export. (Without this arm a
+    // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
+    // tooltipped buttons, was set as the source text of each `Tooltip`.)
     Expr::FunctionCall { name, args }
-      if name == "Tooltip"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
+      if name == "Tooltip" && !args.is_empty() =>
     {
       expr_to_svg(&args[0])
     }
@@ -9266,7 +9592,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       if name == "TabView"
         && let Some(content) = crate::tabview_selected_content(args) =>
     {
-      expr_to_svg(&content)
+      // A pane sizes its content itself: its pictures are not reduced by
+      // the layout the `TabView` sits in.
+      crate::functions::container_layout::with_image_size_multiplier(
+        1.0,
+        || expr_to_svg(&content),
+      )
     }
     // `ClickPane[expr, …]` displays `expr`. What it adds is a click
     // handler, which the picture itself does not carry — this is how a
@@ -9471,8 +9802,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
     // White], FontFamily -> …]`, how a graphic insets a colored grid in its
-    // text face) — a grid (or a typeset
-    // `TraditionalForm` formula) styled at two levels (an outer label size
+    // text face) — a grid (a typeset `TraditionalForm` formula, or a
+    // `Pane`, whose arm above then styles its content inside the box)
+    // styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
     Expr::FunctionCall { name, args }
@@ -9484,7 +9816,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             && (styled_table_core(&inner_args[0])
               || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
-                if tf == "TraditionalForm" && tf_args.len() == 1))) =>
+                if tf == "TraditionalForm" && tf_args.len() == 1)
+              || is_styled_pane(&inner_args[0]))) =>
     {
       let Expr::FunctionCall {
         args: inner_args, ..
@@ -9881,9 +10214,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           &[]
         };
         // The front end sets a `Row`'s items side by side and a `Grid`'s
-        // or `Column`'s cells a fixed distance apart, about 5.5 points —
-        // kept to whole points so the cells stay on the pixel grid.
-        let gap = if name == "Row" { 0.0 } else { 6.0 };
+        // or `Column`'s cells a fixed distance apart.
+        let gap = if name == "Row" {
+          0.0
+        } else {
+          crate::functions::graphics::GRID_ITEM_GAP
+        };
         // A `Column` sets its items at the left (its default `Alignment`),
         // or where an `Item[…, Alignment -> …]` asks; a `Grid` centers each
         // cell in its column.
@@ -11007,7 +11343,7 @@ fn svg_to_pdf_bytes(svg_str: &str) -> Result<Vec<u8>, InterpreterError> {
   fontdb.load_system_fonts();
   crate::functions::image_ast::load_embedded_fonts(&mut fontdb);
   let svg_str =
-    &crate::functions::image_ast::synthesize_oblique_text(svg_str, &fontdb);
+    &crate::functions::image_ast::prepare_svg_text(svg_str, &fontdb);
 
   let opt =
     crate::functions::image_ast::svg_render_options(StdArc::new(fontdb));
