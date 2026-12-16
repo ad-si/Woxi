@@ -464,6 +464,30 @@ pub fn thread_listable(
             MessagePiece::Expr(&call),
             MessagePiece::Text(" cannot be combined.".into()),
           ]));
+          // The call is then evaluated unthreaded, so a wrong argument
+          // count is still reported (`PrimeQ[{{1, 2}, {3, 4}}, {1}]` is
+          // also PrimeQ::nonopt).
+          if !crate::evaluator::core_eval::has_user_rules(name) {
+            let _ =
+              crate::evaluator::dispatch::arg_count::check_arg_count_with_message(
+                name, args,
+              );
+          }
+          // An Orderless head still sorts the arguments it keeps.
+          if is_builtin_orderless(name)
+            || crate::func_attrs_contains(
+              name,
+              crate::evaluator::attributes::Attributes::Orderless,
+            )
+          {
+            return Ok(Some(Expr::FunctionCall {
+              name: name.to_string(),
+              args: crate::evaluator::dispatch::evaluate_functions::orderless_sorted(
+                args,
+              )
+              .into(),
+            }));
+          }
           return Ok(Some(call));
         }
         _ => {}
@@ -725,6 +749,7 @@ pub const SYSTEM_VARIABLES: &[&str] = &[
   "$Context",
   "$ContextAliases",
   "$ContextPath",
+  "$DateStringFormat",
   "$DefaultFont",
   "$DisplayFunction",
   "$ExportFormats",
@@ -811,6 +836,10 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
     // Woxi's whole datetime layer works in UTC (DateObject instants carry
     // TimeZone 0.), so $TimeZone reads as 0. too.
     "$TimeZone" => Some(Expr::Real(0.0)),
+    // The format `DateString` uses when given none.
+    "$DateStringFormat" => Some(Expr::List(
+      vec![Expr::String("DateTimeShort".into())].into(),
+    )),
     // Determining the location needs a GeoIP lookup. With no internet
     // access wolframscript returns Missing["NotAvailable"] (message
     // $GeoLocation::dloff) rather than inventing a location, and Woxi —
@@ -851,8 +880,14 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
         // The entry is the `sym::tag` message name itself, held — parsing it
         // keeps it the very expression `sym::tag` writes, so releasing the
         // hold yields the message text as it does in wolframscript.
-        .filter_map(|name| crate::syntax::string_to_expr(name).ok())
-        .map(|message_name| call1("HoldForm", message_name))
+        .filter_map(|name| {
+          match name.strip_prefix(crate::MESSAGE_LIST_RAW_ENTRY) {
+            Some(raw) => crate::syntax::string_to_expr(raw).ok(),
+            None => crate::syntax::string_to_expr(name)
+              .ok()
+              .map(|message_name| call1("HoldForm", message_name)),
+          }
+        })
         .collect::<Vec<_>>()
         .into(),
     )),
@@ -1885,10 +1920,6 @@ pub fn flatten_sequences<'a>(
   name: &str,
   args: &'a [Expr],
 ) -> std::borrow::Cow<'a, [Expr]> {
-  if has_sequence_hold(name) {
-    return std::borrow::Cow::Borrowed(args);
-  }
-
   // Common case: no arg is a Sequence/Splice — return the borrowed slice
   // unchanged so the caller never pays for an O(N) Vec clone of the
   // arguments. Tight user-defined recursion (parseLevel in
@@ -1907,7 +1938,9 @@ pub fn flatten_sequences<'a>(
     }
     _ => false,
   });
-  if !needs_flatten {
+  // The attribute lookups cost more than the scan, so they wait for an
+  // argument that would splice.
+  if !needs_flatten || has_sequence_hold(name) {
     return std::borrow::Cow::Borrowed(args);
   }
 
