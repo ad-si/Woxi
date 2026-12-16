@@ -177,6 +177,53 @@ enum Commands {
 }
 
 fn main() {
+  // Rust ignores SIGPIPE, so printing to a pipe whose reader has gone
+  // (`woxi eval '…' | head -c 100`) panicked with "failed printing to
+  // stdout: Broken pipe" and a backtrace. Like other command-line tools,
+  // just end quietly when the output is no longer read. The signal mask is
+  // inherited across exec, so a parent that blocks SIGPIPE would still turn
+  // the signal into an EPIPE error (and the panic): unblock it as well.
+  #[cfg(unix)]
+  // SAFETY: called once at startup, before any other thread exists;
+  // restoring the default disposition of a signal and removing it from
+  // this thread's mask (which spawned threads inherit) has no other effect.
+  unsafe {
+    libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    let mut set: libc::sigset_t = std::mem::zeroed();
+    libc::sigemptyset(&raw mut set);
+    libc::sigaddset(&raw mut set, libc::SIGPIPE);
+    libc::pthread_sigmask(
+      libc::SIG_UNBLOCK,
+      &raw const set,
+      std::ptr::null_mut(),
+    );
+  }
+  // On macOS the SIGPIPE of a write to a pipe is sent to the process, not
+  // the writing thread, so the worker below can see the EPIPE error and
+  // start printing the panic before the signal ends the process. Such a
+  // panic ends the process the way the signal would, without a message.
+  let default_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    let payload = info.payload();
+    let message = payload
+      .downcast_ref::<String>()
+      .map(String::as_str)
+      .or_else(|| payload.downcast_ref::<&str>().copied())
+      .unwrap_or("");
+    if message.starts_with("failed printing to stdout")
+      && message.contains("Broken pipe")
+    {
+      #[cfg(unix)]
+      // SAFETY: re-raising the signal whose default action ends the
+      // process; nothing runs after it.
+      unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        libc::raise(libc::SIGPIPE);
+      }
+      std::process::exit(141);
+    }
+    default_hook(info);
+  }));
   let cli = Cli::parse();
   // Run all work on a worker thread with a large stack. The interpreter and
   // its output formatters recurse over the expression tree; `stacker` grows the

@@ -389,6 +389,83 @@ mod set_list_call_target {
   }
 }
 
+mod evaluated_lhs_head {
+  use super::*;
+
+  /// The head of an assignment's left-hand side is evaluated, so a symbol
+  /// bound to another symbol defines the rule on that symbol.
+  #[test]
+  fn set_delayed_defines_rule_on_bound_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = f; g[x_] := x^2; {g[3], f[3], DownValues[f], DownValues[g]}"
+      )
+      .unwrap(),
+      "{9, 9, {HoldPattern[f[x_]] :> x^2}, {}}"
+    );
+  }
+
+  #[test]
+  fn set_defines_rule_on_bound_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret("g = f; g[x_] = x^3; {g[2], f[2]}").unwrap(),
+      "{8, 8}"
+    );
+  }
+
+  #[test]
+  fn chain_of_bound_symbols_is_followed() {
+    clear_state();
+    assert_eq!(
+      interpret("g = f; k = g; k[x_] := 2 x; {f[4], DownValues[k]}").unwrap(),
+      "{8, {}}"
+    );
+  }
+
+  #[test]
+  fn conditional_definition_on_bound_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret("g = f; g[x_] /; x > 0 := 1; {f[1], f[-1]}").unwrap(),
+      "{1, f[-1]}"
+    );
+  }
+
+  #[test]
+  fn head_bound_to_call_defines_subvalue() {
+    clear_state();
+    assert_eq!(
+      interpret("g = h[1]; g[x_] := x + 1; {h[1][2], SubValues[h]}").unwrap(),
+      "{3, {HoldPattern[h[1][x_]] :> x + 1}}"
+    );
+  }
+
+  /// A Manipulate-style local variable initialized to a placeholder
+  /// symbol and then given a definition in the body.
+  #[test]
+  fn module_variable_bound_to_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret("Module[{g = f}, g[a_, b_] := a - b; g[5, 2]]").unwrap(),
+      "3"
+    );
+  }
+
+  #[test]
+  fn head_bound_to_protected_symbol_fails() {
+    clear_state();
+    let r = woxi::interpret_with_stdout("g = Sin; g[x_] := 1").unwrap();
+    assert_eq!(r.result, "$Failed");
+    assert!(
+      r.warnings
+        .iter()
+        .any(|w| w.contains("Tag Sin in Sin[x_] is Protected"))
+    );
+  }
+}
+
 mod set_delayed {
   use super::*;
 
@@ -939,6 +1016,54 @@ mod default_values {
 mod compile {
   use super::*;
 
+  // Compiled code that meets a singularity or overflows stops with a
+  // numerical error and reruns uncompiled, so the result is the exact
+  // symbolic value rather than a machine infinity that passes as `_Real`.
+  #[test]
+  fn non_finite_machine_results_fall_back_to_uncompiled_evaluation() {
+    clear_state();
+    assert_eq!(
+      interpret("Compile[{x}, Cot[x]][0.]").unwrap(),
+      "ComplexInfinity"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Tan[x] + Csc[x]][0.]").unwrap(),
+      "ComplexInfinity"
+    );
+    assert_eq!(
+      interpret("Compile[{x}, Log[x]][0.]").unwrap(),
+      "Indeterminate"
+    );
+    assert_eq!(
+      interpret("Head[Compile[{x}, x^2][1.*^300]]").unwrap(),
+      "Real"
+    );
+    assert_eq!(
+      interpret("MachineNumberQ[Compile[{x}, x*x][1.*^200]]").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[Quiet[Compile[{{n, _Integer}, a}, \
+         Table[{k, Cot[a k]}, {k, n}]][2, 0.]], {_, _Real}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    // A finite result stays compiled and agrees with the uncompiled
+    // `1/Tan[x]` bit for bit. Its last digit is the platform libm's (see
+    // "Cross-platform libm differences" in conformance_gaps.md), so it is
+    // compared against Woxi's own evaluation rather than a literal.
+    assert_eq!(
+      interpret("Compile[{x}, Cot[x]][1.]").unwrap(),
+      interpret("1/Tan[1.]").unwrap()
+    );
+    assert_eq!(
+      interpret("Round[10^6 Compile[{x}, Cot[x]][1.]]").unwrap(),
+      "642093"
+    );
+  }
+
   // A compiled function that calls itself (through the global symbol that
   // holds it) recurses with its arguments bound at their declared types:
   // integer arrays stay integer arrays and a real signature gives reals.
@@ -1320,6 +1445,50 @@ mod compile {
     )
     .unwrap();
     assert_eq!(r.result, "CompiledFunction");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
+  // Re-evaluating a compiled function read back from its source form (as a
+  // notebook front end does with a stored variable) is no wrong argument
+  // count: it stays the same callable value, without a
+  // `CompiledFunction::argrx` message.
+  #[test]
+  fn compiled_function_source_form_reevaluates_silently() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      r#"cf = Compile[{{v, _Integer, 1}}, Total[v]];
+         cf2 = ToExpression[ToString[cf, InputForm]];
+         lst = Compile[{{x, _Real}}, x^2, RuntimeAttributes -> {Listable}];
+         lst2 = ToExpression[ToString[lst, InputForm]];
+         {Head[cf2], cf2[{1, 2, 3}], lst2[{1., 2.}]}"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "{CompiledFunction, 6, {1., 4.}}");
+    assert!(
+      r.warnings.is_empty(),
+      "unexpected messages: {:?}",
+      r.warnings
+    );
+  }
+
+  // Re-evaluating a compiled function (Woxi's own two-part form, its
+  // Listable variant, or a version-less notebook dump) does not report
+  // `CompiledFunction::argrx` for its argument count.
+  #[test]
+  fn compiled_function_reevaluation_is_silent() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "{CompiledFunction[{x}, x^2][3], \
+        CompiledFunction[{{x, _Real, 0}}, 2 x, Listable][{1., 2.}], \
+        CompiledFunction[{{Blank[Real], 1}}, {{3, 1, 0}}, {0, 1, 1, 0, 1}, \
+          {{1, 5}, {2}}, Function[{p}, -p], Evaluate][{1., 2.}]}",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{9., {2., 4.}, {-1., -2.}}");
     assert!(
       r.warnings.is_empty(),
       "unexpected messages: {:?}",
@@ -7073,6 +7242,66 @@ mod scoping_capture_avoidance {
       "{a[1], a, {a, 1}, a}"
     );
   }
+
+  #[test]
+  fn locals_do_not_capture_symbols_inside_curried_calls() {
+    // The argument's symbol sits in a pure function applied inside another
+    // one, `(t = #; …) &[…] &`. Module's `t` used to capture it, so the
+    // argument's assignment set the local `t` (a plot variable here) to an
+    // expression in itself and exceeded $RecursionLimit.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g[f_] := Module[{t}, t = 1; f[2]; {t, s}]; \
+         g[(((s = #; s + t) &)[#] &)]"
+      )
+      .unwrap(),
+      "{1, 2}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g[f_] := Module[{t}, t = 1; f[2]; t]; \
+         {g[((t = #) &)[#] &], g[(<|1 -> (t = #)|>[1] &)], t}"
+      )
+      .unwrap(),
+      "{1, 1, 2}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p[{f_, r_, t_}] := c[{(f[Re[#]] &), r, t}]; \
+         c[{f_, {a_, b_}, _}] := Module[{t}, \
+           Head[ParametricPlot[Evaluate[ReIm[f[(1 - t) a + t b]]], {t, 0, 1}]]]; \
+         p[{(t = 2 #; # t) &, {1, 2}, {0, 1}}]"
+      )
+      .unwrap(),
+      "Graphics"
+    );
+  }
+
+  // Regression: a symbol inside a pure function applied within the value
+  // (`(q[t] &)[#] &`) went unseen, so the local `t` captured it.
+  #[test]
+  fn locals_do_not_capture_symbols_of_applied_functions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "h[x_] := Module[{t}, Hold[x, t]]; \
+         First[h[(q[t] &)[#] &]] === Hold[(q[t] &)[#] &][[1]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "p[{f_, r_}] := Module[{t}, Table[f[t], {t, r}]]; \
+         p[{((t = 2 #; t) &)[#] &, 2}]; t"
+      )
+      .unwrap(),
+      "4"
+    );
+  }
 }
 
 mod upvalue_argument_patterns {
@@ -7408,6 +7637,118 @@ mod list_pattern_with_sequence_before_blank {
       interpret("g[{x_, y__}] := 1; g[{x_, y_, z_}] := 2; DownValues[g]")
         .unwrap(),
       "{HoldPattern[g[{x_, y_, z_}]] :> 2, HoldPattern[g[{x_, y__}]] :> 1}"
+    );
+  }
+}
+
+// Calls whose head is neither a built-in nor named anywhere in Woxi skip the
+// built-in dispatchers once no user rule applies (see
+// `may_have_builtin_dispatch`). Everything the evaluator does for such a
+// head before that point must still happen.
+mod inert_user_heads {
+  use super::*;
+
+  #[test]
+  fn stay_unevaluated() {
+    clear_state();
+    assert_eq!(interpret("Glyph[1, x]").unwrap(), "Glyph[1, x]");
+    assert_eq!(interpret("step[0.5, 2]").unwrap(), "step[0.5, 2]");
+  }
+
+  #[test]
+  fn flat_attribute_flattens() {
+    clear_state();
+    assert_eq!(
+      interpret("SetAttributes[Trail, Flat]; Trail[a, Trail[b, c], d]")
+        .unwrap(),
+      "Trail[a, b, c, d]"
+    );
+  }
+
+  #[test]
+  fn orderless_attribute_sorts() {
+    clear_state();
+    assert_eq!(
+      interpret("SetAttributes[Bag, Orderless]; Bag[c, a, b]").unwrap(),
+      "Bag[a, b, c]"
+    );
+  }
+
+  #[test]
+  fn listable_attribute_threads() {
+    clear_state();
+    assert_eq!(
+      interpret("SetAttributes[Wrap, Listable]; Wrap[{1, 2}, x]").unwrap(),
+      "{Wrap[1, x], Wrap[2, x]}"
+    );
+  }
+
+  #[test]
+  fn flat_one_identity() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "SetAttributes[Strand, {Flat, OneIdentity}]; Strand[Strand[a]]"
+      )
+      .unwrap(),
+      "Strand[a]"
+    );
+  }
+
+  #[test]
+  fn sequence_splices() {
+    clear_state();
+    assert_eq!(
+      interpret("Holder[Sequence[1, 2], 3]").unwrap(),
+      "Holder[1, 2, 3]"
+    );
+  }
+
+  #[test]
+  fn unevaluated_wrapper_kept() {
+    clear_state();
+    assert_eq!(
+      interpret("Holder[Unevaluated[1 + 2]]").unwrap(),
+      "Holder[Unevaluated[1 + 2]]"
+    );
+  }
+
+  #[test]
+  fn up_value_applies() {
+    clear_state();
+    assert_eq!(
+      interpret("Piece /: k_?NumericQ Piece[len_] := Piece[k len]; 3 Piece[2]")
+        .unwrap(),
+      "Piece[6]"
+    );
+  }
+
+  #[test]
+  fn unmatched_down_value_leaves_call() {
+    clear_state();
+    assert_eq!(
+      interpret("Grow[n_Integer] := n + 1; {Grow[1], Grow[x]}").unwrap(),
+      "{2, Grow[x]}"
+    );
+  }
+
+  // A turtle path built from inert heads: scaled by an upvalue, spliced by
+  // a Flat head and replaced level by level, as curve-rewriting programs do.
+  #[test]
+  fn rewritten_turtle_path() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "SetAttributes[Trail, Flat]; \
+         Trail /: k_ p_Trail := (k # &) /@ p; \
+         Fwd /: k_ Fwd[d_] := Fwd[k d]; \
+         Rot /: _ Rot[a_] := Rot[a]; \
+         rule = Trail[Fwd[1/2], Rot[90], Fwd[1/2]]; \
+         p = Nest[# /. Fwd[d_] :> d rule &, Trail[Fwd[1]], 2]; \
+         {Length[p], Count[p, _Fwd], First[p]}"
+      )
+      .unwrap(),
+      "{7, 4, Fwd[1/4]}"
     );
   }
 }
