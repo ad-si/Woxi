@@ -57,7 +57,7 @@ pub fn with_image_size_multiplier<R>(
 
 /// Whether `options` give an `ImageSize` other than `Automatic`. Nested
 /// option lists (`Graphics[prims, {opts}]`) are looked through.
-fn has_explicit_image_size(options: &[Expr]) -> bool {
+pub(crate) fn has_explicit_image_size(options: &[Expr]) -> bool {
   options.iter().any(|o| match o {
     Expr::List(items) => has_explicit_image_size(items),
     _ => matches!(

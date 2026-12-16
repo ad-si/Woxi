@@ -892,10 +892,13 @@ pub fn interval_member_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 1 {
     return Ok(unevaluated("IntervalMemberQ", args));
   }
+  // The operator form does not count: any other count is `argrx`.
   if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(
-      "IntervalMemberQ expects 1 or 2 arguments".into(),
+    let n = args.len();
+    crate::emit_message(&format!(
+      "IntervalMemberQ::argrx: IntervalMemberQ called with {n} arguments; 2 arguments are expected."
     ));
+    return Ok(unevaluated("IntervalMemberQ", args));
   }
 
   if centered_interval_extract_is_some(&args[0])
@@ -906,8 +909,17 @@ pub fn interval_member_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       None => unevaluated("IntervalMemberQ", args),
     });
   }
+  // Anything else than an interval contains nothing; a list of them is
+  // threaded over.
   let Some(spans) = is_interval(&args[0]) else {
-    return Ok(unevaluated("IntervalMemberQ", args));
+    if let Expr::List(items) = &args[0] {
+      return items
+        .iter()
+        .map(|item| interval_member_q_ast(&[item.clone(), args[1].clone()]))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| Expr::List(v.into()));
+    }
+    return Ok(bool_expr(false));
   };
 
   // A list of test points threads: IntervalMemberQ[iv, {p1, p2, …}] returns
