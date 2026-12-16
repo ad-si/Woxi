@@ -10,7 +10,7 @@ use crate::InterpreterError;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::math_ast::try_eval_to_f64;
 use crate::helpers::unevaluated;
-use crate::syntax::{Expr, expr_to_string};
+use crate::syntax::Expr;
 use rand::RngExt;
 
 type Point = Vec<f64>;
@@ -282,21 +282,20 @@ fn parametric_sampler(region_args: &[Expr]) -> Option<Sampler> {
 
 pub fn random_point_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &*crate::functions::math_ast::integral_dims(args);
-  let call_str = || expr_to_string(&unevaluated("RandomPoint", args));
+  let call_expr = unevaluated("RandomPoint", args);
   let dims: Option<Vec<usize>> = match args.get(1) {
     None => None,
     Some(spec) => {
       if let Some(d) = parse_dims(spec) {
         Some(d)
       } else {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          "RandomPoint::array: The array dimensions ",
-          spec,
-          &format!(
-            " given in position 2 of {} should be a list of non-negative machine-sized integers giving the dimensions for the result.",
-            call_str()
-          ),
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("RandomPoint::array: The array dimensions ".to_string()),
+crate::syntax::MessagePiece::Expr(spec),
+crate::syntax::MessagePiece::Text(" given in position 2 of ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(" should be a list of non-negative machine-sized integers giving the dimensions for the result.".to_string()),
+]));
         return Ok(unevaluated("RandomPoint", args));
       }
     }

@@ -54,6 +54,33 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
     );
   }
 
+  // An isotope may also be named by its element's symbol and mass number.
+  #[test]
+  fn isotope_data_symbol_and_mass_number_name() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"IsotopeData["U235"]"#).unwrap(),
+      "Entity[Isotope, Uranium235]"
+    );
+    assert_eq!(
+      interpret(r#"IsotopeData["Ir189", "NeutronNumber"]"#).unwrap(),
+      "112"
+    );
+    assert_eq!(
+      interpret(r#"IsotopeData["Cn285", "AtomicNumber"]"#).unwrap(),
+      "112"
+    );
+    // The symbol is case-sensitive and the mass number must exist.
+    assert_eq!(
+      interpret(r#"Quiet[IsotopeData["CO60"]]"#).unwrap(),
+      "IsotopeData[CO60]"
+    );
+    assert_eq!(
+      interpret(r#"Quiet[IsotopeData["U1"]]"#).unwrap(),
+      "IsotopeData[U1]"
+    );
+  }
+
   #[test]
   fn isotope_data_element_name_pair_is_not_an_entity() {
     clear_state();
@@ -157,6 +184,7 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
        EntityProperty[Isotope, IsotopeAbundance], \
        EntityProperty[Isotope, Lifetime], \
        EntityProperty[Isotope, MassNumber], \
+       EntityProperty[Isotope, Name], \
        EntityProperty[Isotope, NeutronNumber], \
        EntityProperty[Isotope, Stable], \
        EntityProperty[Isotope, StandardName], \
@@ -268,16 +296,49 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
     );
   }
 
-  // The full symbol sets the atomic number below the mass number.
+  // The full symbol is a two-row grid: the mass number above the atomic
+  // number on the left, the element symbol spanning both rows, and the
+  // neutron number at the lower right.
   #[test]
   fn isotope_data_full_symbol() {
     clear_state();
     assert_eq!(
       interpret(
         "IsotopeData[\"Thorium209\", \"FullSymbol\"] === \
-         Row[{Subsuperscript[\"\", 90, 209], \"Th\"}]"
+         Grid[{{Style[209, Smaller], \"Th\", \"\"}, \
+               {Style[90, Smaller], SpanFromAbove, Style[119, Smaller]}}, \
+              Alignment -> {{Right, Center, Left}, {Center}}, \
+              Spacings -> {0, 0}]"
       )
       .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "IsotopeData[\"Hydrogen1\", \"FullSymbol\"][[1, 2]] === \
+         {Style[1, Smaller], SpanFromAbove, Style[0, Smaller]}"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // The common name is the lowercase element name and the mass number,
+  // except for the three hydrogen isotopes, which have names of their own.
+  #[test]
+  fn isotope_data_name() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "IsotopeData[#, \"Name\"] & /@ {\"Hydrogen1\", \"Hydrogen2\", \
+         \"Hydrogen3\", \"Helium3\", \"Carbon12\", \"Uranium238\"}"
+      )
+      .unwrap(),
+      "{hydrogen, deuterium, tritium, helium 3, carbon 12, uranium 238}"
+    );
+    assert_eq!(
+      interpret("IsotopeData[\"Nickel56\", \"Name\"] === \"nickel 56\"")
+        .unwrap(),
       "True"
     );
   }
