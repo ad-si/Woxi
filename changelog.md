@@ -9,6 +9,170 @@
     form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
     options such as `Assumptions -> t > 0`, which used to leave it
     unevaluated.
+- A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
+    style when merged by `Show`; every contour used to take the last style.
+- `ContourLabels -> f` labels each contour with the primitive
+    `f[x, y, level]` gives (e.g. a `Style`d `Text` with a `Background`),
+    instead of a plain `Text` of the level.
+- A `Manipulate` control whose domain is a single color
+    (`{{c, Blue, ""}, Blue}` or `{c, Red}`) is a color slider, as in
+    Wolfram, instead of being dropped.
+    A color control's handle follows a value set from code or restored
+    from a saved notebook to that color's hue.
+- The quads of a translucent `Plot3D` or `ParametricPlot3D` surface
+    (`PlotStyle -> Opacity[…]`) overlap their neighbors a little, so no
+    light seams trace the sampling grid across the surface. Only the
+    diagonal inside each quad used to be covered.
+- `PieChart3D` honors `SectorOrigin`: `{θ, r0}` starts the slices at
+    angle `θ` (clockwise or counterclockwise) and leaves a hole of radius
+    `r0` in the middle, turning the pie into a ring. Its chart labels keep
+    the color and size of a `Style[label, color, size]` wrapper instead of
+    always being drawn in the default gray at 12pt.
+- A `Manipulate` with many state variables opens faster: the source of
+    each variable is parsed once and reused, instead of being parsed again
+    every time the variables are bound while the controls are inspected.
+    A Demonstration with about eighty small state tables re-parsed over
+    8000 of them before drawing its first frame.
+- An unboxed 3D scene fitted to its contents at a fixed `ImageSize`
+    frames each `Line` by its own bounding box, as Wolfram does, instead
+    of by the points it runs through. A curve whose ends don't reach the
+    corners of its bounding box (an orbit flying radially out of a `Ball`)
+    used to be enlarged until it touched the edges of the picture, and
+    the scene ended up off center.
+- A boxed `Graphics3D` with an automatic range inside a `Manipulate`,
+    seen from the default camera, is framed by the sphere around its box,
+    so the box keeps one size as the contents change, as in Wolfram. Given
+    only a width, the picture is as tall as the box needs. It used to fill
+    the width with the box outline, drawing it about 1.2× too large.
+- In `Graphics3D`, the outline edge between two faces lying in one plane
+    (a flat sheet split into faces, or faces folded flat onto each other)
+    stays visible over the other faces of that plane, as the Wolfram front
+    end's depth offset draws it. Such an edge used to count as hidden
+    inside a solid, so the faces drawn after it painted over it.
+- `ChemicalData` describes cholesterol, testosterone, norethindrone,
+    strychnine, amygdalin and beta-carotene as their natural
+    stereoisomers, as Wolfram does. Their `"MoleculePlot"`,
+    `"SpaceFillingMoleculePlot"` and `"AtomPositions"` used to be
+    `Missing["NotAvailable"]`, because PubChem has no 3-D conformer for the
+    stereo-less records the table pointed at.
+- A `Graphics3D` seen through a `ViewVector` camera keeps its axes: each
+    axis is drawn in perspective through `AxesOrigin` (or along its box
+    edge) with its tick labels, as in the Wolfram front end. They used to
+    be left out of every `ViewVector` view.
+- `Text` in `Graphics3D` is no longer dropped when its anchor lies outside
+    an explicit `PlotRange`, so axis names placed just past the ends of
+    the range show beside the picture as in Wolfram.
+- `TicksStyle -> 0` in 3D graphics keeps the tick labels at their usual
+    size instead of shrinking them to nothing.
+
+- A `PlotRange` given to `Show` around a `Plot` pads the plot's range by
+    the same `Scaled[0.02]` margins as Wolfram when the curve is real on
+    part of its domain alone (`Sqrt[1 - x^2]` over `{x, -2, 2}`). Such a
+    curve used to be drawn much too small, because the margins were
+    measured from the sampled points instead of the domain.
+- In `Graphics3D`, the outline edges of an opaque `Polygon` are drawn with
+    the same depth offset toward the viewer as a `Line`, as in the Wolfram
+    front end, so the edge of a panel sunk a little into a thin rod laid
+    along it shows over the rod. The creases between the polygons of an
+    open surface seen from its hollow side (an umbrella seen from below)
+    are no longer taken for hidden edges on the far side of a solid.
+- `Show[image, Graphics[…], PlotRange -> All]` shows the whole image, as
+    Wolfram does, with the range covering both the image and the overlay.
+    The image used to be cropped to the extent of the overlaid lines and
+    points, so a route drawn over a map showed only the stretch of map
+    under it.
+- A flat pair `Frame -> {x, y}` sets the horizontal edges (bottom and top)
+    from `x` and the vertical edges (left and right) from `y`, as Wolfram
+    draws it. `Frame -> {True, False}` on a color-bar legend now puts the
+    tick labels under the bar instead of stacking them on its left side.
+- A translucent 3D surface is painted as one smooth sheet even when lines
+    are drawn over it, such as the boundary of a `RegionFunction` cut or a
+    `Line` combined with it by `Show`. Each line used to close the surface's
+    translucent layer, splitting it into hundreds of pieces with light
+    seams tracing the tessellation between them. A `Plot3D` surface also
+    no longer shows seams between its own translucent facets.
+- `TransitiveReductionGraph` drops self-loops, so a reflexive order
+    relation (such as `SubsetQ` over all pairs) reduces to its Hasse
+    diagram. It keeps the input graph's options (`VertexLabels`,
+    `ImageSize`, …) and accepts trailing options like `PlotLabel`, which
+    it merges in as `Graph[g, opts]` does. Both cases used to stay
+    unevaluated.
+- A compiled function read back from its source form
+    (`ToExpression[ToString[Compile[…], InputForm]]`, or a stored
+    `Manipulate` variable holding one) stays the same callable value
+    instead of printing a spurious `CompiledFunction::argrx` message.
+- Woxi Studio: a `Manipulate` custom control whose builder draws a choice
+    widget bound to its variable (`{{k, 1, "pick"}, choices,
+    PopupMenu[Dynamic[k, setter], Sequence @@ #2, opts…] &}`), at the top
+    level or as a `Control[…]` in a `Grid` layout, is drawn as that menu and
+    runs the builder's setter when a choice is picked. It used to be
+    dropped, leaving no way to change the variable.
+- `RegionPlot3D` draws regions combined with `Nand`, `Nor`, `Implies`,
+    `Xor` or `Equivalent` as smooth surfaces, like `And`, `Or` and `Not`.
+    They used to fall back to a staircase of voxel faces, so a
+    cylindrical hole cut with `Nand` came out as stacked cubes.
+- In `Graphics3D`, the depth offset that keeps a `Line` drawn over the
+    surfaces it runs along applies only between opaque lines and opaque
+    faces, as in the Wolfram front end. A line running inside a
+    translucent solid (a ray through a glassy sphere) shows dimmed
+    through its front instead of at full strength, and a translucent
+    line just behind a small opaque ball no longer shows across it.
+- `Scale[g, s]` and `GeometricTransformation[g, t]` widen the relative
+    `Thickness` of the lines in `g` by the transform's magnification, as
+    Wolfram draws them, so strokes grow along with a scaled-up shape.
+    Absolute widths (`AbsoluteThickness`, `Thick`, the default line) stay
+    as they are.
+- A 3D plot surface colored by `PlotStyle` keeps the default theme's white
+    `Specularity` highlight when the plot sets a `Lighting` option, such as
+    `Lighting -> "Neutral"`, as a published Demonstration snapshot shows.
+    It used to be drawn matte, with flatter and more saturated colors.
+- `N[expr, 0]` gives the accuracy of each number's magnitude correctly
+    rounded (`N[1/3, 0]` is ``0``0.47712125471966244``), not off in the
+    last digit from the platform's `Log10`.
+- `InsertLinebreaks` keeps the line breaks already in its string and wraps
+    each line on its own, so a line that fits stays whole. It used to count
+    a break as part of a word, which split a short line in two.
+- A `PlotLabel -> Style[Column[{…}], size]` title one of whose lines holds
+    a fraction (also inside an exponent, `10^(a - b/(T + c))`) stacks that
+    fraction, as the unstyled `Column` title already did, instead of
+    flattening it to `b/(T + c)` in a line that ran past the picture.
+- The accuracy of a zero of precision 0 (`N[1/3, 0]` is
+    `0``0.47712125471966244`) is worked out from all digits of the number,
+    so it no longer depends on how the platform rounds a machine `log10`.
+- A `"∑"` (or other large-operator) string in a typeset label is literal
+    text, set at the size of the text around it rather than as a
+    display-size summation sign.
+- A `BaseStyle` on a `Row` or `Column` in a plot label
+    (`Row[{…}, BaseStyle -> {11, Italic}]`) styles the items it lays out,
+    as `Style[Row[{…}], 11, Italic]` does. It used to be ignored.
+- The rows of a `Column` nested in a `Column` plot label line up at the
+    outer column's edge instead of centering on the inner column's widest
+    row, and a label line holding one large glyph (`Style["—", 17]` before
+    11 pt text) is measured run by run, so it is no longer shrunk and
+    pushed past the picture's left edge.
+- The `Epilog` of the first plot of a `Show` is drawn over the points of
+    a `ListPlot` shown after a `ListLinePlot`, as over every other curve.
+    The points used to cover it (an `Inset` legend, say).
+- In Woxi Studio, the tab labels of a `TabView` driven by a hidden
+    control show the other controls' current values
+    (`Row[{p, "th percentile"}]` reads "95th percentile") and follow
+    them as they change.
+- `ComplexExpand` expands a fractional power of a negative rational into
+    its real and imaginary parts (`ComplexExpand[(-1)^(1/3)]` is
+    `1/2 + I/2*Sqrt[3]`), so the roots `Solve` returns for `x^n == 1`
+    expand as well. They used to be left unchanged.
+- Textured 3D polygons: `FaceForm[Texture[img]]` paints faces with the
+    image like a bare `Texture[img]`, exact `VertexTextureCoordinates`
+    (`Sqrt[3]/2`) are accepted, and a textured polygon cut down to the
+    `PlotRange` keeps its texture. Several textured graphics combined in
+    one picture (a `Grid` or `GraphicsRow`) no longer share image and
+    clip ids, which used to cut parts of their faces away.
+- A `Plot3D` surface drawn without a mesh (`Mesh -> None` or
+    `Mesh -> False`) keeps its black `BoundaryStyle` outline when shown
+    with other graphics (`Show[{Plot3D[…], Graphics3D[…]}]`), as in
+    Wolfram. The outline used to travel into `Show` only as part of the
+    default mesh, so a mesh-less surface lost its rim there, and a
+    custom `BoundaryStyle` was never carried along.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
