@@ -30902,3 +30902,42 @@ mod simplify_sine_power_reduction {
     );
   }
 }
+
+mod inverse_trig_of_its_function_on_an_interval {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Simplify[ArcTan[Tan[t]], -Pi/2 < t < Pi/2]", "t"),
+      (
+        "Simplify[ArcTan[Tan[t]], t >= -Pi/2 && t < Pi/2]",
+        "ArcTan[Tan[t]]",
+      ),
+      ("Simplify[ArcTan[Tan[t]], 0 < t < 1]", "t"),
+      ("Simplify[ArcTan[Tan[t]], t > 0 && t < 1]", "t"),
+      ("Simplify[ArcTan[Tan[t]], t > 0 && t < 2]", "ArcTan[Tan[t]]"),
+      ("Simplify[ArcTan[Tan[t]], 0 < t < Pi]", "ArcTan[Tan[t]]"),
+      ("Simplify[ArcTan[Tan[t]], {t > -Pi/2, t < Pi/2}]", "t"),
+      ("Simplify[ArcCot[Cot[t]], -Pi/2 < t < Pi/2]", "t"),
+      ("Simplify[ArcCot[Cot[t]], t > 0 && t < Pi/2]", "t"),
+      ("Simplify[ArcCot[Cot[t]], 0 < t <= Pi/2]", "t"),
+      ("Simplify[ArcCot[Cot[t]], t > -Pi/2 && t < 0]", "t"),
+      ("Simplify[ArcCot[Cot[t]], 0 < t < Pi]", "ArcCot[Cot[t]]"),
+      ("Refine[ArcTan[Tan[t]], t > -Pi/2 && t < Pi/2]", "t"),
+      ("Refine[ArcCot[Cot[t]], t > 0 && t < Pi/2]", "t"),
+      ("Simplify[2 ArcTan[Tan[t]] + 1, t > -1 && t < 1]", "1 + 2*t"),
+      ("FullSimplify[ArcTan[Tan[t]], t > -Pi/2 && t < Pi/2]", "t"),
+      ("Simplify[ArcSin[Sin[t]], {t > -Pi/2, t < Pi/2}]", "t"),
+      ("Refine[ArcTan[Tan[x]], -Pi/2 < Re[x] < Pi/2]", "x"),
+      ("Simplify[ArcCos[Cos[t]], {t > 0, t < 2, t < 5}]", "t"),
+      (
+        "Simplify[ArcCos[Cos[t]], t > 0 && t < 2 && t < 5 && t > -3]",
+        "t",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

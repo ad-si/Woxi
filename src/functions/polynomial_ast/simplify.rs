@@ -1524,7 +1524,7 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
         && inner_args.len() == 1
       {
         // Check if -Pi/2 < Re[x] < Pi/2 is in assumptions
-        if is_in_arctan_range(&inner_args[0], info, assumption) {
+        if is_in_arctan_range(&inner_args[0], assumption) {
           return inner_args[0].clone();
         }
       }
@@ -3353,6 +3353,8 @@ fn numeric_bounds_of(
       Expr::FunctionCall { name, args } if name == "And" => {
         stack.extend(args.iter().cloned());
       }
+      // A list of assumptions holds jointly.
+      Expr::List(items) => stack.extend(items.iter().cloned()),
       Expr::Comparison {
         operands,
         operators,
@@ -3367,11 +3369,16 @@ fn numeric_bounds_of(
             _ => continue,
           };
           if is_var(small) {
-            if let Some(v) = num(big) {
+            // Of several bounds the tightest counts; at the same value, the
+            // one that excludes it.
+            if let Some(v) = num(big)
+              && hi.is_none_or(|(h, _)| v < h || (v == h && !closed))
+            {
               hi = Some((v, closed));
             }
           } else if is_var(big)
             && let Some(v) = num(small)
+            && lo.is_none_or(|(l, _)| v > l || (v == l && !closed))
           {
             lo = Some((v, closed));
           }
@@ -3410,6 +3417,8 @@ fn confined_to(
 /// of the complementary root, on an interval where they invert:
 ///   ArcSin[Sin[z]] → z for -Pi/2 <= z <= Pi/2 (ArcCsc likewise, z != 0),
 ///   ArcCos[Cos[z]] → z for 0 <= z <= Pi (ArcSec likewise, z != Pi/2),
+///   ArcTan[Tan[z]] → z for -Pi/2 < z < Pi/2,
+///   ArcCot[Cot[z]] → z for -Pi/2 < z <= Pi/2,
 ///   ArcCos[Sqrt[1 - x^2]] → ArcSin[x] and ArcSin[Sqrt[1 - x^2]] → ArcCos[x]
 ///   for 0 <= x <= 1, ArcSec/ArcCsc of Sqrt[1/(1 - x^2)] likewise, and the
 ///   same for the …Degrees variants.
@@ -3427,7 +3436,10 @@ fn refine_inverse_trig_on_interval(
     Some(b) => (b, true),
     None => (name.as_str(), false),
   };
-  if !matches!(base, "ArcSin" | "ArcCos" | "ArcSec" | "ArcCsc") {
+  if !matches!(
+    base,
+    "ArcSin" | "ArcCos" | "ArcSec" | "ArcCsc" | "ArcTan" | "ArcCot"
+  ) {
     return None;
   }
   let half_pi = std::f64::consts::FRAC_PI_2;
@@ -3448,12 +3460,17 @@ fn refine_inverse_trig_on_interval(
           || confined_to(z, assumption, 0.0, false, half_pi, true)
       }
       "ArcCos" => confined_to(z, assumption, 0.0, true, 2.0 * half_pi, true),
+      "ArcTan" => confined_to(z, assumption, -half_pi, false, half_pi, false),
+      "ArcCot" => confined_to(z, assumption, -half_pi, false, half_pi, true),
       _ => {
         confined_to(z, assumption, 0.0, true, half_pi, false)
           || confined_to(z, assumption, half_pi, false, 2.0 * half_pi, true)
       }
     };
     return inside.then(|| z.clone());
+  }
+  if matches!(base, "ArcTan" | "ArcCot") {
+    return None;
   }
   // ArcF[Sqrt[1 - x^2]] or ArcF[Sqrt[1/(1 - x^2)]].
   let root = match &args[0] {
@@ -3716,33 +3733,36 @@ fn extract_pi_integer_coefficient(
 }
 
 /// Check if -Pi/2 < Re[x] < Pi/2 is stated in assumptions.
-fn is_in_arctan_range(
-  _x: &Expr,
-  _info: &AssumptionInfo,
-  assumption: &Expr,
-) -> bool {
-  // Check if the assumption directly states this range.
-  // Look for chained comparison: -Pi/2 < Re[x] < Pi/2
-  // or in And assumptions
-  check_arctan_range_in_assumption(assumption)
-}
-
-fn check_arctan_range_in_assumption(assumption: &Expr) -> bool {
+fn is_in_arctan_range(x: &Expr, assumption: &Expr) -> bool {
   match assumption {
+    // -Pi/2 < x < Pi/2 or -Pi/2 < Re[x] < Pi/2
     Expr::Comparison {
       operands,
       operators,
     } if operands.len() == 3 && operators.len() == 2 => {
-      // Check pattern: -Pi/2 < Re[x] < Pi/2
-      matches!(
-        (&operators[0], &operators[1]),
-        (ComparisonOp::Less, ComparisonOp::Less)
-      ) && is_negative_pi_over_2(&operands[0])
+      let is_x = |e: &Expr| {
+        crate::syntax::expr_to_string(e) == crate::syntax::expr_to_string(x)
+      };
+      let about_x = match &operands[1] {
+        Expr::FunctionCall { name, args }
+          if name == "Re" && args.len() == 1 =>
+        {
+          is_x(&args[0])
+        }
+        other => is_x(other),
+      };
+      about_x
+        && matches!(
+          (&operators[0], &operators[1]),
+          (ComparisonOp::Less, ComparisonOp::Less)
+        )
+        && is_negative_pi_over_2(&operands[0])
         && is_pi_over_2(&operands[2])
     }
     Expr::FunctionCall { name, args } if name == "And" => {
-      args.iter().any(check_arctan_range_in_assumption)
+      args.iter().any(|a| is_in_arctan_range(x, a))
     }
+    Expr::List(items) => items.iter().any(|a| is_in_arctan_range(x, a)),
     _ => false,
   }
 }
