@@ -63,16 +63,20 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
         &mut plot_opts,
         &mut overrides,
       );
-      // A scalar-pair `PlotRange -> {min, max}` is the *y* range only, as
-      // in `Plot` and `Graphics`: the x range still follows the curve.
-      // A bare `PlotRange -> r` is the square `{{-r, r}, {-r, r}}`.
+      // Unlike in `Plot`, the curve of a parametric plot has no preferred
+      // axis, so a scalar-pair `PlotRange -> {min, max}` limits both axes,
+      // like `{{min, max}, {min, max}}`; a curve running past `min` or
+      // `max` horizontally is clipped there too. Verified against
+      // FrontEnd-saved rasters. A bare `PlotRange -> r` is likewise the
+      // square `{{-r, r}, {-r, r}}`.
       if name == "PlotRange" && overrides.x.is_none() {
-        let scalar = try_eval_to_f64(
-          &evaluate_expr_to_expr(replacement)
-            .unwrap_or_else(|_| replacement.clone()),
-        )
-        .is_some_and(|r| r > 0.0);
-        if scalar {
+        let val = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.clone());
+        let scalar = try_eval_to_f64(&val).is_some_and(|r| r > 0.0);
+        let scalar_pair = matches!(&val, Expr::List(items)
+          if items.len() == 2
+            && items.iter().all(|e| try_eval_to_f64(e).is_some()));
+        if scalar || scalar_pair {
           overrides.x = overrides.y;
         }
       }
@@ -87,7 +91,8 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
 /// Pick the displayed x/y ranges and the SVG height for a parametric-style
 /// plot: explicit PlotRange components override the data extents, and the
 /// image aspect follows the displayed data (so circles render round) unless
-/// an explicit AspectRatio was given.
+/// an explicit AspectRatio was given (or `AspectRatio -> Full`, which
+/// stretches the plotting area over the whole image).
 fn apply_ranges_and_aspect(
   plot_opts: &mut PlotOptions,
   overrides: &PlotRangeOverrides,
@@ -101,7 +106,7 @@ fn apply_ranges_and_aspect(
     // Explicit AspectRatio sizes the plotting area; the total height is
     // derived in generate_svg_with_options once margins are known.
     plot_opts.aspect_ratio = Some(ar);
-  } else {
+  } else if !plot_opts.aspect_full {
     // `AspectRatio -> Automatic`, the default here: the plotting area takes
     // the proportions of the displayed ranges (circles stay round).
     plot_opts.aspect_automatic = true;
@@ -273,6 +278,12 @@ fn refinement_score(
   let u = (b.0 - a.0) / span;
   let mut score: Option<f64> = None;
   for ((p0, p1), p2) in ra.iter().zip(rb).zip(rc) {
+    let finite = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
+    // A curve that is absent all along the stretch (its slot gave no
+    // point) has nothing there to refine.
+    if !finite(p0) && !finite(p1) && !finite(p2) {
+      continue;
+    }
     if !p0.0.is_finite()
       || !p0.1.is_finite()
       || !p1.0.is_finite()
@@ -667,10 +678,24 @@ fn sample_whole_rows(
   // `{{fx, fy} /. rule}` curve slots) only steer styling and are flattened.
   let mut rows = Vec::new();
   if collect_pairs(&result, &mut rows) && !rows.is_empty() {
-    Some(rows)
-  } else {
-    None
+    return Some(rows);
   }
+  // Each curve is sampled on its own: a slot that gives no point at this
+  // parameter (`None`, as in `If[t > t0, {x, y}, None]`, or anything else
+  // non-numeric) leaves a gap in that curve only, while the other curves
+  // still get their points.
+  let mut rows = Vec::new();
+  let mut any_point = false;
+  for item in items {
+    let mut slot = Vec::new();
+    if collect_pairs(item, &mut slot) && !slot.is_empty() {
+      any_point = true;
+      rows.extend(slot);
+    } else {
+      rows.push((f64::NAN, f64::NAN));
+    }
+  }
+  any_point.then_some(rows)
 }
 
 /// Flatten a nested list of numeric `{x, y}` pairs into `out`. Returns
@@ -980,12 +1005,9 @@ fn curve_region_function(opt_args: &[Expr]) -> Option<Expr> {
     let (_, value) = crate::functions::graphics::option_name_value(opt)?;
     Some(value.into_owned())
   })?;
-  if matches!(&value, Expr::Function { body }
-    if matches!(body.as_ref(), Expr::Identifier(t) if t == "True"))
-  {
-    return None;
-  }
-  Some(evaluate_expr_to_expr(&value).unwrap_or(value))
+  crate::functions::field_plot::restricting_region_function(
+    &evaluate_expr_to_expr(&value).unwrap_or(value),
+  )
 }
 
 /// How a curve plot calls its `RegionFunction`: `f[x, y, t]` for a
@@ -1007,21 +1029,14 @@ fn parametric_curve_allows(
   if !x.is_finite() || !y.is_finite() {
     return false;
   }
-  let mut args = vec![Expr::Real(x), Expr::Real(y), Expr::Real(t)];
+  let mut args = vec![x, y, t];
   if kind == RegionArgs::Polar {
     // The point's distance from the origin: a curve such as `Sin[θ]`
     // retraces itself with negative radii, and those stretches are kept or
     // dropped by how far out they lie, like the first pass.
-    args.push(Expr::Real(x.hypot(y)));
+    args.push(x.hypot(y));
   }
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args,
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &args)
 }
 
 /// Drop the points of sampled curves that `RegionFunction -> region`
@@ -1380,7 +1395,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     samples = extend_to_domain_edges(&samples, &sample_at);
@@ -1419,8 +1434,16 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // set, not a per-curve cycle: `ParametricPlot[c, …, PlotStyle -> {Thick,
   // Red}]` draws one thick red curve. A group with a single slot counts as
   // a single curve; one with more slots keeps its per-slot cycle even when
-  // only one of them was drawn.
-  if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
+  // only one of them was drawn. A held non-list body (`{fx, fy} /. sols`
+  // with several solutions) is one function however many curves it gives,
+  // so they all share one combined style and color, as in `Plot`; a bare
+  // symbol holding a list counts as that list.
+  if nonlist_ok && !matches!(body, Expr::Identifier(_)) {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
+  } else if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
     plot_opts.plot_style =
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
@@ -1429,17 +1452,34 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  let plot_range = unpadded_plot_range(&all_points, &plot_opts, &overrides);
 
   render_curves(
     &all_points,
     &all_params,
     None,
     &mut plot_opts,
-    x_range,
-    y_range,
+    (x_range, y_range),
+    plot_range,
     (t_min, t_max),
     args,
   )
+}
+
+/// The `PlotRange` a parametric plot reports: the extent of its curves
+/// (stretched to the levels they are filled to), before the
+/// `Scaled[0.05]` padding it is drawn with, with explicit `PlotRange`
+/// components as given. `Show[p, …, PlotRange -> All]` pads the combined
+/// range by the same fractions, as Wolfram keeps the plot's
+/// `PlotRangePadding`.
+fn unpadded_plot_range(
+  all_points: &[Vec<(f64, f64)>],
+  plot_opts: &PlotOptions,
+  overrides: &PlotRangeOverrides,
+) -> Option<((f64, f64), (f64, f64))> {
+  let (x0, x1, y0, y1) = crate::functions::plot::data_extents(all_points)?;
+  let y = crate::functions::plot::include_filling_levels(plot_opts, (y0, y1));
+  Some((overrides.x.unwrap_or((x0, x1)), overrides.y.unwrap_or(y)))
 }
 
 /// Draw sampled parametric curves and attach them as a `PlotSource`.
@@ -1450,8 +1490,8 @@ fn render_curves(
   all_params: &[Vec<f64>],
   radii: Option<&[Vec<f64>]>,
   plot_opts: &mut PlotOptions,
-  x_range: (f64, f64),
-  y_range: (f64, f64),
+  (x_range, y_range): ((f64, f64), (f64, f64)),
+  plot_range: Option<((f64, f64), (f64, f64))>,
   (t_min, t_max): (f64, f64),
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -1508,7 +1548,18 @@ fn render_curves(
         st
       })
       .collect();
-    let svg = generate_svg_with_filling(&runs, x_range, y_range, plot_opts);
+    // Drawn runs overlap like `Plot`'s, unless a dash pattern carries on
+    // across their joins (an overlap would shift it).
+    let dashed = base.iter().any(|st| st.dashing.is_some());
+    let svg = if dashed {
+      generate_svg_with_filling(&runs, x_range, y_range, plot_opts)
+    } else {
+      let mut drawn = runs.clone();
+      crate::functions::plot::overlap_color_runs(&mut drawn, |i| {
+        continues[i] && owners[i] == owners[i - 1]
+      });
+      generate_svg_with_filling(&drawn, x_range, y_range, plot_opts)
+    };
     colored_runs =
       Some((runs, std::mem::replace(&mut plot_opts.plot_style, base)));
     plot_opts.color_function = Some(cf);
@@ -1540,7 +1591,7 @@ fn render_curves(
   } else {
     None
   };
-  let source = build_plot_source(
+  let mut source = build_plot_source(
     points,
     styles,
     x_range,
@@ -1551,6 +1602,7 @@ fn render_curves(
     plot_opts.filling_style,
     options,
   );
+  source.plot_range = plot_range;
   if color_function.is_some() {
     plot_opts.color_function = color_function;
   }
@@ -1867,14 +1919,7 @@ fn parametric_region_allows(
   u: f64,
   v: f64,
 ) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y, u, v])
 }
 
 /// Emit the quad with `corners` (images of the parameter cell starting at
@@ -2163,10 +2208,15 @@ fn parametric_region_layer(
 ) -> Result<Expr, InterpreterError> {
   let (uvar, u_min, u_max) = parse_iterator(u_spec, "ParametricPlot")?;
   let (vvar, v_min, v_max) = parse_iterator(v_spec, "ParametricPlot")?;
-  let region_function = opt_args.iter().find_map(|opt| {
-    let (name, value) = crate::functions::graphics::option_name_value(opt)?;
-    (name == "RegionFunction").then(|| value.into_owned())
-  });
+  let region_function = opt_args
+    .iter()
+    .find_map(|opt| {
+      let (name, value) = crate::functions::graphics::option_name_value(opt)?;
+      (name == "RegionFunction").then(|| value.into_owned())
+    })
+    .and_then(|v| {
+      crate::functions::field_plot::restricting_region_function(&v)
+    });
 
   // An explicit `PlotPoints` sets the grid; the option's plot default is a
   // curve-sample count, so it cannot be used as the grid size directly.
@@ -2827,7 +2877,7 @@ fn explicit_angular_ticks(spec: &Expr) -> Option<Vec<(f64, Expr)>> {
 /// draw: a circular angular axis with an optional radial axis, instead of the
 /// Cartesian axes. Both two-part options are `{angular, radial}`.
 #[allow(clippy::struct_excessive_bools)]
-struct PolarAxesSpec {
+pub(crate) struct PolarAxesSpec {
   angular_grid: bool,
   radial_grid: bool,
   degree_labels: bool,
@@ -2835,11 +2885,18 @@ struct PolarAxesSpec {
   /// Explicit angular ticks (`PolarTicks -> {{θ1, label1}, …}` or
   /// `{θ1, θ2, …}`) as angle and label; `None` for the automatic ones.
   angular_ticks: Option<Vec<(f64, Expr)>>,
+  /// Explicit radial ticks (`PolarTicks -> {_, {r1, r2, …}}`), each with
+  /// its label; `None` for the automatic ones.
+  radial_ticks: Option<Vec<(f64, Expr)>>,
+  /// `PolarAxesOrigin -> {θ, r}`: the angle the radial axis runs along
+  /// and the radius of the angular axis' circle (`None` for automatic).
+  origin_angle: Option<f64>,
+  origin_radius: Option<f64>,
 }
 
 impl PolarAxesSpec {
   /// `None` unless `PolarAxes` turns the polar axes on.
-  fn from_options(opts: &[Expr]) -> Option<Self> {
+  pub(crate) fn from_options(opts: &[Expr]) -> Option<Self> {
     let value_of = |wanted: &str| {
       opts.iter().find_map(|opt| {
         let (name, value) = crate::functions::graphics::option_name_value(opt)?;
@@ -2872,6 +2929,16 @@ impl PolarAxesSpec {
     let none = Expr::Identifier("None".to_string());
     let (grid_angular, grid_radial) = pair("PolarGridLines", none);
     let (ticks_angular, ticks_radial) = pair("PolarTicks", auto);
+    // `PolarAxesOrigin -> {θ, r}`; `Automatic` (or a non-numeric part)
+    // leaves that part to the plot.
+    let (origin_angle, origin_radius) = match &value_of("PolarAxesOrigin") {
+      Some(Expr::List(items)) if items.len() == 2 => (
+        crate::functions::math_ast::try_eval_to_f64(&items[0]),
+        crate::functions::math_ast::try_eval_to_f64(&items[1])
+          .filter(|r| r.is_finite() && *r > 0.0),
+      ),
+      _ => (None, None),
+    };
     Some(Self {
       angular_grid: !is_off(&grid_angular),
       radial_grid: !is_off(&grid_radial),
@@ -2881,6 +2948,9 @@ impl PolarAxesSpec {
       ),
       radial_labels: !is_off(&ticks_radial),
       angular_ticks: explicit_angular_ticks(&ticks_angular),
+      radial_ticks: explicit_angular_ticks(&ticks_radial),
+      origin_angle,
+      origin_radius,
     })
   }
 
@@ -2895,7 +2965,7 @@ impl PolarAxesSpec {
   /// and a circle at every radial tick inside the axis; and the radial
   /// axis runs up from the origin with ticks every major and fifth of a
   /// major on its right, labeled at the majors.
-  fn primitives(&self, r_max: f64) -> (Vec<Expr>, Vec<Expr>, f64) {
+  pub(crate) fn primitives(&self, r_max: f64) -> (Vec<Expr>, Vec<Expr>, f64) {
     use crate::functions::plot_axes::{AxisScale, AxisTicks};
     use std::f64::consts::PI;
     let ticks = AxisTicks::new(
@@ -2912,8 +2982,9 @@ impl PolarAxesSpec {
       _ => crate::functions::plot::nice_step(r_max.max(1e-9), 5),
     };
     let steps = (r_max / step - 1e-9).ceil().max(1.0) as usize;
-    let radius = step * steps as f64;
-    let extent = radius * 1.15;
+    // `PolarAxesOrigin -> {θ, r}` puts the angular axis at radius `r`.
+    let radius = self.origin_radius.unwrap_or(step * steps as f64);
+    let extent = radius.max(r_max) * 1.15;
     // Tick lengths are fractions of the plot range's width.
     let width = 2.0 * extent;
     let point =
@@ -2933,19 +3004,31 @@ impl PolarAxesSpec {
     );
     let mut items: Vec<Expr> = Vec::new();
 
+    // The radial tick positions with their labels: explicit ones, or a
+    // major every `step` out to the axis circle.
+    let radial_majors: Vec<(f64, Expr)> = match &self.radial_ticks {
+      Some(given) => given.clone(),
+      None => (0..=steps)
+        .map(|k| (step * k as f64, Expr::Real(step * k as f64)))
+        .collect(),
+    };
+    // The grid follows the major ticks: a spoke at every angular one and a
+    // circle at every radial one inside the angular axis.
     let mut grid = vec![grid_style];
     if self.angular_grid {
-      for k in 0..24 {
-        let a = PI / 12.0 * k as f64;
+      let angles: Vec<f64> = match &self.angular_ticks {
+        Some(given) => given.iter().map(|(a, _)| *a).collect(),
+        None => (0..24).map(|k| PI / 12.0 * k as f64).collect(),
+      };
+      for a in angles {
         grid.push(line((0.0, 0.0), (radius * a.cos(), radius * a.sin())));
       }
     }
     if self.radial_grid {
-      for k in 1..steps {
-        grid.push(call(
-          "Circle",
-          vec![point(0.0, 0.0), Expr::Real(step * k as f64)],
-        ));
+      for (r, _) in &radial_majors {
+        if *r > 1e-12 && *r < radius * (1.0 - 1e-9) {
+          grid.push(call("Circle", vec![point(0.0, 0.0), Expr::Real(*r)]));
+        }
       }
     }
     let under = vec![Expr::List(grid.into())];
@@ -3006,22 +3089,38 @@ impl PolarAxesSpec {
     }
     items.push(Expr::List(axis.into()));
 
-    // The radial axis, up the positive y axis.
+    // The radial axis, up the positive y axis unless `PolarAxesOrigin`
+    // names its angle, with its ticks and labels on its clockwise side.
     if self.radial_labels {
-      let mut radial = vec![line((0.0, 0.0), (0.0, radius))];
-      for k in 0..=steps * 5 {
-        let r = step * k as f64 / 5.0;
-        let len = if k % 5 == 0 { 0.006 } else { 0.003 } * width;
-        radial.push(line((0.0, r), (len, r)));
+      let angle = self.origin_angle.unwrap_or(PI / 2.0);
+      // Exact zeros along the coordinate axes, so the default vertical axis
+      // carries no rounding residue into its offsets.
+      let snap = |v: f64| if v.abs() < 1e-12 { 0.0 } else { v };
+      let (dx, dy) = (snap(angle.cos()), snap(angle.sin()));
+      // `0.0 - v` rather than `-v`, which would leave a negative zero.
+      let (nx, ny) = (dy, 0.0 - dx);
+      let at = |r: f64, off: f64| (r * dx + off * nx, r * dy + off * ny);
+      let mut radial = vec![line((0.0, 0.0), at(radius, 0.0))];
+      let marks: Vec<(f64, f64)> = match &self.radial_ticks {
+        Some(given) => given.iter().map(|(r, _)| (*r, 0.006)).collect(),
+        None => (0..=steps * 5)
+          .map(|k| {
+            let r = step * k as f64 / 5.0;
+            (r, if k % 5 == 0 { 0.006 } else { 0.003 })
+          })
+          .collect(),
+      };
+      for (r, len) in marks {
+        radial.push(line(at(r, 0.0), at(r, len * width)));
       }
-      for k in 0..=steps {
-        let r = step * k as f64;
+      for (r, text) in radial_majors {
+        let (lx, ly) = at(r, 0.006 * width);
         radial.push(call(
           "Text",
           vec![
-            call("Style", vec![Expr::Real(r), Expr::Integer(10)]),
-            call("Offset", vec![point(8.0, 0.0), point(0.006 * width, r)]),
-            point(-1.0, 0.0),
+            call("Style", vec![text, Expr::Integer(10)]),
+            call("Offset", vec![point(8.0 * nx, 8.0 * ny), point(lx, ly)]),
+            point(0.0 - nx, 0.0 - ny),
           ],
         ));
       }
@@ -3046,7 +3145,24 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let (var_name, t_min, t_max) = parse_iterator(iter_spec, "PolarPlot")?;
 
-  // Collect function bodies
+  // Collect function bodies. The body is held, so one that is not written
+  // as a list (`If[c, {r1, r2}, {r3}]`, `Table[…]`, a helper returning a
+  // list) only shows its curves once evaluated; as in `Plot`, it is still
+  // one function whose curves share a style.
+  let probe = t_min + 0.5 * (t_max - t_min);
+  let generated = match body {
+    Expr::List(_) => None,
+    _ => {
+      crate::functions::plot::expand_generated_bodies(body, &var_name, probe)
+        .or_else(|| {
+          crate::functions::plot::expand_list_valued_body(
+            body, &var_name, probe,
+          )
+        })
+    }
+  };
+  let body_is_one_function = !matches!(body, Expr::List(_));
+  let body = generated.as_ref().unwrap_or(body);
   let bodies: Vec<&Expr> = match body {
     Expr::List(items) => items.iter().collect(),
     _ => vec![body],
@@ -3095,7 +3211,7 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     let mut samples = extend_to_domain_edges(&samples, &sample_at);
@@ -3129,7 +3245,9 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   let (mut data_x, mut data_y) = compute_data_ranges(&all_points);
-  if let Some(axes) = PolarAxesSpec::from_options(&args[2..]) {
+  let polar_axes_spec = PolarAxesSpec::from_options(&args[2..]);
+  let polar_axes = polar_axes_spec.is_some();
+  if let Some(axes) = polar_axes_spec {
     // The farthest corner of the curve's bounding box.
     let corner = |(lo, hi): (f64, f64)| lo.abs().max(hi.abs());
     let r_max = corner(data_x).hypot(corner(data_y));
@@ -3152,18 +3270,29 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
       );
+  } else if body_is_one_function {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
   }
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  // Polar axes span their own unpadded square, which is the range itself.
+  let plot_range = if polar_axes {
+    Some((x_range, y_range))
+  } else {
+    unpadded_plot_range(&all_points, &plot_opts, &overrides)
+  };
 
   render_curves(
     &all_points,
     &all_params,
     Some(&all_radii),
     &mut plot_opts,
-    x_range,
-    y_range,
+    (x_range, y_range),
+    plot_range,
     (t_min, t_max),
     args,
   )
