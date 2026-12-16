@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- The quads of a translucent `Plot3D` or `ParametricPlot3D` surface
+    (`PlotStyle -> Opacity[…]`) overlap their neighbors a little, so no
+    light seams trace the sampling grid across the surface. Only the
+    diagonal inside each quad used to be covered.
 - `PieChart3D` honors `SectorOrigin`: `{θ, r0}` starts the slices at
     angle `θ` (clockwise or counterclockwise) and leaves a hole of radius
     `r0` in the middle, turning the pie into a ring. Its chart labels keep

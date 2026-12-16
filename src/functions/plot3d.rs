@@ -424,11 +424,10 @@ struct TranslucentLayers {
   line_segments: Vec<[(f64, f64); 2]>,
 }
 
-/// A facet of a translucent layer: its corners on screen (in pixels), which
-/// of its edges are outline edges, and its fill.
+/// A facet of a translucent layer: its corners on screen (in pixels) and
+/// its fill.
 struct LayerFacet {
   corners: [(f64, f64); 3],
-  boundary: [bool; 3],
   paint: String,
 }
 
@@ -555,9 +554,13 @@ impl TranslucentLayers {
   }
 
   /// Paint the open layers, back to front. Each facet reaches a little
-  /// across the internal cuts it shares with a neighbor in its own layer,
-  /// so the two overlap there and no anti-aliasing seam traces the cut. A
-  /// cut to a facet in another layer is left as it is: widened, the two
+  /// across every edge it shares with a neighbor in its own layer, so the
+  /// two overlap there and no anti-aliasing seam traces the edge. That
+  /// includes the outlines of separate primitives meeting edge to edge,
+  /// such as the quads of a `Plot3D` or `ParametricPlot3D` surface: inside
+  /// the opaque layer the overlap paints nothing twice, and the strokes
+  /// of a visible `EdgeForm` are drawn on top afterwards. An edge shared
+  /// with a facet in another layer is left as it is: widened, the two
   /// layers would both cover the band and darken it.
   fn close(&mut self, svg: &mut String) {
     let key = |a: (f64, f64), b: (f64, f64)| {
@@ -572,17 +575,15 @@ impl TranslucentLayers {
         std::collections::HashMap::new();
       for f in &layer {
         for e in 0..3 {
-          if !f.boundary[e] {
-            cuts
-              .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
-              .or_default()
-              .push(f.corners[(e + 2) % 3]);
-          }
+          cuts
+            .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
+            .or_default()
+            .push(f.corners[(e + 2) % 3]);
         }
       }
       svg.push_str(&format!("<g opacity=\"{opacity}\">\n"));
       for f in &layer {
-        let neighbors = std::array::from_fn(|e| {
+        let neighbors: [Option<(f64, f64)>; 3] = std::array::from_fn(|e| {
           let own = f.corners[(e + 2) % 3];
           cuts
             .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
@@ -590,8 +591,11 @@ impl TranslucentLayers {
             .find(|&&c| c != own)
             .copied()
         });
+        // Every edge counts as a cut: one with a neighbor in this layer
+        // reaches into that neighbor (never past the silhouette), one
+        // without stays where it is.
         let points =
-          widen_across_internal_cuts(f.corners, f.boundary, neighbors, 0.5)
+          widen_across_internal_cuts(f.corners, [false; 3], neighbors, 0.5)
             .iter()
             .map(|(x, y)| format!("{x:.1},{y:.1}"))
             .collect::<Vec<_>>()
@@ -7397,9 +7401,6 @@ fn generate_svg(
             tri.opacity,
             LayerFacet {
               corners: [(x0, y0), (x1, y1), (x2, y2)],
-              // A surface's facets draw no outline here: every edge is a
-              // cut the facet may be widened across into its neighbor.
-              boundary: [false; 3],
               paint,
             },
           );
@@ -24957,15 +24958,7 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         if layered(tri) {
           let corners = [(x0, y0), (x1, y1), (x2, y2)];
-          layer.admit(
-            &mut svg,
-            tri.opacity,
-            LayerFacet {
-              corners,
-              boundary: tri.boundary,
-              paint,
-            },
-          );
+          layer.admit(&mut svg, tri.opacity, LayerFacet { corners, paint });
           continue;
         }
         // The pieces of a translucent flat face painted one after another
