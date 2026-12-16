@@ -16,15 +16,16 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Without a quantifier there is nothing to eliminate: the condition comes
   // back as it is (`Resolve[x > 0 && x < -1]` stays a conjunction).
-  fn has_quantifier(e: &Expr) -> bool {
-    matches!(e, Expr::FunctionCall { name, .. }
-      if name == "Exists" || name == "ForAll")
-      || crate::syntax::expr_children(e)
-        .into_iter()
-        .any(has_quantifier)
-  }
   if !has_quantifier(&args[0]) {
     return Ok(args[0].clone());
+  }
+  // Quantifiers over variables used only as truth values (no domain, or the
+  // domain `Booleans`) are eliminated by expanding them over True and False.
+  if (args.len() == 1
+    || matches!(&args[1], Expr::Identifier(d) if d == "Booleans"))
+    && let Some(result) = eliminate_boolean_quantifiers(&args[0])?
+  {
+    return Ok(result);
   }
   if let Some(result) =
     crate::functions::polynomial_ast::try_linear_rational_resolve(args)
@@ -138,6 +139,200 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     _ => Ok(unevaluated(args)),
+  }
+}
+
+/// Does `e` contain an `Exists` or `ForAll`?
+fn has_quantifier(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. }
+    if name == "Exists" || name == "ForAll")
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(has_quantifier)
+}
+
+/// Heads whose arguments are all truth values.
+const LOGICAL_HEADS: &[&str] = &[
+  "And",
+  "Or",
+  "Not",
+  "Xor",
+  "Xnor",
+  "Nand",
+  "Nor",
+  "Implies",
+  "Equivalent",
+  "Majority",
+];
+
+/// Does `var` occur in `expr` at all?
+fn mentions(expr: &Expr, var: &str) -> bool {
+  match expr {
+    Expr::Identifier(s) => s == var,
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(|c| mentions(c, var)),
+  }
+}
+
+/// Every occurrence of `var` in `expr` stands where a truth value belongs:
+/// an argument of a logical connective, of an applied `BooleanFunction`, or
+/// the body of a nested quantifier. `boolean_pos` says whether `expr` itself
+/// is in such a position.
+fn only_boolean_uses(expr: &Expr, var: &str, boolean_pos: bool) -> bool {
+  match expr {
+    Expr::Identifier(s) if s == var => boolean_pos,
+    Expr::FunctionCall { name, args }
+      if LOGICAL_HEADS.contains(&name.as_str()) =>
+    {
+      args.iter().all(|a| only_boolean_uses(a, var, true))
+    }
+    Expr::FunctionCall { name, args }
+      if (name == "Exists" || name == "ForAll")
+        && (2..=3).contains(&args.len()) =>
+    {
+      args[1..].iter().all(|a| only_boolean_uses(a, var, true))
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      left,
+      right,
+    } => {
+      only_boolean_uses(left, var, true) && only_boolean_uses(right, var, true)
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      operand,
+    } => only_boolean_uses(operand, var, true),
+    Expr::CurriedCall { func, args }
+      if matches!(&**func, Expr::FunctionCall { name, .. }
+        if name == "BooleanFunction") =>
+    {
+      !mentions(func, var)
+        && args.iter().all(|a| only_boolean_uses(a, var, true))
+    }
+    _ => !mentions(expr, var),
+  }
+}
+
+/// Eliminate every `Exists`/`ForAll` in `expr` whose bound variables are
+/// used only as truth values, by expanding it into a disjunction (resp.
+/// conjunction) over True and False. Quantifiers may be nested and may sit
+/// inside logical connectives. `None` when some quantifier is not of that
+/// kind (or appears in a non-logical position).
+fn eliminate_boolean_quantifiers(
+  expr: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let Some(expanded) = expand_boolean_quantifiers(expr)? else {
+    return Ok(None);
+  };
+  let result = eval(&expanded)?;
+  if matches!(&result, Expr::Identifier(s) if s == "True" || s == "False") {
+    return Ok(Some(result));
+  }
+  // A formula left in the free variables comes back in minimal
+  // disjunctive form, as Wolfram's Resolve gives it.
+  let minimized = eval(&call("BooleanMinimize", vec![result.clone()]))?;
+  Ok(Some(match &minimized {
+    Expr::FunctionCall { name, .. } if name == "BooleanMinimize" => result,
+    _ => minimized,
+  }))
+}
+
+fn expand_boolean_quantifiers(
+  expr: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  match expr {
+    Expr::FunctionCall { name, args }
+      if (name == "Exists" || name == "ForAll")
+        && (2..=3).contains(&args.len()) =>
+    {
+      let vars: Vec<String> = match &args[0] {
+        Expr::Identifier(v) => vec![v.clone()],
+        Expr::List(items) if !items.is_empty() => {
+          let mut vs = Vec::with_capacity(items.len());
+          for it in items {
+            match it {
+              Expr::Identifier(v) => vs.push(v.clone()),
+              _ => return Ok(None),
+            }
+          }
+          vs
+        }
+        _ => return Ok(None),
+      };
+      // Inner quantifiers first.
+      let mut parts = Vec::with_capacity(args.len() - 1);
+      for a in &args[1..] {
+        match expand_boolean_quantifiers(a)? {
+          Some(e) => parts.push(e),
+          None => return Ok(None),
+        }
+      }
+      if !vars
+        .iter()
+        .all(|v| parts.iter().all(|p| only_boolean_uses(p, v, true)))
+      {
+        return Ok(None);
+      }
+      let exists = name == "Exists";
+      // Exists[x, cond, body] ranges over the x satisfying cond.
+      let mut body = match parts.as_slice() {
+        [b] => b.clone(),
+        [cond, b] if exists => call("And", vec![cond.clone(), b.clone()]),
+        [cond, b] => call("Implies", vec![cond.clone(), b.clone()]),
+        _ => return Ok(None),
+      };
+      let joiner = if exists { "Or" } else { "And" };
+      for v in vars.iter().rev() {
+        let cases = [true, false]
+          .iter()
+          .map(|&b| crate::syntax::substitute_variable(&body, v, &bool_expr(b)))
+          .collect();
+        body = eval(&call(joiner, cases))?;
+      }
+      Ok(Some(body))
+    }
+    Expr::FunctionCall { name, args }
+      if LOGICAL_HEADS.contains(&name.as_str()) =>
+    {
+      let mut new_args = Vec::with_capacity(args.len());
+      for a in args {
+        match expand_boolean_quantifiers(a)? {
+          Some(e) => new_args.push(e),
+          None => return Ok(None),
+        }
+      }
+      Ok(Some(call(name, new_args)))
+    }
+    Expr::BinaryOp {
+      op: op @ (BinaryOperator::And | BinaryOperator::Or),
+      left,
+      right,
+    } => {
+      let (Some(l), Some(r)) = (
+        expand_boolean_quantifiers(left)?,
+        expand_boolean_quantifiers(right)?,
+      ) else {
+        return Ok(None);
+      };
+      Ok(Some(Expr::BinaryOp {
+        op: *op,
+        left: Box::new(l),
+        right: Box::new(r),
+      }))
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      operand,
+    } => Ok(expand_boolean_quantifiers(operand)?.map(|o| Expr::UnaryOp {
+      op: UnaryOperator::Not,
+      operand: Box::new(o),
+    })),
+    other if has_quantifier(other) => Ok(None),
+    other => Ok(Some(other.clone())),
   }
 }
 
