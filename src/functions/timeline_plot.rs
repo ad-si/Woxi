@@ -43,19 +43,23 @@ pub fn timeline_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Data that holds no dates gives an empty timeline.
   let events = parse_events(&args[0]);
-  if events.is_empty() {
-    // Mirror Wolfram: return unevaluated for data we cannot interpret.
-    return Ok(unevaluated("TimelinePlot", args));
-  }
 
   let svg = render_timeline_svg(&events, svg_width, full_width);
   Ok(crate::graphics_result(svg))
 }
 
+/// `expr` evaluated again (it was evaluated already: its messages are not
+/// repeated).
+fn quiet_eval(expr: &Expr) -> Expr {
+  crate::quietly(|| evaluate_expr_to_expr(expr))
+    .unwrap_or_else(|_| expr.clone())
+}
+
 /// Parse the first argument into a flat list of timeline events.
 fn parse_events(arg: &Expr) -> Vec<TimelineEvent> {
-  let evaluated = evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone());
+  let evaluated = quiet_eval(arg);
 
   let mut events = Vec::new();
   match &evaluated {
@@ -87,7 +91,7 @@ fn parse_events(arg: &Expr) -> Vec<TimelineEvent> {
 
 /// Parse a single event specification (a list element).
 fn parse_one_event(item: &Expr) -> Option<TimelineEvent> {
-  let evaluated = evaluate_expr_to_expr(item).unwrap_or_else(|_| item.clone());
+  let evaluated = quiet_eval(item);
 
   match &evaluated {
     // Labeled[date, label] — explicit label wrapper.
@@ -125,7 +129,7 @@ fn parse_one_event(item: &Expr) -> Option<TimelineEvent> {
 
 /// Build an unlabeled event from a date-like expression.
 fn event_from_date(expr: &Expr) -> Option<TimelineEvent> {
-  let evaluated = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let evaluated = quiet_eval(expr);
 
   // DateInterval[{d1, d2}] — an explicit time span. Also matches the
   // canonical form DateInterval[{{d1, d2}}, granularity, calendar, timezone]
@@ -179,7 +183,7 @@ fn event_from_date(expr: &Expr) -> Option<TimelineEvent> {
 /// Handles raw numbers (already AbsoluteTime), date lists `{y,m,d,...}` and
 /// `DateObject[...]`.
 fn date_to_absolute_time(expr: &Expr) -> Option<f64> {
-  let evaluated = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let evaluated = quiet_eval(expr);
 
   if let Some(t) = try_eval_to_f64(&evaluated) {
     return Some(t);
@@ -203,7 +207,7 @@ fn date_to_absolute_time(expr: &Expr) -> Option<f64> {
 
 /// Render a label expression to display text (strings without their quotes).
 fn expr_to_label(expr: &Expr) -> String {
-  let evaluated = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let evaluated = quiet_eval(expr);
   match &evaluated {
     Expr::String(s) => s.clone(),
     other => expr_to_output(other),

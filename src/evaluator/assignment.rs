@@ -1965,6 +1965,33 @@ fn is_call_pattern(p: &Expr) -> bool {
   )) && crate::evaluator::pattern_matching::contains_pattern(p)
 }
 
+/// A definition's left-hand side as wolframscript quotes it when the head
+/// refuses the definition: its arguments evaluated, except those the head
+/// holds and those holding patterns (`Sin[Range[2]] := 1` names
+/// `Sin[{1, 2}]`).
+fn lhs_with_evaluated_args(lhs: &Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = lhs else {
+    return lhs.clone();
+  };
+  let args: Vec<Expr> = args
+    .iter()
+    .enumerate()
+    .map(|(i, a)| {
+      if lhs_slot_is_held(name, i)
+        || crate::evaluator::pattern_matching::contains_pattern(a)
+      {
+        a.clone()
+      } else {
+        evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone())
+      }
+    })
+    .collect();
+  Expr::FunctionCall {
+    name: name.clone(),
+    args: args.into(),
+  }
+}
+
 pub(crate) fn lhs_slot_is_held(head: &str, index: usize) -> bool {
   use crate::evaluator::Attributes as A;
   let has = |attr: u32| {
@@ -2520,7 +2547,7 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
     .into_owned();
   // `f[Sequence[a__]]` is `f[a__]`: the left-hand side is evaluated far
   // enough to splice sequences into its head's arguments.
-  match &lhs {
+  let lhs = match &lhs {
     Expr::FunctionCall { name, args }
       if args.iter().any(
         |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Sequence"),
@@ -2544,7 +2571,71 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
       }
     }
     _ => lhs,
+  };
+  evaluate_lhs_head(lhs)
+}
+
+/// The head of an assignment's left-hand side is evaluated: with `g = f`,
+/// `g[x_] := x^2` defines `f[x_]`, and with `g = h[1]` it defines the
+/// SubValue `h[1][x_]`. A head that is bound to anything else (a number, an
+/// association, …) is left as written for the later checks to report.
+/// A `Condition` wrapper (`g[x_] /; test := …`) is looked through.
+fn evaluate_lhs_head(lhs: Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = &lhs else {
+    return lhs;
+  };
+  if name == "Condition" && args.len() == 2 {
+    let target = evaluate_lhs_head(args[0].clone());
+    return call("Condition", vec![target, args[1].clone()]);
   }
+  match resolve_head_value(name) {
+    Some(Expr::Identifier(ref head)) if head != name => Expr::FunctionCall {
+      name: head.clone(),
+      args: args.clone(),
+    },
+    Some(head @ (Expr::FunctionCall { .. } | Expr::CurriedCall { .. }))
+      if !matches!(&head, Expr::FunctionCall { name: h, .. }
+        if get_builtin_attributes(h).contains(Attributes::Protected)) =>
+    {
+      Expr::CurriedCall {
+        func: Box::new(head),
+        args: args.iter().cloned().collect(),
+      }
+    }
+    _ => lhs,
+  }
+}
+
+/// Does an assignment `name[…] := …` define a rule on some other head,
+/// because `name` itself is bound to a symbol or a call?
+pub fn lhs_head_is_rebound(name: &str) -> bool {
+  let probe = Expr::FunctionCall {
+    name: name.to_string(),
+    args: Vec::new().into(),
+  };
+  !matches!(&evaluate_lhs_head(probe),
+    Expr::FunctionCall { name: n, .. } if n == name)
+}
+
+/// Follow a chain of symbol-to-symbol values (`g = f`, `f = k`) from `name`
+/// to the expression it finally stands for. `None` when `name` has no value.
+fn resolve_head_value(name: &str) -> Option<Expr> {
+  let mut current = crate::variable_value(name)?;
+  // A bounded walk guards against a cycle of symbols bound to each other.
+  for _ in 0..64 {
+    match &current {
+      Expr::Identifier(next) if next != name => {
+        match crate::variable_value(next) {
+          Some(value) if !matches!(&value, Expr::Identifier(v) if v == next) => {
+            current = value;
+          }
+          _ => return Some(current),
+        }
+      }
+      _ => return Some(current),
+    }
+  }
+  Some(current)
 }
 
 /// Split `a : f[x_]` into the alias `a` and the call `f[x_]` it names.
@@ -4105,6 +4196,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
           } else {
             crate::epoch::current_epoch()
           },
+          crate::evaluator::core_eval::owner_tag(&rhs_value),
         );
       }
     } else {
@@ -4426,10 +4518,16 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // returns the right-hand side without storing anything.
     if is_downvalue_head_protected(func_name) {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
-      emit_part_message(&format!(
-        "Set::write: Tag {} in {} is Protected.",
-        func_name,
-        expr_to_string(lhs)
+      // (Laid out in 2D, so named for the assignment that is made.)
+      let tag = if DELAYED_PART_ASSIGNMENT.with(std::cell::Cell::get).0 {
+        "SetDelayed"
+      } else {
+        "Set"
+      };
+      emit_part_message(&crate::syntax::format_message_with_expr(
+        &format!("{tag}::write: Tag {func_name} in "),
+        &lhs_with_evaluated_args(lhs),
+        " is Protected.",
       ));
       return Ok(rhs_value);
     }
@@ -4572,6 +4670,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
             } else {
               crate::epoch::current_epoch()
             },
+            crate::evaluator::core_eval::owner_tag(&rhs_value),
           );
         }
         return Ok(rhs_value);
@@ -4842,7 +4941,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       format!(
         "Set::write: Tag {} in {} is Protected.",
         head,
-        expr_to_string(lhs)
+        expr_to_string(&lhs_with_evaluated_args(lhs))
       )
     });
     return Ok(rhs_value);
@@ -4929,6 +5028,31 @@ pub fn set_delayed_ast(
       if failed { "$Failed" } else { "Null" }.to_string(),
     ));
   }
+  // A number or string is a raw object, and a slot has the Protected head
+  // Slot: nothing is defined.
+  if matches!(
+    lhs,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SetDelayed::setraw: Cannot assign to raw object ",
+      lhs,
+      ".",
+    ));
+    return Ok(Expr::Identifier("$Failed".to_string()));
+  }
+  if matches!(lhs, Expr::Slot(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SetDelayed::write: Tag Slot in ",
+      lhs,
+      " is Protected.",
+    ));
+    return Ok(Expr::Identifier("$Failed".to_string()));
+  }
   let body = &evaluate_forced_body(body.clone())?;
   // An upvalue on `SetDelayed` claims the definition before it is stored —
   // the delayed counterpart of the `Set` check in `set_ast`.
@@ -4948,11 +5072,15 @@ pub fn set_delayed_ast(
       }
       return Ok(null_expr());
     }
-    crate::emit_message(&format!(
-      "SetDelayed::shape: Lists {} and {} are not the same shape.",
-      expr_to_string(lhs),
-      expr_to_string(body)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "SetDelayed::shape: Lists ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(lhs),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(body),
+      crate::syntax::MessagePiece::Text(" are not the same shape.".to_string()),
+    ]));
     return Ok(Expr::Identifier("$Failed".to_string()));
   }
   // `N[target, …] := body` is an NValue of the target's symbol; the body
@@ -5255,7 +5383,7 @@ pub fn set_delayed_ast(
     // Messages, Format rules, …) are exempt — see
     // `is_value_redirect_head`.
     if is_downvalue_head_protected(func_name) {
-      let lhs_str = expr_to_string(lhs);
+      let lhs_str = expr_to_string(&lhs_with_evaluated_args(lhs));
       crate::emit_message(&format!(
         "SetDelayed::write: Tag {func_name} in {lhs_str} is Protected."
       ));
@@ -6637,8 +6765,10 @@ pub fn tag_set_delayed_ast(
     } else {
       "TagSetDelayed"
     };
-    crate::emit_message(&format!(
-      "{head}::sym: Argument 1 at position 1 is expected to be a symbol."
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::sym: Argument "),
+      tag,
+      " at position 1 is expected to be a symbol.",
     ));
     return Ok(crate::helpers::unevaluated(
       head,
@@ -6657,16 +6787,20 @@ pub fn tag_set_delayed_ast(
   // deeper — `obj /: Set[f[obj], v_] := …`, where `obj` is an argument of
   // an argument — has nowhere to hang the rule, and nothing is defined.
   if !tag_is_reachable(&tag_name, lhs) {
-    crate::emit_message(&format!(
-      "{}::tagpos: Tag {tag_name} in {} is too deep for an assigned rule \
-       to be found.",
-      if evaluate_rhs {
-        "TagSet"
-      } else {
-        "TagSetDelayed"
-      },
-      expr_to_string(lhs)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{}::tagpos: Tag {tag_name} in ",
+        if evaluate_rhs {
+          "TagSet"
+        } else {
+          "TagSetDelayed"
+        }
+      )),
+      crate::syntax::MessagePiece::Expr(lhs),
+      crate::syntax::MessagePiece::Text(
+        " is too deep for an assigned rule to be found.".to_string(),
+      ),
+    ]));
     return Ok(if evaluate_rhs { body } else { fail_expr() });
   }
 
@@ -7067,6 +7201,8 @@ fn normalize_lhs_for_upset(lhs: &Expr) -> Expr {
       };
       call(head, vec![(**left).clone(), right_expr])
     }
+    // A list is a `List[…]` call, whose elements give the tags.
+    Expr::List(items) => call("List", items.to_vec()),
     _ => lhs.clone(),
   }
 }
@@ -7107,7 +7243,9 @@ fn upvalue_tags(lhs_args: &[Expr]) -> Vec<String> {
         | Expr::Real(_)
         | Expr::BigFloat(..)
         | Expr::String(_)
-        | Expr::List(_)) => {
+        | Expr::List(_)
+        | Expr::Rule { .. }
+        | Expr::RuleDelayed { .. }) => {
           Some(crate::evaluator::pattern_matching::get_expr_head(atom))
         }
         _ => None,
@@ -7157,24 +7295,35 @@ fn writable_upvalue_tags(
 /// UpSet[lhs, rhs] — automatically assigns upvalues to all symbols in the arguments of lhs.
 /// f[g] ^= 5 stores an upvalue for g such that f[g] evaluates to 5.
 pub fn upset_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
+  // A pattern (`x_Integer`) names no symbol a rule could be attached to;
+  // the value is still the right-hand side.
+  if matches!(lhs, Expr::Pattern { .. }) {
+    let value = evaluate_expr_to_expr(rhs)?;
+    writable_upvalue_tags("UpSet", lhs, &[]);
+    return Ok(value);
+  }
   // Normalize parser-level BinaryOp/UnaryOp into FunctionCall so expressions
   // like `a + b ^= 2` (parsed as Plus[a, b] via BinaryOp) can serve as LHS.
   let normalized_lhs = normalize_lhs_for_upset(lhs);
-  let (lhs_head, lhs_args) = if let Expr::FunctionCall { name, args } =
-    &normalized_lhs
-  {
-    (name.clone(), args.clone())
-  } else {
-    // Atomic LHS (e.g. `a ^= 3`): wolframscript emits UpSet::normal and
-    // leaves the call unevaluated. Match that behavior rather than
-    // aborting with an InterpreterError.
-    crate::emit_message(&format!(
-      "UpSet::normal: Nonatomic expression expected at position 1 in {} ^= {}.",
-      expr_to_string(lhs),
-      expr_to_string(rhs)
-    ));
-    return Ok(call("UpSet", vec![lhs.clone(), rhs.clone()]));
-  };
+  let (lhs_head, lhs_args) =
+    if let Expr::FunctionCall { name, args } = &normalized_lhs {
+      (name.clone(), args.clone())
+    } else {
+      // Atomic LHS (e.g. `a ^= 3`): wolframscript emits UpSet::normal and
+      // leaves the call unevaluated. Match that behavior rather than
+      // aborting with an InterpreterError.
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "UpSet::normal: Nonatomic expression expected at position 1 in "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(lhs),
+        crate::syntax::MessagePiece::Text(" ^= ".to_string()),
+        crate::syntax::MessagePiece::Expr(rhs),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
+      return Ok(call("UpSet", vec![lhs.clone(), rhs.clone()]));
+    };
   let lhs = &normalized_lhs;
 
   // Evaluate the RHS
@@ -7232,17 +7381,26 @@ pub fn upset_delayed_ast(
     }
     return Ok(null_expr());
   }
+  // A pattern (`x_Integer`) names no symbol a rule could be attached to.
+  if matches!(lhs, Expr::Pattern { .. }) {
+    writable_upvalue_tags("UpSetDelayed", lhs, &[]);
+    return Ok(Expr::Identifier("$Failed".to_string()));
+  }
   let normalized_lhs = normalize_lhs_for_upset(lhs);
   let (_, lhs_args) = if let Expr::FunctionCall { name, args } = &normalized_lhs
   {
     (name.clone(), args.clone())
   } else {
-    crate::emit_message(&format!(
-      "UpSetDelayed::normal: Nonatomic expression expected at position 1 \
-       in {} ^:= {}.",
-      expr_to_string(lhs),
-      expr_to_string(rhs)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "UpSetDelayed::normal: Nonatomic expression expected at position 1 in "
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(lhs),
+      crate::syntax::MessagePiece::Text(" ^:= ".to_string()),
+      crate::syntax::MessagePiece::Expr(rhs),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return Ok(call("UpSetDelayed", vec![lhs.clone(), rhs.clone()]));
   };
   let lhs = &normalized_lhs;

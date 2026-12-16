@@ -17,6 +17,15 @@ $ wo 'CellularAutomaton[30, {{1}, 0}, {{3}}]'
 {{1, 1, 0, 1, 1, 1, 1}}
 ```
 
+An association with `"GrowthCases"` gives a growth rule: a cell turns 1
+when that many of its neighbors are 1, and stays 1 afterwards.
+`"Neighborhood" -> 5` uses the four orthogonal neighbors in two dimensions:
+
+```scrut
+$ wo 'Last[CellularAutomaton[<|"Dimension" -> 2, "GrowthCases" -> {1}, "Neighborhood" -> 5|>, {{{1}}, 0}, 2]]'
+{{0, 0, 1, 0, 0}, {0, 0, 1, 0, 0}, {1, 1, 1, 1, 1}, {0, 0, 1, 0, 0}, {0, 0, 1, 0, 0}}
+```
+
 One more layer of braces, `{{{t}}}`, returns that state bare:
 
 ```scrut

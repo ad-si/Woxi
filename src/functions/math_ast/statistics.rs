@@ -20,7 +20,7 @@ pub fn emit_rectt_if_numeric(name: &str, args: &[Expr]) {
 
 /// Dimensions of a rectangular nested-list array, or `None` if the list is
 /// ragged or of mixed depth. Scalars have empty dimensions.
-fn array_dimensions(e: &Expr) -> Option<Vec<usize>> {
+pub(crate) fn array_dimensions(e: &Expr) -> Option<Vec<usize>> {
   match e {
     Expr::List(items) => {
       if items.is_empty() {
@@ -231,11 +231,17 @@ pub fn total_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(uneval());
   }
   if args.len() > 2 {
-    crate::emit_message(&format!(
-      "Total::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-      format_expr(&args[2], ExprForm::Output),
-      format_expr(&uneval(), ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "Total::nonopt: Options expected (instead of ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[2]),
+      crate::syntax::MessagePiece::Text(") beyond position 2 in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&uneval()),
+      crate::syntax::MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
+      ),
+    ]));
     return Ok(uneval());
   }
 
@@ -1890,6 +1896,20 @@ pub fn geometric_mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return geometric_mean_ast(&[dense]);
   }
+  // A number or a ragged list is no rectangular array.
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && !matches!(&args[0], Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "GeometricMean::rectt: Rectangular array expected at position 1 in ",
+      &unevaluated("GeometricMean", args),
+      ".",
+    ));
+    return Ok(unevaluated("GeometricMean", args));
+  }
+  if let Some(held) = rectt_if_ragged("GeometricMean", args) {
+    return Ok(held);
+  }
   match &args[0] {
     Expr::List(items) => {
       // An empty list stays unevaluated (matching wolframscript) rather than
@@ -1988,6 +2008,23 @@ pub fn harmonic_mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::list_helpers_ast::densify_sparse_array(&args[0])
   {
     return harmonic_mean_ast(&[dense]);
+  }
+  // The data is a nonempty vector or matrix.
+  let vector_or_matrix = match &args[0] {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().all(|i| !matches!(i, Expr::List(_)))
+        || (items.iter().all(|i| matches!(i, Expr::List(_)))
+          && is_rectangular_array(&args[0]))
+    }
+    _ => false,
+  };
+  if !vector_or_matrix {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "HarmonicMean::vecmat1: Argument ",
+      &args[0],
+      " is neither a nonempty vector nor a nonempty matrix.",
+    ));
+    return Ok(unevaluated("HarmonicMean", args));
   }
   match &args[0] {
     Expr::List(items) => {
@@ -2368,11 +2405,15 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !matches!(data, Expr::FunctionCall { .. })
         && !matches!(data, Expr::List(items) if items.len() >= 2) =>
     {
-      crate::emit_message(&format!(
-        "Covariance::shlen: The argument {} should have at least two \
-         elements.",
-        crate::syntax::format_expr(data, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Covariance::shlen: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(data),
+        crate::syntax::MessagePiece::Text(
+          " should have at least two elements.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
     [Expr::List(a), Expr::List(b)] if a.len() != b.len() => {
@@ -2683,11 +2724,11 @@ pub fn kendall_tau_test_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     };
     let Some(names) = names else {
-      crate::emit_message(&format!(
-        "KendallTauTest::invprp: The argument {} is not a valid property. \
-         Specify \"Properties\" to obtain a list of valid properties.",
-        crate::syntax::format_expr(prop, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("KendallTauTest::invprp: The argument ".to_string()),
+crate::syntax::MessagePiece::Expr(prop),
+crate::syntax::MessagePiece::Text(" is not a valid property. Specify \"Properties\" to obtain a list of valid properties.".to_string()),
+]));
       return unevaluated();
     };
     if names
@@ -3048,7 +3089,8 @@ fn rank_statistic_forms(
       .any(|e| matches!(e, Expr::Real(_) | Expr::BigFloat(_, _)))
   };
   let parse_cols = |rows: &[Expr]| -> Option<Vec<(Vec<f64>, bool)>> {
-    let cols = transpose_rows(rows)?;
+    // Rows without entries hold no variables: `{{}}`.
+    let cols = transpose_rows(rows).filter(|c| !c.is_empty())?;
     cols
       .iter()
       .map(|c| to_f64s(c).map(|f| (f, has_real(c))))
@@ -3742,6 +3784,13 @@ fn distribution_moment(
 /// `CentralMoment[r]`, `Cumulant[r]` or `FactorialMoment[r]` in `expr` is
 /// replaced by its value for the data or distribution `source`.
 pub fn moment_evaluate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The moments are taken of a distribution or a list of data only.
+  if !matches!(&args[1], Expr::List(_))
+    && !matches!(&args[1], Expr::FunctionCall { name, .. }
+      if name.ends_with("Distribution"))
+  {
+    return Ok(crate::helpers::unevaluated("MomentEvaluate", args));
+  }
   let order = id_expr("$MomentOrder");
   let rules: Vec<Expr> =
     ["Moment", "CentralMoment", "Cumulant", "FactorialMoment"]
@@ -3954,11 +4003,16 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     if positive && matches!(&args[0], Expr::List(items) if !items.is_empty()) {
       for _ in 0..2 {
-        crate::emit_message(&format!(
-          "Table::iterb: Iterator {{Statistics`MomentOperationsDump`k, 2, {}}} \
-           does not have appropriate bounds.",
-          expr_to_string(&args[1])
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Table::iterb: Iterator {Statistics`MomentOperationsDump`k, 2, "
+              .to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            "} does not have appropriate bounds.".to_string(),
+          ),
+        ]));
       }
     }
     return symbolic();
@@ -5942,11 +5996,15 @@ pub fn hypothesis_testing_mean_test_ast(
     Some(_) => return Ok(badargs()),
     None => {
       if n < 2.0 {
-        crate::emit_message(&format!(
-          "Variance::shlen: The argument {} should have at least two \
-           elements.",
-          format_expr(&args[0], ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Variance::shlen: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " should have at least two elements.".to_string(),
+          ),
+        ]));
         crate::emit_message(
           "MeanTest::novar: Unable to estimate variance from the sample.",
         );
@@ -6023,11 +6081,15 @@ pub fn hypothesis_testing_mean_ci_ast(
     Some(_) => return Ok(badargs()),
     None => {
       if n < 2.0 {
-        crate::emit_message(&format!(
-          "Variance::shlen: The argument {} should have at least two \
-           elements.",
-          format_expr(&args[0], ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Variance::shlen: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " should have at least two elements.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("HypothesisTesting`MeanCI", args));
       }
       samples.iter().map(|s| sample_variance(s)).collect()
@@ -6325,10 +6387,49 @@ pub fn pearson_chi_square_test_ast(
 
 // ─── Longitude / Latitude ─────────────────────────────────────────────
 
+/// A list holding a list is a list of locations, each looked up on its own
+/// (so a stray coordinate in it is reported by itself, and leaves the whole
+/// call unevaluated).
+fn map_over_locations(
+  name: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::List(items) = arg else {
+    return None;
+  };
+  if !items.iter().any(|e| matches!(e, Expr::List(_))) {
+    return None;
+  }
+  Some(
+    items
+      .iter()
+      .map(|item| {
+        crate::evaluator::evaluate_function_call_ast(
+          name,
+          std::slice::from_ref(item),
+        )
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|v| {
+        if v
+          .iter()
+          .any(|e| matches!(e, Expr::FunctionCall { name: n, .. } if n == name))
+        {
+          unevaluated(name, std::slice::from_ref(arg))
+        } else {
+          Expr::List(v.into())
+        }
+      }),
+  )
+}
+
 /// Longitude[GeoPosition[{lat, lon}]] or Longitude[{lat, lon}] → Quantity[lon, "AngularDegrees"]
 pub fn longitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Longitude", args));
+  }
+  if let Some(each) = map_over_locations("Longitude", &args[0]) {
+    return each;
   }
   let coords = extract_geo_coords(&args[0]);
   match coords {
@@ -6343,6 +6444,9 @@ pub fn longitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn latitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("Latitude", args));
+  }
+  if let Some(each) = map_over_locations("Latitude", &args[0]) {
+    return each;
   }
   let coords = extract_geo_coords(&args[0]);
   match coords {
@@ -6883,13 +6987,27 @@ pub fn group_element_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Ok(unevaluated());
   }
-  // The second argument must be a permutation in cycle notation.
+  // The second argument must be a permutation in cycle notation, and the
+  // first a group; both are reported.
+  let mut bad = false;
   if !matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Cycles") {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "GroupElementQ::perm: ",
       &args[1],
       " is not a valid permutation.",
     ));
+    bad = true;
+  }
+  if !matches!(&args[0], Expr::FunctionCall { name, .. } if name.contains("Group"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "GroupElementQ::grp: ",
+      &args[0],
+      " is not a valid group.",
+    ));
+    bad = true;
+  }
+  if bad {
     return Ok(unevaluated());
   }
   // Expand the group into its elements; leave unevaluated if GroupElements
@@ -9978,14 +10096,17 @@ fn erlang_b_symbolic(
   if let Some(av) = a_num
     && av <= 0.0
   {
-    crate::emit_message(&format!(
-      "{}::posprm: Parameter {} at position 2 in {}[{}, {}] is expected to be positive.",
-      name,
-      expr_to_output(&args[1]),
-      name,
-      expr_to_output(&args[0]),
-      expr_to_output(&args[1]),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::posprm: Parameter ")),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(format!(" at position 2 in {name}[")),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(", ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        "] is expected to be positive.".to_string(),
+      ),
+    ]));
     return Some(Ok(unevaluated(name, args)));
   }
   let (c, a) = (args[0].clone(), args[1].clone());
@@ -10103,13 +10224,15 @@ fn erlang_common(
   let c = match &args[0] {
     Expr::Integer(n) if *n >= 1 && *n <= 1_000 => *n as u32,
     other if try_eval_to_f64(other).is_some() => {
-      crate::emit_message(&format!(
-        "{}::intp: Positive integer expected at position 1 in {}[{}, {}].",
-        name,
-        name,
-        expr_to_output(&args[0]),
-        expr_to_output(&args[1])
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{name}::intp: Positive integer expected at position 1 in {name}["
+        )),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(", ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text("].".to_string()),
+      ]));
       return unevaluated();
     }
     _ => return unevaluated(),
@@ -10163,14 +10286,17 @@ fn erlang_common(
 
   // Positivity: ErlangB needs a > 0; ErlangC accepts a = 0 (giving 0).
   if a.n < 0 || (!waiting && a.n == 0) {
-    crate::emit_message(&format!(
-      "{}::posprm: Parameter {} at position 2 in {}[{}, {}] is expected to be positive.",
-      name,
-      expr_to_output(&args[1]),
-      name,
-      expr_to_output(&args[0]),
-      expr_to_output(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::posprm: Parameter ")),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(format!(" at position 2 in {name}[")),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(", ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        "] is expected to be positive.".to_string(),
+      ),
+    ]));
     return unevaluated();
   }
 
@@ -10238,7 +10364,6 @@ pub fn erlang_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// return the value belonging to the central key.
 pub fn central_feature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let uneval = || Ok(unevaluated("CentralFeature", args));
-  let call_display = || expr_to_string(&unevaluated("CentralFeature", args));
 
   if args.is_empty() {
     crate::emit_message(
@@ -10252,14 +10377,20 @@ pub fn central_feature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
     );
     if !is_opt {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "CentralFeature::nonopt: Options expected (instead of ",
-        extra,
-        &format!(
-          ") beyond position 1 in {}. An option must be a rule or a list of rules.",
-          call_display()
+      let call = unevaluated("CentralFeature", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "CentralFeature::nonopt: Options expected (instead of ".to_string(),
         ),
-      ));
+        crate::syntax::MessagePiece::Expr(extra),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 1 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&call),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return uneval();
     }
   }
@@ -10472,6 +10603,29 @@ pub fn trimmed_statistic_ast(
   }
   let uneval = || Ok(unevaluated(head, args));
   let Expr::List(elems) = &args[0] else {
+    // Without data the fraction is still checked.
+    let real = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
+    let valid = match args.get(1) {
+      None => true,
+      Some(Expr::List(pair)) if pair.len() == 2 => {
+        matches!((real(&pair[0]), real(&pair[1])),
+          (Some(a), Some(b)) if a >= 0.0 && b >= 0.0 && a + b < 1.0)
+      }
+      Some(f) => matches!(real(f), Some(v) if (0.0..0.5).contains(&v)),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::arg2: The second argument "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " is expected to be a non-negative number less than 0.5 or a list \
+           of two non-negative numbers that sum to less than 1."
+            .to_string(),
+        ),
+      ]));
+    }
     return uneval();
   };
   if elems.is_empty() {
@@ -10481,13 +10635,11 @@ pub fn trimmed_statistic_ast(
   // Resolve the fraction into the number of values taken off each end.
   let count = |fraction: f64, n: usize| (fraction * n as f64).floor() as usize;
   let arg2 = || {
-    crate::emit_message(&format!(
-      "{}::arg2: The second argument {} is expected to be a non-negative \
-       number less than 0.5 or a list of two non-negative numbers that sum \
-       to less than 1.",
-      head,
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{head}::arg2: The second argument ")),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text(" is expected to be a non-negative number less than 0.5 or a list of two non-negative numbers that sum to less than 1.".to_string()),
+]));
   };
   let n = elems.len();
   let (low, high) = match args.get(1) {
