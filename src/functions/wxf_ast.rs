@@ -607,11 +607,16 @@ fn read_packed_level(
 /// expression; corrupt data emits BinaryDeserialize::corrupt and $Failed.
 pub fn binary_deserialize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("BinaryDeserialize", args));
-  if args.len() != 1 {
+  if args.is_empty() || args.len() > 2 {
     return unevaluated();
   }
   let Some(bytes) = crate::functions::string_ast::byte_array_bytes(&args[0])
   else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BinaryDeserialize::invsys1: ",
+      &args[0],
+      " is not a valid ByteArray.",
+    ));
     return unevaluated();
   };
   let corrupt = || {
@@ -631,5 +636,18 @@ pub fn binary_deserialize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if pos != bytes.len() {
     return corrupt();
   }
+  // BinaryDeserialize[bytes, h] wraps the expression in h before it is
+  // evaluated (`Hold` keeps it unevaluated).
+  let expr = match args.get(1) {
+    Some(Expr::Identifier(h)) => Expr::FunctionCall {
+      name: h.clone(),
+      args: vec![expr].into(),
+    },
+    Some(h) => Expr::CurriedCall {
+      func: Box::new(h.clone()),
+      args: vec![expr],
+    },
+    None => expr,
+  };
   crate::evaluator::evaluate_expr_to_expr(&expr)
 }

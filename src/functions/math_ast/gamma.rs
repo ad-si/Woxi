@@ -167,6 +167,42 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let unevaluated = |args: &[Expr]| unevaluated("FactorialPower", args);
 
+  // Orders 1 and 0 of anything: x and the empty product (`1.` for `0.`);
+  // order -1 without a step is 1/(x + 1).
+  if !crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    match &args[1] {
+      Expr::Integer(1) => return Ok(args[0].clone()),
+      Expr::Real(r) if *r == 1.0 => return Ok(args[0].clone()),
+      Expr::Integer(0) => return Ok(Expr::Integer(1)),
+      Expr::Real(r) if *r == 0.0 => return Ok(Expr::Real(1.0)),
+      Expr::Integer(-1) if args.len() == 2 => {
+        return crate::evaluator::evaluate_function_call_ast(
+          "Power",
+          &[
+            crate::evaluator::evaluate_function_call_ast(
+              "Plus",
+              &[Expr::Integer(1), args[0].clone()],
+            )?,
+            Expr::Integer(-1),
+          ],
+        );
+      }
+      Expr::Real(r) if *r == -1.0 && args.len() == 2 => {
+        return crate::evaluator::evaluate_function_call_ast(
+          "Power",
+          &[
+            crate::evaluator::evaluate_function_call_ast(
+              "Plus",
+              &[Expr::Integer(1), args[0].clone()],
+            )?,
+            Expr::Real(-1.0),
+          ],
+        );
+      }
+      _ => {}
+    }
+  }
+
   let Some(k) = expr_to_i128(&args[1]) else {
     return Ok(unevaluated(args));
   };

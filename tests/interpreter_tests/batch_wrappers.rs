@@ -1353,10 +1353,7 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn polynomial_reduce() {
-    assert_eq!(
-      interpret("PolynomialReduce[x, y]").unwrap(),
-      "PolynomialReduce[x, y]"
-    );
+    assert_eq!(interpret("PolynomialReduce[x, y]").unwrap(), "{{0}, x}");
   }
   #[test]
   fn cumulant_unevaluated() {
@@ -2437,7 +2434,8 @@ mod batch_unevaluated_wrappers_2 {
   }
   #[test]
   fn timeline_plot() {
-    assert_eq!(interpret("TimelinePlot[x]").unwrap(), "TimelinePlot[x]");
+    // Data without dates gives an empty timeline.
+    assert_eq!(interpret("TimelinePlot[x]").unwrap(), "-Graphics-");
   }
   #[test]
   fn pass_events_down() {
@@ -3564,6 +3562,64 @@ mod batch_unevaluated_wrappers_2 {
     let plain = svg("HorizontalGauge[0.3, {0, 1}, GaugeStyle -> Blue]");
     assert!(!blue_rect(&plain), "{plain}");
     assert!(!plain.contains("rgb(217,217,217)"), "{plain}");
+  }
+  #[test]
+  fn linear_gauge_frame_style_and_size() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    // The rounded rectangles of the panel, as (fill, width) pairs.
+    let panels = |s: &str| -> Vec<(String, f64)> {
+      s.split("<rect")
+        .skip(1)
+        .map(|r| r.split('>').next().unwrap().to_string())
+        .filter(|r| r.contains(" rx="))
+        .map(|r| {
+          let attr = |name: &str| {
+            r.split(&format!(" {name}=\""))
+              .nth(1)
+              .and_then(|v| v.split('"').next())
+              .unwrap_or_default()
+              .to_string()
+          };
+          (attr("fill"), attr("width").parse().unwrap())
+        })
+        .collect()
+    };
+    // `GaugeFrameStyle` fills a bezel band around the face, and
+    // `GaugeFrameSize` widens it.
+    let thin = svg(
+      "HorizontalGauge[0.3, {0, 1}, GaugeFrameStyle -> Red, \
+       GaugeFrameSize -> 0.01, GaugeFaceStyle -> Yellow, ImageSize -> 400]",
+    );
+    let thin = panels(&thin);
+    assert_eq!(thin.len(), 2, "{thin:?}");
+    assert_eq!(thin[0].0, "rgb(255,0,0)");
+    assert_eq!(thin[1].0, "rgb(255,255,0)");
+    assert!(thin[1].1 < thin[0].1, "face inside bezel: {thin:?}");
+
+    let thick = panels(&svg(
+      "HorizontalGauge[0.3, {0, 1}, GaugeFrameStyle -> Red, \
+       GaugeFrameSize -> 0.05, GaugeFaceStyle -> Yellow, ImageSize -> 400]",
+    ));
+    assert!(
+      thick[0].1 - thick[1].1 > thin[0].1 - thin[1].1 + 10.0,
+      "wider band: {thick:?} vs {thin:?}"
+    );
+
+    // A frame style alone gives the gauge a white face inside its bezel.
+    let framed =
+      panels(&svg("VerticalGauge[3, {0, 10}, GaugeFrameStyle -> Blue]"));
+    assert_eq!(framed.len(), 2, "{framed:?}");
+    assert_eq!(framed[0].0, "rgb(0,0,255)");
+
+    // `None` draws no bezel, only the face.
+    let none = panels(&svg(
+      "HorizontalGauge[0.3, {0, 1}, GaugeFrameStyle -> None, \
+       GaugeFaceStyle -> Yellow]",
+    ));
+    assert_eq!(none.len(), 1, "{none:?}");
+    assert_eq!(none[0].0, "rgb(255,255,0)");
   }
   #[test]
   fn color_replace() {
