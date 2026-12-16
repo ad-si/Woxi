@@ -484,6 +484,46 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
   entries.iter().any(is_point_list) && entries.iter().any(is_bare_atom)
 }
 
+/// The data points `{{x1, y1}, {x2, y2}, …}` of a one-dimensional,
+/// scalar-valued `InterpolatingFunction`: its grid paired with its values
+/// on the grid, which is what wolframscript's list plots draw for one
+/// (`ListLinePlot[Interpolation[data]]`). Other expressions, and
+/// interpolations over several variables or with vector values, give
+/// `None`.
+pub fn interpolating_function_points(e: &Expr) -> Option<Expr> {
+  if !matches!(e, Expr::FunctionCall { name, .. } if name == "InterpolatingFunction")
+  {
+    return None;
+  }
+  let property = |prop: &str| {
+    evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(e.clone()),
+      args: vec![Expr::String(prop.to_string())],
+    })
+    .ok()
+  };
+  let (grid, values) = (property("Grid")?, property("ValuesOnGrid")?);
+  let (Expr::List(grid), Expr::List(values)) = (&grid, &values) else {
+    return None;
+  };
+  if grid.len() != values.len() || grid.is_empty() {
+    return None;
+  }
+  let points = grid
+    .iter()
+    .zip(values.iter())
+    .map(|(x, y)| match x {
+      Expr::List(coords)
+        if coords.len() == 1 && !matches!(y, Expr::List(_)) =>
+      {
+        Some(Expr::List(vec![coords[0].clone(), y.clone()].into()))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(Expr::List(points.into()))
+}
+
 /// Strip display wrappers from a single list entry (a scalar, an `{x, y}`
 /// pair, or a nested series), recursing into inner lists so that
 /// `{1, Style[2, Red], 3}` keeps its numbers. `Callout` is kept as a
@@ -491,6 +531,9 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
 /// same as `Callout[datum, label]`.
 fn canonicalize_element(e: &Expr) -> Expr {
   let e = strip_plot_data_display_wrapper(e);
+  if let Some(points) = interpolating_function_points(&e) {
+    return points;
+  }
   match &e {
     Expr::Rule {
       pattern,
@@ -544,6 +587,9 @@ pub(crate) fn weighted_data_values(args: &[Expr]) -> Expr {
 fn canonicalize_plot_data(expr: &Expr, keys_label_points: bool) -> Expr {
   let e = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
   let e = strip_plot_data_display_wrapper(&e);
+  if let Some(points) = interpolating_function_points(&e) {
+    return points;
+  }
   match &e {
     Expr::Association(pairs) => association_to_data(pairs, keys_label_points),
     Expr::List(items) => {
@@ -1711,8 +1757,7 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
           apply_filling_option(replacement, opts);
         }
         "FillingStyle" => {
-          opts.filling_style =
-            crate::functions::plot::parse_filling_style(replacement);
+          crate::functions::plot::apply_filling_style_option(replacement, opts);
         }
         "Background" => {
           opts.background =
@@ -2221,7 +2266,8 @@ enum ListAxis {
 /// `from_zero` (the positions of a plain value list) always starts at 0. A
 /// single value `v` spans `0..2 v` (`-1..1` for 0). `whole` (`PlotRange ->
 /// All` on the x axis) reaches out to 0 neither way:
-/// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`.
+/// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`. The
+/// lowering never takes positive data below 0.
 ///
 /// `min..max` already covers a numeric `AxesOrigin`; `data_min` is the low
 /// end of the data alone. The lowering sets the axis off from the data, so
@@ -2283,7 +2329,10 @@ fn list_axis_extent(
     if min <= ratio * max {
       (0.0, max)
     } else {
-      (min.min(data_min - (max - data_min) * reach), max)
+      // The lowering stops at 0: data starting a rounding error above 0
+      // (`5.6*^-17`) spans from 0 like data starting at 0, instead of
+      // running past it and putting the axis inside the frame.
+      (min.min((data_min - (max - data_min) * reach).max(0.0)), max)
     }
   } else if max < 0.0 && -max <= ratio * -min {
     (min, 0.0)
@@ -4515,11 +4564,15 @@ pub fn list_fit_plot_method_message(args: &[Expr]) {
     _ => false,
   };
   if !known {
-    crate::emit_message(&format!(
-      "ListFitPlot::unfit: Fitting method {} is not supported. Using an \
-       automatic fit instead.",
-      crate::syntax::format_expr(method, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ListFitPlot::unfit: Fitting method ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(method),
+      crate::syntax::MessagePiece::Text(
+        " is not supported. Using an automatic fit instead.".to_string(),
+      ),
+    ]));
   }
 }
 
