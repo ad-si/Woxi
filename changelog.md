@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `Manipulate` control whose domain is a single color
+    (`{{c, Blue, ""}, Blue}` or `{c, Red}`) is a color slider, as in
+    Wolfram, instead of being dropped.
+    A color control's handle follows a value set from code or restored
+    from a saved notebook to that color's hue.
 - The quads of a translucent `Plot3D` or `ParametricPlot3D` surface
     (`PlotStyle -> Opacity[…]`) overlap their neighbors a little, so no
     light seams trace the sampling grid across the surface. Only the
