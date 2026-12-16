@@ -7103,6 +7103,11 @@ pub fn compare_values(
           // Same head and arity with every leaf determinably equal,
           // e.g. `RGBColor[0., 0., 1.] == RGBColor[0, 0, 1]`.
           true
+        } else if let Some(equal) =
+          crate::functions::boolean_ast::lists_elementwise_equal(left, right)?
+        {
+          // Equal-length lists decide element by element.
+          equal
         } else if crate::functions::boolean_ast::structurally_unequal(
           left, right,
         ) {
@@ -7184,6 +7189,10 @@ pub fn compare_values(
         ) {
           // Determinably equal component-wise → `!=` is False.
           false
+        } else if let Some(equal) =
+          crate::functions::boolean_ast::lists_elementwise_equal(left, right)?
+        {
+          !equal
         } else if crate::functions::boolean_ast::structurally_unequal(
           left, right,
         ) {
