@@ -33,3 +33,23 @@ fn non_polynomial_unevaluated() {
     "JuliaSetPlot[Sin[z], z]"
   );
 }
+
+// A ColorFunction given as a function (not a named gradient) colors every
+// escaping point by its scaled escape count; the set itself stays black.
+#[test]
+fn color_function_as_function() {
+  assert_eq!(
+    interpret(
+      "g = JuliaSetPlot[-0.5 + 0.5 I, PlotRange -> 2, ColorFunction -> (RGBColor[1, 0, 0] &)]; {g[[1, 1, 1, 1]], g[[1, 1, 251, 60]], g[[1, 1, 251, 251]]}"
+    )
+    .unwrap(),
+    "{{1., 0., 0.}, {1., 0., 0.}, {0., 0., 0.}}"
+  );
+  assert_eq!(
+    interpret(
+      "p = JuliaSetPlot[-0.5 + 0.5 I, PlotRange -> 2, ColorFunction -> Hue][[1, 1, 1, 1]]; {p == JuliaSetPlot[-0.5 + 0.5 I, PlotRange -> 2][[1, 1, 1, 1]], Length[p]}"
+    )
+    .unwrap(),
+    "{False, 3}"
+  );
+}
