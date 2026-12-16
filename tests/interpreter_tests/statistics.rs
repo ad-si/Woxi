@@ -1599,10 +1599,17 @@ mod histogram_list {
       interpret("HistogramList[Range[8], \"Scott\", \"Probability\"]").unwrap(),
       "{{0, 5, 10}, {0.5, 0.5}}"
     );
-    // An unknown rule name leaves the call unevaluated.
+    // An unknown rule name is reported and replaced by automatic bins.
+    let r =
+      interpret_with_stdout("HistogramList[{1, 5, 9, 2}, \"Foo\"]").unwrap();
+    assert_eq!(r.result, interpret("HistogramList[{1, 5, 9, 2}]").unwrap());
     assert_eq!(
-      interpret("HistogramList[{1, 2, 3}, \"Foo\"]").unwrap(),
-      "HistogramList[{1, 2, 3}, Foo]"
+      r.warnings,
+      vec![
+        "HistogramList::hbins: The bin specification Foo cannot be used to \
+         determine either how many or which bins to use."
+          .to_string()
+      ]
     );
   }
 
