@@ -35682,3 +35682,114 @@ mod exponential_series_with_a_weight {
     }
   }
 }
+
+mod geometric_series_with_a_weight {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Sum[k x^(k - 1), {k, 1, Infinity}]", "(-1 + x)^(-2)"),
+      (
+        "Sum[E^(k t) q^(k - 1), {k, 1, Infinity}]",
+        "E^t/(1 - E^t*q)",
+      ),
+      ("Sum[k x^(k - 1), {k, 0, Infinity}]", "(-1 + x)^(-2)"),
+      ("Sum[k x^(k + 1), {k, 1, Infinity}]", "x^2/(-1 + x)^2"),
+      (
+        "Sum[k^2 x^(k - 1), {k, 1, Infinity}]",
+        "-((1 + x)/(-1 + x)^3)",
+      ),
+      (
+        "Sum[k (k - 1) x^(k - 2), {k, 2, Infinity}]",
+        "-2/(-1 + x)^3",
+      ),
+      ("Sum[k p (1 - p)^(k - 1), {k, 1, Infinity}]", "p^(-1)"),
+      ("Sum[p (1 - p)^(k - 1), {k, 1, Infinity}]", "1"),
+      ("Sum[a^k b^k, {k, 0, Infinity}]", "(1 - a*b)^(-1)"),
+      ("Sum[a^k b^(k + 1), {k, 0, Infinity}]", "b/(1 - a*b)"),
+      (
+        "Sum[a^(k - 1) b^(k + 1), {k, 1, Infinity}]",
+        "b^2/(1 - a*b)",
+      ),
+      ("Sum[E^(k t) q^k, {k, 0, Infinity}]", "(1 - E^t*q)^(-1)"),
+      ("Sum[k/2^(k - 1), {k, 1, Infinity}]", "4"),
+      ("Sum[k E^(k t), {k, 1, Infinity}]", "E^t/(-1 + E^t)^2"),
+      ("Sum[(k + 1) x^k, {k, 0, Infinity}]", "(-1 + x)^(-2)"),
+      (
+        "Sum[k^2 x^k, {k, 1, Infinity}]",
+        "-((x*(1 + x))/(-1 + x)^3)",
+      ),
+      ("Sum[2^k x^(k - 1), {k, 1, Infinity}]", "2/(1 - 2*x)"),
+      ("Sum[x^(k - 1), {k, 1, Infinity}]", "-(-1 + x)^(-1)"),
+      ("Sum[x^(k + 1), {k, 0, Infinity}]", "x/(1 - x)"),
+      ("Sum[x^(k + 1), {k, 1, Infinity}]", "-(x^2/(-1 + x))"),
+      ("Sum[2^k x^k, {k, 1, Infinity}]", "(2*x)/(1 - 2*x)"),
+      ("Sum[2^k x^k, {k, 0, Infinity}]", "(1 - 2*x)^(-1)"),
+      ("Sum[a^k b^k, {k, 1, Infinity}]", "(a*b)/(1 - a*b)"),
+      ("Sum[a^k b^k, {k, 2, Infinity}]", "-((a^2*b^2)/(-1 + a*b))"),
+      ("Sum[a^k b^(k - 1), {k, 1, Infinity}]", "a/(1 - a*b)"),
+      ("Sum[2 x^(k - 1), {k, 1, Infinity}]", "-2/(-1 + x)"),
+      ("Sum[a x^(k - 1), {k, 1, Infinity}]", "-(a/(-1 + x))"),
+      ("Sum[E^(k t) x^k, {k, 1, Infinity}]", "(E^t*x)/(1 - E^t*x)"),
+      ("Sum[E^(k t), {k, 0, Infinity}]", "-(-1 + E^t)^(-1)"),
+      ("Sum[E^(k t), {k, 1, Infinity}]", "-(E^t/(-1 + E^t))"),
+      ("Sum[E^(k t) 2^k, {k, 0, Infinity}]", "(1 - 2*E^t)^(-1)"),
+      ("Sum[k a^k b^k, {k, 1, Infinity}]", "(a*b)/(-1 + a*b)^2"),
+      ("Sum[k a x^k, {k, 1, Infinity}]", "(a*x)/(-1 + x)^2"),
+      ("Sum[3 k x^k, {k, 1, Infinity}]", "(3*x)/(-1 + x)^2"),
+      (
+        "Sum[k x^k, {k, 2, Infinity}]",
+        "-(((-2 + x)*x^2)/(-1 + x)^2)",
+      ),
+      ("Sum[k x^(2 k), {k, 1, Infinity}]", "x^2/(-1 + x^2)^2"),
+      ("Sum[k x^k, {k, 0, Infinity}]", "x/(-1 + x)^2"),
+      (
+        "Sum[k^3 x^k, {k, 1, Infinity}]",
+        "(x*(1 + 4*x + x^2))/(-1 + x)^4",
+      ),
+      (
+        "Sum[k^2 x^k, {k, 0, Infinity}]",
+        "-((x*(1 + x))/(-1 + x)^3)",
+      ),
+      ("Sum[(2 k + 1) x^k, {k, 0, Infinity}]", "(1 + x)/(-1 + x)^2"),
+      (
+        "Sum[(k + 1) (k + 2) x^k, {k, 0, Infinity}]",
+        "-2/(-1 + x)^3",
+      ),
+      ("Sum[p (1 - p)^k, {k, 0, Infinity}]", "1"),
+      ("Sum[k p (1 - p)^k, {k, 0, Infinity}]", "(1 - p)/p"),
+      (
+        "Sum[E^(k t) p (1 - p)^k, {k, 0, Infinity}]",
+        "p/(1 + E^t*(-1 + p))",
+      ),
+      ("Sum[(1 - p)^(k - 1), {k, 1, Infinity}]", "p^(-1)"),
+      ("Sum[(1 - p)^k, {k, 1, Infinity}]", "(1 - p)/p"),
+      ("Sum[k E^(-k t), {k, 1, Infinity}]", "E^t/(-1 + E^t)^2"),
+      ("Sum[E^(-k t), {k, 0, Infinity}]", "E^t/(-1 + E^t)"),
+      (
+        "Sum[k^2 E^(k t), {k, 1, Infinity}]",
+        "-((E^t*(1 + E^t))/(-1 + E^t)^3)",
+      ),
+      ("Sum[k/3^k, {k, 0, Infinity}]", "3/4"),
+      ("Sum[(k + 1)/2^k, {k, 0, Infinity}]", "4"),
+      ("Sum[k^2/2^(k + 1), {k, 1, Infinity}]", "3"),
+      (
+        "Sum[k 2^k, {k, 1, Infinity}]",
+        "Sum[2^k*k, {k, 1, Infinity}]",
+      ),
+      ("Sum[x^(3 k + 1), {k, 1, Infinity}]", "-(x^4/(-1 + x^3))"),
+      (
+        "Sum[k x^(k - 2), {k, 2, Infinity}]",
+        "-((-2 + x)/(-1 + x)^2)",
+      ),
+      ("Sum[a^(k/2), {k, 0, Infinity}]", "(1 - Sqrt[a])^(-1)"),
+      ("Sum[x^(-k), {k, 0, Infinity}]", "x/(-1 + x)"),
+      ("Sum[x^(-k), {k, 1, Infinity}]", "(-1 + x)^(-1)"),
+      ("Sum[k x^(-k), {k, 1, Infinity}]", "x/(-1 + x)^2"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

@@ -3086,10 +3086,6 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("Sum", args))
 }
 
-/// Try to evaluate a known infinite series Sum[body, {var, min, Infinity}].
-/// Returns Some(result) if a closed form is found, None otherwise.
-/// Try to evaluate a symbolic Sum where at least one bound is not a concrete integer.
-/// Returns Some(expr) if a known closed form is found, None otherwise.
 /// Flatten the factors of a product, descending through both `Times[...]`
 /// (FunctionCall) and `BinaryOp::Times` spellings.
 fn collect_times_factors(e: &Expr, out: &mut Vec<Expr>) {
@@ -3341,6 +3337,8 @@ fn try_binomial_theorem_sum(
   Some(term)
 }
 
+/// Try to evaluate a symbolic Sum where at least one bound is not a concrete
+/// integer. Returns Some(expr) if a known closed form is found, None otherwise.
 fn try_symbolic_sum(
   body: &Expr,
   var_name: &str,
@@ -3953,388 +3951,98 @@ fn try_stepped_power_series(
   Ok(None)
 }
 
-fn split_exponent_offset(exp: &Expr, var_name: &str) -> (Option<Expr>, Expr) {
-  use crate::functions::calculus_ast::is_constant_wrt;
-  if let Expr::FunctionCall { name, args } = exp
-    && name == "Plus"
-  {
-    let (consts, rest): (Vec<Expr>, Vec<Expr>) = args
-      .iter()
-      .cloned()
-      .partition(|a| is_constant_wrt(a, var_name));
-    if !consts.is_empty() && !rest.is_empty() {
-      let k = if consts.len() == 1 {
-        consts.into_iter().next().unwrap()
-      } else {
-        plus(consts)
-      };
-      let rest = if rest.len() == 1 {
-        rest.into_iter().next().unwrap()
-      } else {
-        plus(rest)
-      };
-      return (Some(k), rest);
-    }
-  }
-  (None, exp.clone())
-}
-
+/// Match a geometric body `c * base^(slope var + offset) …`, returning the
+/// constant factor and the ratio of successive terms.
 fn match_geometric_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
-  // Flatten the multiplicative factors of `body`. A `Divide` contributes its
-  // denominator as a reciprocal factor `denominator^(-1)`.
-  fn collect(e: &Expr, out: &mut Vec<Expr>) {
-    match e {
-      Expr::BinaryOp {
-        op: BinaryOperator::Times,
-        left,
-        right,
-      } => {
-        collect(left, out);
-        collect(right, out);
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Divide,
-        left,
-        right,
-      } => {
-        collect(left, out);
-        out.push(pow2(*right.clone(), Expr::Integer(-1)));
-      }
-      Expr::FunctionCall { name, args } if name == "Times" => {
-        for a in args {
-          collect(a, out);
-        }
-      }
-      other => out.push(other.clone()),
-    }
-  }
-  // Coefficient `c` if `exp` is exactly `c * var` (c free of var), else None.
-  // Recognizes `var` (c = 1), `2 var`, `var/3`, etc.
-  fn linear_var_coeff(exp: &Expr, var_name: &str) -> Option<Expr> {
-    fn collect_times(e: &Expr, out: &mut Vec<Expr>) {
-      match e {
-        Expr::BinaryOp {
-          op: BinaryOperator::Times,
-          left,
-          right,
-        } => {
-          collect_times(left, out);
-          collect_times(right, out);
-        }
-        Expr::FunctionCall { name, args } if name == "Times" => {
-          for a in args {
-            collect_times(a, out);
-          }
-        }
-        other => out.push(other.clone()),
-      }
-    }
-    let mut factors = Vec::new();
-    collect_times(exp, &mut factors);
-    let mut var_seen = 0;
-    let mut consts: Vec<Expr> = Vec::new();
-    for f in &factors {
-      if matches!(f, Expr::Identifier(n) if n == var_name) {
-        var_seen += 1;
-      } else if crate::functions::calculus_ast::is_constant_wrt(f, var_name) {
-        consts.push(f.clone());
-      } else {
-        return None;
-      }
-    }
-    if var_seen != 1 {
-      return None;
-    }
-    Some(match consts.len() {
-      0 => Expr::Integer(1),
-      1 => consts.into_iter().next().unwrap(),
-      _ => times(consts),
-    })
-  }
-  // Returns the effective geometric base of `f` if `f == base^(c*var)` with
-  // `base` free of `var`: the base is `base^c`, evaluated so that e.g.
-  // `2^(2 var)` reduces to base `4` (which the numeric path then handles).
-  let power_base = |f: &Expr| -> Option<(Expr, Option<Expr>)> {
-    let (base, exp) = match f {
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } => (left.as_ref().clone(), right.as_ref().clone()),
-      Expr::FunctionCall { name, args }
-        if name == "Power" && args.len() == 2 =>
-      {
-        (args[0].clone(), args[1].clone())
-      }
-      _ => return None,
-    };
-    // Normalize the (held) exponent: the parser stores a unary minus on a
-    // symbol as `0 - var`, which `linear_var_coeff` cannot read. Evaluating it
-    // (the summation variable stays free) collapses `0 - var` to `-var`, i.e.
-    // `Times[-1, var]`, so `2^(-n)` is recognized like `(1/2)^n`.
-    let exp = crate::evaluator::evaluate_expr_to_expr(&exp).unwrap_or(exp);
-    // An affine exponent `k + c var` (k free of var) splits off the constant
-    // factor `base^k`: x^(1 + 2 var) is x (x^2)^var.
-    let (offset, exp) = split_exponent_offset(&exp, var_name);
-    let coeff = linear_var_coeff(&exp, var_name)?;
-    if matches!(&coeff, Expr::Integer(1)) {
-      return Some((base, offset));
-    }
-    // Only an integer exponent coefficient (e.g. the 2 in x^(2 var)) keeps the
-    // closed form matching wolframscript; a symbolic coefficient like the k in
-    // a^(k var) yields an equivalent but differently-canonicalized result, so
-    // leave those for the general path.
-    if !matches!(&coeff, Expr::Integer(_) | Expr::BigInteger(_)) {
-      return None;
-    }
-    let eff = pow2(base, coeff);
-    Some((
-      crate::evaluator::evaluate_expr_to_expr(&eff).unwrap_or(eff),
-      offset,
-    ))
-  };
-  let mut factors = Vec::new();
-  collect(body, &mut factors);
-
-  let mut base: Option<Expr> = None;
-  let mut coeff_factors: Vec<Expr> = Vec::new();
-  for f in &factors {
-    // Several geometric factors combine into one ratio: 2^n x^n has the
-    // ratio 2 x.
-    if let Some((b, offset)) = power_base(f) {
-      if let Some(k) = offset {
-        let pref = match f {
-          Expr::BinaryOp { left, .. } => left.as_ref().clone(),
-          Expr::FunctionCall { args, .. } => args[0].clone(),
-          _ => unreachable!(),
-        };
-        let pref = pow2(pref, k);
-        coeff_factors
-          .push(crate::evaluator::evaluate_expr_to_expr(&pref).unwrap_or(pref));
-      }
-      base = Some(match base.take() {
-        None => b,
-        Some(prev) => {
-          let prod = times(vec![prev, b]);
-          crate::evaluator::evaluate_expr_to_expr(&prod).unwrap_or(prod)
-        }
-      });
-      continue;
-    }
-    // Every other factor must be free of the summation variable.
-    if !crate::functions::calculus_ast::is_constant_wrt(f, var_name) {
-      return None;
-    }
-    coeff_factors.push(f.clone());
-  }
-
-  let base = base?;
-  // The base must be free of the variable. Both symbolic and numeric bases are
-  // returned; callers apply the convergence guard (|base| < 1) needed for
-  // numeric ratios. (Previously numeric bases were rejected here, but that was
-  // inconsistent — a literal `(1/4)^n` slipped through as `Divide[1,4]` while a
-  // computed `4^(-n)` base evaluated to `Rational[1,4]` and was dropped.)
-  if !crate::functions::calculus_ast::is_constant_wrt(&base, var_name) {
-    return None;
-  }
-
-  let coeff = match coeff_factors.len() {
-    0 => Expr::Integer(1),
-    1 => coeff_factors.into_iter().next().unwrap(),
-    _ => times(coeff_factors),
-  };
-  Some((coeff, base))
+  let split = split_summand(body, var_name)?;
+  (split.rest.is_empty() && !split.powers.is_empty())
+    .then(|| constant_and_ratio(&split))
 }
 
-/// Match a geometric body `c * base^(q*var)` where the exponent coefficient `q`
-/// is *symbolic* (free of `var`, not a plain integer) and `base` is free of
-/// `var`. Returns `(c, base^q)` — the coefficient and effective geometric
-/// ratio. This is deliberately disjoint from `match_geometric_base` (which
-/// only accepts an integer exponent coefficient), because wolframscript
-/// canonicalizes the symbolic-exponent result differently:
-///   Sum[a^(k n), {n, 0, Inf}]   -> -(-1 + a^k)^(-1)   (this matcher)
-///   Sum[x^(2 n), {n, 0, Inf}]   ->  (1 - x^2)^(-1)    (match_geometric_base)
-fn match_geometric_symbolic_exp(
-  body: &Expr,
-  var_name: &str,
-) -> Option<(Expr, Expr)> {
-  use crate::functions::calculus_ast::is_constant_wrt;
-
-  let mut factors = Vec::new();
-  collect_times_factors(body, &mut factors);
-
-  let mut eff_base: Option<Expr> = None;
-  let mut coeff_factors: Vec<Expr> = Vec::new();
-  for f in &factors {
-    if eff_base.is_none()
-      && let Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } = f
-      && is_constant_wrt(left, var_name)
-    {
-      // Exponent must be `q * var` with q free of var and not a plain integer.
-      let exp = crate::evaluator::evaluate_expr_to_expr(right)
-        .unwrap_or_else(|_| (**right).clone());
-      let mut exp_factors = Vec::new();
-      collect_times_factors(&exp, &mut exp_factors);
-      let mut var_seen = 0;
-      let mut q_factors: Vec<Expr> = Vec::new();
-      let mut ok = true;
-      for ef in &exp_factors {
-        if matches!(ef, Expr::Identifier(n) if n == var_name) {
-          var_seen += 1;
-        } else if is_constant_wrt(ef, var_name) {
-          q_factors.push(ef.clone());
-        } else {
-          ok = false;
-          break;
-        }
-      }
-      if ok && var_seen == 1 && !q_factors.is_empty() {
-        let q = match q_factors.len() {
-          1 => q_factors.into_iter().next().unwrap(),
-          _ => times(q_factors),
-        };
-        // Reject a plain-integer q — that is the strict matcher's job.
-        if !matches!(&q, Expr::Integer(_) | Expr::BigInteger(_)) {
-          eff_base = Some(pow2(*left.clone(), q));
-          continue;
-        }
-      }
-      return None;
-    }
-    if is_constant_wrt(f, var_name) {
-      coeff_factors.push(f.clone());
-      continue;
-    }
+/// Sum[c r^k, {k, min, Infinity}] = c r^min/(1 - r). A numeric ratio needs
+/// |r| < 1; a symbolic one gives the formal closed form, over `-1 + r` except
+/// for a series from 0 with numeric exponents and one from 1 whose ratio is a
+/// product or a sum.
+fn geometric_series(body: &Expr, var_name: &str, min: i128) -> Option<Expr> {
+  let split = split_summand(body, var_name)?;
+  if !split.rest.is_empty() || split.powers.is_empty() {
     return None;
   }
-
-  let eff_base = eff_base?;
-  let coeff = match coeff_factors.len() {
-    0 => Expr::Integer(1),
-    1 => coeff_factors.into_iter().next().unwrap(),
-    _ => times(coeff_factors),
+  let (constant, ratio) = constant_and_ratio(&split);
+  let numeric = crate::functions::math_ast::try_eval_to_f64(&ratio);
+  if numeric.is_some_and(|r| r.abs() >= 1.0) {
+    return None;
+  }
+  let first = match min {
+    0 => constant,
+    1 => times(vec![constant, ratio.clone()]),
+    _ => times(vec![constant, pow2(ratio.clone(), Expr::Integer(min))]),
   };
-  Some((coeff, eff_base))
+  let whole = match split.powers.as_slice() {
+    [power] => {
+      crate::functions::math_ast::try_eval_to_f64(&power.slope).is_some()
+    }
+    _ => true,
+  };
+  // A ratio 1/u is written with u alone: c r^min/(1 - r) = c u^(1-min)/(u-1).
+  if let Some(inverse) = split.reciprocal_of_ratio() {
+    return Some(sum_ev(times(vec![
+      first,
+      inverse.clone(),
+      pow2(plus2(Expr::Integer(-1), inverse), Expr::Integer(-1)),
+    ])));
+  }
+  let composite = matches!(&ratio, Expr::FunctionCall { name, .. }
+      if name == "Times" || name == "Plus")
+    || matches!(
+      &ratio,
+      Expr::BinaryOp {
+        op: BinaryOperator::Times
+          | BinaryOperator::Plus
+          | BinaryOperator::Minus,
+        ..
+      }
+    );
+  if numeric.is_some() || min == 0 && whole || min == 1 && composite {
+    // The sign goes into a ratio factor that is a sum: 1 + E^t (-1 + p).
+    let mut factors: Vec<Expr> =
+      split.powers.iter().map(IndexPower::ratio).collect();
+    let negated = match factors.iter_mut().find(|f| {
+      matches!(f, Expr::FunctionCall { name, .. } if name == "Plus")
+        || matches!(
+          f,
+          Expr::BinaryOp {
+            op: BinaryOperator::Plus | BinaryOperator::Minus,
+            ..
+          }
+        )
+    }) {
+      Some(sum) => {
+        *sum = sum_ev(times2(Expr::Integer(-1), sum.clone()));
+        times(factors)
+      }
+      None => times2(Expr::Integer(-1), ratio),
+    };
+    let gap = plus2(Expr::Integer(1), negated);
+    return Some(sum_ev(div2(first, gap)));
+  }
+  let first = times(vec![Expr::Integer(-1), first]);
+  Some(sum_ev(div2(first, plus2(Expr::Integer(-1), ratio))))
 }
 
 /// Match an arithmetico-geometric body `var^p * r^var`, returning `(p, r)`
 /// where `p >= 1` is the polynomial degree and `r` the geometric ratio.
-/// The ratio factor may appear as `r^var`, `r^(-var)`, or `(r^var)^(-1)`
-/// (the last from a `k/r^k` division). Other factors reject the match.
-/// Used for Sum[k^p r^k, {k, 1, Infinity}] = PolyLog[-p, r].
 fn match_arith_geometric(body: &Expr, var_name: &str) -> Option<(i128, Expr)> {
-  fn collect(e: &Expr, out: &mut Vec<Expr>) {
-    match e {
-      Expr::BinaryOp {
-        op: BinaryOperator::Times,
-        left,
-        right,
-      } => {
-        collect(left, out);
-        collect(right, out);
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Divide,
-        left,
-        right,
-      } => {
-        collect(left, out);
-        out.push(pow2(*right.clone(), Expr::Integer(-1)));
-      }
-      Expr::FunctionCall { name, args } if name == "Times" => {
-        for a in args {
-          collect(a, out);
-        }
-      }
-      other => out.push(other.clone()),
-    }
-  }
-  fn as_power(f: &Expr) -> Option<(&Expr, &Expr)> {
-    match f {
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } => Some((left.as_ref(), right.as_ref())),
-      Expr::FunctionCall { name, args }
-        if name == "Power" && args.len() == 2 =>
-      {
-        Some((&args[0], &args[1]))
-      }
-      _ => None,
-    }
-  }
-  let is_var = |e: &Expr| matches!(e, Expr::Identifier(n) if n == var_name);
-  let is_neg_var = |e: &Expr| -> bool {
-    matches!(e, Expr::UnaryOp { op: UnaryOperator::Minus, operand }
-      if matches!(operand.as_ref(), Expr::Identifier(n) if n == var_name))
-      || matches!(e, Expr::BinaryOp { op: BinaryOperator::Times, left, right }
-        if matches!(left.as_ref(), Expr::Integer(-1))
-          && matches!(right.as_ref(), Expr::Identifier(n) if n == var_name))
-      || matches!(e, Expr::FunctionCall { name, args }
-        if name == "Times" && args.len() == 2
-          && matches!(&args[0], Expr::Integer(-1))
-          && matches!(&args[1], Expr::Identifier(n) if n == var_name))
+  let split = split_summand(body, var_name)?;
+  let [monomial] = split.rest.as_slice() else {
+    return None;
   };
-  let recip = |e: &Expr| -> Expr {
-    crate::evaluator::evaluate_expr_to_expr(&pow2(e.clone(), Expr::Integer(-1)))
-      .unwrap_or_else(|_| e.clone())
-  };
-  let is_const =
-    |e: &Expr| crate::functions::calculus_ast::is_constant_wrt(e, var_name);
-
-  let mut factors = Vec::new();
-  collect(body, &mut factors);
-
-  let mut p: Option<i128> = None;
-  let mut r: Option<Expr> = None;
-  for f in &factors {
-    if is_var(f) {
-      if p.is_some() {
-        return None;
-      }
-      p = Some(1);
-      continue;
-    }
-    if let Some((base, exp)) = as_power(f) {
-      // var^p  (p a positive integer)
-      if is_var(base)
-        && let Expr::Integer(pp) = exp
-        && *pp >= 1
-        && p.is_none()
-      {
-        p = Some(*pp);
-        continue;
-      }
-      // ratio factor → r
-      let ratio = if is_var(exp) && is_const(base) {
-        Some(base.clone())
-      } else if is_neg_var(exp) && is_const(base) {
-        Some(recip(base))
-      } else if matches!(exp, Expr::Integer(-1))
-        && let Some((inner_base, inner_exp)) = as_power(base)
-        && is_var(inner_exp)
-        && is_const(inner_base)
-      {
-        Some(recip(inner_base))
-      } else {
-        None
-      };
-      if let Some(ratio) = ratio {
-        if r.is_some() {
-          return None;
-        }
-        r = Some(ratio);
-        continue;
-      }
-    }
+  let p = monomial_power_of_var(monomial, var_name).filter(|p| *p >= 1)?;
+  if split.powers.is_empty() {
     return None;
   }
-  Some((p?, r?))
+  let (constant, ratio) = constant_and_ratio(&split);
+  matches!(constant, Expr::Integer(1)).then_some((p, ratio))
 }
 
 /// Whether `e` is a multiplicative product (either AST shape).
@@ -4628,6 +4336,25 @@ struct SummandFactors {
   rest: Vec<Expr>,
 }
 
+impl SummandFactors {
+  /// `u` for a single power whose ratio is `1/u`, as in x^(-k) or E^(-k t).
+  fn reciprocal_of_ratio(&self) -> Option<Expr> {
+    let [power] = self.powers.as_slice() else {
+      return None;
+    };
+    if crate::functions::math_ast::try_eval_to_f64(&power.base).is_some()
+      && crate::functions::math_ast::try_eval_to_f64(&power.slope).is_some()
+      || !expr_to_string(&sum_ev(power.slope.clone())).starts_with('-')
+    {
+      return None;
+    }
+    Some(sum_ev(pow2(
+      power.base.clone(),
+      times2(Expr::Integer(-1), power.slope.clone()),
+    )))
+  }
+}
+
 struct IndexPower {
   base: Expr,
   slope: Expr,
@@ -4877,6 +4604,58 @@ fn exponential_series(body: &Expr, var_name: &str, min: i128) -> Option<Expr> {
     constant,
     sum_ev(call1("Factor", inner)),
   ])))
+}
+
+/// Sum[c P(k) r^k, {k, min, Infinity}] for a polynomial P of positive
+/// degree: i (i-1) … (i-l+1) r^i sums to l! r^l/(1 - r)^(l+1).
+fn polynomial_geometric_series(
+  body: &Expr,
+  var_name: &str,
+  min: i128,
+) -> Option<Expr> {
+  let split = split_summand(body, var_name)?;
+  if split.powers.is_empty() || split.rest.is_empty() {
+    return None;
+  }
+  let polynomial = shift_index(&times(split.rest.clone()), var_name, min);
+  let weights = falling_factorial_coefficients(&polynomial, var_name)?;
+  let (constant, ratio) = constant_and_ratio(&split);
+  let value = crate::functions::math_ast::try_eval_to_f64(&ratio);
+  if value.is_some_and(|r| r.abs() >= 1.0) {
+    return None;
+  }
+  let r = Expr::Identifier("$SumRatio$".into());
+  let gap = plus2(Expr::Integer(1), times2(Expr::Integer(-1), r.clone()));
+  let mut factorial = 1i128;
+  let mut terms = Vec::new();
+  for (l, a) in weights.into_iter().enumerate() {
+    let l = l as i128;
+    factorial = factorial.checked_mul(l.max(1))?;
+    terms.push(times(vec![
+      a,
+      Expr::Integer(factorial),
+      pow2(r.clone(), Expr::Integer(l)),
+      pow2(gap.clone(), Expr::Integer(-l - 1)),
+    ]));
+  }
+  let closed = sum_ev(call1(
+    "Factor",
+    times(vec![pow2(r, Expr::Integer(min)), plus(terms)]),
+  ));
+  let name = "$SumRatio$";
+  let closed = match split.reciprocal_of_ratio() {
+    Some(inverse) => {
+      let flipped = crate::syntax::substitute_variable(
+        &closed,
+        name,
+        &pow2(Expr::Identifier(name.into()), Expr::Integer(-1)),
+      );
+      let flipped = sum_ev(call1("Factor", sum_ev(flipped)));
+      crate::syntax::substitute_variable(&flipped, name, &inverse)
+    }
+    None => crate::syntax::substitute_variable(&closed, name, &ratio),
+  };
+  Some(sum_ev(times(vec![constant, closed])))
 }
 
 /// Reduce a rational (num, den) to lowest terms with a positive denominator.
@@ -5268,79 +5047,11 @@ fn try_infinite_sum(
   var_name: &str,
   min: i128,
 ) -> Result<Option<Expr>, InterpreterError> {
-  // Geometric series Sum[c base^var, {var, 0, Infinity}] = c / (1 - base) for
-  // a symbolic base. Only the min == 0 form is matched, because wolframscript
-  // canonicalizes the min >= 1 result to a different (though equivalent) form.
-  if min == 0
-    && let Some((coeff, base)) = match_geometric_base(body, var_name)
-    // A numeric ratio must satisfy |base| < 1 to converge; a divergent ratio
-    // (e.g. (3/2)^n) is left unevaluated. A symbolic base yields the formal
-    // closed form.
-    && crate::functions::math_ast::try_eval_to_f64(&base)
-      .is_none_or(|bf| bf.abs() < 1.0)
+  // Geometric series Sum[c base^var, {var, m, Infinity}].
+  if min >= 0
+    && let Some(result) = geometric_series(body, var_name, min)
   {
-    let one_minus_base =
-      plus2(Expr::Integer(1), times2(Expr::Integer(-1), base));
-    let closed = div2(coeff, one_minus_base);
-    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&closed)?));
-  }
-
-  // Geometric series with a symbolic exponent coefficient, from var = 0:
-  // Sum[c base^(q var), {var, 0, Infinity}] = -c/(-1 + base^q), where `q` is
-  // symbolic. wolframscript renders this with the negated `-1 + base^q`
-  // denominator (unlike the integer-exponent case handled above which keeps
-  // `1 - base^q`), so the closed form is built as `(-c)/(-1 + base^q)`.
-  if min == 0
-    && let Some((coeff, eff_base)) =
-      match_geometric_symbolic_exp(body, var_name)
-  {
-    let neg_one_plus_base = plus2(Expr::Integer(-1), eff_base);
-    let closed = div2(
-      crate::functions::math_ast::times_ast(&[Expr::Integer(-1), coeff])?,
-      neg_one_plus_base,
-    );
-    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&closed)?));
-  }
-
-  // Geometric series from k = 1: Sum[c r^k, {k, 1, Infinity}] = c r/(1 - r),
-  // for a numeric ratio r with |r| < 1 (it folds to a number). A symbolic
-  // ratio is left to fall through — wolframscript canonicalizes its min >= 1
-  // result to a form Woxi does not match.
-  if min == 1
-    && let Some((coeff, base)) = match_geometric_base(body, var_name)
-    && let Some(bf) = crate::functions::math_ast::try_eval_to_f64(&base)
-    && bf.abs() < 1.0
-  {
-    let one_minus_base =
-      plus2(Expr::Integer(1), times2(Expr::Integer(-1), base.clone()));
-    let closed = times(vec![coeff, div2(base, one_minus_base)]);
-    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&closed)?));
-  }
-
-  // Geometric series with a *symbolic* ratio from any min >= 1:
-  // Sum[c base^var, {var, m, Infinity}] = -(c base^m)/(-1 + base). The numeric
-  // ratio cases are handled above (folded to a number when |base| < 1, left
-  // unevaluated when divergent); this branch yields the formal closed form for
-  // a symbolic base, matching wolframscript's `(-1 + base)` denominator:
-  //   Sum[x^k, {k, 1, Inf}] -> -(x/(-1 + x))
-  //   Sum[x^n, {n, 2, Inf}] -> -(x^2/(-1 + x))
-  if min >= 1
-    && let Some((coeff, base)) = match_geometric_base(body, var_name)
-    && crate::functions::math_ast::try_eval_to_f64(&base).is_none()
-  {
-    let base_pow_min = if min == 1 {
-      base.clone()
-    } else {
-      pow2(base.clone(), Expr::Integer(min))
-    };
-    let numer = crate::functions::math_ast::times_ast(&[
-      Expr::Integer(-1),
-      coeff,
-      base_pow_min,
-    ])?;
-    let denom = plus2(Expr::Integer(-1), base);
-    let closed = div2(numer, denom);
-    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&closed)?));
+    return Ok(Some(result));
   }
 
   // Exponential series Sum[c P(var) base^var/(var + j)!, {var, m, Infinity}].
@@ -5478,38 +5189,11 @@ fn try_infinite_sum(
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }
 
-  // Arithmetico-geometric series Sum[k^p r^k, {k, 1, Infinity}] =
-  // PolyLog[-p, r], for an exact numeric ratio r with |r| < 1 (it folds to a
-  // number). A symbolic ratio is left unevaluated: wolframscript renders its
-  // result with the (-1 + x) denominator that Woxi's PolyLog does not.
-  if min == 1
-    && let Some((p, r)) = match_arith_geometric(body, var_name)
+  // Arithmetico-geometric series Sum[c P(k) r^k, {k, m, Infinity}].
+  if min >= 0
+    && let Some(result) = polynomial_geometric_series(body, var_name, min)
   {
-    // Canonicalize the ratio (e.g. Divide[1, 3] -> Rational[1, 3]) so the
-    // exact-numeric test below recognizes it.
-    let r = crate::evaluator::evaluate_expr_to_expr(&r)?;
-    let is_exact = matches!(&r, Expr::Integer(_))
-      || matches!(&r, Expr::FunctionCall { name, .. } if name == "Rational");
-    if is_exact
-      && let Some(rf) = crate::functions::math_ast::try_eval_to_f64(&r)
-      && rf.abs() < 1.0
-    {
-      let result = call("PolyLog", vec![Expr::Integer(-p), r]);
-      return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
-    }
-    // First-order symbolic case Sum[k r^k, {k, 1, Inf}] = r/(-1 + r)^2.
-    // wolframscript renders the `(-1 + r)^2` denominator (PolyLog[-1, r]
-    // canonicalizes to `r/(1 - r)^2`, equal but differently displayed), so the
-    // form is built directly. Higher orders (p >= 2) diverge in form and are
-    // left unevaluated for a symbolic ratio.
-    if p == 1
-      && !is_exact
-      && crate::functions::math_ast::try_eval_to_f64(&r).is_none()
-    {
-      let denom = pow2(plus2(Expr::Integer(-1), r.clone()), Expr::Integer(2));
-      let closed = div2(r, denom);
-      return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&closed)?));
-    }
+    return Ok(Some(result));
   }
 
   // Try Leibniz formula: Sum[(-1)^k / (2k+1), {k, 0, Infinity}] = Pi/4
