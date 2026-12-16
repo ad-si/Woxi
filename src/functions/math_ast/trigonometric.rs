@@ -277,13 +277,29 @@ pub(crate) fn negated_leading_negative_sum(e: &Expr) -> Option<Expr> {
   }
   let mut terms = Vec::new();
   collect_plus_terms(e, &mut terms);
-  if !terms.first().is_some_and(term_is_negative) {
+  if !terms.first().is_some_and(term_is_negative)
+    || negation_leads_negative(&terms)
+  {
     return None;
   }
   crate::evaluator::evaluate_expr_to_expr(&plus(
     terms.into_iter().map(negate_expr).collect(),
   ))
   .ok()
+}
+
+/// Whether the sum of `terms`, negated term by term and put back in
+/// canonical order, still leads with a negative term. Flipping the sign of
+/// such a sum would only flip it back again (`-2 (1 - t) + I (-a - b)`
+/// negates to `-I (-a - b) + 2 (1 - t)`), so the sign stays inside.
+fn negation_leads_negative(terms: &[Expr]) -> bool {
+  let negated = plus(terms.iter().cloned().map(negate_expr).collect());
+  let Ok(negated) = crate::evaluator::evaluate_expr_to_expr(&negated) else {
+    return false;
+  };
+  let mut flipped = Vec::new();
+  collect_plus_terms(&negated, &mut flipped);
+  flipped.len() > 1 && flipped.first().is_some_and(term_is_negative)
 }
 
 pub(crate) fn term_is_negative(e: &Expr) -> bool {
@@ -374,7 +390,7 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
   let flip = if pi_leads {
     pn < 0
   } else {
-    term_is_negative(&rest[0])
+    term_is_negative(&rest[0]) && !negation_leads_negative(&rest)
   };
   if flip {
     for t in &mut rest {
@@ -978,6 +994,21 @@ pub fn negate_expr(mut expr: Expr) -> Expr {
       }
       let mut new_args = std::mem::take(args);
       new_args[0] = Expr::Integer(-n);
+      return Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: new_args,
+      };
+    }
+    // Times with a leading machine-real coefficient: negate it in place
+    // (-(-2. a) => 2. a) instead of stacking a -1 that turns the term back
+    // into a negative one for callers that flip signs term by term.
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() >= 2
+        && matches!(&args[0], Expr::Real(_)) =>
+    {
+      let mut new_args = std::mem::take(args);
+      new_args[0] = negate_expr(new_args[0].clone());
       return Expr::FunctionCall {
         name: "Times".to_string(),
         args: new_args,
@@ -4938,7 +4969,10 @@ fn try_extract_hyperbolic_negated(expr: &Expr) -> Option<Expr> {
   }
   let mut terms = Vec::new();
   collect_plus_terms(expr, &mut terms);
-  if terms.len() > 1 && term_is_negative(&terms[0]) {
+  if terms.len() > 1
+    && term_is_negative(&terms[0])
+    && !negation_leads_negative(&terms)
+  {
     Some(plus(terms.into_iter().map(negate_expr).collect()))
   } else {
     None

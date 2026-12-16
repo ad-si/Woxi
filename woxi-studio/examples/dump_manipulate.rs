@@ -12,6 +12,8 @@
 //! in place of the initial ones (e.g. to compare against a stored snapshot).
 //! Set `MOVE="x=0.5,y=1"` to move the controls themselves to those values
 //! and re-evaluate, so the side displays are dumped at them as well.
+//! Set `TICK_DELAY_MS=n` to wait that many milliseconds before each of the
+//! `REFRESH_TICKS`, so a body refreshing on a real clock advances.
 //! Set `CLICKS="1.5,2.5;9.5,2.5"` to click the picture's `ClickPane` at
 //! those pane coordinates in turn; the variables (and, with `svg-out-dir`,
 //! the picture as `widget-<n>-click-<k>.svg`) are dumped after each click.
@@ -148,9 +150,10 @@ fn main() {
       unprotect_context_symbols(&next.content);
     }
     for stmt in woxi::split_into_statements(&code) {
-      // Evaluate for side effects (definitions) exactly like the studio.
+      // Evaluate once, exactly like the studio, and inspect the returned
+      // expression (evaluating again would repeat the side effects).
       let eval = woxi::interpret_with_stdout(&stmt);
-      let Ok(expr) = woxi::interpret_to_expr(&stmt) else {
+      let Some(expr) = eval.as_ref().ok().and_then(|r| r.expr.clone()) else {
         continue;
       };
       // `Manipulate[…, SaveDefinitions -> True]` stores the definitions its
@@ -243,6 +246,10 @@ fn main() {
         println!("  {c:?}{mark}");
         if state.joins_previous_control(i) {
           println!("    joins the previous control's line");
+        }
+        let offset = state.grid_column_offset(i);
+        if offset > 0 {
+          println!("    in grid column {} of its line", offset + 1);
         }
         // Only a control placed apart from the rest of the panel says so.
         let side = state.placement_of(i);
@@ -366,22 +373,22 @@ fn main() {
         // Like the widget's own re-evaluation, the Initialization is not
         // run again: it already ran once (with the control names it uses as
         // pattern variables left unbound) when the state was built.
+        // Laid out in the `ContentSize` area (or at the width of the text
+        // pane it is) with the bindings still in place, as the Studio does:
+        // re-flowing re-evaluates the output, whose `Dynamic[…]`s read them.
         let render = woxi::with_scoped_globals(&bindings, || {
-          woxi::interpret_with_stdout(&state.display_code(&state.body))
-        });
-        // Lay the output out in the `ContentSize` area (or at the width of
-        // the text pane it is), as the Studio does.
-        let render = render.map(|res| {
-          manipulate::text_pane_width(&res)
-            .or(state.content_width)
-            .and_then(|w| manipulate::flow_to_content_width(&res, w))
-            .unwrap_or(res)
-        });
-        let render = render.map(|res| {
-          state
-            .content_height
-            .and_then(|h| manipulate::fit_to_content_height(&res, h))
-            .unwrap_or(res)
+          woxi::interpret_with_stdout(&state.display_code(&state.body)).map(
+            |res| {
+              let res = manipulate::text_pane_width(&res)
+                .or(state.content_width)
+                .and_then(|w| manipulate::flow_to_content_width(&res, w))
+                .unwrap_or(res);
+              state
+                .content_height
+                .and_then(|h| manipulate::fit_to_content_height(&res, h))
+                .unwrap_or(res)
+            },
+          )
         });
         if let Ok(res) = render
           && let Some(svg) = res.graphics
@@ -473,6 +480,7 @@ fn main() {
         println!("wants_tick={}", st.wants_tick());
         let started = std::time::Instant::now();
         for _ in 0..k {
+          tick_delay();
           if st.wants_tick() {
             st.tick();
           }
@@ -497,20 +505,36 @@ fn main() {
       }
       if std::env::var("PRESS_BUTTONS").is_ok() {
         let mut st = state;
-        let actions: Vec<String> = st
+        // Control-bar buttons and the buttons laid out in the body's
+        // display trees (`Column[{…, Row[{Button[…], …}]}]`), by label.
+        let mut buttons: Vec<(String, String)> = st
           .controls
           .iter()
           .filter_map(|c| match c {
             manipulate::ControlState::Button { action, label, .. } => {
-              let want = std::env::var("PRESS_BUTTONS").unwrap_or_default();
-              (want.is_empty()
-                || want == "1"
-                || want.split(',').any(|w| w == label))
-              .then(|| action.clone())
+              Some((label.clone(), action.clone()))
             }
             _ => None,
           })
           .collect();
+        collect_display_buttons(&st.display_trees, &mut buttons);
+        let want = std::env::var("PRESS_BUTTONS").unwrap_or_default();
+        // An explicit comma-separated list presses those buttons in the
+        // order given (a label may repeat); empty or `1` presses them all.
+        let actions: Vec<String> = if want.is_empty() || want == "1" {
+          buttons.iter().map(|(_, a)| a.clone()).collect()
+        } else {
+          want
+            .split(',')
+            .filter_map(|w| {
+              let hit = buttons.iter().find(|(l, _)| l == w);
+              if hit.is_none() {
+                println!("no button labeled {w:?}");
+              }
+              hit.map(|(_, a)| a.clone())
+            })
+            .collect()
+        };
         for a in actions {
           st.apply_button_action(&a);
           println!(
@@ -544,6 +568,7 @@ fn main() {
             println!("wants_tick={}", st.wants_tick());
             let started = std::time::Instant::now();
             for _ in 0..k {
+              tick_delay();
               if st.wants_tick() {
                 st.tick();
               }
@@ -776,4 +801,56 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
   }
   parts.push(&s[start..]);
   parts
+}
+
+/// The `(label, action)` of every button in the display trees, in reading
+/// order.
+fn collect_display_buttons(
+  trees: &[woxi::functions::graphics::DisplayNode],
+  out: &mut Vec<(String, String)>,
+) {
+  use woxi::functions::graphics::DisplayNode;
+  fn label_of(node: &DisplayNode) -> String {
+    match node {
+      DisplayNode::Text { runs } => {
+        runs.iter().map(|r| r.text.as_str()).collect()
+      }
+      DisplayNode::Static { text, .. } => text.clone(),
+      _ => String::new(),
+    }
+  }
+  fn walk(node: &DisplayNode, out: &mut Vec<(String, String)>) {
+    match node {
+      DisplayNode::Button { label, action, .. } => {
+        out.push((label_of(label), action.clone()))
+      }
+      DisplayNode::Panel(child) | DisplayNode::Toggler { label: child, .. } => {
+        walk(child, out)
+      }
+      DisplayNode::Grid(rows, ..) => {
+        for cell in rows.iter().flatten() {
+          walk(cell, out);
+        }
+      }
+      DisplayNode::Column(children) | DisplayNode::Row(children) => {
+        for c in children {
+          walk(c, out);
+        }
+      }
+      _ => {}
+    }
+  }
+  for t in trees {
+    walk(t, out);
+  }
+}
+
+/// Wait `TICK_DELAY_MS` milliseconds (none when unset).
+fn tick_delay() {
+  if let Some(ms) = std::env::var("TICK_DELAY_MS")
+    .ok()
+    .and_then(|t| t.parse::<u64>().ok())
+  {
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+  }
 }
