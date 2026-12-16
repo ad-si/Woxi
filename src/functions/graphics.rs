@@ -20018,7 +20018,11 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       for (i, item) in items.iter().enumerate() {
         let between = i > 0 && i + 1 < items.len();
         match item {
-          Expr::String(op) if between && is_spaced_infix_box_token(op) => {
+          Expr::String(op)
+            if between
+              && (is_spaced_infix_box_token(op)
+                || is_logic_box_connective(op)) =>
+          {
             runs.push(plain(&format!(" {op} ")));
           }
           Expr::String(op) if op == "," && i + 1 < items.len() => {
@@ -20073,6 +20077,39 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       Some(runs)
     }
     _ => None,
+  }
+}
+
+/// Whether `token` is the glyph of a binary logical connective in a
+/// `TraditionalForm` box row (`∧`, `∨`, `⊻`, `⇒`, `⧦`), which the front end
+/// sets with space on either side: `¬a ∧ b`.
+fn is_logic_box_connective(token: &str) -> bool {
+  matches!(
+    token,
+    "\u{2227}" | "\u{2228}" | "\u{22BB}" | "\u{F523}" | "\u{29E6}"
+  )
+}
+
+/// Whether `expr` is a logical connective (`And`, `Or`, `Xor`, `Not`,
+/// `Implies`, `Equivalent`), which `TraditionalForm` typesets with the
+/// logic glyphs `∧`, `∨`, `¬`, … rather than its OutputForm `&&`, `||`, `!`.
+fn is_traditional_logic(expr: &Expr) -> bool {
+  match expr {
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::And | BinaryOperator::Or)
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Not,
+      ..
+    } => true,
+    Expr::FunctionCall { name, args } => {
+      !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "And" | "Or" | "Xor" | "Not" | "Implies" | "Equivalent"
+        )
+    }
+    _ => false,
   }
 }
 
@@ -76529,6 +76566,23 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
     }
     && (is_traditional_math(formula) || is_traditional_relation(formula))
     && !contains_non_script_presentation_head(formula)
+    && let Some(mut runs) = traditional_box_runs(
+      &crate::evaluator::dispatch::complex_and_special::
+        expr_to_box_form_traditional(&args[0]),
+    )
+  {
+    for run in &mut runs {
+      run.italic |= italic;
+    }
+    return runs;
+  }
+  // A `TraditionalForm` logical formula (`BooleanConvert[…]` of styled
+  // variables) is set with the logic glyphs, `¬a ∧ ¬b ∧ c`, each operand
+  // keeping its own style, not as the OutputForm source `!a && !b && c`.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "TraditionalForm"
+    && args.len() == 1
+    && is_traditional_logic(&args[0])
     && let Some(mut runs) = traditional_box_runs(
       &crate::evaluator::dispatch::complex_and_special::
         expr_to_box_form_traditional(&args[0]),
