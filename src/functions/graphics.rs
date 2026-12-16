@@ -43445,6 +43445,34 @@ fn divider_position_rule(expr: &Expr) -> Option<(i64, Option<DividerLine>)> {
   Some((i64::try_from(*pos).ok()?, parse_divider_entry(replacement)))
 }
 
+/// Split a one-axis `Dividers` spec of the `{spec, rules}` form (`rules` a
+/// `pos -> line` rule or a list of them) into `spec` and the parsed rules,
+/// which override the lines `spec` sets at their positions. `None` for any
+/// other form.
+fn spec_with_divider_rules(
+  expr: &Expr,
+) -> Option<(&Expr, Vec<(i64, Option<DividerLine>)>)> {
+  let Expr::List(items) = expr else {
+    return None;
+  };
+  let [spec, rules] = items.as_slice() else {
+    return None;
+  };
+  // A spec that is itself a rule makes `{a -> x, b -> y}` a plain list of
+  // position rules, handled as such.
+  if divider_position_rule(spec).is_some() {
+    return None;
+  }
+  let rules = match rules {
+    Expr::List(rules) if !rules.is_empty() => rules
+      .iter()
+      .map(divider_position_rule)
+      .collect::<Option<Vec<_>>>()?,
+    rule => vec![divider_position_rule(rule)?],
+  };
+  Some((spec, rules))
+}
+
 /// A `Grid` block outlined by a frame — `((first_row, last_row),
 /// (first_col, last_col))`, 1-indexed — and the color of its outline when
 /// that is not the grid's own frame color.
@@ -45503,6 +45531,20 @@ fn grid_svg_styled_internal_reporting(
             // Dividers -> {col_spec, row_spec}
             // Each spec can be: True/All, or a list with optional repeating pattern
             for (idx, spec) in items.iter().enumerate() {
+              // `{spec, rules}` sets the lines by `spec` and then overrides
+              // single positions by `rules` (`{{{True, False}}, -1 ->
+              // True}` rules every other line and the last one).
+              let spec = match spec_with_divider_rules(spec) {
+                Some((inner, rules)) => {
+                  if idx == 0 {
+                    col_div_rules.extend(rules);
+                  } else {
+                    row_div_rules.extend(rules);
+                  }
+                  inner
+                }
+                None => spec,
+              };
               match spec {
                 // `Automatic` for one axis rules every line of that axis in
                 // the default style, like `True`: `Dividers -> {{True,
@@ -46529,9 +46571,13 @@ fn grid_svg_styled_internal_reporting(
         } else {
           // A raised (or lowered) script may reach past the line's own
           // glyphs; the row grows just enough to keep it inside.
+          // A `TableForm` row is a whole line of the front end's text
+          // (its line box and the `TableSpacing` gap below it), which
+          // already has room for a script: rows of `Subscript`s are set
+          // as far apart as rows of plain text there.
           let has_super = markup.contains("baseline-shift=\"super\"");
           let has_sub = markup.contains("baseline-shift=\"sub\"");
-          if has_super || has_sub {
+          if (has_super || has_sub) && !is_table_form {
             cell_h = cell_h
               .max(pad_y + base * scripted_line_height_em(has_super, has_sub));
             let offset =
