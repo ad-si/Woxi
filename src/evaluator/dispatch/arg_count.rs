@@ -7085,7 +7085,8 @@ pub fn check_argument_kind(
 /// a serialized dump that carries the uncompiled `Function[…]`.
 fn is_compiled_function_value(args: &[Expr]) -> bool {
   crate::evaluator::function_application::is_own_compiled_function_form(args)
-    || args.iter().any(
-      |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Function"),
-    )
+    || args.iter().any(|a| {
+      matches!(a, Expr::FunctionCall { name, .. } if name == "Function")
+        || matches!(a, Expr::NamedFunction { .. } | Expr::Function { .. })
+    })
 }
