@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
+    style when merged by `Show`; every contour used to take the last style.
+- `ContourLabels -> f` labels each contour with the primitive
+    `f[x, y, level]` gives (e.g. a `Style`d `Text` with a `Background`),
+    instead of a plain `Text` of the level.
 - A `Manipulate` control whose domain is a single color
     (`{{c, Blue, ""}, Blue}` or `{c, Red}`) is a color slider, as in
     Wolfram, instead of being dropped.
