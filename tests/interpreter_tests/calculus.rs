@@ -23776,21 +23776,19 @@ mod binomial_theorem_sum {
     );
   }
 
-  // Must NOT fire when the upper limit differs from the Binomial's first
-  // argument, or for a different identity; those stay unevaluated.
   #[test]
-  fn partial_row_sum_stays_unevaluated() {
+  fn partial_row_sum() {
     assert_eq!(
       interpret("Sum[Binomial[n, k], {k, 1, n}]").unwrap(),
-      "Sum[Binomial[n, k], {k, 1, n}]"
+      "-1 + 2^n"
     );
   }
 
   #[test]
-  fn k_weighted_sum_stays_unevaluated() {
+  fn k_weighted_sum() {
     assert_eq!(
       interpret("Sum[k Binomial[n, k], {k, 0, n}]").unwrap(),
-      "Sum[k*Binomial[n, k], {k, 0, n}]"
+      "2^(-1 + n)*n"
     );
   }
 
@@ -35787,6 +35785,113 @@ mod geometric_series_with_a_weight {
       ("Sum[x^(-k), {k, 0, Infinity}]", "x/(-1 + x)"),
       ("Sum[x^(-k), {k, 1, Infinity}]", "(-1 + x)^(-1)"),
       ("Sum[k x^(-k), {k, 1, Infinity}]", "x/(-1 + x)^2"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod binomial_theorem_with_a_weight {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Sum[Binomial[n, k] p^k q^(n - k), {k, 0, n}]", "(p + q)^n"),
+      ("Sum[Binomial[n, k] x^k, {k, 0, n}]", "(1 + x)^n"),
+      ("Sum[Binomial[n, k] p^k (1 - p)^(n - k), {k, 0, n}]", "1"),
+      ("Sum[Binomial[n, k] 2^k 3^(n - k), {k, 0, n}]", "5^n"),
+      (
+        "Sum[k Binomial[n, k] p^k (1 - p)^(n - k), {k, 0, n}]",
+        "n*p",
+      ),
+      (
+        "Sum[k Binomial[n, k] p^k q^(n - k), {k, 0, n}]",
+        "n*p*(p + q)^(-1 + n)",
+      ),
+      ("Sum[Binomial[n, k] p^(n - k) q^k, {k, 0, n}]", "(p + q)^n"),
+      (
+        "Sum[Binomial[n, k] p^k q^(n - k), {k, 1, n}]",
+        "q^n*(-1 + ((p + q)/q)^n)",
+      ),
+      (
+        "Sum[Binomial[n, k] (-1)^k q^(n - k), {k, 0, n}]",
+        "(-1 + q)^n",
+      ),
+      (
+        "Sum[2 Binomial[n, k] p^k q^(n - k), {k, 0, n}]",
+        "2*(p + q)^n",
+      ),
+      (
+        "Sum[Binomial[n, k] E^(k t) p^k q^(n - k), {k, 0, n}]",
+        "(E^t*p + q)^n",
+      ),
+      ("Sum[Binomial[n, k] q^(n - k), {k, 0, n}]", "(1 + q)^n"),
+      ("Sum[Binomial[n, k] x^(2 k), {k, 0, n}]", "(1 + x^2)^n"),
+      ("Sum[Binomial[m, j] a^j b^(m - j), {j, 0, m}]", "(a + b)^m"),
+      (
+        "Sum[k Binomial[n, k] x^k, {k, 0, n}]",
+        "n*x*(1 + x)^(-1 + n)",
+      ),
+      (
+        "Sum[k^2 Binomial[n, k] p^k q^(n - k), {k, 0, n}]",
+        "n*p*(p + q)^(-2 + n)*(n*p + q)",
+      ),
+      (
+        "Sum[k (k - 1) Binomial[n, k] p^k q^(n - k), {k, 0, n}]",
+        "(-1 + n)*n*p^2*(p + q)^(-2 + n)",
+      ),
+      ("Sum[k^2 Binomial[n, k], {k, 0, n}]", "2^(-2 + n)*n*(1 + n)"),
+      ("Sum[k Binomial[n, k], {k, 0, n}]", "2^(-1 + n)*n"),
+      (
+        "Sum[(k + 1) Binomial[n, k], {k, 0, n}]",
+        "2^(-1 + n)*(2 + n)",
+      ),
+      ("Sum[2 Binomial[n, k], {k, 0, n}]", "2^(1 + n)"),
+      ("Sum[3 Binomial[n, k], {k, 0, n}]", "3*2^n"),
+      ("Sum[a Binomial[n, k], {k, 0, n}]", "2^n*a"),
+      ("Sum[Binomial[n, k] x^k, {k, 1, n}]", "-1 + (1 + x)^n"),
+      ("Sum[Binomial[n, k], {k, 1, n}]", "-1 + 2^n"),
+      (
+        "Sum[k Binomial[n, k] x^k, {k, 1, n}]",
+        "n*x*(1 + x)^(-1 + n)",
+      ),
+      ("Sum[k Binomial[n, k], {k, 1, n}]", "2^(-1 + n)*n"),
+      (
+        "Sum[k Binomial[n, k] p^k (1 - p)^(n - k), {k, 1, n}]",
+        "n*p",
+      ),
+      ("Sum[Binomial[n, k] (-1)^k, {k, 0, n}]", "KroneckerDelta[n]"),
+      ("Sum[Binomial[n, k] (-1)^k x^k, {k, 0, n}]", "(1 - x)^n"),
+      (
+        "Sum[Binomial[n, k] (-1)^(n - k) x^k, {k, 0, n}]",
+        "(-1 + x)^n",
+      ),
+      ("Sum[Binomial[n, k] 2^(n - k), {k, 0, n}]", "3^n"),
+      ("Sum[Binomial[n, k] 2^k, {k, 0, n}]", "3^n"),
+      ("Sum[Binomial[n, k] 2^k 2^(n - k), {k, 0, n}]", "4^n"),
+      (
+        "Sum[Binomial[n, k] p^(k + 1) q^(n - k), {k, 0, n}]",
+        "p*(p + q)^n",
+      ),
+      (
+        "Sum[Binomial[n, k] p^k q^(n - k + 1), {k, 0, n}]",
+        "q*(p + q)^n",
+      ),
+      (
+        "Sum[Binomial[n, k] p^k q^(n - k) r^k, {k, 0, n}]",
+        "(q + p*r)^n",
+      ),
+      (
+        "Sum[Binomial[n, k] p^(2 k) q^(n - k), {k, 0, n}]",
+        "(p^2 + q)^n",
+      ),
+      ("Sum[Binomial[n, k] x^(k/2), {k, 0, n}]", "(1 + Sqrt[x])^n"),
+      ("Sum[Binomial[n, k]/3^k, {k, 0, n}]", "(4/3)^n"),
+      ("Sum[Binomial[n, k]/2^n, {k, 0, n}]", "1"),
+      ("Sum[k Binomial[n, k]/2^n, {k, 0, n}]", "n/2"),
+      ("Sum[Binomial[n, k] p^k q^(-k), {k, 0, n}]", "((p + q)/q)^n"),
     ] {
       clear_state();
       assert_eq!(interpret(code).unwrap(), expected, "{code}");

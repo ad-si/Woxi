@@ -3086,27 +3086,6 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("Sum", args))
 }
 
-/// Flatten the factors of a product, descending through both `Times[...]`
-/// (FunctionCall) and `BinaryOp::Times` spellings.
-fn collect_times_factors(e: &Expr, out: &mut Vec<Expr>) {
-  match e {
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      collect_times_factors(left, out);
-      collect_times_factors(right, out);
-    }
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      for a in args {
-        collect_times_factors(a, out);
-      }
-    }
-    _ => out.push(e.clone()),
-  }
-}
-
 /// The exponent `s` of a monomial `var^s` in the summation variable, with a
 /// bare `var` read as `s = 1`. `None` when `f` is not a power of `var` with
 /// a concrete integer exponent.
@@ -3239,102 +3218,134 @@ fn sum_polynomial_over_var(
   crate::evaluator::evaluate_expr_to_expr(&plus(terms))
 }
 
-/// If `f` is `base^var` (in either Power spelling), return `base`.
-fn power_with_exponent_var(f: &Expr, var_name: &str) -> Option<Expr> {
-  match f {
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left,
-      right,
-    } if matches!(right.as_ref(), Expr::Identifier(s) if s == var_name) => {
-      Some((**left).clone())
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Power"
-        && args.len() == 2
-        && matches!(&args[1], Expr::Identifier(s) if s == var_name) =>
-    {
-      Some(args[0].clone())
-    }
-    _ => None,
-  }
-}
-
-/// Binomial theorem: `Sum[c Binomial[N, k] r^k, {k, 0, N}] = c (1 + r)^N`,
-/// where the upper limit equals the Binomial's first argument and `c`, `r` are
-/// free of `k`. `r = -1` collapses to `KroneckerDelta[N]` to match Wolfram
-/// (e.g. `Sum[(-1)^k Binomial[n, k], {k, 0, n}]`). Returns None when the body
-/// is not of this shape.
+/// Binomial theorem with a polynomial weight P of the index:
+/// `Sum[c P(k) Binomial[n, k] a^k b^(n-k), {k, 0, n}]`, where the upper limit
+/// equals the Binomial's first argument. `k (k-1) … (k-l+1)` contributes
+/// `n (n-1) … (n-l+1) a^l (a + b)^(n-l)`. For a lower limit of 1 the first
+/// term is taken off. `a + b == 0` gives `KroneckerDelta[n]`.
 fn try_binomial_theorem_sum(
   body: &Expr,
   var_name: &str,
+  min: i128,
   max_expr: &Expr,
 ) -> Option<Expr> {
-  use crate::functions::polynomial_ast::contains_var;
-
-  let mut factors = Vec::new();
-  collect_times_factors(body, &mut factors);
-
-  let mut binom_n: Option<Expr> = None;
-  let mut coeff_factors: Vec<Expr> = Vec::new();
-  let mut r_factors: Vec<Expr> = Vec::new();
-  for f in &factors {
-    // Binomial[N, k] with N free of k.
-    if let Expr::FunctionCall { name, args } = f
-      && name == "Binomial"
-      && args.len() == 2
-      && matches!(&args[1], Expr::Identifier(s) if s == var_name)
-      && !contains_var(&args[0], var_name)
-    {
-      if binom_n.is_some() {
-        return None; // only a single Binomial factor is supported
-      }
-      binom_n = Some(args[0].clone());
-      continue;
-    }
-    // r^k with r free of k.
-    if let Some(base) = power_with_exponent_var(f, var_name)
-      && !contains_var(&base, var_name)
-    {
-      r_factors.push(base);
-      continue;
-    }
-    // Plain constant factor (free of k) folds into the coefficient.
-    if !contains_var(f, var_name) {
-      coeff_factors.push(f.clone());
-      continue;
-    }
-    return None; // a k-dependent factor we cannot fold into the theorem
-  }
-
-  let n = binom_n?;
-  // A leftover constant coefficient (e.g. `2 Binomial[n, k]`) would give a
-  // c (1+r)^N form that Wolfram further folds (2*2^n -> 2^(1+n)); avoid the
-  // form divergence by leaving those unevaluated.
-  if !coeff_factors.is_empty() {
-    return None;
-  }
-  // The upper limit must be exactly the Binomial's first argument.
-  if expr_to_string(&n) != expr_to_string(max_expr) {
-    return None;
-  }
-
-  // r = product of the r^k bases (default 1 when there is no power factor).
-  let r = match r_factors.len() {
-    0 => Expr::Integer(1),
-    1 => r_factors.into_iter().next().unwrap(),
-    _ => times(r_factors),
-  };
-  let one_plus_r = plus2(Expr::Integer(1), r);
-  let base = crate::evaluator::evaluate_expr_to_expr(&one_plus_r).ok()?;
-  // 1 + r == 0 (r == -1): the alternating sum is KroneckerDelta[N].
-  let term = if matches!(base, Expr::Integer(0)) {
-    call1("KroneckerDelta", n)
+  let mut split = split_summand(body, var_name)?;
+  let position = split.rest.iter().position(|f| {
+    matches!(f, Expr::FunctionCall { name, args }
+      if name == "Binomial" && args.len() == 2
+        && matches!(&args[1], Expr::Identifier(s) if s == var_name)
+        && expr_to_string(&args[0]) == expr_to_string(max_expr))
+  })?;
+  split.rest.remove(position);
+  let n = max_expr.clone();
+  let weights = if split.rest.is_empty() {
+    vec![Expr::Integer(1)]
   } else {
-    pow2(base, n)
+    falling_factorial_coefficients(&times(split.rest.clone()), var_name)?
   };
 
-  Some(term)
+  // A power b^(m (n - k)) belongs to b, any other one to a.
+  let (mut a, mut b) = (Vec::new(), Vec::new());
+  let mut constants = split.constants.clone();
+  for p in &split.powers {
+    let reversed = sum_ev(call1(
+      "Expand",
+      plus2(p.offset.clone(), times2(p.slope.clone(), n.clone())),
+    ));
+    let negative = matches!(&p.slope, Expr::Integer(m) if *m < 0);
+    let n_names = iteration_free_symbols(&n);
+    if negative
+      && !n_names.is_empty()
+      && !n_names
+        .iter()
+        .any(|s| crate::functions::polynomial_ast::contains_var(&reversed, s))
+    {
+      b.push(pow2(
+        p.base.clone(),
+        times2(Expr::Integer(-1), p.slope.clone()),
+      ));
+      constants.push(pow2(p.base.clone(), reversed));
+    } else {
+      a.push(p.ratio());
+      constants.push(pow2(p.base.clone(), p.offset.clone()));
+    }
+  }
+  let a = sum_ev(times(a));
+  let b = sum_ev(times(b));
+  let total = sum_ev(plus2(a.clone(), b.clone()));
+  let total = if [&a, &b].iter().any(|e| expr_to_string(e).contains(" + ")) {
+    sum_ev(call1("Simplify", total))
+  } else {
+    sum_ev(call1("Together", total))
+  };
+  let constant = sum_ev(times(constants));
+  let degree = weights.len() - 1;
+  if matches!(total, Expr::Integer(0)) {
+    return (min == 0 && degree == 0).then(|| {
+      times(vec![
+        constant,
+        weights[0].clone(),
+        call1("KroneckerDelta", n.clone()),
+      ])
+    });
+  }
+  if degree == 0 && min == 1 && !matches!(b, Expr::Integer(1)) {
+    // b^n (-1 + ((a + b)/b)^n)
+    let ratio = sum_ev(call1(
+      "Together",
+      times(vec![total, pow2(b.clone(), Expr::Integer(-1))]),
+    ));
+    return Some(times(vec![
+      constant,
+      weights[0].clone(),
+      pow2(b, n.clone()),
+      plus2(Expr::Integer(-1), pow2(ratio, n)),
+    ]));
+  }
+  let first = times(vec![
+    Expr::Integer(-1),
+    weights[0].clone(),
+    pow2(b, n.clone()),
+  ]);
+  let mut falling = vec![Expr::Integer(1)];
+  let mut terms = Vec::new();
+  for (l, weight) in weights.into_iter().enumerate() {
+    if l > 0 {
+      falling.push(plus2(n.clone(), Expr::Integer(1 - l as i128)));
+    }
+    let mut term = falling.clone();
+    term.push(weight);
+    term.push(pow2(a.clone(), Expr::Integer(l as i128)));
+    term.push(pow2(total.clone(), Expr::Integer((degree - l) as i128)));
+    terms.push(times(term));
+  }
+  let mut inner = sum_ev(plus(terms));
+  if degree > 0 {
+    inner = sum_ev(call1("Factor", inner));
+  }
+  let power = pow2(total, plus2(n, Expr::Integer(-(degree as i128))));
+  let mut result = times(vec![inner, power]);
+  if min == 1 {
+    let first = sum_ev(first);
+    if !matches!(first, Expr::Integer(0)) {
+      result = plus2(first, result);
+    }
+  }
+  Some(times(vec![constant, result]))
+}
+
+/// The symbols an index limit is written with.
+fn iteration_free_symbols(e: &Expr) -> Vec<String> {
+  match &sum_ev(call1("Variables", e.clone())) {
+    Expr::List(items) => items
+      .iter()
+      .filter_map(|i| match i {
+        Expr::Identifier(name) => Some(name.clone()),
+        _ => None,
+      })
+      .collect(),
+    _ => Vec::new(),
+  }
 }
 
 /// Try to evaluate a symbolic Sum where at least one bound is not a concrete
@@ -3478,10 +3489,11 @@ fn try_symbolic_sum(
   }
 
   // Binomial theorem: Sum[c Binomial[N, k] r^k, {k, 0, N}] = c (1 + r)^N.
-  if let Some(0) = min_concrete
-    && let Some(result) = try_binomial_theorem_sum(body, var_name, max_expr)
+  if let Some(min @ (0 | 1)) = min_concrete
+    && let Some(result) =
+      try_binomial_theorem_sum(body, var_name, min, max_expr)
   {
-    return Ok(Some(result));
+    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }
 
   // Sum[k^s, {k, 1, n}] = Faulhaber's formula, for any concrete positive
