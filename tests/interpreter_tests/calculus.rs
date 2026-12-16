@@ -35365,3 +35365,113 @@ mod laplace_transform_of_a_convolution {
     }
   }
 }
+
+mod laplace_transform_of_an_oscillation_with_a_phase {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "LaplaceTransform[1 + t + t^2, t, s]",
+        "2/s^3 + s^(-2) + s^(-1)",
+      ),
+      (
+        "LaplaceTransform[2 Sin[3 t] + 5 Cos[3 t], t, s]",
+        "(6 + 5*s)/(9 + s^2)",
+      ),
+      (
+        "LaplaceTransform[3 Sin[t + a], t, s]",
+        "(3*(Cos[a] + s*Sin[a]))/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Cos[2 t + a], t, s]",
+        "(s*Cos[a] - 2*Sin[a])/(4 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Cos[t + a], t, s]",
+        "(s*Cos[a] - Sin[a])/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Cos[w t - a], t, s]",
+        "(s*Cos[a] + w*Sin[a])/(s^2 + w^2)",
+      ),
+      (
+        "LaplaceTransform[Cosh[2 t + a], t, s]",
+        "(s*Cosh[a] + 2*Sinh[a])/(-4 + s^2)",
+      ),
+      (
+        "LaplaceTransform[E^(-t) Cos[t], t, s]",
+        "(1 + s)/(1 + (1 + s)^2)",
+      ),
+      (
+        "LaplaceTransform[E^(-t) Sin[t], t, s]",
+        "(1 + (1 + s)^2)^(-1)",
+      ),
+      ("LaplaceTransform[E^(2 t + a), t, s]", "E^a/(-2 + s)"),
+      (
+        "LaplaceTransform[E^t + a E^t, t, s]",
+        "(-1 + s)^(-1) + a/(-1 + s)",
+      ),
+      (
+        "LaplaceTransform[Sin[2 - t], t, s]",
+        "(-Cos[2] + s*Sin[2])/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[2 t + a], t, s]",
+        "(2*Cos[a] + s*Sin[a])/(4 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t + 1], t, s]",
+        "(Cos[1] + s*Sin[1])/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t + a], t, s]",
+        "(Cos[a] + s*Sin[a])/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] + Cos[t] + 1, t, s]",
+        "s^(-1) + (1 + s^2)^(-1) + s/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] + Cos[t], t, s]",
+        "(1 + s)/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] + E^t, t, s]",
+        "(-1 + s)^(-1) + (1 + s^2)^(-1)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] + Sin[2 t], t, s]",
+        "(1 + s^2)^(-1) + 2/(4 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] Cos[a] + Cos[t] Sin[a], t, s]",
+        "(Cos[a] + s*Sin[a])/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[w t + a], t, s]",
+        "(w*Cos[a] + s*Sin[a])/(s^2 + w^2)",
+      ),
+      (
+        "LaplaceTransform[Sinh[t + a], t, s]",
+        "(Cosh[a] + s*Sinh[a])/(-1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sinh[t] + Cosh[t] 3, t, s]",
+        "(-1 + s^2)^(-1) + (3*s)/(-1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[a Sin[t] + b Cos[t], t, s]",
+        "(a + b*s)/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[a Sin[w t] + b Cos[w t], t, s]",
+        "(b*s + a*w)/(s^2 + w^2)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

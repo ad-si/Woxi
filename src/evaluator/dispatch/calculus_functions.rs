@@ -1630,6 +1630,94 @@ fn laplace_convolution(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   Some(times(constants))
 }
 
+/// Oscillations with a phase, f[c t + b] for Sin, Cos, Sinh and Cosh, the
+/// exponential E^(c t + b), and the sum of a sine and a cosine of one
+/// frequency, whose transforms share a denominator.
+fn laplace_shifted_oscillation(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let int = Expr::Integer;
+  // (numerator, frequency) of coefficient Sin[w t] or coefficient Cos[w t].
+  let wave = |term: &Expr| {
+    let (with_t, without): (Vec<Expr>, Vec<Expr>) = laplace_factors(term)
+      .into_iter()
+      .partition(|f| depends_on(f, t));
+    let [Expr::FunctionCall { name, args }] = with_t.as_slice() else {
+      return None;
+    };
+    let [argument] = args.as_slice() else {
+      return None;
+    };
+    let w = extract_linear_coeff(argument, t)?;
+    let top = match name.as_str() {
+      "Sin" => w.clone(),
+      "Cos" => s.clone(),
+      _ => return None,
+    };
+    let mut factors = without;
+    factors.push(top);
+    Some((name.clone(), times(factors), w))
+  };
+  match as_func_args(expr)? {
+    ("Plus", terms) => {
+      let [a, b] = terms.as_slice() else {
+        return None;
+      };
+      let ((f, top_a, w_a), (g, top_b, w_b)) = (wave(a)?, wave(b)?);
+      if f == g || expr_to_string(&w_a) != expr_to_string(&w_b) {
+        return None;
+      }
+      let below = plus(vec![pow(s.clone(), int(2)), pow(w_a, int(2))]);
+      eval(call1(
+        "Simplify",
+        times(vec![plus(vec![top_a, top_b]), pow(below, int(-1))]),
+      ))
+    }
+    ("Power", parts) if matches!(parts[0], Expr::Constant(e) | Expr::Identifier(e) if e == "E") =>
+    {
+      let (c, b) = laplace_affine(parts[1], t)?;
+      if matches!(b, Expr::Integer(0)) {
+        return None;
+      }
+      Some(times(vec![
+        pow(const_expr("E"), b),
+        pow(plus(vec![s.clone(), neg(c)]), int(-1)),
+      ]))
+    }
+    (name @ ("Sin" | "Cos" | "Sinh" | "Cosh"), parts) if parts.len() == 1 => {
+      let (c, b) = laplace_affine(parts[0], t)?;
+      if matches!(b, Expr::Integer(0)) {
+        return None;
+      }
+      let hyperbolic = name.ends_with('h');
+      let (sine, cosine) = if hyperbolic {
+        (call1("Sinh", b.clone()), call1("Cosh", b))
+      } else {
+        (call1("Sin", b.clone()), call1("Cos", b))
+      };
+      let top = match name {
+        "Sin" | "Sinh" => {
+          vec![times(vec![c.clone(), cosine]), times(vec![s.clone(), sine])]
+        }
+        "Cos" => vec![
+          times(vec![s.clone(), cosine]),
+          neg(times(vec![c.clone(), sine])),
+        ],
+        _ => vec![times(vec![s.clone(), cosine]), times(vec![c.clone(), sine])],
+      };
+      let square = pow(c, int(2));
+      let below = plus(vec![
+        pow(s.clone(), int(2)),
+        if hyperbolic { neg(square) } else { square },
+      ]);
+      eval(call1(
+        "Together",
+        times(vec![plus(top), pow(below, int(-1))]),
+      ))
+    }
+    _ => None,
+  }
+}
+
 fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   // L[constant, t, s] = constant/s (if expr doesn't depend on t)
   if !depends_on(expr, t) {
@@ -1644,6 +1732,7 @@ fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   if let Some(result) = laplace_of_derivative(expr, t, s)
     .or_else(|| laplace_dirac_delta(expr, t, s))
     .or_else(|| laplace_convolution(expr, t, s))
+    .or_else(|| laplace_shifted_oscillation(expr, t, s))
   {
     return Some(result);
   }
