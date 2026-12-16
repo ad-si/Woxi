@@ -41,12 +41,12 @@ fn filter_count_limit(
   if is_atomic_arg(list) {
     emit_nonatomic_normal_message(name, &args);
   } else {
-    crate::emit_message(&format!(
-      "{name}::innf: Non-negative integer or Infinity expected at position 3 in {}.",
-      crate::syntax::format_expr(
-        &call(name, args.clone()),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::innf: Non-negative integer or Infinity expected at position 3 in "
+      ),
+      &call(name, args.clone()),
+      ".",
     ));
   }
   Err(call(name, args))
@@ -2327,9 +2327,10 @@ pub fn commonest_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
   let Expr::List(items) = &args[0] else {
-    crate::emit_message(&format!(
-      "CommonestFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CommonestFilter::arg1: The first argument ",
+      &args[0],
+      " should be a rectangular array, image or video.",
     ));
     return Ok(unevaluated(args));
   };
@@ -2380,9 +2381,10 @@ pub fn commonest_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     let width = rows[0].len();
     if rows.iter().any(|row| row.len() != width) {
-      crate::emit_message(&format!(
-        "CommonestFilter::arg1: The first argument {} should be a rectangular array, image or video.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CommonestFilter::arg1: The first argument ",
+        &args[0],
+        " should be a rectangular array, image or video.",
       ));
       return Ok(unevaluated(args));
     }

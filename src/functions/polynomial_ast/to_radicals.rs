@@ -80,10 +80,17 @@ fn to_radicals_inner(
       }
       Ok(result)
     }
-    // Recurse into function calls
+    // Recurse into function calls; only what changed is evaluated again.
     Expr::FunctionCall { name, args } => {
       let new_args: Vec<Expr> =
         args.iter().map(recurse).collect::<Result<Vec<_>, _>>()?;
+      if new_args
+        .iter()
+        .zip(args.iter())
+        .all(|(n, o)| crate::evaluator::pattern_matching::expr_equal(n, o))
+      {
+        return Ok(expr.clone());
+      }
       crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
         name: name.clone(),
         args: new_args.into(),
@@ -99,11 +106,19 @@ fn to_radicals_inner(
     Expr::BinaryOp { op, left, right } => {
       let l = recurse(left)?;
       let r = recurse(right)?;
+      if crate::evaluator::pattern_matching::expr_equal(&l, left)
+        && crate::evaluator::pattern_matching::expr_equal(&r, right)
+      {
+        return Ok(expr.clone());
+      }
       crate::evaluator::evaluate_expr_to_expr(&binop(*op, l, r))
     }
     // Recurse into unary ops
     Expr::UnaryOp { op, operand } => {
       let o = recurse(operand)?;
+      if crate::evaluator::pattern_matching::expr_equal(&o, operand) {
+        return Ok(expr.clone());
+      }
       crate::evaluator::evaluate_expr_to_expr(&Expr::UnaryOp {
         op: *op,
         operand: Box::new(o),

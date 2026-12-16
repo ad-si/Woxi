@@ -752,10 +752,14 @@ pub(crate) fn wavelet_filter_coefficients_ast(args: &[Expr]) -> Expr {
     return unevaluated("WaveletFilterCoefficients", args);
   }
   let Some(spec) = parse_discrete_wavelet(positional[0]) else {
-    crate::emit_message(&format!(
-      "WaveletFilterCoefficients::invw: {} is not a valid wavelet.",
-      expr_to_string(positional[0])
-    ));
+    // A symbol may still name a wavelet later.
+    if !matches!(positional[0], Expr::Identifier(_) | Expr::Constant(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "WaveletFilterCoefficients::bbdwave: The specification ",
+        positional[0],
+        " is not a valid wavelet specification recognized by the system.",
+      ));
+    }
     return unevaluated("WaveletFilterCoefficients", args);
   };
   let default_spec = str_expr("PrimalLowpass");
@@ -805,9 +809,10 @@ fn single_filter_result(
   orig_args: &[Expr],
 ) -> Expr {
   let Expr::String(kind) = filt_spec else {
-    crate::emit_message(&format!(
-      "WaveletFilterCoefficients::invspec: {} is not a valid filter specification.",
-      expr_to_string(filt_spec)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WaveletFilterCoefficients::invspec: ",
+      filt_spec,
+      " is not a valid filter specification.",
     ));
     return unevaluated("WaveletFilterCoefficients", orig_args);
   };
