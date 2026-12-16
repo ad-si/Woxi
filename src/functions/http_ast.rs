@@ -844,6 +844,24 @@ fn decode_query_component(s: &str) -> String {
   crate::functions::string_ast::percent_decode(&s.replace('+', " "))
 }
 
+/// Every component URLParse knows, in the order `URLParse[url, All]`
+/// gives them.
+const ALL_COMPONENTS: [&str; 13] = [
+  "Scheme",
+  "User",
+  "Domain",
+  "Port",
+  "Path",
+  "Query",
+  "Fragment",
+  "PathString",
+  "QueryString",
+  "Username",
+  "Password",
+  "AbsolutePath",
+  "AbsoluteDomain",
+];
+
 /// URLParse[url] — parse a URL into an association of its components.
 /// URLParse[url, "component"] / URLParse[url, {"c1", "c2"}] / URLParse[url,
 /// All] return the given component(s) only. `Path` segments and `Query`
@@ -859,10 +877,24 @@ pub fn url_parse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let url = match &unwrapped {
     Expr::String(s) => s.clone(),
     other => {
-      crate::emit_message(&format!(
-        "URLParse::invuri: The URI {} is invalid.",
-        expr_to_output(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "URLParse::invuri: The URI ",
+        other,
+        " is invalid.",
       ));
+      // The component specification is checked all the same.
+      let known = |e: &Expr| matches!(e, Expr::String(c) if ALL_COMPONENTS.contains(&c.as_str()));
+      if let Some(spec) = args.get(1)
+        && !matches!(spec, Expr::Identifier(a) if a == "All")
+        && !known(spec)
+        && !matches!(spec, Expr::List(items) if items.iter().all(known))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "URLParse::invcomp: The component specification ",
+          spec,
+          " is invalid.",
+        ));
+      }
       return unevaluated();
     }
   };
@@ -958,29 +990,15 @@ pub fn url_parse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   const DEFAULT_COMPONENTS: [&str; 7] = [
     "Scheme", "User", "Domain", "Port", "Path", "Query", "Fragment",
   ];
-  const ALL_COMPONENTS: [&str; 13] = [
-    "Scheme",
-    "User",
-    "Domain",
-    "Port",
-    "Path",
-    "Query",
-    "Fragment",
-    "PathString",
-    "QueryString",
-    "Username",
-    "Password",
-    "AbsolutePath",
-    "AbsoluteDomain",
-  ];
 
   let Some(spec) = args.get(1) else {
     return Ok(assoc_of(&DEFAULT_COMPONENTS));
   };
   let invcomp = || {
-    crate::emit_message(&format!(
-      "URLParse::invcomp: The component specification {} is invalid.",
-      expr_to_output(spec)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "URLParse::invcomp: The component specification ",
+      spec,
+      " is invalid.",
     ));
   };
   match spec {

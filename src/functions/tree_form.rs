@@ -350,7 +350,41 @@ pub fn tree_form_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  if vertex_labeling {
+  // `VertexRenderingFunction -> f` draws each vertex as `f[{x, y}, label]`
+  // in place of the labeled box (`None` and `Automatic` keep the default).
+  let vertex_fn = args[1..].iter().find_map(|a| match a {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "VertexRenderingFunction") => {
+      match replacement.as_ref() {
+        Expr::Identifier(s) if s == "None" || s == "Automatic" => None,
+        f => Some(f.clone()),
+      }
+    }
+    _ => None,
+  });
+
+  if let Some(f) = vertex_fn {
+    // The function's primitives start from black, like Wolfram's.
+    primitives.push(call(
+      "RGBColor",
+      vec![Expr::Integer(0), Expr::Integer(0), Expr::Integer(0)],
+    ));
+    for node in &layout {
+      let xy = Expr::List(vec![Expr::Real(node.x), Expr::Real(node.y)].into());
+      primitives.push(crate::evaluator::evaluate_expr_to_expr(
+        &Expr::CurriedCall {
+          func: Box::new(f.clone()),
+          args: vec![xy, Expr::String(node.label.clone())],
+        },
+      )?);
+    }
+  } else if vertex_labeling {
     // First pass: rectangular boxes for every node (drawn on top of edges)
     for node in &layout {
       let hw = box_half_width(&node.label);
@@ -1037,7 +1071,15 @@ pub fn tree_object_ast(args: &[Expr]) -> Option<Expr> {
   const LEVEL_STEP: f64 = 1.2;
   let pts: Vec<(f64, f64)> = tidy_tree(&children, 0)
     .into_iter()
-    .map(|(along, depth)| orient_layers(along, depth * LEVEL_STEP, dir))
+    .map(|(along, depth)| {
+      // Hung from the left, the expression's first argument stays on top.
+      let along = if matches!(dir, LayerDirection::Left) {
+        -along
+      } else {
+        along
+      };
+      orient_layers(along, depth * LEVEL_STEP, dir)
+    })
     .collect();
 
   let green = || {

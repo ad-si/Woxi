@@ -205,20 +205,22 @@ fn weighted_sum(colors: &[Color], weights: &[Expr]) -> Expr {
 }
 
 fn emit_not_colors(list: &Expr) {
-  crate::emit_message(&format!(
-    "Blend::arg: {} is not a valid list of colors or images, or pairs of a \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Blend::arg: ",
+    list,
+    " is not a valid list of colors or images, or pairs of a \
      real number and a color or an image.",
-    crate::syntax::expr_to_string(list)
   ));
 }
 
 fn emit_bad_weights(weights: &Expr, list: &Expr) {
-  crate::emit_message(&format!(
-    "Blend::argl: {} should be a real number or a list of non-negative \
-     numbers that has the same length as {}.",
-    crate::syntax::expr_to_string(weights),
-    crate::syntax::expr_to_string(list)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Blend::argl: ".to_string()),
+crate::syntax::MessagePiece::Expr(weights),
+crate::syntax::MessagePiece::Text(" should be a real number or a list of non-negative numbers that has the same length as ".to_string()),
+crate::syntax::MessagePiece::Expr(list),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
 }
 
 /// `t` clamped to `[0, 1]`, keeping its exactness.
@@ -384,8 +386,31 @@ fn blend_positioned(items: &[Expr], t: &Expr, list: &Expr) -> Option<Expr> {
 /// names.
 pub fn to_color(args: &[Expr]) -> Option<Expr> {
   let [color, target] = args else { return None };
-  let Expr::Identifier(head) = target else {
+  // The color is checked before the color space.
+  let Some(c) = parse_color(color) else {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ToColor::tocol: First argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(color),
+      crate::syntax::MessagePiece::Text(
+        " in ToColor should be a valid color directive.".to_string(),
+      ),
+    ]));
     return None;
+  };
+  let colconv = || {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("ToColor::colconv: ".to_string()),
+      crate::syntax::MessagePiece::Expr(target),
+      crate::syntax::MessagePiece::Text(
+        " should be one of RGBColor, Hue, CMYKColor or GrayLevel.".to_string(),
+      ),
+    ]));
+    None
+  };
+  let Expr::Identifier(head) = target else {
+    return colconv();
   };
   let space = match head.as_str() {
     "RGBColor" => "RGB",
@@ -396,23 +421,7 @@ pub fn to_color(args: &[Expr]) -> Option<Expr> {
     "LABColor" => "LAB",
     "LCHColor" => "LCH",
     "LUVColor" => "LUV",
-    _ => {
-      crate::emit_message(&format!(
-        "ToColor::colconv: {head} should be one of RGBColor, Hue, CMYKColor \
-         or GrayLevel."
-      ));
-      return None;
-    }
-  };
-  let Some(c) = parse_color(color) else {
-    if is_number(color) || matches!(color, Expr::String(_)) {
-      crate::emit_message(&format!(
-        "ToColor::tocol: First argument {} in ToColor should be a valid \
-         color directive.",
-        crate::syntax::expr_to_string(color)
-      ));
-    }
-    return None;
+    _ => return colconv(),
   };
   if c.head == *head {
     return Some(color.clone());
