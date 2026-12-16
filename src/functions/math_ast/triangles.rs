@@ -205,9 +205,10 @@ fn two_angle_triangle(
     if !ok {
       bad = true;
       let bound = if tag == "nps" { "" } else { " less than Pi" };
-      crate::emit_message(&format!(
-        "{head}::{tag}: {what} {} should be a positive number{bound}.",
-        expr_to_output(arg)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{head}::{tag}: {what} "),
+        arg,
+        &format!(" should be a positive number{bound}."),
       ));
     }
   }
@@ -276,9 +277,10 @@ pub fn sss_triangle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for side in args {
     if !side_ok(side) {
       bad = true;
-      crate::emit_message(&format!(
-        "SSSTriangle::nps: The triangle side {} should be a positive number.",
-        expr_to_output(side)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SSSTriangle::nps: The triangle side ",
+        side,
+        " should be a positive number.",
       ));
     }
   }
@@ -300,13 +302,19 @@ pub fn sss_triangle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ] {
       if v >= vp + vq {
         bad = true;
-        crate::emit_message(&format!(
-          "SSSTriangle::tri: The triangle side {} should be less than the \
-           sum of sides {} and {}.",
-          expr_to_output(side),
-          expr_to_output(p),
-          expr_to_output(q)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "SSSTriangle::tri: The triangle side ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(side),
+          crate::syntax::MessagePiece::Text(
+            " should be less than the sum of sides ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(p),
+          crate::syntax::MessagePiece::Text(" and ".to_string()),
+          crate::syntax::MessagePiece::Expr(q),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
       }
     }
   }
@@ -461,9 +469,10 @@ pub fn triangle_measurement_ast(
   ]);
   let signed = eval(&twice_signed_area.clone())?;
   if try_eval_to_f64(&signed) == Some(0.0) {
-    crate::emit_message(&format!(
-      "TriangleMeasurement::invtri: {} expected to specify a nondegenerate triangle in the plane.",
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TriangleMeasurement::invtri: ",
+      &args[0],
+      " expected to specify a nondegenerate triangle in the plane.",
     ));
     return unevaluated();
   }

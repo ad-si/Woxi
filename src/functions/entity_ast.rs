@@ -276,9 +276,10 @@ fn parse_entity_type_data(data: &Expr) -> Option<EntityTypeData> {
 /// Returns a list of type names that were registered.
 /// `EntityRegister::invstore`, leaving the call unevaluated.
 fn invalid_store(args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "EntityRegister::invstore: {} is not a valid entity store.",
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "EntityRegister::invstore: ",
+    &args[0],
+    " is not a valid entity store.",
   ));
   unevaluated("EntityRegister", args)
 }
@@ -380,7 +381,8 @@ pub fn entity_unregister_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
       Ok(null_expr())
     }
-    _ => Ok(unevaluated("EntityUnregister", args)),
+    // Anything else names no store: there is nothing to remove.
+    _ => Ok(null_expr()),
   }
 }
 
@@ -992,9 +994,26 @@ pub fn canonical_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   match args {
-    [arg] => {
-      Ok(name_of(arg).unwrap_or_else(|| unevaluated("CanonicalName", args)))
-    }
+    // A list holding anything but entities is mapped over.
+    [Expr::List(items)] if name_of(&args[0]).is_none() => Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| canonical_name_ast(std::slice::from_ref(item)))
+        .collect::<Result<_, _>>()?,
+    )),
+    [arg] => Ok(name_of(arg).unwrap_or_else(|| {
+      // Something that is no entity at all: `::noent`.
+      let entity_like = matches!(arg, Expr::FunctionCall { name, .. }
+        if name.starts_with("Entity"));
+      if !entity_like {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "CanonicalName::noent: ",
+          arg,
+          " is not an entity.",
+        ));
+      }
+      unevaluated("CanonicalName", args)
+    })),
     _ => Ok(unevaluated("CanonicalName", args)),
   }
 }
