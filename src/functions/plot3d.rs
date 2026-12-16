@@ -7828,6 +7828,23 @@ fn automatic_axes_edges(
   // the eye, as Wolfram draws it. The other horizontal axis keeps the
   // nearest edge (the upper-left one of a cube).
   let toward = camera.toward_viewer(pt(center));
+  // A view along a coordinate plane of the box (e.g. a `ViewPoint` whose
+  // z component is 0) sees one pair of faces edge-on, so which edges are
+  // exposed is undecided. Wolfram then keeps the default edges of the
+  // default view: x along y low, z low; y along x low, z high; z along
+  // x low, y low (pinned down by a Demonstration's snapshots of a
+  // `ViewPoint -> {-0.9, -1.1, 0}` scene, whose z axis sits on the front
+  // vertical edge and whose y axis runs along the top).
+  let toward_len = toward.iter().map(|t| t * t).sum::<f64>().sqrt();
+  // A view straight at a face (two components 0) keeps the corner-based
+  // fallback of the caller.
+  let edge_on = toward
+    .iter()
+    .filter(|t| t.abs() <= 1e-9 * toward_len)
+    .count();
+  if toward_len > 0.0 && edge_on == 1 {
+    return [Some([-1.0, -1.0]), Some([-1.0, 1.0]), Some([-1.0, -1.0])];
+  }
   let from_above = toward[2] > 1e-9;
   let front_axis = usize::from(toward[0].abs() > toward[1].abs());
   let mut out: AxesEdges = [None, None, None];

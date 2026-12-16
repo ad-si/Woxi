@@ -94475,6 +94475,27 @@ mod automatic_axes_edge_3d {
   }
 
   #[test]
+  fn view_along_a_coordinate_plane_takes_the_default_edges() {
+    // A `ViewPoint` with one zero component sees a pair of faces edge-on,
+    // so no edge is decidedly exposed; Wolfram then keeps the default
+    // edges (z on the front vertical edge, y along the top), for any
+    // horizontal direction and any coordinate plane.
+    for vp in ["{-0.9, -1.1, 0}", "{2, 1, 0}", "{0, -2, 1}", "{1.5, 0, -1}"] {
+      let view = |extra: &str| {
+        export_svg(&format!(
+          "Graphics3D[Cuboid[], Axes -> True, ViewPoint -> {vp}, \
+           PlotRange -> {{{{0, 1}}, {{0, 1}}, {{0, 1}}}}{extra}]"
+        ))
+      };
+      assert_eq!(
+        view(""),
+        view(", AxesEdge -> {{-1, -1}, {-1, 1}, {-1, -1}}"),
+        "ViewPoint -> {vp}"
+      );
+    }
+  }
+
+  #[test]
   fn nearly_frontal_view_puts_y_axis_on_longer_edge() {
     // Seen nearly face-on, the upper-left y edge of a cube is nearer the
     // eye but more foreshortened than the lower-right one; Wolfram takes
