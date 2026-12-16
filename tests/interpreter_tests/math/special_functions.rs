@@ -6497,6 +6497,54 @@ mod lerch_phi {
     assert_eq!(interpret("LerchPhi[z, s, a]").unwrap(), "LerchPhi[z, s, a]");
   }
 
+  fn assert_lerch_close(code: &str, expected: f64) {
+    let result = interpret(code).unwrap();
+    let val: f64 = result
+      .parse()
+      .unwrap_or_else(|_| panic!("{code} should be a number, got {result}"));
+    assert!(
+      (val - expected).abs() <= 1e-12 * expected.abs().max(1e-300),
+      "{code}: expected {expected}, got {val}"
+    );
+  }
+
+  // Outside the unit disc (and on its boundary) the series diverges, so the
+  // value comes from the analytic continuation off the branch cut [1, ∞).
+  #[test]
+  fn lerch_phi_continued_outside_unit_disc() {
+    assert_lerch_close("LerchPhi[-5., 2, 1.5]", 0.191_082_761_700_981_24);
+    assert_lerch_close("LerchPhi[-5., 0.5, 1.5]", 0.184_557_061_244_579_76);
+    assert_lerch_close("LerchPhi[-1., -0.5, 1.5]", 0.512_525_320_118_489_35);
+    assert_lerch_close("LerchPhi[-E^3, -0.5, 1.5]", 0.036_080_043_131_253_131);
+    assert_lerch_close(
+      "LerchPhi[-5000., -0.5, 1.0973]",
+      6.748_431_318_409_719e-5,
+    );
+    assert_lerch_close("10^6 LerchPhi[-30., 7.3, 4.2]", 4.990_577_283_638_947);
+    // A negative integer order is rational in z.
+    assert_lerch_close("LerchPhi[-5., -2, 1.5]", 0.050_925_925_925_925_926);
+  }
+
+  #[test]
+  fn lerch_phi_continued_complex_z() {
+    let result = interpret("LerchPhi[2. + I, 0.5, 1.5]").unwrap();
+    assert!(
+      result.starts_with("-0.2365166354537")
+        && result.contains(" + 0.7132274410848"),
+      "got {result}"
+    );
+  }
+
+  // Near |z| = 1 the truncated series lost accuracy (z = -0.99 was off in
+  // the third digit).
+  #[test]
+  fn lerch_phi_accurate_near_unit_circle() {
+    assert_lerch_close("LerchPhi[-0.99, -0.5, 1.5]", 0.515_676_342_008_814_37);
+    assert_lerch_close("LerchPhi[0.9, 2.5, 0.01]", 100_001.114_490_360_14);
+    // z this close to 1 used to overflow the series coefficients.
+    assert_lerch_close("LerchPhi[0.9999999, 1, 2]", 15.118_098_775_104_278);
+  }
+
   // LerchPhi[z, s, 1] = PolyLog[s, z]/z: delegating to PolyLog yields
   // wolframscript's exact closed forms instead of floatifying.
   #[test]
