@@ -26,6 +26,15 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Rational functions: the gcd of the numerators over the lcm of the
+  // denominators, as for rational numbers (`PolynomialGCD[x/2, x/3]` is
+  // `x/6`): `PolynomialGCD[x^2/(x + 1), x/(x - 1)]` is `x/((-1 + x) (1 + x))`.
+  if modulus.is_none()
+    && let Some(result) = gcd_of_rational_functions(&polys)?
+  {
+    return Ok(result);
+  }
+
   // A radical coefficient (`Sqrt[5]`) is a generator of its own, as in
   // Wolfram without `Extension`: the gcd is taken with it as a variable,
   // which also keeps the Euclidean steps from swelling with nested
@@ -33,6 +42,10 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if modulus.is_none()
     && let Some(result) = gcd_with_radicals_as_variables(&polys)
   {
+    return result;
+  }
+  // So is any other kernel that is no symbol (`f[x]`, `Sin[x]`).
+  if let Some(result) = gcd_with_kernels_as_variables(&polys, args) {
     return result;
   }
 
@@ -107,6 +120,48 @@ pub fn polynomial_gcd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
+/// `PolynomialGCD` of arguments of which at least one has a denominator
+/// with a variable in it; `None` when every argument is a polynomial.
+fn gcd_of_rational_functions(
+  polys: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  if polys.iter().all(|poly| {
+    let (_, den) = super::together::extract_num_den(poly);
+    crate::functions::predicate_ast::is_numeric_q(&den)
+  }) {
+    return Ok(None);
+  }
+  // Each argument over a single denominator, so the numerators and
+  // denominators are polynomials.
+  let mut nums = Vec::with_capacity(polys.len());
+  let mut dens = Vec::with_capacity(polys.len());
+  for poly in polys {
+    let combined = super::together::together_expr(poly);
+    crate::evaluator::check_limits()?;
+    let (num, den) = super::together::extract_num_den(&combined);
+    nums.push(num);
+    dens.push(den);
+  }
+  let gcd = polynomial_gcd_ast(&nums)?;
+  let lcm = if dens.len() == 1 {
+    dens.pop().expect("one denominator")
+  } else {
+    super::gf_factor::polynomial_lcm_ast(&dens)?
+  };
+  crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+    name: "Times".to_string(),
+    args: vec![
+      gcd,
+      Expr::FunctionCall {
+        name: "Power".to_string(),
+        args: vec![lcm, Expr::Integer(-1)].into(),
+      },
+    ]
+    .into(),
+  })
+  .map(Some)
 }
 
 /// Extract `Modulus -> n` (n > 1) from an option argument, in either the
@@ -809,6 +864,61 @@ fn integer_gcd_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   Ok(gcd)
 }
 
+/// The gcd with each kernel of the polynomials that is no symbol (`f[x]`,
+/// `Sin[x]`, as `Variables` finds them) replaced by a fresh variable, and
+/// put back in the result. `None` when every kernel is a symbol. `args`
+/// are the original arguments, options included.
+fn gcd_with_kernels_as_variables(
+  polys: &[Expr],
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let kernels = match crate::evaluator::evaluate_function_call_ast(
+    "Variables",
+    &[Expr::List(polys.to_vec().into())],
+  ) {
+    Ok(Expr::List(ref vs)) => vs
+      .iter()
+      .filter(|v| !matches!(v, Expr::Identifier(_)))
+      .cloned()
+      .collect::<Vec<_>>(),
+    _ => return None,
+  };
+  if kernels.is_empty() {
+    return None;
+  }
+  let names: Vec<String> = (0..kernels.len())
+    .map(|i| format!("Woxi`Kernel{i}"))
+    .collect();
+  let replace = |p: &Expr| {
+    let mut e = p.clone();
+    for (k, n) in kernels.iter().zip(&names) {
+      e = super::solve::substitute_expr(&e, k, &Expr::Identifier(n.clone()));
+    }
+    e
+  };
+  // The options (`Modulus -> p`) go along unchanged.
+  let replaced: Vec<Expr> = args
+    .iter()
+    .map(|a| {
+      if extract_modulus_option(a).is_some() {
+        a.clone()
+      } else {
+        replace(a)
+      }
+    })
+    .collect();
+  let gcd = match polynomial_gcd_ast(&replaced) {
+    Ok(g) => g,
+    Err(e) => return Some(Err(e)),
+  };
+  let mut back = gcd;
+  for (k, n) in kernels.iter().zip(&names) {
+    back =
+      super::solve::substitute_expr(&back, &Expr::Identifier(n.clone()), k);
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&back))
+}
+
 /// The gcd of `polys` with every radical of a rational number, `Pi` and `E`
 /// replaced by a fresh variable and put back afterwards; None when there is
 /// none of them.
@@ -855,10 +965,13 @@ fn gcd_with_radicals_as_variables(
       collect(c, out);
     }
   }
-  let evaluated: Vec<Expr> = polys
-    .iter()
-    .map(|p| crate::evaluator::evaluate_expr_to_expr(p).ok())
-    .collect::<Option<_>>()?;
+  // (The arguments were evaluated already: their messages are not repeated.)
+  let evaluated: Vec<Expr> = crate::quietly(|| {
+    polys
+      .iter()
+      .map(|p| crate::evaluator::evaluate_expr_to_expr(p).ok())
+      .collect::<Option<_>>()
+  })?;
   let mut radicals = Vec::new();
   for p in &evaluated {
     collect(p, &mut radicals);

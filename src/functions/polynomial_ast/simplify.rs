@@ -14833,7 +14833,6 @@ fn try_trig_sub_and_reduce(
       sin_expr,
       min_sin,
       min_cos,
-      sub_sin,
     );
   }
 
@@ -14857,12 +14856,18 @@ fn try_trig_sub_and_reduce(
       let const_binom = crate::functions::binomial_coeff(n, half_n);
       *angle_coeffs.entry(0).or_insert(0) += coeff * const_binom * scale;
 
-      // Cos[(n-2k)*arg] contributions
+      // Cos[(n-2k)*arg] contributions. An even power of Sin reduces to
+      // cosines too, with alternating signs: Sin[x]^2 = (1 - Cos[2 x])/2.
       for k in 0..half_n {
         let angle_mult = n - 2 * k;
         let binom_val = crate::functions::binomial_coeff(n, k);
+        let sign = if !sub_sin && (half_n - k) % 2 == 1 {
+          -1
+        } else {
+          1
+        };
         *angle_coeffs.entry(angle_mult).or_insert(0) +=
-          coeff * 2 * binom_val * scale;
+          sign * coeff * 2 * binom_val * scale;
       }
     }
   }
@@ -14906,7 +14911,6 @@ fn try_trig_sub_and_reduce(
     sin_expr,
     min_sin,
     min_cos,
-    sub_sin,
   )
 }
 
@@ -14919,7 +14923,6 @@ fn build_outer_result(
   sin_expr: &Expr,
   min_sin: i128,
   min_cos: i128,
-  sub_sin: bool,
 ) -> Option<Expr> {
   // Extract the trig argument from cos_expr
   let trig_arg = match cos_expr {
@@ -14927,8 +14930,8 @@ fn build_outer_result(
     _ => return None,
   };
 
-  // The trig function used for multiple-angle terms
-  let multi_angle_fn = if sub_sin { "Cos" } else { "Sin" };
+  // Even powers of either function reduce to cosines of multiple angles.
+  let multi_angle_fn = "Cos";
 
   // Build the inner sum: sum of angle_coeff * Cos/Sin[mult*arg]
   let mut sum_terms: Vec<Expr> = Vec::new();
