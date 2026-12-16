@@ -35269,3 +35269,50 @@ mod series_in_the_variable_slot_of_a_series {
     }
   }
 }
+
+mod laplace_transform_of_a_shifted_delta {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "LaplaceTransform[2 DiracDelta[t - 1] + DiracDelta[t - 4], t, s]",
+        "E^(-4*s) + 2/E^s",
+      ),
+      ("LaplaceTransform[DiracDelta'[t - 2], t, s]", "s/E^(2*s)"),
+      ("LaplaceTransform[DiracDelta'[t], t, s]", "s"),
+      (
+        "LaplaceTransform[DiracDelta[2 t - 3], t, s]",
+        "1/(2*E^((3*s)/2))",
+      ),
+      ("LaplaceTransform[DiracDelta[2 t], t, s]", "1/2"),
+      ("LaplaceTransform[DiracDelta[3 - t], t, s]", "E^(-3*s)"),
+      ("LaplaceTransform[DiracDelta[t + 3], t, s]", "0"),
+      ("LaplaceTransform[DiracDelta[t - 1/2], t, s]", "E^(-1/2*s)"),
+      ("LaplaceTransform[DiracDelta[t - 3], t, s]", "E^(-3*s)"),
+      ("LaplaceTransform[DiracDelta[t - Pi], t, s]", "E^(-(Pi*s))"),
+      (
+        "LaplaceTransform[DiracDelta[t - a], t, s]",
+        "HeavisideTheta[a]/E^(a*s)",
+      ),
+      ("LaplaceTransform[DiracDelta[t], t, s]", "1"),
+      (
+        "LaplaceTransform[E^(2 t) DiracDelta[t - 1], t, s]",
+        "E^(2 - s)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] DiracDelta[t - 1], t, s]",
+        "Sin[1]/E^s",
+      ),
+      (
+        "LaplaceTransform[f[t] DiracDelta[t - 2], t, s]",
+        "f[2]/E^(2*s)",
+      ),
+      ("LaplaceTransform[t^2 DiracDelta[t - 3], t, s]", "9/E^(3*s)"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

@@ -1366,6 +1366,18 @@ fn as_func_args(expr: &Expr) -> Option<(&str, Vec<&Expr>)> {
 /// Decompose an argument that is affine in `t` — `c*t + b` — into its slope
 /// `c` and constant `b`. Returns None when the argument is not linear in `t`.
 fn laplace_affine(arg: &Expr, t: &str) -> Option<(Expr, Expr)> {
+  let expanded;
+  let arg = if matches!(as_func_args(arg), Some(("Times", _)))
+    && extract_linear_coeff(arg, t).is_none()
+  {
+    // c (t + b)
+    expanded =
+      crate::evaluator::evaluate_expr_to_expr(&call1("Expand", arg.clone()))
+        .ok()?;
+    &expanded
+  } else {
+    arg
+  };
   let terms: Vec<Expr> = match as_func_args(arg) {
     Some(("Plus", args)) => args.into_iter().cloned().collect(),
     _ => vec![arg.clone()],
@@ -1482,6 +1494,83 @@ fn laplace_of_derivative(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   Some(plus(terms))
 }
 
+/// The factors of `expr` as a product (the expression itself when it is none).
+fn laplace_factors(expr: &Expr) -> Vec<Expr> {
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } => {
+      let mut factors = laplace_factors(left);
+      factors.push(pow(right.as_ref().clone(), Expr::Integer(-1)));
+      factors
+    }
+    _ => match as_func_args(expr) {
+      Some(("Times", args)) => {
+        args.into_iter().flat_map(laplace_factors).collect()
+      }
+      _ => vec![expr.clone()],
+    },
+  }
+}
+
+/// L[g(t) DiracDelta[c t + b]] = g(t0) E^(-t0 s)/Abs[c] with t0 = -b/c: the
+/// spike contributes when it lies in the integration range (one at t = 0
+/// counts in full), and behind HeavisideTheta[t0] when that is undecided.
+/// L[DiracDelta^(n)[t - t0]] = s^n E^(-t0 s) likewise.
+fn laplace_dirac_delta(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let mut factors = laplace_factors(expr);
+  let (position, order, argument) =
+    factors.iter().enumerate().find_map(|(i, f)| match f {
+      Expr::FunctionCall { name, args }
+        if name == "DiracDelta" && args.len() == 1 =>
+      {
+        Some((i, 0, args[0].clone()))
+      }
+      _ => match crate::syntax::derivative_call_args(f)?.as_slice() {
+        [Expr::Integer(n), Expr::Identifier(head), argument]
+          if head == "DiracDelta" && *n >= 1 =>
+        {
+          Some((i, *n, argument.clone()))
+        }
+        _ => None,
+      },
+    })?;
+  factors.remove(position);
+  let (c, b) = laplace_affine(&argument, t)?;
+  let c_value = crate::functions::math_ast::try_eval_to_f64(&c)?;
+  if c_value == 0.0
+    || (order > 0
+      && (c_value != 1.0 || factors.iter().any(|f| depends_on(f, t))))
+  {
+    return None;
+  }
+  let t0 = eval(times(vec![
+    Expr::Integer(-1),
+    b,
+    pow(c.clone(), Expr::Integer(-1)),
+  ]))?;
+  let t0_value = crate::functions::math_ast::try_eval_to_f64(&t0);
+  if t0_value.is_some_and(|v| v < 0.0) {
+    return Some(Expr::Integer(0));
+  }
+  let mut result: Vec<Expr> = factors
+    .iter()
+    .map(|f| crate::syntax::substitute_variable(f, t, &t0))
+    .collect();
+  if order > 0 {
+    result.push(pow(s.clone(), Expr::Integer(order)));
+  }
+  if t0_value.is_none() {
+    result.push(call1("HeavisideTheta", t0.clone()));
+  }
+  result.push(pow(call1("Abs", c), Expr::Integer(-1)));
+  result.push(pow(const_expr("E"), neg(times(vec![t0, s.clone()]))));
+  Some(times(result))
+}
+
 fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   // L[constant, t, s] = constant/s (if expr doesn't depend on t)
   if !depends_on(expr, t) {
@@ -1493,7 +1582,9 @@ fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
       vec![expr.clone(), Expr::Identifier(t.into()), s.clone()],
     ));
   }
-  if let Some(result) = laplace_of_derivative(expr, t, s) {
+  if let Some(result) = laplace_of_derivative(expr, t, s)
+    .or_else(|| laplace_dirac_delta(expr, t, s))
+  {
     return Some(result);
   }
 
@@ -1570,14 +1661,6 @@ fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
           Expr::Integer(-1),
         ),
       ]));
-    }
-
-    // L[DiracDelta[t], t, s] = 1
-    if fname == "DiracDelta"
-      && fargs.len() == 1
-      && matches!(fargs[0], Expr::Identifier(name) if name == t)
-    {
-      return Some(Expr::Integer(1));
     }
 
     // L[Cosh[a*t], t, s] = s/(s^2 - a^2);  L[Sinh[a*t], t, s] = a/(s^2 - a^2)
@@ -1746,50 +1829,19 @@ fn extract_exp_coeff(factor: &Expr, t: &str) -> Option<Expr> {
 /// Extract coefficient `a` from expression of the form `a*t` or just `t` (returns 1).
 /// Returns None if the expression is not linear in t.
 fn extract_linear_coeff(expr: &Expr, t: &str) -> Option<Expr> {
-  // Just t → coefficient is 1
-  if let Expr::Identifier(name) = expr
-    && name == t
-  {
-    return Some(Expr::Integer(1));
+  let mut factors = laplace_factors(expr);
+  let position = factors
+    .iter()
+    .position(|f| matches!(f, Expr::Identifier(name) if name == t))?;
+  factors.remove(position);
+  if factors.iter().any(|f| depends_on(f, t)) {
+    return None;
   }
-  if let Some((fname, fargs)) = as_func_args(expr) {
-    if fname == "Times" && fargs.len() == 2 {
-      if let Expr::Identifier(v) = fargs[1]
-        && v == t
-        && !depends_on(fargs[0], t)
-      {
-        return Some(fargs[0].clone());
-      }
-      if let Expr::Identifier(v) = fargs[0]
-        && v == t
-        && !depends_on(fargs[1], t)
-      {
-        return Some(fargs[1].clone());
-      }
-    }
-    // Handle Times with more than 2 args
-    if fname == "Times" && fargs.len() > 2 {
-      let t_idx = fargs
-        .iter()
-        .position(|a| matches!(a, Expr::Identifier(n) if n == t));
-      if let Some(idx) = t_idx {
-        let mut rest: Vec<_> = fargs
-          .iter()
-          .enumerate()
-          .filter(|(i, _)| *i != idx)
-          .map(|(_, a)| (*a).clone())
-          .collect();
-        if rest.iter().all(|a| !depends_on(a, t)) {
-          return Some(if rest.len() == 1 {
-            rest.remove(0)
-          } else {
-            times(rest)
-          });
-        }
-      }
-    }
-  }
-  None
+  Some(match factors.len() {
+    0 => Expr::Integer(1),
+    1 => factors.remove(0),
+    _ => times(factors),
+  })
 }
 
 /// Compute the inverse Laplace transform of expr(s) with respect to s, yielding f(t).
