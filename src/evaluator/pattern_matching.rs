@@ -221,8 +221,22 @@ pub(crate) fn merge_bindings(
     if name.is_empty() {
       continue;
     }
-    if let Some((_, existing_value)) = existing.iter().find(|(n, _)| *n == name)
+    if let Some((_, existing_value)) =
+      existing.iter_mut().find(|(n, _)| *n == name)
     {
+      // Every `OptionsPattern[…]` slot reports the options it matched
+      // under this reserved key. Several slots
+      // (`f[{a : OptionsPattern[]}, {b : OptionsPattern[]}]`) don't
+      // conflict: their options are pooled, the earlier slot's first.
+      if name == "__OptionsPattern__" {
+        if let (Expr::List(old), Expr::List(more)) = (&*existing_value, &value)
+        {
+          let mut pooled = old.to_vec();
+          pooled.extend(more.iter().cloned());
+          *existing_value = Expr::List(pooled.into());
+        }
+        continue;
+      }
       if !expr_equal(existing_value, &value) {
         return false;
       }
@@ -386,6 +400,34 @@ fn is_delayed_entry(key: &Expr, value: &Expr) -> bool {
 }
 
 /// Check if a pattern Expr contains any Expr::Pattern nodes (named blanks like n_).
+/// Whether `expr` holds anything that makes it a pattern rather than a
+/// literal: a pattern object `contains_pattern` recognizes, or one of the
+/// pattern heads that can stand among literal arguments.
+fn has_pattern_construct(expr: &Expr) -> bool {
+  if contains_pattern(expr) {
+    return true;
+  }
+  if let Expr::FunctionCall { name, .. } = expr
+    && matches!(
+      name.as_str(),
+      "PatternSequence"
+        | "OrderlessPatternSequence"
+        | "Verbatim"
+        | "HoldPattern"
+        | "KeyValuePattern"
+        | "Condition"
+        | "Longest"
+        | "Shortest"
+        | "Pattern"
+    )
+  {
+    return true;
+  }
+  crate::syntax::expr_children(expr)
+    .iter()
+    .any(|c| has_pattern_construct(c))
+}
+
 pub fn contains_pattern(expr: &Expr) -> bool {
   match expr {
     Expr::Pattern { .. }
@@ -3746,10 +3788,10 @@ pub fn apply_replace_repeated_ast_with_max(
     // result that is already a fixed point at the boundary stays quiet.
     let next = apply_replace_all_ast(&current, rules)?;
     if !expr_equal(&next, &current) {
-      crate::emit_message(&format!(
-        "ReplaceRepeated::rrlim: Exiting after {} scanned {} times.",
-        expr_to_string(expr),
-        max_iterations
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReplaceRepeated::rrlim: Exiting after ",
+        expr,
+        &format!(" scanned {max_iterations} times."),
       ));
     }
   }
@@ -4299,7 +4341,9 @@ fn match_options_pattern(pat: &Expr) -> Option<Vec<Expr>> {
 }
 
 /// Merge `OptionsPattern[{defaults}]` defaults with explicit rules (the
-/// explicit rules win on collisions). Returns the merged list as a plain
+/// explicit rules win on collisions). Among the explicit rules the first one
+/// for a name wins, as `OptionValue` takes the first matching option:
+/// `f[a -> 1, a -> 2]` sees `a` as 1. Returns the merged list as a plain
 /// `Vec<Expr>` of `Rule[…]` / `RuleDelayed[…]` nodes.
 fn merge_option_rules(defaults: &[Expr], explicit: &[Expr]) -> Vec<Expr> {
   fn rule_key(rule: &Expr) -> Option<String> {
@@ -4315,15 +4359,27 @@ fn merge_option_rules(defaults: &[Expr], explicit: &[Expr]) -> Vec<Expr> {
     }
   }
   let mut result: Vec<Expr> = Vec::new();
-  for rule in defaults.iter().chain(explicit.iter()) {
+  let mut explicit_keys: Vec<String> = Vec::new();
+  let tagged = defaults
+    .iter()
+    .map(|r| (r, false))
+    .chain(explicit.iter().map(|r| (r, true)));
+  for (rule, is_explicit) in tagged {
     let key = rule_key(rule);
-    if let Some(k) = key
-      && let Some(slot) = result
+    if let Some(k) = key {
+      if explicit_keys.contains(&k) {
+        continue;
+      }
+      if is_explicit {
+        explicit_keys.push(k.clone());
+      }
+      if let Some(slot) = result
         .iter_mut()
         .find(|r| rule_key(r).as_deref() == Some(&k))
-    {
-      *slot = rule.clone();
-      continue;
+      {
+        *slot = rule.clone();
+        continue;
+      }
     }
     result.push(rule.clone());
   }
@@ -4731,6 +4787,7 @@ fn match_args_driven_by_sequence(
   expr_args: &[Expr],
   pat_args: &[Expr],
   idx: usize,
+  prior: Option<&PriorBindings>,
 ) -> Option<Vec<(String, Expr)>> {
   let seq = get_sequence_info(&pat_args[idx])?;
   let (pre, post) = (&pat_args[..idx], &pat_args[idx + 1..]);
@@ -4754,17 +4811,30 @@ fn match_args_driven_by_sequence(
       else {
         continue;
       };
+      if conflicts_with_prior(prior, &bindings) {
+        continue;
+      }
+      let window_prior = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
       let Some(pre_bindings) =
-        match_args_with_sequences(&expr_args[..start], pre)
+        match_args_with_prior(&expr_args[..start], pre, Some(&window_prior))
       else {
         continue;
       };
       if !merge_bindings(&mut bindings, pre_bindings) {
         continue;
       }
-      let Some(post_bindings) =
-        match_args_with_sequences(&expr_args[start + count..], post)
-      else {
+      let pre_prior = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
+      let Some(post_bindings) = match_args_with_prior(
+        &expr_args[start + count..],
+        post,
+        Some(&pre_prior),
+      ) else {
         continue;
       };
       if !merge_bindings(&mut bindings, post_bindings) {
@@ -4791,6 +4861,49 @@ fn match_args_with_sequences(
   expr_args: &[Expr],
   pat_args: &[Expr],
 ) -> Option<Vec<(String, Expr)>> {
+  match_args_with_prior(expr_args, pat_args, None)
+}
+
+/// The bindings the patterns to the left of the current position already
+/// made, as a chain of borrowed frames (one per recursion step) so that
+/// passing them down costs no copying.
+struct PriorBindings<'a> {
+  bindings: &'a [(String, Expr)],
+  parent: Option<&'a PriorBindings<'a>>,
+}
+
+/// Whether `bindings` gives a pattern variable a different value than the
+/// patterns to its left already gave it (`z` in `{z_, w___, z_, u___}`).
+fn conflicts_with_prior(
+  prior: Option<&PriorBindings>,
+  bindings: &[(String, Expr)],
+) -> bool {
+  let mut frame = prior;
+  while let Some(f) = frame {
+    for (name, value) in bindings {
+      if name.is_empty() || name == "__OptionsPattern__" {
+        continue;
+      }
+      if let Some((_, old)) = f.bindings.iter().find(|(n, _)| n == name)
+        && !expr_equal(old, value)
+      {
+        return true;
+      }
+    }
+    frame = f.parent;
+  }
+  false
+}
+
+/// `match_args_with_sequences` for the arguments right of a position whose
+/// patterns already bound `prior`. A candidate split that contradicts those
+/// bindings is rejected here, so the matcher backtracks to the next split
+/// instead of returning one the caller can only throw away.
+fn match_args_with_prior(
+  expr_args: &[Expr],
+  pat_args: &[Expr],
+  prior: Option<&PriorBindings>,
+) -> Option<Vec<(String, Expr)>> {
   // Base case: no more patterns
   if pat_args.is_empty() {
     return if expr_args.is_empty() {
@@ -4801,7 +4914,7 @@ fn match_args_with_sequences(
   }
 
   if let Some(idx) = ordering_sequence_index(pat_args) {
-    return match_args_driven_by_sequence(expr_args, pat_args, idx);
+    return match_args_driven_by_sequence(expr_args, pat_args, idx, prior);
   }
 
   let pat = &pat_args[0];
@@ -4837,10 +4950,15 @@ fn match_args_with_sequences(
           break;
         }
       }
-      if !ok {
+      if !ok || conflicts_with_prior(prior, &bindings) {
         continue;
       }
-      if let Some(rest) = match_args_with_sequences(&expr_args[k..], rest_pats)
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
+      if let Some(rest) =
+        match_args_with_prior(&expr_args[k..], rest_pats, Some(&next))
         && merge_bindings(&mut bindings, rest)
       {
         return Some(bindings);
@@ -4937,11 +5055,15 @@ fn match_args_with_sequences(
           break;
         }
       }
-      if !matched {
+      if !matched || conflicts_with_prior(prior, &bindings) {
         continue;
       }
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
       if let Some(rest) =
-        match_args_with_sequences(&expr_args[consumed..], rest_pats)
+        match_args_with_prior(&expr_args[consumed..], rest_pats, Some(&next))
         && merge_bindings(&mut bindings, rest)
       {
         return Some(bindings);
@@ -4981,7 +5103,14 @@ fn match_args_with_sequences(
         return None;
       }
     }
-    let rest = match_args_with_sequences(&expr_args[k..], rest_pats)?;
+    if conflicts_with_prior(prior, &bindings) {
+      return None;
+    }
+    let next = PriorBindings {
+      bindings: &bindings,
+      parent: prior,
+    };
+    let rest = match_args_with_prior(&expr_args[k..], rest_pats, Some(&next))?;
     if !merge_bindings(&mut bindings, rest) {
       return None;
     }
@@ -5020,7 +5149,14 @@ fn match_args_with_sequences(
     if !merge_bindings(&mut bindings, vec![(bind_name.clone(), bound)]) {
       return None;
     }
-    let rest = match_args_with_sequences(&expr_args[k..], rest_pats)?;
+    if conflicts_with_prior(prior, &bindings) {
+      return None;
+    }
+    let next = PriorBindings {
+      bindings: &bindings,
+      parent: prior,
+    };
+    let rest = match_args_with_prior(&expr_args[k..], rest_pats, Some(&next))?;
     if !merge_bindings(&mut bindings, rest) {
       return None;
     }
@@ -5057,10 +5193,17 @@ fn match_args_with_sequences(
       else {
         continue;
       };
+      if conflicts_with_prior(prior, &bindings) {
+        continue;
+      }
 
       // Recursively match the rest
+      let next = PriorBindings {
+        bindings: &bindings,
+        parent: prior,
+      };
       let Some(rest_bindings) =
-        match_args_with_sequences(&expr_args[count..], rest_pats)
+        match_args_with_prior(&expr_args[count..], rest_pats, Some(&next))
       else {
         continue;
       };
@@ -5091,8 +5234,15 @@ fn match_args_with_sequences(
       return None;
     }
     if let Some(mut bindings) = match_pattern(&expr_args[0], pat)
-      && let Some(rest_bindings) =
-        match_args_with_sequences(&expr_args[1..], rest_pats)
+      && !conflicts_with_prior(prior, &bindings)
+      && let Some(rest_bindings) = match_args_with_prior(
+        &expr_args[1..],
+        rest_pats,
+        Some(&PriorBindings {
+          bindings: &bindings,
+          parent: prior,
+        }),
+      )
       && merge_bindings(&mut bindings, rest_bindings)
     {
       if lhs_condition_definitely_fails(&bindings) {
@@ -5222,6 +5372,10 @@ fn canonicalize_pattern(pattern: &Expr) -> Expr {
     return canonicalize_pattern(&symbolic);
   }
   match pattern {
+    // `Verbatim[expr]` matches `expr` literally, so nothing inside it is
+    // rewritten: `Verbatim[HoldPattern[f[x_]]]` must still match the
+    // `HoldPattern[f[x_]]` a `DownValues` rule holds.
+    Expr::FunctionCall { name, .. } if name == "Verbatim" => pattern.clone(),
     Expr::FunctionCall { name, args }
       if name == "HoldPattern" && args.len() == 1 =>
     {
@@ -5313,6 +5467,7 @@ fn rendered_graphics_pattern(pattern: &Expr) -> Option<Expr> {
 /// Checked first so the common case avoids rebuilding the whole tree.
 fn needs_canonicalization(pattern: &Expr) -> bool {
   match pattern {
+    Expr::FunctionCall { name, .. } if name == "Verbatim" => false,
     Expr::FunctionCall { name, args } => {
       matches!(
         name.as_str(),
@@ -5735,6 +5890,9 @@ fn canonical_arithmetic_form(expr: &Expr) -> Option<Expr> {
     Expr::BinaryOp {
       op: BinaryOperator::Minus | BinaryOperator::Divide,
       ..
+    } | Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      ..
     }
   ) {
     return None;
@@ -5748,8 +5906,10 @@ fn match_pattern_impl(
   expr: &Expr,
   pattern: &Expr,
 ) -> Option<Vec<(String, Expr)>> {
-  // `a - b` is `Plus[a, Times[-1, b]]` and `a / b` is `Times[a, Power[b, -1]]`
-  // — the operators are notation, not heads of their own. Evaluation rewrites
+  // `a - b` is `Plus[a, Times[-1, b]]`, `a / b` is `Times[a, Power[b, -1]]`
+  // and `-a` is `Times[-1, a]` — the operators are notation, not heads of
+  // their own (`!a` composes back into the operator node, so it is left
+  // to the operator arms below). Evaluation rewrites
   // them, but a held expression keeps the operator node, so without this
   // `MatchQ[Hold[q - x^2], Hold[u_ + v_]]` would be False (and a rule base
   // read out of `DownValues` would stop matching subtractions).
@@ -6416,6 +6576,22 @@ fn match_pattern_impl(
           // would always be False.
           return try_one_identity_match(expr, pat_name, pat_args);
         }
+        // A pattern without pattern objects matches only an identical
+        // expression (exactly: machine reals one ulp apart differ, unlike
+        // for SameQ), whatever the head's attributes: `MatchQ[Hold[a + b],
+        // Hold[b + a]]` is False although Plus is Orderless, and
+        // `MatchQ[Hold[a && b && c], Hold[(a && b) && c]]` although And is
+        // Flat.
+        if (crate::evaluator::listable::is_builtin_orderless(pat_name)
+          || crate::func_attrs_contains(pat_name, Attributes::Orderless)
+          || crate::func_attrs_contains(pat_name, Attributes::Flat)
+          || matches!(pat_name.as_str(), "Plus" | "Times" | "And" | "Or"))
+          && !has_pattern_construct(pattern)
+        {
+          use crate::functions::expr_form::full_form_text;
+          return (full_form_text(expr) == full_form_text(pattern))
+            .then(Vec::new);
+        }
         // Check if any pattern arg is a sequence pattern (or an
         // OptionsPattern slot, which acts like one — it consumes any
         // remaining Rule arguments).
@@ -6603,6 +6779,23 @@ fn match_pattern_impl(
         return Some(b);
       }
       match_pattern(expr, alt_right)
+    }
+    // A held chain of a Flat operator is one call, `a + b + c` being
+    // `Plus[a, b, c]`, while a parenthesized operand stays a call of its
+    // own: `(a + b) + c` is `Plus[Plus[a, b], c]`. Matched operand by
+    // operand, the two would be the same, and `x_ + y_` would bind `x` to
+    // the chain's first part (`a + b`) rather than its first operand.
+    // Spelled as the call, the pattern matches like an evaluated one; an
+    // operator-node expression is turned into its call above.
+    Expr::BinaryOp { op: pat_op, .. }
+      if matches!(
+        binary_op_to_func_name(*pat_op),
+        "Plus" | "Times" | "And" | "Or"
+      ) =>
+    {
+      let mut operands = Vec::new();
+      collect_flat_binary_operands(pattern, *pat_op, &mut operands);
+      match_pattern(expr, &call(binary_op_to_func_name(*pat_op), operands))
     }
     Expr::BinaryOp {
       op: pat_op,

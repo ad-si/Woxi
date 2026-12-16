@@ -162,6 +162,29 @@ pub fn not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(inner[0].clone());
       }
+      // `!(x ∈ d)` is `x ∉ d` and `!(x ∉ d)` is `x ∈ d`, for a single
+      // element (not an `Alternatives` of them).
+      if let Expr::FunctionCall { name, args: inner } = &evaluated
+        && (name == "Element" || name == "NotElement")
+        && inner.len() == 2
+        && !matches!(&inner[0], Expr::FunctionCall { name: a, .. } if a == "Alternatives")
+        && !matches!(
+          &inner[0],
+          Expr::BinaryOp {
+            op: crate::syntax::BinaryOperator::Alternatives,
+            ..
+          }
+        )
+      {
+        let negated = if name == "Element" {
+          "NotElement"
+        } else {
+          "Element"
+        };
+        return evaluate_expr_to_expr(&crate::helpers::unevaluated(
+          negated, inner,
+        ));
+      }
       // Negate a single comparison: Not[a > b] → a <= b, etc.
       if let Expr::Comparison {
         operands,
@@ -330,9 +353,41 @@ pub fn same_q_pair(a: &Expr, b: &Expr) -> bool {
   if let Some(same) = same_plain_data(a, b) {
     return same;
   }
+  // A held operator whose spelling hides its nesting is decided by its
+  // structure (see `has_hidden_nesting`).
+  if has_hidden_nesting(a) || has_hidden_nesting(b) {
+    return same_with_tolerant_reals(a, b);
+  }
   let identity =
     |e: &Expr| expr_to_string(e) + &crate::syntax::graphics_identity_suffix(e);
   identity(a) == identity(b) || same_with_tolerant_reals(a, b)
+}
+
+/// Whether `expr` holds a held operator chain with an operand that is a
+/// call of the same head: `(a + b) + c`, which the parser keeps as the
+/// operator node `+` over `Plus[a, b]` and `c`, while `a + b + c` is a
+/// chain of `+` nodes. Out of their held context both spell `a + b + c`,
+/// so a comparison of spellings cannot tell `Plus[Plus[a, b], c]` from
+/// `Plus[a, b, c]`.
+fn has_hidden_nesting(expr: &Expr) -> bool {
+  if let Expr::BinaryOp { op, left, right } = expr {
+    let head = match op {
+      crate::syntax::BinaryOperator::Plus => "Plus",
+      crate::syntax::BinaryOperator::Times => "Times",
+      crate::syntax::BinaryOperator::And => "And",
+      crate::syntax::BinaryOperator::Or => "Or",
+      crate::syntax::BinaryOperator::StringJoin => "StringJoin",
+      _ => "",
+    };
+    let same_head =
+      |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == head);
+    if !head.is_empty() && (same_head(left) || same_head(right)) {
+      return true;
+    }
+  }
+  crate::syntax::expr_children(expr)
+    .iter()
+    .any(|c| has_hidden_nesting(c))
 }
 
 /// SameQ decided without printing for plain data: machine integers, machine
@@ -417,6 +472,29 @@ pub fn same_with_tolerant_reals(a: &Expr, b: &Expr) -> bool {
           replacement: r2,
         },
       ) => go(p1, p2, depth + 1) && go(r1, r2, depth + 1),
+      // A held operator node prints alike whether it stands for a nested
+      // call or a flat one: `(a + b) + c` is `Plus[Plus[a, b], c]`, while
+      // the parser's chain for `a + b + c` is `Plus[a, b, c]`. Out of its
+      // held context neither spelling shows the difference, so those
+      // compare by their FullForm head and arguments.
+      (Expr::BinaryOp { .. } | Expr::UnaryOp { .. }, _)
+      | (_, Expr::BinaryOp { .. } | Expr::UnaryOp { .. }) => {
+        use crate::functions::expr_form::{ExprForm, decompose_expr};
+        match (decompose_expr(a), decompose_expr(b)) {
+          (
+            ExprForm::Composite {
+              head: h1,
+              children: c1,
+            },
+            ExprForm::Composite {
+              head: h2,
+              children: c2,
+            },
+          ) => h1 == h2 && all(&c1, &c2),
+          (ExprForm::Atom(x), ExprForm::Atom(y)) => x == y,
+          _ => false,
+        }
+      }
       // Anything else (and a mix of forms) is the same exactly when it is
       // spelled the same.
       _ => expr_to_string(a) == expr_to_string(b),
@@ -696,7 +774,7 @@ pub fn all_components_equal(a: &Expr, b: &Expr) -> bool {
       if let (Some(va), Some(vb)) = (try_eval_to_f64(a), try_eval_to_f64(b)) {
         leaves_numerically_equal(a, b, va, vb)
       } else {
-        expr_to_string(a) == expr_to_string(b)
+        same_q_pair(a, b)
       }
     }
   }
@@ -1040,8 +1118,13 @@ pub fn equal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       continue;
     }
+    // Held operators whose spelling hides their nesting compare by
+    // structure (see `has_hidden_nesting`).
     let val_str = identity(arg);
-    if val_str != first_str {
+    if val_str != first_str
+      || ((has_hidden_nesting(&args[0]) || has_hidden_nesting(arg))
+        && !same_with_tolerant_reals(&args[0], arg))
+    {
       all_identical = false;
       break;
     }
@@ -1342,9 +1425,10 @@ pub fn true_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let evaluated = evaluate_expr_to_expr(&args[0])?;
+  // The argument is evaluated already (evaluating it again would repeat
+  // its messages).
   Ok(bool_expr(
-    matches!(&evaluated, Expr::Identifier(s) if s == "True"),
+    matches!(&args[0], Expr::Identifier(s) if s == "True"),
   ))
 }
 
@@ -1656,10 +1740,11 @@ pub fn logical_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let expr = evaluate_expr_to_expr(&args[0])?;
   if let Some(list) = unexpandable_list(&expr, true) {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "LogicalExpand::elist: List encountered during logical expansion of \
-       {}.",
-      crate::syntax::expr_to_string(list)
+       ",
+      list,
+      ".",
     ));
     return Ok(unevaluated("LogicalExpand", args));
   }
@@ -3472,13 +3557,16 @@ pub fn tautology_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Determine the variables to enumerate over.
   let var_list: Vec<Expr> = if explicit_vars {
-    let Expr::List(items) = &args[1] else {
-      return unevaluated();
+    // A single variable may stand alone.
+    let items = match &args[1] {
+      Expr::List(items) => items.to_vec(),
+      v @ Expr::Identifier(_) => vec![v.clone()],
+      _ => return unevaluated(),
     };
     if !items.iter().all(|item| matches!(item, Expr::Identifier(_))) {
       return unevaluated();
     }
-    items.to_vec()
+    items
   } else {
     boolean_variable_list(expr)
   };
@@ -3867,12 +3955,10 @@ pub fn boolean_function_rules_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanFunction::bspec: {} is not a valid BooleanFunction specification.",
-      crate::syntax::format_expr(
-        &unevaluated("BooleanFunction", args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanFunction::bspec: ",
+      &unevaluated("BooleanFunction", args),
+      " is not a valid BooleanFunction specification.",
     ));
     Ok(unevaluated("BooleanFunction", args))
   };
@@ -3977,10 +4063,11 @@ pub fn boolean_minimize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     [expr, cond] => (expr, "DNF".to_string(), Some(cond)),
     [expr, Expr::String(form), cond] => (expr, form.to_uppercase(), Some(cond)),
     [_, form, _] => {
-      crate::emit_message(&format!(
-        "BooleanMinimize::bform: {} is not a valid Boolean expression form \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BooleanMinimize::bform: ",
+        form,
+        " is not a valid Boolean expression form \
          specification.",
-        crate::syntax::expr_to_string(form)
       ));
       return Ok(unevaluated("BooleanMinimize", args));
     }
@@ -4341,10 +4428,11 @@ pub fn boolean_counting_function_ast(
   if let Some(width) = width
     && parse_counting_spec(&args[0], width).is_none()
   {
-    crate::emit_message(&format!(
-      "BooleanCountingFunction::bspec: {} is not a valid \
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanCountingFunction::bspec: ",
+      &unevaluated("BooleanCountingFunction", args),
+      " is not a valid \
        BooleanCountingFunction specification.",
-      expr_to_output(&unevaluated("BooleanCountingFunction", args))
     ));
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
@@ -5043,11 +5131,17 @@ pub fn satisfiable_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .collect::<Vec<_>>()
             .into(),
         );
-        crate::emit_message(&format!(
-          "SatisfiableQ::boolv: {} is not Boolean valued at {}.",
-          crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "SatisfiableQ::boolv: ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(
+            " is not Boolean valued at ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&shown),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return Ok(unevaluated());
       }
     }
@@ -5167,14 +5261,54 @@ pub fn satisfiability_instances_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("SatisfiabilityInstances", args);
+  // SatisfiabilityInstances[f]: f is a pure Boolean function, solved over
+  // as many variables as it takes.
+  if let [f] = args {
+    let arity = match f {
+      Expr::Function { body } => {
+        crate::evaluator::function_application::max_slot_index(body)
+      }
+      Expr::NamedFunction { params, .. } => params.len(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SatisfiabilityInstances::bfun: ",
+          f,
+          " is not a Boolean-valued pure function.",
+        ));
+        return Ok(unevaluated());
+      }
+    };
+    let vars: Vec<Expr> = (1..=arity)
+      .map(|k| Expr::Identifier(format!("SatisfiabilityInstances`v{k}")))
+      .collect();
+    let body = evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(f.clone()),
+      args: vars.clone(),
+    })?;
+    let result =
+      satisfiability_instances_ast(&[body, Expr::List(vars.into())])?;
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "SatisfiabilityInstances")
+    {
+      return Ok(unevaluated());
+    }
+    return Ok(result);
+  }
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated());
   }
   let limit = match args.get(2) {
     None => 1,
-    Some(Expr::Integer(k)) if *k >= 0 => *k as usize,
+    Some(Expr::Integer(k)) if *k >= 1 && i64::try_from(*k).is_ok() => {
+      *k as usize
+    }
     Some(Expr::Identifier(s)) if s == "All" => usize::MAX,
-    Some(_) => return Ok(unevaluated()),
+    Some(_) => {
+      crate::emit_message(
+        "SatisfiabilityInstances::intpm: Positive machine-sized integer \
+         expected at position 3 in SatisfiabilityInstances.",
+      );
+      return Ok(unevaluated());
+    }
   };
   let vars = satisfiability_vars(args);
   match satisfying_assignments(&args[0], &vars, limit)? {
@@ -5187,11 +5321,17 @@ pub fn satisfiability_instances_ast(
     )),
     Some(Err(assignment)) => {
       let shown = Expr::List(assignment.into_iter().map(bool_expr).collect());
-      crate::emit_message(&format!(
-        "SatisfiabilityInstances::boolv: {} is not Boolean valued at {}.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(&shown, crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SatisfiabilityInstances::boolv: ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " is not Boolean valued at ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&shown),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       Ok(unevaluated())
     }
   }
@@ -5282,12 +5422,10 @@ fn boolean_terms_object(
     return None;
   };
   let bspec = || {
-    crate::emit_message(&format!(
-      "{head}::bspec: {} is not a valid {head} specification.",
-      crate::syntax::format_expr(
-        &unevaluated(head, args),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::bspec: "),
+      &unevaluated(head, args),
+      &format!(" is not a valid {head} specification."),
     ));
     Ok(unevaluated(head, args))
   };
@@ -5337,12 +5475,10 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let unevaluated = || unevaluated("BooleanMinterms", args);
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanMinterms::bspec: {} is not a valid BooleanMinterms specification.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanMinterms::bspec: ",
+      &unevaluated(),
+      " is not a valid BooleanMinterms specification.",
     ));
   };
   let vars = match &args[1] {
@@ -5489,7 +5625,13 @@ pub fn unate_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .filter_map(|s| vars.iter().position(|v| key(v) == key(s)))
       .collect(),
-    Some(_) => return unevaluated(),
+    // A single variable; anything that is none of the function's variables
+    // selects nothing to test (`UnateQ[Xor[x, y], 0]` is True).
+    Some(single) => vars
+      .iter()
+      .position(|v| key(v) == key(single))
+      .into_iter()
+      .collect(),
   };
 
   // Direct truth table via ReplaceAll so opaque variables (like `x + y`,
@@ -5543,12 +5685,10 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return object;
   }
   let bspec = || {
-    crate::emit_message(&format!(
-      "BooleanMaxterms::bspec: {} is not a valid BooleanMaxterms specification.",
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BooleanMaxterms::bspec: ",
+      &unevaluated(),
+      " is not a valid BooleanMaxterms specification.",
     ));
   };
   let vars = match &args[1] {

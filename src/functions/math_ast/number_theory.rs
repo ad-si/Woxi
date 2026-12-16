@@ -305,12 +305,13 @@ fn emit_gcd_lcm_exact_message(name: &str, args: &[Expr]) {
     .find(|a| matches!(a, Expr::Real(_) | Expr::BigFloat(_, _)))
   {
     let call = unevaluated(name, args);
-    crate::emit_message(&format!(
-      "{}::exact: Argument {} in {} is not an exact number.",
-      name,
-      expr_to_string(inexact),
-      expr_to_string(&call),
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::exact: Argument ")),
+      crate::syntax::MessagePiece::Expr(inexact),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&call),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
   }
 }
 
@@ -824,7 +825,13 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("Factorial", args));
       }
     };
-    gamma_ast(&[n_plus_1])
+    // A value Gamma has no closed form for keeps the factorial:
+    // `(1/3)!` stays, while `(1/2)!` is `Sqrt[Pi]/2`.
+    let value = gamma_ast(&[n_plus_1])?;
+    if matches!(&value, Expr::FunctionCall { name, .. } if name == "Gamma") {
+      return Ok(unevaluated("Factorial", args));
+    }
+    Ok(value)
   }
 }
 
@@ -836,6 +843,11 @@ pub fn factorial2_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if let Some(n) = expr_to_i128(&args[0]) {
+    // Beyond machine size the double factorial stays symbolic, as
+    // `Factorial` does.
+    if i64::try_from(n).is_err() {
+      return Ok(unevaluated("Factorial2", args));
+    }
     if n < -1 {
       // Negative odd integers: n!! = (n+2)!! / (n+2)
       // (-1)!! = 1, (-3)!! = -1, (-5)!! = 1/3, (-7)!! = -1/15, ...
@@ -2404,9 +2416,10 @@ pub fn multiple_harmonic_number_ast(
     v
   } else {
     // A non-list second argument is a usage error in wolframscript.
-    crate::emit_message(&format!(
-      "MultipleHarmonicNumber::list: List expected at position 2 in {}.",
-      expr_to_string(&unevaluated())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MultipleHarmonicNumber::list: List expected at position 2 in ",
+      &unevaluated(),
+      ".",
     ));
     return Ok(unevaluated());
   };
@@ -3041,6 +3054,29 @@ pub fn factor_integer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "FactorInteger expects 1 or 2 arguments".into(),
     ));
+  }
+
+  // Only an exact number factors (a list threads): `x`, `Pi` and `1.5`
+  // are FactorInteger::exact.
+  if !matches!(&args[0], Expr::List(_)) {
+    let number_q =
+      crate::evaluator::evaluate_function_call_ast("NumberQ", &args[..1])?;
+    let exact = matches!(&number_q, Expr::Identifier(t) if t == "True")
+      && !super::numeric_utils::contains_inexact_real(&args[0]);
+    if !exact {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "FactorInteger::exact: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated("FactorInteger", args)),
+        crate::syntax::MessagePiece::Text(
+          " is not an exact number.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated("FactorInteger", args));
+    }
   }
 
   // FactorInteger[n, GaussianIntegers -> True/False]: factor over the
@@ -3961,9 +3997,10 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   // An invalid length spec at position 2 emits nninfseq and stays unevaluated.
   let nninfseq = || {
-    crate::emit_message(&format!(
-      "IntegerPartitions::nninfseq: Position 2 of {} must be All, Infinity, nmax, {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
-      expr_to_string(&unevaluated("IntegerPartitions", args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IntegerPartitions::nninfseq: Position 2 of ",
+      &unevaluated("IntegerPartitions", args),
+      " must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, dn}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
     ));
     Ok(unevaluated("IntegerPartitions", args))
   };
@@ -5343,6 +5380,11 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ratio
           });
         }
+        // Arbitrary-precision arguments: the value at the lowest of their
+        // precisions.
+        if let Some(v) = bigfloat_args_value("Binomial", args) {
+          return Ok(v);
+        }
         // Binomial[n, k] = Gamma[n+1] / (Gamma[k+1] * Gamma[n-k+1])
         // n - k a small non-negative integer m: the finite product
         // (k+1)(k+2)…(k+m)/m!, exact to rounding.
@@ -5502,6 +5544,38 @@ pub fn binomial_coeff(n: i128, k: i128) -> i128 {
 /// Multinomial has the `Orderless` attribute in Wolfram, so arguments are
 /// canonically sorted before evaluation. Numbers sort before symbols, and
 /// symbols sort lexicographically.
+/// `head[args]` at the lowest precision among `args`, when at least one is
+/// an arbitrary-precision number and all are real numbers without a machine
+/// real among them.
+fn bigfloat_args_value(head: &str, args: &[Expr]) -> Option<Expr> {
+  let precision = args
+    .iter()
+    .filter_map(|a| match a {
+      Expr::BigFloat(_, p) => Some(*p),
+      _ => None,
+    })
+    .reduce(f64::min)?;
+  let all_exact_or_bigfloat = args.iter().all(|a| {
+    matches!(a, Expr::BigFloat(..))
+      || (!crate::syntax::contains_inexact(a)
+        && crate::functions::predicate_ast::is_numeric_q(a)
+        && crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+          a,
+        )
+        .is_some_and(|(_, im)| im == 0.0))
+  });
+  if !all_exact_or_bigfloat {
+    return None;
+  }
+  let call = Expr::FunctionCall {
+    name: head.to_string(),
+    args: args.to_vec().into(),
+  };
+  crate::functions::math_ast::numerical::bigfloat_function_value(
+    &call, precision,
+  )
+}
+
 pub fn multinomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() == 1 {
     return Ok(Expr::Integer(1));
@@ -5540,6 +5614,10 @@ pub fn multinomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       result *= binomial_coeff_big(total, n);
     }
     return Ok(bigint_to_expr(result));
+  }
+
+  if let Some(v) = bigfloat_args_value("Multinomial", args) {
+    return Ok(v);
   }
 
   use expr_to_rational;
@@ -5635,11 +5713,17 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (Some(base), Some(exp), Some(modulus)) => {
       use num_traits::Zero;
       if modulus.is_zero() {
-        crate::emit_message(&format!(
-          "PowerMod::divz: The argument 0 in PowerMod[{}, {}, 0] should be nonzero.",
-          expr_to_string(&args[0]),
-          expr_to_string(&args[1])
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "PowerMod::divz: The argument 0 in PowerMod[".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[0]),
+          crate::syntax::MessagePiece::Text(", ".to_string()),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            ", 0] should be nonzero.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("PowerMod", args));
       }
       use num_traits::{One, Signed};
@@ -5766,20 +5850,25 @@ fn power_mod_root_ast(
     return unevaluated();
   };
   if m.is_zero() {
-    crate::emit_message(&format!(
-      "PowerMod::divz: The argument 0 in PowerMod[{}, {}, 0] should be nonzero.",
-      expr_to_string(&args[0]),
-      exp_str()
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PowerMod::divz: The argument 0 in PowerMod[",
+      &args[0],
+      &format!(", {}, 0] should be nonzero.", exp_str()),
     ));
     return unevaluated();
   }
   let no_root = || {
-    crate::emit_message(&format!(
-      "PowerMod::root: The equation x^{} = {} (mod {}) has no integer solutions.",
-      n,
-      expr_to_string(&args[0]),
-      expr_to_string(&args[2])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "PowerMod::root: The equation x^{n} = "
+      )),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" (mod ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[2]),
+      crate::syntax::MessagePiece::Text(
+        ") has no integer solutions.".to_string(),
+      ),
+    ]));
     unevaluated()
   };
   // wolframscript finds no root for any negative modulus.
@@ -5892,6 +5981,22 @@ pub fn mersenne_prime_exponent_ast(
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "MersennePrimeExponent expects exactly 1 argument".into(),
+    ));
+  }
+  // A list is mapped over (MersennePrimeExponent is not Listable, but
+  // maps over one, as PerfectNumber does).
+  if let Expr::List(items) = &args[0] {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|i| {
+          crate::evaluator::evaluate_function_call_ast(
+            "MersennePrimeExponent",
+            std::slice::from_ref(i),
+          )
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
     ));
   }
 
@@ -6087,12 +6192,15 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         "NextPrime"
       };
-      crate::emit_message(&format!(
-        "Nest::intnm: Non-negative machine-sized integer expected at \
-         position 3 in Nest[{step}, {}, {}].",
-        expr_to_string(&args[0]),
-        expr_to_string(&steps)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "Nest::intnm: Non-negative machine-sized integer expected at position 3 in Nest[{step}, "
+        )),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(", ".to_string()),
+        crate::syntax::MessagePiece::Expr(&steps),
+        crate::syntax::MessagePiece::Text("].".to_string()),
+      ]));
       return Ok(unevaluated("NextPrime", args));
     }
     match &args[1] {
@@ -6313,12 +6421,13 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The modulus must be nonzero.
   if m.is_zero() {
-    crate::emit_message(&format!(
-      "ModularInverse::intnz: Nonzero integer expected at position 2 in \
-       ModularInverse[{}, {}].",
-      expr_to_string(&args[0]),
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("ModularInverse::intnz: Nonzero integer expected at position 2 in ModularInverse[".to_string()),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[1]),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
     return unevaluated();
   }
 
@@ -6332,11 +6441,15 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Extended Euclidean algorithm. `a` and the modulus must be coprime.
   let (gcd, x, _) = extended_gcd_bigint(&a, &m_abs);
   if !gcd.is_one() {
-    crate::emit_message(&format!(
-      "ModularInverse::ninv: {} is not invertible modulo {}.",
-      expr_to_string(&args[0]),
-      expr_to_string(&args[1])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("ModularInverse::ninv: ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(
+        " is not invertible modulo ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return unevaluated();
   }
 
@@ -6593,9 +6706,10 @@ pub fn frobenius_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if items.is_empty() {
-    crate::emit_message(&format!(
-      "FrobeniusNumber::coef: The first argument {} of FrobeniusNumber should be a nonempty list of positive integers.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FrobeniusNumber::coef: The first argument ",
+      &args[0],
+      " of FrobeniusNumber should be a nonempty list of positive integers.",
     ));
     return Ok(unevaluated("FrobeniusNumber", args));
   }
@@ -6608,9 +6722,10 @@ pub fn frobenius_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         nums.push(expr_to_i128(e).unwrap());
       }
       _ => {
-        crate::emit_message(&format!(
-          "FrobeniusNumber::coef: The first argument {} of FrobeniusNumber should be a nonempty list of positive integers.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FrobeniusNumber::coef: The first argument ",
+          &args[0],
+          " of FrobeniusNumber should be a nonempty list of positive integers.",
         ));
         return Ok(unevaluated("FrobeniusNumber", args));
       }
@@ -6688,9 +6803,10 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("FrobeniusSolve", args));
   };
   let coef_err = || {
-    crate::emit_message(&format!(
-      "FrobeniusSolve::coef: The first argument {} of FrobeniusSolve should be a nonempty list of positive integers.",
-      expr_to_string(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FrobeniusSolve::coef: The first argument ",
+      &args[0],
+      " of FrobeniusSolve should be a nonempty list of positive integers.",
     ));
     Ok::<Expr, InterpreterError>(unevaluated("FrobeniusSolve", args))
   };
@@ -6741,9 +6857,10 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       e => match expr_to_i128(e) {
         Some(n) if n > 0 => Some(n as usize),
         _ => {
-          crate::emit_message(&format!(
-            "FrobeniusSolve::nsol: The number {} of requested solutions should be a positive integer.",
-            expr_to_string(&args[2])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FrobeniusSolve::nsol: The number ",
+            &args[2],
+            " of requested solutions should be a positive integer.",
           ));
           return Ok(unevaluated("FrobeniusSolve", args));
         }
@@ -7138,6 +7255,9 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be miscounted as one prime factor.
   if matches!(&args[0], Expr::Integer(0))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    // Nothing numeric (a symbol, a quantity) is waited on silently.
+    || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
   {
     return Ok(unevaluated("PrimeOmega", args));
   }
@@ -7192,6 +7312,9 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be miscounted as one distinct prime.
   if matches!(&args[0], Expr::Integer(0))
     || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    // Nothing numeric (a symbol, a quantity) is waited on silently.
+    || matches!(&args[0], Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name != "Complex")
   {
     return Ok(unevaluated("PrimeNu", args));
   }
@@ -7764,10 +7887,16 @@ pub fn finite_abelian_group_count_ast(
     Some(n) if n >= 1 => n,
     // There are no abelian groups of order 0, so Wolfram returns 0.
     Some(0) => return Ok(bigint_to_expr(BigInt::from(0))),
-    Some(_) => {
-      return Ok(unevaluated("FiniteAbelianGroupCount", args));
-    }
-    None => {
+    // Any other number is no group order; a symbol may yet become one.
+    _ => {
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FiniteAbelianGroupCount::intp: Positive integer expected at \
+           position 1 in ",
+          &unevaluated("FiniteAbelianGroupCount", args),
+          ".",
+        ));
+      }
       return Ok(unevaluated("FiniteAbelianGroupCount", args));
     }
   };
@@ -8171,11 +8300,15 @@ pub fn six_j_symbol_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let triangles = [(j1, j2, j3), (j1, j5, j6), (j4, j2, j6), (j4, j5, j3)];
   for (a, b, c) in triangles {
     if c < (a - b).abs() || c > a + b || (a + b + c).rem_euclid(2) != 0 {
-      crate::emit_message(&format!(
-        "SixJSymbol::tri: SixJSymbol[{}, {}] is not triangular.",
-        expr_to_string(&args[0]),
-        expr_to_string(&args[1])
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SixJSymbol::tri: SixJSymbol[".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(", ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text("] is not triangular.".to_string()),
+      ]));
       return Ok(Expr::Integer(0));
     }
   }
@@ -8683,17 +8816,19 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if args.len() == 2 {
         return Ok(unevaluated(args));
       }
-      crate::emit_message(&format!(
-        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       return Ok(null_expr());
     }
     Expr::Integer(k) if *k >= 1 => *k,
     Expr::Integer(_) if args.len() == 1 => {
-      crate::emit_message(&format!(
-        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       return Ok(null_expr());
     }
@@ -8732,11 +8867,15 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match &args[1] {
     Expr::Integer(rank) if *rank >= 1 => {
       if *rank > terms.len() as i128 {
-        crate::emit_message(&format!(
-          "FareySequence::rank: Farey sequence rank {} at position 2 of {} is expected to be a positive integer less than or equal to {}.",
-          rank,
-          expr_to_string(&unevaluated(args)),
-          terms.len()
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "FareySequence::rank: Farey sequence rank {rank} at position 2 of "
+          ),
+          &unevaluated(args),
+          &format!(
+            " is expected to be a positive integer less than or equal to {}.",
+            terms.len()
+          ),
         ));
         return Ok(unevaluated(args));
       }
@@ -8779,9 +8918,10 @@ pub fn fibonorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::Integer(_) => Ok(id_expr("ComplexInfinity")),
     _ if is_non_integer_number => {
-      crate::emit_message(&format!(
-        "Fibonorial::intnm: Non-negative machine-sized integer expected at position 1 in {}.",
-        expr_to_string(&unevaluated(args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Fibonorial::intnm: Non-negative machine-sized integer expected at position 1 in ",
+        &unevaluated(args),
+        ".",
       ));
       Ok(unevaluated(args))
     }

@@ -2957,6 +2957,7 @@ static SUPPORTED_PROPERTIES: &[&str] = &[
   "IsotopeAbundance",
   "Lifetime",
   "MassNumber",
+  "Name",
   "NeutronNumber",
   "Stable",
   "StandardName",
@@ -3024,34 +3025,87 @@ fn get_isotope_property(iso: &Isotope, property: &str) -> Expr {
       ),
       None => missing_not_available(),
     },
-    // `Row[{Subsuperscript["", 90, 209], "Th"}]`, the atomic number below
-    // and the mass number above as prescripts.
+    // A two-row grid: the mass number above and the atomic number below on
+    // the left, the element symbol spanning both rows, and the neutron
+    // number below on the right — the way wolframscript returns it.
     "FullSymbol" => {
       match crate::functions::element_data::element_symbol_and_name(
         iso.atomic_number,
       ) {
-        Some((sym, _)) => call(
-          "Row",
-          vec![Expr::List(
-            vec![
-              call(
-                "Subsuperscript",
-                vec![
-                  str_expr(""),
-                  Expr::Integer(iso.atomic_number),
-                  Expr::Integer(iso.mass_number),
-                ],
-              ),
-              str_expr(sym),
-            ]
-            .into(),
-          )],
-        ),
+        Some((sym, _)) => full_symbol_grid(iso, sym),
         None => missing_not_available(),
       }
     }
+    "Name" => Expr::String(isotope_common_name(iso)),
     _ => chart_property(iso, property).unwrap_or_else(missing_not_available),
   }
+}
+
+/// The isotope's common English name: the lowercase element name followed
+/// by the mass number (`"carbon 12"`), except for the hydrogen isotopes,
+/// which have names of their own (`"hydrogen"`, `"deuterium"`,
+/// `"tritium"`).
+fn isotope_common_name(iso: &Isotope) -> String {
+  match (iso.atomic_number, iso.mass_number) {
+    (1, 1) => "hydrogen".to_string(),
+    (1, 2) => "deuterium".to_string(),
+    (1, 3) => "tritium".to_string(),
+    _ => format!("{} {}", iso.element_name.to_lowercase(), iso.mass_number),
+  }
+}
+
+/// `Grid[{{Style[A, Smaller], sym, ""}, {Style[Z, Smaller], SpanFromAbove,
+/// Style[N, Smaller]}}, Alignment -> …, Spacings -> {0, 0}]`.
+fn full_symbol_grid(iso: &Isotope, sym: &str) -> Expr {
+  let smaller = |n: i128| {
+    call(
+      "Style",
+      vec![Expr::Integer(n), Expr::Identifier("Smaller".to_string())],
+    )
+  };
+  let ident = |s: &str| Expr::Identifier(s.to_string());
+  let rule = |name: &str, value: Expr| Expr::Rule {
+    pattern: Box::new(ident(name)),
+    replacement: Box::new(value),
+  };
+  let rows = Expr::List(
+    vec![
+      Expr::List(
+        vec![smaller(iso.mass_number), str_expr(sym), str_expr("")].into(),
+      ),
+      Expr::List(
+        vec![
+          smaller(iso.atomic_number),
+          ident("SpanFromAbove"),
+          smaller(iso.mass_number - iso.atomic_number),
+        ]
+        .into(),
+      ),
+    ]
+    .into(),
+  );
+  call(
+    "Grid",
+    vec![
+      rows,
+      rule(
+        "Alignment",
+        Expr::List(
+          vec![
+            Expr::List(
+              vec![ident("Right"), ident("Center"), ident("Left")].into(),
+            ),
+            Expr::List(vec![ident("Center")].into()),
+          ]
+          .into(),
+        ),
+      ),
+      rule(
+        "Spacings",
+        Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()),
+      ),
+    ],
+  )
 }
 
 /// All bundled isotopes as `Entity["Isotope", name]`, sorted by (atomic
