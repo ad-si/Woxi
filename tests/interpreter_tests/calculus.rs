@@ -2722,6 +2722,32 @@ mod differentiate_piecewise {
     );
   }
 
+  /// A condition in another variable with a machine bound keeps the
+  /// condition, without the `Reduce::ratnz` the internal splitting of the
+  /// line at `0.2` would raise.
+  #[test]
+  fn condition_with_machine_bound_in_another_variable() {
+    clear_state();
+    let result =
+      interpret_with_stdout("D[Piecewise[{{s t^2, t < 0.2}}, 3], s]").unwrap();
+    assert_eq!(result.result, "Piecewise[{{t^2, t < 0.2}}, 0]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result = interpret_with_stdout(
+      "f[s_, t_] := Piecewise[{{s t^2, t < 0.2}}, 3]; \
+       Derivative[1, 0][f][2, 0.1]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "0.010000000000000002");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    clear_state();
+    let result =
+      interpret_with_stdout("PiecewiseExpand[Piecewise[{{2 x, y < 0.5}}, 3]]")
+        .unwrap();
+    assert_eq!(result.result, "Piecewise[{{3, y >= 0.5}}, 2*x]");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn explicit_default_ignored() {
     assert_eq!(
@@ -3543,6 +3569,49 @@ mod series {
     assert_eq!(
       interpret("Series[Exp[x], {x, 0, 3}]").unwrap(),
       "SeriesData[x, 0, {1, 1, 1/2, 1/6}, 0, 4, 1]"
+    );
+  }
+
+  // Regression test: a nested composition with machine coefficients (an
+  // iterated generating function) used to be expanded by repeated
+  // differentiation, whose cost grows exponentially with the nesting depth
+  // and the order — order 100 of six nested exponentials never finished.
+  #[test]
+  fn series_nested_exp_machine_high_order() {
+    assert_eq!(
+      interpret(
+        "c = CoefficientList[Series[Nest[Exp[1.4 (# - 1)] &, z, 6], \
+         {z, 0, 100}], z]; {Length[c], Round[10^6 c[[;;4]]], \
+         Round[10^6 Total[c]]}"
+      )
+      .unwrap(),
+      "{101, {464248, 23570, 28077, 28977}, 999960}"
+    );
+  }
+
+  #[test]
+  fn series_nested_reciprocal_machine_high_order() {
+    assert_eq!(
+      interpret(
+        "c = CoefficientList[Series[Nest[(0.48 - 0.07 #)/(1 - 0.59 #) &, \
+         z, 6], {z, 0, 100}], z]; {Length[c], Round[10^6 c[[;;4]]]}"
+      )
+      .unwrap(),
+      "{101, {768262, 12903, 12184, 11506}}"
+    );
+  }
+
+  #[test]
+  fn series_machine_composition_low_order() {
+    assert_eq!(
+      interpret("Series[1/(1 + 0.5 Exp[x]), {x, 0, 3}]").unwrap(),
+      "SeriesData[x, 0, {0.6666666666666666, -0.2222222222222222, \
+       -0.037037037037037035, 0.012345679012345678}, 0, 4, 1]"
+    );
+    assert_eq!(
+      interpret("Series[Exp[0.5 x^2 + 0.25 Exp[x]], {x, 0, 2}]").unwrap(),
+      "SeriesData[x, 0, {1.2840254166877414, 0.32100635417193535, \
+       0.8426416797013303}, 0, 3, 1]"
     );
   }
 
@@ -6025,6 +6094,31 @@ mod pade_approximant {
 
 mod nintegrate {
   use super::*;
+
+  // An integrand with a removable 0/0 at the lower limit (here
+  // `(2 - 2 Cos[x])/(1 - Cos[x])`, which is 2 everywhere) is `1/0.` only
+  // where `1 - Cos[x]` rounds to 0. The integral is quiet: probing the
+  // integrand for breakpoints or stepping past such a point must not report
+  // `Power::infy` or `Infinity::indet`.
+  #[test]
+  fn removable_singularity_at_limit_is_silent() {
+    for code in [
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 10^-14, 1}] - Sqrt[2]",
+      "NIntegrate[Sqrt[(Sin[x]^2 + (1 - Cos[x])^2)/(1 - Cos[x])], \
+       {x, 0, Pi}] - Pi Sqrt[2]",
+      "NIntegrate[x^2/(1 - Cos[x]), {x, 10^-14, 1}] - 2.0572707844",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Abs[{code}] < 10^-8")).unwrap(),
+        "True",
+        "for {code}"
+      );
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(msgs.is_empty(), "{code} reported {msgs:?}");
+    }
+  }
 
   // A symmetric range is folded onto its right half (even-odd
   // subdivision). The first wide panel over {-20, 20} only sampled the
@@ -12159,6 +12253,45 @@ mod ndsolve {
     );
   }
 
+  /// Data mixing exact and machine numbers is stored as machine reals, as
+  /// wolframscript packs it, so an exact value at a grid point comes back
+  /// as a machine number and the exact value does not make every
+  /// evaluation of a long table rescan it.
+  #[test]
+  fn interpolation_of_mixed_exact_and_machine_data_is_machine() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0., 1}, {1., 2.}, {2., 5.}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2], f[\"ValuesOnGrid\"]}"
+      )
+      .unwrap(),
+      "{1., 1.5, {1., 2., 5.}}"
+    );
+    // All-exact data stays exact.
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 5}}, \
+         InterpolationOrder -> 1]; {f[0], f[1/2]}"
+      )
+      .unwrap(),
+      "{1, 3/2}"
+    );
+    // A long machine table whose first value is exact evaluates quickly.
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[Prepend[Table[{i/1000., 100. + Sin[i]}, \
+         {i, 1, 10000}], {0., 100}], InterpolationOrder -> 1]; \
+         Length[Table[f[x], {x, 0.1, 0.4, 0.001}]]"
+      )
+      .unwrap(),
+      "301"
+    );
+    assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+  }
+
   /// `PeriodicInterpolation -> True` treats the data as one period: a point
   /// outside it is wrapped into the period without `dmval`, and the pieces
   /// next to either end take their neighbors from across the seam.
@@ -12228,6 +12361,62 @@ mod ndsolve {
       .unwrap(),
       "{True, 2.5, 9, 9.}"
     );
+  }
+
+  /// The derivatives of a solution whose equations scale the derivatives
+  /// (a constant, non-identity mass matrix) are read off the system.
+  #[test]
+  fn ndsolve_derivatives_with_scaled_derivative_terms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{2 y'[t] == -y[t], z'[t] == y[t] - z[t], y[0] == 1, \
+         z[0] == 0}, {y, z}, {t, 0, 1}]; \
+         Abs[{y'[1], z'[1]} /. First[s]] - {Exp[-1/2]/2, \
+         2 Exp[-1] - Exp[-1/2]} // Abs // Max // # < 10^-5 &"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  /// A large linear system with a constant mass matrix factors it once,
+  /// so the derivatives at every grid point cost a back substitution.
+  #[test]
+  fn ndsolve_large_linear_system_with_scaled_derivatives() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 200; s = NDSolve[Join[Table[3 u[k]'[t] == \
+         If[k > 1, u[k - 1][t], 1] - u[k][t], {k, n}], \
+         Table[u[k][0] == 0, {k, n}]], Table[u[k], {k, n}], {t, 0, 2}]; \
+         Abs[u[1][2] /. First[s]] - (1 - Exp[-2/3]) // Abs // # < 10^-5 &"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
+  }
+
+  /// A stiff banded system (a discretized heat equation with a scaled time
+  /// derivative) is integrated without dense factorizations, so it finishes
+  /// quickly and reaches its steady state.
+  #[test]
+  fn ndsolve_stiff_banded_system_reaches_steady_state() {
+    clear_state();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "n = 300; s = NDSolve[Join[Table[1/n^2 u[k]'[t] == \
+         If[k > 1, u[k - 1][t], 1] - 2 u[k][t] + If[k < n, u[k + 1][t], 0], \
+         {k, n}], Table[u[k][0] == 0, {k, n}]], Table[u[k], {k, n}], \
+         {t, 0, 10}]; Abs[u[150][10] - (1 - 150/(n + 1)) /. First[s]] < 10^-4"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(60));
   }
 
   /// A time range shorter than 10^-9 keeps its end instead of collapsing
@@ -14000,6 +14189,26 @@ mod ndsolve {
       );
       assert_eq!(interpret(&code).unwrap(), "True", "a={a}, b={b}");
     }
+  }
+
+  /// A grid point on a jump of a piecewise diffusion coefficient reads its
+  /// row on both halves of its cell, so a source confined to one material
+  /// heats only that half. The steady state of `u_t = c u_xx + q` with `c`
+  /// 1 then 4 and `q` 1 then 0 across `x == 1/2` (insulated at 0, held at 0
+  /// at 1) is `3/16 - x^2/2` then `(1 - x)/8`; reading the inner source
+  /// over the whole cell gave `0.18875` at `x == 0`.
+  #[test]
+  fn ndsolve_piecewise_coefficient_interface_source() {
+    let result = interpret(
+      "f = NDSolveValue[{D[u[x, t], t] - If[x <= 1/2, 1, 4] \
+       D[u[x, t], x, x] - If[x <= 1/2, 1, 0] == NeumannValue[0, x == 0], \
+       DirichletCondition[u[x, t] == 0, x == 1], u[x, 0] == 0}, u, \
+       {x, 0, 1}, {t, 0, 30}, Method -> {\"MethodOfLines\", \
+       \"SpatialDiscretization\" -> \"FiniteElement\"}]; \
+       Round[10^5 {f[0, 30], f[1/2, 30], f[3/4, 30]}]",
+    )
+    .unwrap();
+    assert_eq!(result, "{18750, 6250, 3125}");
   }
 
   /// A stationary radial operator `-(1/r) ∂r(r ∂r u)` on a range symmetric
@@ -27318,6 +27527,33 @@ mod interpolation_with_derivatives {
       "{1.0625, 1.5, 2.}"
     );
   }
+
+  #[test]
+  fn stored_kernel_form_keeps_its_derivative_order() {
+    // The `y'` of a stored NDSolve solution carries the derivative order
+    // `{1}` in the sixth slot of its header; it used to be read as `y`.
+    let ifn = "InterpolatingFunction[{{0., 1.}}, {5, 7, 1, {3}, {4}, {1}, 0, 0, 0, Automatic, {}, {}, False}, {{0., 0.5, 1.}}, {Developer`PackedArrayForm, {0, 2, 4, 6}, {1., 0., 1.25, 1., 2., 2.}}, {Automatic}]";
+    // f = 1 + t^2, so this is f' = 2 t and its derivative is f'' = 2.
+    assert_eq!(
+      interpret(&format!(
+        "s = {ifn}; {{s[0.25], s[{{0.5, 0.75}}], s'[0.75], s[\"DerivativeOrder\"]}}"
+      ))
+      .unwrap(),
+      "{0.5, {1., 1.5}, 2., Derivative[1]}"
+    );
+  }
+
+  #[test]
+  fn ndsolve_solution_reports_its_derivative_order() {
+    assert_eq!(
+      interpret(
+        "sol = First[NDSolve[{x''[t] == -x[t], x[0] == 1, x'[0] == 0}, \
+         {x, x'}, {t, 0, 1}]]; #[\"DerivativeOrder\"] & /@ Values[sol]"
+      )
+      .unwrap(),
+      "{0, Derivative[1]}"
+    );
+  }
 }
 
 mod interpolation_n_dimensional {
@@ -30125,6 +30361,77 @@ mod series_rational_function {
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }
+  }
+}
+
+// Polynomials are expanded from their coefficient list: the remainder of a
+// polynomial with no term up to the order starts at its lowest power, however
+// far past the order that is, and unexpanded sums that cancel down to a high
+// power no longer differentiate term by term for minutes.
+mod series_polynomial {
+  use super::*;
+
+  #[test]
+  fn leading_power_far_past_the_order() {
+    for (input, expected) in [
+      ("Series[y^15, {y, 0, 2}]", "SeriesData[y, 0, {}, 15, 15, 1]"),
+      (
+        "Series[a y^20, {y, 0, 1}]",
+        "SeriesData[y, 0, {}, 20, 20, 1]",
+      ),
+      (
+        "Series[(y - 1)^14 y, {y, 1, 0}]",
+        "SeriesData[y, 1, {}, 14, 14, 1]",
+      ),
+      ("SeriesCoefficient[y^15, {y, 0, 2}]", "0"),
+      ("SeriesCoefficient[a y^20, {y, 0, 1}]", "0"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn unexpanded_sums_that_cancel() {
+    let f = "y^15 + 3*(4*y + Sum[(14 - k)*y^k, {k, 2, 13}]) \
+             - 3*(4*y + Sum[(14 - k)*y^k, {k, 2, 13}] + 3*y^14) + 9*y^14";
+    assert_eq!(
+      interpret(&format!(
+        "Table[SeriesCoefficient[{f}, {{y, 0, k}}], {{k, 0, 16}}]"
+      ))
+      .unwrap(),
+      "{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "Series[2 y + 3*(y + y^2) - 3*(y + y^2 + y^3) + y^3, {y, 0, 2}]"
+      )
+      .unwrap(),
+      "SeriesData[y, 0, {2}, 1, 3, 1]"
+    );
+  }
+
+  #[test]
+  fn coefficients_about_a_numeric_point() {
+    assert_eq!(
+      interpret("Series[y^2 + y, {y, 1, 3}]").unwrap(),
+      "SeriesData[y, 1, {2, 3, 1}, 0, 4, 1]"
+    );
+    assert_eq!(
+      interpret("Series[(1 + 2 y)^2/3, {y, 0, 1}]").unwrap(),
+      "SeriesData[y, 0, {1/3, 4/3}, 0, 2, 1]"
+    );
+  }
+
+  #[test]
+  fn constant_after_cancellation() {
+    assert_eq!(
+      interpret("SeriesCoefficient[(1 + y)^2 - y^2 - 2 y, {y, 0, 0}]").unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret("SeriesCoefficient[(1 + y)^2 - y^2 - 2 y, {y, 0, 3}]").unwrap(),
+      "0"
+    );
   }
 }
 
@@ -33702,7 +34009,7 @@ mod find_search_specification_checks {
     );
     check(
       "FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}]",
-      "FindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x^2 + y^2, {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
+      "                                                                             2    2\nFindMinimum::fdin: The form of start specification {y, 2, 3} in FindMinimum[x  + y , {x, 1}, {y, 2, 3}] is inconsistent with other start specifications.",
     );
     check(
       "FindMinimum[{{1, 2}, {3, 4}}, {1}, {2, 3}]",
@@ -33752,9 +34059,19 @@ mod find_search_specification_checks {
       "FindRoot[x^2 - 2, {x}]",
       "FindRoot::srect: Value x in search specification {x} is not a number or array of numbers.",
     );
-    check(
-      "FindRoot[x^2 - 2, {x, a}]",
-      "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+    // A start that is no number is reported on each attempt when the
+    // specification names a variable.
+    let result = interpret_with_stdout("FindRoot[x^2 - 2, {x, a}]").unwrap();
+    assert_eq!(result.result, "FindRoot[x^2 - 2, {x, a}]");
+    let srect = "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.";
+    assert_eq!(
+      result.warnings,
+      vec![
+        srect,
+        srect,
+        srect,
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ]
     );
     check(
       "FindRoot[x^2 - 2, {0}]",
@@ -34057,5 +34374,431 @@ mod surplus_argument_nonopt_sweep {
       interpret("ToString[HoldForm[ReplaceAll[a, b, c]], InputForm]").unwrap(),
       "HoldForm[a /. Sequence[b, c]]"
     );
+  }
+}
+
+mod limits_through_vanishing_radicands {
+  use super::*;
+
+  // A radicand with a double zero at the point has no Taylor series there;
+  // from one side its leading power factors out of the radical.
+  #[test]
+  fn one_sided_double_zero() {
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> \"FromBelow\"]"
+      )
+      .unwrap(),
+      "-1"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[Sqrt[1 - Cos[x]]/x, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  // The radicand itself contains a radical, and only cancels to second
+  // order at the irrational point.
+  #[test]
+  fn nested_radicand_at_irrational_point() {
+    let z = "(Sqrt[4 - t^2 - t Sqrt[8 - 3 t^2]] (2 + t Sqrt[8 - 3 t^2]))/\
+             (2 Sqrt[6] (t^2 - 2))";
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> 1]")).unwrap(),
+      "-Sqrt[2/3]"
+    );
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2], Direction -> -1]")).unwrap(),
+      "Sqrt[2/3]"
+    );
+    // The two sides disagree.
+    assert_eq!(
+      interpret(&format!("Limit[{z}, t -> Sqrt[2]]")).unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn exact_instead_of_numeric() {
+    assert_eq!(
+      interpret("Limit[Sqrt[1 - x]/Sqrt[1 - x^2], x -> 1, Direction -> 1]")
+        .unwrap(),
+      "1/Sqrt[2]"
+    );
+  }
+
+  #[test]
+  fn two_sided_needs_agreeing_sides() {
+    assert_eq!(
+      interpret("Limit[Sqrt[x^2]/x, x -> 0]").unwrap(),
+      "Indeterminate"
+    );
+  }
+}
+
+mod limit_threads_over_lists {
+  use super::*;
+
+  #[test]
+  fn each_element_takes_its_own_limit() {
+    assert_eq!(
+      interpret("Limit[{1, (x^2 - 1)/(x - 1)}, x -> 1]").unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(
+        "Limit[{Sin[x]/x, {x, 1/x}}, x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "{1, {0, Infinity}}"
+    );
+  }
+}
+
+mod integrate_rational_partial_fraction_forms {
+  use super::*;
+
+  // Regression (diff fuzzer): dividing out the denominator content left a
+  // fractional `B x + C` for the quadratic factor, the exact division
+  // failed, and a fallback wrote the ArcTanh part as two terms.
+  #[test]
+  fn quadratic_part_over_denominator_content() {
+    assert_eq!(
+      interpret("Integrate[(1 - 5 x)/(2 + 4 x - 2 x^3), x]").unwrap(),
+      "(4*ArcTanh[(-1 + 2*x)/Sqrt[5]])/Sqrt[5] - 3*Log[1 + x] + \
+       (3*Log[1 + x - x^2])/2"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(2 (x + 1) (x^2 + 1)), x]").unwrap(),
+      "(ArcTan[x]/2 + Log[1 + x]/2 - Log[1 + x^2]/4)/2"
+    );
+  }
+
+  // Within a partial-fraction decomposition the logarithm of a quadratic
+  // factor has a positive constant term; on its own it keeps the
+  // denominator's orientation.
+  #[test]
+  fn quadratic_log_orientation() {
+    assert_eq!(
+      interpret("Integrate[1/(x (x^2 - 3)), x]").unwrap(),
+      "-1/3*Log[x] + Log[3 - x^2]/6"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x (2 - 3 x^2)), x]").unwrap(),
+      "Log[x]/2 - Log[2 - 3*x^2]/4"
+    );
+    assert_eq!(
+      interpret("Integrate[x/((x^2 + 1) (x^2 - 2)), x]").unwrap(),
+      "Log[2 - x^2]/6 - Log[1 + x^2]/6"
+    );
+    assert_eq!(
+      interpret("Integrate[x/(x^2 - 2), x]").unwrap(),
+      "Log[-2 + x^2]/2"
+    );
+  }
+
+  // A constant numerator shares its content with the denominator first.
+  #[test]
+  fn constant_numerator_content_cancels() {
+    assert_eq!(
+      interpret("Integrate[2/(4 x - 2 x^3), x]").unwrap(),
+      "Log[x]/2 - Log[2 - x^2]/4"
+    );
+    assert_eq!(
+      interpret("Integrate[6/(4 x + 2 x^3), x]").unwrap(),
+      "3*(Log[x]/2 - Log[2 + x^2]/4)"
+    );
+    assert_eq!(
+      interpret("Integrate[3/(4 x + 2 x^3), x]").unwrap(),
+      "3*(Log[x]/4 - Log[2 + x^2]/8)"
+    );
+  }
+}
+
+mod integrate_monomial_times_trig {
+  use super::*;
+
+  // ∫ x^n F[a x + b] collects the repeated integration by parts into one
+  // factored polynomial per function, as wolframscript prints it.
+  #[test]
+  fn collected_and_factored() {
+    for (code, expected) in [
+      (
+        "Integrate[x^2 Sin[x], x]",
+        "-((-2 + x^2)*Cos[x]) + 2*x*Sin[x]",
+      ),
+      (
+        "Integrate[x^4 Sin[x], x]",
+        "-((24 - 12*x^2 + x^4)*Cos[x]) + 4*x*(-6 + x^2)*Sin[x]",
+      ),
+      (
+        "Integrate[x^5 Cos[x], x]",
+        "5*(24 - 12*x^2 + x^4)*Cos[x] + x*(120 - 20*x^2 + x^4)*Sin[x]",
+      ),
+      (
+        "Integrate[x^2 Sin[2 x], x]",
+        "-1/4*((-1 + 2*x^2)*Cos[2*x]) + (x*Sin[2*x])/2",
+      ),
+      (
+        "Integrate[x^2 Sinh[x], x]",
+        "(2 + x^2)*Cosh[x] - 2*x*Sinh[x]",
+      ),
+      (
+        "Integrate[x^3 Cosh[x/3], x]",
+        "-27*(18 + x^2)*Cosh[x/3] + 3*x*(54 + x^2)*Sinh[x/3]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A shifted argument with fractional coefficients goes over one
+  // denominator.
+  #[test]
+  fn shifted_argument_common_denominator() {
+    assert_eq!(
+      interpret("Integrate[x^3 Cos[3 x + 1], x]").unwrap(),
+      "((-2 + 9*x^2)*Cos[1 + 3*x] + 3*x*(-2 + 3*x^2)*Sin[1 + 3*x])/27"
+    );
+    assert_eq!(
+      interpret("Integrate[x^2 Cos[-2 x + 1], x]").unwrap(),
+      "(2*x*Cos[1 - 2*x] + (1 - 2*x^2)*Sin[1 - 2*x])/4"
+    );
+    assert_eq!(
+      interpret("Integrate[x^2 Sin[x + 1], x]").unwrap(),
+      "-((-2 + x^2)*Cos[1 + x]) + 2*x*Sin[1 + x]"
+    );
+  }
+
+  // The numeric factor stays outside, except -1, which distributes.
+  #[test]
+  fn constant_factor() {
+    assert_eq!(
+      interpret("Integrate[3 x^2 Sin[x], x]").unwrap(),
+      "3*(-((-2 + x^2)*Cos[x]) + 2*x*Sin[x])"
+    );
+    assert_eq!(
+      interpret("Integrate[-x^2 Sin[x], x]").unwrap(),
+      "(-2 + x^2)*Cos[x] - 2*x*Sin[x]"
+    );
+    assert_eq!(
+      interpret("Integrate[-2 x^3 Cos[x], x]").unwrap(),
+      "-2*(3*(-2 + x^2)*Cos[x] + x*(-6 + x^2)*Sin[x])"
+    );
+  }
+}
+
+mod integrate_monomial_times_squared_tangent {
+  use super::*;
+
+  // Regression (diff fuzzer): `∫ x Tan[x]^2 dx` stayed unevaluated. It goes
+  // through Tan² = Sec² - 1, with the polynomial terms factored together.
+  #[test]
+  fn through_the_reciprocal_square() {
+    for (code, expected) in [
+      (
+        "Integrate[x Tan[x]^2, x]",
+        "-1/2*x^2 + Log[Cos[x]] + x*Tan[x]",
+      ),
+      (
+        "Integrate[x Cot[x]^2, x]",
+        "-1/2*x^2 - x*Cot[x] + Log[Sin[x]]",
+      ),
+      (
+        "Integrate[x Tanh[x]^2, x]",
+        "x^2/2 + Log[Cosh[x]] - x*Tanh[x]",
+      ),
+      (
+        "Integrate[x Coth[x]^2, x]",
+        "x^2/2 - x*Coth[x] + Log[Sinh[x]]",
+      ),
+      (
+        "Integrate[x^2 Tan[x]^2, x]",
+        "-1/3*(x^2*(3*I + x)) + 2*x*Log[1 + E^((2*I)*x)] - \
+         I*PolyLog[2, -E^((2*I)*x)] + x^2*Tan[x]",
+      ),
+      (
+        "Integrate[3 x Tan[x]^2, x]",
+        "3*(-1/2*x^2 + Log[Cos[x]] + x*Tan[x])",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A numeric multiple of a sum in the by-parts integral is distributed.
+  #[test]
+  fn by_parts_distributes_the_inner_multiple() {
+    assert_eq!(
+      interpret("Integrate[x^2 Sec[x]^2, x]").unwrap(),
+      "-I*x^2 + 2*x*Log[1 + E^((2*I)*x)] - I*PolyLog[2, -E^((2*I)*x)] + \
+       x^2*Tan[x]"
+    );
+  }
+}
+
+mod integrate_expanded_polynomial_product {
+  use super::*;
+
+  // A polynomial sum times a transcendental factor integrates as the
+  // expanded sum, as wolframscript does.
+  #[test]
+  fn expands_before_integrating() {
+    for (code, expected) in [
+      (
+        "Integrate[(1 + x) Sin[x], x]",
+        "-Cos[x] - x*Cos[x] + Sin[x]",
+      ),
+      (
+        "Integrate[(1 + x^2) Cos[x], x]",
+        "2*x*Cos[x] + Sin[x] + (-2 + x^2)*Sin[x]",
+      ),
+      (
+        "Integrate[(2 + x) Sec[x]^2, x]",
+        "Log[Cos[x]] + 2*Tan[x] + x*Tan[x]",
+      ),
+      (
+        "Integrate[(1 + x) ArcTan[x], x]",
+        "x*ArcTan[x] + (x^2*ArcTan[x])/2 + (-x + ArcTan[x])/2 - \
+         Log[1 + x^2]/2",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // An exponential factor keeps the collected form.
+  #[test]
+  fn exponential_stays_collected() {
+    assert_eq!(
+      interpret("Integrate[(1 + x) E^(2 x), x]").unwrap(),
+      "E^(2*x)*(1/4 + x/2)"
+    );
+  }
+}
+
+mod integrate_power_times_log_power {
+  use super::*;
+
+  #[test]
+  fn primitive_forms() {
+    for (code, expected) in [
+      (
+        "Integrate[x Log[x]^2, x]",
+        "(x^2*(1 - 2*Log[x] + 2*Log[x]^2))/4",
+      ),
+      (
+        "Integrate[x^2 Log[x]^3, x]",
+        "(x^3*(-2 + 6*Log[x] - 9*Log[x]^2 + 9*Log[x]^3))/27",
+      ),
+      (
+        "Integrate[Sqrt[x] Log[x]^2, x]",
+        "(2*x^(3/2)*(8 - 12*Log[x] + 9*Log[x]^2))/27",
+      ),
+      (
+        "Integrate[x^(1/3) Log[x], x]",
+        "(3*x^(4/3)*(-3 + 4*Log[x]))/16",
+      ),
+      (
+        "Integrate[Log[x]^3, x]",
+        "x*(-6 + 6*Log[x] - 3*Log[x]^2 + Log[x]^3)",
+      ),
+      (
+        "Integrate[3 x Log[x]^2, x]",
+        "(3*x^2*(1 - 2*Log[x] + 2*Log[x]^2))/4",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A factor of -1/k flips a polynomial with a negative constant term;
+  // other negative constants stay in front.
+  #[test]
+  fn negative_constants() {
+    for (code, expected) in [
+      ("Integrate[-x^2 Log[x], x]", "(x^3*(1 - 3*Log[x]))/9"),
+      (
+        "Integrate[-x Log[x]^3, x]",
+        "(x^2*(3 - 6*Log[x] + 6*Log[x]^2 - 4*Log[x]^3))/8",
+      ),
+      (
+        "Integrate[-x Log[x]^2, x]",
+        "-1/4*(x^2*(1 - 2*Log[x] + 2*Log[x]^2))",
+      ),
+      (
+        "Integrate[-Sqrt[x] Log[x], x]",
+        "(-2*x^(3/2)*(-2 + 3*Log[x]))/9",
+      ),
+      (
+        "Integrate[-3 x Log[x]^3, x]",
+        "(-3*x^2*(-3 + 6*Log[x] - 6*Log[x]^2 + 4*Log[x]^3))/8",
+      ),
+      (
+        "Integrate[-Log[x]^3, x]",
+        "-(x*(-6 + 6*Log[x] - 3*Log[x]^2 + Log[x]^3))",
+      ),
+      ("Integrate[-Log[x], x]", "x - x*Log[x]"),
+      ("Integrate[-Log[x]/2, x]", "(x - x*Log[x])/2"),
+      ("Integrate[-3 Log[x], x]", "-3*x*(-1 + Log[x])"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod limit_continuous_factors {
+  use super::*;
+
+  // A factor continuous at the point with a finite nonzero value there
+  // comes out of the limit, which then resolves exactly.
+  #[test]
+  fn radical_factor_comes_out() {
+    let p = "8 - 12*Sqrt[2]*h + 45*h^2 - 99*Sqrt[2]*h^3 + (945*h^4)/2 \
+             - 1188*Sqrt[2]*h^5 + (12393*h^6)/2";
+    assert_eq!(
+      interpret(&format!(
+        "Limit[h Sqrt[{p}]/(-2 + (Sqrt[2] - h)^2), h -> 0]"
+      ))
+      .unwrap(),
+      "-1"
+    );
+    for (code, expected) in [
+      ("Limit[x Sqrt[1 + x]/Sin[x], x -> 0]", "1"),
+      ("Limit[Sqrt[a + x] Sin[x]/x, x -> 0]", "Sqrt[a]"),
+      (
+        "Limit[(3 + x)^(1/3) Sin[x]/x, x -> 0, Direction -> \"FromAbove\"]",
+        "3^(1/3)",
+      ),
+      ("Limit[(2 + x)^2 (x^2 - 1)/(x - 1), x -> 1]", "18"),
+      ("Limit[(2 + x) Floor[x], x -> 0]", "Indeterminate"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod limit_cancels_before_lhopital {
+  use super::*;
+
+  #[test]
+  fn common_factor_under_a_radical_product() {
+    for (code, expected) in [
+      ("Limit[Sqrt[2 - x] (x^2 - 4)/(x - 2), x -> 2]", "0"),
+      ("Limit[E^x (x^2 - 4)/(x - 2), x -> 2]", "4*E^2"),
+      ("Limit[Log[x] (x - 1)/(x^2 - 1), x -> 1]", "0"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
   }
 }

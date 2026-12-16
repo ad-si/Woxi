@@ -73,12 +73,12 @@ mod polyhedron_operations_tests {
         "PolyhedronOperations`Stellate[Polygon[{{1,0,0},{0,1,0},{0,0,1}}], 2]"
       )
       .unwrap(),
-      "{Polygon[{{1., 0., 0.}, {0., 1., 0.}, \
-       {0.6666666666666666, 0.6666666666666666, 0.6666666666666666}}], \
-       Polygon[{{0., 1., 0.}, {0., 0., 1.}, \
-       {0.6666666666666666, 0.6666666666666666, 0.6666666666666666}}], \
-       Polygon[{{0., 0., 1.}, {1., 0., 0.}, \
-       {0.6666666666666666, 0.6666666666666666, 0.6666666666666666}}]}"
+      "{Polygon[{{0.6666666666666666, 0.6666666666666666, 0.6666666666666666}, \
+       {1, 0, 0}, {0, 1, 0}}], \
+       Polygon[{{0.6666666666666666, 0.6666666666666666, 0.6666666666666666}, \
+       {0, 1, 0}, {0, 0, 1}}], \
+       Polygon[{{0.6666666666666666, 0.6666666666666666, 0.6666666666666666}, \
+       {0, 0, 1}, {1, 0, 0}}]}"
     );
   }
 
@@ -107,12 +107,96 @@ mod polyhedron_operations_tests {
         "PolyhedronOperations`Stellate[Polygon[{{1,0,0},{0,1,0},{0,0,1}}], 1]"
       )
       .unwrap(),
-      "{Polygon[{{1., 0., 0.}, {0., 1., 0.}, \
-       {0.3333333333333333, 0.3333333333333333, 0.3333333333333333}}], \
-       Polygon[{{0., 1., 0.}, {0., 0., 1.}, \
-       {0.3333333333333333, 0.3333333333333333, 0.3333333333333333}}], \
-       Polygon[{{0., 0., 1.}, {1., 0., 0.}, \
-       {0.3333333333333333, 0.3333333333333333, 0.3333333333333333}}]}"
+      "{Polygon[{{0.3333333333333333, 0.3333333333333333, 0.3333333333333333}, \
+       {1, 0, 0}, {0, 1, 0}}], \
+       Polygon[{{0.3333333333333333, 0.3333333333333333, 0.3333333333333333}, \
+       {0, 1, 0}, {0, 0, 1}}], \
+       Polygon[{{0.3333333333333333, 0.3333333333333333, 0.3333333333333333}, \
+       {0, 0, 1}, {1, 0, 0}}]}"
+    );
+  }
+
+  /// The apex comes first in each triangle, the base points keep their
+  /// exact coordinates and nested lists of faces are flattened.
+  #[test]
+  fn stellate_flattens_nested_face_lists() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`Stellate[{{Polygon[{{0,0,0},{2,0,0},{0,2,0}}]}, \
+         {Polygon[{{0,0,2},{2,0,2},{0,2,2}}]}}, 3]"
+      )
+      .unwrap(),
+      "{Polygon[{{2., 2., 0.}, {0, 0, 0}, {2, 0, 0}}], \
+       Polygon[{{2., 2., 0.}, {2, 0, 0}, {0, 2, 0}}], \
+       Polygon[{{2., 2., 0.}, {0, 2, 0}, {0, 0, 0}}], \
+       Polygon[{{2., 2., 6.}, {0, 0, 2}, {2, 0, 2}}], \
+       Polygon[{{2., 2., 6.}, {2, 0, 2}, {0, 2, 2}}], \
+       Polygon[{{2., 2., 6.}, {0, 2, 2}, {0, 0, 2}}]}"
+    );
+  }
+
+  /// A wrapper such as `Rotate` stays around the stellated faces.
+  #[test]
+  fn stellate_keeps_wrappers_around_faces() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`Stellate[Rotate[Polygon[{{0,0,0},{3,0,0},{0,3,0}}], \
+         Pi, {0,0,1}], 1]"
+      )
+      .unwrap(),
+      "Rotate[{Polygon[{{1., 1., 0.}, {0, 0, 0}, {3, 0, 0}}], \
+       Polygon[{{1., 1., 0.}, {3, 0, 0}, {0, 3, 0}}], \
+       Polygon[{{1., 1., 0.}, {0, 3, 0}, {0, 0, 0}}]}, Pi, {0, 0, 1}]"
+    );
+  }
+
+  /// A `GraphicsComplex` stays one: the face apexes (exact for an exact
+  /// complex and ratio) are appended to its points and each indexed face
+  /// becomes index triangles, so later rules on `GraphicsComplex` still
+  /// apply to the stellated solid.
+  #[test]
+  fn stellate_graphics_complex_appends_apexes() {
+    assert_eq!(
+      interpret(&format!(
+        "PolyhedronOperations`Stellate[{CUBE_TOP_BOTTOM}, 3/2]"
+      ))
+      .unwrap(),
+      "GraphicsComplex[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, \
+       {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {3/4, 3/4, 0}, \
+       {3/4, 3/4, 3/2}}, Polygon[{{9, 1, 4}, {9, 4, 3}, {9, 3, 2}, \
+       {9, 2, 1}, {10, 5, 6}, {10, 6, 7}, {10, 7, 8}, {10, 8, 5}}]]"
+    );
+  }
+
+  /// A single indexed face, an apex that coincides with an existing point
+  /// (which reuses its index) and a machine ratio.
+  #[test]
+  fn stellate_graphics_complex_reuses_existing_points() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`Stellate[GraphicsComplex[ \
+         {{0,0,0},{2,0,0},{0,2,0},{1.,1.,0.}}, Polygon[{1,2,3}]], 1.5]"
+      )
+      .unwrap(),
+      "GraphicsComplex[{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {1., 1., 0.}}, \
+       Polygon[{{4, 1, 2}, {4, 2, 3}, {4, 3, 1}}]]"
+    );
+  }
+
+  /// The stellated complex of a `PolyhedronData` solid: one apex per face
+  /// and one triangle per face edge.
+  #[test]
+  fn stellate_polyhedron_data_complex() {
+    assert_eq!(
+      interpret(
+        r#"g = PolyhedronOperations`Stellate[GraphicsComplex[
+             PolyhedronData["RhombicDodecahedron", "VertexCoordinates"],
+             Polygon[PolyhedronData["RhombicDodecahedron", "FaceIndices"]]], 2];
+           {Head[g], Length[g[[1]]], Dimensions[g[[2, 1]]],
+            g[[1, 15]], g[[2, 1, 1]]}"#
+      )
+      .unwrap(),
+      "{GraphicsComplex, 26, {48, 3}, {-2*Sqrt[2/3], 0, 0}, {15, 2, 1}}"
     );
   }
 
@@ -175,6 +259,10 @@ mod polyhedron_operations_tests {
     // per stellated face: n * m * n = 8*6*8 = 384.
     assert_eq!(interpret(code).unwrap(), "{384, True}");
   }
+
+  const CUBE_TOP_BOTTOM: &str = "GraphicsComplex[\
+    {{0,0,0},{1,0,0},{1,1,0},{0,1,0},{0,0,1},{1,0,1},{1,1,1},{0,1,1}}, \
+    Polygon[{{1,4,3,2},{5,6,7,8}}]]";
 
   const CUBE: &str = "GraphicsComplex[\
     {{0,0,0},{1,0,0},{1,1,0},{0,1,0},{0,0,1},{1,0,1},{1,1,1},{0,1,1}}, \

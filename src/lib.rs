@@ -732,9 +732,53 @@ impl GeneratedMessages {
   }
 }
 
-/// The `Symbol::tag` names behind `$MessageList`, oldest first.
+/// The `Symbol::tag` names behind `$MessageList`, oldest first. An entry
+/// assigned to `$MessageList` that is no held message name is kept as its
+/// InputForm behind [`MESSAGE_LIST_RAW_ENTRY`].
 pub fn message_list_names() -> Vec<String> {
   MESSAGE_LIST.with(|m| m.borrow().clone())
+}
+
+/// Marks a `$MessageList` entry that is an arbitrary expression rather
+/// than a `Symbol::tag` name.
+pub const MESSAGE_LIST_RAW_ENTRY: char = '\u{1}';
+
+/// Replace the contents of `$MessageList`, as `$MessageList = {…}` does:
+/// `HoldForm[s::t]` entries become message names, anything else is kept as
+/// it is.
+pub fn set_message_list_entries(items: &[syntax::Expr]) {
+  use syntax::Expr;
+  let entries = items
+    .iter()
+    .map(|item| match item {
+      Expr::FunctionCall { name, args }
+        if name == "HoldForm"
+          && args.len() == 1
+          && let Expr::FunctionCall { name: mn, args: ma } = &args[0]
+          && mn == "MessageName"
+          && ma.len() == 2
+          && let (Expr::Identifier(s), Expr::String(t)) = (&ma[0], &ma[1]) =>
+      {
+        format!("{s}::{t}")
+      }
+      other => format!(
+        "{MESSAGE_LIST_RAW_ENTRY}{}",
+        syntax::expr_to_input_form(other)
+      ),
+    })
+    .collect::<Vec<String>>();
+  // `General::stop` counts the repetitions the list holds, so the new
+  // contents set the counters too.
+  MESSAGE_STOP_COUNTS.with(|counts| {
+    let mut counts = counts.borrow_mut();
+    counts.clear();
+    for name in &entries {
+      if !name.starts_with(MESSAGE_LIST_RAW_ENTRY) {
+        *counts.entry(name.clone()).or_insert(0) += 1;
+      }
+    }
+  });
+  MESSAGE_LIST.with(|m| *m.borrow_mut() = entries);
 }
 
 /// The current `Quiet` nesting depth, which `Check` snapshots on entry.
@@ -1746,7 +1790,10 @@ fn promote_result_graphics(expr: &syntax::Expr) {
       layout = &args[0];
     }
     if let syntax::Expr::FunctionCall { name, args } = layout
-      && matches!(name.as_str(), "Grid" | "Column" | "Row" | "Graphics")
+      && matches!(
+        name.as_str(),
+        "Grid" | "Column" | "Row" | "Graphics" | "Graphics3D"
+      )
       && !args.is_empty()
     {
       let svg = evaluator::expr_to_svg(layout);
@@ -1855,6 +1902,7 @@ pub(crate) fn tabview_drawn_layout(
     })
     .collect();
   let (_, _, content) = functions::graphics::tabview_pane_parts(&items[index]);
+  let content = tabview_full_size_pane(content);
   let tab_row = call(
     "Text",
     vec![call(
@@ -1880,6 +1928,35 @@ pub(crate) fn tabview_drawn_layout(
       Expr::Integer(0),
     ],
   ))
+}
+
+/// The content of a `TabView` pane as the pane shows it. A `TabView`
+/// sizes its panes itself, like a fixed-size `Pane`, so an automatically
+/// sized picture in one is drawn at its own size rather than at the
+/// reduced size of the layout (`Grid`, `Column`, …) the `TabView` sits in:
+/// the picture is set in a `Pane` of its full size.
+pub(crate) fn tabview_full_size_pane(content: &syntax::Expr) -> syntax::Expr {
+  if !evaluator::lays_out_a_graphic(content) {
+    return content.clone();
+  }
+  let svg =
+    functions::container_layout::with_image_size_multiplier(1.0, || {
+      evaluator::expr_to_svg(content)
+    });
+  match functions::graphics::svg_natural_size(&svg) {
+    Some((w, h)) if w > 0.0 && h > 0.0 => syntax::Expr::FunctionCall {
+      name: "Pane".to_string(),
+      args: vec![
+        content.clone(),
+        syntax::Expr::List(
+          vec![syntax::Expr::Real(w.ceil()), syntax::Expr::Real(h.ceil())]
+            .into(),
+        ),
+      ]
+      .into(),
+    },
+    _ => content.clone(),
+  }
 }
 
 /// Find the pane `TabView[{…}, sel]`'s selector currently names: `sel`
@@ -2855,37 +2932,80 @@ pub fn in_manipulate_frame() -> bool {
   MANIPULATE_FRAME_DEPTH.with(|d| d.get() > 0)
 }
 
-thread_local! {
-  /// Parsed statements of large binding sources (data literals such as an
-  /// `Image[…]` or a long list), keyed by the source text: a Manipulate
-  /// installs its bindings for every frame and every control, and re-reading
-  /// a 200 KB image literal each time cost seconds per frame. Only the parse
-  /// is cached; the statements are still evaluated on every install.
-  static BINDING_PARSE_CACHE: std::cell::RefCell<
+/// Parsed statements of binding sources, keyed by the source text.
+///
+/// A Manipulate installs all of its bindings for every frame and for every
+/// control it inspects, so the same sources are read over and over: a
+/// 200 KB image literal cost seconds per frame, and a Demonstration with
+/// some eighty small state variables (tables of a few dozen numbers each)
+/// re-parsed thousands of them before its first frame was drawn. Only the
+/// parse is cached; the statements are still evaluated on every install.
+#[derive(Default)]
+struct BindingParseCache {
+  entries:
     std::collections::HashMap<String, std::rc::Rc<Vec<(usize, syntax::Expr)>>>,
-  > = std::cell::RefCell::new(std::collections::HashMap::new());
+  /// Total length of the cached source texts.
+  source_bytes: usize,
 }
 
-/// The value a binding's source text evaluates to, reusing the parse of a
-/// long source.
-fn scoped_binding_value(source: &str) -> Option<syntax::Expr> {
-  const CACHED_SOURCE_LEN: usize = 2000;
-  if source.len() < CACHED_SOURCE_LEN {
-    return interpret_to_expr(source).ok();
+impl BindingParseCache {
+  /// Most sources kept at once.
+  const MAX_ENTRIES: usize = 4096;
+  /// Most source text kept at once, so a few huge literals cannot pin
+  /// unbounded memory.
+  const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+
+  fn insert(
+    &mut self,
+    source: &str,
+    statements: std::rc::Rc<Vec<(usize, syntax::Expr)>>,
+  ) {
+    if self.entries.len() >= Self::MAX_ENTRIES
+      || self.source_bytes + source.len() > Self::MAX_SOURCE_BYTES
+    {
+      self.entries.clear();
+      self.source_bytes = 0;
+    }
+    if self
+      .entries
+      .insert(source.to_string(), statements)
+      .is_none()
+    {
+      self.source_bytes += source.len();
+    }
   }
-  let cached = BINDING_PARSE_CACHE.with(|c| c.borrow().get(source).cloned());
+}
+
+thread_local! {
+  static BINDING_PARSE_CACHE: std::cell::RefCell<BindingParseCache> =
+    std::cell::RefCell::new(BindingParseCache::default());
+}
+
+/// How many binding sources [`scoped_binding_value`] has parsed (rather
+/// than found in its cache) on this thread.
+#[doc(hidden)]
+pub fn binding_source_parse_count() -> usize {
+  BINDING_SOURCE_PARSES.with(std::cell::Cell::get)
+}
+
+thread_local! {
+  static BINDING_SOURCE_PARSES: std::cell::Cell<usize> =
+    const { std::cell::Cell::new(0) };
+}
+
+/// The value a binding's source text evaluates to, reusing an earlier parse
+/// of the same source.
+fn scoped_binding_value(source: &str) -> Option<syntax::Expr> {
+  let cached =
+    BINDING_PARSE_CACHE.with(|c| c.borrow().entries.get(source).cloned());
   let statements = if let Some(statements) = cached {
     statements
   } else {
+    BINDING_SOURCE_PARSES.with(|n| n.set(n.get() + 1));
     let statements =
       std::rc::Rc::new(parse_statements_with_lines(source).ok()?);
-    BINDING_PARSE_CACHE.with(|c| {
-      let mut cache = c.borrow_mut();
-      if cache.len() >= 64 {
-        cache.clear();
-      }
-      cache.insert(source.to_string(), statements.clone());
-    });
+    BINDING_PARSE_CACHE
+      .with(|c| c.borrow_mut().insert(source, statements.clone()));
     statements
   };
   evaluate_statements(&statements).ok()
@@ -3002,21 +3122,75 @@ thread_local! {
 /// Starting with `{` and ending with `}` is not enough: `{1, 2} {3, 4}` also
 /// does, and it is an implicit multiplication (`{3, 8}`), not a list literal.
 /// Callers use this to keep the list fast path from echoing such input back.
-fn is_single_brace_group(s: &str) -> bool {
+/// Whether `s` is a list literal in the exact form it prints in: braces,
+/// `, ` separators and atoms that evaluate to themselves (canonical
+/// integers and symbols without a value). See the list fast path in
+/// `interpret`.
+fn is_canonical_list_literal(s: &str) -> bool {
+  let self_evaluating_symbol = |name: &str| {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+      && chars.all(|c| c.is_ascii_alphanumeric())
+      && evaluator::named_color_expr(name).is_none()
+      && !ENV.with(|e| e.borrow().contains_key(name))
+      && !matches!(
+        name,
+        "Now"
+          | "Today"
+          | "Tomorrow"
+          | "Yesterday"
+          | "Thick"
+          | "Thin"
+          | "Dashed"
+          | "Dotted"
+          | "DotDashed"
+          | "Nothing"
+      )
+  };
+  let canonical_integer = |digits: &str| {
+    !digits.is_empty()
+      && digits.bytes().all(|b| b.is_ascii_digit())
+      && (digits == "0" || !digits.starts_with('0'))
+  };
+  let bytes = s.as_bytes();
   let mut depth = 0usize;
-  for (i, c) in s.char_indices() {
-    match c {
-      '{' => depth += 1,
-      '}' => {
+  let mut i = 0;
+  // After `{` an element or `}` may follow; after an element `, ` or `}`.
+  let mut expect_element = true;
+  while i < bytes.len() {
+    match bytes[i] {
+      b'{' if expect_element => {
+        depth += 1;
+        i += 1;
+      }
+      b'}' if depth > 0 && (!expect_element || bytes[i - 1] == b'{') => {
         depth -= 1;
-        if depth == 0 && i + c.len_utf8() != s.len() {
-          return false;
+        expect_element = false;
+        i += 1;
+        if depth == 0 {
+          return i == bytes.len();
         }
       }
-      _ => {}
+      b',' if !expect_element && bytes.get(i + 1) == Some(&b' ') => {
+        expect_element = true;
+        i += 2;
+      }
+      _ if expect_element && depth > 0 => {
+        let len = bytes[i..]
+          .iter()
+          .take_while(|b| b.is_ascii_alphanumeric())
+          .count();
+        let atom = &s[i..i + len];
+        if !(canonical_integer(atom) || self_evaluating_symbol(atom)) {
+          return false;
+        }
+        expect_element = false;
+        i += len;
+      }
+      _ => return false,
     }
   }
-  depth == 0
+  false
 }
 
 /// Render a bare machine-real literal for the `interpret` fast path, applying
@@ -3161,82 +3335,22 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
     }
   }
 
-  // Fast path for simple list literals like {a, b, c}
-  // This handles many cases where we're just passing data around
+  // Fast path for list literals already written the way they print:
+  // `{a, b, {1, 2}}`, nothing but canonical integers and plain symbols
+  // that stand for themselves, separated by `, `. Anything else (other
+  // spacing, implicit products, leading zeros, a symbol with a value) goes
+  // through the parser.
+  // In visual mode fall through to the full parser so a list of literals
+  // gets a typeset SVG with digit-grouped numbers (`{10000}` → `{10 000}`);
+  // the CLI keeps the fast return. Falling through is also what lets
+  // `interpret_with_stdout` report a structured result here — it always
+  // runs in visual mode, so this early return never fires for it and
+  // needs no `set_fast_path_result_expr`.
   if trimmed.starts_with('{')
-    && trimmed.ends_with('}')
-    && is_single_brace_group(trimmed)
+    && !is_visual_mode()
+    && is_canonical_list_literal(trimmed)
   {
-    // Check if it's a simple list (no operators that need evaluation)
-    if !trimmed.contains("->")
-      && !trimmed.contains(":>")
-      && !trimmed.contains("/.")
-      && !trimmed.contains("//")
-      && !trimmed.contains("/@")
-      && !trimmed.contains("@@")
-      && !trimmed.contains('!')
-      && !trimmed.contains('+')
-      && !trimmed.contains('-')
-      && !trimmed.contains('*')
-      && !trimmed.contains('/')
-      && !trimmed.contains('[')
-      && !trimmed.contains('"')
-      && !trimmed.contains('#')
-      && !trimmed.contains("Nothing")
-      && !trimmed.contains(" . ")
-      && !trimmed.contains(".{")
-      && !trimmed.contains('^')
-      && !trimmed.contains('.')
-      && !trimmed.contains('=')
-      && !trimmed.contains('~')
-      && !trimmed.contains('<')
-      && !trimmed.contains('>')
-      && !trimmed.contains('&')
-      && !trimmed.contains('|')
-      && !trimmed.contains('?')
-      && !trimmed.contains(';')
-      && !trimmed.contains('@')
-      && !trimmed.contains('\u{2A2F}') // ⨯ Cross product
-      && !trimmed.contains('\u{F4A0}') // \[Cross] PUA form
-      && !trimmed.contains('\u{F3C4}') // pre-13 \[Cross] PUA form
-      && !trimmed.contains("\\[")
-    // any named character operator
-    // Reals may need scientific notation formatting
-    {
-      // Check if any element needs evaluation (named colors, date symbols, etc.)
-      let needs_eval = trimmed[1..trimmed.len() - 1].split(',').any(|item| {
-        let item = item.trim();
-        evaluator::named_color_expr(item).is_some()
-          // A name that stands for something — a `$…` system variable, or a
-          // symbol this session has assigned to — has to be looked up;
-          // echoing the name back would report the symbol instead of its
-          // value.
-          || item.starts_with('$')
-          || ENV.with(|e| e.borrow().contains_key(item))
-          || matches!(
-            item,
-            "Now"
-              | "Today"
-              | "Tomorrow"
-              | "Yesterday"
-              | "Thick"
-              | "Thin"
-              | "Dashed"
-              | "Dotted"
-              | "DotDashed"
-          )
-      });
-      // In visual mode fall through to the full parser so a list of literals
-      // gets a typeset SVG with digit-grouped numbers (`{10000}` → `{10 000}`);
-      // the CLI keeps the fast return. Falling through is also what lets
-      // `interpret_with_stdout` report a structured result here — it always
-      // runs in visual mode, so this early return never fires for it and
-      // needs no `set_fast_path_result_expr`.
-      if !needs_eval && !is_visual_mode() {
-        // Simple list with no function calls or operators - return as-is
-        return Ok(trimmed.to_string());
-      }
-    }
+    return Ok(trimmed.to_string());
   }
 
   // Fast path for simple identifiers (variable lookup)
@@ -3598,79 +3712,104 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         // `;`-separated statements as a CompoundExpression, where Return
         // bubbles past the remaining steps.
         let mut return_short_circuit = false;
-        let mut result_expr =
-          match evaluator::evaluate_expr_to_expr(expr_to_eval) {
-            Err(InterpreterError::ReturnValue(val)) => {
-              return_short_circuit = true;
-              *val
-            }
-            Ok(syntax::Expr::FunctionCall { ref name, ref args })
-              if name == "Return" && args.len() == 1 =>
+        let mut result_expr = match evaluator::evaluate_expr_to_expr(
+          expr_to_eval,
+        ) {
+          Err(InterpreterError::ReturnValue(val)) => {
+            return_short_circuit = true;
+            *val
+          }
+          Ok(syntax::Expr::FunctionCall { ref name, ref args })
+            if name == "Return" && args.len() == 1 =>
+          {
+            return_short_circuit = true;
+            args[0].clone()
+          }
+          Err(InterpreterError::Abort) => {
+            return Ok("$Aborted".to_string());
+          }
+          // A failed memory reservation already printed `nomem`; its
+          // uncaught SystemException leaves no result, as wolframscript
+          // does.
+          Err(InterpreterError::Terminated(
+            evaluator::resource_limits::OUT_OF_MEMORY,
+          )) => {
+            take_termination();
+            evaluator::resource_limits::report_uncaught_system_exception();
+            NO_RESULT.with(|n| n.set(true));
+            return Ok("\0".to_string());
+          }
+          Err(InterpreterError::Terminated(tag)) => {
+            take_termination();
+            return Ok(format!("TerminatedEvaluation[{tag}]"));
+          }
+          Err(InterpreterError::GotoSignal(tag)) => {
+            // Search for matching Label in the top-level expression list
+            if let Some(label_idx) =
+              evaluator::find_label_index(&expr_asts, &tag)
             {
-              return_short_circuit = true;
-              args[0].clone()
-            }
-            Err(InterpreterError::Abort) => {
-              return Ok("$Aborted".to_string());
-            }
-            // A failed memory reservation already printed `nomem`; its
-            // uncaught SystemException leaves no result, as wolframscript
-            // does.
-            Err(InterpreterError::Terminated(
-              evaluator::resource_limits::OUT_OF_MEMORY,
-            )) => {
-              take_termination();
-              evaluator::resource_limits::report_uncaught_system_exception();
-              NO_RESULT.with(|n| n.set(true));
-              return Ok("\0".to_string());
-            }
-            Err(InterpreterError::Terminated(tag)) => {
-              take_termination();
-              return Ok(format!("TerminatedEvaluation[{tag}]"));
-            }
-            Err(InterpreterError::GotoSignal(tag)) => {
-              // Search for matching Label in the top-level expression list
-              if let Some(label_idx) =
-                evaluator::find_label_index(&expr_asts, &tag)
-              {
-                // Find the stmt index corresponding to this expr_ast index
-                let mut expr_count = 0;
-                for (si, s) in stmts.iter().enumerate() {
-                  if matches!(s, ProgramStmt::Expr(_)) {
-                    if expr_count == label_idx {
-                      stmt_idx = si + 1; // resume after the Label
-                      continue 'goto_loop;
-                    }
-                    expr_count += 1;
+              // Find the stmt index corresponding to this expr_ast index
+              let mut expr_count = 0;
+              for (si, s) in stmts.iter().enumerate() {
+                if matches!(s, ProgramStmt::Expr(_)) {
+                  if expr_count == label_idx {
+                    stmt_idx = si + 1; // resume after the Label
+                    continue 'goto_loop;
                   }
+                  expr_count += 1;
                 }
               }
-              let tag_str = syntax::expr_to_string(&tag);
-              emit_message(&format!(
-                "Goto::nolabel: Label {tag_str} not found."
-              ));
-              helpers::null_expr()
             }
-            Err(InterpreterError::ThrowValue(val, tag)) => {
-              // An uncaught Throw aborts evaluation at top level.
-              // wolframscript emits Throw::nocatch and produces no result;
-              // surface the same message instead of leaking the internal
-              // error. The throw form shows its value (and tag, if any).
-              let throw_args = match tag {
-                Some(t) => vec![*val, *t],
-                None => vec![*val],
-              };
-              let throw_expr = helpers::call("Throw", throw_args);
-              emit_message(&format!(
-                "Throw::nocatch: Uncaught {} returned to top level.",
-                syntax::format_expr(&throw_expr, syntax::ExprForm::Output)
-              ));
-              // wolframscript produces no result (the message is the only
-              // output), so return an empty string rather than a value.
-              return Ok(String::new());
-            }
-            other => other?,
-          };
+            // Like an uncaught Throw, a Goto without its Label ends the
+            // whole evaluation with no result (wolframscript-verified).
+            emit_message(&syntax::format_message_with_expr(
+              "Goto::nolabel: Label ",
+              &tag,
+              " not found.",
+            ));
+            return Ok(String::new());
+          }
+          Err(InterpreterError::ThrowValue(val, tag)) => {
+            // An uncaught Throw aborts evaluation at top level.
+            // wolframscript emits Throw::nocatch and produces no result;
+            // surface the same message instead of leaking the internal
+            // error. The throw form shows its value (and tag, if any).
+            let throw_args = match tag {
+              Some(t) => vec![*val, *t],
+              None => vec![*val],
+            };
+            let throw_expr = helpers::call("Throw", throw_args);
+            emit_message(&format!(
+              "Throw::nocatch: Uncaught {} returned to top level.",
+              syntax::format_expr(&throw_expr, syntax::ExprForm::Output)
+            ));
+            // wolframscript produces no result (the message is the only
+            // output), so return an empty string rather than a value.
+            return Ok(String::new());
+          }
+          // A Break[] or Continue[] outside any loop abandons the
+          // statement with `nofwd`, again leaving no result.
+          Err(
+            signal @ (InterpreterError::BreakSignal
+            | InterpreterError::ContinueSignal),
+          ) => {
+            let head = if matches!(signal, InterpreterError::BreakSignal) {
+              "Break"
+            } else {
+              "Continue"
+            };
+            let shown = crate::evaluator::core_eval::loop_signal_call()
+              .map_or_else(
+                || format!("{head}[]"),
+                |c| crate::syntax::expr_to_string(&c),
+              );
+            emit_message(&format!(
+              "{head}::nofwd: No enclosing For, While, Until or Do found for {shown}."
+            ));
+            return Ok(String::new());
+          }
+          other => other?,
+        };
         // A termination whose `Err` was swallowed on the way up still
         // terminates the statement: the latch outlives the signal, so the
         // value that came back instead is not one wolframscript would give.
@@ -4654,6 +4793,23 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
         && let Some(labeled) = distribute_wrapper_into_labeled(&expr) =>
     {
       match render_grid_if_needed(labeled) {
+        graphics @ syntax::Expr::Graphics { .. } => graphics,
+        _ => expr,
+      }
+    }
+    // `TraditionalForm[Pane[Text[Style[formula, 18]], size]]` (any
+    // `Pane`/`Panel`/`Framed`/`Text` layout): the form reaches the formula
+    // inside the boxes, which then keep their own size and alignment just as
+    // when the form is written around the formula itself.
+    syntax::Expr::FunctionCall { name, args }
+      if name == "TraditionalForm"
+        && args.len() == 1
+        && is_display_wrapper(&args[0]) =>
+    {
+      match render_grid_if_needed(push_form_to_text(
+        &args[0],
+        "TraditionalForm",
+      )) {
         graphics @ syntax::Expr::Graphics { .. } => graphics,
         _ => expr,
       }
@@ -5927,6 +6083,32 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
     && name == "Text"
     && args.len() == 1
   {
+    // `Text[TraditionalForm[Column[…]]]` (what a form wrapper around a
+    // `Text` layout hoists to) typesets the layout's items one by one, as
+    // the same layout does on its own, so they stay inside the `Text` and
+    // are set in its face rather than as one monospace picture.
+    // A `StandardForm` around a layout typesets its items as they are.
+    let content = match &args[0] {
+      syntax::Expr::FunctionCall {
+        name: form,
+        args: fargs,
+      } if form == "StandardForm"
+        && fargs.len() == 1
+        && functions::graphics::is_traditional_layout(&fargs[0]) =>
+      {
+        Some(fargs[0].clone())
+      }
+      other if holds_traditional_layout(other) => {
+        Some(push_traditional_form_into_layout(other.clone()))
+      }
+      _ => None,
+    };
+    if let Some(content) = content {
+      return render_inline_display_wrapper(&syntax::Expr::FunctionCall {
+        name: name.clone(),
+        args: vec![content].into(),
+      });
+    }
     // A picture is drawn from the content set in the text face, so the
     // text of a layout inside (`Text[Row[{"Depth = ", x, " m"}]]`) is
     // proportional too.
@@ -6032,10 +6214,13 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
   }
   // A fixed-size `Pane` of text keeps its box as well: the text is set in
   // it by the Pane's `Alignment`, and the box is as tall as the Pane says,
-  // not as tall as the text.
-  if let syntax::Expr::FunctionCall { name, .. } = expr
+  // not as tall as the text. A `Pane[text, w]` that sets a width alone is
+  // `w` wide, its text broken into lines there.
+  if let syntax::Expr::FunctionCall { name, args } = expr
     && name == "Pane"
-    && pane_fixed_size(expr).is_some()
+    && (pane_fixed_size(expr).is_some()
+      || (evaluator::dispatch::io_functions::pane_width_only(args).is_some()
+        && !evaluator::lays_out_a_graphic(&args[0])))
   {
     let svg = evaluator::expr_to_svg(expr);
     if svg.starts_with("<svg") {
@@ -6230,6 +6415,12 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
       &directives,
     ));
   }
+  // `Magnify[layout, s]` shows the drawn layout (a `Grid`, `Column`, …)
+  // `s` times its size. Pictures, images and sounds have passes of their
+  // own; a content that no pass draws keeps the `Magnify` text echo.
+  if let Some(magnified) = render_magnified_layout(expr) {
+    return magnified;
+  }
   // `StyleForm` is displayed exactly as `Style`. A result that no pass
   // draws keeps its own spelling, since it is then printed as text.
   if let Some(styled) = functions::graphics::style_forms_as_style(expr) {
@@ -6252,6 +6443,50 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
   } else {
     render_visual_display_pipeline_impl(expr)
   }
+}
+
+/// Draw `Magnify[content]` / `Magnify[content, s]` whose `content` is a
+/// layout the display pipeline draws as a picture, scaled by `s` (1 when
+/// omitted). `None` for anything else — a magnified graphic, image or
+/// sound is drawn by its own pass, and content that does not draw as a
+/// picture is left for the text echo.
+fn render_magnified_layout(expr: &syntax::Expr) -> Option<syntax::Expr> {
+  let syntax::Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "Magnify" || args.is_empty() || args.len() > 2 {
+    return None;
+  }
+  if matches!(
+    &args[0],
+    syntax::Expr::Graphics { .. } | syntax::Expr::Image { .. }
+  ) || matches!(&args[0], syntax::Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Sound" | "Audio"))
+  {
+    return None;
+  }
+  let factor = match args.get(1) {
+    Some(s) => functions::math_ast::try_eval_to_f64(s)
+      .filter(|f| f.is_finite() && *f > 0.0)?,
+    None => 1.0,
+  };
+  // Whatever the content's passes capture is replaced by the scaled
+  // picture (or, when it does not draw, by the outer passes' own result).
+  let captured = captured_graphics_count();
+  let rendered = render_visual_display_pipeline(&args[0]);
+  truncate_captured_graphics(captured);
+  let syntax::Expr::Graphics { svg, .. } = &rendered else {
+    return None;
+  };
+  let (w, h) = functions::graphics::parse_svg_wh(svg);
+  if w <= 0.0 || h <= 0.0 {
+    return Some(graphics_result(svg.clone()));
+  }
+  Some(graphics_result(functions::graphics::resize_svg_root(
+    svg,
+    w * factor,
+    h * factor,
+  )))
 }
 
 /// Whether `expr` is `Text[content]`, possibly inside display wrappers
@@ -6413,7 +6648,12 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     && let Some(html) = image_display_svg(&expr)
   {
     capture_graphics(&functions::graphics::clip_svg_to_pane_box(
-      &html, w, h, align, false, shrink,
+      &html,
+      w,
+      h,
+      align,
+      functions::graphics::pane_picture_is_auto_sized(&expr),
+      shrink,
     ));
     return helpers::id_expr("-Image-");
   }
@@ -6494,6 +6734,25 @@ fn measured_width(content: &syntax::Expr) -> f64 {
     functions::graphics::parse_svg_wh(&evaluator::expr_to_svg(content)).0;
   truncate_captured_graphics(captured);
   width
+}
+
+/// Whether `push_traditional_form_into_layout` rewrites `expr`: a
+/// `TraditionalForm` around a layout it typesets item by item, possibly
+/// under `Style`/`Text` wrappers.
+fn holds_traditional_layout(expr: &syntax::Expr) -> bool {
+  match expr {
+    syntax::Expr::FunctionCall { name, args }
+      if name == "TraditionalForm" && args.len() == 1 =>
+    {
+      functions::graphics::is_traditional_layout(&args[0])
+    }
+    syntax::Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Style" | "Text") && !args.is_empty() =>
+    {
+      holds_traditional_layout(&args[0])
+    }
+    _ => false,
+  }
 }
 
 /// Rewrite `TraditionalForm[Row[…]]` / `TraditionalForm[Column[…]]` (looking
@@ -6690,6 +6949,12 @@ pub(crate) fn column_svg_with_rendered_items(
   {
     return column_svg_with_rendered_items(&styled);
   }
+  // A `Column` that is laid out as a one-column `Grid` (dividers, row
+  // backgrounds, lines aligned on a character) leaves its items to the grid
+  // renderer, which draws them itself and can still see what they show.
+  if let Some(grid_args) = functions::graphics::column_as_grid_args(args) {
+    return functions::graphics::grid_svg_with_gaps(&grid_args, &[]).ok();
+  }
   // A `Column` is a container of its own: its automatically sized
   // pictures are drawn at the reduced size of a list, also when the
   // column is the whole displayed result (a notebook output or a
@@ -6876,10 +7141,15 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
       else {
         return expr;
       };
-      if inner_name == "Column" {
-        render_column_if_needed(styled)
-      } else {
-        render_row_if_needed(styled)
+      // A `Column` laid out as a one-column `Grid` (row backgrounds,
+      // dividers) comes back as that `Grid`, styled through its
+      // `BaseStyle`, so it is drawn by the grid renderer.
+      match &styled {
+        syntax::Expr::FunctionCall { name, .. } if name == "Grid" => {
+          render_grid_if_needed(styled)
+        }
+        _ if inner_name == "Column" => render_column_if_needed(styled),
+        _ => render_row_if_needed(styled),
       }
     }
     // `Style[Dynamic[…], directives…]` — a Demonstration idiom that styles
@@ -7343,9 +7613,12 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
       // Inside a layout an automatically sized picture takes the layout's
       // reduced `ImageSize`; what it holds is drawn at its own size.
       let sized = functions::container_layout::symbolic_graphics_args(args);
+      // (Evaluated already: its messages are not repeated.)
       if let Ok(rendered) =
         functions::container_layout::with_image_size_multiplier(1.0, || {
-          functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+          quietly(|| {
+            functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+          })
         })
       {
         rendered
@@ -7359,7 +7632,9 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
       let sized = functions::container_layout::symbolic_graphics_args(args);
       if let Ok(rendered) =
         functions::container_layout::with_image_size_multiplier(1.0, || {
-          functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+          quietly(|| {
+            functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+          })
         })
       {
         rendered
@@ -9642,12 +9917,18 @@ fn store_function_definition(
       Some(StoredValue::Association(_))
     )
   });
-  if holds_association
+  // Likewise a head bound to another symbol or call: with `g = f`,
+  // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
+  if (holds_association
+    || evaluator::assignment::lhs_head_is_rebound(&func_name))
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {
-    evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
-    return Ok(None);
+    let result = evaluator::assignment::set_delayed_ast(&lhs_expr, &rhs_expr)?;
+    return Ok(match &result {
+      syntax::Expr::Identifier(s) if s == "$Failed" => Some(s.clone()),
+      _ => None,
+    });
   }
 
   // Reject assignments to built-in Protected heads (e.g. `Sin`,

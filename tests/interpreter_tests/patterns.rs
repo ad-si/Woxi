@@ -105,6 +105,40 @@ mod pattern_matching {
     }
 
     #[test]
+    fn verbatim_keeps_hold_pattern_literal() {
+      // A `HoldPattern` inside `Verbatim` is part of the literal expression,
+      // not a pattern wrapper to strip.
+      assert_eq!(
+        interpret("MatchQ[HoldPattern[a], Verbatim[HoldPattern[a]]]").unwrap(),
+        "True"
+      );
+      assert_eq!(
+        interpret("MatchQ[a, Verbatim[HoldPattern[a]]]").unwrap(),
+        "False"
+      );
+      assert_eq!(
+        interpret("Cases[{HoldPattern[a], a}, Verbatim[HoldPattern[a]]]")
+          .unwrap(),
+        "{HoldPattern[a]}"
+      );
+    }
+
+    #[test]
+    fn verbatim_finds_down_value_lhs() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g[x_] := x; g[x_, y_] := x y; \
+           {MemberQ[First /@ DownValues[g], Verbatim[HoldPattern[g[x_]]]], \
+            MemberQ[First /@ DownValues[g], Verbatim[HoldPattern[g[y_]]]], \
+            MemberQ[First /@ DownValues[g], Verbatim[HoldPattern[g[x_, z_]]]]}"
+        )
+        .unwrap(),
+        "{True, False, False}"
+      );
+    }
+
+    #[test]
     fn blank_pattern_matches_any_expr_as_rule_lhs() {
       // `_ -> t` used as a rule matches any expression, so `x /. _->t` → t.
       assert_eq!(interpret("x /. _->t").unwrap(), "t");
@@ -1860,6 +1894,31 @@ mod filter_rules {
     assert_eq!(
       interpret("FilterRules[{x -> 1, y -> 2}, {a, b}]").unwrap(),
       "{}"
+    );
+  }
+
+  /// `Except[keys]` keeps the rules whose names are not among `keys`.
+  /// Regression: `Except[{name}]` kept every rule.
+  #[test]
+  fn except_key_list() {
+    assert_eq!(
+      interpret("FilterRules[{x -> 1, y -> 2, z :> 3}, Except[{x, z}]]")
+        .unwrap(),
+      "{y -> 2}"
+    );
+  }
+
+  #[test]
+  fn except_single_key_and_pattern() {
+    assert_eq!(
+      interpret(
+        "{FilterRules[{x -> 1, y -> 2}, Except[x]], \
+         FilterRules[{x -> 1, y -> 2}, Except[x | y]], \
+         FilterRules[{x -> 1, \"y\" -> 2}, Except[{\"x\", y}]], \
+         FilterRules[{x -> 1, y -> 2}, Except[{x -> 0}]]}"
+      )
+      .unwrap(),
+      "{{y -> 2}, {}, {}, {y -> 2}}"
     );
   }
 }
@@ -8145,6 +8204,53 @@ mod held_nesting_structure {
       )
       .unwrap(),
       "{False, True, True, {a, b + c}}"
+    );
+  }
+}
+
+mod repeated_names_across_sequences {
+  use super::*;
+
+  // A name repeated after a sequence pattern constrains the split: the
+  // sequences in front of and behind it have to be re-chosen until its
+  // occurrences agree, even when a later sequence would otherwise accept
+  // the first split it tries.
+  #[test]
+  fn top_level_repeat_backtracks_through_later_sequence() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{MatchQ[{1, 3, 1, 4}, {z_, w___, z_, u___}], \
+          MatchQ[f[1, 3, 1, 4], f[z_, w___, z_, u__]], \
+          MatchQ[{1, 3, 2, 4}, {z_, w___, z_, u___}], \
+          {1, 2, 3, 2, 4} /. {a___, x_, b___, x_, c___} :> {x}, \
+          Cases[{f[1, 2, 1, 3], f[1, 2, 3]}, f[x_, ___, x_, ___]]}"
+      )
+      .unwrap(),
+      "{True, True, False, {2}, {f[1, 2, 1, 3]}}"
+    );
+  }
+
+  // The repeated name sits inside a nested element and its first
+  // occurrence inside an earlier one.
+  #[test]
+  fn nested_repeat_chains_edges() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{{1, 2}, {3, 4}, {2, 5}} /. \
+          {{x_, y___, z_}, w___, {z_, t_}, u___} :> {{x, y, z, t}, u, w}"
+      )
+      .unwrap(),
+      "{{1, 2, 5}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret(
+        "Transpose[{Range[12], RotateRight[Range[12], 5]}] //. \
+          {{x_, y___, z_}, w___, {z_, t_}, u___} :> {{x, y, z, t}, u, w}"
+      )
+      .unwrap(),
+      "{{1, 8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1}}"
     );
   }
 }
