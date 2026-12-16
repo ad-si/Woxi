@@ -32,9 +32,10 @@ fn unknown_option_fallback(head: &str, args: &[Expr]) -> Expr {
   if let Some(opt) = option_name
     && !known(&opt)
   {
-    crate::emit_message(&format!(
-      "{head}::optx: Unknown option {opt} in {}.",
-      expr_to_string(&call)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::optx: Unknown option {opt} in "),
+      &call,
+      ".",
     ));
   }
   call
@@ -863,7 +864,9 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `2 a x`). The imaginary unit parses as Identifier("I"), so `-2 I x` is a
   // two-"variable" monomial that hit exactly this bug.
   if collect_additive_terms(&expanded).len() == 1 {
-    return crate::evaluator::evaluate_expr_to_expr(&expanded);
+    return crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&expanded)
+    });
   }
   if vars.len() > 1 {
     // Multivariate polynomial — try Kronecker substitution

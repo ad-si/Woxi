@@ -331,9 +331,10 @@ fn listener_object_id(expr: &Expr) -> Option<i128> {
 /// it leaves `$MessageList` alone.
 #[cfg(not(target_arch = "wasm32"))]
 fn invalid_socket_message(uuid: &str) {
-  crate::emit_message_to_stdout(&format!(
-    "The socket object {} is invalid or not open.",
-    expr_to_string(&socket_expr(uuid))
+  crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+    "The socket object ",
+    &socket_expr(uuid),
+    " is invalid or not open.",
   ));
 }
 
@@ -2995,10 +2996,13 @@ fn dispatch_native(
     "DeleteObject" if args.len() == 1 => {
       if let Some(id) = listener_object_id(&args[0]) {
         if !stop_listener(id) {
-          crate::emit_message_to_stdout(&format!(
-            "The socket listener {} is invalid or not open.",
-            expr_to_string(&args[0])
-          ));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "The socket listener ",
+              &args[0],
+              " is invalid or not open.",
+            ),
+          );
           return Some(Ok(fail_expr()));
         }
         return Some(Ok(null_expr()));
