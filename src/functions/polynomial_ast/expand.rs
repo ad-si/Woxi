@@ -685,17 +685,20 @@ pub fn expand_expr(expr: &Expr) -> Expr {
         Some((base, n)) => {
           distribute_product(&num_exp, &pow2(base, Expr::Integer(-n)))
         }
-        None => div2(num_exp, expand_expr(right)),
+        // Expand leaves a denominator as written: `Expand[x/(2 (a + b) +
+        // c)]` is `x/(2*(a + b) + c)` (ExpandDenominator expands it).
+        None => div2(num_exp, *right.clone()),
       }
     }
 
     // A power with a non-integer exponent is no product to multiply out:
-    // its base stays as written (`((1 - p)/p)^n`, `Sqrt[a (b + c)]`).
+    // its base stays as written (`((1 - p)/p)^n`, `Sqrt[a (b + c)]`), and
+    // nor is a denominator, a negative power (`(2 (a + b) + c)^-2`).
     Expr::BinaryOp {
       op: BinaryOperator::Power,
       right,
       ..
-    } if !matches!(right.as_ref(), Expr::Integer(_)) => expr.clone(),
+    } if !matches!(right.as_ref(), Expr::Integer(n) if *n >= 0) => expr.clone(),
     Expr::BinaryOp { op, left, right } => {
       let left_exp = expand_expr(left);
       let right_exp = expand_expr(right);
@@ -816,7 +819,10 @@ pub fn expand_expr(expr: &Expr) -> Expr {
         }
         result
       }
-      "Power" if args.len() == 2 && !matches!(args[1], Expr::Integer(_)) => {
+      "Power"
+        if args.len() == 2
+          && !matches!(args[1], Expr::Integer(n) if n >= 0) =>
+      {
         expr.clone()
       }
       "Power" if args.len() == 2 => {
