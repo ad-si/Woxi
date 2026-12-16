@@ -44817,8 +44817,17 @@ fn text_cell_runs(
       runs.push((markup, bold));
       Some(())
     }
+    // A number under `NumberForm` or one of its siblings sets as the text
+    // it formats to (`PaddedForm[0.908, {3, 3}]` is `" 0.908"`).
     Expr::FunctionCall { name, args }
-      if name == "NumberForm" && !args.is_empty() =>
+      if matches!(
+        name.as_str(),
+        "NumberForm"
+          | "PaddedForm"
+          | "ScientificForm"
+          | "EngineeringForm"
+          | "AccountingForm"
+      ) && !args.is_empty() =>
     {
       // The formatted value must itself be one line of plain text.
       let mut inner = Vec::new();
@@ -46606,7 +46615,10 @@ fn grid_svg_styled_internal_reporting(
     // Every cell already carries `pad_y` of the gap.
     _ if let Some(gap) = picture_gap => (gap - pad_y).max(0.0),
     (Some(g), _) => g, // TableSpacing → pixels directly
-    (None, Some(v)) => v * font_size, // Spacings v in ems → pixel gap
+    // A vertical `Spacings` unit adds 0.8 em to the row's line: with
+    // `Spacings -> {w, 2}` a framed row of 14 pt text is 38.8 pt tall and
+    // one of 16 pt text 41 pt, as the front end draws them.
+    (None, Some(v)) => v * 0.8 * font_size,
     // Spacings -> Offset[d]: as given; by default no extra row gap.
     (None, None) => match (spacing_points_v, spacing_scaled_v) {
       (Some(points), _) => points.max(0.0),
