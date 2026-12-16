@@ -8675,6 +8675,36 @@ mod tests {
     assert_eq!(codes, vec!["-28.", "13.18", "3"]);
   }
 
+  /// Regression: a body that rebinds a slider's variable to a machine real
+  /// (`n = N[n]`) made the slider continuous, replacing its explicit step
+  /// (`{n, 1, 100, 1}`) with a hundredth of its range.
+  #[test]
+  fn real_written_back_keeps_explicit_slider_step() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[n = N[n]; m = N[m]; {n, m}, {{n, 30}, 1, 100, 1}, \
+       {{m, 30}, 1, 100}]",
+    )
+    .expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("build widget");
+    let steps: Vec<(String, f64, String)> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ControlState::Continuous { name, step, .. } => {
+          Some((name.clone(), *step, c.current_code()))
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      steps,
+      vec![
+        ("n".to_string(), 1.0, "30.".to_string()),
+        ("m".to_string(), 0.99, "30.".to_string())
+      ]
+    );
+  }
+
   /// Regression: a saved whole-number machine real (`b = 100.`, as a dump
   /// records a slider whose bounds are dynamic) keeps the spec's explicit
   /// integer step instead of falling back to a hundredth of the range,
