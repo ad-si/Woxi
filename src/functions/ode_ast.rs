@@ -68,12 +68,17 @@ pub fn dsolve_ast_with_head(
        first argument."
         .to_string()
     } else {
-      format!(
-        "{head}::deqn: Equation or list of equations expected instead of {} \
-         in the first argument {}.",
-        crate::syntax::expr_to_string(bad),
-        crate::syntax::expr_to_string(&args[0])
-      )
+      crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::deqn: Equation or list of equations expected instead of "
+        )),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          " in the first argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ])
     });
     return Ok(unevaluated(head, args));
   }
@@ -3618,7 +3623,7 @@ fn solve_parameter_ode_group(
 /// makes every pairwise equation a valid consequence of the chain, so this
 /// expansion is lossless. Equations that aren't a longer chain pass through
 /// unchanged.
-fn flatten_chained_equalities(items: &[Expr]) -> Vec<Expr> {
+pub(crate) fn flatten_chained_equalities(items: &[Expr]) -> Vec<Expr> {
   let mut out = Vec::with_capacity(items.len());
   for item in items {
     if let Expr::Comparison {
@@ -7481,6 +7486,13 @@ fn ndsolve_system(
       })
       .collect(),
   );
+  // The mass matrix, when constant, factored once and shared by the
+  // integration and by the derivatives recovered at every grid point.
+  let mut cached_mass_matrix = constant_mass_matrix(
+    &residual_exprs,
+    residuals.len(),
+    &var_names[1 + n_state..],
+  );
   let mut points: Vec<(f64, Vec<f64>)> = match kind {
     ProblemKind::Initial { .. } => {
       // Initial state.
@@ -7503,11 +7515,6 @@ fn ndsolve_system(
         // run's stage evaluations is a large constant-factor speedup with
         // no change to the result: the linear solve at each stage is
         // unaffected, only where its matrix comes from.
-        let mut cached_mass_matrix = constant_mass_matrix(
-          &residual_exprs,
-          residuals.len(),
-          &var_names[1 + n_state..],
-        );
         if let Some(m) = cached_mass_matrix.as_mut()
           && delay_found.borrow().is_empty()
         {
@@ -7638,14 +7645,9 @@ fn ndsolve_system(
           start_guess.push(guess);
         }
       }
-      let constant_mass = constant_mass_matrix(
-        &residual_exprs,
-        residuals.len(),
-        &var_names[1 + n_state..],
-      );
       let Some(points) = solve_bvp_shooting(
         &residuals,
-        constant_mass.as_ref(),
+        cached_mass_matrix.as_ref(),
         &funcs,
         &state_offset,
         n_state,
@@ -7725,7 +7727,7 @@ fn ndsolve_system(
               funcs.len(),
               x,
               &s[..n_state],
-              None,
+              cached_mass_matrix.as_ref(),
             )
           })
           .collect()
@@ -9549,11 +9551,11 @@ fn integrate_leg(
         // The steps ran into a singularity: the leg ends there, as the
         // grid's does.
         LegEnd::Failed if progressed => {
-          crate::emit_message(&format!(
-            "NDSolve::ndsz: At {x_name} == {}, step size is effectively zero; \
-             singularity or stiff system suspected.",
-            crate::syntax::expr_to_string(&Expr::Real(lx))
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(lx)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
           return Ok(Some(done));
         }
         LegEnd::Failed => break,
@@ -9651,11 +9653,11 @@ fn integrate_leg(
           done.extend(leg.into_iter().skip(skip));
           if !stopped {
             let lx = done.last().map_or(from_x, |p| p.0);
-            crate::emit_message(&format!(
-              "NDSolve::ndsz: At {x_name} == {}, step size is effectively \
-               zero; singularity or stiff system suspected.",
-              crate::syntax::expr_to_string(&Expr::Real(lx))
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(lx)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
           }
           return Ok(Some(done));
         }
@@ -9705,11 +9707,11 @@ fn integrate_leg(
       if points.len() > 1 {
         // Named by the independent variable (`At t == 1.002`), as Wolfram
         // reports it.
-        crate::emit_message(&format!(
-          "NDSolve::ndsz: At {x_name} == {}, step size is effectively zero; \
-           singularity or stiff system suspected.",
-          crate::syntax::expr_to_string(&Expr::Real(x))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("NDSolve::ndsz: At {x_name} == ")),
+crate::syntax::MessagePiece::Expr(&Expr::Real(x)),
+crate::syntax::MessagePiece::Text(", step size is effectively zero; singularity or stiff system suspected.".to_string()),
+]));
       }
       return Ok(if points.len() > 1 { Some(points) } else { None });
     };
@@ -10673,6 +10675,12 @@ fn constant_mass_matrix(
 pub(crate) struct MassLu {
   lu: Vec<Vec<f64>>,
   pivots: Vec<usize>,
+  /// Per row, the first column of its multipliers (below the diagonal)
+  /// and one past the last nonzero column of its `U` part: the solves
+  /// skip the zeros outside, so a banded or diagonal matrix (a
+  /// discretized PDE, a scaled identity) is solved in linear time.
+  lower_start: Vec<usize>,
+  upper_end: Vec<usize>,
   /// The factor each row was divided by before elimination.
   scales: Vec<f64>,
   /// The residuals and the names of their variables, from which the
@@ -10711,17 +10719,37 @@ impl MassLu {
       }
       m.swap(col, pivot_row);
       pivots.push(pivot_row);
-      for row in col + 1..n {
-        let factor = m[row][col] / m[col][col];
-        for k in col + 1..n {
-          m[row][k] -= factor * m[col][k];
+      // Only the pivot row's nonzero columns change the rows below, and
+      // only rows with a nonzero in this column are changed at all.
+      let end = nonzero_end(&m[col], col + 1);
+      let (top, rest) = m.split_at_mut(col + 1);
+      let pivot = &top[col];
+      for row in rest.iter_mut() {
+        if row[col] == 0.0 {
+          continue;
         }
-        m[row][col] = factor;
+        let factor = row[col] / pivot[col];
+        for k in col + 1..end {
+          row[k] -= factor * pivot[k];
+        }
+        row[col] = factor;
       }
     }
+    let lower_start = m
+      .iter()
+      .enumerate()
+      .map(|(i, row)| row[..i].iter().position(|v| *v != 0.0).unwrap_or(i))
+      .collect();
+    let upper_end = m
+      .iter()
+      .enumerate()
+      .map(|(i, row)| nonzero_end(row, i + 1))
+      .collect();
     Some(Self {
       lu: m,
       pivots,
+      lower_start,
+      upper_end,
       scales,
       jacobian_source: None,
       state_jacobian: std::cell::OnceCell::new(),
@@ -10805,21 +10833,32 @@ impl MassLu {
     for (col, &pivot) in self.pivots.iter().enumerate() {
       rhs.swap(col, pivot);
     }
-    for col in 0..n {
-      for row in col + 1..n {
+    // Row by row, each row's terms subtracted in column order — the same
+    // operations, in the same order, as eliminating column by column.
+    for row in 0..n {
+      for col in self.lower_start[row]..row {
         rhs[row] -= m[row][col] * rhs[col];
       }
     }
     let mut sol = vec![0.0; n];
     for row in (0..n).rev() {
       let mut acc = rhs[row];
-      for k in row + 1..n {
+      for k in row + 1..self.upper_end[row] {
         acc -= m[row][k] * sol[k];
       }
       sol[row] = acc / m[row][row];
     }
     sol
   }
+}
+
+/// One past the last nonzero entry of `row` from `from` on (`from` when
+/// there is none).
+fn nonzero_end(row: &[f64], from: usize) -> usize {
+  row[from.min(row.len())..]
+    .iter()
+    .rposition(|v| *v != 0.0)
+    .map_or(from, |p| from + p + 1)
 }
 
 /// The coefficient of each highest-derivative placeholder (`names`, at
@@ -16593,14 +16632,15 @@ pub fn interpolation_ast(
     }
   }
   if !data_list.iter().any(has_atom) {
-    crate::emit_message(&format!(
-      "{head}::innd: First argument in {} does not contain a list of data \
-       and coordinates.",
-      crate::syntax::format_expr(
-        &data_evaluated,
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{head}::innd: First argument in "
+      )),
+      crate::syntax::MessagePiece::Expr(&data_evaluated),
+      crate::syntax::MessagePiece::Text(
+        " does not contain a list of data and coordinates.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated(head, args));
   }
   if data_list
@@ -16821,6 +16861,20 @@ pub fn interpolation_ast(
   }
 
   // Sort by x value, keeping each exact coordinate pair with its point.
+  // Data with any machine number is coerced to machine reals throughout,
+  // as wolframscript packs it: `Interpolation[{{0., 1}, {1., 2.}}]` stores
+  // `1.`, so an exact value among long machine data (the `{0., s0}` start
+  // of a `FoldList` path) neither stays exact nor makes every evaluation
+  // rescan the table for exact complex values.
+  if data_list
+    .iter()
+    .any(crate::functions::math_ast::contains_inexact_real)
+  {
+    for ((x, y), (xf, yf)) in exact_coords.iter_mut().zip(&points) {
+      *x = Expr::Real(*xf);
+      *y = Expr::Real(*yf);
+    }
+  }
   let mut order_index: Vec<usize> = (0..points.len()).collect();
   order_index.sort_by(|a, b| points[*a].0.partial_cmp(&points[*b].0).unwrap());
   points = order_index.iter().map(|i| points[*i]).collect();
@@ -18138,6 +18192,16 @@ pub(crate) fn is_exact_number(e: &Expr) -> bool {
   }
 }
 
+/// The `"DerivativeOrder"` property: `0` for the function itself,
+/// `Derivative[k]` for its k-th derivative.
+fn derivative_order_property(derivative_order: usize) -> Expr {
+  if derivative_order == 0 {
+    Expr::Integer(0)
+  } else {
+    call("Derivative", vec![Expr::Integer(derivative_order as i128)])
+  }
+}
+
 /// Answer an `InterpolatingFunction[…]["property"]` query from the stored
 /// `{x, y}` grid data. Returns `None` for unrecognized properties so the call
 /// stays unevaluated.
@@ -18181,11 +18245,7 @@ fn interpolating_function_property(
     "InterpolationOrder" => Some(list1(vec![Expr::Integer(order as i128)])),
     // wolframscript reports a differentiated interpolating function's order
     // as the Derivative operator itself, and a plain one's as 0.
-    "DerivativeOrder" => Some(if derivative_order == 0 {
-      Expr::Integer(0)
-    } else {
-      call("Derivative", vec![Expr::Integer(derivative_order as i128)])
-    }),
+    "DerivativeOrder" => Some(derivative_order_property(derivative_order)),
     _ => None,
   }
 }
@@ -18300,12 +18360,37 @@ pub(crate) fn kernel_grid_interpolating_function(
     }
     other => strip(other, n)?,
   };
-  Some(vec![
+  let mut native = vec![
     domain.clone(),
     values,
     Expr::List(orders.into()),
     Expr::List(grids.clone()),
-  ])
+  ];
+  let derivative = kernel_derivative_orders(info, n)?;
+  if derivative.iter().any(|&k| k != 0) {
+    native.push(Expr::List(
+      derivative.into_iter().map(Expr::Integer).collect(),
+    ));
+  }
+  Some(native)
+}
+
+/// The partial derivative orders a kernel-layout `InterpolatingFunction`
+/// stands for, from the sixth entry of its header: `0` for the function
+/// itself, `{k1, …, kn}` for `Derivative[k1, …, kn]` of it (as a stored
+/// `NDSolve` solution holds `y'` next to `y`). `None` for anything else.
+fn kernel_derivative_orders(info: &[Expr], dims: usize) -> Option<Vec<i128>> {
+  match info.get(5) {
+    None | Some(Expr::Integer(0)) => Some(vec![0; dims]),
+    Some(Expr::List(orders)) if orders.len() == dims => orders
+      .iter()
+      .map(|o| match o {
+        Expr::Integer(k) if *k >= 0 => Some(*k),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
+  }
 }
 
 /// A kernel-layout spline `InterpolatingFunction` (`Method -> "Spline"`,
@@ -18333,12 +18418,26 @@ fn kernel_spline_interpolating_function(
 pub(crate) fn kernel_interpolating_function_to_native(
   func_args: &[Expr],
 ) -> Option<Vec<Expr>> {
-  if let Some(native) = kernel_spline_interpolating_function(func_args) {
-    return Some(native);
+  let Expr::List(info) = &func_args.get(1)? else {
+    return None;
+  };
+  let [derivative] = kernel_derivative_orders(info, 1)?[..] else {
+    return None;
+  };
+  let mut native =
+    if let Some(native) = kernel_spline_interpolating_function(func_args) {
+      native
+    } else {
+      let mut pairs = kernel_interpolating_function_to_pairs(func_args)?;
+      let order = pairs.pop()?;
+      vec![func_args[0].clone(), Expr::List(pairs.into()), order]
+    };
+  // The derivative order follows the interpolation order, as
+  // `Derivative[k][f]` of a native function leaves it.
+  if derivative != 0 {
+    native.push(Expr::Integer(derivative));
   }
-  let mut pairs = kernel_interpolating_function_to_pairs(func_args)?;
-  let order = pairs.pop()?;
-  Some(vec![func_args[0].clone(), Expr::List(pairs.into()), order])
+  Some(native)
 }
 
 /// A kernel InterpolatingFunction fitted to complex data stores every value
@@ -18633,18 +18732,9 @@ pub fn evaluate_interpolating_function(
     return evaluate_interpolating_function(&native, call_args);
   }
   if func_args.len() == 5
-    && let Some(native) = kernel_spline_interpolating_function(func_args)
+    && let Some(native) = kernel_interpolating_function_to_native(func_args)
   {
     return evaluate_interpolating_function(&native, call_args);
-  }
-  if func_args.len() == 5
-    && let Some(mut pairs) = kernel_interpolating_function_to_pairs(func_args)
-  {
-    let order = pairs.pop().unwrap_or(Expr::Integer(3));
-    return evaluate_interpolating_function(
-      &[func_args[0].clone(), Expr::List(pairs.into()), order],
-      call_args,
-    );
   }
 
   if !(2..=4).contains(&func_args.len()) || call_args.len() != 1 {
@@ -18866,6 +18956,9 @@ fn evaluate_interpolating_function_values(
   {
     use crate::functions::hermite_interpolation as hermite;
     if let Expr::String(prop) = &call_args[0] {
+      if prop == "DerivativeOrder" {
+        return Ok(derivative_order_property(derivative_order));
+      }
       if let Some(result) = hermite::property(&rows, order, prop) {
         return Ok(result);
       }
@@ -19095,7 +19188,8 @@ pub fn interpolating_function_anatomy_ast(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let interp = crate::evaluator::evaluate_expr_to_expr(&args[0])?;
+  let interp =
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&args[0]))?;
   if let Expr::FunctionCall {
     name: head,
     args: func_args,

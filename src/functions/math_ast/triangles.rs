@@ -302,13 +302,19 @@ pub fn sss_triangle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ] {
       if v >= vp + vq {
         bad = true;
-        crate::emit_message(&format!(
-          "SSSTriangle::tri: The triangle side {} should be less than the \
-           sum of sides {} and {}.",
-          expr_to_output(side),
-          expr_to_output(p),
-          expr_to_output(q)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "SSSTriangle::tri: The triangle side ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(side),
+          crate::syntax::MessagePiece::Text(
+            " should be less than the sum of sides ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(p),
+          crate::syntax::MessagePiece::Text(" and ".to_string()),
+          crate::syntax::MessagePiece::Expr(q),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
       }
     }
   }
