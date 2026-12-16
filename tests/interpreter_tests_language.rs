@@ -32,6 +32,7 @@ mod interpreter_tests {
   mod evaluation_reuse;
   mod function_application;
   mod function_definitions;
+  mod fuzz_hard_errors;
   mod interpret_to_expr_api;
   mod machine_specific;
   mod notebook_sweep_misc;

@@ -499,12 +499,47 @@ fn complex_root_modulus(expr: &Expr) -> Option<f64> {
   root_complex_parts(expr).map(|(re, im)| re.hypot(im))
 }
 
+/// The machine complex value `(re, im)` of a NumericQ expression, found by
+/// evaluating it under `N`. `None` for a non-numeric expression or one `N`
+/// cannot reduce to a number.
+fn numeric_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
+  if !crate::functions::predicate_ast::is_numeric_q(expr) {
+    return None;
+  }
+  let value = crate::evaluator::evaluate_function_call_ast(
+    "N",
+    std::slice::from_ref(expr),
+  )
+  .ok()?;
+  let (re, im) = try_extract_complex_float(&value)?;
+  (re.is_finite() && im.is_finite()).then_some((re, im))
+}
+
+/// The machine value of `Pi`, `E` or `Degree` — what `N` gives for them —
+/// read without evaluating `N`, which products like `60. Degree` would
+/// otherwise do for every factor they inspect.
+pub fn real_constant_f64(expr: &Expr) -> Option<f64> {
+  match expr {
+    Expr::Constant(name) | Expr::Identifier(name) => match name.as_str() {
+      "Pi" => Some(std::f64::consts::PI),
+      "E" => Some(std::f64::consts::E),
+      "Degree" => Some(std::f64::consts::PI / 180.0),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// The machine value of a numeric expression, or None.
 ///
 /// Exact numbers beyond the machine range (the radicals of huge integers a
 /// rationalized system's exact solution is made of) overflow or underflow
 /// in machine arithmetic even when their value is moderate; such an
 /// expression is evaluated at higher precision instead.
+fn is_e_constant(e: &Expr) -> bool {
+  matches!(e, Expr::Constant(name) | Expr::Identifier(name) if name == "E")
+}
+
 pub fn try_eval_to_f64(expr: &Expr) -> Option<f64> {
   let machine = try_eval_to_f64_machine(expr);
   if machine.is_some_and(|v| v.is_finite() && v != 0.0)
@@ -588,6 +623,11 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           }
         }
         BinaryOperator::Power => {
+          // A power of E is the exponential function, not a power of
+          // E's rounded value: `N[E^2]` is `7.38905609893065`.
+          if is_e_constant(left) {
+            return Some(r.exp());
+          }
           if l > 0.0
             && let Expr::FunctionCall { name, args } = right.as_ref()
             && name == "Rational"
@@ -808,7 +848,25 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       }
       "Abs" if args.len() == 1 => try_eval_to_f64_machine(&args[0])
         .map(f64::abs)
-        .or_else(|| complex_root_modulus(&args[0])),
+        .or_else(|| complex_root_modulus(&args[0]))
+        .or_else(|| {
+          numeric_complex_parts(&args[0]).map(|(re, im)| re.hypot(im))
+        }),
+      // `Re`/`Im`/`Arg` of any other numeric quantity — one that is complex
+      // on its way through, such as `ExpIntegralEi[ZetaZero[1] Log[39]]` —
+      // are real numbers (NumericQ), so e.g. `Point[ReIm[...]]` has numeric
+      // coordinates just as it does after `N`.
+      "Re" | "Im" | "Arg" if args.len() == 1 => {
+        let (re, im) = match try_eval_to_f64_machine(&args[0]) {
+          Some(v) => (v, 0.0),
+          None => numeric_complex_parts(&args[0])?,
+        };
+        Some(match name.as_str() {
+          "Re" => re,
+          "Im" => im,
+          _ => im.atan2(re),
+        })
+      }
       "Exp" if args.len() == 1 => {
         try_eval_to_f64_machine(&args[0]).map(f64::exp)
       }
@@ -854,6 +912,9 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       "Log2" if args.len() == 1 => try_eval_to_f64_machine(&args[0])
         .and_then(|v| if v > 0.0 { Some(v.log2()) } else { None }),
       "Power" if args.len() == 2 => {
+        if is_e_constant(&args[0]) {
+          return Some(try_eval_to_f64_machine(&args[1])?.exp());
+        }
         let b = try_eval_to_f64_machine(&args[0])?;
         if b > 0.0
           && let Expr::FunctionCall { name: r, args: ra } = &args[1]
@@ -928,7 +989,15 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       // evaluator. Extracting the result directly (rather than recursing
       // into `try_eval_to_f64`) avoids looping forever on a user function
       // tagged `NumericFunction` that has no definition to reduce it.
-      other if crate::functions::predicate_ast::is_numeric_function(other) => {
+      // (A call with an argument count its function refuses stays as it is
+      // and is no number; it is not evaluated again to find out.)
+      other
+        if crate::functions::predicate_ast::is_numeric_function(other)
+          && crate::evaluator::dispatch::arg_count::get_arg_count_range(
+            other,
+          )
+          .is_none_or(|(min, max)| (min..=max).contains(&args.len())) =>
+      {
         // Arguments in NHoldFirst/NHoldRest/NHoldAll positions (e.g. the
         // index of `ZetaZero[k]`) stay exact, as they do under `N`.
         let attrs = crate::evaluator::get_builtin_attributes(other);
@@ -981,8 +1050,10 @@ pub fn num_to_expr(n: f64) -> Expr {
 pub fn bigint_to_expr(n: BigInt) -> Expr {
   use num_traits::ToPrimitive;
   match n.to_i128() {
-    Some(i) => Expr::Integer(i),
-    None => Expr::BigInteger(n),
+    // i128::MIN stays big: its negation, which printing a sign or taking an
+    // absolute value needs, does not fit.
+    Some(i) if i != i128::MIN => Expr::Integer(i),
+    _ => Expr::BigInteger(n),
   }
 }
 
@@ -991,7 +1062,8 @@ pub fn expr_to_i128(e: &Expr) -> Option<i128> {
   use num_traits::ToPrimitive;
   match e {
     Expr::Integer(n) => Some(*n),
-    Expr::BigInteger(n) => n.to_i128(),
+    // i128::MIN is kept big (see bigint_to_expr).
+    Expr::BigInteger(n) => n.to_i128().filter(|&i| i != i128::MIN),
     _ => None,
   }
 }
@@ -2384,7 +2456,10 @@ pub fn expr_contains_head(expr: &Expr, head: &str) -> bool {
       expr_contains_head(func, head)
         || args.iter().any(|a| expr_contains_head(a, head))
     }
-    _ => false,
+    // Rules, comparisons, associations, …: their parts.
+    _ => crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| expr_contains_head(c, head)),
   }
 }
 

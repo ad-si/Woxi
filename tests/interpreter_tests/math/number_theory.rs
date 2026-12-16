@@ -7529,3 +7529,101 @@ mod number_theory_fuzz_edge_cases {
     assert!(w.is_empty(), "{w:?}");
   }
 }
+
+mod integer_name_ranges {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn reals_and_rationals() {
+    for (code, name) in [
+      ("IntegerName[3.25]", "three point two five"),
+      ("IntegerName[-2.5]", "minus two point five"),
+      ("IntegerName[12.05]", "twelve point zero five"),
+      ("IntegerName[1/2]", "zero point five"),
+      ("IntegerName[-1/8]", "minus zero point one two five"),
+      (
+        "IntegerName[1234.5]",
+        "one thousand two hundred thirty-four point five",
+      ),
+      ("IntegerName[2.0]", "two"),
+      ("IntegerName[1.5, \"Words\"]", "one point five"),
+      ("IntegerName[1.*^-30]", "zero point zero"),
+      (
+        "IntegerName[1.23456789012*^-12]",
+        "zero point zero zero zero zero zero zero zero zero zero zero zero \
+         one two three four five six seven eight nine",
+      ),
+      (
+        "IntegerName[1.*^14 + 0.5]",
+        "one hundred trillion point five",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), name, "{code}");
+    }
+    let r = interpret_with_stdout("IntegerName[1.5*^16]").unwrap();
+    assert_eq!(r.result, "IntegerName[1.5*^16]");
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.warnings[0].contains("IntegerName::outrange: Number 1.5 10"));
+  }
+
+  #[test]
+  fn large_integers() {
+    for (code, name) in [
+      ("IntegerName[10^20]", "100 quintillion"),
+      (
+        "IntegerName[123456789012345678901]",
+        "123 quintillion 456 quadrillion 789 trillion 12 billion 345 million \
+         678 thousand 901",
+      ),
+      ("IntegerName[-10^20]", "negative 100 quintillion"),
+      ("IntegerName[10^66]", "1 unvigintillion"),
+      ("IntegerName[10^70]", "10 duovigintillion"),
+      ("IntegerName[10^192]", "1 tresexagintillion"),
+      ("IntegerName[10^303]", "1 centillion"),
+      ("IntegerName[10^25, \"Words\"]", "ten septillion"),
+      (
+        "IntegerName[10^200, \"Words\"]",
+        "one hundred quinsexagintillion",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), name, "{code}");
+    }
+    assert_eq!(
+      interpret("IntegerName[10^309]").unwrap(),
+      format!("1 thousand {}", vec!["billion"; 34].join(" "))
+    );
+  }
+
+  #[test]
+  fn ordinals_are_spelled() {
+    for (code, name) in [
+      (
+        "IntegerName[1234, \"Ordinal\"]",
+        "one thousand two hundred thirty-fourth",
+      ),
+      (
+        "IntegerName[1001000, \"Ordinal\"]",
+        "one million one thousandth",
+      ),
+      ("IntegerName[-3, \"Ordinal\"]", "minus third"),
+      ("IntegerName[0, \"Ordinal\"]", "zeroth"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), name, "{code}");
+    }
+    assert!(
+      interpret("IntegerName[9007199254740992, \"Ordinal\"]")
+        .unwrap()
+        .ends_with("ninety-second")
+    );
+    let r = interpret_with_stdout("IntegerName[9007199254740993, \"Ordinal\"]")
+      .unwrap();
+    assert_eq!(r.result, "IntegerName[9007199254740993, Ordinal]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "IntegerName::outrange: Number 9007199254740993 is too large for the algorithms available for English."
+      ]
+    );
+  }
+}

@@ -259,6 +259,49 @@ fn collect_plus_terms(e: &Expr, out: &mut Vec<Expr>) {
 
 /// Whether a canonical Plus term carries a negative leading sign
 /// (a negative number, `-x`, or a product with a negative coefficient).
+/// A sum whose leading canonical term is negative, negated term by term:
+/// `-1 + x^2` gives `1 - x^2` and `-a + b` gives `a - b`. An odd or even
+/// function takes the sign out of such an argument the way it does out of
+/// `-x` (`Erf[-1 + x^2]` is `-Erf[1 - x^2]`, `Sin[a - b]` stays).
+pub(crate) fn negated_leading_negative_sum(e: &Expr) -> Option<Expr> {
+  let is_sum = matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    );
+  if !is_sum {
+    return None;
+  }
+  let mut terms = Vec::new();
+  collect_plus_terms(e, &mut terms);
+  if !terms.first().is_some_and(term_is_negative)
+    || negation_leads_negative(&terms)
+  {
+    return None;
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(
+    terms.into_iter().map(negate_expr).collect(),
+  ))
+  .ok()
+}
+
+/// Whether the sum of `terms`, negated term by term and put back in
+/// canonical order, still leads with a negative term. Flipping the sign of
+/// such a sum would only flip it back again (`-2 (1 - t) + I (-a - b)`
+/// negates to `-I (-a - b) + 2 (1 - t)`), so the sign stays inside.
+fn negation_leads_negative(terms: &[Expr]) -> bool {
+  let negated = plus(terms.iter().cloned().map(negate_expr).collect());
+  let Ok(negated) = crate::evaluator::evaluate_expr_to_expr(&negated) else {
+    return false;
+  };
+  let mut flipped = Vec::new();
+  collect_plus_terms(&negated, &mut flipped);
+  flipped.len() > 1 && flipped.first().is_some_and(term_is_negative)
+}
+
 pub(crate) fn term_is_negative(e: &Expr) -> bool {
   match e {
     Expr::Integer(n) => *n < 0,
@@ -347,7 +390,7 @@ fn extract_pi_phase(arg: &Expr) -> Option<(i64, bool, (i64, i64), Vec<Expr>)> {
   let flip = if pi_leads {
     pn < 0
   } else {
-    term_is_negative(&rest[0])
+    term_is_negative(&rest[0]) && !negation_leads_negative(&rest)
   };
   if flip {
     for t in &mut rest {
@@ -951,6 +994,21 @@ pub fn negate_expr(mut expr: Expr) -> Expr {
       }
       let mut new_args = std::mem::take(args);
       new_args[0] = Expr::Integer(-n);
+      return Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: new_args,
+      };
+    }
+    // Times with a leading machine-real coefficient: negate it in place
+    // (-(-2. a) => 2. a) instead of stacking a -1 that turns the term back
+    // into a negative one for callers that flip signs term by term.
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() >= 2
+        && matches!(&args[0], Expr::Real(_)) =>
+    {
+      let mut new_args = std::mem::take(args);
+      new_args[0] = negate_expr(new_args[0].clone());
       return Expr::FunctionCall {
         name: "Times".to_string(),
         args: new_args,
@@ -2567,10 +2625,11 @@ pub(crate) fn emit_machine_underflow(expr: &Expr) {
   if crate::machine_underflow_is_silent() {
     return;
   }
-  crate::emit_message(&format!(
-    "General::munfl: {} is too small to represent as a normalized machine \
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "General::munfl: ",
+    expr,
+    " is too small to represent as a normalized machine \
      number; precision may be lost.",
-    expr_to_string(expr)
   ));
 }
 
@@ -4910,7 +4969,10 @@ fn try_extract_hyperbolic_negated(expr: &Expr) -> Option<Expr> {
   }
   let mut terms = Vec::new();
   collect_plus_terms(expr, &mut terms);
-  if terms.len() > 1 && term_is_negative(&terms[0]) {
+  if terms.len() > 1
+    && term_is_negative(&terms[0])
+    && !negation_leads_negative(&terms)
+  {
     Some(plus(terms.into_iter().map(negate_expr).collect()))
   } else {
     None
@@ -7458,6 +7520,9 @@ pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigReduce", args));
   }
+  if let Some(result) = trig_reduce_reciprocal_quotient(&args[0])? {
+    return Ok(result);
+  }
   // A single reduction pass can leave a residual product of trig functions:
   // reducing Cos[x]^2 to (1 + Cos[2x])/2 and distributing over Sin[x] yields
   // (Sin[x] + Cos[2x] Sin[x])/2, whose Cos[2x] Sin[x] must be reduced again.
@@ -7495,6 +7560,122 @@ pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // so normalize the arguments after those algebraic passes.
 
   crate::evaluator::evaluate_expr_to_expr(&normalize_trig_arguments(&factored))
+}
+
+/// TrigReduce of a single product with reciprocal trig factors
+/// (`Sec[x]^2`, `Csc[x] Sec[x]`, `Sin[x]^2 Sec[x]^3`): the numerator and the
+/// denominator are reduced on their own. A denominator that reduces to one
+/// trig function goes back into the numerator as its reciprocal
+/// (`2 Csc[2 x]`); `Sec[x]` alone stays as it is.
+fn trig_reduce_reciprocal_quotient(
+  expr: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let reciprocal_of = |name: &str| match name {
+    "Sec" => Some("Cos"),
+    "Csc" => Some("Sin"),
+    "Sech" => Some("Cosh"),
+    "Csch" => Some("Sinh"),
+    _ => None,
+  };
+  let factors: Vec<Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    Expr::FunctionCall { name, .. } if name == "Plus" || name == "List" => {
+      return Ok(None);
+    }
+    Expr::FunctionCall { .. } | Expr::BinaryOp { .. } => {
+      match crate::functions::list_helpers_ast::expr_to_head_args(expr) {
+        Some((head, args)) if head == "Times" => args,
+        Some((head, _)) if head == "Plus" => return Ok(None),
+        _ => vec![expr.clone()],
+      }
+    }
+    _ => return Ok(None),
+  };
+  // (base, exponent) of a factor.
+  let power_parts = |e: &Expr| -> (Expr, Expr) {
+    match crate::functions::list_helpers_ast::expr_to_head_args(e) {
+      Some((head, args)) if head == "Power" && args.len() == 2 => {
+        (args[0].clone(), args[1].clone())
+      }
+      _ => (e.clone(), Expr::Integer(1)),
+    }
+  };
+  let mut numerator = Vec::new();
+  let mut denominator = Vec::new();
+  let mut has_reciprocal = false;
+  for factor in &factors {
+    let (base, exponent) = power_parts(factor);
+    let positive_int = matches!(exponent, Expr::Integer(n) if n >= 1);
+    match &base {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1 && positive_int && reciprocal_of(name).is_some() =>
+      {
+        has_reciprocal = true;
+        denominator.push(pow2(
+          call1(reciprocal_of(name).unwrap(), args[0].clone()),
+          exponent,
+        ));
+      }
+      Expr::FunctionCall { name, args }
+        if args.len() == 1
+          && positive_int
+          && trig_quotient_parts(name).is_some() =>
+      {
+        let (num, den, _) = trig_quotient_parts(name).unwrap();
+        numerator.push(pow2(call1(num, args[0].clone()), exponent.clone()));
+        denominator.push(pow2(call1(den, args[0].clone()), exponent));
+      }
+      _ => numerator.push(factor.clone()),
+    }
+  }
+  // A lone reciprocal has nothing to reduce.
+  if !has_reciprocal
+    || (factors.len() == 1
+      && matches!(power_parts(&factors[0]).1, Expr::Integer(1)))
+  {
+    return Ok(None);
+  }
+  let product = |items: Vec<Expr>| -> Result<Expr, InterpreterError> {
+    crate::evaluator::evaluate_expr_to_expr(&times(items))
+  };
+  let num = trig_reduce_ast(&[product(numerator)?])?;
+  let den = trig_reduce_ast(&[product(denominator)?])?;
+  // A denominator `c Trig[a]` becomes `Rec[a]/c` in the numerator.
+  let single = match &den {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let (consts, rest): (Vec<_>, Vec<_>) = args
+        .iter()
+        .cloned()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+      match rest.as_slice() {
+        [t] => Some((times(consts), t.clone())),
+        _ => None,
+      }
+    }
+    other => Some((Expr::Integer(1), other.clone())),
+  }
+  .and_then(|(c, t)| match &t {
+    Expr::FunctionCall { name, args } if args.len() == 1 => {
+      let rec = match name.as_str() {
+        "Cos" => "Sec",
+        "Sin" => "Csc",
+        "Cosh" => "Sech",
+        "Sinh" => "Csch",
+        _ => return None,
+      };
+      Some((c, call1(rec, args[0].clone())))
+    }
+    _ => None,
+  });
+  if let Some((c, rec)) = single {
+    let result =
+      crate::evaluator::evaluate_expr_to_expr(&div2(times(vec![num, rec]), c))?;
+    return Ok(Some(result));
+  }
+  let quotient = crate::evaluator::evaluate_expr_to_expr(&div2(num, den))?;
+  let combined =
+    crate::evaluator::evaluate_function_call_ast("Together", &[quotient])?;
+  Ok(Some(factor_reduced_numeric_content(combined)?))
 }
 
 fn normalize_trig_arguments(expr: &Expr) -> Expr {
