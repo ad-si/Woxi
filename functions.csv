@@ -6415,6 +6415,7 @@ Combinatorica`DihedralGroup,"The rotations of Range[n] and their reversals as th
 Combinatorica`V,"Number of vertices of a Combinatorica graph",✅,pure,6.0,
 Combinatorica`RandomGraph,"Combinatorica graph with each vertex pair an edge with probability p",✅,contextual,6.0,
 Combinatorica`ExactRandomGraph,"Combinatorica graph on n vertices with exactly e edges drawn uniformly from all vertex pairs",✅,contextual,6.0,
+Combinatorica`RandomTree,"A random labeled tree from a uniformly random Pruefer code, radially embedded",✅,contextual,6.0,
 Combinatorica`DeleteEdges,"A Combinatorica graph with one edge (or with All every edge) per named vertex pair removed",✅,pure,6.0,
 Combinatorica`AllPairsShortestPath,"Matrix of shortest-path lengths between all vertices of a weighted Combinatorica graph",✅,pure,6.0,
 Combinatorica`KSubsets,"The k-element subsets of a list (Subsets[l {k}])",✅,pure,6.0,
