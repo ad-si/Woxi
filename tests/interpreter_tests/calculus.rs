@@ -35475,3 +35475,151 @@ mod laplace_transform_of_an_oscillation_with_a_phase {
     }
   }
 }
+
+mod laplace_transform_of_staircases_and_sawtooths {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "LaplaceTransform[(-1)^Floor[t], t, s]",
+        "(-1 + E^s)/((1 + E^s)*s)",
+      ),
+      (
+        "LaplaceTransform[(t - Floor[t])^2, t, s]",
+        "(2 - (s*(2 + s))/(-1 + E^s))/s^3",
+      ),
+      (
+        "LaplaceTransform[1 + t - Floor[t], t, s]",
+        "s^(-2) + s^(-1) - 1/((-1 + E^s)*s)",
+      ),
+      ("LaplaceTransform[2 Floor[t], t, s]", "2/((-1 + E^s)*s)"),
+      (
+        "LaplaceTransform[2 Sin[Pi (t - Floor[t])], t, s]",
+        "(2*Pi*Coth[s/2])/(Pi^2 + s^2)",
+      ),
+      (
+        "LaplaceTransform[2 t - 2 Floor[t], t, s]",
+        "(2*(1 - s/(-1 + E^s)))/s^2",
+      ),
+      (
+        "LaplaceTransform[2 t - Floor[2 t], t, s]",
+        "(2 - s/(-1 + E^(s/2)))/s^2",
+      ),
+      (
+        "LaplaceTransform[2^Floor[t/2], t, s]",
+        "LaplaceTransform[2^Floor[t/2], t, s]",
+      ),
+      (
+        "LaplaceTransform[2^Floor[t], t, s]",
+        "(-1 + E^s)/((-2 + E^s)*s)",
+      ),
+      (
+        "LaplaceTransform[3 (t - Floor[t]), t, s]",
+        "(3*(2 + s - s*Coth[s/2]))/(2*s^2)",
+      ),
+      (
+        "LaplaceTransform[3 t - 3 Floor[t], t, s]",
+        "(3*(1 - s/(-1 + E^s)))/s^2",
+      ),
+      (
+        "LaplaceTransform[Ceiling[2 t], t, s]",
+        "(s - s/E^(s/2))^(-1)",
+      ),
+      ("LaplaceTransform[Ceiling[t], t, s]", "E^s/((-1 + E^s)*s)"),
+      (
+        "LaplaceTransform[Cos[2 Pi (t - Floor[t])], t, s]",
+        "s/(4*Pi^2 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Cos[Pi (t - Floor[t])], t, s]",
+        "(s*Coth[s/2])/(Pi^2 + s^2)",
+      ),
+      (
+        "LaplaceTransform[E^(-t) Floor[t], t, s]",
+        "1/((-1 + E^(1 + s))*(1 + s))",
+      ),
+      (
+        "LaplaceTransform[E^(2 (t - Floor[t])), t, s]",
+        "(-E^2 + E^s)/((-1 + E^s)*(-2 + s))",
+      ),
+      (
+        "LaplaceTransform[E^(t - Floor[t]), t, s]",
+        "(-E + E^s)/((-1 + E^s)*(-1 + s))",
+      ),
+      ("LaplaceTransform[Floor[2 t], t, s]", "1/((-1 + E^(s/2))*s)"),
+      ("LaplaceTransform[Floor[a t], t, s]", "1/((-1 + E^(s/a))*s)"),
+      (
+        "LaplaceTransform[Floor[t + 1], t, s]",
+        "s^(-1) + 1/((-1 + E^s)*s)",
+      ),
+      ("LaplaceTransform[Floor[t/2], t, s]", "1/((-1 + E^(2*s))*s)"),
+      ("LaplaceTransform[Floor[t/3], t, s]", "1/((-1 + E^(3*s))*s)"),
+      ("LaplaceTransform[Floor[t], t, s]", "1/((-1 + E^s)*s)"),
+      (
+        "LaplaceTransform[FractionalPart[t], t, s]",
+        "LaplaceTransform[FractionalPart[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[Mod[t, 1], t, s]",
+        "(1 - s/(-1 + E^s))/s^2",
+      ),
+      (
+        "LaplaceTransform[Mod[t, 1]^2, t, s]",
+        "(2 - (s*(2 + s))/(-1 + E^s))/s^3",
+      ),
+      (
+        "LaplaceTransform[Mod[t, 2], t, s]",
+        "(1 + s - s*Coth[s])/s^2",
+      ),
+      (
+        "LaplaceTransform[Mod[t, 3], t, s]",
+        "(s^2 + (3*s^3)/(-1 + E^(3*s) - 3*s))^(-1)",
+      ),
+      (
+        "LaplaceTransform[Sin[2 Pi (t - Floor[t])], t, s]",
+        "(2*Pi)/(4*Pi^2 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[Pi (t - Floor[t])], t, s]",
+        "(Pi*Coth[s/2])/(Pi^2 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Sin[t] Floor[t], t, s]",
+        "LaplaceTransform[Floor[t]*Sin[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[a^Floor[t], t, s]",
+        "(-1 + E^s)/((-a + E^s)*s)",
+      ),
+      (
+        "LaplaceTransform[t + Floor[t], t, s]",
+        "s^(-2) + 1/((-1 + E^s)*s)",
+      ),
+      (
+        "LaplaceTransform[t - 2 Floor[t/2], t, s]",
+        "(1 + s - s*Coth[s])/s^2",
+      ),
+      (
+        "LaplaceTransform[t - Floor[t] + t^2, t, s]",
+        "2/s^3 + s^(-2) - 1/((-1 + E^s)*s)",
+      ),
+      (
+        "LaplaceTransform[t - Floor[t], t, s]",
+        "(2 + s - s*Coth[s/2])/(2*s^2)",
+      ),
+      (
+        "LaplaceTransform[t/2 - Floor[t/2], t, s]",
+        "(1 + s - s*Coth[s])/(2*s^2)",
+      ),
+      (
+        "LaplaceTransform[t/3 - Floor[t/3], t, s]",
+        "(3*s^2 + (9*s^3)/(-1 + E^(3*s) - 3*s))^(-1)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

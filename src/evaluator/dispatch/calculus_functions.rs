@@ -1630,6 +1630,274 @@ fn laplace_convolution(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   Some(times(constants))
 }
 
+/// Transforms of functions written with `Floor`, `Ceiling` or `Mod`: the
+/// staircases themselves, b^Floor[t], and functions of t only through
+/// t - Floor[c t]/c, which have the period 1/c.
+fn laplace_of_steps(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let int = Expr::Integer;
+  let recip = |e: Expr| pow(e, int(-1));
+  // E^(p s) for the period p, and E^(p s) - 1.
+  let growth =
+    |p: &Expr| pow(const_expr("E"), times(vec![p.clone(), s.clone()]));
+  let gap = |p: &Expr| plus(vec![int(-1), growth(p)]);
+  // The period of Floor[c t]: 1/c for a positive or symbolic c.
+  let period = |argument: &Expr| {
+    let c = extract_linear_coeff(argument, t)?;
+    if crate::functions::math_ast::try_eval_to_f64(&c).is_some_and(|v| v <= 0.0)
+    {
+      return None;
+    }
+    eval(recip(c))
+  };
+  let is_one = |e: &Expr| matches!(e, Expr::Integer(1));
+  // Sawtooth[t] = scale (t/p - Floor[t/p]), of slope scale/p.
+  let sawtooth = |scale: Expr, p: &Expr, factored: bool| {
+    if factored && matches!(p, Expr::Integer(1 | 2)) {
+      // scale (2 + p s - p s Coth[p s/2])/(2 p s^2), with p = 2 cancelled.
+      let (constant, angle) = if is_one(p) {
+        (int(2), times(vec![s.clone(), recip(int(2))]))
+      } else {
+        (int(1), s.clone())
+      };
+      let coth = call1("Coth", angle);
+      return Some(times(vec![
+        scale,
+        recip(int(2)),
+        plus(vec![constant, s.clone(), neg(times(vec![s.clone(), coth]))]),
+        pow(s.clone(), int(-2)),
+      ]));
+    }
+    let whole = matches!(p, Expr::Integer(_));
+    if whole && !is_one(p) {
+      let slope = eval(div2(p.clone(), scale))?;
+      let tail = plus(vec![
+        int(-1),
+        growth(p),
+        neg(times(vec![p.clone(), s.clone()])),
+      ]);
+      return Some(recip(plus(vec![
+        times(vec![slope.clone(), pow(s.clone(), int(2))]),
+        times(vec![slope, p.clone(), pow(s.clone(), int(3)), recip(tail)]),
+      ])));
+    }
+    let slope = eval(div2(scale.clone(), p.clone()))?;
+    let (outer, slope, scale) = if is_one(p) {
+      (scale, int(1), int(1))
+    } else {
+      (int(1), slope, scale)
+    };
+    Some(times(vec![
+      outer,
+      plus(vec![
+        slope,
+        neg(times(vec![scale, s.clone(), recip(gap(p))])),
+      ]),
+      pow(s.clone(), int(-2)),
+    ]))
+  };
+
+  if let Expr::FunctionCall { name, args } = expr {
+    match (name.as_str(), args.as_slice()) {
+      ("Floor", [argument]) => {
+        let p = period(argument)?;
+        return Some(recip(times(vec![gap(&p), s.clone()])));
+      }
+      ("Ceiling", [argument]) => {
+        let p = period(argument)?;
+        return Some(if is_one(&p) {
+          times(vec![growth(&p), recip(times(vec![gap(&p), s.clone()]))])
+        } else {
+          recip(plus(vec![
+            s.clone(),
+            neg(times(vec![s.clone(), recip(growth(&p))])),
+          ]))
+        });
+      }
+      ("Mod", [Expr::Identifier(v), p]) if v == t => {
+        if crate::functions::math_ast::try_eval_to_f64(p)? <= 0.0 {
+          return None;
+        }
+        return sawtooth(p.clone(), p, !is_one(p));
+      }
+      _ => {}
+    }
+  }
+  // b^Floor[t]
+  if let Some(("Power", parts)) = as_func_args(expr)
+    && let [base, Expr::FunctionCall { name, args }] = parts.as_slice()
+    && name == "Floor"
+    && matches!(args.as_slice(), [Expr::Identifier(v)] if v == t)
+    && !depends_on(base, t)
+  {
+    let one = int(1);
+    return Some(times(vec![
+      gap(&one),
+      recip(times(vec![
+        plus(vec![growth(&one), neg((*base).clone())]),
+        s.clone(),
+      ])),
+    ]));
+  }
+
+  // Constant factors are pulled out by linearity.
+  if laplace_factors(expr).iter().any(|f| !depends_on(f, t)) {
+    return None;
+  }
+  // A function of t - Floor[t/p] p alone.
+  let mut floors: Vec<Expr> = Vec::new();
+  let fresh = Expr::Identifier("$LaplaceStep$".into());
+  let normalized = replace_steps(expr, t, &fresh, &mut floors);
+  let [argument] = floors.as_slice() else {
+    return None;
+  };
+  let p = period(argument)?;
+  crate::functions::math_ast::try_eval_to_f64(&p)?;
+  // scale (t/p - Floor[t/p]) written out as a sum.
+  if let Some(("Plus", terms)) = as_func_args(expr) {
+    let [a, b] = terms.as_slice() else {
+      return None;
+    };
+    let (line, step) =
+      if depends_on(&replace_steps(a, t, &fresh, &mut vec![]), t) {
+        (*a, *b)
+      } else {
+        (*b, *a)
+      };
+    let slope = extract_linear_coeff(line, t)?;
+    let scale = eval(times(vec![
+      int(-1),
+      step.clone(),
+      recip(call1("Floor", argument.clone())),
+    ]))?;
+    let expected = eval(div2(scale.clone(), p.clone()))?;
+    if depends_on(&scale, t)
+      || expr_to_string(&expected) != expr_to_string(&slope)
+    {
+      return None;
+    }
+    let plain = is_one(&scale) || expr_to_string(&scale) == expr_to_string(&p);
+    return sawtooth(scale, &p, plain);
+  }
+  let shift = plus(vec![
+    Expr::Identifier(t.into()),
+    times(vec![p.clone(), fresh.clone()]),
+  ]);
+  let within = eval(call1(
+    "ExpandAll",
+    crate::syntax::substitute_variable(&normalized, t, &shift),
+  ))?;
+  if depends_on(&within, "$LaplaceStep$") {
+    return None;
+  }
+  let full = eval(laplace_transform_inner(&within, t, s)?)?;
+  // Sin[a t] and Cos[a t] over whole half periods.
+  if let Expr::FunctionCall { name, args } = &within
+    && matches!(name.as_str(), "Sin" | "Cos")
+    && let [argument] = args.as_slice()
+    && let Some(a) = extract_linear_coeff(argument, t)
+    && let Expr::Integer(turns) =
+      eval(times(vec![a, p.clone(), recip(const_expr("Pi"))]))?
+  {
+    return Some(if turns % 2 == 0 {
+      full
+    } else {
+      times(vec![
+        full,
+        call1("Coth", times(vec![p, s.clone(), recip(int(2))])),
+      ])
+    });
+  }
+  let later = eval(crate::syntax::substitute_variable(
+    &within,
+    t,
+    &plus(vec![Expr::Identifier(t.into()), p.clone()]),
+  ))?;
+  let later = eval(call1("Expand", later))?;
+  let rest = eval(laplace_transform_inner(&later, t, s)?)?;
+  // A polynomial of degree n: both transforms over s^(n + 1).
+  let degree = eval(call(
+    "Exponent",
+    vec![within.clone(), Expr::Identifier(t.into())],
+  ));
+  let polynomial = matches!(
+    eval(call("PolynomialQ", vec![within, Expr::Identifier(t.into())])),
+    Some(Expr::Identifier(ref b)) if b == "True"
+  );
+  if polynomial && let Some(Expr::Integer(n)) = degree {
+    let over = pow(s.clone(), int(n + 1));
+    let top = eval(call1("Expand", times(vec![full.clone(), over.clone()])))?;
+    let carry = eval(call1(
+      "Factor",
+      times(vec![plus(vec![rest, neg(full)]), over.clone()]),
+    ))?;
+    return Some(times(vec![
+      plus(vec![top, neg(times(vec![carry, recip(gap(&p))]))]),
+      recip(over),
+    ]));
+  }
+  let ratio = eval(call1("Simplify", times(vec![rest, recip(full.clone())])))?;
+  Some(times(vec![
+    plus(vec![growth(&p), neg(ratio)]),
+    full,
+    recip(gap(&p)),
+  ]))
+}
+
+/// `expr` with every `Floor[c t]` replaced by `step`, and their distinct
+/// arguments gathered in `arguments`.
+fn replace_steps(
+  expr: &Expr,
+  t: &str,
+  step: &Expr,
+  arguments: &mut Vec<Expr>,
+) -> Expr {
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Floor"
+    && args.len() == 1
+    && extract_linear_coeff(&args[0], t).is_some()
+  {
+    let text = expr_to_string(&args[0]);
+    if !arguments.iter().any(|a| expr_to_string(a) == text) {
+      arguments.push(args[0].clone());
+    }
+    return step.clone();
+  }
+  // Mod[t, p] is t - p Floor[t/p].
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Mod"
+    && let [Expr::Identifier(v), p] = args.as_slice()
+    && v == t
+    && !depends_on(p, t)
+    && let Ok(count) = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Floor",
+      times(vec![args[0].clone(), pow(p.clone(), Expr::Integer(-1))]),
+    ))
+  {
+    let count = replace_steps(&count, t, step, arguments);
+    return plus(vec![args[0].clone(), neg(times(vec![p.clone(), count]))]);
+  }
+  match expr {
+    Expr::FunctionCall { name, args } => call(
+      name,
+      args
+        .iter()
+        .map(|a| replace_steps(a, t, step, arguments))
+        .collect(),
+    ),
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(replace_steps(left, t, step, arguments)),
+      right: Box::new(replace_steps(right, t, step, arguments)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(replace_steps(operand, t, step, arguments)),
+    },
+    other => other.clone(),
+  }
+}
+
 /// Oscillations with a phase, f[c t + b] for Sin, Cos, Sinh and Cosh, the
 /// exponential E^(c t + b), and the sum of a sine and a cosine of one
 /// frequency, whose transforms share a denominator.
@@ -1732,6 +2000,7 @@ fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   if let Some(result) = laplace_of_derivative(expr, t, s)
     .or_else(|| laplace_dirac_delta(expr, t, s))
     .or_else(|| laplace_convolution(expr, t, s))
+    .or_else(|| laplace_of_steps(expr, t, s))
     .or_else(|| laplace_shifted_oscillation(expr, t, s))
   {
     return Some(result);
