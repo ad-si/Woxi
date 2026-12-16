@@ -664,6 +664,11 @@ pub fn dispatch_calculus_functions(
     // Normalize a directly-constructed SeriesData (trim leading/trailing zero
     // coefficients). Falls through (left unevaluated) when already normal.
     "SeriesData" if args.len() == 6 => {
+      if let Some(value) =
+        crate::functions::calculus_ast::series_data_of_non_variable(args)
+      {
+        return Some(Ok(value));
+      }
       if let Some(normalized) =
         crate::functions::calculus_ast::normalize_series_data(args)
       {

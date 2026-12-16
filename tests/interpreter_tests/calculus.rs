@@ -35077,3 +35077,195 @@ mod derivative_of_an_unevaluated_sum {
     }
   }
 }
+
+mod series_in_the_variable_slot_of_a_series {
+  use super::*;
+
+  // The outer variable is replaced by another series (composed into it), or by
+  // something a series cannot be expanded in.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Series[Sin[x], {x, 0, 5}] /. x -> Series[t + t^2, {t, 0, 5}]",
+        "SeriesData[t, 0, {1, 1, -1/6, -1/2, -59/120}, 1, 6, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Series[2 t, {t, 0, 3}]",
+        "SeriesData[t, 0, {1, 2, 2, 4/3}, 0, 4, 1]",
+      ),
+      (
+        "Series[1/x, {x, 0, 3}] /. x -> Series[t + t^2, {t, 0, 5}]",
+        "SeriesData[t, 0, {1, -1, 1, -1, 1}, -1, 4, 1]",
+      ),
+      (
+        "Series[Sin[x], {x, 0, 5}] /. x -> Series[t^2, {t, 0, 5}]",
+        "SeriesData[t, 0, {1}, 2, 6, 1]",
+      ),
+      (
+        "Series[Sin[x], {x, 0, 5}] /. x -> t",
+        "SeriesData[t, 0, {1, 0, -1/6, 0, 1/120}, 1, 6, 1]",
+      ),
+      (
+        "Series[Sin[x], {x, 0, 5}] /. x -> 2 t",
+        "SeriesData[2*t, 0, {1, 0, -1/6, 0, 1/120}, 1, 6, 1]",
+      ),
+      (
+        "Series[Sin[x], {x, 0, 5}] /. x -> t^2",
+        "SeriesData[t^2, 0, {1, 0, -1/6, 0, 1/120}, 1, 6, 1]",
+      ),
+      (
+        "Series[Sin[x], {x, 0, 5}] /. x -> Series[Sin[x], {x, 0, 3}]",
+        "SeriesData[x, 0, {1, 0, -1/3}, 1, 4, 1]",
+      ),
+      (
+        "Series[Sqrt[x], {x, 0, 3}] /. x -> Series[t + t^2, {t, 0, 5}]",
+        "SeriesData[t, 0, {1, 0, 1/2, 0, -1/8}, 1, 7, 2]",
+      ),
+      (
+        "Series[Exp[x], {x, 2, 3}] /. x -> Series[2 + 3 t, {t, 0, 4}]",
+        "SeriesData[t, 0, {E^2, 3*E^2, (9*E^2)/2, (9*E^2)/2}, 0, 4, 1]",
+      ),
+      (
+        "Series[Cos[x], {x, 0, 4}] /. x -> Series[a t, {t, 0, 3}]",
+        "SeriesData[t, 0, {1, 0, -1/2*a^2}, 0, 4, 1]",
+      ),
+      (
+        "SeriesData[SeriesData[t, 0, {1, 1}, 1, 6, 1], 0, {1, 0, 1}, 0, 4, 1]",
+        "SeriesData[t, 0, {1, 0, 1, 2}, 0, 4, 1]",
+      ),
+      (
+        "ComposeSeries[Series[Sin[x], {x, 0, 2}], Series[t^2, {t, 0, 9}]]",
+        "SeriesData[t, 0, {1}, 2, 4, 1]",
+      ),
+      (
+        "ComposeSeries[Series[Exp[x], {x, 0, 2}], Series[t^2, {t, 0, 9}]]",
+        "SeriesData[t, 0, {1, 0, 1}, 0, 4, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 2}] /. x -> Series[t^2, {t, 0, 9}]",
+        "SeriesData[t, 0, {1, 0, 1}, 0, 4, 1]",
+      ),
+      (
+        "Series[x^2 + x^4, {x, 0, 6}] /. x -> Series[t + t^2, {t, 0, 4}]",
+        "SeriesData[t, 0, {1, 2, 2, 4}, 2, 6, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Series[Sqrt[t], {t, 0, 3}]",
+        "SeriesData[t, 0, {1, 1, 1/2, 1/6}, 0, 4, 2]",
+      ),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 0.5", "Indeterminate"),
+      ("Series[Exp[x], {x, 1, 3}] /. x -> 3", "Indeterminate"),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> a[1]",
+        "SeriesData[a[1], 0, {1, 1, 1/2, 1/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Pi",
+        "SeriesData[Pi, 0, {1, 1, 1/2, 1/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Sin[t]",
+        "SeriesData[Sin[t], 0, {1, 1, 1/2, 1/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> t + 1",
+        "SeriesData[1 + t, 0, {1, 1, 1/2, 1/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[f[x], {x, 0, 3}] /. x -> Series[t + t^2, {t, 0, 3}]",
+        "SeriesData[t, 0, {f[0], Derivative[1][f][0], Derivative[1][f][0] + Derivative[2][f][0]/2, Derivative[2][f][0] + Derivative[3][f][0]/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[f[x], {x, a, 2}] /. x -> Series[a + t + t^2, {t, 0, 3}]",
+        "SeriesData[t, 0, {f[a], Derivative[1][f][a], Derivative[1][f][a] + Derivative[2][f][a]/2}, 0, 3, 1]",
+      ),
+      (
+        "ComposeSeries[Series[Log[x], {x, 1, 3}], Series[1 + t, {t, 0, 5}]]",
+        "SeriesData[t, 0, {1, -1/2, 1/3}, 1, 4, 1]",
+      ),
+      (
+        "ComposeSeries[Series[1/x, {x, 0, 3}], Series[t + t^2, {t, 0, 5}]]",
+        "SeriesData[t, 0, {1, -1, 1, -1, 1}, -1, 4, 1]",
+      ),
+      (
+        "ComposeSeries[Series[Sqrt[x], {x, 0, 3}], Series[t + t^2, {t, 0, 5}]]",
+        "SeriesData[t, 0, {1, 0, 1/2, 0, -1/8}, 1, 7, 2]",
+      ),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> I", "Indeterminate"),
+      (
+        "Series[Exp[x], {x, 0, 4}] /. x -> Series[t^2, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 1, 0, 1/2}, 0, 6, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 4}] /. x -> Series[t^3, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 0, 1, 0, 0, 1/2}, 0, 7, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 6}] /. x -> Series[t^3, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 0, 1, 0, 0, 1/2}, 0, 9, 1]",
+      ),
+      (
+        "Series[x^2 Exp[x], {x, 0, 4}] /. x -> Series[t^3, {t, 0, 30}]",
+        "SeriesData[t, 0, {1}, 6, 7, 1]",
+      ),
+      (
+        "Series[x^2 Exp[x], {x, 0, 4}] /. x -> Series[t^2, {t, 0, 30}]",
+        "SeriesData[t, 0, {1}, 4, 6, 1]",
+      ),
+      (
+        "Series[Exp[x]/x, {x, 0, 4}] /. x -> Series[t^2, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 1, 0, 1/2, 0, 1/6}, -2, 6, 1]",
+      ),
+      (
+        "Series[Exp[x]/x^3, {x, 0, 4}] /. x -> Series[t^2, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 1, 0, 1/2, 0, 1/6, 0, 1/24, 0, 1/120}, -6, 6, 1]",
+      ),
+      (
+        "Series[Sqrt[x] Exp[x], {x, 0, 4}] /. x -> Series[t^2, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 1, 0, 1/2, 0, 1/6}, 1, 9, 1]",
+      ),
+      (
+        "Series[Sqrt[x] Exp[x], {x, 0, 4}] /. x -> Series[t^3, {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 0, 0, 0, 0, 1}, 3, 11, 2]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Series[Sqrt[t], {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 1, 1/2, 1/6}, 0, 4, 2]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Series[t^(3/2), {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 0, 1}, 0, 6, 2]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Series[t^(2/3), {t, 0, 30}]",
+        "SeriesData[t, 0, {1, 0, 1, 0, 1/2}, 0, 5, 3]",
+      ),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 2", "Indeterminate"),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 3", "Indeterminate"),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 3/2", "Indeterminate"),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 1/3", "Indeterminate"),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> -1", "Indeterminate"),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> -1/2", "Indeterminate"),
+      ("Series[Exp[x], {x, 1, 3}] /. x -> 2", "Indeterminate"),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 0.", "Indeterminate"),
+      ("Series[Exp[x], {x, 1, 3}] /. x -> 1.", "Indeterminate"),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> Infinity",
+        "SeriesData[Infinity, 0, {1, 1, 1/2, 1/6}, 0, 4, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, 3}] /. x -> {1, 2}",
+        "SeriesData[{1, 2}, 0, {1, 1, 1/2, 1/6}, 0, 4, 1]",
+      ),
+      ("Series[Exp[x], {x, 0, 3}] /. x -> 1/10", "Indeterminate"),
+      (
+        "Series[Log[x], {x, 1, 3}] /. x -> Series[1 + t, {t, 0, 5}]",
+        "SeriesData[t, 0, {1, -1/2, 1/3}, 1, 4, 1]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

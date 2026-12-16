@@ -21580,102 +21580,25 @@ fn series_poly_mul(
     .collect()
 }
 
-/// Compose two integer-power series: `outer(inner(x))`. The inner series must
-/// have a zero constant term (nmin >= 1) and the outer must be expanded about
-/// 0. Returns None for forms outside this scope.
+/// Compose two series: `outer(inner(x))`. `None` when the inner series does
+/// not start at the point the outer one is expanded about.
 fn compose_series_pair(outer: &Expr, inner: &Expr) -> Option<Expr> {
-  let s1 = parse_integer_series(outer)?;
-  let s2 = parse_integer_series(inner)?;
-
-  // Inner must have zero constant term; outer must be expanded about 0.
-  if s2.nmin < 1 || !matches!(&s1.center, Expr::Integer(0)) {
+  let Expr::FunctionCall { name, args } = outer else {
+    return None;
+  };
+  let [_, center, Expr::List(coeffs), nmin, nmax, den] = args.as_slice() else {
+    return None;
+  };
+  if name != "SeriesData" {
     return None;
   }
-
-  // h(x) = inner, as a power→coefficient map (all powers >= 1).
-  let mut h_map: std::collections::BTreeMap<i128, Expr> =
-    std::collections::BTreeMap::new();
-  for (idx, c) in s2.coeffs.iter().enumerate() {
-    h_map.insert(s2.nmin + idx as i128, c.clone());
-  }
-  let nmin_h = s2.nmin;
-
-  // Result truncation order: M = min(nmin_h + nmax1 - 1, nmax2).
-  let big_m = (nmin_h + s1.nmax - 1).min(s2.nmax);
-
-  // Accumulate sum_i A_i * h^i, with A_i the coefficient of u^i in the outer
-  // series. hpow tracks h^i (starting at h^0 = 1).
-  let mut result: std::collections::BTreeMap<i128, Vec<Expr>> =
-    std::collections::BTreeMap::new();
-  let mut hpow: std::collections::BTreeMap<i128, Expr> =
-    std::collections::BTreeMap::new();
-  hpow.insert(0, Expr::Integer(1));
-
-  for i in 0..s1.nmax {
-    if i >= s1.nmin {
-      let a_idx = (i - s1.nmin) as usize;
-      if a_idx < s1.coeffs.len() {
-        let a_i = &s1.coeffs[a_idx];
-        if !matches!(a_i, Expr::Integer(0)) {
-          for (p, c) in &hpow {
-            if *p < big_m {
-              let term = crate::functions::math_ast::times_ast(&[
-                a_i.clone(),
-                c.clone(),
-              ])
-              .unwrap_or(Expr::Integer(0));
-              result.entry(*p).or_default().push(term);
-            }
-          }
-        }
-      }
-    }
-    // Prepare h^(i+1); stop once its lowest power leaves the truncation.
-    if (i + 1) * nmin_h >= big_m {
-      break;
-    }
-    hpow = series_poly_mul(&hpow, &h_map, big_m);
-  }
-
-  // Collapse each power's term list to a single canonical coefficient.
-  let mut coeff_map: std::collections::BTreeMap<i128, Expr> =
-    std::collections::BTreeMap::new();
-  for (p, terms) in result {
-    let summed =
-      crate::functions::math_ast::plus_ast(&terms).unwrap_or(Expr::Integer(0));
-    let canon =
-      crate::evaluator::evaluate_expr_to_expr(&summed).unwrap_or(summed);
-    coeff_map.insert(p, canon);
-  }
-
-  // Determine the coefficient range and build a dense list, trimming leading
-  // and trailing zeros (matching wolframscript) while keeping nmax = M.
-  let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
-  let mut nmin_r = match coeff_map.iter().find(|(_, c)| !is_zero(c)) {
-    Some((p, _)) => *p,
-    None => big_m, // all zero
-  };
-  let mut dense: Vec<Expr> = Vec::new();
-  if nmin_r < big_m {
-    let mut hi = big_m - 1;
-    while hi > nmin_r && coeff_map.get(&hi).is_none_or(is_zero) {
-      hi -= 1;
-    }
-    for p in nmin_r..=hi {
-      dense.push(coeff_map.get(&p).cloned().unwrap_or(Expr::Integer(0)));
-    }
-  } else {
-    nmin_r = big_m;
-  }
-  let data = vec![
-    s2.var.clone(),
-    s2.center.clone(),
-    Expr::List(dense.into()),
-    Expr::Integer(nmin_r),
-    Expr::Integer(big_m),
-    Expr::Integer(1),
-  ];
-  Some(call("SeriesData", data))
+  let as_int = crate::functions::math_ast::expr_to_i128;
+  compose_into_series(
+    inner,
+    center,
+    coeffs,
+    (as_int(nmin)?, as_int(nmax)?, as_int(den)?),
+  )
 }
 
 /// `f[s]` for an elementary function `f` of a series `s` with no negative
@@ -21749,6 +21672,217 @@ pub fn function_of_series(name: &str, sd: &Expr) -> Option<Expr> {
   );
   let composed = compose_series_pair(&outer, &inner)?;
   crate::evaluator::evaluate_expr_to_expr(&composed).ok()
+}
+
+/// `SeriesData[inner, x0, …]` with something other than a symbol in its
+/// variable slot, as a replacement `Series[f, {x, x0, n}] /. x -> inner`
+/// leaves it. Another series is composed into the outer one, and a number
+/// sums the terms. `None` keeps the call as it stands (with a message where
+/// Wolfram gives one).
+pub fn series_data_of_non_variable(args: &[Expr]) -> Option<Expr> {
+  let [var, center, Expr::List(coeffs), nmin, nmax, den] = args else {
+    return None;
+  };
+  if matches!(var, Expr::Identifier(v) if !matches!(v.as_str(), "Infinity" | "I"))
+  {
+    return None;
+  }
+  let as_int = crate::functions::math_ast::expr_to_i128;
+  let (nmin, nmax, den) = (as_int(nmin)?, as_int(nmax)?, as_int(den)?);
+  if den < 1 {
+    return None;
+  }
+  if matches!(var, Expr::FunctionCall { name, .. } if name == "SeriesData") {
+    return compose_into_series(var, center, coeffs, (nmin, nmax, den));
+  }
+  let say = |before: &str, after: &str| {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(before.to_string()),
+      crate::syntax::MessagePiece::Expr(var),
+      crate::syntax::MessagePiece::Text(after.to_string()),
+    ]));
+  };
+  if crate::functions::predicate_ast::is_numeric_expr(var)
+    || matches!(var, Expr::Identifier(v) if v == "I")
+  {
+    // Only at the expansion point itself does a series have a value.
+    if crate::syntax::expr_to_string(var)
+      == crate::syntax::expr_to_string(center)
+    {
+      return Some(match nmin.cmp(&0) {
+        std::cmp::Ordering::Equal => {
+          coeffs.first().cloned().unwrap_or(Expr::Integer(0))
+        }
+        std::cmp::Ordering::Greater => Expr::Integer(0),
+        std::cmp::Ordering::Less => id_expr("Infinity"),
+      });
+    }
+    say(
+      "SeriesData::ssdn: Attempt to evaluate a series at the number ",
+      ". Returning Indeterminate.",
+    );
+    return Some(id_expr("Indeterminate"));
+  }
+  // A symbol or an indexed `f[…]` can serve as the variable.
+  let is_variable = match var {
+    Expr::FunctionCall { name, .. } => {
+      !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+    }
+    Expr::CurriedCall { .. } => true,
+    _ => false,
+  };
+  if !is_variable {
+    say(
+      "SeriesData::sdatv: First argument ",
+      " is not a valid variable.",
+    );
+  }
+  None
+}
+
+/// Σ cᵢ (inner - center)^((nmin + i)/den) + O[inner - center]^(nmax/den) as a
+/// series in the inner series' own variable. The inner series must start at
+/// `center`, with only positive powers after it.
+fn compose_into_series(
+  inner: &Expr,
+  center: &Expr,
+  coeffs: &[Expr],
+  (nmin, nmax, den): (i128, i128, i128),
+) -> Option<Expr> {
+  let Expr::FunctionCall {
+    args: inner_args, ..
+  } = inner
+  else {
+    return None;
+  };
+  let [
+    inner_var,
+    inner_center,
+    Expr::List(inner_coeffs),
+    m0,
+    order,
+    inner_den,
+  ] = inner_args.as_slice()
+  else {
+    return None;
+  };
+  let as_int = crate::functions::math_ast::expr_to_i128;
+  let (m0, order, inner_den) =
+    (as_int(m0)?, as_int(order)?, as_int(inner_den)?);
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
+  let shown = || crate::syntax::MessagePiece::Expr(inner);
+  let text = |t: &str| crate::syntax::MessagePiece::Text(t.to_string());
+  let say = |pieces: &[crate::syntax::MessagePiece]| {
+    crate::emit_message(&crate::syntax::format_message_pieces(pieces));
+  };
+  if m0 < 0 {
+    say(&[
+      text("SeriesData::scmn: Order of series "),
+      shown(),
+      text(" is negative."),
+    ]);
+    return None;
+  }
+  // u = inner - center, as powers (in units of 1/inner_den) and coefficients.
+  let mut u: std::collections::BTreeMap<i128, Expr> = inner_coeffs
+    .iter()
+    .enumerate()
+    .map(|(i, c)| (m0 + i as i128, c.clone()))
+    .filter(|(p, _)| *p < order)
+    .collect();
+  let constant = u.remove(&0).unwrap_or(Expr::Integer(0));
+  if order > 0
+    && !is_zero(&eval(call1("Simplify", minus2(constant, center.clone())))?)
+  {
+    say(&[
+      text("SeriesData::scmp: The constant term of series "),
+      shown(),
+      text(" does not match the expansion point of the outer series."),
+    ]);
+    return None;
+  }
+  u.retain(|_, c| !is_zero(c));
+  let &m = u.keys().next()?;
+  let lead = u[&m].clone();
+  // Every exponent below counts units of 1/(inner_den den). The exponents
+  // that occur are multiples of `step` of them: those of u^(1/den).
+  let step = gcd_i128(m, den);
+  // w = u/(lead t^m) - 1, with powers in units of 1/inner_den.
+  let w: std::collections::BTreeMap<i128, Expr> = u
+    .iter()
+    .filter(|(p, _)| **p != m)
+    .map(|(p, c)| Some((p - m, eval(div2(c.clone(), lead.clone()))?)))
+    .collect::<Option<_>>()?;
+  let relative = order - m;
+  // Powers of w up to the relative precision of u.
+  let mut w_powers =
+    vec![std::collections::BTreeMap::from([(0, Expr::Integer(1))])];
+  if let Some(&lowest) = w.keys().next() {
+    while w_powers.len() as i128 * lowest < relative {
+      let next = series_poly_mul(w_powers.last()?, &w, relative);
+      w_powers.push(next);
+    }
+  }
+  // The outer remainder — Wolfram truncates at the order of u^(1/den) plus
+  // nmax - 1 — and the inner remainder carried by the lowest power that
+  // involves u.
+  let first = if nmin == 0 { den } else { nmin };
+  let truncation = (m + step * (nmax - 1)).min(m * first + relative * den);
+  let mut result: std::collections::BTreeMap<i128, Vec<Expr>> =
+    std::collections::BTreeMap::new();
+  for (i, c) in coeffs.iter().enumerate() {
+    let q = nmin + i as i128;
+    if is_zero(c) || m * q >= truncation {
+      continue;
+    }
+    let exponent = crate::functions::math_ast::make_rational(q, den);
+    let scale = times2(c.clone(), pow2(lead.clone(), exponent.clone()));
+    for (j, w_power) in w_powers.iter().enumerate() {
+      // (1 + w)^e = Σ Binomial[e, j] w^j
+      let binomial = eval(call(
+        "Binomial",
+        vec![exponent.clone(), Expr::Integer(j as i128)],
+      ))?;
+      if is_zero(&binomial) {
+        break;
+      }
+      for (p, wc) in w_power {
+        let power = m * q + p * den;
+        if power < truncation {
+          result.entry(power).or_default().push(call(
+            "Times",
+            vec![scale.clone(), binomial.clone(), wc.clone()],
+          ));
+        }
+      }
+    }
+  }
+  let mut collected: std::collections::BTreeMap<i128, Expr> = result
+    .into_iter()
+    .map(|(p, terms)| Some((p, eval(call("Plus", terms))?)))
+    .collect::<Option<_>>()?;
+  collected.retain(|_, c| !is_zero(c));
+  let lowest = collected.keys().next().copied().unwrap_or(truncation);
+  let highest = collected.keys().next_back().copied().unwrap_or(lowest);
+  let dense: Vec<Expr> = if collected.is_empty() {
+    vec![]
+  } else {
+    (lowest / step..=highest / step)
+      .map(|k| collected.remove(&(k * step)).unwrap_or(Expr::Integer(0)))
+      .collect()
+  };
+  Some(call(
+    "SeriesData",
+    vec![
+      inner_var.clone(),
+      inner_center.clone(),
+      Expr::List(dense.into()),
+      Expr::Integer(lowest / step),
+      Expr::Integer(truncation / step),
+      Expr::Integer(inner_den * den / step),
+    ],
+  ))
 }
 
 /// ComposeSeries[s1, s2, ...] — substitute each series into the previous one,
