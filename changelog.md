@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `Integrate` handles the exponential of any quadratic by completing the
+    square, so shifted Gaussians (`E^(-(x - y)^2)`) and quadratic phases
+    (`E^(I k (x - y)^2)`) integrate to `Erf`/`Erfi` forms.
+- `Convolve[UnitBox[x], g, x, y]` evaluates for a smooth `g` with a closed
+    form integral (e.g. `1/12 + y^2` for `x^2`), and `Convolve` accepts
+    options such as `Assumptions -> t > 0`, which used to leave it
+    unevaluated.
 - A `ContourPlot` with a list of `ContourStyle`s keeps each contour's own
     style when merged by `Show`; every contour used to take the last style.
 - `ContourLabels -> f` labels each contour with the primitive
