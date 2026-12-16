@@ -484,6 +484,46 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
   entries.iter().any(is_point_list) && entries.iter().any(is_bare_atom)
 }
 
+/// The data points `{{x1, y1}, {x2, y2}, …}` of a one-dimensional,
+/// scalar-valued `InterpolatingFunction`: its grid paired with its values
+/// on the grid, which is what wolframscript's list plots draw for one
+/// (`ListLinePlot[Interpolation[data]]`). Other expressions, and
+/// interpolations over several variables or with vector values, give
+/// `None`.
+pub fn interpolating_function_points(e: &Expr) -> Option<Expr> {
+  if !matches!(e, Expr::FunctionCall { name, .. } if name == "InterpolatingFunction")
+  {
+    return None;
+  }
+  let property = |prop: &str| {
+    evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(e.clone()),
+      args: vec![Expr::String(prop.to_string())],
+    })
+    .ok()
+  };
+  let (grid, values) = (property("Grid")?, property("ValuesOnGrid")?);
+  let (Expr::List(grid), Expr::List(values)) = (&grid, &values) else {
+    return None;
+  };
+  if grid.len() != values.len() || grid.is_empty() {
+    return None;
+  }
+  let points = grid
+    .iter()
+    .zip(values.iter())
+    .map(|(x, y)| match x {
+      Expr::List(coords)
+        if coords.len() == 1 && !matches!(y, Expr::List(_)) =>
+      {
+        Some(Expr::List(vec![coords[0].clone(), y.clone()].into()))
+      }
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some(Expr::List(points.into()))
+}
+
 /// Strip display wrappers from a single list entry (a scalar, an `{x, y}`
 /// pair, or a nested series), recursing into inner lists so that
 /// `{1, Style[2, Red], 3}` keeps its numbers. `Callout` is kept as a
@@ -491,6 +531,9 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
 /// same as `Callout[datum, label]`.
 fn canonicalize_element(e: &Expr) -> Expr {
   let e = strip_plot_data_display_wrapper(e);
+  if let Some(points) = interpolating_function_points(&e) {
+    return points;
+  }
   match &e {
     Expr::Rule {
       pattern,
@@ -544,6 +587,9 @@ pub(crate) fn weighted_data_values(args: &[Expr]) -> Expr {
 fn canonicalize_plot_data(expr: &Expr, keys_label_points: bool) -> Expr {
   let e = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
   let e = strip_plot_data_display_wrapper(&e);
+  if let Some(points) = interpolating_function_points(&e) {
+    return points;
+  }
   match &e {
     Expr::Association(pairs) => association_to_data(pairs, keys_label_points),
     Expr::List(items) => {
@@ -1711,8 +1757,7 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
           apply_filling_option(replacement, opts);
         }
         "FillingStyle" => {
-          opts.filling_style =
-            crate::functions::plot::parse_filling_style(replacement);
+          crate::functions::plot::apply_filling_style_option(replacement, opts);
         }
         "Background" => {
           opts.background =
@@ -2221,7 +2266,8 @@ enum ListAxis {
 /// `from_zero` (the positions of a plain value list) always starts at 0. A
 /// single value `v` spans `0..2 v` (`-1..1` for 0). `whole` (`PlotRange ->
 /// All` on the x axis) reaches out to 0 neither way:
-/// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`.
+/// `ListPlot[{1, …, 10}, PlotRange -> All]` runs from `1 - 9/48`. The
+/// lowering never takes positive data below 0.
 ///
 /// `min..max` already covers a numeric `AxesOrigin`; `data_min` is the low
 /// end of the data alone. The lowering sets the axis off from the data, so
@@ -2283,7 +2329,10 @@ fn list_axis_extent(
     if min <= ratio * max {
       (0.0, max)
     } else {
-      (min.min(data_min - (max - data_min) * reach), max)
+      // The lowering stops at 0: data starting a rounding error above 0
+      // (`5.6*^-17`) spans from 0 like data starting at 0, instead of
+      // running past it and putting the axis inside the frame.
+      (min.min((data_min - (max - data_min) * reach).max(0.0)), max)
     }
   } else if max < 0.0 && -max <= ratio * -min {
     (min, 0.0)
@@ -3442,7 +3491,80 @@ pub fn complex_list_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       replacement: Box::new(Expr::Identifier("Automatic".into())),
     });
   }
+  if let Some(axes) =
+    crate::functions::parametric_plot::PolarAxesSpec::from_options(&args[1..])
+  {
+    add_polar_axes(&mut new_args, &axes);
+  }
   list_plot_ast(&new_args)
+}
+
+/// `PolarAxes`: the plane gets the polar axes of `PolarPlot` instead of
+/// the Cartesian ones, sized to the point farthest from the origin. The
+/// grid goes under the points (before any `Prolog` of the call's own), the
+/// axes over them (before its `Epilog`), and an automatic plot range is
+/// the square holding the axes with their labels.
+fn add_polar_axes(
+  args: &mut Vec<Expr>,
+  axes: &crate::functions::parametric_plot::PolarAxesSpec,
+) {
+  fn farthest(e: &Expr) -> f64 {
+    match e {
+      Expr::List(items) => {
+        if let [x, y] = items.as_slice()
+          && let (Some(x), Some(y)) = (try_eval_to_f64(x), try_eval_to_f64(y))
+        {
+          return x.hypot(y);
+        }
+        items.iter().map(farthest).fold(0.0, f64::max)
+      }
+      Expr::FunctionCall { args, .. } if !args.is_empty() => farthest(&args[0]),
+      _ => 0.0,
+    }
+  }
+  let data =
+    evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+  let r_max = farthest(&data);
+  let r_max = if r_max.is_finite() && r_max > 0.0 {
+    r_max
+  } else {
+    1.0
+  };
+  let (grid, overlay, extent) = axes.primitives(r_max);
+  let rule = |name: &str, value: Expr| Expr::Rule {
+    pattern: Box::new(Expr::Identifier(name.to_string())),
+    replacement: Box::new(value),
+  };
+  // Take out an option of the call's own, returning its value.
+  let take = |args: &mut Vec<Expr>, name: &str| -> Option<Expr> {
+    let pos = args.iter().skip(1).position(|a| {
+      crate::functions::graphics::option_name_value(a)
+        .is_some_and(|(n, _)| n == name)
+    })?
+      + 1;
+    let removed = args.remove(pos);
+    let value = crate::functions::graphics::option_name_value(&removed)?
+      .1
+      .into_owned();
+    Some(value)
+  };
+  let mut prolog = grid;
+  prolog.extend(take(args, "Prolog"));
+  let mut epilog = overlay;
+  epilog.extend(take(args, "Epilog"));
+  let range = take(args, "PlotRange").unwrap_or_else(|| {
+    let span = Expr::List(vec![Expr::Real(-extent), Expr::Real(extent)].into());
+    Expr::List(vec![span.clone(), span].into())
+  });
+  take(args, "Axes");
+  // The axis labels stick out of the axis circle, past the plot range.
+  let clipping = take(args, "PlotRangeClipping")
+    .unwrap_or_else(|| Expr::Identifier("False".into()));
+  args.push(rule("PlotRangeClipping", clipping));
+  args.push(rule("PlotRange", range));
+  args.push(rule("Prolog", Expr::List(prolog.into())));
+  args.push(rule("Epilog", Expr::List(epilog.into())));
+  args.push(rule("Axes", Expr::Identifier("False".to_string())));
 }
 
 /// Whether the first `Joined` option among the plot options `args[1..]`
@@ -4581,11 +4703,15 @@ pub fn list_fit_plot_method_message(args: &[Expr]) {
     _ => false,
   };
   if !known {
-    crate::emit_message(&format!(
-      "ListFitPlot::unfit: Fitting method {} is not supported. Using an \
-       automatic fit instead.",
-      crate::syntax::format_expr(method, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ListFitPlot::unfit: Fitting method ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(method),
+      crate::syntax::MessagePiece::Text(
+        " is not supported. Using an automatic fit instead.".to_string(),
+      ),
+    ]));
   }
 }
 

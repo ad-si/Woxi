@@ -61,6 +61,9 @@ pub fn rsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return Ok(unevaluated()),
   };
+  // A chained condition `a[0] == a[1] == 1` is one equation per link.
+  let equations =
+    crate::functions::ode_ast::flatten_chained_equalities(&equations);
 
   // Separate the recurrence relation from initial conditions
   let mut recurrence = None;
