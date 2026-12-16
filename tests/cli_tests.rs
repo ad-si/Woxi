@@ -1293,3 +1293,68 @@ fn lsp_serves_a_session_over_stdio() {
   assert_eq!(messages[3]["id"], 3);
   assert_eq!(messages[3]["result"], serde_json::Value::Null);
 }
+
+/// Output piped into a reader that stops early (`woxi eval '…' | head`)
+/// ends the process quietly, as with other command-line tools.
+/// Regression: printing the rest panicked with "failed printing to
+/// stdout: Broken pipe" and a backtrace on stderr.
+#[cfg(unix)]
+#[test]
+fn eval_output_into_closed_pipe_does_not_panic() {
+  use std::io::Read;
+  use std::process::Stdio;
+  let mut child = Command::new(woxi_bin())
+    .args(["eval", "StringRepeat[\"a\", 1000000]"])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("failed to spawn woxi");
+  let mut stdout = child.stdout.take().expect("stdout");
+  let mut head = [0u8; 10];
+  stdout.read_exact(&mut head).expect("read output");
+  assert_eq!(&head, b"aaaaaaaaaa");
+  drop(stdout);
+  let output = child.wait_with_output().expect("wait for woxi");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(!stderr.contains("panicked"), "stderr={stderr}");
+}
+
+/// The same with SIGPIPE blocked by the parent: the signal mask survives
+/// exec, and a blocked SIGPIPE turns the write into an EPIPE error.
+/// Regression: both tests were flaky under the parallel test runner, as
+/// macOS sends the signal to the process and the writing thread could start
+/// printing the panic before it arrived.
+#[cfg(unix)]
+#[test]
+fn eval_output_into_closed_pipe_with_sigpipe_blocked() {
+  use std::io::Read;
+  use std::os::unix::process::CommandExt;
+  use std::process::Stdio;
+  let mut command = Command::new(woxi_bin());
+  command
+    .args(["eval", "StringRepeat[\"a\", 1000000]"])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  // SAFETY: only async-signal-safe calls between fork and exec.
+  unsafe {
+    command.pre_exec(|| {
+      let mut set: libc::sigset_t = std::mem::zeroed();
+      libc::sigemptyset(&raw mut set);
+      libc::sigaddset(&raw mut set, libc::SIGPIPE);
+      libc::pthread_sigmask(
+        libc::SIG_BLOCK,
+        &raw const set,
+        std::ptr::null_mut(),
+      );
+      Ok(())
+    });
+  }
+  let mut child = command.spawn().expect("failed to spawn woxi");
+  let mut stdout = child.stdout.take().expect("stdout");
+  let mut head = [0u8; 10];
+  stdout.read_exact(&mut head).expect("read output");
+  drop(stdout);
+  let output = child.wait_with_output().expect("wait for woxi");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(!stderr.contains("panicked"), "stderr={stderr}");
+}

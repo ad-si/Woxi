@@ -118,6 +118,17 @@ mod arithmetic {
   mod float {
     use super::*;
 
+    // A machine real times `Degree`, `Pi` or `E` takes the constant's
+    // machine value, beside symbols and imaginary factors too.
+    #[test]
+    fn times_real_constants() {
+      assert_eq!(interpret("60. Degree").unwrap(), "1.0471975511965976");
+      assert_eq!(interpret("2.5 Pi").unwrap(), "7.853981633974483");
+      assert_eq!(interpret("1.5 E").unwrap(), "4.077422742688568");
+      assert_eq!(interpret("2 x 30. Degree").unwrap(), "1.0471975511965976*x");
+      assert_eq!(interpret("2. E I").unwrap(), "0. + 5.43656365691809*I");
+    }
+
     #[test]
     fn addition() {
       assert_eq!(interpret("1.5 + 2.7").unwrap(), "4.2");
@@ -3275,6 +3286,28 @@ mod exact_value_returns {
 mod infinity_arithmetic {
   use super::*;
 
+  /// Infinite terms order in a sum as the `DirectedInfinity[…]` calls they
+  /// are, and a negative direction prints inside the term.
+  #[test]
+  fn infinite_terms_in_sums() {
+    assert_eq!(
+      interpret(
+        "{x Infinity + y, y + Infinity f[x], f[x] + x Infinity, \
+       a + x Infinity + z^2 + g[1], x^2 Infinity + x, Infinity x + Sqrt[x], \
+       Infinity x + a b, x I Infinity + y}"
+      )
+      .unwrap(),
+      "{y + x*Infinity, y + Infinity*f[x], x*Infinity + f[x], \
+       a + z^2 + x*Infinity + g[1], x + x^2*Infinity, Sqrt[x] + x*Infinity, \
+       a*b + x*Infinity, y + x*DirectedInfinity[I]}"
+    );
+    assert_eq!(interpret("b + x*(-Infinity)").unwrap(), "b + x*-Infinity");
+    assert_eq!(
+      interpret("f[y] - x Infinity").unwrap(),
+      "x*-Infinity + f[y]"
+    );
+  }
+
   #[test]
   fn infinity_plus_finite() {
     assert_eq!(interpret("Infinity + 100").unwrap(), "Infinity");
@@ -3398,6 +3431,46 @@ mod infinity_arithmetic {
     let quiet = woxi::interpret_with_stdout("0.*1.*^-300").unwrap();
     assert_eq!(quiet.result, "0.");
     assert!(quiet.warnings.is_empty(), "{:?}", quiet.warnings);
+  }
+
+  // Dividing by a subnormal machine number multiplies by its reciprocal,
+  // which leaves the machine range and promotes to arbitrary precision, so
+  // the quotient comes back into range instead of becoming Infinity.
+  #[test]
+  fn divide_by_subnormal_machine_number() {
+    assert_eq!(interpret("x = 1.*^-315; x/x").unwrap(), "1.");
+    assert_eq!(interpret("a = 1.36930634*^-315; a/(a + 0.)").unwrap(), "1.");
+    assert_eq!(
+      interpret("1/1.*^-310").unwrap(),
+      "1.00000000000000305506724971024013649984`15.653559774527023*^310"
+    );
+    assert_eq!(
+      interpret("2./1.*^-310").unwrap(),
+      "2.00000000000000611013449942048027299968`15.954589770191005*^310"
+    );
+    // A softmax weight whose terms underflow past the normalized range.
+    let quiet = "Quiet[Exp[-725.]/(Exp[-725.] + Exp[-875.])]";
+    assert_eq!(interpret(quiet).unwrap(), "1.");
+  }
+
+  // The explicit `Divide` head and a quotient by an exact number promote a
+  // result past the machine range like the `/` operator does.
+  #[test]
+  fn divide_past_machine_range_promotes() {
+    let big = "1.`15.954589770191005*^310";
+    assert_eq!(interpret("Divide[1.*^300, 1.*^-10]").unwrap(), big);
+    assert_eq!(interpret("Divide[1.*^300, 10^-10]").unwrap(), big);
+    assert_eq!(interpret("1.*^300/10^-10").unwrap(), big);
+    assert_eq!(interpret("1.*^300/(1/10^10)").unwrap(), big);
+    assert_eq!(
+      interpret("Divide[2., 1.*^-310]").unwrap(),
+      "2.00000000000000611013449942048027299968`15.954589770191005*^310"
+    );
+    assert_munfl("Divide[1.*^-300, 1.*^10]", "1.*^-310", "1.*^-300*1.*^-10");
+    assert_munfl("1.*^-300/10^10", "1.*^-310", "1.*^-300*1.*^-10");
+    // In-range quotients keep their single machine rounding.
+    assert_eq!(interpret("Divide[37, 1.8]").unwrap(), "20.555555555555554");
+    assert_eq!(interpret("7./10").unwrap(), "0.7000000000000001");
   }
 
   // N evaluates an expression whose machine value underflowed or overflowed
@@ -3923,6 +3996,39 @@ mod chained_order_comparisons {
       )
       .unwrap(),
       "{s + x, s + x, s + 2*x, s + f[x], 1 + s, 1 + a + b + x}"
+    );
+  }
+
+  // A power of a string orders by its base, and a string base comes before
+  // every symbol: `"c"^n + n`, `1/"c" + n`, `("c"^(-1))^n + n`.
+  #[test]
+  fn string_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + \"c\"^n, n + \"c\"^2, n + 1/\"c\", \
+         n + (1/\"c\")^n, x^3 + 2 \"c\"^n}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[\"c\", n], n], Plus[Power[\"c\", 2], n], \
+       Plus[Power[\"c\", -1], n], Plus[Power[Power[\"c\", -1], n], n], \
+       Plus[Times[2, Power[\"c\", n]], Power[x, 3]]]"
+    );
+  }
+
+  // A power of a power orders by its base, itself a power: `(a^2)^n + n`,
+  // `(1/a)^n + b`, but `a + (1/b)^n`.
+  #[test]
+  fn powers_of_powers_in_a_sum() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[{n + (a^2)^n, b + (a^-1)^n, a + (b^-1)^n, \
+         y + Sqrt[x^2], x + Sqrt[x^2]}]]"
+      )
+      .unwrap(),
+      "List[Plus[Power[Power[a, 2], n], n], Plus[Power[Power[a, -1], n], b], \
+       Plus[a, Power[Power[b, -1], n]], \
+       Plus[Power[Power[x, 2], Rational[1, 2]], y], \
+       Plus[x, Power[Power[x, 2], Rational[1, 2]]]]"
     );
   }
 
@@ -5996,6 +6102,24 @@ mod expand_threading {
     );
   }
 
+  /// Regression: a machine matrix's 2-norm came from the Gram matrix's
+  /// eigenvalues, which lose digits; it is the SVD's largest singular value.
+  #[test]
+  fn norm_machine_matrix_matches_singular_value_list() {
+    for m in [
+      "{{1., 2.}, {3., 4.}}",
+      "{{2., -1., 0.}, {-1., 2., -1.}, {0., -1., 2.}}",
+      "{{1.5, 0.25, 3.}, {0.5, 2., 1.}}",
+    ] {
+      assert_eq!(
+        interpret(&format!("Norm[{m}] === First[SingularValueList[{m}]]"))
+          .unwrap(),
+        "True",
+        "Norm[{m}]"
+      );
+    }
+  }
+
   #[test]
   fn norm_matrix_one_is_max_column_sum() {
     assert_eq!(interpret("Norm[{{1, 2}, {3, 4}}, 1]").unwrap(), "6");
@@ -7169,6 +7293,45 @@ mod expand_threading {
   }
 
   #[test]
+  fn hyperbolic_negative_sum_with_real_coefficients() {
+    // Regression: negating a term with a machine-real coefficient stacked a
+    // -1 on it, so the flipped sum still looked negative and recursed.
+    assert_eq!(
+      interpret("Sinh[-2.*a - 2.*b]").unwrap(),
+      "-Sinh[2.*a + 2.*b]"
+    );
+    assert_eq!(
+      interpret("Cosh[-2.*a - 2.*b]").unwrap(),
+      "Cosh[2.*a + 2.*b]"
+    );
+    assert_eq!(interpret("Tanh[-2.*a - b]").unwrap(), "-Tanh[2.*a + b]");
+    assert_eq!(interpret("Sinh[-2*a - 2.*b]").unwrap(), "-Sinh[2*a + 2.*b]");
+    assert_eq!(
+      interpret("Sin[I*(-2.*a - 2.*b)]").unwrap(),
+      "-I*Sinh[2.*a + 2.*b]"
+    );
+  }
+
+  #[test]
+  fn sin_of_sum_whose_negation_also_leads_negative() {
+    // Regression: the leading-sign flip of an argument whose negation
+    // re-sorts with a negative term in front again recursed forever.
+    assert_eq!(
+      interpret("Sin[-2*(1 - t) + I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}")
+        .unwrap(),
+      "Sin[4 - 3*I]"
+    );
+    assert_eq!(
+      interpret(
+        "Chop[N[Sin[2*(1 - t) - I*(-a - b)] /. {a -> 1, b -> 2, t -> 3}] \
+         - N[Sin[-4 + 3*I]]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
   fn cosh_negative_arg() {
     assert_eq!(interpret("Cosh[-1]").unwrap(), "Cosh[1]");
     assert_eq!(interpret("Cosh[-x]").unwrap(), "Cosh[x]");
@@ -8101,6 +8264,26 @@ mod min_max_identity {
     assert_eq!(interpret("Max[5]").unwrap(), "5");
   }
 
+  // Lists of plain numbers (an image's pixel data) are scanned once rather
+  // than sorted, so a large matrix is reduced quickly.
+  #[test]
+  fn max_min_plain_number_matrix() {
+    assert_eq!(interpret("Max[{{3, 7.5}, {-2, 7}}, 1]").unwrap(), "7.5");
+    assert_eq!(interpret("Min[{{3, 7.5}, {-2, 7}}, 1]").unwrap(), "-2");
+    assert_eq!(interpret("Max[{4, 9, 2}, {8}]").unwrap(), "9");
+    assert_eq!(interpret("Min[{0.25, 0.5}, 0.125]").unwrap(), "0.125");
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "d = Table[Mod[x y, 251]/250., {x, 300}, {y, 300}]; \
+         Table[{Max[d], Min[d]}, {20}] // Union"
+      )
+      .unwrap(),
+      "{{1., 0.}}"
+    );
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+  }
+
   #[test]
   fn max_min_deduplicate_symbolic_args() {
     // Max/Min are idempotent: duplicate symbolic arguments are removed.
@@ -8117,6 +8300,25 @@ mod min_max_identity {
     assert_eq!(
       interpret("MinMax[{3, 1, 4, 1, 5, 9, 2, 6}]").unwrap(),
       "{1, 9}"
+    );
+  }
+
+  #[test]
+  fn min_max_of_stored_list() {
+    // The stored list was marked as evaluating to itself; `Min[…]` and
+    // `Max[…]` built from the same elements must still be evaluated.
+    assert_eq!(interpret("x = {3, 1, 2}; MinMax[x]").unwrap(), "{1, 3}");
+    assert_eq!(
+      interpret("x = {0., 1.5, -2.}; MinMax[x]").unwrap(),
+      "{-2., 1.5}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; f[l_] := MinMax[l]; f[x]").unwrap(),
+      "{1, 3}"
+    );
+    assert_eq!(
+      interpret("x = {3, 1, 2}; {MinMax[x, 1], MinMax[x]}").unwrap(),
+      "{{0, 4}, {1, 3}}"
     );
   }
 
@@ -8651,8 +8853,10 @@ mod real_digits_base {
       "RealDigits[1/7, 10, x]"
     );
     assert!(woxi::get_captured_warnings().iter().any(|w| w
-      == "RealDigits::intnm: Non-negative machine-sized integer expected at \
-          position 3 in RealDigits[1/7, 10, x]."));
+      == "                                                                                           1\n\
+          RealDigits::intnm: Non-negative machine-sized integer expected at \
+          position 3 in RealDigits[-, 10, x].\n\
+          \x20                                                                                          7"));
   }
 
   #[test]
@@ -8864,6 +9068,20 @@ mod cases {
     );
   }
 
+  /// `Cross` sets infix with `\[Cross]` between its operands, any number of
+  /// them, and parenthesizes an operand binding less tightly: `(a + b)×c`.
+  #[test]
+  fn traditional_form_cross_is_infix() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a, b, c]]]"#,
+      "TagBox[FormBox[RowBox[{a, \u{F4A0}, b, \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Cross[a + b, c]]]"#,
+      "TagBox[FormBox[RowBox[{RowBox[{(, RowBox[{a, +, b}], )}], \u{F4A0}, c}], TraditionalForm], TraditionalForm, Editable -> True]",
+    );
+  }
+
   /// Only the exact exponent `1/2` sets as a radical: a machine-real
   /// exponent such as `0.5` stays a superscript (with a parenthesized sum
   /// as its base), and `-0.5` keeps it in the denominator.
@@ -8885,6 +9103,39 @@ mod cases {
       r#"ToBoxes[TraditionalForm[x^-0.5]]"#,
       r#"TagBox[FormBox[FractionBox[1, SuperscriptBox[x, 0.5`]], TraditionalForm], TraditionalForm, Editable -> True]"#,
     );
+  }
+
+  /// A style wrapper or a `Row` adds no weight of its own to the factors of
+  /// a rational coefficient: `Style[a, Red]/2` stacks over the bar like
+  /// `a/2`, and so does a `Row` of styled letters, rather than setting the
+  /// `1/2` as a separate fraction in front.
+  #[test]
+  fn traditional_form_styled_factor_over_rational_coefficient() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[3 Style[a, Red]/4]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{3,  , StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False]}], 4], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Style[a, Red] x/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{StyleBox[a, RGBColor[1, 0, 0], StripOnInput -> False],  , x}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Row[{Style["a", Italic], "+", Style["b", Italic]}]/2]]"#,
+      r#"TagBox[FormBox[FractionBox[TemplateBox[{StyleBox["a", Italic, StripOnInput -> False], "+", StyleBox["b", Italic, StripOnInput -> False]}, RowDefault], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(r#"ToString[TeXForm[Style[a, Red]/2]]"#, r#"\frac{a}{2}"#);
+  }
+
+  /// A grid cell holding `Row[{styled letters}]/2` beside a caption draws
+  /// the row over a fraction bar above the 2, not a lone `1/2` in front.
+  #[test]
+  fn grid_cell_styled_row_over_two_stacks() {
+    let svg = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{Row[{Style["a", Italic], "+", Style["b", Italic]}]/2, " = s"}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains(">2</text>"), "{svg}");
   }
 
   /// `Subscript[p, x]^0` stacks both scripts on the base, and `SuperStar`/
@@ -9058,6 +9309,34 @@ mod cases {
          SyntaxForm -> SuperscriptBox]",
         t("a")
       ),
+    );
+  }
+
+  /// A held product keeps the literal coefficient `1` it was written with
+  /// in TraditionalForm, as in StandardForm (e.g. a `With` substituting
+  /// `1` into a held formula), while `-1` still sets as a bare minus and a
+  /// `1` next to a fraction bar still vanishes.
+  #[test]
+  fn held_unit_coefficient_is_kept_in_traditional_form() {
+    assert_case(
+      r#"ToBoxes[HoldForm[1 g[n]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{1,  , RowBox[{g, (, n, )}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[With[{b = 1}, HoldForm[n - b g[n - 1]]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{n, -, RowBox[{1,  , RowBox[{g, (, RowBox[{n, -, 1}], )}]}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[1 a b], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{1,  , a,  , b}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[-1 g[n]], TraditionalForm]"#,
+      r#"FormBox[TagBox[RowBox[{-, RowBox[{g, (, n, )}]}], HoldForm], TraditionalForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[a/b 1/c], TraditionalForm]"#,
+      r#"FormBox[TagBox[FractionBox[a, RowBox[{b,  , c}]], HoldForm], TraditionalForm]"#,
     );
   }
 
@@ -9365,6 +9644,25 @@ mod cases {
     assert_case(
       r#"ToBoxes[TraditionalForm[x Subscript[y, "A"] + b z]]"#,
       r#"TagBox[FormBox[RowBox[{RowBox[{x,  , SubscriptBox[y, "A"]}], +, RowBox[{b,  , z}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
+  /// A rational coefficient of a lightly boxed sum folds into one stacked
+  /// fraction in TraditionalForm, as in TeXForm; a heavily boxed sum keeps
+  /// the coefficient in front.
+  #[test]
+  fn traditional_form_light_sum_over_number_is_one_fraction() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(n - 1)/3]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{n, -, 1}], 3], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(a + b)/2]]"#,
+      r#"TagBox[FormBox[FractionBox[RowBox[{a, +, b}], 2], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(p^2 - r^2)/2]]"#,
+      r#"TagBox[FormBox[RowBox[{FractionBox[1, 2],  , RowBox[{(, RowBox[{SuperscriptBox[p, 2], -, SuperscriptBox[r, 2]}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
     );
   }
 
@@ -9972,6 +10270,32 @@ mod cases {
     assert_case(
       "ToString[a - 2 b/3, TraditionalForm]",
       "DisplayForm[FormBox[RowBox[{a, -, FractionBox[RowBox[{2,  , b}], 3]}], TraditionalForm]]",
+    );
+  }
+
+  /// Numeric constants such as `π` and `√3` are not explicit numbers in
+  /// TraditionalForm's term order: they rank by their box among the other
+  /// terms of power 0, so a plot label of `6 π/(8 π + 3 √3)` reads as
+  /// Wolfram sets it. In a sum of constants alone an explicit number ranks
+  /// by its box too and stays first: `(4 + √3)^2` in a stored Demonstration
+  /// output.
+  #[test]
+  fn traditional_form_sum_orders_numeric_constants_before_numbers() {
+    assert_case(
+      "ToString[3 Sqrt[3] + 8 Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[6 Pi/(3 Sqrt[3] + 8 Pi), TraditionalForm]",
+      "DisplayForm[FormBox[FractionBox[RowBox[{6,  , π}], RowBox[{RowBox[{8,  , π}], +, RowBox[{3,  , SqrtBox[3]}]}]], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Pi, TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{1, +, π}], TraditionalForm]]",
+    );
+    assert_case(
+      "ToString[1 + Sqrt[2], TraditionalForm]",
+      "DisplayForm[FormBox[RowBox[{1, +, SqrtBox[2]}], TraditionalForm]]",
     );
   }
 
@@ -18990,5 +19314,503 @@ mod zero_to_numeric_powers {
       interpret("ToString[N[I - Pi, $MachinePrecision]]").unwrap(),
       "-3.141592653589793 + 1.000000000000000 I"
     );
+  }
+}
+
+/// A sum of numeric constants alone (`4 + Sqrt[3]`, `1 + Pi`) has no
+/// variable to rank its terms by, so TraditionalForm and TeXForm keep its
+/// canonical order instead of moving the number behind the radical; a
+/// two-term sum still does not lead with its negative term.
+mod constant_sum_order {
+  use crate::interpreter_tests::case_helpers::assert_case;
+
+  #[test]
+  fn traditional_form_keeps_constant_sum_order() {
+    assert_case(
+      "ToBoxes[4 + Sqrt[3], TraditionalForm]",
+      "FormBox[RowBox[{4, +, SqrtBox[3]}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[1 + Pi, TraditionalForm]",
+      "FormBox[RowBox[{1, +, π}], TraditionalForm]",
+    );
+    assert_case(
+      "ToBoxes[-1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{SqrtBox[2], -, 1}], TraditionalForm]",
+    );
+    // A variable term still leads and the number still trails it.
+    assert_case(
+      "ToBoxes[x + 1 + Sqrt[2], TraditionalForm]",
+      "FormBox[RowBox[{x, +, SqrtBox[2], +, 1}], TraditionalForm]",
+    );
+  }
+
+  #[test]
+  fn tex_form_keeps_constant_sum_order() {
+    assert_case("ToString[4 + Sqrt[3], TeXForm]", "4+\\sqrt{3}");
+    assert_case(
+      "ToString[5 Sqrt[3] Pi/(4 + Sqrt[3])^2, TeXForm]",
+      "\\frac{5 \\sqrt{3} \\pi }{\\left(4+\\sqrt{3}\\right)^2}",
+    );
+    assert_case("ToString[-1 + Sqrt[2], TeXForm]", "\\sqrt{2}-1");
+    assert_case("ToString[1 - Sqrt[2], TeXForm]", "1-\\sqrt{2}");
+    assert_case("ToString[2 + 3 I, TeXForm]", "2+3 i");
+  }
+}
+
+mod plus_order_scaled_sum_against_product {
+  use super::*;
+
+  // A numeric multiple of a sum against a product holding a call orders
+  // as `Sort` does. Regression: the sum's terms were compared with the
+  // product's factors from the back, putting `(-x + ArcTan[x])/2` first.
+  #[test]
+  fn as_sort_orders_them() {
+    assert_eq!(
+      interpret("(-x + ArcTan[x])/2 + x^2 ArcTan[x]").unwrap(),
+      "x^2*ArcTan[x] + (-x + ArcTan[x])/2"
+    );
+    assert_eq!(
+      interpret("C[2] Sin[x] + (a + Sin[x])/4").unwrap(),
+      "C[2]*Sin[x] + (a + Sin[x])/4"
+    );
+  }
+}
+
+mod plus_order_algebraic_terms_canonical {
+  use super::*;
+
+  // Plus is Orderless: purely algebraic terms stand in `Sort` order.
+  #[test]
+  fn as_sort_orders_them() {
+    for (code, expected) in [
+      ("Sqrt[-y] - y", "Sqrt[-y] - y"),
+      ("Sqrt[1 - y] + a y", "Sqrt[1 - y] + a*y"),
+      ("Sqrt[1 - y] + y^2", "Sqrt[1 - y] + y^2"),
+      ("(-x + b)/2 + x^2 b", "(b - x)/2 + b*x^2"),
+      ("Sqrt[3 - y] + (9 - x) x y^2", "Sqrt[3 - y] + (9 - x)*x*y^2"),
+      ("(a + b) E^z + (c + d)/E^z", "(c + d)/E^z + (a + b)*E^z"),
+      ("I^n/2 + (-I)^n/2", "(-I)^n/2 + I^n/2"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod times_coefficient_against_power_of_itself {
+  use super::*;
+
+  // A coefficient equal to a rational base is one more factor of it.
+  #[test]
+  fn rational_base() {
+    for (code, expected) in [
+      ("3/2 (3/2)^n", "(3/2)^(1 + n)"),
+      ("5/3 (5/3)^(n^2)", "(5/3)^(1 + n^2)"),
+      ("9/4 (3/2)^n", "(2/3)^(-2 - n)"),
+      ("2/3 (3/2)^n", "(2/3)^(1 - n)"),
+      ("-3/2 (3/2)^n", "-(2/3)^(-1 - n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // `I` alone folds into a power of `I`; as part of a complex coefficient
+  // it does not.
+  #[test]
+  fn imaginary_unit_base() {
+    for (code, expected) in [
+      ("I I^n", "I^(1 + n)"),
+      ("I x I^n", "I^(1 + n)*x"),
+      ("I/2 I^n", "I/2*I^n"),
+      ("-I I^n", "-I*I^n"),
+      ("2 I I^n", "(2*I)*I^n"),
+      ("-I/2 I^n", "(-1/2*I)*I^n"),
+      ("2 I^m I^n", "2*I^(m + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod times_gaussian_power_split {
+  use super::*;
+
+  // A power of a Gaussian rational g u splits off the part of its content
+  // g the other number factors share a prime with, as in wolframscript.
+  #[test]
+  fn shared_prime_part_splits_off() {
+    for (code, expected) in [
+      ("2 (2 I)^n", "I^n*2^(1 + n)"),
+      ("x (2 I)^n/2", "I^n*2^(-1 + n)*x"),
+      ("2 (4 I)^n", "I^n*2^(1 + 2*n)"),
+      ("(4 I)^n/2", "I^n*2^(-1 + 2*n)"),
+      ("(6 I)^n/4", "(3*I)^n*2^(-2 + n)"),
+      ("(6 + 6 I)^n/4", "2^(-2 + n)*(3 + 3*I)^n"),
+      ("2 (-6 I)^n", "(-3*I)^n*2^(1 + n)"),
+      ("(3/2 I)^n 3", "(I/2)^n*3^(1 + n)"),
+      ("(3/2 I)^n 2", "(3*I)^n*2^(1 - n)"),
+      ("(1/2 + I)^n/2", "(1 + 2*I)^n*2^(-1 - n)"),
+      ("(2 + 4 I)^n/4", "(1 + 2*I)^n*2^(-2 + n)"),
+      ("(2 I)^n 2^m", "I^n*2^(m + n)"),
+      ("I/2 (2 I)^n", "I^(1 + n)*2^(-1 + n)"),
+      ("-I/2 (2 I)^n", "-I*I^n*2^(-1 + n)"),
+      ("I/2 (-2 I)^n", "I*(-I)^n*2^(-1 + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A coefficient equal to the base, or to its primitive part, is one
+  // more factor of it.
+  #[test]
+  fn coefficient_equal_to_base() {
+    for (code, expected) in [
+      ("-I (-I)^n", "(-I)^(1 + n)"),
+      ("2 I (2 I)^n", "(2*I)^(1 + n)"),
+      ("I (2 I)^n", "I^(1 + n)*2^n"),
+      ("(1 + I) (2 + 2 I)^n", "(1 + I)^(1 + n)*2^n"),
+      ("-I/2 (-2 I)^n", "(-I)^(1 + n)*2^(-1 + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn stays_without_a_shared_prime() {
+    for (code, expected) in [
+      ("3 (2 I)^n", "3*(2*I)^n"),
+      ("2 (3 + 4 I)^n", "2*(3 + 4*I)^n"),
+      ("-I/2 (-3 I)^n", "(-1/2*I)*(-3*I)^n"),
+      ("I (-I)^n", "I*(-I)^n"),
+      ("-I I^n", "-I*I^n"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod subtracted_product_is_flat {
+  use super::*;
+
+  // `a - b c` is `Plus[a, Times[-1, b, c]]`: the -1 joins the factors.
+  #[test]
+  fn minus_joins_the_factors() {
+    for (code, expected) in [
+      ("x - I/2 (2 I)^n", "-I*I^n*2^(-1 + n) + x"),
+      (
+        "I/2 (-2 I)^n - I/2 (2 I)^n",
+        "I*(-I)^n*2^(-1 + n) - I*I^n*2^(-1 + n)",
+      ),
+      ("1 - 2 3", "-5"),
+      ("1 - 2 E^0", "-1"),
+      ("1.5 - 2 I", "1.5 - 2.*I"),
+      ("a - b c", "a - b*c"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod gaussian_power_canonical_forms {
+  use super::*;
+
+  // Powers of different Gaussian bases split by shared primes and
+  // primitive parts so that like powers combine.
+  #[test]
+  fn products_of_gaussian_powers() {
+    for (code, expected) in [
+      ("(2 I)^n (2 I)^m", "(2*I)^(m + n)"),
+      ("(-2 I)^n (-2 I)^m", "(-2*I)^(m + n)"),
+      ("(2 I)^n (2 I)", "(2*I)^(1 + n)"),
+      ("(2 I)^n (-2 I)^n", "(-I)^n*I^n*2^(2*n)"),
+      ("(2 I)^n (3 I)^m", "I^(m + n)*2^n*3^m"),
+      ("(2 I)^n (6 I)^m", "(2*I)^(m + n)*3^m"),
+      ("(6 I)^n (10 I)^m", "(2*I)^(m + n)*3^n*5^m"),
+      ("(1 + I)^n (2 + 2 I)^m", "(1 + I)^(m + n)*2^m"),
+      ("(3 I)^n (3 + 3 I)^m", "I^n*(1 + I)^m*3^(m + n)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn imaginary_base_fractional_power() {
+    for (code, expected) in [
+      ("(2 I)^(1/3)", "(-1)^(1/6)*2^(1/3)"),
+      ("2 (2 I)^(1/3)", "2*(-1)^(1/6)*2^(1/3)"),
+      ("(-2 I)^(1/3)", "-((-1)^(5/6)*2^(1/3))"),
+      ("(I/2)^(1/3)", "(-1)^(1/6)/2^(1/3)"),
+      ("(-3 I)^(-2/3)", "(-1)^(1/3)/3^(2/3)"),
+      ("(3 I)^(1/2)", "(-1)^(1/4)*Sqrt[3]"),
+      ("(3 I)^(-1/2)", "-((-1)^(3/4)/Sqrt[3])"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Sqrt[w/D] is Sqrt[w]/Sqrt[D], exact when w or its primitive part is
+  // a Gaussian square.
+  #[test]
+  fn gaussian_square_roots() {
+    for (code, expected) in [
+      ("Sqrt[2 I]", "1 + I"),
+      ("Sqrt[2/9 I]", "1/3 + I/3"),
+      ("Sqrt[2/3 I]", "(1 + I)/Sqrt[3]"),
+      ("Sqrt[-2/3 I]", "(1 - I)/Sqrt[3]"),
+      ("Sqrt[I/8]", "(-1)^(1/4)/(2*Sqrt[2])"),
+      ("Sqrt[I/2]", "(-1)^(1/4)/Sqrt[2]"),
+      ("Sqrt[(3 + 4 I)/2]", "(2 + I)/Sqrt[2]"),
+      ("Sqrt[(3 + 4 I)/8]", "(1 + I/2)/Sqrt[2]"),
+      ("Sqrt[(5 + 12 I)/3]", "(3 + 2*I)/Sqrt[3]"),
+      ("Sqrt[6 + 8 I]", "(2 + I)*Sqrt[2]"),
+      ("Sqrt[-3/4 + I]", "1/2 + I"),
+      ("Sqrt[1/2 + I/3]", "Sqrt[1/2 + I/3]"),
+      ("(2 I)^(3/2)", "-2 + 2*I"),
+      ("(2/3 I)^(3/2)", "(-2/3 + (2*I)/3)/Sqrt[3]"),
+      ("(6 + 8 I)^(3/2)", "(4 + 22*I)*Sqrt[2]"),
+      ("(3 + 4 I)^(-1/2)", "2/5 - I/5"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Beyond 1 in magnitude a fractional power splits off the base's
+  // rational content.
+  #[test]
+  fn content_splits_off_beyond_one() {
+    for (code, expected) in [
+      ("(6 + 2 I)^(3/2)", "2*Sqrt[2]*(3 + I)^(3/2)"),
+      ("(6 + 2 I)^(1/2)", "Sqrt[6 + 2*I]"),
+      ("(2 + 2 I)^(4/3)", "2*(1 + I)^(4/3)*2^(1/3)"),
+      ("(6 + 2 I)^(-4/3)", "1/(2*2^(1/3)*(3 + I)^(4/3))"),
+      ("(1/2 + I/3)^(4/3)", "(3 + 2*I)^(4/3)/(6*6^(1/3))"),
+      ("(1/2 + I/3)^(-3/2)", "(6*Sqrt[6])/(3 + 2*I)^(3/2)"),
+      ("(-6 - 2 I)^(3/2)", "2*(-3 - I)^(3/2)*Sqrt[2]"),
+      ("(3 + I)^(4/3)", "(3 + I)^(4/3)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod machine_power_rounding {
+  use super::*;
+
+  // A power of E is the exponential function, correctly rounded, not a
+  // power of E's machine value.
+  #[test]
+  fn powers_of_e_are_exponentials() {
+    for (code, expected) in [
+      ("InputForm[N[E^2]]", "InputForm[7.38905609893065]"),
+      ("InputForm[N[E^3]]", "InputForm[20.085536923187668]"),
+      ("InputForm[N[E^10]]", "InputForm[22026.465794806718]"),
+      ("InputForm[N[E^Pi]]", "InputForm[23.140692632779267]"),
+      ("InputForm[N[E^E]]", "InputForm[15.154262241479262]"),
+      ("InputForm[N[2 E^2]]", "InputForm[14.7781121978613]"),
+      ("InputForm[13.9 E^2]", "InputForm[102.70787977513605]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // An inexact real base makes an exact numeric exponent inexact.
+  #[test]
+  fn inexact_base_numericizes_the_exponent() {
+    for (code, expected) in [
+      ("InputForm[2.^Pi]", "InputForm[8.824977827076287]"),
+      ("InputForm[2.^E]", "InputForm[6.5808859910179205]"),
+      ("InputForm[2.5^Sqrt[2]]", "InputForm[3.654030409216537]"),
+      ("InputForm[2.^Log[3]]", "InputForm[2.141486063903278]"),
+      ("InputForm[2.^(Pi x)]", "InputForm[2.^(Pi*x)]"),
+      (
+        "InputForm[2.`30^Pi]",
+        "InputForm[8.8249778270762876238564296042080015817`29.201820131641885]",
+      ),
+      ("InputForm[1.`30^Pi]", "InputForm[1.`29.502850127305866]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A negative machine base: magnitude Exp[b Log[|a|]] for an inexact
+  // exponent, the cosine's rounding noise kept, and a unit imaginary
+  // part still inexact.
+  #[test]
+  fn negative_base_principal_value() {
+    for (code, expected) in [
+      (
+        "InputForm[(-2.)^0.5]",
+        "InputForm[8.659560562354932*^-17 + 1.414213562373095*I]",
+      ),
+      (
+        "InputForm[(-2.)^Pi]",
+        "InputForm[-7.966178303885689 - 3.797398698989752*I]",
+      ),
+      (
+        "InputForm[(-5.)^(-1.3)]",
+        "InputForm[-0.07253668093437604 + 0.09983817620906123*I]",
+      ),
+      (
+        "InputForm[(-8.)^(1/3)]",
+        "InputForm[1.0000000000000002 + 1.7320508075688772*I]",
+      ),
+      (
+        "InputForm[(-1.)^0.5]",
+        "InputForm[6.123233995736766*^-17 + 1.*I]",
+      ),
+      ("InputForm[(-1.)^(1/2)]", "InputForm[0. + 1.*I]"),
+      (
+        "InputForm[Sqrt[-2.]]",
+        "InputForm[0. + 1.4142135623730951*I]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Exp of an accuracy-form zero is 1 at that precision; it used to
+  // recurse between Exp and Power until the stack overflowed.
+  #[test]
+  fn exp_of_accuracy_zero() {
+    for (code, expected) in [
+      ("InputForm[Exp[0``30]]", "InputForm[1.`30.]"),
+      ("InputForm[E^0``30]", "InputForm[1.`30.]"),
+      ("InputForm[Exp[0``0.5]]", "InputForm[1.`0.5]"),
+      ("InputForm[Exp[0``-3]]", "InputForm[0``-3.]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod power_infy_rational_exponent {
+  use super::*;
+
+  fn message(code: &str) -> String {
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.result, "ComplexInfinity", "{code}");
+    result.warnings.join("\n")
+  }
+
+  // A negative fraction in the superscript is parenthesized, -1/2 is the
+  // reciprocal square root, and only an exact -1 is the fraction 1/0.
+  #[test]
+  fn typesetting() {
+    let m = message("0^(-7/5)");
+    assert!(m.contains("-(7/5)"), "{m}");
+    let m = message("0.^(-3/2)");
+    assert!(m.contains("-(3/2)") && m.contains("0. "), "{m}");
+    let m = message("0^(-1/2)");
+    assert!(m.contains("Sqrt[0]") && m.contains("-------"), "{m}");
+    let m = message("0.^(-1.)");
+    assert!(m.contains("-1.") && !m.contains("--"), "{m}");
+    let m = message("0^(-1)");
+    assert!(m.contains(" - encountered"), "{m}");
+  }
+}
+
+mod factor_vs_sum_topped_by_a_root {
+  use super::*;
+
+  // A sum whose top term is a root (exponent between 0 and 1) of the
+  // factor's base sorts before the factor.
+  #[test]
+  fn sum_leads() {
+    for (code, expected) in [
+      ("y (Sqrt[y] - x)", "(-x + Sqrt[y])*y"),
+      ("y (Sqrt[y] + 1)", "(1 + Sqrt[y])*y"),
+      ("y^2 (a + Sqrt[y])", "(a + Sqrt[y])*y^2"),
+      ("Sqrt[y] (a + Sqrt[y])", "(a + Sqrt[y])*Sqrt[y]"),
+      ("y^(1/3) (a + y^(1/4))", "(a + y^(1/4))*y^(1/3)"),
+      ("Sqrt[y] (a + b y^(1/3))", "(a + b*y^(1/3))*Sqrt[y]"),
+      ("y (a + I Sqrt[y])", "(a + I*Sqrt[y])*y"),
+      ("y * -2 * (Sqrt[y] - (x - 42))", "-2*(42 - x + Sqrt[y])*y"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn factor_leads() {
+    for (code, expected) in [
+      ("y^2 (a + y)", "y^2*(a + y)"),
+      ("Sqrt[y] (a + y)", "Sqrt[y]*(a + y)"),
+      ("y^(3/2) (a + y)", "y^(3/2)*(a + y)"),
+      ("y^2 (a + y^(3/2))", "y^2*(a + y^(3/2))"),
+      ("y (z + Sqrt[y])", "y*(Sqrt[y] + z)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod divide_head_and_nested_constant_products {
+  use super::*;
+
+  // Divide[a, r] for an exact symbolic a and a machine real r is the
+  // operator's Times[a, Power[r, -1]], rounded the same way.
+  #[test]
+  fn divide_head_matches_the_operator() {
+    for (code, expected) in [
+      (
+        "InputForm[Divide[-46/Pi, 11.7]]",
+        "InputForm[-1.2514747661926815]",
+      ),
+      (
+        "InputForm[Divide[1/Pi, 11.7]]",
+        "InputForm[0.027205973178101767]",
+      ),
+      (
+        "InputForm[Divide[(42 + Pi)/(Pi - 10), 1.1]]",
+        "InputForm[-5.983577444513157]",
+      ),
+      // Machine numbers still divide once.
+      ("InputForm[Divide[7., 10]]", "InputForm[0.7]"),
+      ("InputForm[Divide[5, 3.]]", "InputForm[1.6666666666666667]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A nested product of constants folds its factors in canonical order
+  // after the machine real.
+  #[test]
+  fn nested_constant_product_folds_in_canonical_order() {
+    for (code, expected) in [
+      (
+        "InputForm[Times[Pi/Sqrt[2], 0.1]]",
+        "InputForm[0.2221441469079183]",
+      ),
+      (
+        "InputForm[(Pi/Sqrt[2])/10.]",
+        "InputForm[0.2221441469079183]",
+      ),
+      (
+        "InputForm[(42 + Pi)/(Pi - 10)/0.7]",
+        "InputForm[-9.402764555663532]",
+      ),
+      (
+        "InputForm[((1 + E)/Pi)*0.1]",
+        "InputForm[0.11835658656160558]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A power of a named constant against a sum of constants orders by the
+  // sum's top term.
+  #[test]
+  fn constant_power_against_constant_sum() {
+    for (code, expected) in [
+      ("List @@ ((1 + E)/Pi)", "{1 + E, Pi^(-1)}"),
+      ("List @@ ((1 + E) Sqrt[Pi])", "{1 + E, Sqrt[Pi]}"),
+      ("List @@ ((1 + Sqrt[2])/Pi)", "{1 + Sqrt[2], Pi^(-1)}"),
+      ("List @@ ((1 + E)/Catalan)", "{Catalan^(-1), 1 + E}"),
+      ("List @@ ((1 + Pi)/Pi)", "{Pi^(-1), 1 + Pi}"),
+      ("List @@ ((1 + x)/Pi)", "{Pi^(-1), 1 + x}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
   }
 }

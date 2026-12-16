@@ -661,12 +661,13 @@ fn legacy_offset_form(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => None,
   };
   let (Some(t), Some(mut offs)) = (t, offs) else {
-    crate::emit_message(&format!(
-      "CellularAutomaton::offg4: Since four arguments are used, the third argument {} must be a non-negative machine integer, and the fourth argument {} must be an integer or {{offt, offx1, offx2, ... offxk}}, where offt is present and k does not exceed {}, the number of spatial dimensions. Note that the four-argument form of CellularAutomaton is being discontinued.",
-      expr_to_string(&args[2]),
-      expr_to_string(&args[3]),
-      space_dims
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("CellularAutomaton::offg4: Since four arguments are used, the third argument ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[2]),
+crate::syntax::MessagePiece::Text(" must be a non-negative machine integer, and the fourth argument ".to_string()),
+crate::syntax::MessagePiece::Expr(&args[3]),
+crate::syntax::MessagePiece::Text(format!(" must be an integer or {{offt, offx1, offx2, ... offxk}}, where offt is present and k does not exceed {space_dims}, the number of spatial dimensions. Note that the four-argument form of CellularAutomaton is being discontinued.")),
+]));
     return unevaluated();
   };
   match resolve_legacy_tspec(&offs[0], t) {
@@ -981,6 +982,9 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
         .collect();
       (n, k, neighbors, nbhd.two_d)
     }
+    Expr::Association(pairs) => {
+      return growth_rule(pairs).ok_or_else(nspecnl);
+    }
     _ => return Err(nspecnl()),
   };
 
@@ -1017,6 +1021,93 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
     digits,
     neighbors,
     two_d,
+  })
+}
+
+/// A two-color growth rule given as an association with one of the keys
+/// `"GrowthCases" -> {g, ...}` (a 0 cell turns 1 when it has `g` neighbors
+/// that are 1; 1 cells stay), `"GrowthSurvivalCases" -> {{g, ...}, {s, ...}}`
+/// (a 1 cell survives only with `s` neighbors that are 1) or
+/// `"GrowthDecayCases" -> {{g, ...}, {d, ...}}` (a 1 cell turns 0 with `d`
+/// neighbors that are 1), plus optional `"Dimension"` (1 or 2, default 1)
+/// and `"Neighborhood"` (3 in 1D; 5 for von Neumann or 9 for Moore in 2D,
+/// default 9).
+///
+/// It becomes an outer-totalistic rule: the center cell weighs 1 and each
+/// neighbor 2, so the weighted sum `s` encodes the center as `s mod 2` and
+/// the neighbor count as `s div 2`.
+fn growth_rule(pairs: &[(Expr, Expr)]) -> Option<RuleSpec> {
+  let int_list = |e: &Expr| -> Option<Vec<u128>> {
+    match e {
+      Expr::List(items) => items.iter().map(as_nonneg_int).collect(),
+      _ => None,
+    }
+  };
+  let int_list_pair = |e: &Expr| -> Option<(Vec<u128>, Vec<u128>)> {
+    match e {
+      Expr::List(items) if items.len() == 2 => {
+        Some((int_list(&items[0])?, int_list(&items[1])?))
+      }
+      _ => None,
+    }
+  };
+  let mut dimension = 1;
+  let mut neighborhood = None;
+  // (growth counts, counts a 1 cell needs to stay 1 or `None` for all,
+  // counts that turn a 1 cell into 0)
+  let mut cases: Option<(Vec<u128>, Option<Vec<u128>>, Vec<u128>)> = None;
+  for (key, value) in pairs {
+    let Expr::String(key) = key else {
+      return None;
+    };
+    match key.as_str() {
+      "Dimension" => dimension = as_nonneg_int(value)?,
+      "Neighborhood" => neighborhood = Some(as_nonneg_int(value)?),
+      "GrowthCases" if cases.is_none() => {
+        cases = Some((int_list(value)?, None, Vec::new()));
+      }
+      "GrowthSurvivalCases" if cases.is_none() => {
+        let (growth, survival) = int_list_pair(value)?;
+        cases = Some((growth, Some(survival), Vec::new()));
+      }
+      "GrowthDecayCases" if cases.is_none() => {
+        let (growth, decay) = int_list_pair(value)?;
+        cases = Some((growth, None, decay));
+      }
+      _ => return None,
+    }
+  }
+  let (growth, survival, decay) = cases?;
+  let offsets: Vec<(i64, i64)> = match (dimension, neighborhood) {
+    (1, None | Some(3)) => vec![(0, -1), (0, 1)],
+    (2, Some(5)) => vec![(-1, 0), (0, -1), (0, 1), (1, 0)],
+    (2, None | Some(9)) => (-1..=1)
+      .flat_map(|dr| (-1..=1).map(move |dc| (dr, dc)))
+      .filter(|&o| o != (0, 0))
+      .collect(),
+    _ => return None,
+  };
+  let count = offsets.len() as u128;
+  let digits = (0..=2 * count + 1)
+    .map(|s| {
+      let neighbors = s / 2;
+      let alive = if s % 2 == 0 {
+        growth.contains(&neighbors)
+      } else {
+        survival
+          .as_ref()
+          .is_none_or(|keep| keep.contains(&neighbors))
+          && !decay.contains(&neighbors)
+      };
+      u128::from(alive)
+    })
+    .collect();
+  let mut neighbors = vec![(0, 0, 1)];
+  neighbors.extend(offsets.into_iter().map(|(dr, dc)| (dr, dc, 2)));
+  Some(RuleSpec {
+    digits,
+    neighbors,
+    two_d: dimension == 2,
   })
 }
 

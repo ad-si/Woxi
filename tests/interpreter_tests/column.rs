@@ -600,6 +600,28 @@ mod column_visual_mode {
     assert_eq!(compound, centered);
   }
 
+  /// Regression: a styled or `Text`-wrapped `Column` with per-row
+  /// backgrounds (`Text@Column[…, Background -> {k -> color}]`) is laid out
+  /// as a one-column `Grid`, and that `Grid` was then handed to the column
+  /// renderer, which left the whole display as its source text.
+  #[test]
+  fn styled_column_with_row_backgrounds_is_drawn() {
+    for code in [
+      "Text@Column[{7, 8, 9}, Right, Frame -> All, \
+       Background -> {2 -> RGBColor[1, 0, 0]}]",
+      "Style[Column[{7, 8, 9}, Background -> {2 -> RGBColor[1, 0, 0]}], 14]",
+      "Text[Column[{7, 8, 9}, Background -> {RGBColor[1, 0, 0], \
+       RGBColor[0, 0, 1]}]]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "-Graphics-", "{code}");
+      let svg = result.graphics.unwrap();
+      assert!(svg.contains(">8</text>"), "{code}: {svg}");
+      assert!(svg.contains("rgb(255,0,0)"), "{code}: {svg}");
+    }
+  }
+
   /// Count the horizontal rules (`<line … y1 == y2 …>`) in an SVG.
   fn horizontal_lines(svg: &str) -> Vec<f64> {
     svg
@@ -634,6 +656,33 @@ mod column_visual_mode {
     }
     // Left alignment is kept.
     assert!(svg.contains("text-anchor=\"start\""), "{svg}");
+  }
+
+  // `Dividers -> {xspec, {spec, rules}}` rules the lines `spec` sets and
+  // then overrides single positions by `rules`: a cycle of one line in
+  // four plus `-1 -> True` rules lines 1, 5 and 9 and the last one (10).
+  // It used to rule a line under every item.
+  #[test]
+  fn column_dividers_spec_with_override_rules() {
+    clear_state();
+    for rules in ["-1 -> True", "{-1 -> True}"] {
+      let code = format!(
+        "Column[{{\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \
+         \"i\"}}, Dividers -> {{True, {{{{{{True, False, False, False}}}}, \
+         {rules}}}}}]"
+      );
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      let lines = horizontal_lines(&svg);
+      assert_eq!(lines.len(), 4, "{svg}");
+    }
+    // A single rule as the override turns a line off as well.
+    let svg = interpret_with_stdout(
+      "Column[{\"a\", \"b\", \"c\"}, Dividers -> {None, {{{True}}, 2 -> False}}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert_eq!(horizontal_lines(&svg).len(), 3, "{svg}");
   }
 
   // A fixed-size `Pane` item keeps its box in a ruled column (a `Grid`
@@ -1059,6 +1108,40 @@ mod column_visual_mode {
     );
     assert!(svg.contains(">WORD7, WORD8, WORD9, "), "{svg}");
     assert!(!svg.contains("font-size=\"14\""), "{svg}");
+  }
+
+  /// A `Row[list, "→"]` in a fixed-size `Pane` re-flows with the arrow set
+  /// as an operator, spaced on both sides, the way the row is drawn: its
+  /// lines are measured that wide and break after an arrow. The re-flowed
+  /// lines used to drop the spacing (`abcde→abcde→…`).
+  #[test]
+  fn sized_pane_wraps_a_row_with_an_operator_separator() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Pane[Text[Row[Table[\"abcde\", {12}], \"\\[Rule]\"]], \
+       {300, 100}], \"SVG\"]",
+    )
+    .unwrap();
+    let line = ["abcde"; 5].join(" \u{2192} ");
+    assert!(svg.contains(&format!(">{line} \u{2192}</text>")), "{svg}");
+    assert!(svg.contains(">abcde \u{2192} abcde</text>"), "{svg}");
+  }
+
+  /// A `Row[list, "→"]` whose text fits a fixed-size `Pane` but which,
+  /// drawn item by item with each item set apart, would run past its edge
+  /// is set as one line of continuous text that fits, rather than being
+  /// cut off at the edge.
+  #[test]
+  fn sized_pane_sets_a_separated_row_that_fits_as_one_line() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Pane[Text[Row[Table[\"abcde\", {10}], \"\\[Rule]\"]], \
+       {590, 40}], \"SVG\"]",
+    )
+    .unwrap();
+    let line = ["abcde"; 10].join(" \u{2192} ");
+    assert!(svg.contains(&format!(">{line}</text>")), "{svg}");
+    assert!(!svg.contains("paneClip"), "{svg}");
   }
 
   /// `Style[Column[{…, Pane[text, w]}, opts], "Label", 12]` pushes the style
@@ -2159,7 +2242,7 @@ mod text_display_face {
     assert!(text_w < plain_w * 0.8, "{plain_w} vs {text_w}");
     assert_eq!(svg_width(&in_row), text_w + 20.0, "{in_row}");
     // The value column starts right after the widest label (its drawn extent).
-    assert!(text.contains("<text x=\"90.3\""), "{text}");
+    assert!(text.contains("<text x=\"80.7\""), "{text}");
   }
 
   /// A `Text@Grid` cell that is a `Row` of plain items (a bold number
@@ -2223,6 +2306,61 @@ mod text_display_face {
     let nested_string =
       width_of("Text[TableForm[{Grid[{{\"{abut, tuba}\"}}]}]]");
     assert_eq!(nested, nested_string);
+  }
+
+  /// A `Text@Grid` cell holding a `PaddedForm` (or another `NumberForm`
+  /// sibling) sets as the text it formats to, in the text face: it is
+  /// exactly as wide as that text written as a string, not at the
+  /// monospace advance.
+  #[test]
+  fn text_grid_padded_form_cells_use_proportional_widths() {
+    clear_state();
+    let width_of = |code: &str| {
+      svg_width(&interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap())
+    };
+    for (form, string) in [
+      ("PaddedForm[0.908, {3, 3}]", "\" 0.908\""),
+      (
+        "Style[PaddedForm[12.5, {4, 2}], 12]",
+        "Style[\" 12.50\", 12]",
+      ),
+      ("AccountingForm[-42]", "\"(42)\""),
+      ("EngineeringForm[12.5]", "\"12.5\""),
+    ] {
+      let plain = width_of(&format!("Grid[{{{{{form}, \"a\"}}}}]"));
+      let text = width_of(&format!("Text@Grid[{{{{{form}, \"a\"}}}}]"));
+      let as_string = width_of(&format!("Text@Grid[{{{{{string}, \"a\"}}}}]"));
+      assert_eq!(text, as_string, "{form}");
+      assert!(text < plain, "{form}: {plain} vs {text}");
+    }
+  }
+
+  /// A vertical `Spacings -> {w, v}` unit of a `Grid` adds 0.8 em to each
+  /// row: a framed row of 14 pt text with `Spacings -> {1, 2}` is 38.4 pt
+  /// tall, about the 38.8 pt the front end draws it.
+  #[test]
+  fn grid_vertical_spacings_add_eight_tenths_of_an_em_per_unit() {
+    clear_state();
+    let height_of = |code: &str| {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let key = " height=\"";
+      let start = svg.find(key).unwrap() + key.len();
+      svg[start..start + svg[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    let grid = |v: &str| {
+      height_of(&format!(
+        "Grid[{{{{\"a\", \"b\"}}, {{\"c\", \"d\"}}, {{\"e\", \"f\"}}}}, \
+         Frame -> All, Spacings -> {{1, {v}}}]"
+      ))
+    };
+    let (h0, h1, h2) = (grid("0"), grid("1"), grid("2"));
+    // Three rows, each 0.8 em (11.2 pt) taller per unit.
+    assert!((h1 - h0 - 3.0 * 11.2).abs() <= 1.0, "{h0} {h1}");
+    assert!((h2 - h0 - 6.0 * 11.2).abs() <= 1.0, "{h0} {h2}");
+    // A row of the `Spacings -> {1, 2}` grid.
+    assert!((h2 / 3.0 - 38.8).abs() <= 1.0, "{h2}");
   }
 
   /// Displayed in a notebook (a Manipulate body), `Text[TableForm[…]]` —
@@ -2518,6 +2656,43 @@ mod typeset_row_items_in_text_face {
         );
       }
     }
+  }
+
+  /// Regression: `TraditionalForm[Column[{Row[…], …}]]` pushes the form
+  /// onto each row item (`Row[{"x: ", TraditionalForm[12]}]`). Such a row
+  /// is still one line of text, so the column stacks it at the pitch of the
+  /// bare rows instead of setting each row 6 pt apart like a picture (which
+  /// pushed the last lines of a long column out of its `Pane`).
+  #[test]
+  fn rows_of_form_wrapped_items_stack_like_bare_rows() {
+    clear_state();
+    for form in ["TraditionalForm", "StandardForm"] {
+      for wrap in ["", "Text@"] {
+        let wrapped = interpret(&format!(
+          r#"ExportString[{wrap}Column[{{Row[{{Style["Sum: ", 12, Bold], {form}[Style[{{3, 4, 5}}, Bold]]}}], Row[{{"Check: ", Style[Row[{{{form}[Superscript[3, 2]], " + ", {form}[Superscript[4, 2]]}}], Bold]}}], Row[{{"Area: ", {form}[6]}}]}}], "SVG"]"#
+        ))
+        .unwrap();
+        let bare = interpret(&format!(
+          r#"ExportString[{wrap}Column[{{Row[{{Style["Sum: ", 12, Bold], Style[{{3, 4, 5}}, Bold]}}], Row[{{"Check: ", Style[Row[{{Superscript[3, 2], " + ", Superscript[4, 2]}}], Bold]}}], Row[{{"Area: ", 6}}]}}], "SVG"]"#
+        ))
+        .unwrap();
+        assert_eq!(
+          root_height(&wrapped),
+          root_height(&bare),
+          "{form} {wrap}: {wrapped}"
+        );
+      }
+    }
+    // A whole column under `TraditionalForm` stacks the same way.
+    let pushed = interpret(
+      r#"ExportString[Text[TraditionalForm[Column[{Row[{"Area: ", 6}], Row[{"Side: ", 3}], Row[{"Base: ", 4}]}]]], "SVG"]"#,
+    )
+    .unwrap();
+    let bare = interpret(
+      r#"ExportString[Text[Column[{Row[{"Area: ", 6}], Row[{"Side: ", 3}], Row[{"Base: ", 4}]}]], "SVG"]"#,
+    )
+    .unwrap();
+    assert_eq!(root_height(&pushed), root_height(&bare), "{pushed}");
   }
 
   /// The x positions of the `<text>` elements holding exactly `label`,
@@ -2857,6 +3032,80 @@ mod double_struck_cell_width {
       let w = svg_width(&format!("Style[TableForm[{{{{{wide}}}}}], 18]"));
       let p = svg_width(&format!("Style[TableForm[{{{{{plain}}}}}], 18]"));
       assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+  }
+
+  /// Regression: an angle sign (`∠`, drawn by a fallback face about 0.9 em
+  /// wide) was sized like a plain letter, so a grid column labeled `∠DAC`
+  /// was too narrow and its text ran into the neighboring column.
+  #[test]
+  fn angle_signs_widen_a_grid_column() {
+    clear_state();
+    for (wide, plain) in [
+      (r#""∠DAC""#, r#""xDAC""#),
+      (r#""∡ABC""#, r#""xABC""#),
+      (r#""∢ABC""#, r#""xABC""#),
+    ] {
+      let w = svg_width(&format!(
+        "Style[Grid[{{{{{wide}, \"≈\"}}}}, Dividers -> All], 16]"
+      ));
+      let p = svg_width(&format!(
+        "Style[Grid[{{{{{plain}, \"≈\"}}}}, Dividers -> All], 16]"
+      ));
+      assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+    let w = svg_width(r#"Style[TableForm[{{"∠ABC"}}], 18]"#);
+    let p = svg_width(r#"Style[TableForm[{{"xABC"}}], 18]"#);
+    assert!(w > p, "∠ABC: {w} must be wider than xABC: {p}");
+  }
+}
+
+mod text_face_under_form_wrapper {
+  use super::*;
+
+  /// The font family of the `<text>` element that draws `content`.
+  fn text_family(svg: &str, content: &str) -> String {
+    let end = svg
+      .find(&format!(">{content}<"))
+      .unwrap_or_else(|| panic!("no text {content:?} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let from = tag.find("font-family=\"").unwrap() + "font-family=\"".len();
+    tag[from..from + tag[from..].find('"').unwrap()].to_string()
+  }
+
+  /// Regression: a `Text` layout under a form wrapper
+  /// (`TraditionalForm[Text[Column[…]]]`, or `Text[TraditionalForm[…]]`)
+  /// nested in another layout was drawn in the monospace output face
+  /// instead of the proportional text face it has on its own.
+  #[test]
+  fn text_layout_under_form_keeps_text_face() {
+    clear_state();
+    for (code, word) in [
+      (
+        "TraditionalForm[Text[Column[{\"alpha\"}, Frame -> True]]]",
+        "alpha",
+      ),
+      (
+        "Text[TraditionalForm[Column[{\"beta\", \"gamma\"}]]]",
+        "beta",
+      ),
+      ("TraditionalForm[Text[Row[{\"delta\", x}]]]", "delta"),
+      ("StandardForm[Text[Column[{Style[\"eps\", Bold]}]]]", "eps"),
+    ] {
+      for layout in [
+        format!("Column[{{{code}, 1}}]"),
+        format!("Row[{{{code}, 1}}]"),
+      ] {
+        let svg =
+          interpret(&format!("ExportString[{layout}, \"SVG\"]")).unwrap();
+        assert!(
+          text_family(&svg, word).contains("sans-serif"),
+          "{layout}: {svg}"
+        );
+        // The other item keeps the monospace output face.
+        assert!(text_family(&svg, "1").contains("monospace"), "{layout}");
+      }
     }
   }
 }

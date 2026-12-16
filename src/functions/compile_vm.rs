@@ -1263,6 +1263,14 @@ fn zval(z: C) -> V {
   V::Z(z)
 }
 
+/// A machine real result, or a failure when it is not finite: compiled
+/// code that overflows or meets a singularity (`Cot[0.]`, `Exp[1000.]`)
+/// stops with a numerical error, and Wolfram reruns the call uncompiled,
+/// where it gives `ComplexInfinity`, an arbitrary-precision number, etc.
+fn rval(v: f64) -> R {
+  if v.is_finite() { Ok(V::R(v)) } else { fail() }
+}
+
 /// Elementwise application over lists, broadcasting scalars.
 fn listable2(a: &V, b: &V, f: &dyn Fn(&V, &V) -> R) -> R {
   match (a, b) {
@@ -1309,9 +1317,7 @@ fn add(a: &V, b: &V) -> R {
       let (x, y) = (num(a).ok_or(Flow::Fail)?, num(b).ok_or(Flow::Fail)?);
       Ok(zval(C::new(x.re + y.re, x.im + y.im)))
     }
-    _ => Ok(V::R(
-      real(a).ok_or(Flow::Fail)? + real(b).ok_or(Flow::Fail)?,
-    )),
+    _ => rval(real(a).ok_or(Flow::Fail)? + real(b).ok_or(Flow::Fail)?),
   })
 }
 
@@ -1325,9 +1331,7 @@ fn mul(a: &V, b: &V) -> R {
         x.re * y.im + x.im * y.re,
       )))
     }
-    _ => Ok(V::R(
-      real(a).ok_or(Flow::Fail)? * real(b).ok_or(Flow::Fail)?,
-    )),
+    _ => rval(real(a).ok_or(Flow::Fail)? * real(b).ok_or(Flow::Fail)?),
   })
 }
 
@@ -1351,7 +1355,7 @@ fn div(a: &V, b: &V) -> R {
       if d == 0.0 {
         return fail();
       }
-      Ok(V::R(real(a).ok_or(Flow::Fail)? / d))
+      rval(real(a).ok_or(Flow::Fail)? / d)
     }
   })
 }
@@ -1373,10 +1377,7 @@ fn pow(a: &V, b: &V) -> R {
       } else {
         x.powf(y)
       };
-      if v.is_nan() {
-        return fail();
-      }
-      Ok(V::R(v))
+      rval(v)
     }
   })
 }
@@ -1429,7 +1430,7 @@ fn f1(f: F1, a: &V) -> R {
         Ok(zval(cg(*z)))
       } else {
         let v = g(real(a).ok_or(Flow::Fail)?);
-        if v.is_nan() { fail() } else { Ok(V::R(v)) }
+        rval(v)
       }
     }
   };
@@ -1508,7 +1509,7 @@ fn f1(f: F1, a: &V) -> R {
           if x < 0.0 {
             Ok(zval(C::new(x, 0.0).ln()))
           } else {
-            Ok(V::R(x.ln()))
+            rval(x.ln())
           }
         }
       }
@@ -1733,7 +1734,7 @@ fn f2(f: F2, a: &V, b: &V) -> R {
         let (base, x) =
           (real(a).ok_or(Flow::Fail)?, real(b).ok_or(Flow::Fail)?);
         let v = x.ln() / base.ln();
-        if v.is_nan() { fail() } else { Ok(V::R(v)) }
+        rval(v)
       }
       BitAnd | BitOr | BitXor => {
         let (x, y) = (int(a).ok_or(Flow::Fail)?, int(b).ok_or(Flow::Fail)?);

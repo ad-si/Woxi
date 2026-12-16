@@ -14,12 +14,13 @@ mod wavelets {
       interpret("DaubechiesWavelet[4]").unwrap(),
       "DaubechiesWavelet[4]"
     );
-    assert_eq!(interpret("SymletWavelet[]").unwrap(), "SymletWavelet[]");
+    assert_eq!(interpret("SymletWavelet[]").unwrap(), "SymletWavelet[4]");
     assert_eq!(
       interpret("MexicanHatWavelet[2]").unwrap(),
       "MexicanHatWavelet[2]"
     );
-    assert_eq!(interpret("CDFWavelet[]").unwrap(), "CDFWavelet[]");
+    assert_eq!(interpret("CDFWavelet[]").unwrap(), "CDFWavelet[9/7]");
+    assert_eq!(interpret("Head[CDFWavelet[][[1]]]").unwrap(), "String");
   }
 
   // -------------------------------------------------------------------------

@@ -712,8 +712,31 @@ fn graph_render(
     return Ok(unevaluated("Graph", args));
   }
 
-  // Parse options from remaining args
-  let options = &args[2..];
+  // Parse options from remaining args. A named `GraphStyle` contributes
+  // base settings ahead of them, so options given directly override it.
+  let theme = args[2..].iter().find_map(|o| {
+    match crate::evaluator::dispatch::list_operations::as_rule(o) {
+      Some((Expr::Identifier(n), Expr::String(s))) if n == "GraphStyle" => {
+        GraphTheme::named(s)
+      }
+      _ => None,
+    }
+  });
+  let themed_options: Vec<Expr>;
+  let options: &[Expr] = match &theme {
+    Some(theme) => {
+      themed_options = theme
+        .base_options()
+        .into_iter()
+        .chain(args[2..].iter().cloned())
+        .collect();
+      &themed_options
+    }
+    None => &args[2..],
+  };
+  // A theme's vertex markers keep one size in printer's points, however
+  // the layout is scaled; an explicit `VertexSize` sizes them as usual.
+  let mut vertex_points = theme.as_ref().and_then(|t| t.vertex_points);
   let mut vertex_style: Option<Vec<Expr>> = None;
   let mut edge_style: Option<Color> = None;
   // The rest of a plain `EdgeStyle` (`Dashed`, `Thick`, …), for every edge.
@@ -783,6 +806,7 @@ fn graph_render(
   let mut explicit_range: Option<((f64, f64), (f64, f64))> = None;
   let mut draw_directed = true;
   let mut image_size: Option<Expr> = None;
+  let mut image_padding: Option<Expr> = None;
   // `AspectRatio -> r` sets the picture's height-to-width ratio, as it does
   // for `Graphics`; left out, the drawing's own extent decides.
   let mut aspect_ratio: Option<Expr> = None;
@@ -885,10 +909,19 @@ fn graph_render(
         // `VertexLabeling -> True/False`: `GraphPlot`'s own legacy option
         // (predating `Graph`'s `VertexLabels -> "Name"`) for turning each
         // vertex's name into a label next to it.
-        "VertexLabeling" => {
-          vertex_labels =
-            matches!(replacement, Expr::Identifier(s) if s == "True");
-        }
+        // `VertexLabeling -> Tooltip` shows each name only on hovering
+        // its vertex, as `VertexLabels -> Placed["Name", Tooltip]` does.
+        "VertexLabeling" => match replacement {
+          Expr::Identifier(s) if s == "Tooltip" => {
+            vertex_labels = false;
+            vertex_label_default.get_or_insert_with(|| {
+              call("Placed", vec![str_expr("Name"), id_expr("Tooltip")])
+            });
+          }
+          other => {
+            vertex_labels = matches!(other, Expr::Identifier(s) if s == "True");
+          }
+        },
         "EdgeLabeling" => {
           edge_labeling =
             !matches!(replacement, Expr::Identifier(s) if s == "False");
@@ -926,6 +959,7 @@ fn graph_render(
         // `VertexSize -> s` (every vertex), `{v -> s, …}` (per vertex, with
         // an optional bare default in the list).
         "VertexSize" => {
+          vertex_points = None;
           let (rules, defaults) = split_style_rules(replacement);
           // A whole `{"Scaled", s}` is one size, not a list of defaults.
           if let Some(d) = parse_vertex_size(replacement)
@@ -1007,6 +1041,11 @@ fn graph_render(
         "ImageSize" => {
           image_size = Some(replacement.clone());
         }
+        // `ImagePadding -> p` is the blank margin around the drawing, as
+        // for any graphic.
+        "ImagePadding" => {
+          image_padding = Some(replacement.clone());
+        }
         // Like any option, the first setting given wins.
         "AspectRatio" if aspect_ratio.is_none() => {
           aspect_ratio = Some(replacement.clone());
@@ -1027,7 +1066,8 @@ fn graph_render(
         }
         "MultiedgeStyle" => {
           multiedge_spread = match replacement {
-            Expr::Identifier(s) if s == "None" => Some(0.0),
+            // `False` is `GraphPlot`'s older spelling of `None`.
+            Expr::Identifier(s) if s == "None" || s == "False" => Some(0.0),
             other => crate::functions::graphics::expr_to_f64(other)
               .filter(|d| d.is_finite() && *d >= 0.0),
           };
@@ -1494,7 +1534,18 @@ fn graph_render(
       // Parallel edges fan out by a fraction of their length: under
       // `MultiedgeStyle -> d` each curve bulges out by about `d` times the
       // length from its neighbor, so the control points sit `2 d` apart.
-      let spacing = multiedge_spread.map_or(clen * 0.15, |d| 2.0 * d * clen);
+      // Without an explicit spread, a large bundle of parallel edges (a
+      // multigraph from an integer adjacency matrix) is squeezed so its
+      // outermost curves stay within a lens around the straight edge
+      // instead of fanning out without bound.
+      let spacing = multiedge_spread.map_or_else(
+        || {
+          let max_outer = clen * 0.3;
+          let outer = (total as f64 - 1.0) / 2.0;
+          (clen * 0.15).min(max_outer / outer.max(1.0))
+        },
+        |d| 2.0 * d * clen,
+      );
       // A `LinearEmbedding` edge always arcs, with a height proportional to
       // how far apart its endpoints are (so a long-range pairing nests
       // visibly outside the shorter arcs it encloses) rather than the small
@@ -1977,12 +2028,10 @@ fn graph_render(
         .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
         .map(|(_, s)| s.as_str())
         .or(vertex_shape.as_deref());
-      primitives.push(vertex_shape_primitive(
-        shape_name,
-        x,
-        y,
-        vertex_radii[i],
-      ));
+      primitives.push(match vertex_points {
+        Some(half) => fixed_vertex_primitive(shape_name, x, y, half),
+        None => vertex_shape_primitive(shape_name, x, y, vertex_radii[i]),
+      });
       if !own_style.is_empty() {
         let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
         primitives.push(Expr::List(scoped.into()));
@@ -2002,6 +2051,14 @@ fn graph_render(
     if let Some((label, placement)) = label_spec.and_then(|spec| {
       resolve_vertex_label(spec, unwrap_vertex_style(&vertices[i]).0)
     }) {
+      // `Placed[label, Tooltip]` draws no label: hovering the vertex's
+      // marker (the primitive just drawn) shows it instead.
+      if placement == "Tooltip" {
+        if let Some(marker) = primitives.pop() {
+          primitives.push(call("Tooltip", vec![marker, label]));
+        }
+        continue;
+      }
       // The label keeps the vertex name as an expression (rather than
       // pre-stringifying it) so a structured name like `Subscript[x, 1]`
       // still typesets instead of showing its literal head name.
@@ -2092,6 +2149,13 @@ fn graph_render(
   // distorted.
   let mut layout_window = false;
   let shown_range = shown_range.or_else(|| {
+    // Vertices a `VertexRenderingFunction` draws (framed labels, insets)
+    // have a size only known in points, so the window is left automatic:
+    // the picture then keeps its `AspectRatio` and pads the image for
+    // whatever sticks out past the layout instead of cutting it off.
+    if matches!(vertex_render, Some(VertexRender::Func(_))) {
+      return None;
+    }
     let ratio = layout_aspect?;
     let corners: Vec<(f64, f64)> = positions
       .iter()
@@ -2130,7 +2194,9 @@ fn graph_render(
   });
   // That window is exact, so the vertex labels — set up and to the right
   // of their markers at a fixed size — get their room as padding there.
-  if layout_window && widest_label > 0.0 {
+  if let Some(padding) = image_padding {
+    graphics_args.push(rule_expr(id_expr("ImagePadding"), padding));
+  } else if layout_window && widest_label > 0.0 {
     let side = Expr::Real(widest_label + LABEL_PADDING_PT);
     let line = Expr::Real(10.0 + LABEL_PADDING_PT);
     graphics_args.push(rule_expr(
@@ -2142,6 +2208,15 @@ fn graph_render(
         ]
         .into(),
       ),
+    ));
+  }
+  // Markers of a fixed size in points (a `GraphStyle`'s) reach that far
+  // past the outermost vertices whatever the plot range, so they get their
+  // room as padding.
+  else if let Some(half) = vertex_points {
+    graphics_args.push(rule_expr(
+      id_expr("ImagePadding"),
+      Expr::Real(half + LABEL_PADDING_PT / 2.0),
     ));
   }
   if let Some(range) = shown_range {
@@ -2697,6 +2772,94 @@ fn vertex_label_text(
   label_text(label, point, Some(offset))
 }
 
+/// A named `GraphStyle`: the base settings it gives `Graph`'s vertex and
+/// edge options (as option rules), plus a vertex size in printer's points,
+/// which no option can express.
+struct GraphTheme {
+  options: Vec<(&'static str, Expr)>,
+  vertex_points: Option<f64>,
+}
+
+impl GraphTheme {
+  fn named(name: &str) -> Option<Self> {
+    let rgb = |r: f64, g: f64, b: f64| {
+      call(
+        "RGBColor",
+        vec![Expr::Real(r), Expr::Real(g), Expr::Real(b)],
+      )
+    };
+    match name {
+      // Gold rounded squares of a fixed size, with the vertex name in
+      // their middle, joined by opaque slate-blue edges.
+      "SmallNetwork" => {
+        let gold = rgb(0.902, 0.741, 0.271);
+        Some(GraphTheme {
+          options: vec![
+            ("VertexShapeFunction", str_expr("RoundedSquare")),
+            (
+              "VertexStyle",
+              call("Directive", vec![gold, call1("EdgeForm", id_expr("None"))]),
+            ),
+            (
+              "VertexLabels",
+              call("Placed", vec![str_expr("Name"), id_expr("Center")]),
+            ),
+            (
+              "EdgeStyle",
+              call(
+                "Directive",
+                vec![
+                  rgb(0.349, 0.439, 0.702),
+                  call1("Opacity", Expr::Integer(1)),
+                  call1("AbsoluteThickness", Expr::Real(1.6)),
+                ],
+              ),
+            ),
+          ],
+          vertex_points: Some(11.0),
+        })
+      }
+      _ => None,
+    }
+  }
+
+  fn base_options(&self) -> Vec<Expr> {
+    self
+      .options
+      .iter()
+      .map(|(name, value)| rule_expr(id_expr(name), value.clone()))
+      .collect()
+  }
+}
+
+/// A vertex marker `half` printer's points from its center to each side,
+/// whatever the scale of the layout: the named shape's square, its corners
+/// rounded for the `"Rounded…"` shapes.
+fn fixed_vertex_primitive(
+  name: Option<&str>,
+  x: f64,
+  y: f64,
+  half: f64,
+) -> Expr {
+  let pair =
+    |a: f64, b: f64| Expr::List(vec![Expr::Real(a), Expr::Real(b)].into());
+  let corner =
+    |dx: f64, dy: f64| call("Offset", vec![pair(dx, dy), pair(x, y)]);
+  match name {
+    Some("RoundedSquare" | "RoundedRectangle" | "Square" | "Rectangle") => {
+      let mut args = vec![corner(-half, -half), corner(half, half)];
+      if name.is_some_and(|n| n.starts_with("Rounded")) {
+        args.push(rule_expr(
+          id_expr("RoundingRadius"),
+          call1("Offset", Expr::Real(half * 0.4)),
+        ));
+      }
+      call("Rectangle", args)
+    }
+    _ => call("Disk", vec![pair(x, y), call1("Offset", Expr::Real(half))]),
+  }
+}
+
 /// A vertex drawn as one of `VertexShapeFunction`'s named shapes, of
 /// radius `r` (the radius of the default disk). The proportions are
 /// Wolfram's.
@@ -2720,6 +2883,17 @@ fn vertex_shape_primitive(name: Option<&str>, x: f64, y: f64, r: f64) -> Expr {
     Some("Square") => {
       let h = r * 15.0 / 17.0;
       call("Rectangle", vec![pt(x - h, y - h), pt(x + h, y + h)])
+    }
+    Some("RoundedSquare") => {
+      let h = r * 15.0 / 17.0;
+      call(
+        "Rectangle",
+        vec![
+          pt(x - h, y - h),
+          pt(x + h, y + h),
+          rule_expr(id_expr("RoundingRadius"), Expr::Real(h * 0.4)),
+        ],
+      )
     }
     Some("Diamond") => {
       let d = 19.0 / 17.0;
@@ -2882,6 +3056,10 @@ pub(crate) fn layer_direction(expr: &Expr) -> Option<LayerDirection> {
 
 /// Map `(along, depth)` coordinates — `along` across a layer, `depth`
 /// growing away from the roots — onto the plane for a layer direction.
+///
+/// `Left` and `Right` turn the `Top` drawing a quarter turn: roots on the
+/// left (turned counterclockwise) put the first vertex of a layer at the
+/// bottom, roots on the right (turned clockwise) put it at the top.
 pub(crate) fn orient_layers(
   along: f64,
   depth: f64,
@@ -2890,7 +3068,7 @@ pub(crate) fn orient_layers(
   let (x, y) = match dir {
     LayerDirection::Top => (along, -depth),
     LayerDirection::Bottom => (along, depth),
-    LayerDirection::Left => (depth, -along),
+    LayerDirection::Left => (depth, along),
     LayerDirection::Right => (-depth, -along),
   };
   (snap_coord(x), snap_coord(y))
@@ -3140,6 +3318,37 @@ fn layered_layout(
     };
   }
 
+  // An edge that comes with its reverse (`u -> v` and `v -> u`) sets no
+  // direction for the layers to follow; left as two edges, the pair is a
+  // cycle, and the depth-first walk below would string a graph made of
+  // such pairs out in one long column. The pair is read as one edge from
+  // the vertex listed first to the one listed later, so a symmetric
+  // digraph layers from its first vertex down.
+  let mut sources = sources;
+  if root.is_none() {
+    let mutual: Vec<Vec<usize>> = (0..n)
+      .map(|v| {
+        successors[v]
+          .iter()
+          .copied()
+          .filter(|&w| w < v && successors[w].binary_search(&v).is_ok())
+          .collect()
+      })
+      .collect();
+    if mutual.iter().any(|m| !m.is_empty()) {
+      for (v, back) in mutual.iter().enumerate() {
+        successors[v].retain(|w| !back.contains(w));
+      }
+      let mut has_pred = vec![false; n];
+      for succ in &successors {
+        for &w in succ {
+          has_pred[w] = true;
+        }
+      }
+      sources = (0..n).filter(|&v| !has_pred[v]).collect();
+    }
+  }
+
   // Layers: breadth-first from an explicit root; otherwise the longest
   // chain of edges from a source (edges closing a cycle are ignored).
   let mut layer: Vec<usize> = vec![usize::MAX; n];
@@ -3208,9 +3417,14 @@ fn layered_layout(
   let layers = layer.iter().max().map_or(1, |m| m + 1);
   let mut rank: Vec<usize> = layer.clone();
   let mut links: Vec<(usize, usize)> = Vec::new();
+  // An edge and its reverse (or a repeated edge) run through the layers
+  // together: one chain of dummy vertices serves them all, so the pair
+  // does not take up twice the room in the layers it crosses.
+  let mut seen_pairs: std::collections::HashSet<(usize, usize)> =
+    std::collections::HashSet::new();
   for edge in graph.edge_references() {
     let (mut s, mut d) = (edge.source().index(), edge.target().index());
-    if s == d {
+    if s == d || !seen_pairs.insert((s.min(d), s.max(d))) {
       continue;
     }
     if rank[s] > rank[d] {
@@ -3409,7 +3623,9 @@ impl LayoutChoice {
     };
     Self {
       plain_lines: false,
-      layered_digraph: names(value, "LayeredDigraphEmbedding"),
+      // `"LayeredDigraphDrawing"` is `GraphPlot`'s older name for it.
+      layered_digraph: names(value, "LayeredDigraphEmbedding")
+        || names(value, "LayeredDigraphDrawing"),
       circular: layered.is_none() && layout_is_circular(value),
       linear: layered.is_none() && layout_is_linear(value),
       planar: layered.is_none() && layout_is_planar(value),
@@ -3427,6 +3643,11 @@ impl LayoutChoice {
   /// drawing, or the components of `graph` embedded one by one and packed
   /// (see [`layout_by_component`]).
   fn is_in_plot_units(&self, graph: &DiGraph<usize, RenderEdgeData>) -> bool {
+    // A layered digraph drawing keeps its unit grid: neighbors in a layer
+    // one unit apart, so a vertex shape of radius 0.3 fits between them.
+    if self.layered.is_some() && self.layered_digraph {
+      return true;
+    }
     if self.layered.is_some() || self.circular {
       return false;
     }
@@ -3662,26 +3883,31 @@ fn compute_layout(
     if is_complete_multigraph(graph) {
       return circular_layout_in_order(&circular_vertex_order(graph));
     }
+    // A directed acyclic graph (a Hasse diagram, say) is drawn in layers,
+    // every vertex below the longest chain of edges leading to it, as
+    // Wolfram's automatic layout does. A small one with a single
+    // undirected cycle is layered only when it hangs from one source, like
+    // a rooted tree; with several sources (a directed square) it keeps the
+    // circle.
+    let small_single_cycle = n <= 8 && graph.edge_count() <= n;
+    if !plain_lines
+      && (rooted || !small_single_cycle)
+      && graph.edge_references().all(|e| e.weight().directed)
+      && !petgraph::algo::is_cyclic_directed(graph)
+    {
+      return layered_layout(
+        graph,
+        LayerDirection::Top,
+        None,
+        false,
+        false,
+        None,
+        false,
+      );
+    }
     // Small paths and single cycles retain their circular arrangement;
     // additional cycles need a spring embedding even with few vertices.
-    if n > 8 || graph.edge_count() > n {
-      // A directed acyclic graph (a Hasse diagram, say) is drawn in
-      // layers instead, every vertex below the longest chain of edges
-      // leading to it, as Wolfram's automatic layout does.
-      if !plain_lines
-        && graph.edge_references().all(|e| e.weight().directed)
-        && !petgraph::algo::is_cyclic_directed(graph)
-      {
-        return layered_layout(
-          graph,
-          LayerDirection::Top,
-          None,
-          false,
-          false,
-          None,
-          false,
-        );
-      }
+    if !small_single_cycle {
       let comp: Vec<usize> = (0..n).collect();
       return layout_component(graph, &comp);
     }
@@ -7345,11 +7571,20 @@ pub fn find_hamiltonian_cycle_ast(
     [_, Expr::Identifier(all)] if all == "All" => usize::MAX,
     [_, Expr::Identifier(inf)] if inf == "Infinity" => usize::MAX,
     [_, other] => {
-      crate::emit_message(&format!(
-        "FindHamiltonianCycle::inv: The argument {} in {} is not a valid parameter.",
-        expr_to_string(other),
-        expr_to_string(&call("FindHamiltonianCycle", args.to_vec()))
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "FindHamiltonianCycle::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call(
+          "FindHamiltonianCycle",
+          args.to_vec(),
+        )),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid parameter.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
     _ => return unevaluated(),
@@ -7930,18 +8165,23 @@ pub fn find_postman_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// do not count; in a directed graph the default counts in-neighbors plus
 /// out-neighbors.
 pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let call_text =
-    || crate::syntax::expr_to_output(&unevaluated("GraphHub", args));
+  let call_expr = unevaluated("GraphHub", args);
   let unevaluated = || Ok(unevaluated("GraphHub", args));
   let mode = match args.get(1) {
     None => "All",
     Some(Expr::String(s)) if s == "In" || s == "Out" => s.as_str(),
     Some(other) => {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        "GraphHub::inv: The argument ",
-        other,
-        &format!(" in {} is not a valid parameter.", call_text()),
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "GraphHub::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(other),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(
+          " is not a valid parameter.".to_string(),
+        ),
+      ]));
       return unevaluated();
     }
   };
@@ -7954,10 +8194,14 @@ pub fn graph_hub_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((vertices, raw_edges)) =
     fc_parse_input(&args[0]).filter(|_| graph_given)
   else {
-    crate::emit_message(&format!(
-      "GraphHub::graph: A graph object is expected at position 1 in {}.",
-      call_text()
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "GraphHub::graph: A graph object is expected at position 1 in "
+          .to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&call_expr),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
     return unevaluated();
   };
   let mut rank: HashMap<String, usize> = HashMap::new();
@@ -8425,14 +8669,15 @@ pub fn find_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       &args[2]
     };
-    crate::emit_message(&format!(
-      "FindPath::inv: The argument {} in {} is not a valid vertex.",
-      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated("FindPath", args),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "FindPath::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(bad),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("FindPath", args)),
+      crate::syntax::MessagePiece::Text(" is not a valid vertex.".to_string()),
+    ]));
     return inert();
   };
   let as_count = |e: &Expr| match e {
@@ -8835,14 +9080,21 @@ pub fn transitive_closure_graph_ast(
 /// same reachability relation. For a directed acyclic graph this reduction is
 /// unique and is a subgraph: edge (u, v) is kept iff there is no longer path
 /// from u to v. Graphs containing a directed cycle (including any undirected
-/// edge or self-loop) are left unevaluated, since Wolfram's reduction there
-/// relies on an internal strongly-connected-component convention.
+/// edge) are left unevaluated, since Wolfram's reduction there relies on an
+/// internal strongly-connected-component convention. Self-loops carry no
+/// reachability information beyond the trivial path and are dropped. The
+/// input graph's options (VertexLabels, ImageSize, ...) are kept, and any
+/// trailing options are merged in as `Graph[g, opts]` would.
 pub fn transitive_reduction_graph_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated =
     |args: &[Expr]| unevaluated("TransitiveReductionGraph", args);
-  if args.len() != 1 {
+  if args.is_empty()
+    || !args[1..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return Ok(unevaluated(args));
   }
   // Accept raw edge lists like wolframscript does.
@@ -8853,12 +9105,14 @@ pub fn transitive_reduction_graph_ast(
     ))?,
     other => other.clone(),
   };
-  let (vertices, edges) = match &graph {
+  let (vertices, edges, graph_options) = match &graph {
     Expr::FunctionCall { name, args: gargs }
       if name == "Graph" && gargs.len() >= 2 =>
     {
       match (&gargs[0], &gargs[1]) {
-        (Expr::List(v), Expr::List(e)) => (v.clone(), e.clone()),
+        (Expr::List(v), Expr::List(e)) => {
+          (v.clone(), e.clone(), gargs[2..].to_vec())
+        }
         _ => return Ok(unevaluated(args)),
       }
     }
@@ -8882,6 +9136,9 @@ pub fn transitive_reduction_graph_ast(
       match name.as_str() {
         // An undirected edge behaves like a 2-cycle, which triggers the
         // strongly-connected fallback below.
+        // A self-loop only restates the trivial path from a vertex to
+        // itself, so the reduction drops it.
+        "DirectedEdge" | "UndirectedEdge" if u == v => {}
         "DirectedEdge" => adjacency[u][v] = true,
         "UndirectedEdge" => {
           adjacency[u][v] = true;
@@ -8933,10 +9190,16 @@ pub fn transitive_reduction_graph_ast(
     }
   }
 
-  Ok(call(
-    "Graph",
-    vec![Expr::List(vertices), Expr::List(reduced_edges.into())],
-  ))
+  let mut graph_args =
+    vec![Expr::List(vertices), Expr::List(reduced_edges.into())];
+  graph_args.extend(graph_options);
+  let reduced = call("Graph", graph_args);
+  if args.len() == 1 {
+    return Ok(reduced);
+  }
+  let mut merged = vec![reduced];
+  merged.extend(args[1..].iter().cloned());
+  crate::evaluator::evaluate_expr_to_expr(&call("Graph", merged))
 }
 
 /// ReverseGraph[g] - the graph with every directed edge reversed (undirected
@@ -9903,7 +10166,8 @@ fn weighted_adjacency_graph_core(
 }
 
 /// AdjacencyGraph[matrix, opts...] / AdjacencyGraph[vertices, matrix, opts...]
-/// — graph from a 0/1 adjacency matrix. Symmetric matrices give undirected
+/// — graph from an adjacency matrix, where a positive integer entry `k`
+/// gives `k` parallel edges. Symmetric matrices give undirected
 /// edges (upper triangle, row-major); anything else gives directed edges in
 /// row-major order. Trailing `option -> value` rules are carried over to
 /// the resulting `Graph`.
@@ -9980,10 +10244,17 @@ pub fn adjacency_matrix_to_graph(
         continue;
       }
       if is_edge(&rows[i][j]) {
-        edges.push(call(
+        // A positive integer entry `k` joins the two vertices by `k`
+        // parallel edges, making the graph a multigraph.
+        let multiplicity = match &rows[i][j] {
+          Expr::Integer(k) if *k > 1 => usize::try_from(*k).unwrap_or(1),
+          _ => 1,
+        };
+        let edge = call(
           edge_head(!symmetric),
           vec![verts[i].clone(), verts[j].clone()],
-        ));
+        );
+        edges.extend(std::iter::repeat_n(edge, multiplicity));
       }
     }
   }
@@ -11360,11 +11631,17 @@ pub fn kirchhoff_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let invalid = || {
-    crate::emit_message(&format!(
-      "KirchhoffGraph::inv: The argument {} in {} is not a valid Kirchhoff matrix.",
-      expr_to_output(matrix_expr),
-      expr_to_string(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "KirchhoffGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(matrix_expr),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid Kirchhoff matrix.".to_string(),
+      ),
+    ]));
     Ok(unevaluated())
   };
   let Expr::List(rows) = matrix_expr else {
@@ -11457,11 +11734,17 @@ pub fn incidence_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
   let invalid = || {
-    crate::emit_message(&format!(
-      "IncidenceGraph::inv: The argument {} in {} is not a valid incidence matrix.",
-      expr_to_output(matrix_expr),
-      expr_to_string(&unevaluated())
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "IncidenceGraph::inv: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(matrix_expr),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a valid incidence matrix.".to_string(),
+      ),
+    ]));
     Ok(unevaluated())
   };
   let Expr::List(rows) = matrix_expr else {
@@ -13139,16 +13422,13 @@ pub fn graph_accessor_ast(
     }
   }
   let inv = |what: &str, arg: &Expr| {
-    crate::emit_message(&format!(
-      "{}::inv: The argument {} in {} is not a valid {}.",
-      name,
-      crate::syntax::format_expr(arg, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      ),
-      what
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!("{name}::inv: The argument ")),
+      crate::syntax::MessagePiece::Expr(arg),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(format!(" is not a valid {what}.")),
+    ]));
   };
   // Neighbors of one vertex, in vertex-list order, deduplicated
   let neighbors = |v: usize| -> Vec<usize> {
@@ -14112,9 +14392,14 @@ pub fn graph_annotation_keys_ast(
     other => (other, None),
   };
   let Some((vertices, edges, options)) = graph_parts(graph) else {
+    // Of a list `{obj, item}` the object is the one reported.
+    let object = match &args[0] {
+      Expr::List(parts) if !parts.is_empty() => &parts[0],
+      other => other,
+    };
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "AnnotationKeys::pvobj: ",
-      &args[0],
+      object,
       " is not an object with annotations.",
     ));
     return Ok(original());
