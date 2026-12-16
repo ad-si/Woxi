@@ -1603,13 +1603,16 @@ mod tensor_symmetry {
   }
 
   #[test]
-  fn non_matrix_stays_symbolic() {
-    // 1-D vector — no rank-2 symmetry classification.
-    let result = interpret("TensorSymmetry[{1, 2, 3}]").unwrap();
-    assert!(
-      result.contains("TensorSymmetry"),
-      "expected unevaluated, got {result}"
+  fn tensors_without_symmetry() {
+    // A vector, a number and a non-square matrix have no slots to exchange.
+    assert_eq!(interpret("TensorSymmetry[{1, 2, 3}]").unwrap(), "{}");
+    assert_eq!(interpret("TensorSymmetry[5]").unwrap(), "{}");
+    assert_eq!(
+      interpret("TensorSymmetry[{{1, 2, 3}, {4, 5, 6}}]").unwrap(),
+      "{}"
     );
+    // A symbol may stand for any tensor.
+    assert_eq!(interpret("TensorSymmetry[x]").unwrap(), "TensorSymmetry[x]");
   }
 }
 
@@ -3157,6 +3160,69 @@ mod map_all {
 
 mod map_at {
   use super::*;
+
+  // Many positions, as `Position` returns them, are put back in one pass
+  // rather than by rebuilding the whole expression once per position.
+  #[test]
+  fn at_many_positions_from_position() {
+    assert_eq!(
+      interpret(
+        "g = Table[{{i, 0}, {0, i}}, {i, 3}]; \
+         MapAt[f, g, Position[g, {_?NumericQ, _?NumericQ}]]"
+      )
+      .unwrap(),
+      "{{f[{1, 0}], f[{0, 1}]}, {f[{2, 0}], f[{0, 2}]}, {f[{3, 0}], f[{0, 3}]}}"
+    );
+  }
+
+  #[test]
+  fn at_many_positions_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "g = Table[{{i, 1.}, {2., i}}, {i, 2000}]; \
+         m = MapAt[# + 1 &, g, Position[g, {_?NumericQ, _?NumericQ}]]; \
+         {Length[m], m[[2000]]}"
+      )
+      .unwrap(),
+      "{2000, {{2001, 2.}, {3., 2001}}}"
+    );
+    assert!(
+      start.elapsed().as_secs() < 20,
+      "MapAt took {:?}",
+      start.elapsed()
+    );
+  }
+
+  // A repeated position applies the function again, a deeper position is
+  // transformed before the part around it, and negative indices count from
+  // the end.
+  #[test]
+  fn at_repeated_nested_and_negative_positions() {
+    assert_eq!(
+      interpret("MapAt[f, {{a, b}, {c, d}}, {{1, 1}, {1, 1}, {2, -1}}]")
+        .unwrap(),
+      "{{f[f[a]], b}, {c, f[d]}}"
+    );
+    assert_eq!(
+      interpret("MapAt[f, {{a, b}, {c, d}}, {{1}, {1, 2}, {-1, 1}}]").unwrap(),
+      "{f[{a, f[b]}], {f[c], d}}"
+    );
+  }
+
+  // The function runs once per position, deepest first and otherwise in
+  // the order the positions are listed.
+  #[test]
+  fn at_many_positions_calls_in_listed_order() {
+    assert_eq!(
+      interpret(
+        "r = {}; MapAt[(AppendTo[r, #]; #) &, {{a, b}, {c, d}}, \
+         {{2, 1}, {1}, {1, 2}, {2, 1}}]; r"
+      )
+      .unwrap(),
+      "{c, b, c, {a, b}}"
+    );
+  }
 
   // A rendered graphic is mapped through its symbolic form, the one Part
   // reads (MapAt::partw on -Graphics3D- in the ColorCube puzzles).
@@ -5577,9 +5643,15 @@ mod part_noninteger_spec {
   fn rational_spec_errors() {
     let r = interpret_with_stdout("{a, b, c}[[3/2]]").unwrap();
     assert_eq!(r.result, "{a, b, c}[[3/2]]");
-    assert!(r.warnings[0].contains(
-      "Part::pkspec1: The expression 3/2 cannot be used as a part specification."
-    ));
+    // The rational is typeset in 2D, as wolframscript does.
+    assert_eq!(
+      r.warnings[0],
+      format!(
+        "{0}3\nPart::pkspec1: The expression - cannot be used as a part \
+         specification.\n{0}2",
+        " ".repeat(30)
+      )
+    );
   }
 }
 
@@ -13687,7 +13759,8 @@ mod join_non_list {
     );
   }
 
-  // Four arguments with no option is still one too many, and says so.
+  // A fourth argument that is no option is a malformed option
+  // (wolframscript-verified).
   #[test]
   fn member_q_reports_too_many_arguments() {
     clear_state();
@@ -13695,10 +13768,11 @@ mod join_non_list {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "MemberQ::argb: MemberQ called with 4 arguments; between 1 and 3 \
-         arguments are expected."
+        "MemberQ::nonopt: Options expected (instead of 3) beyond position 3 \
+         in MemberQ[{1, 2}, 1, 2, 3]. An option must be a rule or a list of \
+         rules."
       )),
-      "expected an argb message: {msgs:?}"
+      "expected a nonopt message: {msgs:?}"
     );
   }
 
@@ -15065,6 +15139,41 @@ mod nearest {
     );
   }
 
+  // A list of query points threads by its shape, not by whether the metric
+  // accepts the whole list: ChessboardDistance used to report `::bldim` for
+  // it, and ManhattanDistance measured it as one matrix and answered a single
+  // point.
+  #[test]
+  fn distance_function_threads_over_query_points() {
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "Nearest[{{0, 0}, {2, 1}, {5, 3}} -> \"Index\", \
+       {{0, 0}, {2, 1}, {5, 3}}, 2, DistanceFunction -> ChessboardDistance]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{{1, 2}, {2, 1}, {3, 2}}");
+    assert_eq!(r.warnings, [] as [std::string::String; 0]);
+    assert_eq!(
+      interpret(
+        "Nearest[{{0, 0}, {1, 0}, {0, 2}, {3, 3}}, {{0, 0}, {3, 2}}, \
+         DistanceFunction -> ManhattanDistance]"
+      )
+      .unwrap(),
+      "{{{0, 0}}, {{3, 3}}}"
+    );
+    // The NearestFunction form, as used for a k-nearest-neighbor search over
+    // the data itself.
+    clear_state();
+    let r = woxi::interpret_with_stdout(
+      "nf = Nearest[{{0., 0.}, {1., 0.}, {3., 2.}} -> {\"Index\", \"Distance\"}, \
+       DistanceFunction -> ChessboardDistance]; \
+       nf[{{0., 0.}, {3., 2.}}, 2]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "{{{1, 0.}, {2, 1.}}, {{3, 0.}, {2, 2.}}}");
+    assert_eq!(r.warnings, [] as [std::string::String; 0]);
+  }
+
   // Any other option is accepted and changes nothing.
   #[test]
   fn other_options_are_accepted() {
@@ -15369,6 +15478,35 @@ mod array_reshape {
 // wolframscript.
 mod sparse_array_list_ops {
   use super::*;
+
+  // The canonical `SparseArray[Automatic, dims, background, {1, {rowptr,
+  // cols}, values}]` form evaluates to itself without complaint, so a
+  // structural operation whose result is rebuilt in that form (Reverse)
+  // reports no `SparseArray::list` message.
+  #[test]
+  fn canonical_form_and_reverse_emit_no_message() {
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(
+      r.result,
+      "SparseArray[Automatic, {3}, 0, {1, {{0, 1}, {{3}}}, {2}}]"
+    );
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{{1, 1} -> 5, {2, 3} -> 7}, {2, 3}]]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{{0, 0, 7}, {5, 0, 0}}");
+    let r = woxi::interpret_with_stdout(
+      "Normal[Reverse[SparseArray[{1 -> 2}, {3}], 1]]",
+    )
+    .unwrap();
+    assert_eq!(r.warnings, [] as [String; 0]);
+    assert_eq!(r.result, "{0, 0, 2}");
+  }
 
   // A Listable function of a lone SparseArray maps over its stored values
   // and its background, keeping the pattern.
@@ -16140,6 +16278,69 @@ mod list_deconvolve {
       r.warnings
         .iter()
         .any(|w| w.contains("ListDeconvolve::nonopt"))
+    );
+  }
+
+  // Richardson–Lucy keeps the estimate nonnegative and, given enough
+  // iterations, recovers spikes blurred by a symmetric kernel.
+  #[test]
+  fn richardson_lucy_recovers_spikes() {
+    assert_eq!(
+      interpret(
+        "Round[ListDeconvolve[{1/4, 1/2, 1/4}, ListConvolve[{1/4, 1/2, 1/4}, \
+         {0, 0, 1, 3, 1, 0, 0, 2, 0, 0}, 2], Method -> \"RichardsonLucy\", \
+         MaxIterations -> 200], 0.1]"
+      )
+      .unwrap(),
+      "{0., 0., 1., 3., 1., 0., 0., 2., 0., 0.}"
+    );
+  }
+
+  // Every iterative method, plain and preconditioned, gets closer to the
+  // original than the blurred data (a symmetric kernel goes through the
+  // DCT, a lopsided one through the DFT).
+  #[test]
+  fn iterative_methods_reduce_the_error() {
+    for (kernel, padding) in [
+      ("{1, 2, 1}/4", "Automatic"),
+      ("{0, 3, 1}/4", "\"Periodic\""),
+    ] {
+      let code = format!(
+        "x0 = {{0, 0, 1, 3, 1, 0, 0, 2, 0, 0}}; \
+         b = ListConvolve[{kernel}, x0, 2]; \
+         Union[Flatten[Table[Norm[ListDeconvolve[{kernel}, b, \
+         Method -> {{m, \"Preconditioned\" -> p}}, MaxIterations -> 20, \
+         Padding -> {padding}] - x0] < Norm[b - x0], \
+         {{m, {{\"SteepestDescent\", \"RichardsonLucy\", \"Hybrid\"}}}}, \
+         {{p, {{False, True}}}}]]]"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{True}", "{kernel}");
+    }
+    assert_eq!(
+      interpret(
+        "x0 = {0, 0, 1, 3, 1, 0, 0, 2, 0, 0}; \
+         b = ListConvolve[{1, 2, 1}/4, x0, 2]; \
+         Norm[ListDeconvolve[{1, 2, 1}/4, b, Method -> {\"TotalVariation\", \
+         \"Regularization\" -> 0.001}, MaxIterations -> 20] - x0] < \
+         Norm[b - x0]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Without regularization the total variation iteration is a plain
+  // least-squares solve, which inverts an invertible kernel.
+  #[test]
+  fn total_variation_without_regularization_inverts() {
+    assert_eq!(
+      interpret(
+        "Round[ListDeconvolve[{1, 2, 1}/4, ListConvolve[{1, 2, 1}/4, \
+         {0, 0, 1, 3, 1, 0, 0, 2, 0, 0}, 2], Method -> {\"TotalVariation\", \
+         \"Regularization\" -> 0}, MaxIterations -> 1], 10.^-6]"
+      )
+      .unwrap(),
+      "{0., 0., 1., 3., 1., 0., 0., 2., 0., 0.}"
     );
   }
 }
@@ -20799,7 +21000,7 @@ mod replace_part_rules_and_patterns {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "ReplacePart::reps: x is neither a list of replacement rules nor a valid dispatch table, and so cannot be used for replacing."
+        "ReplacePart::reps: x is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing."
       )),
       "expected reps message, got {msgs:?}"
     );
@@ -23130,7 +23331,7 @@ mod gather_split_tally_messages {
       msgs
         .iter()
         .any(|m| m
-          .contains("Tally::list: List expected at position 1 in Tally[x].")),
+          .contains("Tally::listrp: List, SparseArray object or structured array expected at position 1 in Tally[x].")),
       "expected list message, got {msgs:?}"
     );
     assert_eq!(interpret("Tally[f[a, b, a]]").unwrap(), "Tally[f[a, b, a]]");
@@ -26592,6 +26793,50 @@ mod combinatorica_random_graph {
   }
 
   #[test]
+  fn combinatorica_random_tree_is_a_radially_embedded_tree() {
+    // Every size gives a connected graph on n vertices with n - 1 edges,
+    // laid out radially around vertex 1 at the origin.
+    assert_eq!(
+      interpret(
+        "Table[t = Combinatorica`RandomTree[n]; \
+          {Combinatorica`V[t], Combinatorica`M[t], Combinatorica`ConnectedQ[t], \
+           First[Combinatorica`Vertices[t]]}, {n, 1, 12}] == \
+         Table[{n, n - 1, True, {0, 0}}, {n, 1, 12}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("InputForm[Combinatorica`RandomTree[1]]").unwrap(),
+      "InputForm[Combinatorica`Graph[{}, {{{0, 0}}}]]"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         {Edges[Combinatorica`RandomTree[2]], \
+          Combinatorica`RandomTree[0], Combinatorica`RandomTree[x]}"
+      )
+      .unwrap(),
+      "{{{1, 2}}, RandomTree[0], RandomTree[x]}"
+    );
+  }
+
+  // Woxi Studio prints a Manipulate body and reads it back: the package's
+  // `RandomTree`, printed by its short name, must not turn into System's.
+  #[test]
+  fn combinatorica_random_tree_survives_a_printed_round_trip() {
+    assert_eq!(
+      interpret(
+        "Quiet[Get[\"Combinatorica`\"]]; Combinatorica`RandomTree; \
+         s = ToString[Hold[Combinatorica`RandomTree[6]], InputForm]; \
+         {s, Combinatorica`V[ReleaseHold[ToExpression[s]]]}"
+      )
+      .unwrap(),
+      "{Hold[RandomTree[6]], 6}"
+    );
+  }
+
+  #[test]
   fn exact_random_graph_has_exactly_e_distinct_edges() {
     assert_eq!(
       interpret(
@@ -27324,6 +27569,50 @@ mod sparse_array_misplaced_rules {
     );
   }
 
+  /// `{pos1, pos2, ...} -> v` sets every listed position, so each position
+  /// is checked against the dimensions on its own. Regression: a list of
+  /// three matrix positions was read as one rank-3 position and rejected
+  /// with SparseArray::posd for a rank-2 array.
+  #[test]
+  fn position_lists_are_checked_per_position() {
+    for (code, expected) in [
+      (
+        "Normal[SparseArray[{{1, 1}, {1, 2}, {1, 3}} -> 1, {1, 5}]]",
+        "{{1, 1, 1, 0, 0}}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 1}, {2, 2}, {3, 3}} -> x, {3, 3}]]",
+        "{{x, 0, 0}, {0, x, 0}, {0, 0, x}}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 2}, {1, 3}, {1, 5}} -> {a, b, c}, {1, 5}]]",
+        "{{0, a, b, 0, c}}",
+      ),
+      (
+        "Normal[SparseArray[{{1}, {2}, {4}} -> 7, 5]]",
+        "{7, 7, 0, 7, 0}",
+      ),
+      (
+        "Normal[SparseArray[{{1, 1}, {2, 1}, {2, 2}} -> 1, 2]]",
+        "{{1, 0}, {1, 1}}",
+      ),
+    ] {
+      let r = woxi::interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, expected, "{code}");
+      assert!(r.warnings.is_empty(), "{code}: {:?}", r.warnings);
+    }
+    // One listed position out of range still reports posd.
+    let r = woxi::interpret_with_stdout(
+      "SparseArray[{{1, 1}, {1, 2}, {1, 7}} -> 1, {1, 5}]",
+    )
+    .unwrap();
+    assert_eq!(
+      r.result,
+      "SparseArray[{{1, 1}, {1, 2}, {1, 7}} -> 1, {1, 5}]"
+    );
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+  }
+
   #[test]
   fn matrix_functions_leave_it_unevaluated() {
     let r = woxi::interpret_with_stdout(
@@ -27660,6 +27949,338 @@ mod rebuilt_heads_are_evaluated {
         "{code}: {:?}",
         r.warnings
       );
+    }
+  }
+}
+
+mod power_range_semantics {
+  use super::*;
+
+  fn input_form(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn terms() {
+    for (code, expected) in [
+      ("PowerRange[1.5]", "{1}"),
+      ("PowerRange[1, 0.5, 1/2]", "{1, 1/2}"),
+      (
+        "PowerRange[-2., -1000, 3]",
+        "{-2., -6., -18.000000000000004, -54.00000000000001, -162.00000000000009, -486.0000000000004}",
+      ),
+      (
+        "PowerRange[2., 1000, -3]",
+        "{2., -6., 18., -54., 162., -486.}",
+      ),
+      (
+        "PowerRange[1000., 1, 1/10]",
+        "{999.9999999999998, 100.00000000000004, 10.000000000000002, 1.0000000000000004}",
+      ),
+      (
+        "PowerRange[3, 1000, 2.]",
+        "{3.0000000000000004, 6., 12., 24.000000000000004, 47.999999999999986, 95.99999999999999, 192., 384., 768.0000000000001}",
+      ),
+      (
+        "PowerRange[1, 100, 1 + I]",
+        "{1, 1 + I, 2*I, -2 + 2*I, -4, -4 - 4*I, -8*I, 8 - 8*I, 16, 16 + 16*I, 32*I, -32 + 32*I, -64, -64 - 64*I}",
+      ),
+      (
+        "PowerRange[1, 100, -2.]",
+        "{1, -2., 4., -8., 16., -32., 64.}",
+      ),
+      ("PowerRange[1, 10, Pi]", "{1, Pi, Pi^2}"),
+      (
+        "PowerRange[1, 2^70, 2^10]",
+        "{1, 1024, 1048576, 1073741824, 1099511627776, 1125899906842624, 1152921504606846976, 1180591620717411303424}",
+      ),
+      ("PowerRange[2, 100, 0.5]", "{}"),
+      ("PowerRange[a, a^4, a]", "{a, a^2, a^3, a^4}"),
+    ] {
+      assert_eq!(input_form(code), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn messages() {
+    let range = |call: &str| {
+      format!(
+        "PowerRange::range: Range specification in {call} does not have appropriate bounds."
+      )
+    };
+    for (code, message) in [
+      ("PowerRange[I]", range("PowerRange[I]")),
+      ("PowerRange[x]", range("PowerRange[x]")),
+      ("PowerRange[-3]", range("PowerRange[-3]")),
+      ("PowerRange[2, 100, x]", range("PowerRange[2, 100, x]")),
+      (
+        "PowerRange[{1, 2, 3}, 0, 1 + I]",
+        range("PowerRange[{1, 2, 3}, 0, 1 + I]"),
+      ),
+      (
+        "PowerRange[1, 100, -1]",
+        "PowerRange::factor: Factor cannot be -1.".to_string(),
+      ),
+      (
+        "PowerRange[1, 100, 1.]",
+        "PowerRange::factor: Factor cannot be 1..".to_string(),
+      ),
+      (
+        "PowerRange[1, 100, I]",
+        "PowerRange::factor: Factor cannot be I.".to_string(),
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code, "{code}");
+      assert_eq!(result.warnings, vec![message], "{code}");
+    }
+  }
+}
+
+mod thread_non_threadable {
+  use super::*;
+
+  // wolframscript-verified: an atom or a non-symbol head leaves the
+  // expression as it is.
+  #[test]
+  fn returns_expression() {
+    assert_eq!(interpret("Thread[Pi, 10^30, 1 + I]").unwrap(), "Pi");
+    assert_eq!(interpret("Thread[x, f, 2]").unwrap(), "x");
+    assert_eq!(interpret("Thread[f[{1, 2}], 2]").unwrap(), "f[{1, 2}]");
+  }
+}
+
+mod argument_checks_2026_12 {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn first_case_level() {
+    let r = interpret_with_stdout("FirstCase[{1, 2}, _, 0, a4]").unwrap();
+    assert_eq!(r.result, "FirstCase[{1, 2}, _, 0, a4]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FirstCase::level: Level specification a4 is not of the form n, {n} or {m, n}."
+      ]
+    );
+    let r = interpret_with_stdout("FirstPosition[{{1}, 2}, 1, 0, {}]").unwrap();
+    assert_eq!(r.result, "FirstPosition[{{1}, 2}, 1, 0, {}]");
+    assert_eq!(r.warnings.len(), 1);
+  }
+
+  #[test]
+  fn replace_part_new_positions() {
+    let r =
+      interpret_with_stdout("ReplacePart[{1, 2}, x, {1}, {1.5}]").unwrap();
+    assert_eq!(r.result, "ReplacePart[{1, 2}, x, {1}, {1.5}]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "ReplacePart::psl: Position specification {1.5} in ReplacePart[{1, 2}, x, {1}, {1.5}] is not a machine-sized integer or a list of machine-sized integers."
+      ]
+    );
+  }
+
+  #[test]
+  fn to_string_format_types() {
+    for form in ["Foo", "FullForm", "TreeForm", "NumberForm", "5"] {
+      let code = format!("ToString[x, {form}]");
+      let r = interpret_with_stdout(&code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "ToString::fmtval: {form} is not a valid format type."
+        )]
+      );
+    }
+    let r = interpret_with_stdout("ToString[x, Foo, PageWidth -> 10]").unwrap();
+    assert_eq!(r.result, "ToString[x, Foo, PageWidth -> 10]");
+    assert_eq!(interpret("ToString[x, PageWidth -> 10]").unwrap(), "x");
+    assert_eq!(interpret("ToString[x^2, TeXForm]").unwrap(), "x^2");
+  }
+
+  #[test]
+  fn factor_integer_exact() {
+    for (code, arg) in [
+      ("FactorInteger[x]", "x"),
+      ("FactorInteger[1.5]", "1.5"),
+      ("FactorInteger[Pi]", "Pi"),
+      ("FactorInteger[1.5, 2]", "1.5"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "FactorInteger::exact: Argument {arg} in {code} is not an exact number."
+        )]
+      );
+    }
+    assert_eq!(
+      interpret("FactorInteger[3/2]").unwrap(),
+      "{{2, -1}, {3, 1}}"
+    );
+    assert_eq!(interpret("FactorInteger[2 + I]").unwrap(), "{{2 + I, 1}}");
+  }
+}
+
+mod subject_kind_messages {
+  use super::*;
+
+  // Transliterate is Listable once loaded, so a list threads.
+  #[test]
+  fn transliterate_threads_over_a_list() {
+    let r = interpret_with_stdout("Transliterate[{1}, \"Greek\"]").unwrap();
+    assert_eq!(r.result, "{Transliterate[1, Greek]}");
+    assert_eq!(
+      r.warnings,
+      vec!["Transliterate::nas: The argument 1 is not a string.".to_string()]
+    );
+  }
+
+  fn check(code: &str, message: &str) {
+    let r = interpret_with_stdout(code).unwrap();
+    assert_eq!(r.result, code.replace('"', ""), "{code}");
+    assert_eq!(r.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // wolframscript-verified.
+  #[test]
+  fn wrong_subject_kinds() {
+    check(
+      "FindRepeat[f[1, 1]]",
+      "FindRepeat::arg1: The first argument f[1, 1] to FindRepeat is expected to be a list, an association or a string.",
+    );
+    check(
+      "SubsetCases[f[1, 2], {_}]",
+      "SubsetCases::list: List expected at position 1 in SubsetCases[f[1, 2], {_}].",
+    );
+    check(
+      "SubsetCount[a1, {_}]",
+      "SubsetCount::list: List expected at position 1 in SubsetCount[a1, {_}].",
+    );
+    check(
+      "TakeLargest[5, 2]",
+      "TakeLargest::invrp: The argument 5 is not a valid Association or a list.",
+    );
+    check(
+      "IntegerName[{1, x}]",
+      "IntegerName::int: Integer expected at position 1 in IntegerName[{1, x}].",
+    );
+    check(
+      "RemoveDiacritics[{\"a\", 1}]",
+      "RemoveDiacritics::arg1: String or list of strings expected in position 1.",
+    );
+    check(
+      "AlphabeticSort[{\"b\", 1}]",
+      "AlphabeticSort::arg1: The first argument is expected to be a list of strings.",
+    );
+    check(
+      "DictionaryWordQ[{\"a\"}]",
+      "DictionaryWordQ::sstr: Argument {a} is not a string.",
+    );
+    check(
+      "WordFrequency[5, \"a\"]",
+      "WordFrequency::arg1: The first argument is expected to be a string or list of strings.",
+    );
+    check(
+      "DivideSides[5, 2]",
+      "DivideSides::eqin: 5 should be an equation or an inequality.",
+    );
+    check(
+      "AddSides[{a, x == 1}, 2]",
+      "AddSides::eqin: a should be an equation or an inequality.",
+    );
+    check(
+      "ApplySides[f, 5]",
+      "ApplySides::eqin: 5 should be an equation or an inequality.",
+    );
+    check(
+      "RandomVariate[3.5]",
+      "RandomVariate::unsdst: The first argument 3.5 is not a valid distribution.",
+    );
+    // The right kinds still work.
+    assert_eq!(interpret("DivideSides[2 x > 1, 2]").unwrap(), "x > 1/2");
+    assert_eq!(interpret("IntegerName[1.5]").unwrap(), "one point five");
+    assert_eq!(interpret("Transliterate[5]").unwrap(), "Transliterate[5]");
+    assert_eq!(interpret("FindRepeat[\"abab\"]").unwrap(), "ab");
+  }
+
+  #[test]
+  fn dictionary_lookup_bad_count_is_silent() {
+    let r = interpret_with_stdout("DictionaryLookup[a1, a2]").unwrap();
+    assert_eq!(r.result, "DictionaryLookup[a1, a2]");
+    assert_eq!(r.warnings, Vec::<String>::new());
+    assert_eq!(
+      interpret("DictionaryLookup[\"zebra\", All]").unwrap(),
+      "DictionaryLookup[zebra, All]"
+    );
+    assert_eq!(
+      interpret("DictionaryLookup[\"zeb\" ~~ __, 2]").unwrap(),
+      "{zebra, zebras}"
+    );
+  }
+}
+
+#[test]
+fn take_largest_by_operator_form_is_no_subject() {
+  let r = interpret_with_stdout("TakeLargestBy[Abs, 2][{-8, 4, 1}]").unwrap();
+  assert_eq!(r.result, "{-8, 4}");
+  assert_eq!(r.warnings, Vec::<String>::new());
+  let r = interpret_with_stdout("TakeSmallestBy[Abs, 1][{-8, 4, 1}]").unwrap();
+  assert_eq!(r.result, "{1}");
+  assert_eq!(r.warnings, Vec::<String>::new());
+}
+
+mod sort_sum_against_symbolic_power {
+  use super::*;
+
+  // A power with a symbolic exponent against a sum compares its base with
+  // the sum: distinct symbols decide whatever the exponent.
+  #[test]
+  fn base_against_sum() {
+    for (code, expected) in [
+      ("Sort[{a + b, w^z}]", "{a + b, w^z}"),
+      ("Sort[{a + b, w^(-z)}]", "{a + b, w^(-z)}"),
+      ("Sort[{1 + b, w^z}]", "{1 + b, w^z}"),
+      ("Sort[{a + b, E^-z}]", "{a + b, E^(-z)}"),
+      ("Sort[{a + f, E^z}]", "{E^z, a + f}"),
+      ("Sort[{1 - E^(-t), E^-t}]", "{E^(-t), 1 - E^(-t)}"),
+      ("Sort[{1 - E^(-2 t), E^-t}]", "{E^(-t), 1 - E^(-2*t)}"),
+      ("Sort[{1 - 2 w^t, w^t}]", "{w^t, 1 - 2*w^t}"),
+      ("Sort[{1 - w^t, w^s}]", "{w^s, 1 - w^t}"),
+      ("Sort[{1 - x, x}]", "{1 - x, x}"),
+      ("Sort[{1 - Sqrt[x], Sqrt[x]}]", "{1 - Sqrt[x], Sqrt[x]}"),
+      (
+        "Sort[{(a + b) E^z, (c + d)/E^z}]",
+        "{(c + d)/E^z, (a + b)*E^z}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod sort_powers_of_complex_numbers {
+  use super::*;
+
+  // A power of an exact complex number orders by its base as a number.
+  #[test]
+  fn by_base_as_number() {
+    for (code, expected) in [
+      ("Sort[{2^n, I^n}]", "{I^n, 2^n}"),
+      ("Sort[{3^n, (1 + 2 I)^n}]", "{(1 + 2*I)^n, 3^n}"),
+      ("Sort[{x, I^n}]", "{I^n, x}"),
+      ("Sort[{I^n, (-I)^n}]", "{(-I)^n, I^n}"),
+      (
+        "Sort[{(-I)^n, (2 + I)^n, 2^n, (1/2)^n}]",
+        "{(-I)^n, 2^(-n), 2^n, (2 + I)^n}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
   }
 }

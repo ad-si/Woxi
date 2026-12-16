@@ -8,21 +8,59 @@ use super::*;
 pub fn polynomial_extended_gcd_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  // Separate an optional `Modulus -> n` from the positional arguments.
-  let mut pos: Vec<Expr> = Vec::new();
-  let mut modulus: Option<i128> = None;
-  for a in args {
-    if let Some(m) = extract_modulus_option(a) {
-      modulus = Some(m);
-    } else {
-      pos.push(a.clone());
+  // `Method` names one of the algorithms (all give the same result);
+  // anything else is `method`.
+  let mut rest: Vec<Expr> = Vec::with_capacity(args.len());
+  for (i, a) in args.iter().enumerate() {
+    let options: Vec<&Expr> = match a {
+      Expr::List(items)
+        if i >= 3
+          && !items.is_empty()
+          && items.iter().all(|r| matches!(r, Expr::Rule { .. })) =>
+      {
+        items.iter().collect()
+      }
+      _ => vec![a],
+    };
+    for option in options {
+      if i >= 3
+        && let Expr::Rule {
+          pattern,
+          replacement,
+        } = option
+        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method")
+      {
+        let valid = matches!(replacement.as_ref(),
+          Expr::Identifier(m) if matches!(m.as_str(), "Automatic" | "GroebnerBasis" | "Subresultants"))
+          || matches!(replacement.as_ref(), Expr::String(m) if m == "Euclidean");
+        if !valid {
+          use crate::syntax::MessagePiece;
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            MessagePiece::Text(
+              "PolynomialExtendedGCD::method: The value of the option ".into(),
+            ),
+            MessagePiece::Expr(option),
+            MessagePiece::Text(
+              " should be Automatic, GroebnerBasis, Subresultants or \
+               \"Euclidean\"."
+                .into(),
+            ),
+          ]));
+          return Ok(unevaluated("PolynomialExtendedGCD", args));
+        }
+        continue;
+      }
+      rest.push(option.clone());
     }
   }
-  if pos.len() != 3 {
-    return Err(InterpreterError::EvaluationError(
-      "PolynomialExtendedGCD expects 3 arguments".into(),
-    ));
-  }
+  // An optional `Modulus -> n` (other options are `optx`).
+  let (pos, modulus) = match super::polynomial_division::split_modulus(
+    "PolynomialExtendedGCD",
+    &rest,
+  ) {
+    Ok(split) => split,
+    Err(unevaluated) => return Ok(unevaluated),
+  };
 
   let var = match &pos[2] {
     Expr::Identifier(name) => name.clone(),

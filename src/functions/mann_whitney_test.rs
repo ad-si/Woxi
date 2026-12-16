@@ -55,12 +55,11 @@ pub fn mann_whitney_test_ast(
     return Ok(unevaluated(NAME, full_args));
   }
   let Some((x, y)) = two_samples(&args[0]) else {
-    crate::emit_message(&format!(
-      "{NAME}::rctndmln: The argument {} at position 1 should be a list \
-       containing two rectangular arrays of real numbers where each array \
-       has length greater than its dimension.",
-      crate::syntax::expr_to_string(&args[0])
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{NAME}::rctndmln: The argument ")),
+crate::syntax::MessagePiece::Expr(&args[0]),
+crate::syntax::MessagePiece::Text(" at position 1 should be a list containing two rectangular arrays of real numbers where each array has length greater than its dimension.".to_string()),
+]));
     return Ok(unevaluated(NAME, full_args));
   };
   let mu0_expr = match args.get(1) {
