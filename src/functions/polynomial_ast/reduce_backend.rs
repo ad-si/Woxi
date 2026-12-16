@@ -41,6 +41,17 @@ pub(super) fn try_linear_rational_reduce(args: &[Expr]) -> Option<Expr> {
   }
   let result =
     woxi_reduce::rational_qe::eliminate_quantifiers(request.formula)?;
+  // Over the reals the answer is cylindrical, as Wolfram writes it: a
+  // conjunction collapses to the value or interval it allows (`x > 1 &&
+  // x == 3` is `x == 3`) and an excluded point splits the line (`x != 1` is
+  // `x < 1 || x > 1`).
+  if request.domain == ReduceDomain::Reals
+    && let Some(cells) =
+      woxi_reduce::cad::cylindrical_cells(&result, &request.targets)
+  {
+    let cells = emit::cylindrical_cells_expr(&cells, &request.targets);
+    return crate::evaluator::evaluate_expr_to_expr(&cells).ok();
+  }
   let expression = emit::formula_expr_for_targets(&result, &request.targets);
   if request.domain != ReduceDomain::Rationals
     || matches!(result, Formula::False)
@@ -276,11 +287,96 @@ fn rational_expr(value: &Rational) -> Expr {
 /// cylindrical form directly; other real formulas go through `Reduce` over
 /// the reals, whose output is cylindrical as well. A formula neither route
 /// can decompose stays unevaluated.
+/// A logical combination of equations and inequalities between exact
+/// algebraic expressions in `vars`, the input `CylindricalDecomposition`
+/// accepts: no inexact numbers, no other symbols, no transcendental
+/// functions of the variables and no domain statements. Quantified
+/// statements are left for the decomposition to judge.
+fn is_cad_formula(e: &Expr, vars: &[&Expr]) -> bool {
+  use crate::functions::expr_form::{ExprForm, decompose_expr};
+  if matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "True" || s == "False")
+  {
+    return true;
+  }
+  let ExprForm::Composite { head, children } = decompose_expr(e) else {
+    return false;
+  };
+  let side = |c: &Expr| is_cad_side(c, vars);
+  // An equation between complex numbers has no real decomposition.
+  let real_side = |c: &Expr| side(c) && !super::reduce::contains_imaginary(c);
+  match head.as_str() {
+    "List" | "And" | "Or" | "Not" | "Xor" | "Implies" | "Equivalent"
+    | "Nand" | "Nor" => children.iter().all(|c| is_cad_formula(c, vars)),
+    "Equal" | "Unequal" => children.iter().all(real_side),
+    "Less" | "Greater" | "LessEqual" | "GreaterEqual" => {
+      children.iter().all(side)
+    }
+    // Inequality[a, Less, b, …]: every other part is a side.
+    "Inequality" => children.iter().step_by(2).all(side),
+    "Exists" | "ForAll" => true,
+    _ => false,
+  }
+}
+
+/// An exact algebraic expression in `vars`: exact numbers and numeric
+/// constants, the variables, and sums, products, powers, roots and
+/// absolute values of them.
+fn is_cad_side(e: &Expr, vars: &[&Expr]) -> bool {
+  use crate::functions::expr_form::{ExprForm, decompose_expr};
+  if vars
+    .iter()
+    .any(|v| crate::functions::boolean_ast::same_q_pair(v, e))
+  {
+    return true;
+  }
+  if crate::functions::predicate_ast::is_numeric_q(e) {
+    return !crate::functions::predicate_ast::contains_real_literal(e);
+  }
+  match decompose_expr(e) {
+    ExprForm::Atom(_) => false,
+    ExprForm::Composite { head, children } => {
+      matches!(head.as_str(), "Plus" | "Times" | "Power" | "Sqrt" | "Abs")
+        && children.iter().all(|c| is_cad_side(c, vars))
+    }
+  }
+}
+
 pub fn cylindrical_decomposition_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || call("CylindricalDecomposition", args.to_vec());
   if args.len() != 2 {
+    return Ok(unevaluated());
+  }
+  // Numbers, strings and relations are no variables.
+  let vars: Vec<&Expr> = match &args[1] {
+    Expr::List(items) => items.iter().collect(),
+    v => vec![v],
+  };
+  if let Some(bad) = vars.iter().find(|v| {
+    matches!(v, Expr::String(_) | Expr::Comparison { .. })
+      || crate::functions::predicate_ast::is_numeric_q(v)
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "CylindricalDecomposition::ivar: ",
+      bad,
+      " is not a valid variable.",
+    ));
+    return Ok(unevaluated());
+  }
+  if !is_cad_formula(&args[0], &vars) {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text("CylindricalDecomposition::nrtpi: ".to_string()),
+      MessagePiece::Expr(&args[0]),
+      MessagePiece::Text(
+        " is not a logical formula consisting of polynomial equations and \
+         inequalities in "
+          .to_string(),
+      ),
+      MessagePiece::Expr(&args[1]),
+      MessagePiece::Text(" with rational number coefficients.".to_string()),
+    ]));
     return Ok(unevaluated());
   }
   let reduce_args = [args[0].clone(), args[1].clone(), id_expr("Reals")];

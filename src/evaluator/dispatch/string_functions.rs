@@ -14,8 +14,10 @@ pub fn dispatch_string_functions(
   // The String* family refuses a first argument that is not a string (or a
   // list of strings, where it threads), rather than coercing it to its
   // printed form: `StringDelete[foo, "a"]` is not `"foo"`.
-  if let Some(refused) =
-    crate::functions::string_ast::guard_string_subject(name, args)
+  // (StringRiffle checks its separators first, itself.)
+  if name != "StringRiffle"
+    && let Some(refused) =
+      crate::functions::string_ast::guard_string_subject(name, args)
   {
     return Some(refused);
   }
@@ -264,9 +266,10 @@ pub fn dispatch_string_functions(
         matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_))
       }
       if !is_valid_codepoint_arg(&args[0]) {
-        crate::emit_message(&format!(
-          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in FromCharacterCode[{}].",
-          expr_to_string(&args[0]),
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "FromCharacterCode::intnm: Non-negative machine-sized integer expected at position 1 in ",
+          &unevaluated("FromCharacterCode", args),
+          ".",
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }
@@ -313,6 +316,20 @@ pub fn dispatch_string_functions(
     "CharacterName" if args.len() == 1 => {
       return Some(crate::functions::string_ast::character_name_ast(args));
     }
+    // A name type must be a string; another names nothing.
+    "CharacterName"
+      if args.len() == 2 && !matches!(&args[1], Expr::String(_)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CharacterName::nat: The argument ",
+        &args[1],
+        " is not a known character name type.",
+      ));
+      return Some(Ok(Expr::FunctionCall {
+        name: "Missing".to_string(),
+        args: vec![Expr::String("NotAvailable".to_string())].into(),
+      }));
+    }
     "IntegerString" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::string_ast::integer_string_ast(args));
     }
@@ -339,6 +356,16 @@ pub fn dispatch_string_functions(
     }
     "DigitQ" if args.len() == 1 => {
       return Some(crate::functions::string_ast::digit_q_ast(args));
+    }
+    // A count that is no non-negative integer holds the call silently,
+    // before the pattern is looked at.
+    "DictionaryLookup"
+      if args.get(1).is_some_and(|n| {
+        !matches!(n, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          && !matches!(n, Expr::Integer(k) if *k >= 0)
+      }) =>
+    {
+      return Some(Ok(unevaluated("DictionaryLookup", args)));
     }
     "DictionaryLookup" => {
       return Some(crate::functions::string_ast::dictionary_lookup_ast(args));
@@ -386,6 +413,16 @@ pub fn dispatch_string_functions(
         crate::emit_message(&format!(
           "{name}::arg2: Positive integer expected in position 2."
         ));
+      }
+      if name == "LetterCounts"
+        && let Some(letters) = args.get(2)
+        && !matches!(letters, Expr::Rule { .. })
+        && !matches!(letters, Expr::List(items) if items.iter().all(
+          |i| matches!(i, Expr::String(s) if s.chars().count() == 1)))
+      {
+        crate::emit_message(
+          "LetterCounts::arg3: List of characters expected in position 3.",
+        );
       }
       return Some(Ok(Expr::FunctionCall {
         name: name.to_string(),
@@ -504,6 +541,25 @@ pub fn dispatch_string_functions(
       }
     }
     "TextWords" if args.len() == 1 || args.len() == 2 => {
+      // Each malformed argument is reported, the text first.
+      let bad_text = !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "ContentObject");
+      let bad_count =
+        args.len() == 2 && !matches!(&args[1], Expr::Integer(n) if *n >= 1);
+      if bad_text || bad_count {
+        if bad_text {
+          crate::emit_message(
+            "TextWords::arg1: String or ContentObject expected at position 1.",
+          );
+        }
+        if bad_count {
+          crate::emit_message(
+            "TextWords::arg2: Positive integer expected at position 2.",
+          );
+        }
+        return Some(Ok(unevaluated("TextWords", args)));
+      }
       if let Expr::String(s) = &args[0] {
         // Tokenize like WordCounts: surrounding punctuation is trimmed but
         // internal hyphens/apostrophes are kept ("YT-1300", "don't").
@@ -681,13 +737,13 @@ pub fn dispatch_string_functions(
     "BinarySerialize" if args.len() == 1 => {
       return Some(crate::functions::wxf_ast::binary_serialize_ast(args));
     }
-    "BinaryDeserialize" if args.len() == 1 => {
+    "BinaryDeserialize" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::wxf_ast::binary_deserialize_ast(args));
     }
     "BaseEncode" if args.len() == 1 => {
       return Some(crate::functions::string_ast::base_encode_ast(args));
     }
-    "BaseDecode" if args.len() == 1 => {
+    "BaseDecode" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::string_ast::base_decode_ast(args));
     }
     _ => {}
