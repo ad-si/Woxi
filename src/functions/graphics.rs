@@ -46469,7 +46469,10 @@ fn grid_svg_styled_internal_reporting(
     (None, None) => match (spacing_points_h, spacing_scaled_h) {
       (Some(points), _) => points.max(0.0), // Spacings -> Offset[d]: as given
       (None, Some(f)) => scaled_gap(f),
-      (None, None) => 12.0 * size_scale, // default horizontal padding per cell
+      // By default the front end leaves 0.4 em between two columns (and
+      // half that at each end): a `Dividers -> All` table's "degrees"
+      // column at 14 pt is about 57 pt from divider to divider.
+      (None, None) => 0.4 * font_size,
     },
   };
   let row_gap: f64 = match (table_row_gap, spacings_v) {
@@ -46570,7 +46573,7 @@ fn grid_svg_styled_internal_reporting(
   };
   let item_size_at = |spec: &Option<Expr>, pos: usize, n: usize| {
     if let Some(width) = scaled_width_at(spec, pos, n) {
-      let units = (width - col_pad(pos) / 2.0) / (item_em * font_size);
+      let units = (width - col_pad(pos)) / (item_em * font_size);
       return (units > 0.0).then_some(units);
     }
     item_size_entry_at(spec.as_ref(), pos, n)
@@ -46803,7 +46806,7 @@ fn grid_svg_styled_internal_reporting(
   // `ItemSize` fixes a column's width at `w` of the front end's item-size
   // units. Measured against front-end snapshots (14 px text, divider to
   // divider), `ItemSize` 4, 5 and 8 give 49.5, 60.5 and 93 px: a unit is
-  // about 0.775 of the font size, plus half the cell's usual padding. A
+  // about 0.775 of the font size, plus the cell's padding. A
   // picture wider than that widens the column instead of being cut off.
   // A `Scaled` column is exactly its share of the pane, so the columns
   // fill it however wide their contents are.
@@ -46815,7 +46818,7 @@ fn grid_svg_styled_internal_reporting(
   let fixed_col_w = |j: usize| {
     item_size_at(&item_size_w, j, num_cols)
       .filter(|_| scaled_width_at(&item_size_w, j, num_cols).is_none())
-      .map(|w| w * item_em * font_size + col_pad(j) / 2.0)
+      .map(|w| w * item_em * font_size + col_pad(j))
   };
   let base_w: Vec<f64> = (0..num_cols)
     .map(|j| {
