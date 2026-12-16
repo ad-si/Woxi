@@ -3,9 +3,10 @@ use super::*;
 /// Report a `With`/`Module`/`Block` whose local variable specification is not
 /// a List (`With[y, 3]`), and hand back the unevaluated call like Wolfram.
 fn non_list_local_spec(head: &str, args: &[Expr], spec: &Expr) -> Expr {
-  crate::emit_message(&format!(
-    "{head}::lvlist: Local variable specification {} is not a List.",
-    expr_to_string(spec)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::lvlist: Local variable specification "),
+    spec,
+    " is not a List.",
   ));
   unevaluated_with_spec(head, args, spec)
 }
@@ -277,11 +278,10 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// AST-based Block implementation - dynamic scoping (like Module but without unique symbols).
 /// Block[{x = 1, y}, body] - variables are localized but use their original names.
 pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(format!(
-      "Block expects 2 arguments; {} given",
-      args.len()
-    )));
+  if let Some(result) =
+    crate::evaluator::dispatch::arg_count::check_arg_count("Block", args)
+  {
+    return result;
   }
 
   let vars_expr = &args[0];
@@ -396,9 +396,11 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// string is handed to `SeedRandom`, making the block reproducible.
 pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "BlockRandom expects at least 1 argument; 0 given".to_string(),
-    ));
+    crate::emit_message(
+      "BlockRandom::argx: BlockRandom called with 0 arguments; 1 argument \
+       is expected.",
+    );
+    return Ok(crate::helpers::unevaluated("BlockRandom", args));
   }
 
   // Everything past the body must be an option rule (or a list of rules).
@@ -416,30 +418,50 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     }
   }
+  // The last argument that is neither a rule nor a list of rules is named
+  // whole (`{x, 0, 1}`, not its `x`).
+  fn is_option(e: &Expr) -> bool {
+    rule_parts(e).is_some()
+      || matches!(e, Expr::List(items) if items.iter().all(is_option))
+  }
   let mut options: Vec<(String, &Expr)> = Vec::new();
-  for arg in &args[1..] {
+  for arg in args[1..]
+    .iter()
+    .rev()
+    .find(|a| !is_option(a))
+    .into_iter()
+    .chain(&args[1..])
+  {
     let flat: Vec<&Expr> = match arg {
-      Expr::List(items) => items.iter().collect(),
+      Expr::List(items) if is_option(arg) => items.iter().collect(),
       other => vec![other],
     };
     for opt in flat {
       if let Some((Expr::Identifier(name), value)) = rule_parts(opt) {
         options.push((name.clone(), value));
       } else {
-        crate::emit_message(&format!(
-          "BlockRandom::nonopt: Options expected (instead of {}) beyond \
-           position 1 in {}. An option must be a rule or a list of rules.",
-          expr_to_output(opt),
-          expr_to_output(&unevaluated("BlockRandom", args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "BlockRandom::nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(opt),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 1 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated("BlockRandom", args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("BlockRandom", args));
       }
     }
   }
   if let Some((name, _)) = options.iter().find(|(n, _)| n != "RandomSeeding") {
-    crate::emit_message(&format!(
-      "BlockRandom::optx: Unknown option {name} in {}.",
-      expr_to_output(&unevaluated("BlockRandom", args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("BlockRandom::optx: Unknown option {name} in "),
+      &unevaluated("BlockRandom", args),
+      ".",
     ));
     return Ok(unevaluated("BlockRandom", args));
   }
@@ -461,12 +483,13 @@ pub fn block_random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => Err(InterpreterError::EvaluationError(String::new())),
     };
     if seeded.is_err() {
-      crate::emit_message(&format!(
-        "BlockRandom::seeding: The value of the option RandomSeeding -> {} is \
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BlockRandom::seeding: The value of the option RandomSeeding -> ",
+        spec,
+        " is \
          not Automatic, Inherited, an integer, string or valid \
          RandomGeneratorState expression. Using the default seeding for \
          BlockRandom instead.",
-        expr_to_output(spec)
       ));
     }
   }
@@ -990,11 +1013,10 @@ fn collect_alternatives(expr: &Expr) -> Vec<Expr> {
 /// AST-based Assuming: Assuming[assum, body]
 /// Evaluates body with $Assumptions set to assum.
 pub fn assuming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(format!(
-      "Assuming expects 2 arguments; {} given",
-      args.len()
-    )));
+  if let Some(result) =
+    crate::evaluator::dispatch::arg_count::check_arg_count("Assuming", args)
+  {
+    return result;
   }
 
   let assumption = evaluate_expr_to_expr(&args[0])?;
@@ -1121,8 +1143,37 @@ pub fn filter_rules_ast(
   rules: &Expr,
   keys: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let Expr::List(rule_list) = rules else {
+  // A list of rules, or a single rule; anything else is `rep`, naming the
+  // first item that is no rule.
+  let is_rule =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let single;
+  let rule_list = match rules {
+    Expr::List(items) => items,
+    rule if is_rule(rule) => {
+      single = vec![rule.clone()].into();
+      &single
+    }
+    _ => &vec![rules.clone()].into(),
+  };
+  if let Some(bad) = rule_list.iter().find(|r| !is_rule(r)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FilterRules::rep: ",
+      bad,
+      " is not a valid replacement rule.",
+    ));
     return Ok(call("FilterRules", vec![rules.clone(), keys.clone()]));
+  }
+
+  // `Except[keys]` keeps the rules whose left-hand sides match none of
+  // `keys` (a name, a pattern or a list of them).
+  let (keys, keep_matching) = match keys {
+    Expr::FunctionCall { name, args }
+      if name == "Except" && args.len() == 1 =>
+    {
+      (&args[0], false)
+    }
+    _ => (keys, true),
   };
 
   // The keys: names or patterns the left-hand sides are matched with; a
@@ -1174,7 +1225,7 @@ pub fn filter_rules_ast(
       }
       _ => continue,
     };
-    if matches_key(lhs) {
+    if matches_key(lhs) == keep_matching {
       result.push(rule.clone());
     }
   }

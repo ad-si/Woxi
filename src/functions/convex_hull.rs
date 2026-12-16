@@ -26,10 +26,12 @@ pub fn convex_hull_mesh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated("ConvexHullMesh", args));
   }
+  // The points are a nonempty list of coordinate lists (what is not was
+  // reported with the argument checks).
   let Expr::List(pts) = &args[0] else {
     return Ok(unevaluated("ConvexHullMesh", args));
   };
-  if pts.is_empty() {
+  if pts.is_empty() || !pts.iter().all(|p| matches!(p, Expr::List(_))) {
     return Ok(unevaluated("ConvexHullMesh", args));
   }
   let opts = &args[1..];
@@ -508,10 +510,11 @@ pub fn tetgen_convex_hull_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     coords.push((x, y, z));
   }
   let Some(triangles) = convex_hull_3d(&coords) else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "TetGenConvexHull::tetfc: A convex hull could not be found from the \
-       points {}.",
-      crate::syntax::expr_to_string(&args[0])
+       points ",
+      &args[0],
+      ".",
     ));
     return Ok(Expr::Identifier("$Failed".to_string()));
   };
