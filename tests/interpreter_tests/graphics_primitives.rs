@@ -61,6 +61,25 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn re_im_of_complex_valued_special_functions_are_numeric_coordinates() {
+    // `Re`/`Im` of an exact expression whose value is complex (here through
+    // `ExpIntegralEi` of a Riemann zeta zero, or `Gamma` off the real axis)
+    // are real numbers, so the points are drawn rather than flagged.
+    for coords in [
+      "{Re[ExpIntegralEi[ZetaZero[1] Log[39]]], \
+       Im[ExpIntegralEi[ZetaZero[1] Log[39]]]}",
+      "{Re[ExpIntegralEi[ZetaZero[-2] Log[5]]], \
+       Im[ExpIntegralEi[ZetaZero[-2] Log[5]]]}",
+      "{Re[Gamma[1/2 + I]], Im[Gamma[1/2 + I]]}",
+      "{Abs[Gamma[1/2 + I]], Arg[Gamma[1/2 + I]]}",
+    ] {
+      let svg = svg_of(&format!("Graphics[{{Red, Point[{{{coords}}}]}}]"));
+      assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+      assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+    }
+  }
+
+  #[test]
   fn scaled_coordinates_resolve_against_the_plot_range() {
     let svg = svg_of(
       "Graphics[{Rectangle[{0, 0}, {10, 5}], Red, \
@@ -581,6 +600,64 @@ mod graphics_primitives {
     // One unit of the head graphic is 10% of the drawing width (359).
     let rx = attr_of(&svg, "ellipse", "rx");
     assert!(close(rx, 0.05 * 359.0, 0.1), "{svg}");
+  }
+
+  #[test]
+  fn arrowhead_label_offset_turns_with_the_arrow() {
+    // `Inset[label, {Center, Top}]` in a head hangs the label from its top
+    // edge in the head's own frame, whose x axis runs along the arrow: on
+    // a vertical arrow that sets it beside the shaft (left of a downward
+    // arrow, right of an upward one), not further along the line.
+    let label_at = |arrow: &str| {
+      let svg = svg_of(&format!(
+        "Graphics[{{Arrowheads[{{{{0.1, 0.5, \
+         Graphics[Inset[Style[\"dd\", Medium], {{Center, Top}}]]}}}}], \
+         Arrow[{arrow}], Line[{{{{0, -1}}, {{0, 2}}}}]}}, \
+         PlotRange -> {{{{-1, 1}}, {{-1, 2}}}}]"
+      ));
+      (
+        attr_of(&svg, "text", "x"),
+        attr_of(&svg, "text", "y"),
+        polyline_points(&svg)[0].0,
+      )
+    };
+    let (down_x, down_y, line_x) = label_at("{{0, 1}, {0, 0}}");
+    let (up_x, up_y, _) = label_at("{{0, 0}, {0, 1}}");
+    assert!(down_x < line_x - 3.0, "downward: label left, {down_x}");
+    assert!(up_x > line_x + 3.0, "upward: label right, {up_x}");
+    assert!(
+      close(line_x - down_x, up_x - line_x, 0.1),
+      "{down_x} {up_x}"
+    );
+    // Both sit level with the head, at the middle of the arrow.
+    assert!(close(down_y, up_y, 0.01), "{down_y} vs {up_y}");
+  }
+
+  #[test]
+  fn text_with_a_scientific_real_factor_sets_on_one_line() {
+    // A product with a machine real shown in scientific notation reads
+    // `1.5×10⁻¹² pF` on one line, not the stacked two-line OutputForm.
+    let svg = svg_of("Graphics[Text[1.5*^-12 pF, {0, 0}]]");
+    assert!(svg.contains(">1.5×10⁻¹² pF</text>"), "{svg}");
+    // In a `Row` with an operator separator, an italic item keeps its
+    // slant and the separator is spaced like the operator.
+    let svg = svg_of(
+      "Graphics[Text[Row[{Style[\"C\", Italic], 1.5*^-12 pF}, \"=\"], {0, 0}]]",
+    );
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">C</tspan> = 1.5×10⁻¹² pF</text>"
+      ),
+      "{svg}"
+    );
+    // A traditionally typeset product (one-letter symbols in italics)
+    // shows the number the same way, not its `2.5`*^7` input spelling.
+    let svg = svg_of("Graphics[Text[2.5*^7 x, {0, 0}]]");
+    assert!(
+      svg.contains("2.5×10⁷\u{2009}<tspan font-style=\"italic\">x</tspan>"),
+      "{svg}"
+    );
+    assert!(!svg.contains("*^"), "{svg}");
   }
 
   #[test]

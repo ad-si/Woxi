@@ -72,10 +72,10 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
   // Continuous families: explicit psi, no phi.
   if let Some(cspec) = parse_continuous_wavelet(wave) {
     if phi {
-      crate::emit_message(&format!(
-        "{}::nophi: The wavelet {} has no scaling function.",
-        fname,
-        expr_to_string(wave)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::nophi: The wavelet "),
+        wave,
+        " has no scaling function.",
       ));
       return unevaluated(fname, args);
     }
@@ -88,11 +88,14 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
   }
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
-    crate::emit_message(&format!(
-      "{}::invw: {} is not a valid wavelet.",
-      fname,
-      expr_to_string(wave)
-    ));
+    // A symbol may still name a wavelet later.
+    if !matches!(wave, Expr::Identifier(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{fname}::bbdwave: The specification "),
+        wave,
+        " is not a valid wavelet specification recognized by the system.",
+      ));
+    }
     return unevaluated(fname, args);
   };
 
