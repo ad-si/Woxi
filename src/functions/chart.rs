@@ -678,22 +678,6 @@ impl StyledLabel {
       .fold(0.0, f64::max)
   }
 
-  /// How much wider than at `base` its widest line comes out once the parts
-  /// that set their own size are measured at that size: 1 for a label
-  /// without such parts.
-  pub(crate) fn widest_size_ratio(&self, base: f64) -> f64 {
-    std::iter::once(self.svg())
-      .chain(self.extra_lines.iter().cloned())
-      .filter_map(|line| {
-        let plain = crate::functions::plot_padding::text_width(&line, base);
-        (plain > 0.0).then(|| {
-          crate::functions::plot_padding::sized_text_width(&line, base, 1.0)
-            / plain
-        })
-      })
-      .fold(1.0, f64::max)
-  }
-
   /// The baseline-to-baseline distance from each line to the next: the
   /// usual `1.2` line pitch taken over the two lines' mean size, so a
   /// label whose lines share one size keeps that size's plain pitch while
@@ -732,6 +716,19 @@ impl StyledLabel {
   /// line joined together for a stacked label, so a box sized from it (a
   /// `Framed` background behind the label, say) would come out far too
   /// wide for anything but a single-line label.
+  /// The size-weighted character count of this label's widest line set
+  /// at `base` points (see
+  /// [`crate::functions::plot_padding::size_weighted_char_count`]): a part
+  /// that sets its own size counts at that size, the rest at `base`.
+  pub(crate) fn max_line_sized_chars(&self, base: f64) -> f64 {
+    std::iter::once(self.svg())
+      .chain(self.extra_lines.iter().cloned())
+      .map(|line| {
+        crate::functions::plot_padding::size_weighted_char_count(&line, base)
+      })
+      .fold(0.0, f64::max)
+  }
+
   pub(crate) fn max_line_chars(&self) -> usize {
     std::iter::once(self.svg())
       .chain(self.extra_lines.iter().cloned())
