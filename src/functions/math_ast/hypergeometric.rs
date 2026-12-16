@@ -2220,6 +2220,146 @@ fn hypergeometric_u_nonint(a: f64, b: f64, z: f64) -> f64 {
   term1 + term2
 }
 
+/// Gauss's theorem: 2F1(a, b; c; 1) = Γ(c) Γ(c-a-b) / (Γ(c-a) Γ(c-b)) for
+/// exact rational parameters with c - a - b > 0. At c - a - b = 0 the
+/// series diverges to ±Infinity, below it to ComplexInfinity; when the Euler
+/// transform (1-z)^(c-a-b) 2F1(c-a, c-b; c; z) terminates, Wolfram
+/// evaluates its 0^(c-a-b) and reports Power::infy.
+fn hypergeometric2f1_at_one(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let rational = |e: &Expr| match e {
+    Expr::Integer(n) => Some((*n, 1)),
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      match args.as_slice() {
+        [Expr::Integer(p), Expr::Integer(q)] => Some((*p, *q)),
+        _ => None,
+      }
+    }
+    _ => None,
+  };
+  let [a, b, c, Expr::Integer(1)] = args else {
+    return Ok(None);
+  };
+  let (Some(ra), Some(rb), Some(rc)) = (rational(a), rational(b), rational(c))
+  else {
+    return Ok(None);
+  };
+  let nonpositive_integer = |(p, q): (i128, i128)| q == 1 && p <= 0;
+  if [ra, rb, rc].into_iter().any(nonpositive_integer) {
+    return Ok(None);
+  }
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let difference =
+    |x: &Expr, y: &Expr| eval(&plus(vec![x.clone(), neg(y.clone())]));
+  let c_minus_a = difference(c, a)?;
+  let c_minus_b = difference(c, b)?;
+  let delta = difference(&c_minus_a, b)?;
+  let Some((dp, _)) = rational(&delta) else {
+    return Ok(None);
+  };
+  if dp > 0 {
+    return eval(&times(vec![
+      call1("Gamma", c.clone()),
+      call1("Gamma", delta),
+      pow(call1("Gamma", c_minus_a), Expr::Integer(-1)),
+      pow(call1("Gamma", c_minus_b), Expr::Integer(-1)),
+    ]))
+    .map(Some);
+  }
+  if dp == 0 {
+    // The series grows like -Γ(c)/(Γ(a)Γ(b)) Log[1 - z].
+    let gamma_sign = |(p, q): (i128, i128)| {
+      if p > 0 {
+        1
+      } else if (p.unsigned_abs() / q.unsigned_abs()) % 2 == 0 {
+        -1
+      } else {
+        1
+      }
+    };
+    let sign = gamma_sign(rc) * gamma_sign(ra) * gamma_sign(rb);
+    let infinity = id_expr("Infinity");
+    return Ok(Some(if sign > 0 {
+      infinity
+    } else {
+      eval(&neg(infinity))?
+    }));
+  }
+  let terminates = [&c_minus_a, &c_minus_b]
+    .into_iter()
+    .any(|e| rational(e).is_some_and(nonpositive_integer));
+  if terminates {
+    return eval(&pow(Expr::Integer(0), delta)).map(Some);
+  }
+  Ok(Some(id_expr("ComplexInfinity")))
+}
+
+/// Gauss's theorem at an inexact z = 1 (or with inexact parameters): the
+/// machine value of Γ(c) Γ(c-a-b) / (Γ(c-a) Γ(c-b)), ±Infinity at
+/// c - a - b = 0, and ComplexInfinity below it, where a terminating Euler
+/// transform evaluates its `0.^(c-a-b)` (with Power::infy).
+fn hypergeometric2f1_inexact_at_one(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  if !args.iter().any(|e| matches!(e, Expr::Real(_))) {
+    return Ok(None);
+  }
+  let real = |e: &Expr| match e {
+    Expr::Real(f) => Some(*f),
+    Expr::Integer(n) => Some(*n as f64),
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      match args.as_slice() {
+        [Expr::Integer(p), Expr::Integer(q)] => Some(*p as f64 / *q as f64),
+        _ => None,
+      }
+    }
+    _ => None,
+  };
+  let (Some(a), Some(b), Some(c), Some(1.0)) = (
+    real(&args[0]),
+    real(&args[1]),
+    real(&args[2]),
+    real(&args[3]),
+  ) else {
+    return Ok(None);
+  };
+  let nonpositive_integer = |x: f64| x <= 0.0 && x.fract() == 0.0;
+  if [a, b, c].into_iter().any(nonpositive_integer) {
+    return Ok(None);
+  }
+  let delta = c - a - b;
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  if delta > 0.0 {
+    return eval(&times(vec![
+      call1("Gamma", Expr::Real(c)),
+      call1("Gamma", Expr::Real(delta)),
+      pow(call1("Gamma", Expr::Real(c - a)), Expr::Integer(-1)),
+      pow(call1("Gamma", Expr::Real(c - b)), Expr::Integer(-1)),
+    ]))
+    .map(Some);
+  }
+  if delta == 0.0 {
+    let gamma_sign = |x: f64| {
+      if x > 0.0 || (-x).floor() as i128 % 2 == 1 {
+        1
+      } else {
+        -1
+      }
+    };
+    let infinity = id_expr("Infinity");
+    return Ok(Some(if gamma_sign(a) * gamma_sign(b) * gamma_sign(c) > 0 {
+      infinity
+    } else {
+      eval(&neg(infinity))?
+    }));
+  }
+  if nonpositive_integer(c - a) || nonpositive_integer(c - b) {
+    return eval(&pow(Expr::Real(0.0), Expr::Real(delta))).map(Some);
+  }
+  Ok(Some(id_expr("ComplexInfinity")))
+}
+
 pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 4 {
     return Err(InterpreterError::EvaluationError(
@@ -2289,6 +2429,10 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  if let Some(result) = hypergeometric2f1_inexact_at_one(args)? {
+    return Ok(result);
+  }
+
   // 2F1(a, b, b, z) = (1-z)^(-a)
   if expr_to_string(&args[1]) == expr_to_string(&args[2]) {
     let neg_a = crate::evaluator::evaluate_expr_to_expr(&neg(args[0].clone()))?;
@@ -2309,30 +2453,8 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Gauss's endpoint value must precede logarithmic representations, whose
   // separately evaluated terms can contain canceling infinities at z = 1.
-  if let [
-    Expr::Integer(a),
-    Expr::Integer(b),
-    Expr::Integer(c),
-    Expr::Integer(1),
-  ] = args
-    && *a > 0
-    && *b > 0
-    && *c > 0
-    && let Some(delta) = a.checked_add(*b).and_then(|sum| c.checked_sub(sum))
-  {
-    if delta <= 0 {
-      return Ok(id_expr(if delta == 0 {
-        "Infinity"
-      } else {
-        "ComplexInfinity"
-      }));
-    }
-    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
-      call1("Gamma", Expr::Integer(*c)),
-      call1("Gamma", Expr::Integer(delta)),
-      pow(call1("Gamma", Expr::Integer(c - a)), Expr::Integer(-1)),
-      pow(call1("Gamma", Expr::Integer(c - b)), Expr::Integer(-1)),
-    ]));
+  if let Some(result) = hypergeometric2f1_at_one(args)? {
+    return Ok(result);
   }
 
   // 2F1(1, n, n+1, z) for positive integer n: closed form with Log
@@ -2664,9 +2786,20 @@ fn hypergeometric2f1_1_n_np1(
   ]);
 
   let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
-  if matches!(z, Expr::Integer(_))
-    || matches!(z, Expr::FunctionCall { name, .. } if name == "Rational")
-  {
+  factor_terms_at_rational_point(z, result)
+}
+
+/// At a rational point below the branch point a Log closed form is written
+/// with its integer content pulled out: `Hypergeometric2F1[1, 2, 4, 1/2]`
+/// is `-6*(-3 + 4*Log[2])`, not `-24*(-3/4 + Log[2])`. (Past z = 1 the
+/// value is complex and keeps its form: `(-3*I)/4*Pi` at z = 2.)
+fn factor_terms_at_rational_point(
+  z: &Expr,
+  result: Expr,
+) -> Result<Expr, InterpreterError> {
+  let rational = matches!(z, Expr::Integer(_))
+    || matches!(z, Expr::FunctionCall { name, .. } if name == "Rational");
+  if rational && try_eval_to_f64(z).is_some_and(|v| v < 1.0) {
     crate::evaluator::evaluate_function_call_ast("FactorTerms", &[result])
   } else {
     Ok(result)
@@ -2862,7 +2995,8 @@ fn hypergeometric2f1_1_b_c(
   };
 
   // Evaluate to get canonical form
-  crate::evaluator::evaluate_expr_to_expr(&result)
+  let result = crate::evaluator::evaluate_expr_to_expr(&result)?;
+  factor_terms_at_rational_point(z, result)
 }
 
 /// Where the defining series is summed directly; beyond it 2F1 is continued

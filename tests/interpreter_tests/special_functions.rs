@@ -1299,6 +1299,32 @@ mod elliptic_exp {
   }
 }
 
+mod elliptic_e_complete_near_one {
+  use super::*;
+
+  fn value(code: &str) -> f64 {
+    interpret(code).unwrap().parse().unwrap()
+  }
+
+  // The power series in m converges far too slowly near m = 1; these
+  // values once came out as 1.0005… instead of approaching 1.
+  #[test]
+  fn parameter_close_to_one() {
+    assert!((value("EllipticE[0.999]") - 1.0021707908344446).abs() < 1e-13);
+    assert!((value("EllipticE[0.9999999]") - 1.0000004472671264).abs() < 1e-13);
+    assert!((value("EllipticE[1. - 1.*^-14]") - 1.0).abs() < 1e-12);
+  }
+
+  #[test]
+  fn matches_incomplete_integral_at_right_angle() {
+    for m in ["0.6", "0.9", "0.99", "0.99999"] {
+      let complete = value(&format!("EllipticE[{m}]"));
+      let incomplete = value(&format!("EllipticE[Pi/2, {m}]"));
+      assert!((complete - incomplete).abs() < 1e-12, "m = {m}");
+    }
+  }
+}
+
 mod elliptic_e_incomplete {
   use super::*;
 
@@ -2960,6 +2986,25 @@ mod cases {
   // At modulus m == 1 the Jacobi amplitude is the Gudermannian, and the Jacobi
   // epsilon function is Tanh. JacobiEpsilon also reduces at m == 0 (to its first
   // argument) and at phi == 0 (to 0).
+  /// Machine JacobiEpsilon for a modulus inside (0, 1), above 1 and
+  /// negative, within a few ulps of wolframscript.
+  #[test]
+  fn jacobi_epsilon_machine_values() {
+    for (code, expected) in [
+      ("JacobiEpsilon[2., -0.5]", 2.584386681842707),
+      ("JacobiEpsilon[0.3, 1.]", 0.2913126124515909),
+      ("JacobiEpsilon[1.2, 0.7]", 0.9296886063987388),
+      ("JacobiEpsilon[0.8, 3.]", 0.4698491045474702),
+      ("JacobiEpsilon[-1.5, 0.4]", -1.231176086688638),
+    ] {
+      let got: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!(
+        ((got - expected) / expected).abs() < 1e-13,
+        "{code}: {got} vs {expected}"
+      );
+    }
+  }
+
   #[test]
   fn jacobi_modulus_one() {
     assert_case("JacobiAmplitude[u, 1]", "Gudermannian[u]");
@@ -5809,6 +5854,22 @@ mod poly_log_gaussian_rational_argument {
       "{1.5, 2. + 3.*I, 0, x}"
     );
   }
+
+  // Regression for #3970: Chop descends into equations, inequalities and
+  // rules.
+  #[test]
+  fn chop_descends_into_comparisons_and_rules() {
+    assert_eq!(interpret("Chop[x + 1.*^-20 x^2 == 1]").unwrap(), "x == 1");
+    assert_eq!(interpret("Chop[1.*^-12 == 0]").unwrap(), "False");
+    assert_eq!(
+      interpret("Chop[a <= 2.*^-11 x <= c]").unwrap(),
+      "a <= 0 <= c"
+    );
+    assert_eq!(
+      interpret("Chop[{x -> 1.*^-12, a < 1.*^-14 + b}]").unwrap(),
+      "{x -> 0, a < b}"
+    );
+  }
 }
 
 // Machine complex arguments: StruveH by its power series (also through
@@ -5852,6 +5913,33 @@ mod complex_struve_and_hermite {
       )
       .unwrap(),
       "{1149343601153/1000000000000 + (45958931443*I)/200000000000, -46119792858787/1000000000000 - (1132296847077*I)/100000000000}"
+    );
+  }
+}
+
+mod rounding_of_cancelling_exact_sums {
+  use super::*;
+
+  // Regression for #3967: an exact sum whose terms cancel has a machine
+  // value of 0., so IntegerPart and Round must not decide in f64.
+  #[test]
+  fn integer_part_and_round_use_exact_arithmetic() {
+    let e = "(10^17 Sqrt[3] - 173205080756887720)";
+    for (f, want) in [
+      ("Floor", "9"),
+      ("Ceiling", "10"),
+      ("Round", "9"),
+      ("IntegerPart", "9"),
+    ] {
+      assert_eq!(interpret(&format!("{f}[{e}]")).unwrap(), want, "{f}");
+    }
+    for (f, want) in [("Floor", "-10"), ("Round", "-9"), ("IntegerPart", "-9")]
+    {
+      assert_eq!(interpret(&format!("{f}[-{e}]")).unwrap(), want, "{f}");
+    }
+    assert_eq!(
+      interpret("Round[10^17 Sqrt[3] - 173205080756887709 - 1/2]").unwrap(),
+      "20"
     );
   }
 }
