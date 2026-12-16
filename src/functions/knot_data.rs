@@ -20,9 +20,10 @@
 //!
 //! Pretzel knots `{"PretzelKnot", {p1, p2, …}}` get a curve built here:
 //! columns of `p_i` half twists side by side, joined by arcs at the top
-//! and bottom. `"KnotDiagram"` projects any of these curves onto the
+//! and bottom. Every other table knot gets the closure of its braid as
+//! its curve. `"KnotDiagram"` projects any of these curves onto the
 //! plane, and the braid properties draw a braid word whose closure is the
-//! knot — known for torus knots, two-column pretzels, 4_1 and 5_2.
+//! knot — known for every table knot, torus knots and two-column pretzels.
 
 #[allow(unused_imports)]
 use super::*;
@@ -60,6 +61,268 @@ const TABLE_TORUS_KNOTS: &[((i128, i128), (i128, i128))] = &[
   ((8, 19), (3, 4)),
   ((9, 1), (2, 9)),
   ((10, 124), (3, 5)),
+];
+
+/// A braid whose closure is the table knot, for every knot of the table
+/// but 5_1 (a torus knot, braided by its formula): the braid
+/// representatives of the Knot Atlas (katlas.org), mirrored into the
+/// handedness `KnotData` uses — its words for 3_1, 4_1 and 5_2 are the
+/// Knot Atlas ones with every generator inverted. Entries are Artin
+/// generator indices: `i` for strand `i` crossing over strand `i + 1`, `-i`
+/// for the inverse.
+const TABLE_BRAID_WORDS: &[(i128, i128, &[i8])] = &[
+  (3, 1, &[1, 1, 1]),
+  (4, 1, &[1, -2, 1, -2]),
+  (5, 2, &[1, 1, 1, 2, -1, 2]),
+  (6, 1, &[1, 1, 2, -1, -3, 2, -3]),
+  (6, 2, &[1, 1, 1, -2, 1, -2]),
+  (6, 3, &[1, 1, -2, 1, -2, -2]),
+  (7, 1, &[1, 1, 1, 1, 1, 1, 1]),
+  (7, 2, &[1, 1, 1, 2, -1, 2, 3, -2, 3]),
+  (7, 3, &[-1, -1, -1, -1, -1, -2, 1, -2]),
+  (7, 4, &[-1, -1, -2, 1, -2, -2, -3, 2, -3]),
+  (7, 5, &[1, 1, 1, 1, 2, -1, 2, 2]),
+  (7, 6, &[1, 1, -2, 1, 3, -2, 3]),
+  (7, 7, &[-1, 2, -1, 2, -3, 2, -3]),
+  (8, 1, &[1, 1, 2, -1, 2, 3, -2, -4, 3, -4]),
+  (8, 2, &[1, 1, 1, 1, 1, -2, 1, -2]),
+  (8, 3, &[1, 1, 2, -1, -3, 2, -3, -4, 3, -4]),
+  (8, 4, &[1, 1, 1, -2, 1, -2, -3, 2, -3]),
+  (8, 5, &[-1, -1, -1, 2, -1, -1, -1, 2]),
+  (8, 6, &[1, 1, 1, 1, 2, -1, -3, 2, -3]),
+  (8, 7, &[-1, -1, -1, -1, 2, -1, 2, 2]),
+  (8, 8, &[-1, -1, -1, -2, 1, 3, -2, 3, 3]),
+  (8, 9, &[1, 1, 1, -2, 1, -2, -2, -2]),
+  (8, 10, &[-1, -1, -1, 2, -1, -1, 2, 2]),
+  (8, 11, &[1, 1, 2, -1, 2, 2, -3, 2, -3]),
+  (8, 12, &[1, -2, 1, 3, -2, -4, 3, -4]),
+  (8, 13, &[1, 1, -2, 1, -2, -2, -3, 2, -3]),
+  (8, 14, &[1, 1, 1, 2, -1, 2, -3, 2, -3]),
+  (8, 15, &[1, 1, -2, 1, 3, 2, 2, 2, 3]),
+  (8, 16, &[1, 1, -2, 1, 1, -2, 1, -2]),
+  (8, 17, &[1, 1, -2, 1, -2, 1, -2, -2]),
+  (8, 18, &[1, -2, 1, -2, 1, -2, 1, -2]),
+  (8, 19, &[-1, -1, -1, -2, -1, -1, -1, -2]),
+  (8, 20, &[-1, -1, -1, 2, 1, 1, 1, 2]),
+  (8, 21, &[1, 1, 1, 2, -1, -1, 2, 2]),
+  (9, 1, &[1, 1, 1, 1, 1, 1, 1, 1, 1]),
+  (9, 2, &[1, 1, 1, 2, -1, 2, 3, -2, 3, 4, -3, 4]),
+  (9, 3, &[-1, -1, -1, -1, -1, -1, -1, -2, 1, -2]),
+  (9, 4, &[1, 1, 1, 1, 1, 2, -1, 2, 3, -2, 3]),
+  (9, 5, &[-1, -1, -2, 1, -2, -2, -3, 2, -3, -4, 3, -4]),
+  (9, 6, &[1, 1, 1, 1, 1, 1, 2, -1, 2, 2]),
+  (9, 7, &[1, 1, 1, 1, 2, -1, 2, 3, -2, 3, 3]),
+  (9, 8, &[1, 1, -2, 1, -2, -3, 2, 4, -3, 4]),
+  (9, 9, &[1, 1, 1, 1, 1, 2, -1, 2, 2, 2]),
+  (9, 10, &[-1, -1, -2, 1, -2, -2, -2, -2, -3, 2, -3]),
+  (9, 11, &[-1, -1, -1, -1, 2, -1, -3, 2, -3]),
+  (9, 12, &[1, 1, -2, 1, 3, -2, 3, 4, -3, 4]),
+  (9, 13, &[-1, -1, -1, -1, -2, 1, -2, -2, -3, 2, -3]),
+  (9, 14, &[-1, -1, -2, 1, 3, -2, 3, -4, 3, -4]),
+  (9, 15, &[-1, -1, -1, -2, 1, 3, -2, -4, 3, -4]),
+  (9, 16, &[-1, -1, -1, -1, -2, -2, 1, -2, -2, -2]),
+  (9, 17, &[-1, 2, -1, 2, 2, 2, -3, 2, -3]),
+  (9, 18, &[1, 1, 1, 2, -1, 2, 2, 2, 3, -2, 3]),
+  (9, 19, &[-1, 2, -1, 2, 2, 3, -2, -4, 3, -4]),
+  (9, 20, &[1, 1, 1, -2, 1, 3, -2, 3, 3]),
+  (9, 21, &[-1, -1, -2, 1, -2, 3, -2, -4, 3, -4]),
+  (9, 22, &[1, -2, 1, -2, 3, -2, -2, -2, 3]),
+  (9, 23, &[1, 1, 1, 2, -1, 2, 2, 3, -2, 3, 3]),
+  (9, 24, &[1, 1, -2, 1, 3, -2, -2, -2, 3]),
+  (9, 25, &[1, 1, -2, 1, 3, 2, 2, -4, 3, -4]),
+  (9, 26, &[-1, -1, -1, 2, -1, 2, -3, 2, -3]),
+  (9, 27, &[1, 1, -2, 1, -2, -2, 3, -2, 3]),
+  (9, 28, &[1, 1, -2, 1, 3, -2, -2, 3, 3]),
+  (9, 29, &[-1, 2, 2, -3, 2, -1, 2, -3, 2]),
+  (9, 30, &[1, 1, -2, -2, 1, -2, 3, -2, 3]),
+  (9, 31, &[1, 1, -2, 1, -2, 3, -2, 3, 3]),
+  (9, 32, &[-1, -1, 2, -1, 2, -1, -3, 2, -3]),
+  (9, 33, &[1, -2, 1, -2, -2, 1, 3, -2, 3]),
+  (9, 34, &[1, -2, 1, -2, 3, -2, 1, -2, 3]),
+  (9, 35, &[1, 1, 2, -1, 2, 2, 3, -2, -2, 4, -3, 2, 4, 3]),
+  (9, 36, &[-1, -1, -1, 2, -1, -1, -3, 2, -3]),
+  (9, 37, &[1, 1, -2, 1, 3, -2, -1, -4, 3, -2, 3, -4]),
+  (9, 38, &[1, 1, 2, 2, -3, 2, -1, 2, 3, 3, 2]),
+  (9, 39, &[-1, -1, -2, 1, 3, 2, -1, -4, -3, 2, -3, -4]),
+  (9, 40, &[1, -2, 1, 3, -2, 1, 3, -2, 3]),
+  (9, 41, &[1, 1, 2, -1, -3, -2, -2, 4, 3, -2, 3, 4]),
+  (9, 42, &[-1, -1, -1, 2, 1, 1, -3, 2, -3]),
+  (9, 43, &[-1, -1, -1, -2, -1, -1, 3, -2, 3]),
+  (9, 44, &[1, 1, 1, 2, -1, -1, -3, 2, -3]),
+  (9, 45, &[1, 1, 2, -1, 2, 1, 3, -2, 3]),
+  (9, 46, &[1, -2, 1, -2, 3, 2, -1, 2, 3]),
+  (9, 47, &[1, -2, 1, -2, -3, -2, 1, -2, -3]),
+  (9, 48, &[-1, -1, -2, 1, -2, -1, 3, -2, 1, -2, 3]),
+  (9, 49, &[-1, -1, -2, -1, -1, 3, -2, 1, -2, -3, -3]),
+  (10, 1, &[1, 1, 2, -1, 2, 3, -2, 3, 4, -3, -5, 4, -5]),
+  (10, 2, &[1, 1, 1, 1, 1, 1, 1, -2, 1, -2]),
+  (10, 3, &[1, 1, 2, -1, 2, 3, -2, -4, 3, -4, -5, 4, -5]),
+  (10, 4, &[1, 1, 1, -2, 1, -2, -3, 2, -3, -4, 3, -4]),
+  (10, 5, &[-1, -1, -1, -1, -1, -1, 2, -1, 2, 2]),
+  (10, 6, &[1, 1, 1, 1, 1, 1, 2, -1, -3, 2, -3]),
+  (10, 7, &[1, 1, 2, -1, 2, 3, -2, 3, 3, -4, 3, -4]),
+  (10, 8, &[1, 1, 1, 1, 1, -2, 1, -2, -3, 2, -3]),
+  (10, 9, &[-1, -1, -1, -1, -1, 2, -1, 2, 2, 2]),
+  (10, 10, &[1, 1, -2, 1, -2, -2, -3, 2, -3, -4, 3, -4]),
+  (10, 11, &[1, 1, 1, 1, 2, -1, -3, 2, -3, -4, 3, -4]),
+  (10, 12, &[-1, -1, -1, -1, -1, -2, 1, 3, -2, 3, 3]),
+  (10, 13, &[1, 1, 2, -1, -3, 2, 4, -3, -5, 4, -5]),
+  (10, 14, &[1, 1, 1, 1, 1, 2, -1, 2, -3, 2, -3]),
+  (10, 15, &[-1, -1, -1, -1, 2, -1, 2, 3, -2, 3, 3]),
+  (10, 16, &[-1, -1, -2, 1, -2, -2, 3, -2, 3, 4, -3, 4]),
+  (10, 17, &[1, 1, 1, 1, -2, 1, -2, -2, -2, -2]),
+  (10, 18, &[1, 1, 1, 2, -1, 2, -3, 2, -3, -4, 3, -4]),
+  (10, 19, &[1, 1, 1, 1, -2, 1, -2, -2, -3, 2, -3]),
+  (10, 20, &[1, 1, 1, 1, 2, -1, 2, 3, -2, -4, 3, -4]),
+  (10, 21, &[1, 1, 2, -1, 2, 2, 2, 2, -3, 2, -3]),
+  (10, 22, &[-1, -1, -1, -1, -2, 1, 3, -2, 3, 3, 3]),
+  (10, 23, &[1, 1, -2, 1, -2, -2, -2, -2, -3, 2, -3]),
+  (10, 24, &[1, 1, 2, -1, 2, 2, 2, 3, -2, -4, 3, -4]),
+  (10, 25, &[1, 1, 1, 1, 2, -1, 2, 2, -3, 2, -3]),
+  (10, 26, &[1, 1, 1, -2, 1, -2, -2, -2, -3, 2, -3]),
+  (10, 27, &[1, 1, 1, 1, 2, -1, 2, -3, 2, -3, -3]),
+  (10, 28, &[-1, -1, -2, 1, -2, -2, -3, 2, 4, -3, 4, 4]),
+  (10, 29, &[1, 1, 1, -2, 1, 3, -2, -4, 3, -4]),
+  (10, 30, &[1, 1, 2, -1, 2, 2, 3, -2, 3, -4, 3, -4]),
+  (10, 31, &[1, 1, 1, 2, -1, -3, 2, -3, -3, -4, 3, -4]),
+  (10, 32, &[-1, -1, -1, 2, -1, 2, 2, 3, -2, 3, 3]),
+  (10, 33, &[1, 1, 2, -1, 2, -3, 2, -3, -3, -4, 3, -4]),
+  (10, 34, &[-1, -1, -1, -2, 1, -2, -3, 2, 4, -3, 4, 4]),
+  (10, 35, &[1, -2, 1, -2, -3, 2, 4, -3, -5, 4, -5]),
+  (10, 36, &[1, 1, 1, 2, -1, 2, 3, -2, 3, -4, 3, -4]),
+  (10, 37, &[1, 1, 1, 2, -1, -3, 2, -3, -4, 3, -4, -4]),
+  (10, 38, &[1, 1, 1, 2, -1, 2, 2, 3, -2, -4, 3, -4]),
+  (10, 39, &[1, 1, 1, 2, -1, 2, 2, 2, -3, 2, -3]),
+  (10, 40, &[-1, -1, -1, -2, 1, -2, -2, 3, -2, 3, 3]),
+  (10, 41, &[-1, 2, -1, 2, 2, -3, 2, 4, -3, 4]),
+  (10, 42, &[1, 1, -2, 1, -2, 3, -2, -4, 3, -4]),
+  (10, 43, &[1, 1, -2, 1, 3, -2, -4, 3, -4, -4]),
+  (10, 44, &[1, 1, -2, 1, 3, -2, 3, -4, 3, -4]),
+  (10, 45, &[1, -2, 1, -2, 3, -2, 3, -4, 3, -4]),
+  (10, 46, &[-1, -1, -1, -1, -1, 2, -1, -1, -1, 2]),
+  (10, 47, &[-1, -1, -1, -1, -1, 2, -1, -1, 2, 2]),
+  (10, 48, &[1, 1, 1, 1, -2, -2, 1, -2, -2, -2]),
+  (10, 49, &[1, 1, 1, 1, -2, 1, 3, 2, 2, 2, 3]),
+  (10, 50, &[-1, -1, -2, 1, -2, -2, 3, -2, -2, -2, 3]),
+  (10, 51, &[-1, -1, -2, 1, -2, -2, 3, -2, -2, 3, 3]),
+  (10, 52, &[-1, -1, -1, 2, -1, -1, 2, 2, 3, -2, 3]),
+  (10, 53, &[1, 1, 2, -1, 2, -3, 2, 4, 3, 3, 3, 4]),
+  (10, 54, &[-1, -1, -1, 2, -1, -1, 2, 3, -2, 3, 3]),
+  (10, 55, &[1, 1, 1, 2, -1, -3, 2, 4, 3, 3, 3, 4]),
+  (10, 56, &[-1, -1, -1, -2, 1, -2, 3, -2, -2, -2, 3]),
+  (10, 57, &[-1, -1, -1, -2, 1, -2, 3, -2, -2, 3, 3]),
+  (10, 58, &[-1, 2, -1, -3, 2, 4, 3, 3, -5, 4, -5]),
+  (10, 59, &[1, -2, 1, -2, 3, -2, -2, -4, 3, -4]),
+  (10, 60, &[1, -2, 1, -2, -2, 3, -2, 3, 2, 4, -3, 4]),
+  (10, 61, &[-1, -1, -1, 2, -1, -1, -1, 2, 3, -2, 3]),
+  (10, 62, &[-1, -1, -1, -1, 2, -1, -1, -1, 2, 2]),
+  (10, 63, &[1, 1, -2, 1, 3, 2, 2, 2, 3, 4, -3, 4]),
+  (10, 64, &[-1, -1, -1, 2, -1, -1, -1, 2, 2, 2]),
+  (10, 65, &[-1, -1, -2, 1, -2, 3, -2, -2, -2, 3, 3]),
+  (10, 66, &[1, 1, 1, -2, 1, 3, 2, 2, 2, 3, 3]),
+  (10, 67, &[1, 1, 1, 2, -1, 2, 3, -2, -2, -4, 3, 2, -4, 3]),
+  (10, 68, &[-1, -1, 2, -1, 2, 2, 3, -2, -2, 4, -3, 2, 4, 3]),
+  (10, 69, &[-1, -1, -2, 1, 3, -2, -1, -4, 3, -2, 3, -4]),
+  (10, 70, &[1, -2, 1, 3, -2, -2, -2, -4, 3, -4]),
+  (10, 71, &[1, 1, -2, 1, 3, -2, -2, -4, 3, -4]),
+  (10, 72, &[-1, -1, -1, -1, -2, -2, 1, -2, 3, -2, 3]),
+  (10, 73, &[1, 1, 2, -1, 2, 1, -3, 2, -3, 4, -3, 4]),
+  (10, 74, &[1, 1, 2, -1, 2, 2, 3, -2, -2, -4, 3, 2, -4, 3]),
+  (10, 75, &[-1, 2, -1, 2, -3, 2, 2, -4, 3, -2, -4, -3]),
+  (10, 76, &[-1, -1, -1, -1, -2, 1, 3, -2, -2, -2, 3]),
+  (10, 77, &[-1, -1, -1, -1, -2, 1, 3, -2, -2, 3, 3]),
+  (10, 78, &[1, 1, 2, -1, 2, 1, -3, 2, 4, -3, 4, 4]),
+  (10, 79, &[1, 1, 1, -2, -2, 1, 1, -2, -2, -2]),
+  (10, 80, &[1, 1, 1, -2, 1, 1, 3, 2, 2, 2, 3]),
+  (10, 81, &[-1, -1, 2, -1, -3, -2, -2, 4, 3, 3, 3, 4]),
+  (10, 82, &[1, 1, 1, 1, -2, 1, -2, 1, -2, -2]),
+  (10, 83, &[-1, -1, -2, 1, -2, 3, -2, -2, 3, -2, 3]),
+  (10, 84, &[-1, -1, -1, -2, 1, 3, -2, -2, 3, -2, 3]),
+  (10, 85, &[1, 1, 1, 1, -2, 1, 1, -2, 1, -2]),
+  (10, 86, &[1, 1, -2, 1, -2, 1, -2, -2, -3, 2, -3]),
+  (10, 87, &[-1, -1, -1, -2, 1, 3, -2, 3, -2, 3, 3]),
+  (10, 88, &[1, -2, 1, 3, -2, 3, -2, -4, 3, -4]),
+  (10, 89, &[1, -2, 1, -2, -3, 2, 1, 4, 3, -2, 3, 4]),
+  (10, 90, &[1, 1, -2, 1, -2, -3, 2, 1, -3, -2, -2]),
+  (10, 91, &[1, 1, 1, -2, 1, -2, -2, 1, -2, -2]),
+  (10, 92, &[-1, -1, -1, -2, -2, 3, -2, 1, -2, 3, -2]),
+  (10, 93, &[1, 1, -2, 1, 1, -2, 1, -2, -3, 2, -3]),
+  (10, 94, &[-1, -1, -1, 2, -1, -1, 2, 2, -1, 2]),
+  (10, 95, &[1, 1, -2, -2, 3, -2, 1, -2, -3, -3, -2]),
+  (10, 96, &[1, -2, -1, 3, -2, -1, 3, -4, 3, -2, 3, -4]),
+  (10, 97, &[-1, -1, -2, 1, -2, -1, 3, -2, 1, -2, -3, 4, -3, 4]),
+  (10, 98, &[1, 1, 2, 2, -3, 2, -1, 2, 2, -3, 2]),
+  (10, 99, &[1, 1, -2, 1, 1, -2, -2, 1, -2, -2]),
+  (10, 100, &[1, 1, 1, -2, 1, 1, -2, 1, 1, -2]),
+  (
+    10,
+    101,
+    &[-1, -1, -1, -2, 1, -3, 2, -1, -3, -2, -2, -4, 3, -4],
+  ),
+  (10, 102, &[1, 1, -2, 1, 3, -2, 1, -2, -2, -3, -3]),
+  (10, 103, &[1, 1, 2, -1, -3, 2, 2, -3, 2, 2, -3]),
+  (10, 104, &[1, 1, 1, -2, -2, 1, -2, 1, -2, -2]),
+  (10, 105, &[-1, -1, 2, -1, -3, -2, -2, 4, 3, -2, 3, 4]),
+  (10, 106, &[-1, -1, -1, 2, -1, 2, -1, -1, 2, 2]),
+  (10, 107, &[1, 1, -2, 1, -3, -2, -2, 4, -3, 2, -3, 4]),
+  (10, 108, &[-1, -1, 2, -1, -1, -3, 2, -1, 2, 3, 3]),
+  (10, 109, &[1, 1, -2, 1, -2, -2, 1, 1, -2, -2]),
+  (10, 110, &[1, -2, 1, 3, 2, 2, 2, -4, -3, 2, -3, -4]),
+  (10, 111, &[-1, -1, -2, -2, 3, -2, -2, 1, -2, 3, -2]),
+  (10, 112, &[1, 1, 1, -2, 1, -2, 1, -2, 1, -2]),
+  (10, 113, &[-1, -1, -1, -2, 3, -2, 1, -2, 3, -2, 3]),
+  (10, 114, &[1, 1, 2, -1, -3, 2, -3, 2, -3, 2, -3]),
+  (10, 115, &[-1, 2, -1, -3, -2, -2, 4, 3, -2, 3, 3, 4]),
+  (10, 116, &[1, 1, -2, 1, 1, -2, 1, -2, 1, -2]),
+  (10, 117, &[-1, -1, -2, -2, 3, -2, 1, -2, 3, -2, 3]),
+  (10, 118, &[-1, -1, 2, -1, 2, -1, 2, 2, -1, 2]),
+  (10, 119, &[1, 1, -2, 1, 3, -2, 1, -2, -3, -3, -2]),
+  (10, 120, &[1, 1, 2, -1, -3, -2, 1, 4, 3, 2, 2, 3, 3, 4]),
+  (10, 121, &[1, 1, 2, -3, 2, -1, 2, -3, 2, -3, 2]),
+  (10, 122, &[-1, -1, -2, 3, -2, 1, 3, -2, 3, -2, 3]),
+  (10, 123, &[1, -2, 1, -2, 1, -2, 1, -2, 1, -2]),
+  (10, 124, &[-1, -1, -1, -1, -1, -2, -1, -1, -1, -2]),
+  (10, 125, &[-1, -1, -1, -1, -1, 2, 1, 1, 1, 2]),
+  (10, 126, &[1, 1, 1, 1, 1, 2, -1, -1, -1, 2]),
+  (10, 127, &[1, 1, 1, 1, 1, 2, -1, -1, 2, 2]),
+  (10, 128, &[-1, -1, -1, -2, -1, -1, -2, -2, -3, 2, -3]),
+  (10, 129, &[-1, -1, -1, 2, 1, 1, -3, 2, 1, -3, 2]),
+  (10, 130, &[-1, -1, -1, 2, 1, 1, 2, 2, 3, -2, 3]),
+  (10, 131, &[1, 1, 1, 2, -1, -1, 2, 2, 3, -2, 3]),
+  (10, 132, &[-1, -1, -1, 2, 1, 1, 2, 3, -2, 3, 3]),
+  (10, 133, &[1, 1, 1, 2, -1, -1, 2, 3, -2, 3, 3]),
+  (10, 134, &[-1, -1, -1, -2, -1, -1, -2, -3, 2, -3, -3]),
+  (10, 135, &[-1, -1, -1, -2, 1, -2, 3, 2, 2, 2, 3]),
+  (10, 136, &[-1, 2, -1, 2, 3, -2, -2, -4, 3, -4]),
+  (10, 137, &[1, -2, 1, -2, 3, 2, 2, -4, 3, -4]),
+  (10, 138, &[1, -2, 1, -2, -3, -2, -2, 4, -3, 4]),
+  (10, 139, &[-1, -1, -1, -1, -2, -1, -1, -1, -2, -2]),
+  (10, 140, &[-1, -1, -1, 2, 1, 1, 1, 2, 3, -2, 3]),
+  (10, 141, &[-1, -1, -1, -1, 2, 1, 1, 1, 2, 2]),
+  (10, 142, &[-1, -1, -1, -2, -1, -1, -1, -2, -3, 2, -3]),
+  (10, 143, &[1, 1, 1, 1, 2, -1, -1, -1, 2, 2]),
+  (10, 144, &[1, 1, 2, -1, 2, 1, -3, 2, 1, -3, -2]),
+  (10, 145, &[1, 1, 2, -1, 2, 1, 3, 2, -1, 2, 3]),
+  (10, 146, &[1, 1, -2, 1, -2, -1, 3, -2, 1, -2, 3]),
+  (10, 147, &[-1, -1, -1, 2, -1, 2, 3, -2, 1, -2, 3]),
+  (10, 148, &[1, 1, 1, 1, 2, -1, -1, 2, -1, 2]),
+  (10, 149, &[1, 1, 1, 1, 2, -1, 2, -1, 2, 2]),
+  (10, 150, &[-1, -1, -1, 2, -1, -1, -3, 2, 1, -3, -2]),
+  (10, 151, &[-1, -1, -1, -2, 1, 1, -3, 2, -1, -3, 2]),
+  (10, 152, &[1, 1, 1, 2, 2, 1, 1, 2, 2, 2]),
+  (10, 153, &[1, 1, 1, 2, 1, 1, -3, -2, -2, -2, -3]),
+  (10, 154, &[-1, -1, -2, 1, -2, -1, -3, -2, -2, -2, -3]),
+  (10, 155, &[-1, -1, -1, -2, 1, 1, -2, 1, 1, -2]),
+  (10, 156, &[1, 1, 1, -2, -1, -1, 3, 2, -1, 2, 3]),
+  (10, 157, &[-1, -1, -1, -2, -2, 1, -2, 1, -2, -2]),
+  (10, 158, &[1, 1, 1, 2, -1, -1, -3, -2, 1, -2, -3]),
+  (10, 159, &[1, 1, 1, 2, -1, 2, -1, -1, 2, 2]),
+  (10, 160, &[-1, -1, -1, -2, -1, -1, 3, -2, 1, -2, 3]),
+  (10, 161, &[1, 1, 1, 2, -1, 2, 1, 1, 2, 2]),
+  (10, 162, &[1, 1, 2, -1, -1, 2, 2, 1, -3, 2, -3]),
+  (10, 163, &[-1, -1, 2, 1, 1, -3, -2, 1, -2, -2, -3]),
+  (10, 164, &[-1, -1, 2, -1, 2, 2, 3, -2, 1, -2, 3]),
+  (10, 165, &[-1, -1, -2, 1, 3, -2, 1, -2, -3, -3, -2]),
 ];
 
 /// A knot `KnotData` knows.
@@ -213,6 +476,9 @@ impl Knot {
     if let Knot::Pretzel(twists) = self {
       return Some(resample_closed(&pretzel_polyline(twists)?, n));
     }
+    if self.curve_formula().is_none() {
+      return Some(resample_closed(&braid_closure(&self.braid_word()?)?, n));
+    }
     (0..n)
       .map(|i| {
         self.curve_point(2.0 * std::f64::consts::PI * i as f64 / n as f64)
@@ -223,24 +489,25 @@ impl Knot {
   /// A braid whose closure is the knot, as Artin generator indices: `i`
   /// for strand `i` crossing over strand `i + 1`, `-i` for the inverse.
   fn braid_word(&self) -> Option<Vec<i128>> {
+    if let Some((p, q)) = self.torus()
+      && p >= 2
+    {
+      // The (p, q)-torus knot closes the braid (s_1 s_2 … s_(p-1))^q.
+      return Some((0..q).flat_map(|_| 1..p).collect());
+    }
     match self {
-      // The figure eight knot and 5_2, from the standard knot tables.
-      Knot::Table(4, 1) => return Some(vec![1, -2, 1, -2]),
-      Knot::Table(5, 2) => return Some(vec![1, 1, 1, 2, -1, 2]),
+      Knot::Table(n, k) => TABLE_BRAID_WORDS
+        .iter()
+        .find(|&&(tn, tk, _)| (tn, tk) == (*n, *k))
+        .map(|(_, _, word)| word.iter().map(|&g| g as i128).collect()),
       // Two twist columns close up like a two-strand twist of their
       // combined half twists: P(a, b) is the (2, a + b)-torus knot.
       Knot::Pretzel(twists) if twists.len() == 2 => {
         let total = twists[0] + twists[1];
-        return Some(vec![total.signum(); total.unsigned_abs() as usize]);
+        Some(vec![total.signum(); total.unsigned_abs() as usize])
       }
-      _ => {}
+      _ => None,
     }
-    // The (p, q)-torus knot closes the braid (s_1 s_2 … s_(p-1))^q.
-    let (p, q) = self.torus()?;
-    if p < 2 {
-      return None;
-    }
-    Some((0..q).flat_map(|_| 1..p).collect())
   }
 }
 
@@ -414,61 +681,24 @@ fn curve_point(p: i128, q: i128, t: f64) -> (f64, f64, f64) {
 /// radius — is our own choice, not Wolfram's internal one, so (like
 /// `SpaceCurve`) only the swept shape matches, not the exact coordinates.
 fn image_data(knot: &Knot) -> Option<Expr> {
-  // Long pretzels get more rings, so every half twist stays round.
-  let n_along = match knot {
-    Knot::Pretzel(twists) => {
-      16 * twists
-        .iter()
-        .map(|p| p.unsigned_abs() as usize + 2)
-        .sum::<usize>()
-    }
-    _ => 96,
-  };
-  const N_AROUND: usize = 8;
-  const TUBE_RADIUS: f64 = 0.2;
+  let rings = knot_tube(knot)?;
+  let n_around = rings[0].len();
+  let points: Vec<Expr> = rings
+    .iter()
+    .flat_map(|ring| ring.iter().map(|&(p, _)| point3(p)))
+    .collect();
 
-  let curve = knot.closed_curve(n_along)?;
-  let frames = transported_frames(&curve);
-  let mut points: Vec<Expr> = Vec::with_capacity(n_along * N_AROUND);
-  for i in 0..n_along {
-    let (cx, cy, cz) = curve[i];
-    let ((ux, uy, uz), (vx, vy, vz)) = frames[i];
-
-    for j in 0..N_AROUND {
-      let theta = 2.0 * std::f64::consts::PI * j as f64 / N_AROUND as f64;
-      let (cos_t, sin_t) = (theta.cos(), theta.sin());
-      let ox = TUBE_RADIUS * (cos_t * ux + sin_t * vx);
-      let oy = TUBE_RADIUS * (cos_t * uy + sin_t * vy);
-      let oz = TUBE_RADIUS * (cos_t * uz + sin_t * vz);
-      points.push(Expr::List(
-        vec![
-          Expr::Real(cx + ox),
-          Expr::Real(cy + oy),
-          Expr::Real(cz + oz),
-        ]
-        .into(),
-      ));
-    }
-  }
-
-  let mut faces: Vec<Expr> = Vec::with_capacity(n_along * N_AROUND);
+  let n_along = rings.len();
+  let mut faces: Vec<Expr> = Vec::with_capacity(n_along * n_around);
   for i in 0..n_along {
     let i_next = (i + 1) % n_along;
-    for j in 0..N_AROUND {
-      let j_next = (j + 1) % N_AROUND;
-      let a = (i * N_AROUND + j + 1) as i128;
-      let b = (i * N_AROUND + j_next + 1) as i128;
-      let c = (i_next * N_AROUND + j_next + 1) as i128;
-      let d = (i_next * N_AROUND + j + 1) as i128;
-      faces.push(Expr::List(
-        vec![
-          Expr::Integer(a),
-          Expr::Integer(b),
-          Expr::Integer(c),
-          Expr::Integer(d),
-        ]
-        .into(),
-      ));
+    for j in 0..n_around {
+      let j_next = (j + 1) % n_around;
+      let a = (i * n_around + j + 1) as i128;
+      let b = (i * n_around + j_next + 1) as i128;
+      let c = (i_next * n_around + j_next + 1) as i128;
+      let d = (i_next * n_around + j + 1) as i128;
+      faces.push(int_list(&[a, b, c, d]));
     }
   }
 
@@ -480,12 +710,86 @@ fn image_data(knot: &Knot) -> Option<Expr> {
   Some(Expr::List(vec![complex].into()))
 }
 
+/// The rings of the tube mesh around the knot's closed space curve.
+fn knot_tube(knot: &Knot) -> Option<Vec<Vec<(P3, P3)>>> {
+  // Long pretzels and braid closures get more rings, so every half twist
+  // and crossing stays round.
+  let n_along = match knot {
+    Knot::Pretzel(twists) => {
+      16 * twists
+        .iter()
+        .map(|p| p.unsigned_abs() as usize + 2)
+        .sum::<usize>()
+    }
+    _ if knot.curve_formula().is_none() => {
+      (24 * knot.braid_word().map_or(0, |w| w.len())).max(96)
+    }
+    _ => 96,
+  };
+  let curve = knot.closed_curve(n_along)?;
+  Some(tube_rings(&curve, true, 0.2))
+}
+
+/// A tube of the given radius around a path: one ring of
+/// `(point, outward normal)` pairs per path point. A closed path's last
+/// ring joins up with its first.
+fn tube_rings(curve: &[P3], closed: bool, radius: f64) -> Vec<Vec<(P3, P3)>> {
+  const N_AROUND: usize = 8;
+  transported_frames(curve, closed)
+    .into_iter()
+    .zip(curve)
+    .map(|(((ux, uy, uz), (vx, vy, vz)), &(cx, cy, cz))| {
+      (0..N_AROUND)
+        .map(|j| {
+          let theta = 2.0 * std::f64::consts::PI * j as f64 / N_AROUND as f64;
+          let (c, s) = (theta.cos(), theta.sin());
+          let normal = (c * ux + s * vx, c * uy + s * vy, c * uz + s * vz);
+          let point = (
+            cx + radius * normal.0,
+            cy + radius * normal.1,
+            cz + radius * normal.2,
+          );
+          (point, normal)
+        })
+        .collect()
+    })
+    .collect()
+}
+
+/// The faces of a tube mesh, each its own quadrilateral
+/// `Polygon[corners, VertexNormals -> normals]`, ring after ring along
+/// the path.
+fn tube_polygons(rings: &[Vec<(P3, P3)>], closed: bool) -> Vec<Expr> {
+  let n_along = rings.len();
+  let segments = if closed { n_along } else { n_along - 1 };
+  let mut polygons = Vec::with_capacity(segments * 8);
+  for i in 0..segments {
+    let (ring, next) = (&rings[i], &rings[(i + 1) % n_along]);
+    let n_around = ring.len();
+    for j in 0..n_around {
+      let j_next = (j + 1) % n_around;
+      let corners = [ring[j], ring[j_next], next[j_next], next[j]];
+      polygons.push(call(
+        "Polygon",
+        vec![
+          Expr::List(corners.iter().map(|&(p, _)| point3(p)).collect()),
+          rule(
+            "VertexNormals",
+            Expr::List(corners.iter().map(|&(_, n)| point3(n)).collect()),
+          ),
+        ],
+      ));
+    }
+  }
+  polygons
+}
+
 /// An orthonormal `(normal, binormal)` pair across the tangent at every
 /// point of a closed curve, carried along by parallel transport so the
 /// tube's rings do not spin from one to the next; the small twist left
 /// over once around is spread evenly over the whole curve so the tube
 /// closes up seamlessly.
-fn transported_frames(curve: &[P3]) -> Vec<(P3, P3)> {
+fn transported_frames(curve: &[P3], closed: bool) -> Vec<(P3, P3)> {
   let n = curve.len();
   let sub = |a: P3, b: P3| (a.0 - b.0, a.1 - b.1, a.2 - b.2);
   let dot = |a: P3, b: P3| a.0 * b.0 + a.1 * b.1 + a.2 * b.2;
@@ -503,7 +807,13 @@ fn transported_frames(curve: &[P3]) -> Vec<(P3, P3)> {
     unit((u.0 - d * t.0, u.1 - d * t.1, u.2 - d * t.2))
   };
   let tangents: Vec<P3> = (0..n)
-    .map(|i| unit(sub(curve[(i + 1) % n], curve[(i + n - 1) % n])))
+    .map(|i| {
+      if closed {
+        unit(sub(curve[(i + 1) % n], curve[(i + n - 1) % n]))
+      } else {
+        unit(sub(curve[(i + 1).min(n - 1)], curve[i.saturating_sub(1)]))
+      }
+    })
     .collect();
 
   let t0 = tangents[0];
@@ -520,7 +830,11 @@ fn transported_frames(curve: &[P3]) -> Vec<(P3, P3)> {
   // How far the normal has turned about t0 after one lap.
   let back = project(*normals.last().unwrap(), t0);
   let u0 = normals[0];
-  let twist = dot(cross(u0, back), t0).atan2(dot(u0, back));
+  let twist = if closed {
+    dot(cross(u0, back), t0).atan2(dot(u0, back))
+  } else {
+    0.0
+  };
 
   (0..n)
     .map(|i| {
@@ -540,16 +854,29 @@ fn normalize(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
   (x / len, y / len, z / len)
 }
 
-/// `KnotData[knot]`: the space curve drawn by `ParametricPlot3D`, or the
-/// tube picture for a knot that has no curve formula.
-fn knot_graphics(knot: &Knot) -> Option<Result<Expr, InterpreterError>> {
-  let Some(curve) = knot.curve_formula() else {
-    return knot_image(knot).map(Ok);
-  };
-  let curve = curve.replace("#1", "t");
-  Some(eval_wl(&format!(
-    "ParametricPlot3D[{curve}, {{t, 0, 2 Pi}}]"
-  )))
+/// `KnotData[knot]`: the knot as a shaded tube, the way wolframscript
+/// draws it — a `GraphicsGroup` holding the list of the tube's faces, in
+/// order along the knot, so code can recolor stretches of the knot.
+fn knot_graphics(knot: &Knot) -> Option<Expr> {
+  let faces = tube_polygons(&knot_tube(knot)?, true);
+  Some(call(
+    "Graphics3D",
+    vec![
+      Expr::List(
+        vec![
+          call1("EdgeForm", Expr::List(vec![].into())),
+          tube_color(),
+          call1(
+            "GraphicsGroup",
+            Expr::List(vec![Expr::List(faces.into())].into()),
+          ),
+        ]
+        .into(),
+      ),
+      rule("Boxed", Expr::Identifier("False".into())),
+      rule("ViewPoint", Expr::Identifier("Above".into())),
+    ],
+  ))
 }
 
 /// The knot's tube color in `"Image"` and `"BraidImage"`.
@@ -745,18 +1072,54 @@ fn braid_strands(word: &[i128]) -> Vec<Vec<P3>> {
   paths
 }
 
-/// `KnotData[knot, "BraidImage"]`: tubes along the braid's strands.
+/// The closure of a braid: its strands laid around a ring, the top of
+/// the braid joined to its bottom, traced once around as a closed
+/// polyline. The strand positions become concentric circles; each
+/// crossing's upper strand passes above (positive z) the lower one. `None`
+/// when the strands close up into more than one loop.
+fn braid_closure(word: &[i128]) -> Option<Vec<P3>> {
+  use std::f64::consts::PI;
+  let paths = braid_strands(word);
+  let strands = paths.len();
+  let length = word.len() as f64;
+  let center = (strands as f64 - 1.0) / 2.0;
+  // Wide enough that the innermost circle stays clear of the middle and
+  // every crossing gets room along the ring.
+  let radius = (center + 1.5).max(1.5 * length / (2.0 * PI));
+  let mut curve = Vec::new();
+  let mut start = 0;
+  for traced in 1..=strands {
+    let path = &paths[start];
+    for &(x, bow, z) in &path[..path.len() - 1] {
+      let angle = 2.0 * PI * -z / length;
+      let r = radius + x - center;
+      curve.push((r * angle.cos(), r * angle.sin(), -bow));
+    }
+    start = path.last()?.0.round() as usize;
+    if start == 0 {
+      return (traced == strands).then_some(curve);
+    }
+  }
+  None
+}
+
+/// `KnotData[knot, "BraidImage"]`: a tube along every strand of the
+/// braid, from the top (z = 0) down two units per crossing, each strand's
+/// faces (`Polygon[corners, VertexNormals -> normals]`) in a
+/// `GraphicsGroup` of its own. The braid is tall next to its width, so it
+/// still reads as a braid when bent around into its closure.
 fn braid_image(word: &[i128]) -> Expr {
+  const STRETCH: f64 = 2.0;
   let tubes = braid_strands(word).into_iter().map(|path| {
-    call(
-      "Tube",
-      vec![
-        Expr::List(path.into_iter().map(point3).collect()),
-        Expr::Real(0.12),
-      ],
-    )
+    let path: Vec<P3> = path
+      .into_iter()
+      .map(|(x, y, z)| (x, y, STRETCH * z))
+      .collect();
+    let faces = tube_polygons(&tube_rings(&path, false, 0.15), false);
+    call1("GraphicsGroup", Expr::List(faces.into()))
   });
-  let mut group = vec![tube_color()];
+  let mut group =
+    vec![call1("EdgeForm", Expr::List(vec![].into())), tube_color()];
   group.extend(tubes);
   call(
     "Graphics3D",
@@ -768,30 +1131,59 @@ fn braid_image(word: &[i128]) -> Expr {
   )
 }
 
-/// `KnotData[knot, "BraidDiagram"]`: the braid drawn flat, the lower
-/// strand of each crossing broken around the upper one.
-fn braid_diagram(word: &[i128]) -> Expr {
+/// The braid drawn flat, one list of lines per strand: the strand broken
+/// wherever it is the lower one of a crossing.
+fn braid_diagram_lines(word: &[i128]) -> Vec<Vec<Vec<(f64, f64)>>> {
   const GAP: f64 = 0.15; // half the break, in curve parameter
-  let lines = braid_strands(word).into_iter().flat_map(|path| {
-    // Cut the path wherever it dips behind (positive y) past mid-crossing.
-    let mut pieces: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
-    let deepest = 0.3 * (std::f64::consts::PI * GAP).cos();
-    for (x, bow, z) in path {
-      if bow > deepest {
-        if pieces.last().is_some_and(|p| !p.is_empty()) {
-          pieces.push(Vec::new());
+  let deepest = 0.3 * (std::f64::consts::PI * GAP).cos();
+  braid_strands(word)
+    .into_iter()
+    .map(|path| {
+      // Cut the path wherever it dips behind (positive y) past
+      // mid-crossing.
+      let mut pieces: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
+      for (x, bow, z) in path {
+        if bow > deepest {
+          if pieces.last().is_some_and(|p| !p.is_empty()) {
+            pieces.push(Vec::new());
+          }
+        } else {
+          pieces.last_mut().unwrap().push((x, z));
         }
-      } else {
-        pieces.last_mut().unwrap().push((x, z));
       }
-    }
-    pieces
+      pieces.into_iter().filter(|p| p.len() > 1).collect()
+    })
+    .collect()
+}
+
+/// `KnotData[knot, "BraidDiagram"]`: the braid's lines in a `Graphics`.
+fn braid_diagram(word: &[i128]) -> Expr {
+  line_drawing(
+    braid_diagram_lines(word)
+      .iter()
+      .flatten()
+      .map(|piece| line2(piece))
+      .collect(),
+  )
+}
+
+/// `KnotData[knot, "BraidDiagramData"]`: the braid's lines as graphics
+/// primitives, one entry per strand — a `Line` holding the strand's
+/// pieces — so each strand can be styled on its own.
+fn braid_diagram_data(word: &[i128]) -> Expr {
+  Expr::List(
+    braid_diagram_lines(word)
       .into_iter()
-      .filter(|p| p.len() > 1)
-      .map(|p| line2(&p))
-      .collect::<Vec<_>>()
-  });
-  line_drawing(lines.collect())
+      .map(|pieces| {
+        let parts: Vec<Expr> = pieces
+          .iter()
+          .map(|piece| piece.iter().map(|&(x, y)| point2(x, y)).collect())
+          .map(Expr::List)
+          .collect();
+        call1("Line", Expr::List(parts.into()))
+      })
+      .collect(),
+  )
 }
 
 /// Crossing number: the table's `n`, or for a `(p, q)`-torus knot
@@ -808,6 +1200,7 @@ static PROPERTIES: &[&str] = &[
   "AlexanderBriggsList",
   "AlexanderBriggsNotation",
   "BraidDiagram",
+  "BraidDiagramData",
   "BraidImage",
   "BraidWord",
   "CrossingNumber",
@@ -880,7 +1273,7 @@ pub fn knot_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   match args.len() {
-    1 => knot_graphics(&knot).unwrap_or_else(unevaluated),
+    1 => knot_graphics(&knot).map_or_else(unevaluated, Ok),
     2 => {
       let Expr::String(property) = &args[1] else {
         return unevaluated();
@@ -899,6 +1292,9 @@ pub fn knot_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ("BraidImage", _) => found(knot.braid_word().map(|w| braid_image(&w))),
         ("BraidDiagram", _) => {
           found(knot.braid_word().map(|w| braid_diagram(&w)))
+        }
+        ("BraidDiagramData", _) => {
+          found(knot.braid_word().map(|w| braid_diagram_data(&w)))
         }
         ("CrossingNumber", _) => found(crossing_number(&knot)),
         ("AlexanderBriggsList", &Knot::Table(n, k)) => Ok(pair(n, k)),

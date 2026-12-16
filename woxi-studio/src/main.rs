@@ -4471,6 +4471,27 @@ fn manipulate_label_widget<'a>(
     .into()
 }
 
+/// A setter or radio choice whose label is a `Tooltip[label, tip]` shows
+/// its tip while the pointer rests on it, as Wolfram's does; a choice
+/// without one is returned unchanged.
+fn with_choice_tooltip<'a>(
+  item: Element<'a, Message>,
+  tip: Option<&Option<String>>,
+) -> Element<'a, Message> {
+  match tip.and_then(Option::as_ref) {
+    Some(tip) => tooltip(
+      item,
+      container(text(tip.clone()).size(12))
+        .max_width(TOOLTIP_MAX_WIDTH)
+        .padding(6)
+        .style(container::bordered_box),
+      tooltip::Position::Bottom,
+    )
+    .into(),
+    None => item,
+  }
+}
+
 /// A picture caption, drawn at its own size in the shared label column.
 fn manipulate_label_icon<'a>(
   icon: &manipulate::LabelIcon,
@@ -4924,6 +4945,21 @@ fn fixed_slider_width(
   }
 }
 
+/// The width (px) a horizontal slider control with a width of its own
+/// (see [`fixed_slider_width`]) takes on its panel line: its label column,
+/// the slider and the value readout, with the gaps between them. `None`
+/// for any other control, which shares out the line's free room.
+fn fixed_slider_line_item_width(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+  label_width: f32,
+) -> Option<f32> {
+  let slider = fixed_slider_width(state, ctrl_idx)?;
+  // The row is `label, slider, value` with 8px gaps; the value readout is
+  // 72px wide.
+  Some(label_width + 8.0 + slider + 8.0 + 72.0)
+}
+
 /// Track length (px) of a `ControlType -> VerticalSlider` control without
 /// an `ImageSize`: the FrontEnd's default (`Medium`) slider length, the
 /// same span its horizontal Manipulate sliders get.
@@ -4955,6 +4991,24 @@ fn close_line_item<'a>(
   if let Some(panel) = outer.take() {
     let item = std::mem::replace(controls_col, panel);
     line.push(item.into());
+  }
+}
+
+/// End a row of controls drawn side by side inside a stacked line item
+/// (see `ManipulateState::joins_previous_in_stack`): the columns drawn for
+/// it, the current one included, become one row of the item's column.
+fn close_stack_row<'a>(
+  controls_col: &mut Column<'a, Message>,
+  outer: &mut Option<Column<'a, Message>>,
+  row: &mut Vec<Element<'a, Message>>,
+) {
+  if let Some(item) = outer.take() {
+    let last = std::mem::replace(controls_col, item);
+    row.push(last.into());
+    let items = std::mem::take(row);
+    let item = std::mem::replace(controls_col, Column::new());
+    *controls_col =
+      item.push(Row::with_children(items).spacing(12).align_y(Center));
   }
 }
 
@@ -5093,20 +5147,40 @@ fn render_manipulate_widget<'a>(
   let mut line_outer: Option<Column<'a, Message>> = None;
   // The framed group whose rows are being drawn, if any.
   let mut frame: Option<OpenControlFrame<'a>> = None;
+  // Controls sharing one row inside a stacked line item (see
+  // `ManipulateState::joins_previous_in_stack`): `stack_row` holds the
+  // columns drawn so far and `stack_row_outer` the line item's column while
+  // `controls_col` stands in for the current control's own column.
+  let mut stack_row: Vec<Element<'a, Message>> = Vec::new();
+  let mut stack_row_outer: Option<Column<'a, Message>> = None;
   for (ctrl_idx, ctrl) in visible_controls.iter().enumerate() {
+    // The buttons sharing a line with the one before them were drawn with
+    // it.
+    if joined_through.is_some_and(|last| ctrl_idx <= last) {
+      continue;
+    }
+    let joins_in_stack =
+      stack_row_outer.is_some() && state.joins_previous_in_stack(ctrl_idx);
+    if joins_in_stack {
+      let done = std::mem::replace(&mut controls_col, Column::new().spacing(6));
+      stack_row.push(done.into());
+    } else {
+      close_stack_row(&mut controls_col, &mut stack_row_outer, &mut stack_row);
+    }
     // A control stacked below the one before it (a `Column` of controls
     // inside a `Row`, see `ManipulateState::stacks_under_previous_control`)
     // is drawn into that control's still-open line item instead of
     // starting an item or a line of its own.
-    let stacks = line_outer.is_some()
-      && state.stacks_under_previous_control(ctrl_idx)
-      && state
-        .control_is_visible
-        .get(ctrl_idx)
-        .copied()
-        .unwrap_or(true)
-      && placement_slot(state.placement_of(ctrl_idx)) == current_slot
-      && panel_trees_at(ctrl_idx).next().is_none();
+    let stacks = joins_in_stack
+      || (line_outer.is_some()
+        && state.stacks_under_previous_control(ctrl_idx)
+        && state
+          .control_is_visible
+          .get(ctrl_idx)
+          .copied()
+          .unwrap_or(true)
+        && placement_slot(state.placement_of(ctrl_idx)) == current_slot
+        && panel_trees_at(ctrl_idx).next().is_none());
     let group = state.framed_group_of(ctrl_idx);
     // A group drawn inside a line item ends with that item, or where a
     // control of another group stacks below it.
@@ -5118,9 +5192,6 @@ fn render_manipulate_widget<'a>(
     }
     if !stacks {
       close_line_item(&mut controls_col, &mut line_outer, &mut line);
-    }
-    if joined_through.is_some_and(|last| ctrl_idx <= last) {
-      continue;
     }
     // Each such display starts a line of its own; the control after it may
     // join that line (a live caption written in one `Row` with the control,
@@ -5180,6 +5251,24 @@ fn render_manipulate_widget<'a>(
       }
       switch_slot(&mut controls_col, &mut current_slot, slot);
       side_used[slot] = true;
+      // A control a `Grid` row places after empty cells (`{SpanFromAbove,
+      // Control[…]}`) is drawn in its own column: the line first leaves
+      // room as wide as the columns it skips.
+      if !joins_line {
+        for pad in state.grid_column_pad_controls(ctrl_idx) {
+          let width = pad
+            .and_then(|idx| {
+              let name = state.controls.get(idx)?.name();
+              fixed_slider_line_item_width(
+                state,
+                idx,
+                label_width_of(idx, name),
+              )
+            })
+            .map_or(Fill, iced::Length::Fixed);
+          line.push(space::horizontal().width(width).into());
+        }
+      }
       // The controls stacked below this one share its line item, so a
       // group starting here is boxed inside that item; otherwise the group
       // spans whole panel lines.
@@ -5221,6 +5310,17 @@ fn render_manipulate_widget<'a>(
         outer: std::mem::replace(&mut controls_col, Column::new().spacing(6)),
         in_item: true,
       });
+    }
+    // The controls after this one on its row of a stacked line item are
+    // drawn beside it, each into a column of its own.
+    if !joins_in_stack
+      && line_outer.is_some()
+      && state.joins_previous_in_stack(ctrl_idx + 1)
+    {
+      stack_row_outer = Some(std::mem::replace(
+        &mut controls_col,
+        Column::new().spacing(6),
+      ));
     }
     let label_col_width = label_width_of(ctrl_idx, ctrl.name());
     // A control whose `Enabled` condition currently evaluates to `False` is
@@ -5325,6 +5425,7 @@ fn render_manipulate_widget<'a>(
         value_labels,
         value_label_svgs,
         value_label_runs,
+        value_tooltips,
         current_index,
         overflow,
         popup,
@@ -5496,7 +5597,7 @@ fn render_manipulate_widget<'a>(
               .align_y(Center)
               .into(),
             };
-            items.push(item);
+            items.push(with_choice_tooltip(item, value_tooltips.get(i)));
           }
           if let Some(grid) = bar_grid {
             // `Appearance -> "Horizontal" -> {rows, columns}`: one line of
@@ -5620,7 +5721,8 @@ fn render_manipulate_widget<'a>(
                 cell_idx, ctrl_idx, i,
               ));
             }
-            buttons.push(btn.into());
+            buttons
+              .push(with_choice_tooltip(btn.into(), value_tooltips.get(i)));
           }
           // `Appearance -> "Vertical"` stacks the segments in a column
           // instead of Wolfram's default horizontal bar.
@@ -5995,14 +6097,13 @@ fn render_manipulate_widget<'a>(
         name: _,
         label,
         label_runs,
-        current,
         elements,
         backward,
         ..
       } => {
-        // A Trigger control: its own play/pause toggle plus a live readout
-        // of the swept variable (Wolfram's TriggerButton/PauseButton pair),
-        // or the buttons its `AppearanceElements` ask for, in that order.
+        // A Trigger control: the buttons its `AppearanceElements` ask for,
+        // in that order (Wolfram's trigger, pause and reset buttons by
+        // default). Like Wolfram's, it shows no readout of its variable.
         use woxi::functions::graphics::TriggerElement;
         let label_widget =
           manipulate_label_widget(label_runs, label, label_col_width, enabled);
@@ -6012,13 +6113,15 @@ fn render_manipulate_widget<'a>(
             .on_press(if enabled { message } else { Message::Noop })
         };
         let play_symbol = if state.playing { "❚❚" } else { "▶" };
+        // The separate play and pause buttons only start and only stop it.
+        let toggle_unless = |already: bool| {
+          if already {
+            Message::Noop
+          } else {
+            Message::ManipulateTogglePlay(cell_idx)
+          }
+        };
         let mut buttons = Row::new().spacing(2).align_y(Center);
-        if elements.is_empty() {
-          buttons = buttons.push(trigger_button(
-            play_symbol,
-            Message::ManipulateTogglePlay(cell_idx),
-          ));
-        }
         for element in elements {
           buttons = buttons.push(match element {
             TriggerElement::StepLeft => trigger_button(
@@ -6033,6 +6136,12 @@ fn render_manipulate_widget<'a>(
               play_symbol,
               Message::ManipulateTogglePlay(cell_idx),
             ),
+            TriggerElement::Play => {
+              trigger_button("▶", toggle_unless(state.playing))
+            }
+            TriggerElement::Pause => {
+              trigger_button("❚❚", toggle_unless(!state.playing))
+            }
             TriggerElement::Direction => trigger_button(
               if *backward { "←" } else { "→" },
               Message::ManipulateTriggerFlip(cell_idx, ctrl_idx),
@@ -6043,13 +6152,8 @@ fn render_manipulate_widget<'a>(
             ),
           });
         }
-        let value_widget = text(format_manipulate_number(*current))
-          .size(11)
-          .font(Font::MONOSPACE)
-          .width(iced::Length::Fixed(72.0));
-        let control_row = row![label_widget, buttons, value_widget]
-          .align_y(Center)
-          .spacing(8);
+        let control_row =
+          row![label_widget, buttons].align_y(Center).spacing(8);
         controls_col = controls_col.push(control_row);
       }
       manipulate::ControlState::Button { .. } => {
@@ -6156,6 +6260,7 @@ fn render_manipulate_widget<'a>(
       }
     }
   }
+  close_stack_row(&mut controls_col, &mut stack_row_outer, &mut stack_row);
   if frame.as_ref().is_some_and(|f| f.in_item) {
     close_control_frame(&mut controls_col, &mut frame);
   }
@@ -7482,8 +7587,7 @@ fn rasterize_svg(
   fontdb: &Arc<resvg::usvg::fontdb::Database>,
 ) -> Option<(iced::widget::image::Handle, u32, u32)> {
   let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
-  let svg_str =
-    &woxi::functions::image_ast::synthesize_oblique_text(svg_str, fontdb);
+  let svg_str = &woxi::functions::image_ast::prepare_svg_text(svg_str, fontdb);
   let svg_str = &woxi::functions::image_ast::widen_hairline_strokes(
     svg_str,
     scale_factor as f64,
@@ -7770,16 +7874,16 @@ fn instantiate_stored_manipulate(
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
     {
-      // A symbol the notebook's own cells already define keeps those
-      // definitions: the stored copy can hold stale ones from the author's
-      // session that would be added beside them.
+      // A rule the notebook's own cells already make keeps their version:
+      // the stored copy can hold a stale one from the author's session.
       let saved =
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already = woxi::functions::graphics::symbols_already_defined(&saved);
-      for (sym, def) in saved {
-        if already.contains(&sym) {
+      let already =
+        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      for (_, def) in saved {
+        if woxi::functions::graphics::is_among(&def, &already) {
           continue;
         }
         manipulate::trace_evaluation(&woxi::syntax::expr_to_string(&def));
@@ -7808,8 +7912,19 @@ fn instantiate_stored_manipulate(
   // session) is dropped from the widget. The dump's own `"Specifications"`
   // hold every control's choices already resolved, so when rebuilding from
   // them recovers controls the live source lost, use that widget instead.
-  if let Some(rebuilt) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
+  // The controls are compared first without the dump's body, which is only
+  // read once that widget is the one used (see
+  // `reconstruct_manipulate_controls_from_box_dump`).
+  let dump_has_more_controls =
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
+    .and_then(|controls| woxi::interpret_to_expr(&controls).ok())
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
+    .is_some_and(|rebuilt| rebuilt.controls.len() > state.controls.len());
+  if dump_has_more_controls
+    && let Some(rebuilt) =
+      woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
     && let Ok(rebuilt_expr) = woxi::interpret_to_expr(&rebuilt)
     && let Some(rebuilt_state) =
       manipulate::ManipulateState::from_expr_unrendered(&rebuilt_expr)
@@ -7851,15 +7966,29 @@ fn clamp_restored_values_to_live_ranges(
     return;
   }
   let Some(saved) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
-      .and_then(|code| woxi::interpret_to_expr(&code).ok())
-      .and_then(|expr| {
-        manipulate::ManipulateState::from_expr_unrendered(&expr)
-      })
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
+    .and_then(|code| woxi::interpret_to_expr(&code).ok())
+    .and_then(|expr| manipulate::ManipulateState::from_expr_unrendered(&expr))
   else {
     return;
   };
-  for control in state.controls.iter_mut().filter(|c| out_of_range(c)) {
+  // A range that follows another variable (`0` to `Dynamic[period]` with
+  // `period` set by the body) is still the stale one the spec was parsed
+  // with: it is re-resolved when the body runs, and Wolfram never pulls a
+  // variable into a slider's range, so the saved value stays as it is.
+  let dynamic: Vec<bool> = state
+    .controls
+    .iter()
+    .map(|c| state.has_dynamic_bounds(c.name()))
+    .collect();
+  for (control, _) in state
+    .controls
+    .iter_mut()
+    .zip(dynamic)
+    .filter(|(c, dynamic)| !dynamic && out_of_range(c))
+  {
     let Some(manipulate::ControlState::Continuous {
       min: s_min,
       max: s_max,
@@ -7896,7 +8025,9 @@ fn repair_degenerate_ranges(
     return;
   }
   let Some(rebuilt) =
-    woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)
+    woxi::notebook::reconstruct_manipulate_controls_from_box_dump(
+      stored_output,
+    )
   else {
     return;
   };
@@ -8034,13 +8165,16 @@ fn evaluate_cell_statements(
         }
         all_warnings.extend(result.warnings);
 
-        // Detect a top-level Manipulate[…] result by re-parsing the
-        // statement to inspect the held Expr. Each new Manipulate in
-        // the cell replaces any previous one so only the final
-        // statement's interactive widget is shown.
-        if result.result != "\0"
-          && let Ok(expr) = woxi::interpret_to_expr(stmt)
-          && let Some(state) = manipulate::ManipulateState::from_expr(&expr)
+        // Detect a top-level Manipulate[…] result by inspecting the held
+        // Expr the evaluation returned (evaluating the statement again
+        // would repeat its side effects: `pos = Drop[pos, …]` would drop
+        // twice, `x = RandomReal[]` would store another number than the
+        // one shown). Each new Manipulate in the cell replaces any
+        // previous one so only the final statement's interactive widget
+        // is shown.
+        let expr = result.expr.as_ref().filter(|_| result.result != "\0");
+        if let Some(expr) = expr
+          && let Some(state) = manipulate::ManipulateState::from_expr(expr)
         {
           last_manipulate = Some((result.result.clone(), state));
           // Skip adding to outputs / graphics — the interactive widget
@@ -8051,9 +8185,8 @@ fn evaluate_cell_statements(
 
         // Detect a top-level Hyperlink[…] result so the cell can
         // render a clickable link button instead of plain text.
-        if result.result != "\0"
-          && let Ok(expr) = woxi::interpret_to_expr(stmt)
-          && let Some((label, uri)) = extract_hyperlink(&expr)
+        if let Some(expr) = expr
+          && let Some((label, uri)) = extract_hyperlink(expr)
         {
           hyperlinks.push((label, uri));
           continue;
@@ -9485,8 +9618,7 @@ fn encode_svg_as_png(
 ) -> Option<Vec<u8>> {
   let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
   let scale: f32 = 2.0;
-  let svg_str =
-    &woxi::functions::image_ast::synthesize_oblique_text(svg_str, fontdb);
+  let svg_str = &woxi::functions::image_ast::prepare_svg_text(svg_str, fontdb);
   let svg_str =
     &woxi::functions::image_ast::widen_hairline_strokes(svg_str, scale as f64);
   let tree = resvg::usvg::Tree::from_str(svg_str, &opts).ok()?;
@@ -9510,8 +9642,7 @@ fn encode_svg_as_pdf(svg_str: &str) -> Result<Vec<u8>, ()> {
   let mut fontdb = svg2pdf::usvg::fontdb::Database::new();
   fontdb.load_system_fonts();
   woxi::functions::image_ast::load_embedded_fonts(&mut fontdb);
-  let svg_str =
-    &woxi::functions::image_ast::synthesize_oblique_text(svg_str, &fontdb);
+  let svg_str = &woxi::functions::image_ast::prepare_svg_text(svg_str, &fontdb);
 
   let opt =
     woxi::functions::image_ast::svg_render_options(std::sync::Arc::new(fontdb));
@@ -9883,7 +10014,7 @@ fn document_pdf(cells: &[PdfCell]) -> Result<Vec<u8>, ()> {
   );
   let opt = woxi::functions::image_ast::svg_render_options(pdf_fontdb());
   let svg_doc =
-    woxi::functions::image_ast::synthesize_oblique_text(&svg_doc, &opt.fontdb);
+    woxi::functions::image_ast::prepare_svg_text(&svg_doc, &opt.fontdb);
   let tree = svg2pdf::usvg::Tree::from_str(&svg_doc, &opt).map_err(|_| ())?;
   svg2pdf::to_pdf(
     &tree,
@@ -9923,8 +10054,7 @@ fn slides_pdf(slides: &[Vec<PdfCell>]) -> Result<Vec<u8>, ()> {
   let mut page_ids = Vec::new();
   for cells in slides {
     let page = slide_page_svg(cells);
-    let page =
-      woxi::functions::image_ast::synthesize_oblique_text(&page, &opt.fontdb);
+    let page = woxi::functions::image_ast::prepare_svg_text(&page, &opt.fontdb);
     let tree = svg2pdf::usvg::Tree::from_str(&page, &opt).map_err(|_| ())?;
     let (chunk, svg_id) =
       svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
@@ -10866,6 +10996,43 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
   }
 
+  /// A choice labeled `Tooltip[label, tip]` shows the label on its radio
+  /// dot or setter button and keeps the tip for hovering. Regression: the
+  /// tip was dropped, so only the bare label was ever shown.
+  #[test]
+  fn manipulate_discrete_control_keeps_choice_tooltips() {
+    for control_type in ["RadioButtonBar", "SetterBar"] {
+      let expr = woxi::interpret_to_expr(
+        &r#"Manipulate[s, {{s, 2, "shape"}, {1 -> Tooltip["disk", "a filled circle"], 2 -> "square"}, ControlType -> TYPE}]"#
+          .replace("TYPE", control_type),
+      )
+      .expect("parse Manipulate expr");
+      let state =
+        manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+      let (labels, tips) = state
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          manipulate::ControlState::Discrete {
+            value_labels,
+            value_tooltips,
+            ..
+          } => Some((value_labels.clone(), value_tooltips.clone())),
+          _ => None,
+        })
+        .expect("a Discrete control");
+      assert_eq!(labels, ["disk", "square"], "{control_type}");
+      assert_eq!(
+        tips,
+        [Some("a filled circle".to_string()), None],
+        "{control_type}"
+      );
+      // The view builds with the tooltip in place.
+      let _: Element<'_, Message> =
+        with_choice_tooltip(text(labels[0].clone()).into(), tips.first());
+    }
+  }
+
   /// A control's `BaseStyle -> {FontSize -> n}` reaches the built
   /// `ControlState::Discrete`, so the view sets its SetterBar buttons and
   /// PopupMenu entries at that size. Regression: the option was dropped and
@@ -11253,6 +11420,73 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
   /// defined (`Length[scratchList]`) resolved to a range narrower than its
   /// own step (`0..1` stepping by 50). The saved "Specifications" hold the
   /// real bounds, so the slider must take its range from them.
+  /// Regression: the widget rebuilt from the dump (to compare its controls
+  /// with the live source's) was read with the dump's saved body, whose
+  /// symbols the author's session had placed in a package's context
+  /// (`` ShadowTestPkg`w `` while that package was current). Reading it
+  /// created those symbols next to the live source's `` Global`w `` and, with
+  /// the package on `$ContextPath`, reported `w::shdw` for each of them.
+  /// The controls are now compared without the saved body.
+  #[test]
+  fn instantiate_stored_manipulate_does_not_read_the_saved_body() {
+    let _ = woxi::interpret(
+      "BeginPackage[\"ShadowTestPkg`\"]; shadowTestFn::usage = \"u\"; \
+       EndPackage[]",
+    );
+    let code = "Manipulate[w = 2 k; w, {{k, 1}, 0, 5}]";
+    let stored = "DynamicModuleBox[{$CellContext`k$$ = 1}, \
+      DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+      \"Variables\" :> {$CellContext`k$$ = 1}, \
+      \"Body\" :> (ShadowTestPkg`w = 2 $CellContext`k$$; ShadowTestPkg`w), \
+      \"Specifications\" :> {{{$CellContext`k$$, 1}, 0, 5}}, \
+      \"Options\" :> {}], DynamicModuleValues:>{}]]";
+    let state = instantiate_stored_manipulate(code, stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.controls.len(), 1);
+    assert_eq!(
+      woxi::interpret("Names[\"ShadowTestPkg`w\"]").unwrap(),
+      "{}",
+      "the dump's saved body must not be read when the live source \
+       already has every control"
+    );
+  }
+
+  #[test]
+  fn instantiate_stored_manipulate_reads_stored_solution_derivatives() {
+    // A simulation that solved its ODE before the notebook was saved keeps
+    // the solution in the widget's stored state; the derivative's
+    // interpolant is marked `{1}` in its header and must not read as the
+    // function itself.
+    let ifn = |d: &str| {
+      format!(
+        "InterpolatingFunction[{{{{0., 1.}}}}, {{5, 7, 1, {{3}}, {{4}}, {d}, \
+         0, 0, 0, Automatic, {{}}, {{}}, False}}, {{{{0., 0.5, 1.}}}}, \
+         {{Developer`PackedArrayForm, {{0, 2, 4, 6}}, \
+         {{1., 0., 1.25, 1., 2., 2.}}}}, {{Automatic}}][$CellContext`t]"
+      )
+    };
+    let sol = format!(
+      "{{$CellContext`y[$CellContext`t] -> {}, \
+       Derivative[1][$CellContext`y][$CellContext`t] -> {}}}",
+      ifn("0"),
+      ifn("{1}")
+    );
+    let code = "Manipulate[{y[t], y'[t]} /. sol /. t -> 0.25 + a, \
+      {{sol, {}}, None}, {a, 0, 0.5}]";
+    let stored = format!(
+      "DynamicModuleBox[{{$CellContext`a$$ = 0, $CellContext`sol$$ = {sol}}}, \
+       DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+       \"Variables\" :> {{$CellContext`a$$ = 0, $CellContext`sol$$ = {sol}}}, \
+       \"Body\" :> $CellContext`a$$, \
+       \"Specifications\" :> {{{{{{$CellContext`sol$$, {{}}}}, None}}, \
+       {{$CellContext`a$$, 0, 0.5}}}}, \
+       \"Options\" :> {{}}], DynamicModuleValues:>{{}}]]"
+    );
+    let state = instantiate_stored_manipulate(code, &stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.check_render().unwrap().result, "{1.0625, 0.5}");
+  }
+
   #[test]
   fn instantiate_stored_manipulate_repairs_unresolved_slider_bound() {
     let code = "Manipulate[k, {{k, 1}, 1, Length[scratchList], 50}]";
@@ -11564,15 +11798,28 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       "the Dynamic caption cell must become one display tree: {:?}",
       state.display_trees
     );
-    let woxi::functions::graphics::DisplayNode::Text { runs } =
-      &state.display_trees[0]
-    else {
+    // The caption cell and the readout beside it share one line of the
+    // panel, the readout typeset as rich text.
+    use woxi::functions::graphics::DisplayNode;
+    let DisplayNode::Row(cells) = &state.display_trees[0] else {
       panic!(
-        "the Subscript caption must typeset as rich text, not a raw leaf: {:?}",
+        "the caption and its readout must share one line: {:?}",
         state.display_trees[0]
       );
     };
-    let flattened: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let mut flattened = String::new();
+    for cell in cells {
+      let DisplayNode::Text { runs } = cell else {
+        panic!(
+          "the Subscript caption must typeset as rich text, not a raw leaf: {cell:?}"
+        );
+      };
+      flattened.extend(runs.iter().map(|r| r.text.as_str()));
+    }
+    assert!(
+      flattened.starts_with("current: "),
+      "the caption cell must lead the line: {flattened:?}"
+    );
     assert!(
       !flattened.contains("Subscript["),
       "the caption must not show the raw `Subscript[…]` source: {flattened:?}"
@@ -12788,6 +13035,45 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 0.1}, \"\\[Ellipsis]\"]"], "O
     let _ = render_manipulate_widget(0, widget, false);
   }
 
+  /// A slider and a popup of preset values bound to the same variable,
+  /// where only the popup asks for `ControlPlacement -> Left`: the slider
+  /// stays in the top panel and only the popup moves beside the output.
+  /// The body draws the binary digits of the value with `ArrayPlot`
+  /// (independently written, not copied from any notebook).
+  /// Regression: the side was filed under the variable, so the slider
+  /// followed the popup to the left.
+  #[test]
+  fn manipulate_per_control_placement_is_not_shared_by_the_variable() {
+    let nb_src = r##"Notebook[{
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[ArrayPlot[{IntegerDigits[n, 2, 8], IntegerDigits[m, 2, 8]}],\n{{n, 30, \"value\"}, 0, 255, 1, Appearance -> \"Labeled\"},\n{{n, 0, \"preset\"}, {0, 4, 36, 68, 76, 77, 85, 132, 204, 255}, ControlPlacement -> Left},\n{{m, 1, \"other\"}, 0, 255, 1}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`n$$ = 30}, \"\\[Ellipsis]\"]"], "Output"]
+}, Open]]
+}]"##;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the Manipulate cell must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let sides: Vec<(&str, manipulate::ControlPlacement)> = widget
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| (c.name(), widget.placement_of(i)))
+      .collect();
+    assert_eq!(
+      sides,
+      [
+        ("n", manipulate::ControlPlacement::Top),
+        ("n", manipulate::ControlPlacement::Left),
+        ("m", manipulate::ControlPlacement::Top),
+      ]
+    );
+    let _ = render_manipulate_widget(0, widget, false);
+  }
+
   /// A widget-level `ControlPlacement -> {Left, Right}` shorter than the
   /// panel is dealt out over and over: the items go alternately into a
   /// column on the left of the output and one on its right, so two sets of
@@ -13060,7 +13346,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     };
     let svg = state.current_svg().expect("the result is drawn");
     assert!(!svg.contains(">2/3<") && !svg.contains(">2/4<"), "{svg}");
-    assert_eq!(bars(&svg), 2, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 2, "one fraction bar per label: {svg}");
     assert!(
       svg.contains(">3</text>") && svg.contains(">4</text>"),
       "{svg}"
@@ -13068,7 +13354,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(state.slide_continuous(0, 4.0));
     state.reevaluate();
     let svg = state.current_svg().expect("the result is redrawn");
-    assert_eq!(bars(&svg), 4, "one fraction bar per label: {svg}");
+    assert_eq!(bars(svg), 4, "one fraction bar per label: {svg}");
     assert!(svg.contains(">6</text>"), "{svg}");
   }
 
@@ -13281,6 +13567,68 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     match &state.controls[0] {
       manipulate::ControlState::Color { current, .. } => {
         assert_eq!(current, "RGBColor[1, 0, 0]");
+      }
+      other => panic!("expected a Color control, got {other:?}"),
+    }
+  }
+
+  /// A lone color in place of the domain, with no `ControlType`
+  /// (`{{c, Blue, ""}, Blue}` or `{c, Red}`), is Wolfram's color-control
+  /// form: it must build a `Color` control, starting at the explicit
+  /// initial color or else at the domain color itself.
+  /// Regression: such specs built no control at all.
+  #[test]
+  fn lone_color_domain_builds_a_color_control() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{a, b, c}, {{a, Blue, ""}, Blue}, {b, Red}, {{c, Yellow, "inner"}, RGBColor[1, 1, 0]}]"#,
+    )
+    .expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("lone-color controls should build a ManipulateState");
+    let controls: Vec<(String, String, String)> = state
+      .controls
+      .iter()
+      .map(|c| match c {
+        manipulate::ControlState::Color {
+          name,
+          label,
+          current,
+          ..
+        } => (name.clone(), label.clone(), current.clone()),
+        other => panic!("expected a Color control, got {other:?}"),
+      })
+      .collect();
+    assert_eq!(
+      controls,
+      [
+        ("a".into(), "".into(), "RGBColor[0, 0, 1]".into()),
+        ("b".into(), "b".into(), "RGBColor[1, 0, 0]".into()),
+        ("c".into(), "inner".into(), "RGBColor[1, 1, 0]".into()),
+      ]
+    );
+    assert!(state.error.is_none(), "{:?}", state.error);
+  }
+
+  /// A color restored from a notebook's saved state moves the control's
+  /// handle to that color's hue, not the hue of the spec's initial color.
+  /// Regression: a saved green kept the handle at the initial red.
+  #[test]
+  fn restored_color_moves_the_handle_to_its_hue() {
+    let expr =
+      woxi::interpret_to_expr(r#"Manipulate[c, {{c, Red, "c"}, ColorSlider}]"#)
+        .expect("Manipulate should parse and hold");
+    let mut state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("a ColorSlider control should build a ManipulateState");
+    state.apply_saved_variables(&[(
+      "c".to_string(),
+      "RGBColor[0, 0, 1]".to_string(),
+    )]);
+    match &state.controls[0] {
+      manipulate::ControlState::Color {
+        current, position, ..
+      } => {
+        assert_eq!(current, "RGBColor[0, 0, 1]");
+        assert!((position - 2.0 / 3.0).abs() < 1e-9, "handle at {position}");
       }
       other => panic!("expected a Color control, got {other:?}"),
     }
@@ -16731,6 +17079,66 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`x$$ = 1}, \"…\"]"], "Output"]
     assert_eq!(manipulate_label_char_count(ctrl), 8);
   }
 
+  /// `Appearance -> "Labeled"` on a bare `{True, False}` domain (as an
+  /// options block shared by every control row tends to give it) leaves
+  /// the automatic Checkbox in place: Wolfram draws these as checkboxes,
+  /// not as a two-step labeled slider. A domain that is not boolean still
+  /// becomes a stepping slider under that appearance.
+  #[test]
+  fn labeled_appearance_keeps_boolean_domain_a_checkbox() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{run, show, k}, \
+       {{run, False, \"run\"}, {True, False}, Appearance -> \"Labeled\"}, \
+       {{show, True, \"show\"}, {False, True}, Appearance -> \"Labeled\", \
+       ImageSize -> Tiny}, \
+       {{k, 2, \"k\"}, {1, 2, 3}, Appearance -> \"Labeled\"}]",
+    )
+    .expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the controls should build a ManipulateState");
+    let discrete = |i: usize| match &state.controls[i] {
+      manipulate::ControlState::Discrete {
+        values,
+        value_labels,
+        current_index,
+        slider,
+        checkbox,
+        popup,
+        setter_bar,
+        overflow,
+        ..
+      } => (
+        values.clone(),
+        value_labels.clone(),
+        *current_index,
+        *slider,
+        *checkbox,
+        *popup || *setter_bar,
+        overflow.is_some(),
+      ),
+      other => panic!("expected a discrete control, got {other:?}"),
+    };
+    for (i, checked) in [(0, false), (1, true)] {
+      let (values, labels, idx, slider, forced, other_type, overflow) =
+        discrete(i);
+      assert!(!slider, "a {{True, False}} domain must not become a slider");
+      let (mark, _) = discrete_checkbox_state(
+        &values, &labels, idx, forced, other_type, overflow,
+      )
+      .expect("a boolean domain renders as a checkbox");
+      assert_eq!(
+        mark,
+        if checked {
+          CheckboxMark::Checked
+        } else {
+          CheckboxMark::Unchecked
+        }
+      );
+    }
+    let (_, _, _, slider, ..) = discrete(2);
+    assert!(slider, "a non-boolean list under \"Labeled\" is a slider");
+  }
+
   #[test]
   fn demonstration_labeled_sliders_drive_multi_series_line_plot() {
     let nb_src = r##"Notebook[{
@@ -19003,6 +19411,42 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
           value_label_svgs.iter().all(Option::is_some),
           "every TraditionalForm choice must carry a rendered icon: {value_label_svgs:?}"
         );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  #[test]
+  fn row_wrapped_stacked_traditional_form_labels_render_as_typeset_svg() {
+    // Regression: a RadioButtonBar choice label padding a TraditionalForm
+    // formula in a `Row` (`Row[{TraditionalForm[1/k], "  "}]`) was set as
+    // flat text, so the fraction read `k⁻¹` instead of a stacked 1 over k.
+    // A formula that does not stack (`k`, `k^2`) stays text.
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[w, \
+       {{w, 2, \"pick\"}, \
+        {1 -> Row[{TraditionalForm[k], \"  \"}], \
+         2 -> Row[{TraditionalForm[1/k], \"  \"}], \
+         3 -> Row[{TraditionalForm[Sqrt[k + 1]], \"  \"}], \
+         4 -> Row[{TraditionalForm[k^2], \"  \"}]}, \
+        ControlType -> RadioButtonBar}]",
+    )
+    .unwrap();
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Row-labeled RadioButtonBar must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    match &state.controls[0] {
+      manipulate::ControlState::Discrete {
+        values,
+        value_label_svgs,
+        radio,
+        ..
+      } => {
+        assert!(*radio);
+        assert_eq!(values, &["1", "2", "3", "4"]);
+        let icons: Vec<bool> =
+          value_label_svgs.iter().map(Option::is_some).collect();
+        assert_eq!(icons, [false, true, true, false], "{value_label_svgs:?}");
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
@@ -22002,6 +22446,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       current: 0.0,
       is_real: false,
       exact_value: None,
+      exact_code: None,
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Plain,
       reversed: false,
@@ -22016,6 +22461,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       current: 0.0,
       is_real: false,
       exact_value: None,
+      exact_code: None,
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Plain,
       reversed: false,
@@ -22038,6 +22484,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       current: 96.0,
       is_real: false,
       exact_value: None,
+      exact_code: None,
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Degree,
       reversed: false,
@@ -22059,6 +22506,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
       current: 1.0,
       is_real: false,
       exact_value: None,
+      exact_code: None,
       orientation: manipulate::ControlOrientation::Horizontal,
       unit: manipulate::SliderUnit::Imaginary,
       reversed: false,
@@ -22115,6 +22563,25 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     assert!(editor.output_svgs[0].contains('\u{00d7}'));
     // The raw text is still kept (for saving to the notebook).
     assert_eq!(editor.output.as_deref(), Some("1.\u{00d7}10^10"));
+  }
+
+  #[test]
+  fn visible_result_statement_is_evaluated_once() {
+    // Inspecting a shown result for a Manipulate or Hyperlink must not
+    // evaluate its statement again: the side effects would happen twice
+    // and the stored value would differ from the displayed one.
+    let fontdb = Arc::new(resvg::usvg::fontdb::Database::new());
+    let mut editor = blank_editor();
+    woxi::interpret("onceCounter = 0; onceList = {1, 2, 3, 4, 5}").unwrap();
+    evaluate_cell_statements(
+      &mut editor,
+      "onceCounter = onceCounter + 1\nonceList = Drop[onceList, {1, -1, 2}]",
+      false,
+      1.0,
+      &fontdb,
+    );
+    assert_eq!(woxi::interpret("onceCounter").unwrap(), "1");
+    assert_eq!(woxi::interpret("onceList").unwrap(), "{2, 4}");
   }
 
   #[test]
@@ -24286,6 +24753,51 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k2$$ = 0}, \"\\[Ellipsis]\"]"], "Ou
     assert_ne!(flat, folded, "the sliders must fold the net");
   }
 
+  /// The tab labels of a hidden-selector `TabView` that show another
+  /// control's value (a "95th percentile" tab next to a percentile setter)
+  /// are typeset with that control's value and follow it as it changes.
+  ///
+  /// Regression: the labels were typeset with the control still unbound,
+  /// reading "nth" (the symbol's name and the `Switch` fallback) instead
+  /// of "3rd", and never changed afterwards.
+  #[test]
+  fn hidden_selector_tab_labels_follow_other_controls() {
+    let code = "Manipulate[\n\
+      TabView[{{1, Row[{n, Switch[n, 1, \"st\", 3, \"rd\", _, \"th\"], \
+                       \" curve\"}] -> Plot[n x, {x, 0, 1}]}, \
+               {2, \"flat\" -> Plot[1, {x, 0, 1}]}}, Dynamic[tab]],\n\
+      {{n, 3}, {1, 2, 3}, ControlType -> Setter},\n\
+      {{tab, 1}, {1, 2}, ControlType -> None}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the TabView Manipulate must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let labels = |state: &manipulate::ManipulateState| match state
+      .controls
+      .iter()
+      .find(|c| c.name() == "tab")
+    {
+      Some(manipulate::ControlState::Discrete { value_labels, .. }) => {
+        value_labels.clone()
+      }
+      other => panic!("expected a Discrete tab selector, got {other:?}"),
+    };
+    assert_eq!(labels(&state), ["3rd curve", "flat"]);
+    let n_idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "n")
+      .expect("the n setter");
+    match &mut state.controls[n_idx] {
+      manipulate::ControlState::Discrete { current_index, .. } => {
+        *current_index = 0;
+      }
+      other => panic!("expected a Discrete setter, got {other:?}"),
+    }
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert_eq!(labels(&state), ["1st curve", "flat"]);
+  }
+
   /// A `TabView` whose selector is a hidden `ControlType -> None` variable
   /// (rather than the `TabView`'s own clickable tab strip) picks its
   /// displayed pane by that variable's live value, matching each pane's
@@ -25496,8 +26008,17 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
     .expect("the body must render")
     .graphics
     .expect("the body must produce a graphic");
-    // One point per k in 0..NumTrials.
-    assert_eq!(svg.matches("<circle").count(), 11, "{svg}");
+    // One point per k in 0..NumTrials. The dots of the nearly zero
+    // probabilities sit on the bottom edge of the plot range, so they are
+    // drawn as the part of the disk inside it (a polygon).
+    assert_eq!(
+      svg.matches("<circle").count()
+        + svg
+          .matches("<polygon opacity=\"1\" fill=\"#0000FF\"")
+          .count(),
+      11,
+      "{svg}"
+    );
     // The title and both axis labels are drawn; the y label keeps the
     // subscript its inline box spells out.
     assert!(
@@ -37803,6 +38324,44 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
       render.warnings
     );
     assert_eq!(render.result, "50");
+  }
+
+  /// A slider whose upper bound is `Dynamic[period]` of a hidden variable
+  /// the body recomputes starts out with the stale range `0..1` the spec
+  /// was parsed with. That is no diverged range: the bound is re-resolved
+  /// once the body has run, so the saved `t = 10` must not be clamped to
+  /// the stale end `1`. Regression: the first frame was drawn for `t == 1`.
+  #[test]
+  fn stored_dump_keeps_saved_value_of_a_dynamically_bounded_slider() {
+    let code = r#"Manipulate[
+      (period = 2 Pi*c; t),
+      {{c, 2}, 1, 10},
+      {{t, 10}, 0, Dynamic[period], 0.01},
+      {{period, 1}, ControlType -> None}
+    ]"#;
+    let dump = "DynamicModuleBox[{}, DynamicBox[Manipulate`ManipulateBoxes[\n\
+      1, StandardForm, \n\
+      \"Variables\" :> {$CellContext`c$$ = 2, $CellContext`t$$ = 10, \
+        $CellContext`period$$ = 12.566370614359172}, \n\
+      \"Body\" :> ($CellContext`period$$ = 2 Pi $CellContext`c$$; \
+        $CellContext`t$$), \n\
+      \"Specifications\" :> {{{$CellContext`c$$, 2}, 1, 10}, \
+        {{$CellContext`t$$, 10}, 0, Dynamic[$CellContext`period$$], 0.01}, \
+        {{$CellContext`period$$, 12.566370614359172}, \
+        ControlType -> None}}, \n\
+      \"Options\" :> {}],\n\
+      DynamicModuleValues:>{}]]";
+    let state =
+      instantiate_stored_manipulate(code, dump).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let t = state.controls.iter().find_map(|c| match c {
+      manipulate::ControlState::Continuous {
+        name, current, max, ..
+      } if name == "t" => Some((*current, *max)),
+      _ => None,
+    });
+    assert_eq!(t, Some((10.0, 4.0 * std::f64::consts::PI)));
+    assert_eq!(state.check_render().expect("render").result, "10");
   }
 
   /// The clamp only applies when the range itself diverged: with the same
