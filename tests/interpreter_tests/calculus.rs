@@ -35623,3 +35623,62 @@ mod laplace_transform_of_staircases_and_sawtooths {
     }
   }
 }
+
+mod exponential_series_with_a_weight {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Sum[E^(k t) x^k/k!, {k, 0, Infinity}]", "E^(E^t*x)"),
+      ("Sum[2^k/(k - 1)!, {k, 1, Infinity}]", "2*E^2"),
+      ("Sum[a^k b^k/k!, {k, 0, Infinity}]", "E^(a*b)"),
+      ("Sum[x^k y^(2 k)/k!, {k, 0, Infinity}]", "E^(x*y^2)"),
+      ("Sum[x^k/(k - 1)!, {k, 1, Infinity}]", "E^x*x"),
+      ("Sum[x^k/(k - 2)!, {k, 2, Infinity}]", "E^x*x^2"),
+      ("Sum[1/(k - 1)!, {k, 1, Infinity}]", "E"),
+      ("Sum[x^k/(k + 1)!, {k, 0, Infinity}]", "(-1 + E^x)/x"),
+      ("Sum[2^(k + 1)/k!, {k, 0, Infinity}]", "2*E^2"),
+      ("Sum[x^(k - 1)/(k - 1)!, {k, 1, Infinity}]", "E^x"),
+      ("Sum[E^(k t) x^k/k!, {k, 1, Infinity}]", "-1 + E^(E^t*x)"),
+      ("Sum[k x^k/k!, {k, 0, Infinity}]", "E^x*x"),
+      (
+        "Sum[E^(-l) l^k/k! E^(k t), {k, 0, Infinity}]",
+        "E^(-l + E^t*l)",
+      ),
+      ("Sum[(-1)^k x^k/k!, {k, 0, Infinity}]", "E^(-x)"),
+      ("Sum[3 2^k x^k/k!, {k, 0, Infinity}]", "3*E^(2*x)"),
+      ("Sum[k 2^k/k!, {k, 0, Infinity}]", "2*E^2"),
+      ("Sum[2^k 3^k/k!, {k, 0, Infinity}]", "E^6"),
+      ("Sum[x^k/(k - 1)!, {k, 2, Infinity}]", "(-1 + E^x)*x"),
+      ("Sum[k^2 x^k/k!, {k, 0, Infinity}]", "E^x*(x + x^2)"),
+      ("Sum[k (k - 1) x^k/k!, {k, 0, Infinity}]", "E^x*x^2"),
+      ("Sum[(k + 1) x^k/k!, {k, 0, Infinity}]", "E^x*(1 + x)"),
+      ("Sum[k^2/k!, {k, 0, Infinity}]", "2*E"),
+      ("Sum[k^3/k!, {k, 1, Infinity}]", "5*E"),
+      ("Sum[x^k/(k + 2)!, {k, 0, Infinity}]", "(-1 + E^x - x)/x^2"),
+      ("Sum[x^k/(k + 1)!, {k, 1, Infinity}]", "(-1 + E^x - x)/x"),
+      ("Sum[2^k/(k + 1)!, {k, 0, Infinity}]", "(-1 + E^2)/2"),
+      ("Sum[1/(k + 1)!, {k, 0, Infinity}]", "-1 + E"),
+      ("Sum[1/(k + 2)!, {k, 0, Infinity}]", "-2 + E"),
+      ("Sum[x^k/k!, {k, 2, Infinity}]", "-1 + E^x - x"),
+      ("Sum[2^k/k!, {k, 2, Infinity}]", "-3 + E^2"),
+      ("Sum[1/k!, {k, 2, Infinity}]", "-2 + E"),
+      ("Sum[3 x^k/k!, {k, 1, Infinity}]", "3*(-1 + E^x)"),
+      ("Sum[a x^k/k!, {k, 1, Infinity}]", "a*(-1 + E^x)"),
+      ("Sum[k x^k/k!, {k, 1, Infinity}]", "E^x*x"),
+      ("Sum[k x^k/k!, {k, 2, Infinity}]", "(-1 + E^x)*x"),
+      ("Sum[x^(2 k)/k!, {k, 0, Infinity}]", "E^x^2"),
+      ("Sum[x^(2 k + 1)/k!, {k, 0, Infinity}]", "E^x^2*x"),
+      ("Sum[E^(a k)/k!, {k, 0, Infinity}]", "E^E^a"),
+      ("Sum[x^k/(k - 1)!, {k, 0, Infinity}]", "E^x*x"),
+      ("Sum[k E^(-m) m^k/k!, {k, 0, Infinity}]", "m"),
+      ("Sum[k^2 E^(-m) m^k/k!, {k, 0, Infinity}]", "m + m^2"),
+      ("Sum[E^(-m) m^k/k!, {k, 0, Infinity}]", "1"),
+      ("Sum[k/(k + 1)!, {k, 1, Infinity}]", "1"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

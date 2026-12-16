@@ -676,13 +676,9 @@ mod sum {
     );
   }
 
-  // A non-constant coefficient (k/k!) is not the c base^k/k! shape.
   #[test]
-  fn infinite_sum_exponential_not_misapplied() {
-    assert_eq!(
-      interpret("Sum[k/k!, {k, 1, Infinity}]").unwrap(),
-      "Sum[k/k!, {k, 1, Infinity}]"
-    );
+  fn infinite_sum_exponential_weighted_by_the_index() {
+    assert_eq!(interpret("Sum[k/k!, {k, 1, Infinity}]").unwrap(), "E");
   }
 
   #[test]

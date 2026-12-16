@@ -4619,101 +4619,264 @@ fn match_log_geometric(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
   Some((coeff, base))
 }
 
-/// Match an exponential-series body `c * base^var / var!` where `base` is free
-/// of `var` (numeric or symbolic) and `var` appears only as the exponent of
-/// `base` and inside the factorial. Returns `(coefficient, base)`; the base
-/// defaults to `1` when there is no explicit `base^var` factor (e.g. `1/k!`).
-fn match_exponential_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
-  fn collect(e: &Expr, out: &mut Vec<Expr>) {
+/// The factors of a summand, sorted by how they depend on the index `k`:
+/// constants, powers `base^(slope k + offset)` of a constant base, and the
+/// rest.
+struct SummandFactors {
+  constants: Vec<Expr>,
+  powers: Vec<IndexPower>,
+  rest: Vec<Expr>,
+}
+
+struct IndexPower {
+  base: Expr,
+  slope: Expr,
+  offset: Expr,
+}
+
+impl IndexPower {
+  /// `base^slope`, the ratio of successive terms.
+  fn ratio(&self) -> Expr {
+    sum_ev(pow2(self.base.clone(), self.slope.clone()))
+  }
+}
+
+fn sum_ev(e: Expr) -> Expr {
+  crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e)
+}
+
+fn split_summand(body: &Expr, var_name: &str) -> Option<SummandFactors> {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  fn collect(e: &Expr, inverted: bool, out: &mut Vec<Expr>) {
     match e {
-      Expr::BinaryOp {
-        op: BinaryOperator::Times,
-        left,
-        right,
-      } => {
-        collect(left, out);
-        collect(right, out);
-      }
       Expr::BinaryOp {
         op: BinaryOperator::Divide,
         left,
         right,
       } => {
-        collect(left, out);
-        out.push(pow2(*right.clone(), Expr::Integer(-1)));
+        collect(left, inverted, out);
+        collect(right, !inverted, out);
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => {
+        collect(left, inverted, out);
+        collect(right, inverted, out);
       }
       Expr::FunctionCall { name, args } if name == "Times" => {
         for a in args {
-          collect(a, out);
+          collect(a, inverted, out);
         }
       }
-      other => out.push(other.clone()),
+      other => match power_parts(other) {
+        Some((base, Expr::Integer(-1))) => collect(&base, !inverted, out),
+        _ if inverted => out.push(pow2(other.clone(), Expr::Integer(-1))),
+        _ => out.push(other.clone()),
+      },
     }
   }
-  // Split a power factor into (base, exponent).
-  fn as_power(f: &Expr) -> Option<(&Expr, &Expr)> {
-    match f {
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        right,
-      } => Some((left.as_ref(), right.as_ref())),
-      Expr::FunctionCall { name, args }
-        if name == "Power" && args.len() == 2 =>
+  let mut factors = Vec::new();
+  collect(body, false, &mut factors);
+  let mut split = SummandFactors {
+    constants: Vec::new(),
+    powers: Vec::new(),
+    rest: Vec::new(),
+  };
+  for factor in factors {
+    if is_constant_wrt(&factor, var_name) {
+      split.constants.push(factor);
+      continue;
+    }
+    let (factor, sign) = match power_parts(&factor) {
+      Some((inner, Expr::Integer(-1))) if power_parts(&inner).is_some() => {
+        (inner, -1)
+      }
+      _ => (factor, 1),
+    };
+    if let Some((base, exponent)) = power_parts(&factor)
+      && is_constant_wrt(&base, var_name)
+    {
+      let exponent =
+        sum_ev(call1("Expand", times(vec![Expr::Integer(sign), exponent])));
+      let coefficients = index_coefficients(&exponent, var_name)?;
+      let [offset, slope] = <[Expr; 2]>::try_from(coefficients).ok()?;
+      split.powers.push(IndexPower {
+        base,
+        slope,
+        offset,
+      });
+      continue;
+    }
+    split.rest.push(if sign < 0 {
+      pow2(factor, Expr::Integer(-1))
+    } else {
+      factor
+    });
+  }
+  Some(split)
+}
+
+/// `(base, exponent)` of a power in either AST shape.
+fn power_parts(e: &Expr) -> Option<(Expr, Expr)> {
+  match e {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => Some((left.as_ref().clone(), right.as_ref().clone())),
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      Some((args[0].clone(), args[1].clone()))
+    }
+    _ => None,
+  }
+}
+
+/// The coefficients of a polynomial in the index, lowest first; `None` for
+/// anything else.
+fn index_coefficients(e: &Expr, var_name: &str) -> Option<Vec<Expr>> {
+  let var = Expr::Identifier(var_name.into());
+  let is_polynomial = sum_ev(call("PolynomialQ", vec![e.clone(), var.clone()]));
+  if !matches!(&is_polynomial, Expr::Identifier(b) if b == "True") {
+    return None;
+  }
+  match &sum_ev(call("CoefficientList", vec![e.clone(), var])) {
+    Expr::List(items) => Some(items.to_vec()),
+    _ => None,
+  }
+}
+
+/// `a` with `polynomial(k) = Sum a[l] k (k-1) … (k-l+1)`.
+fn falling_factorial_coefficients(
+  polynomial: &Expr,
+  var_name: &str,
+) -> Option<Vec<Expr>> {
+  let coefficients = index_coefficients(polynomial, var_name)?;
+  let degree = coefficients.len().checked_sub(1)?;
+  if degree > 32 {
+    return None;
+  }
+  // Stirling numbers of the second kind, row by row.
+  let mut stirling: Vec<i128> = vec![1];
+  let mut result = vec![Vec::new(); degree + 1];
+  for (p, coefficient) in coefficients.iter().enumerate() {
+    for (l, number) in stirling.iter().enumerate() {
+      if *number != 0 {
+        result[l]
+          .push(times(vec![Expr::Integer(*number), coefficient.clone()]));
+      }
+    }
+    if p < degree {
+      let mut next = vec![0; stirling.len() + 1];
+      for (l, number) in stirling.iter().enumerate() {
+        next[l] += number.checked_mul(l as i128)?;
+        next[l + 1] += number;
+      }
+      stirling = next;
+    }
+  }
+  Some(
+    result
+      .into_iter()
+      .map(|terms| sum_ev(call1("Expand", plus(terms))))
+      .collect(),
+  )
+}
+
+/// `polynomial(k + shift)`.
+fn shift_index(polynomial: &Expr, var_name: &str, shift: i128) -> Expr {
+  if shift == 0 {
+    return polynomial.clone();
+  }
+  let moved = plus2(Expr::Identifier(var_name.into()), Expr::Integer(shift));
+  sum_ev(crate::syntax::substitute_variable(
+    polynomial, var_name, &moved,
+  ))
+}
+
+/// The product of the constants of a summand and of the powers of its
+/// exponent offsets, and the ratio of successive powers.
+fn constant_and_ratio(split: &SummandFactors) -> (Expr, Expr) {
+  let mut constant = split.constants.clone();
+  for p in &split.powers {
+    constant.push(pow2(p.base.clone(), p.offset.clone()));
+  }
+  let ratio = split.powers.iter().map(IndexPower::ratio).collect();
+  (sum_ev(times(constant)), sum_ev(times(ratio)))
+}
+
+/// Sum[c P(k) r^k/(k + j)!, {k, min, Infinity}] for a polynomial P. With
+/// i = k + j the falling factorials of i sum to i (i-1) … r^i/i! -> r^l E^r;
+/// the terms below `min` are taken off again (those of a negative factorial
+/// vanish).
+fn exponential_series(body: &Expr, var_name: &str, min: i128) -> Option<Expr> {
+  let mut split = split_summand(body, var_name)?;
+  // The argument of the factorial below the fraction bar.
+  let factorial_argument = |f: &Expr| {
+    let (base, exponent) = power_parts(f)?;
+    match (&base, exponent) {
+      (Expr::FunctionCall { name, args }, Expr::Integer(-1))
+        if name == "Factorial" && args.len() == 1 =>
       {
-        Some((&args[0], &args[1]))
+        Some(args[0].clone())
       }
       _ => None,
     }
-  }
-  let is_factorial_of_var = |e: &Expr| -> bool {
-    matches!(e, Expr::FunctionCall { name, args }
-      if name == "Factorial" && args.len() == 1
-        && matches!(&args[0], Expr::Identifier(n) if n == var_name))
   };
-
-  let mut factors = Vec::new();
-  collect(body, &mut factors);
-
-  let mut have_factorial = false;
-  let mut base: Option<&Expr> = None;
-  let mut coeff_factors: Vec<Expr> = Vec::new();
-  for f in &factors {
-    if let Some((b, e)) = as_power(f) {
-      // The `1/var!` factor.
-      if matches!(e, Expr::Integer(-1)) && is_factorial_of_var(b) {
-        if have_factorial {
-          return None; // more than one factorial factor
-        }
-        have_factorial = true;
-        continue;
-      }
-      // The `base^var` factor.
-      if base.is_none()
-        && matches!(e, Expr::Identifier(n) if n == var_name)
-        && crate::functions::calculus_ast::is_constant_wrt(b, var_name)
-      {
-        base = Some(b);
-        continue;
-      }
-    }
-    // Any remaining factor must be free of the summation variable.
-    if !crate::functions::calculus_ast::is_constant_wrt(f, var_name) {
-      return None;
-    }
-    coeff_factors.push(f.clone());
-  }
-
-  if !have_factorial {
+  let (position, argument) = split
+    .rest
+    .iter()
+    .enumerate()
+    .find_map(|(i, f)| Some((i, factorial_argument(f)?)))?;
+  split.rest.remove(position);
+  let j = match index_coefficients(&argument, var_name)?.as_slice() {
+    [Expr::Integer(j), Expr::Integer(1)] if j.abs() <= 32 => *j,
+    _ => return None,
+  };
+  let first = (min + j).max(0);
+  if first > 32 {
     return None;
   }
-  let base = base.cloned().unwrap_or(Expr::Integer(1));
-  let coeff = match coeff_factors.len() {
+  let (constant, ratio) = constant_and_ratio(&split);
+  let polynomial =
+    shift_index(&times(std::mem::take(&mut split.rest)), var_name, -j);
+  let weights = falling_factorial_coefficients(&polynomial, var_name)?;
+  let power = |n: i128| match n {
     0 => Expr::Integer(1),
-    1 => coeff_factors.into_iter().next().unwrap(),
-    _ => times(coeff_factors),
+    _ => pow2(ratio.clone(), Expr::Integer(n)),
   };
-  Some((coeff, base))
+  let weight = sum_ev(plus(
+    weights
+      .into_iter()
+      .enumerate()
+      .map(|(l, a)| times(vec![a, power(l as i128)]))
+      .collect(),
+  ));
+  let series = times(vec![pow(const_expr("E"), ratio.clone()), weight]);
+  let mut head = Vec::new();
+  for i in 0..first {
+    let at_i = crate::syntax::substitute_variable(
+      &polynomial,
+      var_name,
+      &Expr::Integer(i),
+    );
+    head.push(times(vec![
+      Expr::Integer(-1),
+      at_i,
+      power(i),
+      pow2(call1("Factorial", Expr::Integer(i)), Expr::Integer(-1)),
+    ]));
+  }
+  let head = sum_ev(plus(head));
+  if first == 0 || matches!(head, Expr::Integer(0)) {
+    return Some(sum_ev(times(vec![constant, power(-j), series])));
+  }
+  let inner = sum_ev(times(vec![power(-j), plus(vec![series, head])]));
+  Some(sum_ev(times(vec![
+    constant,
+    sum_ev(call1("Factor", inner)),
+  ])))
 }
 
 /// Reduce a rational (num, den) to lowest terms with a positive denominator.
@@ -5180,23 +5343,11 @@ fn try_infinite_sum(
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&closed)?));
   }
 
-  // Exponential series Sum[c base^var / var!, {var, m, Infinity}]. The base
-  // may be numeric or symbolic (the series converges everywhere).
-  //   m == 0:                 c E^base
-  //   m == 1 with c == 1:     E^base - 1
-  // Larger m, or m == 1 with a coefficient, are skipped because
-  // wolframscript canonicalizes those results to a different (though
-  // equivalent) form.
-  if let Some((coeff, base)) = match_exponential_base(body, var_name) {
-    let e_to_base = pow(const_expr("E"), base);
-    if min == 0 {
-      let result = times(vec![coeff, e_to_base]);
-      return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
-    }
-    if min == 1 && matches!(coeff, Expr::Integer(1)) {
-      let result = plus(vec![e_to_base, Expr::Integer(-1)]);
-      return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
-    }
+  // Exponential series Sum[c P(var) base^var/(var + j)!, {var, m, Infinity}].
+  if min >= 0
+    && let Some(result) = exponential_series(body, var_name, min)
+  {
+    return Ok(Some(result));
   }
 
   // Taylor series of the circular / hyperbolic functions:
