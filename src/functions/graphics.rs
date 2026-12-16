@@ -85300,19 +85300,6 @@ fn setterbar_node(
   Some(with_backdrop(node, &args[2..], bindings))
 }
 
-/// Whether a discrete domain is the bare two-state `{True, False}` (in
-/// either order, with no relabeled choices), which Wolfram's automatic
-/// control draws as a Checkbox.
-fn is_bare_boolean_domain(values: &[String], value_labels: &[String]) -> bool {
-  values.len() == 2
-    && values.iter().any(|v| v == "True")
-    && values.iter().any(|v| v == "False")
-    && value_labels.iter().zip(values).all(|(label, v)| label == v)
-}
-
-/// Whether a Manipulate control's `items` carry an `Appearance` setting
-/// only a `Manipulator` has: `"Labeled"` or `"Open"` (string or symbol),
-/// alone or inside a list such as `{"Labeled", "Open"}`.
 /// Whether discrete choices are exactly `True` and `False` (in either
 /// order), shown under their own names: the domain whose automatic control
 /// is a Checkbox.
@@ -85324,6 +85311,9 @@ fn is_bare_boolean_domain(values: &[String], value_labels: &[String]) -> bool {
     && value_labels.iter().zip(values).all(|(l, v)| l == v)
 }
 
+/// Whether a Manipulate control's `items` carry an `Appearance` setting
+/// only a `Manipulator` has: `"Labeled"` or `"Open"` (string or symbol),
+/// alone or inside a list such as `{"Labeled", "Open"}`.
 fn appearance_is_manipulator(items: &[Expr]) -> bool {
   fn is_manipulator_style(e: &Expr) -> bool {
     match e {
