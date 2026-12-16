@@ -63,16 +63,20 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
         &mut plot_opts,
         &mut overrides,
       );
-      // A scalar-pair `PlotRange -> {min, max}` is the *y* range only, as
-      // in `Plot` and `Graphics`: the x range still follows the curve.
-      // A bare `PlotRange -> r` is the square `{{-r, r}, {-r, r}}`.
+      // Unlike in `Plot`, the curve of a parametric plot has no preferred
+      // axis, so a scalar-pair `PlotRange -> {min, max}` limits both axes,
+      // like `{{min, max}, {min, max}}`; a curve running past `min` or
+      // `max` horizontally is clipped there too. Verified against
+      // FrontEnd-saved rasters. A bare `PlotRange -> r` is likewise the
+      // square `{{-r, r}, {-r, r}}`.
       if name == "PlotRange" && overrides.x.is_none() {
-        let scalar = try_eval_to_f64(
-          &evaluate_expr_to_expr(replacement)
-            .unwrap_or_else(|_| replacement.clone()),
-        )
-        .is_some_and(|r| r > 0.0);
-        if scalar {
+        let val = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.clone());
+        let scalar = try_eval_to_f64(&val).is_some_and(|r| r > 0.0);
+        let scalar_pair = matches!(&val, Expr::List(items)
+          if items.len() == 2
+            && items.iter().all(|e| try_eval_to_f64(e).is_some()));
+        if scalar || scalar_pair {
           overrides.x = overrides.y;
         }
       }
@@ -87,7 +91,8 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
 /// Pick the displayed x/y ranges and the SVG height for a parametric-style
 /// plot: explicit PlotRange components override the data extents, and the
 /// image aspect follows the displayed data (so circles render round) unless
-/// an explicit AspectRatio was given.
+/// an explicit AspectRatio was given (or `AspectRatio -> Full`, which
+/// stretches the plotting area over the whole image).
 fn apply_ranges_and_aspect(
   plot_opts: &mut PlotOptions,
   overrides: &PlotRangeOverrides,
@@ -101,7 +106,7 @@ fn apply_ranges_and_aspect(
     // Explicit AspectRatio sizes the plotting area; the total height is
     // derived in generate_svg_with_options once margins are known.
     plot_opts.aspect_ratio = Some(ar);
-  } else {
+  } else if !plot_opts.aspect_full {
     // `AspectRatio -> Automatic`, the default here: the plotting area takes
     // the proportions of the displayed ranges (circles stay round).
     plot_opts.aspect_automatic = true;
@@ -273,6 +278,12 @@ fn refinement_score(
   let u = (b.0 - a.0) / span;
   let mut score: Option<f64> = None;
   for ((p0, p1), p2) in ra.iter().zip(rb).zip(rc) {
+    let finite = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
+    // A curve that is absent all along the stretch (its slot gave no
+    // point) has nothing there to refine.
+    if !finite(p0) && !finite(p1) && !finite(p2) {
+      continue;
+    }
     if !p0.0.is_finite()
       || !p0.1.is_finite()
       || !p1.0.is_finite()
@@ -667,10 +678,24 @@ fn sample_whole_rows(
   // `{{fx, fy} /. rule}` curve slots) only steer styling and are flattened.
   let mut rows = Vec::new();
   if collect_pairs(&result, &mut rows) && !rows.is_empty() {
-    Some(rows)
-  } else {
-    None
+    return Some(rows);
   }
+  // Each curve is sampled on its own: a slot that gives no point at this
+  // parameter (`None`, as in `If[t > t0, {x, y}, None]`, or anything else
+  // non-numeric) leaves a gap in that curve only, while the other curves
+  // still get their points.
+  let mut rows = Vec::new();
+  let mut any_point = false;
+  for item in items {
+    let mut slot = Vec::new();
+    if collect_pairs(item, &mut slot) && !slot.is_empty() {
+      any_point = true;
+      rows.extend(slot);
+    } else {
+      rows.push((f64::NAN, f64::NAN));
+    }
+  }
+  any_point.then_some(rows)
 }
 
 /// Flatten a nested list of numeric `{x, y}` pairs into `out`. Returns
@@ -1007,21 +1032,14 @@ fn parametric_curve_allows(
   if !x.is_finite() || !y.is_finite() {
     return false;
   }
-  let mut args = vec![Expr::Real(x), Expr::Real(y), Expr::Real(t)];
+  let mut args = vec![x, y, t];
   if kind == RegionArgs::Polar {
     // The point's distance from the origin: a curve such as `Sin[θ]`
     // retraces itself with negative radii, and those stretches are kept or
     // dropped by how far out they lie, like the first pass.
-    args.push(Expr::Real(x.hypot(y)));
+    args.push(x.hypot(y));
   }
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args,
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &args)
 }
 
 /// Drop the points of sampled curves that `RegionFunction -> region`
@@ -1380,7 +1398,7 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     samples = extend_to_domain_edges(&samples, &sample_at);
@@ -1419,8 +1437,16 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // set, not a per-curve cycle: `ParametricPlot[c, …, PlotStyle -> {Thick,
   // Red}]` draws one thick red curve. A group with a single slot counts as
   // a single curve; one with more slots keeps its per-slot cycle even when
-  // only one of them was drawn.
-  if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
+  // only one of them was drawn. A held non-list body (`{fx, fy} /. sols`
+  // with several solutions) is one function however many curves it gives,
+  // so they all share one combined style and color, as in `Plot`; a bare
+  // symbol holding a list counts as that list.
+  if nonlist_ok && !matches!(body, Expr::Identifier(_)) {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
+  } else if all_points.len() == 1 && (!from_group || group_slot_count == 1) {
     plot_opts.plot_style =
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
@@ -1429,17 +1455,34 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  let plot_range = unpadded_plot_range(&all_points, &plot_opts, &overrides);
 
   render_curves(
     &all_points,
     &all_params,
     None,
     &mut plot_opts,
-    x_range,
-    y_range,
+    (x_range, y_range),
+    plot_range,
     (t_min, t_max),
     args,
   )
+}
+
+/// The `PlotRange` a parametric plot reports: the extent of its curves
+/// (stretched to the levels they are filled to), before the
+/// `Scaled[0.05]` padding it is drawn with, with explicit `PlotRange`
+/// components as given. `Show[p, …, PlotRange -> All]` pads the combined
+/// range by the same fractions, as Wolfram keeps the plot's
+/// `PlotRangePadding`.
+fn unpadded_plot_range(
+  all_points: &[Vec<(f64, f64)>],
+  plot_opts: &PlotOptions,
+  overrides: &PlotRangeOverrides,
+) -> Option<((f64, f64), (f64, f64))> {
+  let (x0, x1, y0, y1) = crate::functions::plot::data_extents(all_points)?;
+  let y = crate::functions::plot::include_filling_levels(plot_opts, (y0, y1));
+  Some((overrides.x.unwrap_or((x0, x1)), overrides.y.unwrap_or(y)))
 }
 
 /// Draw sampled parametric curves and attach them as a `PlotSource`.
@@ -1450,8 +1493,8 @@ fn render_curves(
   all_params: &[Vec<f64>],
   radii: Option<&[Vec<f64>]>,
   plot_opts: &mut PlotOptions,
-  x_range: (f64, f64),
-  y_range: (f64, f64),
+  (x_range, y_range): ((f64, f64), (f64, f64)),
+  plot_range: Option<((f64, f64), (f64, f64))>,
   (t_min, t_max): (f64, f64),
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -1508,7 +1551,18 @@ fn render_curves(
         st
       })
       .collect();
-    let svg = generate_svg_with_filling(&runs, x_range, y_range, plot_opts);
+    // Drawn runs overlap like `Plot`'s, unless a dash pattern carries on
+    // across their joins (an overlap would shift it).
+    let dashed = base.iter().any(|st| st.dashing.is_some());
+    let svg = if dashed {
+      generate_svg_with_filling(&runs, x_range, y_range, plot_opts)
+    } else {
+      let mut drawn = runs.clone();
+      crate::functions::plot::overlap_color_runs(&mut drawn, |i| {
+        continues[i] && owners[i] == owners[i - 1]
+      });
+      generate_svg_with_filling(&drawn, x_range, y_range, plot_opts)
+    };
     colored_runs =
       Some((runs, std::mem::replace(&mut plot_opts.plot_style, base)));
     plot_opts.color_function = Some(cf);
@@ -1540,7 +1594,7 @@ fn render_curves(
   } else {
     None
   };
-  let source = build_plot_source(
+  let mut source = build_plot_source(
     points,
     styles,
     x_range,
@@ -1551,6 +1605,7 @@ fn render_curves(
     plot_opts.filling_style,
     options,
   );
+  source.plot_range = plot_range;
   if color_function.is_some() {
     plot_opts.color_function = color_function;
   }
@@ -1867,14 +1922,7 @@ fn parametric_region_allows(
   u: f64,
   v: f64,
 ) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y, u, v])
 }
 
 /// Emit the quad with `corners` (images of the parameter cell starting at
@@ -1889,7 +1937,7 @@ fn refine_region_cell(
   depth: usize,
   tolerance: f64,
   sample: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
-  emit: &mut dyn FnMut([(f64, f64); 4], (f64, f64)),
+  emit: &mut dyn FnMut([(f64, f64); 4], (f64, f64), (f64, f64)),
 ) {
   if depth > 0 {
     let (u0, v0) = origin;
@@ -1943,7 +1991,7 @@ fn refine_region_cell(
       return;
     }
   }
-  emit(corners, (origin.0 + step.0 / 2.0, origin.1 + step.1 / 2.0));
+  emit(corners, origin, step);
 }
 
 /// The segments of `levels` evenly spaced level curves of a function known
@@ -2062,11 +2110,95 @@ fn region_cell_is_flat(
 
 /// The primitives (filled quads plus stroked boundary) of one region body.
 /// One filled cell of a two-parameter `ParametricPlot`, with the image
-/// (`xy`) and parameter (`uv`) coordinates of its center for `ColorFunction`.
+/// (`xy`) and parameter (`uv`) coordinates of its four corners (in the
+/// order of the polygon's points) for `ColorFunction`.
 struct RegionQuad {
   polygon: Expr,
-  xy: (f64, f64),
-  uv: (f64, f64),
+  xy: [(f64, f64); 4],
+  uv: [(f64, f64); 4],
+}
+
+/// The most sub-cells the color blends of a region plot's cells are cut
+/// into, over the whole plot.
+const REGION_BLEND_BUDGET: usize = 20_000;
+
+/// How many parts each side of a cell whose corner colors differ is cut
+/// into, when `blended` cells are: up to 4, fewer when that would exceed
+/// [`REGION_BLEND_BUDGET`], and 1 (the cell in its mean color) at worst.
+fn region_blend_splits(blended: usize) -> usize {
+  (1..=4)
+    .rev()
+    .find(|k| blended * k * k <= REGION_BLEND_BUDGET)
+    .unwrap_or(1)
+}
+
+/// Bilinear interpolation over a cell's corners `[p00, p10, p11, p01]` at
+/// `(s, t)` in the unit square.
+fn bilinear<T: Copy>(
+  corners: &[T; 4],
+  s: f64,
+  t: f64,
+  mix: impl Fn(&[(T, f64)]) -> T,
+) -> T {
+  mix(&[
+    (corners[0], (1.0 - s) * (1.0 - t)),
+    (corners[1], s * (1.0 - t)),
+    (corners[2], s * t),
+    (corners[3], (1.0 - s) * t),
+  ])
+}
+
+/// A cell whose corners have the colors `colors` (in the order of its
+/// points `xy`) cut into `splits × splits` sub-cells, each with the
+/// bilinear blend of the corner colors at its center.
+fn blend_region_cell(
+  xy: &[(f64, f64); 4],
+  colors: &[(f64, f64, f64); 4],
+  splits: usize,
+) -> Vec<(Expr, (f64, f64, f64))> {
+  let point = |s: f64, t: f64| {
+    bilinear(xy, s, t, |ws| {
+      ws.iter()
+        .fold((0.0, 0.0), |a, (p, w)| (a.0 + w * p.0, a.1 + w * p.1))
+    })
+  };
+  let color = |s: f64, t: f64| {
+    bilinear(colors, s, t, |ws| {
+      ws.iter().fold((0.0, 0.0, 0.0), |a, (c, w)| {
+        (a.0 + w * c.0, a.1 + w * c.1, a.2 + w * c.2)
+      })
+    })
+  };
+  let n = splits.max(1);
+  let at = |k: usize| k as f64 / n as f64;
+  let mut cells = Vec::with_capacity(n * n);
+  for i in 0..n {
+    for j in 0..n {
+      let corners = [
+        point(at(i), at(j)),
+        point(at(i + 1), at(j)),
+        point(at(i + 1), at(j + 1)),
+        point(at(i), at(j + 1)),
+      ];
+      let polygon = call1(
+        "Polygon",
+        Expr::List(
+          corners
+            .iter()
+            .map(|c| Expr::List(vec![Expr::Real(c.0), Expr::Real(c.1)].into()))
+            .collect(),
+        ),
+      );
+      cells.push((
+        polygon,
+        color(
+          f64::midpoint(at(i), at(i + 1)),
+          f64::midpoint(at(j), at(j + 1)),
+        ),
+      ));
+    }
+  }
+  cells
 }
 
 fn parametric_region_layer(
@@ -2170,24 +2302,23 @@ fn parametric_region_layer(
   // One quad per (possibly refined) cell of the `g`-point grid over
   // `[ua, ub] x [va, vb]`; a cell with a point the body could not be
   // evaluated at (a singularity, a complex value) is left out.
-  let quads_over =
-    |(ua, ub): (f64, f64), (va, vb): (f64, f64), g: usize| -> Vec<RegionQuad> {
-      let (dg_u, dg_v) =
-        ((ub - ua) / (g - 1) as f64, (vb - va) / (g - 1) as f64);
-      let grid_points: Vec<Vec<Option<(f64, f64)>>> = (0..g)
-        .map(|i| {
-          (0..g)
-            .map(|j| finite(sample(ua + i as f64 * dg_u, va + j as f64 * dg_v)))
-            .collect()
-        })
-        .collect();
-      let mut quads = Vec::new();
-      let mut emit = |corners: [(f64, f64); 4], uv: (f64, f64)| {
-        let n = corners.len() as f64;
-        let xy = (
-          corners.iter().map(|c| c.0).sum::<f64>() / n,
-          corners.iter().map(|c| c.1).sum::<f64>() / n,
-        );
+  let quads_over = |(ua, ub): (f64, f64),
+                    (va, vb): (f64, f64),
+                    g: usize|
+   -> Vec<RegionQuad> {
+    let (dg_u, dg_v) = ((ub - ua) / (g - 1) as f64, (vb - va) / (g - 1) as f64);
+    let grid_points: Vec<Vec<Option<(f64, f64)>>> = (0..g)
+      .map(|i| {
+        (0..g)
+          .map(|j| finite(sample(ua + i as f64 * dg_u, va + j as f64 * dg_v)))
+          .collect()
+      })
+      .collect();
+    let mut quads = Vec::new();
+    let mut emit =
+      |corners: [(f64, f64); 4], (u0, v0): (f64, f64), (du, dv): (f64, f64)| {
+        let xy = corners;
+        let uv = [(u0, v0), (u0 + du, v0), (u0 + du, v0 + dv), (u0, v0 + dv)];
         quads.push(RegionQuad {
           polygon: call1(
             "Polygon",
@@ -2197,40 +2328,40 @@ fn parametric_region_layer(
           uv,
         });
       };
-      for i in 0..g - 1 {
-        for j in 0..g - 1 {
-          let corners = [
-            grid_points[i][j],
-            grid_points[i + 1][j],
-            grid_points[i + 1][j + 1],
-            grid_points[i][j + 1],
-          ];
-          let Some(c) =
-            corners.map(finite).into_iter().collect::<Option<Vec<_>>>()
-          else {
-            continue;
-          };
-          // A cell the grid itself shows to be flat needs no probing.
-          let depth = if max_recursion > 0
-            && region_cell_is_flat(&grid_points, i, j, tolerance)
-          {
-            0
-          } else {
-            max_recursion
-          };
-          refine_region_cell(
-            [c[0], c[1], c[2], c[3]],
-            (ua + i as f64 * dg_u, va + j as f64 * dg_v),
-            (dg_u, dg_v),
-            depth,
-            tolerance,
-            &sample,
-            &mut emit,
-          );
-        }
+    for i in 0..g - 1 {
+      for j in 0..g - 1 {
+        let corners = [
+          grid_points[i][j],
+          grid_points[i + 1][j],
+          grid_points[i + 1][j + 1],
+          grid_points[i][j + 1],
+        ];
+        let Some(c) =
+          corners.map(finite).into_iter().collect::<Option<Vec<_>>>()
+        else {
+          continue;
+        };
+        // A cell the grid itself shows to be flat needs no probing.
+        let depth = if max_recursion > 0
+          && region_cell_is_flat(&grid_points, i, j, tolerance)
+        {
+          0
+        } else {
+          max_recursion
+        };
+        refine_region_cell(
+          [c[0], c[1], c[2], c[3]],
+          (ua + i as f64 * dg_u, va + j as f64 * dg_v),
+          (dg_u, dg_v),
+          depth,
+          tolerance,
+          &sample,
+          &mut emit,
+        );
       }
-      quads
-    };
+    }
+    quads
+  };
   let mesh = region_mesh_spec(opt_args);
   // The faces take the `PlotStyle` color, the palette's by default.
   let face_rgb = plot_opts
@@ -2449,8 +2580,17 @@ fn parametric_region_layer(
   let mut items = if !mesh_cells.is_empty() {
     mesh_cells
   } else if let Some(cf) = &plot_opts.color_function {
-    // `ColorFunction -> f` paints every cell in the (opaque) color `f`
-    // gives at the cell's center; cells of one color share a group.
+    // `ColorFunction -> f` is evaluated at the corners of the cells, as
+    // Wolfram evaluates it at the mesh vertices and blends the resulting
+    // `VertexColors` across each cell. A cell whose corners agree is
+    // painted in their color; one whose corners differ is cut into a few
+    // sub-cells, each painted in the bilinear blend of the corner colors at
+    // its center, so the blend reads as a gradient (with a budget on the
+    // total number of sub-cells, as a cell of a fine grid covers only a
+    // few pixels anyway). Cells of one color share a group. (Sampling the cell centers instead
+    // would hit points Wolfram never evaluates at, such as a line where the
+    // function's value switches, and paint a whole row of cells in the
+    // color of that boundary.)
     let scale = |v: f64, lo: f64, hi: f64| {
       if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }
     };
@@ -2461,42 +2601,86 @@ fn parametric_region_layer(
     // The colors are opaque unless `PlotStyle` makes the faces translucent.
     let cell_opacity = style_opacity.filter(|a| *a < 1.0);
     let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let color_at = |q: &RegionQuad| -> (u8, u8, u8) {
-      let (x, y) = q.xy;
-      let (u, v) = q.uv;
-      let (sx, sy) = (scale(x, lo.0, hi.0), scale(y, lo.1, hi.1));
-      if let Some(name) = &scheme {
-        return crate::functions::field_plot::apply_named_color_function(
-          name, sx,
-        );
-      }
-      let args = if plot_opts.color_function_scaling.0 {
-        vec![
-          Expr::Real(sx),
-          Expr::Real(sy),
-          Expr::Real(scale(u, u_min, u_max)),
-          Expr::Real(scale(v, v_min, v_max)),
-        ]
-      } else {
-        vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)]
+    let color_at =
+      |(x, y): (f64, f64), (u, v): (f64, f64)| -> (f64, f64, f64) {
+        let (sx, sy) = (scale(x, lo.0, hi.0), scale(y, lo.1, hi.1));
+        if let Some(name) = &scheme {
+          let (r, g, b) =
+            crate::functions::field_plot::apply_named_color_function(name, sx);
+          return (
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+          );
+        }
+        let args = if plot_opts.color_function_scaling.0 {
+          vec![
+            Expr::Real(sx),
+            Expr::Real(sy),
+            Expr::Real(scale(u, u_min, u_max)),
+            Expr::Real(scale(v, v_min, v_max)),
+          ]
+        } else {
+          vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)]
+        };
+        let applied = Expr::CurriedCall {
+          func: Box::new(cf.clone()),
+          args,
+        };
+        evaluate_expr_to_expr(&applied)
+          .ok()
+          .and_then(|r| {
+            crate::functions::graphics::parse_color_function_result(&r)
+          })
+          .map_or((0.0, 0.0, 0.0), |c| {
+            (
+              c.r.clamp(0.0, 1.0),
+              c.g.clamp(0.0, 1.0),
+              c.b.clamp(0.0, 1.0),
+            )
+          })
       };
-      let applied = Expr::CurriedCall {
-        func: Box::new(cf.clone()),
-        args,
-      };
-      evaluate_expr_to_expr(&applied)
-        .ok()
-        .and_then(|r| {
-          crate::functions::graphics::parse_color_function_result(&r)
-        })
-        .map_or((0, 0, 0), |c| (ch(c.r), ch(c.g), ch(c.b)))
-    };
+    // Neighboring cells share corners, so each vertex is colored once.
+    let mut vertex_colors: std::collections::HashMap<
+      (u64, u64),
+      (f64, f64, f64),
+    > = std::collections::HashMap::new();
     let mut groups: Vec<((u8, u8, u8), Vec<Expr>)> = Vec::new();
-    for q in quads {
-      let c = color_at(&q);
-      match groups.iter_mut().find(|(gc, _)| *gc == c) {
-        Some((_, polys)) => polys.push(q.polygon),
-        None => groups.push((c, vec![q.polygon])),
+    let mut group_of: std::collections::HashMap<(u8, u8, u8), usize> =
+      std::collections::HashMap::new();
+    let quantize = |c: (f64, f64, f64)| (ch(c.0), ch(c.1), ch(c.2));
+    let colored: Vec<(RegionQuad, [(f64, f64, f64); 4])> = quads
+      .into_iter()
+      .map(|q| {
+        let mut corner = [(0.0, 0.0, 0.0); 4];
+        for (k, (xy, uv)) in q.xy.iter().zip(q.uv.iter()).enumerate() {
+          corner[k] = *vertex_colors
+            .entry((uv.0.to_bits(), uv.1.to_bits()))
+            .or_insert_with(|| color_at(*xy, *uv));
+        }
+        (q, corner)
+      })
+      .collect();
+    let is_blended = |corner: &[(f64, f64, f64); 4]| {
+      corner.iter().any(|c| quantize(*c) != quantize(corner[0]))
+    };
+    let blended = colored.iter().filter(|(_, c)| is_blended(c)).count();
+    let splits = region_blend_splits(blended);
+    let mut add = |c: (u8, u8, u8), polygon: Expr| {
+      if let Some(&k) = group_of.get(&c) {
+        groups[k].1.push(polygon);
+      } else {
+        group_of.insert(c, groups.len());
+        groups.push((c, vec![polygon]));
+      }
+    };
+    for (q, corner) in colored {
+      if !is_blended(&corner) {
+        add(quantize(corner[0]), q.polygon);
+        continue;
+      }
+      for (polygon, c) in blend_region_cell(&q.xy, &corner, splits) {
+        add(quantize(c), polygon);
       }
     }
     groups
@@ -2910,7 +3094,24 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let (var_name, t_min, t_max) = parse_iterator(iter_spec, "PolarPlot")?;
 
-  // Collect function bodies
+  // Collect function bodies. The body is held, so one that is not written
+  // as a list (`If[c, {r1, r2}, {r3}]`, `Table[…]`, a helper returning a
+  // list) only shows its curves once evaluated; as in `Plot`, it is still
+  // one function whose curves share a style.
+  let probe = t_min + 0.5 * (t_max - t_min);
+  let generated = match body {
+    Expr::List(_) => None,
+    _ => {
+      crate::functions::plot::expand_generated_bodies(body, &var_name, probe)
+        .or_else(|| {
+          crate::functions::plot::expand_list_valued_body(
+            body, &var_name, probe,
+          )
+        })
+    }
+  };
+  let body_is_one_function = !matches!(body, Expr::List(_));
+  let body = generated.as_ref().unwrap_or(body);
   let bodies: Vec<&Expr> = match body {
     Expr::List(items) => items.iter().collect(),
     _ => vec![body],
@@ -2959,7 +3160,7 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       DisplayFrame {
         x: overrides.x,
         y: overrides.y,
-        stretch: overrides.aspect_ratio.is_some(),
+        stretch: overrides.aspect_ratio.is_some() || plot_opts.aspect_full,
       },
     );
     let mut samples = extend_to_domain_edges(&samples, &sample_at);
@@ -2993,7 +3194,9 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
 
   let (mut data_x, mut data_y) = compute_data_ranges(&all_points);
-  if let Some(axes) = PolarAxesSpec::from_options(&args[2..]) {
+  let polar_axes_spec = PolarAxesSpec::from_options(&args[2..]);
+  let polar_axes = polar_axes_spec.is_some();
+  if let Some(axes) = polar_axes_spec {
     // The farthest corner of the curve's bounding box.
     let corner = |(lo, hi): (f64, f64)| lo.abs().max(hi.abs());
     let r_max = corner(data_x).hypot(corner(data_y));
@@ -3016,18 +3219,29 @@ pub fn polar_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::plot::collapse_style_for_single_series(
         &plot_opts.plot_style,
       );
+  } else if body_is_one_function {
+    plot_opts.plot_style =
+      crate::functions::plot::shared_style_for_one_function(
+        &plot_opts.plot_style,
+      );
   }
   let data_y = adjust_y_range_for_filling_opts(&plot_opts, data_y);
   let (x_range, y_range) =
     apply_ranges_and_aspect(&mut plot_opts, &overrides, data_x, data_y);
+  // Polar axes span their own unpadded square, which is the range itself.
+  let plot_range = if polar_axes {
+    Some((x_range, y_range))
+  } else {
+    unpadded_plot_range(&all_points, &plot_opts, &overrides)
+  };
 
   render_curves(
     &all_points,
     &all_params,
     Some(&all_radii),
     &mut plot_opts,
-    x_range,
-    y_range,
+    (x_range, y_range),
+    plot_range,
     (t_min, t_max),
     args,
   )

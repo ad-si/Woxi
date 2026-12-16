@@ -32,9 +32,10 @@ fn unknown_option_fallback(head: &str, args: &[Expr]) -> Expr {
   if let Some(opt) = option_name
     && !known(&opt)
   {
-    crate::emit_message(&format!(
-      "{head}::optx: Unknown option {opt} in {}.",
-      expr_to_string(&call)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::optx: Unknown option {opt} in "),
+      &call,
+      ".",
     ));
   }
   call
@@ -814,6 +815,7 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     })
   {
     let combined = super::together::together_expr(&args[0]);
+    crate::evaluator::check_limits()?;
     let (num, den) = super::together::extract_num_den(&combined);
     if !matches!(&den, Expr::Integer(1)) {
       let factored_num = factor_ast(&[num])?;
@@ -825,8 +827,10 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // First expand to canonical form
+  // First expand to canonical form. The native factorers below do not
+  // poll resource limits, so an exhausted `TimeConstrained` aborts here.
   let expanded = expand_and_combine(&args[0]);
+  crate::evaluator::check_limits()?;
 
   // If expansion produced Laurent terms — negative powers of a variable, e.g.
   // `a/b + a/c` from `a (1/b + 1/c)` — the polynomial factorers below assume a
@@ -835,6 +839,7 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // separately, matching Wolfram's `Factor[p/q] = Factor[p]/Factor[q]`.
   if expr_has_negative_var_power(&expanded) {
     let combined = super::together::together_expr(&expanded);
+    crate::evaluator::check_limits()?;
     let (num, den) = super::together::extract_num_den(&combined);
     if !matches!(&den, Expr::Integer(1)) {
       let factored_num = factor_ast(&[num])?;
@@ -859,7 +864,9 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `2 a x`). The imaginary unit parses as Identifier("I"), so `-2 I x` is a
   // two-"variable" monomial that hit exactly this bug.
   if collect_additive_terms(&expanded).len() == 1 {
-    return crate::evaluator::evaluate_expr_to_expr(&expanded);
+    return crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&expanded)
+    });
   }
   if vars.len() > 1 {
     // Multivariate polynomial — try Kronecker substitution

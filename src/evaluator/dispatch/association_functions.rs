@@ -19,7 +19,7 @@ pub fn dispatch_association_functions(
       return Some(crate::functions::association_ast::key_exists_q_ast(args));
     }
     "Lookup" if args.len() >= 2 => {
-      return Some(crate::functions::association_ast::lookup_ast(args));
+      return Some(lookup_held(args));
     }
     "KeySort" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::association_ast::key_sort_ast(args));
@@ -174,4 +174,47 @@ pub fn association_constructor(
     }
   }
   Ok(Expr::Association(pairs))
+}
+
+/// `Lookup[subject, key, default, h]` with its arguments as written: the
+/// key is read once the subject is a table, and the default only where a
+/// key is missing.
+fn lookup_held(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr;
+  use crate::functions::association_ast::lookup_ast;
+  let subject = evaluate_expr_to_expr(&args[0])?;
+  let probe = Expr::Identifier("Lookup`$probe".to_string());
+  let is_table = crate::quietly(|| lookup_ast(&[subject.clone(), probe]))
+    .is_ok_and(
+      |r| !matches!(&r, Expr::FunctionCall { name, .. } if name == "Lookup"),
+    );
+  let mut evaluated = vec![subject];
+  if !is_table {
+    evaluated.extend(args[1..].iter().cloned());
+    // (The message names only the subject.)
+    let _ = lookup_ast(&evaluated);
+    return Ok(Expr::FunctionCall {
+      name: "Lookup".to_string(),
+      args: evaluated.into(),
+    });
+  }
+  evaluated.push(evaluate_expr_to_expr(&args[1])?);
+  let Some(default) = args.get(2) else {
+    return lookup_ast(&evaluated);
+  };
+  const MARKER: &str = "Lookup`$default";
+  evaluated.push(Expr::Identifier(MARKER.to_string()));
+  for extra in &args[3..] {
+    evaluated.push(evaluate_expr_to_expr(extra)?);
+  }
+  let found = lookup_ast(&evaluated)?;
+  if !crate::functions::polynomial_ast::coefficient::expr_contains_identifier(
+    &found, MARKER,
+  ) {
+    return Ok(found);
+  }
+  let value = evaluate_expr_to_expr(default)?;
+  Ok(crate::syntax::replace_identifier_in_expr(
+    &found, MARKER, &value,
+  ))
 }

@@ -45,6 +45,11 @@ $ wo 'Limit[Sin[x]/x, x -> 0]'
 1
 ```
 
+```scrut
+$ wo 'Limit[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1, Direction -> "FromBelow"]'
+-1
+```
+
 
 ## Series
 

@@ -2,7 +2,7 @@
 source: tests/interpreter_tests/graphics.rs
 expression: "export_svg(\"BoxWhiskerChart[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}]\")"
 ---
-<svg width="360" height="215" viewBox="0 0 360 215" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+<svg width="360" height="220" viewBox="0 0 360 220" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
 <defs>
 <clipPath id="plotClip_344x213"><rect x="0" y="0" width="344.38" height="212.84"/></clipPath>
 </defs>
@@ -22,6 +22,8 @@ expression: "export_svg(\"BoxWhiskerChart[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}]\")"
 <text x="172.19" y="224.89" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
 <line x1="172.19" y1="0" x2="172.19" y2="4.00" stroke="#666666" stroke-width="0.5"/>
 <text x="172.19" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
+<line x1="0" y1="212.84" x2="4.00" y2="212.84" stroke="#666666" stroke-width="0.5"/>
+<text x="-3.00" y="216.30" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="end">0</text>
 <line x1="0" y1="174.14" x2="4.00" y2="174.14" stroke="#666666" stroke-width="0.5"/>
 <text x="-3.00" y="177.61" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="end">2</text>
 <line x1="0" y1="135.44" x2="4.00" y2="135.44" stroke="#666666" stroke-width="0.5"/>
@@ -49,6 +51,7 @@ expression: "export_svg(\"BoxWhiskerChart[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}]\")"
 <line x1="0" y1="29.02" x2="2.40" y2="29.02" stroke="#666666" stroke-width="0.5"/>
 <line x1="0" y1="9.67" x2="2.40" y2="9.67" stroke="#666666" stroke-width="0.5"/>
 <line x1="0" y1="0.00" x2="2.40" y2="0.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="344.38" y1="212.84" x2="340.38" y2="212.84" stroke="#666666" stroke-width="0.5"/>
 <line x1="344.38" y1="174.14" x2="340.38" y2="174.14" stroke="#666666" stroke-width="0.5"/>
 <line x1="344.38" y1="135.44" x2="340.38" y2="135.44" stroke="#666666" stroke-width="0.5"/>
 <line x1="344.38" y1="96.74" x2="340.38" y2="96.74" stroke="#666666" stroke-width="0.5"/>

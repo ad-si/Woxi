@@ -839,7 +839,7 @@ fn gen_held_tree(rng: &mut Rng, depth: u32) -> Expr {
     &["a", "b", "c", "f", "x", "x_", "_Integer", "#", "#2"];
   if depth == 0 || rng.chance(1, 4) {
     return match rng.below(6) {
-      0 | 1 | 2 => sym(*rng.pick(LEAVES)),
+      0..=2 => sym(*rng.pick(LEAVES)),
       3 => int(rng.range(-3, 9)),
       4 => Expr::Str((*rng.pick(&["s", "ab", ""])).into()),
       _ => Expr::Rational(rng.range(-3, 3), rng.range(2, 5)),
@@ -882,7 +882,7 @@ fn gen_held_tree(rng: &mut Rng, depth: u32) -> Expr {
     }
     9 => call(
       *rng.pick(&["f", "g", "Plus", "Times", "Power", "List", "Rule"]),
-      (0..1 + rng.below(2))
+      (0..=rng.below(2))
         .map(|_| gen_held_tree(rng, depth - 1))
         .collect(),
     ),
@@ -902,7 +902,7 @@ fn gen_held_tree(rng: &mut Rng, depth: u32) -> Expr {
 /// integer values.
 fn gen_assoc_lit(rng: &mut Rng) -> Expr {
   let n = 1 + rng.below(4) as usize;
-  let mut keys = vec!["a", "b", "c", "d"];
+  let mut keys = ["a", "b", "c", "d"];
   // Shuffle so key order varies.
   for i in (1..keys.len()).rev() {
     let j = rng.below(i as u64 + 1) as usize;
