@@ -184,6 +184,112 @@ mod column_visual_mode {
     }
   }
 
+  /// The `y` of every `<text>` in `svg`, in order.
+  fn svg_text_ys(svg: &str) -> Vec<f64> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .filter_map(|t| {
+        let start = t.find(" y=\"")? + 4;
+        t[start..].split('"').next()?.parse().ok()
+      })
+      .collect()
+  }
+
+  // Regression: a number too long for a fixed-width column ran past its
+  // edge as one line and was clipped. It breaks across lines like the
+  // front end does, each broken piece ending in a hyphen.
+  #[test]
+  fn fixed_width_column_breaks_a_long_string_number() {
+    clear_state();
+    for number in ["ToString[Factorial[150]]", "IntegerString[150!]"] {
+      let svg = export_svg(&format!(
+        "Text[Style[Column[{{\"n! =\", {number}}}, ItemSize -> 20], 20]]"
+      ));
+      let lines = svg_texts(&svg);
+      assert!(lines.len() > 3, "{number}: {svg}");
+      let digits = lines[1..].iter().map(|l| l.trim()).collect::<Vec<_>>();
+      for piece in &digits[..digits.len() - 1] {
+        assert!(piece.ends_with('-'), "{number}: {digits:?}");
+        assert!(piece.len() > 20, "{number}: {digits:?}");
+      }
+      assert_eq!(
+        digits.concat().replace('-', ""),
+        interpret("ToString[Factorial[150]]").unwrap(),
+        "{number}"
+      );
+    }
+  }
+
+  // Regression: a number typeset as inline box code (`ToString[n,
+  // TraditionalForm]`) was kept on one line, however long; it shows as
+  // its digits, so it breaks like them.
+  #[test]
+  fn fixed_width_column_breaks_a_traditional_form_number() {
+    clear_state();
+    let svg = export_svg(
+      "Text[Style[Column[{ToString[Factorial[n], TraditionalForm], \
+       ToString[2^300, TraditionalForm]}, ItemSize -> 20], 20]]",
+    );
+    let lines = svg_texts(&svg);
+    assert!(lines.len() > 2, "{svg}");
+    assert!(lines[1].ends_with('-'), "{lines:?}");
+    assert_eq!(
+      lines[1..].concat().replace('-', ""),
+      interpret("ToString[2^300]").unwrap()
+    );
+    // A short number and words are left as they are.
+    let short = svg_texts(&export_svg(
+      "Text[Style[Column[{ToString[12345, TraditionalForm], \"a b\"}, \
+       ItemSize -> 20], 20]]",
+    ));
+    assert_eq!(short.len(), 2, "{short:?}");
+  }
+
+  // Regression: a fixed-width column wider than the `Pane` holding it
+  // broke its text at the column's width, so the pane cut every line off
+  // at its edge. The text breaks at the pane's width instead.
+  #[test]
+  fn fixed_width_column_in_narrower_pane_breaks_at_the_pane() {
+    clear_state();
+    let svg = export_svg(
+      "Pane[Text[Style[Column[{\"x =\", ToString[3^400]}, ItemSize -> 28], \
+       20]], {300, 400}]",
+    );
+    assert!(svg.starts_with("<svg width=\"300\""), "{svg}");
+    let lines = svg_texts(&svg);
+    assert!(lines.len() > 3, "{svg}");
+    for line in &lines[1..] {
+      // A digit is at least 0.55 em wide, so 27 of them fill 300 points.
+      assert!(line.trim().len() <= 28, "{lines:?}");
+    }
+    assert_eq!(
+      lines[1..].concat().replace('-', ""),
+      interpret("ToString[3^400]").unwrap()
+    );
+  }
+
+  // Regression: the lines of a text item broken onto several lines were
+  // drawn a font size apart while its row was sized at the text line
+  // pitch, so the more lines, the further the block sank below the item
+  // above it.
+  #[test]
+  fn wrapped_text_item_lines_stack_at_the_row_pitch() {
+    clear_state();
+    for n in [2, 12] {
+      let svg = export_svg(&format!(
+        "Text[Style[Column[{{\"a =\", StringRiffle[Table[\"word word word \
+         word word word\", {n}]]}}, ItemSize -> 20], 20]]"
+      ));
+      let ys = svg_text_ys(&svg);
+      assert!(ys.len() > 2, "{svg}");
+      let pitch = ys[2] - ys[1];
+      assert!((pitch - 25.6).abs() < 0.2, "{ys:?}");
+      // The first item sits a line above the first wrapped line.
+      assert!((ys[1] - ys[0] - pitch).abs() < 0.2, "{n}: {ys:?}");
+    }
+  }
+
   // Regression: a `Row` mixing text with a typeset item, in a fixed-width
   // `Column`, was drawn as one line far wider than the column; it breaks
   // between its items and between the words of its strings.
@@ -206,6 +312,106 @@ mod column_visual_mode {
       assert!(lines.iter().all(|l| !l.starts_with(' ')), "{column}: {svg}");
       assert!(lines.iter().any(|l| l.contains("second value.")), "{svg}");
     }
+  }
+
+  // Regression: a number wider than a fixed-width `Column` by itself ran
+  // past the column's edge on one line; the front end breaks it between
+  // its digits, ending every broken line in a hyphen.
+  #[test]
+  fn fixed_width_column_breaks_a_long_number() {
+    clear_state();
+    for column in [
+      "Column[{Row[{\"x = \", N[1/7, 200]}]}, ItemSize -> 20]",
+      "Text[Column[{Row[{\"x = \", N[1/7, 200], \" end\"}]}, ItemSize -> 20]]",
+    ] {
+      let svg = export_svg(column);
+      assert!(svg.starts_with("<svg width=\"280\""), "{column}: {svg}");
+      let lines = svg_texts(&svg);
+      let digits: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with(['0', '1', '2', '4', '5', '7', '8']))
+        .collect();
+      assert!(digits.len() >= 3, "{column}: {svg}");
+      // Every line but the last ends in a hyphen, and the digits read back
+      // as the number.
+      let (last, broken) = digits.split_last().unwrap();
+      assert!(broken.iter().all(|l| l.ends_with('-')), "{svg}");
+      assert!(!last.ends_with('-'), "{svg}");
+      let joined: String = digits
+        .iter()
+        .map(|l| l.trim_end_matches('-').trim_end_matches(" end"))
+        .collect();
+      assert!(joined.starts_with("0.142857142857"), "{joined}");
+      assert_eq!(joined.len(), 202, "{joined}");
+    }
+  }
+
+  // Regression: a long integer, and a word too long for a line, ran past
+  // the edge of a fixed-width `Column`. The integer breaks between its
+  // digits (keeping its digit groups) with a hyphen ending each broken
+  // line; the word breaks between its letters with no mark.
+  #[test]
+  fn fixed_width_column_breaks_a_long_integer_and_word() {
+    clear_state();
+    let svg =
+      export_svg("Text[Column[{Row[{\"n = \", 10^80}]}, ItemSize -> 15]]");
+    assert!(svg.starts_with("<svg width=\"210\""), "{svg}");
+    let lines = svg_texts(&svg);
+    let digits: Vec<&String> =
+      lines.iter().filter(|l| l.starts_with(['0', '1'])).collect();
+    assert!(digits.len() >= 2, "{svg}");
+    let (last, broken) = digits.split_last().unwrap();
+    assert!(broken.iter().all(|l| l.ends_with('-')), "{svg}");
+    assert!(!last.ends_with('-'), "{svg}");
+    let joined: String = digits.iter().map(|l| l.as_str()).collect();
+    assert_eq!(
+      joined
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>(),
+      format!("1{}", "0".repeat(80))
+    );
+    // A digit group's gap is not drawn at either side of a break.
+    assert!(
+      digits
+        .iter()
+        .all(|l| !l.starts_with('\u{2009}') && !l.contains("\u{2009}-")),
+      "{svg}"
+    );
+
+    let word = "x".repeat(120);
+    let svg = export_svg(&format!(
+      "Text[Column[{{Row[{{\"w = \", \"{word}\"}}]}}, ItemSize -> 15]]"
+    ));
+    assert!(svg.starts_with("<svg width=\"210\""), "{svg}");
+    let lines = svg_texts(&svg);
+    let pieces: Vec<&String> =
+      lines.iter().filter(|l| l.starts_with('x')).collect();
+    assert!(pieces.len() >= 2, "{svg}");
+    assert_eq!(pieces.iter().map(|l| l.as_str()).collect::<String>(), word);
+  }
+
+  // Regression: a `Column` nested in a fixed-width `Column` drew its rows
+  // on one line each, however wide; its rows flow in the outer width too.
+  #[test]
+  fn column_nested_in_fixed_width_column_wraps_its_rows() {
+    clear_state();
+    let svg = export_svg(
+      "Text[Column[{\"title\", Column[Table[Row[{k, \" = \", 10^60 k}], \
+       {k, 1, 3}]]}, ItemSize -> 15]]",
+    );
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|t| t.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    assert!(width < 230.0, "{svg}");
+    let lines = svg_texts(&svg);
+    assert!(
+      lines.iter().filter(|l| l.ends_with('-')).count() >= 3,
+      "{svg}"
+    );
   }
 
   // Regression: a `Row` of styled text items (no picture among them) in a
@@ -392,6 +598,28 @@ mod column_visual_mode {
     let centered = interpret_with_stdout(&code("Center")).unwrap().graphics;
     assert!(compound.is_some());
     assert_eq!(compound, centered);
+  }
+
+  /// Regression: a styled or `Text`-wrapped `Column` with per-row
+  /// backgrounds (`Text@Column[…, Background -> {k -> color}]`) is laid out
+  /// as a one-column `Grid`, and that `Grid` was then handed to the column
+  /// renderer, which left the whole display as its source text.
+  #[test]
+  fn styled_column_with_row_backgrounds_is_drawn() {
+    for code in [
+      "Text@Column[{7, 8, 9}, Right, Frame -> All, \
+       Background -> {2 -> RGBColor[1, 0, 0]}]",
+      "Style[Column[{7, 8, 9}, Background -> {2 -> RGBColor[1, 0, 0]}], 14]",
+      "Text[Column[{7, 8, 9}, Background -> {RGBColor[1, 0, 0], \
+       RGBColor[0, 0, 1]}]]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "-Graphics-", "{code}");
+      let svg = result.graphics.unwrap();
+      assert!(svg.contains(">8</text>"), "{code}: {svg}");
+      assert!(svg.contains("rgb(255,0,0)"), "{code}: {svg}");
+    }
   }
 
   /// Count the horizontal rules (`<line … y1 == y2 …>`) in an SVG.
@@ -2314,6 +2542,43 @@ mod typeset_row_items_in_text_face {
     }
   }
 
+  /// Regression: `TraditionalForm[Column[{Row[…], …}]]` pushes the form
+  /// onto each row item (`Row[{"x: ", TraditionalForm[12]}]`). Such a row
+  /// is still one line of text, so the column stacks it at the pitch of the
+  /// bare rows instead of setting each row 6 pt apart like a picture (which
+  /// pushed the last lines of a long column out of its `Pane`).
+  #[test]
+  fn rows_of_form_wrapped_items_stack_like_bare_rows() {
+    clear_state();
+    for form in ["TraditionalForm", "StandardForm"] {
+      for wrap in ["", "Text@"] {
+        let wrapped = interpret(&format!(
+          r#"ExportString[{wrap}Column[{{Row[{{Style["Sum: ", 12, Bold], {form}[Style[{{3, 4, 5}}, Bold]]}}], Row[{{"Check: ", Style[Row[{{{form}[Superscript[3, 2]], " + ", {form}[Superscript[4, 2]]}}], Bold]}}], Row[{{"Area: ", {form}[6]}}]}}], "SVG"]"#
+        ))
+        .unwrap();
+        let bare = interpret(&format!(
+          r#"ExportString[{wrap}Column[{{Row[{{Style["Sum: ", 12, Bold], Style[{{3, 4, 5}}, Bold]}}], Row[{{"Check: ", Style[Row[{{Superscript[3, 2], " + ", Superscript[4, 2]}}], Bold]}}], Row[{{"Area: ", 6}}]}}], "SVG"]"#
+        ))
+        .unwrap();
+        assert_eq!(
+          root_height(&wrapped),
+          root_height(&bare),
+          "{form} {wrap}: {wrapped}"
+        );
+      }
+    }
+    // A whole column under `TraditionalForm` stacks the same way.
+    let pushed = interpret(
+      r#"ExportString[Text[TraditionalForm[Column[{Row[{"Area: ", 6}], Row[{"Side: ", 3}], Row[{"Base: ", 4}]}]]], "SVG"]"#,
+    )
+    .unwrap();
+    let bare = interpret(
+      r#"ExportString[Text[Column[{Row[{"Area: ", 6}], Row[{"Side: ", 3}], Row[{"Base: ", 4}]}]], "SVG"]"#,
+    )
+    .unwrap();
+    assert_eq!(root_height(&pushed), root_height(&bare), "{pushed}");
+  }
+
   /// The x positions of the `<text>` elements holding exactly `label`,
   /// with the offsets of the nested `<svg>` boxes they sit in added up.
   fn text_left_edges(svg: &str, label: &str) -> Vec<f64> {
@@ -2651,6 +2916,80 @@ mod double_struck_cell_width {
       let w = svg_width(&format!("Style[TableForm[{{{{{wide}}}}}], 18]"));
       let p = svg_width(&format!("Style[TableForm[{{{{{plain}}}}}], 18]"));
       assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+  }
+
+  /// Regression: an angle sign (`∠`, drawn by a fallback face about 0.9 em
+  /// wide) was sized like a plain letter, so a grid column labeled `∠DAC`
+  /// was too narrow and its text ran into the neighboring column.
+  #[test]
+  fn angle_signs_widen_a_grid_column() {
+    clear_state();
+    for (wide, plain) in [
+      (r#""∠DAC""#, r#""xDAC""#),
+      (r#""∡ABC""#, r#""xABC""#),
+      (r#""∢ABC""#, r#""xABC""#),
+    ] {
+      let w = svg_width(&format!(
+        "Style[Grid[{{{{{wide}, \"≈\"}}}}, Dividers -> All], 16]"
+      ));
+      let p = svg_width(&format!(
+        "Style[Grid[{{{{{plain}, \"≈\"}}}}, Dividers -> All], 16]"
+      ));
+      assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+    let w = svg_width(r#"Style[TableForm[{{"∠ABC"}}], 18]"#);
+    let p = svg_width(r#"Style[TableForm[{{"xABC"}}], 18]"#);
+    assert!(w > p, "∠ABC: {w} must be wider than xABC: {p}");
+  }
+}
+
+mod text_face_under_form_wrapper {
+  use super::*;
+
+  /// The font family of the `<text>` element that draws `content`.
+  fn text_family(svg: &str, content: &str) -> String {
+    let end = svg
+      .find(&format!(">{content}<"))
+      .unwrap_or_else(|| panic!("no text {content:?} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let from = tag.find("font-family=\"").unwrap() + "font-family=\"".len();
+    tag[from..from + tag[from..].find('"').unwrap()].to_string()
+  }
+
+  /// Regression: a `Text` layout under a form wrapper
+  /// (`TraditionalForm[Text[Column[…]]]`, or `Text[TraditionalForm[…]]`)
+  /// nested in another layout was drawn in the monospace output face
+  /// instead of the proportional text face it has on its own.
+  #[test]
+  fn text_layout_under_form_keeps_text_face() {
+    clear_state();
+    for (code, word) in [
+      (
+        "TraditionalForm[Text[Column[{\"alpha\"}, Frame -> True]]]",
+        "alpha",
+      ),
+      (
+        "Text[TraditionalForm[Column[{\"beta\", \"gamma\"}]]]",
+        "beta",
+      ),
+      ("TraditionalForm[Text[Row[{\"delta\", x}]]]", "delta"),
+      ("StandardForm[Text[Column[{Style[\"eps\", Bold]}]]]", "eps"),
+    ] {
+      for layout in [
+        format!("Column[{{{code}, 1}}]"),
+        format!("Row[{{{code}, 1}}]"),
+      ] {
+        let svg =
+          interpret(&format!("ExportString[{layout}, \"SVG\"]")).unwrap();
+        assert!(
+          text_family(&svg, word).contains("sans-serif"),
+          "{layout}: {svg}"
+        );
+        // The other item keeps the monospace output face.
+        assert!(text_family(&svg, "1").contains("monospace"), "{layout}");
+      }
     }
   }
 }

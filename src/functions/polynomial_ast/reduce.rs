@@ -89,6 +89,12 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rewritten[0] = threaded;
     return reduce_ast(&rewritten);
   }
+  // `x ∈ Integers` for every variable among the conjuncts is the domain
+  // argument: `Reduce[x ∈ Integers && 0 < x < 4, x]` is
+  // `Reduce[0 < x < 4, x, Integers]`.
+  if let Some(reduced) = integer_conjuncts_as_domain(args) {
+    return Ok(reduced);
+  }
   // Generalized variables (`Reduce[m[1] == 1, {m[1]}]`).
   if let Some(result) =
     super::solve::with_generalized_variables(args, reduce_ast)
@@ -247,6 +253,11 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     default_reduce_variables(expr)
   };
   if vars.is_empty() {
+    // A statement with nothing left to reduce is its own answer:
+    // `Reduce[True]` is True and `Reduce[2 > 3]` is False.
+    if matches!(expr, Expr::Identifier(b) if b == "True" || b == "False") {
+      return Ok(expr.clone());
+    }
     return Ok(unevaluated("Reduce", args));
   }
 
@@ -1234,6 +1245,29 @@ fn reduce_single_var(
   // factor reduces to `-1<x<0 || x>1`). Pass them through unchanged so the
   // caller's bound-combining logic can intersect them, rather than wrapping them
   // in an unevaluated `Reduce[...]` that the bound extractor then ignores.
+  // A chain with an infinite end (`-Infinity < x < 3`) is split instead, so
+  // the infinite side drops out.
+  if let Expr::Comparison {
+    operands,
+    operators,
+  } = expr
+    && operands.len() == 3
+    && operators.len() == 2
+    && (real_infinity_sign(&operands[0]).is_some()
+      || real_infinity_sign(&operands[2]).is_some())
+  {
+    let split = and2(
+      Expr::Comparison {
+        operands: vec![operands[0].clone(), operands[1].clone()],
+        operators: vec![operators[0]],
+      },
+      Expr::Comparison {
+        operands: vec![operands[1].clone(), operands[2].clone()],
+        operators: vec![operators[1]],
+      },
+    );
+    return reduce_expr(&split, &[var.to_string()], domain);
+  }
   if matches!(expr, Expr::FunctionCall { name, args }
     if name == "Inequality" && args.len() == 5)
     || matches!(expr, Expr::Comparison { operands, operators }
@@ -1930,6 +1964,10 @@ fn reduce_inequality(
     return result;
   }
 
+  if let Some(result) = try_reduce_infinite_bound(lhs, rhs, op, var, domain) {
+    return result;
+  }
+
   // Move everything to one side: lhs - rhs op 0
   let poly = minus2(lhs.clone(), rhs.clone());
   let expanded = expand_and_combine(&poly);
@@ -1970,6 +2008,95 @@ fn reduce_inequality(
     "Reduce",
     vec![make_comparison(lhs, rhs, op), id_expr(var)],
   ))
+}
+
+/// `+1` for `Infinity`, `-1` for `-Infinity`, `None` for anything else
+/// (including complex directions and `ComplexInfinity`).
+fn real_infinity_sign(e: &Expr) -> Option<i8> {
+  match e {
+    Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => Some(1),
+    Expr::FunctionCall { name, args }
+      if name == "DirectedInfinity" && args.len() == 1 =>
+    {
+      match &args[0] {
+        Expr::Integer(1) => Some(1),
+        Expr::Integer(-1) => Some(-1),
+        _ => None,
+      }
+    }
+    _ if crate::functions::math_ast::is_neg_infinity(e) => Some(-1),
+    _ => None,
+  }
+}
+
+/// `f op ±Infinity` (or `±Infinity op f`) with `f` depending on `var`.
+/// A real value is finite, so the comparison either can never hold
+/// (`f > Infinity`, `f <= -Infinity`, …) or holds wherever `f` is real
+/// (`f < Infinity`, `-Infinity < f`, …). Over `Reals` the latter is the
+/// real domain of `f` (`FunctionDomain`); with no domain it is
+/// `Element[var, Reals]` when `f` is linear in `var` with real numeric
+/// coefficients, and is left to the general path otherwise.
+fn try_reduce_infinite_bound(
+  lhs: &Expr,
+  rhs: &Expr,
+  op: CompOp,
+  var: &str,
+  domain: Option<&str>,
+) -> Option<Result<Expr, InterpreterError>> {
+  // Normalize to `f op' s·Infinity`.
+  let (f, op, sign) = match (real_infinity_sign(lhs), real_infinity_sign(rhs)) {
+    (None, Some(s)) => (lhs, op, s),
+    (Some(s), None) => (
+      rhs,
+      match op {
+        CompOp::Less => CompOp::Greater,
+        CompOp::LessEqual => CompOp::GreaterEqual,
+        CompOp::Greater => CompOp::Less,
+        CompOp::GreaterEqual => CompOp::LessEqual,
+        other => other,
+      },
+      s,
+    ),
+    _ => return None,
+  };
+  if is_constant_wrt(f, var) {
+    return None;
+  }
+  let never = match op {
+    CompOp::Equal => true,
+    CompOp::NotEqual => false,
+    CompOp::Less | CompOp::LessEqual => sign < 0,
+    CompOp::Greater | CompOp::GreaterEqual => sign > 0,
+  };
+  if never {
+    return Some(Ok(bool_expr(false)));
+  }
+  match domain {
+    Some("Reals") => {
+      let dom = crate::evaluator::evaluate_expr_to_expr(&call(
+        "FunctionDomain",
+        vec![f.clone(), id_expr(var)],
+      ))
+      .ok()?;
+      if matches!(&dom, Expr::FunctionCall { name, .. } if name == "FunctionDomain")
+      {
+        return None;
+      }
+      Some(reduce_expr(&dom, &[var.to_string()], domain))
+    }
+    None => {
+      let expanded = expand_and_combine(f);
+      let linear_real = max_power_int(&expanded, var) == Some(1)
+        && super::coefficient::coefficient_list_ast(&[expanded, id_expr(var)])
+          .is_ok_and(|c| {
+            matches!(&c, Expr::List(cs)
+            if cs.iter().all(|c| try_eval_to_f64(c).is_some()))
+          });
+      linear_real
+        .then(|| Ok(call("Element", vec![id_expr(var), id_expr("Reals")])))
+    }
+    _ => None,
+  }
 }
 
 /// `poly op 0` for a polynomial whose only symbol is `var`, as Wolfram
@@ -3044,7 +3171,14 @@ fn reduce_combined_inequalities(
   let mut reduced: Vec<Expr> = Vec::new();
   for ineq in ineqs {
     let r = reduce_single_var(ineq, var, domain)?;
-    reduced.push(r);
+    match &r {
+      Expr::Identifier(s) if s == "True" => {}
+      Expr::Identifier(s) if s == "False" => return Ok(bool_expr(false)),
+      _ => reduced.push(r),
+    }
+  }
+  if reduced.is_empty() {
+    return Ok(bool_expr(true));
   }
 
   // If any reduced result is a disjunction (Or), distribute And over Or:
@@ -3584,6 +3718,99 @@ pub(crate) fn solve_linear_diophantine_rules(
     solutions.push(Expr::List(rules.into()));
   }
   Ok(Some(Expr::List(solutions.into())))
+}
+
+/// Domain declarations among the conjuncts of `Reduce[…, vars]`:
+/// `Reduce[c && v ∈ Integers && …, vars]` is `Reduce[c, vars, Integers]`
+/// when each (symbol) variable is declared in the same domain (Integers or
+/// Reals). Declarations alone are their own answer, and declared variables
+/// no other conjunct mentions keep their declaration before the reduction
+/// of the rest: `x ∈ Integers && y > 0`. None otherwise.
+fn integer_conjuncts_as_domain(args: &[Expr]) -> Option<Expr> {
+  if args.len() != 2 {
+    return None;
+  }
+  let vars: Vec<&str> = match &args[1] {
+    Expr::Identifier(v) => vec![v.as_str()],
+    Expr::List(items) if !items.is_empty() => items
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(v) => Some(v.as_str()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  let mut conjuncts = Vec::new();
+  collect_and_constraints(&args[0], &mut conjuncts);
+  let declaration = |c: &Expr| -> Option<(String, String)> {
+    match c {
+      Expr::FunctionCall { name, args }
+        if name == "Element"
+          && args.len() == 2
+          && matches!(&args[1], Expr::Identifier(d)
+            if d == "Integers" || d == "Reals") =>
+      {
+        match (&args[0], &args[1]) {
+          (Expr::Identifier(v), Expr::Identifier(d))
+            if vars.contains(&v.as_str()) =>
+          {
+            Some((v.clone(), d.clone()))
+          }
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  };
+  let declared: Vec<(String, String)> =
+    conjuncts.iter().filter_map(declaration).collect();
+  if declared.is_empty() {
+    return None;
+  }
+  let rest: Vec<Expr> = conjuncts
+    .iter()
+    .filter(|c| declaration(c).is_none())
+    .cloned()
+    .collect();
+  let declarations: Vec<Expr> = conjuncts
+    .iter()
+    .filter(|c| declaration(c).is_some())
+    .cloned()
+    .collect();
+  if rest.is_empty() {
+    return Some(and_chain(&declarations));
+  }
+  let reduce = |c: Vec<Expr>| -> Option<Expr> {
+    crate::evaluator::evaluate_function_call_ast("Reduce", &c).ok()
+  };
+  // (Rejoined conjuncts are put in normal form again: `0 < x < 3`.)
+  let rest_expr =
+    crate::evaluator::evaluate_expr_to_expr(&and_chain(&rest)).ok()?;
+  let domain = &declared[0].1;
+  if declared.iter().all(|(_, d)| d == domain)
+    && vars.iter().all(|v| declared.iter().any(|(d, _)| d == v))
+  {
+    return reduce(vec![rest_expr, args[1].clone(), id_expr(domain)]);
+  }
+  // Otherwise every declared variable must be one the other conjuncts
+  // leave alone; the rest is reduced over the remaining variables.
+  if declared
+    .iter()
+    .any(|(d, _)| rest.iter().any(|c| contains_var(c, d)))
+  {
+    return None;
+  }
+  let free: Vec<&str> = vars
+    .iter()
+    .copied()
+    .filter(|v| !declared.iter().any(|(d, _)| d == v))
+    .collect();
+  let remaining: Vec<Expr> = free.iter().map(|v| id_expr(v)).collect();
+  let reduced = reduce(vec![rest_expr, Expr::List(remaining.into())])?;
+  let mut parts = declarations;
+  parts.push(reduced);
+  crate::evaluator::evaluate_expr_to_expr(&and_chain(&parts)).ok()
 }
 
 /// One conjunction of a reduced integer solution: its `Element` conditions

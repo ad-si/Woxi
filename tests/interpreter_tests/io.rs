@@ -1312,6 +1312,64 @@ mod find_stream {
       result.warnings
     );
   }
+
+  // A list of numbers is no stream either; that is reported before the
+  // search terms are checked.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn list_first_argument_emits_stream_message() {
+    let result = interpret_with_stdout("Find[{1, 2, 3}, x]").unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Find::stream: {1, 2, 3} is not a string")),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  // Non-string search terms emit `Find::strs` and return $Failed, before
+  // the file is opened.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn invalid_search_terms_emit_strs() {
+    for (code, shown) in [
+      (r#"Find["missing-file", 0]"#, "Find[missing-file, 0]"),
+      (r#"Find["missing-file", {}]"#, "Find[missing-file, {}]"),
+      (
+        r#"Find["missing-file", {1, "a"}]"#,
+        "Find[missing-file, {1, a}]",
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "$Failed", "{code}");
+      assert!(
+        result.warnings.iter().any(|w| w == &format!(
+          "Find::strs: A string or nonempty list of strings is expected at position 2 in {shown}."
+        )),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  // A file that cannot be opened emits `Find::noopen` and returns $Failed.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn missing_file_emits_noopen() {
+    let result = interpret_with_stdout(r#"Find["missing-file", "a"]"#).unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w == "Find::noopen: Cannot open missing-file."),
+      "{:?}",
+      result.warnings
+    );
+  }
 }
 
 mod delete_directory {
@@ -2817,6 +2875,41 @@ mod grid_graphics {
       "output_svg should be None for Graphics results"
     );
     assert!(result.graphics.is_some(), "graphics should be set for Grid");
+  }
+
+  /// A `Text[…]` display sets a lowercase Greek letter that stands alone as
+  /// a word of one of its strings in italics, as Wolfram's notebook
+  /// snapshots of such Manipulate outputs show, while Greek letters inside
+  /// a word, `π`, capitals and Latin letters stay upright. As part of a
+  /// scheduled QA routine, Woxi Studio was tested against a randomly
+  /// sampled Wolfram Demonstration notebook whose output was a
+  /// `Text[Column[{Row[{…, "θ = ", …}], …}]]`; its snapshots show the `θ`
+  /// and `τ` italic, Woxi drew them upright. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn text_display_sets_lone_greek_letters_in_italics() {
+    let italic = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    let display = |code: &str| {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      result
+        .graphics
+        .or(result.output_svg)
+        .unwrap_or_else(|| panic!("{code}: no SVG"))
+    };
+    let svg = display("Text[Row[{\"α = \", 5, \" and cos β\"}]]");
+    assert!(svg.contains(&format!("{} = ", italic("α"))), "{svg}");
+    assert!(svg.contains(&format!(" and cos {}", italic("β"))), "{svg}");
+    let svg = display(
+      "Text[Column[{Row[{\"ω = \", 2}], Style[\"λ\", Bold], \
+       \"αβ π Ω a\"}]]",
+    );
+    assert!(svg.contains(&format!("{} = ", italic("ω"))), "{svg}");
+    assert!(svg.contains(&italic("λ")), "{svg}");
+    assert!(svg.contains("αβ π Ω a"), "upright: {svg}");
+    // Outside `Text` the strings stay upright.
+    let svg = display("Row[{\"α = \", 5}]");
+    assert!(!svg.contains(&italic("α")), "{svg}");
   }
 
   #[test]
@@ -12256,6 +12349,71 @@ mod file_name_join_on_a_string {
 mod to_expression_graphics_box {
   use super::*;
 
+  /// The typeset boxes of an image, as a notebook's output cell holds
+  /// them, around the raster `data` set in the rectangle `rect`.
+  fn image_boxes(data: &str, rect: &str, tag: &str) -> String {
+    format!(
+      "GraphicsBox[TagBox[RasterBox[{data}, {rect}, {{0, 255}}, \
+       ColorFunction -> RGBColor], BoxForm`ImageTag[{tag}], \
+       Selectable -> False], DefaultBaseStyle -> \"ImageGraphics\"]"
+    )
+  }
+
+  /// Regression: the pixels of an image read from a notebook are a
+  /// `NumericArray`, and reading its boxes back wrote them out as text
+  /// (`NumericArray[<1,2,3>, …]`), which is no input: a syntax error.
+  #[test]
+  fn image_boxes_with_numeric_array_read_back_as_image() {
+    let boxes = image_boxes(
+      "NumericArray[{{{255, 0, 0}, {0, 255, 0}}}, \"UnsignedInteger8\"]",
+      "{{0, 1}, {2, 0}}",
+      "\"Byte\", ColorSpace -> \"RGB\", Interleaving -> True",
+    );
+    assert_eq!(
+      interpret(&format!(
+        "i = ToExpression[{boxes}]; \
+         {{Head[i], ImageDimensions[i], ImageData[i, \"Byte\"]}}"
+      ))
+      .unwrap(),
+      "{Image, {2, 1}, {{{255, 0, 0}, {0, 255, 0}}}}"
+    );
+  }
+
+  /// An image's rectangle is flipped, so its rows are stored top to
+  /// bottom; a raster set the usual way up stores them bottom to top.
+  #[test]
+  fn image_boxes_keep_row_order_of_their_rectangle() {
+    let tag = "\"Byte\", ColorSpace -> Automatic, Interleaving -> None";
+    for (rect, rows) in [
+      ("{{0, 2}, {2, 0}}", "{{0, 255}, {128, 64}}"),
+      ("{{0, 0}, {2, 2}}", "{{128, 64}, {0, 255}}"),
+    ] {
+      let boxes = image_boxes("{{0, 255}, {128, 64}}", rect, tag);
+      assert_eq!(
+        interpret(&format!("ImageData[ToExpression[{boxes}], \"Byte\"]"))
+          .unwrap(),
+        rows
+      );
+    }
+  }
+
+  #[test]
+  fn image_boxes_wrapped_in_head() {
+    let boxes = image_boxes(
+      "{{0, 255}}",
+      "{{0, 1}, {2, 0}}",
+      "\"Byte\", ColorSpace -> Automatic, Interleaving -> None",
+    );
+    assert_eq!(
+      interpret(&format!(
+        "h = ToExpression[{boxes}, StandardForm, Hold]; \
+         {{Head[h], Head[ReleaseHold[h]]}}"
+      ))
+      .unwrap(),
+      "{Hold, Image}"
+    );
+  }
+
   #[test]
   fn graphics_box_reads_back_as_graphics() {
     assert_eq!(
@@ -12304,6 +12462,44 @@ mod to_expression_graphics_box {
       )
       .unwrap(),
       "{{Graphics3D, Graphics}, {Sphere[{0, 0, 0}]}, {Disk[{0, 0}]}}"
+    );
+  }
+
+  /// Regression: a stored picture's `RasterBox` holds the `NumericArray`
+  /// its `CompressedData` decodes to; reading the boxes back failed with
+  /// `ToExpression::sntxi` because the array was serialized in its
+  /// abbreviated `NumericArray[<dims>, type]` display form.
+  #[test]
+  fn graphics_box_with_numeric_array_raster_reads_back() {
+    assert_eq!(
+      interpret(
+        "g = ToExpression[GraphicsBox[RasterBox[NumericArray[\
+         {{{1, 2, 3}, {4, 5, 6}}}, \"UnsignedInteger8\"], {{0, 1}, {2, 0}}, \
+         {0, 255}, ColorFunction -> RGBColor], \
+         BaseStyle -> \"ImageGraphics\"]]; \
+         {Head[g], Head[g[[1, 1]]], Normal[g[[1, 1]]], g[[1, 2]], \
+         ToString[g[[2]], InputForm], \
+         Head[ToExpression[GraphicsBox[TagBox[RasterBox[NumericArray[\
+         {{{1, 2, 3}}}, \"UnsignedInteger8\"], {{0, 1}, {1, 0}}, {0, 255}], \
+         BoxForm`ImageTag[\"Byte\", ColorSpace -> \"RGB\"]]]]]}"
+      )
+      .unwrap(),
+      "{Graphics, NumericArray, {{{1, 2, 3}, {4, 5, 6}}}, {{0, 1}, {2, 0}}, \
+       BaseStyle -> \"ImageGraphics\", Image}"
+    );
+  }
+
+  /// The same, assigned inside an input line (`x = <picture>;`).
+  #[test]
+  fn numeric_array_picture_inside_a_row_box_is_assigned() {
+    assert_eq!(
+      interpret(
+        "ToExpression[RowBox[{RowBox[{\"pic\", \"=\", GraphicsBox[\
+         RasterBox[NumericArray[{{0.5, 0.25}}, \"Real32\"]]]}], \";\"}]]; \
+         {Head[pic], Head[pic[[1]]], Dimensions[pic[[1, 1]]]}"
+      )
+      .unwrap(),
+      "{Graphics, Raster, {1, 2}}"
     );
   }
 }
@@ -12752,5 +12948,262 @@ mod to_string_not {
     );
     clear_state();
     assert_eq!(interpret("{!x, f[!x]}").unwrap(), "{ !x, f[ !x]}");
+  }
+}
+
+mod read_argument_checks {
+  use super::*;
+
+  fn messages(code: &str) -> (String, Vec<String>) {
+    let result = interpret_with_stdout(code).unwrap();
+    (result.result, result.warnings)
+  }
+
+  // ReadList checks the count, then the format, then the source, then
+  // opens it, as wolframscript does.
+  #[test]
+  fn read_list_check_order() {
+    assert_eq!(
+      messages("ReadList[x, y]"),
+      (
+        "ReadList[x, y]".to_string(),
+        vec!["ReadList::readf: y is not a valid format specification.".into()]
+      )
+    );
+    assert_eq!(
+      messages("ReadList[{1, 2, 3}]"),
+      (
+        "ReadList[{1, 2, 3}]".to_string(),
+        vec![
+          "ReadList::stream: {1, 2, 3} is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+            .into()
+        ]
+      )
+    );
+    assert_eq!(
+      messages("ReadList[{1, 2, 3}, -1, 10^20]"),
+      (
+        "ReadList[{1, 2, 3}, -1, 100000000000000000000]".to_string(),
+        vec![
+          "ReadList::intnm: Non-negative machine-sized integer expected at position 3 in ReadList[{1, 2, 3}, -1, 100000000000000000000]."
+            .into()
+        ]
+      )
+    );
+    let (result, warnings) = messages(r#"ReadList["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["ReadList::noopen: Cannot open missing-file."]
+    );
+    // A trailing {} is an empty list of options.
+    assert_eq!(
+      messages("ReadList[{}, {}, {}]").1,
+      vec![
+        "ReadList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+      ]
+    );
+  }
+
+  // The first invalid leaf of a format is named, whatever holds it.
+  #[test]
+  fn read_format_names_first_invalid_leaf() {
+    for (format, leaf) in [
+      ("Hold[x]", "x"),
+      ("{Word, 0}", "0"),
+      ("Infinity", "1"),
+      ("-Infinity", "-1"),
+      (r#""xyz""#, "xyz"),
+      (r#""""#, ""),
+    ] {
+      let (_, warnings) =
+        messages(&format!(r#"ReadList[StringToStream["a"], {format}]"#));
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "ReadList::readf: {leaf} is not a valid format specification."
+        )],
+        "{format}"
+      );
+    }
+    assert_eq!(
+      messages(r#"ReadList["x", ComplexInfinity]"#).1,
+      vec!["ReadList::readx: ComplexInfinity reads no entries."]
+    );
+  }
+
+  // A read type may be written as a string, and Hold[type] reads without
+  // evaluating.
+  #[test]
+  fn string_and_held_formats() {
+    assert_eq!(
+      interpret(r#"ReadList[StringToStream["1 2 ab"], "Word"]"#).unwrap(),
+      "{1, 2, ab}"
+    );
+    assert_eq!(
+      interpret(r#"ReadList[StringToStream["1+1\n2+3"], Hold[Expression]]"#)
+        .unwrap(),
+      "{Hold[1 + 1], Hold[2 + 3]}"
+    );
+    assert_eq!(
+      interpret(r#"ReadList[StringToStream["a b"], Hold[Word]]"#).unwrap(),
+      "{Hold[a], Hold[b]}"
+    );
+    assert_eq!(
+      interpret(
+        r#"ReadList[StringToStream["1 2 ab"], {Word, Hold[Expression]}]"#
+      )
+      .unwrap(),
+      "{{1, Hold[2*ab]}}"
+    );
+  }
+
+  // Read checks the source, then the format, then opens the file; a file
+  // name reads through a stream that stays open until closed by name.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn read_messages_and_file_names() {
+    assert_eq!(
+      messages("Read[x, foo]").1,
+      vec![
+        "Read::stream: x is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+      ]
+    );
+    assert_eq!(
+      messages(r#"Read["missing-file", foo]"#).1,
+      vec!["Read::readf: foo is not a valid format specification."]
+    );
+    let (result, warnings) = messages(r#"Read["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(warnings, vec!["Read::noopen: Cannot open missing-file."]);
+
+    let dir = std::env::temp_dir().join("woxi-read-file-name-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("words.txt");
+    std::fs::write(&path, "alpha beta\ngamma\n").unwrap();
+    let p = path.to_string_lossy().replace('\\', "\\\\");
+    assert_eq!(
+      interpret(&format!(
+        r#"{{Read["{p}", Word], Read["{p}", Word], Close["{p}"] === "{p}", Read["{p}", Word]}}"#
+      ))
+      .unwrap(),
+      "{alpha, beta, True, alpha}"
+    );
+  }
+
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn binary_read_messages() {
+    assert_eq!(
+      messages("BinaryReadList[x, foo]"),
+      (
+        "BinaryReadList[x, foo]".to_string(),
+        vec![
+          "BinaryReadList::stream: x is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+            .into()
+        ]
+      )
+    );
+    let (result, warnings) = messages(r#"BinaryReadList["missing-file", foo]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["BinaryReadList::format: foo is not a recognized binary format."]
+    );
+    let (result, warnings) = messages(r#"BinaryReadList["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["BinaryReadList::noopen: Cannot open missing-file."]
+    );
+    let (result, warnings) = messages(r#"BinaryRead["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["BinaryRead::noopen: Cannot open missing-file."]
+    );
+  }
+
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn binary_read_list_formats_and_counts() {
+    let dir = std::env::temp_dir().join("woxi-binary-read-list-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bytes.bin");
+    std::fs::write(&path, [1u8, 2, 3, 4, 5]).unwrap();
+    let p = path.to_string_lossy().replace('\\', "\\\\");
+    assert_eq!(
+      interpret(&format!(r#"BinaryReadList["{p}", {{"Byte", "Byte"}}]"#))
+        .unwrap(),
+      "{{1, 2}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret(&format!(r#"BinaryReadList["{p}", "Byte", Infinity]"#))
+        .unwrap(),
+      "{1, 2, 3, 4, 5}"
+    );
+    let result =
+      interpret_with_stdout(&format!(r#"BinaryReadList["{p}", "Byte", -1]"#))
+        .unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(result.warnings[0].starts_with("BinaryReadList::innf:"));
+    assert_eq!(
+      interpret(&format!(
+        r#"{{BinaryRead["{p}"], BinaryRead["{p}"], BinaryRead["{p}", {{"Byte", "Byte"}}]}}"#
+      ))
+      .unwrap(),
+      "{1, 2, {3, 4}}"
+    );
+  }
+}
+
+mod open_stream_failures {
+  use super::*;
+
+  // A name that is no string, or a file that cannot be created, is
+  // ::noopen and $Failed (wolframscript-verified), not a hard error.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn noopen_and_failed() {
+    let missing = std::env::temp_dir()
+      .join("woxi-no-such-directory")
+      .join("x")
+      .to_string_lossy()
+      .into_owned();
+    let quoted = missing.replace('\\', "\\\\");
+    for (code, shown) in [
+      (
+        "OpenRead[x]".to_string(),
+        "OpenRead::noopen: Cannot open x.".to_string(),
+      ),
+      (
+        "OpenRead[{1}]".into(),
+        "OpenRead::noopen: Cannot open {1}.".into(),
+      ),
+      (
+        "OpenWrite[f[x]]".into(),
+        "OpenWrite::noopen: Cannot open f[x].".into(),
+      ),
+      (
+        "OpenAppend[{1, 2}]".into(),
+        "OpenAppend::noopen: Cannot open {1, 2}.".into(),
+      ),
+      (
+        format!(r#"OpenWrite["{quoted}"]"#),
+        format!("OpenWrite::noopen: Cannot open {missing}."),
+      ),
+      (
+        format!(r#"OpenAppend["{quoted}"]"#),
+        format!("OpenAppend::noopen: Cannot open {missing}."),
+      ),
+    ] {
+      let result = interpret_with_stdout(&code).unwrap();
+      assert_eq!(result.result, "$Failed", "{code}");
+      assert!(
+        result.stdout.contains(&shown),
+        "{code}: {:?}",
+        result.stdout
+      );
+    }
   }
 }
