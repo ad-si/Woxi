@@ -267,9 +267,10 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(p.clone())
     }
     Some(other) => {
-      crate::emit_message(&format!(
-        "RunProcess::pbad: {} is not a valid RunProcess property.",
-        crate::syntax::expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RunProcess::pbad: ",
+        other,
+        " is not a valid RunProcess property.",
       ));
       return Ok(fail_expr());
     }
@@ -580,8 +581,7 @@ pub(crate) fn file_name_separator(args: &[Expr]) -> char {
 /// lets `DirectoryName[$InputFileName]` find a package's own directory there.
 fn directory_name(args: &[Expr]) -> Expr {
   let call = || unevaluated("DirectoryName", args);
-  let display =
-    || crate::syntax::format_expr(&call(), crate::syntax::ExprForm::Output);
+  let call_expr = call();
 
   let split = args
     .iter()
@@ -615,19 +615,28 @@ fn directory_name(args: &[Expr]) -> Expr {
           Expr::String(os) if os == "Windows" => sep = '\\',
           Expr::String(os) if os == "MacOSX" || os == "Unix" => sep = '/',
           // An unknown system is reported and the host's separator kept.
-          _ => crate::emit_message(&format!(
-            "DirectoryName::ostype: The value of the option {} must be one \
-             of \"MacOSX\", \"Windows\" or \"Unix\".",
-            crate::syntax::format_expr(option, crate::syntax::ExprForm::Output)
-          )),
+          _ => crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "DirectoryName::ostype: The value of the option ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(option),
+            crate::syntax::MessagePiece::Text(
+              " must be one of \"MacOSX\", \"Windows\" or \"Unix\"."
+                .to_string(),
+            ),
+          ])),
         }
       }
       other => {
-        crate::emit_message(&format!(
-          "DirectoryName::optx: Unknown option {} in {}.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output),
-          display()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "DirectoryName::optx: Unknown option ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&call_expr),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return call();
       }
     }
@@ -644,10 +653,14 @@ fn directory_name(args: &[Expr]) -> Expr {
       s.as_str()
     }
     _ => {
-      crate::emit_message(&format!(
-        "DirectoryName::string: String expected at position 1 in {}.",
-        display()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "DirectoryName::string: String expected at position 1 in "
+            .to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return call();
     }
   };
@@ -655,11 +668,11 @@ fn directory_name(args: &[Expr]) -> Expr {
     None => 1,
     Some(Expr::Integer(n)) if *n >= 1 && *n <= i64::MAX as i128 => *n as usize,
     Some(_) => {
-      crate::emit_message(&format!(
-        "DirectoryName::intpm: Positive machine-sized integer expected at \
-         position 2 in {}.",
-        display()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("DirectoryName::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return call();
     }
   };
@@ -1473,6 +1486,17 @@ pub fn dispatch_io_functions(
         crate::emit_message(&message);
         return Some(Ok(null_expr()));
       }
+      // Anything but `symbol::tag` names no message.
+      if !matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          &args[0],
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+        return Some(Ok(unevaluated("Message", args)));
+      }
     }
     // EmitSound[sound] — play a sound. Woxi has no audio device of its own,
     // so the synthesized WAV is captured for visual hosts (Woxi Studio plays
@@ -1714,6 +1738,13 @@ pub fn dispatch_io_functions(
         ));
         return Some(Ok(unevaluated("ReadString", args)));
       }
+      // Without a file or stream to read, the terminator is not looked at.
+      if !matches!(positional[0], Expr::String(_))
+        && !matches!(positional[0], Expr::FunctionCall { name: h, .. }
+          if h == "InputStream")
+      {
+        return Some(Ok(unevaluated("ReadString", args)));
+      }
       // A terminator is either a literal string — the fast path, which stops
       // at the first occurrence — or a string pattern such as
       // `StartOfLine ~~ "%" ~~ ___ ~~ "%"`, which stops at the first match.
@@ -1728,9 +1759,10 @@ pub fn dispatch_io_functions(
           terminator_pattern = Some(other);
         }
         Some(other) => {
-          crate::emit_message(&format!(
-            "ReadString::iterm: Invalid terminator value {}.",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "ReadString::iterm: Invalid terminator value ",
+            other,
+            ".",
           ));
           return Some(Ok(unevaluated("ReadString", args)));
         }
@@ -2766,9 +2798,10 @@ pub fn dispatch_io_functions(
             && args.len() == 2)
       };
       if !matches!(&args[0], Expr::String(_)) && !is_stream(&args[0]) {
-        crate::emit_message(&format!(
-          "Find::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-          expr_to_output(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Find::stream: ",
+          &args[0],
+          " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
         ));
         return Some(Ok(fail_expr()));
       }
@@ -2787,9 +2820,10 @@ pub fn dispatch_io_functions(
             .collect()
         }
         _ => {
-          crate::emit_message(&format!(
-            "Find::strs: A string or nonempty list of strings is expected at position 2 in {}.",
-            expr_to_output(&unevaluated("Find", all_args))
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Find::strs: A string or nonempty list of strings is expected at position 2 in ",
+            &unevaluated("Find", all_args),
+            ".",
           ));
           return Some(Ok(fail_expr()));
         }
@@ -2851,7 +2885,7 @@ pub fn dispatch_io_functions(
       // $Failed with the matching wolframscript message; a failed file in
       // a file LIST contributes a $Failed element instead.
       let failed = || Some(Ok(fail_expr()));
-      let call_display = || expr_to_output(&unevaluated("FindList", args));
+      let call_expr = unevaluated("FindList", args);
       if args.len() < 2 {
         let (tag, noun) = if args.len() == 1 {
           ("argtu", "1 argument")
@@ -2870,11 +2904,19 @@ pub fn dispatch_io_functions(
             Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
           );
           if !is_opt {
-            crate::emit_message(&format!(
-              "FindList::nonopt: Options expected (instead of {}) beyond position 3 in {}. An option must be a rule or a list of rules.",
-              expr_to_string(extra),
-              call_display()
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(
+                "FindList::nonopt: Options expected (instead of ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(extra),
+              crate::syntax::MessagePiece::Text(
+                ") beyond position 3 in ".to_string(),
+              ),
+              crate::syntax::MessagePiece::Expr(&call_expr),
+              crate::syntax::MessagePiece::Text(
+                ". An option must be a rule or a list of rules.".to_string(),
+              ),
+            ]));
             return failed();
           }
         }
@@ -2892,10 +2934,13 @@ pub fn dispatch_io_functions(
             | "WordSeparators"
         )
       }) {
-        crate::emit_message(&format!(
-          "FindList::optx: Unknown option {unknown} in {}.",
-          call_display()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "FindList::optx: Unknown option {unknown} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&call_expr),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ]));
         return failed();
       }
       let Some(search) = RecordSearch::parse(&options) else {
@@ -2916,10 +2961,11 @@ pub fn dispatch_io_functions(
             .collect()
         }
         _ => {
-          crate::emit_message(&format!(
-            "FindList::strs: A string or nonempty list of strings is expected at position 2 in {}.",
-            call_display()
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FindList::strs: A string or nonempty list of strings is expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return failed();
         }
       };
@@ -2928,10 +2974,11 @@ pub fn dispatch_io_functions(
         Some(Expr::Rule { .. } | Expr::RuleDelayed { .. }) => usize::MAX,
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
         Some(_) => {
-          crate::emit_message(&format!(
-            "FindList::intnm: Non-negative machine-sized integer expected at position 3 in {}.",
-            call_display()
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("FindList::intnm: Non-negative machine-sized integer expected at position 3 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return failed();
         }
       };
@@ -2965,9 +3012,10 @@ pub fn dispatch_io_functions(
         }
         Expr::List(items) => (items.iter().cloned().collect(), true),
         other => {
-          crate::emit_message(&format!(
-            "FindList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-            expr_to_string(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FindList::stream: ",
+            other,
+            " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
           ));
           return failed();
         }
@@ -2979,9 +3027,10 @@ pub fn dispatch_io_functions(
           break;
         }
         let Expr::String(path) = f else {
-          crate::emit_message(&format!(
-            "FindList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-            expr_to_string(f)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FindList::stream: ",
+            f,
+            " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
           ));
           if !is_list {
             return failed();
@@ -3073,14 +3122,11 @@ pub fn dispatch_io_functions(
         None => 1,
         Some(Expr::Integer(n)) if *n >= 1 => *n as usize,
         Some(_) => {
-          crate::emit_message(&format!(
-            "ParentDirectory::intpm: Positive machine-sized integer expected \
-             at position 2 in {}.",
-            crate::syntax::format_expr(
-              &unevaluated("ParentDirectory", args),
-              crate::syntax::ExprForm::Output
-            )
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("ParentDirectory::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated("ParentDirectory", args)),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
           return Some(Ok(unevaluated("ParentDirectory", args)));
         }
       };
@@ -3242,7 +3288,22 @@ pub fn dispatch_io_functions(
           normalized.to_string_lossy().into_owned(),
         )));
       }
-      return Some(Ok(unevaluated("ExpandFileName", args)));
+      // File[path] names the file it holds.
+      if let Expr::FunctionCall { name, args: fargs } = &args[0]
+        && name == "File"
+        && fargs.len() == 1
+      {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "ExpandFileName",
+          &fargs[..],
+        ));
+      }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ExpandFileName::badfile: The specified argument, ",
+        &args[0],
+        ", should be a valid string or File object.",
+      ));
+      return Some(Ok(Expr::Identifier("$Failed".to_string())));
     }
     "URLParse" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::http_ast::url_parse_ast(args));
@@ -3339,10 +3400,13 @@ pub fn dispatch_io_functions(
         Some(Expr::String(s)) => s.clone(),
         // Only a string names a file.
         Some(other) => {
-          crate::emit_message_to_stdout(&format!(
-            "OpenRead::noopen: Cannot open {}.",
-            expr_to_output(other)
-          ));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "OpenRead::noopen: Cannot open ",
+              other,
+              ".",
+            ),
+          );
           return Some(Ok(fail_expr()));
         }
         None => {
@@ -3369,10 +3433,13 @@ pub fn dispatch_io_functions(
         Some(Expr::String(s)) => s.clone(),
         // Only a string names a file.
         Some(other) => {
-          crate::emit_message_to_stdout(&format!(
-            "OpenWrite::noopen: Cannot open {}.",
-            expr_to_output(other)
-          ));
+          crate::emit_message_to_stdout(
+            &crate::syntax::format_message_with_expr(
+              "OpenWrite::noopen: Cannot open ",
+              other,
+              ".",
+            ),
+          );
           return Some(Ok(fail_expr()));
         }
         None => {
@@ -3673,9 +3740,10 @@ pub fn dispatch_io_functions(
         Some(Expr::Integer(n)) if *n >= 0 => *n as usize,
         Some(Expr::Identifier(inf)) if inf == "Infinity" => usize::MAX,
         Some(_) => {
-          crate::emit_message(&format!(
-            "BinaryReadList::innf: Non-negative integer or Infinity expected at position 3 in {}.",
-            expr_to_output(&unevaluated("BinaryReadList", all_args))
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "BinaryReadList::innf: Non-negative integer or Infinity expected at position 3 in ",
+            &unevaluated("BinaryReadList", all_args),
+            ".",
           ));
           return Some(Ok(fail_expr()));
         }
@@ -3726,10 +3794,13 @@ pub fn dispatch_io_functions(
           Expr::String(s) => s.clone(),
           // Only a string names a file.
           other => {
-            crate::emit_message_to_stdout(&format!(
-              "OpenAppend::noopen: Cannot open {}.",
-              expr_to_output(other)
-            ));
+            crate::emit_message_to_stdout(
+              &crate::syntax::format_message_with_expr(
+                "OpenAppend::noopen: Cannot open ",
+                other,
+                ".",
+              ),
+            );
             return Some(Ok(fail_expr()));
           }
         }
@@ -3770,9 +3841,10 @@ pub fn dispatch_io_functions(
       let text = if let Expr::String(s) = &args[0] {
         s.clone()
       } else {
-        crate::emit_message(&format!(
-          "StringToStream::string: String expected at position 1 in {}.",
-          expr_to_string(&unevaluated(name, args))
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "StringToStream::string: String expected at position 1 in ",
+          &unevaluated(name, args),
+          ".",
         ));
         return Some(Ok(fail_expr()));
       };
@@ -4009,6 +4081,21 @@ pub fn dispatch_io_functions(
     }
     // Skip[stream, type] / Skip[stream, type, n] — read and discard `n`
     // (default 1) values of the given type, advancing the stream position.
+    // What is no stream is named first.
+    "Skip"
+      if (1..=3).contains(&args.len())
+        && !matches!(&args[0], Expr::String(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "InputStream" | "OutputStream" | "SocketObject")
+            && !args.is_empty()) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Skip::stream: ",
+        &args[0],
+        " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      ));
+      return Some(Ok(unevaluated("Skip", args)));
+    }
     "Skip" if args.len() == 2 || args.len() == 3 => {
       let stream = &args[0];
       let stream_id = match stream {
@@ -4082,9 +4169,10 @@ pub fn dispatch_io_functions(
         if (name == "InputStream" || name == "OutputStream")
           && args.len() == 2);
       if !is_stream && !matches!(stream, Expr::String(_)) {
-        crate::emit_message(&format!(
-          "Read::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-          expr_to_output(stream)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Read::stream: ",
+          stream,
+          " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
         ));
         return Some(Ok(unevaluated("Read", all_args)));
       }
@@ -4606,6 +4694,24 @@ pub fn dispatch_io_functions(
     // ::fdnfnd for a missing path, ::fdir for a directory, ::badfile for a
     // non-string argument. A File["…"] wrapper is accepted.
     #[cfg(not(target_arch = "wasm32"))]
+    // FileSize maps over a list of files.
+    "FileSize" if matches!(args, [Expr::List(_)]) => {
+      let Expr::List(files) = &args[0] else {
+        unreachable!()
+      };
+      return Some(
+        files
+          .iter()
+          .map(|f| {
+            crate::evaluator::evaluate_function_call_ast(
+              "FileSize",
+              std::slice::from_ref(f),
+            )
+          })
+          .collect::<Result<Vec<_>, _>>()
+          .map(|sizes| Expr::List(sizes.into())),
+      );
+    }
     "FileSize" if args.len() == 1 => {
       let unevaluated = || Some(Ok(unevaluated("FileSize", args)));
       let name = match &args[0] {
@@ -4621,9 +4727,10 @@ pub fn dispatch_io_functions(
           }
         }
         other => {
-          crate::emit_message(&format!(
-            "FileSize::badfile: The specified argument, {}, should be a valid string or File object.",
-            expr_to_output(other)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "FileSize::badfile: The specified argument, ",
+            other,
+            ", should be a valid string or File object.",
           ));
           return unevaluated();
         }
@@ -4687,6 +4794,17 @@ pub fn dispatch_io_functions(
     // FindFile["name"] — return the absolute path if the file exists,
     // else `$Failed`. A context string like "MyPaclet`" resolves through
     // the loaded paclet directories and `$Path`, just as `Get` does.
+    // A file is named by a string.
+    "FindFile"
+      if args.first().is_some_and(|a| !matches!(a, Expr::String(_))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FindFile::string: String expected at position 1 in ",
+        &unevaluated("FindFile", args),
+        ".",
+      ));
+      return Some(Ok(unevaluated("FindFile", args)));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     "FindFile" if args.len() == 1 => {
       let Expr::String(name) = &args[0] else {
@@ -5472,9 +5590,10 @@ fn export_string_json(
       ))
     }
     other => {
-      crate::emit_message(&format!(
-        "Export::jsonstrictencoding: Expression {} cannot be exported as JSON.",
-        crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Export::jsonstrictencoding: Expression ",
+        other,
+        " cannot be exported as JSON.",
       ));
       None
     }
@@ -5594,9 +5713,10 @@ fn check_binary_read_args(
   let is_stream = matches!(source, Expr::FunctionCall { name, args }
     if (name == "InputStream" || name == "OutputStream") && args.len() == 2);
   if !is_stream && !matches!(source, Expr::String(_)) {
-    crate::emit_message(&format!(
-      "{caller}::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
-      expr_to_output(source)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::stream: "),
+      source,
+      " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
     ));
     return Some(None);
   }
@@ -5609,9 +5729,10 @@ fn check_binary_read_args(
     Some(t) => Some(t),
   };
   if let Some(bad) = bad {
-    crate::emit_message(&format!(
-      "{caller}::format: {} is not a recognized binary format.",
-      expr_to_output(bad)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::format: "),
+      bad,
+      " is not a recognized binary format.",
     ));
     return Some(Some(fail_expr()));
   }
@@ -6944,18 +7065,14 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
       _ => None,
     })
   };
-  let extents = option("PlotRange").and_then(|range| match range {
-    Expr::List(axes) if axes.len() == 2 => {
-      let extent = |e: &Expr| match e {
-        Expr::List(b) if b.len() == 2 => {
-          let f = crate::functions::math_ast::try_eval_to_f64;
-          Some((f(&b[1])? - f(&b[0])?).abs())
-        }
-        _ => None,
-      };
-      Some((extent(&axes[0])?, extent(&axes[1])?))
-    }
-    _ => None,
+  // Every `PlotRange` form counts — `{{x0, x1}, {y0, y1}}`, a lone `r`
+  // (`{-r, r}` on both axes), or a `{y0, y1}` pair with the horizontal
+  // range following the content — so the range is resolved the way the
+  // body is drawn rather than read off one spelling of the option.
+  let extents = option("PlotRange").and_then(|_| {
+    let ((x0, x1), (y0, y1)) =
+      crate::functions::graphics::absolute_plot_range(&body)?;
+    Some(((x1 - x0).abs(), (y1 - y0).abs()))
   });
   let aspect =
     option("AspectRatio").and_then(crate::functions::math_ast::try_eval_to_f64);
@@ -7894,6 +8011,28 @@ fn linear_syntax_shown_text(source: &str) -> String {
 /// rather than running it off the edge. `content` is a `Row` of strings
 /// (optionally under `Text` and `Style`); it is re-flowed into a `Column`
 /// of lines whose length follows the font size, keeping the `Style`.
+/// `Row[{…}]` with each run of neighboring plain strings joined into one
+/// string, so the row is set as continuous text rather than item by item.
+fn merged_text_runs(row: &Expr) -> Expr {
+  let Expr::FunctionCall { args, .. } = row else {
+    return row.clone();
+  };
+  let Some(Expr::List(items)) = args.first() else {
+    return row.clone();
+  };
+  let mut pieces: Vec<Expr> = Vec::with_capacity(items.len());
+  for item in items {
+    match (pieces.last_mut(), item) {
+      (Some(Expr::String(run)), Expr::String(s)) => run.push_str(s),
+      _ => pieces.push(item.clone()),
+    }
+  }
+  match pieces.len() {
+    1 => pieces.remove(0),
+    _ => call1("Row", Expr::List(pieces.into())),
+  }
+}
+
 pub(crate) fn wrap_pane_text(
   content: &Expr,
   width: f64,
@@ -8090,26 +8229,46 @@ fn wrap_pane_text_at(
       Some(call("Labeled", new_args))
     }
     // `Row[{e1, e2, …}, sep]` displays the items with `sep` between them,
-    // so it re-flows as the one-argument `Row[{e1, sep, e2, sep, …}]`.
+    // so it re-flows as the one-argument `Row[{e1, sep, e2, sep, …}]`. An
+    // operator separator (`"→"`, `"="`) keeps the spacing the row is drawn
+    // with, so the lines are measured as wide as they are set and break
+    // after it.
     "Row" if args.len() == 2 => {
       let Expr::List(items) = &args[0] else {
         return None;
       };
+      let separator =
+        crate::functions::graphics::spaced_row_separator(&args[1]);
       let mut joined = Vec::with_capacity(items.len() * 2);
       for (i, item) in items.iter().enumerate() {
         if i > 0 {
-          joined.push(args[1].clone());
+          joined.push(separator.clone());
         }
         joined.push(item.clone());
       }
-      wrap_pane_text_at(
-        &call1("Row", Expr::List(joined.into())),
+      let joined = call1("Row", Expr::List(joined.into()));
+      if let Some(lines) = wrap_pane_text_at(
+        &joined,
         width,
         font_size,
         family,
         whole_words,
         proportional,
-      )
+      ) {
+        return Some(lines);
+      }
+      // The text fits on one line, but the row is drawn item by item, each
+      // set apart from the next, which can take more room than the width.
+      // It is then set as one line of its text runs, which fits, as the
+      // front end fits it, rather than running past the edge.
+      let drawn = if proportional {
+        drawn_width(&call1("Text", content.clone()))
+      } else {
+        drawn_width(content)
+      }?;
+      (drawn > width + 0.5).then(|| {
+        call1("Column", Expr::List(vec![merged_text_runs(&joined)].into()))
+      })
     }
     // A `Row` of nothing but `Button`s (a strip of choices generated from
     // a list) breaks between buttons: the ones that do not fit the width
@@ -8628,6 +8787,32 @@ fn style_font_size(directives: &[Expr]) -> Option<f64> {
 /// gives `(0.5, 0.5)`. A lone horizontal keyword (`Alignment -> Center`)
 /// pins the content to the top. `None` when the Pane states no
 /// `Alignment`: its content then keeps its natural canvas.
+/// The `ImageMargins` `[left, right, bottom, top]` of a `Pane[content,
+/// opts…]` with the arguments left once the option is taken out; `None`
+/// when the pane has no margins to draw.
+fn pane_image_margins(args: &[Expr]) -> Option<([f64; 4], Vec<Expr>)> {
+  let mut margins = None;
+  let mut rest = vec![args.first()?.clone()];
+  for arg in &args[1..] {
+    match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(&**pattern, Expr::Identifier(n) if n == "ImageMargins") => {
+        margins = crate::functions::plot::parse_image_padding(replacement);
+      }
+      _ => rest.push(arg.clone()),
+    }
+  }
+  margins
+    .filter(|m| m.iter().any(|v| *v > 0.0))
+    .map(|m| (m, rest))
+}
+
 pub(crate) fn pane_alignment(options: &[Expr]) -> Option<(f64, f64)> {
   let fraction = |e: &Expr| match e {
     Expr::Identifier(n) => match n.as_str() {
@@ -8679,17 +8864,9 @@ pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
   use crate::functions::graphics::{PaneOverflow, ScrollbarMode};
-  let option = |name: &str| {
-    options.iter().find_map(|opt| match opt {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(&**pattern, Expr::Identifier(n) if n == name) => {
-        Some(&**replacement)
-      }
-      _ => None,
-    })
-  };
+  // Both `name -> value` and `name :> value` set an option.
+  let option =
+    |name: &str| crate::functions::graphics::option_value(options, name);
   let mode = |e: &Expr| match e {
     Expr::Identifier(n) if n == "True" => ScrollbarMode::Always,
     Expr::Identifier(n) if n == "Automatic" => ScrollbarMode::WhenNeeded,
@@ -9013,6 +9190,21 @@ pub(crate) fn expr_to_svg(expr: &Expr) -> String {
 
 /// [`expr_to_svg`] for an expression whose `StyleForm`s are already
 /// respelled as `Style`.
+/// Whether `expr` is a `Pane[content, …]`, possibly under further
+/// `Style[…, directives…]` wrappers: the directives of each level are merged
+/// onto the pane's content.
+fn is_styled_pane(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Pane" => !args.is_empty(),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      is_styled_pane(&args[0])
+    }
+    _ => false,
+  }
+}
+
 fn styled_expr_to_svg(expr: &Expr) -> String {
   // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
   // it evaluates to.
@@ -9119,22 +9311,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Button[label, action, …], directives…]` (a button inside
     // styled text) is still its button, the directives styling the label.
-    Expr::FunctionCall { name, args }
+    // Nested `Style`s (a layout's `BaseStyle` inside a styled grid) all
+    // reach the label, the innermost directives last so that they win.
+    Expr::FunctionCall { name, .. }
       if name == "Style"
-        && args.len() >= 2
-        && matches!(&args[0], Expr::FunctionCall { name: b, args: bargs }
-          if b == "Button" && bargs.len() >= 2) =>
+        && let Some(button_args) =
+          crate::functions::graphics::styled_button_args(expr) =>
     {
-      let Expr::FunctionCall { args: bargs, .. } = &args[0] else {
-        unreachable!("guarded by the match arm")
-      };
-      let mut button_args = bargs.to_vec();
-      button_args[0] = call(
-        "Style",
-        std::iter::once(bargs[0].clone())
-          .chain(args[1..].iter().cloned())
-          .collect(),
-      );
       crate::functions::graphics::button_svg(&button_args)
     }
     // `TogglerBar[Dynamic[var], choices]` draws as its row of toggle
@@ -9168,6 +9351,16 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if (name == "Pane" || name == "Deploy") && !args.is_empty() =>
     {
+      // `Pane[content, …, ImageMargins -> m]`: the pane keeps its own box
+      // and sits inside blank margins around it.
+      if name == "Pane"
+        && let Some((margins, rest)) = pane_image_margins(args)
+      {
+        return crate::functions::graphics::with_image_margins(
+          expr_to_svg(&call("Pane", rest)),
+          margins,
+        );
+      }
       // `Pane[content, BaseStyle -> directives]` sets its content in those
       // directives, the way a `Framed` or `Panel` with a `BaseStyle` does.
       // A `Background` among them fills the whole pane box.
@@ -9383,6 +9576,23 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             _ => inner_svg,
           }
         }
+        // A width alone also fixes the box of a layout holding pictures:
+        // the pane is `w` wide (cutting off what runs past it) and as tall
+        // as its content, however narrow the content is.
+        ("Pane", None) => match pane_width_only(args) {
+          Some(w) if w > 0.0 && inner_svg.starts_with("<svg") => {
+            let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
+            crate::functions::graphics::clip_svg_to_pane_box(
+              &inner_svg,
+              w,
+              h,
+              pane_alignment(&args[1..]),
+              false,
+              pane_overflow(&args[1..]),
+            )
+          }
+          _ => inner_svg,
+        },
         _ => inner_svg,
       }
     }
@@ -9408,14 +9618,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       };
       crate::functions::graphics::popup_menu_cell_svg(args)
     }
-    // `Tooltip[picture, tip]` displays the picture; the tip only appears
-    // on hover, so it has no place in a static export. (Without this arm a
-    // Demonstration's `GraphicsGrid` of tooltipped plots was set as the
-    // source text of each `Tooltip` call.)
+    // `Tooltip[content]` and `Tooltip[content, tip]` display their
+    // content; the tip only appears on hover, so it has no place in a
+    // static export. (Without this arm a
+    // Demonstration's `GraphicsGrid` of tooltipped plots, or a column of
+    // tooltipped buttons, was set as the source text of each `Tooltip`.)
     Expr::FunctionCall { name, args }
-      if name == "Tooltip"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
+      if name == "Tooltip" && !args.is_empty() =>
     {
       expr_to_svg(&args[0])
     }
@@ -9436,7 +9645,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       if name == "TabView"
         && let Some(content) = crate::tabview_selected_content(args) =>
     {
-      expr_to_svg(&content)
+      // A pane sizes its content itself: its pictures are not reduced by
+      // the layout the `TabView` sits in.
+      crate::functions::container_layout::with_image_size_multiplier(
+        1.0,
+        || expr_to_svg(&content),
+      )
     }
     // `ClickPane[expr, …]` displays `expr`. What it adds is a click
     // handler, which the picture itself does not carry — this is how a
@@ -9641,8 +9855,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     }
     // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
     // White], FontFamily -> …]`, how a graphic insets a colored grid in its
-    // text face) — a grid (or a typeset
-    // `TraditionalForm` formula) styled at two levels (an outer label size
+    // text face) — a grid (a typeset `TraditionalForm` formula, or a
+    // `Pane`, whose arm above then styles its content inside the box)
+    // styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
     Expr::FunctionCall { name, args }
@@ -9654,7 +9869,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             && (styled_table_core(&inner_args[0])
               || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
-                if tf == "TraditionalForm" && tf_args.len() == 1))) =>
+                if tf == "TraditionalForm" && tf_args.len() == 1)
+              || is_styled_pane(&inner_args[0]))) =>
     {
       let Expr::FunctionCall {
         args: inner_args, ..
@@ -10051,9 +10267,12 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           &[]
         };
         // The front end sets a `Row`'s items side by side and a `Grid`'s
-        // or `Column`'s cells a fixed distance apart, about 5.5 points —
-        // kept to whole points so the cells stay on the pixel grid.
-        let gap = if name == "Row" { 0.0 } else { 6.0 };
+        // or `Column`'s cells a fixed distance apart.
+        let gap = if name == "Row" {
+          0.0
+        } else {
+          crate::functions::graphics::GRID_ITEM_GAP
+        };
         // A `Column` sets its items at the left (its default `Alignment`),
         // or where an `Item[…, Alignment -> …]` asks; a `Grid` centers each
         // cell in its column.
@@ -11177,7 +11396,7 @@ fn svg_to_pdf_bytes(svg_str: &str) -> Result<Vec<u8>, InterpreterError> {
   fontdb.load_system_fonts();
   crate::functions::image_ast::load_embedded_fonts(&mut fontdb);
   let svg_str =
-    &crate::functions::image_ast::synthesize_oblique_text(svg_str, &fontdb);
+    &crate::functions::image_ast::prepare_svg_text(svg_str, &fontdb);
 
   let opt =
     crate::functions::image_ast::svg_render_options(StdArc::new(fontdb));

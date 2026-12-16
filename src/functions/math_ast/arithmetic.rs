@@ -940,10 +940,11 @@ pub fn try_threaded_op(
       for a in &args[1..] {
         folded = binop(bin_op, folded, a.clone());
       }
-      crate::emit_message(&format!(
+      crate::emit_message(&crate::syntax::format_message_with_expr(
         "Threaded::thrdims: Instances of Threaded with different argument \
-         dimensions encountered in {}.",
-        expr_to_string(&folded)
+         dimensions encountered in ",
+        &folded,
+        ".",
       ));
       return Some(Ok(folded));
     }
@@ -967,12 +968,13 @@ pub fn try_threaded_op(
           .iter()
           .position(|a| as_threaded(a).is_some())
           .map_or(0, |i| i + 1);
-        crate::emit_message(&format!(
-          "Threaded::thrdts: The level specified for threading the argument \
-           at position {} in {} is too shallow.",
-          pos,
-          expr_to_string(&folded)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "Threaded::thrdts: The level specified for threading the argument at position {pos} in "
+          )),
+          crate::syntax::MessagePiece::Expr(&folded),
+          crate::syntax::MessagePiece::Text(" is too shallow.".to_string()),
+        ]));
         return Some(Ok(folded));
       }
       Err(e) => return Some(Err(e)),
@@ -4236,26 +4238,15 @@ fn scaled_sum_vs_product_order(
   {
     return None;
   }
-  let Expr::FunctionCall { args: terms, .. } = &sum else {
-    return None;
-  };
-  let mut sorted = product.clone();
-  crate::functions::list_helpers_ast::stable_sort_by(
-    &mut sorted,
-    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  // As `Sort` orders the sum against the product (`C[2]*Sin[x]` before
+  // `(… + Sin[x])/4`, `x^2*ArcTan[x]` before `(-x + ArcTan[x])/2`).
+  let ord = crate::functions::list_helpers_ast::sorting::canonical_cmp(
+    &sum,
+    &times(product),
   );
-  // From the back: the sum's terms against the product's factors, the
-  // first difference deciding (`C[2]*Sin[x]` before `(… + Sin[x])/4`).
-  let ord = terms
-    .iter()
-    .rev()
-    .zip(sorted.iter().rev())
-    .map(|(t, f)| {
-      let t = factors_of(t);
-      let t = if t.len() == 1 { t[0].clone() } else { times(t) };
-      crate::functions::list_helpers_ast::sorting::canonical_cmp(&t, f)
-    })
-    .find(|o| *o != std::cmp::Ordering::Equal)?;
+  if ord == std::cmp::Ordering::Equal {
+    return None;
+  }
   Some(if sum_is_a { ord } else { ord.reverse() })
 }
 
@@ -4315,7 +4306,99 @@ fn literal_vs_constant_coefficient_order(
   })
 }
 
+/// Whether a Plus term is a single power (times a numeric coefficient)
+/// whose innermost base is a string: `"c"^n`, `2/"c"`, `("c"^(-1))^n`.
+fn string_based_power(e: &Expr) -> bool {
+  let (_, factors) = wl_coeff_and_factors(e);
+  let [factor] = factors.as_slice() else {
+    return false;
+  };
+  let (mut base, exp) = wl_base_exp(factor);
+  if matches!(exp.as_ref(), Expr::Integer(1)) {
+    return false;
+  }
+  loop {
+    let (inner, inner_exp) = wl_base_exp(base);
+    if matches!(inner_exp.as_ref(), Expr::Integer(1)) {
+      break;
+    }
+    base = inner;
+  }
+  matches!(base, Expr::String(_))
+}
+
+/// The base of a Plus term that is a power of a power (`(a^-1)^n`, `2
+/// (a^2)^n`), i.e. the inner power, if the term is one.
+fn power_of_power_base(e: &Expr) -> Option<&Expr> {
+  let is_power =
+    |f: &Expr| !matches!(wl_base_exp(f).1.as_ref(), Expr::Integer(1));
+  let factor: &Expr = match e {
+    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+        &args[1]
+      } else {
+        return None;
+      }
+    }
+    other => other,
+  };
+  let (base, _) = wl_base_exp(factor);
+  (is_power(factor) && is_power(base)).then_some(base)
+}
+
+fn contains_string(e: &Expr) -> bool {
+  matches!(e, Expr::String(_))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(contains_string)
+}
+
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An infinite factor orders as the `DirectedInfinity[…]` call it is:
+  // `y + x*Infinity`, `x*Infinity + f[x]`.
+  {
+    fn infinity_call(e: &Expr) -> Option<Expr> {
+      match e {
+        Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+          Some(Expr::FunctionCall {
+            name: "DirectedInfinity".to_string(),
+            args: vec![Expr::Integer(1)].into(),
+          })
+        }
+        Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+          Some(Expr::FunctionCall {
+            name: "DirectedInfinity".to_string(),
+            args: vec![].into(),
+          })
+        }
+        _ => None,
+      }
+    }
+    fn as_call(e: &Expr) -> Option<Expr> {
+      if let Some(call) = infinity_call(e) {
+        return Some(call);
+      }
+      let Expr::FunctionCall { name, args } = e else {
+        return None;
+      };
+      if name != "Times" || !args.iter().any(|f| infinity_call(f).is_some()) {
+        return None;
+      }
+      Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: args
+          .iter()
+          .map(|f| infinity_call(f).unwrap_or_else(|| f.clone()))
+          .collect(),
+      })
+    }
+    match (as_call(a), as_call(b)) {
+      (Some(ca), Some(cb)) => return compare_plus_terms(&ca, &cb),
+      (Some(ca), None) => return compare_plus_terms(&ca, b),
+      (None, Some(cb)) => return compare_plus_terms(a, &cb),
+      (None, None) => {}
+    }
+  }
   // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
   // `f[x] + (a > b)`, `x + (a == b)`.
   if matches!(a, Expr::Comparison { .. })
@@ -4358,6 +4441,78 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return std::cmp::Ordering::Greater;
     }
     _ => {}
+  }
+  // A power of a string (`"c"^n`, `1/"c"`, `("c"^-1)^n`) orders by its base
+  // like any power does, and a string base comes before every symbol:
+  // `"c"^n + n`, `("c"^(-1))^n + n`, `"c"^2 + x^3`.
+  match (string_based_power(a), string_based_power(b)) {
+    (true, false) if !numeric(b) && !contains_string(b) => {
+      return std::cmp::Ordering::Less;
+    }
+    (false, true) if !numeric(a) && !contains_string(a) => {
+      return std::cmp::Ordering::Greater;
+    }
+    _ => {}
+  }
+  // A power of a power (`(a^-1)^n`, `(a^2)^n`) orders by its base, itself a
+  // power, against a term that is no such power: `(a^(-1))^n + b`,
+  // `(a^2)^n + n`, but `a + (b^(-1))^n`.
+  match (power_of_power_base(a), power_of_power_base(b)) {
+    (Some(base), None) if !numeric(b) => {
+      let ord = compare_plus_terms(base, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+    (None, Some(base)) if !numeric(a) => {
+      let ord = compare_plus_terms(a, base);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+    _ => {}
+  }
+  // An arbitrary-precision coefficient (`2.`30*x`, `0``0.5*x`) is a
+  // coefficient like any other number: the terms order by what it
+  // multiplies first (`2.`30*x + x^2`).
+  let strip_bigfloat = |e: &Expr| -> Option<Expr> {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() >= 2
+          && matches!(args[0], Expr::BigFloat(..)) =>
+      {
+        Some(if args.len() == 2 {
+          args[1].clone()
+        } else {
+          Expr::FunctionCall {
+            name: "Times".to_string(),
+            args: args[1..].to_vec().into(),
+          }
+        })
+      }
+      _ => None,
+    }
+  };
+  let (stripped_a, stripped_b) = (strip_bigfloat(a), strip_bigfloat(b));
+  if stripped_a.is_some() || stripped_b.is_some() {
+    let order = compare_plus_terms(
+      stripped_a.as_ref().unwrap_or(a),
+      stripped_b.as_ref().unwrap_or(b),
+    );
+    if order != std::cmp::Ordering::Equal {
+      return order;
+    }
+  }
+  // Plus is Orderless, so its terms stand in canonical order; for terms
+  // built from numbers, symbols, sums, products and powers alone `Sort`'s
+  // order is that order: `Sqrt[-y] + y`, `Sqrt[1 - y] + a*y`,
+  // `(b - x)/2 + b*x^2`.
+  if is_purely_algebraic(a) && is_purely_algebraic(b) {
+    let ord = crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+    if ord != std::cmp::Ordering::Equal {
+      return ord;
+    }
   }
   // A product containing a function-valued sum compares through that
   // compound factor, just as Sort does. Looking only for bare call
@@ -4679,18 +4834,7 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         );
         sa_s.contains('/') || sb_s.contains('/')
       });
-    // A bare sum (`I (a + b)`) is likewise left to the rule below.
-    let bare_sum = |e: &Expr| {
-      matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
-        || matches!(
-          e,
-          Expr::BinaryOp {
-            op: BinaryOperator::Plus | BinaryOperator::Minus,
-            ..
-          }
-        )
-    };
-    if !sum_vs_reciprocal && !bare_sum(sa) && !bare_sum(sb) {
+    if !sum_vs_reciprocal {
       let cmp = compare_plus_terms(sa, sb);
       if cmp != std::cmp::Ordering::Equal {
         return cmp;
@@ -5334,7 +5478,6 @@ fn is_arithmetic_head(name: &str) -> bool {
       | "Sequence"
       | "Underflow"
       | "Overflow"
-      | "DirectedInfinity"
       | "Interval"
   )
 }
@@ -7399,6 +7542,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // head name. Return the implied head when `e` is a pattern-like atom.
   fn pattern_compound_head(e: &Expr) -> Option<&'static str> {
     match e {
+      // An anonymous pattern is the bare blank (`_` is `Blank[]`).
+      Expr::Pattern {
+        name, blank_type, ..
+      } if name.is_empty() => Some(match blank_type {
+        2 => "BlankSequence",
+        3 => "BlankNullSequence",
+        _ => "Blank",
+      }),
       Expr::Pattern { .. } => Some("Pattern"),
       Expr::PatternOptional { .. } => Some("Optional"),
       Expr::PatternTest { .. } => Some("PatternTest"),
@@ -7439,15 +7590,17 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       _ => None,
     }
   };
+  // Heads compare as Wolfram orders symbol names (`f` < `Pattern`).
+  let head_cmp = call_head_cmp;
   match (pattern_compound_head(a), pattern_compound_head(b)) {
     (Some(ha), None) => {
       if let Some(hb) = cross_head(b) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: nb, .. } = b {
-        let cmp = ha.cmp(nb.as_str());
+        let cmp = head_cmp(ha, nb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -7455,12 +7608,12 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     }
     (None, Some(hb)) => {
       if let Some(ha) = cross_head(a) {
-        let cmp = ha.cmp(hb);
+        let cmp = head_cmp(ha, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
       } else if let Expr::FunctionCall { name: na, .. } = a {
-        let cmp = na.as_str().cmp(hb);
+        let cmp = head_cmp(na, hb);
         if cmp != Ordering::Equal {
           return cmp;
         }
@@ -8429,6 +8582,16 @@ fn order_factor_vs_additive(
   {
     return Ordering::Less;
   }
+  // A top term under a root (exponent strictly between 0 and 1) puts the
+  // sum first, whatever its coefficient: `(a + Sqrt[y])*y`,
+  // `(a + Sqrt[y])*Sqrt[y]`, `(a + b*y^(1/3))*Sqrt[y]` — but
+  // `y^2*(a + y)` (wolframscript-verified).
+  if let (Some(_), Some(h)) = (fe, he)
+    && h > 0.0
+    && h < 1.0
+  {
+    return Ordering::Greater;
+  }
   // A sum topped by a reciprocal power of a positive power's base leads
   // it: `(a + b/k)*k`, `(a + (b*c)/Sqrt[k])*Sqrt[k]`, `(a + b/k)*Sqrt[k]`
   // — but `k^2*(a + b*k)` (wolframscript-verified).
@@ -8596,6 +8759,7 @@ pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
       Expr::Slot(_)
       | Expr::SlotSequence(_)
       | Expr::Part { .. }
+      | Expr::Pattern { .. }
       | Expr::Rule { .. }
       | Expr::RuleDelayed { .. }
       | Expr::Comparison { .. } => true,
@@ -8701,6 +8865,51 @@ fn sum_constant_and_rest(e: &Expr) -> Option<((f64, f64), Vec<&Expr>)> {
 }
 
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An infinity orders as the `DirectedInfinity[…]` call it is: after `x`,
+  // `x^2` and `(1 + x)`, before `f[x]`.
+  {
+    let as_call = |e: &Expr| match e {
+      Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+        Some(Expr::FunctionCall {
+          name: "DirectedInfinity".to_string(),
+          args: vec![Expr::Integer(1)].into(),
+        })
+      }
+      Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+        Some(Expr::FunctionCall {
+          name: "DirectedInfinity".to_string(),
+          args: vec![].into(),
+        })
+      }
+      _ => None,
+    };
+    match (as_call(a), as_call(b)) {
+      (Some(ca), None) => return times_factor_order(&ca, b),
+      (None, Some(cb)) => return times_factor_order(a, &cb),
+      _ => {}
+    }
+  }
+  // Powers of exact numbers, one of them complex, order by their bases as
+  // numbers, as Sort orders them: `I^n*2^(1 + n)`, `(1 + 2*I)^n*2^(-1 - n)`.
+  {
+    let number_power = |e: &Expr| {
+      let (base, exp) = extract_base_exponent_ref(e);
+      if matches!(exp.as_ref(), Expr::Integer(1)) {
+        return None;
+      }
+      crate::functions::math_ast::try_extract_complex_exact(base.as_ref())
+        .map(|(_, (im, _))| im != 0)
+    };
+    if let (Some(ca), Some(cb)) = (number_power(a), number_power(b))
+      && (ca || cb)
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // A power of a named constant compares with a polynomial in that
   // constant by the same coefficient-vector rule as a plain symbol.
   for (factor, sum, reverse) in [(a, b, false), (b, a, true)] {
@@ -9043,17 +9252,27 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         return ord;
       }
     }
+    // A power of a named constant against a sum of constants follows the
+    // same top-term rule: `(1 + E)/Pi` is `Times[1 + E, Pi^-1]`,
+    // `(1 + E)/Catalan` is `Times[Catalan^-1, 1 + E]`.
+    let constant_power_vs_constant_sum = |factor: &Expr, sum: &Expr| {
+      matches!(
+        extract_base_exponent_ref(factor).0.as_ref(),
+        Expr::Constant(_)
+      ) && power_const_base(factor).is_some()
+        && !has_free_variables(sum)
+    };
     if sa == 0
       && sb == 1
       && let Some(pargs) = plus_call_args(b)
-      && ident_base_factor(a)
+      && (ident_base_factor(a) || constant_power_vs_constant_sum(a, b))
     {
       return order_factor_vs_additive(a, pargs);
     }
     if sa == 1
       && sb == 0
       && let Some(pargs) = plus_call_args(a)
-      && ident_base_factor(b)
+      && (ident_base_factor(b) || constant_power_vs_constant_sum(b, a))
     {
       return order_factor_vs_additive(b, pargs).reverse();
     }
@@ -9626,6 +9845,12 @@ fn is_numeric_like(expr: &Expr) -> bool {
     } => is_numeric_like(left) && is_numeric_like(right),
     _ => false,
   }
+}
+
+thread_local! {
+  /// Set while a radical merged with a numeric sum is being built.
+  static SUM_RADICAL_MERGE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
 }
 
 /// x → (x, 1), x^n → (x, n), Sqrt[x] → (x, 1/2)
@@ -10282,6 +10507,324 @@ fn split_shared_prime_radicals(
 /// that prime combine, as in wolframscript:
 /// `1/2 ((-1 + Sqrt[5])/2)^(-1 - n)` is `2^n*(-1 + Sqrt[5])^(-1 - n)`, while
 /// `3 ((-1 + Sqrt[5])/2)^(-1 - n)` stays.
+/// A power of a Gaussian rational `c = g u` (`g` its positive rational
+/// content, `u` a Gaussian integer with coprime parts) to a symbolic
+/// exponent, in a product, as wolframscript writes it:
+///
+/// - the part `s` of `g` made of primes that the other number factors
+///   share splits off: `(6 I)^n/4` is `(3*I)^n*2^(-2 + n)`, `2 (2 I)^n`
+///   is `I^n*2^(1 + n)`, `(2 I)^n 2^m` is `I^n*2^(m + n)`;
+/// - otherwise, when the coefficient is `u` itself,
+///   all of `g` does: `I (2 I)^n` is `I^(1 + n)*2^n` (but `I/2 (-3 I)^n`
+///   stays).
+///
+/// `3 (2 I)^n` and `2 (3 + 4 I)^n` stay. `None` when nothing splits.
+fn split_gaussian_powers(
+  args: &[Expr],
+) -> Result<Option<Vec<Expr>>, InterpreterError> {
+  use crate::functions::math_ast::{
+    build_complex_expr, expr_to_rational, try_extract_complex_exact,
+  };
+  let gcd = |mut a: i128, mut b: i128| {
+    (a, b) = (a.abs(), b.abs());
+    while b != 0 {
+      (a, b) = (b, a % b);
+    }
+    a
+  };
+  let gcd_u = |mut a: u128, mut b: u128| {
+    while b != 0 {
+      (a, b) = (b, a % b);
+    }
+    a
+  };
+  // The largest divisor of `g` made of primes that divide `r`.
+  let shared_part = |g: u128, r: u128| {
+    let (mut rest, mut shared) = (g, 1u128);
+    loop {
+      let h = gcd_u(rest, r);
+      if h <= 1 {
+        return shared;
+      }
+      while rest % h == 0 {
+        rest /= h;
+        shared = shared.saturating_mul(h);
+      }
+    }
+  };
+  let gaussian =
+    |e: &Expr| try_extract_complex_exact(e).filter(|(_, (im, _))| *im != 0);
+  let symbolic_power = |f: &Expr| {
+    let (base, exp) = extract_base_exponent_ref(f);
+    if crate::functions::predicate_ast::is_numeric_q(exp.as_ref()) {
+      return None;
+    }
+    gaussian(base.as_ref()).map(|parts| (parts, exp.into_owned()))
+  };
+  if !args.iter().any(|f| symbolic_power(f).is_some()) {
+    return Ok(None);
+  }
+  // Nested products take part with their factors: the -1 of
+  // `Times[-1, 2^(-1 + n)]` belongs to the coefficient.
+  let flattened: Vec<Expr>;
+  let args = if args
+    .iter()
+    .any(|f| matches!(f, Expr::FunctionCall { name, .. } if name == "Times"))
+  {
+    flattened = args
+      .iter()
+      .flat_map(|f| match f {
+        Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+        other => vec![other.clone()],
+      })
+      .collect();
+    &flattened[..]
+  } else {
+    args
+  };
+  // A coefficient equal to the base is one more factor of it, before any
+  // split: `-I (-I)^n` is `(-I)^(1 + n)`, `2 I (2 I)^n` is `(2*I)^(1 + n)`.
+  let whole_coefficient = {
+    let is_number =
+      |f: &Expr| expr_to_rational(f).is_some() || gaussian(f).is_some();
+    let numbers: Vec<Expr> =
+      args.iter().filter(|f| is_number(f)).cloned().collect();
+    let reduce = |((a, b), (c, d)): ((i128, i128), (i128, i128))| {
+      let r = |(n, d): (i128, i128)| {
+        let g = gcd(n, d).max(1);
+        (n / g * d.signum(), d.abs() / g)
+      };
+      (r((a, b)), r((c, d)))
+    };
+    let coefficient = match numbers.as_slice() {
+      [] => None,
+      [one] => try_extract_complex_exact(one),
+      many => try_extract_complex_exact(&Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: many.to_vec().into(),
+      }),
+    }
+    .map(reduce);
+    if let Some(coefficient) = coefficient
+      && let Some(index) = args.iter().position(|f| {
+        symbolic_power(f).is_some_and(|(parts, _)| reduce(parts) == coefficient)
+      })
+    {
+      let (base, exp) = extract_base_exponent_ref(&args[index]);
+      let merged = power_two(
+        base.as_ref(),
+        &plus_ast(&[Expr::Integer(1), exp.into_owned()])?,
+      )?;
+      let mut out = vec![merged];
+      out.extend(
+        args
+          .iter()
+          .enumerate()
+          .filter(|(j, f)| *j != index && !is_number(f))
+          .map(|(_, f)| f.clone()),
+      );
+      return Ok(Some(out));
+    }
+    coefficient
+  };
+  // The primes of the other number factors (a power of a positive rational
+  // counts with its base), and the complex part of the coefficient.
+  let mut sign = 1i128;
+  let mut rational_part: u128 = 1;
+  let mut complex_part = ((1i128, 1i128), (0i128, 1i128));
+  for f in args {
+    if let Some((n, d)) = expr_to_rational(f) {
+      sign *= n.signum() * d.signum();
+      rational_part = rational_part
+        .saturating_mul(n.unsigned_abs())
+        .saturating_mul(d.unsigned_abs());
+    } else if let Some(((rn, rd), (inn, id))) = gaussian(f) {
+      let (re, im) = (rn.checked_mul(id), inn.checked_mul(rd));
+      let (Some(re), Some(im)) = (re, im) else {
+        return Ok(None);
+      };
+      let g = gcd(re, im);
+      rational_part = rational_part
+        .saturating_mul(g.unsigned_abs())
+        .saturating_mul((rd * id).unsigned_abs());
+      let ((ar, ad), (ai, aid)) = complex_part;
+      let (br, bi) = (re / g, im / g);
+      complex_part = (
+        (ar * aid * br - ai * ad * bi, ad * aid),
+        (ar * aid * bi + ai * ad * br, ad * aid),
+      );
+    } else {
+      let (base, _) = extract_base_exponent_ref(f);
+      if let Some((n, d)) = expr_to_rational(base.as_ref())
+        && n > 0
+        && d > 0
+      {
+        rational_part = rational_part
+          .saturating_mul(n.unsigned_abs())
+          .saturating_mul(d.unsigned_abs());
+      }
+    }
+  }
+  let normalize = |(n, d): (i128, i128)| {
+    let g = gcd(n, d).max(1);
+    (n / g * d.signum(), d.abs() / g)
+  };
+  let complex_part = (
+    normalize((complex_part.0.0 * sign, complex_part.0.1)),
+    normalize((complex_part.1.0 * sign, complex_part.1.1)),
+  );
+  let normalize_parts =
+    |(re, im): ((i128, i128), (i128, i128))| (normalize(re), normalize(im));
+  // The content of each Gaussian power's base, which the powers of other
+  // Gaussian bases share primes with too: `(2 I)^n (-2 I)^n` is
+  // `(-I)^n*I^n*2^(2*n)` (while `(2 I)^n (2 I)^m` only combines).
+  let contents: Vec<Option<(((i128, i128), (i128, i128)), u128)>> = args
+    .iter()
+    .map(|f| {
+      let (parts, _) = symbolic_power(f)?;
+      let ((rn, rd), (inn, id)) = parts;
+      let (re, im, den) = (
+        rn.checked_mul(id)?,
+        inn.checked_mul(rd)?,
+        rd.checked_mul(id)?,
+      );
+      let (gn, gd) = normalize((gcd(re, im), den));
+      Some((
+        normalize_parts(parts),
+        gn.unsigned_abs().saturating_mul(gd.unsigned_abs()),
+      ))
+    })
+    .collect();
+  // The primitive part `u` of each Gaussian power's base.
+  let primitives: Vec<
+    Option<(((i128, i128), (i128, i128)), ((i128, i128), (i128, i128)))>,
+  > = args
+    .iter()
+    .map(|f| {
+      let (parts, _) = symbolic_power(f)?;
+      let ((rn, rd), (inn, id)) = parts;
+      let (re, im) = (rn.checked_mul(id)?, inn.checked_mul(rd)?);
+      let content = gcd(re, im);
+      Some((
+        normalize_parts(parts),
+        ((re / content, 1), (im / content, 1)),
+      ))
+    })
+    .collect();
+  let mut out = Vec::with_capacity(args.len() + 1);
+  let mut changed = false;
+  for (i, f) in args.iter().enumerate() {
+    let rational_part =
+      contents
+        .iter()
+        .enumerate()
+        .fold(rational_part, |acc, (j, c)| match (c, &contents[i]) {
+          (Some((base, content)), Some((own, _))) if j != i && base != own => {
+            acc.saturating_mul(*content)
+          }
+          _ => acc,
+        });
+    let split = symbolic_power(f).and_then(|(((rn, rd), (inn, id)), exp)| {
+      // c = (re + im i)/den = (gn/gd) u
+      let (re, im, den) = (
+        rn.checked_mul(id)?,
+        inn.checked_mul(rd)?,
+        rd.checked_mul(id)?,
+      );
+      let content = gcd(re, im);
+      let (gn, gd) = normalize((content, den));
+      if (gn, gd) == (1, 1) {
+        return None;
+      }
+      let u = ((re / content, 1), (im / content, 1));
+      // Another power of a different base with the same primitive part:
+      // all of `g` splits off so the `u` powers combine: `(2 I)^n (3 I)^m`
+      // is `I^(m + n)*2^n*3^m`.
+      let shares_u = primitives.iter().enumerate().any(|(j, p)| {
+        j != i
+          && p.as_ref().is_some_and(|(base, pu)| {
+            *pu == u && contents[i].as_ref().is_some_and(|(own, _)| own != base)
+          })
+      });
+      if shares_u {
+        // `g` itself splits by the primes the other factors share:
+        // `(2 I)^n (6 I)^m` is `(2*I)^(m + n)*3^m`.
+        let (sn, sd) = (
+          shared_part(gn.unsigned_abs(), rational_part) as i128,
+          shared_part(gd.unsigned_abs(), rational_part) as i128,
+        );
+        let mut pieces = vec![make_rational(sn, sd)];
+        if (sn, sd) != (gn, gd) {
+          pieces.push(make_rational(gn / sn, gd / sd));
+        }
+        pieces.push(build_complex_expr(u.0.0, 1, u.1.0, 1));
+        return Some((pieces, exp));
+      }
+      let (sn, sd) = (
+        shared_part(gn.unsigned_abs(), rational_part) as i128,
+        shared_part(gd.unsigned_abs(), rational_part) as i128,
+      );
+      let (sn, sd) = if (sn, sd) != (1, 1) {
+        (sn, sd)
+      } else if complex_part == u && whole_coefficient == Some(u) {
+        (gn, gd)
+      } else {
+        return None;
+      };
+      // c/s = (re sd + im sd i)/(den sn)
+      let rest_den = den.checked_mul(sn)?;
+      let rest = build_complex_expr(
+        re.checked_mul(sd)?,
+        rest_den,
+        im.checked_mul(sd)?,
+        rest_den,
+      );
+      Some((vec![make_rational(sn, sd), rest], exp))
+    });
+    match split {
+      Some((pieces, exp)) => {
+        for piece in pieces {
+          if !matches!(piece, Expr::Integer(1)) {
+            out.push(power_two(&piece, &exp)?);
+          }
+        }
+        changed = true;
+      }
+      None => out.push(f.clone()),
+    }
+  }
+  if !changed {
+    return Ok(None);
+  }
+  // The rational factors are absorbed into the split-off powers first, as
+  // `2^n I^n` would otherwise fold back into `(2 I)^n`: `2 (2 I)^n` is
+  // `I^n*2^(1 + n)`.
+  // A complex number factor takes part with its content: `I/2` as `1/2`
+  // and `I`.
+  let mut numbers = Vec::new();
+  let mut rest = Vec::new();
+  for f in out {
+    let (base, _) = extract_base_exponent_ref(&f);
+    if expr_to_rational(base.as_ref()).is_some() {
+      numbers.push(f);
+    } else if let Some(((rn, rd), (inn, id))) = gaussian(&f)
+      && let (Some(re), Some(im), Some(den)) =
+        (rn.checked_mul(id), inn.checked_mul(rd), rd.checked_mul(id))
+    {
+      let content = gcd(re, im);
+      numbers.push(make_rational(content, den));
+      rest.push(build_complex_expr(re / content, 1, im / content, 1));
+    } else {
+      rest.push(f);
+    }
+  }
+  let mut out = rest;
+  if !numbers.is_empty() {
+    out.insert(0, times_ast(&numbers)?);
+  }
+  Ok(Some(out))
+}
+
 fn split_scaled_powers_sharing_a_prime(
   args: Vec<Expr>,
 ) -> Result<Vec<Expr>, InterpreterError> {
@@ -10346,15 +10889,15 @@ fn split_scaled_powers_sharing_a_prime(
       Some((i, fs[0].clone(), fs[1].clone(), exp.into_owned()))
     })
     .collect();
-  if scaled.is_empty() {
-    return Ok(args);
-  }
   let gcd = |mut a: u128, mut b: u128| {
     while b != 0 {
       (a, b) = (b, a % b);
     }
     a
   };
+  if scaled.is_empty() {
+    return Ok(args);
+  }
   let mut out = args.clone();
   let mut changed = false;
   for (i, q, rest, exp) in scaled.iter().rev() {
@@ -10380,6 +10923,9 @@ thread_local! {
   /// product whose factors are being combined (1 when there is none).
   static MERGE_COEFFICIENT: std::cell::Cell<u128> =
     const { std::cell::Cell::new(1) };
+  /// Whether that coefficient is exactly 1 (it is when there is none).
+  static MERGE_COEFFICIENT_IS_ONE: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(true) };
 }
 
 /// [`combine_like_bases`] for the factors of a product whose exact numeric
@@ -10392,8 +10938,11 @@ fn combine_like_bases_with_coefficient(
   let part =
     num_traits::ToPrimitive::to_u128((numer * denom).magnitude()).unwrap_or(0);
   let previous = MERGE_COEFFICIENT.with(|c| c.replace(part));
+  let is_one = *numer == *denom;
+  let previous_is_one = MERGE_COEFFICIENT_IS_ONE.with(|c| c.replace(is_one));
   let result = combine_like_bases(args);
   MERGE_COEFFICIENT.with(|c| c.set(previous));
+  MERGE_COEFFICIENT_IS_ONE.with(|c| c.set(previous_is_one));
   result
 }
 
@@ -10469,7 +11018,22 @@ fn combine_like_bases_depth(
     let (base, exp) = extract_base_exponent_ref(arg);
     matches!(base.as_ref(), Expr::Integer(-1)) && rational_exponent(&exp)
   });
+  // With another numeric coefficient `I` is part of a complex number,
+  // which a power of `I` with a symbolic exponent does not absorb:
+  // `I I^n` is `I^(1 + n)` but `I/2 I^n` and `-I I^n` stay as they are.
+  let is_unit_i =
+    |e: &Expr| matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "I");
+  let keep_i_apart = !MERGE_COEFFICIENT_IS_ONE.with(std::cell::Cell::get)
+    && args.iter().any(|arg| {
+      let (base, exp) = extract_base_exponent_ref(arg);
+      is_unit_i(base.as_ref())
+        && crate::functions::math_ast::try_eval_to_f64(&exp).is_none()
+    });
   for arg in &args {
+    if keep_i_apart && is_unit_i(arg) {
+      non_combinable.push(arg.clone());
+      continue;
+    }
     // Don't combine Plus, Times, or complex expressions - only identifiers, constants, and powers thereof
     let (base, exp) = extract_base_exponent_ref(arg);
     let (base, exp) = if merges_with_neg_one
@@ -10504,6 +11068,12 @@ fn combine_like_bases_depth(
       // A power base too: `Sqrt[E^x] Sqrt[E^x]` is `E^x`.
       Expr::BinaryOp {
         op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Power,
+        ..
+      } => true,
+      // A product node too, as its `Times[…]` call is: `(2 I)^n (2 I)^m` is
+      // `(2*I)^(m + n)`.
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
         ..
       } => true,
       _ => false,
@@ -10643,7 +11213,17 @@ fn combine_like_bases_depth(
     }
     // Only combine bases that are numeric-like (integers, constants, or products thereof)
     // This avoids combining purely symbolic expressions like Sqrt[x]*Sqrt[y]
+    // A positive numeric sum (`1 + Sqrt[5]`) joins a radical too:
+    // Sqrt[2] Sqrt[1 + Sqrt[5]] is Sqrt[2 (1 + Sqrt[5])].
+    // (Not while such a merge is being built: its radical may split again.)
+    fn positive_numeric_sum(e: &Expr) -> bool {
+      !SUM_RADICAL_MERGE.with(std::cell::Cell::get)
+        && matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+        && crate::functions::predicate_ast::is_numeric_q(e)
+        && try_eval_to_f64(e).is_some_and(|v| v > 0.0)
+    }
     let is_combinable_base = is_numeric_like(&base_i)
+      || positive_numeric_sum(&base_i)
       || (is_negative_exp && numeric_like_with_idents(&base_i));
     let is_rational_exp = matches!(
       exp_i.as_ref(),
@@ -10723,12 +11303,14 @@ fn combine_like_bases_depth(
       usize::from(negative_number_magnitude(&base_i).is_some());
     let exp_i = exp_i.into_owned();
     let mut bases_to_multiply = vec![base_i.into_owned()];
+    let mut merged_js: Vec<usize> = Vec::new();
     for j in (i + 1)..result.len() {
       if used[j] {
         continue;
       }
       let (base_j, exp_j) = extract_base_exponent(&result[j]);
       let combinable_j = is_numeric_like(&base_j)
+        || positive_numeric_sum(&base_j)
         || (is_negative_exp && numeric_like_with_idents(&base_j));
       if combinable_j && expr_to_string(&exp_j) == exp_key {
         if negative_number_magnitude(&base_j).is_some() {
@@ -10739,6 +11321,7 @@ fn combine_like_bases_depth(
         }
         bases_to_multiply.push(base_j);
         used[j] = true;
+        merged_js.push(j);
       }
     }
     if bases_to_multiply.len() == 1 {
@@ -10865,6 +11448,31 @@ fn combine_like_bases_depth(
       match (extracted, merged_negative) {
         (Some(e), _) => combined.push(e),
         (None, Some(e)) => combined.push(e),
+        (None, None)
+          if bases_to_multiply.iter().any(
+            |b| matches!(b, Expr::FunctionCall { name, .. } if name == "Plus"),
+          ) =>
+        {
+          // A merged sum stands only as one radical of the product; when
+          // the power splits it again, the factors stay as they were.
+          SUM_RADICAL_MERGE.with(|m| m.set(true));
+          let merged = power_two(&product, &exp_i);
+          SUM_RADICAL_MERGE.with(|m| m.set(false));
+          let merged = merged?;
+          let (merged_base, merged_exp) = extract_base_exponent_ref(&merged);
+          if crate::evaluator::pattern_matching::expr_equal(
+            &merged_base,
+            &product,
+          ) && crate::evaluator::pattern_matching::expr_equal(
+            &merged_exp,
+            &exp_i,
+          ) {
+            combined.push(merged);
+          } else {
+            combined.push(result[i].clone());
+            combined.extend(merged_js.iter().map(|&j| result[j].clone()));
+          }
+        }
         (None, None) => combined.push(power_two(&product, &exp_i)?),
       }
     }
@@ -11171,6 +11779,13 @@ pub fn nested_exact_const_machine_times(args: &[Expr]) -> Option<Expr> {
     Some((n / g, d / g))
   };
 
+  // Only a machine real next to a nested product folds here; anything else
+  // is left alone before any factor is evaluated numerically.
+  if !args.iter().any(|a| matches!(a, Expr::Real(_)))
+    || !args.iter().any(|a| times_factors(a).is_some())
+  {
+    return None;
+  }
   let mut outer_exact: Option<(i128, i128)> = None;
   let mut first_numeric_exact: Option<bool> = None;
   let mut reals: Vec<f64> = Vec::new();
@@ -11206,33 +11821,11 @@ pub fn nested_exact_const_machine_times(args: &[Expr]) -> Option<Expr> {
         nested_coeffs.push(e.0 as f64 / e.1 as f64);
         const_tail.extend(consts);
       } else {
-        let is_reciprocal = |e: &Expr| -> bool {
-          let exp = match e {
-            Expr::BinaryOp {
-              op: BinaryOperator::Power,
-              right,
-              ..
-            } => Some(right.as_ref()),
-            Expr::FunctionCall { name, args }
-              if name == "Power" && args.len() == 2 =>
-            {
-              Some(&args[1])
-            }
-            _ => None,
-          };
-          exp.and_then(try_eval_to_f64).is_some_and(|v| v < 0.0)
-        };
-        let mut main: Vec<f64> = Vec::new();
-        let mut recip: Vec<f64> = Vec::new();
-        for (f, v) in factors.iter().zip(consts.iter()) {
-          if is_reciprocal(f) {
-            recip.push(*v);
-          } else {
-            main.push(*v);
-          }
-        }
-        const_tail.extend(main);
-        const_tail.extend(recip);
+        // A constant-only product folds its factors in canonical order:
+        // `Times[Pi/Sqrt[2], 0.1]` is `(0.1*2^(-1/2))*Pi`, and
+        // `Times[(42 + Pi)/(Pi - 10), r]` takes `(-10 + Pi)^-1` before
+        // `42 + Pi` (wolframscript-verified on 140 products).
+        const_tail.extend(consts);
       }
     } else if !contains_real(arg)
       && let Some(v) = try_eval_to_f64(arg)
@@ -11326,6 +11919,15 @@ fn absorb_coefficient_into_powers(
         && p > BigInt::from(1)
         && q > BigInt::from(1)
       {
+        // A coefficient equal to the base is one more factor of it:
+        // 3/2*(3/2)^x → (3/2)^(1 + x) (but 9/4*(3/2)^x → (2/3)^(-2 - x)).
+        if !negative && num == *p.magnitude() && den == *q.magnitude() {
+          rebuilt.push(power_two(&base, &plus_ast(&[Expr::Integer(1), exp])?)?);
+          num = Nat::from(1u8);
+          den = Nat::from(1u8);
+          changed = true;
+          continue;
+        }
         let pq = (&p * &q).magnitude().clone();
         if !is_one_big(&gcd_big(&pq, &num)) || !is_one_big(&gcd_big(&pq, &den))
         {
@@ -11564,6 +12166,9 @@ pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(indeterminate) = zero_times_infinity(args) {
     return Ok(indeterminate);
   }
+  if let Some(split) = split_gaussian_powers(args)? {
+    return times_ast(&split);
+  }
   if let Some(product) = fold_complex_coefficient(args)? {
     return Ok(product);
   }
@@ -11676,6 +12281,7 @@ fn fold_complex_coefficient(
     && !factors.iter().any(|f| matches!(f, Expr::BigFloat(..)));
   let complex_valued = |e: &Expr| {
     machine
+      && super::numeric_utils::real_constant_f64(e).is_none()
       && crate::functions::predicate_ast::is_numeric_q(e)
       && crate::evaluator::evaluate_function_call_ast(
         "N",
@@ -12132,14 +12738,18 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || dirs.iter().any(
         |d| !matches!(try_eval_to_f64(d), Some(v) if v == 1.0 || v == -1.0),
       );
-    let rest_is_nonzero_numeric = rest.iter().all(|r| {
-      matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0)
-    });
+    // (Only checked with an infinity present, so that no factor is
+    // evaluated numerically for nothing.)
+    let rest_is_nonzero_numeric = || {
+      rest.iter().all(|r| {
+        matches!(try_extract_complex_float(r), Some((re, im)) if re != 0.0 || im != 0.0)
+      })
+    };
     if !complex_inf
       && !dirs.is_empty()
       && general
       && (dirs.len() > 1 || !rest.is_empty())
-      && rest_is_nonzero_numeric
+      && rest_is_nonzero_numeric()
     {
       let mut factors = dirs;
       factors.extend(rest);
@@ -12285,6 +12895,24 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         let inf = id_expr("Infinity");
         return Ok(if sign > 0 { inf } else { neg1(inf) });
+      }
+      // With symbolic factors too, the factors of known sign still only
+      // give the infinity its direction: `2 x Infinity` is `x Infinity`,
+      // `-2 x Infinity` is `x (-Infinity)`.
+      let (known, symbolic): (Vec<&Expr>, Vec<&Expr>) =
+        others.iter().partition(|a| real_factor_sign(a).is_some());
+      // (A lone -1 already is the direction of `x (-Infinity)`.)
+      if !known.is_empty()
+        && !symbolic.is_empty()
+        && !matches!(known.as_slice(), [Expr::Integer(-1)])
+      {
+        let sign = known
+          .iter()
+          .fold(inf_sign, |acc, a| acc * real_factor_sign(a).unwrap_or(1));
+        let inf = id_expr("Infinity");
+        let mut rest: Vec<Expr> = symbolic.into_iter().cloned().collect();
+        rest.push(if sign > 0 { inf } else { neg1(inf) });
+        return times_ast(&rest);
       }
     }
   }
@@ -12534,6 +13162,9 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || !crate::functions::predicate_ast::is_numeric_q(a)
           {
             return None;
+          }
+          if let Some(v) = super::numeric_utils::real_constant_f64(a) {
+            return Some((v, 0.0));
           }
           let n = crate::evaluator::evaluate_function_call_ast(
             "N",
@@ -13143,7 +13774,11 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if big_product == BigInt::from(0) {
       return Ok(Expr::Integer(0));
     }
-    sym_args = combine_like_bases(sym_args)?;
+    sym_args = combine_like_bases_with_coefficient(
+      sym_args,
+      &big_product,
+      &BigInt::from(1),
+    )?;
     sort_symbolic_factors(&mut sym_args);
     let mut final_args: Vec<Expr> = Vec::new();
     if big_product != BigInt::from(1) {
@@ -13161,6 +13796,21 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // -Pi] multiplies 0.1*0.3 first, Times[0.1, Pi, E] takes E before Pi) —
   // mirroring the numerified-constant tail in Plus.
   if any_real {
+    // Times is Flat: a nested product's factors fold one at a time like
+    // the others (`Times[Pi/Sqrt[2], 0.1]` multiplies 0.1 by 2^(-1/2),
+    // then by Pi), not as one precomputed value.
+    if symbolic_args
+      .iter()
+      .any(|a| matches!(a, Expr::FunctionCall { name, .. } if name == "Times"))
+    {
+      symbolic_args = symbolic_args
+        .drain(..)
+        .flat_map(|a| match &a {
+          Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+          _ => vec![a],
+        })
+        .collect();
+    }
     let slots = numeric_constant_slots(&symbolic_args);
     let mut constants: Vec<Expr> =
       slots.iter().map(|&i| symbolic_args[i].clone()).collect();
@@ -14077,6 +14727,23 @@ fn divide_two_head(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(r) = direct_real_divide(a, b) {
     return Ok(r);
   }
+  // An exact symbolic numerator over a machine real is the quotient the
+  // `/` operator builds, `Times[a, Power[b, -1]]`, rounded the same way:
+  // wolframscript's `Divide[-46/Pi, 11.7]` and `(-46/Pi)/11.7` agree in
+  // every bit.
+  if matches!(b, Expr::Real(y) if *y != 0.0)
+    && !contains_real(a)
+    && !matches!(
+      a,
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::FunctionCall { .. }
+        if expr_to_rational(a).is_some()
+    )
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+      a.clone(),
+      pow(b.clone(), Expr::Integer(-1)),
+    ]));
+  }
   divide_two(a, b)
 }
 
@@ -14117,7 +14784,7 @@ fn direct_real_divide(a: &Expr, b: &Expr) -> Option<Expr> {
     && let Some(y) = expr_to_num(b)
     && y != 0.0
   {
-    return Some(Expr::Real(x / y));
+    return machine_quotient(*x, y);
   }
   let Expr::Real(y) = b else { return None };
   if *y == 0.0 {
@@ -14134,57 +14801,26 @@ fn direct_real_divide(a: &Expr, b: &Expr) -> Option<Expr> {
       use num_traits::ToPrimitive;
       n.to_f64()?
     }
-    // An EXACT symbolic numeric numerator ((42 + Pi)/(Pi - 10)) folds
-    // through N first, then one IEEE division — wolframscript rounds
-    // once, never through a reciprocal multiply (differential fuzzer,
-    // seed 15033838239546239488). N of the exact part is correctly
-    // rounded: 25 digits is comfortably past double precision, so the
-    // final parse rounds once to the true machine value (10π(84+π)/(π-10)
-    // differs by 1 ulp when folded structurally in doubles).
-    _ => {
-      if contains_real(a) {
-        return None;
-      }
-      // An external exact numeric coefficient combines with the machine
-      // reciprocal before evaluating the symbolic factor. Delegate this
-      // form to the same fold as the infix quotient; symbolic denominators
-      // retain the guarded whole-expression evaluation below.
-      let (num, den) =
-        crate::functions::polynomial_ast::together::extract_num_den(a);
-      // Sums, named constants, and unit numerators use the reciprocal fold.
-      // Evaluating the complete exact expression at guarded precision
-      // first changes the last machine digit for these forms.
-      if matches!(a, Expr::FunctionCall { name, .. } if name == "Plus")
-        || matches!(a, Expr::Identifier(_) | Expr::Constant(_))
-        || matches!(num, Expr::Integer(1))
-      {
-        return None;
-      }
-      if expr_to_rational(&den).is_some()
-        && (!matches!(den, Expr::Integer(1))
-          || crate::functions::polynomial_ast::together::flatten_times_args(
-            std::slice::from_ref(&num),
-          )
-          .iter()
-          .any(|factor| expr_to_rational(factor).is_some()))
-      {
-        return None;
-      }
-      let hi = n_eval_arbitrary(a, 25.0).ok().and_then(|e| match &e {
-        Expr::BigFloat(digits, _) => digits.parse::<f64>().ok(),
-        Expr::Real(x) => Some(*x),
-        _ => None,
-      });
-      match hi {
-        Some(x) if x.is_finite() => x,
-        _ => match n_eval(a) {
-          Ok(Expr::Real(x)) => x,
-          _ => return None,
-        },
-      }
-    }
+    // An exact symbolic numerator is the operator's quotient
+    // `Times[a, Power[b, -1]]` (see `divide_two_head`).
+    _ => return None,
   };
-  Some(Expr::Real(x / y))
+  machine_quotient(x, *y)
+}
+
+/// `x / y` as a machine real, or None when the quotient leaves the normal
+/// machine range: the reciprocal path in `divide_two` then promotes an
+/// overflow to arbitrary precision and reports an underflow, as
+/// wolframscript does for `Divide[1.*^300, 1.*^-10]`.
+fn machine_quotient(x: f64, y: f64) -> Option<Expr> {
+  let q = x / y;
+  if x.is_finite()
+    && y.is_finite()
+    && (q.is_infinite() || (x != 0.0 && q.abs() < f64::MIN_POSITIVE))
+  {
+    return None;
+  }
+  Some(Expr::Real(q))
 }
 
 /// The 2D box lines for a message numerator: one line for integers and
@@ -14772,6 +15408,23 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
     return times_ast(&[a.clone(), reciprocal]);
   }
 
+  // A subnormal machine divisor (an underflowed `Exp[-725.]`) has a
+  // reciprocal past the machine range. Wolfram divides as
+  // `Times[a, Power[b, -1]]`, so the reciprocal promotes to arbitrary
+  // precision and the product comes back into range: `x/x` is `1.`, not
+  // `Infinity`.
+  if let Expr::Real(y) = b
+    && *y != 0.0
+    && y.is_finite()
+    && (1.0 / y).is_infinite()
+    && !matches!(a, Expr::Real(x) if !x.is_finite())
+  {
+    let reciprocal = power_two(b, &Expr::Integer(-1))?;
+    if matches!(reciprocal, Expr::BigFloat(..)) {
+      return times_ast(&[a.clone(), reciprocal]);
+    }
+  }
+
   // A quotient of machine reals past the machine range multiplies by the
   // reciprocal instead, whose product promotes to arbitrary precision (or,
   // below the range, reports General::munfl).
@@ -14840,7 +15493,16 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
         _ => None,
       };
       if let Some(r) = exact_reciprocal {
-        Ok(Expr::Real(x * r))
+        let q = x * r;
+        // Past the machine range the product with the exact reciprocal
+        // promotes to arbitrary precision (or reports General::munfl).
+        if x.is_finite()
+          && (q.is_infinite() || (x != 0.0 && q.abs() < f64::MIN_POSITIVE))
+        {
+          let reciprocal = power_two(b, &Expr::Integer(-1))?;
+          return times_ast(&[a.clone(), reciprocal]);
+        }
+        Ok(Expr::Real(q))
       } else if matches!(a, Expr::Real(_))
         && !contains_real(b)
         && let Some(r) = real_over_exact_quotient(x, b)
@@ -15578,12 +16240,119 @@ fn machine_imaginary_coefficient(e: &Expr) -> Option<f64> {
 
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
+  // An inexact real base makes an exact numeric exponent inexact at its
+  // precision: `2.^Pi` is `8.824977827076287`, `2.``30^Pi` keeps 30 digits'
+  // worth of it.
+  if matches!(base, Expr::Real(_) | Expr::BigFloat(..))
+    && !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+    && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+    && !super::numeric_utils::contains_inexact_real(exp)
+    && crate::functions::predicate_ast::is_numeric_q(exp)
+  {
+    // An arbitrary-precision base numericizes the exponent so that its
+    // error, magnified by Log[base], matches the base's own:
+    // `Precision[2.``30^Pi]` is `30 - Log10[2 Pi]`.
+    let precision = match base {
+      Expr::BigFloat(digits, p) => {
+        let log_base = digits.parse::<f64>().map(|x| x.abs().ln().abs());
+        Some(match log_base {
+          Ok(l) if l > 0.0 && l.is_finite() => p + l.log10(),
+          _ => p + 20.0,
+        })
+      }
+      _ => None,
+    };
+    let numeric = match precision {
+      Some(p) => crate::evaluator::evaluate_function_call_ast(
+        "N",
+        &[exp.clone(), Expr::Real(p.max(1.0))],
+      )?,
+      None => crate::evaluator::evaluate_function_call_ast(
+        "N",
+        std::slice::from_ref(exp),
+      )?,
+    };
+    if super::numeric_utils::contains_inexact_real(&numeric) {
+      return power_two(base, &numeric);
+    }
+  }
   // A machine-complex power (`2^m` or `m^2` over a complex matrix) is taken
   // directly.
   if let Some(power) =
     super::fast_machine_complex_binop(BinaryOperator::Power, base, exp)
   {
     return Ok(power);
+  }
+  // Over a half-integer exponent an exact square root of a Gaussian
+  // rational base is raised to the numerator: `(2 I)^(3/2)` is `-2 + 2*I`,
+  // `(2/3 I)^(3/2)` is `(-2/3 + (2*I)/3)/Sqrt[3]`.
+  if let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && rargs.len() == 2
+    && let (Expr::Integer(num), Expr::Integer(2)) = (&rargs[0], &rargs[1])
+    && let Some(root) = super::elementary::try_sqrt_gaussian(base)
+  {
+    return power_two(&root, &Expr::Integer(*num));
+  }
+  // A Gaussian rational base `c u` (`c` its positive rational content, `u`
+  // a primitive Gaussian integer) to a fractional power beyond 1 in
+  // magnitude is `c^r u^r`: `(6 + 2 I)^(3/2)` is `2*Sqrt[2]*(3 + I)^(3/2)`,
+  // `(1/2 + I/3)^(4/3)` is `(3 + 2*I)^(4/3)/(6*6^(1/3))` (while
+  // `(6 + 2 I)^(1/2)` stays).
+  if let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && rargs.len() == 2
+    && let (Expr::Integer(rn), Expr::Integer(rd)) = (&rargs[0], &rargs[1])
+    && rn.abs() > rd.abs()
+    && let Some(((re_n, re_d), (im_n, im_d))) =
+      crate::functions::math_ast::try_extract_complex_exact(base)
+    && re_n != 0
+    && im_n != 0
+    && let (Some(a), Some(b), Some(den)) = (
+      re_n.checked_mul(im_d),
+      im_n.checked_mul(re_d),
+      re_d.checked_mul(im_d),
+    )
+  {
+    let g = {
+      let (mut x, mut y) = (a.abs(), b.abs());
+      while y != 0 {
+        (x, y) = (y, x % y);
+      }
+      x
+    };
+    let den_sign = den.signum();
+    let content = make_rational(g, den.abs());
+    if !matches!(content, Expr::Integer(1)) {
+      let unit = crate::functions::math_ast::build_complex_expr(
+        a / g * den_sign,
+        1,
+        b / g * den_sign,
+        1,
+      );
+      return times_ast(&[power_two(&content, exp)?, power_two(&unit, exp)?]);
+    }
+  }
+  // Otherwise an exact imaginary base `c I` to a fractional power is
+  // `|c|^r (±I)^r`: `(2 I)^(1/3)` is `(-1)^(1/6)*2^(1/3)`, `(-3 I)^(-2/3)`
+  // is `(-1)^(1/3)/3^(2/3)`.
+  if let Expr::FunctionCall { name, args: rargs } = exp
+    && name == "Rational"
+    && rargs.len() == 2
+    && let Some(((0, _), (im_n, im_d))) =
+      crate::functions::math_ast::try_extract_complex_exact(base)
+    && im_n != 0
+    && (im_n.abs(), im_d.abs()) != (1, 1)
+  {
+    let sign = im_n.signum() * im_d.signum();
+    let magnitude = make_rational(im_n.abs(), im_d.abs());
+    let unit = if sign > 0 {
+      Expr::Identifier("I".to_string())
+    } else {
+      times(vec![Expr::Integer(-1), Expr::Identifier("I".to_string())])
+    };
+    let unit = crate::evaluator::evaluate_expr_to_expr(&unit)?;
+    return times_ast(&[power_two(&magnitude, exp)?, power_two(&unit, exp)?]);
   }
   // A machine imaginary base `c I` is a complex number: to an integer
   // power it stays complex, `(1.5 I)^2` is `-2.25 + 0.*I` (not the real
@@ -15693,8 +16462,32 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // No reciprocal of an arbitrary-precision zero either: the zero rules
   // below, before the arbitrary-precision power (which has no value to
   // give).
+  // A positive power of a zero of accuracy a is a zero of accuracy a·n
+  // (`0``1^2` is `0``2.`), a machine exponent gives the machine zero, and
+  // the zeroth power is indeterminate.
+  if let Expr::BigFloat(_, accuracy) = base
+    && is_big_zero(base)
+  {
+    if matches!(exp, Expr::Real(_)) {
+      if expr_to_num(exp).is_some_and(|e| e > 0.0) {
+        return Ok(Expr::Real(0.0));
+      }
+    } else if let Some(n) = expr_to_num(exp)
+      && matches!(exp, Expr::Integer(_))
+        | matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      if n > 0.0 {
+        return Ok(Expr::BigFloat("0".to_string(), accuracy * n));
+      }
+      if n == 0.0 {
+        emit_power_indet("Power", "0.", "0");
+        return Ok(id_expr("Indeterminate"));
+      }
+    }
+  }
   if is_big_zero(base) && expr_to_num(exp).is_some_and(|e| e < 0.0) {
-    let base_str = expr_to_string(base);
+    // (A zero of any accuracy is typeset `0.` in the message.)
+    let base_str = "0.".to_string();
     if expr_to_num(exp) == Some(-1.0) {
       crate::emit_message(&format_infy_fraction_2d(
         "Power::infy: Infinite expression ",
@@ -15776,11 +16569,13 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   // and the exact base 1 raised to a machine real is `1.` — wolframscript.
   // Zero, infinite and indeterminate bases (`0^0.` is Indeterminate) and
   // lists (which thread) take the general path.
-  let special_base = matches!(base, Expr::List(_))
-    || crate::functions::predicate_ast::is_directed_infinity(base)
-    || matches!(base, Expr::Identifier(s) if s == "Indeterminate" || s == "ComplexInfinity")
-    || try_eval_to_f64(base).is_some_and(|b| b == 0.0);
-  if matches!(exp, Expr::Real(e) if *e == 0.0) && !special_base {
+  let special_base = || {
+    matches!(base, Expr::List(_))
+      || crate::functions::predicate_ast::is_directed_infinity(base)
+      || matches!(base, Expr::Identifier(s) if s == "Indeterminate" || s == "ComplexInfinity")
+      || try_eval_to_f64(base).is_some_and(|b| b == 0.0)
+  };
+  if matches!(exp, Expr::Real(e) if *e == 0.0) && !special_base() {
     return Ok(Expr::Real(1.0));
   }
   if matches!(base, Expr::Integer(1))
@@ -17075,11 +17870,34 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     && e < 0.0
   {
     let base_str = expr_to_string(base);
-    if e == -1.0 {
+    let rational_exp = match exp {
+      Expr::FunctionCall { name, args } if name == "Rational" => {
+        match args.as_slice() {
+          [Expr::Integer(p), Expr::Integer(q)] => Some((*p, *q)),
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    // (Only an exact -1: `0^-1.` keeps its superscript.)
+    if matches!(exp, Expr::Integer(-1)) {
       crate::emit_message(&format_infy_fraction_2d(
         "Power::infy: Infinite expression ",
         "1",
         &base_str,
+      ));
+    } else if rational_exp == Some((-1, 2)) {
+      // `0^(-1/2)` is typeset as the reciprocal square root `1/Sqrt[0]`.
+      crate::emit_message(&format_infy_fraction_2d(
+        "Power::infy: Infinite expression ",
+        "1",
+        &format!("Sqrt[{base_str}]"),
+      ));
+    } else if let Some((p, q)) = rational_exp {
+      // A negative fraction in a superscript is parenthesized: `0^-(3/2)`.
+      crate::emit_message(&format_power_infy_2d(
+        &base_str,
+        &format!("-({}/{q})", -p),
       ));
     } else {
       let exp_str = expr_to_string(exp);
@@ -17647,49 +18465,53 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
       // Negative base with fractional exponent: use complex arithmetic
       // (-x)^r = x^r * e^(i*pi*r) = x^r * (cos(pi*r) + i*sin(pi*r))
       let pos_base = a.abs();
-      let magnitude = match exp {
+      let half_power = match exp {
         Expr::FunctionCall { name, args } if name == "Rational" => {
           match args.as_slice() {
-            [Expr::Integer(p), Expr::Integer(2)] => {
+            [Expr::Integer(p), Expr::Integer(2)] => Some(
               crate::functions::math_ast::numeric_utils::machine_half_power(
                 pos_base, *p,
-              )
-            }
-            _ => pos_base.powf(b),
+              ),
+            ),
+            _ => None,
           }
         }
-        _ => pos_base.powf(b),
+        _ => None,
       };
       let angle = std::f64::consts::PI * b;
-      let re = magnitude * angle.cos();
-      let im = magnitude * angle.sin();
-      // Round components that are noise next to the result's size.
-      let re = if re.abs() < 1e-15 * magnitude {
-        0.0
+      let (re, im) = if let Some(magnitude) = half_power {
+        let re = magnitude * angle.cos();
+        let im = magnitude * angle.sin();
+        // Round components that are noise next to the result's size.
+        (
+          if re.abs() < 1e-15 * magnitude {
+            0.0
+          } else {
+            re
+          },
+          if im.abs() < 1e-15 * magnitude {
+            0.0
+          } else {
+            im
+          },
+        )
       } else {
-        re
-      };
-      let im = if im.abs() < 1e-15 * magnitude {
-        0.0
-      } else {
-        im
+        // Wolfram keeps the cosine's rounding noise, so `(-2.)^0.5` is
+        // `8.659560562354932*^-17 + 1.414213562373095*I`. An inexact
+        // exponent takes the magnitude as Exp[b Log[|a|]], an exact one
+        // as a correctly rounded power (`(-8.)^(1/3)` has magnitude 2).
+        let magnitude = if matches!(exp, Expr::Real(_)) {
+          (b * pos_base.ln()).exp()
+        } else {
+          pos_base.powf(b)
+        };
+        (magnitude * angle.cos(), magnitude * angle.sin())
       };
       if im == 0.0 {
         Ok(Expr::Real(re))
       } else {
-        // Return re + im*I as a complex expression
-        let im_part = if im == 1.0 {
-          id_expr("I")
-        } else if im == -1.0 {
-          neg(id_expr("I"))
-        } else {
-          times(vec![Expr::Real(im), id_expr("I")])
-        };
-        if re == 0.0 {
-          Ok(im_part)
-        } else {
-          Ok(plus(vec![Expr::Real(re), im_part]))
-        }
+        // A machine complex number keeps both parts: `0. + 1.*I`.
+        Ok(build_complex_float_expr_keep_real(re, im))
       }
     } else if has_real {
       // A power past the machine range is promoted to an arbitrary-
@@ -17730,9 +18552,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     if let Expr::Integer(n) = exp
       && *n != 0
       && *n != 1
+      && contains_real(base)
       && let Some((a, b)) = try_extract_complex_float(base)
       && (b != 0.0 || contains_imaginary_unit(base))
-      && contains_real(base)
     {
       let (re, im) = wolfram_powi_complex(a, b, *n);
       return Ok(machine_complex_result(re, im));
@@ -17740,14 +18562,15 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     // Try complex float evaluation: z^w = exp(w * log(z))
     // Only apply when at least one operand contains an actual Real (float),
     // to avoid prematurely converting exact symbolic forms like E^(I*Pi/3).
-    if let (Some((a, b)), Some((c, d))) = (
-      try_extract_complex_float(base),
-      try_extract_complex_float(exp),
-    ) && (b != 0.0
-      || d != 0.0
-      || contains_imaginary_unit(base)
-      || contains_imaginary_unit(exp))
-      && (contains_real(base) || contains_real(exp))
+    if (contains_real(base) || contains_real(exp))
+      && let (Some((a, b)), Some((c, d))) = (
+        try_extract_complex_float(base),
+        try_extract_complex_float(exp),
+      )
+      && (b != 0.0
+        || d != 0.0
+        || contains_imaginary_unit(base)
+        || contains_imaginary_unit(exp))
     {
       // log(z) = ln|z| + i*arg(z); `hypot` stays finite for parts past
       // 1e154, whose squares overflow.
@@ -18679,6 +19502,42 @@ pub fn try_eval_to_f64_with_infinity(expr: &Expr) -> Option<f64> {
 /// SparseArray replaced by its dense form (so Max/Min compare over the
 /// expanded elements). Returns `None` when no argument is a SparseArray.
 fn densify_sparse_args(args: &[Expr]) -> Option<Vec<Expr>> {
+  // A ByteArray, at any depth of the lists, is compared over its bytes.
+  fn bytes_as_lists(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::List(items) => {
+        let mapped: Vec<Option<Expr>> =
+          items.iter().map(bytes_as_lists).collect();
+        mapped.iter().any(Option::is_some).then(|| {
+          Expr::List(
+            items
+              .iter()
+              .zip(mapped)
+              .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+              .collect(),
+          )
+        })
+      }
+      Expr::FunctionCall { name, .. } if name == "ByteArray" => {
+        crate::functions::string_ast::byte_array_bytes(e).map(|bytes| {
+          Expr::List(
+            bytes.into_iter().map(|b| Expr::Integer(b.into())).collect(),
+          )
+        })
+      }
+      _ => None,
+    }
+  }
+  let bytes: Vec<Option<Expr>> = args.iter().map(bytes_as_lists).collect();
+  if bytes.iter().any(Option::is_some) {
+    return Some(
+      args
+        .iter()
+        .zip(bytes)
+        .map(|(a, m)| m.unwrap_or_else(|| a.clone()))
+        .collect(),
+    );
+  }
   if !args.iter().any(
     |a| matches!(a, Expr::FunctionCall { name, .. } if name == "SparseArray"),
   ) {
@@ -18753,8 +19612,9 @@ pub(crate) fn unorderable_display(
   // A numeric quantity with a non-zero imaginary part (I Sqrt[2]).
   if try_eval_to_f64(e).is_none()
     && crate::functions::predicate_ast::is_numeric_q(e)
-    && let Ok(n) =
+    && let Ok(n) = crate::quietly(|| {
       crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+    })
     && crate::functions::predicate_ast::is_complex_number(&n)
   {
     return Some(MessagePiece::Expr(e));
@@ -18763,6 +19623,33 @@ pub(crate) fn unorderable_display(
 }
 
 /// Shared implementation of Max (`is_max`) and Min.
+/// The first largest (`is_max`) or smallest item when every item is an
+/// `Integer` or a finite `Real`, or `None` when any item is anything else.
+fn plain_number_extremum<'a>(
+  items: &[&'a Expr],
+  is_max: bool,
+) -> Option<&'a Expr> {
+  let value = |e: &Expr| match e {
+    // Integers that convert to f64 exactly, so ties stay ties.
+    Expr::Integer(n) if n.unsigned_abs() <= 1 << 53 => Some(*n as f64),
+    Expr::Real(f) if f.is_finite() => Some(*f),
+    _ => None,
+  };
+  let mut best: Option<(&'a Expr, f64)> = None;
+  for &item in items {
+    let v = value(item)?;
+    let better = match best {
+      None => true,
+      Some((_, b)) if is_max => v > b,
+      Some((_, b)) => v < b,
+    };
+    if better {
+      best = Some((item, v));
+    }
+  }
+  best.map(|(e, _)| e)
+}
+
 fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   let head = if is_max { "Max" } else { "Min" };
   let identity = || {
@@ -18800,6 +19687,13 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   let items = flatten_lists(args);
   if items.is_empty() {
     return Ok(identity());
+  }
+
+  // Only machine integers and reals (an image's pixel data, a list of
+  // samples): one linear pass picks the first extreme item, as the general
+  // path below does, without its canonical sorting of every item.
+  if let Some(best) = plain_number_extremum(&items, is_max) {
+    return Ok(best.clone());
   }
 
   // All-Quantity case: compare magnitudes after unit conversion and return the
@@ -19152,10 +20046,14 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
       _ => continue,
     };
     let Some((m, k)) = *part else { continue };
-    if m == 0.0 || !m.is_finite() {
+    // A zero of accuracy a errs by 10^-a.
+    let term = if m == 0.0 && is_big_zero(arg) {
+      -prec - scale as f64
+    } else if m == 0.0 || !m.is_finite() {
       continue;
-    }
-    let term = m.abs().log10() + (k - scale) as f64 - prec;
+    } else {
+      m.abs().log10() + (k - scale) as f64 - prec
+    };
     let (hi, lo) = (log_error.max(term), log_error.min(term));
     log_error = hi + (1.0 + 10f64.powf(lo - hi)).log10();
   }
@@ -19179,7 +20077,8 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
     crate::clamp_to_precision_bounds(if !log_v.is_finite() || !has_error {
       min_prec()
     } else {
-      (log_v - log_error).max(1.0)
+      // (A sum below its error is a zero, decided before this.)
+      (log_v - log_error).max(f64::MIN_POSITIVE)
     })
   };
   let log_abs = |v: f64| v.abs().log10();
@@ -19402,8 +20301,22 @@ fn try_bigfloat_power(
   };
 
   let rm = RoundingMode::ToEven;
-  let result_prec =
-    crate::clamp_to_precision_bounds(base_prec - exp_val.abs().log10());
+  // The base's relative error contributes |y| times itself; an inexact
+  // exponent's error contributes |Log[x]| times its absolute error.
+  let result_prec = crate::clamp_to_precision_bounds(match exp {
+    Expr::BigFloat(_, exp_prec) => {
+      let log_base = match base {
+        Expr::BigFloat(digits, _) => {
+          digits.parse::<f64>().map_or(0.0, |x| x.abs().ln().abs())
+        }
+        _ => 0.0,
+      };
+      let y = exp_val.abs();
+      -(y * 10f64.powf(-base_prec) + log_base * y * 10f64.powf(-exp_prec))
+        .log10()
+    }
+    _ => base_prec - exp_val.abs().log10(),
+  });
   let bits = nominal_bits(base_prec.max(result_prec).ceil() as usize);
   let mut cc = match crate::functions::math_ast::numerical::astro_consts() {
     Ok(c) => c,
@@ -19578,6 +20491,27 @@ fn bigfloat_negative_base_power(
 /// `1/p_result = sum 1/p_i`.
 fn bigfloat_times(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use astro_float::{BigFloat, RoundingMode};
+
+  // A zero of accuracy a times anything is a zero: its error 10^-a scales
+  // with the other factors (`0``1 * 3.`20` is `0``0.52…`), and two zeros
+  // multiply their errors (`0``1 * 0``2` is `0``3.`).
+  if args.iter().any(is_big_zero) {
+    let mut accuracy = 0.0;
+    for arg in args {
+      match arg {
+        Expr::BigFloat(_, a) if is_big_zero(arg) => accuracy += a,
+        other => match crate::functions::math_ast::try_eval_to_f64(other) {
+          Some(v) if v != 0.0 && v.is_finite() => accuracy -= v.abs().log10(),
+          _ => {
+            return Err(InterpreterError::EvaluationError(
+              "bigfloat_times: no magnitude for a factor of a zero".into(),
+            ));
+          }
+        },
+      }
+    }
+    return Ok(Expr::BigFloat("0".to_string(), accuracy));
+  }
 
   // Combine per-factor relative errors. Each finite-precision factor
   // contributes `10^(-p)` to the result's total relative error; the

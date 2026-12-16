@@ -2217,6 +2217,28 @@ mod simplify {
 mod factor {
   use super::*;
 
+  // A sum of fractions whose denominators cancel completely when put over
+  // a common denominator factors as the polynomial that is left, not as
+  // the original sum.
+  #[test]
+  fn sum_of_fractions_with_cancelling_denominators() {
+    assert_eq!(
+      interpret("Factor[1/(x - 1) - 1/(x + 1) + 2/(1 - x^2)]").unwrap(),
+      "0"
+    );
+    assert_eq!(interpret("Factor[1/(x - 1) + 1/(1 - x)]").unwrap(), "0");
+    assert_eq!(
+      interpret("Factor[1/(x - 1) - 1/(x + 1) + 2/(1 - x^2) + x^2 - 1]")
+        .unwrap(),
+      "(-1 + x)*(1 + x)"
+    );
+    assert_eq!(interpret("Factor[a/(a - b) + b/(b - a)]").unwrap(), "1");
+    assert_eq!(
+      interpret("Factor[x/(x + y) + y/(x + y) + x y - 1]").unwrap(),
+      "x*y"
+    );
+  }
+
   // A univariate polynomial with machine-number coefficients factors
   // numerically: the leading coefficient times monic linear factors for
   // the real roots and monic quadratics for complex-conjugate pairs, every
@@ -3137,6 +3159,28 @@ mod factor_list {
 mod cancel {
   use super::*;
 
+  // A Cancel result is evaluated, so the products in it are flat; a
+  // later Cancel of an expression built from it keeps its value (the
+  // rational factor nested in `Times[-1, Times[-1/432, …]]` was lost).
+  #[test]
+  fn result_feeds_a_later_cancel_unchanged_in_value() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "t = Cancel[(9/a + 3/(a (a^2 - 1)) - a/(a^2 - 1))/12]; \
+         s = q t (3 - a^2)/(a^2 - 1)/36 + q^3 t/(54 (a^2 - 1)); \
+         Together[Cancel[s/p] - s/p]"
+      )
+      .unwrap(),
+      "0"
+    );
+    assert_eq!(
+      interpret("StringFreeQ[ToString[FullForm[t]], \"Times[-1, Times[\"]")
+        .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn expanded_numerator_powers_are_not_newly_factored() {
     for head in ["Cancel", "Together"] {
@@ -4023,6 +4067,35 @@ mod together {
       )
       .unwrap(),
       "{{8333/2500, 5333/5000}, {8333/2500, 5333/5000}}"
+    );
+  }
+
+  // The roots of a multi-variable polynomial system come out of an
+  // eigenvalue routine that lists the root farther from zero first: two
+  // negative intersections list the more negative one first, while positive
+  // ones stay descending. (Ground truth: the stored snapshots of a
+  // Demonstration that takes `[[1]]` of a line-circle NSolve and draws the
+  // lower-left intersection.)
+  #[test]
+  fn nsolve_system_lists_the_larger_magnitude_root_first() {
+    assert_eq!(
+      interpret("NSolve[y == -0.5 x && (x + 2.)^2 + y^2 == 1., {x, y}]")
+        .unwrap(),
+      "{{x -> -2., y -> 1.}, {x -> -1.2, y -> 0.6}}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^4 {x, y} /. NSolve[y == 2.5 x && (x - 0.9)^2 + (y + 0.7)^2 == 2., {x, y}]]"
+      )
+      .unwrap(),
+      "{{-4494, -11234}, {2149, 5372}}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^4 {x, y} /. NSolve[y == 2.5 x && (x - 0.9)^2 + (y - 0.7)^2 == 1.2, {x, y}]]"
+      )
+      .unwrap(),
+      "{{7117, 17791}, {194, 485}}"
     );
   }
 
@@ -6726,7 +6799,8 @@ mod solve {
          {x, y}]; Round[{x, y} /. s, 0.001]"
       )
       .unwrap(),
-      "{{0.365, -1.6}, {-5.557, -5.59}}"
+      // wolframscript's order: the root farther from zero first.
+      "{{-5.557, -5.59}, {0.365, -1.6}}"
     );
   }
 
@@ -8612,6 +8686,54 @@ mod solve_inexact_nonlinear_system_exactly {
     let messages = woxi::get_captured_messages_raw();
     assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
   }
+
+  /// Eliminating `r` from three circles with collinear centers leaves
+  /// equations in `x` alone that contradict each other. With machine
+  /// coefficients the system has no solution either, instead of roots of
+  /// rounding noise around 10^16.
+  #[test]
+  fn inconsistent_system_after_elimination_has_no_solution() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Solve[{x^2 + y^2 == (0.3 + r)^2, (x - 1)^2 + y^2 == (0.3 + r)^2, \
+         (x - 2)^2 + y^2 == (0.3 + r)^2}, {x, y, r}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[{x^2 + y^2 == (0.7 + r)^2, (x - 3)^2 + y^2 == (0.7 + r)^2, \
+         (x - 5)^2 + y^2 == (0.7 + r)^2}, {x, y, r}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Solve[{x + y == 1.5, x - y == 0.5, x^2 + y^2 + z^2 == 1.25, \
+         2.1 x - 0.3 == y}, {x, y, z}]"
+      )
+      .unwrap(),
+      "{}"
+    );
+  }
+
+  /// The same circles with a different radius on the last one do touch.
+  #[test]
+  fn consistent_collinear_circle_system_keeps_its_solutions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Length[Quiet[Solve[{x^2 + y^2 == (0.7 + r)^2, \
+         (x - 3)^2 + y^2 == (0.7 + r)^2, (x - 5)^2 + y^2 == (1.2 + r)^2}, \
+         {x, y, r}]]]"
+      )
+      .unwrap(),
+      "2"
+    );
+  }
 }
 
 mod solve_ratnz_only_for_polynomial_systems {
@@ -9341,6 +9463,21 @@ mod reduce_generalized_variables {
 
 mod rsolve {
   use super::*;
+
+  // Regression for #4011: a chained initial condition is one condition per
+  // link. The result is compared by value, since its form differs from
+  // wolframscript's (see conformance_gaps.md).
+  #[test]
+  fn chained_initial_condition() {
+    assert_eq!(
+      interpret(
+        "sol = RSolve[{a[n] == a[n - 1] + 2 a[n - 2], a[0] == a[1] == 1}, \
+         a[n], n]; Table[Expand[a[n] /. First[sol]], {n, 0, 5}]"
+      )
+      .unwrap(),
+      "{1, 1, 3, 5, 11, 21}"
+    );
+  }
 
   // The Riccati recurrence k0 + k1 x[n] + k2 x[n+1] + x[n] x[n+1] == 0. Its
   // closed form is written differently from wolframscript's, but C[1] means
@@ -10714,6 +10851,16 @@ mod to_rules {
 }
 
 mod reduce {
+  // Regression for #4014: a statement without variables is its own answer.
+  #[test]
+  fn boolean_statement_without_variables() {
+    assert_eq!(interpret("Reduce[True]").unwrap(), "True");
+    assert_eq!(interpret("Reduce[False]").unwrap(), "False");
+    assert_eq!(interpret("Reduce[x == x]").unwrap(), "True");
+    assert_eq!(interpret("Reduce[2 > 3]").unwrap(), "False");
+    assert_eq!(interpret("Reduce[True, {}]").unwrap(), "True");
+  }
+
   #[test]
   fn linear_equations_back_substitute_expanded() {
     assert_eq!(
@@ -12370,13 +12517,15 @@ mod nsolve {
     // The rationalized system's quadratic is numericized from its closed
     // form instead of being solved and simplified in radicals, which cost
     // seconds per intersection (AConcurrencyOfLinesJoiningOrthocenters).
+    // The `y` roots sum to a positive number, so the smaller comes first
+    // (see `two_point_system_order`).
     assert_eq!(
       interpret(
         "Round[{x, y} /. NSolve[{(y - 0.2) 1.5 == 0.5 (x - 0.1), \
          (x - 0.3)^2 + (y - 0.4)^2 == 1.2^2}, {x, y}], 10.^-12]"
       )
       .unwrap(),
-      "{{1.472077735847, 0.657359245282}, {-0.792077735847, -0.097359245282}}"
+      "{{-0.792077735847, -0.097359245282}, {1.472077735847, 0.657359245282}}"
     );
   }
 
@@ -12695,6 +12844,51 @@ mod nsolve {
     assert_eq!(
       interpret("NSolve[{x + y - 3, x - y == 1}, {x, y}]").unwrap(),
       "{{x -> 2., y -> 1.}}"
+    );
+  }
+
+  // Two solutions of a multi-variable system come in the order of the
+  // eigenvalues of the companion matrix of the last unknown's quadratic.
+  #[test]
+  fn two_point_system_order() {
+    // Two circles through the origin: the other intersection comes first.
+    for r in ["2.44", "1.7", "0.6"] {
+      assert_eq!(
+        interpret(&format!(
+          "Sign[y /. NSolve[{{(x + 1)^2 + y^2 == 1, \
+           x^2 + (y + {r})^2 == {r}^2}}, {{x, y}}]]"
+        ))
+        .unwrap(),
+        "{-1, 0}",
+        "{r}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        "Round[1000 {x, y} /. NSolve[{(x + 1)^2 + y^2 == 1, \
+         x^2 + (y + 2.44)^2 == 2.44^2}, {x, y}]]"
+      )
+      .unwrap(),
+      "{{-1712, -702}, {0, 0}}"
+    );
+    // wolframscript-verified: roots of the last unknown `y` summing to a
+    // positive number come smaller first ...
+    assert_eq!(
+      interpret(
+        "Round[10^4 y /. NSolve[x == 0.47 ss + 0.13 && y == 0.85 ss + 0.99 && \
+         (-0.039 + x)^2 + (-1.015 + y)^2 == 0.034, {x, y, ss}]]"
+      )
+      .unwrap(),
+      "{8306, 11106}"
+    );
+    // ... and summing to a negative number larger first.
+    assert_eq!(
+      interpret(
+        "Round[10^4 y /. NSolve[x == 1 + ss && y == 2 ss && \
+         x^2 + y^2 == 3., {x, y, ss}]]"
+      )
+      .unwrap(),
+      "{9266, -17266}"
     );
   }
 
@@ -13285,6 +13479,39 @@ mod linear_programming {
 
 mod find_root {
   use super::*;
+
+  // A multivariate Newton step is first cut back to 10 times the norm of
+  // the current point (`"MaxRelativeStepSize" -> 10`) and then shortened
+  // by the quadratic/cubic backtracking line search; a trial whose
+  // residual overflows shrinks the step by the minimum factor 1/10. An
+  // uncapped first step from this poor start of a ternary NRTL
+  // liquid-liquid split (water/DMSO/THF at 20 °C) jumped to mole
+  // fractions of ~30 and stalled in a spurious minimum of the merit
+  // function, returning the start point unchanged. wolframscript reaches
+  // the split heavy {0.514, 0.063} / light {0.171, 0.009} phases.
+  #[test]
+  fn multivariate_line_search_caps_the_newton_step() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "tau = {{0, -173.01, 71.45}, {-1031.42, 0, 473.31}, \
+         {556.49, -402.56, 0}}/293.15; g = Exp[-0.2 tau]; \
+         lnGamma[x_] := Table[Sum[tau[[j, i]] g[[j, i]] x[[j]], {j, 3}]/\
+         Sum[g[[k, i]] x[[k]], {k, 3}] + Sum[x[[j]] g[[i, j]]/\
+         Sum[g[[k, j]] x[[k]], {k, 3}] (tau[[i, j]] - Sum[x[[m]] tau[[m, j]] \
+         g[[m, j]], {m, 3}]/Sum[g[[k, j]] x[[k]], {k, 3}]), {j, 3}], {i, 3}]; \
+         heavy = {a1, a2, 1 - a1 - a2}; light = {b1, b2, 1 - b1 - b2}; \
+         eqs = Join[Thread[heavy Exp[lnGamma[heavy]] == \
+         light Exp[lnGamma[light]]], {p + q == 1, a1 p + b1 q == 3/4, \
+         a2 p + b2 q == 1/10}]; \
+         sol = FindRoot[eqs, {a2, 0.1}, {a1, 0.2}, {b2, 0.8}, {b1, 0.1}, \
+         {p, 0.05}, {q, 0.5}]; \
+         Round[1000 {a1, a2, b1, b2, p} /. sol]"
+      )
+      .unwrap(),
+      "{514, 63, 171, 9, 1689}"
+    );
+  }
 
   // In a search region a Newton step is cut back to the region's edge
   // and then shortened by a quadratic/cubic line search, so no point
@@ -14596,6 +14823,28 @@ mod polynomial_lcm {
 
   // Coprime inputs have GCD 1 and an unscaled LCM; rational contents
   // combine (differential fuzzer, seed 20261011; wolframscript-verified).
+  // Rational functions: the gcd of the numerators over the lcm of the
+  // denominators, the rule the rational-content case above follows.
+  #[test]
+  fn rational_functions() {
+    assert_eq!(
+      interpret(
+        "PolynomialGCD[(x - 1) (x - 2)/((x - 3) (x - 4)), \
+         (x - 1) (x - 5)/((x - 3) (x - 6))]"
+      )
+      .unwrap(),
+      "(-1 + x)/((-6 + x)*(-4 + x)*(-3 + x))"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[x^2/(x + 1), x/(x - 1)]").unwrap(),
+      "x/((-1 + x)*(1 + x))"
+    );
+    assert_eq!(
+      interpret("PolynomialGCD[(x^2 - 1)/(x + 2), (x - 1)/(x + 3)]").unwrap(),
+      "(-1 + x)/((2 + x)*(3 + x))"
+    );
+  }
+
   #[test]
   fn coprime_and_rational_content() {
     assert_eq!(interpret("PolynomialGCD[x^2, 1 - 4x^2]").unwrap(), "1");
@@ -19049,19 +19298,26 @@ mod find_sequence_function {
       interpret("FindSequenceFunction[{x, y}, 3]").unwrap(),
       "x + 2*(-x + y)"
     );
-    for (code, shown) in [
-      ("FindSequenceFunction[x, y]", "FindSequenceFunction[x, y]"),
-      ("FindSequenceFunction[1/2]", "FindSequenceFunction[1/2]"),
-    ] {
-      let result = interpret_with_stdout(code).unwrap();
-      assert_eq!(result.result, shown);
-      assert_eq!(
-        result.warnings,
-        vec![format!(
-          "FindSequenceFunction::list: List expected at position 1 in {shown}."
-        )]
-      );
-    }
+    let result = interpret_with_stdout("FindSequenceFunction[x, y]").unwrap();
+    assert_eq!(result.result, "FindSequenceFunction[x, y]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindSequenceFunction::list: List expected at position 1 in \
+         FindSequenceFunction[x, y]."
+      ]
+    );
+    // A rational in the message is typeset in 2D, as wolframscript does.
+    let result = interpret_with_stdout("FindSequenceFunction[1/2]").unwrap();
+    assert_eq!(result.result, "FindSequenceFunction[1/2]");
+    assert_eq!(
+      result.warnings,
+      vec![format!(
+        "{0}1\nFindSequenceFunction::list: List expected at position 1 in \
+         FindSequenceFunction[-].\n{0}2",
+        " ".repeat(80)
+      )]
+    );
   }
 
   #[test]
@@ -22387,6 +22643,73 @@ mod groebner_basis {
 
 mod resolve {
   use super::*;
+
+  #[test]
+  fn boolean_quantifiers_decided() {
+    assert_eq!(
+      interpret("Resolve[Exists[{p, q}, p && !q]]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("Resolve[ForAll[{p, q}, Xor[p, q]]]").unwrap(),
+      "False"
+    );
+    assert_eq!(interpret("Resolve[ForAll[p, p || !p]]").unwrap(), "True");
+    assert_eq!(
+      interpret("Resolve[ForAll[p, Exists[q, Xor[p, q]]]]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("Resolve[Exists[p, p && !p], Booleans]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn boolean_quantifiers_over_boolean_functions() {
+    // Relations between two-place truth functions: BooleanFunction[15, 2]
+    // is always true, BooleanFunction[9, 2] is the equivalence.
+    for (code, expected) in [
+      (
+        "Resolve[ForAll[{p, q}, Implies[BooleanFunction[15, 2][p, q], \
+         BooleanFunction[9, 2][p, q]]]]",
+        "False",
+      ),
+      (
+        "Resolve[ForAll[{p, q}, Implies[BooleanFunction[9, 2][p, q], \
+         BooleanFunction[15, 2][p, q]]]]",
+        "True",
+      ),
+      (
+        "Resolve[Exists[{p, q}, BooleanFunction[15, 2][p, q] && \
+         !BooleanFunction[9, 2][p, q]]]",
+        "True",
+      ),
+      (
+        "Resolve[Exists[{p, q}, BooleanFunction[6, 2][p, q] && \
+         BooleanFunction[9, 2][p, q]]]",
+        "False",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn boolean_quantifiers_with_free_variables() {
+    assert_eq!(interpret("Resolve[Exists[p, p && q]]").unwrap(), "q");
+    assert_eq!(
+      interpret("Resolve[Exists[a, (a || b) && (!a || c)]]").unwrap(),
+      "b || c"
+    );
+  }
+
+  #[test]
+  fn boolean_quantifiers_with_conditions() {
+    // Exists[x, cond, body] and ForAll[x, cond, body]
+    assert_eq!(interpret("Resolve[Exists[p, q, p && q]]").unwrap(), "q");
+    assert_eq!(interpret("Resolve[ForAll[p, q, p || q]]").unwrap(), "True");
+  }
 
   #[test]
   fn exists_decisions() {
@@ -30241,6 +30564,297 @@ mod roots_and_solve_values_messages {
       vec![
         "SolveValues::bdomv: Warning: Foo is not a valid domain specification. Assuming it is a variable to eliminate."
       ]
+    );
+  }
+}
+
+// A square polynomial system with machine coefficients is solved for all
+// its isolated roots (numerically, by homotopy continuation, where the
+// rationalized system is beyond exact elimination). Regressions: a
+// coefficient off by rounding (`0.1 + 0.2`) rationalized to a fraction
+// with a 17-digit denominator, whose exact elimination did not finish or
+// lost roots, and a chained equation `a == b == c` was not recognized as
+// polynomial, so the inexact elimination dropped roots (or found none).
+mod solve_inexact_square_polynomial_systems {
+  use super::*;
+
+  /// The roots, each rounded to six decimals (as integers).
+  fn rounded(system: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "Round[10^6 ({{x, y, z}} /. Solve[{system}, {{x, y, z}}])]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn rounded_coefficient_keeps_every_root() {
+    // The roots at x == 0, where every term of x (x - y) vanishes, were
+    // the ones lost.
+    assert_eq!(
+      rounded(
+        "x (x - y) == 0 && z^2 - (0.1 + 0.2) x == 1 && \
+         x^2 + y^2 + z^2 == 2.7"
+      ),
+      "{{-1000000, -1000000, -836660}, {-1000000, -1000000, 836660}, \
+       {0, -1303840, -1000000}, {0, -1303840, 1000000}, \
+       {0, 1303840, -1000000}, {0, 1303840, 1000000}, \
+       {850000, 850000, -1120268}, {850000, 850000, 1120268}}"
+    );
+    let messages = woxi::get_captured_messages_raw();
+    assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
+  }
+
+  /// Directions `v` along which a triangle's vertices, projected onto
+  /// the plane through its centroid orthogonal to `v`, form an
+  /// equilateral triangle. Rounding makes the chained system's
+  /// coefficients noisy; the elimination found no solution at all.
+  #[test]
+  fn equilateral_projection_directions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "onto[p_, g_] := p + ((g - p) . {x, y, z}) {x, y, z}; \
+         d2[p_, q_, g_] := Total[(onto[p, g] - onto[q, g])^2]; \
+         c = N[{-1/3, 4/5, 0}]; a = {0, 0, 0}; b = {1, 0, 0}; \
+         g = (a + b + c)/3; \
+         s = Solve[d2[a, b, g] == d2[a, c, g] == d2[b, c, g] && \
+         x^2 + y^2 + z^2 == 1, {x, y, z}]; \
+         {Length[s], Round[10^6 Cases[{x, y, z} /. s, {__Real}]], \
+         Max[Abs[{d2[a, b, g] - d2[a, c, g], d2[a, c, g] - d2[b, c, g], \
+         x^2 + y^2 + z^2 - 1} /. s]] < 10^-12}"
+      )
+      .unwrap(),
+      // The two antipodal pairs of real directions, then four complex
+      // solutions.
+      "{8, {{-805302, 454654, -380497}, {-805302, 454654, 380497}, \
+       {805302, -454654, -380497}, {805302, -454654, 380497}}, True}"
+    );
+  }
+}
+
+mod trig_to_exp_expansion_rule {
+  use super::*;
+
+  // TrigToExp substitutes each function by its scaled-sum exponential form
+  // and expands the result only when that leaves it less than 1.5 times as
+  // large by LeafCount.
+  #[test]
+  fn expands_when_small() {
+    for (code, expected) in [
+      (
+        "TrigToExp[Cos[x]^2]",
+        "1/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[x (Cos[y] - Cos[x])]",
+        "-1/2*x/E^(I*x) - (E^(I*x)*x)/2 + x/(2*E^(I*y)) + (E^(I*y)*x)/2",
+      ),
+      (
+        "TrigToExp[Cos[x] (Cos[x] + 1)]",
+        "1/2 + 1/(2*E^(I*x)) + E^(I*x)/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[(Sin[x] - Cos[x])^3]",
+        "(-3/4 + (3*I)/4)/E^(I*x) - (3/4 + (3*I)/4)*E^(I*x) + (1/4 + I/4)/E^((3*I)*x) + (1/4 - I/4)*E^((3*I)*x)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn keeps_the_scaled_sums_when_large() {
+    for (code, expected) in [
+      (
+        "TrigToExp[(Cos[x] + 1)^2]",
+        "(1 + (E^(-I*x) + E^(I*x))/2)^2",
+      ),
+      ("TrigToExp[(2 Cos[x] + 1)^2]", "(1 + E^(-I*x) + E^(I*x))^2"),
+      (
+        "TrigToExp[Cos[x] Sin[y]]",
+        "I/4*(E^(-I*x) + E^(I*x))*(E^(-I*y) - E^(I*y))",
+      ),
+      (
+        "TrigToExp[(Cos[x] + y)^2 + z]",
+        "((E^(-I*x) + E^(I*x))/2 + y)^2 + z",
+      ),
+      (
+        "TrigToExp[1/(Cos[x] + 1)]",
+        "(1 + (E^(-I*x) + E^(I*x))/2)^(-1)",
+      ),
+      (
+        "TrigToExp[(1 + Cos[2 (x + y)])^2]",
+        "(1 + (E^((-2*I)*(x + y)) + E^((2*I)*(x + y)))/2)^2",
+      ),
+      (
+        "TrigToExp[Sin[x]/(Cos[x] + Sin[x])]",
+        "(I/2*(E^(-I*x) - E^(I*x)))/(I/2*(E^(-I*x) - E^(I*x)) + (E^(-I*x) + E^(I*x))/2)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn inside_numeric_functions_and_relations() {
+    for (code, expected) in [
+      ("TrigToExp[Log[Cos[x]]]", "Log[(E^(-I*x) + E^(I*x))/2]"),
+      ("TrigToExp[Abs[Cos[x]]]", "Abs[E^(-I*x) + E^(I*x)]/2"),
+      (
+        "TrigToExp[Max[Cos[x], 1]]",
+        "Max[1, (E^(-I*x) + E^(I*x))/2]",
+      ),
+      (
+        "TrigToExp[Sin[Cos[x]]]",
+        "I/2/E^(I/2*(E^(-I*x) + E^(I*x))) - I/2*E^(I/2*(E^(-I*x) + E^(I*x)))",
+      ),
+      ("TrigToExp[g[Cos[x]]]", "g[Cos[x]]"),
+      ("TrigToExp[Cos[x] :> Sin[x]]", "Cos[x] :> Sin[x]"),
+      (
+        "TrigToExp[Cos[x] == Sin[x]^2]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 == 1/2 - 1/(4*E^((2*I)*x)) - E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[Cos[x] -> Sin[x]]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 -> I/2/E^(I*x) - I/2*E^(I*x)",
+      ),
+      (
+        "TrigToExp[Cos[x] > 0 && Sin[x] < 1]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 > 0 && I/2/E^(I*x) - I/2*E^(I*x) < 1",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod expand_keeps_denominators {
+  use super::*;
+
+  // Expand multiplies out numerators only; ExpandDenominator and ExpandAll
+  // expand denominators.
+  #[test]
+  fn denominators_stay_as_written() {
+    for (code, expected) in [
+      ("Expand[x/(2 (a + b) + c)]", "x/(2*(a + b) + c)"),
+      (
+        "Expand[(x + y)/(2 (a + b) + c)]",
+        "x/(2*(a + b) + c) + y/(2*(a + b) + c)",
+      ),
+      ("Expand[1/(2 (a + b) + c)]", "(2*(a + b) + c)^(-1)"),
+      ("Expand[(2 (a + b) + c)^-2]", "(2*(a + b) + c)^(-2)"),
+      ("Expand[x/((a + b)^2 + c)]", "x/((a + b)^2 + c)"),
+      ("Expand[1/(I (a + b) + c)]", "(I*(a + b) + c)^(-1)"),
+      ("ExpandAll[x/(2 (a + b) + c)]", "x/(2*a + 2*b + c)"),
+      ("ExpandDenominator[x/(2 (a + b) + c)]", "x/(2*a + 2*b + c)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod trig_to_exp_reciprocal_hyperbolics {
+  use super::*;
+
+  #[test]
+  fn coth_arccsch_arcsech() {
+    for (code, expected) in [
+      ("TrigToExp[Coth[x]]", "(E^(-x) + E^x)/(-E^(-x) + E^x)"),
+      (
+        "TrigToExp[Coth[2 x + y]]",
+        "(E^(-2*x - y) + E^(2*x + y))/(-E^(-2*x - y) + E^(2*x + y))",
+      ),
+      ("TrigToExp[Csch[x]]", "2/(-E^(-x) + E^x)"),
+      ("TrigToExp[ArcCsch[x]]", "Log[Sqrt[1 + x^(-2)] + x^(-1)]"),
+      (
+        "TrigToExp[ArcSech[x]]",
+        "Log[Sqrt[-1 + x^(-1)]*Sqrt[1 + x^(-1)] + x^(-1)]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod cancel_factorwise {
+  use super::*;
+
+  // Cancel works factor by factor on products: content comes out of each
+  // sum factor, gcds split numerator and denominator factors, and factors
+  // with nothing to cancel stay as written.
+  #[test]
+  fn products_cancel_factor_by_factor() {
+    for (code, expected) in [
+      ("Cancel[(x + 1) (x^2 - 1)/(x - 1)]", "(1 + x)^2"),
+      ("Cancel[(x + 2) (x^2 - 1)/(x - 1)]", "(1 + x)*(2 + x)"),
+      (
+        "Cancel[(x^2 - 1) (y^2 - 1)/((x - 1) (y - 1))]",
+        "(1 + x)*(1 + y)",
+      ),
+      ("Cancel[2 (x^2 - 1)/(x - 1)]", "2*(1 + x)"),
+      ("Cancel[a (x^2 - 1)/(x + 2)]", "(a*(-1 + x^2))/(2 + x)"),
+      ("Cancel[(1 + a) (x^2 - 1)/(x - 1)]", "(1 + a)*(1 + x)"),
+      (
+        "Cancel[Sqrt[2 - x] (x^2 - 4)/(x - 2)]",
+        "Sqrt[2 - x]*(2 + x)",
+      ),
+      ("Cancel[(2 x + 2) y/(4 x)]", "((1 + x)*y)/(2*x)"),
+      ("Cancel[a (2 x + 2)]", "2*a*(1 + x)"),
+      ("Cancel[a (2 x + 2)/(4 x + 6)]", "(a*(1 + x))/(3 + 2*x)"),
+      (
+        "Cancel[(2 x + 2 y) (x - 1)/(x + 3)]",
+        "(2*(-1 + x)*(x + y))/(3 + x)",
+      ),
+      ("Cancel[(x^2 - 1)/((1 - x) y)]", "(-1 - x)/y"),
+      ("Cancel[(x^2 - 1)/(2 (x - 1))]", "(1 + x)/2"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A power b^k with gcd g against the denominator splits into
+  // g^k (b/g)^k.
+  #[test]
+  fn powers_split_by_the_gcd() {
+    for (code, expected) in [
+      ("Cancel[(x^2 - 1)^2/(x - 1)]", "(-1 + x)*(1 + x)^2"),
+      ("Cancel[(x^2 - 1)^3/(x - 1)^2]", "(-1 + x)*(1 + x)^3"),
+      ("Cancel[(x^2 - 1)^2/(x^2 + 2 x + 1)]", "(-1 + x)^2"),
+      ("Cancel[(2 x + 2)^2/(4 x)]", "(1 + x)^2/x"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod simplify_sine_power_reduction {
+  use super::*;
+
+  // Regression for #3971: an even power of Sin reduces to cosines with
+  // alternating signs (Sin[x]^2 = (1 - Cos[2 x])/2), not to Sin[2 x].
+  #[test]
+  fn sin_squared_minus_cos_squared() {
+    assert_eq!(
+      interpret("Simplify[Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(interpret("Simplify[-Cos[2 x]]").unwrap(), "-Cos[2*x]");
+    assert_eq!(
+      interpret("FullSimplify[Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[Sin[2 x]^2 - Cos[2 x]^2]").unwrap(),
+      "-Cos[4*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[Sin[x]^4 - Cos[x]^4]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[3 Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "1 - 2*Cos[2*x]"
     );
   }
 }
