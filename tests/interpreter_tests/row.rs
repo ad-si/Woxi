@@ -450,6 +450,34 @@ mod row_visual_mode {
     assert!(lines[2].0 > 1.0, "last line still flush left: {svg}");
   }
 
+  /// In a `Column` the lines a `\n` breaks a row item into follow the
+  /// column's `Alignment`, which aligns the text of its items: flush left
+  /// by default, so a line after a break starts under the first one.
+  /// Regression: they were always centered on the block.
+  #[test]
+  fn column_aligns_row_newline_lines() {
+    clear_state();
+    let line_xs = |code: &str| -> Vec<f64> {
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      svg
+        .match_indices("<svg x=\"")
+        .map(|(i, m)| {
+          let rest = &svg[i + m.len()..];
+          rest[..rest.find('"').unwrap()].parse().unwrap()
+        })
+        .collect()
+    };
+    let row =
+      "Text@Row[{\"long first line here\\nshort = \", 1.5, \"\\nx = \", 2.5}]";
+    let left = line_xs(&format!("Column[{{{row}}}]"));
+    assert_eq!(left[left.len() - 3..], [0.0, 0.0, 0.0], "{left:?}");
+    let centered = line_xs(&format!("Column[{{{row}}}, Center]"));
+    assert!(centered[centered.len() - 1] > 1.0, "{centered:?}");
+    // On its own the row keeps centering its short lines.
+    let bare = line_xs(row);
+    assert!(bare[2] > 1.0, "{bare:?}");
+  }
+
   /// A newline in the middle of a prose string (a blank line between
   /// paragraphs) also breaks the row, while the one-character-per-line
   /// stack of a typeset fraction stays one block.
