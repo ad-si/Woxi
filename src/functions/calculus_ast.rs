@@ -5833,6 +5833,31 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             }
           }
         }
+        // An unevaluated sum whose iterators do not involve the variable is
+        // differentiated term by term. Products, and sums with a bound that
+        // moves with the variable, keep the derivative unevaluated.
+        "Sum" | "Product" if args.len() >= 2 => {
+          if is_constant_wrt(expr, var) {
+            return Ok(Expr::Integer(0));
+          }
+          // The index of a sum is local to it.
+          if args[1..].iter().any(|i| match i {
+            Expr::List(spec) => {
+              matches!(spec.first(), Some(Expr::Identifier(n)) if n == var)
+                && spec[1..].iter().all(|b| is_constant_wrt(b, var))
+            }
+            _ => false,
+          }) {
+            return Ok(Expr::Integer(0));
+          }
+          let iterator_free = args[1..].iter().all(|i| is_constant_wrt(i, var));
+          if name == "Product" || !iterator_free {
+            return Ok(call("D", vec![expr.clone(), id_expr(var)]));
+          }
+          let mut sum_args = vec![differentiate(&args[0], var)?];
+          sum_args.extend(args[1..].iter().cloned());
+          crate::evaluator::evaluate_expr_to_expr(&call("Sum", sum_args))
+        }
         // Flattened Derivative[n, f, x]: this is the evaluated form of
         // Derivative[n][f][x] (n-th derivative of f at x).
         // D[Derivative[n, f, x], x] = Derivative[n+1][f][x] * D[x, x]

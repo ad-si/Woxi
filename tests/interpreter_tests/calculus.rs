@@ -34985,3 +34985,95 @@ mod limit_cancels_before_lhopital {
     }
   }
 }
+
+mod derivative_of_an_unevaluated_sum {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "D[Sum[x^k/(k!^2 + 1), {k, 0, Infinity}], x]",
+        "Sum[(k*x^(-1 + k))/(1 + k!^2), {k, 0, Infinity}]",
+      ),
+      (
+        "D[Sum[c[k] x^k, {k, 0, n}], x]",
+        "Sum[k*x^(-1 + k)*c[k], {k, 0, n}]",
+      ),
+      (
+        "D[Sum[c[k] x^k, {k, 0, n}], n]",
+        "D[Sum[x^k*c[k], {k, 0, n}], n]",
+      ),
+      ("D[Sum[c[k], {k, 0, n}], x]", "0"),
+      (
+        "D[x Sum[c[k] x^k, {k, 0, n}], x]",
+        "x*Sum[k*x^(-1 + k)*c[k], {k, 0, n}] + Sum[x^k*c[k], {k, 0, n}]",
+      ),
+      ("D[Sum[c[k] y^k, {k, 0, n}], x]", "0"),
+      (
+        "D[Sum[c[k] x^k, {k, 0, x}], x]",
+        "D[Sum[x^k*c[k], {k, 0, x}], x]",
+      ),
+      (
+        "D[Sum[f[k, x], {k, 0, n}], x]",
+        "Sum[Derivative[0, 1][f][k, x], {k, 0, n}]",
+      ),
+      (
+        "D[Sum[f[k, j, x], {k, 0, n}, {j, 1, k}], x]",
+        "Sum[Derivative[0, 0, 1][f][k, j, x], {k, 0, n}, {j, 1, k}]",
+      ),
+      (
+        "D[Product[f[k, x], {k, 1, n}], x]",
+        "D[Product[f[k, x], {k, 1, n}], x]",
+      ),
+      (
+        "D[Product[x + c[k], {k, 1, n}], x]",
+        "D[Product[x + c[k], {k, 1, n}], x]",
+      ),
+      (
+        "D[Sin[Sum[f[k, x], {k, 0, n}]], x]",
+        "Cos[Sum[f[k, x], {k, 0, n}]]*Sum[Derivative[0, 1][f][k, x], {k, 0, n}]",
+      ),
+      ("D[Sum[f[k] + x, {k, 0, n}], x]", "1 + n"),
+      ("D[Sum[f[k, x], k], x]", "Sum[Derivative[0, 1][f][k, x], k]"),
+      (
+        "D[Sum[c[k] x^k, {k, n}], x]",
+        "Sum[k*x^(-1 + k)*c[k], {k, n}]",
+      ),
+      (
+        "D[Sum[c[k] x^k, {k, 0, n, 2}], x]",
+        "Sum[k*x^(-1 + k)*c[k], {k, 0, n, 2}]",
+      ),
+      (
+        "D[Sum[f[k, x, y], {k, 0, n}], x, y]",
+        "Sum[Derivative[0, 1, 1][f][k, x, y], {k, 0, n}]",
+      ),
+      ("D[Product[f[k, x], {k, 1, n}], y]", "0"),
+      (
+        "Derivative[1][Function[x, Sum[c[k] x^k, {k, 0, n}]]][x]",
+        "Sum[k*x^(-1 + k)*c[k], {k, 0, n}]",
+      ),
+      ("D[Sum[c[k] x^k, {k, 0, n}], k]", "0"),
+      (
+        "D[Sum[f[k, j, x], {k, 0, n}, {j, 1, x}], x]",
+        "D[Sum[f[k, j, x], {k, 0, n}, {j, 1, x}], x]",
+      ),
+      (
+        "D[Integrate[f[k, x], {k, 0, 1}], x]",
+        "Integrate[Derivative[0, 1][f][k, x], {k, 0, 1}]",
+      ),
+      ("D[Sum[x^k/k, {k, {1, 2, a}}], x]", "1 + x + x^(-1 + a)"),
+      (
+        "D[Product[f[k, x], {k, 1, n}] x, x]",
+        "x*D[Product[f[k, x], {k, 1, n}], x] + Product[f[k, x], {k, 1, n}]",
+      ),
+      (
+        "D[Sum[x^k y^j a[k, j], {k, 0, n}, {j, 0, m}], x, y]",
+        "Sum[j*k*x^(-1 + k)*y^(-1 + j)*a[k, j], {k, 0, n}, {j, 0, m}]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
