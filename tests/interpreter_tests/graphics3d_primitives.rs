@@ -150,6 +150,40 @@ mod solids {
     );
   }
 
+  /// Lines and dots inside a see-through sphere are painted between its
+  /// far and near halves without cutting either half into many separately
+  /// composited layers. Regression: every run of line pieces closed the
+  /// open translucent layers, so the far half came out as dozens of
+  /// groups whose shared cuts showed as light seams across the ball.
+  #[test]
+  fn lines_inside_a_translucent_sphere_keep_its_halves_whole() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[], Opacity[1], \
+       Line[{{-1, 0, 0}, {1, 0, 0}}], Line[{{0, -1, 0}, {0, 1, 0}}], \
+       Point[{0, 0, 0}]}, Boxed -> False, ImageSize -> 300]",
+    );
+    let groups = s.matches("<g opacity=\"0.5\">").count();
+    assert!(
+      (2..15).contains(&groups),
+      "expected the halves in a few layers, got {groups}"
+    );
+    // The largest layer holds most of the far half.
+    let largest = s
+      .split("<g opacity=\"0.5\">")
+      .skip(1)
+      .map(|g| g.split("</g>").next().unwrap().matches("<polygon").count())
+      .max()
+      .unwrap();
+    assert!(largest > polygon_count(&s) / 3, "largest layer: {largest}");
+    // The lines and the dot are still drawn, after the first layer.
+    let after_far = s.split_once("</g>").unwrap().1;
+    assert!(
+      after_far.contains("<polyline") || after_far.contains("<line"),
+      "{s}"
+    );
+    assert!(after_far.contains("<circle"), "{s}");
+  }
+
   /// The far half of a see-through sphere is lit on its inner side right
   /// out to the outline, as its neighboring band is. Regression: under a
   /// perspective view (here a `PlotRange` larger than the sphere moves the
