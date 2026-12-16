@@ -760,6 +760,75 @@ static POLYHEDRA: &[PolyhedronInfo] = &[
     faces_src: r#"{{1, 6, 9}, {1, 9, 8}, {1, 8, 5}, {1, 5, 2}, {1, 2, 6}, {32, 31, 28}, {32, 28, 25}, {32, 25, 24}, {32, 24, 27}, {32, 27, 31}, {22, 27, 24}, {22, 24, 14}, {22, 14, 12}, {22, 12, 20}, {22, 20, 27}, {17, 24, 25}, {17, 25, 15}, {17, 15, 7}, {17, 7, 14}, {17, 14, 24}, {23, 25, 28}, {23, 28, 21}, {23, 21, 13}, {23, 13, 15}, {23, 15, 25}, {30, 28, 31}, {30, 31, 26}, {30, 26, 19}, {30, 19, 21}, {30, 21, 28}, {29, 31, 27}, {29, 27, 20}, {29, 20, 18}, {29, 18, 26}, {29, 26, 31}, {11, 13, 21}, {11, 21, 19}, {11, 19, 9}, {11, 9, 6}, {11, 6, 13}, {16, 19, 26}, {16, 26, 18}, {16, 18, 8}, {16, 8, 9}, {16, 9, 19}, {10, 18, 20}, {10, 20, 12}, {10, 12, 5}, {10, 5, 8}, {10, 8, 18}, {3, 12, 14}, {3, 14, 7}, {3, 7, 2}, {3, 2, 5}, {3, 5, 12}, {4, 7, 15}, {4, 15, 13}, {4, 13, 6}, {4, 6, 2}, {4, 2, 7}}"#,
     classes_src: r#"{"Concave", "Deltahedron", "Equilateral", "Simple"}"#,
   },
+  // The cube and its dual octahedron with their edges bisecting each other:
+  // the unit cube (in its own vertex and face order), then the octahedron
+  // scaled to the cube's midradius (edge `Sqrt[2]`, vertices on the axes).
+  PolyhedronInfo {
+    name: "CubeOctahedronCompound",
+    vertex_count: 14,
+    edge_count: 24,
+    face_count: 14,
+    volume: "Missing[\"NotApplicable\"]",
+    surface_area: "6 + 4*Sqrt[3]",
+    circumradius: "Missing[\"NotApplicable\"]",
+    inradius: "Missing[\"NotApplicable\"]",
+    midradius: "1/Sqrt[2]",
+    vertices_src: r#"{{-1/2, -1/2, -1/2}, {-1/2, -1/2, 1/2}, {-1/2, 1/2, -1/2}, {-1/2, 1/2, 1/2}, {1/2, -1/2, -1/2}, {1/2, -1/2, 1/2}, {1/2, 1/2, -1/2}, {1/2, 1/2, 1/2}, {-1, 0, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, -1, 0}, {1, 0, 0}}"#,
+    faces_src: r#"{{8, 4, 2, 6}, {8, 6, 5, 7}, {8, 7, 3, 4}, {4, 3, 1, 2}, {1, 3, 7, 5}, {2, 1, 5, 6}, {12, 13, 14}, {12, 14, 10}, {12, 10, 9}, {12, 9, 13}, {13, 9, 11}, {13, 11, 14}, {11, 9, 10}, {14, 11, 10}}"#,
+    classes_src: r#"{"Amphichiral", "Compound"}"#,
+  },
+  // The unit dodecahedron and its dual icosahedron with their edges
+  // bisecting each other: the dodecahedron (in its own vertex and face
+  // order), then the icosahedron scaled by `GoldenRatio` (to the
+  // dodecahedron's midradius), its vertices over the dodecahedron's faces.
+  PolyhedronInfo {
+    name: "DodecahedronIcosahedronCompound",
+    vertex_count: 32,
+    edge_count: 60,
+    face_count: 32,
+    volume: "Missing[\"NotApplicable\"]",
+    surface_area: "(5*Sqrt[3]*(3 + Sqrt[5]))/2 + 3*Sqrt[5*(5 + 2*Sqrt[5])]",
+    circumradius: "Missing[\"NotApplicable\"]",
+    inradius: "Missing[\"NotApplicable\"]",
+    midradius: "(3 + Sqrt[5])/4",
+    vertices_src: r#"{{-Sqrt[1 + 2/Sqrt[5]], 0, Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0]}, {Sqrt[1 + 2/Sqrt[5]], 0, Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0]}, {Root[1 - 20*#1^2 + 80*#1^4 & , 1, 0], (-3 - Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0]}, {Root[1 - 20*#1^2 + 80*#1^4 & , 1, 0], (3 + Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0]}, {Sqrt[5/8 + 11/(8*Sqrt[5])], (-1 - Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0]}, {Sqrt[5/8 + 11/(8*Sqrt[5])], (1 + Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0]}, {Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0], (-1 - Sqrt[5])/4, Sqrt[5/8 + 11/(8*Sqrt[5])]}, {Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0], (1 + Sqrt[5])/4, Sqrt[5/8 + 11/(8*Sqrt[5])]}, {-1/2*Sqrt[1 + 2/Sqrt[5]], -1/2, Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0]}, {-1/2*Sqrt[1 + 2/Sqrt[5]], 1/2, Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0]}, {Sqrt[1/4 + 1/(2*Sqrt[5])], -1/2, Sqrt[5/8 + 11/(8*Sqrt[5])]}, {Sqrt[1/4 + 1/(2*Sqrt[5])], 1/2, Sqrt[5/8 + 11/(8*Sqrt[5])]}, {Sqrt[(5 + Sqrt[5])/10], 0, Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0]}, {Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0], (-1 - Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0]}, {Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0], (1 + Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0]}, {Root[1 - 5*#1^2 + 5*#1^4 & , 1, 0], 0, Sqrt[5/8 + 11/(8*Sqrt[5])]}, {Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0], (-1 - Sqrt[5])/4, Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0]}, {Root[1 - 20*#1^2 + 80*#1^4 & , 3, 0], (1 + Sqrt[5])/4, Root[1 - 100*#1^2 + 80*#1^4 & , 1, 0]}, {Sqrt[1/8 + 1/(8*Sqrt[5])], (-3 - Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0]}, {Sqrt[1/8 + 1/(8*Sqrt[5])], (3 + Sqrt[5])/4, Root[1 - 20*#1^2 + 80*#1^4 & , 2, 0]}, {0, 0, -1/2*Sqrt[5 + 2*Sqrt[5]]}, {0, 0, Sqrt[5 + 2*Sqrt[5]]/2}, {-Sqrt[1 + 2/Sqrt[5]], 0, -1/2*Sqrt[1 + 2/Sqrt[5]]}, {Sqrt[1 + 2/Sqrt[5]], 0, Sqrt[1 + 2/Sqrt[5]]/2}, {Sqrt[5/8 + 11/(8*Sqrt[5])], (-1 - Sqrt[5])/4, -1/2*Sqrt[1 + 2/Sqrt[5]]}, {Sqrt[5/8 + 11/(8*Sqrt[5])], (1 + Sqrt[5])/4, -1/2*Sqrt[1 + 2/Sqrt[5]]}, {-Sqrt[5/8 + 11/(8*Sqrt[5])], (-1 - Sqrt[5])/4, Sqrt[1 + 2/Sqrt[5]]/2}, {-Sqrt[5/8 + 11/(8*Sqrt[5])], (1 + Sqrt[5])/4, Sqrt[1 + 2/Sqrt[5]]/2}, {-(1/Sqrt[10 - 2*Sqrt[5]]), (-3 - Sqrt[5])/4, -1/2*Sqrt[1 + 2/Sqrt[5]]}, {-(1/Sqrt[10 - 2*Sqrt[5]]), (3 + Sqrt[5])/4, -1/2*Sqrt[1 + 2/Sqrt[5]]}, {1/Sqrt[10 - 2*Sqrt[5]], (-3 - Sqrt[5])/4, Sqrt[1 + 2/Sqrt[5]]/2}, {1/Sqrt[10 - 2*Sqrt[5]], (3 + Sqrt[5])/4, Sqrt[1 + 2/Sqrt[5]]/2}}"#,
+    faces_src: r#"{{15, 10, 9, 14, 1}, {2, 6, 12, 11, 5}, {5, 11, 7, 3, 19}, {11, 12, 8, 16, 7}, {12, 6, 20, 4, 8}, {6, 2, 13, 18, 20}, {2, 5, 19, 17, 13}, {4, 20, 18, 10, 15}, {18, 13, 17, 9, 10}, {17, 19, 3, 14, 9}, {3, 7, 16, 1, 14}, {16, 8, 4, 15, 1}, {22, 32, 28}, {22, 28, 27}, {22, 27, 31}, {22, 31, 24}, {22, 24, 32}, {25, 29, 21}, {26, 25, 21}, {30, 26, 21}, {23, 30, 21}, {29, 23, 21}, {32, 30, 28}, {28, 23, 27}, {27, 29, 31}, {31, 25, 24}, {24, 26, 32}, {25, 31, 29}, {26, 24, 25}, {30, 32, 26}, {23, 28, 30}, {29, 27, 23}}"#,
+    classes_src: r#"{"Amphichiral", "Compound"}"#,
+  },
+  // The rhombic dodecahedron (in its own orientation) stretched by a unit
+  // edge along its 4-fold z axis: the zonohedron of its four edge directions
+  // and the unit z vector. Eight rhombi and four hexagons, all edges unit.
+  PolyhedronInfo {
+    name: "ElongatedDodecahedron",
+    vertex_count: 18,
+    edge_count: 28,
+    face_count: 12,
+    volume: "8/3 + 16/(3*Sqrt[3])",
+    surface_area: "8*Sqrt[2/3] + 8*Sqrt[2]",
+    circumradius: "Missing[\"NotApplicable\"]",
+    inradius: "Missing[\"NotApplicable\"]",
+    midradius: "Missing[\"NotApplicable\"]",
+    vertices_src: r#"{{-Sqrt[2/3], -Sqrt[2/3], -1/2}, {-Sqrt[2/3], -Sqrt[2/3], 1/2}, {-Sqrt[2/3], 0, -1/2 - 1/Sqrt[3]}, {-Sqrt[2/3], 0, 1/2 + 1/Sqrt[3]}, {-Sqrt[2/3], Sqrt[2/3], -1/2}, {-Sqrt[2/3], Sqrt[2/3], 1/2}, {0, -Sqrt[2/3], -1/2 - 1/Sqrt[3]}, {0, -Sqrt[2/3], 1/2 + 1/Sqrt[3]}, {0, 0, -1/2 - 2/Sqrt[3]}, {0, 0, 1/2 + 2/Sqrt[3]}, {0, Sqrt[2/3], -1/2 - 1/Sqrt[3]}, {0, Sqrt[2/3], 1/2 + 1/Sqrt[3]}, {Sqrt[2/3], -Sqrt[2/3], -1/2}, {Sqrt[2/3], -Sqrt[2/3], 1/2}, {Sqrt[2/3], 0, -1/2 - 1/Sqrt[3]}, {Sqrt[2/3], 0, 1/2 + 1/Sqrt[3]}, {Sqrt[2/3], Sqrt[2/3], -1/2}, {Sqrt[2/3], Sqrt[2/3], 1/2}}"#,
+    faces_src: r#"{{11, 5, 6, 12, 18, 17}, {2, 1, 7, 13, 14, 8}, {9, 11, 17, 15}, {4, 2, 8, 10}, {7, 9, 15, 13}, {6, 4, 10, 12}, {14, 16, 10, 8}, {11, 9, 3, 5}, {16, 18, 12, 10}, {9, 7, 1, 3}, {14, 13, 15, 17, 18, 16}, {3, 1, 2, 4, 6, 5}}"#,
+    classes_src: r#"{"Convex", "Equilateral", "SpaceFilling", "Zonohedron"}"#,
+  },
+  // The zonohedron of the ten unit vectors along the 3-fold axes (the
+  // dodecahedron's vertex directions), in the orientation whose coordinate
+  // axes are 2-fold axes: 60 wide and 30 narrow rhombi, all edges unit.
+  PolyhedronInfo {
+    name: "RhombicEnneacontahedron",
+    vertex_count: 92,
+    edge_count: 180,
+    face_count: 90,
+    volume: "(140*Sqrt[3] + 80*Sqrt[15])/9",
+    surface_area: "20 + 40*Sqrt[2]",
+    circumradius: "Missing[\"NotApplicable\"]",
+    inradius: "Missing[\"NotApplicable\"]",
+    midradius: "Missing[\"NotApplicable\"]",
+    vertices_src: r#"{{(-1/3*Sqrt[15] - 2/3*Sqrt[3]), (-1/6*Sqrt[15] + (1/6)*Sqrt[3]), 0}, {(-1/3*Sqrt[15] - 2/3*Sqrt[3]), 0, (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {(-1/3*Sqrt[15] - 2/3*Sqrt[3]), 0, ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {(-1/3*Sqrt[15] - 2/3*Sqrt[3]), (-1/6*Sqrt[3] + (1/6)*Sqrt[15]), 0}, {(-5/6*Sqrt[3] - 1/6*Sqrt[15]), -1/3*Sqrt[15], 0}, {(-5/6*Sqrt[3] - 1/6*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {(-5/6*Sqrt[3] - 1/6*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {(-5/6*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {(-5/6*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {(-5/6*Sqrt[3] - 1/6*Sqrt[15]), (1/3)*Sqrt[15], 0}, {(-1/3*Sqrt[15] - 1/3*Sqrt[3]), -1/3*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {(-1/3*Sqrt[15] - 1/3*Sqrt[3]), -1/3*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {(-1/3*Sqrt[15] - 1/3*Sqrt[3]), (1/3)*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {(-1/3*Sqrt[15] - 1/3*Sqrt[3]), (1/3)*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/3*Sqrt[15] - 1/3*Sqrt[3]), -1/3*Sqrt[3]}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/3*Sqrt[15] - 1/3*Sqrt[3]), (1/3)*Sqrt[3]}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), -1/3*Sqrt[3]}, {(-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), (1/3)*Sqrt[3]}, {-1/3*Sqrt[15], 0, (-5/6*Sqrt[3] - 1/6*Sqrt[15])}, {-1/3*Sqrt[15], 0, ((1/6)*Sqrt[15] + (5/6)*Sqrt[3])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-1/3*Sqrt[15] - 2/3*Sqrt[3]), 0}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-5/6*Sqrt[3] - 1/6*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-5/6*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-5/6*Sqrt[3] - 1/6*Sqrt[15])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-5/6*Sqrt[3] - 1/6*Sqrt[15])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {(-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), 0}, {-1/3*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/3*Sqrt[15] - 1/3*Sqrt[3])}, {-1/3*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {-1/3*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/3*Sqrt[15] - 1/3*Sqrt[3])}, {-1/3*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {(-1/6*Sqrt[15] + (1/6)*Sqrt[3]), 0, (-1/3*Sqrt[15] - 2/3*Sqrt[3])}, {(-1/6*Sqrt[15] + (1/6)*Sqrt[3]), 0, ((2/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {0, (-1/3*Sqrt[15] - 2/3*Sqrt[3]), (-1/6*Sqrt[15] + (1/6)*Sqrt[3])}, {0, (-1/3*Sqrt[15] - 2/3*Sqrt[3]), (-1/6*Sqrt[3] + (1/6)*Sqrt[15])}, {0, (-5/6*Sqrt[3] - 1/6*Sqrt[15]), -1/3*Sqrt[15]}, {0, (-5/6*Sqrt[3] - 1/6*Sqrt[15]), (1/3)*Sqrt[15]}, {0, (-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-1/3*Sqrt[15] - 2/3*Sqrt[3])}, {0, (-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((2/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {0, ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-1/3*Sqrt[15] - 2/3*Sqrt[3])}, {0, ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((2/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {0, ((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), -1/3*Sqrt[15]}, {0, ((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), (1/3)*Sqrt[15]}, {0, ((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), (-1/6*Sqrt[15] + (1/6)*Sqrt[3])}, {0, ((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), (-1/6*Sqrt[3] + (1/6)*Sqrt[15])}, {(-1/6*Sqrt[3] + (1/6)*Sqrt[15]), 0, (-1/3*Sqrt[15] - 2/3*Sqrt[3])}, {(-1/6*Sqrt[3] + (1/6)*Sqrt[15]), 0, ((2/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {(1/3)*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/3*Sqrt[15] - 1/3*Sqrt[3])}, {(1/3)*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {(1/3)*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/3*Sqrt[15] - 1/3*Sqrt[3])}, {(1/3)*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-1/3*Sqrt[15] - 2/3*Sqrt[3]), 0}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-5/6*Sqrt[3] - 1/6*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-5/6*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-5/6*Sqrt[3] - 1/6*Sqrt[15])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-5/6*Sqrt[3] - 1/6*Sqrt[15])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), 0}, {(1/3)*Sqrt[15], 0, (-5/6*Sqrt[3] - 1/6*Sqrt[15])}, {(1/3)*Sqrt[15], 0, ((1/6)*Sqrt[15] + (5/6)*Sqrt[3])}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/3*Sqrt[15] - 1/3*Sqrt[3]), -1/3*Sqrt[3]}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/3*Sqrt[15] - 1/3*Sqrt[3]), (1/3)*Sqrt[3]}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/2*Sqrt[3] - 1/6*Sqrt[15]), (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/2*Sqrt[3] - 1/6*Sqrt[15]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), -1/3*Sqrt[3]}, {((1/6)*Sqrt[15] + (1/2)*Sqrt[3]), ((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), (1/3)*Sqrt[3]}, {((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), -1/3*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), -1/3*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), (1/3)*Sqrt[3], (-1/2*Sqrt[3] - 1/6*Sqrt[15])}, {((1/3)*Sqrt[3] + (1/3)*Sqrt[15]), (1/3)*Sqrt[3], ((1/6)*Sqrt[15] + (1/2)*Sqrt[3])}, {((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), -1/3*Sqrt[15], 0}, {((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), (-1/6*Sqrt[15] - 1/6*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15]), ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {((1/6)*Sqrt[15] + (5/6)*Sqrt[3]), (1/3)*Sqrt[15], 0}, {((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), (-1/6*Sqrt[15] + (1/6)*Sqrt[3]), 0}, {((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), 0, (-1/6*Sqrt[15] - 1/6*Sqrt[3])}, {((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), 0, ((1/6)*Sqrt[3] + (1/6)*Sqrt[15])}, {((2/3)*Sqrt[3] + (1/3)*Sqrt[15]), (-1/6*Sqrt[3] + (1/6)*Sqrt[15]), 0}}"#,
+    faces_src: r#"{{59, 71, 83, 72}, {21, 10, 22, 34}, {79, 69, 81, 90}, {3, 12, 24, 14}, {47, 37, 49, 57}, {36, 44, 56, 46}, {74, 61, 59, 72}, {19, 21, 34, 32}, {71, 73, 84, 83}, {22, 10, 9, 20}, {73, 79, 90, 84}, {20, 9, 3, 14}, {81, 69, 64, 75}, {12, 18, 29, 24}, {75, 64, 47, 57}, {18, 36, 46, 29}, {56, 44, 61, 74}, {37, 19, 32, 49}, {38, 48, 58, 50}, {43, 35, 45, 55}, {70, 80, 91, 82}, {11, 2, 13, 23}, {85, 74, 72, 83}, {8, 10, 21, 19}, {59, 60, 73, 71}, {34, 22, 20, 33}, {91, 80, 74, 85}, {2, 8, 19, 13}, {65, 70, 82, 76}, {28, 17, 11, 23}, {60, 43, 55, 73}, {33, 20, 38, 50}, {48, 65, 76, 58}, {45, 35, 17, 28}, {77, 68, 78, 88}, {5, 15, 25, 16}, {86, 75, 77, 88}, {7, 5, 16, 18}, {68, 67, 76, 78}, {25, 15, 17, 26}, {62, 69, 79, 73}, {31, 20, 14, 24}, {90, 81, 75, 86}, {3, 7, 18, 12}, {45, 62, 73, 55}, {48, 38, 20, 31}, {67, 50, 58, 76}, {26, 17, 35, 43}, {68, 77, 75, 66}, {25, 27, 18, 16}, {87, 88, 78, 76}, {6, 17, 15, 5}, {63, 74, 80, 70}, {30, 23, 13, 19}, {91, 87, 76, 82}, {2, 11, 17, 6}, {66, 75, 57, 49}, {27, 44, 36, 18}, {46, 56, 74, 63}, {47, 30, 19, 37}, {89, 90, 92, 91}, {2, 1, 3, 4}, {83, 89, 91, 85}, {10, 8, 2, 4}, {90, 86, 88, 92}, {3, 1, 5, 7}, {66, 49, 51, 68}, {25, 42, 44, 27}, {42, 59, 61, 44}, {49, 32, 34, 51}, {90, 89, 83, 84}, {3, 9, 10, 4}, {88, 87, 91, 92}, {5, 1, 2, 6}, {59, 41, 43, 60}, {33, 50, 52, 34}, {50, 67, 68, 52}, {41, 25, 26, 43}, {40, 46, 54, 48}, {45, 39, 47, 53}, {69, 62, 45, 53}, {24, 40, 48, 31}, {46, 63, 70, 54}, {47, 39, 23, 30}, {47, 64, 69, 53}, {46, 40, 24, 29}, {70, 65, 48, 54}, {23, 39, 45, 28}, {51, 34, 52, 68}, {25, 41, 59, 42}}"#,
+    classes_src: r#"{"Convex", "Equilateral", "Zonohedron"}"#,
+  },
 ];
 
 include!("polyhedron_data_generated.rs");
@@ -977,6 +1046,32 @@ fn skeleton_graph(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
   ))
 }
 
+/// `"SkeletonRules"`: the skeleton's edges as `i -> j` rules (lower vertex
+/// index first, in `"EdgeIndices"` order), the form `GraphPlot` and
+/// `GraphPlot3D` take.
+fn skeleton_rules(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
+  let edge_list = edge_indices(info)?;
+  let Expr::List(edges) = &edge_list else {
+    return Err(InterpreterError::EvaluationError(format!(
+      "PolyhedronData: edge data for {} is not a list",
+      info.name
+    )));
+  };
+  Ok(Expr::List(
+    edges
+      .iter()
+      .map(|edge| match edge {
+        Expr::List(ends) if ends.len() == 2 => Expr::Rule {
+          pattern: Box::new(ends[0].clone()),
+          replacement: Box::new(ends[1].clone()),
+        },
+        other => other.clone(),
+      })
+      .collect::<Vec<_>>()
+      .into(),
+  ))
+}
+
 /// `"NetGraph"`: the vertex-edge graph of the solid's planar net (see
 /// `"NetCoordinates"` / `"NetFaceIndices"`), laid out at the net's 2D
 /// vertex positions. Every side of every net face is an edge; sides two
@@ -1079,6 +1174,56 @@ fn faces_complex(info: &PolyhedronInfo) -> Result<Expr, InterpreterError> {
       call1("Polygon", face_indices(info)?),
     ],
   ))
+}
+
+/// `"Faces"`/`"Edges"` with the `"Polygon"`/`"Line"` form: one primitive
+/// per index list with the indices replaced by their exact vertex
+/// coordinates — the list `Normal` makes of the `GraphicsComplex` form.
+fn explicit_primitives(
+  info: &PolyhedronInfo,
+  head: &str,
+  index_lists: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let vertices = eval_wl(info.vertices_src)?;
+  let Expr::List(vertices) = &vertices else {
+    return Err(InterpreterError::EvaluationError(
+      "PolyhedronData: malformed vertex table".into(),
+    ));
+  };
+  let Expr::List(lists) = index_lists else {
+    return Err(InterpreterError::EvaluationError(
+      "PolyhedronData: malformed index table".into(),
+    ));
+  };
+  let vertex = |index: &Expr| -> Result<Expr, InterpreterError> {
+    match index {
+      Expr::Integer(i) if *i >= 1 && (*i as usize) <= vertices.len() => {
+        Ok(vertices[*i as usize - 1].clone())
+      }
+      _ => Err(InterpreterError::EvaluationError(
+        "PolyhedronData: vertex index out of range".into(),
+      )),
+    }
+  };
+  let primitives = lists
+    .iter()
+    .map(|list| match list {
+      Expr::List(indices) => Ok(call1(
+        head,
+        Expr::List(
+          indices
+            .iter()
+            .map(vertex)
+            .collect::<Result<Vec<_>, _>>()?
+            .into(),
+        ),
+      )),
+      _ => Err(InterpreterError::EvaluationError(
+        "PolyhedronData: malformed index table".into(),
+      )),
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok(Expr::List(primitives.into()))
 }
 
 /// `"NetFaces"`: a planar net of the solid — its predefined net (see
@@ -1668,6 +1813,7 @@ static PROPERTIES: &[&str] = &[
   "Skeleton",
   "SkeletonGraph",
   "SkeletonImage",
+  "SkeletonRules",
   "SurfaceArea",
   "VertexCoordinates",
   "VertexCount",
@@ -1874,6 +2020,7 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "NetFaceIndices" => net_data(info, NetPart::FaceIndices),
         "Insphere" => insphere(info),
         "Skeleton" | "SkeletonGraph" => skeleton_graph(info),
+        "SkeletonRules" => skeleton_rules(info),
         "Dual" => Ok(dual(info)),
         "Image" => polyhedron_graphics(info),
         "SkeletonImage" => skeleton_image(info),
@@ -1888,6 +2035,26 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (Expr::String(p), Expr::String(a)) if p == "Dual" && a == "Name" => {
         Ok(dual(info))
       }
+      // The faces and edges in a chosen form: index lists, the
+      // `GraphicsComplex`, or explicit `Polygon`/`Line` primitives.
+      (Expr::String(p), Expr::String(a)) if p == "Faces" => match a.as_str() {
+        "FaceIndices" => face_indices(info),
+        "GraphicsComplex" => faces_complex(info),
+        "Polygon" => explicit_primitives(info, "Polygon", &face_indices(info)?),
+        _ => unevaluated(),
+      },
+      (Expr::String(p), Expr::String(a)) if p == "Edges" => match a.as_str() {
+        "EdgeIndices" => edge_indices(info),
+        "GraphicsComplex" => Ok(call(
+          "GraphicsComplex",
+          vec![
+            eval_wl(info.vertices_src)?,
+            call1("Line", edge_indices(info)?),
+          ],
+        )),
+        "Line" => explicit_primitives(info, "Line", &edge_indices(info)?),
+        _ => unevaluated(),
+      },
       _ => unevaluated(),
     },
     _ => unevaluated(),

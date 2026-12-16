@@ -1,5 +1,4 @@
 use super::*;
-use crate::syntax::ExprForm;
 
 /// Check if an expression is known to be non-negative without assumptions.
 /// Used for simplifications like Sqrt[x^2] → x (only valid when x >= 0).
@@ -1698,7 +1697,13 @@ pub fn sqrt_extracting_square_content(expr: &Expr) -> Option<Expr> {
 /// For `z = a + b*I` with rational `a`, `b`, finds `p + q*I` with rational
 /// `p`, `q` such that `(p+qI)^2 = z`, choosing the principal root (`p > 0`,
 /// or `p == 0` and `q > 0`). Returns `None` if no such root exists.
-fn try_sqrt_gaussian(expr: &Expr) -> Option<Expr> {
+/// The square root of a Gaussian rational `w/D` (`w` a Gaussian integer,
+/// `D` its least positive denominator) is `Sqrt[w]/Sqrt[D]`, taken exactly
+/// when `w`, or the primitive part `u` of `w = g u`, is a Gaussian square:
+/// `Sqrt[2 I]` is `1 + I`, `Sqrt[2/3 I]` is `(1 + I)/Sqrt[3]`,
+/// `Sqrt[6 + 8 I]` is `(2 + I)*Sqrt[2]`. `Sqrt[I/8]` stays a power although
+/// `I/8` is the square of `1/4 + I/4`.
+pub(crate) fn try_sqrt_gaussian(expr: &Expr) -> Option<Expr> {
   let ((rn, rd), (in_, id)) = try_extract_complex_exact(expr)?;
   let (rn, rd) = rat_reduce(rn, rd);
   let (in_, id) = rat_reduce(in_, id);
@@ -1706,12 +1711,22 @@ fn try_sqrt_gaussian(expr: &Expr) -> Option<Expr> {
   if in_ == 0 {
     return None;
   }
-  // z = w / D with a common denominator D, so sqrt(z) = sqrt(w * D) / D.
   let den = rd / gcd_i128(rd, id).max(1) * id;
-  let a = rn.checked_mul(den / rd)?.checked_mul(den)?;
-  let b = in_.checked_mul(den / id)?.checked_mul(den)?;
-  let (p, q) = sqrt_gaussian_integer(a, b)?;
-  Some(build_complex_expr(p, den, q, den))
+  let a = rn.checked_mul(den / rd)?;
+  let b = in_.checked_mul(den / id)?;
+  let (root, content) = if let Some((p, q)) = sqrt_gaussian_integer(a, b) {
+    (build_complex_expr(p, 1, q, 1), 1)
+  } else {
+    let g = gcd_i128(a, b).abs();
+    if g <= 1 {
+      return None;
+    }
+    let (p, q) = sqrt_gaussian_integer(a / g, b / g)?;
+    (build_complex_expr(p, 1, q, 1), g)
+  };
+  let scale = crate::functions::math_ast::make_rational(content, den);
+  let scale_root = sqrt_ast(&[scale]).ok()?;
+  times_ast(&[root, scale_root]).ok()
 }
 
 /// Exact principal square root `p + q*I` of the Gaussian integer `a + b*I`
@@ -1789,9 +1804,10 @@ pub fn surd_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Surd[x, 0] → Surd::indet, Indeterminate (for any x, including symbolic).
   if is_literal_zero(degree) {
-    crate::emit_message(&format!(
-      "Surd::indet: Indeterminate expression Surd[{}, 0] encountered.",
-      expr_to_string(base)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Surd::indet: Indeterminate expression Surd[",
+      base,
+      ", 0] encountered.",
     ));
     return Ok(id_expr("Indeterminate"));
   }
@@ -2004,9 +2020,10 @@ pub fn numeric_real_sign(expr: &Expr) -> Option<NumericSign> {
   {
     return Some(NumericSign::Known(0));
   }
-  crate::emit_message(&format!(
-    "N::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating {}.",
-    crate::syntax::expr_to_output(expr)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "N::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating ",
+    expr,
+    ".",
   ));
   Some(NumericSign::Undecidable)
 }
@@ -2046,7 +2063,34 @@ fn is_ambiguous_near_integer(expr: &Expr, approx: f64) -> bool {
     return false;
   }
   let distance = (approx - approx.round()).abs();
-  distance < 1e-9 * approx.abs().max(1.0)
+  distance < (1e-9 * approx.abs().max(1.0)).max(cancellation_error(expr))
+}
+
+/// A bound on the absolute error of the machine value of an exact sum.
+/// Terms that cancel leave a value much smaller than the terms, and its
+/// error is relative to them: `10^17 Sqrt[3] - 173205080756887720` is
+/// 9.37 but comes out as 0. in double precision.
+fn cancellation_error(expr: &Expr) -> f64 {
+  if crate::functions::predicate_ast::contains_real_literal(expr) {
+    return 0.0;
+  }
+  let terms: Vec<&Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      args.iter().collect()
+    }
+    Expr::BinaryOp {
+      op:
+        crate::syntax::BinaryOperator::Plus | crate::syntax::BinaryOperator::Minus,
+      left,
+      right,
+    } => vec![left.as_ref(), right.as_ref()],
+    _ => return 0.0,
+  };
+  let magnitude: f64 = terms
+    .iter()
+    .map(|t| try_eval_to_f64(t).map_or(f64::INFINITY, f64::abs))
+    .sum();
+  magnitude * 1e-14
 }
 
 /// Floor[x] - Floor function
@@ -2716,7 +2760,8 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A machine real rounds in f64. So does a small exact value that is
     // clearly away from a half-integer; anything else (an arbitrary-precision
     // number, a big magnitude, a near-tie) is rounded exactly.
-    let near_tie = ((n - n.trunc()).abs() - 0.5).abs() < 1e-6;
+    let near_tie = ((n - n.trunc()).abs() - 0.5).abs()
+      < 1e-6_f64.max(cancellation_error(&args[0]));
     if matches!(&args[0], Expr::Real(_))
       || (n.abs() < 1e15
         && !near_tie
@@ -2732,8 +2777,11 @@ pub fn round_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     try_extract_complex_float(&args[0]).or_else(|| {
       // Algebraic numbers such as complex `Root` objects only reveal their
       // complex value through `N`.
-      let n =
-        crate::evaluator::evaluate_function_call_ast("N", &args[..1]).ok()?;
+      // (A probe: what it says about the argument is no message of Round.)
+      let n = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast("N", &args[..1])
+      })
+      .ok()?;
       try_extract_complex_float(&n)
     })
     && re.is_finite()
@@ -3407,9 +3455,10 @@ pub fn clip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Emit the IntegerExponent::ibase message for an invalid base `b`.
 fn emit_integer_exponent_ibase(b: &Expr) {
-  crate::emit_message(&format!(
-    "IntegerExponent::ibase: Base {} is not an integer greater than 1.",
-    crate::syntax::format_expr(b, ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "IntegerExponent::ibase: Base ",
+    b,
+    " is not an integer greater than 1.",
   ));
 }
 
@@ -3596,6 +3645,27 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {
       if let Some(f) = try_eval_to_f64(&args[0]) {
+        // An exact sum whose terms cancel has a machine value too inexact
+        // for its sign or integer part: truncate through the exact Floor,
+        // and through Ceiling when that shows the value is negative.
+        if cancellation_error(&args[0]) >= f.abs().min(f.fract().abs()) {
+          let fl = floor_ast(std::slice::from_ref(&args[0]))?;
+          let negative = match &fl {
+            Expr::Integer(n) => Some(*n < 0),
+            Expr::BigInteger(b) => Some(b.sign() == Sign::Minus),
+            _ => None,
+          };
+          match negative {
+            Some(false) => return Ok(fl),
+            Some(true) => {
+              let r = ceiling_ast(std::slice::from_ref(&args[0]))?;
+              if matches!(r, Expr::Integer(_) | Expr::BigInteger(_)) {
+                return Ok(r);
+              }
+            }
+            None => {}
+          }
+        }
         // f64 cannot hold the integer part of an arbitrary-precision number
         // or of a big value: truncate exactly through Floor/Ceiling.
         if matches!(&args[0], Expr::BigFloat(..)) || f.abs() >= 1e15 {
@@ -3872,11 +3942,15 @@ pub fn chop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ if is_infinity(&args[1]) => f64::INFINITY,
       // Anything but a non-negative number (or Infinity) is no tolerance.
       _ => {
-        crate::emit_message(&format!(
-          "Chop::tolnn: Tolerance specification {} must be a non-negative \
-           number.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Chop::tolnn: Tolerance specification ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            " must be a non-negative number.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("Chop", args));
       }
     }
@@ -3966,6 +4040,49 @@ fn chop_changed(
         operand: Box::new(new_operand),
       })
       .map(Some)
+    }
+    // Equations and inequalities: `Chop[x + 1.*^-20 x^2 == 1]` is `x == 1`.
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      let mut changed = false;
+      let mut chopped: Vec<Expr> = Vec::with_capacity(operands.len());
+      for o in operands {
+        match chop_changed(o, tolerance)? {
+          Some(c) => {
+            changed = true;
+            chopped.push(c);
+          }
+          None => chopped.push(o.clone()),
+        }
+      }
+      if !changed {
+        return Ok(None);
+      }
+      crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands: chopped,
+        operators: operators.clone(),
+      })
+      .map(Some)
+    }
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      let (l, r) = (
+        chop_changed(pattern, tolerance)?,
+        chop_changed(replacement, tolerance)?,
+      );
+      if l.is_none() && r.is_none() {
+        return Ok(None);
+      }
+      Ok(Some(Expr::Rule {
+        pattern: Box::new(l.unwrap_or_else(|| pattern.as_ref().clone())),
+        replacement: Box::new(
+          r.unwrap_or_else(|| replacement.as_ref().clone()),
+        ),
+      }))
     }
     _ => Ok(None),
   }
@@ -4324,6 +4441,26 @@ pub fn find_divisions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return unevaluated();
   }
+  // A range that is no list, or a count that is neither a number nor a
+  // list, is rejected (naming the call with its base).
+  // So is a count below 1 or a range whose ends are not numbers.
+  if !matches!(&args[0], Expr::List(_))
+    || !matches!(&args[1], Expr::Integer(_) | Expr::List(_))
+    || matches!(&args[1], Expr::Integer(n) if *n < 1)
+    || matches!(&args[0], Expr::List(ends)
+      if ends.iter().any(|e| !crate::functions::predicate_ast::is_numeric_q(e)))
+  {
+    let mut shown = args.to_vec();
+    if shown.len() == 2 {
+      shown.push(Expr::Integer(10));
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "FindDivisions::fdargs: The arguments in ",
+      &crate::helpers::unevaluated("FindDivisions", &shown),
+      " are not supported.",
+    ));
+    return unevaluated();
+  }
   // FindDivisions[range, n, k]: numbers shortest in base k.
   let base = match args.get(2) {
     None => 10,
@@ -4488,40 +4625,47 @@ pub fn kronecker_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
   }
 
-  // Multi argument: check if all are equal
-  // First check if any are symbolic (non-numeric)
+  // Multi argument: 0 as soon as two arguments are certainly unequal, 1
+  // when all are certainly equal, unevaluated otherwise. Beyond identical
+  // and machine-comparable arguments, `Equal` decides:
+  // `KroneckerDelta[1, Infinity]` is 0, `KroneckerDelta[1 + I, 1 - I]` is
+  // 0, but `ComplexInfinity == ComplexInfinity` stays undecided and so
+  // does `KroneckerDelta[ComplexInfinity, ComplexInfinity]`.
   let mut has_symbolic = false;
-  let mut all_equal = true;
   let first_str = expr_to_string(&args[0]);
+  let is_complex_infinity =
+    |e: &Expr| matches!(e, Expr::Identifier(n) if n == "ComplexInfinity");
   for arg in &args[1..] {
-    let s = expr_to_string(arg);
-    if s != first_str {
-      all_equal = false;
-      // Lists are compared as wholes: a differing length or a pair of
-      // unequal numeric entries decides KroneckerDelta[{1, 0}, {0, 1}] = 0.
-      if kronecker_lists_differ(&args[0], arg) {
+    if expr_to_string(arg) == first_str && !is_complex_infinity(arg) {
+      continue;
+    }
+    // Lists are compared as wholes: a differing length or a pair of
+    // unequal numeric entries decides KroneckerDelta[{1, 0}, {0, 1}] = 0.
+    if kronecker_lists_differ(&args[0], arg) {
+      return Ok(Expr::Integer(0));
+    }
+    if let (Some(a), Some(b)) =
+      (try_eval_to_f64(&args[0]), try_eval_to_f64(arg))
+    {
+      if a != b {
         return Ok(Expr::Integer(0));
       }
-      // Check if both are numeric and compare numerically
-      if let (Some(a), Some(b)) =
-        (try_eval_to_f64(&args[0]), try_eval_to_f64(arg))
-      {
-        if a == b {
-          all_equal = true;
-        } else {
-          return Ok(Expr::Integer(0));
-        }
-      } else {
-        has_symbolic = true;
-      }
+      continue;
+    }
+    let equal = crate::evaluator::evaluate_function_call_ast(
+      "Equal",
+      &[args[0].clone(), arg.clone()],
+    )?;
+    match &equal {
+      Expr::Identifier(t) if t == "False" => return Ok(Expr::Integer(0)),
+      Expr::Identifier(t) if t == "True" => {}
+      _ => has_symbolic = true,
     }
   }
   if has_symbolic {
     Ok(unevaluated("KroneckerDelta", args))
-  } else if all_equal {
-    Ok(Expr::Integer(1))
   } else {
-    Ok(Expr::Integer(0))
+    Ok(Expr::Integer(1))
   }
 }
 
@@ -4567,13 +4711,29 @@ pub fn discrete_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(Expr::Integer(0));
         }
       }
+      // Any other nonzero number: `DiscreteDelta[E]`, `DiscreteDelta[1/2]`.
+      other
+        if crate::functions::predicate_ast::is_numeric_q(other)
+          && crate::functions::math_ast::try_eval_to_f64(other)
+            .is_some_and(|v| v != 0.0) =>
+      {
+        return Ok(Expr::Integer(0));
+      }
       _ => {
         has_symbolic = true;
       }
     }
   }
   if has_symbolic {
-    Ok(unevaluated("DiscreteDelta", args))
+    // The zeros among them are dropped: `DiscreteDelta[0, x]` is
+    // `DiscreteDelta[x]`.
+    let rest: Vec<Expr> = args
+      .iter()
+      .filter(|a| !matches!(a, Expr::Integer(0)))
+      .filter(|a| !matches!(a, Expr::Real(f) if *f == 0.0))
+      .cloned()
+      .collect();
+    Ok(unevaluated("DiscreteDelta", &rest))
   } else {
     Ok(Expr::Integer(1))
   }
