@@ -1579,20 +1579,22 @@ y, ss}]` the larger) and a Demonstration whose two circles through the origin
 need the other intersection first. The `c == 0` case is inferred from that
 Demonstration and has **not been verified** with wolframscript.
 
-Systems with more solutions, or whose solutions share the last unknown's
-value, still list them descending by the first unknown, which is not always
-Wolfram's order. Code that picks a solution by position (`… [[2]]`) can see a
-different root there.
+This sum rule is applied only to systems with an eliminated third unknown,
+where the wolframscript samples come from. A two-unknown system whose
+solutions both lie off the origin keeps the general order below, because the
+stored snapshots of a Demonstration whose line meets a circle at two points
+left of the origin (`NSolve[y == -0.5 x && (x + 2.)^2 + y^2 == 1., {x, y}]`
+takes `[[1]]` as `{x -> -2., y -> 1.}`) contradict the sum rule there. Which
+of the two describes Wolfram's solver for two unknowns is **not verified**
+with wolframscript.
 
-One such case is handled: when equations pin every unknown but one to an exact
-Woxi lists the solutions of a general polynomial system by the first
-unknown's value, the one farther from zero first (positive first on a tie).
-That is the order of a 2x2 eigenvalue block (LAPACK's `dlanv2` puts the root
-on the side of the roots' sum first), and it matches the larger-first
-intersections of earlier Demonstrations as well as the stored snapshots of a
-Demonstration whose line meets a circle at two points left of the origin,
-where `[[1]]` is the more negative one. The `{x, y, ss}` system in the code
-block above still differs.
+Systems with more solutions, or whose solutions share the last unknown's
+value, list them by the first unknown's value, the one farther from zero
+first (positive first on a tie). That is the order of a 2x2 eigenvalue block
+(LAPACK's `dlanv2` puts the root on the side of the roots' sum first), and it
+matches the larger-first intersections of earlier Demonstrations. It is not
+always Wolfram's order. Code that picks a solution by position (`… [[2]]`)
+can see a different root there.
 
 One case is handled: when equations pin every unknown but one to an exact
 number (`circle && y == 0` for `{x, y}`), Woxi lists the solutions ascending

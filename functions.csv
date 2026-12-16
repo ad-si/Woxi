@@ -228,10 +228,8 @@ NDSolve,"Solves ordinary differential equations numerically (including vector-va
 Integers,"Domain symbol representing the set of integers",✅,pure,4.0,158
 Large,"Named size symbol used as option value for ImageSize and Style",✅,pure,6.0,159
 Limit,"Computes the limit of an expression",✅,pure,1.0,160
-CountryData,"Returns properties (Population/GDP/Area/FullName/Continent/BorderingCountries/Polygon/yearly series as TimeSeries, plus demographic, health, social and economic indicators like BirthRateFraction/LifeExpectancy/PovertyFraction) of countries or the members of a class (continents or EU) from bundled World Bank and Natural Earth data; CountryData[c, prop, ""Description""] names a property",✅,pure,6.0,161
 AstronomicalData,"Classic (pre-Entity) astronomical data: an index 1-9 names a major body Mercury..Pluto and ""Position"" (with an optional date) gives its heliocentric position from two-body Keplerian elements; stars (by proper, Bayer, Flamsteed or HIP name) give ""RightAscension"", ""Declination"" and ""ApparentMagnitude"" from the Hipparcos catalog, and ""NakedEyeStar"" lists them",✅,pure,6.0,161
 CountryData,"Returns properties (Population/GDP/Area/FullName/Continent/BorderingCountries/Regions/Polygon/yearly series as TimeSeries, plus demographic, health, social and economic indicators like BirthRateFraction/LifeExpectancy/PovertyFraction) of countries or the members of a class (continents or EU) from bundled World Bank and Natural Earth data; CountryData[c, prop, ""Description""] names a property",✅,pure,6.0,161
-AstronomicalData,"Classic (pre-Entity) solar-system data: an index 1-9 names a major body Mercury..Pluto; the ""Position"" property (with an optional date) gives its heliocentric position from two-body Keplerian elements",✅,pure,6.0,161
 Sequence,"Represents a sequence of arguments that are automatically spliced into any function",✅,pure,3.0,162
 Optional,"Represents a pattern with an optional default value — present arguments fill the slots from the left",✅,pure,1.0,164
 Mesh,"Option for mesh lines in plots",✅,pure,1.0,165
@@ -842,8 +840,7 @@ PopupMenu,"Interactive popup menu control",✅,none,6.0,792
 CharacteristicPolynomial,"Compute the characteristic polynomial of a matrix",✅,pure,5.0,793
 MatrixMinimalPolynomial,"Monic polynomial of least degree that annihilates a matrix",✅,pure,14.3,
 NMaximize,"Numerical global maximization with constraints using sampling and gradient refinement",✅,pure,5.0,794
-IsotopeData,"The NUBASE2020 nuclide chart (3557 ground states) with NIST atomic masses and abundances: IsotopeData[] IsotopeData[element] and IsotopeData[isotope property] with isotopes named ""Uranium235"" or ""U235"" (MassNumber/AtomicNumber/NeutronNumber/AtomicMass/IsotopeAbundance/BindingEnergy/HalfLife/Lifetime/DecayModes/DecayModeSymbols/DecayEnergies/BranchingRatios/DaughterNuclides/Stable/Symbol/FullSymbol/StandardName)",✅,pure,6.0,795
-IsotopeData,"The NUBASE2020 nuclide chart (3557 ground states) with NIST atomic masses and abundances: IsotopeData[] IsotopeData[element] and IsotopeData[isotope property] (MassNumber/AtomicNumber/NeutronNumber/AtomicMass/IsotopeAbundance/BindingEnergy/HalfLife/Lifetime/DecayModes/DecayModeSymbols/DecayEnergies/BranchingRatios/DaughterNuclides/Stable/Symbol/FullSymbol/StandardName/Name)",✅,pure,6.0,795
+IsotopeData,"The NUBASE2020 nuclide chart (3557 ground states) with NIST atomic masses and abundances: IsotopeData[] IsotopeData[element] and IsotopeData[isotope property] with isotopes named ""Uranium235"" or ""U235"" (MassNumber/AtomicNumber/NeutronNumber/AtomicMass/IsotopeAbundance/BindingEnergy/HalfLife/Lifetime/DecayModes/DecayModeSymbols/DecayEnergies/BranchingRatios/DaughterNuclides/Stable/Symbol/FullSymbol/StandardName/Name)",✅,pure,6.0,795
 CharacterRange,"Returns a list of characters in a range given by single-character strings or by integer character codes (both endpoints must be the same kind)",✅,pure,3.0,796
 TensorProduct,"Tensor product of arrays and symbolic factors",✅,pure,9.0,797
 Sinc,"Sinc function (Sin[x]/x with Sinc[0]=1)",✅,pure,6.0,798
@@ -4207,7 +4204,6 @@ GeoVisibleRegionBoundary,"",🚫,,10.0,4291
 GroupCentralizer,"",,,8.0,4291
 NumberFieldFundamentalUnits,"Fundamental units of the ring of integers of a rational or quadratic number field as AlgebraicNumber objects",✅,pure,6.0,4291
 NumericArray,"Typed numeric array with auto-detected element type",✅,pure,12.0,4291
-RawArray,"Legacy typed raw array (as embedded in CompressedData image payloads)",✅,pure,10.0,
 NuttallWindow,"Nuttall 4-term cosine-sum window on [-1/2 1/2] (exactly 0 at the edges)",✅,pure,9.0,4291
 ObservableDecomposition,"",,,8.0,4291
 OutputNamePacket,"",🚫,,3.0,4291
@@ -5928,7 +5924,7 @@ RandomGeoPosition,"",🚫,,12.0,
 RandomTime,"Pseudorandom time object in the current day or within a Quantity span or TimeObject range",✅,none,13.2,
 RandomTree,"",,,12.3,
 RarerProbability,"",,,12.0,
-RawArray,"Legacy spelling of NumericArray with the element type given first",✅,pure,10.4,
+RawArray,"Legacy spelling of NumericArray with the element type given first (as embedded in CompressedData image payloads)",✅,pure,10.4,
 RawMemoryAllocate,"",🚫,,13.3,
 RawMemoryExport,"",🚫,,13.3,
 RawMemoryFree,"",🚫,,13.3,

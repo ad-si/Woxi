@@ -3505,8 +3505,21 @@ mod infinity_arithmetic {
       interpret("Divide[2., 1.*^-310]").unwrap(),
       "2.00000000000000611013449942048027299968`15.954589770191005*^310"
     );
-    assert_munfl("Divide[1.*^-300, 1.*^10]", "1.*^-310", "1.*^-300*1.*^-10");
-    assert_munfl("1.*^-300/10^10", "1.*^-310", "1.*^-300*1.*^-10");
+    // The message lays the product out in 2D, its exponents raised.
+    for input in ["Divide[1.*^-300, 1.*^10]", "1.*^-300/10^10"] {
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, "1.*^-310", "{input}");
+      assert_eq!(
+        result.warnings,
+        vec![
+          "                     -300      -10\nGeneral::munfl: 1. 10     \
+           1. 10    is too small to represent as a normalized machine \
+           number; precision may be lost."
+            .to_string()
+        ],
+        "{input}"
+      );
+    }
     // In-range quotients keep their single machine rounding.
     assert_eq!(interpret("Divide[37, 1.8]").unwrap(), "20.555555555555554");
     assert_eq!(interpret("7./10").unwrap(), "0.7000000000000001");

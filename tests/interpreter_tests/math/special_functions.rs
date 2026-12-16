@@ -6514,15 +6514,15 @@ mod lerch_phi {
   fn lerch_phi_continued_outside_unit_disc() {
     assert_lerch_close("LerchPhi[-5., 2, 1.5]", 0.191_082_761_700_981_24);
     assert_lerch_close("LerchPhi[-5., 0.5, 1.5]", 0.184_557_061_244_579_76);
-    assert_lerch_close("LerchPhi[-1., -0.5, 1.5]", 0.512_525_320_118_489_35);
-    assert_lerch_close("LerchPhi[-E^3, -0.5, 1.5]", 0.036_080_043_131_253_131);
+    assert_lerch_close("LerchPhi[-1., -0.5, 1.5]", 0.512_525_320_118_489_4);
+    assert_lerch_close("LerchPhi[-E^3, -0.5, 1.5]", 0.036_080_043_131_253_13);
     assert_lerch_close(
       "LerchPhi[-5000., -0.5, 1.0973]",
       6.748_431_318_409_719e-5,
     );
     assert_lerch_close("10^6 LerchPhi[-30., 7.3, 4.2]", 4.990_577_283_638_947);
     // A negative integer order is rational in z.
-    assert_lerch_close("LerchPhi[-5., -2, 1.5]", 0.050_925_925_925_925_926);
+    assert_lerch_close("LerchPhi[-5., -2, 1.5]", 0.050_925_925_925_925_92);
   }
 
   #[test]
@@ -6539,7 +6539,7 @@ mod lerch_phi {
   // the third digit).
   #[test]
   fn lerch_phi_accurate_near_unit_circle() {
-    assert_lerch_close("LerchPhi[-0.99, -0.5, 1.5]", 0.515_676_342_008_814_37);
+    assert_lerch_close("LerchPhi[-0.99, -0.5, 1.5]", 0.515_676_342_008_814_4);
     assert_lerch_close("LerchPhi[0.9, 2.5, 0.01]", 100_001.114_490_360_14);
     // z this close to 1 used to overflow the series coefficients.
     assert_lerch_close("LerchPhi[0.9999999, 1, 2]", 15.118_098_775_104_278);

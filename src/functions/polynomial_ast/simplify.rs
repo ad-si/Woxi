@@ -10845,7 +10845,7 @@ fn cancel_equation_constant_factor(
     match &eval(&call("Expand", vec![side.clone()])).ok()? {
       Expr::Integer(0) => {}
       Expr::FunctionCall { name, args } if name == "Plus" => {
-        terms.extend(args.iter().cloned())
+        terms.extend(args.iter().cloned());
       }
       other => terms.push(other.clone()),
     }

@@ -12545,15 +12545,14 @@ mod nsolve {
     // The rationalized system's quadratic is numericized from its closed
     // form instead of being solved and simplified in radicals, which cost
     // seconds per intersection (AConcurrencyOfLinesJoiningOrthocenters).
-    // The `y` roots sum to a positive number, so the smaller comes first
-    // (see `two_point_system_order`).
+    // A two-unknown system lists the root farther from zero first.
     assert_eq!(
       interpret(
         "Round[{x, y} /. NSolve[{(y - 0.2) 1.5 == 0.5 (x - 0.1), \
          (x - 0.3)^2 + (y - 0.4)^2 == 1.2^2}, {x, y}], 10.^-12]"
       )
       .unwrap(),
-      "{{-0.792077735847, -0.097359245282}, {1.472077735847, 0.657359245282}}"
+      "{{1.472077735847, 0.657359245282}, {-0.792077735847, -0.097359245282}}"
     );
   }
 

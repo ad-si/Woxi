@@ -1645,8 +1645,8 @@ fn sort_nsolve_solutions_with(expr: Expr, by_magnitude: bool) -> Expr {
 /// This matches `{x, y, ss}` systems in both directions (`x == 1 + ss &&
 /// y == 2 ss && x^2 + y^2 == 3.` lists the larger `y` first, while one
 /// whose `y` roots sum to a positive number lists the smaller first).
-/// Solutions sharing that unknown's value (a pinned `y == c`) are left to
-/// the general rules.
+/// Solutions sharing that unknown's value (a pinned `y == c`), and those of
+/// a two-unknown system with no root at zero, are left to the general rules.
 fn order_two_point_system(items: &[Expr]) -> Option<Vec<Expr>> {
   let [first, second] = items else {
     return None;
@@ -1688,6 +1688,12 @@ fn order_two_point_system(items: &[Expr]) -> Option<Vec<Expr>> {
   };
   let (r1, r2) = (value_at(rules_a)?, value_at(rules_b)?);
   if r1 == r2 || !r1.is_finite() || !r2.is_finite() {
+    return None;
+  }
+  // The sum rule below is verified only for systems with an eliminated
+  // third unknown (`{x, y, ss}`); two-unknown systems that meet away from
+  // the origin keep the larger-magnitude order (see `conformance_gaps.md`).
+  if rules_a.len() < 3 && r1 != 0.0 && r2 != 0.0 {
     return None;
   }
   let first_is_a = if r1 == 0.0 || r2 == 0.0 {
@@ -4934,6 +4940,15 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(system.announce(numeric.clone()));
     }
     let solved = system.solve_exact(&args[1])?;
+    // Equations whose exact form contradicts itself (three collinear
+    // circle centers equidistant from one point) have no solution: the
+    // numeric roots are paths diverging toward infinity.
+    if numeric.is_some()
+      && solution_count(&solved) == 0
+      && system.is_inconsistent(&args[1])
+    {
+      return Ok(system.announce(Expr::List(Vec::new().into())));
+    }
     let complete = numeric
       .as_ref()
       .is_none_or(|n| solution_count(n) == solution_count(&solved));
@@ -5139,6 +5154,46 @@ impl InexactSystem {
   /// Given as a list rather than as a conjunction.
   fn listed(&self) -> bool {
     matches!(self.exact, Expr::List(_))
+  }
+
+  /// Whether the exact equations have no common solution at all: their
+  /// Gröbner basis is `{1}`.
+  fn is_inconsistent(&self, unknowns: &Expr) -> bool {
+    fn equations(e: &Expr, out: &mut Vec<Expr>) -> bool {
+      match e {
+        Expr::List(items) => items.iter().all(|i| equations(i, out)),
+        Expr::FunctionCall { name, args } if name == "And" => {
+          args.iter().all(|i| equations(i, out))
+        }
+        Expr::BinaryOp {
+          op: crate::syntax::BinaryOperator::And,
+          left,
+          right,
+        } => equations(left, out) && equations(right, out),
+        Expr::Comparison {
+          operands,
+          operators,
+        } if operands.len() == 2
+          && matches!(operators.as_slice(), [ComparisonOp::Equal]) =>
+        {
+          out.push(plus(vec![operands[0].clone(), neg(operands[1].clone())]));
+          true
+        }
+        _ => false,
+      }
+    }
+    let mut polys = Vec::new();
+    if !equations(&self.exact, &mut polys) || polys.is_empty() {
+      return false;
+    }
+    matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "GroebnerBasis",
+        &[Expr::List(polys.into()), unknowns.clone()],
+      ),
+      Ok(Expr::List(ref basis))
+        if basis.len() == 1 && matches!(basis[0], Expr::Integer(1))
+    )
   }
 
   fn solve_exact(&self, unknowns: &Expr) -> Result<Expr, InterpreterError> {

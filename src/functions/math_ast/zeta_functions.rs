@@ -2063,7 +2063,10 @@ fn gauss_kronrod_complex(
 /// Re s ≤ 0; the rest is integrated numerically. A non-positive integer s
 /// uses the finite closed form Σ_k (k + a)^n z^k instead.
 fn lerch_phi_continued(z: Cplx, s: f64, a: f64) -> Option<Cplx> {
-  if !(a > 0.0) || !s.is_finite() || (z.1 == 0.0 && z.0 >= 1.0) {
+  if a.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+    || !s.is_finite()
+    || (z.1 == 0.0 && z.0 >= 1.0)
+  {
     return None;
   }
   let one_minus_z = (1.0 - z.0, -z.1);
@@ -2099,7 +2102,9 @@ fn lerch_phi_continued(z: Cplx, s: f64, a: f64) -> Option<Cplx> {
   // is the nearest, which bounds the Taylor series' radius of convergence.
   let log_z = (c_abs(z).ln(), z.1.atan2(z.0));
   let radius = c_abs(log_z);
-  if !(radius > 0.0) || !radius.is_finite() {
+  if radius.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+    || !radius.is_finite()
+  {
     return None;
   }
   let t0 = (radius / 2.0).min(1.0);
