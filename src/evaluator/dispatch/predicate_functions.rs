@@ -130,6 +130,18 @@ pub fn dispatch_predicate_functions(
   }
   match name {
     // Inequality[a, Less, b, Less, c, ...] - evaluate chained comparisons
+    // A single operand is a chain with no comparison in it.
+    "Inequality" if args.len() == 1 => {
+      return Some(Ok(Expr::Identifier("True".to_string())));
+    }
+    "Inequality" if args.len().is_multiple_of(2) => {
+      crate::emit_message(&format!(
+        "Inequality::ineq: Inequality called with {} arguments; the number \
+         of arguments is expected to be an odd number >= 3.",
+        args.len()
+      ));
+      return Some(Ok(unevaluated("Inequality", args)));
+    }
     "Inequality" if args.len() >= 3 && args.len() % 2 == 1 => {
       // A single comparison is not a chain: `Inequality[a, Less, b]` is
       // `a < b` (so the pattern `Inequality[_, Less, __]` is `_ < __`).
@@ -742,6 +754,24 @@ pub fn dispatch_predicate_functions(
     "StringQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::string_q_ast(args));
     }
+    // A message name is a symbol and one or two strings.
+    "MessageName"
+      if (args.len() == 2 || args.len() == 3)
+        && !(matches!(&args[0], Expr::Identifier(_))
+          && args[1..].iter().all(|a| matches!(a, Expr::String(_)))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Message::name: Message name ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated("MessageName", args)),
+        crate::syntax::MessagePiece::Text(
+          " is not of the form symbol::name or symbol::name::language."
+            .to_string(),
+        ),
+      ]));
+      return Some(Ok(unevaluated("MessageName", args)));
+    }
     // Symbol["name"] - Convert string to symbol identifier
     "Symbol" if args.len() == 1 => {
       if let Expr::String(name) = &args[0] {
@@ -751,37 +781,97 @@ pub fn dispatch_predicate_functions(
         // itself.
         // The name is resolved against the contexts open right now, exactly
         // as it would be had it been read from source.
+        // A name is context marks and segments that each start with a
+        // letter or `$` and go on with letters, digits and `$`.
+        let valid_segment = |seg: &str| {
+          let mut chars = seg.chars();
+          chars.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+            && chars.all(|c| c.is_alphanumeric() || c == '$')
+        };
+        let body = name.strip_prefix('`').unwrap_or(name);
+        if !body.split('`').all(valid_segment) {
+          crate::emit_message(&format!(
+            "Symbol::symname: The string \"{name}\" cannot be used for a \
+             symbol name. A symbol name must start with a letter followed by \
+             letters and numbers."
+          ));
+          return Some(Ok(unevaluated("Symbol", args)));
+        }
         return Some(crate::evaluator::evaluate_expr_to_expr(
           &Expr::Identifier(crate::evaluator::contexts::resolve(name)),
         ));
       }
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Symbol::string: String expected at position 1 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated("Symbol", args)),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Some(Ok(unevaluated("Symbol", args)));
     }
     // SymbolName[sym] - Get the name of a symbol as a string.
     // For context-qualified identifiers like `a`b`x`, return only the
     // trailing segment ("x") — matching wolframscript, where the context
     // prefix is reported separately by `Context`.
+    // A symbol is whatever has head `Symbol`, the named constants included
+    // (`SymbolName[Pi]` is "Pi"); `I` and `Infinity` evaluate to a
+    // `Complex` and a `DirectedInfinity`, so they report SymbolName::sym.
     "SymbolName" if args.len() == 1 => {
-      if let Expr::Identifier(name) = &args[0] {
+      let is_symbol = matches!(
+        crate::functions::predicate_ast::head_ast(args),
+        Ok(Expr::Identifier(ref h)) if h == "Symbol"
+      );
+      if is_symbol
+        && let Expr::Identifier(name) | Expr::Constant(name) = &args[0]
+      {
         let leaf = name.rsplit('`').next().unwrap_or(name).to_string();
         return Some(Ok(Expr::String(leaf)));
       }
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "SymbolName::sym: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is expected to be a symbol.".to_string(),
+        ),
+      ]));
       return Some(Ok(unevaluated("SymbolName", args)));
     }
     // CreateUUID[] — a random RFC 4122 version-4 UUID as a string,
     // `CreateUUID["prefix"]` the same with `prefix` in front. Used as an
     // object identity by any package that keeps a symbol-keyed registry.
-    "CreateUUID" if args.is_empty() || args.len() == 1 => {
-      let prefix = match args.first() {
-        None => String::new(),
-        Some(Expr::String(prefix)) => prefix.clone(),
-        Some(_) => {
-          crate::emit_message(&format!(
-            "CreateUUID::string: String expected at position 1 in {}.",
-            expr_to_string(&unevaluated("CreateUUID", args))
-          ));
-          return Some(Ok(unevaluated("CreateUUID", args)));
+    // MessageList[n] stands for the messages of input line n, counted back
+    // from `$Line` when n is not positive (`MessageList[]` is the previous
+    // line's, and none comes before line 0).
+    "MessageList" if args.len() <= 1 => {
+      let line = crate::current_line();
+      let n = match args.first() {
+        None => line - 1,
+        Some(Expr::Integer(n)) if i64::try_from(*n).is_ok() => {
+          if *n > 0 {
+            return Some(Ok(unevaluated("MessageList", args)));
+          }
+          line + n
         }
+        Some(_) => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "MessageList::intm: Machine-sized integer expected at position 1 \
+             in ",
+            &unevaluated("MessageList", args),
+            ".",
+          ));
+          return Some(Ok(unevaluated("MessageList", args)));
+        }
+      };
+      return Some(Ok(unevaluated("MessageList", &[Expr::Integer(n.max(0))])));
+    }
+    // (Anything else stays as it is, without a message.)
+    "CreateUUID" if args.is_empty() || matches!(args, [Expr::String(_)]) => {
+      let prefix = match args.first() {
+        Some(Expr::String(prefix)) => prefix.clone(),
+        _ => String::new(),
       };
       let mut bytes = [0u8; 16];
       crate::with_rng(|rng| rand::Rng::fill_bytes(rng, &mut bytes));
@@ -817,6 +907,18 @@ pub fn dispatch_predicate_functions(
     }
     // Unique[x, attrs] - like Unique[x], then the new symbol(s) get attrs.
     "Unique" if args.len() == 2 => {
+      // What names no symbol is reported first, then unknown attributes,
+      // before any symbol is made.
+      if !matches!(
+        &args[0],
+        Expr::Identifier(_) | Expr::String(_) | Expr::List(_)
+      ) {
+        return dispatch_predicate_functions("Unique", &args[..1])
+          .map(|r| r.map(|_| unevaluated("Unique", args)));
+      }
+      if crate::evaluator::assignment::get_attributes(&args[1]).is_none() {
+        return Some(Ok(unevaluated("Unique", args)));
+      }
       let syms = match crate::evaluator::evaluate_function_call_ast(
         "Unique",
         &args[..1],
@@ -827,7 +929,8 @@ pub fn dispatch_predicate_functions(
       let targets: Vec<Expr> = match &syms {
         Expr::Identifier(_) => vec![syms.clone()],
         Expr::List(items) => items.to_vec(),
-        _ => return Some(Ok(syms)),
+        // No symbols were made: the whole call stays.
+        _ => return Some(Ok(unevaluated("Unique", args))),
       };
       for t in targets {
         if let Err(e) = crate::evaluator::evaluate_function_call_ast(
@@ -872,9 +975,10 @@ pub fn dispatch_predicate_functions(
           return Some(Ok(Expr::List(result.into())));
         }
         _ => {
-          crate::emit_message(&format!(
-            "Unique::usym: {} is not a symbol or a valid symbol name.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Unique::usym: ",
+            &args[0],
+            " is not a symbol or a valid symbol name.",
           ));
           return Some(Ok(unevaluated("Unique", args)));
         }
@@ -1142,14 +1246,7 @@ pub fn dispatch_predicate_functions(
         &pos[..1],
       ));
     }
-    "PossibleZeroQ" => {
-      if args.len() != 1 {
-        crate::emit_message(&format!(
-          "PossibleZeroQ::argx: PossibleZeroQ called with {} arguments; 1 argument is expected.",
-          args.len()
-        ));
-        return Some(Ok(unevaluated("PossibleZeroQ", args)));
-      }
+    "PossibleZeroQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::possible_zero_q_ast(args));
     }
     "OptionQ" if args.len() == 1 => {
@@ -1188,6 +1285,17 @@ pub fn dispatch_predicate_functions(
       let rss_bytes = crate::functions::memory::memory_in_use();
       return Some(Ok(Expr::Integer(rss_bytes)));
     }
+    // There is no other session whose memory could be asked for.
+    "MemoryInUse" if args.len() == 1 => {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MemoryInUse::memnf: MemoryInUse of ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" is not supported.".to_string()),
+      ]));
+      return Some(Ok(unevaluated("MemoryInUse", args)));
+    }
     // MemoryAvailable[] - estimate of free system memory in bytes
     "MemoryAvailable" if args.is_empty() => {
       let bytes = crate::functions::memory::memory_available();
@@ -1195,6 +1303,17 @@ pub fn dispatch_predicate_functions(
     }
     // OwnValues[sym]: if `sym` has a stored value (from `sym = value`),
     // return `{HoldPattern[sym] :> value}`, matching Wolfram. Otherwise {}.
+    // `Sort -> …` changes nothing in the order the values are listed in.
+    "DefaultValues" | "DownValues" | "FormatValues" | "Messages"
+    | "NValues" | "OwnValues" | "SubValues" | "UpValues"
+      if matches!(args, [_, Expr::Rule { pattern, .. }]
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Sort")) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..1],
+      ));
+    }
     "OwnValues" if args.len() == 1 => {
       if let Expr::Identifier(name) = &args[0] {
         let value_expr = crate::lookup_env_as_expr(name);
@@ -1214,6 +1333,35 @@ pub fn dispatch_predicate_functions(
               None => vec![v],
             };
           return Some(Ok(Expr::List(values.into_iter().map(rule).collect())));
+        }
+        // The system symbols whose value is an own value
+        // (wolframscript-verified); `I` keeps its value read-protected.
+        if matches!(
+          name.as_str(),
+          "Infinity"
+            | "ComplexInfinity"
+            | "$MachinePrecision"
+            | "$MaxMachineNumber"
+            | "$MinMachineNumber"
+            | "$MachineEpsilon"
+            | "$MinPrecision"
+            | "$MaxPrecision"
+        ) {
+          let value = match crate::evaluator::evaluate_expr_to_expr(&args[0]) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+          };
+          return Some(Ok(Expr::List(
+            vec![rule_delayed_expr(
+              call1("HoldPattern", Expr::Identifier(name.clone())),
+              value,
+            )]
+            .into(),
+          )));
+        }
+        if name == "I" {
+          crate::emit_message("General::readp: Symbol I is read-protected.");
+          return Some(Ok(Expr::Identifier("$Failed".to_string())));
         }
       }
       return Some(Ok(Expr::List(vec![].into())));
@@ -1676,10 +1824,11 @@ pub fn dispatch_predicate_functions(
         // `Attributes[f[x]]`, or a valued symbol such as `Red` only when it
         // reached here already evaluated (`Attributes /@ {Red}`).
         other => {
-          crate::emit_message(&format!(
+          crate::emit_message(&crate::syntax::format_message_with_expr(
             "Attributes::ssle: Symbol or string expected at position 1 in \
-             Attributes[{}].",
-            expr_to_output(other)
+             Attributes[",
+            other,
+            "].",
           ));
           return Some(Ok(unevaluated("Attributes", args)));
         }
@@ -1784,9 +1933,8 @@ pub fn dispatch_predicate_functions(
           crate::evaluator::contexts::expand_alias(s)
         }
         Expr::String(s) => s.clone(),
-        _ => {
-          return Some(Ok(unevaluated("Contexts", args)));
-        }
+        // What is no string pattern matches no context.
+        _ => return Some(Ok(Expr::List(crate::ExprList::default()))),
       };
       // Convert glob (* wildcards) to a simple matcher.
       let glob_match = |name: &str| -> bool {
@@ -2000,12 +2148,26 @@ pub fn dispatch_predicate_functions(
         }
         return Some(Ok(Expr::List(matching.into())));
       }
-      let func_name = match &func_arg {
-        Expr::Identifier(name) => name.clone(),
-        _ => {
-          return Some(Ok(call1("Options", func_arg)));
+      let func_name = if let Expr::Identifier(name) = &func_arg {
+        name.clone()
+      } else {
+        // Anything else has no options: `Options[5]` is `{}`, and naming
+        // one is `optnf` (`Options[5, x]`).
+        if let Some(opt) = args.get(1) {
+          let opt = match evaluate_expr_to_expr(opt) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+          };
+          let Some(names) = requested_option_names(&opt) else {
+            return Some(Ok(options_opsym(args)));
+          };
+          for opt_name in names {
+            options_optnf(&opt_name, &func_arg);
+          }
         }
+        return Some(Ok(Expr::List(vec![].into())));
       };
+      let func_name = func_name.clone();
       let stored =
         crate::FUNC_OPTIONS.with(|m| m.borrow().get(&func_name).cloned());
       let opts = stored.unwrap_or_else(|| builtin_default_options(&func_name));
@@ -2018,12 +2180,16 @@ pub fn dispatch_predicate_functions(
         Err(e) => return Some(Err(e)),
       };
       let Some(opt_names) = requested_option_names(&opt_arg) else {
-        return Some(Ok(Expr::List(vec![].into())));
+        return Some(Ok(options_opsym(args)));
       };
-      let matching: Vec<Expr> = opt_names
-        .iter()
-        .flat_map(|opt_name| rules_named(&opts, opt_name))
-        .collect();
+      let mut matching: Vec<Expr> = Vec::new();
+      for opt_name in &opt_names {
+        let found = rules_named(&opts, opt_name);
+        if found.is_empty() {
+          options_optnf(opt_name, &func_arg);
+        }
+        matching.extend(found);
+      }
       return Some(Ok(Expr::List(matching.into())));
     }
     // OptionValue[name] - look up option value from current OptionsPattern context.
@@ -2106,8 +2272,9 @@ pub fn dispatch_predicate_functions(
     // wolframscript gives; only the message is missing.
     "OptionValue" if (2..=4).contains(&args.len()) => {
       let mut evaluated = Vec::with_capacity(args.len());
+      // (Evaluated already: their messages are not repeated.)
       for a in args {
-        match evaluate_expr_to_expr(a) {
+        match crate::quietly(|| evaluate_expr_to_expr(a)) {
           Ok(v) => evaluated.push(v),
           Err(e) => return Some(Err(e)),
         }
@@ -2318,6 +2485,17 @@ fn vector_order_ast(name: &str, arg: &Expr) -> Result<Expr, InterpreterError> {
     _ => "LessEqual",
   };
   let Expr::List(vecs) = arg else {
+    // A number or a string is no list; a symbol or a call may yet become
+    // one.
+    if !matches!(arg, Expr::Identifier(_) | Expr::Constant(_))
+      && crate::functions::list_helpers_ast::sorting::is_atomic_arg(arg)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::list: List expected at position 1 in "),
+        &call1(name, arg.clone()),
+        ".",
+      ));
+    }
     return unevaluated();
   };
   if vecs.len() < 2 {
@@ -2836,16 +3014,39 @@ pub(crate) const DEFINITION_SECTIONS: &[&str] = &[
 /// of them (`Options[obj, {a, b}]`), answered in the order requested.
 fn requested_option_names(spec: &Expr) -> Option<Vec<String>> {
   match spec {
-    Expr::Identifier(name) => Some(vec![name.clone()]),
+    Expr::Identifier(name) | Expr::String(name) => Some(vec![name.clone()]),
     Expr::List(items) => items
       .iter()
       .map(|item| match item {
-        Expr::Identifier(name) => Some(name.clone()),
+        Expr::Identifier(name) | Expr::String(name) => Some(name.clone()),
         _ => None,
       })
       .collect(),
     _ => None,
   }
+}
+
+/// `Options::opsym` for a second argument of `Options` that names no
+/// options, leaving the call unevaluated.
+fn options_opsym(args: &[Expr]) -> Expr {
+  let call = crate::helpers::unevaluated("Options", args);
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Options::opsym: Second argument in ",
+    &call,
+    " should be a symbol or a list of symbols.",
+  ));
+  call
+}
+
+/// `Options::optnf` for an option `subject` does not have.
+fn options_optnf(opt_name: &str, subject: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!(
+      "Options::optnf: {opt_name} is not a known option for "
+    )),
+    crate::syntax::MessagePiece::Expr(subject),
+    crate::syntax::MessagePiece::Text(".".into()),
+  ]));
 }
 
 /// The rules among `rules` whose left-hand side is the symbol `name`.

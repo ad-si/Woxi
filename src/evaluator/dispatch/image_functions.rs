@@ -539,9 +539,10 @@ fn import_pdf_element(
       Ok(fail_expr())
     }
     Some(other) => {
-      crate::emit_message(&format!(
-        "Import::noelem: The Import element {} is not present when importing as PDF.",
-        crate::syntax::expr_to_string(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Import::noelem: The Import element ",
+        other,
+        " is not present when importing as PDF.",
       ));
       Ok(fail_expr())
     }
@@ -1250,7 +1251,11 @@ pub fn dispatch_image_functions(
     "ColorCombine" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::image_ast::color_combine_ast(args));
     }
-    "ColorSeparate" if args.len() == 1 => {
+    // A non-image first argument reports `imginv` whatever the second.
+    "ColorSeparate"
+      if args.len() == 1
+        || (args.len() == 2 && !matches!(&args[0], Expr::Image { .. })) =>
+    {
       return Some(crate::functions::image_ast::color_separate_ast(args));
     }
     // ColorSeparate[image, space]: the channels of the image in that space.
@@ -1339,7 +1344,7 @@ pub fn dispatch_image_functions(
     "MedianFilter" if args.len() == 2 => {
       return Some(crate::functions::image_ast::median_filter_ast(args));
     }
-    "ImageFilter" if args.len() == 3 => {
+    "ImageFilter" if args.len() >= 3 => {
       return Some(crate::functions::image_ast::image_filter_ast(args));
     }
     "ImageDifference" => {
@@ -1439,7 +1444,7 @@ pub fn dispatch_image_functions(
     "ColorReplace" if (2..=3).contains(&args.len()) => {
       return Some(crate::functions::image_ast::color_replace_ast(args));
     }
-    "ColorDistance" if args.len() >= 2 => {
+    "ColorDistance" => {
       return Some(crate::functions::image_ast::color_distance_ast(args));
     }
     // ColorData[]: list of available data categories.
@@ -1853,6 +1858,26 @@ pub fn dispatch_image_functions(
     }
     "ImageCompose" if (2..=5).contains(&args.len()) => {
       return Some(crate::functions::image_ast::image_compose_ast(args));
+    }
+    // One image alone is the result; anything else is no image (in a
+    // list, its first element that is none).
+    "ImageAdd" | "ImageSubtract" | "ImageMultiply" if args.len() == 1 => {
+      if matches!(&args[0], Expr::Image { .. }) {
+        return Some(Ok(args[0].clone()));
+      }
+      let bad = match &args[0] {
+        Expr::List(items) => items
+          .iter()
+          .find(|e| !matches!(e, Expr::Image { .. }))
+          .unwrap_or(&args[0]),
+        other => other,
+      };
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::imginv: Expecting an image or graphics instead of "),
+        bad,
+        ".",
+      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     "ImageAdd" if args.len() >= 2 => {
       return Some(crate::functions::image_ast::image_add_ast(args));
@@ -2571,9 +2596,10 @@ pub fn dispatch_image_functions(
       } else {
         // wolframscript emits an error when the first argument isn't a
         // string — match that message format.
-        crate::emit_message(&format!(
-          "ImportString::string: First argument {} is not a string.",
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ImportString::string: First argument ",
+          &args[0],
+          " is not a string.",
         ));
         return Some(Ok(unevaluated("ImportString", args)));
       };

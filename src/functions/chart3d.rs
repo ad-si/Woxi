@@ -312,7 +312,7 @@ pub(crate) fn chart3d_block(
 /// The options a chart passes on to the `Graphics3D` it draws: the ones a
 /// `Graphics3D` reads (`ImageSize`, `ViewPoint`, …), not the chart's own.
 fn passed_options(args: &[Expr]) -> Vec<Expr> {
-  const PASSED: [&str; 17] = [
+  const PASSED: [&str; 18] = [
     "ImageSize",
     "LabelStyle",
     "ViewPoint",
@@ -330,6 +330,7 @@ fn passed_options(args: &[Expr]) -> Vec<Expr> {
     "PlotRange",
     "Ticks",
     "FaceGrids",
+    "SphericalRegion",
   ];
   args
     .iter()

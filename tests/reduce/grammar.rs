@@ -15,7 +15,7 @@ fn exact_rational_affine_terms() {
 fn all_order_relations_and_disequality() {
   for (relation, expected) in [
     ("==", "x == 1"),
-    ("!=", "x != 1"),
+    ("!=", "x < 1 || x > 1"),
     ("<", "x < 1"),
     ("<=", "x <= 1"),
     (">", "x > 1"),

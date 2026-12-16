@@ -182,6 +182,51 @@ pub(crate) fn merge_complex_terms(args: &[Expr]) -> Vec<Expr> {
     .collect()
 }
 
+/// Rebuild `expr` with `children` in place of its parts and evaluate the
+/// result. `head` is the head [`decompose_expr`] rendered for `expr`; a
+/// compound head (`s[a]` in `s[a][1, 2]`) is taken from `expr` itself, since
+/// calling its rendering would make a symbol named `s[a]`, which prints the
+/// same but matches no pattern for `s[a][…]`.
+pub fn evaluate_with_head_of(
+  expr: &Expr,
+  head: &str,
+  children: Vec<Expr>,
+) -> Result<Expr, crate::InterpreterError> {
+  let func = match expr {
+    Expr::CurriedCall { func, .. }
+    | Expr::PrefixApply { func, .. }
+    | Expr::Postfix { func, .. } => Some(func.as_ref()),
+    _ => None,
+  };
+  match func {
+    Some(func) if !matches!(func, Expr::Identifier(_)) => {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(func.clone()),
+        args: children,
+      })
+    }
+    _ => crate::evaluator::evaluate_function_call_ast(head, &children),
+  }
+}
+
+/// The arguments of the DirectedInfinity call that `Infinity`, `-Infinity`
+/// and `ComplexInfinity` stand for, whichever way Woxi spells them.
+pub fn infinity_children(expr: &Expr) -> Option<Vec<Expr>> {
+  match expr {
+    Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+      Some(vec![])
+    }
+    Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => {
+      Some(vec![Expr::Integer(1)])
+    }
+    Expr::FunctionCall { name, .. } if name == "DirectedInfinity" => None,
+    _ if crate::functions::calculus_ast::is_negative_infinity(expr) => {
+      Some(vec![Expr::Integer(-1)])
+    }
+    _ => None,
+  }
+}
+
 pub fn decompose_expr(expr: &Expr) -> ExprForm {
   match expr {
     // --- Atoms ---

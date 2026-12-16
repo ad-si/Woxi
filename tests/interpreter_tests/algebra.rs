@@ -3563,8 +3563,78 @@ mod expand_modulus {
   }
 }
 
+mod expand_with_pattern {
+  use super::*;
+
+  // Expand[e, pat] leaves every part free of pat unexpanded, for any
+  // pattern, not just a symbol (#3779).
+  #[test]
+  fn leaves_pattern_free_parts_unexpanded() {
+    for (code, expected) in [
+      (
+        "Expand[(1 + x)^2 + (1 + y)^2, x]",
+        "1 + 2*x + x^2 + (1 + y)^2",
+      ),
+      (
+        "Expand[Sin[(1 + x)^2] (1 + y)^2, x]",
+        "(1 + y)^2*Sin[(1 + x)^2]",
+      ),
+      (
+        "Expand[(x + a)^2 + (y + a)^2 + (x + y) (x + a), y]",
+        "a^2 + x*(a + x) + (a + x)^2 + 2*a*y + (a + x)*y + y^2",
+      ),
+      (
+        "Expand[(a + b) (c + d x)^2, x]",
+        "(a + b)*c^2 + 2*(a + b)*c*d*x + (a + b)*d^2*x^2",
+      ),
+      ("Expand[(1 + x)^2 (1 + y)^2, x^_]", "(1 + x)^2*(1 + y)^2"),
+      (
+        "Expand[(1 + x)^2 + (1 + y)^2, x | a]",
+        "1 + 2*x + x^2 + (1 + y)^2",
+      ),
+      (
+        "Expand[{(1 + x)^2, (1 + y)^2}, x]",
+        "{1 + 2*x + x^2, (1 + y)^2}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod expand_all {
   use super::*;
+
+  // A denominator that is a product or has several reciprocal factors is
+  // multiplied out too (#3779).
+  #[test]
+  fn expands_compound_denominators() {
+    for (code, expected) in [
+      ("ExpandAll[1/(x*(1 + x))]", "(x + x^2)^(-1)"),
+      ("ExpandAll[Sin[(x + x^2)^-1]]", "Sin[(x + x^2)^(-1)]"),
+      ("ExpandAll[a/(x + 2 x^2 + x^3)]", "a/(x + 2*x^2 + x^3)"),
+      ("ExpandAll[Sqrt[x]/(x*(1 + x))]", "(Sqrt[x] + x^(3/2))^(-1)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // With a pattern only the parts containing it are expanded.
+  #[test]
+  fn with_pattern_leaves_free_parts() {
+    for (code, expected) in [
+      (
+        "ExpandAll[(1 + x)^2/(y*(1 + y)), x]",
+        "1/(y*(1 + y)) + (2*x)/(y*(1 + y)) + x^2/(y*(1 + y))",
+      ),
+      (
+        "ExpandAll[1/((1 + y)(1 - x)), x]",
+        "(1 + y - x*(1 + y))^(-1)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
 
   #[test]
   fn expand_all_basic() {
@@ -9108,6 +9178,105 @@ mod reduce_piecewise_in_reals {
   }
 }
 
+// A comparison against `±Infinity` used to fold the variable into the
+// infinity and return a statement without it (`-Infinity < 0`).
+mod reduce_infinite_bounds {
+  use super::*;
+
+  #[test]
+  fn always_true_over_reals() {
+    assert_eq!(
+      interpret(
+        "{Reduce[-Infinity < x, x, Reals], Reduce[x < Infinity, x, Reals], \
+         Reduce[x <= Infinity, x, Reals], Reduce[-Infinity < x^2 + 1, x, \
+         Reals], Reduce[-Infinity < x < Infinity, x, Reals]}"
+      )
+      .unwrap(),
+      "{True, True, True, True, True}"
+    );
+  }
+
+  #[test]
+  fn never_true() {
+    assert_eq!(
+      interpret(
+        "{Reduce[x > Infinity, x, Reals], Reduce[x >= Infinity, x, Reals], \
+         Reduce[x > Infinity, x], Reduce[x == Infinity, x, Reals]}"
+      )
+      .unwrap(),
+      "{False, False, False, False}"
+    );
+  }
+
+  #[test]
+  fn real_domain_of_the_other_side() {
+    assert_eq!(
+      interpret(
+        "{Reduce[1/x > -Infinity, x, Reals], Reduce[Sqrt[x] > -Infinity, x, \
+         Reals], Reduce[Log[x - 1] + 1/x < Infinity, x, Reals]}"
+      )
+      .unwrap(),
+      "{x < 0 || x > 0, x >= 0, x > 1}"
+    );
+  }
+
+  #[test]
+  fn no_domain_linear() {
+    assert_eq!(
+      interpret("{Reduce[-Infinity < x, x], Reduce[2 x + 1 > -Infinity, x]}")
+        .unwrap(),
+      "{Element[x, Reals], Element[x, Reals]}"
+    );
+  }
+
+  #[test]
+  fn chained_infinite_end_drops_out() {
+    assert_eq!(
+      interpret(
+        "{Reduce[-Infinity < x < 3, x, Reals], Reduce[0 <= x < Infinity, x, \
+         Reals], Reduce[x < Infinity && x > 2, x, Reals]}"
+      )
+      .unwrap(),
+      "{x < 3, x >= 0, x > 2}"
+    );
+  }
+}
+
+// Linear conditions over `Reals` came back as the conjunction given, not
+// in cylindrical form: `x > 1 && x == 3` stayed as written, `x != 1` too.
+mod reduce_linear_reals_cylindrical {
+  use super::*;
+
+  #[test]
+  fn equation_absorbs_compatible_bound() {
+    assert_eq!(
+      interpret("Reduce[x > 1 && x == 3, x, Reals]").unwrap(),
+      "x == 3"
+    );
+  }
+
+  #[test]
+  fn excluded_points_split_the_line() {
+    assert_eq!(
+      interpret(
+        "{Reduce[x != 1, x, Reals], Reduce[x != 1 && x != 2, x, Reals], \
+         Reduce[x > 0 && x != 1, x, Reals]}"
+      )
+      .unwrap(),
+      "{x < 1 || x > 1, x < 1 || Inequality[1, Less, x, Less, 2] || x > 2, \
+       Inequality[0, Less, x, Less, 1] || x > 1}"
+    );
+  }
+
+  #[test]
+  fn bounds_follow_variable_order() {
+    assert_eq!(
+      interpret("Reduce[x + y > 1 && x < 2, {x, y}, Reals]").unwrap(),
+      "x < 2 && y > 1 - x"
+    );
+  }
+}
+
 // `Backsubstitution -> True` and equations between lists (`{a, b} == 0`)
 // used to leave Reduce unevaluated.
 mod reduce_backsubstitution_and_list_equations {
@@ -9172,6 +9341,21 @@ mod reduce_generalized_variables {
 
 mod rsolve {
   use super::*;
+
+  // Regression for #4011: a chained initial condition is one condition per
+  // link. The result is compared by value, since its form differs from
+  // wolframscript's (see conformance_gaps.md).
+  #[test]
+  fn chained_initial_condition() {
+    assert_eq!(
+      interpret(
+        "sol = RSolve[{a[n] == a[n - 1] + 2 a[n - 2], a[0] == a[1] == 1}, \
+         a[n], n]; Table[Expand[a[n] /. First[sol]], {n, 0, 5}]"
+      )
+      .unwrap(),
+      "{1, 1, 3, 5, 11, 21}"
+    );
+  }
 
   // The Riccati recurrence k0 + k1 x[n] + k2 x[n+1] + x[n] x[n+1] == 0. Its
   // closed form is written differently from wolframscript's, but C[1] means
@@ -9401,6 +9585,31 @@ mod rsolve {
 
 mod full_simplify {
   use super::*;
+
+  // FullSimplify runs Simplify's closing rewrites (integer-base log merging,
+  // Boolean minimization), with or without assumptions, so it is never
+  // weaker than Simplify (issue #3694). All wolframscript-verified.
+  #[test]
+  fn never_weaker_than_simplify() {
+    for (input, expected) in [
+      ("FullSimplify[Log[2] + Log[3] - Log[6]]", "0"),
+      ("FullSimplify[Log[2] + Log[3]]", "Log[6]"),
+      ("FullSimplify[2 Log[2]]", "Log[4]"),
+      ("FullSimplify[Log[10] - Log[5]]", "Log[2]"),
+      ("FullSimplify[x + Log[2] + Log[3] - Log[6]]", "x"),
+      ("FullSimplify[3 Log[2] - Log[8] + y]", "y"),
+      (
+        "FullSimplify[{Log[4] - 2 Log[2], Log[8] - Log[2]}]",
+        "{0, Log[4]}",
+      ),
+      ("FullSimplify[a && a]", "a"),
+      ("FullSimplify[Log[2] + Log[3] - Log[6], x > 0]", "0"),
+      ("Simplify[Log[2] + Log[3] - Log[6], x > 0]", "0"),
+      ("Simplify[{Log[2] + Log[3], a && a}]", "{Log[6], a}"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
 
   // Univariate integer polynomials: Factor wins when no more expensive by
   // SimplifyCount, then the remaining polynomials take their cheapest
@@ -10520,6 +10729,16 @@ mod to_rules {
 }
 
 mod reduce {
+  // Regression for #4014: a statement without variables is its own answer.
+  #[test]
+  fn boolean_statement_without_variables() {
+    assert_eq!(interpret("Reduce[True]").unwrap(), "True");
+    assert_eq!(interpret("Reduce[False]").unwrap(), "False");
+    assert_eq!(interpret("Reduce[x == x]").unwrap(), "True");
+    assert_eq!(interpret("Reduce[2 > 3]").unwrap(), "False");
+    assert_eq!(interpret("Reduce[True, {}]").unwrap(), "True");
+  }
+
   #[test]
   fn linear_equations_back_substitute_expanded() {
     assert_eq!(
@@ -12508,11 +12727,35 @@ mod nsolve {
   // domain; it must not be mistaken for one.
   #[test]
   fn precision_third_argument() {
-    for spec in ["MachinePrecision", "20"] {
+    assert_eq!(
+      interpret("NSolve[x^2 - 2 == 0, x, MachinePrecision]").unwrap(),
+      interpret("NSolve[x^2 - 2 == 0, x]").unwrap()
+    );
+    // wolframscript-verified: a number is the working precision, also
+    // without variables, after a domain, or as the option.
+    for code in [
+      "NSolve[x^2 == 2, x, 20]",
+      "NSolve[x^2 == 2, 20]",
+      "NSolve[x^2 == 2, x, WorkingPrecision -> 20]",
+    ] {
       assert_eq!(
-        interpret(&format!("NSolve[x^2 - 2 == 0, x, {spec}]")).unwrap(),
-        interpret("NSolve[x^2 - 2 == 0, x]").unwrap()
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        "{{x -> -1.41421356237309504880168872420969807857`20.}, \
+         {x -> 1.41421356237309504880168872420969807857`20.}}",
+        "{code}"
       );
+    }
+    assert_eq!(
+      interpret("ToString[NSolve[x^2 == 2, x, 2.5], InputForm]").unwrap(),
+      "{{x -> -1.4142135623730950488`2.5}, {x -> 1.4142135623730950488`2.5}}"
+    );
+    // The solutions keep the order of the machine-precision ones.
+    assert_eq!(
+      interpret("Sign[x /. NSolve[{x^2 + y^2 == 1, x == y}, {x, y}, 20]]")
+        .unwrap(),
+      "{1, -1}"
+    );
+    for spec in ["MachinePrecision", "20"] {
       // The complex roots survive — a precision is not a `Reals` domain.
       assert_eq!(
         interpret(&format!("Length[NSolve[x^2 + 1 == 0, x, {spec}]]")).unwrap(),
@@ -13067,6 +13310,39 @@ mod linear_programming {
 
 mod find_root {
   use super::*;
+
+  // A multivariate Newton step is first cut back to 10 times the norm of
+  // the current point (`"MaxRelativeStepSize" -> 10`) and then shortened
+  // by the quadratic/cubic backtracking line search; a trial whose
+  // residual overflows shrinks the step by the minimum factor 1/10. An
+  // uncapped first step from this poor start of a ternary NRTL
+  // liquid-liquid split (water/DMSO/THF at 20 °C) jumped to mole
+  // fractions of ~30 and stalled in a spurious minimum of the merit
+  // function, returning the start point unchanged. wolframscript reaches
+  // the split heavy {0.514, 0.063} / light {0.171, 0.009} phases.
+  #[test]
+  fn multivariate_line_search_caps_the_newton_step() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "tau = {{0, -173.01, 71.45}, {-1031.42, 0, 473.31}, \
+         {556.49, -402.56, 0}}/293.15; g = Exp[-0.2 tau]; \
+         lnGamma[x_] := Table[Sum[tau[[j, i]] g[[j, i]] x[[j]], {j, 3}]/\
+         Sum[g[[k, i]] x[[k]], {k, 3}] + Sum[x[[j]] g[[i, j]]/\
+         Sum[g[[k, j]] x[[k]], {k, 3}] (tau[[i, j]] - Sum[x[[m]] tau[[m, j]] \
+         g[[m, j]], {m, 3}]/Sum[g[[k, j]] x[[k]], {k, 3}]), {j, 3}], {i, 3}]; \
+         heavy = {a1, a2, 1 - a1 - a2}; light = {b1, b2, 1 - b1 - b2}; \
+         eqs = Join[Thread[heavy Exp[lnGamma[heavy]] == \
+         light Exp[lnGamma[light]]], {p + q == 1, a1 p + b1 q == 3/4, \
+         a2 p + b2 q == 1/10}]; \
+         sol = FindRoot[eqs, {a2, 0.1}, {a1, 0.2}, {b2, 0.8}, {b1, 0.1}, \
+         {p, 0.05}, {q, 0.5}]; \
+         Round[1000 {a1, a2, b1, b2, p} /. sol]"
+      )
+      .unwrap(),
+      "{514, 63, 171, 9, 1689}"
+    );
+  }
 
   // In a search region a Newton step is cut back to the region's edge
   // and then shortened by a quadratic/cubic line search, so no point
@@ -18773,6 +19049,85 @@ mod find_instance {
 
 mod find_sequence_function {
   use super::*;
+
+  // wolframscript-verified forms of short and geometric sequences.
+  #[test]
+  fn linear_and_geometric_forms() {
+    for (data, expected) in [
+      ("{3, 1}", "3 - 2*(-1 + n)"),
+      ("{2, 4, 6}", "2 + 2*(-1 + n)"),
+      ("{1/2, 3/2, 5/2}", "-1/2 + n"),
+      ("{5, 5, 5}", "5"),
+      ("{3, 1, -1, -3}", "5 - 2*n"),
+      ("{x, y}", "x + (-1 + n)*(-x + y)"),
+      ("{1, 2, 4, 8}", "2^(-1 + n)"),
+      ("{2, 6, 18, 54}", "2*3^(-1 + n)"),
+      ("{1, 3, 9}", "3^(-1 + n)"),
+      ("{2, -6, 18}", "2*(-3)^(-1 + n)"),
+      ("{1, -2, 4, -8}", "-((-1)^n*2^(-1 + n))"),
+      ("{3, -3, 3, -3}", "-3*(-1)^n"),
+      ("{-2, 4, -8, 16}", "(-2)^n"),
+    ] {
+      assert_eq!(
+        interpret(&format!("FindSequenceFunction[{data}, n]")).unwrap(),
+        expected,
+        "{data}"
+      );
+    }
+    assert_eq!(
+      interpret("FindSequenceFunction[{1, 3}]").unwrap(),
+      "1 + 2*(-1 + #1) & "
+    );
+  }
+
+  // Too few terms for the polynomial, or terms that are not exact numbers:
+  // the call stays unevaluated.
+  #[test]
+  fn unfound_sequences_stay_unevaluated() {
+    for code in [
+      "FindSequenceFunction[{1, 4, 9}, n]",
+      "FindSequenceFunction[{x, y, z}]",
+      "FindSequenceFunction[{1.5, 2.5, 3.5}]",
+      "FindSequenceFunction[{1}]",
+      "FindSequenceFunction[{}]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), code);
+    }
+  }
+
+  // A value for the variable gives the term there; anything but a list of
+  // terms is FindSequenceFunction::list.
+  #[test]
+  fn value_argument_and_non_list_data() {
+    assert_eq!(
+      interpret("FindSequenceFunction[{1, 2, 3}, 10^20]").unwrap(),
+      "100000000000000000000"
+    );
+    assert_eq!(
+      interpret("FindSequenceFunction[{x, y}, 3]").unwrap(),
+      "x + 2*(-x + y)"
+    );
+    let result = interpret_with_stdout("FindSequenceFunction[x, y]").unwrap();
+    assert_eq!(result.result, "FindSequenceFunction[x, y]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "FindSequenceFunction::list: List expected at position 1 in \
+         FindSequenceFunction[x, y]."
+      ]
+    );
+    // A rational in the message is typeset in 2D, as wolframscript does.
+    let result = interpret_with_stdout("FindSequenceFunction[1/2]").unwrap();
+    assert_eq!(result.result, "FindSequenceFunction[1/2]");
+    assert_eq!(
+      result.warnings,
+      vec![format!(
+        "{0}1\nFindSequenceFunction::list: List expected at position 1 in \
+         FindSequenceFunction[-].\n{0}2",
+        " ".repeat(80)
+      )]
+    );
+  }
 
   #[test]
   fn linear_sequence() {
@@ -29574,5 +29929,674 @@ mod factor_square_free_product_order {
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+}
+
+/// Simplify and FullSimplify try TrigExpand as one of their
+/// transformations, so identities between multiple or summed angles and
+/// their plain-angle forms cancel (issue #3693). The expanded form is kept
+/// only when it is strictly simpler.
+mod simplify_trig_expansion {
+  use super::*;
+
+  #[test]
+  fn multiple_and_sum_angle_identities_cancel() {
+    for (code, expected) in [
+      ("Simplify[Sin[2x] - 2 Sin[x] Cos[x]]", "0"),
+      ("FullSimplify[Sin[2x] - 2 Sin[x] Cos[x]]", "0"),
+      ("Simplify[Cos[2x] - (1 - 2 Sin[x]^2)]", "0"),
+      ("FullSimplify[Cos[2x] - (1 - 2 Sin[x]^2)]", "0"),
+      ("Simplify[Sin[x+y] - Sin[x] Cos[y] - Cos[x] Sin[y]]", "0"),
+      (
+        "FullSimplify[Sin[x+y] - Sin[x] Cos[y] - Cos[x] Sin[y]]",
+        "0",
+      ),
+      ("Simplify[Cos[3x] - 4 Cos[x]^3 + 3 Cos[x]]", "0"),
+      ("Simplify[Cos[4x] - 8 Cos[x]^4 + 8 Cos[x]^2 - 1]", "0"),
+      ("Simplify[Sinh[2x] - 2 Sinh[x] Cosh[x]]", "0"),
+      ("Simplify[Cosh[2x] - Cosh[x]^2 - Sinh[x]^2]", "0"),
+      ("Simplify[a Sin[2x] - 2 a Sin[x] Cos[x] + b]", "b"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn expanded_form_kept_only_when_simpler() {
+    for (code, expected) in [
+      ("Simplify[Sin[2x]/(Sin[x] Cos[x])]", "2"),
+      ("Simplify[Sin[2x]/Sin[x]]", "2*Cos[x]"),
+      ("FullSimplify[Sin[2x]/Sin[x]]", "2*Cos[x]"),
+      ("Simplify[Sin[2x] - Sin[x] Cos[x]]", "Cos[x]*Sin[x]"),
+      ("Simplify[Cos[x+y] + Cos[x-y]]", "2*Cos[x]*Cos[y]"),
+      // Ties and larger expansions keep the input.
+      ("Simplify[Sin[a+b] Sin[a-b]]", "Sin[a - b]*Sin[a + b]"),
+      ("Simplify[Sin[2x] + Cos[x]^2]", "Cos[x]^2 + Sin[2*x]"),
+      ("Simplify[Sin[2x] Cos[x]]", "Cos[x]*Sin[2*x]"),
+      ("Simplify[Sin[x+y]]", "Sin[x + y]"),
+      ("Simplify[Tan[x+y]]", "Tan[x + y]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// Regression: an expansion thousands of leaves long (a cube of a
+  /// summed-angle tangent times another cube) was simplified in full before
+  /// being thrown away as larger, taking well over ten seconds. Such
+  /// expansions are no longer tried.
+  #[test]
+  fn oversized_expansion_is_not_tried() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Simplify[Tan[x+y]^3*Tan[x*y]^3 - Tan[x]*Sin[2*x]]").unwrap(),
+      "-2*Sin[x]^2 + Tan[x*y]^3*Tan[x + y]^3"
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 8, "took {elapsed:?}");
+  }
+}
+
+// An underdetermined equation that factors was solved for one variable
+// only, which keeps the generic branch: `(x - 1) (y + 1) == 0` gave
+// `{{y -> -1}}`, dropping `x -> 1`.
+mod solve_underdetermined_factored {
+  use super::*;
+
+  #[test]
+  fn each_factor_is_a_branch() {
+    for (code, expected) in [
+      (
+        "Solve[{(x - 1)*(y + 1) == 0}, {x, y}]",
+        "{{x -> 1}, {y -> -1}}",
+      ),
+      (
+        "Solve[(x - 1)*(y + 1) == 0, {y, x}]",
+        "{{x -> 1}, {y -> -1}}",
+      ),
+      ("Solve[x*y == 0, {x, y}]", "{{x -> 0}, {y -> 0}}"),
+      (
+        "Solve[(x - 1)*(y + 1)*(x + y) == 0, {x, y}]",
+        "{{x -> 1}, {y -> -1}, {y -> -x}}",
+      ),
+      (
+        "Solve[(x - 1)^2*(y - 2) == 0, {x, y}]",
+        "{{x -> 1}, {y -> 2}}",
+      ),
+      (
+        "Solve[(x^2 - 1)*y == 0, {x, y}]",
+        "{{x -> -1}, {x -> 1}, {y -> 0}}",
+      ),
+      (
+        "Solve[{x*y == 0, z == 1}, {x, y, z}]",
+        "{{x -> 0, z -> 1}, {y -> 0, z -> 1}}",
+      ),
+      (
+        "Solve[(x - 1)*(x^2 + y^2 - 1) == 0, {x, y}]",
+        "{{x -> 1}, {y -> -Sqrt[1 - x^2]}, {y -> Sqrt[1 - x^2]}}",
+      ),
+      (
+        "Solve[(a x - 1) b == 0, {a, b, x}]",
+        "{{b -> 0}, {x -> a^(-1)}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn svars_once() {
+    clear_state();
+    let result = interpret_with_stdout("Solve[x*y == 0, {x, y}]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "Solve::svars: Equations may not give solutions for all \"solve\" \
+         variables."
+          .to_string()
+      ]
+    );
+  }
+}
+
+// A variable list mixing a plain and an indexed variable (`{x, y[1]}`) was
+// renamed to fresh names in every position but in the objective only for
+// the indexed ones, so the solver never saw `x`.
+mod optimize_mixed_plain_and_indexed_variables {
+  use super::*;
+
+  #[test]
+  fn numeric() {
+    for (code, expected) in [
+      (
+        "NMinimize[(x - 1)^2 + y[1]^2, {x, y[1]}]",
+        "{0., {x -> 1., y[1] -> 0.}}",
+      ),
+      (
+        "NMaximize[-(x - 1)^2 - y[1]^2, {x, y[1]}]",
+        "{0., {x -> 1., y[1] -> 0.}}",
+      ),
+      (
+        "NMinimize[(y[1] - 1)^2 + x^2, {y[1], x}]",
+        "{0., {y[1] -> 1., x -> 0.}}",
+      ),
+      (
+        "NMinimize[(x - 1)^2 + y[1]^2 + z^2, {x, y[1], z}]",
+        "{0., {x -> 1., y[1] -> 0., z -> 0.}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn exact() {
+    for (code, expected) in [
+      (
+        "Minimize[(x - 1)^2 + y[1]^2, {x, y[1]}]",
+        "{0, {x -> 1, y[1] -> 0}}",
+      ),
+      (
+        "Maximize[-(x - 1)^2 - y[1]^2, {x, y[1]}]",
+        "{0, {x -> 1, y[1] -> 0}}",
+      ),
+      (
+        "Minimize[{(x - 1)^2 + y[1]^2, x + y[1] >= 3}, {x, y[1]}]",
+        "{2, {x -> 2, y[1] -> 1}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn nnum_message_substitutes_indexed_variables() {
+    clear_state();
+    let result =
+      interpret_with_stdout("NMinimize[(x - 1)^2 + y[1]^2 + a, {x, y[1]}]")
+        .unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "NMinimize::nnum: The function value 0.5 + a is not a number at \
+         {x, y[1]} = {0.5, 0.5}."
+          .to_string()
+      ]
+    );
+  }
+}
+
+// A zero-dimensional ideal gets its lex basis by FGLM from the
+// degree-reverse-lexicographic one. Lex Buchberger alone never finished on the
+// gradient of a chain of four squared products.
+mod groebner_basis_fglm {
+  use super::*;
+
+  #[test]
+  fn zero_dimensional_bases() {
+    for (code, expected) in [
+      (
+        "GroebnerBasis[{x^2 + y^2 + z^2 - 1, x - y, y - z^2}, {x, y, z}]",
+        "{-1 + z^2 + 2*z^4, y - z^2, x - z^2}",
+      ),
+      (
+        "GroebnerBasis[{x^2 - y, y^2 - x}, {x, y}]",
+        "{-y + y^4, x - y^2}",
+      ),
+      (
+        "GroebnerBasis[{x y - 1, y z - 1, z x - 1}, {x, y, z}]",
+        "{-1 + z^2, y - z, x - z}",
+      ),
+      (
+        "GroebnerBasis[{x^2 + y, x y - 1}, {x, y}]",
+        "{1 + y^3, x + y^2}",
+      ),
+      (
+        "GroebnerBasis[{x y - 1, x^2 - y}, {y, x}]",
+        "{-1 + x^3, -x^2 + y}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn chain_of_squared_products() {
+    let code = "f = (x1-1)^2 + (x1 x2-1)^2 + (x2-1)^2 + (x2 x3-1)^2 + \
+                (x3-1)^2 + (x3 x4-1)^2 + (x4-1)^2; \
+                gb = GroebnerBasis[D[f, {{x1, x2, x3, x4}}], {x1, x2, x3, x4}]; \
+                {Length[gb], Exponent[gb[[1]], x4], \
+                 Table[Exponent[gb[[k]], {x1, x2, x3}], {k, 2, 4}]}";
+    assert_eq!(
+      interpret(code).unwrap(),
+      "{4, 21, {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}}}"
+    );
+  }
+}
+
+// The joint Solve of the gradient eliminated by pseudo-division and never
+// finished for four coupled variables; the critical points now come from the
+// gradient's lex basis in shape position.
+mod minimize_shape_basis {
+  use super::*;
+
+  const CHAIN: &str = "f = (x1-1)^2 + (x1 x2-1)^2 + (x2-1)^2 + \
+                       (x2 x3-1)^2 + (x3-1)^2 + (x3 x4-1)^2 + (x4-1)^2;";
+
+  #[test]
+  fn chain_of_squared_products() {
+    for (call, expected) in [
+      (
+        "Minimize[f, {x1, x2, x3, x4}]",
+        "{0, {x1 -> 1, x2 -> 1, x3 -> 1, x4 -> 1}}",
+      ),
+      (
+        "Maximize[-f, {x1, x2, x3, x4}]",
+        "{0, {x1 -> 1, x2 -> 1, x3 -> 1, x4 -> 1}}",
+      ),
+      (
+        "NMinimize[f, {x1, x2, x3, x4}]",
+        "{0., {x1 -> 1., x2 -> 1., x3 -> 1., x4 -> 1.}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("{CHAIN} {call}")).unwrap(),
+        expected,
+        "{call}"
+      );
+    }
+  }
+
+  #[test]
+  fn equal_minima_give_the_least_point() {
+    for (code, expected) in [
+      (
+        "Minimize[x^4 + y^4 - 4 x y, {x, y}]",
+        "{-2, {x -> -1, y -> -1}}",
+      ),
+      (
+        "Maximize[-(x^2 - 1)^2 - (y - 2 x)^2, {x, y}]",
+        "{0, {x -> -1, y -> -2}}",
+      ),
+      (
+        "Minimize[(x^2 - 1)^2 + (y + x)^2, {x, y}]",
+        "{0, {x -> -1, y -> 1}}",
+      ),
+      (
+        "Minimize[(x - 1)^2 (x + 2)^2 + (y - x)^2, {x, y}]",
+        "{0, {x -> -2, y -> -2}}",
+      ),
+      (
+        "Minimize[(x^2 - 1)^2 + (y - x)^2 + (z - y)^2, {x, y, z}]",
+        "{0, {x -> -1, y -> -1, z -> -1}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn irrational_minimizer() {
+    assert_eq!(
+      interpret("Minimize[(x^2 - 2)^2 + (y - x)^2, {x, y}]").unwrap(),
+      "{0, {x -> -Sqrt[2], y -> -Sqrt[2]}}"
+    );
+  }
+}
+
+mod exponent_head {
+  use super::*;
+
+  // wolframscript-verified: the third argument is applied to the exponents.
+  #[test]
+  fn applies_head() {
+    assert_eq!(interpret("Exponent[x^2 + x, x, h]").unwrap(), "h[1, 2]");
+    assert_eq!(interpret("Exponent[x^-2 + x, x, Plus]").unwrap(), "-1");
+    assert_eq!(
+      interpret("Exponent[{x^2, x^3}, x, h]").unwrap(),
+      "{h[2], h[3]}"
+    );
+    assert_eq!(interpret("Exponent[0, x, h]").unwrap(), "h[]");
+    assert_eq!(interpret("Exponent[0, x, List]").unwrap(), "{}");
+  }
+}
+
+mod roots_and_solve_values_messages {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn roots_needs_an_equation() {
+    for (code, shown) in [
+      ("Roots[x, x]", "x"),
+      ("Roots[x == 1 && y == 2, x]", "x == 1 && y == 2"),
+      ("Roots[{x == 1}, x]", "{x == 1}"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!("Roots::eqn: {shown} is not an equation.")]
+      );
+    }
+    let r = interpret_with_stdout("Roots[x^2 == 1, 2]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec!["General::ivar: 2 is not a valid variable."]
+    );
+    assert_eq!(
+      interpret("Roots[x == 1 || x == 2, x]").unwrap(),
+      "x == 1 || x == 2"
+    );
+  }
+
+  #[test]
+  fn solve_values_messages_carry_its_name() {
+    let r = interpret_with_stdout("SolveValues[x, y]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "SolveValues::naqs: x is not a quantified system of equations and inequalities."
+      ]
+    );
+    let r = interpret_with_stdout("SolveValues[x == 1, x, Foo]").unwrap();
+    assert_eq!(r.result, "{1}");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "SolveValues::bdomv: Warning: Foo is not a valid domain specification. Assuming it is a variable to eliminate."
+      ]
+    );
+  }
+}
+
+// A square polynomial system with machine coefficients is solved for all
+// its isolated roots (numerically, by homotopy continuation, where the
+// rationalized system is beyond exact elimination). Regressions: a
+// coefficient off by rounding (`0.1 + 0.2`) rationalized to a fraction
+// with a 17-digit denominator, whose exact elimination did not finish or
+// lost roots, and a chained equation `a == b == c` was not recognized as
+// polynomial, so the inexact elimination dropped roots (or found none).
+mod solve_inexact_square_polynomial_systems {
+  use super::*;
+
+  /// The roots, each rounded to six decimals (as integers).
+  fn rounded(system: &str) -> String {
+    clear_state();
+    interpret(&format!(
+      "Round[10^6 ({{x, y, z}} /. Solve[{system}, {{x, y, z}}])]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn rounded_coefficient_keeps_every_root() {
+    // The roots at x == 0, where every term of x (x - y) vanishes, were
+    // the ones lost.
+    assert_eq!(
+      rounded(
+        "x (x - y) == 0 && z^2 - (0.1 + 0.2) x == 1 && \
+         x^2 + y^2 + z^2 == 2.7"
+      ),
+      "{{-1000000, -1000000, -836660}, {-1000000, -1000000, 836660}, \
+       {0, -1303840, -1000000}, {0, -1303840, 1000000}, \
+       {0, 1303840, -1000000}, {0, 1303840, 1000000}, \
+       {850000, 850000, -1120268}, {850000, 850000, 1120268}}"
+    );
+    let messages = woxi::get_captured_messages_raw();
+    assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
+  }
+
+  /// Directions `v` along which a triangle's vertices, projected onto
+  /// the plane through its centroid orthogonal to `v`, form an
+  /// equilateral triangle. Rounding makes the chained system's
+  /// coefficients noisy; the elimination found no solution at all.
+  #[test]
+  fn equilateral_projection_directions() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "onto[p_, g_] := p + ((g - p) . {x, y, z}) {x, y, z}; \
+         d2[p_, q_, g_] := Total[(onto[p, g] - onto[q, g])^2]; \
+         c = N[{-1/3, 4/5, 0}]; a = {0, 0, 0}; b = {1, 0, 0}; \
+         g = (a + b + c)/3; \
+         s = Solve[d2[a, b, g] == d2[a, c, g] == d2[b, c, g] && \
+         x^2 + y^2 + z^2 == 1, {x, y, z}]; \
+         {Length[s], Round[10^6 Cases[{x, y, z} /. s, {__Real}]], \
+         Max[Abs[{d2[a, b, g] - d2[a, c, g], d2[a, c, g] - d2[b, c, g], \
+         x^2 + y^2 + z^2 - 1} /. s]] < 10^-12}"
+      )
+      .unwrap(),
+      // The two antipodal pairs of real directions, then four complex
+      // solutions.
+      "{8, {{-805302, 454654, -380497}, {-805302, 454654, 380497}, \
+       {805302, -454654, -380497}, {805302, -454654, 380497}}, True}"
+    );
+  }
+}
+
+mod trig_to_exp_expansion_rule {
+  use super::*;
+
+  // TrigToExp substitutes each function by its scaled-sum exponential form
+  // and expands the result only when that leaves it less than 1.5 times as
+  // large by LeafCount.
+  #[test]
+  fn expands_when_small() {
+    for (code, expected) in [
+      (
+        "TrigToExp[Cos[x]^2]",
+        "1/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[x (Cos[y] - Cos[x])]",
+        "-1/2*x/E^(I*x) - (E^(I*x)*x)/2 + x/(2*E^(I*y)) + (E^(I*y)*x)/2",
+      ),
+      (
+        "TrigToExp[Cos[x] (Cos[x] + 1)]",
+        "1/2 + 1/(2*E^(I*x)) + E^(I*x)/2 + 1/(4*E^((2*I)*x)) + E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[(Sin[x] - Cos[x])^3]",
+        "(-3/4 + (3*I)/4)/E^(I*x) - (3/4 + (3*I)/4)*E^(I*x) + (1/4 + I/4)/E^((3*I)*x) + (1/4 - I/4)*E^((3*I)*x)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn keeps_the_scaled_sums_when_large() {
+    for (code, expected) in [
+      (
+        "TrigToExp[(Cos[x] + 1)^2]",
+        "(1 + (E^(-I*x) + E^(I*x))/2)^2",
+      ),
+      ("TrigToExp[(2 Cos[x] + 1)^2]", "(1 + E^(-I*x) + E^(I*x))^2"),
+      (
+        "TrigToExp[Cos[x] Sin[y]]",
+        "I/4*(E^(-I*x) + E^(I*x))*(E^(-I*y) - E^(I*y))",
+      ),
+      (
+        "TrigToExp[(Cos[x] + y)^2 + z]",
+        "((E^(-I*x) + E^(I*x))/2 + y)^2 + z",
+      ),
+      (
+        "TrigToExp[1/(Cos[x] + 1)]",
+        "(1 + (E^(-I*x) + E^(I*x))/2)^(-1)",
+      ),
+      (
+        "TrigToExp[(1 + Cos[2 (x + y)])^2]",
+        "(1 + (E^((-2*I)*(x + y)) + E^((2*I)*(x + y)))/2)^2",
+      ),
+      (
+        "TrigToExp[Sin[x]/(Cos[x] + Sin[x])]",
+        "(I/2*(E^(-I*x) - E^(I*x)))/(I/2*(E^(-I*x) - E^(I*x)) + (E^(-I*x) + E^(I*x))/2)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn inside_numeric_functions_and_relations() {
+    for (code, expected) in [
+      ("TrigToExp[Log[Cos[x]]]", "Log[(E^(-I*x) + E^(I*x))/2]"),
+      ("TrigToExp[Abs[Cos[x]]]", "Abs[E^(-I*x) + E^(I*x)]/2"),
+      (
+        "TrigToExp[Max[Cos[x], 1]]",
+        "Max[1, (E^(-I*x) + E^(I*x))/2]",
+      ),
+      (
+        "TrigToExp[Sin[Cos[x]]]",
+        "I/2/E^(I/2*(E^(-I*x) + E^(I*x))) - I/2*E^(I/2*(E^(-I*x) + E^(I*x)))",
+      ),
+      ("TrigToExp[g[Cos[x]]]", "g[Cos[x]]"),
+      ("TrigToExp[Cos[x] :> Sin[x]]", "Cos[x] :> Sin[x]"),
+      (
+        "TrigToExp[Cos[x] == Sin[x]^2]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 == 1/2 - 1/(4*E^((2*I)*x)) - E^((2*I)*x)/4",
+      ),
+      (
+        "TrigToExp[Cos[x] -> Sin[x]]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 -> I/2/E^(I*x) - I/2*E^(I*x)",
+      ),
+      (
+        "TrigToExp[Cos[x] > 0 && Sin[x] < 1]",
+        "1/(2*E^(I*x)) + E^(I*x)/2 > 0 && I/2/E^(I*x) - I/2*E^(I*x) < 1",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod expand_keeps_denominators {
+  use super::*;
+
+  // Expand multiplies out numerators only; ExpandDenominator and ExpandAll
+  // expand denominators.
+  #[test]
+  fn denominators_stay_as_written() {
+    for (code, expected) in [
+      ("Expand[x/(2 (a + b) + c)]", "x/(2*(a + b) + c)"),
+      (
+        "Expand[(x + y)/(2 (a + b) + c)]",
+        "x/(2*(a + b) + c) + y/(2*(a + b) + c)",
+      ),
+      ("Expand[1/(2 (a + b) + c)]", "(2*(a + b) + c)^(-1)"),
+      ("Expand[(2 (a + b) + c)^-2]", "(2*(a + b) + c)^(-2)"),
+      ("Expand[x/((a + b)^2 + c)]", "x/((a + b)^2 + c)"),
+      ("Expand[1/(I (a + b) + c)]", "(I*(a + b) + c)^(-1)"),
+      ("ExpandAll[x/(2 (a + b) + c)]", "x/(2*a + 2*b + c)"),
+      ("ExpandDenominator[x/(2 (a + b) + c)]", "x/(2*a + 2*b + c)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod trig_to_exp_reciprocal_hyperbolics {
+  use super::*;
+
+  #[test]
+  fn coth_arccsch_arcsech() {
+    for (code, expected) in [
+      ("TrigToExp[Coth[x]]", "(E^(-x) + E^x)/(-E^(-x) + E^x)"),
+      (
+        "TrigToExp[Coth[2 x + y]]",
+        "(E^(-2*x - y) + E^(2*x + y))/(-E^(-2*x - y) + E^(2*x + y))",
+      ),
+      ("TrigToExp[Csch[x]]", "2/(-E^(-x) + E^x)"),
+      ("TrigToExp[ArcCsch[x]]", "Log[Sqrt[1 + x^(-2)] + x^(-1)]"),
+      (
+        "TrigToExp[ArcSech[x]]",
+        "Log[Sqrt[-1 + x^(-1)]*Sqrt[1 + x^(-1)] + x^(-1)]",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod cancel_factorwise {
+  use super::*;
+
+  // Cancel works factor by factor on products: content comes out of each
+  // sum factor, gcds split numerator and denominator factors, and factors
+  // with nothing to cancel stay as written.
+  #[test]
+  fn products_cancel_factor_by_factor() {
+    for (code, expected) in [
+      ("Cancel[(x + 1) (x^2 - 1)/(x - 1)]", "(1 + x)^2"),
+      ("Cancel[(x + 2) (x^2 - 1)/(x - 1)]", "(1 + x)*(2 + x)"),
+      (
+        "Cancel[(x^2 - 1) (y^2 - 1)/((x - 1) (y - 1))]",
+        "(1 + x)*(1 + y)",
+      ),
+      ("Cancel[2 (x^2 - 1)/(x - 1)]", "2*(1 + x)"),
+      ("Cancel[a (x^2 - 1)/(x + 2)]", "(a*(-1 + x^2))/(2 + x)"),
+      ("Cancel[(1 + a) (x^2 - 1)/(x - 1)]", "(1 + a)*(1 + x)"),
+      (
+        "Cancel[Sqrt[2 - x] (x^2 - 4)/(x - 2)]",
+        "Sqrt[2 - x]*(2 + x)",
+      ),
+      ("Cancel[(2 x + 2) y/(4 x)]", "((1 + x)*y)/(2*x)"),
+      ("Cancel[a (2 x + 2)]", "2*a*(1 + x)"),
+      ("Cancel[a (2 x + 2)/(4 x + 6)]", "(a*(1 + x))/(3 + 2*x)"),
+      (
+        "Cancel[(2 x + 2 y) (x - 1)/(x + 3)]",
+        "(2*(-1 + x)*(x + y))/(3 + x)",
+      ),
+      ("Cancel[(x^2 - 1)/((1 - x) y)]", "(-1 - x)/y"),
+      ("Cancel[(x^2 - 1)/(2 (x - 1))]", "(1 + x)/2"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A power b^k with gcd g against the denominator splits into
+  // g^k (b/g)^k.
+  #[test]
+  fn powers_split_by_the_gcd() {
+    for (code, expected) in [
+      ("Cancel[(x^2 - 1)^2/(x - 1)]", "(-1 + x)*(1 + x)^2"),
+      ("Cancel[(x^2 - 1)^3/(x - 1)^2]", "(-1 + x)*(1 + x)^3"),
+      ("Cancel[(x^2 - 1)^2/(x^2 + 2 x + 1)]", "(-1 + x)^2"),
+      ("Cancel[(2 x + 2)^2/(4 x)]", "(1 + x)^2/x"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod simplify_sine_power_reduction {
+  use super::*;
+
+  // Regression for #3971: an even power of Sin reduces to cosines with
+  // alternating signs (Sin[x]^2 = (1 - Cos[2 x])/2), not to Sin[2 x].
+  #[test]
+  fn sin_squared_minus_cos_squared() {
+    assert_eq!(
+      interpret("Simplify[Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(interpret("Simplify[-Cos[2 x]]").unwrap(), "-Cos[2*x]");
+    assert_eq!(
+      interpret("FullSimplify[Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[Sin[2 x]^2 - Cos[2 x]^2]").unwrap(),
+      "-Cos[4*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[Sin[x]^4 - Cos[x]^4]").unwrap(),
+      "-Cos[2*x]"
+    );
+    assert_eq!(
+      interpret("Simplify[3 Sin[x]^2 - Cos[x]^2]").unwrap(),
+      "1 - 2*Cos[2*x]"
+    );
   }
 }

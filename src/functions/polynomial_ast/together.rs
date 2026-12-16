@@ -52,8 +52,9 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut vars = std::collections::HashSet::new();
     super::simplify::collect_variables(&args[0], &mut vars);
     vars.remove("I");
+    // (The argument is evaluated already.)
     if vars.is_empty()
-      && let Ok(value) = crate::evaluator::evaluate_expr_to_expr(&args[0])
+      && let value = args[0].clone()
       && (matches!(
         &value,
         Expr::Integer(_)
@@ -202,8 +203,10 @@ fn canonicalize_together_result(expr: &Expr) -> Expr {
     let mut vars = std::collections::HashSet::new();
     super::simplify::collect_variables(expr, &mut vars);
     vars.remove("I");
+    // (A probe: what the evaluation says is no message of Together.)
     if vars.is_empty()
-      && let Ok(value) = crate::evaluator::evaluate_expr_to_expr(expr)
+      && let Ok(value) =
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(expr))
       && (matches!(
         &value,
         Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
@@ -2111,6 +2114,9 @@ fn rationalize_numeric_radical_denominator(
 }
 
 pub fn together_expr(expr: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   // First recursively apply Together to sub-expressions so that nested
   // fractions (e.g. `1/(1 + 1/x)` or continued-fraction-like forms) get
   // combined bottom-up. `together_expr_preprocess` leaves polynomial-shaped

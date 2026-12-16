@@ -679,7 +679,7 @@ mod log_logistic_distribution {
   fn variance_numeric() {
     assert_eq!(
       interpret("Variance[LogLogisticDistribution[3, 2]]").unwrap(),
-      "(4*Pi*(4*Sqrt[3] - (4*Pi)/3))/9"
+      "(4*(4*Sqrt[3] - (4*Pi)/3)*Pi)/9"
     );
   }
 
@@ -7421,20 +7421,22 @@ mod coxian_distribution {
     let r =
       interpret_with_stdout("PDF[CoxianDistribution[{1/2}, {2, 3, 4}], x]")
         .unwrap();
-    assert!(r.warnings[0].contains(
+    assert_eq!(
+      r.warnings[0].lines().nth(1).unwrap(),
       "CoxianDistribution::eqln2: The length of {2, 3, 4} at position 2 \
-       should be 1 more than the length of {1/2} at position 1 in \
-       CoxianDistribution[{1/2}, {2, 3, 4}]."
-    ));
+       should be 1 more than the length of {-} at position 1 in \
+       CoxianDistribution[{-}, {2, 3, 4}]."
+    );
 
     clear_state();
     let r = interpret_with_stdout("Mean[CoxianDistribution[{1/2}, {-2, 3}]]")
       .unwrap();
-    assert!(r.warnings[0].contains(
+    assert_eq!(
+      r.warnings[0].lines().nth(1).unwrap(),
       "CoxianDistribution::vrpos: The value {-2, 3} at position 2 in \
-       CoxianDistribution[{1/2}, {-2, 3}] is expected to be a list of \
+       CoxianDistribution[{-}, {-2, 3}] is expected to be a list of \
        positive numbers."
-    ));
+    );
   }
 }
 
@@ -7525,9 +7527,9 @@ mod hyperexponential_distribution {
     )
     .unwrap();
     assert!(r.warnings[0].contains(
-      "HyperexponentialDistribution::vprobprm: The value {1/3, 1/3} at \
-       position 1 in HyperexponentialDistribution[{1/3, 1/3}, {2, 5}] is \
-       expected to be a list of non-negative numbers summing to 1."
+      "HyperexponentialDistribution::vprobprm: The value {-, -} at \
+       position 1 in HyperexponentialDistribution[{-, -}, {2, 5}] is \
+       expected to be a list of non-negative numbers summing to 1.\n"
     ));
 
     // A numeric negative weight fires even next to symbolic ones.
@@ -7554,8 +7556,8 @@ mod hyperexponential_distribution {
     )
     .unwrap();
     assert!(r.warnings[0].contains(
-      "HyperexponentialDistribution::eqln: The values {1/2} and {2, -5} at \
-       positions 1 and 2"
+      "HyperexponentialDistribution::eqln: The values {-} and {2, -5} at \
+       positions 1 and 2 in HyperexponentialDistribution[{-}, {2, -5}] are"
     ));
 
     // Invalid constructors echo silently.
@@ -8536,7 +8538,7 @@ mod wakeby_distribution {
     .unwrap();
     assert!(r.warnings[0].contains(
       "WakebyDistribution::posprm: Parameter -1 at position 1 in \
-       WakebyDistribution[-1, 2, 3, 1/2, 0] is expected to be positive."
+       WakebyDistribution[-1, 2, 3, -, 0] is expected to be positive."
     ));
 
     clear_state();
