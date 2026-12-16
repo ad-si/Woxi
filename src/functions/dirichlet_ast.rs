@@ -36,19 +36,19 @@ pub fn dirichlet_character_ast(
     _ => return Ok(unevaluated(args)),
   };
   if j <= 0 {
-    crate::emit_message(&format!(
-      "DirichletCharacter::intp: Positive integer expected at position 2 in {}.",
-      expr_to_string(&unevaluated(args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DirichletCharacter::intp: Positive integer expected at position 2 in ",
+      &unevaluated(args),
+      ".",
     ));
     return Ok(unevaluated(args));
   }
   let phi = euler_phi(k);
   if j > phi {
-    crate::emit_message(&format!(
-      "DirichletCharacter::invl: Argument {} at position 2 in {} should be a positive integer less than or equal to {}.",
-      j,
-      expr_to_string(&unevaluated(args)),
-      phi
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("DirichletCharacter::invl: Argument {j} at position 2 in "),
+      &unevaluated(args),
+      &format!(" should be a positive integer less than or equal to {phi}."),
     ));
     return Ok(unevaluated(args));
   }
@@ -451,19 +451,19 @@ pub fn dirichlet_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return Ok(unevaluated(args)),
   };
   if j <= 0 {
-    crate::emit_message(&format!(
-      "DirichletL::intp: Positive integer expected at position 2 in {}.",
-      expr_to_string(&unevaluated(args))
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "DirichletL::intp: Positive integer expected at position 2 in ",
+      &unevaluated(args),
+      ".",
     ));
     return Ok(unevaluated(args));
   }
   let phi = euler_phi(k);
   if j > phi {
-    crate::emit_message(&format!(
-      "DirichletL::invl: Argument {} at position 2 in {} should be a positive integer less than or equal to {}.",
-      j,
-      expr_to_string(&unevaluated(args)),
-      phi
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("DirichletL::invl: Argument {j} at position 2 in "),
+      &unevaluated(args),
+      &format!(" should be a positive integer less than or equal to {phi}."),
     ));
     return Ok(unevaluated(args));
   }
