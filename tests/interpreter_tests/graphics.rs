@@ -5557,6 +5557,32 @@ mod graphics {
       assert!(!svg.contains("<line"), "{svg}");
     }
 
+    /// A held assignment set as a standalone `Text` (outside a picture),
+    /// alone or as an item of a `Column`, stacks its quotient too — also
+    /// when its sides are strings (`HoldForm["d" = "1"/"p"]`) — instead of
+    /// running numerator and denominator together as `1p`.
+    #[test]
+    fn standalone_text_held_assignment_stacks_its_fraction() {
+      for label in [
+        "Text[HoldForm[v = 1/w]]",
+        "Text[HoldForm[v = a/w]]",
+        "Text[HoldForm[v := a/w]]",
+        "Text[HoldForm[\"v\" = \"1\"/\"w\"]]",
+        "Column[{Text[HoldForm[\"v\" = \"1\"/\"w\"]], \"\"}]",
+      ] {
+        let svg = export_svg(label);
+        assert!(svg.contains("<line"), "{label}: {svg}");
+        assert!(
+          !svg.contains("1w") && !svg.contains("aw<"),
+          "{label}: {svg}"
+        );
+      }
+      // Without a quotient the assignment stays one line of text.
+      let svg = export_svg("Text[HoldForm[v = w]]");
+      assert!(!svg.contains("<line"), "{svg}");
+      assert!(svg.contains(">v = w<"), "{svg}");
+    }
+
     /// A typeset sum in a plot label sets off each binary `+`/`-` by
     /// spaces, as the front end draws `sin(x) + cos(x)`, while a leading
     /// sign stays tight against its operand.
