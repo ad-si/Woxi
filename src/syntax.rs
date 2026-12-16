@@ -292,6 +292,9 @@ pub struct PlotSeriesData {
   pub fill_color: Option<(u8, u8, u8)>,
   /// Fill opacity override from `FillingStyle` (`None` = the 0.2 default).
   pub fill_opacity: Option<f64>,
+  /// Fill color of the parts where the curve lies below its fill target,
+  /// from a two-color style `{below, above}` (`None` = one color).
+  pub fill_below_color: Option<(u8, u8, u8)>,
   /// `PlotMarkers` glyph for this series (`None` = plain round points).
   pub marker: Option<PlotMarker>,
   /// Line weight in display pixels from `PlotStyle` (`Thick`, `Thickness[…]`,
@@ -374,6 +377,8 @@ pub struct SeriesFill {
   pub filling: SeriesFilling,
   pub color: Option<(u8, u8, u8)>,
   pub opacity: Option<f64>,
+  /// Color of the parts below the target (two-color `{below, above}`).
+  pub below_color: Option<(u8, u8, u8)>,
 }
 
 impl PlotSeriesData {
@@ -384,6 +389,7 @@ impl PlotSeriesData {
       filling: self.filling,
       color: self.fill_color,
       opacity: self.fill_opacity,
+      below_color: self.fill_below_color,
     };
     std::iter::once(main)
       .filter(|f| f.filling != SeriesFilling::None)
@@ -2079,18 +2085,21 @@ fn apply_part_groups(base: Expr, groups: Vec<Pair<Rule>>) -> Expr {
 fn implicit_power_exponent(pair: Pair<Rule>) -> Expr {
   let inners: Vec<_> = pair.into_inner().collect();
   let first = inners[0].clone();
-  let mut expr = match first.as_rule() {
-    Rule::NegSimpleTerm => {
-      let neg_inners: Vec<_> = first.into_inner().collect();
-      let mut base = pair_to_expr(neg_inners[0].clone());
-      for p in neg_inners.iter().skip(1) {
-        if p.as_rule() == Rule::PartIndexSuffix {
-          base = apply_part_index_suffix(base, p.clone());
-        }
+  // A negated exponent is negated last: `x^-b!` is `x^(-(b!))` and
+  // `x^-b^c` is `x^(-(b^c))`, as Factorial and Power bind tighter than
+  // the unary minus.
+  let negated = first.as_rule() == Rule::NegSimpleTerm;
+  let mut expr = if negated {
+    let neg_inners: Vec<_> = first.into_inner().collect();
+    let mut base = pair_to_expr(neg_inners[0].clone());
+    for p in neg_inners.iter().skip(1) {
+      if p.as_rule() == Rule::PartIndexSuffix {
+        base = apply_part_index_suffix(base, p.clone());
       }
-      neg1(base)
     }
-    _ => pair_to_expr(first),
+    base
+  } else {
+    pair_to_expr(first)
   };
   for p in inners.iter().skip(1) {
     if p.as_rule() == Rule::PartIndexSuffix {
@@ -2103,9 +2112,12 @@ fn implicit_power_exponent(pair: Pair<Rule>) -> Expr {
         "Factorial"
       };
       expr = call1(func_name, expr);
+    } else if p.as_rule() == Rule::ImplicitPowerSuffix {
+      // Power is right-associative: `a^b^c` is `a^(b^c)`.
+      expr = pow2(expr, implicit_power_exponent(p.clone()));
     }
   }
-  expr
+  if negated { neg1(expr) } else { expr }
 }
 
 /// True if an AssociationItem source slice uses `:>` as its separator
@@ -3123,7 +3135,6 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           // and Wolfram drops it (output is just `0.`).
           if double {
             let acc: f64 = prec_str.parse().unwrap_or(0.0);
-            let acc = acc.max(1.0);
             Expr::BigFloat("0".to_string(), acc)
           } else {
             Expr::Real(0.0)
@@ -3138,9 +3149,16 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           };
           if double && prec <= 0.0 {
             // An accuracy coarser than the value: a zero of that accuracy.
-            return Expr::BigFloat("0".to_string(), raw_prec.max(1.0));
+            return Expr::BigFloat("0".to_string(), raw_prec);
           }
-          let prec = prec.max(1.0);
+          if prec <= 0.0 {
+            // No digit is known: a zero of the accuracy that precision
+            // leaves (`2.`0` is `0``-0.30…`).
+            return Expr::BigFloat(
+              "0".to_string(),
+              prec - mantissa.abs().log10() - f64::from(exponent),
+            );
+          }
           Expr::BigFloat(scaled_str, prec)
         }
       }
@@ -4115,7 +4133,7 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
       }
       result
     }
-    Rule::ParenExtended => parse_paren_extended(pair),
+    Rule::ParenExtended | Rule::PatternPart => parse_paren_extended(pair),
     // `\[Sqrt]x` / `\[CubeRoot]x`: prefix radicals. `^`, `!` and `[[…]]`
     // bind tighter than the radical, so they are part of the operand.
     Rule::RadicalPrefix => {
@@ -4332,6 +4350,18 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
           // Part suffix follows the previous factor: x[[i]] -> Part[x, i]
           if let Some(base) = factors.pop() {
             factors.push(apply_part_index_suffix(base, inners[i].clone()));
+          }
+        } else if inners[i].as_rule() == Rule::DerivativePrime {
+          // A derivative of a part: `2 s[[2]]'[x]` ->
+          // Times[2, Derivative[1][s[[2]]][x]]
+          if let Some(base) = factors.pop() {
+            factors.push(Expr::CurriedCall {
+              func: Box::new(call(
+                "Derivative",
+                vec![Expr::Integer(inners[i].as_str().len() as i128)],
+              )),
+              args: vec![base],
+            });
           }
         } else if inners[i].as_rule() == Rule::BracketArgs {
           // A call on a part: `2 s[[2]][x]` -> Times[2, s[[2]][x]]
@@ -5033,7 +5063,23 @@ fn parse_function_call_extended(pair: &Pair<Rule>) -> Expr {
             factors.push(call1(func_name, base));
           }
         } else {
-          factors.push(pair_to_expr(inners[i].clone()));
+          let factor = pair_to_expr(inners[i].clone());
+          // A parenthesized product stays one factor, as in the
+          // `ImplicitTimes` arm: `f[x] (g[y] h[z])` is
+          // `Times[f[x], Times[g[y], h[z]]]`.
+          let factor = if inners[i].as_rule() == Rule::Expression
+            && matches!(
+              factor,
+              Expr::BinaryOp {
+                op: BinaryOperator::Times,
+                ..
+              }
+            ) {
+            times(flatten_times_chain(&factor))
+          } else {
+            factor
+          };
+          factors.push(factor);
         }
         i += 1;
       }
@@ -5348,6 +5394,9 @@ fn parse_expression_inner(
   let mut term_was_implicit_times: Vec<bool> = Vec::new();
   let mut operators: Vec<String> = Vec::new();
   let mut leading_minus = false;
+  // A prefix `+` on the next term: `+x` is `Plus[x]`, a one-argument sum
+  // that only shows inside held code (`HoldForm[+##] & @@ terms`).
+  let mut leading_plus = false;
   // How many prefix `!`s the next term carries (`!!a` is `Not[Not[a]]`).
   let mut leading_not: usize = 0;
   // True iff the *first* term was prefixed by `!`. Survives operator
@@ -5401,7 +5450,9 @@ fn parse_expression_inner(
   for (item_index, item) in inner.into_iter().enumerate() {
     match item.as_rule() {
       Rule::LeadingPlus => {
-        // Unary plus is a no-op: +expr is just expr. Simply skip.
+        // `+x` parses as `Plus[x]` (PrePlus binds like PreMinus), which
+        // evaluates to `x` but keeps the sum head in held expressions.
+        leading_plus = true;
       }
       Rule::LeadingMinus => {
         // Insert synthetic 0 and "NEGATE" operator so that -x^2 becomes 0 - x^2
@@ -5600,6 +5651,20 @@ fn parse_expression_inner(
         leading_not = 0;
       }
       _ => {
+        if leading_plus {
+          // Same placement as the synthetic unary minus below.
+          if operators.last().is_some_and(|o| {
+            operator_precedence(o) > operator_precedence("POSITE")
+          }) {
+            let op = operators.pop().unwrap();
+            operators.push(format!("{op}_POS"));
+          } else {
+            terms.push(Expr::Integer(0));
+            term_was_implicit_times.push(false);
+            operators.push("POSITE".to_string());
+          }
+          leading_plus = false;
+        }
         if leading_minus {
           // When the operator just pushed binds *tighter* than the
           // synthetic 0/NEGATE pair (precedence 40) would on its own,
@@ -6374,14 +6439,7 @@ fn parse_paren_extended(pair: Pair<Rule>) -> Expr {
 /// Build a call to a Flat logical head, collapsing a same-head left
 /// operand: Xor[a, b] \[Xor] c becomes Xor[a, b, c].
 fn flat_logical_call(head: &str, left: &Expr, right: &Expr) -> Expr {
-  let mut args: Vec<Expr> = match left {
-    Expr::FunctionCall { name, args } if name == head => {
-      args.iter().cloned().collect()
-    }
-    _ => vec![left.clone()],
-  };
-  args.push(right.clone());
-  call(head, args)
+  call(head, vec![left.clone(), right.clone()])
 }
 
 /// Named-character operators that still need a right-hand operand, in both the
@@ -6626,7 +6684,7 @@ fn base_operator_precedence(op: &str) -> u8 {
     // `(-a) \[Backslash] b`. Everything tighter (`.`, `**`, `^`, `@@`, …)
     // takes its right operand negated via `op_NEG`, so `-f @@ list` reads
     // as `-(f @@ list)` and `-f /@ list` as `-(f /@ list)`.
-    "NEGATE" => 40,
+    "NEGATE" | "POSITE" => 40,
     "." => 41, // Dot (higher than the ring ops)
     // NonCommutativeMultiply (510) sits between Cross (500) and CircleDot
     // (520): `a ** b \[Cross] c` is `(a ** b) \[Cross] c`.
@@ -6776,11 +6834,11 @@ fn build_expr_with_precedence(
   // extending? Only then may `a ⨯ b ⨯ c` collapse to `Cross[a, b, c]`; a
   // `Cross[…]` that came from parentheses or an explicit call is an operand.
   let mut in_cross_chain = false;
-  // The Flat infix operator (`.` or `**`) that built the current `result`
-  // in this loop, if any: `a . b . c` extends that one call to
-  // `Dot[a, b, c]` as in Wolfram, while a parenthesized `(a . b) . c` arrives
-  // as a term and stays nested.
-  let mut flat_chain_op: Option<&str> = None;
+  // The head of the Flat infix operator (`.`, `**`, `~~`, `⋃`, …) that
+  // built the current `result` in this loop, if any: `a . b . c` extends
+  // that one call to `Dot[a, b, c]` as in Wolfram, while a parenthesized
+  // `(a . b) . c` arrives as a term and stays nested.
+  let mut flat_chain_op: Option<&'static str> = None;
 
   while op_idx < operators.len() {
     let op_str = &operators[op_idx];
@@ -6921,15 +6979,14 @@ fn build_expr_with_precedence(
       build_expr_with_precedence(terms, operators, op_idx + 1, next_min_prec);
 
     // Create the binary operation
-    let is_flat_chain_op = matches!(assoc_op_str, "." | "**")
-      || generic_infix_operator(assoc_op_str)
-        .is_some_and(|op| op.4 == InfixGrouping::Flat);
+    let flat_head = flat_chain_head(assoc_op_str);
+    let is_flat_chain_op = flat_head.is_some();
     result = if is_cross_op(op_str) && !in_cross_chain {
       // First ⨯ of a chain: group binary, so `(a ⨯ b) ⨯ c` and
       // `Cross[a, b] ⨯ c` both stay `Cross[Cross[a, b], c]`.
       call("Cross", vec![result.clone(), right.clone()])
     } else if is_flat_chain_op
-      && flat_chain_op == Some(assoc_op_str)
+      && flat_chain_op == flat_head
       && let Expr::FunctionCall { args, .. } = &mut result
     {
       args.push(if op_str.ends_with("_NEG") {
@@ -6946,7 +7003,7 @@ fn build_expr_with_precedence(
       )
     };
     in_cross_chain = is_cross_op(op_str);
-    flat_chain_op = is_flat_chain_op.then_some(assoc_op_str);
+    flat_chain_op = flat_head;
 
     // Count how many terms were consumed on the right
     let mut right_terms = 1;
@@ -6961,6 +7018,43 @@ fn build_expr_with_precedence(
   }
 
   result
+}
+
+/// The head of an infix operator whose chains Wolfram parses into one call,
+/// `a ⋃ b ⋃ c` as `Union[a, b, c]`, while an operand that is such a call
+/// written in parentheses stays nested: `(a ⋃ b) ⋃ c` is
+/// `Union[Union[a, b], c]`. Any spelling of an operator gives its head, so a
+/// chain mixing `\[Union]` and `⋃` is still one call.
+fn flat_chain_head(op: &str) -> Option<&'static str> {
+  Some(match op {
+    "." => "Dot",
+    "**" => "NonCommutativeMultiply",
+    "~~" => "StringExpression",
+    "\\[Xor]" | "\u{22BB}" => "Xor",
+    "\\[Nand]" | "\u{22BC}" => "Nand",
+    "\\[Nor]" | "\u{22BD}" => "Nor",
+    "\\[Equivalent]" | "\u{29E6}" => "Equivalent",
+    "\\[CirclePlus]" | "\u{2295}" => "CirclePlus",
+    "\\[CircleTimes]" | "\u{2297}" => "CircleTimes",
+    "\\[CenterDot]" | "\u{00B7}" => "CenterDot",
+    "\\[Star]" | "\u{22C6}" => "Star",
+    "\\[Diamond]" | "\u{22C4}" => "Diamond",
+    "\\[Backslash]" | "\u{2216}" => "Backslash",
+    "\\[CircleDot]" | "\u{2299}" => "CircleDot",
+    "\\[SmallCircle]" | "\u{2218}" => "SmallCircle",
+    "\\[Union]" | "\u{22C3}" => "Union",
+    "\\[Intersection]" | "\u{22C2}" => "Intersection",
+    "\\[Wedge]" | "\u{22C0}" => "Wedge",
+    "\\[Vee]" | "\u{22C1}" => "Vee",
+    "\\[TensorProduct]" | "\u{F3DA}" => "TensorProduct",
+    "\\[Cap]" | "\u{2322}" => "Cap",
+    "\\[Cup]" | "\u{2323}" => "Cup",
+    _ => {
+      return generic_infix_operator(op)
+        .filter(|row| row.4 == InfixGrouping::Flat)
+        .map(|row| row.1);
+    }
+  })
 }
 
 /// Is this operator token one of the spellings of the `⨯` (`Cross`) infix
@@ -7035,19 +7129,10 @@ fn build_colon(left: &Expr, right: &Expr) -> Expr {
 }
 
 /// Create a binary operation from two expressions and an operator string
-/// Build a flat (associative) binary operator, flattening chains so that
-/// `a op b op c` collapses to `head[a, b, c]`.
+/// The first, binary call of a Flat infix operator's chain; the precedence
+/// climb extends it to `head[a, b, c]` (see `flat_chain_head`).
 fn build_flat_op(head: &str, left: &Expr, right: &Expr) -> Expr {
-  let mut parts = Vec::new();
-  for side in [left, right] {
-    match side {
-      Expr::FunctionCall { name, args } if name == head => {
-        parts.extend(args.iter().cloned());
-      }
-      other => parts.push(other.clone()),
-    }
-  }
-  call(head, parts)
+  call(head, vec![left.clone(), right.clone()])
 }
 
 /// `make_binary_op` for operands the caller no longer needs. The common
@@ -7128,6 +7213,12 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       &op_str[..op_str.len() - "_NEG".len()],
       &neg1(right.clone()),
     ),
+    // `op_POS`: like `op_NEG`, for a unary plus after a tighter operator.
+    _ if op_str.ends_with("_POS") => make_binary_op(
+      left,
+      &op_str[..op_str.len() - "_POS".len()],
+      &call1("Plus", right.clone()),
+    ),
     "=." => {
       // Unset (postfix): f[x] =. → Unset[f[x]], right operand is a dummy
       call1("Unset", left.clone())
@@ -7138,6 +7229,7 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     // precedence climb can place it between Times and Power; the node itself
     // is the unary one, so that a held `-x` prints as `-x` and not `0 - x`.
     "NEGATE" => parsed_negation(right.clone()),
+    "POSITE" => call1("Plus", right.clone()),
     "*" => times2(left.clone(), right.clone()),
     // `a × b` and `a ÷ b` are `Times`/`Divide` written with their named
     // characters; a Demonstration's typeset formula uses them where it
@@ -7198,6 +7290,8 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       call("Function", vec![left.clone(), right.clone()])
     }
     // Flat symbolic ring operators: a ⊕ b ⊕ c → CirclePlus[a, b, c], etc.
+    // The precedence climb extends a chain (see `flat_chain_head`); these
+    // build its first, binary call.
     "\\[CirclePlus]" | "\u{2295}" => build_flat_op("CirclePlus", left, right),
     "\\[CircleTimes]" | "\u{2297}" => build_flat_op("CircleTimes", left, right),
     "\\[CenterDot]" | "\u{00B7}" => build_flat_op("CenterDot", left, right),
@@ -7236,56 +7330,10 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
       call("Cross", parts)
     }
     "\\[TensorProduct]" | "\u{F3DA}" => {
-      // TensorProduct is Flat: flatten chains a ⊗ b ⊗ c → TensorProduct[a, b, c].
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "TensorProduct" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      match right {
-        Expr::FunctionCall { name, args } if name == "TensorProduct" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(right.clone()),
-      }
-      call("TensorProduct", parts)
+      build_flat_op("TensorProduct", left, right)
     }
-    "\\[Cap]" | "\u{2322}" => {
-      // Cap is Flat/associative — flatten chains: a ⌢ b ⌢ c → Cap[a, b, c].
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "Cap" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      match right {
-        Expr::FunctionCall { name, args } if name == "Cap" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(right.clone()),
-      }
-      call("Cap", parts)
-    }
-    "\\[Cup]" | "\u{2323}" => {
-      // Cup is Flat/associative — flatten chains: a ⌣ b ⌣ c → Cup[a, b, c].
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "Cup" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      match right {
-        Expr::FunctionCall { name, args } if name == "Cup" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(right.clone()),
-      }
-      call("Cup", parts)
-    }
+    "\\[Cap]" | "\u{2322}" => build_flat_op("Cap", left, right),
+    "\\[Cup]" | "\u{2323}" => build_flat_op("Cup", left, right),
     "\\[RightTee]" | "\u{22A2}" => {
       call("RightTee", vec![left.clone(), right.clone()])
     }
@@ -7298,20 +7346,9 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     "\\[DoubleLeftTee]" | "\u{2AE4}" => {
       call("DoubleLeftTee", vec![left.clone(), right.clone()])
     }
-    "~~" => {
-      // A chain `a ~~ b ~~ c` folds left into one StringExpression; a
-      // right operand that is one came from parentheses, `a ~~ (b ~~ c)`,
-      // and stays nested as in Wolfram (evaluation flattens it anyway).
-      let mut parts = Vec::new();
-      match left {
-        Expr::FunctionCall { name, args } if name == "StringExpression" => {
-          parts.extend(args.clone());
-        }
-        _ => parts.push(left.clone()),
-      }
-      parts.push(right.clone());
-      call("StringExpression", parts)
-    }
+    // A chain `a ~~ b ~~ c` is extended into one call by the precedence
+    // climb (see `flat_chain_head`); a parenthesized operand stays nested.
+    "~~" => build_flat_op("StringExpression", left, right),
     "/@" => Expr::Map {
       func: Box::new(left.clone()),
       list: Box::new(right.clone()),
@@ -7371,7 +7408,19 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
         Expr::Integer(n) => Expr::String(n.to_string()),
         other => other.clone(),
       };
-      call("MessageName", vec![left.clone(), tag])
+      // `f::a::b` is one name with a language: MessageName[f, "a", "b"].
+      match left {
+        Expr::FunctionCall { name, args }
+          if name == "MessageName"
+            && args.len() == 2
+            && matches!(&args[1], Expr::String(_)) =>
+        {
+          let mut parts = args.to_vec();
+          parts.push(tag);
+          call("MessageName", parts)
+        }
+        _ => call("MessageName", vec![left.clone(), tag]),
+      }
     }
     "/;" => call("Condition", vec![left.clone(), right.clone()]),
     "/:" => {
@@ -7566,12 +7615,131 @@ pub fn inert_infix_char(name: &str) -> Option<&'static str> {
   ) {
     return None;
   }
+  // Operators the grammar spells out on their own rather than through the
+  // generated table.
+  let spelled = spelled_infix_operator(name).map(|(op, _)| op);
+  if spelled.is_some() {
+    return spelled;
+  }
   let row = GENERIC_INFIX_OPERATORS.iter().find(|row| row.2 == name)?;
   let visible = row.0.chars().all(|c| {
     let c = c as u32;
     !(0xE000..=0xF8FF).contains(&c) && !(0x2060..=0x206F).contains(&c)
   });
   visible.then_some(row.0)
+}
+
+/// Heads that 2D OutputForm (`ToString`, messages) writes infix with their
+/// private-use operator character while a printed result and InputForm keep
+/// the call: `Distributed[x, d]` is `x \[Distributed] d` in a message.
+fn output_only_infix_char(name: &str) -> Option<&'static str> {
+  match name {
+    "Distributed" => Some("\u{F3D2}"),
+    "Conditioned" => Some("\u{F3D3}"),
+    "Element" => Some("\u{2208}"),
+    "NotElement" => Some("\u{2209}"),
+    _ => None,
+  }
+}
+
+/// A call that only 2D OutputForm writes infix (see
+/// [`output_only_infix_char`]) and that binds no tighter than an operator of
+/// `precedence`: `a + (x ∈ b)`, `2 (x ∈ b)`, `(x ∈ b)^2`.
+fn output_only_infix_operand(e: &Expr, precedence: f64) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+    if args.len() >= 2
+      && output_only_infix_char(name).is_some()
+      && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+        name,
+      )
+      .is_some_and(|p| p <= precedence))
+}
+
+/// An operand of `&&`/`||` that is, or joins with those connectives, a call
+/// only 2D OutputForm writes infix: `(a || x ∈ b) && c`.
+fn connective_shows_output_only_infix(e: &Expr) -> bool {
+  output_only_infix_operand(e, f64::INFINITY)
+    || matches!(e, Expr::FunctionCall { name, args }
+      if (name == "And" || name == "Or")
+        && args.iter().any(connective_shows_output_only_infix))
+}
+
+/// Operator-only heads the grammar spells out on their own rather than
+/// through [`GENERIC_INFIX_OPERATORS`]: their character and how a chain of
+/// them groups.
+fn spelled_infix_operator(name: &str) -> Option<(&'static str, InfixGrouping)> {
+  use InfixGrouping::{Flat, Left, Right};
+  Some(match name {
+    "CenterDot" => ("\u{00B7}", Flat),
+    "CircleDot" => ("\u{2299}", Flat),
+    "CircleTimes" => ("\u{2297}", Flat),
+    "CirclePlus" => ("\u{2295}", Flat),
+    "Cap" => ("\u{2322}", Flat),
+    "Cup" => ("\u{2323}", Flat),
+    "CircleMinus" => ("\u{2296}", Left),
+    "Wedge" => ("\u{22C0}", Flat),
+    "Vee" => ("\u{22C1}", Flat),
+    "Star" => ("\u{22C6}", Flat),
+    "Diamond" => ("\u{22C4}", Flat),
+    "Backslash" => ("\u{2216}", Flat),
+    "SmallCircle" => ("\u{2218}", Flat),
+    "TildeTilde" => ("\u{2248}", Flat),
+    "Congruent" => ("\u{2261}", Flat),
+    "RightTee" => ("\u{22A2}", Right),
+    "DoubleRightTee" => ("\u{22A8}", Right),
+    "LeftTee" => ("\u{22A3}", Left),
+    "DoubleLeftTee" => ("\u{2AE4}", Left),
+    _ => return None,
+  })
+}
+
+/// An operand of an operator-only head's infix form, bracketed when it
+/// binds no tighter than the operator: `(a + b) ⊕ c`, `1 ↑ (-1)`, but
+/// `a == b ← c`.
+fn inert_infix_operand(
+  head: &str,
+  operand: &Expr,
+  position: usize,
+  count: usize,
+  text: String,
+) -> String {
+  // A left-grouped operator chains its first operand and a right-grouped
+  // one its last: `a ⊖ b ⊖ c` is `CircleMinus[CircleMinus[a, b], c]`.
+  let grouping = match spelled_infix_operator(head) {
+    Some((_, grouping)) => grouping,
+    None => GENERIC_INFIX_OPERATORS
+      .iter()
+      .find(|row| row.2 == head)
+      .map_or(InfixGrouping::None, |row| row.4),
+  };
+  let same_head =
+    matches!(operand, Expr::FunctionCall { name, .. } if name == head);
+  let chained = same_head
+    && ((grouping == InfixGrouping::Left && position == 0)
+      || (grouping == InfixGrouping::Right && position + 1 == count));
+  // A call of an operator head that prints in brackets (too few operands
+  // to print infix) still binds with its operator's precedence.
+  let bracketed_operator_call = matches!(operand, Expr::FunctionCall { name, args }
+    if args.len() < 2
+      && (inert_infix_char(name).is_some()
+        || output_only_infix_char(name).is_some()));
+  match crate::evaluator::dispatch::precedence_table::tabulated_precedence(head)
+  {
+    Some(p) if !chained && bracketed_display_operand(operand, p as i64) => {
+      format!("({text})")
+    }
+    Some(p)
+      if bracketed_operator_call
+        && let Expr::FunctionCall { name, .. } = operand
+        && crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|q| q <= p) =>
+    {
+      format!("({text})")
+    }
+    _ => text,
+  }
 }
 
 /// Infix operators written with a named character and read as `Head[a, b]`,
@@ -9025,6 +9193,10 @@ pub fn format_bigfloat(digits: &str, prec: f64) -> String {
   // accuracy α). Wolfram displays the integer 0 followed by a double
   // backtick and the accuracy.
   if digits == "0" {
+    // (An accuracy of exactly 0 is written without its point: `0``0`.)
+    if prec == 0.0 {
+      return "0``0".to_string();
+    }
     return format!("0``{}", format_precision(prec));
   }
   let (is_negative, abs_digits) = if let Some(rest) = digits.strip_prefix('-') {
@@ -10362,7 +10534,9 @@ fn mentions_system_context(expr: &Expr) -> bool {
 /// The delimiters a bracketing head prints between: `AngleBracket[a, b]` is
 /// `〈 a, b 〉`, `BracketingBar[x]` is `\[LeftBracketingBar] x
 /// \[RightBracketingBar]` (private-use glyphs, as in wolframscript).
-fn bracket_display_glyphs(name: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn bracket_display_glyphs(
+  name: &str,
+) -> Option<(&'static str, &'static str)> {
   match name {
     "AngleBracket" => Some(("\u{2329}", "\u{232A}")),
     "BracketingBar" => Some(("\u{F603}", "\u{F604}")),
@@ -10921,9 +11095,11 @@ fn format_map_apply_shorthand(
 ) -> String {
   let func_str = format_expr(func, ExprForm::Input);
   // `!` (610) binds looser than the shorthands (620): `(x!) @@ a`.
+  // A negative number heads in parentheses too: `(-9) @@ x`.
   let func_needs_parens = matches!(func, Expr::NamedFunction { .. })
     || printed_infix_precedence(func).is_some_and(|p| p <= prec)
-    || is_factorial_call(func);
+    || is_factorial_call(func)
+    || is_negative_or_fraction_literal(func);
   let func_display = if func_needs_parens && !prints_as_call(&func_str) {
     format!("({func_str})")
   } else {
@@ -11038,7 +11214,31 @@ fn association_entry_rule(key: &Expr, value: &Expr) -> Expr {
   }
 }
 
+/// `DirectedInfinity[1]`, `DirectedInfinity[-1]` and `DirectedInfinity[]`
+/// (held, or rebuilt from parts) as the symbols they print as.
+fn symbolic_infinity(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "DirectedInfinity" {
+    return None;
+  }
+  let infinity = || Expr::Identifier("Infinity".to_string());
+  match args.as_slice() {
+    [] => Some(Expr::Identifier("ComplexInfinity".to_string())),
+    [Expr::Integer(1)] => Some(infinity()),
+    [Expr::Integer(-1)] => Some(Expr::FunctionCall {
+      name: "Times".to_string(),
+      args: vec![Expr::Integer(-1), infinity()].into(),
+    }),
+    _ => None,
+  }
+}
+
 fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
+  if let Some(symbolic) = symbolic_infinity(expr) {
+    return format_expr(&symbolic, form);
+  }
   let _held_guard = HeldFormatGuard::enter(expr);
   if let Some(product) = held_product_call(expr) {
     return format_expr(&product, form);
@@ -11192,6 +11392,13 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       }
       render(items)
     }
+    // `FullDefinition` of what is no symbol is reported when it is
+    // formatted (as Wolfram's formatting rule does), showing nothing.
+    Expr::FunctionCall { name, args }
+      if name == "FullDefinition" && full_definition_non_symbols(args) =>
+    {
+      String::new()
+    }
     // `Definition[sym]` and `FullDefinition[sym]` stay held (like
     // wolframscript) and print as the symbol's definition text.
     Expr::FunctionCall { name, args }
@@ -11261,9 +11468,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       {
         return "-Image3D-".to_string();
       }
+      // (An empty `Graphics[]` is a picture too.)
       if is_output
         && !in_true_input_form()
-        && !args.is_empty()
         && (name == "Graphics" || name == "Graphics3D")
       {
         return if name == "Graphics3D" {
@@ -11280,7 +11487,12 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // renderer recurses into list structure, percent-formatting only the
       // real leaves (PercentForm[{1/4, 0.5, 2}] -> {1/4, 50%, 2}). The head
       // is preserved; only the rendering differs.
-      if name == "PercentForm" && args.len() == 1 {
+      // The digit specification of `PercentForm[x, n]` does not change
+      // the printed output (`PercentForm[0.123456, 2]` prints 12.3456%).
+      if name == "PercentForm"
+        && (args.len() == 1
+          || args.len() == 2 && matches!(&args[1], Expr::Integer(n) if *n > 0))
+      {
         return format_percent_form(&args[0], form);
       }
       // Graph[vertices, edges, opts...] — wolframscript prints the
@@ -11306,14 +11518,6 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "Inequality" && args.len() >= 5 && args.len() % 2 == 1 {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return format!("Inequality[{}]", parts.join(", "));
-      }
-      // Sequence[] (empty sequence) displays as nothing in Wolfram output (OutputForm only)
-      if is_output
-        && !in_true_input_form()
-        && name == "Sequence"
-        && args.is_empty()
-      {
-        return String::new();
       }
       // Special case: Quantity[n, unit] — unit shown as quoted string(s)
       if name == "Quantity" && args.len() == 2 {
@@ -11408,6 +11612,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         && args.len() == 2
         && is_output
         && let Expr::List(_) = &args[0]
+        && !matches!(&args[1], Expr::String(t)
+          if !crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
+            .contains(&t.as_str()))
       {
         let dims = numeric_array_dims(&args[0]);
         let dtype = match &args[1] {
@@ -11428,6 +11635,10 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // which isn't valid input syntax.
       if name == "InterpolatingFunction"
         && crate::functions::ode_ast::is_native_1d_interpolation(args)
+        // (whose domain is a list of {min, max} pairs: anything else is
+        // no such object)
+        && matches!(&args[0], Expr::List(ds) if !ds.is_empty()
+          && ds.iter().all(|d| matches!(d, Expr::List(p) if p.len() == 2)))
         && is_output
       {
         return format!("InterpolatingFunction[{}, <>]", fmt(&args[0]));
@@ -11436,6 +11647,32 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // InterpolatingFunction does.
       if name == "ParametricFunction" && args.len() == 1 && is_output {
         return "ParametricFunction[<>]".to_string();
+      }
+      // The legacy `Splines\`` package formats its objects with their
+      // fitted data elided.
+      if is_output
+        && crate::functions::splines_package::is_splines_display_head(
+          name, "Spline",
+        )
+        && args.len() >= 3
+        && matches!(&args[2], Expr::FunctionCall { name: f, .. }
+          if crate::functions::splines_package::is_splines_display_head(
+            f, "SplineFunction"))
+      {
+        return format!("Spline[{},{},<>]", fmt(&args[0]), fmt(&args[1]));
+      }
+      if is_output
+        && crate::functions::splines_package::is_splines_display_head(
+          name,
+          "SplineFunction",
+        )
+        && args.len() >= 3
+      {
+        return format!(
+          "SplineFunction[{}, {}, <>]",
+          fmt(&args[0]),
+          fmt(&args[1])
+        );
       }
       // Special case: Skeleton[n] displays as <<n>>
       if name == "Skeleton" && args.len() == 1 {
@@ -11452,27 +11689,29 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // through this renderer, so without it `ToString[Hold[f::bar + 1],
       // InputForm]` prints the long head form. The bare script-mode echo
       // keeps that long form (see `IN_TO_STRING`).
-      if in_to_string() && name == "MessageName" && args.len() == 2 {
-        let tag = match &args[1] {
+      if in_to_string()
+        && name == "MessageName"
+        && (args.len() == 2 || args.len() == 3)
+      {
+        let part = |e: &Expr| match e {
           Expr::String(s) => s.clone(),
           Expr::Identifier(s) => s.clone(),
           other => fmt(other),
         };
-        return format!("{}::{}", fmt(&args[0]), tag);
+        let tags: Vec<String> = args[1..].iter().map(part).collect();
+        return format!("{}::{}", fmt(&args[0]), tags.join("::"));
       }
       // Special case: Repeated[x] displays as x.. (or (x).. when x is a
       // Pattern or numeric atom, matching wolframscript's
       // parenthesization of `_`-bearing patterns and numeric literals
       // — `Repeated[0]` prints as `(0)..`, not `0..`, since `0..`
       // would be lex-ambiguous with the `0.` Real literal).
+      // (A machine real reads back without them: `2.5..`.)
       let is_pattern_arg = |e: &Expr| -> bool {
         is_bare_pattern(e)
           || matches!(
             e,
-            Expr::Integer(_)
-              | Expr::BigInteger(_)
-              | Expr::Real(_)
-              | Expr::BigFloat(_, _)
+            Expr::Integer(_) | Expr::BigInteger(_) | Expr::BigFloat(_, _)
           )
       };
       // An anonymous blank keeps a space before the dots (`_ ..`), which
@@ -11614,41 +11853,6 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return parts.join(" \u{2236} ");
       }
-      // Special case: Cap[a, b, ...] displays as a ⌢ b ⌢ ...
-      if name == "Cap" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2322} ");
-      }
-      // Special case: Cup[a, b, ...] displays as a ⌣ b ⌣ ...
-      if name == "Cup" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2323} ");
-      }
-      // Special case: Congruent[a, b, ...] displays as a ≡ b ≡ ...
-      if name == "Congruent" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2261} ");
-      }
-      // Special case: RightTee[a, b, ...] displays as a ⊢ b ⊢ ...
-      if name == "RightTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22A2} ");
-      }
-      // Special case: DoubleRightTee[a, b, ...] displays as a ⊨ b ⊨ ...
-      if name == "DoubleRightTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22A8} ");
-      }
-      // Special case: LeftTee[a, b, ...] displays as a ⊣ b ⊣ ...
-      if name == "LeftTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22A3} ");
-      }
-      // Special case: DoubleLeftTee[a, b, ...] displays as a ⫤ b ⫤ ...
-      if name == "DoubleLeftTee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2AE4} ");
-      }
       // Special case: Style[expr, directives...] — OutputForm unwraps to
       // just the content expression (matching wolframscript's default
       // display). InputForm keeps Style[...] verbatim.
@@ -11660,7 +11864,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if args.len() >= 2
         && let Some(op) = inert_infix_char(name)
       {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
+        let parts: Vec<String> = args
+          .iter()
+          .enumerate()
+          .map(|(i, a)| inert_infix_operand(name, a, i, args.len(), fmt(a)))
+          .collect();
         return parts.join(&format!(" {op} "));
       }
       // Blank[] → _, Blank[h] → _h
@@ -12232,7 +12440,10 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // PlusMinus[x] displays as ±x, PlusMinus[a, b] displays as a ± b
       if name == "PlusMinus" {
         if args.len() == 1 {
-          return format!("\u{00B1}{}", fmt(&args[0]));
+          return format!(
+            "\u{00B1}{}",
+            prefix_sign_operand(&args[0], fmt(&args[0]))
+          );
         }
         if args.len() >= 2 {
           let parts: Vec<String> = args.iter().map(&fmt).collect();
@@ -12243,12 +12454,24 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // (the sign-reversed partner of PlusMinus).
       if name == "MinusPlus" {
         if args.len() == 1 {
-          return format!("\u{2213}{}", fmt(&args[0]));
+          return format!(
+            "\u{2213}{}",
+            prefix_sign_operand(&args[0], fmt(&args[0]))
+          );
         }
         if args.len() >= 2 {
           let parts: Vec<String> = args.iter().map(&fmt).collect();
           return parts.join(" \u{2213} ");
         }
+      }
+      // A lone CircleTimes[a] is the prefix ⊗a.
+      if name == "CircleTimes" && args.len() == 1 {
+        let s = fmt(&args[0]);
+        return if ring_operand_needs_parens(&args[0]) {
+          format!("\u{2297}({s})")
+        } else {
+          format!("\u{2297}{s}")
+        };
       }
       // CircleTimes[a, b, ...] displays as a ⊗ b ⊗ ...
       if name == "CircleTimes" && args.len() >= 2 {
@@ -12292,114 +12515,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       if name == "PermutationProduct" && args.len() >= 2 {
         return permutation_product_text(args, &fmt);
       }
-      // CenterDot[a, b, ...] displays as a · b · ...
-      if name == "CenterDot" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{00B7} ");
-      }
-      // CircleDot[a, b, ...] displays as a ⊙ b ⊙ ...
-      // A nested CircleDot argument is parenthesized, matching
-      // wolframscript: CircleDot[a, CircleDot[b, c]] -> a ⊙ (b ⊙ c)
-      if name == "CircleDot" && args.len() >= 2 {
-        let parts: Vec<String> = args
-          .iter()
-          .map(|a| {
-            let s = fmt(a);
-            if matches!(
-              a,
-              Expr::FunctionCall { name: n, args: ia }
-                if n == "CircleDot" && ia.len() >= 2
-            ) {
-              format!("({s})")
-            } else {
-              s
-            }
-          })
-          .collect();
-        return parts.join(" \u{2299} ");
-      }
-      // Wedge[a, b, ...] displays as a ∧ b ∧ ...
-      if name == "Wedge" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22C0} ");
-      }
-      // Star[a, b, ...] displays as a ⋆ b ⋆ ... (Precedence 390: a sum
-      // operand is parenthesized, a product operand is not)
-      if name == "Star" && args.len() >= 2 {
-        let parts: Vec<String> = args
-          .iter()
-          .map(|a| {
-            let s = fmt(a);
-            if star_operand_needs_parens(a) {
-              format!("({s})")
-            } else {
-              s
-            }
-          })
-          .collect();
-        return parts.join(" \u{22C6} ");
-      }
-      // Diamond[a, b, ...] displays as a ⋄ b ⋄ ...
-      if name == "Diamond" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22C4} ");
-      }
-      // Backslash[a, b, ...] displays as a ∖ b ∖ ...
-      if name == "Backslash" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2216} ");
-      }
-      // SmallCircle[a, b, ...] displays as a ∘ b ∘ ...
-      if name == "SmallCircle" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2218} ");
-      }
-      // Vee[a, b, ...] displays as a ⋁ b ⋁ ...
-      if name == "Vee" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{22C1} ");
-      }
-      // Tilde[a, b, ...] displays as a ∼ b ∼ ...
-      if name == "Tilde" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{223C} ");
-      }
-      // TildeTilde[a, b, ...] displays as a ≈ b ≈ ...
-      if name == "TildeTilde" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2248} ");
-      }
       // Del[f] displays as ∇f
       if name == "Del" && args.len() == 1 {
         return format!("\u{2207}{}", fmt(&args[0]));
       }
-      // CirclePlus[a, b, ...] displays as a ⊕ b ⊕ ...
-      if name == "CirclePlus" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2295} ");
-      }
-      // CircleMinus[a, b, ...] displays as a ⊖ b ⊖ ...
-      if name == "CircleMinus" && args.len() >= 2 {
-        let parts: Vec<String> = args.iter().map(&fmt).collect();
-        return parts.join(" \u{2296} ");
-      }
-      // Subset[a, b] displays as a ⊂ b
-      if name == "Subset" && args.len() == 2 {
-        return format!("{} \u{2282} {}", fmt(&args[0]), fmt(&args[1]));
-      }
-      // LeftArrow[a, b] displays as a ← b
-      if name == "LeftArrow" && args.len() == 2 {
-        return format!("{} \u{2190} {}", fmt(&args[0]), fmt(&args[1]));
-      }
-      // DotEqual[a, b] displays as a ≐ b
-      if name == "DotEqual" && args.len() == 2 {
-        return format!("{} \u{2250} {}", fmt(&args[0]), fmt(&args[1]));
-      }
       // AngleBracket[a, b, ...] displays as 〈a, b, ...〉, and the bracketing
-      // bars between their \[LeftBracketingBar]-style private-use glyphs.
-      if let Some((open, close)) = bracket_display_glyphs(name)
-        && !args.is_empty()
-      {
+      // bars between their \[LeftBracketingBar]-style private-use glyphs
+      // (with nothing between them, `〈  〉`).
+      if let Some((open, close)) = bracket_display_glyphs(name) {
         let parts: Vec<String> = args.iter().map(&fmt).collect();
         return format!("{open} {} {close}", parts.join(", "));
       }
@@ -12417,6 +12540,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                 ..
               }
             ) || matches!(arg, Expr::FunctionCall { name, .. } if name == "And")
+              // A nested `Or` is an explicit group (only held ones stay).
+              || matches!(arg, Expr::FunctionCall { name, args }
+                if name == "Or" && args.len() >= 2)
               || printed_infix_precedence(arg).is_some_and(|p| p < 16)
               || (connective_parens() && is_logical_connective_call(arg));
             if is_and { format!("({s})") } else { s }
@@ -13161,7 +13287,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           }
           _ => false,
         };
-        let has_imaginary = args.iter().any(is_i_unit);
+        // (A held product keeps its factors as written: `Hold[b*I]`.)
+        let has_imaginary = args.iter().any(is_i_unit) && !in_held_format();
         if has_imaginary {
           let mut numeric_factors: Vec<&Expr> = Vec::new();
           let mut symbolic_factors: Vec<&Expr> = Vec::new();
@@ -13543,8 +13670,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           } = arg
           {
             if fn_name == "Times" && fn_args.len() >= 2 {
-              // Check if leading factor is negative
+              // Check if leading factor is negative (a -1 next to an
+              // infinity is its direction: `b + x*-Infinity`).
+              let directed_infinity = matches!(&fn_args[0], Expr::Integer(-1))
+                && fn_args[1..]
+                  .iter()
+                  .any(|a| matches!(a, Expr::Identifier(s) if s == "Infinity"));
               let neg_coeff = match &fn_args[0] {
+                _ if directed_infinity => None,
                 Expr::Integer(n) if *n < 0 => Some(if *n == -1 {
                   None // coefficient of -1 means just negate
                 } else {
@@ -15622,6 +15755,20 @@ pub fn operator_display_precedence(e: &Expr) -> Option<f64> {
     {
       tabulated_precedence(name)
     }
+    // An operator-only head prints infix with its own precedence.
+    Expr::FunctionCall { name, args }
+      if args.len() >= 2
+        && (inert_infix_char(name).is_some()
+          || output_only_infix_char(name).is_some()) =>
+    {
+      tabulated_precedence(name)
+    }
+    // Every comparison operator binds at 290.
+    Expr::Comparison { operators, .. }
+      if operators.windows(2).all(|w| w[0] == w[1]) =>
+    {
+      Some(290.0)
+    }
     // A nested display wrapper binds with the precedence it was given; one
     // without (`a ~g~ b ~f~ c`) is never bracketed.
     Expr::FunctionCall { name, args }
@@ -15634,6 +15781,16 @@ pub fn operator_display_precedence(e: &Expr) -> Option<f64> {
       }
     }
     _ => printed_infix_precedence(e).map(|p| f64::from(p) * 10.0),
+  }
+}
+
+/// The operand text of a prefix `±`/`∓`, bracketed when it binds no
+/// tighter than a prefix sign (490): `±(1/2)`, `±(a*b)`, but `±x^2`.
+fn prefix_sign_operand(operand: &Expr, text: String) -> String {
+  if bracketed_display_operand(operand, 490) {
+    format!("({text})")
+  } else {
+    text
   }
 }
 
@@ -17042,15 +17199,17 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     {
       format!("{}<<>>", expr_to_input_form(&args[0]))
     }
-    // MessageName[sym, "tag"]: InputForm shows sym::tag
+    // MessageName[sym, "tag"]: InputForm shows sym::tag. Any other parts
+    // (`MessageName[{}, 1]`, a symbol for the tag) keep the call form.
     Expr::FunctionCall { name, args }
-      if name == "MessageName" && args.len() == 2 =>
+      if name == "MessageName"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::String(_)) =>
     {
       let sym = expr_to_input_form(&args[0]);
-      let tag = match &args[1] {
-        Expr::String(s) => s.clone(),
-        Expr::Identifier(s) => s.clone(),
-        other => expr_to_input_form(other),
+      let Expr::String(tag) = &args[1] else {
+        unreachable!()
       };
       format!("{sym}::{tag}")
     }
@@ -17130,6 +17289,8 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
               ..
             }
           ) || matches!(arg, Expr::FunctionCall { name, .. } if name == "And")
+            || matches!(arg, Expr::FunctionCall { name, args }
+              if name == "Or" && args.len() >= 2)
             || printed_infix_precedence(arg).is_some_and(|p| p < 16)
             || (connective_parens() && is_logical_connective_call(arg));
           if is_and { format!("({s})") } else { s }
@@ -17205,54 +17366,25 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
       let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
       parts.join(" \u{2236} ")
     }
-    Expr::FunctionCall { name, args } if name == "Cap" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2322} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Cup" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2323} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Congruent" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2261} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "RightTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22A2} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "DoubleRightTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22A8} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "LeftTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22A3} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "DoubleLeftTee" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2AE4} ")
-    }
     Expr::FunctionCall { name, args }
       if args.len() >= 2 && inert_infix_char(name).is_some() =>
     {
       let op = inert_infix_char(name).unwrap_or_default();
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
+      let parts: Vec<String> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+          inert_infix_operand(name, a, i, args.len(), expr_to_input_form(a))
+        })
+        .collect();
       parts.join(&format!(" {op} "))
     }
     Expr::FunctionCall { name, args } if name == "PlusMinus" => {
       if args.len() == 1 {
-        format!("\u{00B1}{}", expr_to_input_form(&args[0]))
+        format!(
+          "\u{00B1}{}",
+          prefix_sign_operand(&args[0], expr_to_input_form(&args[0]))
+        )
       } else if args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
         parts.join(" \u{00B1} ")
@@ -17262,7 +17394,10 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     }
     Expr::FunctionCall { name, args } if name == "MinusPlus" => {
       if args.len() == 1 {
-        format!("\u{2213}{}", expr_to_input_form(&args[0]))
+        format!(
+          "\u{2213}{}",
+          prefix_sign_operand(&args[0], expr_to_input_form(&args[0]))
+        )
       } else if args.len() >= 2 {
         let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
         parts.join(" \u{2213} ")
@@ -17270,129 +17405,8 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
         "MinusPlus[]".to_string()
       }
     }
-    Expr::FunctionCall { name, args }
-      if name == "CircleTimes" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2297} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CenterDot" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{00B7} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CircleDot" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args
-        .iter()
-        .map(|a| {
-          let s = expr_to_input_form(a);
-          if matches!(
-            a,
-            Expr::FunctionCall { name: n, args: ia }
-              if n == "CircleDot" && ia.len() >= 2
-          ) {
-            format!("({s})")
-          } else {
-            s
-          }
-        })
-        .collect();
-      parts.join(" \u{2299} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Wedge" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22C0} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Star" && args.len() >= 2 => {
-      let parts: Vec<String> = args
-        .iter()
-        .map(|a| {
-          let s = expr_to_input_form(a);
-          if star_operand_needs_parens(a) {
-            format!("({s})")
-          } else {
-            s
-          }
-        })
-        .collect();
-      parts.join(" \u{22C6} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Diamond" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22C4} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Backslash" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2216} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "SmallCircle" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2218} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Vee" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{22C1} ")
-    }
-    Expr::FunctionCall { name, args } if name == "Tilde" && args.len() >= 2 => {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{223C} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "TildeTilde" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2248} ")
-    }
     Expr::FunctionCall { name, args } if name == "Del" && args.len() == 1 => {
       format!("\u{2207}{}", expr_to_input_form(&args[0]))
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CirclePlus" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2295} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "CircleMinus" && args.len() >= 2 =>
-    {
-      let parts: Vec<String> = args.iter().map(expr_to_input_form).collect();
-      parts.join(" \u{2296} ")
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Subset" && args.len() == 2 =>
-    {
-      format!(
-        "{} \u{2282} {}",
-        expr_to_input_form(&args[0]),
-        expr_to_input_form(&args[1])
-      )
-    }
-    Expr::FunctionCall { name, args }
-      if name == "LeftArrow" && args.len() == 2 =>
-    {
-      format!(
-        "{} \u{2190} {}",
-        expr_to_input_form(&args[0]),
-        expr_to_input_form(&args[1])
-      )
-    }
-    Expr::FunctionCall { name, args }
-      if name == "DotEqual" && args.len() == 2 =>
-    {
-      format!(
-        "{} \u{2250} {}",
-        expr_to_input_form(&args[0]),
-        expr_to_input_form(&args[1])
-      )
     }
     Expr::FunctionCall { name, args }
       if bracket_display_glyphs(name).is_some() && !args.is_empty() =>
@@ -18978,7 +18992,14 @@ pub fn collect_identifier_names<S: std::hash::BuildHasher>(
       collect_identifier_names(e, out);
       collect_identifier_names(index, out);
     }
-    _ => {}
+    // Every other node (an applied pure function `(t = #) &[x]`, `/.`,
+    // `/@`, an association, …) mentions the symbols of its children: a
+    // value whose symbol hides there must still not be captured.
+    other => {
+      for child in expr_children(other) {
+        collect_identifier_names(child, out);
+      }
+    }
   }
 }
 
@@ -20274,12 +20295,12 @@ impl TextBox {
     }
   }
 
-  /// Width of the widest line.
+  /// Width of the widest line, in characters (`∈` takes one column).
   fn width(&self) -> usize {
     self
       .lines
       .iter()
-      .map(std::string::String::len)
+      .map(|line| line.chars().count())
       .max()
       .unwrap_or(0)
   }
@@ -20293,8 +20314,9 @@ impl TextBox {
   fn normalize(&mut self) {
     let w = self.width();
     for line in &mut self.lines {
-      if line.len() < w {
-        line.push_str(&" ".repeat(w - line.len()));
+      let len = line.chars().count();
+      if len < w {
+        line.push_str(&" ".repeat(w - len));
       }
     }
   }
@@ -20567,9 +20589,40 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::Integer(n) => TextBox::atom(&n.to_string()),
     Expr::BigInteger(n) => TextBox::atom(&n.to_string()),
     Expr::Real(f) => scientific_textbox(&format_real(*f)),
+    // A string with line breaks is a block of lines on its first.
+    Expr::String(s) if s.contains('\n') => TextBox {
+      lines: s.split('\n').map(str::to_string).collect(),
+      baseline: 0,
+    },
     Expr::String(s) => TextBox::atom(s),
     Expr::Identifier(s) | Expr::Constant(s) => TextBox::atom(s),
     Expr::Raw(s) => scientific_textbox(s),
+    _ if let Some(symbolic) = symbolic_infinity(expr) => {
+      expr_to_textbox(&symbolic)
+    }
+    // An infinity in a direction shows as the direction times Infinity:
+    // `I Infinity`, `Infinity x`, `Infinity (a + b)`.
+    Expr::FunctionCall { name, args }
+      if name == "DirectedInfinity"
+        && args.len() == 1
+        && !matches!(&args[0], Expr::Integer(1 | -1)) =>
+    {
+      let mut factors = match &args[0] {
+        Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+        other => vec![other.clone()],
+      };
+      // Numbers lead, Infinity follows them, then the other factors.
+      factors.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+      let at = factors
+        .iter()
+        .position(|f| !crate::functions::predicate_ast::is_numeric_expr(f))
+        .unwrap_or(factors.len());
+      factors.insert(at, Expr::Identifier("Infinity".to_string()));
+      expr_to_textbox(&Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: factors.into(),
+      })
+    }
     // `HoldForm` is invisible in 2D OutputForm at any depth:
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
     // fraction without the wrapper.
@@ -20611,11 +20664,35 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     {
       TextBox::atom(&expr_to_string(expr))
     }
+    Expr::FunctionCall { name, args }
+      if name == "FullDefinition" && full_definition_non_symbols(args) =>
+    {
+      TextBox::atom("")
+    }
 
     // Power[base, 1/2] → Sqrt[base] display
+    // MessageName[sym, "tag"] is typeset as sym::tag, as under ToString
+    // (`Quiet[1/0, Power::infy, x]` quotes it so in Quiet::anmlist).
+    Expr::FunctionCall { name, args }
+      if name == "MessageName"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+        && matches!(&args[1], Expr::String(_)) =>
+    {
+      let (Expr::Identifier(sym), Expr::String(tag)) = (&args[0], &args[1])
+      else {
+        unreachable!()
+      };
+      TextBox::atom(&format!("{sym}::{tag}"))
+    }
+    // with its argument typeset in 2D (`Sqrt[x²]`, `Sqrt[1/x]` stacked).
     expr if crate::functions::is_sqrt(expr).is_some() => {
       let sqrt_arg = crate::functions::is_sqrt(expr).unwrap();
-      TextBox::atom(&format!("Sqrt[{}]", expr_to_string(sqrt_arg)))
+      TextBox::hconcat(&[
+        TextBox::atom("Sqrt["),
+        expr_to_textbox(sqrt_arg),
+        TextBox::atom("]"),
+      ])
     }
 
     // A standalone Power with exponent -1 or -1/2 renders as a fraction
@@ -20649,8 +20726,70 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       right,
     } => {
       let base = expr_to_textbox_base(left);
-      let exp = TextBox::atom(&exponent_linear_form(right));
-      TextBox::superscript(&base, &exp)
+      TextBox::superscript(&base, &exponent_textbox(right))
+    }
+
+    // `SuperPlus[x]`, `SubStar[x]`, …: the mark set as a script.
+    Expr::FunctionCall { name, args }
+      if args.len() == 1
+        && matches!(
+          name.as_str(),
+          "SuperPlus" | "SuperMinus" | "SuperStar" | "SubPlus" | "SubMinus"
+            | "SubStar"
+        ) =>
+    {
+      let base = expr_to_textbox_base(&args[0]);
+      let mark = TextBox::atom(match &name[name.len() - 4..] {
+        "Plus" => "+",
+        "inus" => "-",
+        _ => "*",
+      });
+      if name.starts_with("Super") {
+        TextBox::superscript(&base, &mark)
+      } else {
+        TextBox::subscript(&base, &mark)
+      }
+    }
+
+    // `OverHat[x]`, `UnderBar[x]`, …: the accent on a row of its own above
+    // (or below) the base, at the middle column of the base, rounding left.
+    Expr::FunctionCall { name, args }
+      if args.len() == 1
+        && matches!(
+          name.as_str(),
+          "OverHat" | "OverBar" | "OverTilde" | "OverDot" | "UnderBar"
+        ) =>
+    {
+      let mut base = expr_to_textbox(&args[0]);
+      base.normalize();
+      let w = base.width();
+      let mark = match name.as_str() {
+        "OverHat" => "^",
+        "OverTilde" => "~",
+        "OverDot" => ".",
+        _ => "_",
+      };
+      let col = w.saturating_sub(1) / 2;
+      let mark_line = format!(
+        "{}{}{}",
+        " ".repeat(col),
+        mark,
+        " ".repeat(w.saturating_sub(col + 1))
+      );
+      let mut lines = base.lines.clone();
+      if name.starts_with("Over") {
+        lines.insert(0, mark_line);
+        TextBox {
+          lines,
+          baseline: base.baseline + 1,
+        }
+      } else {
+        lines.push(mark_line);
+        TextBox {
+          lines,
+          baseline: base.baseline,
+        }
+      }
     }
 
     // FunctionCall Power
@@ -20658,8 +20797,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       // Check for fraction: Power[denom, -1] inside Times will be handled by Times
       // Here handle standalone Power
       let base = expr_to_textbox_base(&args[0]);
-      let exp = TextBox::atom(&exponent_linear_form(&args[1]));
-      TextBox::superscript(&base, &exp)
+      TextBox::superscript(&base, &exponent_textbox(&args[1]))
     }
 
     // Plus[args...]. A term that is itself a Plus (possible with held
@@ -20667,7 +20805,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
       let render_term = |e: &Expr| -> TextBox {
         let tb = expr_to_textbox(e);
-        if is_plus_expr(e) {
+        if is_plus_expr(e) || output_only_infix_operand(e, 310.0) {
           parenthesize(&tb)
         } else {
           tb
@@ -20809,6 +20947,60 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       TextBox::hconcat(&parts)
     }
 
+    // A pure function lays out its body (`#1^2 & ` with a raised 2), when
+    // the body is written as it stands.
+    Expr::Function { body } | Expr::NamedFunction { body, .. } => {
+      let flat = expr_to_output(expr);
+      let body_flat = expr_to_output(body);
+      let Some(at) = flat.rfind(&body_flat) else {
+        return TextBox::atom(&flat);
+      };
+      TextBox::hconcat(&[
+        TextBox::atom(&flat[..at]),
+        expr_to_textbox(body),
+        TextBox::atom(&flat[at + body_flat.len()..]),
+      ])
+    }
+
+    // A call with a compound head lays out its head and arguments; a head
+    // that sets as a product (`1. 10^300`) is bracketed.
+    Expr::CurriedCall { func, args } => {
+      let flat = expr_to_output(expr);
+      let head_flat = expr_to_output(func);
+      let default_flat = format!(
+        "{}[{}]",
+        head_flat,
+        args
+          .iter()
+          .map(expr_to_output)
+          .collect::<Vec<_>>()
+          .join(", ")
+      );
+      if flat != default_flat {
+        return TextBox::atom(&flat);
+      }
+      let mut parts: Vec<TextBox> = Vec::new();
+      let head = expr_to_textbox(func);
+      if matches!(func.as_ref(), Expr::Real(_) | Expr::BigFloat(..) | Expr::Raw(_))
+        && head_flat.contains("*^")
+      {
+        parts.push(TextBox::atom("("));
+        parts.push(head);
+        parts.push(TextBox::atom(")["));
+      } else {
+        parts.push(head);
+        parts.push(TextBox::atom("["));
+      }
+      for (i, a) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(TextBox::atom(", "));
+        }
+        parts.push(expr_to_textbox(a));
+      }
+      parts.push(TextBox::atom("]"));
+      TextBox::hconcat(&parts)
+    }
+
     // For everything else, fall back to 1D rendering
     _ => TextBox::atom(&expr_to_output(expr)),
   }
@@ -20834,6 +21026,74 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
       paren_if(rhs, binds_looser_than_rule(rhs)),
     )
   };
+  // `Distributed` and `Conditioned` are typeset with their operator
+  // character, though a printed result keeps them as calls.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && let Some(op) = output_only_infix_char(name)
+  {
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      let bracket =
+        crate::evaluator::dispatch::precedence_table::tabulated_precedence(
+          name,
+        )
+        .is_some_and(|p| bracketed_display_operand(a, p as i64));
+      parts.push(paren_if(a, bracket));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
+  // Operator-only heads lay out their operands in 2D too: `a ≂ b c`.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && let Some(op) = inert_infix_char(name)
+  {
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      let bracket = inert_infix_operand(name, a, i, args.len(), String::new())
+        .starts_with('(');
+      parts.push(paren_if(a, bracket));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
+  // OutputForm spaces `**` (`ToString[a ** b]` is "a ** b"), unlike the
+  // compact top-level and InputForm spelling `a**b`.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && name == "NonCommutativeMultiply"
+  {
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(" ** "));
+      }
+      parts.push(paren_if(a, bracketed_display_operand(a, 510)));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
+  // `&&` and `||` lay out their operands in 2D as well: `a ∈ b && c`.
+  if let Expr::FunctionCall { name, args } = expr
+    && args.len() >= 2
+    && (name == "And" || name == "Or")
+    && args.iter().any(connective_shows_output_only_infix)
+  {
+    let op = if name == "And" { "&&" } else { "||" };
+    let mut parts = Vec::with_capacity(2 * args.len());
+    for (i, a) in args.iter().enumerate() {
+      if i > 0 {
+        parts.push(TextBox::atom(&format!(" {op} ")));
+      }
+      // (Both connectives bind at 215.)
+      parts.push(paren_if(a, bracketed_display_operand(a, 215)));
+    }
+    return Some(TextBox::hconcat(&parts));
+  }
   match expr {
     Expr::Comparison {
       operands,
@@ -20857,7 +21117,11 @@ fn infix_operator_textbox(expr: &Expr) -> Option<TextBox> {
         if i > 0 {
           parts.push(TextBox::atom(&format!(" {op} ")));
         }
-        parts.push(paren_if(e, comparison_operand_parens(operators, e)));
+        parts.push(paren_if(
+          e,
+          comparison_operand_parens(operators, e)
+            || output_only_infix_operand(e, 290.0),
+        ));
       }
       Some(TextBox::hconcat(&parts))
     }
@@ -21006,6 +21270,7 @@ pub(crate) fn power_base_needs_parens(expr: &Expr) -> bool {
     || complex_neg_im
     || times_neg_leading
     || is_infix_display_call(expr)
+    || output_only_infix_operand(expr, 590.0)
     // Any other base that prints with an operator of its own binds looser
     // than (or, as a power, groups differently from) the superscript:
     // `(a b)^c`, `(a/b)^c`, `(a^b)^c`, `(a && b)^2`, `(a!)^2`. A square
@@ -21243,6 +21508,46 @@ fn is_plus_expr(e: &Expr) -> bool {
 /// Linear (one-line) rendering of a superscript exponent. A negative
 /// rational parenthesizes with the sign outside — `x^(-3/2)` shows
 /// ` -(3/2)` over `x` in wolframscript.
+/// The box of an exponent: laid out in 2D like any other expression
+/// (`b c`, a power of its own raised again), unless a fraction in it would
+/// stack, which keeps the whole exponent linear (`b/c`).
+fn exponent_textbox(exp: &Expr) -> TextBox {
+  fn has_fraction(e: &Expr) -> bool {
+    // A power that is no reciprocal lays its own exponent out (`a^(1/3)`,
+    // `Sqrt[a b]`): only its base can stack here.
+    if negative_power_parts(e).is_none() {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          return has_fraction(&args[0]);
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => return has_fraction(left),
+        _ => {}
+      }
+    }
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Divide,
+          ..
+        }
+      )
+      || negative_power_parts(e).is_some()
+      || expr_children(e).into_iter().any(has_fraction)
+  }
+  if has_fraction(exp) {
+    TextBox::atom(&exponent_linear_form(exp))
+  } else {
+    expr_to_textbox(exp)
+  }
+}
+
 fn exponent_linear_form(exp: &Expr) -> String {
   if let Expr::FunctionCall { name, args } = exp
     && name == "Rational"
@@ -21318,7 +21623,11 @@ fn factor_boxes(factors: &[&Expr], extra_boxes: usize) -> Vec<TextBox> {
     .iter()
     .map(|e| {
       let tb = expr_to_textbox(e);
-      if row_len > 1 && (is_plus_expr(e) || is_looser_than_times_infix(e)) {
+      if row_len > 1
+        && (is_plus_expr(e)
+          || is_looser_than_times_infix(e)
+          || output_only_infix_operand(e, 400.0))
+      {
         parenthesize(&tb)
       } else {
         tb
@@ -21516,27 +21825,6 @@ fn is_infix_display_call(e: &Expr) -> bool {
     || (args.len() == 1 && matches!(name.as_str(), "PlusMinus" | "MinusPlus")))
 }
 
-/// An operand of `Star` (Precedence 390) that binds looser than it — a sum,
-/// a comparison, a rule, a logical combination — and so is parenthesized:
-/// `x ⋆ (a + b)` but `x ⋆ a*b`.
-fn star_operand_needs_parens(e: &Expr) -> bool {
-  match e {
-    Expr::BinaryOp { op, .. } => matches!(
-      op,
-      BinaryOperator::Plus
-        | BinaryOperator::Minus
-        | BinaryOperator::And
-        | BinaryOperator::Or
-        | BinaryOperator::StringJoin
-        | BinaryOperator::Alternatives
-    ),
-    Expr::Comparison { .. } => true,
-    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
-    Expr::FunctionCall { name, args } => args.len() >= 2 && name == "Plus",
-    _ => false,
-  }
-}
-
 /// Wrap a box in parentheses on the baseline row.
 fn parenthesize(inner: &TextBox) -> TextBox {
   TextBox::hconcat(&[TextBox::atom("("), inner.clone(), TextBox::atom(")")])
@@ -21603,8 +21891,25 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
   if !has_den {
     // Plain product row: `3 x`, `-2 x`, `-x`.
     let mut parts: Vec<TextBox> = Vec::new();
+    // The sign of two or more factors brackets them: `-(a b)` (not that of
+    // a numeric coefficient, `-I a b`).
     if p_is_minus_one {
-      return TextBox::hconcat(&[TextBox::atom("-"), product_row(&num_boxes)]);
+      let row = product_row(&num_boxes);
+      // (A leading number is the coefficient's magnitude: `-1.23 x`.)
+      let numeric_lead = matches!(num_factors.first(),
+        Some(Expr::Identifier(i)) if i == "I")
+        || matches!(
+          num_factors.first(),
+          Some(Expr::Real(_) | Expr::BigFloat(..))
+        )
+        || matches!(num_factors.first(), Some(Expr::Raw(r))
+          if r.trim_start_matches('-').starts_with(|c: char| c.is_ascii_digit()));
+      let row = if num_boxes.len() >= 2 && !numeric_lead {
+        parenthesize(&row)
+      } else {
+        row
+      };
+      return TextBox::hconcat(&[TextBox::atom("-"), row]);
     }
     if let Some(p) = &coeff_num
       && !p_is_one
@@ -21625,7 +21930,12 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
         TextBox::fraction(&TextBox::atom("1"), &product_row(&den_boxes));
       let mut parts =
         vec![TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&frac)])];
-      parts.extend(num_boxes);
+      // (Two or more factors are bracketed: `-(1/2) (a b)`.)
+      if num_boxes.len() >= 2 {
+        parts.push(parenthesize(&product_row(&num_boxes)));
+      } else {
+        parts.extend(num_boxes);
+      }
       return product_row(&parts);
     }
     let num_box = if num_boxes.is_empty() {
@@ -21689,21 +21999,7 @@ pub fn expr_to_output_form_2d(expr: &Expr) -> String {
 /// baseline row and the rows above and below (exponents, fraction parts)
 /// are indented past `prefix`.
 pub fn message_with_expr_2d(prefix: &str, expr: &Expr, suffix: &str) -> String {
-  let tb =
-    with_display_names(expr, |e| with_complex_display(e, expr_to_textbox));
-  let indent = " ".repeat(prefix.chars().count());
-  tb.lines
-    .iter()
-    .enumerate()
-    .map(|(i, line)| {
-      if i == tb.baseline {
-        format!("{prefix}{line}{suffix}")
-      } else {
-        format!("{indent}{line}").trim_end().to_string()
-      }
-    })
-    .collect::<Vec<_>>()
-    .join("\n")
+  format_message_with_expr(prefix, expr, suffix)
 }
 
 /// Render a box tree (`RowBox`, `FractionBox`, `SuperscriptBox`, …) as the
@@ -21880,6 +22176,32 @@ pub enum MessagePiece<'a> {
 /// form of [`format_message_with_expr`]. Text spanning several lines has no
 /// baseline to align on, so such a message keeps its expressions flat.
 pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
+  // A call run on the parts of a compound-head expression names that
+  // expression, not the placeholder it ran under.
+  let restored: Vec<Option<Expr>> = pieces
+    .iter()
+    .map(|p| match p {
+      MessagePiece::Expr(e) => {
+        crate::evaluator::dispatch::arg_count::restore_compound_head(e)
+      }
+      MessagePiece::Text(_) => None,
+    })
+    .collect();
+  if restored.iter().any(Option::is_some) {
+    let pieces: Vec<MessagePiece> = pieces
+      .iter()
+      .zip(&restored)
+      .map(|(p, r)| match r {
+        Some(e) => MessagePiece::Expr(e),
+        None => p.clone(),
+      })
+      .collect();
+    return format_message_pieces_plain(&pieces);
+  }
+  format_message_pieces_plain(pieces)
+}
+
+fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
   let multiline_text = pieces
     .iter()
     .any(|p| matches!(p, MessagePiece::Text(t) if t.contains('\n')));
@@ -21898,11 +22220,44 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
       MessagePiece::Text(t) => TextBox::atom(t),
       MessagePiece::Expr(e) => {
         // An arbitrary-precision number shows its digits, as in OutputForm
-        // (`5.000000000000000`, not `` 5.`16. ``).
+        // (`5.000000000000000`, not `` 5.`16. ``), and a machine real its
+        // six significant ones (`1.23457`).
+        let rounded =
+          crate::functions::string_ast::round_machine_reals_for_display(e);
         let shown =
-          crate::functions::string_ast::map_expr_tree(e, &|e| match e {
+          crate::functions::string_ast::map_expr_tree(&rounded, &|e| match e {
             Expr::BigFloat(digits, prec) => {
               Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            // A sparse array shows its count of explicit entries and its
+            // dimensions (`SparseArray[<1>, {1}]`).
+            Expr::FunctionCall { name, args }
+              if name == "SparseArray"
+                && args.len() == 4
+                && matches!(&args[0], Expr::Identifier(a) if a == "Automatic") =>
+            {
+              let entries = match &args[3] {
+                Expr::List(parts) => match parts.get(2) {
+                  Some(Expr::List(values)) => values.len(),
+                  _ => return None,
+                },
+                _ => return None,
+              };
+              Some(Expr::Raw(format!(
+                "SparseArray[<{entries}>, {}]",
+                expr_to_string(&args[1])
+              )))
+            }
+            // A quantity spells its unit out, as in OutputForm (`1 meter`).
+            Expr::FunctionCall { name, args } if name == "Quantity" => {
+              crate::functions::string_ast::quantity_to_text(args, false)
+                .map(Expr::Raw)
+            }
+            // A tree is summarized, as an image is.
+            Expr::FunctionCall { name, args }
+              if name == "Tree" && (2..=3).contains(&args.len()) =>
+            {
+              Some(Expr::Raw("-Tree-".to_string()))
             }
             _ => None,
           });
@@ -22079,13 +22434,16 @@ pub fn top_level_output(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "ColumnForm"
         && !args.is_empty()
-        && matches!(&args[0], Expr::List(_)) =>
+        && matches!(&args[0], Expr::List(_) | Expr::FunctionCall { .. }) =>
     {
-      if let Expr::List(items) = &args[0] {
-        let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-        return lines.join("\n");
-      }
-      expr_to_output(expr)
+      // (The elements under any head are stacked.)
+      let (Expr::List(items) | Expr::FunctionCall { args: items, .. }) =
+        &args[0]
+      else {
+        unreachable!()
+      };
+      let lines: Vec<String> = items.iter().map(expr_to_output).collect();
+      lines.join("\n")
     }
     Expr::FunctionCall { name, args }
       if name == "FullForm" && args.len() == 1 =>
@@ -22351,6 +22709,8 @@ pub fn top_level_output(expr: &Expr) -> String {
     Expr::FunctionCall { name, args }
       if name == "HoldForm" && args.len() == 1 =>
     {
+      // Its argument is held: `HoldForm[a*(b*c)]` keeps the inner product.
+      let _held_guard = HeldFormatGuard::enter(expr);
       format!("HoldForm[{}]", expr_to_output(&args[0]))
     }
     Expr::FunctionCall { name, args } if name == "Sequence" => {
@@ -22860,4 +23220,32 @@ fn tensor_wedge_operand_needs_parens(a: &Expr) -> bool {
   ring_operand_needs_parens(a)
     || matches!(a, Expr::FunctionCall { name, args }
       if args.len() >= 2 && name == "TensorProduct")
+}
+
+/// Report `FullDefinition::ssym` for each of the arguments (or elements of a
+/// list argument) of a FullDefinition that is no symbol; whether there was
+/// one, in which case nothing is shown.
+fn full_definition_non_symbols(args: &[Expr]) -> bool {
+  fn leaves<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| leaves(i, out)),
+      other => out.push(other),
+    }
+  }
+  let mut all = Vec::new();
+  for a in args {
+    leaves(a, &mut all);
+  }
+  let bad: Vec<&Expr> = all
+    .into_iter()
+    .filter(|e| !matches!(e, Expr::Identifier(_)))
+    .collect();
+  for arg in &bad {
+    crate::emit_message(&format_message_with_expr(
+      "FullDefinition::ssym: ",
+      arg,
+      " is not a symbol.",
+    ));
+  }
+  !bad.is_empty()
 }

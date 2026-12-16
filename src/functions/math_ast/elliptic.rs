@@ -290,21 +290,22 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Compute complete elliptic integral E(m).
+/// Compute complete elliptic integral E(m) for any m < 1.
 ///
-/// For m < 0 the power series below (in powers of m) diverges, so that
-/// range is delegated to the incomplete integral's numeric quadrature at
-/// phi = Pi/2, which stays accurate for any m < 1.
+/// Uses Carlson's symmetric form E(m) = R_F(0, 1-m, 1) - m/3 R_D(0, 1-m, 1),
+/// which stays accurate over the whole range, including m close to 1 where
+/// the power series in m converges far too slowly to be usable. Small
+/// non-negative m keep the quickly converging power series.
 fn elliptic_e(m: f64) -> f64 {
-  if m < 0.0 {
-    let delta = 1.0 - m;
-    return carlson_rf(0.0, delta, 1.0) - m / 3.0 * carlson_rd(0.0, delta, 1.0);
+  if (0.0..=0.5).contains(&m) {
+    return elliptic_e_series(m);
   }
-  elliptic_e_series(m)
+  let delta = 1.0 - m;
+  carlson_rf(0.0, delta, 1.0) - m / 3.0 * carlson_rd(0.0, delta, 1.0)
 }
 
-/// Compute complete elliptic integral E(m) via series expansion, valid for
-/// 0 <= m < 1.
+/// Compute complete elliptic integral E(m) via series expansion, used for
+/// 0 <= m <= 1/2 where it converges quickly.
 /// E(m) = (pi/2) * [1 - sum_{n=1}^inf ((2n-1)!!/(2n)!!)^2 * m^n / (2n-1)]
 fn elliptic_e_series(m: f64) -> f64 {
   // E(m) = (pi/2) * Σ_{n=0}^∞ ((2n)!/(2^n n!))^2 * (-m^n)/((2n-1)*4^n)
@@ -1543,6 +1544,22 @@ pub fn klein_invariant_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 pub fn elliptic_exp_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
+    return Ok(unevaluated("EllipticExp", args));
+  }
+  // The curve's coefficients are a pair: a number or a list of another
+  // length is ellnp.
+  if matches!(&args[1], Expr::List(items) if items.len() != 2)
+    || crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "EllipticExp::ellnp: The argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        " is not an ordered pair; a list of length 2 is expected.".to_string(),
+      ),
+    ]));
     return Ok(unevaluated("EllipticExp", args));
   }
   let Some(u) = expr_to_real_f64(&args[0]) else {
