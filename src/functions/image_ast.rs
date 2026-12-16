@@ -3837,6 +3837,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     ticks_x: None,
     ticks_y: None,
     ticks: true,
+    axes: (true, true),
     frame_ticks: true,
     frame_edges: None,
     frame: false,
