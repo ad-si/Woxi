@@ -1571,6 +1571,65 @@ fn laplace_dirac_delta(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   Some(times(result))
 }
 
+/// The convolution theorem: the transform of `Integrate[f[u] g[t - u],
+/// {u, 0, t}]` is the product of the transforms of `f[t]` and `g[t]`.
+fn laplace_convolution(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  let [integrand, Expr::List(range)] = args.as_slice() else {
+    return None;
+  };
+  let [
+    Expr::Identifier(u),
+    Expr::Integer(0),
+    Expr::Identifier(upper),
+  ] = range.as_slice()
+  else {
+    return None;
+  };
+  if name != "Integrate" || upper != t || u == t {
+    return None;
+  }
+  let t_expr = Expr::Identifier(t.into());
+  let u_expr = Expr::Identifier(u.clone());
+  let mut constants = Vec::new();
+  let mut of_u = Vec::new();
+  let mut of_difference = Vec::new();
+  for factor in laplace_factors(integrand) {
+    match (depends_on(&factor, t), depends_on(&factor, u)) {
+      (false, false) => constants.push(factor),
+      (false, true) => {
+        of_u.push(crate::syntax::substitute_variable(&factor, u, &t_expr));
+      }
+      _ => {
+        // g(t - u) becomes g(t) under t -> t + u.
+        let shifted = crate::evaluator::evaluate_expr_to_expr(
+          &crate::syntax::substitute_variable(
+            &factor,
+            t,
+            &plus(vec![t_expr.clone(), u_expr.clone()]),
+          ),
+        )
+        .ok()?;
+        if depends_on(&shifted, u) {
+          return None;
+        }
+        of_difference.push(shifted);
+      }
+    }
+  }
+  let transform = |factors: Vec<Expr>| {
+    let product =
+      crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()?;
+    laplace_transform_inner(&product, t, s)
+  };
+  let first = transform(of_u)?;
+  let second = transform(of_difference)?;
+  constants.extend([first, second]);
+  Some(times(constants))
+}
+
 fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   // L[constant, t, s] = constant/s (if expr doesn't depend on t)
   if !depends_on(expr, t) {
@@ -1584,6 +1643,7 @@ fn laplace_transform_inner(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
   }
   if let Some(result) = laplace_of_derivative(expr, t, s)
     .or_else(|| laplace_dirac_delta(expr, t, s))
+    .or_else(|| laplace_convolution(expr, t, s))
   {
     return Some(result);
   }

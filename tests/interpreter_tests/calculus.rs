@@ -35316,3 +35316,52 @@ mod laplace_transform_of_a_shifted_delta {
     }
   }
 }
+
+mod laplace_transform_of_a_convolution {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "LaplaceTransform[3 Integrate[f[u] g[t - u], {u, 0, t}], t, s]",
+        "3*LaplaceTransform[f[t], t, s]*LaplaceTransform[g[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[Integrate[(t - u) f[u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]/s^2",
+      ),
+      (
+        "LaplaceTransform[Integrate[2 f[u] g[t - u], {u, 0, t}] + h[t], t, s]",
+        "2*LaplaceTransform[f[t], t, s]*LaplaceTransform[g[t], t, s] + LaplaceTransform[h[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[Integrate[E^(-(t - u)) f[u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]/(1 + s)",
+      ),
+      (
+        "LaplaceTransform[Integrate[f[t - u] g[u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]*LaplaceTransform[g[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[Integrate[f[u] Sin[t - u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]/(1 + s^2)",
+      ),
+      (
+        "LaplaceTransform[Integrate[f[u] f[t - u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]^2",
+      ),
+      (
+        "LaplaceTransform[Integrate[f[u] g[t - u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]*LaplaceTransform[g[t], t, s]",
+      ),
+      (
+        "LaplaceTransform[Integrate[f[u], {u, 0, t}], t, s]",
+        "LaplaceTransform[f[t], t, s]/s",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
