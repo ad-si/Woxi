@@ -52,9 +52,10 @@ pub fn partition_ast(
       args: fc_args,
     } => (fc_args.as_slice(), Some(name.as_str())),
     _ => {
-      crate::emit_message(&format!(
-        "Partition::npart: The expression {} cannot be partitioned.",
-        crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Partition::npart: The expression ",
+        list,
+        " cannot be partitioned.",
       ));
       let mut full_args = vec![list.clone(), Expr::Integer(n)];
       if let Some(d) = d {
@@ -909,9 +910,10 @@ pub fn reverse_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     _ => {
       if let Some((head, mut args)) = reverse_head_args(list) {
         args.reverse();
-        // Evaluate so the reversed arguments are canonicalized again
+        // The caller (`list_function_on_call_form`) evaluates the result,
+        // which canonicalizes the reversed arguments again
         // (Reverse[a + b + c] is a + b + c, Reverse[x :> y] is y :> x).
-        crate::evaluator::evaluate_expr_to_expr(&rebuild_head_args(head, args))
+        Ok(rebuild_head_args(head, args))
       } else {
         emit_nonatomic_normal_message("Reverse", std::slice::from_ref(list));
         Ok(call1("Reverse", list.clone()))
@@ -931,11 +933,13 @@ pub fn reverse_level_ast(
   if !matches!(list, Expr::List(_) | Expr::Association(_))
     && reverse_head_args(list).is_none()
   {
-    crate::emit_message(&format!(
-      "Reverse::normal: Nonatomic expression expected at position 1 in Reverse[{}, {}].",
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(level_spec, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Reverse::normal: Nonatomic expression expected at position 1 in Reverse[".to_string()),
+crate::syntax::MessagePiece::Expr(list),
+crate::syntax::MessagePiece::Text(", ".to_string()),
+crate::syntax::MessagePiece::Expr(level_spec),
+crate::syntax::MessagePiece::Text("].".to_string()),
+]));
     return Ok(call("Reverse", vec![list.clone(), level_spec.clone()]));
   }
   // The levels to reverse: a positive integer, or a list of them (each
@@ -1130,10 +1134,12 @@ pub fn transpose_perm_as(
         .collect::<Vec<_>>()
         .into(),
     );
-    crate::emit_message(&format!(
-      "{head}::tperm: Permutation {} is longer than the dimensions {} of the expression.",
-      perm_str,
-      expr_to_string(&dims_list)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{head}::tperm: Permutation {perm_str} is longer than the dimensions "
+      ),
+      &dims_list,
+      " of the expression.",
     ));
     return unevaluated();
   }
@@ -1146,10 +1152,12 @@ pub fn transpose_perm_as(
     match p {
       Expr::Integer(n) if *n >= 1 => sigma.push(*n as usize),
       _ => {
-        crate::emit_message(&format!(
-          "{head}::perm1: Entry {} in permutation {} is not a positive machine integer.",
-          expr_to_string(p),
-          perm_str
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{head}::perm1: Entry "),
+          p,
+          &format!(
+            " in permutation {perm_str} is not a positive machine integer."
+          ),
         ));
         return unevaluated();
       }
@@ -1599,10 +1607,10 @@ fn rotate_rec(
     atom => {
       *msg_count += 1;
       if *msg_count <= 3 {
-        crate::emit_message(&format!(
-          "{}::rotate: Cannot rotate atomic expression {}.",
-          fname,
-          crate::syntax::format_expr(atom, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::rotate: Cannot rotate atomic expression "),
+          atom,
+          ".",
         ));
         if *msg_count == 3 {
           crate::emit_message(&format!(
@@ -2152,6 +2160,10 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Association(result));
   }
 
+  // One expression joins to itself, evaluated already.
+  if let [only @ (Expr::List(_) | Expr::FunctionCall { .. })] = lists {
+    return Ok(only.clone());
+  }
   // Determine the common head
   let head: Option<&str> = match &lists[0] {
     Expr::List(_) => None, // List head
@@ -2179,10 +2191,22 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
         // Emit Join::heads error if the mismatched argument has an
         // explicit head (List or FunctionCall). Bare symbols/atoms don't
         // trigger the error in wolframscript.
-        let other_head: Option<&str> = match list {
-          Expr::List(_) => Some("List"),
-          Expr::FunctionCall { name, .. } => Some(name.as_str()),
-          _ => None,
+        // (Any normal expression has one: `Sqrt[2]` is a Power.)
+        let other_head: Option<String> = match list {
+          Expr::List(_) => Some("List".to_string()),
+          Expr::FunctionCall { name, .. }
+            if name != "Rational" && name != "Complex" =>
+          {
+            Some(name.clone())
+          }
+          e if matches!(
+            crate::functions::predicate_ast::atom_q_ast(std::slice::from_ref(e)),
+            Ok(Expr::Identifier(ref t)) if t == "True"
+          ) =>
+          {
+            None
+          }
+          e => Some(crate::evaluator::pattern_matching::get_expr_head(e)),
         };
         if let Some(other) = other_head {
           crate::emit_message(&format!(
@@ -2289,6 +2313,13 @@ pub fn append_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
         args: new_args,
       })
     }
+    // A rule, a pattern or an operator form is a call like any other.
+    _ if let Some((head, mut parts)) =
+      crate::functions::list_helpers_ast::expr_to_head_args(list) =>
+    {
+      parts.push(elem.clone());
+      crate::evaluator::evaluate_function_call_ast(&head, &parts)
+    }
     _ => Ok(call("Append", vec![list.clone(), elem.clone()])),
   }
 }
@@ -2340,6 +2371,12 @@ pub fn prepend_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
         args: new_args,
       })
     }
+    _ if let Some((head, mut parts)) =
+      crate::functions::list_helpers_ast::expr_to_head_args(list) =>
+    {
+      parts.insert(0, elem.clone());
+      crate::evaluator::evaluate_function_call_ast(&head, &parts)
+    }
     _ => Ok(call("Prepend", vec![list.clone(), elem.clone()])),
   }
 }
@@ -2365,9 +2402,10 @@ pub fn catenate_ast(list_of_lists: &Expr) -> Result<Expr, InterpreterError> {
       other => {
         // The first element that isn't a list or association: emit invrp
         // for it and leave the whole call unevaluated, matching WL.
-        crate::emit_message(&format!(
-          "Catenate::invrp: The argument {} is not a valid Association or a list.",
-          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Catenate::invrp: The argument ",
+          other,
+          " is not a valid Association or a list.",
         ));
         return Ok(unevaluated());
       }

@@ -524,8 +524,8 @@ mod nsolve_domain_and_precision {
   #[test]
   fn precision_after_the_domain() {
     assert_eq!(
-      interpret("NSolve[x^5 - x + 2, x, Reals, 30]").unwrap(),
-      interpret("NSolve[x^5 - x + 2, x, Reals]").unwrap()
+      interpret("Precision[x /. NSolve[x^5 - x + 2, x, Reals, 30]]").unwrap(),
+      "30."
     );
   }
 }

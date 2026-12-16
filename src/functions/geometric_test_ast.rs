@@ -604,9 +604,10 @@ pub fn collinear_points_ast(
     if !matches!(&args[0], Expr::Identifier(_))
       && !matches!(&args[0], Expr::List(items) if items.is_empty())
     {
-      crate::emit_message(&format!(
-        "CollinearPoints::pts: {} should be a nonempty list of points.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CollinearPoints::pts: ",
+        &args[0],
+        " should be a nonempty list of points.",
       ));
     }
     return Some(Ok(unevaluated("CollinearPoints", args)));

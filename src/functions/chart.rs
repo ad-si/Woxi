@@ -148,7 +148,8 @@ fn extract_grouped<T>(
   value: impl Fn(&Expr) -> Option<T>,
 ) -> Result<Vec<Vec<T>>, InterpreterError> {
   let chart_datum_value = value;
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
@@ -624,6 +625,7 @@ impl StyledLabel {
     &self,
     alignment: ColumnAlignment,
     base: f64,
+    size_scale: f64,
     width_scale: f64,
   ) -> Vec<f64> {
     let count = 1 + self.extra_lines.len();
@@ -637,9 +639,10 @@ impl StyledLabel {
     }
     let widths: Vec<f64> = std::iter::once(self.svg())
       .chain(self.extra_lines.iter().cloned())
-      .zip(self.line_font_sizes(base, 1.0))
-      .map(|(line, size)| {
-        crate::functions::plot_padding::text_width(&line, size) * width_scale
+      .map(|line| {
+        crate::functions::plot_padding::sized_text_width(
+          &line, base, size_scale,
+        ) * width_scale
       })
       .collect();
     let mut shifts = Vec::with_capacity(count);
@@ -667,12 +670,10 @@ impl StyledLabel {
   /// The width of the widest line of this label, each line measured at
   /// the size [`Self::line_font_sizes`] gives it (same units as `base`).
   pub(crate) fn widest_line_width(&self, base: f64, scale: f64) -> f64 {
-    let sizes = self.line_font_sizes(base, scale);
     std::iter::once(self.svg())
       .chain(self.extra_lines.iter().cloned())
-      .zip(sizes)
-      .map(|(line, size)| {
-        crate::functions::plot_padding::text_width(&line, size)
+      .map(|line| {
+        crate::functions::plot_padding::sized_text_width(&line, base, scale)
       })
       .fold(0.0, f64::max)
   }
@@ -715,6 +716,19 @@ impl StyledLabel {
   /// line joined together for a stacked label, so a box sized from it (a
   /// `Framed` background behind the label, say) would come out far too
   /// wide for anything but a single-line label.
+  /// The size-weighted character count of this label's widest line set
+  /// at `base` points (see
+  /// [`crate::functions::plot_padding::size_weighted_char_count`]): a part
+  /// that sets its own size counts at that size, the rest at `base`.
+  pub(crate) fn max_line_sized_chars(&self, base: f64) -> f64 {
+    std::iter::once(self.svg())
+      .chain(self.extra_lines.iter().cloned())
+      .map(|line| {
+        crate::functions::plot_padding::size_weighted_char_count(&line, base)
+      })
+      .fold(0.0, f64::max)
+  }
+
   pub(crate) fn max_line_chars(&self) -> usize {
     std::iter::once(self.svg())
       .chain(self.extra_lines.iter().cloned())
@@ -1071,6 +1085,20 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
 /// How the lines of a stacked title line up: a `Column` sets them flush
 /// left unless its second argument (`Column[{…}, Center]`) or its
 /// `Alignment -> …` option says otherwise; anything else centers each line.
+/// `expr` without the `Style[…]`/`Text[…]` wrappers and `BaseStyle` that
+/// only style what they hold.
+fn peel_label_styles(expr: &Expr) -> &Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if (name == "Style" || (name == "Text" && args.len() == 1))
+        && !args.is_empty() =>
+    {
+      peel_label_styles(&args[0])
+    }
+    _ => expr,
+  }
+}
+
 pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
   match expr {
     Expr::FunctionCall { name, args } if name == "Column" => {
@@ -1090,6 +1118,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// larger legend size, and so is a title holding a `Piecewise`, whose cases
 /// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // A plot title is set inline, as Wolfram sets text in a graphic: `∑`,
+  // `∏` and `lim` carry their limits as scripts beside the sign.
+  crate::functions::graphics::with_box_inline_limits(|| {
+    parse_plot_title_label_inline(expr)
+  })
+}
+
+fn parse_plot_title_label_inline(expr: &Expr) -> Option<StyledLabel> {
   // A picture (`Graphics[…]`, possibly styled) titles the plot as itself at
   // its own size. Its primitives are not read as text, which would size the
   // title by the picture's InputForm.
@@ -1099,7 +1135,8 @@ pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
     return Some(picture_label(svg, w, h, ""));
   }
   if let Some((svg, w, h)) =
-    crate::functions::graphics::plot_label_grid_svg(expr)
+    crate::functions::graphics::plot_label_inline_box_string_svg(expr)
+      .or_else(|| crate::functions::graphics::plot_label_grid_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
       .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_piecewise_svg(expr))
@@ -1136,6 +1173,10 @@ pub(crate) fn parse_styled_label(expr: &Expr) -> Option<StyledLabel> {
 }
 
 fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
+  // `Row[…, BaseStyle -> s]` is set as `Style[Row[…], s…]`.
+  if let Some(styled) = crate::functions::graphics::base_styles_as_style(expr) {
+    return parse_styled_label(&styled);
+  }
   // A `Dynamic[x]` label reads as the value `x` currently has.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Dynamic"
@@ -1243,13 +1284,21 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
     let line_groups = match expr {
       Expr::FunctionCall { name, args } if name == "Column" => match &args[0] {
         Expr::List(items) => {
+          // A nested `Column` lines its own rows up at the same edge as
+          // the outer one, so each of its rows is an item of its own.
+          let outer = column_line_alignment(expr);
           let groups: Vec<usize> = items
             .iter()
-            .map(|item| {
-              crate::functions::graphics::expr_to_svg_markup_lines(
+            .flat_map(|item| {
+              let n = crate::functions::graphics::expr_to_svg_markup_lines(
                 &traditional_sums(item),
               )
-              .len()
+              .len();
+              if column_line_alignment(peel_label_styles(item)) == outer {
+                vec![1; n]
+              } else {
+                vec![n]
+              }
             })
             .collect();
           if groups.iter().sum::<usize>() == lines.len()
@@ -1617,6 +1666,10 @@ pub(crate) struct ChartOptions {
   /// leave this `true` (the explicit list still overrides individual axes
   /// via `ticks_x`/`ticks_y` above).
   pub ticks: bool,
+  /// `Axes -> {x, y}`: which of the two axes (each with its ticks and tick
+  /// labels) is drawn. `Axes -> False` hides both. Currently consumed by
+  /// `Histogram`.
+  pub axes: (bool, bool),
   /// `FrameTicks -> None | False`: a framed chart keeps its border but
   /// loses the tick marks and labels on it.
   pub frame_ticks: bool,
@@ -1662,6 +1715,10 @@ pub(crate) struct ChartOptions {
   pub aspect_ratio: Option<f64>,
   /// `AspectRatio -> Full`: the plotting area fills whatever box it gets.
   pub aspect_full: bool,
+  /// `PlotRangeClipping -> True`: elements reaching past the plot range are
+  /// cut off at it. Charts default to `False`, so a bar taller than an
+  /// explicit `PlotRange` runs on up to the edge of the image.
+  pub plot_range_clipping: bool,
   /// `ImageSize -> {w, h}` with an explicit height fixes the image's box;
   /// the plotting area then keeps its aspect ratio and is centered in it.
   pub fixed_height: bool,
@@ -1809,8 +1866,9 @@ pub(crate) fn expr_to_label(e: &Expr) -> Option<String> {
     // The bare symbol `None` always means "no label" for a label option
     // (`AxesLabel`, `FrameLabel`, `ChartLabels`, `PlotLegends`, …) — never
     // the literal text "None". A quoted `"None"` still goes through the
-    // `Expr::String` arm above and prints as-is.
-    Expr::Identifier(s) if s == "None" => None,
+    // `Expr::String` arm above and prints as-is. `Null` displays as nothing,
+    // so it labels nothing either (`FrameLabel -> {{Null, Null}, {x, y}}`).
+    Expr::Identifier(s) if s == "None" || s == "Null" => None,
     // A built-in constant symbol (`Infinity`) is set as its glyph (`∞`), the
     // same way the `Expr::Constant` arm below does.
     Expr::Identifier(s) => Some(
@@ -3987,6 +4045,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks_x: None,
     ticks_y: None,
     ticks: true,
+    axes: (true, true),
     frame_ticks: true,
     frame_edges: None,
     frame: false,
@@ -4002,6 +4061,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     color_function_scaling: true,
     aspect_ratio: None,
     aspect_full: false,
+    plot_range_clipping: false,
     fixed_height: false,
     image_size_given: false,
   };
@@ -4039,6 +4099,10 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           opts.aspect_ratio = try_eval_to_f64(replacement).filter(|r| *r > 0.0);
           opts.aspect_full =
             matches!(replacement, Expr::Identifier(n) if n == "Full");
+        }
+        "PlotRangeClipping" => {
+          opts.plot_range_clipping =
+            matches!(replacement, Expr::Identifier(n) if n == "True");
         }
         "ChartLabels" => {
           // ChartLabels can be `Placed[labels, position]`,
@@ -4235,6 +4299,14 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             opts.grid_layout = s == "Grid";
           }
         }
+        "Axes" => {
+          let value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          if let Some(axes) = crate::functions::plot::parse_axes_option(&value)
+          {
+            opts.axes = axes;
+          }
+        }
         "Ticks" => match replacement {
           Expr::Identifier(s) if s == "None" || s == "False" => {
             opts.ticks = false;
@@ -4428,9 +4500,10 @@ pub(crate) fn format_chart_value(v: f64) -> String {
 /// `head::ldata` for a first argument that is no dataset (`BarChart[x]`);
 /// the call stays unevaluated, as in wolframscript.
 pub(crate) fn invalid_dataset(head: &str, args: &[Expr]) -> Expr {
-  crate::emit_message(&format!(
-    "{head}::ldata: {} is not a valid dataset or list of datasets.",
-    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::ldata: "),
+    &args[0],
+    " is not a valid dataset or list of datasets.",
   ));
   unevaluated(head, args)
 }
@@ -4490,7 +4563,8 @@ pub(crate) fn chart_data_args(
   // the bare numbers).
   let data = match &rewritten {
     Some(new_args) => new_args.first()?.clone(),
-    None => evaluate_expr_to_expr(args.first()?).ok()?,
+    // (Already evaluated: its messages are not repeated.)
+    None => crate::quietly(|| evaluate_expr_to_expr(args.first()?).ok())?,
   };
   if !contains_quantity(&data) {
     return rewritten;
@@ -4553,7 +4627,7 @@ fn chart_data_args_keyed(
   args: &[Expr],
   datasets_legended: bool,
 ) -> Option<Vec<Expr>> {
-  let data = evaluate_expr_to_expr(args.first()?).ok()?;
+  let data = crate::quietly(|| evaluate_expr_to_expr(args.first()?).ok())?;
   // The time stamps of temporal data are ignored: its values are the data
   // (one dataset per path).
   let temporal_values = match &data {
@@ -6363,7 +6437,8 @@ fn labeling_function_result(
 /// row; a matrix `{{v1, v2, ...}, {w1, w2, ...}, ...}` becomes one row
 /// per sublist and renders as concentric rings (one ring per dataset).
 fn extract_pie_rows(arg: &Expr) -> Result<Vec<Vec<f64>>, InterpreterError> {
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
@@ -6727,22 +6802,12 @@ fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
   )
 }
 
-/// Hue, saturation and brightness in `0..=1` as an 8-bit RGB color.
+/// Hue, saturation and brightness as an 8-bit RGB color, through the one
+/// conversion `Hue[…]` itself paints with.
 fn hsb_to_rgb(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
-  let h6 = (h.rem_euclid(1.0)) * 6.0;
-  let i = h6.floor();
-  let f = h6 - i;
-  let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
-  let (r, g, b) = match i as i32 {
-    0 => (v, t, p),
-    1 => (q, v, p),
-    2 => (p, v, t),
-    3 => (p, q, v),
-    4 => (t, p, v),
-    _ => (v, p, q),
-  };
+  let c = crate::functions::graphics::Color::from_hue(h, s, v);
   let ch = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-  (ch(r), ch(g), ch(b))
+  (ch(c.r), ch(c.g), ch(c.b))
 }
 
 /// PieChart[{v1, v2, ...}] or PieChart[{{v1, v2, ...}, ...}]
@@ -7633,6 +7698,7 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z: (v0.z + v1.z + v2.z) / 3.0,
         };
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -7850,6 +7916,7 @@ pub fn histogram_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           z: (v0.z + v1.z + v2.z) / 3.0,
         };
         all_triangles.push(Triangle {
+          polygon: false,
           boundary: [true; 3],
           edge_color: None,
           edge_opacity: 1.0,
@@ -8687,6 +8754,7 @@ fn build_cylindrical_sector(
         z: (v0.z + v1.z + v2.z) / 3.0,
       };
       all.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8732,6 +8800,7 @@ fn build_cylindrical_sector(
         z: (v0.z + v1.z + v2.z) / 3.0,
       };
       all.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -8857,6 +8926,7 @@ fn build_torus_sector(
         z: (v0.z + v1.z + v2.z) / 3.0,
       };
       all.push(Triangle {
+        polygon: false,
         boundary: [true; 3],
         edge_color: None,
         edge_opacity: 1.0,
@@ -9158,6 +9228,17 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A flat list `{v1, v2, ...}` is one dataset; a list of lists
   // `{{...}, {...}}` is several datasets drawn overlaid.
   let Ok(datasets) = parse_datasets(&args[0]) else {
+    // A bin specification that is refused outright is reported instead.
+    if let Some(spec) =
+      args[1..].iter().find(|a| !matches!(a, Expr::Rule { .. }))
+      && !matches!(spec, Expr::List(items)
+        if matches!(items.first(), Some(Expr::String(s)) if s == "Log"))
+      && crate::functions::list_helpers_ast::classify_bin_spec(spec)
+        == crate::functions::list_helpers_ast::BinCheck::Rejected
+    {
+      crate::functions::list_helpers_ast::check_bin_spec("Histogram", spec);
+      return Ok(unevaluated("Histogram", args));
+    }
     return Ok(invalid_dataset("Histogram", args));
   };
   // Without values there are no bars, but an explicit `PlotRange` still
@@ -9191,16 +9272,31 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => None,
   });
-  let (datasets, bin_spec) = match &log_bins {
-    Some(spec) => (
+  let (datasets, bin_spec) = if let Some(spec) = &log_bins {
+    (
       datasets
         .iter()
         .map(|d| d.iter().filter(|v| **v > 0.0).map(|v| v.log10()).collect())
         .collect::<Vec<Vec<f64>>>(),
       // `{"Log", n}` and `{"Log", {dx}}` bin the base-10 logarithms.
       spec.as_ref().and_then(parse_bin_spec),
-    ),
-    None => (datasets, positional.first().and_then(|e| parse_bin_spec(e))),
+    )
+  } else {
+    use crate::functions::list_helpers_ast::BinCheck;
+    let spec = match positional.first() {
+      Some(spec) => {
+        match crate::functions::list_helpers_ast::check_bin_spec(
+          "Histogram",
+          spec,
+        ) {
+          BinCheck::Rejected => return Ok(unevaluated("Histogram", args)),
+          BinCheck::Automatic => None,
+          BinCheck::Valid => parse_bin_spec(spec),
+        }
+      }
+      None => None,
+    };
+    (datasets, spec)
   };
   let height = positional
     .get(1)
@@ -9363,7 +9459,8 @@ pub(crate) fn parse_datasets(
 pub(crate) fn parse_datasets_expr(
   arg: &Expr,
 ) -> Result<Vec<Vec<Expr>>, InterpreterError> {
-  let data = evaluate_expr_to_expr(arg)?;
+  // (Already evaluated: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(arg))?;
   let Expr::List(items) = &data else {
     return Err(InterpreterError::EvaluationError(
       "Chart: first argument must be a list".into(),
@@ -10082,7 +10179,8 @@ fn date_list_plot_ast_impl(
   kind: DateListKind,
 ) -> Result<Expr, InterpreterError> {
   let log_y = kind == DateListKind::Log;
-  let data = evaluate_expr_to_expr(&args[0])?;
+  // (Evaluated already: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A TimeSeries plots as its {date, value} path, and a list of them as one
   // dataset per series.
   let path_of = |pairs: Vec<(Expr, Expr)>| {
@@ -10558,7 +10656,30 @@ pub fn candlestick_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashMap;
 
-  let data = evaluate_expr_to_expr(&args[0])?;
+  // A mask is an image, a graphic, a region, Automatic or None.
+  if let Some(mask) = args.get(1)
+    && !matches!(mask, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+    && !matches!(mask, Expr::Image { .. } | Expr::Graphics { .. })
+    && !matches!(mask, Expr::Identifier(s) if s == "Automatic" || s == "None")
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "RegionQ",
+        std::slice::from_ref(mask)
+      ),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "WordCloud::invmsk: ",
+      mask,
+      " is not a valid mask specification. Expecting an Image, a Graphics, \
+       a Region, Automatic or None.",
+    ));
+    return Ok(unevaluated("WordCloud", args));
+  }
+
+  // (Evaluated already: its messages are not repeated.)
+  let data = crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
   // A string is the text its words come from, stopwords deleted; any other
   // non-list is a single item.
   let data = match &data {
@@ -10611,7 +10732,8 @@ pub fn word_cloud_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let mut freq: HashMap<String, f64> = HashMap::new();
           let mut first_seen: Vec<String> = Vec::new();
           for item in items {
-            let ev = evaluate_expr_to_expr(item).unwrap_or(item.clone());
+            let ev = crate::quietly(|| evaluate_expr_to_expr(item))
+              .unwrap_or(item.clone());
             let w = word_text(&ev);
             let count = freq.entry(w.clone()).or_insert(0.0);
             if *count == 0.0 {
