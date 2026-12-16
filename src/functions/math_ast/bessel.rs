@@ -1332,6 +1332,18 @@ fn build_hankel(
   {
     return Ok(Expr::Identifier("ComplexInfinity".to_string()));
   }
+  // A negative integer order reflects: H[-n, z] = (-1)^n H[n, z].
+  if let Expr::Integer(n) = &args[0]
+    && *n < 0
+  {
+    let reflected = call(name, vec![Expr::Integer(-n), args[1].clone()]);
+    let value = if n % 2 == 0 {
+      reflected
+    } else {
+      times(vec![Expr::Integer(-1), reflected])
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
   // Only an inexact argument evaluates: `HankelH1[1, 2]` stays as it is.
   if !args.iter().any(contains_inexact_real) {
     return Ok(unevaluated(name, args));
