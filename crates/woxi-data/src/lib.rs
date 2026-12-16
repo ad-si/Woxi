@@ -125,6 +125,13 @@ resource!(
   "protein_data.tsv.gz"
 );
 
+resource!(
+  /// `AstronomicalData` stars (Hipparcos, Yale BSC5, IAU-CSN), gzipped
+  /// TSV.
+  STAR_DATA_TSV_GZ,
+  "star_data.tsv.gz"
+);
+
 /// The indexed color schemes behind `ColorData[n]`, as TSV.
 pub static INDEXED_COLOR_SCHEMES_TSV: &str =
   include_str!("../resources/indexed_color_schemes.tsv");

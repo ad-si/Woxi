@@ -5,12 +5,14 @@ use super::*;
 /// cannot be changed.` The target renders in OutputForm, so a string shows
 /// without its quotes, as wolframscript does.
 fn emit_rvalue(fname: &str, target: &Expr) {
-  crate::emit_message(&format!(
-    "{}::rvalue: {} is not a variable with a value, so its value cannot be \
-     changed.",
-    fname,
-    expr_to_output(target)
-  ));
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text(format!("{fname}::rvalue: ")),
+    crate::syntax::MessagePiece::Expr(target),
+    crate::syntax::MessagePiece::Text(
+      " is not a variable with a value, so its value cannot be changed."
+        .to_string(),
+    ),
+  ]));
 }
 
 /// A compound-assignment call target with its arguments evaluated:
@@ -1054,6 +1056,15 @@ fn evaluate_expr_to_expr_early_dispatch(
         }
         return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
       }
+      // MessageName holds only its symbol: the tag and language evaluate.
+      if name == "MessageName" && args.len() > 1 {
+        let mut evaluated = Vec::with_capacity(args.len());
+        evaluated.push(args[0].clone());
+        for a in &args[1..] {
+          evaluated.push(evaluate_expr_to_expr(a)?);
+        }
+        return Ok(Some(evaluate_function_call_ast(name, &evaluated)?));
+      }
       return Ok(Some(evaluate_function_call_ast(name, args)?));
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1457,12 +1468,14 @@ pub(crate) fn reject_invalid_replace_rules(head: &str, rules: &Expr) -> bool {
     return false;
   }
   let shown = match rules {
-    Expr::List(_) => expr_to_output(rules),
-    _ => format!("{{{}}}", expr_to_output(rules)),
+    Expr::List(_) => rules.clone(),
+    _ => Expr::List(vec![rules.clone()].into()),
   };
-  crate::emit_message(&format!(
-    "{head}::reps: {shown} is neither a list of replacement rules nor a \
-     valid dispatch table and so cannot be used for replacing."
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::reps: "),
+    &shown,
+    " is neither a list of replacement rules nor a valid dispatch table and \
+     so cannot be used for replacing.",
   ));
   true
 }
@@ -1789,10 +1802,12 @@ fn evaluate_reusing_fixed_point(
 ) -> Result<Expr, InterpreterError> {
   let epoch = crate::epoch::current_epoch();
   let protected_epoch = crate::epoch::current_protected_epoch();
+  let head = owner_tag(expr);
   let mark = items.evaluated_mark();
-  if mark.epoch == epoch
-    || mark.epoch == protected_epoch
-    || mark_survives_own_values(expr, items, mark)
+  if mark.head == head
+    && (mark.epoch == epoch
+      || mark.epoch == protected_epoch
+      || mark_survives_own_values(expr, items, mark))
   {
     return Ok(expr.clone());
   }
@@ -1804,15 +1819,29 @@ fn evaluate_reusing_fixed_point(
   {
     // Only protected symbols: no assignment to an unprotected one can
     // change what it evaluates to.
-    items.mark_evaluated(if mentions_only_protected_symbols(expr) {
-      protected_epoch
-    } else {
-      epoch
-    });
+    items.mark_evaluated(
+      if mentions_only_protected_symbols(expr) {
+        protected_epoch
+      } else {
+        epoch
+      },
+      head,
+    );
     // The input, not the equal result, so the mark travels with it.
     return Ok(expr.clone());
   }
   Ok(result)
+}
+
+/// The `owner_head_tag` of a list or call: what an evaluated mark on its
+/// elements or arguments was set for.
+pub fn owner_tag(expr: &Expr) -> u64 {
+  match expr {
+    Expr::FunctionCall { name, .. } => {
+      crate::expr_list::owner_head_tag(Some(name))
+    }
+    _ => crate::expr_list::owner_head_tag(None),
+  }
 }
 
 /// A mark set at an epoch that has moved on still holds when only own
@@ -1998,7 +2027,7 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
 /// Whether `a` and `b` are the same expression in every detail that could
 /// show in output or steer evaluation. Variants it does not know are never
 /// identical, which only costs a missed reuse.
-fn identical_exprs(a: &Expr, b: &Expr) -> bool {
+pub(crate) fn identical_exprs(a: &Expr, b: &Expr) -> bool {
   fn same_lists(x: &crate::ExprList, y: &crate::ExprList) -> bool {
     x.same_shared(y)
       || x.len() == y.len()
@@ -2751,7 +2780,21 @@ fn evaluate_expr_to_expr_uncached(
             }
             return Ok(Expr::List(results.into()));
           }
+          // A constant (`Pi`) is a protected symbol too.
+          if let Expr::Constant(var_name) = &args[0] {
+            crate::emit_message(&format!(
+              "Unset::wrsym: Symbol {var_name} is Protected."
+            ));
+            return Ok(Expr::Identifier("$Failed".to_string()));
+          }
           if let Expr::Identifier(var_name) = &args[0] {
+            if crate::evaluator::pattern_matching::is_symbol_protected(var_name)
+            {
+              crate::emit_message(&format!(
+                "Unset::wrsym: Symbol {var_name} is Protected."
+              ));
+              return Ok(Expr::Identifier("$Failed".to_string()));
+            }
             let had_value = ENV.with(|e| e.borrow_mut().remove(var_name));
             if had_value.is_none() {
               // No OwnValue was set. Mathematica still returns Null for
@@ -2823,6 +2866,60 @@ fn evaluate_expr_to_expr_uncached(
             && matches!(&lhs_args[0], Expr::Identifier(_))
           {
             return Ok(null_expr());
+          }
+          // A raw object (a number, a string) has no values at all.
+          if matches!(
+            &args[0],
+            Expr::Integer(_)
+              | Expr::BigInteger(_)
+              | Expr::Real(_)
+              | Expr::BigFloat(..)
+              | Expr::String(_)
+          ) || matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "Rational" || name == "Complex")
+          {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Unset::usraw: Cannot unset raw object ",
+              &args[0],
+              ".",
+            ));
+            return Ok(fail_expr());
+          }
+          // A protected head has no values to remove (`(a -> b) =.`).
+          if !matches!(&args[0], Expr::Identifier(_) | Expr::List(_) | Expr::Part { .. })
+            && let head = crate::evaluator::pattern_matching::get_expr_head(&args[0])
+            && crate::evaluator::pattern_matching::is_symbol_protected(&head)
+            // These hold definitions of their argument.
+            && !matches!(
+              head.as_str(),
+              "Part" | "N" | "Options" | "Default" | "Format" | "Attributes"
+                | "Messages" | "MessageName" | "OwnValues" | "DownValues"
+                | "UpValues" | "SubValues" | "NValues" | "FormatValues"
+                | "DefaultValues" | "Condition" | "HoldPattern" | "Pattern"
+                | "Verbatim" | "MakeBoxes" | "Derivative"
+            )
+            // nor do the upvalues of its arguments.
+            && !crate::functions::list_helpers_ast::expr_children(&args[0])
+              .unwrap_or_default()
+              .iter()
+              .any(|a| {
+                let tag = crate::evaluator::pattern_matching::get_expr_head(a);
+                let tag = if matches!(a, Expr::Identifier(_)) {
+                  expr_to_string(a)
+                } else {
+                  tag
+                };
+                crate::UPVALUES.with(|m| {
+                  m.borrow().get(&tag).is_some_and(|v| !v.is_empty())
+                })
+              })
+          {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              &format!("Unset::write: Tag {head} in "),
+              &args[0],
+              " is Protected.",
+            ));
+            return Ok(fail_expr());
           }
           // Pattern-based unset: f[args] =.
           // Requires a matching DownValue in FUNC_DEFS; otherwise Mathematica
@@ -3046,6 +3143,35 @@ fn evaluate_expr_to_expr_uncached(
             "DivideBy" => BinaryOperator::Divide,
             _ => unreachable!(),
           };
+          // A rule or a written fraction has a protected head: the new
+          // value is computed, but cannot be stored.
+          let protected_head = match &args[0] {
+            Expr::Rule { .. } => Some("Rule"),
+            Expr::RuleDelayed { .. } => Some("RuleDelayed"),
+            Expr::FunctionCall { name: h, .. }
+              if h == "Rational" || h == "Times" =>
+            {
+              Some("Times")
+            }
+            Expr::BinaryOp {
+              op: BinaryOperator::Divide | BinaryOperator::Times,
+              ..
+            } => Some("Times"),
+            _ => None,
+          };
+          if let Some(head) = protected_head {
+            let current_val = evaluate_expr_to_expr(&args[0])?;
+            let rhs = evaluate_expr_to_expr(&args[1])?;
+            let new_val = evaluate_expr_to_expr(&binop(op, current_val, rhs))?;
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+              crate::syntax::MessagePiece::Text(format!(
+                "Set::write: Tag {head} in "
+              )),
+              crate::syntax::MessagePiece::Expr(&args[0]),
+              crate::syntax::MessagePiece::Text(" is Protected.".to_string()),
+            ]));
+            return Ok(new_val);
+          }
           if !matches!(
             &args[0],
             Expr::Identifier(_)
@@ -3064,6 +3190,14 @@ fn evaluate_expr_to_expr_uncached(
           // read, combined, and assigned back element by element.
           if let Expr::List(_) = &args[0] {
             let current_val = evaluate_expr_to_expr(&args[0])?;
+            // A list of what holds no value is no target.
+            if expr_to_string(&current_val) == expr_to_string(&args[0]) {
+              emit_rvalue(name, &args[0]);
+              return Ok(Expr::FunctionCall {
+                name: name.clone(),
+                args: args.clone(),
+              });
+            }
             let rhs = evaluate_expr_to_expr(&args[1])?;
             let new_val = evaluate_expr_to_expr(&binop(op, current_val, rhs))?;
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
@@ -3171,12 +3305,13 @@ fn evaluate_expr_to_expr_uncached(
               // The Part location holds an atom, which cannot be extended.
               // wolframscript reports it against the original Part
               // expression rather than against the value it found.
-              crate::emit_message(&format!(
-                "{}::normal: Nonatomic expression expected at position 1 in \
-                 {}.",
-                name,
-                expr_to_output(&unevaluated(name, args))
-              ));
+              crate::emit_message(&crate::syntax::format_message_pieces(&[
+                crate::syntax::MessagePiece::Text(format!(
+                  "{name}::normal: Nonatomic expression expected at position 1 in "
+                )),
+                crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+                crate::syntax::MessagePiece::Text(".".to_string()),
+              ]));
               return Ok(unevaluated(name, args));
             }
           };
@@ -3224,18 +3359,45 @@ fn evaluate_expr_to_expr_uncached(
                 }
               }
               _ => {
-                crate::emit_message(&format!(
-                  "{}::normal: Nonatomic expression expected at position 1 \
-                   in {}.",
-                  name,
-                  expr_to_output(&unevaluated(name, args))
-                ));
+                crate::emit_message(&crate::syntax::format_message_pieces(&[
+                  crate::syntax::MessagePiece::Text(format!(
+                    "{name}::normal: Nonatomic expression expected at position 1 in "
+                  )),
+                  crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+                  crate::syntax::MessagePiece::Text(".".to_string()),
+                ]));
                 return Ok(unevaluated(name, args));
               }
             };
             crate::evaluator::assignment::set_ast(&args[0], &new_val)?;
             return Ok(new_val);
           }
+        }
+        // A rule has a protected head: the extended rule is built, but
+        // cannot be stored.
+        if (name == "AppendTo" || name == "PrependTo")
+          && args.len() == 2
+          && matches!(&args[0], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        {
+          let head = if matches!(&args[0], Expr::Rule { .. }) {
+            "Rule"
+          } else {
+            "RuleDelayed"
+          };
+          let base = if name == "AppendTo" {
+            "Append"
+          } else {
+            "Prepend"
+          };
+          let new_val = evaluate_function_call_ast(base, args)?;
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "Set::write: Tag {head} in "
+            )),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(" is Protected.".to_string()),
+          ]));
+          return Ok(new_val);
         }
         // A target that is neither a symbol nor a Part cannot hold a value.
         if (name == "AppendTo" || name == "PrependTo")
@@ -3268,19 +3430,22 @@ fn evaluate_expr_to_expr_uncached(
             crate::epoch::current_epoch(),
             crate::epoch::current_protected_epoch(),
           );
-          let remark = |items: &crate::ExprList, mark_before: u64| {
+          let remark = |items: &crate::ExprList,
+                        mark_before: u64,
+                        head: u64| {
             if mark_before == 0 {
               return;
             }
             if mark_before == epochs_before.1
               && mentions_only_protected_symbols(&elem)
             {
-              items.mark_evaluated(crate::epoch::current_protected_epoch());
+              items
+                .mark_evaluated(crate::epoch::current_protected_epoch(), head);
             } else if (mark_before == epochs_before.0
               || mark_before == epochs_before.1)
               && !crate::syntax::mentions_symbol(&elem, var_name)
             {
-              items.mark_evaluated(crate::epoch::current_epoch());
+              items.mark_evaluated(crate::epoch::current_epoch(), head);
             }
           };
           let mutated = ENV.with(|e| -> Option<Expr> {
@@ -3288,7 +3453,8 @@ fn evaluate_expr_to_expr_uncached(
             match env.get_mut(var_name) {
               Some(StoredValue::ExprVal(stored)) => match stored {
                 Expr::List(items) => {
-                  let mark_before = items.evaluated_at();
+                  let head = crate::expr_list::owner_head_tag(None);
+                  let mark_before = items.evaluated_at_for(head);
                   if is_append {
                     items.push_back(elem.clone());
                   } else {
@@ -3298,21 +3464,22 @@ fn evaluate_expr_to_expr_uncached(
                   // caller is O(1) instead of a copy of the whole array.
                   share_large_lists(stored, 0);
                   if let Expr::List(items) = &*stored {
-                    remark(items, mark_before);
+                    remark(items, mark_before, head);
                   }
                   Some(stored.clone())
                 }
                 Expr::FunctionCall {
-                  name: _,
+                  name: fn_name,
                   args: fn_args,
                 } => {
-                  let mark_before = fn_args.evaluated_at();
+                  let head = crate::expr_list::owner_head_tag(Some(fn_name));
+                  let mark_before = fn_args.evaluated_at_for(head);
                   if is_append {
                     fn_args.push_back(elem.clone());
                   } else {
                     fn_args.push_front(elem.clone());
                   }
-                  remark(fn_args, mark_before);
+                  remark(fn_args, mark_before, head);
                   Some(stored.clone())
                 }
                 _ => None,
@@ -3573,8 +3740,9 @@ fn evaluate_expr_to_expr_uncached(
           });
           return Ok(new_val);
         }
-        // Special handling for Return - raises ReturnValue to short-circuit evaluation
-        if name == "Return" {
+        // Special handling for Return - raises ReturnValue to short-circuit
+        // evaluation (with too many arguments it stays, and says so).
+        if name == "Return" && args.len() <= 2 {
           let val = if args.is_empty() {
             null_expr()
           } else {
@@ -3582,13 +3750,32 @@ fn evaluate_expr_to_expr_uncached(
           };
           return Err(InterpreterError::ReturnValue(Box::new(val)));
         }
-        // Special handling for Break[] - raises BreakSignal
-        if name == "Break" && args.is_empty() {
-          return Err(InterpreterError::BreakSignal);
-        }
-        // Special handling for Continue[] - raises ContinueSignal
-        if name == "Continue" && args.is_empty() {
-          return Err(InterpreterError::ContinueSignal);
+        // Break[] and Continue[] raise their loop signals; Break[val] (or
+        // Break[val, loop]) also makes `val` the value of the loop it
+        // leaves.
+        if (name == "Break" || name == "Continue")
+          && (args.len() < 2
+            || matches!(&args[1], Expr::Identifier(h)
+              if matches!(h.as_str(), "Do" | "For" | "While")))
+        {
+          let value = match args.first() {
+            Some(a) => Some(evaluate_expr_to_expr(a)?),
+            None => None,
+          };
+          let mut shown = value.clone().into_iter().collect::<Vec<_>>();
+          shown.extend(args.iter().skip(1).cloned());
+          set_loop_signal(
+            Some(Expr::FunctionCall {
+              name: name.clone(),
+              args: shown.into(),
+            }),
+            if name == "Break" { value } else { None },
+          );
+          return Err(if name == "Break" {
+            InterpreterError::BreakSignal
+          } else {
+            InterpreterError::ContinueSignal
+          });
         }
         // Label[tag] is not evaluated — it stays symbolic.
         // CompoundExpression handles it via find_label_index on the AST.
@@ -3751,6 +3938,10 @@ fn evaluate_expr_to_expr_uncached(
             | "ConfirmQuiet"
         ) && !args.is_empty()
           && args.len() <= 3
+          // ConfirmBy and ConfirmMatch need their test: a lone value is a
+          // wrong count.
+          && (args.len() >= 2
+            || !matches!(name.as_str(), "ConfirmBy" | "ConfirmMatch"))
         {
           use crate::functions::confirm_ast;
           if !confirm_ast::inside_enclose() {
@@ -4129,10 +4320,40 @@ fn evaluate_expr_to_expr_uncached(
           // (the start values, the function at each point), so the
           // variables stay free for the whole search.
           let result = with_local_iterators(name, args, || {
-            let evaluated: Vec<Expr> = args
-              .iter()
-              .map(evaluate_expr_to_expr)
-              .collect::<Result<_, _>>()?;
+            // The search specification is checked before the function is
+            // evaluated (against a quiet evaluation of it): a refused one
+            // leaves the function as written, its messages unsaid.
+            // (The function is evaluated first only when the held one
+            // would be refused: its variables may come out of it,
+            // `Thread[vars >= 0]`.)
+            let mut evaluated: Vec<Expr> = Vec::with_capacity(args.len());
+            evaluated.push(args[0].clone());
+            for a in &args[1..] {
+              evaluated.push(evaluate_expr_to_expr(a)?);
+            }
+            let refused = |e: &[Expr]| {
+              crate::quietly(|| {
+                crate::evaluator::dispatch::reject_search_spec(name, e)
+              })
+              .is_some()
+            };
+            if name != "NIntegrate" && refused(&evaluated) {
+              evaluated[0] =
+                crate::quietly(|| evaluate_expr_to_expr(&args[0]))?;
+            }
+            if name != "NIntegrate"
+              && refused(&evaluated)
+              && let Some(mut rejected) =
+                crate::evaluator::dispatch::reject_search_spec(name, &evaluated)
+            {
+              if let Expr::FunctionCall { args: shown, .. } = &mut rejected
+                && let Some(first) = shown.first_mut()
+              {
+                *first = args[0].clone();
+              }
+              return Ok(rejected);
+            }
+            evaluated[0] = evaluate_expr_to_expr(&args[0])?;
             if name == "NIntegrate" {
               return crate::functions::calculus_ast::with_held_integrand(
                 &args[0],
@@ -4207,7 +4428,7 @@ fn evaluate_expr_to_expr_uncached(
           return crate::functions::control_flow_ast::piecewise_ast(args);
         }
         // Special handling for TraceScan - traces evaluation of sub-expressions
-        if name == "TraceScan" && args.len() >= 2 && args.len() <= 3 {
+        if name == "TraceScan" && args.len() >= 2 && args.len() <= 4 {
           return crate::functions::control_flow_ast::trace_scan_ast(args);
         }
         // Special handling for TracePrint - prints the evaluation trace
@@ -4216,7 +4437,12 @@ fn evaluate_expr_to_expr_uncached(
         }
         // Special handling for Table, Do, With - don't evaluate args (body needs iteration/bindings)
         // These functions take unevaluated expressions as first argument
-        if holds_arguments_by_name(name) {
+        // (NDSolve and NDSolveValue hold only what they solve: with fewer
+        // than 3 arguments they evaluate them, as Wolfram does.)
+        if holds_arguments_by_name(name)
+          && !(matches!(name.as_str(), "NDSolve" | "NDSolveValue")
+            && args.len() < 3)
+        {
           // Show/GraphicsRow/GraphicsColumn/GraphicsGrid/PlotGrid/
           // BooleanTable aren't actually HoldAll in Wolfram Language, so a
           // `Sequence @@ list` argument must reduce to `Sequence[…]` before
@@ -4674,694 +4900,7 @@ fn evaluate_expr_to_expr_uncached(
         })
         .collect::<Result<_, InterpreterError>>()?;
 
-      // Mixed-operator chains (e.g. `a == b != c`, `a < b > c`) split into
-      // pairwise `a op1 b && b op2 c && …` per wolframscript. Homogeneous
-      // chains stay intact so downstream code can keep the `Comparison`
-      // node and decide numerically.
-      if operators.len() >= 2 && !all_same_comparison_family(operators) {
-        let mut terms: Vec<Expr> = Vec::with_capacity(operators.len());
-        for i in 0..operators.len() {
-          terms.push(Expr::Comparison {
-            operands: vec![values[i].clone(), values[i + 1].clone()],
-            operators: vec![operators[i]],
-          });
-        }
-        let and_expr = call("And", terms);
-        return evaluate_expr_to_expr(&and_expr);
-      }
-
-      // A tagged rule can hang on `Equal` and its relatives as readily as on
-      // `Plus`: `obj /: (obj == 1) = 5` makes `obj == 1` evaluate to 5.
-      {
-        let (head, args) =
-          crate::syntax::comparison_head_and_args(&values, operators);
-        if arith_rules_may_apply(&head, &args) {
-          return evaluate_function_call_ast(&head, &args);
-        }
-      }
-
-      // For homogeneous monotone chains (all Less, all LessEqual, all
-      // Greater, all GreaterEqual) detect contradictions across non-adjacent
-      // numeric values. `1 < 3 < x < 2` is False because 3 < ... < 2 cannot
-      // hold even though x is symbolic; without this scan the pair (3, x)
-      // would short-circuit to an unevaluated form.
-      use crate::functions::math_ast::try_eval_to_f64_with_infinity as try_eval_to_f64;
-      let monotone_op = operators.first().filter(|_| {
-        operators.iter().all(|op| {
-          matches!(
-            op,
-            ComparisonOp::Less
-              | ComparisonOp::LessEqual
-              | ComparisonOp::Greater
-              | ComparisonOp::GreaterEqual
-          )
-        }) && operators.iter().skip(1).all(|op| op == &operators[0])
-      });
-      if let Some(op) = monotone_op {
-        let nums: Vec<(usize, f64)> = values
-          .iter()
-          .enumerate()
-          .filter_map(|(i, e)| try_eval_to_f64(e).map(|n| (i, n)))
-          .collect();
-        for w in nums.windows(2) {
-          // f64 conversion silently rounds 1-ULP differences above
-          // ~2^53 to a tie — `2^60 < 2^60 + 1` would otherwise
-          // short-circuit to False. Use the BigInt path when both
-          // endpoints are exact integers; let the f64 fallback handle
-          // any pair that mixes a non-integer.
-          let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
-            .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
-          let ok = match (exact, op) {
-            (Some(o), ComparisonOp::Less) => {
-              matches!(o, std::cmp::Ordering::Less)
-            }
-            (Some(o), ComparisonOp::LessEqual) => {
-              !matches!(o, std::cmp::Ordering::Greater)
-            }
-            (Some(o), ComparisonOp::Greater) => {
-              matches!(o, std::cmp::Ordering::Greater)
-            }
-            (Some(o), ComparisonOp::GreaterEqual) => {
-              !matches!(o, std::cmp::Ordering::Less)
-            }
-            (None, _) => {
-              let (l, r) = (w[0].1, w[1].1);
-              let tol_eq = || {
-                machine_tolerant_equal(&values[w[0].0], &values[w[1].0], l, r)
-              };
-              match op {
-                ComparisonOp::Less => l < r && !tol_eq(),
-                ComparisonOp::LessEqual => l <= r || tol_eq(),
-                ComparisonOp::Greater => l > r && !tol_eq(),
-                ComparisonOp::GreaterEqual => l >= r || tol_eq(),
-                _ => true,
-              }
-            }
-            _ => true,
-          };
-          if !ok {
-            return Ok(bool_expr(false));
-          }
-        }
-        // The numeric relations all hold, so a run of numeric operands
-        // shrinks to the ends that still bound a symbolic neighbor:
-        // `1 < 2 < 3 < a` is `3 < a`, `a < 1 < 2 < 3` is `a < 1` and
-        // `a < 1 < 2 < 3 < b` is `a < 1 < 3 < b`.
-        // A non-real numeric operand (`1 < 2 < 1 + I`) is left to the
-        // `::nord` handling below, which reports the whole chain before
-        // its remainder is evaluated (and reported) again.
-        let numeric: Vec<bool> = (0..values.len())
-          .map(|i| nums.iter().any(|(j, _)| *j == i))
-          .collect();
-        let has_non_real_number = values.iter().enumerate().any(|(i, e)| {
-          !numeric[i] && crate::functions::predicate_ast::is_numeric_q(e)
-        });
-        if !nums.is_empty() && nums.len() < values.len() && !has_non_real_number
-        {
-          let last = values.len() - 1;
-          let kept: Vec<Expr> = values
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-              let i = *i;
-              if !numeric[i] {
-                return true;
-              }
-              let run_start = i == 0 || !numeric[i - 1];
-              let run_end = i == last || !numeric[i + 1];
-              let leading = (0..=i).all(|k| numeric[k]);
-              let trailing = (i..=last).all(|k| numeric[k]);
-              if leading {
-                run_end
-              } else if trailing {
-                run_start
-              } else {
-                run_start || run_end
-              }
-            })
-            .map(|(_, e)| e.clone())
-            .collect();
-          if kept.len() < values.len() {
-            return evaluate_expr_to_expr(&Expr::Comparison {
-              operators: vec![*op; kept.len() - 1],
-              operands: kept,
-            });
-          }
-        }
-      }
-
-      // Comparisons with complex infinities: the four order relations are
-      // invalid — emit `<Head>::nord` and stay unevaluated like
-      // wolframscript — and Equal/Unequal between TWO complex infinities
-      // is indeterminate (unevaluated, no message). Real-directed
-      // infinities (DirectedInfinity[±1]) stay comparable.
-      {
-        let complex_inf_display = |e: &Expr| -> Option<String> {
-          match e {
-            Expr::Identifier(s) | Expr::Constant(s)
-              if s == "ComplexInfinity" =>
-            {
-              Some("ComplexInfinity".to_string())
-            }
-            Expr::FunctionCall { name, args } if name == "DirectedInfinity" => {
-              match args.len() {
-                0 => Some("ComplexInfinity".to_string()),
-                1 => {
-                  let real = matches!(
-                    &args[0],
-                    Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
-                  ) || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational");
-                  if real {
-                    None
-                  } else {
-                    Some(format!("{} Infinity", expr_to_string(&args[0])))
-                  }
-                }
-                _ => None,
-              }
-            }
-            _ => None,
-          }
-        };
-        for i in 0..operators.len() {
-          let op = operators[i];
-          let display = complex_inf_display(&values[i])
-            .or_else(|| complex_inf_display(&values[i + 1]));
-          let Some(display) = display else { continue };
-          let head = match op {
-            ComparisonOp::Less => Some("Less"),
-            ComparisonOp::LessEqual => Some("LessEqual"),
-            ComparisonOp::Greater => Some("Greater"),
-            ComparisonOp::GreaterEqual => Some("GreaterEqual"),
-            _ => None,
-          };
-          if let Some(head) = head {
-            crate::emit_message(&format!(
-              "{head}::nord: Invalid comparison with {display} attempted."
-            ));
-            return Ok(Expr::Comparison {
-              operands: values,
-              operators: operators.clone(),
-            });
-          }
-          let _ = display;
-        }
-
-        // Equal/Unequal with infinities (wolframscript-verified):
-        // any infinity vs a finite numeric quantity → False / True;
-        // two explicit directions compare by direction (Infinity ==
-        // DirectedInfinity[I] → False, DirectedInfinity[I] ==
-        // DirectedInfinity[I] → True); ComplexInfinity (unknown
-        // direction) vs any infinity stays unevaluated.
-        for i in 0..operators.len() {
-          let op = operators[i];
-          if !matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual) {
-            continue;
-          }
-          let verdict = crate::functions::boolean_ast::infinity_equal_verdict(
-            &values[i],
-            &values[i + 1],
-          );
-          match verdict {
-            None => {}
-            Some(Some(eq)) => {
-              let result = eq == matches!(op, ComparisonOp::Equal);
-              // A false pair settles an Equal chain (and an equal
-              // adjacent pair settles an Unequal chain) of any length;
-              // a true pair is only decisive for a 2-operand comparison.
-              if !result || operands.len() == 2 {
-                return Ok(bool_expr(result));
-              }
-            }
-            Some(None) => {
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            }
-          }
-        }
-      }
-
-      // UnsameQ with 3+ operands is NOT transitive: it requires ALL pairs
-      // to be distinct, not just adjacent ones. Delegate to unsame_q_ast,
-      // which implements the correct all-pairs check.
-      if operators.len() >= 2
-        && operators.iter().all(|op| *op == ComparisonOp::UnsameQ)
-      {
-        return crate::functions::boolean_ast::unsame_q_ast(&values);
-      }
-
-      // Unequal (!=) with 3+ operands is also all-pairs, not adjacent
-      // pairs. "abc" != "def" != "abc" must return False.
-      if operators.len() >= 2
-        && operators.iter().all(|op| *op == ComparisonOp::NotEqual)
-      {
-        let result = crate::functions::boolean_ast::unequal_ast(&values)?;
-        // Preserve the chained-comparison form for symbolic results so
-        // that 1 != 2 != x prints as `1 != 2 != x`, not Unequal[...].
-        if matches!(&result, Expr::FunctionCall { name, .. } if name == "Unequal")
-        {
-          return Ok(Expr::Comparison {
-            operands: values,
-            operators: operators.clone(),
-          });
-        }
-        return Ok(result);
-      }
-
-      // Evaluate comparison chain
-      for i in 0..operators.len() {
-        let left = &values[i];
-        let right = &values[i + 1];
-        let op = &operators[i];
-
-        // Ordering a non-real number against another numeric quantity is
-        // rejected with ::nord naming the non-real operand. The segments
-        // before this one already held, so only the remainder comes back,
-        // and wolframscript evaluates that remainder again (reporting it a
-        // second time): `1 < 2 < 1 + I` is `2 < 1 + I` with two messages.
-        if let Some(head) = match op {
-          ComparisonOp::Less => Some("Less"),
-          ComparisonOp::LessEqual => Some("LessEqual"),
-          ComparisonOp::Greater => Some("Greater"),
-          ComparisonOp::GreaterEqual => Some("GreaterEqual"),
-          _ => None,
-        } && crate::functions::predicate_ast::is_numeric_q(left)
-          && crate::functions::predicate_ast::is_numeric_q(right)
-          && let Some(culprit) = [left, right]
-            .into_iter()
-            .find_map(crate::functions::math_ast::unorderable_display)
-        {
-          crate::emit_message(&crate::syntax::format_message_pieces(&[
-            crate::syntax::MessagePiece::Text(format!(
-              "{head}::nord: Invalid comparison with "
-            )),
-            culprit,
-            crate::syntax::MessagePiece::Text(" attempted.".to_string()),
-          ]));
-          let rest = Expr::Comparison {
-            operands: values[i..].to_vec(),
-            operators: operators[i..].to_vec(),
-          };
-          return if i == 0 {
-            Ok(rest)
-          } else {
-            evaluate_expr_to_expr(&rest)
-          };
-        }
-
-        // Nothing is known to equal (or differ from) Indeterminate, not even
-        // itself, so the whole chain stays unevaluated instead of being
-        // decided structurally.
-        if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
-          && (matches!(left, Expr::Identifier(s) | Expr::Constant(s)
-                if s == "Indeterminate")
-            || matches!(right, Expr::Identifier(s) | Expr::Constant(s)
-                if s == "Indeterminate"))
-        {
-          return Ok(Expr::Comparison {
-            operands: values,
-            operators: operators.clone(),
-          });
-        }
-
-        // `True`/`False` and `Null` are each only comparable with their own
-        // kind. `True == False` is False and `Null == Null` is True, but a
-        // Boolean against Null, a number, a string or a list has no value and
-        // stays unevaluated — `1 == True` is not False.
-        if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual) {
-          let kind = |e: &Expr| match e {
-            Expr::Identifier(s) | Expr::Constant(s) => match s.as_str() {
-              "True" | "False" => Some(0u8),
-              "Null" => Some(1u8),
-              _ => None,
-            },
-            _ => None,
-          };
-          let (kl, kr) = (kind(left), kind(right));
-          if (kl.is_some() || kr.is_some()) && kl != kr {
-            // Segments before this one already held, so only the
-            // undecidable remainder comes back: `2 > 1 == True` is
-            // `1 == True`, not the whole chain.
-            return Ok(Expr::Comparison {
-              operands: values[i..].to_vec(),
-              operators: operators[i..].to_vec(),
-            });
-          }
-        }
-
-        // Interval comparisons: Interval[{a,b}] < Interval[{c,d}], a scalar
-        // counting as the degenerate interval {s,s}. A determinable result is
-        // used directly; an indeterminate (overlapping) one falls through to
-        // the normal logic, which leaves the comparison unevaluated.
-        if (crate::functions::interval_ast::is_interval(left).is_some()
-          || crate::functions::interval_ast::is_interval(right).is_some())
-          && let Some(b) = interval_compare(*op, left, right)
-        {
-          if !b {
-            return Ok(bool_expr(false));
-          }
-          continue;
-        }
-
-        // Ordering comparisons on DateObject / TimeObject: compare by absolute
-        // time (dates) or seconds-since-midnight (times of day). Both operands
-        // must be the same kind. A determinable result is used; anything else
-        // falls through to the normal (unevaluated) handling.
-        if matches!(
-          op,
-          ComparisonOp::Less
-            | ComparisonOp::LessEqual
-            | ComparisonOp::Greater
-            | ComparisonOp::GreaterEqual
-        ) && let (Some((lv, lk)), Some((rv, rk))) = (
-          crate::functions::datetime_ast::datetime_order_key(left),
-          crate::functions::datetime_ast::datetime_order_key(right),
-        ) && lk == rk
-        {
-          let ok = match op {
-            ComparisonOp::Less => lv < rv,
-            ComparisonOp::LessEqual => lv <= rv,
-            ComparisonOp::Greater => lv > rv,
-            ComparisonOp::GreaterEqual => lv >= rv,
-            _ => true,
-          };
-          if !ok {
-            return Ok(bool_expr(false));
-          }
-          continue;
-        }
-
-        // Enharmonic MusicPitch equality (WL 15): two `MusicPitch` objects
-        // compare equal by their sounding MIDI pitch, so `MusicPitch["C#"]`
-        // equals `MusicPitch["Db"]`. Only `Equal` has this rule — Wolfram
-        // leaves `!=` on distinct pitch objects unevaluated.
-        if matches!(op, ComparisonOp::Equal)
-          && matches!(left, Expr::FunctionCall { name, .. } if name == "MusicPitch")
-          && matches!(right, Expr::FunctionCall { name, .. } if name == "MusicPitch")
-          && let (Some(lm), Some(rm)) = (
-            crate::functions::music_ast::music_pitch_midi(left),
-            crate::functions::music_ast::music_pitch_midi(right),
-          )
-        {
-          if lm != rm {
-            return Ok(bool_expr(false));
-          }
-          continue;
-        }
-
-        // Any other (in)equality touching a MusicPitch stays unevaluated
-        // (after the structurally-identical collapse below), matching
-        // Wolfram: `MusicPitch["C#"] != MusicPitch["Db"]` and
-        // `MusicPitch["C"] == 5` both echo back.
-        if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
-          && (matches!(left, Expr::FunctionCall { name, .. } if name == "MusicPitch")
-            || matches!(right, Expr::FunctionCall { name, .. } if name == "MusicPitch"))
-        {
-          if expr_to_string(left) == expr_to_string(right) {
-            if matches!(op, ComparisonOp::NotEqual) {
-              return Ok(bool_expr(false));
-            }
-            continue;
-          }
-          return Ok(Expr::Comparison {
-            operands: values,
-            operators: operators.clone(),
-          });
-        }
-
-        // Identical up to the display form and the identity of whatever it
-        // summarizes (a Graph's `Graph[<v>, <e>]`, nested images).
-        let is_graph = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Graph");
-        let identical = |a: &Expr, b: &Expr| {
-          expr_to_string(a) + &crate::syntax::graphics_identity_suffix(a)
-            == expr_to_string(b) + &crate::syntax::graphics_identity_suffix(b)
-        };
-        let result = match op {
-          ComparisonOp::SameQ => {
-            crate::functions::boolean_ast::same_q_pair(left, right)
-          }
-          ComparisonOp::Equal => {
-            // `expr_to_string` reports every `Image[…]` as the same
-            // `-Image-` display placeholder, so the string-identity
-            // fallback further below would treat any two images as
-            // Equal regardless of their pixel data — compare the
-            // actual raster content instead.
-            if matches!(left, Expr::Image { .. } | Expr::Graphics { .. })
-              || matches!(right, Expr::Image { .. } | Expr::Graphics { .. })
-            {
-              crate::evaluator::pattern_matching::expr_equal(left, right)
-            } else if let Some(ord) = exact_integer_ord(left, right) {
-              matches!(ord, std::cmp::Ordering::Equal)
-            } else if let (Some(_), Some(_)) =
-              (try_eval_to_f64(left), try_eval_to_f64(right))
-            {
-              // Numbers: the tolerance rules (machine guard bits, low
-              // BigFloat precision, exact radicals that round apart) live
-              // in `Equal`'s single implementation.
-              let pair = [left.clone(), right.clone()];
-              matches!(
-                crate::functions::boolean_ast::equal_ast(&pair)?,
-                Expr::Identifier(ref s) if s == "True"
-              )
-            } else if let Some(equal) =
-              crate::functions::boolean_ast::complex_constants_equal(&[
-                left.clone(),
-                right.clone(),
-              ])
-            {
-              equal
-            } else if identical(left, right) {
-              true
-            } else if is_graph(left) && is_graph(right) {
-              // Two graphs are equal only when they are the same graph.
-              false
-            } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
-            {
-              ord == std::cmp::Ordering::Equal
-            } else if let Some(mismatch) =
-              crate::functions::quantity_ast::quantity_comparison_mismatch(
-                left, right,
-              )
-            {
-              // `Quantity[3, "Days"] == Pi`: dimensions that cannot match
-              // leave the comparison unevaluated, with a message.
-              crate::functions::quantity_ast::emit_quantity_mismatch_message(
-                &mismatch, left, right,
-              );
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            } else if crate::functions::boolean_ast::all_components_equal(
-              left, right,
-            ) {
-              // Same head and arity with every leaf determinably equal,
-              // e.g. `RGBColor[0., 0., 1.] == RGBColor[0, 0, 1]`.
-              true
-            } else if crate::functions::boolean_ast::structurally_unequal(
-              left, right,
-            ) {
-              // A structural shape mismatch (different list lengths, or a
-              // `List` lined up against a `Rule`) decides `Equal` no
-              // matter what free symbol is nested inside — e.g.
-              // `{{x -> 1}} == {{}}` is `False` even though `x` is
-              // unbound.
-              false
-            } else if has_free_symbols(left)
-              || has_free_symbols(right)
-              || crate::functions::boolean_ast::equality_undecidable(
-                left, right,
-              )
-            {
-              // Symbolic, or shapes that cannot decide it (`{1, 2} == 0`):
-              // return unevaluated
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            } else {
-              false
-            }
-          }
-          ComparisonOp::UnsameQ => {
-            !crate::functions::boolean_ast::same_q_pair(left, right)
-          }
-          ComparisonOp::NotEqual => {
-            if matches!(left, Expr::Image { .. } | Expr::Graphics { .. })
-              || matches!(right, Expr::Image { .. } | Expr::Graphics { .. })
-            {
-              !crate::evaluator::pattern_matching::expr_equal(left, right)
-            } else if let Some(ord) = exact_integer_ord(left, right) {
-              !matches!(ord, std::cmp::Ordering::Equal)
-            } else if let (Some(l), Some(r)) =
-              (try_eval_to_f64(left), try_eval_to_f64(right))
-            {
-              // Same tolerance as `Equal` (`0.1 + 0.2 != 0.3` is False), so
-              // defer to its single implementation instead of comparing bits.
-              if l == r {
-                false
-              } else {
-                let pair = [left.clone(), right.clone()];
-                !matches!(
-                  crate::functions::boolean_ast::equal_ast(&pair)?,
-                  Expr::Identifier(ref s) if s == "True"
-                )
-              }
-            } else if let Some(equal) =
-              crate::functions::boolean_ast::complex_constants_equal(&[
-                left.clone(),
-                right.clone(),
-              ])
-            {
-              !equal
-            } else if identical(left, right) {
-              false
-            } else if is_graph(left) && is_graph(right) {
-              true
-            } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
-            {
-              ord != std::cmp::Ordering::Equal
-            } else if let Some(mismatch) =
-              crate::functions::quantity_ast::quantity_comparison_mismatch(
-                left, right,
-              )
-            {
-              // `Quantity[3, "Days"] != Pi`: dimensions that cannot match
-              // leave the comparison unevaluated, with a message.
-              crate::functions::quantity_ast::emit_quantity_mismatch_message(
-                &mismatch, left, right,
-              );
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            } else if crate::functions::boolean_ast::all_components_equal(
-              left, right,
-            ) {
-              // Determinably equal component-wise → `!=` is False.
-              false
-            } else if crate::functions::boolean_ast::structurally_unequal(
-              left, right,
-            ) {
-              // A structural shape mismatch decides `!=` regardless of any
-              // free symbol nested inside, mirroring the `Equal` rule above.
-              true
-            } else if has_free_symbols(left)
-              || has_free_symbols(right)
-              || crate::functions::boolean_ast::equality_undecidable(
-                left, right,
-              )
-            {
-              // Symbolic, or shapes that cannot decide it (`{1, 2} != 0`):
-              // return unevaluated
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            } else {
-              true
-            }
-          }
-          ComparisonOp::Less => {
-            if let Some(ord) = exact_integer_ord(left, right)
-              .or_else(|| big_range_ord(left, right))
-            {
-              matches!(ord, std::cmp::Ordering::Less)
-            } else if let (Some(l), Some(r)) =
-              (try_eval_to_f64(left), try_eval_to_f64(right))
-            {
-              let tol_eq =
-                |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
-              l < r && !tol_eq(l, r)
-            } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
-            {
-              ord == std::cmp::Ordering::Less
-            } else {
-              // Return unevaluated comparison
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            }
-          }
-          ComparisonOp::LessEqual => {
-            if let Some(ord) = exact_integer_ord(left, right)
-              .or_else(|| big_range_ord(left, right))
-            {
-              !matches!(ord, std::cmp::Ordering::Greater)
-            } else if let (Some(l), Some(r)) =
-              (try_eval_to_f64(left), try_eval_to_f64(right))
-            {
-              let tol_eq =
-                |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
-              l <= r || tol_eq(l, r)
-            } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
-            {
-              ord != std::cmp::Ordering::Greater
-            } else {
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            }
-          }
-          ComparisonOp::Greater => {
-            if let Some(ord) = exact_integer_ord(left, right)
-              .or_else(|| big_range_ord(left, right))
-            {
-              matches!(ord, std::cmp::Ordering::Greater)
-            } else if let (Some(l), Some(r)) =
-              (try_eval_to_f64(left), try_eval_to_f64(right))
-            {
-              let tol_eq =
-                |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
-              l > r && !tol_eq(l, r)
-            } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
-            {
-              ord == std::cmp::Ordering::Greater
-            } else {
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            }
-          }
-          ComparisonOp::GreaterEqual => {
-            if let Some(ord) = exact_integer_ord(left, right)
-              .or_else(|| big_range_ord(left, right))
-            {
-              !matches!(ord, std::cmp::Ordering::Less)
-            } else if let (Some(l), Some(r)) =
-              (try_eval_to_f64(left), try_eval_to_f64(right))
-            {
-              let tol_eq =
-                |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
-              l >= r || tol_eq(l, r)
-            } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
-            {
-              ord != std::cmp::Ordering::Less
-            } else {
-              return Ok(Expr::Comparison {
-                operands: values,
-                operators: operators.clone(),
-              });
-            }
-          }
-        };
-
-        if !result {
-          return Ok(bool_expr(false));
-        }
-      }
-      Ok(bool_expr(true))
+      compare_values(values, operators)
     }
     Expr::CompoundExpr(exprs) => {
       let mut result = null_expr();
@@ -5794,7 +5333,10 @@ fn evaluate_expr_to_expr_uncached(
         let mut result = extract_part_ast(&base_val, &indices[0])?;
         // A piece of a symbol that has had a Part assignment may still be
         // unevaluated, and the next index addresses what it evaluates to.
-        if let Expr::Identifier(var_name) = base_expr {
+        // (A single index is followed by the evaluation further down.)
+        if let Expr::Identifier(var_name) = base_expr
+          && indices.len() > 1
+        {
           result =
             part_extraction::evaluate_if_part_assigned(var_name, result)?;
         }
@@ -5812,10 +5354,6 @@ fn evaluate_expr_to_expr_uncached(
           }
           for idx in &indices[1..] {
             if part_too_deep {
-              break;
-            }
-            if let Expr::Part { .. } = &result {
-              part_too_deep = true;
               break;
             }
             // An atom has no parts — except part 0, its head:
@@ -5892,8 +5430,13 @@ fn evaluate_expr_to_expr_uncached(
       // it, so a piece taken out of a symbol that has had one is evaluated
       // here — `a = {sC f[x]}; a[[1,1]] = 1` leaves `Times[1, f[x]]` inside
       // the list, and `a[[1]]` is the `f[x]` it stands for.
+      // (No parts at all are evaluated already: `x[[{}]]` is `Symbol[]`.)
       let result = match base_expr {
-        Expr::Identifier(var_name) => {
+        Expr::Identifier(var_name)
+          if !indices
+            .iter()
+            .any(|i| matches!(i, Expr::List(items) if items.is_empty())) =>
+        {
           part_extraction::evaluate_if_part_assigned(var_name, result)?
         }
         _ => result,
@@ -6213,7 +5756,48 @@ fn evaluate_flat_chain(
     }
   }
   let mut values = Vec::with_capacity(operands.len());
+  // Whether a subtracted product was negated already (below): the values no
+  // longer follow the tree, so they are not folded along it.
+  let mut negated_product = false;
   for (e, inverted) in &operands {
+    // A subtracted product is one flat `Times[-1, b, c]`, as `a - b c`
+    // parses, so the -1 joins its factors: `x - I/2 (2 I)^n` is
+    // `x - I*I^n*2^(-1 + n)`, not the negated `I^(1 + n)*2^(-1 + n)`.
+    if *inverted
+      && head == "Plus"
+      && !numeric_tree(e)
+      && let Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        ..
+      } = e
+    {
+      let mut factors = vec![Expr::Integer(-1)];
+      let mut stack = vec![*e];
+      let mut leaves = Vec::new();
+      while let Some(node) = stack.pop() {
+        match node {
+          Expr::BinaryOp {
+            op: BinaryOperator::Times,
+            left,
+            right,
+          } => {
+            stack.push(right);
+            stack.push(left);
+          }
+          other => leaves.push(other),
+        }
+      }
+      for leaf in leaves {
+        let value = evaluate_expr_to_expr(leaf)?;
+        factors.push(match strip_unevaluated_ref(&value) {
+          inner if std::ptr::eq(inner, &raw const value) => value,
+          inner => inner.clone(),
+        });
+      }
+      values.push((evaluate_function_call_ast("Times", &factors)?, false));
+      negated_product = true;
+      continue;
+    }
     let value = evaluate_expr_to_expr(e)?;
     // Copy only an `Unevaluated` wrapper's content, not every operand.
     let value = match strip_unevaluated_ref(&value) {
@@ -6237,7 +5821,7 @@ fn evaluate_flat_chain(
   };
   // A grouped dividend is the leftmost subtree, so folding the values left
   // to right applies the operators in the same order the tree does.
-  if grouped && values.iter().all(|(v, _)| is_number(v)) {
+  if grouped && !negated_product && values.iter().all(|(v, _)| is_number(v)) {
     let mut values = values.into_iter();
     let (mut acc, _) = values.next().expect("chain: no operand");
     for (v, inverted) in values {
@@ -6249,7 +5833,7 @@ fn evaluate_flat_chain(
     }
     return Ok(acc);
   }
-  if values.iter().all(|(v, _)| is_number(v)) {
+  if !negated_product && values.iter().all(|(v, _)| is_number(v)) {
     return fold_chain_pairwise(
       root_op,
       root_left,
@@ -6963,4 +6547,757 @@ fn associate_to_non_symbol(
     }
   }
   Ok(unevaluated_call())
+}
+
+thread_local! {
+  /// The `Break[…]`/`Continue[…]` call behind the loop signal in flight,
+  /// and the value a `Break[val]` gives the loop it leaves.
+  static LOOP_SIGNAL: std::cell::RefCell<(Option<Expr>, Option<Expr>)> =
+    const { std::cell::RefCell::new((None, None)) };
+}
+
+fn set_loop_signal(call: Option<Expr>, value: Option<Expr>) {
+  LOOP_SIGNAL.with(|s| *s.borrow_mut() = (call, value));
+}
+
+/// The `Break[…]` or `Continue[…]` call that raised the loop signal now
+/// reaching the top level, for its `nofwd` message.
+pub fn loop_signal_call() -> Option<Expr> {
+  LOOP_SIGNAL.with(|s| s.borrow().0.clone())
+}
+
+/// The result of a loop that has finished: one left by `Break[val]` gives
+/// `val` in place of `Null`.
+pub fn loop_result(
+  result: Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let value = LOOP_SIGNAL.with(|s| s.borrow_mut().1.take());
+  match (&result, value) {
+    (Ok(Expr::Identifier(n)), Some(v)) if n == "Null" => Ok(v),
+    _ => result,
+  }
+}
+
+/// Decides a comparison chain whose operands are already evaluated: the
+/// operator form `a < b` after evaluating its operands, and `Less[a, b]`
+/// and its relatives, whose arguments the evaluator has evaluated before.
+#[allow(clippy::ptr_arg)]
+pub fn compare_values(
+  values: Vec<Expr>,
+  operators: &Vec<ComparisonOp>,
+) -> Result<Expr, InterpreterError> {
+  // Mixed-operator chains (e.g. `a == b != c`, `a < b > c`) split into
+  // pairwise `a op1 b && b op2 c && …` per wolframscript. Homogeneous
+  // chains stay intact so downstream code can keep the `Comparison`
+  // node and decide numerically.
+  if operators.len() >= 2 && !all_same_comparison_family(operators) {
+    let mut terms: Vec<Expr> = Vec::with_capacity(operators.len());
+    for i in 0..operators.len() {
+      terms.push(Expr::Comparison {
+        operands: vec![values[i].clone(), values[i + 1].clone()],
+        operators: vec![operators[i]],
+      });
+    }
+    let and_expr = call("And", terms);
+    return evaluate_expr_to_expr(&and_expr);
+  }
+
+  // A tagged rule can hang on `Equal` and its relatives as readily as on
+  // `Plus`: `obj /: (obj == 1) = 5` makes `obj == 1` evaluate to 5.
+  {
+    let (head, args) =
+      crate::syntax::comparison_head_and_args(&values, operators);
+    if arith_rules_may_apply(&head, &args) {
+      return evaluate_function_call_ast(&head, &args);
+    }
+  }
+
+  // For homogeneous monotone chains (all Less, all LessEqual, all
+  // Greater, all GreaterEqual) detect contradictions across non-adjacent
+  // numeric values. `1 < 3 < x < 2` is False because 3 < ... < 2 cannot
+  // hold even though x is symbolic; without this scan the pair (3, x)
+  // would short-circuit to an unevaluated form.
+  use crate::functions::math_ast::try_eval_to_f64_with_infinity as try_eval_to_f64;
+  let monotone_op = operators.first().filter(|_| {
+    operators.iter().all(|op| {
+      matches!(
+        op,
+        ComparisonOp::Less
+          | ComparisonOp::LessEqual
+          | ComparisonOp::Greater
+          | ComparisonOp::GreaterEqual
+      )
+    }) && operators.iter().skip(1).all(|op| op == &operators[0])
+  });
+  if let Some(op) = monotone_op {
+    let nums: Vec<(usize, f64)> = values
+      .iter()
+      .enumerate()
+      .filter_map(|(i, e)| try_eval_to_f64(e).map(|n| (i, n)))
+      .collect();
+    for w in nums.windows(2) {
+      // f64 conversion silently rounds 1-ULP differences above
+      // ~2^53 to a tie — `2^60 < 2^60 + 1` would otherwise
+      // short-circuit to False. Use the BigInt path when both
+      // endpoints are exact integers; let the f64 fallback handle
+      // any pair that mixes a non-integer.
+      let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
+        .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
+      let ok = match (exact, op) {
+        (Some(o), ComparisonOp::Less) => {
+          matches!(o, std::cmp::Ordering::Less)
+        }
+        (Some(o), ComparisonOp::LessEqual) => {
+          !matches!(o, std::cmp::Ordering::Greater)
+        }
+        (Some(o), ComparisonOp::Greater) => {
+          matches!(o, std::cmp::Ordering::Greater)
+        }
+        (Some(o), ComparisonOp::GreaterEqual) => {
+          !matches!(o, std::cmp::Ordering::Less)
+        }
+        (None, _) => {
+          let (l, r) = (w[0].1, w[1].1);
+          let tol_eq =
+            || machine_tolerant_equal(&values[w[0].0], &values[w[1].0], l, r);
+          match op {
+            ComparisonOp::Less => l < r && !tol_eq(),
+            ComparisonOp::LessEqual => l <= r || tol_eq(),
+            ComparisonOp::Greater => l > r && !tol_eq(),
+            ComparisonOp::GreaterEqual => l >= r || tol_eq(),
+            _ => true,
+          }
+        }
+        _ => true,
+      };
+      if !ok {
+        return Ok(bool_expr(false));
+      }
+    }
+    // The numeric relations all hold, so a run of numeric operands
+    // shrinks to the ends that still bound a symbolic neighbor:
+    // `1 < 2 < 3 < a` is `3 < a`, `a < 1 < 2 < 3` is `a < 1` and
+    // `a < 1 < 2 < 3 < b` is `a < 1 < 3 < b`.
+    // A non-real numeric operand (`1 < 2 < 1 + I`) is left to the
+    // `::nord` handling below, which reports the whole chain before
+    // its remainder is evaluated (and reported) again.
+    let numeric: Vec<bool> = (0..values.len())
+      .map(|i| nums.iter().any(|(j, _)| *j == i))
+      .collect();
+    let has_non_real_number = values.iter().enumerate().any(|(i, e)| {
+      !numeric[i] && crate::functions::predicate_ast::is_numeric_q(e)
+    });
+    if !nums.is_empty() && nums.len() < values.len() && !has_non_real_number {
+      let last = values.len() - 1;
+      let kept: Vec<Expr> = values
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+          let i = *i;
+          if !numeric[i] {
+            return true;
+          }
+          let run_start = i == 0 || !numeric[i - 1];
+          let run_end = i == last || !numeric[i + 1];
+          let leading = (0..=i).all(|k| numeric[k]);
+          let trailing = (i..=last).all(|k| numeric[k]);
+          if leading {
+            run_end
+          } else if trailing {
+            run_start
+          } else {
+            run_start || run_end
+          }
+        })
+        .map(|(_, e)| e.clone())
+        .collect();
+      if kept.len() < values.len() {
+        return evaluate_expr_to_expr(&Expr::Comparison {
+          operators: vec![*op; kept.len() - 1],
+          operands: kept,
+        });
+      }
+    }
+  }
+
+  // Comparisons with complex infinities: the four order relations are
+  // invalid — emit `<Head>::nord` and stay unevaluated like
+  // wolframscript — and Equal/Unequal between TWO complex infinities
+  // is indeterminate (unevaluated, no message). Real-directed
+  // infinities (DirectedInfinity[±1]) stay comparable.
+  {
+    let complex_inf_display = |e: &Expr| -> Option<String> {
+      match e {
+        Expr::Identifier(s) | Expr::Constant(s) if s == "ComplexInfinity" => {
+          Some("ComplexInfinity".to_string())
+        }
+        Expr::FunctionCall { name, args } if name == "DirectedInfinity" => {
+          match args.len() {
+            0 => Some("ComplexInfinity".to_string()),
+            1 => {
+              let real = matches!(
+                &args[0],
+                Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
+              ) || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational");
+              if real {
+                None
+              } else {
+                Some(format!("{} Infinity", expr_to_string(&args[0])))
+              }
+            }
+            _ => None,
+          }
+        }
+        _ => None,
+      }
+    };
+    for i in 0..operators.len() {
+      let op = operators[i];
+      let display = complex_inf_display(&values[i])
+        .or_else(|| complex_inf_display(&values[i + 1]));
+      let Some(display) = display else { continue };
+      let head = match op {
+        ComparisonOp::Less => Some("Less"),
+        ComparisonOp::LessEqual => Some("LessEqual"),
+        ComparisonOp::Greater => Some("Greater"),
+        ComparisonOp::GreaterEqual => Some("GreaterEqual"),
+        _ => None,
+      };
+      if let Some(head) = head {
+        crate::emit_message(&format!(
+          "{head}::nord: Invalid comparison with {display} attempted."
+        ));
+        return Ok(Expr::Comparison {
+          operands: values,
+          operators: operators.clone(),
+        });
+      }
+      let _ = display;
+    }
+
+    // Equal/Unequal with infinities (wolframscript-verified):
+    // any infinity vs a finite numeric quantity → False / True;
+    // two explicit directions compare by direction (Infinity ==
+    // DirectedInfinity[I] → False, DirectedInfinity[I] ==
+    // DirectedInfinity[I] → True); ComplexInfinity (unknown
+    // direction) vs any infinity stays unevaluated.
+    for i in 0..operators.len() {
+      let op = operators[i];
+      if !matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual) {
+        continue;
+      }
+      let verdict = crate::functions::boolean_ast::infinity_equal_verdict(
+        &values[i],
+        &values[i + 1],
+      );
+      match verdict {
+        None => {}
+        Some(Some(eq)) => {
+          let result = eq == matches!(op, ComparisonOp::Equal);
+          // A false pair settles an Equal chain (and an equal
+          // adjacent pair settles an Unequal chain) of any length;
+          // a true pair is only decisive for a 2-operand comparison.
+          if !result || values.len() == 2 {
+            return Ok(bool_expr(result));
+          }
+        }
+        Some(None) => {
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        }
+      }
+    }
+  }
+
+  // UnsameQ with 3+ operands is NOT transitive: it requires ALL pairs
+  // to be distinct, not just adjacent ones. Delegate to unsame_q_ast,
+  // which implements the correct all-pairs check.
+  if operators.len() >= 2
+    && operators.iter().all(|op| *op == ComparisonOp::UnsameQ)
+  {
+    return crate::functions::boolean_ast::unsame_q_ast(&values);
+  }
+
+  // Unequal (!=) with 3+ operands is also all-pairs, not adjacent
+  // pairs. "abc" != "def" != "abc" must return False.
+  if operators.len() >= 2
+    && operators.iter().all(|op| *op == ComparisonOp::NotEqual)
+  {
+    let result = crate::functions::boolean_ast::unequal_ast(&values)?;
+    // Preserve the chained-comparison form for symbolic results so
+    // that 1 != 2 != x prints as `1 != 2 != x`, not Unequal[...].
+    if matches!(&result, Expr::FunctionCall { name, .. } if name == "Unequal") {
+      return Ok(Expr::Comparison {
+        operands: values,
+        operators: operators.clone(),
+      });
+    }
+    return Ok(result);
+  }
+
+  // Evaluate comparison chain
+  for i in 0..operators.len() {
+    let left = &values[i];
+    let right = &values[i + 1];
+    let op = &operators[i];
+
+    // Ordering a non-real number against another numeric quantity is
+    // rejected with ::nord naming the non-real operand. The segments
+    // before this one already held, so only the remainder comes back,
+    // and wolframscript evaluates that remainder again (reporting it a
+    // second time): `1 < 2 < 1 + I` is `2 < 1 + I` with two messages.
+    if let Some(head) = match op {
+      ComparisonOp::Less => Some("Less"),
+      ComparisonOp::LessEqual => Some("LessEqual"),
+      ComparisonOp::Greater => Some("Greater"),
+      ComparisonOp::GreaterEqual => Some("GreaterEqual"),
+      _ => None,
+    } && crate::functions::predicate_ast::is_numeric_q(left)
+      && crate::functions::predicate_ast::is_numeric_q(right)
+      && let Some(culprit) = [left, right]
+        .into_iter()
+        .find_map(crate::functions::math_ast::unorderable_display)
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::nord: Invalid comparison with "
+        )),
+        culprit,
+        crate::syntax::MessagePiece::Text(" attempted.".to_string()),
+      ]));
+      let rest = Expr::Comparison {
+        operands: values[i..].to_vec(),
+        operators: operators[i..].to_vec(),
+      };
+      return if i == 0 {
+        Ok(rest)
+      } else {
+        evaluate_expr_to_expr(&rest)
+      };
+    }
+
+    // Numeric quantities that have no numeric value (`Sin[1, 2]`, a call
+    // with a wrong count) cannot be ordered: ::nord2 names both operands.
+    if let Some(head) = match op {
+      ComparisonOp::Less => Some("Less"),
+      ComparisonOp::LessEqual => Some("LessEqual"),
+      ComparisonOp::Greater => Some("Greater"),
+      ComparisonOp::GreaterEqual => Some("GreaterEqual"),
+      _ => None,
+    } && crate::functions::predicate_ast::is_numeric_q(left)
+      && crate::functions::predicate_ast::is_numeric_q(right)
+      && [left, right].into_iter().any(|e| {
+        crate::functions::math_ast::try_eval_to_f64(e).is_none()
+          && !crate::functions::predicate_ast::is_numeric_expr(&crate::quietly(
+            || {
+              evaluate_expr_to_expr(&call1("N", e.clone()))
+                .unwrap_or_else(|_| e.clone())
+            },
+          ))
+      })
+    {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{head}::nord2: Comparison of "
+        )),
+        crate::syntax::MessagePiece::Expr(left),
+        crate::syntax::MessagePiece::Text(" and ".to_string()),
+        crate::syntax::MessagePiece::Expr(right),
+        crate::syntax::MessagePiece::Text(" is invalid.".to_string()),
+      ]));
+      return Ok(Expr::Comparison {
+        operands: values[i..].to_vec(),
+        operators: operators[i..].to_vec(),
+      });
+    }
+
+    // Nothing is known to equal (or differ from) Indeterminate, not even
+    // itself, so the whole chain stays unevaluated instead of being
+    // decided structurally.
+    if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
+      && (matches!(left, Expr::Identifier(s) | Expr::Constant(s)
+            if s == "Indeterminate")
+        || matches!(right, Expr::Identifier(s) | Expr::Constant(s)
+            if s == "Indeterminate"))
+    {
+      return Ok(Expr::Comparison {
+        operands: values,
+        operators: operators.clone(),
+      });
+    }
+
+    // `True`/`False` and `Null` are each only comparable with their own
+    // kind. `True == False` is False and `Null == Null` is True, but a
+    // Boolean against Null, a number, a string or a list has no value and
+    // stays unevaluated — `1 == True` is not False.
+    if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual) {
+      let kind = |e: &Expr| match e {
+        Expr::Identifier(s) | Expr::Constant(s) => match s.as_str() {
+          "True" | "False" => Some(0u8),
+          "Null" => Some(1u8),
+          _ => None,
+        },
+        _ => None,
+      };
+      let (kl, kr) = (kind(left), kind(right));
+      if (kl.is_some() || kr.is_some()) && kl != kr {
+        // Segments before this one already held, so only the
+        // undecidable remainder comes back: `2 > 1 == True` is
+        // `1 == True`, not the whole chain.
+        return Ok(Expr::Comparison {
+          operands: values[i..].to_vec(),
+          operators: operators[i..].to_vec(),
+        });
+      }
+    }
+
+    // Interval comparisons: Interval[{a,b}] < Interval[{c,d}], a scalar
+    // counting as the degenerate interval {s,s}. A determinable result is
+    // used directly; an indeterminate (overlapping) one falls through to
+    // the normal logic, which leaves the comparison unevaluated.
+    if (crate::functions::interval_ast::is_interval(left).is_some()
+      || crate::functions::interval_ast::is_interval(right).is_some())
+      && let Some(b) = interval_compare(*op, left, right)
+    {
+      if !b {
+        return Ok(bool_expr(false));
+      }
+      continue;
+    }
+
+    // Ordering comparisons on DateObject / TimeObject: compare by absolute
+    // time (dates) or seconds-since-midnight (times of day). Both operands
+    // must be the same kind. A determinable result is used; anything else
+    // falls through to the normal (unevaluated) handling.
+    if matches!(
+      op,
+      ComparisonOp::Less
+        | ComparisonOp::LessEqual
+        | ComparisonOp::Greater
+        | ComparisonOp::GreaterEqual
+    ) && let (Some((lv, lk)), Some((rv, rk))) = (
+      crate::functions::datetime_ast::datetime_order_key(left),
+      crate::functions::datetime_ast::datetime_order_key(right),
+    ) && lk == rk
+    {
+      let ok = match op {
+        ComparisonOp::Less => lv < rv,
+        ComparisonOp::LessEqual => lv <= rv,
+        ComparisonOp::Greater => lv > rv,
+        ComparisonOp::GreaterEqual => lv >= rv,
+        _ => true,
+      };
+      if !ok {
+        return Ok(bool_expr(false));
+      }
+      continue;
+    }
+
+    // Enharmonic MusicPitch equality (WL 15): two `MusicPitch` objects
+    // compare equal by their sounding MIDI pitch, so `MusicPitch["C#"]`
+    // equals `MusicPitch["Db"]`. Only `Equal` has this rule — Wolfram
+    // leaves `!=` on distinct pitch objects unevaluated.
+    if matches!(op, ComparisonOp::Equal)
+      && matches!(left, Expr::FunctionCall { name, .. } if name == "MusicPitch")
+      && matches!(right, Expr::FunctionCall { name, .. } if name == "MusicPitch")
+      && let (Some(lm), Some(rm)) = (
+        crate::functions::music_ast::music_pitch_midi(left),
+        crate::functions::music_ast::music_pitch_midi(right),
+      )
+    {
+      if lm != rm {
+        return Ok(bool_expr(false));
+      }
+      continue;
+    }
+
+    // Any other (in)equality touching a MusicPitch stays unevaluated
+    // (after the structurally-identical collapse below), matching
+    // Wolfram: `MusicPitch["C#"] != MusicPitch["Db"]` and
+    // `MusicPitch["C"] == 5` both echo back.
+    if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
+      && (matches!(left, Expr::FunctionCall { name, .. } if name == "MusicPitch")
+        || matches!(right, Expr::FunctionCall { name, .. } if name == "MusicPitch"))
+    {
+      if expr_to_string(left) == expr_to_string(right) {
+        if matches!(op, ComparisonOp::NotEqual) {
+          return Ok(bool_expr(false));
+        }
+        continue;
+      }
+      return Ok(Expr::Comparison {
+        operands: values,
+        operators: operators.clone(),
+      });
+    }
+
+    // Identical up to the display form and the identity of whatever it
+    // summarizes (a Graph's `Graph[<v>, <e>]`, nested images).
+    let is_graph = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Graph");
+    let identical = |a: &Expr, b: &Expr| {
+      expr_to_string(a) + &crate::syntax::graphics_identity_suffix(a)
+        == expr_to_string(b) + &crate::syntax::graphics_identity_suffix(b)
+    };
+    let result = match op {
+      ComparisonOp::SameQ => {
+        crate::functions::boolean_ast::same_q_pair(left, right)
+      }
+      ComparisonOp::Equal => {
+        // `expr_to_string` reports every `Image[…]` as the same
+        // `-Image-` display placeholder, so the string-identity
+        // fallback further below would treat any two images as
+        // Equal regardless of their pixel data — compare the
+        // actual raster content instead.
+        if matches!(left, Expr::Image { .. } | Expr::Graphics { .. })
+          || matches!(right, Expr::Image { .. } | Expr::Graphics { .. })
+        {
+          crate::evaluator::pattern_matching::expr_equal(left, right)
+        } else if let Some(ord) = exact_integer_ord(left, right) {
+          matches!(ord, std::cmp::Ordering::Equal)
+        } else if let (Some(_), Some(_)) =
+          (try_eval_to_f64(left), try_eval_to_f64(right))
+        {
+          // Numbers: the tolerance rules (machine guard bits, low
+          // BigFloat precision, exact radicals that round apart) live
+          // in `Equal`'s single implementation.
+          let pair = [left.clone(), right.clone()];
+          matches!(
+            crate::functions::boolean_ast::equal_ast(&pair)?,
+            Expr::Identifier(ref s) if s == "True"
+          )
+        } else if let Some(equal) =
+          crate::functions::boolean_ast::complex_constants_equal(&[
+            left.clone(),
+            right.clone(),
+          ])
+        {
+          equal
+        } else if identical(left, right) {
+          true
+        } else if is_graph(left) && is_graph(right) {
+          // Two graphs are equal only when they are the same graph.
+          false
+        } else if let Some(ord) =
+          crate::functions::quantity_ast::try_quantity_compare(left, right)
+        {
+          ord == std::cmp::Ordering::Equal
+        } else if let Some(mismatch) =
+          crate::functions::quantity_ast::quantity_comparison_mismatch(
+            left, right,
+          )
+        {
+          // `Quantity[3, "Days"] == Pi`: dimensions that cannot match
+          // leave the comparison unevaluated, with a message.
+          crate::functions::quantity_ast::emit_quantity_mismatch_message(
+            &mismatch, left, right,
+          );
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        } else if crate::functions::boolean_ast::all_components_equal(
+          left, right,
+        ) {
+          // Same head and arity with every leaf determinably equal,
+          // e.g. `RGBColor[0., 0., 1.] == RGBColor[0, 0, 1]`.
+          true
+        } else if crate::functions::boolean_ast::structurally_unequal(
+          left, right,
+        ) {
+          // A structural shape mismatch (different list lengths, or a
+          // `List` lined up against a `Rule`) decides `Equal` no
+          // matter what free symbol is nested inside — e.g.
+          // `{{x -> 1}} == {{}}` is `False` even though `x` is
+          // unbound.
+          false
+        } else if has_free_symbols(left)
+          || has_free_symbols(right)
+          || crate::functions::boolean_ast::equality_undecidable(left, right)
+        {
+          // Symbolic, or shapes that cannot decide it (`{1, 2} == 0`):
+          // return unevaluated
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        } else {
+          false
+        }
+      }
+      ComparisonOp::UnsameQ => {
+        !crate::functions::boolean_ast::same_q_pair(left, right)
+      }
+      ComparisonOp::NotEqual => {
+        if matches!(left, Expr::Image { .. } | Expr::Graphics { .. })
+          || matches!(right, Expr::Image { .. } | Expr::Graphics { .. })
+        {
+          !crate::evaluator::pattern_matching::expr_equal(left, right)
+        } else if let Some(ord) = exact_integer_ord(left, right) {
+          !matches!(ord, std::cmp::Ordering::Equal)
+        } else if let (Some(l), Some(r)) =
+          (try_eval_to_f64(left), try_eval_to_f64(right))
+        {
+          // Same tolerance as `Equal` (`0.1 + 0.2 != 0.3` is False), so
+          // defer to its single implementation instead of comparing bits.
+          if l == r {
+            false
+          } else {
+            let pair = [left.clone(), right.clone()];
+            !matches!(
+              crate::functions::boolean_ast::equal_ast(&pair)?,
+              Expr::Identifier(ref s) if s == "True"
+            )
+          }
+        } else if let Some(equal) =
+          crate::functions::boolean_ast::complex_constants_equal(&[
+            left.clone(),
+            right.clone(),
+          ])
+        {
+          !equal
+        } else if identical(left, right) {
+          false
+        } else if is_graph(left) && is_graph(right) {
+          true
+        } else if let Some(ord) =
+          crate::functions::quantity_ast::try_quantity_compare(left, right)
+        {
+          ord != std::cmp::Ordering::Equal
+        } else if let Some(mismatch) =
+          crate::functions::quantity_ast::quantity_comparison_mismatch(
+            left, right,
+          )
+        {
+          // `Quantity[3, "Days"] != Pi`: dimensions that cannot match
+          // leave the comparison unevaluated, with a message.
+          crate::functions::quantity_ast::emit_quantity_mismatch_message(
+            &mismatch, left, right,
+          );
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        } else if crate::functions::boolean_ast::all_components_equal(
+          left, right,
+        ) {
+          // Determinably equal component-wise → `!=` is False.
+          false
+        } else if crate::functions::boolean_ast::structurally_unequal(
+          left, right,
+        ) {
+          // A structural shape mismatch decides `!=` regardless of any
+          // free symbol nested inside, mirroring the `Equal` rule above.
+          true
+        } else if has_free_symbols(left)
+          || has_free_symbols(right)
+          || crate::functions::boolean_ast::equality_undecidable(left, right)
+        {
+          // Symbolic, or shapes that cannot decide it (`{1, 2} != 0`):
+          // return unevaluated
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        } else {
+          true
+        }
+      }
+      ComparisonOp::Less => {
+        if let Some(ord) =
+          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
+        {
+          matches!(ord, std::cmp::Ordering::Less)
+        } else if let (Some(l), Some(r)) =
+          (try_eval_to_f64(left), try_eval_to_f64(right))
+        {
+          let tol_eq =
+            |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
+          l < r && !tol_eq(l, r)
+        } else if let Some(ord) =
+          crate::functions::quantity_ast::try_quantity_compare(left, right)
+        {
+          ord == std::cmp::Ordering::Less
+        } else {
+          // Return unevaluated comparison
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        }
+      }
+      ComparisonOp::LessEqual => {
+        if let Some(ord) =
+          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
+        {
+          !matches!(ord, std::cmp::Ordering::Greater)
+        } else if let (Some(l), Some(r)) =
+          (try_eval_to_f64(left), try_eval_to_f64(right))
+        {
+          let tol_eq =
+            |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
+          l <= r || tol_eq(l, r)
+        } else if let Some(ord) =
+          crate::functions::quantity_ast::try_quantity_compare(left, right)
+        {
+          ord != std::cmp::Ordering::Greater
+        } else {
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        }
+      }
+      ComparisonOp::Greater => {
+        if let Some(ord) =
+          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
+        {
+          matches!(ord, std::cmp::Ordering::Greater)
+        } else if let (Some(l), Some(r)) =
+          (try_eval_to_f64(left), try_eval_to_f64(right))
+        {
+          let tol_eq =
+            |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
+          l > r && !tol_eq(l, r)
+        } else if let Some(ord) =
+          crate::functions::quantity_ast::try_quantity_compare(left, right)
+        {
+          ord == std::cmp::Ordering::Greater
+        } else {
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        }
+      }
+      ComparisonOp::GreaterEqual => {
+        if let Some(ord) =
+          exact_integer_ord(left, right).or_else(|| big_range_ord(left, right))
+        {
+          !matches!(ord, std::cmp::Ordering::Less)
+        } else if let (Some(l), Some(r)) =
+          (try_eval_to_f64(left), try_eval_to_f64(right))
+        {
+          let tol_eq =
+            |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
+          l >= r || tol_eq(l, r)
+        } else if let Some(ord) =
+          crate::functions::quantity_ast::try_quantity_compare(left, right)
+        {
+          ord != std::cmp::Ordering::Less
+        } else {
+          return Ok(Expr::Comparison {
+            operands: values,
+            operators: operators.clone(),
+          });
+        }
+      }
+    };
+
+    if !result {
+      return Ok(bool_expr(false));
+    }
+  }
+  Ok(bool_expr(true))
 }

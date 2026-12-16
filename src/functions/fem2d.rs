@@ -95,6 +95,31 @@ pub fn region_rings(region: &Expr) -> Option<Vec<Ring>> {
     }
     ("Rectangle", [p, q]) => Some(vec![rect(point(p)?, point(q)?)]),
     ("Triangle", []) => Some(vec![vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]]),
+    // A multi-polygon `Polygon[{{p1, p2, …}, {q1, q2, …}, …}]` covers the
+    // union of its polygons.
+    ("Polygon", [Expr::List(polys)])
+      if !polys.is_empty()
+        && polys
+          .iter()
+          .all(|p| matches!(p, Expr::List(q) if q.first().is_some_and(|e| matches!(e, Expr::List(_))))) =>
+    {
+      let regions: Option<Vec<Vec<Ring>>> = polys
+        .iter()
+        .map(|p| match p {
+          Expr::List(q) if q.len() >= 3 => {
+            Some(vec![q.iter().map(point).collect::<Option<Ring>>()?])
+          }
+          _ => None,
+        })
+        .collect();
+      let mut rings = crate::functions::polygon_boolean::union_all(regions?);
+      // Outer boundaries (counter-clockwise) ahead of the holes.
+      rings.sort_by(|a, b| {
+        crate::functions::polygon_boolean::signed_area(b)
+          .total_cmp(&crate::functions::polygon_boolean::signed_area(a))
+      });
+      (!rings.is_empty()).then_some(rings)
+    }
     ("Triangle" | "Polygon", [Expr::List(pts)]) if pts.len() >= 3 => {
       let ring: Option<Ring> = pts.iter().map(point).collect();
       let ring = ring?;
