@@ -26,10 +26,12 @@ pub fn convex_hull_mesh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated("ConvexHullMesh", args));
   }
+  // The points are a nonempty list of coordinate lists (what is not was
+  // reported with the argument checks).
   let Expr::List(pts) = &args[0] else {
     return Ok(unevaluated("ConvexHullMesh", args));
   };
-  if pts.is_empty() {
+  if pts.is_empty() || !pts.iter().all(|p| matches!(p, Expr::List(_))) {
     return Ok(unevaluated("ConvexHullMesh", args));
   }
   let opts = &args[1..];
@@ -508,10 +510,11 @@ pub fn tetgen_convex_hull_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     coords.push((x, y, z));
   }
   let Some(triangles) = convex_hull_3d(&coords) else {
-    crate::emit_message(&format!(
+    crate::emit_message(&crate::syntax::format_message_with_expr(
       "TetGenConvexHull::tetfc: A convex hull could not be found from the \
-       points {}.",
-      crate::syntax::expr_to_string(&args[0])
+       points ",
+      &args[0],
+      ".",
     ));
     return Ok(Expr::Identifier("$Failed".to_string()));
   };
@@ -675,30 +678,63 @@ fn convex_hull_3d(points: &[(f64, f64, f64)]) -> Option<Vec<[usize; 3]>> {
       continue;
     }
 
-    let visible: Vec<bool> = faces
+    // Signed distance of q above each face's plane. Measuring distance
+    // (rather than the raw dot product with an unnormalized normal) keeps
+    // the visibility test independent of the facets' sizes.
+    let heights: Vec<f64> = faces
       .iter()
       .map(|&[a, b, c]| {
         let n = face_normal(points, a, b, c);
-        dot(n, sub(points[q], points[a])) > eps
+        let len = norm(n);
+        if len > 0.0 {
+          dot(n, sub(points[q], points[a])) / len
+        } else {
+          0.0
+        }
       })
       .collect();
 
-    if !visible.iter().any(|&v| v) {
+    let Some((seed, &top)) =
+      heights.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1))
+    else {
+      continue;
+    };
+    if top <= eps {
       // q lies inside (or on) the current hull: not a vertex.
       continue;
     }
 
-    // A directed edge (a, b) of a visible face is a horizon edge exactly
-    // when its opposite-directed edge (b, a) — the same undirected edge,
-    // seen from the other face that shares it — belongs to a face that is
-    // not visible. A closed, consistently wound triangulation has each
-    // directed edge on exactly one face, so this lookup is unambiguous.
+    // A closed, consistently wound triangulation has each directed edge on
+    // exactly one face, so the face across an edge (a, b) is the owner of
+    // (b, a).
     let mut edge_owner: std::collections::HashMap<(usize, usize), usize> =
       std::collections::HashMap::new();
     for (fi, &[a, b, c]) in faces.iter().enumerate() {
       edge_owner.insert((a, b), fi);
       edge_owner.insert((b, c), fi);
       edge_owner.insert((c, a), fi);
+    }
+
+    // The visible faces, grown outward from the one q sees best. Taking
+    // only the faces connected to it keeps the hole q fills a single
+    // patch: with rounding, a nearly coplanar face elsewhere on a large
+    // point cloud can test as visible too, and re-triangulating around it
+    // would leave dangling, duplicated faces that multiply with every
+    // later point.
+    let mut visible = vec![false; faces.len()];
+    visible[seed] = true;
+    let mut stack = vec![seed];
+    while let Some(fi) = stack.pop() {
+      let [a, b, c] = faces[fi];
+      for (u, v) in [(a, b), (b, c), (c, a)] {
+        if let Some(&ofi) = edge_owner.get(&(v, u))
+          && !visible[ofi]
+          && heights[ofi] > eps
+        {
+          visible[ofi] = true;
+          stack.push(ofi);
+        }
+      }
     }
 
     let mut horizon: Vec<(usize, usize)> = Vec::new();

@@ -150,6 +150,40 @@ mod solids {
     );
   }
 
+  /// Lines and dots inside a see-through sphere are painted between its
+  /// far and near halves without cutting either half into many separately
+  /// composited layers. Regression: every run of line pieces closed the
+  /// open translucent layers, so the far half came out as dozens of
+  /// groups whose shared cuts showed as light seams across the ball.
+  #[test]
+  fn lines_inside_a_translucent_sphere_keep_its_halves_whole() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[], Opacity[1], \
+       Line[{{-1, 0, 0}, {1, 0, 0}}], Line[{{0, -1, 0}, {0, 1, 0}}], \
+       Point[{0, 0, 0}]}, Boxed -> False, ImageSize -> 300]",
+    );
+    let groups = s.matches("<g opacity=\"0.5\">").count();
+    assert!(
+      (2..15).contains(&groups),
+      "expected the halves in a few layers, got {groups}"
+    );
+    // The largest layer holds most of the far half.
+    let largest = s
+      .split("<g opacity=\"0.5\">")
+      .skip(1)
+      .map(|g| g.split("</g>").next().unwrap().matches("<polygon").count())
+      .max()
+      .unwrap();
+    assert!(largest > polygon_count(&s) / 3, "largest layer: {largest}");
+    // The lines and the dot are still drawn, after the first layer.
+    let after_far = s.split_once("</g>").unwrap().1;
+    assert!(
+      after_far.contains("<polyline") || after_far.contains("<line"),
+      "{s}"
+    );
+    assert!(after_far.contains("<circle"), "{s}");
+  }
+
   /// The far half of a see-through sphere is lit on its inner side right
   /// out to the outline, as its neighboring band is. Regression: under a
   /// perspective view (here a `PlotRange` larger than the sphere moves the
@@ -430,6 +464,113 @@ mod solids {
     assert!(
       lines_over_plate.is_empty(),
       "hidden outlines drawn over the plate: {lines_over_plate:?}"
+    );
+  }
+
+  /// The `<line>` outline edges of `svg` longer than 50 px whose middle lies
+  /// within 5 px of the middle of the yellow rod, and the position (in
+  /// elements) of each, with the position of the rod's last facet.
+  fn outline_over_rod(svg: &str) -> (Vec<usize>, usize) {
+    let points = |el: &str| -> Vec<(f64, f64)> {
+      el.split("points=\"")
+        .nth(1)
+        .and_then(|p| p.split('"').next())
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|p| {
+          let (x, y) = p.split_once(',')?;
+          Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect()
+    };
+    let attr = |el: &str, name: &str| -> f64 {
+      el.split(&format!("{name}=\""))
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap()
+    };
+    // The rod's facets are shaded in yellow gradients, the panels are not.
+    let is_rod = |el: &str| {
+      el.starts_with("<polygon")
+        && (el.contains("fill=\"url(")
+          || el.split("fill=\"rgb(").nth(1).is_some_and(|c| {
+            let c: Vec<u32> = c
+              .split(')')
+              .next()
+              .unwrap_or("")
+              .split(',')
+              .filter_map(|v| v.parse().ok())
+              .collect();
+            c.len() == 3 && c[2] < 100 && c[0] > 150
+          }))
+    };
+    let elements: Vec<&str> = svg.lines().collect();
+    let rod: Vec<(f64, f64)> = elements
+      .iter()
+      .filter(|el| is_rod(el))
+      .flat_map(|el| points(el))
+      .collect();
+    assert!(!rod.is_empty(), "the rod is drawn");
+    let center = (
+      rod.iter().map(|p| p.0).sum::<f64>() / rod.len() as f64,
+      rod.iter().map(|p| p.1).sum::<f64>() / rod.len() as f64,
+    );
+    let last_rod = elements.iter().rposition(|el| is_rod(el)).unwrap();
+    let lines = elements
+      .iter()
+      .enumerate()
+      .filter(|(_, el)| el.starts_with("<line "))
+      .filter(|(_, el)| {
+        let (x1, y1) = (attr(el, "x1"), attr(el, "y1"));
+        let (x2, y2) = (attr(el, "x2"), attr(el, "y2"));
+        let mid = (f64::midpoint(x1, x2), f64::midpoint(y1, y2));
+        (x2 - x1).hypot(y2 - y1) > 50.0
+          && (mid.0 - center.0).hypot(mid.1 - center.1) < 5.0
+      })
+      .map(|(i, _)| i)
+      .collect();
+    (lines, last_rod)
+  }
+
+  /// The outline of a polygon is drawn with the same depth offset toward
+  /// the viewer as a `Line`, so the edge of a panel sunk a little into a
+  /// thin rod laid along it shows over the rod, as in Wolfram (the edges of
+  /// an umbrella's panels run down the middle of its ribs). Regression: the
+  /// edge lay a hair behind the rod's front and was painted over by it.
+  #[test]
+  fn polygon_outline_is_drawn_over_a_thin_rod_along_it() {
+    let s = svg(
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, 0.03}, {4, 0, 0.03}}, 0.05]}, \
+       Polygon[{{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {2, 5, 0}, {0, 4, 0}}]}, \
+       Boxed -> False, ViewPoint -> {0.3, -1, 3}, ImageSize -> 300]",
+    );
+    let (lines, last_rod) = outline_over_rod(&s);
+    assert!(!lines.is_empty(), "the edge along the rod is drawn");
+    assert!(
+      lines.iter().all(|&i| i > last_rod),
+      "edge at {lines:?} drawn before the rod's last facet at {last_rod}"
+    );
+  }
+
+  /// Two panels of an open surface seen from its hollow side both turn
+  /// away from the viewer, yet nothing hides the crease between them: its
+  /// edge is lifted over a rod laid along it like any polygon edge.
+  /// Regression: the crease was taken for an edge on the far side of a
+  /// closed solid and stayed under the rod (an umbrella seen from below).
+  #[test]
+  fn crease_of_an_open_surface_seen_from_inside_is_drawn_over_a_rod() {
+    let s = svg(
+      "Graphics3D[{{Yellow, Cylinder[{{0, 0, -0.03}, {0, 4, -0.03}}, 0.05]}, \
+       Polygon[{{0, 0, 0}, {0, 4, 0}, {3, 4, 1}, {3, 0, 1}}], \
+       Polygon[{{0, 0, 0}, {0, 4, 0}, {-3, 4, 1}, {-3, 0, 1}}]}, \
+       Boxed -> False, ViewPoint -> {0.5, -1, 3}, ImageSize -> 300]",
+    );
+    let (lines, last_rod) = outline_over_rod(&s);
+    assert!(!lines.is_empty(), "the crease is drawn");
+    assert!(
+      lines.iter().all(|&i| i > last_rod),
+      "crease at {lines:?} drawn before the rod's last facet at {last_rod}"
     );
   }
 
@@ -1229,6 +1370,192 @@ mod solids {
     assert_eq!(polygon_count(&plain), polygon_count(&with_dynamic));
     assert!(fills(&with_dynamic).len() >= 3, "{with_dynamic}");
   }
+
+  /// A `Cylinder` or `Cone` of radius zero has no area: Wolfram draws
+  /// nothing for it, also where the plot range cuts it, while it still
+  /// counts toward the automatic plot range. Regression: its facets were
+  /// stroked as a hairline along its axis (the last disk of a stack whose
+  /// radii `Sin[i Pi/n]` reach `Sin[Pi] = 0`).
+  #[test]
+  fn zero_radius_cylinder_and_cone_draw_nothing() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {0, 3.3}}";
+    let alone = svg(&format!("Graphics3D[Sphere[{{0, 0, 2}}], {range}]"));
+    for solid in [
+      "Cylinder[{{0, 0, 0}, {0, 0, 1}}, 0]",
+      "Cylinder[{{0, 0, 2.9}, {0, 0, 3.4}}, {0.}]",
+      "Cone[{{1, 0, 0}, {1, 0, 1}}, 0]",
+    ] {
+      let s = svg(&format!(
+        "Graphics3D[{{{solid}, Sphere[{{0, 0, 2}}]}}, {range}]"
+      ));
+      assert_eq!(s, alone, "{solid}");
+    }
+    // The empty solid still widens the automatic plot range.
+    let tall =
+      svg("Graphics3D[{Cylinder[{{0, 0, 0}, {0, 0, 5}}, 0], Sphere[]}]");
+    let ball = svg("Graphics3D[Sphere[]]");
+    assert_ne!(
+      tall.lines().next().unwrap(),
+      ball.lines().next().unwrap(),
+      "{tall}"
+    );
+  }
+}
+
+/// A `Line` is drawn with a depth offset toward the viewer, like the
+/// Wolfram front end draws it: a curve lying a little inside a solid (a
+/// profile curve through the stack of disks approximating its solid of
+/// revolution) stays on top of it, while one deep inside stays hidden.
+mod line_depth_offset {
+  use super::*;
+
+  /// How many of the red line pieces of `s` a face painted after them
+  /// covers at its midpoint, and how many pieces there are.
+  fn red_pieces_covered(s: &str) -> (usize, usize) {
+    let number = |text: &str| text.parse::<f64>().expect("number");
+    let attr = |line: &str, name: &str| {
+      line
+        .split(&format!(" {name}=\""))
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .map(str::to_string)
+    };
+    let inside = |poly: &[(f64, f64)], (x, y): (f64, f64)| {
+      let mut odd = false;
+      for (i, &(x1, y1)) in poly.iter().enumerate() {
+        let (x2, y2) = poly[(i + 1) % poly.len()];
+        if (y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1) {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    let points = |text: &str| -> Vec<(f64, f64)> {
+      text
+        .split_whitespace()
+        .map(|p| {
+          let (x, y) = p.split_once(',').expect("point");
+          (number(x), number(y))
+        })
+        .collect()
+    };
+    // The midpoints of the red pieces drawn so far, and which are covered.
+    let mut pieces: Vec<((f64, f64), bool)> = Vec::new();
+    for line in s.lines() {
+      let red = line.contains("stroke=\"rgb(255,0,0)\"");
+      if red && line.starts_with("<line") {
+        let [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"]
+          .map(|name| number(&attr(line, name).expect("coordinate")));
+        pieces.push(((f64::midpoint(x1, x2), f64::midpoint(y1, y2)), false));
+      } else if red && line.starts_with("<polyline") {
+        let pts = points(&attr(line, "points").expect("points"));
+        for w in pts.windows(2) {
+          let mid =
+            (f64::midpoint(w[0].0, w[1].0), f64::midpoint(w[0].1, w[1].1));
+          pieces.push((mid, false));
+        }
+      } else if line.starts_with("<polygon") {
+        let poly = points(&attr(line, "points").expect("points"));
+        for (mid, covered) in &mut pieces {
+          *covered |= inside(&poly, *mid);
+        }
+      }
+    }
+    (pieces.iter().filter(|(_, c)| *c).count(), pieces.len())
+  }
+
+  fn line_in_cylinder(radius: &str) -> String {
+    svg(&format!(
+      "Graphics3D[{{Red, Line[{{{{0, {radius}, 0.2}}, {{0, {radius}, 0.8}}}}], \
+       White, Cylinder[{{{{0, 0, 0}}, {{0, 0, 1}}}}, 1]}}, \
+       ViewPoint -> {{0.5, 3, 1}}, Boxed -> False]"
+    ))
+  }
+
+  /// Regression: a line two hundredths inside the cylinder was painted
+  /// over by the facets in front of it.
+  #[test]
+  fn line_just_inside_a_cylinder_stays_visible() {
+    let s = line_in_cylinder("0.98");
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, 0, "{s}");
+  }
+
+  #[test]
+  fn line_deep_inside_a_cylinder_stays_hidden() {
+    let s = line_in_cylinder("0.5");
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
+
+  /// A profile curve along the edge of its surface of revolution, cut
+  /// through by a disk it dips into, is drawn over both.
+  #[test]
+  fn profile_curve_through_a_disk_stays_visible() {
+    let s = svg(
+      "Graphics3D[{RevolutionPlot3D[{0, Sin[x], x}, {x, 0, Pi}, \
+       {y, 0, 1}, Mesh -> None][[1]], \
+       Red, Line[Table[{0, Sin[x], x}, {x, 0, Pi, Pi/90}]], \
+       White, Cylinder[{{0, 0, 1.4}, {0, 0, 1.75}}, 1]}, \
+       ViewPoint -> {2, 4, 2}, PlotRange -> {{-2, 2}, {-2, 2}, {0, 3.3}}, \
+       Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, 0, "{s}");
+  }
+
+  /// Regression: an outline edge shared with a face folded flat onto its
+  /// own (both in one plane) counted as an edge hidden inside a solid, so
+  /// the faces drawn after it in that plane painted over it. Wolfram's
+  /// depth offset lifts it over every face of the plane.
+  #[test]
+  fn edge_between_faces_folded_flat_stays_visible() {
+    let s = svg(
+      "Graphics3D[{EdgeForm[Red], \
+       Polygon[{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}], \
+       EdgeForm[Black], \
+       Polygon[{{2, 0, 0}, {2, 2, 0}, {1, 2, 0}, {1, 0, 0}}], \
+       Polygon[{{3/2, -1, 0}, {3, -1, 0}, {3, 3, 0}, {3/2, 3, 0}}]}, \
+       Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, 0, "{s}");
+  }
+
+  /// Regression: the offset lifted a line a little inside a translucent
+  /// solid over its front faces, so it showed at full strength instead of
+  /// dimmed through them. The offset only applies against opaque faces.
+  #[test]
+  fn line_just_inside_a_translucent_cylinder_is_dimmed() {
+    let s = svg(
+      "Graphics3D[{Red, Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[0.8], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
+
+  /// Regression: a translucent line lifted over an opaque solid just in
+  /// front of it was drawn across the solid. Only opaque lines are
+  /// offset.
+  #[test]
+  fn translucent_line_just_behind_an_opaque_solid_stays_hidden() {
+    let s = svg(
+      "Graphics3D[{Red, Opacity[0.7], \
+       Line[{{0, 0.98, 0.2}, {0, 0.98, 0.8}}], \
+       White, Opacity[1], Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1]}, \
+       ViewPoint -> {0.5, 3, 1}, Boxed -> False]",
+    );
+    let (covered, total) = red_pieces_covered(&s);
+    assert!(total > 0, "{s}");
+    assert_eq!(covered, total, "{s}");
+  }
 }
 
 mod vertex_colors {
@@ -1530,6 +1857,36 @@ fn size(svg: &str) -> (f64, f64) {
 mod framing {
   use super::*;
 
+  /// Regression: an unboxed, elongated scene seen head-on down a coordinate
+  /// axis (`ViewPoint -> Front`) in a picture of fixed size fits its box
+  /// outline to the frame, as Wolfram does, instead of fitting the sphere
+  /// around the box into the picture's narrow side. A tall column then
+  /// runs over nearly the picture's whole height.
+  #[test]
+  fn elongated_head_on_view_fits_its_outline() {
+    let s = svg(
+      "Graphics3D[Cuboid[{-4, -3, -3}, {10, 0, 40}], Boxed -> False, \
+       ViewPoint -> Front, ImageSize -> {300, 450}]",
+    );
+    assert_eq!(size(&s), (300.0, 450.0));
+    let ys: Vec<f64> = s
+      .split("<polygon points=\"")
+      .skip(1)
+      .flat_map(|poly| {
+        let pts = poly.split('"').next().unwrap();
+        pts
+          .split(' ')
+          .filter_map(|pt| pt.split(',').nth(1)?.parse::<f64>().ok())
+          .collect::<Vec<_>>()
+      })
+      .collect();
+    assert!(!ys.is_empty(), "{s}");
+    let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // Sphere framing drew it about 285 px tall.
+    assert!(hi - lo > 400.0, "{lo}..{hi}\n{s}");
+  }
+
   /// `AspectRatio -> Full` stretches the scene to the width and height
   /// `ImageSize` gives it, whatever the box's own proportions.
   #[test]
@@ -1659,6 +2016,36 @@ mod framing {
       "{} vs {expected}\n{s}",
       hi - lo
     );
+  }
+
+  /// Regression: with an explicit `AspectRatio` the tick labels' reach was
+  /// measured at the unstretched scale, so a box stretched taller than its
+  /// natural shape pushed the labels at its top and bottom corners past
+  /// the picture's edges, where they were cut off.
+  #[test]
+  fn stretched_box_keeps_its_tick_labels_inside_the_picture() {
+    for ratio in ["1", "1.2", "3/2"] {
+      let s = svg(&format!(
+        "Graphics3D[Arrow[{{{{0, 0, 0}}, {{5, 5, 0}}}}], Axes -> True, \
+         PlotRange -> {{{{-10, 10}}, {{-10, 10}}, {{-5, 10}}}}, \
+         AspectRatio -> {ratio}]"
+      ));
+      let (_, height) = size(&s);
+      let ys: Vec<f64> = s
+        .split("<text ")
+        .skip(1)
+        .filter_map(|t| t.split("y=\"").nth(1)?.split('"').next())
+        .filter_map(|v| v.parse::<f64>().ok())
+        .collect();
+      assert!(ys.len() > 10, "{ratio}: {s}");
+      // A 10-point label centered on its `y` reaches about 5 px each way.
+      for y in ys {
+        assert!(
+          (5.0..=height - 5.0).contains(&y),
+          "{ratio}: label at y = {y} in a {height} px picture"
+        );
+      }
+    }
   }
 
   /// The x range of the drawn `<line>` endpoints in an SVG.
@@ -1828,12 +2215,12 @@ mod plot_range_clipping {
     assert!(!fills(&blue).contains(&gray));
   }
 
-  /// A label is cut off by the box the scene displays, which is the plot
-  /// range widened by its padding: `Show` inheriting the padded automatic
-  /// range of a `ParametricPlot3D` keeps a label set just off the surface,
-  /// and drops one further out. With no padding the range itself cuts.
+  /// Labels are not cut off by the box the scene displays: `Show`
+  /// inheriting the range of a `ParametricPlot3D` keeps labels set just
+  /// off the surface, with or without the range's padding, as Wolfram
+  /// draws axis names placed past the ends of an explicit range.
   #[test]
-  fn text_is_cut_off_by_the_padded_box() {
+  fn text_is_not_cut_off_by_the_box() {
     let labels = |options: &str| {
       let s = svg(&format!(
         "Show[{{ParametricPlot3D[{{(3 + Cos[v]) Cos[u], (3 + Cos[v]) Sin[u], \
@@ -1843,11 +2230,8 @@ mod plot_range_clipping {
       ));
       ["Qa", "Qb", "Qc", "Qd"].map(|l| s.contains(&format!(">{l}<")))
     };
-    assert_eq!(labels(""), [true, true, false, false]);
-    assert_eq!(
-      labels(", PlotRangePadding -> None"),
-      [false, false, false, false]
-    );
+    assert_eq!(labels(""), [true; 4]);
+    assert_eq!(labels(", PlotRangePadding -> None"), [true; 4]);
   }
 
   /// An axis given an interval of no extent (`{0, 0}`) is framed by the
@@ -2007,24 +2391,128 @@ mod plot_range_clipping {
     assert!(!plain.contains("<rect x="), "{plain}");
   }
 
-  // Text and points anchored outside an explicit range are not drawn.
+  /// The `x` and `y` attributes of the `<text>` element drawing `label`.
+  fn text_xy(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg.find(&format!(">{label}<")).expect(label);
+    let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let k = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[k..k + tag[k..].find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  // Points anchored outside an explicit range are not drawn. Text is not
+  // clipped by the range: a label far outside it lands off the canvas.
   #[test]
-  fn text_and_points_outside_the_range_are_dropped() {
+  fn points_outside_the_range_are_dropped_and_text_is_not_clipped() {
     let clipped = svg(
       "Graphics3D[{Text[\"far\", {0, 0, 5}], Text[\"near\", {0, 0, 0}], \
        Point[{0, 0, 0}], Point[{3, 3, 3}]}, PlotRange -> 1]",
     );
-    assert!(clipped.contains("near"), "{clipped}");
-    assert!(!clipped.contains("far"), "{clipped}");
+    assert!(text_xy(&clipped, "near").1 > 0.0, "{clipped}");
+    assert!(text_xy(&clipped, "far").1 < 0.0, "{clipped}");
     let shown = svg(
       "Graphics3D[{Text[\"far\", {0, 0, 5}], Point[{0, 0, 0}]}, \
        PlotRange -> 6]",
     );
-    assert!(shown.contains("far"), "{shown}");
+    assert!(text_xy(&shown, "far").1 > 0.0, "{shown}");
     let one = svg("Graphics3D[{Point[{0, 0, 0}]}, PlotRange -> 1]");
     let two =
       svg("Graphics3D[{Point[{0, 0, 0}], Point[{3, 3, 3}]}, PlotRange -> 1]");
     assert_eq!(one, two);
+  }
+
+  /// Axis names placed with `Text` just past the ends of an explicit
+  /// `PlotRange` are drawn, in the padding beside the picture, as in
+  /// Wolfram. Regression: text anchored outside the range was dropped.
+  #[test]
+  fn axis_names_just_past_the_range_are_drawn() {
+    let out = svg(
+      "Graphics3D[{Cuboid[{0, 0, 0}, {2, 4, 4}], Text[\"xx\", {3, 0, 0}], \
+       Text[\"yy\", {0, 4.5, 0}]}, PlotRange -> {{0, 2.5}, {0, 4.2}, {0, 4}}, \
+       Boxed -> False, ViewPoint -> {3, 2, 1}, ImagePadding -> 15, \
+       ImageSize -> 200]",
+    );
+    let (xx, _) = text_xy(&out, "xx");
+    let (yy, _) = text_xy(&out, "yy");
+    // The x axis comes toward the viewer on the left, the y axis on the
+    // right; both names stay on the canvas.
+    assert!((0.0..100.0).contains(&xx), "{xx}: {out}");
+    assert!((100.0..=200.0).contains(&yy), "{yy}: {out}");
+  }
+}
+
+mod perspective_axes {
+  use super::*;
+
+  /// Every `<text>` element's content and font size.
+  fn texts(svg: &str) -> Vec<(String, f64)> {
+    svg
+      .match_indices("<text")
+      .filter_map(|(i, _)| {
+        let tag_end = i + svg[i..].find('>')?;
+        let tag = &svg[i..tag_end];
+        let k = tag.find("font-size=\"")? + 11;
+        let size = tag[k..k + tag[k..].find('"')?].parse().ok()?;
+        let body = &svg[tag_end + 1..];
+        Some((body[..body.find('<')?].to_string(), size))
+      })
+      .collect()
+  }
+
+  /// A scene seen through a `ViewVector` camera keeps its axes: Wolfram
+  /// draws them in perspective with their tick labels. Regression: the
+  /// axes were dropped from every `ViewVector` view.
+  #[test]
+  fn view_vector_scenes_keep_their_axes() {
+    let with = svg(
+      "Graphics3D[Cuboid[], Axes -> True, ViewVector -> {{3, 2, 1.5}, \
+       {0, 0, 0}}]",
+    );
+    let labels: Vec<String> = texts(&with).into_iter().map(|t| t.0).collect();
+    for tick in ["0.0", "0.5", "1.0"] {
+      assert!(labels.iter().any(|l| l == tick), "{tick}: {labels:?}");
+    }
+    let without =
+      svg("Graphics3D[Cuboid[], ViewVector -> {{3, 2, 1.5}, {0, 0, 0}}]");
+    assert!(texts(&without).is_empty(), "{without}");
+    // `Axes -> {True, False, False}` keeps only the x axis and its three
+    // tick labels.
+    let x_only = svg(
+      "Graphics3D[Cuboid[], Axes -> {True, False, False}, \
+       ViewVector -> {{3, 2, 1.5}, {0, 0, 0}}]",
+    );
+    assert_eq!(texts(&x_only).len(), 3, "{x_only}");
+  }
+
+  /// The axes of a perspective view cross at `AxesOrigin` and take the
+  /// tick positions `Ticks` gives.
+  #[test]
+  fn perspective_axes_follow_axes_origin_and_ticks() {
+    let out = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {2, 4, 4}], Axes -> True, \
+       AxesOrigin -> {0, 0, 0}, Ticks -> {{1, 2}, {1, 2, 3}, {2}}, \
+       ViewVector -> {{6, 8, 6}, {1, 2, 2}}]",
+    );
+    let mut labels: Vec<String> =
+      texts(&out).into_iter().map(|t| t.0).collect();
+    labels.sort();
+    assert_eq!(labels, ["1", "1", "2", "2", "2", "3"], "{out}");
+  }
+
+  /// `TicksStyle -> 0` names no usable font size, so the tick labels keep
+  /// their usual size instead of shrinking to nothing.
+  #[test]
+  fn a_zero_ticks_style_size_keeps_the_usual_size() {
+    for view in ["", ", ViewVector -> {{3, 2, 1.5}, {0, 0, 0}}"] {
+      let out = svg(&format!(
+        "Graphics3D[Cuboid[], Axes -> True, TicksStyle -> 0{view}]"
+      ));
+      let sizes: Vec<f64> = texts(&out).into_iter().map(|t| t.1).collect();
+      assert!(!sizes.is_empty(), "{out}");
+      assert!(sizes.iter().all(|&s| s > 1.0), "{sizes:?}");
+    }
   }
 }
 
@@ -2974,6 +3462,57 @@ mod plot3d_options {
     assert!(s.contains(">4</text>") && !s.contains(">8</text>"), "{s}");
   }
 
+  // A constant `RegionFunction -> True` (e.g. a checkbox variable that
+  // toggles between `True` and a cut function) keeps the whole surface,
+  // like the default `True &`, and a constant `False` drops all of it.
+  #[test]
+  fn constant_region_function_keeps_or_drops_the_whole_surface() {
+    let plain = svg("Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10]");
+    let kept = svg(
+      "Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10, \
+       RegionFunction -> True]",
+    );
+    assert_eq!(kept, plain);
+    assert!(kept.matches("<polygon").count() > 100);
+    let dropped = svg(
+      "Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10, \
+       RegionFunction -> False]",
+    );
+    assert_eq!(dropped.matches("<polygon").count(), 0);
+    let surface = svg(
+      "ParametricPlot3D[{Cos[u], Sin[u], v}, {u, 0, 2 Pi}, {v, 0, 1}, \
+       PlotPoints -> 10, RegionFunction -> True]",
+    );
+    assert_eq!(
+      surface,
+      svg(
+        "ParametricPlot3D[{Cos[u], Sin[u], v}, {u, 0, 2 Pi}, {v, 0, 1}, \
+         PlotPoints -> 10]"
+      )
+    );
+  }
+
+  #[test]
+  fn constant_true_region_function_leaves_2d_plots_unchanged() {
+    for (plain, with_region) in [
+      (
+        "ContourPlot[x y, {x, -1, 1}, {y, -1, 1}]",
+        "ContourPlot[x y, {x, -1, 1}, {y, -1, 1}, RegionFunction -> True]",
+      ),
+      (
+        "DensityPlot[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10]",
+        "DensityPlot[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 10, \
+         RegionFunction -> True]",
+      ),
+      (
+        "Plot[Sin[x], {x, 0, 3}]",
+        "Plot[Sin[x], {x, 0, 3}, RegionFunction -> True]",
+      ),
+    ] {
+      assert_eq!(svg(with_region), svg(plain), "{with_region}");
+    }
+  }
+
   #[test]
   fn mesh_functions_draw_their_contours() {
     let rings = svg(
@@ -3084,6 +3623,71 @@ mod plot3d_family {
     );
     assert!(polygon_count(&s) > 500, "{s}");
     assert!(!s.contains(">80</text>") && !s.contains(">60</text>"));
+  }
+
+  // The surface `Show` re-renders covers the points' convex hull exactly:
+  // grid cells its slanted edge cuts through are clipped to it rather than
+  // dropped, so the edge does not step along the sampling grid.
+  #[test]
+  fn list_plot3d_scattered_surface_fills_its_hull() {
+    clear_state();
+    let area = |pts: &str| {
+      interpret(&format!(
+        "p = ListPlot3D[{pts}, Mesh -> None]; c = p[[1]]; \
+         Round[Total[Area[Polygon[c[[1, #, ;; 2]]]] & /@ \
+         Cases[c, Polygon[i_] :> i, Infinity]], 10^-6]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(area("{{0, 0, 1}, {1, 0, 1}, {1, 1, 2}}"), "1/2");
+    assert_eq!(
+      area(
+        "Flatten[Table[{x, y, x + y}, {x, 0.2, 2.4, 0.2}, \
+         {y, x + 0.2, 2.6, 0.2}], 1]"
+      ),
+      "121/50"
+    );
+  }
+
+  // `ListPointPlot3D` with `Filling` draws a stem from each point to the
+  // filling level, and the plot's range reaches down to it.
+  #[test]
+  fn list_point_plot3d_filling_stems() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Cases[ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Axis], \
+         Line[l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{{{{1., 2., 5.}, {1., 2., 0.}}, {{2., 1., 3.}, {2., 1., 0.}}}}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Bottom], \
+         Line[l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{{{{1., 2., 5.}, {1., 2., 3.}}, {{2., 1., 3.}, {2., 1., 3.}}}}"
+    );
+    assert_eq!(
+      interpret("Cases[ListPointPlot3D[{{1, 2, 5}}], _Line, Infinity]")
+        .unwrap(),
+      "{}"
+    );
+    // The stems take the dataset's color at half opacity, and the filling
+    // options are not passed on to the graphic.
+    assert_eq!(
+      interpret(
+        "p = ListPointPlot3D[{{1, 2, 5}}, Filling -> 1, PlotStyle -> Red]; \
+         {Cases[p, {o_Opacity, ___, Red, _Line} :> o, Infinity], \
+         FreeQ[Options[p], Filling]}"
+      )
+      .unwrap(),
+      "{{Opacity[0.5]}, True}"
+    );
+    let s = svg("ListPointPlot3D[{{1, 2, 5}, {2, 1, 3}}, Filling -> Axis]");
+    assert!(s.contains("<line") || s.contains("<polyline"), "{s}");
   }
 
   // A parametric surface carries the default mesh of constant-u and
@@ -3384,6 +3988,39 @@ mod fields_and_graphs {
        {Sphere[1, 0.1], Text[\"Qz\", 2]}]]",
     );
     assert!(s.contains(">Qz<"), "{s}");
+  }
+
+  // `Cuboid[i]` and `Cuboid[i, j]` inside a `GraphicsComplex` take their
+  // corners from the indexed points, so each index gives its own box,
+  // drawn exactly like the explicit-coordinate cuboids.
+  #[test]
+  fn graphics_complex_cuboid_by_index() {
+    let pts = "{{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {0, 1, 0}, {3, 1, 1}}";
+    let indexed = svg(&format!(
+      "Graphics3D[GraphicsComplex[{pts}, {{Green, Cuboid /@ {{1, 2, 4}}}}]]"
+    ));
+    let explicit = svg(
+      "Graphics3D[{Green, Cuboid[{0, 0, 0}], Cuboid[{1, 0, 0}], \
+       Cuboid[{0, 1, 0}]}]",
+    );
+    assert_eq!(indexed, explicit);
+    let span =
+      svg(&format!("Graphics3D[GraphicsComplex[{pts}, Cuboid[2, 5]]]"));
+    assert_eq!(span, svg("Graphics3D[Cuboid[{1, 0, 0}, {3, 1, 1}]]"));
+  }
+
+  // The primitives of a `GraphicsComplex` may be wrapped in `Dynamic`, as a
+  // `Manipulate` redraw does.
+  #[test]
+  fn graphics_complex_cuboid_by_index_in_dynamic() {
+    let pts = "{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}";
+    let s = svg(&format!(
+      "Graphics3D[GraphicsComplex[{pts}, Dynamic[{{Red, Cuboid /@ {{1, 3}}}}]]]"
+    ));
+    assert_eq!(
+      s,
+      svg("Graphics3D[{Red, Cuboid[{0, 0, 0}], Cuboid[{0, 1, 0}]}]")
+    );
   }
 
   #[test]
@@ -3801,6 +4438,45 @@ mod arrows_and_box {
     assert!(head < last_face, "{s}");
   }
 
+  // Two overlapping opaque spheres meet along a circle: the facets that
+  // cross it are cut there, so the seam between a two-tone ball's halves
+  // is a smooth line rather than the saw-toothed facet boundary.
+  #[test]
+  fn overlapping_opaque_spheres_meet_on_a_smooth_seam() {
+    let s = svg(
+      "Graphics3D[{Red, Sphere[{0, 0, 0}, 1], Blue, Sphere[{0, 0, 0.2}, 1]}, \
+       Boxed -> False, ViewPoint -> {0, -3, 0}, \
+       Lighting -> {{\"Ambient\", White}}]",
+    );
+    let ys = |color: &str| -> Vec<f64> {
+      s.lines()
+        .filter(|l| {
+          l.starts_with("<polygon")
+            && l.contains(&format!("fill=\"rgb({color})\""))
+        })
+        .flat_map(|l| {
+          let pts = l.split("points=\"").nth(1).unwrap().split('"').next();
+          pts
+            .unwrap()
+            .split(' ')
+            .filter_map(|p| p.split(',').nth(1)?.parse::<f64>().ok())
+            .collect::<Vec<_>>()
+        })
+        .collect()
+    };
+    let (red, blue) = (ys("255,0,0"), ys("0,0,255"));
+    assert!(!red.is_empty() && !blue.is_empty(), "{s}");
+    // The seam plane z = 0.1 passes through the eye, so it projects to one
+    // horizontal line: the lower (red) ball lies below it on screen, the
+    // upper (blue) one above.
+    let red_top = red.iter().copied().fold(f64::INFINITY, f64::min);
+    let blue_bottom = blue.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+      (red_top - blue_bottom).abs() < 1.5,
+      "{red_top} {blue_bottom}"
+    );
+  }
+
   // A long straight segment is cut into pieces a few pixels long, so where
   // it passes into a surface it disappears close to the crossing rather
   // than up to an eighth of its length away.
@@ -3973,6 +4649,25 @@ mod smooth_shading {
       let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
       assert!(last_red < first_blue, "{shift}: {colors:?}");
     }
+  }
+
+  // A face a few ten-thousandths of the scene in front of a later face and
+  // tilted against it by a fraction of a thousandth of a radian (a solid rotated by
+  // `Pi/2 + 0.001`, scaled onto the faces of another one) still counts as
+  // lying in its plane: Wolfram's depth buffer cannot tell them apart and
+  // draws the later face over all of the earlier one.
+  #[test]
+  fn faces_a_hair_in_front_and_tilted_draw_in_order() {
+    let s = svg(
+      "Graphics3D[{Red, Rotate[Polygon[{{-1, -1, 0.0002}, {1, -1, 0.0002}, \
+       {1, 1, 0.0002}, {-1, 1, 0.0002}}], 0.0005, {1, 0, 0}], Blue, \
+       Polygon[{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}]}, \
+       Lighting -> {{\"Ambient\", White}}]",
+    );
+    let colors = fill_colors(&s);
+    let last_red = colors.iter().rposition(|c| c.0 > c.2).unwrap();
+    let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
+    assert!(last_red < first_blue, "{colors:?}");
   }
 
   // A face behind a nearly coplanar pair, sharing an edge with the earlier
@@ -4548,6 +5243,61 @@ mod box_and_tick_styles {
 mod box_and_label_options {
   use super::*;
 
+  /// The `(x, y)` position of the `<text>` element drawing `label`.
+  fn label_position(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg
+      .find(&format!(">{label}</text>"))
+      .unwrap_or_else(|| panic!("no {label} label:\n{svg}"));
+    let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let rest =
+        &tag[tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  /// Regression: a single, non-list `AxesLabel -> lbl` names the z axis of
+  /// a 3D picture (as it names the y axis in 2D), not the x axis. With only
+  /// the z axis shown, the label was dropped.
+  #[test]
+  fn single_axes_label_names_the_z_axis() {
+    let only_z = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 10}], Boxed -> False, \
+       ViewPoint -> Front, Axes -> {False, False, True}, \
+       AxesLabel -> \"meters\"]",
+    );
+    assert!(only_z.contains(">meters</text>"), "{only_z}");
+
+    // With all three axes drawn, the label sits beside the vertical axis,
+    // halfway up, rather than below the box like the x axis label.
+    let s = svg(
+      "Graphics3D[Cuboid[], ViewPoint -> Front, Axes -> True, \
+       AxesLabel -> \"zed\", ImageSize -> 300]",
+    );
+    let (_, height) = size(&s);
+    let (_, y) = label_position(&s, "zed");
+    assert!(
+      (y - height / 2.0).abs() < height / 4.0,
+      "{y} of {height}\n{s}"
+    );
+    let as_list = svg(
+      "Graphics3D[Cuboid[], ViewPoint -> Front, Axes -> True, \
+       AxesLabel -> {None, None, \"zed\"}, ImageSize -> 300]",
+    );
+    assert_eq!(label_position(&as_list, "zed"), label_position(&s, "zed"));
+
+    // The same goes for a surface plot.
+    let surface = svg(&format!("{SURFACE}, AxesLabel -> \"height\"]"));
+    let listed = svg(&format!(
+      "{SURFACE}, AxesLabel -> {{None, None, \"height\"}}]"
+    ));
+    assert_eq!(
+      label_position(&surface, "height"),
+      label_position(&listed, "height")
+    );
+  }
+
   const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotPoints -> 5, \
      Mesh -> None";
 
@@ -4724,14 +5474,84 @@ mod internal_cut_seams {
     assert!(counts.iter().all(|&n| n == 3), "{s}");
   }
 
-  /// Without a drawn outline nothing would cover a band leaving a flat
-  /// face, so its halves keep their exact corners.
+  /// The polygons' corners, parsed from their `points` attributes.
+  fn polygon_points(svg: &str) -> Vec<Vec<(f64, f64)>> {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .filter_map(|s| s.split('"').next())
+      .map(|pts| {
+        pts
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect()
+      })
+      .collect()
+  }
+
+  /// Without a drawn outline, each opaque half of a flat face still
+  /// reaches across the diagonal, but only into the other half (the band
+  /// slides along its edges), so the face keeps its exact outline.
   #[test]
-  fn edgeless_flat_faces_keep_three_corners() {
+  fn edgeless_flat_halves_overlap_within_the_face() {
     let s = svg(&format!(
       "Graphics3D[{{EdgeForm[], {SQUARE}}}, Boxed -> False]"
     ));
-    assert_eq!(polygon_point_counts(&s), vec![3, 3], "{s}");
+    let halves = polygon_points(&s);
+    assert_eq!(halves.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5]);
+    // The diagonal's ends are the corners both halves share; each half's
+    // own corner is the point farthest from that diagonal.
+    let diagonal: Vec<(f64, f64)> = halves[0]
+      .iter()
+      .filter(|p| halves[1].contains(p))
+      .copied()
+      .collect();
+    assert_eq!(diagonal.len(), 2, "{s}");
+    let (d0, d1) = (diagonal[0], diagonal[1]);
+    let off = |p: &(f64, f64)| {
+      ((d1.0 - d0.0) * (p.1 - d0.1) - (d1.1 - d0.1) * (p.0 - d0.0)).abs()
+    };
+    let corner = |half: &Vec<(f64, f64)>| {
+      *half
+        .iter()
+        .max_by(|a, b| off(a).total_cmp(&off(b)))
+        .unwrap()
+    };
+    let quad = [d0, corner(&halves[0]), d1, corner(&halves[1])];
+    // Every point lies inside the quad, up to the 0.1 rounding.
+    let area = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+      (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let orientation = area(quad[0], quad[1], quad[2]).signum();
+    for p in halves.iter().flatten() {
+      for i in 0..4 {
+        let (a, b) = (quad[i], quad[(i + 1) % 4]);
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        assert!(
+          orientation * area(a, b, *p) / len > -0.15,
+          "{p:?} leaves the face: {s}"
+        );
+      }
+    }
+  }
+
+  /// The halves of a side of an edgeless `Cuboid` overlap each other, but
+  /// never the neighboring sides, which are lit in other colors: each
+  /// triangle gains exactly the two corners of the band across its one
+  /// diagonal.
+  #[test]
+  fn edgeless_cuboid_sides_overlap_only_their_own_halves() {
+    for scene in [
+      "{EdgeForm[], Cuboid[]}",
+      "{EdgeForm[], Red, Cuboid[{0, 0, 0}, {2, 1, 3}]}",
+    ] {
+      let s = svg(&format!("Graphics3D[{scene}, Boxed -> False]"));
+      assert_eq!(polygon_point_counts(&s), vec![5; 12], "{s}");
+      assert!(!s.contains("<line "), "{s}");
+    }
   }
 }
 
@@ -4895,6 +5715,31 @@ mod coincident_lines {
       tops.iter().filter(|c| *c == "rgb(0,0,255)").count(),
       tops.len()
     );
+  }
+
+  #[test]
+  fn line_along_a_polygon_border_covers_its_edges() {
+    // Regression: the polygon's dark default edges were joined into runs
+    // drawn after the second triangle of the polygon, while the pieces of
+    // a `Line` traced along the same border went right after the first,
+    // so the edges painted over most of the line.
+    for opacity in ["", "Opacity[0.8], "] {
+      let out = svg(&format!(
+        "Graphics3D[{{{{{opacity}Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, \
+         {{1, 1, 0}}, {{-1, 1, 0}}}}]}}, Green, Line[{{{{-1, -1, 0}}, \
+         {{1, -1, 0}}, {{1, 1, 0}}, {{-1, 1, 0}}, {{-1, -1, 0}}}}]}}, \
+         Boxed -> False]"
+      ));
+      let last_edge = out
+        .rfind("stroke=\"rgb(64,64,64)\"")
+        .expect("no polygon edges");
+      let first_line =
+        out.find("stroke=\"rgb(0,255,0)\"").expect("no green line");
+      assert!(
+        last_edge < first_line,
+        "polygon edge drawn over the line ({opacity}): {out}"
+      );
+    }
   }
 }
 
@@ -5267,6 +6112,28 @@ mod surface_outlines_and_meshes {
     let bare = scene("EdgeForm[None], ");
     assert!(!bare.contains("rgb(255,0,0)"));
     assert_ne!(scene(""), bare, "the default EdgeForm draws a rim");
+  }
+
+  // A `BSplineSurface` was sampled on a fixed 24 × 24 grid whatever the
+  // size of its control grid, so a grid with dozens of control points
+  // along one parameter got about one sample per polynomial span and was
+  // drawn as a crumpled strip of large flat facets. The sampling now
+  // follows the number of spans along each parameter.
+  #[test]
+  fn bspline_surface_sampling_follows_the_control_grid() {
+    let facets = |cols: usize| {
+      let s = svg(&format!(
+        "Graphics3D[{{EdgeForm[], BSplineSurface[Table[{{i, j/10, \
+         Sin[i] Cos[j]}}, {{i, 4}}, {{j, {cols}}}]]}}, Boxed -> False]"
+      ));
+      s.matches("<polygon").count()
+    };
+    let short = facets(4);
+    let long = facets(40);
+    assert!(
+      long > 3 * short,
+      "a 4 × 40 grid needs more facets than a 4 × 4 one: {long} vs {short}"
+    );
   }
 
   // A torus is closed: it has no rim to outline.
@@ -6060,6 +6927,32 @@ mod perspective_scenes {
     assert!(!scene("EdgeForm[None]").contains("<line "));
   }
 
+  /// A cylinder or cone stretched unevenly by `Scale` keeps the outlined
+  /// end circles of the analytic primitive: its rims are stroked in the
+  /// `EdgeForm` color, about as many segments as the unscaled solid draws,
+  /// while its side (and a cone's apex) stays free of facet lines.
+  #[test]
+  fn anisotropically_scaled_round_solids_keep_their_rims() {
+    let red_strokes = |solid: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[Red], {solid}}}, Boxed -> False]"
+      ))
+      .matches("stroke=\"rgb(255,0,0)\"")
+      .count()
+    };
+    for solid in ["Cylinder[]", "Cone[]"] {
+      let plain = red_strokes(solid);
+      let scaled = red_strokes(&format!("Scale[{solid}, {{2, 1, 1}}]"));
+      assert!(plain > 0, "{solid}");
+      assert!(
+        scaled.abs_diff(plain) <= plain / 4,
+        "{solid}: {scaled} rim segments vs {plain} unscaled"
+      );
+    }
+    // A sphere has no rim to outline, scaled or not.
+    assert_eq!(red_strokes("Scale[Sphere[], {2, 1, 1}]"), 0);
+  }
+
   /// `ViewAngle -> All` opens the camera just far enough to hold the
   /// sphere around the box: for a cube of side 2 seen from 20 away, the
   /// half angle is `ArcSin[Sqrt[3]/20]`, and the cube's near face (19
@@ -6206,6 +7099,47 @@ mod translucent_layers {
     );
     assert!(!has_translucent_polygon(&s));
     assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
+  }
+
+  /// Solids of different opacities whose facets interleave in depth keep
+  /// a layer per opacity. Regression: each change of opacity closed every
+  /// open layer, so two solids side by side were split into a layer per
+  /// facet and showed the tessellation as seams.
+  #[test]
+  fn solids_of_different_opacities_keep_their_layers() {
+    let pair = |second: &str| {
+      let s = svg(&format!(
+        "Graphics3D[{{Opacity[0.7], Ellipsoid[{{0, 0, 0}}, {{1, 6, 1}}], \
+         Opacity[{second}], Ellipsoid[{{3, 0, 0}}, {{1, 6, 1}}]}}, \
+         Boxed -> False]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      layers(&s)
+    };
+    let (same, different) = (pair("0.7"), pair("0.3"));
+    assert!((1..=3).contains(&same), "{same}");
+    assert!(different <= 2 * same, "{different} vs {same}");
+  }
+
+  /// Mesh lines drawn on a translucent surface wait over its open layers
+  /// instead of closing them. Regression: every mesh line piece closed the
+  /// layers, so the facets were painted in hundreds of layers whose cuts
+  /// traced the tessellation across the surface.
+  #[test]
+  fn mesh_lines_on_a_translucent_surface_keep_its_layers() {
+    let surface = |mesh: &str| {
+      let s = svg(&format!(
+        "Show[ParametricPlot3D[{{2 Cos[t] Sin[p], 2 Sin[t] Sin[p], \
+         2 Cos[p]}}, {{t, Pi/3, 2 Pi/3}}, {{p, Pi/3, 2 Pi/3}}, \
+         Mesh -> {mesh}, PlotStyle -> Opacity[0.7]]]"
+      ));
+      assert!(!has_translucent_polygon(&s));
+      (layers(&s), s.matches("<line ").count())
+    };
+    let (plain, _) = surface("None");
+    let (meshed, mesh_lines) = surface("{3, 3}");
+    assert!(mesh_lines > 10, "{mesh_lines}");
+    assert!(meshed <= plain + 4, "{meshed} vs {plain}");
   }
 
   /// Translucent pieces that cover each other still stack: overlapping
@@ -6532,6 +7466,30 @@ mod text3d_face_and_frame {
     assert_eq!(attr(panel, "y"), attr(picture, "y"));
   }
 
+  /// The text of a `Row` label holding a matrix is set in the proportional
+  /// text face, as the 2D `Text` sets it, not the monospace face of
+  /// typeset output; a `FontFamily` directive still picks its face.
+  #[test]
+  fn row_with_matrix_label_uses_the_text_face() {
+    let tag_of = |svg: &str, text: &str| -> String {
+      let at = svg.find(&format!(">{text}</text>")).expect("label text");
+      svg[svg[..at].rfind("<text").unwrap()..at].to_string()
+    };
+    for (head, pos) in [("Graphics3D", "{0, 0, 1}"), ("Graphics", "{0, 0}")] {
+      let svg = export(&format!(
+        r#"{head}[{{Text[Style[Row[{{"ab=", MatrixForm[{{1, 0}}]}}], 14, Bold], {pos}]}}]"#
+      ));
+      let tag = tag_of(&svg, "ab=");
+      assert!(tag.contains("sans-serif"), "{head}: {tag}");
+      assert!(!tag.contains("monospace"), "{head}: {tag}");
+    }
+    let svg = export(
+      r#"Graphics3D[{FontFamily -> "Courier", Text[Row[{"ab=", MatrixForm[{1, 0}]}], {0, 0, 1}]}]"#,
+    );
+    let tag = tag_of(&svg, "ab=");
+    assert!(tag.contains("Courier"), "{tag}");
+  }
+
   /// A `Grid` without a frame is still set as lines of text.
   #[test]
   fn unframed_grid_label_stays_text() {
@@ -6540,5 +7498,193 @@ mod text3d_face_and_frame {
     );
     assert!(!svg.contains("<svg x="), "{svg}");
     assert!(svg.contains("abc"), "{svg}");
+  }
+}
+
+mod list_volume_plots {
+  use super::*;
+
+  /// `array[[k, j, i]]` sits at x = i, y = j, z = k: the array becomes the
+  /// `Raster3D` as it is, spanning the sample positions `1 … n`.
+  #[test]
+  fn list_density_plot3d_rasters_the_array() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListDensityPlot3D[Table[i + 2 j + 3 k, {k, 2}, {j, 3}, {i, 4}]]; \
+         {Head[g], Dimensions[g[[1, 1, 1]]], g[[1, 1, 2]], \
+         PlotRange /. Options[g]}"
+      )
+      .unwrap(),
+      "{Graphics3D, {2, 3, 4}, {{1., 1., 1.}, {4., 3., 2.}}, \
+       {{1., 4.}, {1., 3.}, {1., 2.}}}"
+    );
+  }
+
+  #[test]
+  fn list_density_plot3d_uses_data_range_and_passes_options_on() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListDensityPlot3D[Table[x y z, {z, 3}, {y, 3}, {x, 3}], \
+         DataRange -> {{-1, 1}, {0, 2}, {-2, 2}}, Axes -> False]; \
+         {g[[1, 1, 2]], Axes /. Options[g]}"
+      )
+      .unwrap(),
+      "{{{-1., 0., -2.}, {1., 2., 2.}}, False}"
+    );
+  }
+
+  /// The samples a `RegionFunction` rejects (called with x, y, z and the
+  /// value) are left out, as transparent cells.
+  #[test]
+  fn list_density_plot3d_honors_region_function() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListDensityPlot3D[Table[x, {z, 2}, {y, 2}, {x, 3}], \
+         RegionFunction -> Function[{x, y, z, f}, f < 3]]; \
+         Union[Flatten[g[[1, 1, 1]][[All, All, 3]]]]"
+      )
+      .unwrap(),
+      "{0.}"
+    );
+    assert_eq!(
+      interpret(
+        "g = DensityPlot3D[x, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         PlotPoints -> 3, RegionFunction -> Function[{x, y, z}, x < 0.5]]; \
+         Union[Flatten[g[[1, 1, 1]][[All, All, 3]]]]"
+      )
+      .unwrap(),
+      "{0.}"
+    );
+  }
+
+  #[test]
+  fn list_density_plot3d_leaves_non_arrays_unevaluated() {
+    clear_state();
+    for data in ["{1, 2, 3}", "{{1, 2}, {3, 4}}", "{{{1, 2}, {3}}}"] {
+      let expr = format!("ListDensityPlot3D[{data}]");
+      assert_eq!(interpret(&expr).unwrap(), expr);
+    }
+  }
+
+  /// Without a slice specification the three center planes are drawn; the
+  /// array is interpolated linearly between its samples, so a linear
+  /// array's values on them span its full range.
+  #[test]
+  fn list_slice_density_plot3d_defaults_to_center_planes() {
+    clear_state();
+    let plot = "ListSliceDensityPlot3D[Table[x + y + z, {z, 3}, {y, 3}, \
+                {x, 3}], PlotPoints -> 3]";
+    assert_eq!(
+      interpret(&format!(
+        "{{Head[{plot}], SameQ[{plot}, ListSliceDensityPlot3D[Table[x + y \
+         + z, {{z, 3}}, {{y, 3}}, {{x, 3}}], \"CenterPlanes\", PlotPoints \
+         -> 3]], Length[First[{plot}[[1, 1]]]], PlotRange /. \
+         Options[{plot}]}}"
+      ))
+      .unwrap(),
+      "{Graphics3D, True, 19, {{1., 3.}, {1., 3.}, {1., 3.}}}"
+    );
+  }
+
+  #[test]
+  fn list_slice_contour_plot3d_draws_bands_on_the_slices() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = ListSliceContourPlot3D[Table[x + y + z, {z, 3}, {y, 3}, \
+         {x, 3}], \"ZStackedPlanes\", DataRange -> {{0, 1}, {0, 1}, \
+         {0, 1}}, Contours -> 3]; {Head[g], Length[g[[1, 1, 2]]] - 1, \
+         PlotRange /. Options[g]}"
+      )
+      .unwrap(),
+      "{Graphics3D, 4, {{0., 1.}, {0., 1.}, {0., 1.}}}"
+    );
+  }
+
+  /// The slice plots draw only the facets a `RegionFunction` keeps.
+  #[test]
+  fn slice_plots_honor_region_function() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "count[g_] := Length[Cases[g, Polygon[__], Infinity]]; \
+         d = Table[x, {z, 5}, {y, 5}, {x, 5}]; \
+         {count[ListSliceDensityPlot3D[d, \"ZStackedPlanes\"]], \
+         count[ListSliceDensityPlot3D[d, \"ZStackedPlanes\", \
+         RegionFunction -> Function[{x, y, z}, x <= 3]]]}"
+      )
+      .unwrap(),
+      "{48, 24}"
+    );
+  }
+}
+
+mod translucent_surface_seams {
+  use super::*;
+
+  /// The translucent layers (`<g opacity="…">` groups) an SVG paints.
+  fn layer_count(svg: &str) -> usize {
+    svg.matches("<g opacity=").count()
+  }
+
+  /// How many facets are widened across a cut into their neighbor (drawn
+  /// with more than three corners), which hides the anti-aliasing seam.
+  fn widened_count(svg: &str) -> usize {
+    svg
+      .split("<polygon points=\"")
+      .skip(1)
+      .filter(|p| p.split('"').next().unwrap().split_whitespace().count() > 3)
+      .count()
+  }
+
+  const SURFACE: &str = "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, \
+    PlotStyle -> Opacity[0.5], Mesh -> None, \
+    RegionFunction -> Function[{x, y, z}, x^2 + y^2 < 1]]";
+
+  /// The boundary line of a translucent surface cut by a `RegionFunction`
+  /// no longer closes the open translucent layer at every piece, which
+  /// split the surface into over a hundred layers with light seams along
+  /// every cut between them; its facets are widened across their cuts.
+  #[test]
+  fn region_boundary_keeps_one_translucent_layer() {
+    let s = svg(SURFACE);
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(
+      widened_count(&s) * 2 > polygon_count(&s),
+      "{} of {} facets widened",
+      widened_count(&s),
+      polygon_count(&s)
+    );
+  }
+
+  /// The same holds when the surface is combined with other primitives by
+  /// `Show`, which renders it as a general `Graphics3D` scene.
+  #[test]
+  fn region_boundary_keeps_layers_in_a_shown_scene() {
+    let s = svg(&format!(
+      "Show[{SURFACE}, Graphics3D[{{Blue, \
+       Line[{{{{0.5, 0.5, 0}}, {{0.5, 0.5, 1}}}}]}}]]"
+    ));
+    assert!(layer_count(&s) <= 8, "{} layers", layer_count(&s));
+    assert!(s.contains("stroke=\"rgb(0,0,255)\""), "{s}");
+  }
+
+  /// A line behind a translucent surface is still painted before the
+  /// surface facets in front of it, so it shows through them dimmed.
+  #[test]
+  fn line_behind_translucent_surface_stays_beneath_it() {
+    let s = svg(
+      "Graphics3D[{{Opacity[0.5], Red, Sphere[{0, 0, 0}, 1]}, \
+       {Blue, Line[{{0, 0, -0.5}, {0, 0, 0.5}}]}}, ViewPoint -> {3, 1, 0.7}]",
+    );
+    let line = s.find("stroke=\"rgb(0,0,255)\"").expect("the line");
+    let last_layer = s.rfind("<g opacity=").expect("a translucent layer");
+    assert!(
+      line < last_layer,
+      "the line is painted over the front facets"
+    );
   }
 }
