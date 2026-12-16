@@ -999,10 +999,7 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(graph) = parse_smiles(spec) {
         return Ok(graph_to_expr(&graph));
       }
-      crate::emit_message(&format!(
-        "Molecule::nointerp: Unable to interpret the input \"{spec}\" as a molecule."
-      ));
-      Ok(unevaluated("Molecule", args))
+      Ok(not_interpretable(args))
     }
     // Explicit atom/bond lists keep hydrogens implicit; the optional third
     // argument is the (ignored) metadata list.
@@ -1013,14 +1010,29 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None => Ok(unevaluated("Molecule", args)),
       }
     }
+    // Nor does any other lone expression but an entity.
+    [spec] if !matches!(spec, Expr::FunctionCall { name, .. } if name == "Entity") => {
+      Ok(not_interpretable(args))
+    }
     _ => Ok(unevaluated("Molecule", args)),
   }
 }
 
+/// `Molecule::nintrp` for a lone specification that names no molecule.
+fn not_interpretable(args: &[Expr]) -> Expr {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "Molecule::nintrp: Unable to interpret ",
+    &args[0],
+    " as a name or chemical identifier.",
+  ));
+  unevaluated("Molecule", args)
+}
+
 /// MoleculeQ[expr] — True for a valid canonical molecule expression.
 pub fn molecule_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Any other count is no molecule either.
   if args.len() != 1 {
-    return Ok(unevaluated("MoleculeQ", args));
+    return Ok(bool_expr(false));
   }
   let valid = graph_from_molecule_expr(&args[0]).is_some();
   Ok(bool_expr(valid))
@@ -1046,9 +1058,10 @@ pub fn connected_molecule_components_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let Some(graph) = graph_from_molecule_arg(&args[0]) else {
-    crate::emit_message(&format!(
-      "ConnectedMoleculeComponents::mol: Argument {} is not a valid molecule.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ConnectedMoleculeComponents::mol: Argument ",
+      &args[0],
+      " is not a valid molecule.",
     ));
     return Ok(unevaluated("ConnectedMoleculeComponents", args));
   };
