@@ -309,6 +309,11 @@ enum Arg {
   UnitNum,
   /// Strictly positive numeric (Log, Gamma, GeometricMean, …)
   PosNum,
+  /// Strictly positive exact number, for the functions whose machine values
+  /// wolframscript does not round correctly (Bessel, exponential integrals,
+  /// PolyGamma): a machine argument would only compare last digits, where
+  /// Woxi is the correctly rounded one (see conformance_gaps.md).
+  PosExactNum,
   /// Complex number `a + b I`
   ComplexNum,
   /// Odd integer in 1..=max (JacobiSymbol's modulus, …)
@@ -636,7 +641,7 @@ const FN_SPECS: &[FnSpec] = &[
   f("Gamma", &[Arg::IntIn(1, 6), Arg::IntIn(0, 6)]),
   f("LogGamma", &[Arg::PosNum]),
   f("Beta", &[Arg::IntIn(1, 8), Arg::IntIn(1, 8)]),
-  f("PolyGamma", &[Arg::PosNum]),
+  f("PolyGamma", &[Arg::PosExactNum]),
   f("PolyGamma", &[Arg::Nat(3), Arg::IntIn(1, 6)]),
   f("Erf", &[Arg::ExactNum]),
   f("Erfc", &[Arg::ExactNum]),
@@ -644,21 +649,21 @@ const FN_SPECS: &[FnSpec] = &[
   f("InverseErf", &[Arg::UnitNum]),
   f("Zeta", &[Arg::IntIn(-6, 8)]),
   f("PolyLog", &[Arg::IntIn(-2, 4), Arg::UnitNum]),
-  f("ExpIntegralE", &[Arg::Nat(4), Arg::PosNum]),
+  f("ExpIntegralE", &[Arg::Nat(4), Arg::PosExactNum]),
   f("ExpIntegralEi", &[Arg::ExactNum]),
-  f("LogIntegral", &[Arg::PosNum]),
+  f("LogIntegral", &[Arg::PosExactNum]),
   f("SinIntegral", &[Arg::ExactNum]),
-  f("CosIntegral", &[Arg::PosNum]),
+  f("CosIntegral", &[Arg::PosExactNum]),
   f("SinhIntegral", &[Arg::ExactNum]),
-  f("CoshIntegral", &[Arg::PosNum]),
+  f("CoshIntegral", &[Arg::PosExactNum]),
   f("FresnelS", &[Arg::ExactNum]),
   f("FresnelC", &[Arg::ExactNum]),
   f("AiryAi", &[Arg::ExactNum]),
   f("AiryBi", &[Arg::ExactNum]),
   f("BesselJ", &[Arg::IntIn(0, 4), Arg::ExactNum]),
-  f("BesselY", &[Arg::IntIn(0, 4), Arg::PosNum]),
+  f("BesselY", &[Arg::IntIn(0, 4), Arg::PosExactNum]),
   f("BesselI", &[Arg::IntIn(0, 4), Arg::ExactNum]),
-  f("BesselK", &[Arg::IntIn(0, 4), Arg::PosNum]),
+  f("BesselK", &[Arg::IntIn(0, 4), Arg::PosExactNum]),
   f("ArithmeticGeometricMean", &[Arg::PosNum, Arg::PosNum]),
   f(
     "Hypergeometric2F1",
@@ -1061,6 +1066,12 @@ impl Generator {
       Arg::TrigNum => gen_trig_arg(rng),
       Arg::UnitNum => gen_unit_num(rng),
       Arg::PosNum => gen_pos_num(rng),
+      Arg::PosExactNum => loop {
+        let n = gen_pos_num(rng);
+        if !matches!(n, Expr::RealTenths(_)) {
+          break n;
+        }
+      },
       Arg::ComplexNum => gen_complex(rng),
       Arg::OddNat(max) => Expr::Int(2 * rng.range(0, (max - 1) / 2) + 1),
       Arg::Frac(max_k, den) => Expr::Call(
@@ -1680,7 +1691,59 @@ enum CompareMode {
   Stdout,
 }
 
+/// Masks the number of a `Module` local symbol (`b$17270` → `b$N`): it
+/// depends on how many `Module`s the session evaluated before, so the two
+/// sides of a case print different ones for the same symbol (an
+/// unevaluated `If` keeps a local variable in its held branches).
+fn mask_module_numbers(s: &str) -> String {
+  static LOCAL: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+      regex::Regex::new(r"\b([A-Za-z][A-Za-z0-9]*)\$[0-9]+\b").unwrap()
+    });
+  LOCAL.replace_all(s, "${1}$$N").into_owned()
+}
+
+/// Cuts an arbitrary-precision number's mantissa to the digits its
+/// precision vouches for, less one (`2.718281828459045235360287471`21.` →
+/// `2.7182818284590452353`21.`). The guard digits past them are noise
+/// that depends on Wolfram's internal working precision, and even on the
+/// route a number took (see conformance_gaps.md).
+fn mask_guard_digits(s: &str) -> String {
+  static BIGFLOAT: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+      regex::Regex::new(r"([0-9]*\.[0-9]*)`([0-9]+(?:\.[0-9]*)?)").unwrap()
+    });
+  BIGFLOAT
+    .replace_all(s, |caps: &regex::Captures| {
+      let mantissa = &caps[1];
+      let precision = &caps[2];
+      let Ok(p) = precision.parse::<f64>() else {
+        return caps[0].to_string();
+      };
+      let keep = (p.floor() as usize).saturating_sub(1).max(1);
+      let mut out = String::new();
+      let mut significant = 0;
+      for c in mantissa.chars() {
+        if c.is_ascii_digit() {
+          if significant >= keep {
+            continue;
+          }
+          if c != '0' || significant > 0 {
+            significant += 1;
+          }
+        }
+        out.push(c);
+      }
+      format!("{out}`{precision}")
+    })
+    .into_owned()
+}
+
 fn canonicalize(out: &RunOutput, mode: CompareMode) -> String {
+  mask_guard_digits(&mask_module_numbers(&canonicalize_streams(out, mode)))
+}
+
+fn canonicalize_streams(out: &RunOutput, mode: CompareMode) -> String {
   match mode {
     CompareMode::Stdout => out.stdout.trim_end().to_string(),
     CompareMode::Combined => {
@@ -2248,6 +2311,23 @@ mod tests {
     let implemented: HashSet<String> =
       FN_SPECS.iter().map(|s| s.name.to_string()).collect();
     Generator::new(&implemented, 4)
+  }
+
+  #[test]
+  fn module_numbers_are_masked() {
+    assert_eq!(
+      mask_module_numbers("If[{-2, 0} == -1, b$17270, x$1 + $Line + a$b]"),
+      "If[{-2, 0} == -1, b$N, x$N + $Line + a$b]"
+    );
+  }
+
+  #[test]
+  fn guard_digits_are_masked() {
+    assert_eq!(
+      mask_guard_digits("{2.71828182845904523536028747135`21., 0.0012345`5.5}"),
+      "{2.7182818284590452353`21., 0.001234`5.5}"
+    );
+    assert_eq!(mask_guard_digits("x`2 + 3.``30"), "x`2 + 3.``30");
   }
 
   /// Every curated function must be marked implemented in functions.csv —

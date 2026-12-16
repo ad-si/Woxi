@@ -340,13 +340,15 @@ pub fn dispatch_calculus_functions(
       // argument that is a number belongs to the multi-index form
       // `Derivative[n1, n2][f]`, which flattens the same way and must not be
       // read as a function to differentiate.
-      if matches!(
-        &args[1],
-        Expr::FunctionCall { .. }
-          | Expr::CurriedCall { .. }
-          | Expr::Function { .. }
-          | Expr::NamedFunction { .. }
-      ) && let Some(value) =
+      if matches!(&args[0], Expr::Integer(_))
+        && matches!(
+          &args[1],
+          Expr::FunctionCall { .. }
+            | Expr::CurriedCall { .. }
+            | Expr::Function { .. }
+            | Expr::NamedFunction { .. }
+        )
+        && let Some(value) =
         apply_derivative_of_value(&args[0], &args[1], &args[2])
       {
         return Some(value);
@@ -529,7 +531,7 @@ pub fn dispatch_calculus_functions(
     "Curl" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::curl_ast(args));
     }
-    "FrenetSerretSystem" if args.len() == 2 => {
+    "FrenetSerretSystem" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::frenet_serret_system_ast(
         args,
       ));
@@ -539,6 +541,22 @@ pub fn dispatch_calculus_functions(
     }
     "Laplacian" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::laplacian_ast(args));
+    }
+    // A scalar (what is no list) has no divergence over a list of
+    // variables.
+    "Div"
+      if args.len() == 2
+        && matches!(&args[1], Expr::List(_))
+        && !matches!(&args[0], Expr::List(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SparseArray") =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Div::sclr: The scalar expression ",
+        &args[0],
+        " does not have a divergence.",
+      ));
+      return Some(Ok(unevaluated("Div", args)));
     }
     "Div" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::calculus_ast::div_ast(args));
@@ -683,6 +701,16 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(f));
     }
+    // Anything but a series is its own zeroth coefficient
+    // (`SeriesCoefficient[f[x], 0]` is `f[x]`).
+    "SeriesCoefficient"
+      if args.len() == 2
+        && matches!(args[1], Expr::Integer(0))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if name == "SeriesData") =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
     "SeriesCoefficient" if args.len() == 2 => {
       // SeriesCoefficient[SeriesData[x, x0, coeffs, nmin, nmax, den], q]
       // — query a SeriesData directly. `q` may be an Integer or a
@@ -771,6 +799,20 @@ pub fn dispatch_calculus_functions(
               return Some(Ok(Expr::Integer(0)));
             }
           }
+          // A series free of x (an `f` that cancels to a constant) has
+          // only its zeroth coefficient.
+          Ok(ref constant)
+            if matches!(&spec[0], Expr::Identifier(v)
+              if !crate::functions::polynomial_ast::contains_var(constant, v))
+              && !matches!(constant, Expr::FunctionCall { name, .. }
+                if name == "Series") =>
+          {
+            return Some(Ok(if n == 0 {
+              constant.clone()
+            } else {
+              Expr::Integer(0)
+            }));
+          }
           Ok(_) => {}
           Err(e) => return Some(Err(e)),
         }
@@ -796,7 +838,7 @@ pub fn dispatch_calculus_functions(
         args,
       ));
     }
-    "Convolve" if args.len() == 4 => {
+    "Convolve" if args.len() >= 4 => {
       return Some(crate::functions::convolve_ast::convolve_ast(args));
     }
     "FourierCoefficient" if args.len() == 3 => {
@@ -916,6 +958,11 @@ pub fn dispatch_calculus_functions(
           Ok(f) => f,
           Err(e) => return Some(Err(e)),
         };
+      // Data that builds no function leaves the call as written.
+      if matches!(&function, Expr::FunctionCall { name: head, .. } if head == name)
+      {
+        return Some(Ok(crate::helpers::unevaluated(name, args)));
+      }
       return Some(evaluate_expr_to_expr(&Expr::CurriedCall {
         func: Box::new(function),
         args: vec![args[1].clone()],

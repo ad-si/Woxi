@@ -11,10 +11,10 @@ use crate::{ENV, InterpreterError, PART_DEPTH, StoredValue, interpret};
 use num_bigint::{BigInt, Sign};
 
 pub(crate) mod assignment;
-mod attributes;
+pub(crate) mod attributes;
 mod binary_ops;
 pub mod contexts;
-mod core_eval;
+pub(crate) mod core_eval;
 pub mod dispatch;
 pub(crate) mod function_application;
 pub mod functions;
