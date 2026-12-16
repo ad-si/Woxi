@@ -3665,6 +3665,36 @@ mod convex_hull_mesh {
     assert_eq!(interpret("ConvexHullMesh[x]").unwrap(), "ConvexHullMesh[x]");
   }
 
+  // Regression: on a dense, small-scale point cloud with many nearly
+  // coplanar points, the incremental 3D hull used to treat faces that were
+  // not connected to the region a new point sees as visible too, leaving a
+  // non-manifold mesh whose face count blew up (out of memory for a few
+  // thousand points). Every point of a latitude/longitude sphere is a hull
+  // vertex, the planar quads between rings and the two polar caps are the
+  // faces, and the counts satisfy Euler's formula V - E + F = 2.
+  #[test]
+  fn dense_small_sphere_3d() {
+    for (rings, steps, radius) in
+      [(19, 40, "1/10"), (29, 60, "1/10"), (19, 40, "3")]
+    {
+      let code = format!(
+        "pts = N[Flatten[Table[{radius} {{Sin[t] Cos[p], Sin[t] Sin[p], Cos[t]}}, \
+         {{t, Pi/{d}, {rings} Pi/{d}, Pi/{d}}}, {{p, 0, 2 Pi - 2 Pi/{steps}, 2 Pi/{steps}}}], 1]]; \
+         m = ConvexHullMesh[pts]; \
+         {{Length[MeshCells[m, 0]], Length[MeshCells[m, 1]], \
+         Length[MeshCells[m, 2]], Union[Length /@ MeshCells[m, 2][[All, 1]]]}}",
+        d = rings + 1
+      );
+      let vertices = rings * steps;
+      let faces = (rings - 1) * steps + 2;
+      let edges = vertices + faces - 2;
+      assert_eq!(
+        interpret(&code).unwrap(),
+        format!("{{{vertices}, {edges}, {faces}, {{4, {steps}}}}}")
+      );
+    }
+  }
+
   #[test]
   fn head_symbol() {
     assert_eq!(interpret("Head[ConvexHullMesh]").unwrap(), "Symbol");
@@ -11341,6 +11371,104 @@ mod planar_mesh_booleans {
       "{{{{0., 0.}, {1., 0.}, {1., 1.}}, {{5., 5.}, {6., 5.}, {6., 6.}}}, \
        {{Polygon[{1, 2, 3}]}, {Polygon[{1, 2, 3}]}}, 1, \
        {{{0., 0.}, {1., 0.}, {2., 0.}}}}"
+    );
+  }
+}
+
+mod boundary_discretize_region {
+  use super::*;
+
+  #[test]
+  fn single_polygon() {
+    assert_eq!(
+      interpret("BoundaryDiscretizeRegion[Polygon[{{0,0},{1,0},{1,1},{0,1}}]]")
+        .unwrap(),
+      "BoundaryMeshRegion[{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}, \
+       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+    );
+  }
+
+  // A multi-polygon is the boundary of the union of its polygons: the
+  // shared side between the two squares disappears.
+  #[test]
+  fn multi_polygon_merges_shared_sides() {
+    assert_eq!(
+      interpret(
+        "MeshPrimitives[BoundaryDiscretizeRegion[Polygon[{\
+         {{0,0},{1,0},{1,1},{0,1}}, {{1,0},{2,0},{2,1},{1,1}}}]], 2]"
+      )
+      .unwrap(),
+      "{Polygon[{{0., 0.}, {1., 0.}, {2., 0.}, {2., 1.}, {1., 1.}, {0., 1.}}]}"
+    );
+  }
+
+  // Overlapping, clockwise-wound pieces still give one outline.
+  #[test]
+  fn multi_polygon_overlapping_clockwise() {
+    assert_eq!(
+      interpret(
+        "MeshPrimitives[BoundaryDiscretizeRegion[Polygon[{\
+         {{0,0},{0,2},{2,2},{2,0}}, {{1,1},{3,1},{3,3},{1,3}}}]], 2] // \
+         Map[Area]"
+      )
+      .unwrap(),
+      "{7.}"
+    );
+  }
+
+  // Disjoint pieces give one 2-cell each.
+  #[test]
+  fn disjoint_pieces() {
+    assert_eq!(
+      interpret(
+        "MeshPrimitives[BoundaryDiscretizeRegion[Polygon[{\
+         {{0,0},{1,0},{1,1},{0,1}}, {{3,0},{4,0},{4,1},{3,1}}}]], 2]"
+      )
+      .unwrap(),
+      "{Polygon[{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}], \
+       Polygon[{{3., 0.}, {4., 0.}, {4., 1.}, {3., 1.}}]}"
+    );
+  }
+
+  // Many pieces of a tiling merge into the outline of the whole tile.
+  #[test]
+  fn tiling_of_unit_squares() {
+    assert_eq!(
+      interpret(
+        "Length[MeshCoordinates[BoundaryDiscretizeRegion[Polygon[\
+         Flatten[Table[{{i,j},{i+1,j},{i+1,j+1},{i,j+1}}, {i,0,9}, {j,0,9}], 1]]]]]"
+      )
+      .unwrap(),
+      "40"
+    );
+  }
+
+  #[test]
+  fn rectangle() {
+    assert_eq!(
+      interpret("BoundaryDiscretizeRegion[Rectangle[{0,0},{2,1}]]").unwrap(),
+      "BoundaryMeshRegion[{{0., 0.}, {2., 0.}, {2., 1.}, {0., 1.}}, \
+       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+    );
+  }
+
+  #[test]
+  fn boundary_mesh_is_kept() {
+    assert_eq!(
+      interpret(
+        "r = ConvexHullMesh[{{0,0},{1,0},{0,1}}]; \
+         BoundaryDiscretizeRegion[r] === r"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn symbolic_stays_unevaluated() {
+    assert_eq!(
+      interpret("BoundaryDiscretizeRegion[x]").unwrap(),
+      "BoundaryDiscretizeRegion[x]"
     );
   }
 }

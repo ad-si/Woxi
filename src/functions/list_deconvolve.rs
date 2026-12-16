@@ -20,8 +20,11 @@
 //!   minimum for TSVD; Wiener uses 1/100).
 //!
 //! The iterative methods (`"Hybrid"`, `"RichardsonLucy"`,
-//! `"SteepestDescent"`, `"TotalVariation"`) are not implemented: such calls
-//! stay unevaluated.
+//! `"SteepestDescent"`, `"TotalVariation"`) live in [`iterative`]; they run
+//! on the same spectral blur operator but are not transcriptions of
+//! Wolfram's code, so their results only approximate Wolfram's.
+
+mod iterative;
 
 use crate::InterpreterError;
 use crate::helpers::unevaluated;
@@ -609,6 +612,22 @@ enum Method {
   Tikhonov,
   Tsvd,
   Wiener,
+  Hybrid,
+  RichardsonLucy,
+  SteepestDescent,
+  TotalVariation,
+}
+
+impl Method {
+  fn is_iterative(self) -> bool {
+    matches!(
+      self,
+      Method::Hybrid
+        | Method::RichardsonLucy
+        | Method::SteepestDescent
+        | Method::TotalVariation
+    )
+  }
 }
 
 fn solve(
@@ -670,7 +689,9 @@ fn solve(
             .map(|i| if a[i] > alpha { x[i] / a[i] } else { 0.0 })
             .collect()
         }
-        Method::Wiener => unreachable!("Wiener never uses the DCT"),
+        _ => unreachable!(
+          "Wiener never uses the DCT, iterative methods never get here"
+        ),
       };
       idct(&out, dims)
     }
@@ -731,7 +752,7 @@ fn solve(
             })
             .collect()
         }
-        Method::Wiener => {
+        _ => {
           let alpha = param.unwrap_or(0.01);
           (0..n)
             .map(|i| {
@@ -804,16 +825,21 @@ pub fn list_deconvolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// The method and regularization parameter a deconvolution runs with, as
-/// given by its `Method` option.
+/// given by its `Method` option, and (for the iterative methods) the
+/// `"Preconditioned"` suboption and the `MaxIterations` option.
 #[derive(Clone, Copy)]
 pub(crate) struct Settings {
   method: Method,
   param: Option<f64>,
+  preconditioned: bool,
+  iterations: Option<usize>,
 }
 
-/// Reads the `Method` option (`"DampedLS"` by default, or `{name, param}`).
-/// `None` when it is invalid (after a `head::mtd`/`head::param` message) or
-/// names an iterative method, which is not implemented.
+/// Reads the `Method` option (`"DampedLS"` by default, `{name, param}` for
+/// the spectral methods, or `{name, "Preconditioned" -> p}` and, for
+/// `"TotalVariation"`, `{name, "Regularization" -> μ}` for the iterative
+/// ones) and the `MaxIterations` option. `None` when it is invalid (after a
+/// `head::mtd`/`head::param` message).
 pub(crate) fn method_settings(head: &str, opts: &[Expr]) -> Option<Settings> {
   let msg = |text: String| crate::emit_message(&format!("{head}::{text}"));
   // ImageDeconvolve words its messages slightly differently.
@@ -831,10 +857,10 @@ pub(crate) fn method_settings(head: &str, opts: &[Expr]) -> Option<Settings> {
       "Tikhonov" => Some(Method::Tikhonov),
       "TSVD" => Some(Method::Tsvd),
       "Wiener" => Some(Method::Wiener),
-      // Iterative methods: not implemented.
-      "Hybrid" | "RichardsonLucy" | "SteepestDescent" | "TotalVariation" => {
-        return None;
-      }
+      "Hybrid" => Some(Method::Hybrid),
+      "RichardsonLucy" => Some(Method::RichardsonLucy),
+      "SteepestDescent" => Some(Method::SteepestDescent),
+      "TotalVariation" => Some(Method::TotalVariation),
       _ => None,
     },
     _ => None,
@@ -847,7 +873,37 @@ pub(crate) fn method_settings(head: &str, opts: &[Expr]) -> Option<Settings> {
     ));
     return None;
   };
-  let param = match sub.first() {
+  // Iterative methods take their parameters as suboption rules.
+  let suboption = |key: &str| {
+    sub.iter().rev().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::String(n) if n == key) => {
+        Some(replacement.as_ref())
+      }
+      _ => None,
+    })
+  };
+  let preconditioned = matches!(suboption("Preconditioned"), Some(Expr::Identifier(t)) if t == "True");
+  let iterations = match option(opts, "MaxIterations") {
+    Some(Expr::Integer(n)) if *n > 0 => usize::try_from(*n).ok(),
+    _ => None,
+  };
+  let raw_param = if method.is_iterative() {
+    if method == Method::TotalVariation {
+      suboption("Regularization")
+    } else {
+      None
+    }
+  } else {
+    sub.first()
+  };
+  let param = match raw_param {
     None => None,
     Some(Expr::Identifier(s)) if s == "Automatic" => None,
     Some(p) => match crate::functions::math_ast::try_eval_to_f64(p) {
@@ -867,7 +923,21 @@ pub(crate) fn method_settings(head: &str, opts: &[Expr]) -> Option<Settings> {
     },
   };
 
-  Some(Settings { method, param })
+  Some(Settings {
+    method,
+    param,
+    preconditioned,
+    iterations,
+  })
+}
+
+/// Deconvolves `b` by `psf` with the method of `settings`.
+fn run(psf: &Array, b: &Array, settings: Settings) -> Vec<f64> {
+  if settings.method.is_iterative() {
+    iterative::solve(psf, b, settings)
+  } else {
+    solve(psf, b, settings.method, settings.param)
+  }
 }
 
 /// Deconvolves `data` (dims `data_dims`, every axis at least 3 long) by
@@ -888,7 +958,7 @@ pub(crate) fn deconvolve_array(
     dims: data_dims.to_vec(),
     data: data.to_vec(),
   };
-  solve(&psf, &b, settings.method, settings.param)
+  run(&psf, &b, settings)
 }
 
 fn deconvolve(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -907,26 +977,36 @@ fn deconvolve(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
         opts.extend(items.iter().cloned());
       }
       other => {
-        msg(format!(
-          "nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(other),
-          expr_to_string(&unevaluated(head, args))
-        ));
+        msg(crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(other),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 2 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated(head, args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return fail();
       }
     }
   }
   let Some(psf) = parse_real_array(&args[0]) else {
-    msg(format!(
-      "arginv: Expecting a nonempty real numeric array instead of {}.",
-      expr_to_string(&args[0])
+    msg(crate::syntax::format_message_with_expr(
+      "arginv: Expecting a nonempty real numeric array instead of ",
+      &args[0],
+      ".",
     ));
     return fail();
   };
   let Some(mut data) = parse_real_array(&args[1]) else {
-    msg(format!(
-      "arginv: Expecting a nonempty real numeric array instead of {}.",
-      expr_to_string(&args[1])
+    msg(crate::syntax::format_message_with_expr(
+      "arginv: Expecting a nonempty real numeric array instead of ",
+      &args[1],
+      ".",
     ));
     return fail();
   };
@@ -975,7 +1055,7 @@ fn deconvolve(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
       return fail();
     }
   }
-  let Some(Settings { method, param }) = method_settings(head, &opts) else {
+  let Some(settings) = method_settings(head, &opts) else {
     return fail();
   };
 
@@ -1000,7 +1080,7 @@ fn deconvolve(head: &str, args: &[Expr]) -> Result<Expr, InterpreterError> {
       data: data.data.clone(),
     }
   };
-  let x = solve(&psf, &b, method, param);
+  let x = run(&psf, &b, settings);
   let mut res = if padded {
     crop_one(&x, &b.dims)
   } else {
