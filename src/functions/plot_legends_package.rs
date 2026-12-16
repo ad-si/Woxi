@@ -616,7 +616,8 @@ fn build_plot_legend(
 }
 
 /// The legacy packages that announce on loading that they are obsolete.
-pub const OBSOLETE_PACKAGES: &[&str] = &["PlotLegends`", "VectorFieldPlots`"];
+pub const OBSOLETE_PACKAGES: &[&str] =
+  &["PlotLegends`", "Splines`", "VectorFieldPlots`"];
 
 /// `General::obspkg`, printed each time an obsolete package is read.
 pub fn announce_obsolete_package(ctx: &str) {

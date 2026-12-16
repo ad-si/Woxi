@@ -244,12 +244,13 @@ fn marker_colors(args: &[Expr], n: usize) -> Vec<String> {
 
 /// The user's options, which override the gauge's own.
 fn user_options(args: &[Expr]) -> Vec<String> {
-  const GAUGE_ONLY: [&str; 8] = [
+  const GAUGE_ONLY: [&str; 9] = [
     "GaugeStyle",
     "GaugeMarkers",
     "GaugeLabels",
     "GaugeFaceStyle",
     "GaugeFrameStyle",
+    "GaugeFrameSize",
     "ScaleDivisions",
     "ScaleRanges",
     "ScaleOrigin",
@@ -832,6 +833,43 @@ fn linear_face(args: &[Expr]) -> Option<String> {
   }
 }
 
+/// The bezel of a linear gauge: its fill and its width in scale units (the
+/// scale is one unit long). `GaugeFrameStyle` gives the fill and
+/// `GaugeFrameSize` the width (a number, or `Tiny` to `Large`); either one
+/// alone draws the bezel, a `None` of either draws none.
+fn linear_frame(args: &[Expr]) -> Option<(String, f64)> {
+  let style = option(args, "GaugeFrameStyle");
+  let size = option(args, "GaugeFrameSize");
+  let is_none =
+    |e: &Option<Expr>| matches!(e, Some(Expr::Identifier(n)) if n == "None");
+  if is_none(&style) || is_none(&size) {
+    return None;
+  }
+  let style =
+    style.filter(|e| !matches!(e, Expr::Identifier(n) if n == "Automatic"));
+  let width = match &size {
+    Some(Expr::Identifier(n)) => match n.as_str() {
+      "Tiny" => Some(0.01),
+      "Small" => Some(0.02),
+      "Medium" => Some(0.04),
+      "Large" => Some(0.06),
+      _ => None,
+    },
+    Some(e) => try_eval_to_f64(e).filter(|w| *w > 0.0),
+    None => None,
+  };
+  if style.is_none() && width.is_none() {
+    return None;
+  }
+  Some((
+    style.map_or_else(
+      || "GrayLevel[0.8]".to_string(),
+      |e| expr_to_source_form(&e),
+    ),
+    width.unwrap_or(0.02),
+  ))
+}
+
 /// `HorizontalGauge[value(s), {min, max}, opts]` / `VerticalGauge[…]`: a
 /// scale line with ticks and labels and a triangular pointer per value.
 pub fn linear_gauge_ast(
@@ -859,11 +897,39 @@ pub fn linear_gauge_ast(
     pt(p0.0, p0.1),
     pt(p1.0, p1.1)
   )];
-  if let Some(face) = linear_face(args) {
+  let (lo_x, lo_y) = (p0.0.min(p1.0), p0.1.min(p1.1));
+  let (hi_x, hi_y) = (p0.0.max(p1.0), p0.1.max(p1.1));
+  let frame = linear_frame(args);
+  let face = linear_face(args);
+  // The bezel is a band of the panel's edge: the frame fills the whole
+  // panel and the face covers all but that band.
+  let inset = match &frame {
+    Some((style, width)) => {
+      parts.push(format!(
+        "{{EdgeForm[GrayLevel[0.6]], {style}, Rectangle[{}, {}, RoundingRadius -> 0.05]}}",
+        pt(lo_x, lo_y),
+        pt(hi_x, hi_y)
+      ));
+      *width
+    }
+    None => 0.0,
+  };
+  let face = face.or_else(|| {
+    frame
+      .as_ref()
+      .map(|_| "LightDarkSwitched[GrayLevel[1], GrayLevel[1/3]]".to_string())
+  });
+  if let Some(face) = face {
+    let edge = if frame.is_some() {
+      "GrayLevel[0.6]"
+    } else {
+      "None"
+    };
     parts.push(format!(
-      "{{EdgeForm[None], {face}, Rectangle[{}, {}, RoundingRadius -> 0.05]}}",
-      pt(p0.0.min(p1.0), p0.1.min(p1.1)),
-      pt(p0.0.max(p1.0), p0.1.max(p1.1))
+      "{{EdgeForm[{edge}], {face}, Rectangle[{}, {}, RoundingRadius -> {}]}}",
+      pt(lo_x + inset, lo_y + inset),
+      pt(hi_x - inset, hi_y - inset),
+      num((0.05 - inset).max(0.01))
     ));
   }
   let scale_spec = LinearScale {

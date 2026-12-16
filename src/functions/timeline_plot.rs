@@ -43,19 +43,23 @@ pub fn timeline_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Data that holds no dates gives an empty timeline.
   let events = parse_events(&args[0]);
-  if events.is_empty() {
-    // Mirror Wolfram: return unevaluated for data we cannot interpret.
-    return Ok(unevaluated("TimelinePlot", args));
-  }
 
   let svg = render_timeline_svg(&events, svg_width, full_width);
   Ok(crate::graphics_result(svg))
 }
 
+/// `expr` evaluated again (it was evaluated already: its messages are not
+/// repeated).
+fn quiet_eval(expr: &Expr) -> Expr {
+  crate::quietly(|| evaluate_expr_to_expr(expr))
+    .unwrap_or_else(|_| expr.clone())
+}
+
 /// Parse the first argument into a flat list of timeline events.
 fn parse_events(arg: &Expr) -> Vec<TimelineEvent> {
-  let evaluated = evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone());
+  let evaluated = quiet_eval(arg);
 
   let mut events = Vec::new();
   match &evaluated {
@@ -87,7 +91,7 @@ fn parse_events(arg: &Expr) -> Vec<TimelineEvent> {
 
 /// Parse a single event specification (a list element).
 fn parse_one_event(item: &Expr) -> Option<TimelineEvent> {
-  let evaluated = evaluate_expr_to_expr(item).unwrap_or_else(|_| item.clone());
+  let evaluated = quiet_eval(item);
 
   match &evaluated {
     // Labeled[date, label] — explicit label wrapper.
@@ -125,7 +129,7 @@ fn parse_one_event(item: &Expr) -> Option<TimelineEvent> {
 
 /// Build an unlabeled event from a date-like expression.
 fn event_from_date(expr: &Expr) -> Option<TimelineEvent> {
-  let evaluated = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let evaluated = quiet_eval(expr);
 
   // DateInterval[{d1, d2}] — an explicit time span. Also matches the
   // canonical form DateInterval[{{d1, d2}}, granularity, calendar, timezone]
@@ -179,7 +183,7 @@ fn event_from_date(expr: &Expr) -> Option<TimelineEvent> {
 /// Handles raw numbers (already AbsoluteTime), date lists `{y,m,d,...}` and
 /// `DateObject[...]`.
 fn date_to_absolute_time(expr: &Expr) -> Option<f64> {
-  let evaluated = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let evaluated = quiet_eval(expr);
 
   if let Some(t) = try_eval_to_f64(&evaluated) {
     return Some(t);
@@ -203,7 +207,7 @@ fn date_to_absolute_time(expr: &Expr) -> Option<f64> {
 
 /// Render a label expression to display text (strings without their quotes).
 fn expr_to_label(expr: &Expr) -> String {
-  let evaluated = evaluate_expr_to_expr(expr).unwrap_or_else(|_| expr.clone());
+  let evaluated = quiet_eval(expr);
   match &evaluated {
     Expr::String(s) => s.clone(),
     other => expr_to_output(other),
@@ -248,22 +252,40 @@ fn timeline_ticks(x_min: f64, x_max: f64) -> (Vec<(f64, String)>, Vec<f64>) {
   let (y1, ..) = absolute_seconds_to_date(x_max);
   if months > 36.0 {
     // Years, a step of 1, 2, 5, 10, … apart.
-    let span = (y1 - y0 + 1) as f64;
-    let step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
-      .into_iter()
-      .find(|s| span / *s as f64 <= 5.0)
-      .unwrap_or(1000);
+    // A step of 1, 2 or 5 times a power of ten: only the majors are
+    // walked, so a span of astronomically many years stays cheap.
+    let span = (y1 as f64 - y0 as f64 + 1.0).max(1.0);
+    let mut step: i64 = 1;
+    'search: for decade in 0..18 {
+      for unit in [1, 2, 5] {
+        step = unit * 10_i64.pow(decade);
+        if span / step as f64 <= 5.0 {
+          break 'search;
+        }
+      }
+    }
     let mut majors = Vec::new();
     let mut minors = Vec::new();
-    for y in y0..=y1 + 1 {
+    let in_range = |y: i64| {
       let t = date_to_absolute_seconds(y, 1, 1, 0, 0, 0.0);
-      if t < x_min || t > x_max {
-        continue;
-      }
-      if y.rem_euclid(step) == 0 {
+      (t >= x_min && t <= x_max).then_some(t)
+    };
+    let mut y = y0.div_euclid(step).saturating_mul(step);
+    while y <= y1.saturating_add(1) {
+      if let Some(t) = in_range(y) {
         majors.push((t, y.to_string()));
-      } else if step <= 10 {
-        minors.push(t);
+      }
+      // The years between two majors are minor ticks on short spans.
+      if step <= 10 {
+        for minor in y.saturating_add(1)..y.saturating_add(step) {
+          if let Some(t) = in_range(minor) {
+            minors.push(t);
+          }
+        }
+      }
+      match y.checked_add(step) {
+        Some(next) => y = next,
+        None => break,
       }
     }
     return (majors, minors);
