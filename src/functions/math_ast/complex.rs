@@ -52,6 +52,28 @@ fn distribute_re_im(
       return Some(crate::evaluator::evaluate_expr_to_expr(&combined));
     }
   }
+  // Plus: the numeric terms' part is taken on its own, the rest of the sum
+  // keeps one head (`Re[x^2 - 1]` is `-1 + Re[x^2]`, `Re[x + y]` stays).
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Plus"
+    && args.len() >= 2
+  {
+    let (numeric, rest): (Vec<Expr>, Vec<Expr>) = args
+      .iter()
+      .cloned()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
+    if !numeric.is_empty() && !rest.is_empty() {
+      let sum = |mut terms: Vec<Expr>| {
+        if terms.len() == 1 {
+          terms.pop().unwrap()
+        } else {
+          plus(terms)
+        }
+      };
+      let combined = plus(vec![apply(sum(numeric)), apply(sum(rest))]);
+      return Some(crate::evaluator::evaluate_expr_to_expr(&combined));
+    }
+  }
   // Plus: split out the terms carrying an explicit I.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Plus"
@@ -1552,6 +1574,21 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // The tolerance must be a non-negative real number.
+  if let Some(tol) = args.get(1) {
+    let ok = crate::functions::predicate_ast::is_numeric_q(tol)
+      && crate::functions::math_ast::try_eval_to_f64(tol)
+        .is_some_and(|t| t >= 0.0 && t.is_finite());
+    if !ok {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Rationalize::tolnn: Tolerance specification ",
+        tol,
+        " must be a \
+         non-negative number.",
+      ));
+      return Ok(crate::helpers::unevaluated("Rationalize", args));
+    }
+  }
   // Rationalize leaves exact values (integers, rationals, symbolic
   // constants like Pi, symbolic expressions) alone unless a non-zero
   // tolerance is given. With a tolerance, we numerically evaluate the
@@ -1742,7 +1779,8 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if args.len() == 2 {
     // Rationalize[x, tol]: find rational with smallest denominator within tolerance
-    let tolerance = expr_to_num(&args[1]).unwrap_or(f64::EPSILON);
+    let tolerance = crate::functions::math_ast::try_eval_to_f64(&args[1])
+      .unwrap_or(f64::EPSILON);
     if tolerance == 0.0 {
       return Ok(match rationalize_machine_zero_tolerance(x) {
         Some((n, d)) if d == BigInt::from(1) => bigint_to_expr(n),

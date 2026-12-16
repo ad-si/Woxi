@@ -13,6 +13,30 @@ pub fn dispatch_structural(
         }));
       }
       2 => {
+        // Parameters are symbols (typed ones as `{x, type}` or
+        // `Typed[x, type]`); anything else is flpar.
+        let parameter = |e: &Expr| {
+          matches!(e, Expr::Identifier(_) | Expr::List(_))
+            || matches!(e, Expr::FunctionCall { name, .. } if name == "Typed")
+        };
+        let valid = match &args[0] {
+          Expr::List(items) => items.iter().all(parameter),
+          other => parameter(other),
+        };
+        if !valid {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "Function::flpar: Parameter specification ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated("Function", args)),
+            crate::syntax::MessagePiece::Text(
+              " should be a symbol or a list of symbols.".to_string(),
+            ),
+          ]));
+          return Some(Ok(unevaluated("Function", args)));
+        }
         let (params, bracketed) = match &args[0] {
           // `Function[Null, body]` is the idiom the front end (and
           // hand-written Button/Manipulate action code) uses for a
@@ -125,7 +149,22 @@ pub fn dispatch_structural(
         .iter()
         .position(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
         .unwrap_or(args.len());
-      return Some(module_ast(&args[..positional.max(2).min(args.len())]));
+      let scoped = &args[..positional.max(2).min(args.len())];
+      // Locals that are no list are reported under DynamicModule.
+      if let [vars, _] = scoped
+        && !matches!(vars, Expr::List(_))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DynamicModule::lvlist: Local variable specification ",
+          vars,
+          " is not a List.",
+        ));
+        return Some(Ok(Expr::FunctionCall {
+          name: "DynamicModule".to_string(),
+          args: args.to_vec().into(),
+        }));
+      }
+      return Some(module_ast(scoped));
     }
     "Block" => return Some(block_ast(args)),
     "BlockRandom" => return Some(block_random_ast(args)),

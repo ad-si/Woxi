@@ -148,9 +148,10 @@ fn main() {
       unprotect_context_symbols(&next.content);
     }
     for stmt in woxi::split_into_statements(&code) {
-      // Evaluate for side effects (definitions) exactly like the studio.
+      // Evaluate once, exactly like the studio, and inspect the returned
+      // expression (evaluating again would repeat the side effects).
       let eval = woxi::interpret_with_stdout(&stmt);
-      let Ok(expr) = woxi::interpret_to_expr(&stmt) else {
+      let Some(expr) = eval.as_ref().ok().and_then(|r| r.expr.clone()) else {
         continue;
       };
       // `Manipulate[…, SaveDefinitions -> True]` stores the definitions its
