@@ -175,31 +175,10 @@ pub fn wolfram_powi_complex(re: f64, im: f64, n: i128) -> (f64, f64) {
   complex_reciprocal(c, d)
 }
 
-/// Compute the error function erf(x) using the Taylor series.
-/// erf(x) = (2/sqrt(pi)) * sum_{n=0}^{inf} (-1)^n * x^(2n+1) / (n! * (2n+1))
+/// The error function erf(x), within one ulp on the whole real line. (An
+/// alternating Taylor series loses digits to cancellation from |x| ≈ 2 on.)
 pub fn erf_f64(x: f64) -> f64 {
-  // erf is an odd function
-  let sign = if x < 0.0 { -1.0 } else { 1.0 };
-  let x = x.abs();
-
-  if x > 4.0 {
-    // For large |x|, erf(x) ≈ 1 - erfc(x) using continued fraction
-    return sign * (1.0 - erfc_cf(x));
-  }
-
-  // Taylor series: erf(x) = (2/sqrt(pi)) * sum_{n=0}^inf (-1)^n * x^(2n+1) / (n! * (2n+1))
-  let mut sum = 0.0;
-  let mut term = x; // first term: x
-  sum += term;
-  for n in 1..100 {
-    term *= -x * x / (n as f64);
-    let contribution = term / (2 * n + 1) as f64;
-    sum += contribution;
-    if contribution.abs() < 1e-16 * sum.abs() {
-      break;
-    }
-  }
-  sign * sum * 2.0 / std::f64::consts::PI.sqrt()
+  libm::erf(x)
 }
 
 /// Compute erfc(x) for large x using the continued fraction representation.

@@ -5943,3 +5943,29 @@ mod rounding_of_cancelling_exact_sums {
     );
   }
 }
+
+mod erf_between_series_and_tail {
+  use super::*;
+
+  // The alternating Taylor series lost up to five digits to cancellation
+  // between x = 2 and x = 4. Wolfram takes Erf from the platform's libm, so
+  // the last digit may differ by one unit.
+  #[test]
+  fn machine_erf_is_accurate_to_the_last_digit() {
+    for (code, expected) in [
+      ("Erf[2.5]", 0.999593047982555),
+      ("Erf[3.]", 0.9999779095030015),
+      ("Erf[3.9]", 0.9999999652077514),
+      ("Erf[-3.9]", -0.9999999652077514),
+      ("Erf[4.5]", 0.9999999998033839),
+      ("Erf[-1.5, 3.9]", 1.9661051116830621),
+      ("Erf[0.1]", 0.1124629160182849),
+    ] {
+      let value: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!(
+        (value - expected).abs() <= 2.0 * f64::EPSILON * expected.abs(),
+        "{code}: {value} vs {expected}"
+      );
+    }
+  }
+}
