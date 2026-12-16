@@ -864,8 +864,6 @@ fn integer_gcd_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   Ok(gcd)
 }
 
-/// The gcd of `polys` with every radical of a rational number replaced by a
-/// fresh variable and put back afterwards; None when there is no radical.
 /// The gcd with each kernel of the polynomials that is no symbol (`f[x]`,
 /// `Sin[x]`, as `Variables` finds them) replaced by a fresh variable, and
 /// put back in the result. `None` when every kernel is a symbol. `args`
@@ -921,6 +919,9 @@ fn gcd_with_kernels_as_variables(
   Some(crate::evaluator::evaluate_expr_to_expr(&back))
 }
 
+/// The gcd of `polys` with every radical of a rational number, `Pi` and `E`
+/// replaced by a fresh variable and put back afterwards; None when there is
+/// none of them.
 fn gcd_with_radicals_as_variables(
   polys: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
@@ -947,7 +948,13 @@ fn gcd_with_radicals_as_variables(
       }
       _ => false,
     };
-    if is_radical {
+    // `Pi` and `E` are transcendental, so Wolfram treats them as
+    // generators too: `PolynomialGCD[Pi x, Pi^2]` is `Pi`.
+    let is_transcendental = matches!(
+      e,
+      Expr::Constant(c) | Expr::Identifier(c) if c == "Pi" || c == "E"
+    );
+    if is_radical || is_transcendental {
       let key = crate::syntax::expr_to_string(e);
       if !out.iter().any(|r| crate::syntax::expr_to_string(r) == key) {
         out.push(e.clone());

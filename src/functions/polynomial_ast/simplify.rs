@@ -10799,6 +10799,11 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
         bool_expr(true)
       } else if sides_agree_after_identities(&lhs, &rhs) {
         bool_expr(true)
+      } else if let Some((l, r)) = cancel_equation_constant_factor(&lhs, &rhs) {
+        Expr::Comparison {
+          operands: vec![l, r],
+          operators: operators.clone(),
+        }
       } else {
         Expr::Comparison {
           operands: vec![lhs, rhs],
@@ -10809,6 +10814,75 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
 
     _ => simplify(expr.clone()),
   }
+}
+
+/// Divide both sides of a polynomial equation by the nonzero constant
+/// content all their terms share, as `Simplify` does: `2 x == 4 y` becomes
+/// `x == 2 y` and `Pi x/2 == Pi^2` becomes `x == 2 Pi`. The content is the
+/// variable-free part of the GCD of every term (numbers and constants such as
+/// `Pi`), taken positive so the sides keep their orientation. Returns `None`
+/// when a side is not a polynomial or nothing is left to cancel.
+fn cancel_equation_constant_factor(
+  lhs: &Expr,
+  rhs: &Expr,
+) -> Option<(Expr, Expr)> {
+  use crate::evaluator::evaluate_expr_to_expr as eval;
+  let call = |name: &str, args: Vec<Expr>| Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.into(),
+  };
+  let diff = minus2(lhs.clone(), rhs.clone());
+  let vars = eval(&call("Variables", vec![diff]).clone()).ok()?;
+  if !matches!(&vars, Expr::List(v) if !v.is_empty()) {
+    return None;
+  }
+  let mut terms = Vec::new();
+  for side in [lhs, rhs] {
+    let is_poly = eval(&call("PolynomialQ", vec![side.clone(), vars.clone()]));
+    if !matches!(is_poly, Ok(Expr::Identifier(ref s)) if s == "True") {
+      return None;
+    }
+    match &eval(&call("Expand", vec![side.clone()])).ok()? {
+      Expr::Integer(0) => {}
+      Expr::FunctionCall { name, args } if name == "Plus" => {
+        terms.extend(args.iter().cloned())
+      }
+      other => terms.push(other.clone()),
+    }
+  }
+  if terms.len() < 2 {
+    return None;
+  }
+  let gcd = eval(&call("PolynomialGCD", terms)).ok()?;
+  let factors = match &gcd {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let constant: Vec<Expr> = factors
+    .into_iter()
+    .filter(|f| {
+      matches!(
+        eval(&call("NumericQ", vec![f.clone()])),
+        Ok(Expr::Identifier(ref s)) if s == "True"
+      )
+    })
+    .collect();
+  let content = eval(&call("Abs", vec![call("Times", constant)])).ok()?;
+  if matches!(content, Expr::Integer(1))
+    || is_zero_constant(&content)
+    || matches!(content, Expr::Real(_))
+  {
+    return None;
+  }
+  let reduce = |side: &Expr| -> Option<Expr> {
+    let quotient = eval(&call(
+      "Expand",
+      vec![call("Divide", vec![side.clone(), content.clone()])],
+    ))
+    .ok()?;
+    Some(simplify_expr(&quotient))
+  };
+  Some((reduce(lhs)?, reduce(rhs)?))
 }
 
 /// Simplify ConditionalExpression[value, cond] under current $Assumptions.
