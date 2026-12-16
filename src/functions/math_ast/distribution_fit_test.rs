@@ -90,9 +90,10 @@ const CVM_MIN_SAMPLE: usize = 7;
 
 /// Emit `DistributionFitTest::invprp` for an unknown property `spec`.
 fn emit_invalid_property(spec: &Expr) {
-  crate::emit_message(&format!(
-    "DistributionFitTest::invprp: The argument {} is not a valid property. Specify \"Properties\" to obtain a list of valid properties.",
-    crate::syntax::expr_to_output(spec)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    "DistributionFitTest::invprp: The argument ",
+    spec,
+    " is not a valid property. Specify \"Properties\" to obtain a list of valid properties.",
   ));
 }
 
@@ -901,12 +902,11 @@ pub(crate) fn invalid_test_data(head: &str, data: &Expr) -> bool {
     _ => false,
   };
   if !valid {
-    crate::emit_message(&format!(
-      "{head}::rctnln: The argument {} at position 1 should be a rectangular \
-       array of real numbers with length greater than the dimension of the \
-       array.",
-      crate::syntax::format_expr(data, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text(format!("{head}::rctnln: The argument ")),
+crate::syntax::MessagePiece::Expr(data),
+crate::syntax::MessagePiece::Text(" at position 1 should be a rectangular array of real numbers with length greater than the dimension of the array.".to_string()),
+]));
   }
   !valid
 }
