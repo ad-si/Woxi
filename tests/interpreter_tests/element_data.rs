@@ -128,6 +128,23 @@ mod element_data_tests {
     );
   }
 
+  // `"Symbol"` and `"AtomicSymbol"` are older names of `"Abbreviation"`.
+  #[test]
+  fn element_data_symbol_is_the_abbreviation() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"ElementData[#, "Symbol"] & /@ {"Osmium", 26, "Copernicium"}"#
+      )
+      .unwrap(),
+      "{Os, Fe, Cn}"
+    );
+    assert_eq!(
+      interpret(r#"ElementData["Gold", "AtomicSymbol"]"#).unwrap(),
+      "Au"
+    );
+  }
+
   #[test]
   fn element_data_atomic_weight() {
     clear_state();
