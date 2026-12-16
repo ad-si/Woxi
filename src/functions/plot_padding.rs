@@ -70,18 +70,29 @@ pub(crate) fn descent(size: f64) -> f64 {
   line_height(size) - ascent(size)
 }
 
-/// The room a label needs above its line for an overscript stacked over a
-/// base (`Overscript[⟶, k]`, marked `data-stack="over"` in its markup):
-/// how far the script, at 70% and raised by
-/// [`STACKED_OVERSCRIPT_RAISE_EM`](crate::functions::graphics::STACKED_OVERSCRIPT_RAISE_EM),
-/// reaches past the line's own ascent.
+/// The room a label needs beyond its line for a script stacked over or
+/// under a base (`Overscript[⟶, k]` or `Underoverscript[⟷, k₁, k₂]`,
+/// marked `data-stack="over"` / `data-stack="under"` in its markup): how
+/// far the script, at 70% and raised by
+/// [`STACKED_OVERSCRIPT_RAISE_EM`](crate::functions::graphics::STACKED_OVERSCRIPT_RAISE_EM)
+/// or dropped by
+/// [`STACKED_UNDERSCRIPT_DROP_EM`](crate::functions::graphics::STACKED_UNDERSCRIPT_DROP_EM),
+/// reaches past the line's own ascent or descent, whichever is more.
 pub(crate) fn stacked_script_room(markup: &str, size: f64) -> f64 {
-  if markup.contains("data-stack=\"over\"") {
+  let over = if markup.contains("data-stack=\"over\"") {
     let raise = crate::functions::graphics::STACKED_OVERSCRIPT_RAISE_EM;
-    (raise + 0.7 * ASCENT_EM - ASCENT_EM).max(0.0) * size
+    (raise + 0.7 * ASCENT_EM - ASCENT_EM).max(0.0)
   } else {
     0.0
-  }
+  };
+  let under = if markup.contains("data-stack=\"under\"") {
+    let drop = crate::functions::graphics::STACKED_UNDERSCRIPT_DROP_EM;
+    let descent_em = LINE_HEIGHT_EM - ASCENT_EM;
+    (drop + 0.7 * descent_em - descent_em).max(0.0)
+  } else {
+    0.0
+  };
+  over.max(under) * size
 }
 
 /// Height of a block of `lines` lines at `size` points.
@@ -218,6 +229,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // round sign wider than a letter (0.8 em in the math faces that carry
     // them), so the blanks around ` ⊕ ` keep it clear of its neighbors.
     '\u{2295}'..='\u{22A1}' => 0.8,
+    // The angle signs (`∠`, `∡`, `∢`) are not in the embedded face either;
+    // the fallback faces that carry them draw them about 0.9 em wide, so a
+    // grid cell reading `∠ABC` must not be sized like four plain letters.
+    '\u{2220}'..='\u{2222}' => 0.9,
     // East Asian wide characters (CJK ideographs, kana, Hangul syllables,
     // full-width forms) take up a whole em square.
     '\u{1100}'..='\u{115F}'
@@ -300,6 +315,25 @@ fn visible_chars(markup: &str) -> Vec<char> {
 /// `<tspan font-size="70%">` (a superscript or subscript) is drawn at 70%
 /// of the size around it, so it advances the line by only that much.
 fn sized_visible_chars(markup: &str) -> Vec<(char, f64)> {
+  sized_visible_chars_at(markup, None)
+}
+
+/// The number of characters in a line of label markup set at `base`
+/// points, each counted by the size it is drawn at relative to `base`: a
+/// run that sets its own size (`<tspan font-size="25">`, a `Style[…, 25]`
+/// part of a 17-point `Row`) counts `25 / 17` per character, a 70%
+/// superscript `0.7`, and the rest of the line `1` each.
+pub(crate) fn size_weighted_char_count(markup: &str, base: f64) -> f64 {
+  sized_visible_chars_at(markup, Some(base))
+    .into_iter()
+    .map(|(_, scale)| scale)
+    .sum()
+}
+
+/// [`sized_visible_chars`], with an absolute `font-size="N"` run scaled to
+/// `N / base` when the label's `base` size is given (and left at the size
+/// around it otherwise).
+fn sized_visible_chars_at(markup: &str, base: Option<f64>) -> Vec<(char, f64)> {
   let mut out = Vec::new();
   // The scale of every open `<tspan>`, the innermost last.
   let mut scales: Vec<f64> = Vec::new();
@@ -318,11 +352,24 @@ fn sized_visible_chars(markup: &str) -> Vec<(char, f64)> {
         if tag.starts_with("/tspan") {
           scales.pop();
         } else if tag.starts_with("tspan") && !tag.ends_with('/') {
-          let percent = tag
+          let size = tag
             .split_once("font-size=\"")
-            .and_then(|(_, rest)| rest.split_once("%\""))
-            .and_then(|(value, _)| value.trim().parse::<f64>().ok());
-          scales.push(percent.map_or(scale, |p| scale * p / 100.0));
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(value, _)| value.trim());
+          let percent = size
+            .and_then(|v| v.strip_suffix('%'))
+            .and_then(|v| v.trim().parse::<f64>().ok());
+          let absolute = base.filter(|b| *b > 0.0).and_then(|b| {
+            size
+              .and_then(|v| v.parse::<f64>().ok())
+              .filter(|v| *v > 0.0)
+              .map(|v| v / b)
+          });
+          scales.push(match (percent, absolute) {
+            (Some(p), _) => scale * p / 100.0,
+            (None, Some(a)) => a,
+            (None, None) => scale,
+          });
         }
       }
       '&' => {
@@ -386,6 +433,57 @@ pub(crate) fn text_width(markup: &str, size: f64) -> f64 {
     .fold(0.0, f64::max)
 }
 
+/// The width, in points, of one line of label markup whose parts set their
+/// own sizes (`Row[{Style["—", 17], " kernel"}]`): each run of text is
+/// measured at the size its innermost `<tspan font-size>` gives it (an
+/// absolute size times `scale`, a percentage of the enclosing size), and
+/// text outside any sized part at `base`. A line with no sized part
+/// measures as [`text_width`] does.
+pub(crate) fn sized_text_width(line: &str, base: f64, scale: f64) -> f64 {
+  if !line.contains("font-size=\"") {
+    return text_width(line, base);
+  }
+  let mut sizes: Vec<f64> = vec![base];
+  let mut em_points = 0.0;
+  let mut rest = line;
+  while !rest.is_empty() {
+    let size = *sizes.last().unwrap_or(&base);
+    match rest.find('<') {
+      Some(0) => {
+        let end = rest.find('>').map_or(rest.len(), |e| e + 1);
+        let tag = &rest[..end];
+        if tag.starts_with("</") {
+          if sizes.len() > 1 {
+            sizes.pop();
+          }
+        } else if !tag.ends_with("/>") {
+          let own = tag.find("font-size=\"").and_then(|at| {
+            let value = &tag[at + "font-size=\"".len()..];
+            let value = &value[..value.find('"')?];
+            match value.strip_suffix('%') {
+              Some(pct) => pct.parse::<f64>().ok().map(|p| size * p / 100.0),
+              None => value.parse::<f64>().ok().map(|v| v * scale),
+            }
+          });
+          sizes.push(own.unwrap_or(size));
+        }
+        rest = &rest[end..];
+      }
+      Some(next) => {
+        em_points += line_width_em(&rest[..next]) * size;
+        rest = &rest[next..];
+      }
+      None => {
+        em_points += line_width_em(rest) * size;
+        rest = "";
+      }
+    }
+  }
+  em_points * weight_scale(line)
+    + tspan_shift_em(line) * base
+    + spacer_gaps_points(line)
+}
+
 /// The width, in ems of its font size, of what a line of label markup sets
 /// in type: its visible characters and digit-group gaps, without the fixed
 /// gaps [`spacer_gaps_points`] measures (and before any bold widening).
@@ -424,15 +522,27 @@ pub(crate) fn spacer_gaps_points(line: &str) -> f64 {
 /// The total horizontal shift, in ems, of the `<tspan dx="…em">` runs in a
 /// line of markup — the thin gaps between the digit groups of a long number
 /// (`1<tspan dx="0.18em">234</tspan>…`), which widen the line beyond its
-/// visible characters.
+/// visible characters, and the steps of a script stacked on its base. An
+/// `em` resolves against the tspan's own size, so the shift of a script set
+/// at `font-size="70%"` counts 70% of its value.
 pub(crate) fn tspan_shift_em(line: &str) -> f64 {
   const OPEN: &str = "<tspan dx=\"";
   line
     .match_indices(OPEN)
     .filter_map(|(i, _)| {
-      let value = &line[i + OPEN.len()..];
-      let value = &value[..value.find('"')?];
-      value.strip_suffix("em")?.parse::<f64>().ok()
+      let tag = &line[i + OPEN.len()..];
+      let tag = &tag[..tag.find('>')?];
+      let shift = tag[..tag.find('"')?]
+        .strip_suffix("em")?
+        .parse::<f64>()
+        .ok()?;
+      let scale = tag
+        .split_once("font-size=\"")
+        .and_then(|(_, v)| {
+          v[..v.find('"')?].strip_suffix('%')?.parse::<f64>().ok()
+        })
+        .map_or(1.0, |pct| pct / 100.0);
+      Some(shift * scale)
     })
     .sum()
 }
@@ -1248,7 +1358,17 @@ pub(crate) fn plot_title_band(
         0.0
       };
       let size = plot_title_glyph_font(opts);
-      block_height(lines, size) + frame + stacked_script_room(&sl.text, size)
+      // A subscript (`Subscript[x, p]`) hangs below the line's
+      // descenders; the band grows by it so that the script stays clear
+      // of a tick label at the top of the plotting area.
+      let subscript = size
+        * crate::functions::graphics::subscript_overshoot_em(
+          &sl.svg_scaled_stacked(1.0, 0.0, 0.0),
+        );
+      block_height(lines, size)
+        + frame
+        + stacked_script_room(&sl.text, size)
+        + subscript
     }
     _ => 0.0,
   }
@@ -1464,9 +1584,20 @@ pub(crate) fn plot_decorations(
         (label_width(t, size), block_height(label_lines(t), size))
       })
     };
+    // A subscript on the y label's last line hangs below it, and the
+    // label rises by that much above the axis (see `axes_label_svg_at`).
+    let y_label = measure(ly).map(|(w, h)| {
+      let sub =
+        if crate::functions::graphics::axes_label_picture_size(ly).is_some() {
+          0.0
+        } else {
+          crate::functions::plot::label_subscript_drop(ly, font_of(ly))
+        };
+      (w, h + sub)
+    });
     d.axes_labels = (
       measure(lx).filter(|_| opts.axes.0),
-      measure(ly).filter(|_| opts.axes.1),
+      y_label.filter(|_| opts.axes.1),
     );
   }
   d

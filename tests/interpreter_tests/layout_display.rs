@@ -937,6 +937,34 @@ mod layout_display {
     );
   }
 
+  /// `Item[…, Frame -> color]` outlines its cell in that color, and
+  /// `FrameStyle` colors an `Item`'s `Frame -> True` outline; a plain
+  /// `Frame -> True` keeps the default stroke.
+  #[test]
+  fn grid_item_frame_colors() {
+    let svg = svg_of(
+      "Grid[{{Item[1, Frame -> Blue], Item[2, Frame -> True, FrameStyle -> Red]}, \
+       {Item[3, Frame -> RGBColor[0, 1, 0]], Item[4, Frame -> True]}}]",
+    );
+    let outlines: Vec<_> = rects(&svg)
+      .into_iter()
+      .filter(|r| r.contains("fill=\"none\""))
+      .collect();
+    assert_eq!(outlines.len(), 4, "{svg}");
+    for color in ["rgb(0,0,255)", "rgb(255,0,0)", "rgb(0,255,0)"] {
+      assert!(
+        outlines
+          .iter()
+          .any(|r| r.contains(&format!("stroke=\"{color}\""))),
+        "{color}: {svg}"
+      );
+    }
+    assert!(
+      outlines.iter().any(|r| r.contains("stroke=\"black\"")),
+      "{svg}"
+    );
+  }
+
   /// `ItemSize -> {{w…}, {h…}}` fixes column widths (wrapping wider text)
   /// and gives rows their height.
   #[test]
@@ -954,6 +982,20 @@ mod layout_display {
       svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap()
     };
     assert!(width(&wide) > 4.0 * width(&plain), "{wide}");
+  }
+
+  /// `ItemSize -> {w}` gives every column the width `w`, like
+  /// `ItemSize -> w`, rather than only the first one.
+  #[test]
+  fn grid_single_element_item_size_applies_to_every_column() {
+    let grid = |size: &str| {
+      svg_of(&format!(
+        "Grid[{{{{\"abcdefgh\", \"x\"}}, {{1, 2}}}}, Frame -> All, \
+         ItemSize -> {size}]"
+      ))
+    };
+    assert_eq!(grid("{12.5}"), grid("12.5"));
+    assert_eq!(grid("{12.5}"), grid("{12.5, Automatic}"));
   }
 
   /// Regression: a fixed `ItemSize` column was `w` full font sizes plus the
@@ -985,6 +1027,125 @@ mod layout_display {
     for (width, expected) in widths.iter().zip([49.5, 60.5, 93.0, 60.5]) {
       assert!((width - expected).abs() < 1.5, "{widths:?}\n{svg}");
     }
+  }
+
+  /// The x positions of the vertical lines of an SVG, sorted.
+  fn vertical_line_xs(svg: &str) -> Vec<f64> {
+    let mut xs: Vec<f64> = svg
+      .match_indices("<line ")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("x1") == attr("x2")).then(|| attr("x1"))
+      })
+      .collect();
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    xs.dedup();
+    xs
+  }
+
+  /// Regression: a grid's columns carried 12 pt of padding at 14 pt, about
+  /// twice the 0.4 em the front end leaves, so a ruled table of text came
+  /// out a fifth wider than in Wolfram. A front-end snapshot of a 14 pt
+  /// `Dividers -> All` table measures its "degrees" column at about 57 pt
+  /// from divider to divider (50.7 pt of text).
+  #[test]
+  fn grid_default_column_padding_is_0_4_em() {
+    let svg = svg_of("Text[Grid[{{\"degrees\", \"x\"}}, Dividers -> All]]");
+    let xs = vertical_line_xs(&svg);
+    assert_eq!(xs.len(), 3, "{svg}");
+    assert!((xs[1] - xs[0] - 56.3).abs() < 1.0, "{xs:?}\n{svg}");
+    // At 28 pt the text and its padding both double.
+    let big =
+      svg_of("Text[Style[Grid[{{\"degrees\", \"x\"}}, Dividers -> All], 28]]");
+    let big_xs = vertical_line_xs(&big);
+    assert!(
+      (big_xs[1] - big_xs[0] - 2.0 * (xs[1] - xs[0])).abs() < 2.0,
+      "{big_xs:?} vs {xs:?}"
+    );
+  }
+
+  /// Two ruled four-column tables side by side at 14 pt fit a 450 pt
+  /// `Pane`, which centers them as its `Alignment` asks, rather than
+  /// overflowing it and cutting off the right-hand table.
+  #[test]
+  fn side_by_side_tables_fit_a_centering_pane() {
+    let table = |a: &str, b: &str| {
+      format!(
+        "Grid[{{{{\"{a}\", \"{b}\", \"{a}\", \"{b}\"}}, \
+         {{\"PQR\", 12.34, \"STU\", 56.78}}, \
+         {{\"VWX\", 9.01, \"YZA\", 23.45}}}}, Dividers -> All]"
+      )
+    };
+    let svg = svg_of(&format!(
+      "Pane[Style[Text[Grid[{{{{{}, {}}}}}]], 14], ImageSize -> {{450, 100}}, \
+       Alignment -> {{Center, Center}}]",
+      table("angle", "degrees"),
+      table("segment", "length")
+    ));
+    let start = svg.find("translate(").expect("placed content") + 10;
+    let x: f64 = svg[start..start + svg[start..].find(' ').unwrap()]
+      .parse()
+      .unwrap();
+    assert!(x > 10.0, "content must be centered, not clipped: {svg}");
+  }
+
+  /// A width alone fixes the box of a `Pane` holding pictures: it is that
+  /// wide however narrow its content.
+  #[test]
+  fn width_only_pane_reserves_its_width_around_pictures() {
+    let svg = svg_of(
+      "Pane[Grid[{{Graphics[Disk[], ImageSize -> 50]}}, Dividers -> All], 100]",
+    );
+    assert!(svg.starts_with("<svg width=\"100\""), "{svg}");
+  }
+
+  /// Regression: a fixed-width `Grid` column only broke bare strings, so
+  /// cells that `ItemStyle -> 14` wraps in `Style`, and `NumberForm`
+  /// numbers, ran past their column. A decimal number breaks like a run
+  /// of digits, each piece but the last ending in a hyphen, as the front
+  /// end shows `0.50-` over `0` in three ems of 14-point text.
+  #[test]
+  fn grid_item_size_breaks_styled_cells_and_decimal_numbers() {
+    let svg = svg_of(
+      "Text[Grid[{{NumberForm[0.5, {5, 3}], \"b\"}}, Frame -> All, \
+       ItemStyle -> 14, ItemSize -> {{3, 3}}]]",
+    );
+    let first = texts(&svg)[0];
+    assert!(
+      first.contains(">0.50-</tspan>") && first.contains(">0</tspan>"),
+      "{first}"
+    );
+
+    // A bare decimal string breaks into hyphenated pieces too, rather
+    // than between arbitrary characters.
+    let svg =
+      svg_of("Grid[{{\"0.500\", \"b\"}}, Frame -> All, ItemSize -> {{2, 3}}]");
+    let first = texts(&svg)[0];
+    assert!(
+      first.contains(">0.5-</tspan>") && first.contains(">00</tspan>"),
+      "{first}"
+    );
+
+    // A styled word too wide for its column is broken as a bare one is.
+    let svg = svg_of(
+      "Grid[{{Style[\"abcdefgh\", Bold], \"b\"}}, ItemSize -> {{3, 3}}]",
+    );
+    let first = texts(&svg)[0];
+    assert!(
+      first.contains("font-weight=\"bold\"")
+        && first.contains(">abcdef</tspan>")
+        && first.contains(">gh</tspan>"),
+      "{first}"
+    );
+
+    // A cell that fits keeps its one line.
+    let svg =
+      svg_of("Grid[{{Style[\"0.5\", 14], \"b\"}}, ItemSize -> {{3, 3}}]");
+    assert!(!texts(&svg)[0].contains("<tspan"), "{svg}");
   }
 
   /// Regression: `ItemSize` units are the advance of an `M` in the grid's
@@ -1241,6 +1402,44 @@ mod layout_display {
     );
   }
 
+  /// Regression: a string cell enlarged by `Style` or `ItemStyle` (a font
+  /// size, or a named style such as `"Subsubsection"`) was never broken in
+  /// a fixed `ItemSize` column, so its text ran past the column's dividers
+  /// into the next cell. It now wraps at the size it is drawn in.
+  #[test]
+  fn grid_item_size_wraps_styled_text_cells_at_their_size() {
+    let lines = |svg: &str| -> Vec<String> {
+      svg
+        .match_indices("<tspan")
+        .map(|(i, _)| {
+          let start = i + svg[i..].find('>').unwrap() + 1;
+          svg[start..start + svg[start..].find('<').unwrap()].to_string()
+        })
+        .collect()
+    };
+    for code in [
+      "Grid[{{\"iteration index\", \"b\"}}, ItemSize -> {8, 1.75}, \
+       Frame -> All, ItemStyle -> 19]",
+      "Grid[{{Style[\"iteration index\", 19], \"b\"}}, ItemSize -> 8]",
+      "Grid[{{Style[\"iteration index\", FontSize -> 19], \"b\"}}, \
+       ItemSize -> 8]",
+      "Text[Grid[{{\"iteration index\", \"b\"}}, ItemSize -> {8, 1.75}, \
+       ItemStyle -> {\"Subsubsection\", Black}]]",
+    ] {
+      let svg = svg_of(code);
+      assert_eq!(lines(&svg), ["iteration", "index"], "{code}: {svg}");
+    }
+    // At the grid's own size the same text fits, styled or not.
+    for code in [
+      "Grid[{{\"iteration index\", \"b\"}}, ItemSize -> 8]",
+      "Grid[{{Style[\"iteration index\", 14], \"b\"}}, ItemSize -> 8]",
+      "Grid[{{Style[\"iteration index\", Italic], \"b\"}}, ItemSize -> 8]",
+    ] {
+      let svg = svg_of(code);
+      assert!(lines(&svg).is_empty(), "{code}: {svg}");
+    }
+  }
+
   /// Regression: a picture (here a nested `Grid`) wider than its fixed
   /// `ItemSize` column was squeezed into the column, so the outer grid was
   /// narrower than its content and the picture's right side was cut off.
@@ -1273,12 +1472,13 @@ mod layout_display {
   /// Regression: a graphic wider than the column a fixed `ItemSize` sets
   /// was drawn at its full size, hanging past both sides of the column and
   /// cropped by the grid (a plot legend lost its end tick labels). The front
-  /// end shrinks the graphic to the column's width, keeping its shape.
+  /// end shrinks an automatically sized graphic to the column's width,
+  /// keeping its shape.
   #[test]
   fn grid_item_size_shrinks_a_wider_graphic_to_fit() {
     let svg = svg_of(
-      "Grid[{{Graphics[Disk[], ImageSize -> 300]}, \
-       {Graphics[Rectangle[{0, 0}, {4, 1}], ImageSize -> 400]}, \
+      "Grid[{{Graphics[Disk[]]}, \
+       {Graphics[Rectangle[{0, 0}, {4, 1}]]}, \
        {Graphics[Circle[], ImageSize -> 50]}}, ItemSize -> {{10, 3}, Automatic}]",
     );
     let attr = |tag: &str, name: &str| -> f64 {
@@ -1319,6 +1519,108 @@ mod layout_display {
     assert!((h2 / w2 - natural_ratio(tags[2])).abs() < 0.01, "{cells:?}");
     // A graphic narrower than the column keeps its own size.
     assert!((cells[2].1 - 50.0).abs() < 0.5, "{cells:?}");
+  }
+
+  /// Regression: a graphic with its own width (`ImageSize -> Medium`, a
+  /// number or `{w}`) in a narrower fixed `ItemSize` column was shrunk to
+  /// the column. The front end keeps its size and widens the column, so a
+  /// `Medium` plot beside a side panel stays 360 points wide.
+  #[test]
+  fn grid_item_size_keeps_an_explicitly_sized_graphic() {
+    for size in ["Medium", "360", "{360}"] {
+      let svg = svg_of(&format!(
+        "Grid[{{{{ArrayPlot[{{{{0, 1}}, {{1, 0}}}}, ImageSize -> {size}], \
+         Graphics[Disk[], ImageSize -> 200]}}}}, \
+         ItemSize -> {{{{30, 10}}, Automatic}}]"
+      ));
+      let widths: Vec<f64> = svg
+        .match_indices("<svg x=")
+        .map(|(i, _)| {
+          let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+          let j = tag.find(" width=\"").unwrap() + 8;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        })
+        .collect();
+      assert_eq!(widths.len(), 2, "{size}: {svg}");
+      assert!((widths[0] - 360.0).abs() < 0.5, "{size}: {widths:?}");
+      assert!((widths[1] - 200.0).abs() < 0.5, "{size}: {widths:?}");
+      // The columns grow to hold them, so the pictures do not overlap.
+      let outer = &svg[..svg.find('>').unwrap()];
+      let j = outer.find(" width=\"").unwrap() + 8;
+      let outer_w: f64 =
+        outer[j..j + outer[j..].find('"').unwrap()].parse().unwrap();
+      assert!(outer_w >= 560.0, "{size}: {outer_w}");
+    }
+  }
+
+  /// Regression: a row of pictures with their own width in narrow fixed
+  /// `ItemSize` columns widened every column to its picture even inside a
+  /// `Pane` too narrow for that, so the pane cut the last pictures off.
+  /// The columns grow only as far as the pane leaves room; the pictures
+  /// keep their size, overhanging their columns into their padding.
+  #[test]
+  fn grid_item_size_pictures_share_the_room_of_their_pane() {
+    let svg = svg_of(
+      "Pane[Grid[{Table[Graphics[Disk[], ImageSize -> 55, \
+       ImagePadding -> 5], 8]}, ItemSize -> {3, 1}], {400, 65}]",
+    );
+    let num = |tag: &str, name: &str| -> f64 {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+    };
+    let pictures: Vec<(f64, f64)> = svg
+      .match_indices("<svg x=")
+      .map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        (num(tag, "x"), num(tag, "width"))
+      })
+      .collect();
+    assert_eq!(pictures.len(), 8, "{svg}");
+    for &(_, w) in &pictures {
+      assert!((w - 55.0).abs() < 0.5, "{pictures:?}");
+    }
+    // Every picture's drawing (inside its 5-point padding) lies within
+    // the pane.
+    for &(x, w) in &pictures {
+      assert!(x + 5.0 >= -0.5 && x + w - 5.0 <= 400.5, "{pictures:?}");
+    }
+    // Neighbors overlap at most by their padding.
+    for pair in pictures.windows(2) {
+      assert!(pair[1].0 - pair[0].0 >= 44.5, "{pictures:?}");
+    }
+  }
+
+  /// Regression: a nested `Grid` (a side panel of captions and small
+  /// pictures) wider than its fixed `ItemSize` column was scaled down,
+  /// shrinking its text. The front end never scales typeset layouts: the
+  /// column grows to hold the panel at its own size.
+  #[test]
+  fn grid_item_size_keeps_a_nested_layout_unscaled() {
+    let svg = svg_of(
+      "Grid[{{Graphics[Disk[], ImageSize -> 50], \
+       Grid[{{\"a long caption for the panel\"}, \
+       {Graphics[Disk[], ImageSize -> 20] -> Graphics[Circle[], ImageSize -> 20]}}]}}, \
+       ItemSize -> {{5, 3}, Automatic}]",
+    );
+    // Every nested picture is drawn 1:1: its viewBox matches its size.
+    for (i, _) in svg.match_indices("<svg x=") {
+      let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+      let attr = |name: &str| -> String {
+        let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[j..j + tag[j..].find('"').unwrap()].to_string()
+      };
+      if !tag.contains("viewBox=\"0 0 ") {
+        continue;
+      }
+      let vb: Vec<f64> = attr("viewBox")
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+      let w: f64 = attr("width").parse().unwrap();
+      if vb[2] > 100.0 {
+        assert!((w - vb[2]).abs() < 0.5, "{tag}\n{svg}");
+      }
+    }
   }
 
   /// A flat `ItemSize -> {w, h, …}` with more than two entries still reads
@@ -1442,6 +1744,34 @@ mod layout_display {
     assert!(x < 40.0, "text should sit at the left: {svg}");
   }
 
+  /// Regression: content wider than a centered `Pane` was pinned to the
+  /// pane's left edge, so only its right side was cut off. The alignment
+  /// places it along the overflowing axis too: a centered pane loses equal
+  /// strips on both sides, a right-aligned one only on the left.
+  #[test]
+  fn pane_aligns_content_wider_than_its_box() {
+    let shift = |align: &str| -> f64 {
+      let svg = svg_of(&format!(
+        "Pane[Grid[{{{{Graphics[Disk[], ImageSize -> {{200, 100}}], \
+         Graphics[Disk[], ImageSize -> {{200, 100}}]}}}}], {{300, 100}}, \
+         Alignment -> {{{align}, Center}}]"
+      ));
+      let tag = "<g transform=\"translate(";
+      match svg.find(tag) {
+        Some(i) => {
+          let rest = &svg[i + tag.len()..];
+          rest[..rest.find(' ').unwrap()].parse().unwrap()
+        }
+        None => 0.0,
+      }
+    };
+    let (left, center, right) =
+      (shift("Left"), shift("Center"), shift("Right"));
+    assert!(left.abs() < 0.5, "{left}");
+    assert!(center < -20.0, "{center}");
+    assert!((right - 2.0 * center).abs() < 1.0, "{right} vs {center}");
+  }
+
   /// `Pane[text, w]` / `Pane[text, ImageSize -> w]` sets a width alone:
   /// the box is exactly `w` wide, its text wraps there, and the height
   /// follows the lines. Regression: a framed width-only pane was one line
@@ -1499,6 +1829,52 @@ mod layout_display {
     );
     assert!(svg.contains(">Colors<"), "{svg}");
     assert!(svg.contains("stroke-opacity=\"0.3\""), "{svg}");
+  }
+
+  /// The `x` and `text-anchor` of the `<text>` showing `label` in `svg`.
+  fn text_position(svg: &str, label: &str) -> (f64, String) {
+    let end = svg.find(&format!(">{label}</text>")).unwrap();
+    let start = svg[..end].rfind("<text ").unwrap();
+    let tag = &svg[start..end];
+    let attr = |name: &str| -> String {
+      let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[j..j + tag[j..].find('"').unwrap()].to_string()
+    };
+    (attr("x").parse().unwrap(), attr("text-anchor"))
+  }
+
+  /// `Column[…, Alignment -> "="]` lines up the `=` of its items, as a
+  /// one-column `Grid` does: the shorter item starts further right. A
+  /// `Row` of plain text parts reads as the one string it shows, also when
+  /// the column is styled.
+  #[test]
+  fn column_aligned_on_a_character() {
+    for code in [
+      "Column[{\"reactor 1 = 0.25\", \"total = 0.5\"}, Alignment -> \"=\"]",
+      "Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\", Frame -> All]",
+      "Style[Column[{Row[{\"reactor 1 = \", NumberForm[0.251, 2]}], \
+       Row[{\"total = \", 0.5}]}, Alignment -> \"=\"], 17]",
+    ] {
+      let svg = svg_of(code);
+      let (long_x, long_anchor) = text_position(&svg, "reactor 1 = 0.25");
+      let (short_x, short_anchor) = text_position(&svg, "total = 0.5");
+      assert_eq!((&*long_anchor, &*short_anchor), ("start", "start"), "{svg}");
+      assert!(short_x > long_x + 10.0, "{code}: {svg}");
+    }
+  }
+
+  /// Regression: a column aligned on a character in which no item reads as
+  /// plain text (each is styled) collapsed to the width of its padding.
+  #[test]
+  fn char_aligned_column_of_styled_items_keeps_its_width() {
+    let svg = svg_of(
+      "Grid[{{Style[\"a = 1\", Bold]}, {Style[\"bb = 2\", Bold]}}, \
+              Alignment -> \"=\"]",
+    );
+    let j = svg.find("width=\"").unwrap() + 7;
+    let width: f64 = svg[j..j + svg[j..].find('"').unwrap()].parse().unwrap();
+    assert!(width > 30.0, "{svg}");
   }
 
   /// `Column[…, Frame -> All]` rules a line between its items, in black.
@@ -2499,6 +2875,65 @@ mod layout_display {
       );
     }
   }
+
+  /// The x offsets and font sizes of the `<text>` atoms of a typeset
+  /// expression, in drawing order.
+  fn text_atoms(svg: &str) -> Vec<(f64, f64, String)> {
+    svg
+      .split("translate(")
+      .skip(1)
+      .filter_map(|part| {
+        let x: f64 = part.split(',').next()?.parse().ok()?;
+        let (_, rest) = part.split_once(')')?;
+        let text = rest.strip_prefix("\"><text ")?;
+        let size: f64 = text
+          .split("font-size=\"")
+          .nth(1)?
+          .split('"')
+          .next()?
+          .parse()
+          .ok()?;
+        let content = text.split('>').nth(1)?.split('<').next()?;
+        Some((x, size, content.to_string()))
+      })
+      .collect()
+  }
+
+  /// Regression: binary operators and relations inside a subscript were
+  /// set with the medium space they get on the line (`xₙ ₊ ₁`), while
+  /// Wolfram sets them tight (`xₙ₊₁`). A word operator keeps its space.
+  #[test]
+  fn operators_in_scripts_are_set_tight() {
+    // The em offset of the operator after its left operand.
+    let op_offset = |expr: &str, op: &str| {
+      let atoms = text_atoms(&svg_of(expr));
+      let (x, size, _) = atoms
+        .iter()
+        .find(|(_, _, t)| t == op)
+        .unwrap_or_else(|| panic!("{op} in {atoms:?}"))
+        .clone();
+      x / size
+    };
+    let on_line = op_offset("TraditionalForm[n + 1]", "+");
+    for (expr, op) in [
+      ("TraditionalForm[Subscript[x, n + 1]]", "+"),
+      ("TraditionalForm[Subscript[x, n - 1]]", "-"),
+      ("TraditionalForm[Subscript[x, n == 1]]", "="),
+      ("TraditionalForm[Superscript[x, n + 1]]", "+"),
+      ("TraditionalForm[Subsuperscript[x, n + 1, k + 2]]", "+"),
+    ] {
+      let in_script = op_offset(expr, op);
+      assert!(
+        in_script < on_line - 0.2,
+        "{expr}: {in_script} vs {on_line} on the line"
+      );
+    }
+    // The word operator of `n mod 2` keeps its space in a script.
+    let atoms = text_atoms(&svg_of("TraditionalForm[Subscript[x, Mod[n, 2]]]"));
+    let n = atoms.iter().find(|(_, _, t)| t == "n").unwrap();
+    let word = atoms.iter().find(|(_, _, t)| t == "mod").unwrap();
+    assert!(word.0 - n.0 > 1.2 * 0.6 * n.1, "{atoms:?}");
+  }
 }
 
 #[test]
@@ -2577,6 +3012,36 @@ fn styled_framed_keeps_its_frame() {
       .unwrap();
   assert!(svg.contains("font-size=\"12"), "{svg}");
   assert!(svg.contains("rgb(255,0,0)"), "{svg}");
+}
+
+/// `Style[s, Bold]` / `Style[s, Italic]` around a string whose inline box
+/// notation stacks a fraction sets the fraction in that face, as it does
+/// plain text, alone or among the parts of a `Row`.
+#[test]
+fn styled_inline_fraction_string_keeps_its_face() {
+  clear_state();
+  let frac = r#""\!\(\*FractionBox[\(1\), SqrtBox[\(2\)]]\)""#;
+  for (directive, attr) in [
+    ("Bold", "font-weight=\"bold\""),
+    ("Italic", "font-style=\"italic\""),
+  ] {
+    let svg = interpret(&format!(
+      r#"ExportString[Style[{frac}, {directive}], "SVG"]"#
+    ))
+    .unwrap();
+    assert!(svg.contains(attr), "{directive}: {svg}");
+    // The plain fraction carries neither.
+    let plain = interpret(&format!(r#"ExportString[{frac}, "SVG"]"#)).unwrap();
+    assert!(!plain.contains(attr), "plain: {plain}");
+  }
+  let svg = interpret(&format!(
+    r#"ExportString[Style[Row[{{{frac}, MatrixForm[{{1, 1}}]}}], 14, Bold], "SVG"]"#
+  ))
+  .unwrap();
+  // The fraction's digits sit inside the bold group.
+  let bold = svg.find("<g font-weight=\"bold\">").expect("bold group");
+  let one = svg.find(">1</text>").expect("numerator");
+  assert!(bold < one, "{svg}");
 }
 
 /// `Style[Panel[…], …]` likewise keeps the panel box around the content.
@@ -2850,6 +3315,20 @@ mod text_in_fixed_panes {
     assert_eq!(root_size(&svg), ("200".into(), "200".into()), "{svg}");
   }
 
+  #[test]
+  fn shrink_to_fit_pane_accepts_a_delayed_rule() {
+    // `ImageSizeAction :> "ShrinkToFit"` shrinks the oversized content
+    // exactly as the immediate rule does, rather than clipping it.
+    let body = r#"Pane[Framed[Style[HoldForm[4]/HoldForm[66], 80]], {120, 60}"#;
+    let immediate =
+      svg_of(&format!(r#"{body}, ImageSizeAction -> "ShrinkToFit"]"#));
+    let delayed =
+      svg_of(&format!(r#"{body}, ImageSizeAction :> "ShrinkToFit"]"#));
+    let clipped = svg_of(&format!("{body}]"));
+    assert_eq!(delayed, immediate);
+    assert_ne!(delayed, clipped);
+  }
+
   /// The stroke widths of the `<line>` elements of an SVG.
   fn line_widths(svg: &str) -> Vec<f64> {
     svg
@@ -2869,6 +3348,37 @@ mod text_in_fixed_panes {
       line_widths(&svg_of("Style[HoldForm[4]/HoldForm[66], 70]")),
       vec![4.0]
     );
+  }
+
+  /// A fixed-size `Pane` styled at several levels (an item size inside a
+  /// color, or the text face a `Text` row hands its items) takes all the
+  /// directives onto its content. It used to recurse without end: the
+  /// styled-text path drew the item as a row, whose item renderer handed
+  /// the same styled pane straight back.
+  #[test]
+  fn nested_styles_around_a_fixed_size_pane_style_its_content() {
+    let direct = svg_of(r#"Pane[Style["a", 16, Red], {420, 30}]"#);
+    assert_eq!(root_size(&direct), ("420".to_string(), "30".to_string()));
+    for nested in [
+      r#"Style[Style[Pane["a", {420, 30}], 16], Red]"#,
+      r#"Style[Style[Style[Pane["a", {420, 30}], 16], Red], Bold]"#,
+    ] {
+      let svg = svg_of(nested);
+      assert_eq!(root_size(&svg), root_size(&direct), "{nested}");
+      let text = body(&svg);
+      let end = text.find(">a</text>").expect("the content is drawn");
+      let tag = &text[text[..end].rfind("<text").unwrap()..end];
+      assert!(tag.contains("font-size=\"16\""), "{nested}: {svg}");
+      assert!(tag.contains("fill=\"rgb(255,0,0)\""), "{nested}: {svg}");
+    }
+    // As the item of a text row or column, the pane keeps its box.
+    for laid_out in [
+      r#"Text[Row[{Style[Pane["a", {420, 30}], 16]}]]"#,
+      r#"Text[Column[{Style[Pane["", ImageSize -> {420, 30}], 16]}]]"#,
+    ] {
+      let svg = svg_of(laid_out);
+      assert!(svg.contains("width=\"420"), "{laid_out}: {svg}");
+    }
   }
 }
 
@@ -2958,10 +3468,11 @@ fn fixed_pane_in_grid_sizes_its_plot_to_the_box() {
       "{code}: pane box not 300x350: {}",
       &svg[..svg.len().min(200)]
     );
-    // The plot itself (its 3600-wide canvas) is drawn 300 wide.
+    // The plot itself is redrawn 300 wide (a 3000-wide canvas in tenths
+    // of a point), so its labels keep their font size.
     let plot = svg
       .split("<svg")
-      .find(|s| s.contains("viewBox=\"0 0 3600"))
+      .find(|s| s.contains("viewBox=\"0 0 3000 "))
       .unwrap_or_else(|| panic!("{code}: no plot in output"));
     assert!(
       plot.contains("width=\"300"),
@@ -3371,7 +3882,7 @@ mod color_swatch_items {
     // A small offset packs the table tighter than the default spacing.
     let (wd, _) = grid("");
     let (wt, _) = grid(", Spacings -> {Offset[0.4], Offset[0.4]}");
-    assert!(wt < wd - 10.0, "{wt} vs {wd}");
+    assert!(wt < wd - 8.0, "{wt} vs {wd}");
   }
 
   /// `Spacings -> Scaled[f]` gaps are a fraction of the enclosing width, so
@@ -3806,5 +4317,156 @@ mod pane_fitting_and_label_faces {
         assert!(!t.contains("monospace"), "{code}: {t}");
       }
     }
+  }
+}
+
+/// A grid of tile buttons, as in a sliding picture puzzle: frameless
+/// buttons whose labels are images or sized graphics, laid out with
+/// `Spacings -> {0, 0}` and `ItemSize -> All`.
+mod frameless_tile_button_grid {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `(x, y, width, height)` of each nested `<svg …>` placed in the
+  /// grid (the ones that carry an `x` attribute).
+  fn placed_boxes(svg: &str) -> Vec<(f64, f64, f64, f64)> {
+    let attr = |tag: &str, name: &str| -> Option<f64> {
+      let key = format!(" {name}=\"");
+      let start = tag.find(&key)? + key.len();
+      let rest = &tag[start..];
+      rest[..rest.find('"')?].parse().ok()
+    };
+    svg
+      .match_indices("<svg x=")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>')?];
+        Some((
+          attr(tag, "x")?,
+          attr(tag, "y")?,
+          attr(tag, "width")?,
+          attr(tag, "height")?,
+        ))
+      })
+      .collect()
+  }
+
+  const TILE: &str = "Button[Image[ConstantArray[{1, 0, 0}, {40, 40}]], \
+    Null, FrameMargins -> 0, Appearance -> \"Frameless\"]";
+
+  /// Regression: a picture row kept a 1 px pad above and below its tiles
+  /// even with `Spacings -> {0, 0}`, leaving white seams between the rows.
+  #[test]
+  fn zero_spacings_leave_no_seams_between_picture_rows() {
+    let svg = svg_of(&format!(
+      "Grid[{{{{{TILE}, {TILE}}}, {{{TILE}, {TILE}}}}}, \
+       Spacings -> {{0, 0}}, ItemSize -> All]"
+    ));
+    assert!(svg.starts_with("<svg width=\"80\" height=\"80\""), "{svg}");
+    let mut ys: Vec<f64> = placed_boxes(&svg).iter().map(|b| b.1).collect();
+    ys.dedup();
+    assert_eq!(ys, vec![0.0, 40.0], "{svg}");
+  }
+
+  /// Without `Spacings` a picture row keeps its usual padding.
+  #[test]
+  fn picture_rows_keep_their_padding_without_spacings() {
+    let svg = svg_of(&format!(
+      "Grid[{{{{{TILE}}}, {{{TILE}}}}}, ItemSize -> All]"
+    ));
+    let boxes = placed_boxes(&svg);
+    assert_eq!(boxes.len(), 2, "{svg}");
+    assert!(boxes[1].1 - boxes[0].1 > 40.0, "{svg}");
+  }
+
+  /// Regression: an empty `Appearance -> "Frameless"` button (the puzzle's
+  /// hole) was drawn as a default button plate.
+  #[test]
+  fn empty_frameless_button_draws_no_plate() {
+    for appearance in ["\"Frameless\"", "Frameless"] {
+      let svg = svg_of(&format!(
+        "Grid[{{{{{TILE}, Button[\"\", Null, Enabled -> False, \
+         Appearance -> {appearance}]}}}}, Spacings -> {{0, 0}}]"
+      ));
+      assert!(!svg.contains("rx=\"4\""), "{appearance}: {svg}");
+      assert!(!svg.contains("#FDFDFD"), "{appearance}: {svg}");
+    }
+    // A text label of a frameless button is still shown.
+    let svg = svg_of("Button[\"go\", Null, Appearance -> \"Frameless\"]");
+    assert!(svg.contains(">go</text>"), "{svg}");
+    assert!(!svg.contains("#FDFDFD"), "{svg}");
+  }
+
+  /// Regression: a picture label given its own `ImageSize` was shrunk to
+  /// the 18 px of an unsized inline picture.
+  #[test]
+  fn graphic_label_keeps_its_own_image_size() {
+    let sized = svg_of(
+      "Button[Graphics[Disk[], ImageSize -> 80], Null, \
+       Appearance -> \"Frameless\"]",
+    );
+    assert!(
+      sized.starts_with("<svg width=\"80\" height=\"80\""),
+      "{sized}"
+    );
+    let in_grid = svg_of(
+      "Grid[{{Button[Graphics[Disk[], ImageSize -> 60], Null], \
+       Button[Graphics[Disk[], ImageSize -> 60], Null]}}, \
+       Spacings -> {0, 0}]",
+    );
+    let boxes = placed_boxes(&in_grid);
+    assert_eq!(boxes.len(), 2, "{in_grid}");
+    assert!(
+      boxes.iter().all(|b| b.2 == 60.0 && b.3 == 60.0),
+      "{in_grid}"
+    );
+    // Without any `ImageSize` the picture stays inline at text height.
+    let inline = svg_of("Button[Graphics[Disk[]], Null]");
+    assert!(
+      inline.starts_with("<svg width=\"18\" height=\"18\""),
+      "{inline}"
+    );
+  }
+}
+
+/// A `Row` of text in a fixed-width `Grid` column set in a serif face is
+/// measured in that face's narrower advances: it stays on one line when
+/// it fits the column, and still breaks between its words when it does
+/// not.
+mod serif_rows_in_fixed_width_columns {
+  use super::*;
+
+  fn text_lines(expr: &str) -> usize {
+    clear_state();
+    let svg = interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap();
+    let body = svg.find("</defs>").map_or(svg.as_str(), |i| &svg[i..]);
+    body.matches("<text ").count()
+  }
+
+  fn grid(row: &str) -> String {
+    format!(
+      "Text@Grid[{{{{{row}}}}}, ItemSize -> {{{{8.64}}}}, Frame -> All, \
+       BaseStyle -> {{FontFamily -> \"Times\", FontSize -> 14}}]"
+    )
+  }
+
+  #[test]
+  fn fitting_row_stays_on_one_line() {
+    assert_eq!(text_lines(&grid(r#"Row[{"|AX55|", " = ", 8.51179}]"#)), 1);
+    assert_eq!(
+      text_lines(&grid(r#"Row[{Subscript["AX", "55"], " = ", 8.51179}]"#)),
+      1
+    );
+  }
+
+  #[test]
+  fn row_wider_than_the_column_still_breaks() {
+    assert!(
+      text_lines(&grid(r#"Row[{"a much longer caption", " = ", 8.51179}]"#))
+        > 1
+    );
   }
 }

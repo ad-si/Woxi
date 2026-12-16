@@ -409,6 +409,10 @@ struct FluxForm {
   /// point: the harmonic mean `h / ∫ dx / c` over the interval.
   k_lo: f64,
   k_hi: f64,
+  /// `(c, c')` at the middles of the half-cells below and above the
+  /// point, when `c` jumps between them: the point then sits on an
+  /// interface, and its row is the mean of the row read on either side.
+  halves: Option<[(f64, f64); 2]>,
 }
 
 impl MolSystem {
@@ -460,11 +464,18 @@ impl MolSystem {
           }
           RowKind::Evolution(e) => {
             let f = &self.evolution_fns[e];
+            if self.flux_form[e]
+              .iter()
+              .any(|(_, fs)| fs[g].halves.is_some())
+            {
+              out[base + s] = self.interface_row(e, g, y, &vars)?;
+              continue;
+            }
             let flux_vars;
             let vars = if self.flux_form[e].is_empty() {
               &vars
             } else {
-              flux_vars = self.flux_form_vars(e, g, y, &vars);
+              flux_vars = self.flux_form_vars(e, g, y, &vars, None);
               &flux_vars
             };
             let v = f.eval(vars)?;
@@ -493,6 +504,7 @@ impl MolSystem {
     g: usize,
     y: &[f64],
     vars: &[f64],
+    half: Option<usize>,
   ) -> Vec<f64> {
     let mut out = vars.to_vec();
     if g == 0 || g + 1 >= self.n_pts {
@@ -501,7 +513,12 @@ impl MolSystem {
     let n = self.n;
     let h = self.xs[g + 1] - self.xs[g];
     for (j, forms) in &self.flux_form[e] {
-      let ff = forms[g];
+      let mut ff = forms[g];
+      // On one side of an interface, the coefficient of that side.
+      if let Some((c, dc)) = half.and_then(|k| ff.halves.map(|hs| hs[k])) {
+        ff.c = c;
+        ff.dc = dc;
+      }
       if ff.c == 0.0 || !ff.c.is_finite() {
         continue;
       }
@@ -520,6 +537,43 @@ impl MolSystem {
       out[2 * n + j] = ((flux_hi - flux_lo) / h - ff.dc * slope) / ff.c;
     }
     out
+  }
+
+  /// Evolution row `e` at grid point `g` on a jump of a piecewise `u_xx`
+  /// coefficient. As the finite element method integrates a row over the
+  /// point's cell, the row is read at the middle of each half-cell, with
+  /// that side's coefficient (and every other piecewise factor, such as a
+  /// source confined to one material, taken on that side too), and the
+  /// two are weighted by the half-cells' lengths. Reading it at the point
+  /// alone would put one side's source over the whole cell, an error that
+  /// only shrinks linearly with the grid spacing.
+  fn interface_row(
+    &self,
+    e: usize,
+    g: usize,
+    y: &[f64],
+    vars: &[f64],
+  ) -> Result<f64, InterpreterError> {
+    let f = &self.evolution_fns[e];
+    let x = self.xs[g];
+    let x_index = vars.len() - 1;
+    let (h_lo, h_hi) = (x - self.xs[g - 1], self.xs[g + 1] - x);
+    let mut sum = 0.0;
+    for (k, (offset, weight)) in [(-h_lo / 4.0, h_lo), (h_hi / 4.0, h_hi)]
+      .into_iter()
+      .enumerate()
+    {
+      let mut side = self.flux_form_vars(e, g, y, vars, Some(k));
+      side[x_index] = x + offset;
+      let v = f.eval(&side)?;
+      let v = if v.is_finite() {
+        v
+      } else {
+        self.removable_limit(f, g, &side)?
+      };
+      sum += weight * v;
+    }
+    Ok(sum / (h_lo + h_hi))
   }
 
   /// A row with a removable singularity at grid point `g` (the `u_x / x`
@@ -1591,13 +1645,32 @@ fn solve_pde_mol_inner(
           } else {
             0.0
           };
+          let halves = if g > 0 && g + 1 < n_pts {
+            let lo = x - (x - xs[g - 1]) / 4.0;
+            let hi = x + (xs[g + 1] - x) / 4.0;
+            let (c_lo, c_hi) = (at(&c_fn, lo)?, at(&c_fn, hi)?);
+            (c_lo != c_hi)
+              .then(|| -> Result<_, InterpreterError> {
+                Ok([(c_lo, at(&dc_fn, lo)?), (c_hi, at(&dc_fn, hi)?)])
+              })
+              .transpose()?
+          } else {
+            None
+          };
           let ff = FluxForm {
             c: at(&c_fn, x)?,
             dc: at(&dc_fn, x)?,
             k_lo,
             k_hi,
+            halves,
           };
-          usable &= ff.dc.is_finite() && k_lo.is_finite() && k_hi.is_finite();
+          usable &= ff.dc.is_finite()
+            && k_lo.is_finite()
+            && k_hi.is_finite()
+            && ff.halves.is_none_or(|hs| {
+              hs.iter()
+                .all(|(c, dc)| *c != 0.0 && c.is_finite() && dc.is_finite())
+            });
           forms.push(ff);
         }
         if usable {

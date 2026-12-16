@@ -482,6 +482,37 @@ mod re_tests {
     assert_eq!(interpret("Re[E^(I*x)]").unwrap(), "Re[E^(I*x)]");
   }
 
+  // A fractional power of a negative rational is expanded in polar form
+  // with argument Pi: (-r)^(p/q) = r^(p/q) (Cos[p Pi/q] + I Sin[p Pi/q]).
+  #[test]
+  fn complex_expand_fractional_power_of_negative_rational() {
+    for (input, expected) in [
+      ("ComplexExpand[(-1)^(1/3)]", "1/2 + I/2*Sqrt[3]"),
+      ("ComplexExpand[-(-1)^(1/3)]", "-1/2 - I/2*Sqrt[3]"),
+      ("ComplexExpand[(-1)^(1/4)]", "(1 + I)/Sqrt[2]"),
+      ("ComplexExpand[(-1)^(1/6)]", "I/2 + Sqrt[3]/2"),
+      (
+        "ComplexExpand[(-1)^(2/5)]",
+        "-1/4 + Sqrt[5]/4 + I*Sqrt[5/8 + Sqrt[5]/8]",
+      ),
+      ("ComplexExpand[-(-1)^(1/7)]", "-Cos[Pi/7] - I*Sin[Pi/7]"),
+      (
+        "ComplexExpand[(-2)^(1/3)]",
+        "2^(-2/3) + (I*Sqrt[3])/2^(2/3)",
+      ),
+      ("ComplexExpand[(-1/8)^(1/3)]", "1/4 + I/4*Sqrt[3]"),
+      ("ComplexExpand[x + (-1)^(1/3)]", "1/2 + I/2*Sqrt[3] + x"),
+      // Positive bases are already real.
+      ("ComplexExpand[2^(1/3)]", "2^(1/3)"),
+      (
+        "ComplexExpand[x /. Solve[x^3 == 1, x]]",
+        "{1, -1/2 - I/2*Sqrt[3], -1/2 + I/2*Sqrt[3]}",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // A negative power of a complex quantity is taken over its conjugate, and
   // the imaginary terms of the result gather under one factor of I.
   #[test]
@@ -2482,6 +2513,55 @@ mod re_im_linear_parts_tests {
       ))
       .unwrap(),
       "{0, 0, 0}"
+    );
+  }
+}
+
+mod imaginary_coefficient_plus_order_tests {
+  use woxi::interpret;
+
+  #[test]
+  fn unit_imaginary_coefficient_of_a_sum_is_ignored_like_any_other() {
+    // Plus orders its terms with their numeric coefficients stripped, and
+    // `I` is as much a coefficient as `2`, `-I` or `2 I`.
+    assert_eq!(interpret("x + I*(a + b)").unwrap(), "I*(a + b) + x");
+    assert_eq!(interpret("x - I*(a + b)").unwrap(), "-I*(a + b) + x");
+    assert_eq!(interpret("x + 2*(a + b)").unwrap(), "2*(a + b) + x");
+  }
+
+  #[test]
+  fn sign_of_imaginary_coefficient_does_not_change_the_order() {
+    // The term order of a sum and of its negation must agree, otherwise the
+    // leading-sign normalization of odd functions flips back and forth.
+    for c in ["I", "-I", "2*I", "-2*I", "3", "-3"] {
+      assert_eq!(
+        interpret(&format!(
+          "First[2 (1 - t) + {c} (-2 (1 - t) - 2 t)] / ({c})"
+        ))
+        .unwrap(),
+        "-2*(1 - t) - 2*t",
+        "coefficient {c}"
+      );
+    }
+  }
+
+  #[test]
+  fn odd_trig_function_of_complex_sum_terminates() {
+    // Used to exceed $RecursionLimit: each sign flip of the argument made a
+    // sum whose leading term was negative again.
+    for f in ["Sin", "Tan", "Cot", "Csc"] {
+      assert_eq!(
+        interpret(&format!("Head[{f}[-2 (1 - t) + I (-2 (1 - t) - 2 t)]]"))
+          .unwrap(),
+        f
+      );
+    }
+    assert_eq!(
+      interpret(
+        "Head[ParametricPlot[Evaluate[ReIm[Sin[-2 (1 - t) + I (-2 (1 - t) - 2 t)]]], {t, 0, 1}]]"
+      )
+      .unwrap(),
+      "Graphics"
     );
   }
 }

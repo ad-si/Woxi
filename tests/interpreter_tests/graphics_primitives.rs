@@ -61,6 +61,25 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn re_im_of_complex_valued_special_functions_are_numeric_coordinates() {
+    // `Re`/`Im` of an exact expression whose value is complex (here through
+    // `ExpIntegralEi` of a Riemann zeta zero, or `Gamma` off the real axis)
+    // are real numbers, so the points are drawn rather than flagged.
+    for coords in [
+      "{Re[ExpIntegralEi[ZetaZero[1] Log[39]]], \
+       Im[ExpIntegralEi[ZetaZero[1] Log[39]]]}",
+      "{Re[ExpIntegralEi[ZetaZero[-2] Log[5]]], \
+       Im[ExpIntegralEi[ZetaZero[-2] Log[5]]]}",
+      "{Re[Gamma[1/2 + I]], Im[Gamma[1/2 + I]]}",
+      "{Abs[Gamma[1/2 + I]], Arg[Gamma[1/2 + I]]}",
+    ] {
+      let svg = svg_of(&format!("Graphics[{{Red, Point[{{{coords}}}]}}]"));
+      assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+      assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+    }
+  }
+
+  #[test]
   fn scaled_coordinates_resolve_against_the_plot_range() {
     let svg = svg_of(
       "Graphics[{Rectangle[{0, 0}, {10, 5}], Red, \
@@ -444,6 +463,38 @@ mod graphics_primitives {
     assert!(!square.contains("fill-rule"), "{square}");
   }
 
+  /// Outlines with thousands of corners are checked too. Regression: past
+  /// 2000 corners a self-crossing outline was taken to be simple and
+  /// filled solid by the nonzero rule.
+  #[test]
+  fn long_self_intersecting_polygon_fills_even_odd() {
+    // A star traced around 600 times: 3000 corners, crossing everywhere.
+    let star = svg_of(
+      "Graphics[Polygon[Table[{Cos[2 Pi k 2/5], Sin[2 Pi k 2/5]} + k/10000, \
+       {k, 0, 2999}]]]",
+    );
+    assert!(star.contains("fill-rule=\"evenodd\""), "{star}");
+    // Overlapping circles joined into one outline: each crosses the next.
+    let circles = svg_of(
+      "Graphics[Polygon[Flatten[Table[{i + Cos[t], Sin[t]}, {i, 0, 9}, \
+       {t, 0, 2 Pi - 2 Pi/300, 2 Pi/300}], 1]]]",
+    );
+    assert!(circles.contains("fill-rule=\"evenodd\""), "{circles}");
+    // A simple outline that long still keeps the default rule.
+    let circle = svg_of(
+      "Graphics[Polygon[Table[{Cos[t], Sin[t]}, {t, 0, 2 Pi - 2 Pi/5000, \
+       2 Pi/5000}]]]",
+    );
+    assert!(!circle.contains("fill-rule"), "{circle}");
+    // Revisiting a corner far into a long outline is also found.
+    let revisit = svg_of(
+      "Graphics[Polygon[Join[Table[{4 Cos[t], 4 Sin[t]}, {t, 0, 2 Pi - \
+       2 Pi/3000, 2 Pi/3000}], {{4, 0}}, Table[{Cos[t] + 2, Sin[t]}, \
+       {t, Pi, 3 Pi - 2 Pi/3000, 2 Pi/3000}]]]]",
+    );
+    assert!(revisit.contains("fill-rule=\"evenodd\""), "{revisit}");
+  }
+
   /// Twice around from the same corner: a square, then a smaller loop
   /// inside it that starts where the square did.
   const NESTED_LOOPS: &str = "{{0, 0}, {4, 0}, {4, 4}, {0, 4}, {0, 0}, \
@@ -581,6 +632,64 @@ mod graphics_primitives {
     // One unit of the head graphic is 10% of the drawing width (359).
     let rx = attr_of(&svg, "ellipse", "rx");
     assert!(close(rx, 0.05 * 359.0, 0.1), "{svg}");
+  }
+
+  #[test]
+  fn arrowhead_label_offset_turns_with_the_arrow() {
+    // `Inset[label, {Center, Top}]` in a head hangs the label from its top
+    // edge in the head's own frame, whose x axis runs along the arrow: on
+    // a vertical arrow that sets it beside the shaft (left of a downward
+    // arrow, right of an upward one), not further along the line.
+    let label_at = |arrow: &str| {
+      let svg = svg_of(&format!(
+        "Graphics[{{Arrowheads[{{{{0.1, 0.5, \
+         Graphics[Inset[Style[\"dd\", Medium], {{Center, Top}}]]}}}}], \
+         Arrow[{arrow}], Line[{{{{0, -1}}, {{0, 2}}}}]}}, \
+         PlotRange -> {{{{-1, 1}}, {{-1, 2}}}}]"
+      ));
+      (
+        attr_of(&svg, "text", "x"),
+        attr_of(&svg, "text", "y"),
+        polyline_points(&svg)[0].0,
+      )
+    };
+    let (down_x, down_y, line_x) = label_at("{{0, 1}, {0, 0}}");
+    let (up_x, up_y, _) = label_at("{{0, 0}, {0, 1}}");
+    assert!(down_x < line_x - 3.0, "downward: label left, {down_x}");
+    assert!(up_x > line_x + 3.0, "upward: label right, {up_x}");
+    assert!(
+      close(line_x - down_x, up_x - line_x, 0.1),
+      "{down_x} {up_x}"
+    );
+    // Both sit level with the head, at the middle of the arrow.
+    assert!(close(down_y, up_y, 0.01), "{down_y} vs {up_y}");
+  }
+
+  #[test]
+  fn text_with_a_scientific_real_factor_sets_on_one_line() {
+    // A product with a machine real shown in scientific notation reads
+    // `1.5×10⁻¹² pF` on one line, not the stacked two-line OutputForm.
+    let svg = svg_of("Graphics[Text[1.5*^-12 pF, {0, 0}]]");
+    assert!(svg.contains(">1.5×10⁻¹² pF</text>"), "{svg}");
+    // In a `Row` with an operator separator, an italic item keeps its
+    // slant and the separator is spaced like the operator.
+    let svg = svg_of(
+      "Graphics[Text[Row[{Style[\"C\", Italic], 1.5*^-12 pF}, \"=\"], {0, 0}]]",
+    );
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">C</tspan> = 1.5×10⁻¹² pF</text>"
+      ),
+      "{svg}"
+    );
+    // A traditionally typeset product (one-letter symbols in italics)
+    // shows the number the same way, not its `2.5`*^7` input spelling.
+    let svg = svg_of("Graphics[Text[2.5*^7 x, {0, 0}]]");
+    assert!(
+      svg.contains("2.5×10⁷\u{2009}<tspan font-style=\"italic\">x</tspan>"),
+      "{svg}"
+    );
+    assert!(!svg.contains("*^"), "{svg}");
   }
 
   #[test]
@@ -1186,5 +1295,72 @@ mod narrow_plot_label {
   fn wide_title_stays_inside_the_picture() {
     let (x, _) = title("Style[\"a long title line\", Bold]");
     assert!((35.0..=45.0).contains(&x), "{x}");
+  }
+}
+
+mod graphics_box_primitives {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    let svg = interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap();
+    assert!(svg.starts_with("<svg"), "no SVG for {expr}: {svg}");
+    svg
+  }
+
+  /// A primitive's box form inside `Graphics` draws exactly like the
+  /// primitive itself.
+  #[test]
+  fn box_forms_draw_like_their_primitives() {
+    for (boxed, plain) in [
+      (
+        "LineBox[{{0, 0}, {1, 1}, {2, 0}}]",
+        "Line[{{0, 0}, {1, 1}, {2, 0}}]",
+      ),
+      ("CircleBox[{0, 0}, 1]", "Circle[{0, 0}, 1]"),
+      ("DiskBox[{1, 1}, 0.5]", "Disk[{1, 1}, 0.5]"),
+      ("PointBox[{{0, 0}, {1, 2}}]", "Point[{{0, 0}, {1, 2}}]"),
+      ("RectangleBox[{0, 0}, {2, 1}]", "Rectangle[{0, 0}, {2, 1}]"),
+      (
+        "PolygonBox[{{0, 0}, {1, 0}, {0, 1}}]",
+        "Polygon[{{0, 0}, {1, 0}, {0, 1}}]",
+      ),
+      ("ArrowBox[{{0, 0}, {1, 1}}]", "Arrow[{{0, 0}, {1, 1}}]"),
+    ] {
+      let a = svg_of(&format!("Graphics[{{Red, Thick, {boxed}}}]"));
+      let b = svg_of(&format!("Graphics[{{Red, Thick, {plain}}}]"));
+      assert_eq!(a, b, "{boxed} should draw like {plain}");
+    }
+  }
+
+  /// Box primitives mixed with directives and nested scopes keep the
+  /// styling of their scope.
+  #[test]
+  fn box_forms_follow_directives() {
+    let a = svg_of(
+      "Graphics[{Blue, {AbsoluteThickness[3], Opacity[0.3], \
+       CircleBox[{0, 0}, 2]}, LineBox[{{-2, 0}, {2, 0}}]}]",
+    );
+    let b = svg_of(
+      "Graphics[{Blue, {AbsoluteThickness[3], Opacity[0.3], \
+       Circle[{0, 0}, 2]}, Line[{{-2, 0}, {2, 0}}]}]",
+    );
+    assert_eq!(a, b);
+    assert!(a.contains("<ellipse"), "{a}");
+    assert!(a.contains("<polyline"), "{a}");
+  }
+
+  /// A Locator whose appearance is a (rotated) graphic drawn from box
+  /// primitives shows that graphic instead of an empty marker.
+  #[test]
+  fn rotated_locator_appearance_from_boxes() {
+    let svg = svg_of(
+      "Graphics[{Locator[{1, 1}, Rotate[Graphics[{Red, \
+       LineBox[{{0, -10}, {0, -2}}], CircleBox[{0, 0}, 5]}, \
+       ImageSize -> 17, PlotRange -> {{-8, 8}, {-8, 8}}], 0.5]]}, \
+       PlotRange -> 2]",
+    );
+    assert!(svg.contains("rotate("), "{svg}");
+    assert!(svg.contains("<ellipse"), "{svg}");
+    assert!(svg.contains("<polyline"), "{svg}");
   }
 }
