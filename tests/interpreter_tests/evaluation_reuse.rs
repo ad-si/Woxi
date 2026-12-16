@@ -751,4 +751,49 @@ mod evaluation_reuse {
       );
     }
   }
+
+  /// A list literal is only echoed back when it is already written the way
+  /// it prints; everything else is parsed and evaluated.
+  mod list_literal_echo {
+    use super::*;
+
+    #[test]
+    fn canonical_lists_print_as_written() {
+      assert_eq!(
+        interpret("{a, 1, {2, b}, {}}").unwrap(),
+        "{a, 1, {2, b}, {}}"
+      );
+    }
+
+    #[test]
+    fn spacing_is_normalized() {
+      assert_eq!(interpret("{1,2}").unwrap(), "{1, 2}");
+      assert_eq!(interpret("{   }").unwrap(), "{}");
+      assert_eq!(interpret("{ a ,b }").unwrap(), "{a, b}");
+    }
+
+    #[test]
+    fn implicit_products_are_evaluated() {
+      assert_eq!(interpret("{2 x}").unwrap(), "{2*x}");
+      assert_eq!(interpret("{a b, c}").unwrap(), "{a*b, c}");
+      assert_eq!(interpret("{1 2}").unwrap(), "{2}");
+      assert_eq!(interpret("{0x}").unwrap(), "{0}");
+    }
+
+    #[test]
+    fn leading_zeros_and_parentheses_are_dropped() {
+      assert_eq!(interpret("{01, 2}").unwrap(), "{1, 2}");
+      assert_eq!(interpret("{(x), 1}").unwrap(), "{x, 1}");
+    }
+
+    #[test]
+    fn nested_symbols_with_values_are_looked_up() {
+      clear_state();
+      interpret("x = 1").unwrap();
+      assert_eq!(interpret("{{x}, y}").unwrap(), "{{1}, y}");
+      interpret("y := 5").unwrap();
+      assert_eq!(interpret("{{x}, y}").unwrap(), "{{1}, 5}");
+      clear_state();
+    }
+  }
 }
