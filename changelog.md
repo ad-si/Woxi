@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A boxed `Graphics3D` with an automatic range inside a `Manipulate`,
+    seen from the default camera, is framed by the sphere around its box,
+    so the box keeps one size as the contents change, as in Wolfram. Given
+    only a width, the picture is as tall as the box needs. It used to fill
+    the width with the box outline, drawing it about 1.2× too large.
 - In `Graphics3D`, the outline edge between two faces lying in one plane
     (a flat sheet split into faces, or faces folded flat onto each other)
     stays visible over the other faces of that plane, as the Wolfram front
