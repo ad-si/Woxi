@@ -11344,3 +11344,101 @@ mod planar_mesh_booleans {
     );
   }
 }
+
+mod boundary_discretize_region {
+  use super::*;
+
+  #[test]
+  fn single_polygon() {
+    assert_eq!(
+      interpret("BoundaryDiscretizeRegion[Polygon[{{0,0},{1,0},{1,1},{0,1}}]]")
+        .unwrap(),
+      "BoundaryMeshRegion[{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}, \
+       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+    );
+  }
+
+  // A multi-polygon is the boundary of the union of its polygons: the
+  // shared side between the two squares disappears.
+  #[test]
+  fn multi_polygon_merges_shared_sides() {
+    assert_eq!(
+      interpret(
+        "MeshPrimitives[BoundaryDiscretizeRegion[Polygon[{\
+         {{0,0},{1,0},{1,1},{0,1}}, {{1,0},{2,0},{2,1},{1,1}}}]], 2]"
+      )
+      .unwrap(),
+      "{Polygon[{{0., 0.}, {1., 0.}, {2., 0.}, {2., 1.}, {1., 1.}, {0., 1.}}]}"
+    );
+  }
+
+  // Overlapping, clockwise-wound pieces still give one outline.
+  #[test]
+  fn multi_polygon_overlapping_clockwise() {
+    assert_eq!(
+      interpret(
+        "MeshPrimitives[BoundaryDiscretizeRegion[Polygon[{\
+         {{0,0},{0,2},{2,2},{2,0}}, {{1,1},{3,1},{3,3},{1,3}}}]], 2] // \
+         Map[Area]"
+      )
+      .unwrap(),
+      "{7.}"
+    );
+  }
+
+  // Disjoint pieces give one 2-cell each.
+  #[test]
+  fn disjoint_pieces() {
+    assert_eq!(
+      interpret(
+        "MeshPrimitives[BoundaryDiscretizeRegion[Polygon[{\
+         {{0,0},{1,0},{1,1},{0,1}}, {{3,0},{4,0},{4,1},{3,1}}}]], 2]"
+      )
+      .unwrap(),
+      "{Polygon[{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}], \
+       Polygon[{{3., 0.}, {4., 0.}, {4., 1.}, {3., 1.}}]}"
+    );
+  }
+
+  // Many pieces of a tiling merge into the outline of the whole tile.
+  #[test]
+  fn tiling_of_unit_squares() {
+    assert_eq!(
+      interpret(
+        "Length[MeshCoordinates[BoundaryDiscretizeRegion[Polygon[\
+         Flatten[Table[{{i,j},{i+1,j},{i+1,j+1},{i,j+1}}, {i,0,9}, {j,0,9}], 1]]]]]"
+      )
+      .unwrap(),
+      "40"
+    );
+  }
+
+  #[test]
+  fn rectangle() {
+    assert_eq!(
+      interpret("BoundaryDiscretizeRegion[Rectangle[{0,0},{2,1}]]").unwrap(),
+      "BoundaryMeshRegion[{{0., 0.}, {2., 0.}, {2., 1.}, {0., 1.}}, \
+       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+    );
+  }
+
+  #[test]
+  fn boundary_mesh_is_kept() {
+    assert_eq!(
+      interpret(
+        "r = ConvexHullMesh[{{0,0},{1,0},{0,1}}]; \
+         BoundaryDiscretizeRegion[r] === r"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn symbolic_stays_unevaluated() {
+    assert_eq!(
+      interpret("BoundaryDiscretizeRegion[x]").unwrap(),
+      "BoundaryDiscretizeRegion[x]"
+    );
+  }
+}

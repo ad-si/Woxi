@@ -382,10 +382,12 @@ pub fn dispatch_linear_algebra_functions(
   {
     return Some(result);
   }
-  if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r]) =
-    (name, args)
+  if let (
+    "BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix",
+    [r] | [r, _],
+  ) = (name, args)
   {
-    // The radius is a real number or a list of them.
+    // The radius is a real number or a list of them (with a size too).
     let real = |e: &Expr| {
       crate::functions::predicate_ast::is_numeric_q(e)
         && crate::functions::math_ast::try_eval_to_f64(e).is_some()
@@ -402,7 +404,9 @@ pub fn dispatch_linear_algebra_functions(
       ));
       return Some(Ok(unevaluated(name, args)));
     }
-    if let Some(normalized) = normalized_shape_radius(r) {
+    if args.len() == 1
+      && let Some(normalized) = normalized_shape_radius(r)
+    {
       return dispatch_linear_algebra_functions(name, &[normalized]);
     }
   }
@@ -927,9 +931,10 @@ pub fn dispatch_linear_algebra_functions(
       {
         return Some(Ok(call));
       }
-      crate::emit_message(&format!(
-        "IdentityMatrix::targ: Argument {} at position 2 should be a list or sparse array.",
-        expr_to_string(&args[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "IdentityMatrix::targ: Argument ",
+        &args[1],
+        " at position 2 should be a list or sparse array.",
       ));
       return Some(Ok(call));
     }
@@ -953,10 +958,13 @@ pub fn dispatch_linear_algebra_functions(
         // is ::nokun. Both stay unevaluated, matching wolframscript.
         let call = unevaluated("UnitVector", args);
         if k < 1 {
-          crate::emit_message(&format!(
-            "UnitVector::intpm: Positive machine-sized integer expected at position {} in {}.",
-            args.len(),
-            expr_to_string(&call)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!(
+              "UnitVector::intpm: Positive machine-sized integer expected at position {} in ",
+              args.len()
+            ),
+            &call,
+            ".",
           ));
         } else {
           crate::emit_message(&format!(
@@ -1292,6 +1300,24 @@ pub fn dispatch_linear_algebra_functions(
     // (i, j) is col[i-j] on/below the diagonal and row[j-i] above it. The
     // result is len(col) x len(row); the shared corner uses col[0].
     "ToeplitzMatrix" if args.len() == 2 => {
+      // Both the column and the row must be nonempty vectors.
+      if let Some((pos, bad)) = args
+        .iter()
+        .enumerate()
+        .find(|(_, a)| !matches!(a, Expr::List(items) if !items.is_empty()))
+      {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "ToeplitzMatrix::vector: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(bad),
+          crate::syntax::MessagePiece::Text(format!(
+            " at position {} is not a nonempty vector.",
+            pos + 1
+          )),
+        ]));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let (Expr::List(col), Expr::List(row)) = (&args[0], &args[1])
         && !col.is_empty()
         && !row.is_empty()
@@ -1581,6 +1607,15 @@ pub fn dispatch_linear_algebra_functions(
     // entry[i, j] = δ_ij + (s − 1) v_i v_j / (v · v). Together-combines each
     // entry so the symbolic form matches wolframscript.
     "ScalingMatrix" if args.len() == 2 => {
+      // The factor of ScalingMatrix[s, v] is a scalar.
+      if matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ScalingMatrix::inps: ",
+          &args[0],
+          " is not a scalar.",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(v) = &args[1] {
         let n = v.len();
         if n > 0 {
@@ -1632,9 +1667,10 @@ pub fn dispatch_linear_algebra_functions(
         && !matches!(&args[0], Expr::Integer(n) if *n >= 1)
         && !matches!(&args[0], Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Plus) =>
     {
-      crate::emit_message(&format!(
-        "LeviCivitaTensor::intp: Positive integer expected at position 1 in {}.",
-        crate::syntax::expr_to_output(&unevaluated("LeviCivitaTensor", args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LeviCivitaTensor::intp: Positive integer expected at position 1 in ",
+        &unevaluated("LeviCivitaTensor", args),
+        ".",
       ));
       return Some(Ok(unevaluated("LeviCivitaTensor", args)));
     }
@@ -1645,9 +1681,10 @@ pub fn dispatch_linear_algebra_functions(
           if h == "List" || h == "SparseArray" || h == "SymmetrizedArray") =>
     {
       // (sic: Wolfram's message lacks the space after "2")
-      crate::emit_message(&format!(
-        "LeviCivitaTensor::targ: Argument {} at position 2should be a list, sparse array or symmetrized array.",
-        crate::syntax::expr_to_output(&args[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LeviCivitaTensor::targ: Argument ",
+        &args[1],
+        " at position 2should be a list, sparse array or symmetrized array.",
       ));
       return Some(Ok(unevaluated("LeviCivitaTensor", args)));
     }
@@ -1663,10 +1700,11 @@ pub fn dispatch_linear_algebra_functions(
         } =>
     {
       for _ in 0..2 {
-        crate::emit_message(&format!(
-          "Range::range: Range specification in Range[{}] does not have \
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Range::range: Range specification in Range[",
+          &args[0],
+          "] does not have \
            appropriate bounds.",
-          expr_to_string(&args[0])
         ));
       }
       return Some(Ok(Expr::FunctionCall {
@@ -1703,6 +1741,12 @@ pub fn dispatch_linear_algebra_functions(
           ),
         );
       }
+    }
+    "Eigenvalues" | "Eigenvectors" | "Eigensystem"
+      if (1..=2).contains(&args.len())
+        && let Some(result) = eigen_list_argument(name, args) =>
+    {
+      return Some(Ok(result));
     }
     // The generalized problem `a v == λ b v`: with `b` invertible its
     // eigenvalues and eigenvectors are those of `Inverse[b] . a`, in the
@@ -1894,17 +1938,25 @@ pub fn dispatch_linear_algebra_functions(
     }
     // ConjugateTranspose[a, perm] is Conjugate[Transpose[a, perm]].
     "ConjugateTranspose" if args.len() == 2 => {
-      return Some(
-        match crate::evaluator::evaluate_function_call_ast("Transpose", args) {
-          Ok(Expr::FunctionCall { ref name, .. }) if name == "Transpose" => {
-            Ok(unevaluated("ConjugateTranspose", args))
-          }
-          Ok(t) => {
-            crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
-          }
-          Err(e) => Err(e),
-        },
-      );
+      let transposed = match &args[1] {
+        Expr::List(perm) => {
+          crate::functions::list_helpers_ast::transpose_perm_as(
+            "ConjugateTranspose",
+            &args[0],
+            perm,
+          )
+        }
+        _ => crate::evaluator::evaluate_function_call_ast("Transpose", args),
+      };
+      return Some(match transposed {
+        Ok(Expr::FunctionCall { ref name, .. }) if name == "Transpose" => {
+          Ok(unevaluated("ConjugateTranspose", args))
+        }
+        Ok(t) => {
+          crate::evaluator::evaluate_function_call_ast("Conjugate", &[t])
+        }
+        Err(e) => Err(e),
+      });
     }
     // Fit[{m, v}] — the least-squares coefficients for design matrix m and
     // response vector v.
@@ -1963,6 +2015,21 @@ pub fn dispatch_linear_algebra_functions(
     }
     "NDEigenvalues" if args.len() >= 4 => {
       return Some(crate::functions::nd_eigen::nd_eigenvalues_ast(args));
+    }
+    // The variable is a symbol, never a number or an expression.
+    "TransferFunctionModel"
+      if args.len() == 2
+        && (crate::functions::predicate_ast::is_numeric_q(&args[1])
+          || matches!(&args[1], Expr::String(_) | Expr::BinaryOp { .. })
+          || matches!(&args[1], Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times" | "Power"))) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "TransferFunctionModel::ivar: ",
+        &args[1],
+        " is not a valid variable.",
+      ));
+      return Some(Ok(unevaluated("TransferFunctionModel", args)));
     }
     "TransferFunctionModel" if args.len() >= 2 => {
       return Some(
@@ -2065,7 +2132,7 @@ pub fn dispatch_linear_algebra_functions(
     // CoordinatesToCartesian, CoordinatesFromCartesian — are deliberately
     // left unevaluated to match wolframscript's `-code` behavior, which
     // does not load that legacy package.
-    "TensorWedge" if !args.is_empty() => {
+    "TensorWedge" => {
       return Some(crate::functions::linear_algebra_ast::tensor_wedge_ast(
         args,
       ));
@@ -2111,6 +2178,11 @@ pub fn dispatch_linear_algebra_functions(
     | "YuleDissimilarity"
       if args.len() == 2 =>
     {
+      if let Some(refused) =
+        super::math_functions::vector_argument_depth_check(name, args)
+      {
+        return Some(Ok(refused));
+      }
       return Some(Ok(binary_dissimilarity_ast(name, &args[0], &args[1])));
     }
     // The argument must be a nonempty rectangular matrix (symbols
@@ -2155,6 +2227,12 @@ pub fn dispatch_linear_algebra_functions(
     }
     "KroneckerProduct" if args.len() >= 2 => {
       return Some(kronecker_product_ast(args));
+    }
+    "CharacteristicPolynomial"
+      if args.len() == 2
+        && let Some(result) = eigen_list_argument(name, args) =>
+    {
+      return Some(Ok(result));
     }
     "CharacteristicPolynomial" if args.len() == 2 => {
       // CharacteristicPolynomial[A, x] = Det[A - x*IdentityMatrix[n]]
@@ -2212,10 +2290,11 @@ pub fn dispatch_linear_algebra_functions(
         if !rows.is_empty()
           && rows.iter().all(|r| matches!(r, Expr::List(c) if c.len() == rows.len())));
       if !is_square {
-        crate::emit_message(&format!(
-          "MatrixMinimalPolynomial::matsq: Argument {} at position 1 is not \
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MatrixMinimalPolynomial::matsq: Argument ",
+          &args[0],
+          " at position 1 is not \
            a nonempty square matrix.",
-          expr_to_string(&args[0])
         ));
         return Some(Ok(unevaluated("MatrixMinimalPolynomial", args)));
       }
@@ -2261,6 +2340,22 @@ pub fn dispatch_linear_algebra_functions(
     // function or a shape it cannot handle is left unevaluated.
     "MatrixFunction" if args.len() == 2 => {
       let uneval = || Some(Ok(unevaluated("MatrixFunction", args)));
+      // An expression that is no function: `MatrixFunction[f[x], m]`.
+      let no_function = matches!(&args[0], Expr::FunctionCall { name, .. }
+        if !matches!(name.as_str(), "Function" | "Composition"
+          | "RightComposition" | "InverseFunction" | "Derivative"))
+        || matches!(
+          &args[0],
+          Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+        );
+      if no_function {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "MatrixFunction::nunipf: ",
+          &args[0],
+          " is not a univariate pure function.",
+        ));
+        return uneval();
+      }
       if let Expr::Identifier(fname) = &args[0] {
         let result = crate::functions::linear_algebra_ast::matrix_function_ast(
           std::slice::from_ref(&args[1]),
@@ -2356,11 +2451,15 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(unevaluated("MatrixExp", args)));
       }
       if !is_vector {
-        crate::emit_message(&format!(
-          "MatrixExp::vector: Argument {} at position 2 is not a nonempty \
-           vector.",
-          crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "MatrixExp::vector: Argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(
+            " at position 2 is not a nonempty vector.".to_string(),
+          ),
+        ]));
         return Some(Ok(unevaluated("MatrixExp", args)));
       }
       // A SparseArray matrix acts on the vector like its dense form.
@@ -2449,6 +2548,33 @@ pub fn dispatch_linear_algebra_functions(
             return Some(Ok(unevaluated("MatrixPower", args)));
           }
 
+          // A zeroth or negative power needs the inverse: of a singular
+          // matrix it is `MatrixPower::sing` and stays unevaluated, as
+          // `MatrixPower[{{1, 2}, {2, 4}}, 0]` does.
+          let inverse = if n <= 0 {
+            crate::push_quiet();
+            let inv = crate::functions::linear_algebra_ast::inverse_ast(
+              std::slice::from_ref(mat),
+            );
+            crate::pop_quiet();
+            match inv {
+              Ok(Expr::FunctionCall { ref name, .. }) if name == "Inverse" => {
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "MatrixPower::sing: Matrix ",
+                  &crate::functions::linear_algebra_ast::singular_message_matrix(
+                    mat,
+                  ),
+                  " is singular.",
+                ));
+                return Some(Ok(unevaluated("MatrixPower", args)));
+              }
+              Ok(inv) => Some(inv),
+              Err(e) => return Some(Err(e)),
+            }
+          } else {
+            None
+          };
+
           if n == 0 {
             // Return identity matrix
             return Some(
@@ -2458,14 +2584,8 @@ pub fn dispatch_linear_algebra_functions(
             );
           }
 
-          let (base, exp) = if n < 0 {
-            // Compute inverse first
-            match crate::functions::linear_algebra_ast::inverse_ast(
-              std::slice::from_ref(mat),
-            ) {
-              Ok(inv) => (inv, (-n) as u64),
-              Err(e) => return Some(Err(e)),
-            }
+          let (base, exp) = if let Some(inv) = inverse {
+            (inv, (-n) as u64)
           } else {
             (mat.clone(), n as u64)
           };
@@ -2729,6 +2849,28 @@ pub fn dispatch_linear_algebra_functions(
     // i.e. diagonal scale s_i = (ymax_i - ymin_i)/(max_i - min_i) and
     //      translation t_i = ymin_i - min_i * s_i.
     "RescalingTransform" if args.len() == 1 || args.len() == 2 => {
+      // Two boxes of which one is a number or string: each that is no list
+      // of {min, max} pairs is reported.
+      let bounds = |e: &Expr| {
+        matches!(e, Expr::List(items) if !items.is_empty()
+          && items.iter().all(|p| matches!(p, Expr::List(v) if v.len() == 2)))
+      };
+      if args.len() == 2
+        && args.iter().any(|a| {
+          !matches!(a, Expr::List(_) | Expr::Identifier(_))
+            && crate::functions::list_helpers_ast::sorting::is_atomic_arg(a)
+        })
+        && !args.iter().any(|a| matches!(a, Expr::Identifier(_)))
+      {
+        for a in args.iter().filter(|a| !bounds(a)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "RescalingTransform::inpf: ",
+            a,
+            " is not a list of length 2 vectors.",
+          ));
+        }
+        return Some(Ok(unevaluated("RescalingTransform", args)));
+      }
       let Expr::List(src) = &args[0] else {
         return Some(Ok(unevaluated("RescalingTransform", args)));
       };
@@ -3199,14 +3341,23 @@ pub fn dispatch_linear_algebra_functions(
     {
       if let Expr::List(scales) = &args[0] {
         let n = scales.len();
-        let center = if args.len() == 2 {
-          if let Expr::List(c) = &args[1] {
-            if c.len() == n { Some(c) } else { None }
-          } else {
-            None
+        let center = match args.get(1) {
+          None => None,
+          Some(Expr::List(c)) if c.len() == n => Some(c),
+          // A number is no center point; a symbol may yet become one.
+          Some(c)
+            if crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+              c,
+            ) && !matches!(c, Expr::Identifier(_) | Expr::String(_)) =>
+          {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "ScalingTransform::inpv: ",
+              c,
+              " is not a vector.",
+            ));
+            return Some(Ok(unevaluated("ScalingTransform", args)));
           }
-        } else {
-          None
+          Some(_) => return Some(Ok(unevaluated("ScalingTransform", args))),
         };
 
         // Build (n+1)x(n+1) homogeneous scaling matrix
@@ -3214,11 +3365,14 @@ pub fn dispatch_linear_algebra_functions(
         for i in 0..n {
           let mut row = vec![Expr::Integer(0); n + 1];
           row[i] = scales[i].clone();
-          // Translation column: ci - si*ci = ci*(1 - si)
+          // Translation column: ci - si*ci with its numeric content
+          // factored out, as wolframscript writes it (`-2 (-1 + y)`, but
+          // `p - a p`).
           if let Some(c) = center {
-            let translation =
-              minus2(c[i].clone(), times2(scales[i].clone(), c[i].clone()));
-            row[n] = translation;
+            row[n] = call1(
+              "FactorTerms",
+              minus2(c[i].clone(), times2(scales[i].clone(), c[i].clone())),
+            );
           }
           rows.push(Expr::List(row.into()));
         }
@@ -4309,9 +4463,10 @@ pub fn dispatch_linear_algebra_functions(
       let n = match &args[0] {
         Expr::Integer(n) if (1..=i64::MAX as i128).contains(n) => *n as usize,
         other => {
-          crate::emit_message(&format!(
-            "HadamardMatrix::arg1: {} is not a positive machine integer.",
-            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "HadamardMatrix::arg1: ",
+            other,
+            " is not a positive machine integer.",
           ));
           return Some(Ok(unevaluated("HadamardMatrix", args)));
         }
@@ -4435,6 +4590,17 @@ pub fn dispatch_linear_algebra_functions(
     //   m=2: Sqrt[1/n]                          Cos[Pi (2i-1)(j-1)/(2n)]
     //   m=3: (Sqrt[1/n] if i==1 else 2 Sqrt[1/n]) Cos[Pi (2j-1)(i-1)/(2n)]
     //   m=4: Sqrt[2/n]                          Cos[Pi (2i-1)(2j-1)/(4n)]
+    // The transform type is 1, 2, 3 or 4.
+    "FourierDCTMatrix"
+      if args.len() == 2 && !matches!(&args[1], Expr::Integer(1..=4)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FourierDCTMatrix::fttype: The transform type ",
+        &args[1],
+        " should be 1, 2, 3 or 4.",
+      ));
+      return Some(Ok(unevaluated("FourierDCTMatrix", args)));
+    }
     "FourierDCTMatrix" if args.len() == 1 || args.len() == 2 => {
       let n_opt = expr_to_i128(&args[0]).filter(|n| *n >= 1);
       let m_opt = if args.len() == 2 {
@@ -4499,6 +4665,67 @@ pub fn dispatch_linear_algebra_functions(
       // Non-positive-integer size or transform type outside 1..4: leave the
       // call unevaluated, matching wolframscript (which also emits a message).
       return Some(Ok(unevaluated("FourierDCTMatrix", args)));
+    }
+    // FourierDSTMatrix[n, m]: entry (i, j) is component j of the type-m
+    // discrete sine transform of the i-th unit vector.
+    // The transform type is 1, 2, 3 or 4.
+    "FourierDSTMatrix"
+      if args.len() == 2 && !matches!(&args[1], Expr::Integer(1..=4)) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FourierDSTMatrix::fttype: The transform type ",
+        &args[1],
+        " should be 1, 2, 3 or 4.",
+      ));
+      return Some(Ok(unevaluated("FourierDSTMatrix", args)));
+    }
+    "FourierDSTMatrix" if args.len() == 1 || args.len() == 2 => {
+      let n_opt = expr_to_i128(&args[0]).filter(|n| *n >= 1);
+      let m_opt = if args.len() == 2 {
+        expr_to_i128(&args[1]).filter(|m| (1..=4).contains(m))
+      } else {
+        Some(2)
+      };
+      let (Some(n), Some(m)) = (n_opt, m_opt) else {
+        return Some(Ok(unevaluated("FourierDSTMatrix", args)));
+      };
+      use crate::functions::math_ast::make_rational;
+      let sin_pi = |num: i128, den: i128| -> Expr {
+        let angle = times(vec![make_rational(num, den), id_expr("Pi")]);
+        call1("Sin", angle)
+      };
+      let times = |a: Expr, b: Expr| times(vec![a, b]);
+      let mut rows = Vec::with_capacity(n as usize);
+      for i in 1..=n {
+        let mut row = Vec::with_capacity(n as usize);
+        for j in 1..=n {
+          let entry = match m {
+            1 => {
+              times(make_sqrt(make_rational(2, n + 1)), sin_pi(i * j, n + 1))
+            }
+            // (Half-integer phases are doubled over a doubled period.)
+            2 => times(
+              make_sqrt(make_rational(1, n)),
+              sin_pi((2 * i - 1) * j, 2 * n),
+            ),
+            3 if i == n => times(
+              make_sqrt(make_rational(1, n)),
+              Expr::Integer(if j % 2 == 1 { 1 } else { -1 }),
+            ),
+            3 => times(
+              times(Expr::Integer(2), make_sqrt(make_rational(1, n))),
+              sin_pi(i * (2 * j - 1), 2 * n),
+            ),
+            _ => times(
+              make_sqrt(make_rational(2, n)),
+              sin_pi((2 * i - 1) * (2 * j - 1), 4 * n),
+            ),
+          };
+          row.push(entry);
+        }
+        rows.push(Expr::List(row.into()));
+      }
+      return Some(evaluate_expr_to_expr(&Expr::List(rows.into())));
     }
     // FourierMatrix[n] — discrete Fourier transform matrix
     // Entry (j,k) = omega^((j-1)*(k-1)) / sqrt(n), omega = e^(2*pi*i/n)
@@ -4816,10 +5043,11 @@ fn lu_decomposition_ast(mat: &Expr) -> Result<Expr, InterpreterError> {
   for row in rows {
     if let Expr::List(entries) = row {
       if entries.len() != cols {
-        crate::emit_message(&format!(
-          "LUDecomposition::matrix: Argument {} at position 1 is not a \
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LUDecomposition::matrix: Argument ",
+          mat,
+          " at position 1 is not a \
            nonempty rectangular matrix.",
-          crate::syntax::expr_to_string(mat)
         ));
         return Ok(call1("LUDecomposition", mat.clone()));
       }
@@ -5819,9 +6047,10 @@ fn roll_pitch_yaw_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let angles = match &args[0] {
     Expr::List(items) if items.len() == 3 => items,
     other => {
-      crate::emit_message(&format!(
-        "RollPitchYawMatrix::ang: {} should be a list of three real-valued quantities.",
-        expr_to_output(other)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "RollPitchYawMatrix::ang: ",
+        other,
+        " should be a list of three real-valued quantities.",
       ));
       return Ok(unevaluated("RollPitchYawMatrix", args));
     }
@@ -6243,10 +6472,10 @@ fn lyapunov_solve_common(
   };
   let n = a.len();
   if a[0].len() != n {
-    crate::emit_message(&format!(
-      "{}::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      name,
-      expr_to_output(&args[0])
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::matsq: Argument "),
+      &args[0],
+      " at position 1 is not a nonempty square matrix.",
     ));
     return unevaluated();
   }
@@ -6256,10 +6485,10 @@ fn lyapunov_solve_common(
       return unevaluated();
     };
     if b[0].len() != b.len() {
-      crate::emit_message(&format!(
-        "{}::matsq: Argument {} at position 2 is not a nonempty square matrix.",
-        name,
-        expr_to_output(&args[1])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::matsq: Argument "),
+        &args[1],
+        " at position 2 is not a nonempty square matrix.",
       ));
       return unevaluated();
     }
@@ -6278,12 +6507,17 @@ fn lyapunov_solve_common(
     return unevaluated();
   };
   if c.len() != n || c[0].len() != m {
-    crate::emit_message(&format!(
-      "{}::ndims: The arguments {} and {} have incorrect dimensions.",
-      name,
-      expr_to_output(&args[0]),
-      expr_to_output(c_expr)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{name}::ndims: The arguments "
+      )),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(c_expr),
+      crate::syntax::MessagePiece::Text(
+        " have incorrect dimensions.".to_string(),
+      ),
+    ]));
     return unevaluated();
   }
 
@@ -6493,6 +6727,22 @@ fn control_structure_matrix(
   observability: bool,
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1(fname, ssm.clone()));
+  // What is no system model at all is named.
+  if !matches!(ssm, Expr::FunctionCall { name, .. } if matches!(
+    name.as_str(),
+    "StateSpaceModel"
+      | "TransferFunctionModel"
+      | "AffineStateSpaceModel"
+      | "NonlinearStateSpaceModel"
+      | "DescriptorStateSpace"
+  )) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invss: "),
+      ssm,
+      " is not a valid StateSpaceModel object.",
+    ));
+    return unevaluated();
+  }
   // Parse StateSpaceModel[{a, b, c, d}] (d optional for our purposes).
   let Expr::FunctionCall { name, args } = ssm else {
     return unevaluated();
@@ -6656,6 +6906,87 @@ fn homogeneous_transformation(
 }
 
 /// `{a, b}`: two square matrices of the same size (a matrix pencil).
+/// A list given to `Eigenvalues` and its kin that is neither a square
+/// matrix nor a pencil `{m, a}` of two. A list of one or two is read as
+/// such a pencil and its parts are checked in turn: a number in place of
+/// the matrix is named (`Argument 1` of `{1, 2}`), a symbol is left alone,
+/// and a second part that is a number or a matrix of other dimensions is
+/// reported against the first. The eigen functions leave a list of three
+/// alone; any other list is not a square matrix.
+fn eigen_list_argument(name: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::{MessagePiece, format_message_pieces};
+  let Expr::List(items) = &args[0] else {
+    return None;
+  };
+  if is_square_matrix_expr(&args[0]) || matrix_pencil(&args[0]).is_some() {
+    return None;
+  }
+  // A list of one matrix is that matrix.
+  if let [m] = items.as_slice()
+    && is_square_matrix_expr(m)
+  {
+    return None;
+  }
+  let numeric = crate::functions::predicate_ast::is_numeric_q;
+  let matsq = |e: &Expr| {
+    crate::emit_message(&format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::matsq: Argument ")),
+      MessagePiece::Expr(e),
+      MessagePiece::Text(
+        " at position 1 is not a nonempty square matrix.".to_string(),
+      ),
+    ]));
+  };
+  let unevaluated = || Some(crate::helpers::unevaluated(name, args));
+  match items.as_slice() {
+    [_, _, _] if name != "CharacteristicPolynomial" => return unevaluated(),
+    [m] | [m, _] if !matches!(m, Expr::List(_)) => {
+      if numeric(m) {
+        matsq(m);
+      }
+      return unevaluated();
+    }
+    [m, b] if is_square_matrix_expr(m) => {
+      let rectangular = |e: &Expr| {
+        matches!(e, Expr::List(rows) if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(c)
+          if !c.is_empty() && Some(c.len()) == match &rows[0] {
+            Expr::List(c0) => Some(c0.len()),
+            _ => None,
+          })))
+      };
+      if !matches!(b, Expr::List(_)) {
+        if numeric(b) {
+          crate::emit_message(&format_message_pieces(&[
+            MessagePiece::Text(format!("{name}::matrix: Argument ")),
+            MessagePiece::Expr(b),
+            MessagePiece::Text(
+              " at position 2 is not a nonempty rectangular matrix."
+                .to_string(),
+            ),
+          ]));
+        }
+        return unevaluated();
+      }
+      if rectangular(b) {
+        crate::emit_message(&format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::nsdims: Matrices ")),
+          MessagePiece::Expr(m),
+          MessagePiece::Text(" and ".to_string()),
+          MessagePiece::Expr(b),
+          MessagePiece::Text(
+            " must have the same number of rows and columns.".to_string(),
+          ),
+        ]));
+        return unevaluated();
+      }
+    }
+    _ => {}
+  }
+  matsq(&args[0]);
+  unevaluated()
+}
+
 fn matrix_pencil(e: &Expr) -> Option<(Expr, Expr)> {
   let Expr::List(pair) = e else { return None };
   let [a, b] = pair.as_slice() else { return None };
@@ -7202,7 +7533,7 @@ const SYMBOLIC_MATRIX_POWER_WL: &str = r#"Function[{m$mp, k$mp}, Module[{dim$mp 
   If[!FreeQ[ev$mp, Eigenvalues | Root] || MemberQ[ev$mp[[All, 1]], 0], Return[$Failed, Module]];
   If[!(And @@ Flatten[Table[m$mp[[i$mp, j$mp]] === 0, {i$mp, dim$mp}, {j$mp, i$mp - 1}]] ||
        (MatrixQ[m$mp, IntegerQ[#] || Head[#] === Rational &] &&
-        AllTrue[ev$mp[[All, 1]], IntegerQ[#] || Head[#] === Rational &])),
+        AllTrue[ev$mp[[All, 1]], IntegerQ[#] || Head[#] === Rational || Head[#] === Complex &])),
     Return[$Failed, Module]];
   jd$mp = JordanDecomposition[m$mp];
   If[MatchQ[jd$mp, {_?MatrixQ, _?MatrixQ}],
@@ -7281,9 +7612,10 @@ fn reflection_zero_direction(head: &str, dir: &Expr) -> bool {
     _ => false,
   });
   if zero {
-    crate::emit_message(&format!(
-      "{head}::idir: Direction vector {} has zero magnitude.",
-      crate::syntax::format_expr(dir, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{head}::idir: Direction vector "),
+      dir,
+      " has zero magnitude.",
     ));
   }
   zero
