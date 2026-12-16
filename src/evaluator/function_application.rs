@@ -362,8 +362,11 @@ fn serialized_vm_signature<'a>(
 /// function: the argument specs and the body, optionally followed by a
 /// runtime attribute (`Listable`), as `Compile` returns it.
 pub(crate) fn is_own_compiled_function_form(args: &[Expr]) -> bool {
-  args.len() == 2
-    || (args.len() == 3 && matches!(&args[2], Expr::Identifier(_)))
+  matches!(
+    args,
+    [Expr::List(_) | Expr::Identifier(_), _]
+      | [Expr::List(_) | Expr::Identifier(_), _, Expr::Identifier(_)]
+  )
 }
 
 /// The machine program of a `CompiledFunction[…]` value (Woxi's own
