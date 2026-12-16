@@ -698,6 +698,57 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_traditional_form_around_pane_of_text_keeps_pane_size() {
+    // Regression: with the form written around the whole pane rather than
+    // around the formula, the pane was shown as plain text and lost its box.
+    clear_state();
+    for code in [
+      "TraditionalForm[Pane[Text[Style[HoldForm[1 + x^2] == Factor[1 - x^2], \
+       18]], {500, 400}, Alignment -> {Left, Center}]]",
+      "TraditionalForm[Pane[Text[a^2 == Sqrt[b]], {500, 400}]]",
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      let svg = r.graphics.expect("the formula must be drawn");
+      assert!(
+        svg.starts_with("<svg width=\"500\" height=\"400\""),
+        "{code}: {svg}"
+      );
+      assert!(!svg.contains("TraditionalForm"), "{code}: {svg}");
+      assert!(!svg.contains("HoldForm"), "{code}: {svg}");
+    }
+  }
+
+  #[test]
+  fn test_pane_image_margins_surround_the_pane_box() {
+    // `ImageMargins` add blank room around a pane's own box.
+    clear_state();
+    for (code, size) in [
+      (
+        "Pane[Text[Style[TraditionalForm[x^2 == y], 18]], {500, 400}, \
+         ImageMargins -> 20, Alignment -> {Left, Center}]",
+        "width=\"540.0\" height=\"440.0\"",
+      ),
+      (
+        "Pane[Text[Style[TraditionalForm[x^2 == y], 18]], {300, 200}, \
+         ImageMargins -> {{10, 30}, {5, 15}}]",
+        "width=\"340.0\" height=\"220.0\"",
+      ),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      let svg = r.graphics.expect("the pane must be drawn");
+      assert!(svg.starts_with(&format!("<svg {size}")), "{code}: {svg}");
+    }
+    let svg = woxi::interpret(
+      "ExportString[Pane[x + y, {200, 100}, ImageMargins -> 10], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.starts_with("<svg width=\"220.0\" height=\"120.0\""),
+      "{svg}"
+    );
+  }
+
+  #[test]
   fn test_traditional_form_of_dynamic_typesets_value_in_visual_mode() {
     // Regression: a `Dynamic` under a form wrapper stayed held, so Woxi
     // Studio showed the `Dynamic[…]` source instead of the typeset value.
