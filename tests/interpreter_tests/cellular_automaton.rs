@@ -1490,4 +1490,66 @@ mod cellular_automaton_offset_blocks {
       "{{0, 1, 1, 0, 0, 0, 1, 0}, {1, 0, 0, 1, 0, 1, 1, 1}}"
     );
   }
+
+  // Association growth rules: a 0 cell turns 1 when its count of 1
+  // neighbors is a growth case, and 1 cells stay unless survival or decay
+  // cases say otherwise.
+  #[test]
+  fn association_growth_cases_von_neumann() {
+    assert_eq!(
+      interpret(
+        "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \
+         \"Neighborhood\" -> 5|>, {{{1}}, 0}, 2]"
+      )
+      .unwrap(),
+      "{{{0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 0, 0}, \
+       {0, 0, 0, 0, 0}}, {{0, 0, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, \
+       {0, 0, 1, 0, 0}, {0, 0, 0, 0, 0}}, {{0, 0, 1, 0, 0}, {0, 0, 1, 0, 0}, \
+       {1, 1, 1, 1, 1}, {0, 0, 1, 0, 0}, {0, 0, 1, 0, 0}}}"
+    );
+  }
+
+  #[test]
+  fn association_growth_cases_defaults() {
+    // One dimension with 3 cells by default.
+    assert_eq!(
+      interpret("CellularAutomaton[<|\"GrowthCases\" -> {1}|>, {{1}, 0}, 2]")
+        .unwrap(),
+      "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {1, 1, 1, 1, 1}}"
+    );
+    // Two dimensions use the 9-cell Moore neighborhood by default.
+    assert_eq!(
+      interpret(
+        "Last[CellularAutomaton[<|\"Dimension\" -> 2, \
+         \"GrowthCases\" -> {1}|>, {{{1}}, 0}, 1]]"
+      )
+      .unwrap(),
+      "{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}"
+    );
+  }
+
+  #[test]
+  fn association_growth_survival_and_decay_cases() {
+    // Life as growth and survival cases: the blinker oscillates.
+    // (A bare list would be cyclic, where all 3x3 cells neighbor each other.)
+    assert_eq!(
+      interpret(
+        "CellularAutomaton[<|\"Dimension\" -> 2, \
+         \"GrowthSurvivalCases\" -> {{3}, {2, 3}}|>, \
+         {{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}}, 0}, 2]"
+      )
+      .unwrap(),
+      "{{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}}, {{0, 0, 0}, {1, 1, 1}, {0, 0, 0}}, \
+       {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}}}"
+    );
+    // A 1 cell with two 1 neighbors decays.
+    assert_eq!(
+      interpret(
+        "CellularAutomaton[<|\"GrowthDecayCases\" -> {{1}, {2}}|>, \
+         {0, 1, 1, 1, 0}, 1]"
+      )
+      .unwrap(),
+      "{{0, 1, 1, 1, 0}, {1, 1, 0, 1, 1}}"
+    );
+  }
 }

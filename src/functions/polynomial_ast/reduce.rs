@@ -89,6 +89,12 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rewritten[0] = threaded;
     return reduce_ast(&rewritten);
   }
+  // `x ∈ Integers` for every variable among the conjuncts is the domain
+  // argument: `Reduce[x ∈ Integers && 0 < x < 4, x]` is
+  // `Reduce[0 < x < 4, x, Integers]`.
+  if let Some(reduced) = integer_conjuncts_as_domain(args) {
+    return Ok(reduced);
+  }
   // Generalized variables (`Reduce[m[1] == 1, {m[1]}]`).
   if let Some(result) =
     super::solve::with_generalized_variables(args, reduce_ast)
@@ -247,6 +253,11 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     default_reduce_variables(expr)
   };
   if vars.is_empty() {
+    // A statement with nothing left to reduce is its own answer:
+    // `Reduce[True]` is True and `Reduce[2 > 3]` is False.
+    if matches!(expr, Expr::Identifier(b) if b == "True" || b == "False") {
+      return Ok(expr.clone());
+    }
     return Ok(unevaluated("Reduce", args));
   }
 
@@ -3707,6 +3718,99 @@ pub(crate) fn solve_linear_diophantine_rules(
     solutions.push(Expr::List(rules.into()));
   }
   Ok(Some(Expr::List(solutions.into())))
+}
+
+/// Domain declarations among the conjuncts of `Reduce[…, vars]`:
+/// `Reduce[c && v ∈ Integers && …, vars]` is `Reduce[c, vars, Integers]`
+/// when each (symbol) variable is declared in the same domain (Integers or
+/// Reals). Declarations alone are their own answer, and declared variables
+/// no other conjunct mentions keep their declaration before the reduction
+/// of the rest: `x ∈ Integers && y > 0`. None otherwise.
+fn integer_conjuncts_as_domain(args: &[Expr]) -> Option<Expr> {
+  if args.len() != 2 {
+    return None;
+  }
+  let vars: Vec<&str> = match &args[1] {
+    Expr::Identifier(v) => vec![v.as_str()],
+    Expr::List(items) if !items.is_empty() => items
+      .iter()
+      .map(|v| match v {
+        Expr::Identifier(v) => Some(v.as_str()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  let mut conjuncts = Vec::new();
+  collect_and_constraints(&args[0], &mut conjuncts);
+  let declaration = |c: &Expr| -> Option<(String, String)> {
+    match c {
+      Expr::FunctionCall { name, args }
+        if name == "Element"
+          && args.len() == 2
+          && matches!(&args[1], Expr::Identifier(d)
+            if d == "Integers" || d == "Reals") =>
+      {
+        match (&args[0], &args[1]) {
+          (Expr::Identifier(v), Expr::Identifier(d))
+            if vars.contains(&v.as_str()) =>
+          {
+            Some((v.clone(), d.clone()))
+          }
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  };
+  let declared: Vec<(String, String)> =
+    conjuncts.iter().filter_map(declaration).collect();
+  if declared.is_empty() {
+    return None;
+  }
+  let rest: Vec<Expr> = conjuncts
+    .iter()
+    .filter(|c| declaration(c).is_none())
+    .cloned()
+    .collect();
+  let declarations: Vec<Expr> = conjuncts
+    .iter()
+    .filter(|c| declaration(c).is_some())
+    .cloned()
+    .collect();
+  if rest.is_empty() {
+    return Some(and_chain(&declarations));
+  }
+  let reduce = |c: Vec<Expr>| -> Option<Expr> {
+    crate::evaluator::evaluate_function_call_ast("Reduce", &c).ok()
+  };
+  // (Rejoined conjuncts are put in normal form again: `0 < x < 3`.)
+  let rest_expr =
+    crate::evaluator::evaluate_expr_to_expr(&and_chain(&rest)).ok()?;
+  let domain = &declared[0].1;
+  if declared.iter().all(|(_, d)| d == domain)
+    && vars.iter().all(|v| declared.iter().any(|(d, _)| d == v))
+  {
+    return reduce(vec![rest_expr, args[1].clone(), id_expr(domain)]);
+  }
+  // Otherwise every declared variable must be one the other conjuncts
+  // leave alone; the rest is reduced over the remaining variables.
+  if declared
+    .iter()
+    .any(|(d, _)| rest.iter().any(|c| contains_var(c, d)))
+  {
+    return None;
+  }
+  let free: Vec<&str> = vars
+    .iter()
+    .copied()
+    .filter(|v| !declared.iter().any(|(d, _)| d == v))
+    .collect();
+  let remaining: Vec<Expr> = free.iter().map(|v| id_expr(v)).collect();
+  let reduced = reduce(vec![rest_expr, Expr::List(remaining.into())])?;
+  let mut parts = declarations;
+  parts.push(reduced);
+  crate::evaluator::evaluate_expr_to_expr(&and_chain(&parts)).ok()
 }
 
 /// One conjunction of a reduced integer solution: its `Element` conditions
