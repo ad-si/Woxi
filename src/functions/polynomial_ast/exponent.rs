@@ -103,6 +103,24 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Exponent[expr, form, h] applies h to the list of the distinct
+  // exponents: `Exponent[x^-2 + x, x, Plus]` is -1, and `h[]` for 0.
+  if let Some(h) = args.get(2)
+    && !matches!(h, Expr::Identifier(s) if s == "List" || s == "Max" || s == "Min")
+  {
+    let list = exponent_ast(&[
+      args[0].clone(),
+      args[1].clone(),
+      Expr::Identifier("List".to_string()),
+    ])?;
+    let Expr::List(exponents) = &list else {
+      return Ok(unevaluated("Exponent", args));
+    };
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+      func: Box::new(h.clone()),
+      args: exponents.to_vec(),
+    });
+  }
   // SeriesData input: reduce via `Normal` first so the polynomial path can
   // measure its degree (Exponent[Series[Exp[x],{x,0,5}],x] -> 5), matching
   // wolframscript.
@@ -129,9 +147,13 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // Exponent[0, x] -> -Infinity
+  // Exponent[0, x] has no exponents: Max[] is -Infinity, Min[] Infinity.
   if matches!(&args[0], Expr::Integer(0)) {
-    return Ok(neg1(id_expr("Infinity")));
+    return Ok(match args.get(2) {
+      Some(Expr::Identifier(h)) if h == "List" => Expr::List(vec![].into()),
+      Some(Expr::Identifier(h)) if h == "Min" => id_expr("Infinity"),
+      _ => neg1(id_expr("Infinity")),
+    });
   }
 
   // Expand and combine like terms first to handle things like (x^2+1)^3-1

@@ -646,12 +646,23 @@ fn marker_in_view(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
   x.is_finite() && y.is_finite() && near(x, xr) && near(y, yr)
 }
 
+/// How far a value may lie outside the range `lo..hi` and still count as
+/// on its edge: the floating-point noise of a value computed there (e.g.
+/// a running total ending at 100.00000000000003 under
+/// `PlotRange -> {0, 100}`). The noise scales with the magnitude of the
+/// edge values, not with the height of the range. A genuine excursion,
+/// however small relative to the range (an interpolant dipping to
+/// -2*^-11 below `PlotRange -> {0, 30}`), lies outside and is clipped.
+pub(crate) fn range_edge_noise(lo: f64, hi: f64) -> f64 {
+  lo.abs().max(hi.abs()).max((hi - lo).abs()) * 1e-13
+}
+
 /// Whether the point `(x, y)` lies in the shown range, up to the
 /// floating-point noise of a point computed on its edge.
 fn point_in_range(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
   let within = |v: f64, (lo, hi): (f64, f64)| {
     let (lo, hi) = (lo.min(hi), lo.max(hi));
-    let pad = (hi - lo) * 1e-9;
+    let pad = range_edge_noise(lo, hi);
     v >= lo - pad && v <= hi + pad
   };
   within(x, xr) && within(y, yr)
@@ -1110,9 +1121,49 @@ fn adaptive_sample(
   // The denominator floor of the relative bend test scales with the curve:
   // a fixed absolute floor would swamp a curve whose values are all tiny
   // (an absorption spectrum of height 1e-12, say), so its peaks would never
-  // be refined. Where a bend is visible at all it exceeds `visible_bend`,
-  // which keeps the test unchanged for curves of ordinary size.
-  let range_floor = visible_bend.max(f64::MIN_POSITIVE);
+  // be refined. Where a bend is visible at all it exceeds its visibility
+  // threshold (`visible_bend`, or the neighborhood's below), which keeps
+  // the test unchanged for curves of ordinary size.
+
+  // A curve spanning several orders of magnitude (an isotherm whose
+  // `V/(V - b)` part rises to 10^5 while the interesting knee sits
+  // near 600) sets `visible_bend` from its whole height, so the knee's
+  // bends of a few units never pass it and stay corners of the initial
+  // grid. They do show once the curve is drawn in a narrower window
+  // (`Show` with another plot's range), and WL draws them smooth. So where
+  // the curve around a sample (the initial samples within a tenth of the
+  // domain on either side) spans under 1/200 of the whole height — a
+  // stretch drawn almost flat at the curve's own scale — the threshold
+  // there follows that local height instead. Curves of ordinary shape,
+  // whose every neighborhood spans a good part of the height (around the
+  // crest of a sine, too), keep the global threshold.
+  let neighborhood_bend: Vec<f64> = {
+    let ys: Vec<f64> = points.iter().map(|p| p.1).collect();
+    let reach = (initial_n / 10).max(1);
+    (0..ys.len())
+      .map(|i| {
+        let window =
+          &ys[i.saturating_sub(reach)..(i + reach + 1).min(ys.len())];
+        let (lo, hi) = window
+          .iter()
+          .filter(|y| y.is_finite())
+          .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &y| {
+            (lo.min(y), hi.max(y))
+          });
+        if hi > lo && (hi - lo) * 1e-3 < visible_bend / 200.0 {
+          (hi - lo) * 1e-3
+        } else {
+          visible_bend
+        }
+      })
+      .collect()
+  };
+  let bend_floor_at = |x: f64| -> f64 {
+    let i = ((x - x_min) / step)
+      .round()
+      .clamp(0.0, (initial_n - 1) as f64);
+    neighborhood_bend[i as usize]
+  };
 
   // Adaptive refinement passes, one level of `MaxRecursion` each.
   for _ in 0..max_depth {
@@ -1141,9 +1192,10 @@ fn adaptive_sample(
           return true;
         }
         let y_interp = ya + (yc - ya) * (xb - xa) / (xc - xa);
-        let y_range = (yc - ya).abs().max(range_floor);
+        let floor = bend_floor_at(xb);
+        let y_range = (yc - ya).abs().max(floor.max(f64::MIN_POSITIVE));
         let bend = (yb - y_interp).abs();
-        bend / y_range > 0.05 && bend > visible_bend
+        bend / y_range > 0.05 && bend > floor
       })
       .collect();
 
@@ -1324,14 +1376,7 @@ fn break_at_exclusions(
 /// Whether `RegionFunction -> region` accepts the curve point `(x, y)`:
 /// `region[x, y]` evaluates to `True`.
 fn region_function_allows(region: &Expr, x: f64, y: f64) -> bool {
-  let call = Expr::CurriedCall {
-    func: Box::new(region.clone()),
-    args: vec![Expr::Real(x), Expr::Real(y)],
-  };
-  matches!(
-    evaluate_expr_to_expr(&call),
-    Ok(Expr::Identifier(ref s)) if s == "True"
-  )
+  crate::functions::field_plot::region_function_accepts(region, &[x, y])
 }
 
 /// Keep only the stretches of a sampled curve that `RegionFunction ->
@@ -1448,45 +1493,71 @@ pub(crate) fn list_value_extent(
 /// every stretch of two or more finite points (an isolated point, such as
 /// a step function's value at a jump on the end of the domain, is not
 /// drawn), with outliers clipped as [`outlier_clipped_extent`] does unless
-/// `keep_outliers`. The quantiles weigh each sample by the stretch of x it
-/// stands for, so the refinement that piles samples up at a pole does not
-/// skew them: they are the quantiles of the curve over its domain.
+/// `keep_outliers`. The quantiles are those of the drawn polyline over its
+/// domain: each straight piece between neighboring samples spreads its
+/// stretch of x evenly over the y values it passes through. So the
+/// refinement that piles samples up at a pole does not skew them, and a
+/// sparsely sampled flank of a peak counts for the values it sweeps
+/// through rather than for the one value of its nearest sample.
 fn drawn_y_range(
   curves: &[Vec<(f64, f64)>],
   keep_outliers: bool,
 ) -> (f64, f64) {
-  let mut weighted: Vec<(f64, f64)> = Vec::new();
+  // Each piece as `(y_low, y_high, x_stretch)`.
+  let mut pieces: Vec<(f64, f64, f64)> = Vec::new();
   for curve in curves {
     for segment in split_into_segments(curve) {
-      let n = segment.len();
-      for i in 0..n {
-        let left = segment[i.saturating_sub(1)].0;
-        let right = segment[(i + 1).min(n - 1)].0;
-        weighted.push((segment[i].1, ((right - left) / 2.0).abs()));
+      for pair in segment.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        pieces.push((y0.min(y1), y0.max(y1), (x1 - x0).abs()));
       }
     }
   }
-  if weighted.is_empty() {
+  if pieces.is_empty() {
     return (-1.0, 1.0);
   }
-  weighted.sort_by(|a, b| a.0.total_cmp(&b.0));
-  let extent = (weighted[0].0, weighted[weighted.len() - 1].0);
+  let extent = pieces
+    .iter()
+    .fold((f64::INFINITY, f64::NEG_INFINITY), |acc, p| {
+      (acc.0.min(p.0), acc.1.max(p.1))
+    });
   if keep_outliers {
     return extent;
   }
-  let total: f64 = weighted.iter().map(|&(_, w)| w).sum();
+  let total: f64 = pieces.iter().map(|&(_, _, w)| w).sum();
   if total.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
     return extent;
   }
-  let quantile = |q: f64| {
-    let mut acc = 0.0;
-    for &(y, w) in &weighted {
-      acc += w;
-      if acc >= q * total {
-        return y;
+  // The stretch of x over which the polyline lies at or below `q`.
+  let below = |q: f64| -> f64 {
+    pieces
+      .iter()
+      .map(|&(lo, hi, w)| {
+        if q >= hi {
+          w
+        } else if q < lo {
+          0.0
+        } else {
+          w * (q - lo) / (hi - lo)
+        }
+      })
+      .sum()
+  };
+  let quantile = |p: f64| {
+    let target = p * total;
+    let (mut lo, mut hi) = extent;
+    for _ in 0..100 {
+      let mid = f64::midpoint(lo, hi);
+      if mid <= lo || mid >= hi {
+        break;
+      }
+      if below(mid) >= target {
+        hi = mid;
+      } else {
+        lo = mid;
       }
     }
-    extent.1
+    hi
   };
   outlier_clipped_extent((quantile(0.175), quantile(0.825)), extent)
 }
@@ -1631,7 +1702,32 @@ fn has_automatic_exclusions(body: &Expr, var: &str) -> bool {
   if conditional(body) || !calls_user_function(body) {
     return false;
   }
-  jumps(&eval_body_var_symbolic(body, var))
+  let symbolic = eval_body_var_symbolic(body, var);
+  // A user function whose symbolic value still names an unbound symbol
+  // besides the variable (`f[x_] := Block[{c = 2}, If[x > c, g[x, c], 0]]`
+  // leaves `c` in the held branch once the `Block` is gone) cannot be
+  // analyzed, and Wolfram draws its curve joined across the jumps.
+  !has_free_symbol(&symbolic, var) && jumps(&symbolic)
+}
+
+/// Whether `expr` holds a symbol other than `var` that is neither a
+/// `System`` symbol nor has a value or definitions: a parameter the
+/// expression still depends on.
+fn has_free_symbol(expr: &Expr, var: &str) -> bool {
+  match expr {
+    Expr::Identifier(name) => {
+      name != var
+        && !crate::evaluator::functions::is_builtin_symbol(name)
+        && !crate::ENV.with(|e| e.borrow().contains_key(name))
+        && !crate::FUNC_DEFS.with(|m| m.borrow().contains_key(name))
+    }
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| has_free_symbol(a, var))
+    }
+    other => crate::syntax::expr_children(other)
+      .into_iter()
+      .any(|c| has_free_symbol(c, var)),
+  }
 }
 
 /// The x positions where the sampled curve `points` of `body` jumps: each
@@ -1904,13 +2000,12 @@ fn clip_segments_to_y_range(
   join_across_jumps: bool,
 ) -> Vec<Vec<(f64, f64)>> {
   // A sample that overshoots a range edge only by floating-point noise
-  // (e.g. a running total ending at 100.00000000000003 under
-  // `PlotRange -> {0, 100}`) lies on the edge, so a curve running along the
-  // edge stays drawn instead of vanishing. Matches the tolerance of the
-  // `Show` clipper (`clip_segment_to_y_range` in graphics.rs).
+  // lies on the edge, so a curve running along the edge stays drawn
+  // instead of vanishing (see `range_edge_noise`). Matches the tolerance
+  // of the `Show` clipper (`clip_segment_to_y_range` in graphics.rs).
   let (y_min, y_max) =
     if y_min.is_finite() && y_max.is_finite() && y_min < y_max {
-      let pad = (y_max - y_min) * 1e-9;
+      let pad = range_edge_noise(y_min, y_max);
       (y_min - pad, y_max + pad)
     } else {
       (y_min, y_max)
@@ -2332,6 +2427,11 @@ pub(crate) fn tick_step_below(range: f64, max_intervals: f64) -> f64 {
     return 1.0;
   }
   let mut mag = 10_f64.powf((range / max_intervals).log10().floor());
+  // A subnormal range underflows the power of ten to 0, which would never
+  // grow.
+  if mag == 0.0 {
+    mag = f64::MIN_POSITIVE;
+  }
   loop {
     for m in [1.0, 2.0, 5.0] {
       let step = m * mag;
@@ -2612,11 +2712,15 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
       if y > start_y {
         y -= n;
       }
+      let mut last = f64::NEG_INFINITY;
       loop {
         let t = date_to_absolute_seconds(y, 1, 1, 0, 0, 0.0);
-        if t > x_max {
+        // A year that does not advance the time (beyond the resolution of
+        // a machine real) ends the walk.
+        if t > x_max || t <= last {
           break;
         }
+        last = t;
         if t >= x_min {
           ticks.push(t);
         }
@@ -2626,11 +2730,13 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
     DateStep::Months(n) => {
       let mut y = start_y;
       let mut m = ((start_m - 1) / n) * n + 1;
+      let mut last = f64::NEG_INFINITY;
       loop {
         let t = date_to_absolute_seconds(y, m, 1, 0, 0, 0.0);
-        if t > x_max {
+        if t > x_max || t <= last {
           break;
         }
+        last = t;
         if t >= x_min {
           ticks.push(t);
         }
@@ -2654,8 +2760,12 @@ pub(crate) fn generate_date_ticks(x_min: f64, x_max: f64) -> Vec<f64> {
         if t >= x_min {
           ticks.push(t);
         }
-        // Advance by n days and normalize
+        // Advance by n days and normalize. Far from the epoch a day is
+        // below the resolution of a machine real, and time stands still.
         let next_t = t + (n as f64) * 86400.0;
+        if next_t <= t {
+          break;
+        }
         let (ny, nm, nd, _, _, _) = absolute_seconds_to_date(next_t);
         y = ny;
         m = nm;
@@ -2803,11 +2913,15 @@ pub(crate) fn axes_label_svg_at(
     let lx = axis_x.max(half_width + font_size * 0.2);
     // The last line sits 6 pt above the top of the axis; the lines of a
     // multi-line label stack upward from it.
+    // A subscript on the last line hangs below its descenders; the label
+    // rises by it so that the script stays clear of the top tick label.
     let lines = label_markup_lines(y_label);
     let pitch = plot_padding::line_pitch(font_size);
+    let subscript = label_subscript_drop(y_label, font_size);
     let first_baseline = y0
       - plot_padding::AXES_LABEL_GAP_Y * gap_unit
       - plot_padding::descent(font_size)
+      - subscript
       - (lines.len() - 1) as f64 * pitch;
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
@@ -2817,6 +2931,14 @@ pub(crate) fn axes_label_svg_at(
     ));
   }
   svg
+}
+
+/// How far (at `size`) a subscript on the last line of an axis label
+/// reaches below that line's descenders; 0 without one.
+pub(crate) fn label_subscript_drop(label: &str, size: f64) -> f64 {
+  label_markup_lines(label).last().map_or(0.0, |line| {
+    size * crate::functions::graphics::subscript_overshoot_em(line)
+  })
 }
 
 /// The SVG markup of an axis label, one entry per line of the label (a
@@ -4044,6 +4166,54 @@ pub(crate) fn resolve_successive_filling(
     .collect();
 }
 
+/// Read a `FillingStyle` option value into `opts`: either one style for
+/// every filled series, or a list of rules `{i -> style, …}` styling the
+/// fills of series `i` alone.
+pub(crate) fn apply_filling_style_option(
+  replacement: &Expr,
+  opts: &mut PlotOptions,
+) {
+  let val = evaluate_expr_to_expr(replacement).unwrap_or(replacement.clone());
+  opts.filling_style_rules.clear();
+  if let Expr::List(items) = &val
+    && !items.is_empty()
+    && items.iter().all(|item| {
+      matches!(item, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Integer(n) if *n > 0))
+    })
+  {
+    opts.filling_style = None;
+    for item in items {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = item
+        && let Expr::Integer(n) = pattern.as_ref()
+        && let Some(style) = parse_filling_style(replacement)
+      {
+        opts.filling_style_rules.push((*n as usize - 1, style));
+      }
+    }
+    return;
+  }
+  opts.filling_style = parse_filling_style(&val);
+}
+
+/// The `FillingStyle` of the fills of series `idx`: its own rule from
+/// `FillingStyle -> {i -> style, …}`, else the plot-wide one.
+pub(crate) fn series_filling_style(
+  opts: &PlotOptions,
+  idx: usize,
+) -> Option<FillStyle> {
+  opts
+    .filling_style_rules
+    .iter()
+    .rev()
+    .find(|(i, _)| *i == idx)
+    .map(|&(_, style)| style)
+    .or(opts.filling_style)
+}
+
 /// The fills of series `idx` in drawing order, each with the
 /// `FillingStyle` it is painted in: every entry of the rule list naming the
 /// series when `Filling -> {i -> spec, …}` was given (a rule's own style
@@ -4057,13 +4227,18 @@ fn series_fills(
     if opts.filling == Filling::None {
       return Vec::new();
     }
-    return vec![(FillTarget::Level(opts.filling), opts.filling_style)];
+    return vec![(
+      FillTarget::Level(opts.filling),
+      series_filling_style(opts, idx),
+    )];
   }
   opts
     .filling_rules
     .iter()
     .filter(|(i, ..)| *i == idx)
-    .map(|&(_, target, style)| (target, style.or(opts.filling_style)))
+    .map(|&(_, target, style)| {
+      (target, style.or_else(|| series_filling_style(opts, idx)))
+    })
     .collect()
 }
 
@@ -4147,7 +4322,7 @@ pub(crate) fn fill_between_polygon(
 /// tagged `true` when the source curve lies above the target there. Pieces
 /// share the interpolated crossing points, so they tile the full
 /// `fill_between_polygon` region.
-fn fill_between_polygons_by_side(
+pub(crate) fn fill_between_polygons_by_side(
   source: &[(f64, f64)],
   target: &[(f64, f64)],
 ) -> Vec<(bool, Vec<(f64, f64)>)> {
@@ -4454,8 +4629,8 @@ pub(crate) enum LegendPosition {
   Bottom,
   /// `Placed[…, Before | Left]`: beside the plot on the left.
   Left,
-  /// `Placed[…, {x, y}]`: inside the image, centered at this scaled
-  /// position (fractions of its width and height, from the bottom left).
+  /// `Placed[…, {x, y}]`: centered at this scaled position (fractions of
+  /// the plot region's width and height, from its bottom left).
   Inside(f64, f64),
   /// `Placed[…, {Right, Top}]` and the like: inside the image, the
   /// legend's own named point on the image's (fractions from the bottom
@@ -4510,6 +4685,9 @@ pub(crate) struct PlotOptions {
   /// every filled series). `None` keeps the default appearance (series
   /// color at 0.2 opacity).
   pub filling_style: Option<FillStyle>,
+  /// `FillingStyle -> {i -> style, …}`: the style of the fills of series
+  /// `i` (0-based here); a series without a rule keeps `filling_style`.
+  pub filling_style_rules: Vec<(usize, FillStyle)>,
   pub mesh: Mesh,
   pub plot_label: Option<StyledLabel>,
   pub axes_label: Option<(String, String)>,
@@ -5069,6 +5247,7 @@ impl Default for PlotOptions {
       filling_successive: false,
       filling_bare_rules: Vec::new(),
       filling_style: None,
+      filling_style_rules: Vec::new(),
       mesh: Mesh::None,
       plot_label: None,
       axes_label: None,
@@ -6288,9 +6467,12 @@ pub(crate) fn plot_labels_svg(
     // Parts that set their own size (`Row[{Style["a", 16], …}]`) are
     // measured at that size and shrink along with the rest.
     let glyph_ratio = plot_padding::plot_title_glyph_font(opts) / title_pt;
-    let widest = sl.max_line_chars() as f64;
+    // Each character counts at the size it is drawn at, so one large
+    // glyph (`Style["-", 25]` in a 17-point legend `Row`) widens only
+    // itself rather than the whole line.
+    let widest = sl.max_line_sized_chars(title_pt);
     let fit = if widest > 0.0 && sl.frame.is_none() {
-      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs * glyph_ratio)).min(1.0)
+      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs)).min(1.0)
     } else {
       1.0
     };
@@ -6390,12 +6572,12 @@ pub(crate) fn plot_labels_svg(
     {
       cx
     } else {
-      let w = sl.widest_line_width(fs / sf, 1.0) * sf * bold;
+      let w = sl.widest_line_width(fs / sf, fit) * sf * bold;
       alignment.anchor_x(cx, w)
     };
     // The lines of one item of a `Column` center on that item.
     let line_xs: Vec<f64> = sl
-      .line_group_shifts(alignment, fs / sf, sf * bold)
+      .line_group_shifts(alignment, fs / sf, fit, sf * bold)
       .iter()
       .map(|shift| tx + shift)
       .collect();
@@ -7046,7 +7228,9 @@ fn with_frame_tick_functions(
       Expr::List(vec![Expr::List(vec![resolve(&lr[0], y), resolve(&lr[1], y)].into()),
         Expr::List(vec![resolve(&bt[0], x), resolve(&bt[1], x)].into())].into())
     }
-    Expr::List(items) if items.len() == 4 => Expr::List(items.iter().enumerate().map(|(i, e)| resolve(e, if i % 2 == 0 { x } else { y })).collect()),
+    // A flat `{b, l, t, r}` list is not a valid setting (see
+    // `parse_frame_ticks`), so its edges are left unresolved.
+    Expr::List(items) if items.len() == 4 => spec.clone(),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
     // A lone tick function gives each axis its own list; a lone symbol
     // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
@@ -8442,18 +8626,12 @@ fn generate_svg_with_options(
                         })?;
                       continue;
                     }
-                    // Each run reaches one step into the next, which is
-                    // then drawn over it: runs that merely met end to end
-                    // left a notch between their butt-capped strokes
-                    // wherever a thick curve bends.
-                    let mut runs =
-                      color_function_runs(segment, cf, cf_scaling, cf_ranges);
-                    for i in 1..runs.len() {
-                      if let Some(&next) = runs[i].1.get(1) {
-                        runs[i - 1].1.push(next);
-                      }
-                    }
-                    for (run_color, run) in runs {
+                    let (run_colors, mut runs): (Vec<_>, Vec<_>) =
+                      color_function_runs(segment, cf, cf_scaling, cf_ranges)
+                        .into_iter()
+                        .unzip();
+                    overlap_color_runs(&mut runs, |_| true);
+                    for (run_color, run) in run_colors.into_iter().zip(runs) {
                       chart
                         .draw_series(LineSeries::new(
                           run,
@@ -8470,6 +8648,32 @@ fn generate_svg_with_options(
                     .mix(line_opacity)
                     .stroke_width(stroke_w);
                   for segment in segments {
+                    // A curve that collapses to a single pixel (a
+                    // constant `ParametricPlot[{0, 0}, …]`) is a
+                    // zero-length butt-capped stroke, which draws
+                    // nothing. Wolfram's square-capped `Line` still
+                    // shows it as a dot as wide as its stroke.
+                    let first_px = segment.first().map(|p| chart.backend_coord(p));
+                    if stroke_w > 0
+                      && first_px.is_some_and(|f| {
+                        segment.iter().all(|p| chart.backend_coord(p) == f)
+                      })
+                    {
+                      let lo = -(stroke_w as i32) / 2;
+                      let hi = lo + stroke_w as i32;
+                      chart
+                        .draw_series(std::iter::once(
+                          EmptyElement::at(segment[0])
+                            + Rectangle::new(
+                              [(lo, lo), (hi, hi)],
+                              color.mix(line_opacity).filled(),
+                            ),
+                        ))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!("Plot: {e}"))
+                        })?;
+                      continue;
+                    }
                     chart
                       .draw_series(LineSeries::new(segment.iter().copied(), line_style))
                       .map_err(|e| {
@@ -8516,7 +8720,7 @@ fn generate_svg_with_options(
               let in_plot_range = |&(x, y): &(f64, f64)| {
                 let within = |v: f64, lo: f64, hi: f64| {
                   let (lo, hi) = (lo.min(hi), lo.max(hi));
-                  let pad = (hi - lo) * 1e-9;
+                  let pad = range_edge_noise(lo, hi);
                   v >= lo - pad && v <= hi + pad
                 };
                 within(x, x_min, x_max) && within(y, clip_min, clip_max)
@@ -9894,9 +10098,9 @@ pub(crate) fn build_plot_source(
   options: Vec<Expr>,
 ) -> crate::syntax::PlotSource {
   let series_filling = filling.to_series_filling();
-  let (fill_color, fill_opacity) = match filling_style {
-    Some(fs) => (fs.color, fs.effective_opacity()),
-    None => (None, None),
+  let (fill_color, fill_opacity, fill_below_color) = match filling_style {
+    Some(fs) => (fs.color, fs.effective_opacity(), fs.below_color),
+    None => (None, None, None),
   };
   // The renderer rescales `ColorFunction` arguments over the extents of
   // all the plot's sampled data; keep those with each curve.
@@ -9938,6 +10142,15 @@ pub(crate) fn build_plot_source(
       } else {
         is_scatter[i % is_scatter.len()]
       };
+      // A `FillingStyle -> {i -> style}` rule for this series wins.
+      let (fill_color, fill_opacity) = opts
+        .filling_style_rules
+        .iter()
+        .rev()
+        .find(|(j, _)| *j == i)
+        .map_or((fill_color, fill_opacity), |(_, fs)| {
+          (fs.color, fs.effective_opacity())
+        });
       crate::syntax::PlotSeriesData {
         points: points.clone(),
         color,
@@ -9946,6 +10159,7 @@ pub(crate) fn build_plot_source(
         filling: series_filling,
         fill_color,
         fill_opacity,
+        fill_below_color,
         marker: None,
         thickness,
         thickness_fraction,
@@ -10035,7 +10249,9 @@ pub(crate) fn explicit_options(args: &[Expr]) -> Vec<Expr> {
 /// function yields several curves (`Plot[Table[…], …]`): the `PlotStyle`
 /// list combined as for a single series, in the first palette color unless
 /// the style names one.
-fn shared_style_for_one_function(styles: &[SeriesStyle]) -> Vec<SeriesStyle> {
+pub(crate) fn shared_style_for_one_function(
+  styles: &[SeriesStyle],
+) -> Vec<SeriesStyle> {
   let mut shared = collapse_style_for_single_series(styles)
     .into_iter()
     .next()
@@ -10295,6 +10511,24 @@ fn color_function_runs(
   runs
 }
 
+/// Let each run of a curve drawn as constant-color runs reach one step into
+/// the run after it, which is then drawn over it: runs that merely met end
+/// to end left a notch between their butt-capped strokes wherever a thick
+/// curve bends. `joined(i)` tells whether run `i` continues run `i - 1`
+/// (the same stretch of curve, not one resumed after a gap).
+pub(crate) fn overlap_color_runs(
+  runs: &mut [Vec<(f64, f64)>],
+  joined: impl Fn(usize) -> bool,
+) {
+  for i in 1..runs.len() {
+    if joined(i)
+      && let Some(&next) = runs[i].get(1)
+    {
+      runs[i - 1].push(next);
+    }
+  }
+}
+
 /// A `ColorFunction`-colored curve or fill area of a function plot. It is
 /// drawn as one element in a placeholder color, which
 /// [`apply_color_function_gradients`] then turns into a horizontal
@@ -10395,6 +10629,11 @@ fn apply_color_function_gradients(
             .filter_map(|xy| xy.split(',').next()?.parse::<f64>().ok())
             .collect()
         });
+      if let Some(lines) = dense_color_function_segments(&element, &g.stops) {
+        buf.replace_range(start..end, &lines);
+        search_from = start + lines.len();
+        continue;
+      }
       let (x1, x2) = xs
         .iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
@@ -10431,6 +10670,79 @@ fn apply_color_function_gradients(
       search_from = start + replaced.len();
     }
   }
+}
+
+/// A dense `ColorFunction` polyline drawn as one line per step, each
+/// shaded by a gradient running along that step from the color of its
+/// first vertex to the color of its second — Wolfram's `VertexColors`
+/// interpolation. A single horizontal gradient is only faithful while the
+/// steps are wider than the stroke: once many steep steps share a stroke
+/// width (e.g. a joined `ListPlot` of thousands of oscillating values), it
+/// colors each step by its x position alone and loses the color change
+/// from the bottom to the top of the step. `None` unless `element` is such
+/// a polyline with one vertex per stop.
+fn dense_color_function_segments(
+  element: &str,
+  stops: &[(f64, (u8, u8, u8))],
+) -> Option<String> {
+  use std::fmt::Write as _;
+  if !element.starts_with("<polyline") {
+    return None;
+  }
+  let attr = |name: &str| -> Option<&str> {
+    element
+      .split(&format!(" {name}=\""))
+      .nth(1)
+      .and_then(|rest| rest.split('"').next())
+  };
+  let pts: Vec<(f64, f64)> = attr("points")?
+    .split_whitespace()
+    .map(|xy| {
+      let (x, y) = xy.split_once(',')?;
+      Some((x.parse().ok()?, y.parse().ok()?))
+    })
+    .collect::<Option<_>>()?;
+  if pts.len() < 2 || pts.len() != stops.len() {
+    return None;
+  }
+  let width: f64 = attr("stroke-width")?.parse().ok()?;
+  let span: f64 = pts.windows(2).map(|w| (w[1].0 - w[0].0).abs()).sum();
+  if span >= width * (pts.len() - 1) as f64 {
+    return None;
+  }
+  let opacity = attr("opacity").unwrap_or("1");
+  let hex = |(r, g, b): (u8, u8, u8)| format!("#{r:02X}{g:02X}{b:02X}");
+  let mut out = String::new();
+  for (k, (w, s)) in pts.windows(2).zip(stops.windows(2)).enumerate() {
+    let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+    let (c1, c2) = (s[0].1, s[1].1);
+    let stroke = if c1 == c2 || (x1 == x2 && y1 == y2) {
+      hex(c1)
+    } else {
+      use std::hash::{Hash, Hasher};
+      let mut hasher = std::collections::hash_map::DefaultHasher::new();
+      element.hash(&mut hasher);
+      k.hash(&mut hasher);
+      let id = format!("cfseg{:016x}", hasher.finish());
+      let _ = write!(
+        out,
+        "<defs><linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" \
+         x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\">\
+         <stop offset=\"0\" stop-color=\"{}\"/>\
+         <stop offset=\"1\" stop-color=\"{}\"/></linearGradient></defs>",
+        hex(c1),
+        hex(c2)
+      );
+      format!("url(#{id})")
+    };
+    let _ = write!(
+      out,
+      "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" \
+       opacity=\"{opacity}\" stroke=\"{stroke}\" stroke-width=\"{width}\" \
+       stroke-linecap=\"round\"/>"
+    );
+  }
+  Some(out)
 }
 
 fn series_color(plot_style: &[SeriesStyle], idx: usize) -> (u8, u8, u8) {
@@ -10787,6 +11099,7 @@ pub(crate) fn line_legend_plot_source(
         filling: crate::syntax::SeriesFilling::None,
         fill_color: None,
         fill_opacity: None,
+        fill_below_color: None,
         marker: None,
         thickness: parsed.thickness,
         thickness_fraction: parsed.thickness_fraction,
@@ -11043,29 +11356,48 @@ pub(crate) fn render_merged_plot_source(
           crate::syntax::SeriesFilling::Series(j) => FillTarget::Series(j),
           other => FillTarget::Level(series_filling_to_filling(other)?),
         };
-        let style = (fill.color.is_some() || fill.opacity.is_some()).then_some(
-          FillStyle {
-            color: fill.color,
-            opacity: fill.opacity,
-            below_color: None,
-            dashing: None,
-            thickness: None,
-          },
-        );
+        let style = (fill.color.is_some()
+          || fill.opacity.is_some()
+          || fill.below_color.is_some())
+        .then_some(FillStyle {
+          color: fill.color,
+          opacity: fill.opacity,
+          below_color: fill.below_color,
+          dashing: None,
+          thickness: None,
+        });
         Some((i, target, style))
       })
     })
     .collect();
-  opts.epilog.extend(
-    source
-      .series
-      .iter()
-      .enumerate()
-      .filter(|(_, s)| s.is_scatter != all_scatter)
-      .flat_map(|(i, _)| {
-        scatter_overlay_primitives(&source.series, i, y_range)
-      }),
-  );
+  // They belong to the plots shown, so the `Epilog` of the first plot is
+  // drawn over them, as over every other curve (the points of a `ListPlot`
+  // shown after a `ListLinePlot` do not cover an `Inset` legend in its
+  // `Epilog`). A list of their own keeps their styles from reaching the
+  // `Epilog`.
+  // As primitives they are read in the coordinates of the picture, which a
+  // log axis puts in `Log` space: the points of a `ListLogPlot` shown over a
+  // `LogPlot` are drawn at `Log` of their values, as the curves are.
+  let overlay_source =
+    crate::functions::graphics::log_scaled_plot_source(source);
+  let ln = |v: f64| if v > 0.0 { v.ln() } else { f64::NAN };
+  let overlay_y_range = if source.log_y {
+    (ln(y_range.0), ln(y_range.1))
+  } else {
+    y_range
+  };
+  let overlay: Vec<Expr> = overlay_source
+    .series
+    .iter()
+    .enumerate()
+    .filter(|(_, s)| s.is_scatter != all_scatter)
+    .flat_map(|(i, _)| {
+      scatter_overlay_primitives(&overlay_source.series, i, overlay_y_range)
+    })
+    .collect();
+  if !overlay.is_empty() {
+    opts.epilog.insert(0, Expr::List(overlay.into()));
+  }
 
   let points: Vec<Vec<(f64, f64)>> =
     drawn.iter().map(|s| s.points.clone()).collect();
@@ -15040,7 +15372,7 @@ fn inject_legend(
         .plot_legends
         .iter()
         .map(|s| {
-          swatch_len + swatch_gap + legend_label_width(opts, s, font_size)
+          swatch_len + swatch_gap + legend_label_advance(opts, s, font_size)
         })
         .collect();
       let entry_spacing = legend_padding;
@@ -15216,10 +15548,15 @@ fn inject_legend(
           LegendPosition::Left => {
             (legend_padding * 0.5, (vb_h - legend_total_h) / 2.0)
           }
-          LegendPosition::Inside(fx, fy) => (
-            fx * vb_w - (legend_width - legend_padding) / 2.0,
-            (1.0 - fy) * vb_h - legend_total_h / 2.0,
-          ),
+          // Scaled coordinates are fractions of the plot region (inside
+          // the `ImagePadding`), not of the whole image.
+          LegendPosition::Inside(fx, fy) => {
+            let (area_x0, area_top, area_w, area_h) = plot_area;
+            (
+              area_x0 + fx * area_w - (legend_width - legend_padding) / 2.0,
+              area_top + (1.0 - fy) * area_h - legend_total_h / 2.0,
+            )
+          }
           // Named positions align the legend inside the plot's frame (not
           // the whole image, whose margins hold the frame labels), inset
           // a little from its edges.
@@ -15284,6 +15621,24 @@ fn legend_label_width(opts: &PlotOptions, label: &str, font_size: f64) -> f64 {
   if let Some((_, w, _)) = crate::functions::graphics::legend_picture(label) {
     return w * font_size / 14.0;
   }
+  // A styled label (`Style[text, FontSize -> 10]`) is drawn with its runs at
+  // their own sizes, so it is measured at those sizes rather than at the
+  // legend's base size.
+  if let Some(markup) =
+    label.strip_prefix(crate::functions::graphics::STYLED_LABEL_MARKER)
+    && markup.contains("font-size=\"")
+  {
+    return markup
+      .split('\n')
+      .map(|line| {
+        crate::functions::plot_padding::sized_text_width(
+          line,
+          font_size,
+          RESOLUTION_SCALE as f64,
+        )
+      })
+      .fold(0.0, f64::max);
+  }
   let text = crate::functions::graphics::box_string_visible_len(label) as f64
     * font_size
     * 0.55;
@@ -15291,6 +15646,41 @@ fn legend_label_width(opts: &PlotOptions, label: &str, font_size: f64) -> f64 {
     text + 6.0 * RESOLUTION_SCALE as f64
   } else {
     text
+  }
+}
+
+/// The width a legend label takes in a row of entries side by side: its
+/// text measured glyph by glyph, so the entries sit as close together as
+/// their drawn labels allow instead of being spread apart by a uniform
+/// per-character estimate.
+fn legend_label_advance(
+  opts: &PlotOptions,
+  label: &str,
+  font_size: f64,
+) -> f64 {
+  if opts.legend_placeholders
+    || crate::functions::graphics::legend_picture(label).is_some()
+  {
+    return legend_label_width(opts, label, font_size);
+  }
+  // Styled parts carry absolute (already scaled) sizes of their own.
+  crate::functions::plot_padding::sized_text_width(
+    &legend_label_markup(label),
+    font_size,
+    1.0,
+  )
+}
+
+/// The SVG text markup of a plain or styled legend label. Legend entries
+/// are typeset in TraditionalForm.
+fn legend_label_markup(label: &str) -> String {
+  if label.starts_with(crate::functions::graphics::STYLED_LABEL_MARKER) {
+    crate::functions::graphics::box_string_to_svg_scaled(
+      label,
+      RESOLUTION_SCALE as f64,
+    )
+  } else {
+    crate::functions::graphics::traditional_box_string_to_svg(label)
   }
 }
 
@@ -15332,16 +15722,7 @@ fn legend_label_svg(
       x + w / 2.0,
     );
   }
-  // Legend entries are typeset in TraditionalForm.
-  let markup =
-    if label.starts_with(crate::functions::graphics::STYLED_LABEL_MARKER) {
-      crate::functions::graphics::box_string_to_svg_scaled(
-        label,
-        RESOLUTION_SCALE as f64,
-      )
-    } else {
-      crate::functions::graphics::traditional_box_string_to_svg(label)
-    };
+  let markup = legend_label_markup(label);
   format!(
     "<text x=\"{x:.1}\" y=\"{text_y:.1}\" \
      font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
@@ -15408,12 +15789,15 @@ pub(crate) fn histogram_bin_edges(
     ) {
       return bins.f64s;
     }
+    // (Bounded: a count beyond any drawable number of bars would only
+    // exhaust memory.)
+    let c = (*c).min(1_000_000);
     let bin_width = if (d_max - d_min).abs() < f64::EPSILON {
       1.0
     } else {
-      (d_max - d_min) / *c as f64
+      (d_max - d_min) / c as f64
     };
-    return (0..=*c).map(|i| d_min + i as f64 * bin_width).collect();
+    return (0..=c).map(|i| d_min + i as f64 * bin_width).collect();
   }
   if all_values.is_empty() {
     return vec![0.0, 1.0];
@@ -15557,6 +15941,7 @@ pub(crate) fn histogram_plot_source(
       filling: crate::syntax::SeriesFilling::Axis,
       fill_color: Some(color),
       fill_opacity: Some(if datasets.len() > 1 { 0.7 } else { 1.0 }),
+      fill_below_color: None,
       marker: None,
       thickness: Some(0.5),
       thickness_fraction: None,
@@ -16369,8 +16754,8 @@ impl FrameEdgeTicks {
 }
 
 /// The `(bottom, left, top, right)` edges of a `FrameTicks` value written
-/// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
-/// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
+/// as `None | All | Automatic`, `{{l, r}, {b, t}}` or `{xspec, yspec}`
+/// — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
 /// edge and only marks the top and right one, and `True` (alone, as an
 /// `xspec` / `yspec` or for one edge) reads the same way; `All` labels any
@@ -16400,12 +16785,10 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     _ => false,
   };
   match value {
-    Expr::List(items) if items.len() == 4 => [
-      one(&items[0], true),
-      one(&items[1], true),
-      one(&items[2], false),
-      one(&items[3], false),
-    ],
+    // A plot normalizes its frame ticks and no longer takes the
+    // pre-version-6 flat `{b, l, t, r}` list: Wolfram ignores it and draws
+    // the automatic ticks.
+    Expr::List(items) if items.len() == 4 => FrameEdgeTicks::defaults(),
     Expr::List(items) if items.len() == 2 && items.iter().all(is_pair) => {
       match (&items[0], &items[1]) {
         (Expr::List(lr), Expr::List(bt)) => [
@@ -17837,12 +18220,16 @@ where
           // a fraction of the plot width (see `dash_len`).
           let scale = RESOLUTION_SCALE as f64;
           let width = chart.plotting_area().dim_in_pixel().0 as f64;
-          let len = |d: f64| dash_len(d, width, scale).round().max(1.0) as u32;
+          // A zero dash is a one-pixel dot, a zero gap no gap at all (see
+          // `graphics::dash_array_px`).
+          let len = |d: f64, min: f64| {
+            dash_len(d, width, scale).round().max(min) as u32
+          };
           chart.draw_series(std::iter::once(
             plotters::element::DashedPathElement::new(
               stem,
-              len(dash),
-              len(gap),
+              len(dash, 1.0),
+              len(gap, 0.0),
               style,
             ),
           ))
@@ -17882,13 +18269,86 @@ where
     };
     // `PlotStyle -> Opacity[a]` fades the dots like it fades a curve.
     let alpha = series_opacity(&opts.plot_style, series_idx);
+    // Wolfram clips a plot's points to the plot region, so a dot sitting
+    // on (or just inside) an edge of the shown range is cut off there and
+    // only the part inside is drawn.
+    let (inner, on_edge): (Vec<(f64, f64)>, Vec<(f64, f64)>) =
+      finite_pts.iter().copied().partition(|&p| {
+        dot_inside_area(chart.plotting_area(), p, f64::from(marker_size))
+      });
     chart
-      .draw_series(finite_pts.iter().map(|&(x, y)| {
+      .draw_series(inner.iter().map(|&(x, y)| {
         Circle::new((x, y), marker_size, dot_color((x, y)).mix(alpha).filled())
       }))
       .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+    let area = chart.plotting_area();
+    let (px, py) = area.get_pixel_range();
+    let pixels = area.strip_coord_spec();
+    for p in on_edge {
+      let piece = clipped_dot_polygon(
+        area.map_coordinate(&p),
+        f64::from(marker_size),
+        (px.start, px.end),
+        (py.start, py.end),
+      );
+      if piece.len() < 3 {
+        continue;
+      }
+      pixels
+        .draw(&Polygon::new(piece, dot_color(p).mix(alpha).filled()))
+        .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+    }
   }
   Ok(())
+}
+
+/// Whether a dot of `radius` pixels centered on the data point `p` lies
+/// wholly inside the drawing `area`, so no part of it needs clipping.
+fn dot_inside_area<DB, CT>(
+  area: &plotters::prelude::DrawingArea<DB, CT>,
+  p: (f64, f64),
+  radius: f64,
+) -> bool
+where
+  DB: plotters::prelude::DrawingBackend,
+  CT: plotters::prelude::CoordTranslate<From = (f64, f64)>,
+{
+  let (cx, cy) = area.map_coordinate(&p);
+  let (xr, yr) = area.get_pixel_range();
+  let (cx, cy) = (f64::from(cx), f64::from(cy));
+  cx - radius >= f64::from(xr.start)
+    && cx + radius <= f64::from(xr.end)
+    && cy - radius >= f64::from(yr.start)
+    && cy + radius <= f64::from(yr.end)
+}
+
+/// The part of a round dot of `radius` pixels centered on the backend
+/// pixel `center` that lies inside the pixel rectangle `xs × ys`, as a
+/// polygon in pixels relative to the rectangle's top-left corner.
+fn clipped_dot_polygon(
+  center: (i32, i32),
+  radius: f64,
+  xs: (i32, i32),
+  ys: (i32, i32),
+) -> Vec<(i32, i32)> {
+  const SEGMENTS: usize = 48;
+  let (cx, cy) = (f64::from(center.0), f64::from(center.1));
+  let circle: Vec<(f64, f64)> = (0..SEGMENTS)
+    .map(|k| {
+      let t = std::f64::consts::TAU * k as f64 / SEGMENTS as f64;
+      (cx + radius * t.cos(), cy + radius * t.sin())
+    })
+    .collect();
+  let (x0, x1) = (f64::from(xs.0.min(xs.1)), f64::from(xs.0.max(xs.1)));
+  let (y0, y1) = (f64::from(ys.0.min(ys.1)), f64::from(ys.0.max(ys.1)));
+  crate::functions::graphics::clip_convex_polygon_to_rect(
+    &circle,
+    (x0, x1),
+    (y0, y1),
+  )
+  .into_iter()
+  .map(|(x, y)| ((x - x0).round() as i32, (y - y0).round() as i32))
+  .collect()
 }
 
 /// Carry the parsed `PlotMarkers` into a plot's [`PlotSource`], so a
@@ -18830,6 +19290,9 @@ pub(crate) struct FrameLabels {
   /// `<svg>`) — drawn in place of the edge's inline text by the renderers
   /// that can embed one.
   pub pictures: [Option<String>; 4],
+  /// The bottom, left, top and right labels given as an empty string —
+  /// blank labels, which a plot still makes room for, unlike `None`.
+  pub blank: [bool; 4],
 }
 
 impl FrameLabels {
@@ -18840,6 +19303,20 @@ impl FrameLabels {
       return picture.clone();
     }
     [&self.bottom, &self.left, &self.top, &self.right][edge].clone()
+  }
+
+  /// The text a plot draws on `edge`: its label, or a space for a blank
+  /// (`""`) label, so the plot keeps the room of a label line beside that
+  /// edge (`FrameLabel -> {"", "y"}` leaves the same frame as
+  /// `{"x", "y"}`, and stacked plots with and without a bottom label line
+  /// up). `None` leaves the edge without a label.
+  pub(crate) fn plot_text(&self, edge: usize) -> String {
+    let text = [&self.bottom, &self.left, &self.top, &self.right][edge];
+    if text.is_empty() && self.blank[edge] {
+      " ".to_string()
+    } else {
+      text.clone()
+    }
   }
 }
 
@@ -19432,29 +19909,52 @@ impl FrameEdges {
 }
 
 /// The edges a `Frame` value draws: all of them for `True | All`, the
-/// named ones for `{{left, right}, {bottom, top}}` and for the older
-/// `{bottom, left, top, right}`.
+/// named ones for `{{left, right}, {bottom, top}}` (a bare entry setting
+/// both edges of its side) and for the older `{bottom, left, top, right}`.
+/// A flat pair of settings `{x, y}` is read like `Axes`: `x` sets the
+/// horizontal edges (bottom and top), `y` the vertical ones (left and
+/// right), so `Frame -> {True, False}` frames only the bottom and the top.
 pub(crate) fn parse_frame_edges(value: &Expr) -> FrameEdges {
   let on = |e: &Expr| frame_edge_is_drawn(e);
+  let pair = |e: &Expr| match e {
+    Expr::List(p) if p.len() == 2 => (on(&p[0]), on(&p[1])),
+    other => (on(other), on(other)),
+  };
   match value {
-    Expr::List(items) if items.len() == 2 => match (&items[0], &items[1]) {
-      (Expr::List(lr), Expr::List(bt)) if lr.len() == 2 && bt.len() == 2 => {
-        FrameEdges {
-          left: on(&lr[0]),
-          right: on(&lr[1]),
-          bottom: on(&bt[0]),
-          top: on(&bt[1]),
-        }
+    Expr::List(items) if items.len() == 2 => {
+      if items.iter().all(|e| !matches!(e, Expr::List(_))) {
+        let (x, y) = (on(&items[0]), on(&items[1]));
+        return FrameEdges {
+          left: y,
+          right: y,
+          bottom: x,
+          top: x,
+        };
       }
-      _ => FrameEdges::ALL,
-    },
+      let (left, right) = pair(&items[0]);
+      let (bottom, top) = pair(&items[1]);
+      FrameEdges {
+        left,
+        right,
+        bottom,
+        top,
+      }
+    }
     Expr::List(items) if items.len() == 4 => FrameEdges {
       bottom: on(&items[0]),
       left: on(&items[1]),
       top: on(&items[2]),
       right: on(&items[3]),
     },
-    _ => FrameEdges::ALL,
+    other => {
+      let v = on(other);
+      FrameEdges {
+        left: v,
+        right: v,
+        bottom: v,
+        top: v,
+      }
+    }
   }
 }
 
@@ -19508,7 +20008,10 @@ pub(crate) fn simple_ticks(min: f64, max: f64) -> Vec<(f64, String)> {
   }
   let count =
     |step: f64| ((max / step).floor() - (min / step).ceil()) as i64 + 1;
-  let mut mag = 10_f64.powf((span / 6.0).log10().floor() - 1.0);
+  // A subnormal span underflows the power of ten to 0, which never grows.
+  let mut mag = 10_f64
+    .powf((span / 6.0).log10().floor() - 1.0)
+    .max(f64::MIN_POSITIVE);
   let step = 'search: loop {
     for m in [1.0, 2.0, 5.0] {
       if count(m * mag) <= 6 {
@@ -19577,7 +20080,11 @@ pub(crate) fn apply_frame_label_option(value: &Expr, opts: &mut PlotOptions) {
   let fl = parse_frame_label(value);
   // A stacked-fraction label is kept as its picture markup, which the
   // label drawing and padding recognize (`axes_label_picture_size`).
-  let [bottom, left, top, right] = std::array::from_fn(|edge| fl.markup(edge));
+  let [bottom, left, top, right] = std::array::from_fn(|edge| {
+    fl.pictures[edge]
+      .clone()
+      .unwrap_or_else(|| fl.plot_text(edge))
+  });
   if !bottom.is_empty() {
     opts.frame_label_bottom = Some(bottom);
   }
@@ -19613,6 +20120,11 @@ pub(crate) fn parse_frame_label(value: &Expr) -> FrameLabels {
   out
 }
 
+/// Whether a `FrameLabel` entry is the empty string.
+fn is_blank_label(e: &Expr) -> bool {
+  matches!(e, Expr::String(s) if s.is_empty())
+}
+
 fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   let mut out = FrameLabels::default();
@@ -19624,20 +20136,24 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
       if let Some(e) = lr.first() {
         out.left = frame_label_entry(e);
         out.pictures[1] = frame_label_picture(e);
+        out.blank[1] = is_blank_label(e);
       }
       if let Some(e) = lr.get(1) {
         out.right = frame_label_entry(e);
         out.pictures[3] = frame_label_picture(e);
+        out.blank[3] = is_blank_label(e);
       }
       if let Some(e) = bt.first() {
         out.bottom = frame_label_entry(e);
         out.bottom_graphic = frame_label_graphic(e);
         out.pictures[0] = frame_label_picture(e);
+        out.blank[0] = is_blank_label(e);
       }
       if let Some(e) = bt.get(1) {
         out.top = frame_label_entry(e);
         out.top_graphic = frame_label_graphic(e);
         out.pictures[2] = frame_label_picture(e);
+        out.blank[2] = is_blank_label(e);
       }
       return out;
     }
@@ -19646,26 +20162,31 @@ fn parse_frame_label_edges(value: &Expr) -> FrameLabels {
       out.bottom = frame_label_entry(e);
       out.bottom_graphic = frame_label_graphic(e);
       out.pictures[0] = frame_label_picture(e);
+      out.blank[0] = is_blank_label(e);
     }
     if let Some(e) = items.get(1) {
       out.left = frame_label_entry(e);
       out.pictures[1] = frame_label_picture(e);
+      out.blank[1] = is_blank_label(e);
     }
     // Flat 4-element form `{bottom, left, top, right}`.
     if let Some(e) = items.get(2) {
       out.top = frame_label_entry(e);
       out.top_graphic = frame_label_graphic(e);
       out.pictures[2] = frame_label_picture(e);
+      out.blank[2] = is_blank_label(e);
     }
     if let Some(e) = items.get(3) {
       out.right = frame_label_entry(e);
       out.pictures[3] = frame_label_picture(e);
+      out.blank[3] = is_blank_label(e);
     }
   } else {
     // A bare label labels the bottom edge.
     out.bottom = frame_label_entry(&val);
     out.bottom_graphic = frame_label_graphic(&val);
     out.pictures[0] = frame_label_picture(&val);
+    out.blank[0] = is_blank_label(&val);
   }
   out
 }
@@ -20501,7 +21022,7 @@ pub(crate) fn apply_common_plot_option(
       apply_filling_option(replacement, plot_opts);
     }
     "FillingStyle" => {
-      plot_opts.filling_style = parse_filling_style(replacement);
+      apply_filling_style_option(replacement, plot_opts);
     }
     "Background" => {
       plot_opts.background = parse_background_option(replacement);
@@ -20623,7 +21144,7 @@ pub(crate) fn apply_common_plot_option(
       Expr::Identifier(s) if s == "None" || s == "False" => {
         plot_opts.ticks = false;
       }
-      Expr::Identifier(s) if s == "Automatic" || s == "All" => {
+      Expr::Identifier(s) if s == "Automatic" || s == "All" || s == "True" => {
         plot_opts.ticks = true;
       }
       // `None` and `False` on both sides is `Ticks -> None`.
@@ -20787,7 +21308,7 @@ pub(crate) fn eval_body_var_symbolic(body: &Expr, var: &str) -> Expr {
 /// list shape once evaluated; Wolfram plots one curve per element of the
 /// result. Returns `None` when the body is already a list or does not
 /// generate one, leaving plain `Plot[f[x], …]` untouched.
-fn expand_generated_bodies(
+pub(crate) fn expand_generated_bodies(
   body: &Expr,
   var: &str,
   probe_x: f64,
@@ -20875,7 +21396,11 @@ pub(crate) fn symbolic_body_agrees_at(
 /// list once the variable is a number. Wolfram then draws one curve per
 /// element, so probe the body at `x` and split it into `Part[body, i]`
 /// curves. Returns `None` for a body that samples to a plain number.
-fn expand_list_valued_body(body: &Expr, var: &str, x: f64) -> Option<Expr> {
+pub(crate) fn expand_list_valued_body(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<Expr> {
   if !expr_mentions_var(body, var) {
     return None;
   }
@@ -21400,10 +21925,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // `RegionFunction -> (True &)` is the default: every point drawn.
         // Evaluated once, so `Function[{x, y}, Evaluate[D[f, x] > 0]]`
         // is called with its derivative already worked out.
-        region_function = crate::functions::field_plot::region_function_option(
-          evaluate_expr_to_expr(replacement)
-            .unwrap_or_else(|_| replacement.clone()),
-        );
+        region_function =
+          crate::functions::field_plot::restricting_region_function(
+            &evaluate_expr_to_expr(replacement)
+              .unwrap_or_else(|_| replacement.clone()),
+          );
         continue;
       }
       apply_common_plot_option(
@@ -21488,6 +22014,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A logarithmic axis over a range from zero or below starts just above
   // zero, as wolframscript's sampling does (`{x, 0, 1}` from 1/1024).
+  // (A reversed range `{x, 1, 0}` is the same range.)
+  let (x_min, x_max) = match &scaling.0 {
+    Some(sx) if sx.is_log() && x_min > x_max => (x_max, x_min),
+    _ => (x_min, x_max),
+  };
   let x_min = match &scaling.0 {
     Some(sx) if sx.is_log() && x_min <= 0.0 && x_max > 0.0 => x_max / 1024.0,
     _ => x_min,
@@ -22242,16 +22773,19 @@ pub(crate) fn apply_filling_rules_to_source(
             },
             color: style.and_then(|fs| fs.color),
             opacity: style.and_then(|fs| fs.effective_opacity()),
+            below_color: style.and_then(|fs| fs.below_color),
           }
         });
       let main = fills.next().unwrap_or(crate::syntax::SeriesFill {
         filling: crate::syntax::SeriesFilling::None,
         color: s.fill_color,
         opacity: s.fill_opacity,
+        below_color: s.fill_below_color,
       });
       s.filling = main.filling;
       s.fill_color = main.color.or(s.fill_color);
       s.fill_opacity = main.opacity.or(s.fill_opacity);
+      s.fill_below_color = main.below_color.or(s.fill_below_color);
       s.extra_fills = fills.collect();
     }
   }

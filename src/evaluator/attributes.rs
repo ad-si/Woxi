@@ -477,7 +477,88 @@ pub fn get_builtin_attributes(name: &str) -> Attributes {
   attrs
 }
 
+/// The attributes wolframscript gives every `System`` symbol, read from
+/// `builtin_attributes.txt`: those of a fresh kernel, and for a symbol that
+/// is only an autoload stub there (`{Protected, ReadProtected}`) also the
+/// evaluation attributes its loaded definition brings, which already apply
+/// to its first call (`NumberExpand` threads, `Plot` holds).
+static WOLFRAM_ATTRIBUTES: LazyLock<rustc_hash::FxHashMap<&'static str, u32>> =
+  LazyLock::new(|| {
+    let parse = |attrs: &str| {
+      attrs
+        .split_whitespace()
+        .fold(0, |m, a| m | Attributes::mask(a))
+    };
+    let stub = Attributes::Protected | Attributes::ReadProtected;
+    include_str!("builtin_attributes.txt")
+      .lines()
+      .filter(|l| !l.starts_with('#'))
+      .filter_map(|l| {
+        let mut columns = l.split('\t');
+        let name = columns.next()?;
+        let fresh = parse(columns.next()?);
+        let loaded = columns.next().map_or(fresh, parse);
+        let mask = if fresh == stub {
+          fresh | (loaded & (WOLFRAM_EVALUATION_ATTRIBUTES | N_HOLD_ATTRIBUTES))
+        } else {
+          fresh
+        };
+        Some((name, mask))
+      })
+      .collect()
+  });
+
+/// Whether wolframscript marks the built-in `name` Listable (once its
+/// definition is loaded); `None` for a symbol it does not know.
+pub fn wolfram_marks_listable(name: &str) -> Option<bool> {
+  WOLFRAM_ATTRIBUTES
+    .get(name)
+    .map(|&mask| mask & Attributes::Listable != 0)
+}
+
+/// The evaluation attributes taken from wolframscript when Woxi's table
+/// lacks them: threading, numeric and algebraic properties. (Holding is
+/// not: Woxi's implementations are written against their own holds.)
+const WOLFRAM_EVALUATION_ATTRIBUTES: u32 = Attributes::Listable
+  | Attributes::NumericFunction
+  | Attributes::Flat
+  | Attributes::OneIdentity
+  | Attributes::Orderless;
+
+const N_HOLD_ATTRIBUTES: u32 =
+  Attributes::NHoldAll | Attributes::NHoldFirst | Attributes::NHoldRest;
+
+/// The attributes that only describe a symbol (and steer `Definition` and
+/// assignments), as opposed to those that drive how its arguments are
+/// evaluated, by the evaluator or by `N`.
+const INFORMATIONAL_ATTRIBUTES: u32 = Attributes::Protected
+  | Attributes::ReadProtected
+  | Attributes::Locked
+  | Attributes::Constant
+  | Attributes::NonThreadable
+  | Attributes::Stub
+  | Attributes::Temporary;
+
+/// A built-in's attributes: the informational ones as wolframscript gives
+/// them in a fresh kernel, and the evaluation ones (holding, threading,
+/// flattening, sorting, `NumericFunction`, `NHold*`) from Woxi's own
+/// table, which its evaluator is written against.
 fn compute_builtin_attributes(name: &str) -> Attributes {
+  let legacy = legacy_builtin_attributes(name).to_u32();
+  if crate::evaluator::is_builtin_symbol(name)
+    && let Some(&mask) = WOLFRAM_ATTRIBUTES.get(name)
+  {
+    let mut evaluation = (legacy & !INFORMATIONAL_ATTRIBUTES)
+      | (mask & WOLFRAM_EVALUATION_ATTRIBUTES);
+    if legacy & N_HOLD_ATTRIBUTES == 0 {
+      evaluation |= mask & N_HOLD_ATTRIBUTES;
+    }
+    return Attributes::new(evaluation | (mask & INFORMATIONAL_ATTRIBUTES));
+  }
+  Attributes::new(legacy)
+}
+
+fn legacy_builtin_attributes(name: &str) -> Attributes {
   use Attributes as A;
   let mask = match name {
     // Arithmetic operators
@@ -498,6 +579,10 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     "RiemannR" | "KelvinKei" | "KelvinKer" | "RiemannSiegelZ" | "RiemannSiegelTheta" | "HankelH1" | "HankelH2" | "PrimeZetaP" | "DirichletEta" | "RamanujanTauL" | "NevilleThetaS" | "RamanujanTauZ" | "NevilleThetaC" | "NevilleThetaD" | "NevilleThetaN" | "PolygonalNumber" | "LogBarnesG" | "RamanujanTauTheta" | "ErlangC" | "FresnelF" | "FresnelG" | "ErlangB" | "OwenT" | "ScorerHi" | "ScorerGi" | "AlternatingFactorial" | "DirichletBeta" | "DirichletLambda" | "MarcumQ" | "CoulombF" | "CoulombG" | "CoulombH1" | "CoulombH2" => A::Listable | A::NumericFunction | A::Protected | A::ReadProtected,
     "Subtract" | "Divide" | "Minus" | "SphericalHarmonicY" | "Hypergeometric2F1Regularized" | "QPochhammer" | "Ramp" | "HurwitzLerchPhi" | "QBinomial" | "QGamma" | "HammingWindow" | "HannWindow" | "KaiserWindow" | "BlackmanWindow" | "DirichletWindow" | "BlackmanHarrisWindow" | "CosineWindow" | "TukeyWindow" | "BartlettWindow" | "BlackmanNuttallWindow" | "GaussianWindow" | "CauchyWindow" | "ConnesWindow" | "PoissonWindow" | "WelchWindow" | "NuttallWindow" | "BartlettHannWindow" | "ParzenWindow" | "BohmanWindow" | "ExactBlackmanWindow" | "FlatTopWindow" | "KaiserBesselWindow" | "LanczosWindow" | "AiryAiPrime" | "AiryBiPrime" | "CarlsonRE" => A::Listable | A::NumericFunction | A::Protected,
     "DiracDelta" | "HeavisideTheta" => A::Listable | A::Orderless | A::Protected,
+    // Threading without NumericFunction; the bitwise combinators are also
+    // Flat, OneIdentity and Orderless (from builtin_attributes.txt).
+    "BitLength" | "BitAnd" | "BitOr" | "BitXor" | "BitNot" | "BitShiftRight"
+    | "BitShiftLeft" | "ReIm" => A::Listable | A::Protected,
     "DirectedInfinity" | "NorlundB" | "Fibonorial" => A::Listable | A::Protected | A::ReadProtected,
     "EllipticThetaPrime" | "MathieuCharacteristicA" | "MathieuC" | "MathieuS" | "MathieuCharacteristicB" | "MathieuCPrime" | "MathieuSPrime" => A::Listable | A::NHoldFirst | A::NumericFunction | A::Protected,
     "MessageList" => A::Listable | A::NHoldFirst | A::Protected,
@@ -584,7 +669,6 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "Conjugate"
     | "Re"
     | "Im"
-    | "ReIm"
     | "Arg"
     | "Gudermannian"
     | "InverseGudermannian"
@@ -595,13 +679,6 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "FresnelS"
     | "ProductLog"
     | "DigitCount"
-    | "BitLength"
-    | "BitAnd"
-    | "BitOr"
-    | "BitXor"
-    | "BitNot"
-    | "BitShiftRight"
-    | "BitShiftLeft"
     | "BetaRegularized"
     | "InverseBetaRegularized"
     | "GammaRegularized"
@@ -714,7 +791,7 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "PreemptProtect" => A::HoldAllComplete | A::Protected,
 
     // HoldAllComplete + Protected + ReadProtected
-    "InterpretationBox" => {
+    "InterpretationBox" | "ParametricFunction" => {
       A::HoldAllComplete | A::Protected | A::ReadProtected
     }
 
@@ -743,7 +820,14 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "FindMinimum" | "FindMaximum" | "FindMinValue" | "FindMaxValue"
     | "FindArgMin" | "FindArgMax"
     // MaxMemoryUsed[expr] measures the evaluation of its held argument.
-    | "MaxMemoryUsed" => A::HoldAll | A::Protected,
+    | "MaxMemoryUsed"
+    // Play samples its held expression over the held range.
+    | "Play"
+    // ImplicitRegion checks its count before it evaluates its arguments.
+    | "ImplicitRegion"
+    // Lookup reads its subject, then its key, and evaluates a default only
+    // when a key is missing.
+    | "Lookup" => A::HoldAll | A::Protected,
 
     // HoldAllComplete
     // Assert is the odd one out: wolframscript reports HoldAllComplete and
@@ -772,6 +856,7 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     // core_eval.rs rather than a HoldAll attribute.
     "GeometricScene" => A::Protected | A::ReadProtected,
     "ChartElementData" => A::Protected | A::ReadProtected,
+    "LeviCivitaTensor" => A::Protected | A::ReadProtected,
     // The moment functions and their formal-symbol evaluator.
     "Moment" | "CentralMoment" | "Cumulant" | "FactorialMoment"
     | "MomentEvaluate" => A::Protected | A::ReadProtected,
@@ -826,6 +911,8 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     // data[[i, j]]]` collapses to the cell's value and loses the reference
     // an interactive control (e.g. a Checkbox) needs to write back to.
     | "Dynamic"
+    // Once looks at its persistence location before evaluating.
+    | "Once"
     | "Enclose" => A::HoldFirst | A::Protected | A::ReadProtected,
 
     // HoldFirst + Protected
@@ -842,7 +929,7 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     // are evaluated like any other option list.
     | "BlockRandom"
     | "Catch" | "Pattern" | "SetAttributes"
-    | "ApplyTo" => A::HoldFirst | A::Protected,
+    | "ApplyTo" | "KnownUnitQ" | "Stack" => A::HoldFirst | A::Protected,
 
     "Set" | "UpSet"
     | "RepeatedTiming" => A::HoldFirst | A::Protected | A::SequenceHold,
@@ -990,8 +1077,8 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "Piecewise" | "ValueQ"
     // ControlActive evaluates only the form it shows.
     | "ControlActive"
-    // ForAll and Exists have HoldAll in wolframscript, fixing breaks tests.
-    // | "ForAll" | "Exists"
+    // ForAll and Exists evaluate their bodies with the variables blocked.
+    | "ForAll" | "Exists"
     | "ContinuedFractionK" | "GraphPropertyDistribution"
     // Plot3D and Confirm* don't have HoldAll in wolframscript
     | "Plot3D"
@@ -1043,7 +1130,6 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "Cuboid"
     | "Raster"
     | "InterpolatingFunction"
-    | "ParametricFunction"
     | "BezierFunction"
     | "BSplineFunction"
     | "WignerD" | "PfaffianDet"
@@ -1120,6 +1206,15 @@ pub fn dispatch_attributes(
 ) -> Option<Result<Expr, InterpreterError>> {
   match name {
     "SetAttributes" if args.len() == 2 => {
+      // An attribute is a symbol, or a list of them.
+      if !matches!(&args[1], Expr::Identifier(_) | Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SetAttributes::sym: Argument ",
+          &args[1],
+          " at position 2 is expected to be a symbol.",
+        ));
+        return Some(Ok(crate::helpers::unevaluated("SetAttributes", args)));
+      }
       let func_names: Vec<String> = match &args[0] {
         Expr::List(items) => items.iter().filter_map(symbol_name).collect(),
         _ => symbol_name(&args[0]).map_or_default(|n| vec![n]),
@@ -1167,6 +1262,22 @@ pub fn dispatch_attributes(
       }
     }
     "ClearAttributes" if args.len() == 2 => {
+      // Every attribute named must be a symbol.
+      let bad_attribute = match &args[1] {
+        Expr::List(items) => {
+          items.iter().find(|i| !matches!(i, Expr::Identifier(_)))
+        }
+        Expr::Identifier(_) => None,
+        other => Some(other),
+      };
+      if let Some(bad) = bad_attribute {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ClearAttributes::sym: Argument ",
+          bad,
+          " at position 2 is expected to be a symbol.",
+        ));
+        return Some(Ok(crate::helpers::unevaluated("ClearAttributes", args)));
+      }
       let func_names: Vec<String> = match &args[0] {
         Expr::List(items) => items.iter().filter_map(symbol_name).collect(),
         _ => symbol_name(&args[0]).map_or_default(|n| vec![n]),

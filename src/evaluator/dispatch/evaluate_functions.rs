@@ -8,6 +8,117 @@ use crate::functions::math_ast::rat_reduce;
 /// machine-sized integer in the family's range, or `None` when the size is
 /// acceptable or symbolic (a symbolic size stays unevaluated silently).
 fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
+  // The leading positional arguments that must be positive machine
+  // integers (`::intpm`), checked in order.
+  let positional = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  let positive_at: &[usize] = match name {
+    "KaryTree" | "CompleteKaryTree" if positional == 2 => &[0, 1],
+    "KaryTree" | "CompleteKaryTree" => &[0],
+    "KnightTourGraph" | "TuranGraph" | "HararyGraph" | "PetersenGraph"
+      if positional == 2 =>
+    {
+      &[0, 1]
+    }
+    "CirculantGraph" if positional == 2 => &[0],
+    _ => &[],
+  };
+  let call_str = || {
+    crate::syntax::format_expr(
+      &unevaluated(name, args),
+      crate::syntax::ExprForm::Output,
+    )
+  };
+  if name == "PetersenGraph" && positional == 1 {
+    return Some(format!(
+      "PetersenGraph::inv: The argument {} in {} is not a valid 0 or 2 \
+       arguments.",
+      expr_to_string(&args[0]),
+      call_str()
+    ));
+  }
+  // Anything but a symbol (left for later) or a positive machine integer.
+  for &i in positive_at {
+    let a = &args[i];
+    let ok = matches!(a, Expr::Identifier(_))
+      || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+    if !ok {
+      return Some(format!(
+        "{name}::intpm: Positive machine-sized integer expected at position \
+         {} in {}.",
+        i + 1,
+        call_str()
+      ));
+    }
+  }
+  // DeBruijnGraph[m, n]: anything but a symbol or a positive machine
+  // integer is `intpm` (a list or a string included), and a third
+  // argument other than an option is no valid parameter.
+  if name == "DeBruijnGraph" && (2..=3).contains(&positional) {
+    let output =
+      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    let call_str = || output(&unevaluated(name, args));
+    for (i, a) in args[..2].iter().enumerate() {
+      // A symbol or a pattern may still stand for one.
+      let ok = matches!(a, Expr::Identifier(_) | Expr::Pattern { .. })
+        || matches!(a, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Blank" | "BlankSequence" | "BlankNullSequence" | "Pattern"))
+        || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
+      if !ok {
+        return Some(format!(
+          "DeBruijnGraph::intpm: Positive machine-sized integer expected at \
+           position {} in {}.",
+          i + 1,
+          call_str()
+        ));
+      }
+    }
+    if positional == 3 {
+      return Some(format!(
+        "DeBruijnGraph::inv: The argument {} in {} is not a valid parameter.",
+        output(&args[2]),
+        call_str()
+      ));
+    }
+  }
+  // CirculantGraph[n, j] jumps: a machine integer or a list of them.
+  if name == "CirculantGraph" && positional == 2 {
+    let machine =
+      |e: &Expr| matches!(e, Expr::Integer(n) if i64::try_from(*n).is_ok());
+    let jumps_ok = match &args[1] {
+      Expr::List(items) => items.iter().all(machine),
+      e => machine(e),
+    };
+    if !jumps_ok {
+      return Some(format!(
+        "CirculantGraph::inv: The argument {} in {} is not a valid parameter.",
+        expr_to_string(&args[1]),
+        call_str()
+      ));
+    }
+  }
+  // TorusGraph[{n1, n2, …}]: a list of positive integers, checked before
+  // the argument count.
+  if name == "TorusGraph"
+    && let Some(first) = args.first()
+    && !matches!(first, Expr::List(items) if !items.is_empty()
+      && items.iter().all(|e| matches!(e, Expr::Integer(n) if *n >= 1)))
+  {
+    return Some(format!(
+      "TorusGraph::vrposint: The value {} at position 1 in {} is expected \
+       to be a list of positive integers.",
+      expr_to_string(first),
+      call_str()
+    ));
+  }
+  if name == "TorusGraph" && positional > 1 {
+    return Some(format!(
+      "TorusGraph::argx: TorusGraph called with {positional} arguments; 1 \
+       argument is expected."
+    ));
+  }
   enum Rule {
     /// `::intpm` — a positive machine integer.
     Positive,
@@ -38,11 +149,14 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigFloat(..)
     )
   };
-  let call_str = || expr_to_string(&unevaluated(name, args));
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
-      if !numeric(size) || machine(size).is_some_and(|n| n >= min) {
+      // Anything but a bare symbol (that may yet be a number) is checked:
+      // `CycleGraph[1/2]`, `CycleGraph[{1}]`, `CycleGraph[f[x]]`.
+      if matches!(size, Expr::Identifier(_) | Expr::Pattern { .. })
+        || machine(size).is_some_and(|n| n >= min)
+      {
         return None;
       }
       let (tag, what) = if min == 1 {
@@ -50,10 +164,15 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       } else {
         ("intnm", "Non-negative")
       };
-      Some(format!(
-        "{name}::{tag}: {what} machine-sized integer expected at position 1 in {}.",
-        call_str()
-      ))
+      // (The call is laid out in 2D: `CycleGraph[1/2]` stacks the fraction.)
+      Some(crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "{name}::{tag}: {what} machine-sized integer expected at position \
+           1 in "
+        )),
+        crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]))
     }
     Rule::PositiveOrList => {
       let valid = |e: &Expr| machine(e).is_some_and(|n| n >= 1);
@@ -61,14 +180,19 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.iter().any(|e| numeric(e) && !valid(e)),
         // CompleteGraph[0] is the graph without vertices.
         Expr::Integer(0) if name == "CompleteGraph" => false,
+        // (A call is no size either: `CompleteGraph[f[x]]`.)
+        e @ Expr::FunctionCall { .. } if name == "CompleteGraph" => !valid(e),
         e => numeric(e) && !valid(e),
       };
       bad.then(|| {
-        format!(
-          "{name}::ilsmp: Single or list of positive machine-sized integers \
-           expected at position 1 of {}.",
-          call_str()
-        )
+        crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(format!(
+            "{name}::ilsmp: Single or list of positive machine-sized \
+             integers expected at position 1 of "
+          )),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(".".to_string()),
+        ])
       })
     }
   }
@@ -325,6 +449,10 @@ pub(crate) fn evaluate_function_call_ast(
   if let Some(tag) = crate::termination_in_flight() {
     return Err(InterpreterError::Terminated(tag));
   }
+  // An enclosing TimeConstrained limit that ran out aborts here too: loops
+  // such as `FixedPoint[f, 1]` build calls without passing through
+  // `evaluate_expr_to_expr`.
+  crate::evaluator::resource_limits::check_limits()?;
 
   // Track recursion depth to prevent stack overflow from mutually-recursive
   // rules (e.g. ArcSec ↔ ArcCos cycles through built-in + user rules).
@@ -756,9 +884,16 @@ fn collect_option_bindings(
   let mut explicit_rules: Vec<Expr> = Vec::new();
   collect_rules(opts_arg, &mut explicit_rules);
 
-  // Override defaults with explicit options
+  // Override defaults with explicit options. The first explicit rule for
+  // a name wins, as `OptionValue` takes the first matching option:
+  // `f[a -> 1, a -> 2]` sees `a` as 1.
+  let mut explicit_keys: Vec<String> = Vec::new();
   for rule in &explicit_rules {
     if let Some((key, val)) = extract_rule_pair(rule) {
+      if explicit_keys.contains(&key) {
+        continue;
+      }
+      explicit_keys.push(key.clone());
       if let Some(existing) = bindings.iter_mut().find(|(k, _)| k == &key) {
         existing.1 = val;
       } else {
@@ -1012,6 +1147,13 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
       "WeakComponents",
       "Weighted",
     ] {
+      crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
+    }
+    crate::prepend_to_context_path(ctx);
+  }
+  if ctx == "Splines`" {
+    // A bare `Spline` read after the package is loaded is the package's.
+    for name in crate::functions::splines_package::EXPORTS {
       crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
     }
     crate::prepend_to_context_path(ctx);
@@ -1423,8 +1565,6 @@ fn evaluate_function_call_ast_inner(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  use crate::functions::list_helpers_ast;
-
   // Throw[value] / Throw[value, tag] reached with evaluated arguments (as
   // `Throw /@ {a, b}` applies it) throws just like the written call.
   if name == "Throw" && (1..=2).contains(&args.len()) {
@@ -1893,8 +2033,9 @@ fn evaluate_function_call_ast_inner(
     }
     // Combinatorica's graph constructors shadow the built-in ones of the
     // same name once the package is loaded. (Its `RandomTree` does not: in
-    // Wolfram Language 14 the System symbol wins and the package's is never
-    // defined.)
+    // Wolfram Language 14 a bare `RandomTree` is still the System symbol.
+    // Only `Combinatorica`RandomTree` spelled out — after which the bare
+    // name reads as the package's symbol — is the package's tree.)
     "CompleteGraph" | "EmptyGraph" | "GridGraph" | "InduceSubgraph"
     | "ListGraphs" | "CodeToLabeledTree" | "RadialEmbedding" | "ConnectedQ"
     | "BooleanAlgebra" | "Cycle"
@@ -2060,9 +2201,9 @@ fn evaluate_function_call_ast_inner(
     "WeightedAdjacencyMatrix",
     "WeightedGraphQ",
   ];
+  // (An empty list is the null graph.)
   if GRAPH_ARG_FUNCTIONS.contains(&name)
-    && let Some(Expr::List(items)) = args.first()
-    && !items.is_empty()
+    && let Some(Expr::List(_)) = args.first()
     && let Ok(canonical) =
       evaluate_function_call_ast("Graph", std::slice::from_ref(&args[0]))
     && let Expr::FunctionCall {
@@ -2172,7 +2313,19 @@ fn evaluate_function_call_ast_inner(
   {
     return Ok(unevaluated(name, args));
   }
-  if is_listable && let Some(result) = thread_listable(name, args)? {
+  // A built-in that only threads by its own definitions (wolframscript
+  // does not mark it Listable) is reported once when called with the wrong
+  // number of arguments, not threaded: `NextPrime[{1, 2}, 3, 4]` stays as
+  // it is.
+  let wrong_count = crate::evaluator::attributes::wolfram_marks_listable(name)
+    == Some(false)
+    && !crate::func_attrs_contains(name, Attributes::Listable)
+    && crate::evaluator::dispatch::arg_count::get_arg_count_range(name)
+      .is_some_and(|(min, max)| args.len() < min || args.len() > max);
+  if is_listable
+    && !wrong_count
+    && let Some(result) = thread_listable(name, args)?
+  {
     return Ok(result);
   }
 
@@ -2189,21 +2342,7 @@ fn evaluate_function_call_ast_inner(
       || crate::func_attrs_contains(name, Attributes::Orderless));
   let args_after_sort;
   let args = if has_orderless {
-    let mut sorted_args = args.to_vec();
-    crate::functions::list_helpers_ast::stable_sort_by(
-      &mut sorted_args,
-      |a, b| {
-        let ord = list_helpers_ast::compare_exprs(a, b);
-        if ord > 0 {
-          std::cmp::Ordering::Less
-        } else if ord < 0 {
-          std::cmp::Ordering::Greater
-        } else {
-          std::cmp::Ordering::Equal
-        }
-      },
-    );
-    args_after_sort = sorted_args;
+    args_after_sort = orderless_sorted(args);
     &args_after_sort[..]
   } else {
     args
@@ -2442,6 +2581,11 @@ fn evaluate_function_call_ast_inner(
     }
   }
 
+  // No user rule applied and no built-in can: the call stays as written.
+  if !crate::evaluator::may_have_builtin_dispatch(name) {
+    return Ok(unknown_call(name, args));
+  }
+
   // A numeric function of Indeterminate is Indeterminate, whatever the
   // other arguments and however many there are (`Gamma[Indeterminate]`,
   // `Quotient[1, Indeterminate]`, `Sin[x, Indeterminate]`).
@@ -2454,19 +2598,204 @@ fn evaluate_function_call_ast_inner(
     return Ok(Expr::Identifier("Indeterminate".to_string()));
   }
 
-  // Check argument count for known built-in functions
+  // A few graph functions check their graph before their argument count;
+  // a symbol there waits silently.
+  if GRAPH_BEFORE_COUNT.contains(&name) {
+    if matches!(args.first(), Some(Expr::Identifier(n) | Expr::Constant(n)) if n != "I")
+      && !SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+    {
+      return Ok(unevaluated(name, args));
+    }
+    if let Some(unevaluated) = graph_argument_message(name, args) {
+      return Ok(unevaluated);
+    }
+  }
+  // The values a few functions take without arguments: the empty product
+  // (`UnitStep[]`, `TensorProduct[]`), the gcd of nothing, no upvalues, the
+  // default wavelet.
+  if args.is_empty() {
+    match name {
+      "UnitStep" | "HeavisideTheta" | "TensorProduct" => {
+        return Ok(Expr::Integer(1));
+      }
+      "ExtendedGCD" => {
+        return Ok(Expr::List(
+          vec![Expr::Integer(0), Expr::List(vec![].into())].into(),
+        ));
+      }
+      "UpValues" => return Ok(Expr::List(vec![].into())),
+      _ => {}
+    }
+  }
+  // A wavelet given fewer parameters than it has takes the defaults of the
+  // rest (`SymletWavelet[]` is `SymletWavelet[4]`); more are a count error.
+  if let Some(defaults) = arg_count::wavelet_defaults(name)
+    && args.len() < defaults.len()
+  {
+    let mut filled = args.to_vec();
+    filled.extend(defaults[args.len()..].iter().cloned());
+    return Ok(Expr::FunctionCall {
+      name: name.to_string(),
+      args: filled.into(),
+    });
+  }
+  // A lone argument of RegionConvert that is no region is reported as
+  // such before the count (a region or a symbol is a count error).
+  // (A pattern stays silently.)
+  if name == "RegionConvert"
+    && let [region] = args
+    && crate::evaluator::pattern_matching::contains_pattern(region)
+  {
+    return Ok(unevaluated(name, args));
+  }
+  if name == "RegionConvert"
+    && let [region] = args
+    && !matches!(region, Expr::Identifier(_))
+    && !matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("RegionQ", region.clone())),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("RegionConvert::reg: ".to_string()),
+      crate::syntax::MessagePiece::Expr(region),
+      crate::syntax::MessagePiece::Text(
+        " is not a correctly specified region.".to_string(),
+      ),
+    ]));
+    return Ok(unevaluated(name, args));
+  }
+  // The symbol of a definition query is checked before its count.
+  if let Some(result) = arg_count::check_symbol_argument(name, args) {
+    return result;
+  } // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
+    return result;
+  }
+  // A held head that only holds to check its count evaluates its arguments
+  // now, a lone variable of a proper condition becoming a list of one
+  // (`ImplicitRegion[c, x]` is `ImplicitRegion[c, {x}]`).
+  let evaluated_args;
+  let args: &[Expr] = if name == "ImplicitRegion" {
+    let mut evaluated = args
+      .iter()
+      .map(crate::evaluator::evaluate_expr_to_expr)
+      .collect::<Result<Vec<_>, _>>()?;
+    if let [cond, vars] = evaluated.as_mut_slice()
+      && matches!(vars, Expr::Identifier(_))
+      && super::polynomial_functions::is_valid_constraint(cond)
+    {
+      *vars = Expr::List(vec![vars.clone()].into());
+    }
+    evaluated_args = evaluated;
+    &evaluated_args
+  } else {
+    args
+  };
+  if let Some(result) =
+    super::unknown_options::check_unknown_options(name, args)
+  {
     return result;
   }
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
   }
+  if !GRAPH_BEFORE_COUNT.contains(&name)
+    && let Some(unevaluated) = graph_argument_message(name, args)
+  {
+    return Ok(unevaluated);
+  }
+  // The measures map over a list of regions; one element that is no region
+  // makes the whole list none.
+  if let (
+    "Area" | "Volume" | "Perimeter" | "ArcLength" | "RegionMeasure"
+    | "RegionDimension",
+    [Expr::List(regions)],
+  ) = (name, args)
+    && (regions.is_empty()
+      || !regions.iter().all(|r| matches!(r, Expr::List(_))))
+  {
+    crate::push_quiet();
+    let measures: Result<Vec<Expr>, InterpreterError> = regions
+      .iter()
+      .map(|r| evaluate_function_call_ast(name, std::slice::from_ref(r)))
+      .collect();
+    crate::pop_quiet();
+    let measures = measures?;
+    if measures.iter().all(
+      |m| !matches!(m, Expr::FunctionCall { name: head, .. } if head == name),
+    ) {
+      return Ok(Expr::List(measures.into()));
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      &args[0],
+      " is not a correctly specified region.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  // The moments of data or a distribution: an atom is neither, and the
+  // order of a vector's moment is a single number or variable.
+  if let (
+    "Moment" | "CentralMoment" | "Cumulant" | "FactorialMoment",
+    [subject, order],
+  ) = (name, args)
+  {
+    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::arg1: The first argument "),
+        subject,
+        " is expected to be a vector, a matrix or a distribution.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+    if matches!(subject, Expr::List(items)
+      if !items.is_empty() && items.iter().all(|i| !matches!(i, Expr::List(_))))
+      && matches!(order, Expr::List(_))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::vectarg2: The second argument "),
+        order,
+        " must be a single number or variable when the first argument is a \
+         vector.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
+  if let Some(message) = argument_shape_message(name, args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated(name, args));
+  }
+  if let Some(region) = non_region_argument(name, args) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::reg: "),
+      region,
+      " is not a correctly specified region.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  // A list of edges stands for the graph it makes.
+  if EDGE_LIST_AS_GRAPH.contains(&name)
+    && let Some(first @ Expr::List(items)) = args.first()
+    && !items.is_empty()
+    && is_graph_argument(first)
+  {
+    let graph =
+      evaluate_function_call_ast("Graph", std::slice::from_ref(first))?;
+    if matches!(&graph, Expr::FunctionCall { name, .. } if name == "Graph") {
+      let mut with_graph = args.to_vec();
+      with_graph[0] = graph;
+      return evaluate_function_call_ast(name, &with_graph);
+    }
+  }
+
   if let Some(result) = arg_count::check_atomic_subject(name, args) {
     return result;
   }
-  if let Some(result) = arg_count::check_symbol_argument(name, args) {
+  if let Some(result) = arg_count::check_argument_kind(name, args) {
     return result;
   }
+
   if let Some(result) = arg_count::list_function_on_call_form(name, args) {
     return result;
   }
@@ -2487,6 +2816,7 @@ fn evaluate_function_call_ast_inner(
     | "Count" | "Position" | "Replace" | "FreeQ" | "MemberQ"
     | "DeleteCases" => Some(2),
     "Level" | "Total" => Some(1),
+    "FirstCase" | "FirstPosition" => Some(3),
     _ => None,
   };
   if let Some(position) = level_position
@@ -2500,8 +2830,9 @@ fn evaluate_function_call_ast_inner(
   }
   // `{}` there is an empty list of options (except in Level): the default
   // level applies, `Map[f, {1}, {}]` is `Map[f, {1}]`.
+  let empty_is_level = matches!(name, "Level" | "FirstCase" | "FirstPosition");
   if let Some(position) = level_position
-    && name != "Level"
+    && !empty_is_level
     && matches!(args.get(position), Some(Expr::List(items)) if items.is_empty())
   {
     let mut rest = args.to_vec();
@@ -2513,14 +2844,35 @@ fn evaluate_function_call_ast_inner(
   // place).
   let is_option =
     |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
-  if let Some(position) = level_position
-    && let Some(spec) = args.get(position)
+  // FirstCase and FirstPosition hold their arguments; their level is
+  // checked as it evaluates.
+  let evaluated_level = match level_position.and_then(|p| args.get(p)) {
+    Some(spec) if matches!(name, "FirstCase" | "FirstPosition") => {
+      Some(evaluate_expr_to_expr(spec)?)
+    }
+    Some(spec) => Some(spec.clone()),
+    None => None,
+  };
+  // A surplus argument after the level is a malformed option, reported
+  // first.
+  if let Some(spec) = evaluated_level.as_ref()
+    && level_position
+      .is_none_or(|p| args.iter().skip(p + 1).all(&is_option))
     && !is_option(spec)
     // `{}` is an empty list of options everywhere but in Level.
     && !matches!(spec, Expr::List(items) if items.iter().all(is_option)
-      && (name != "Level" || !items.is_empty()))
+      && (!empty_is_level || !items.is_empty()))
     && !crate::functions::list_helpers_ast::is_level_spec(spec)
   {
+    // ParallelCases has nothing to parallelize and leaves it to Cases.
+    if name == "ParallelCases" {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ParallelCases::nopar1: ",
+        &crate::helpers::unevaluated("Cases", args),
+        " cannot be parallelized; proceeding with sequential evaluation.",
+      ));
+      return evaluate_function_call_ast("Cases", args);
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(format!(
         "{name}::level: Level specification "
@@ -2838,16 +3190,18 @@ fn evaluate_function_call_ast_inner(
   if name == "PolyhedronOperations`Stellate"
     && (args.len() == 1 || args.len() == 2)
   {
+    // The package's `NumberQ[N[ratio]]` condition; the ratio itself stays
+    // exact, so an exact `GraphicsComplex` keeps exact apexes.
     let ratio = match args.get(1) {
-      Some(r) => match crate::functions::math_ast::try_eval_to_f64(r) {
-        Some(v) => v,
-        None => return Ok(unevaluated(name, args)),
-      },
-      None => crate::functions::polyhedron_operations::DEFAULT_STELLATE_RATIO,
+      Some(r) if crate::functions::math_ast::try_eval_to_f64(r).is_some() => {
+        r.clone()
+      }
+      Some(_) => return Ok(unevaluated(name, args)),
+      None => Expr::Integer(
+        crate::functions::polyhedron_operations::DEFAULT_STELLATE_RATIO,
+      ),
     };
-    return Ok(crate::functions::polyhedron_operations::stellate(
-      &args[0], ratio,
-    ));
+    return crate::functions::polyhedron_operations::stellate(&args[0], &ratio);
   }
 
   // Chemistry: molecules and their properties
@@ -2888,6 +3242,32 @@ fn evaluate_function_call_ast_inner(
     }
     "BondQ" if args.len() == 2 => {
       return crate::functions::molecule_ast::bond_q_ast(args);
+    }
+    // A subject that is neither a molecule nor a name or SMILES string
+    // of one is mol.
+    "AtomList" | "BondList" | "AtomCount" | "BondCount" | "MoleculeValue"
+      if args.first().is_some_and(|m| {
+        !matches!(m, Expr::String(_))
+          && !matches!(m, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Molecule" | "Entity"))
+          && !matches!(m, Expr::List(items) if name == "MoleculeValue"
+            && items.iter().all(|i| matches!(i, Expr::FunctionCall { name, .. }
+              if matches!(name.as_str(), "Molecule" | "Entity"))))
+      }) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::mol: Argument "),
+        &args[0],
+        " is not a valid molecule.",
+      ));
+      // A lone argument of MoleculeValue is a count error as well.
+      if name == "MoleculeValue" && args.len() == 1 {
+        crate::emit_message(
+          "MoleculeValue::argtu: MoleculeValue called with 1 argument; 2 or \
+           3 arguments are expected.",
+        );
+      }
+      return Ok(unevaluated(name, args));
     }
     "AtomList" => {
       return crate::functions::molecule_ast::atom_list_ast(args);
@@ -3038,6 +3418,30 @@ fn evaluate_function_call_ast_inner(
   // A "relative" context argument that starts with a backtick is
   // resolved against the current context — `Begin["`Private`"]` from
   // inside `MyPackage`` pushes `MyPackage`Private``.
+  // A context is symbol names each ending in a backtick, the first one
+  // optionally led by one (`Begin["a"]` and `Begin[5]` are none).
+  if (name == "Begin" || name == "BeginPackage")
+    && (args.len() == 1 || args.len() == 2)
+  {
+    let valid_context = |s: &str| {
+      let body = s.strip_prefix('`').unwrap_or(s);
+      body.ends_with('`')
+        && body[..body.len() - 1].split('`').all(|seg| {
+          let mut chars = seg.chars();
+          chars.next().is_some_and(|c| c.is_alphabetic() || c == '$')
+            && chars.all(|c| c.is_alphanumeric() || c == '$')
+        })
+    };
+    if !matches!(&args[0], Expr::String(ctx) if valid_context(ctx)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::cxt: Invalid context specified at position 1 in "),
+        &unevaluated(name, args),
+        ". A context must consist of valid symbol names separated by and \
+         ending with `.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if (name == "Begin" || name == "BeginPackage")
     && (args.len() == 1 || args.len() == 2)
     && let Expr::String(ctx) = &args[0]
@@ -3284,6 +3688,28 @@ fn evaluate_function_call_ast_inner(
   // Off[Head::tag, ...] / On[Head::tag, ...] — toggle message suppression.
   // Each argument is expected to be `MessageName[Head, "tag"]`.
   if name == "Off" || name == "On" {
+    // A string names a message group (none is known here); anything but a
+    // symbol or `symbol::name` is no message name. Groups are reported
+    // first.
+    for a in args {
+      if let Expr::String(group) = a {
+        crate::emit_message(&format!(
+          "{name}::mgre: Message group {group} was not resolved to a list of \
+           messages of the form symbol::name or symbol::name::language."
+        ));
+      }
+    }
+    for a in args {
+      if !matches!(a, Expr::Identifier(_) | Expr::String(_))
+        && !matches!(a, Expr::FunctionCall { name: mn, .. } if mn == "MessageName")
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Message::name: Message name ",
+          a,
+          " is not of the form symbol::name or symbol::name::language.",
+        ));
+      }
+    }
     for a in args {
       if let Expr::FunctionCall { name: mn, args: ma } = a
         && mn == "MessageName"
@@ -3749,6 +4175,16 @@ fn evaluate_function_call_ast_inner(
     ));
   }
 
+  // Parallelogram[] is the unit rhombus at the origin.
+  if name == "Parallelogram" && args.is_empty() {
+    let pair =
+      |a, b| Expr::List(vec![Expr::Integer(a), Expr::Integer(b)].into());
+    return Ok(call(
+      "Parallelogram",
+      vec![pair(0, 0), Expr::List(vec![pair(1, 0), pair(1, 1)].into())],
+    ));
+  }
+
   // Rectangle[] → Rectangle[{0, 0}] (default origin)
   if name == "Rectangle" && args.is_empty() {
     return Ok(call(
@@ -3772,6 +4208,26 @@ fn evaluate_function_call_ast_inner(
   // BezierFunction[degree, knots, {n}, {points, {}}, {0}, MachinePrecision, "Unevaluated"].
   // Already-structured (multi-arg) calls and `BezierFunction[points][t]` (handled
   // at function-application time) fall through unchanged.
+  // The control points are a rectangular array of numbers of dimensions
+  // greater than 1.
+  if name == "BezierFunction" && args.len() == 1 {
+    let valid = match &args[0] {
+      Expr::List(points) => {
+        !points.is_empty()
+          && crate::functions::math_ast::array_dimensions(&args[0]).is_some()
+      }
+      _ => false,
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "BezierFunction::invcpts: ",
+        &args[0],
+        " should be a rectangular array of machine-sized real numbers of any \
+         depth whose dimensions are greater than 1.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "BezierFunction"
     && args.len() == 1
     && let Expr::List(points) = &args[0]
@@ -3837,6 +4293,25 @@ fn evaluate_function_call_ast_inner(
       "RGBColor",
       channels.into_iter().map(Expr::Real).collect(),
     ));
+  }
+
+  // The current-date symbols are values: as a head they evaluate first,
+  // `Now[1]` being `DateObject[…][1]`.
+  if matches!(name, "Now" | "Today" | "Tomorrow" | "Yesterday") {
+    // The arguments are evaluated already.
+    let head = evaluate_expr_to_expr(&Expr::Identifier(name.to_string()))?;
+    return crate::evaluator::function_application::apply_curried_call(
+      &head, args,
+    );
+  }
+
+  // Without a front end there is nothing to update.
+  if name == "Update" {
+    return Ok(Expr::Identifier("Null".to_string()));
+  }
+
+  if matches!(name, "Exists" | "ForAll") && (2..=3).contains(&args.len()) {
+    return crate::functions::resolve_ast::evaluate_quantifier(name, args);
   }
 
   // Graphics primitives and style directives: return as symbolic (unevaluated)
@@ -3978,12 +4453,10 @@ fn evaluate_function_call_ast_inner(
           _ => false,
         };
         if invalid {
-          crate::emit_message(&format!(
-            "UpTo::innf: Non-negative integer or Infinity expected at position 1 in {}.",
-            crate::syntax::format_expr(
-              &unevaluated("UpTo", args),
-              crate::syntax::ExprForm::Output
-            )
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "UpTo::innf: Non-negative integer or Infinity expected at position 1 in ",
+            &unevaluated("UpTo", args),
+            ".",
           ));
         }
       }
@@ -4095,11 +4568,30 @@ fn evaluate_function_call_ast_inner(
         return Ok(rebuild(result));
       }
     }
+    if is_plain_atom(&args[0]) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Permute::normal: Nonatomic expression expected at position 1 in ",
+        &unevaluated(name, args),
+        ".",
+      ));
+    }
     return Ok(unevaluated(name, args));
   }
 
   // PermutationList[Cycles[{cycle1, cycle2, ...}]] — convert cycle notation to list form
   if name == "PermutationList" && (args.len() == 1 || args.len() == 2) {
+    // A length must be a non-negative machine integer.
+    if let Some(len) = args.get(1)
+      && !matches!(len, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 0))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationList::intnm: Non-negative machine-sized integer expected \
+         at position 2 in ",
+        &unevaluated(name, args),
+        ".",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     if let Expr::FunctionCall {
       name: cname,
       args: cargs,
@@ -4127,11 +4619,13 @@ fn evaluate_function_call_ast_inner(
         && let Expr::Integer(n) = &args[1]
       {
         if *n < max_elem as i128 {
-          crate::emit_message(&format!(
-            "PermutationList::lowlen: Required length {n} is smaller than \
-             maximum {max_elem} of support of {}.",
-            crate::syntax::expr_to_string(&args[0])
-          ));
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "PermutationList::lowlen: Required length {n} is smaller than maximum {max_elem} of support of "
+            )),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(".".to_string()),
+          ]));
           return Ok(Expr::FunctionCall {
             name: name.into(),
             args: args.to_vec().into(),
@@ -4192,9 +4686,10 @@ fn evaluate_function_call_ast_inner(
         let is_perm =
           sorted.iter().enumerate().all(|(i, &v)| v == i as i128 + 1);
         if !is_perm {
-          crate::emit_message(&format!(
-            "PermutationList::permlist: Invalid permutation list {}.",
-            expr_to_string(&args[0])
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PermutationList::permlist: Invalid permutation list ",
+            &args[0],
+            ".",
           ));
           return Ok(unevaluated(name, args));
         }
@@ -4206,11 +4701,12 @@ fn evaluate_function_call_ast_inner(
         let n = match (args.len() == 2).then(|| &args[1]) {
           Some(Expr::Integer(n)) => {
             if *n < support_max {
-              crate::emit_message(&format!(
-                "PermutationList::lowlen: Required length {} is smaller than maximum {} of support of {}.",
-                n,
-                support_max,
-                expr_to_string(&args[0])
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                &format!(
+                  "PermutationList::lowlen: Required length {n} is smaller than maximum {support_max} of support of "
+                ),
+                &args[0],
+                ".",
               ));
               return Ok(unevaluated(name, args));
             }
@@ -4877,17 +5373,25 @@ fn evaluate_function_call_ast_inner(
         Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
       );
       if !is_opt {
-        crate::emit_message(&format!(
-          "HararyGraph::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-          expr_to_string(extra),
-          expr_to_string(&unevaluated("HararyGraph", args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "HararyGraph::nonopt: Options expected (instead of ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(extra),
+          crate::syntax::MessagePiece::Text(
+            ") beyond position 2 in ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&unevaluated("HararyGraph", args)),
+          crate::syntax::MessagePiece::Text(
+            ". An option must be a rule or a list of rules.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated("HararyGraph", args));
       }
     }
     // Positive machine-sized integers required (intpm); reals, zero, and
     // negative integers warn, symbolic arguments stay silent.
-    let call_str = || expr_to_string(&unevaluated("HararyGraph", args));
+    let call_expr = unevaluated("HararyGraph", args);
     let classify = |e: &Expr| -> Option<Option<i128>> {
       // Some(Some(v)): positive integer; Some(None): invalid numeric
       // (emit intpm); None: symbolic (stay unevaluated silently)
@@ -4900,35 +5404,40 @@ fn evaluate_function_call_ast_inner(
     let unevaluated = unevaluated("HararyGraph", args);
     let (k, n) = match (classify(&args[0]), classify(&args[1])) {
       (Some(None), _) => {
-        crate::emit_message(&format!(
-          "HararyGraph::intpm: Positive machine-sized integer expected at position 1 in {}.",
-          call_str()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("HararyGraph::intpm: Positive machine-sized integer expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return Ok(unevaluated);
       }
       (_, Some(None)) => {
-        crate::emit_message(&format!(
-          "HararyGraph::intpm: Positive machine-sized integer expected at position 2 in {}.",
-          call_str()
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("HararyGraph::intpm: Positive machine-sized integer expected at position 2 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
         return Ok(unevaluated);
       }
       (Some(Some(k)), Some(Some(n))) => (k, n),
       _ => return Ok(unevaluated),
     };
     if k < 2 {
-      crate::emit_message(&format!(
-        "HararyGraph::intg: Integer greater than 1 expected at position 1 in {}.",
-        call_str()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("HararyGraph::intg: Integer greater than 1 expected at position 1 in ".to_string()),
+crate::syntax::MessagePiece::Expr(&call_expr),
+crate::syntax::MessagePiece::Text(".".to_string()),
+]));
       return Ok(unevaluated);
     }
     if n <= k {
-      crate::emit_message(&format!(
-        "HararyGraph::intg: Integer greater than {} expected at position 2 in {}.",
-        k,
-        call_str()
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(format!(
+          "HararyGraph::intg: Integer greater than {k} expected at position 2 in "
+        )),
+        crate::syntax::MessagePiece::Expr(&call_expr),
+        crate::syntax::MessagePiece::Text(".".to_string()),
+      ]));
       return Ok(unevaluated);
     }
     let (k, n) = (k as usize, n as usize);
@@ -5225,9 +5734,21 @@ fn evaluate_function_call_ast_inner(
     && let Expr::Integer(m) = &args[0]
     && let Expr::Integer(n) = &args[1]
   {
+    // m^n vertices, each with m edges.
+    let Some(num_vertices) = u32::try_from(*n)
+      .ok()
+      .and_then(|n| u128::try_from(*m).ok()?.checked_pow(n))
+    else {
+      return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
+    };
+    crate::evaluator::reserve_memory(
+      num_vertices
+        .saturating_mul(*m as u128 + 1)
+        .saturating_mul(64),
+    )?;
     let m = *m as usize;
     let n = *n as usize;
-    let num_vertices = m.pow(n as u32);
+    let num_vertices = num_vertices as usize;
     let vertices: Vec<Expr> = (1..=num_vertices)
       .map(|i| Expr::Integer(i as i128))
       .collect();
@@ -5429,17 +5950,47 @@ fn evaluate_function_call_ast_inner(
 
   // CantorMesh[n]    → 1D Cantor set MeshRegion (Lines)
   // CantorMesh[n, d] → d-dimensional Cantor set MeshRegion
-  if name == "CantorMesh"
-    && (args.len() == 1 || args.len() == 2)
-    && let Some(n) = crate::functions::math_ast::try_eval_to_f64(&args[0])
-  {
-    let n = n as usize;
-    let d = if args.len() == 2 {
-      crate::functions::math_ast::try_eval_to_f64(&args[1]).unwrap_or(1.0)
-        as usize
-    } else {
-      1
+  if name == "CantorMesh" && (args.len() == 1 || args.len() == 2) {
+    use crate::syntax::MessagePiece;
+    // The step is a non-negative machine integer, the dimension 1, 2 or 3.
+    let n = match &args[0] {
+      Expr::Integer(n) if (0..=i64::MAX as i128).contains(n) => *n as u64,
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "CantorMesh::intnm: Non-negative machine-sized integer expected \
+             at position 1 in "
+              .into(),
+          ),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(".".into()),
+        ]));
+        return Ok(unevaluated(name, args));
+      }
     };
+    let d = match args.get(1) {
+      None => 1,
+      Some(Expr::Integer(d)) if (1..=3).contains(d) => *d as usize,
+      Some(_) => {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "CantorMesh::intp: Dimension 1, 2 or 3 expected at position 2 in "
+              .into(),
+          ),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(".".into()),
+        ]));
+        return Ok(unevaluated(name, args));
+      }
+    };
+    // 2^n intervals on each axis, each cell of the product kept.
+    let cells = 2u128.checked_pow(n.min(127) as u32).unwrap_or(u128::MAX);
+    crate::evaluator::reserve_memory(
+      cells
+        .saturating_pow(d as u32)
+        .saturating_mul(16 * d as u128),
+    )?;
+    let n = n as usize;
 
     // 1D Cantor intervals at step n.
     let mut segments: Vec<(f64, f64)> = vec![(0.0, 1.0)];
@@ -5483,64 +6034,115 @@ fn evaluate_function_call_ast_inner(
       ));
     }
 
-    if d == 2 {
-      // 1D vertex coordinates: endpoints of all intervals, sorted dedup.
-      let mut coords: Vec<f64> = Vec::with_capacity(segments.len() * 2);
-      for (a, b) in &segments {
-        coords.push(*a);
-        coords.push(*b);
-      }
-      // segments are non-overlapping and given in order, but adjacent
-      // ones don't share endpoints — dedupe to be safe.
-      coords.sort_by(|x, y| x.partial_cmp(y).unwrap());
-      coords.dedup_by(|x, y| (*x - *y).abs() < 1e-15);
-      let nc = coords.len();
-
-      // Vertex list: Cartesian product with x outer, y inner.
-      let mut vertices: Vec<Expr> = Vec::with_capacity(nc * nc);
-      for &x in &coords {
-        for &y in &coords {
-          vertices.push(Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()));
-        }
-      }
-      // 1-based vertex position for grid cell (i_x, i_y).
-      let pos = |ix: usize, iy: usize| -> i128 { (ix * nc + iy + 1) as i128 };
-
-      // Find each segment's lo/hi index in the coords list.
-      let seg_indices: Vec<(usize, usize)> = segments
-        .iter()
-        .map(|(a, b)| {
-          let lo = coords.iter().position(|c| (*c - *a).abs() < 1e-15).unwrap();
-          let hi = coords.iter().position(|c| (*c - *b).abs() < 1e-15).unwrap();
-          (lo, hi)
-        })
+    // d = 2, 3: the vertices are the grid of all interval endpoints (the
+    // first axis outermost), the cells the products of the intervals in the
+    // same order: quadrilaterals and hexahedra, corners counterclockwise
+    // from the lower-left (and below before above).
+    let mut coords: Vec<f64> = Vec::with_capacity(segments.len() * 2);
+    for (a, b) in &segments {
+      coords.push(*a);
+      coords.push(*b);
+    }
+    // The intervals are disjoint and in order, so their endpoints are
+    // already distinct and sorted.
+    let nc = coords.len();
+    let real = |v: &[usize]| {
+      Expr::List(v.iter().map(|&i| Expr::Real(coords[i])).collect())
+    };
+    // 1-based position of a grid vertex.
+    let pos = |ix: &[usize]| -> Expr {
+      Expr::Integer(ix.iter().fold(0usize, |acc, &i| acc * nc + i) as i128 + 1)
+    };
+    let seg_indices: Vec<(usize, usize)> =
+      (0..segments.len()).map(|i| (2 * i, 2 * i + 1)).collect();
+    let (vertices, cells, head): (Vec<Expr>, Vec<Expr>, &str) = if d == 2 {
+      let vertices = (0..nc)
+        .flat_map(|x| (0..nc).map(move |y| [x, y]))
+        .map(|v| real(&v))
         .collect();
-
-      // Polygons in cell order (i_x outer, i_y inner).
-      let mut polygons: Vec<Expr> = Vec::with_capacity(segments.len().pow(2));
-      for &(x_lo, x_hi) in &seg_indices {
-        for &(y_lo, y_hi) in &seg_indices {
-          polygons.push(Expr::List(
+      let mut cells = Vec::with_capacity(seg_indices.len().pow(2));
+      for &(x0, x1) in &seg_indices {
+        for &(y0, y1) in &seg_indices {
+          cells.push(Expr::List(
             vec![
-              Expr::Integer(pos(x_lo, y_lo)),
-              Expr::Integer(pos(x_hi, y_lo)),
-              Expr::Integer(pos(x_hi, y_hi)),
-              Expr::Integer(pos(x_lo, y_hi)),
+              pos(&[x0, y0]),
+              pos(&[x1, y0]),
+              pos(&[x1, y1]),
+              pos(&[x0, y1]),
             ]
             .into(),
           ));
         }
       }
+      (vertices, cells, "Polygon")
+    } else {
+      let vertices = (0..nc)
+        .flat_map(|x| {
+          (0..nc).flat_map(move |y| (0..nc).map(move |z| [x, y, z]))
+        })
+        .map(|v| real(&v))
+        .collect();
+      let mut cells = Vec::with_capacity(seg_indices.len().pow(3));
+      for &(x0, x1) in &seg_indices {
+        for &(y0, y1) in &seg_indices {
+          for &(z0, z1) in &seg_indices {
+            cells.push(Expr::List(
+              vec![
+                pos(&[x0, y0, z0]),
+                pos(&[x1, y0, z0]),
+                pos(&[x1, y1, z0]),
+                pos(&[x0, y1, z0]),
+                pos(&[x0, y0, z1]),
+                pos(&[x1, y0, z1]),
+                pos(&[x1, y1, z1]),
+                pos(&[x0, y1, z1]),
+              ]
+              .into(),
+            ));
+          }
+        }
+      }
+      (vertices, cells, "Hexahedron")
+    };
+    return Ok(call(
+      "MeshRegion",
+      vec![
+        Expr::List(vertices.into()),
+        Expr::List(vec![call1(head, Expr::List(cells.into()))].into()),
+      ],
+    ));
+  }
 
-      return Ok(call(
-        "MeshRegion",
-        vec![
-          Expr::List(vertices.into()),
-          Expr::List(
-            vec![call1("Polygon", Expr::List(polygons.into()))].into(),
-          ),
-        ],
-      ));
+  // ArrayMesh takes a rectangular array (`inv` otherwise); one without a
+  // nonzero cell is the empty region of its depth.
+  if name == "ArrayMesh" && args.len() == 1 {
+    let is_array = matches!(
+      evaluate_expr_to_expr(&call1("ArrayQ", args[0].clone()))?,
+      Expr::Identifier(ref t) if t == "True"
+    );
+    if !is_array {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "ArrayMesh::inv: The argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(" in ".to_string()),
+        crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+        crate::syntax::MessagePiece::Text(" is not a valid array.".to_string()),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+    fn any_nonzero(e: &Expr) -> bool {
+      match e {
+        Expr::List(items) => items.iter().any(any_nonzero),
+        Expr::Integer(0) => false,
+        Expr::Real(x) => *x != 0.0,
+        _ => true,
+      }
+    }
+    if !any_nonzero(&args[0]) {
+      let depth = evaluate_expr_to_expr(&call1("ArrayDepth", args[0].clone()))?;
+      return Ok(call1("EmptyRegion", depth));
     }
   }
 
@@ -5878,6 +6480,34 @@ fn evaluate_function_call_ast_inner(
   // currently a thin alias for Graph that reuses Woxi's existing graph
   // rendering. LayeredGraphPlot and similar variants forward the same
   // way so they produce a `-Graphics-` placeholder matching wolframscript.
+  // What is no graph, no list of edges and no adjacency matrix is
+  // reported (a symbol waits for a value).
+  if matches!(
+    name,
+    "GraphPlot"
+      | "LayeredGraphPlot"
+      | "GraphPlot3D"
+      | "TreePlot"
+      | "CommunityGraphPlot"
+  ) && let Some(first) = args.first()
+    && !is_graph_argument(first)
+    && !matches!(first, Expr::Identifier(_))
+    // (An adjacency matrix is rectangular.)
+    && !matches!(first, Expr::List(rows)
+      if !rows.is_empty() && rows.iter().all(|r| matches!((r, &rows[0]),
+        (Expr::List(a), Expr::List(b)) if a.len() == b.len())))
+    && !matches!(first, Expr::FunctionCall { name, .. }
+      if name == "SparseArray" || name.ends_with("Graph"))
+  {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(format!(
+        "{name}::graph: A graph object is expected at position 1 in "
+      )),
+      crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+      crate::syntax::MessagePiece::Text(".".to_string()),
+    ]));
+    return Ok(unevaluated(name, args));
+  }
   if matches!(
     name,
     "GraphPlot" | "LayeredGraphPlot" | "GraphPlot3D" | "TreePlot"
@@ -5938,6 +6568,21 @@ fn evaluate_function_call_ast_inner(
       // Demonstrations use) names the root in the position slot instead;
       // wolframscript still accepts it when `v` is a vertex of `g`.
       let is_center = matches!(literal_pos, Some(Expr::Identifier(s)) if s == "Center" || s == "Automatic");
+      // A symbol or a call in LayeredGraphPlot's position slot that names
+      // no side.
+      if name == "LayeredGraphPlot"
+        && root_pos.is_none()
+        && !is_center
+        && let Some(pos @ (Expr::Identifier(_) | Expr::FunctionCall { .. })) =
+          literal_pos
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LayeredGraphPlot::rp2: The second argument ",
+          pos,
+          " of LayeredGraphPlot must be Top, Bottom, Left or Right.",
+        ));
+        return Ok(unevaluated(name, args));
+      }
       let root_vertex = if name != "TreePlot" {
         None
       } else if root_pos.is_some() || is_center {
@@ -6365,6 +7010,9 @@ fn evaluate_function_call_ast_inner(
         _ => mesh,
       });
     }
+  }
+  if name == "BoundaryDiscretizeRegion" && !args.is_empty() {
+    return crate::functions::mesh_region::boundary_discretize_region_ast(args);
   }
   if name == "DiscretizeRegion" && !args.is_empty() {
     return crate::functions::fem2d::discretize_region_ast(args);
@@ -6954,6 +7602,12 @@ fn evaluate_function_call_ast_inner(
     return result;
   }
 
+  if let Some(result) =
+    crate::functions::splines_package::splines_ast(name, args)
+  {
+    return result;
+  }
+
   if name == "DifferenceRoot" {
     return crate::functions::difference_root::difference_root_ast(args);
   }
@@ -7063,30 +7717,106 @@ fn evaluate_function_call_ast_inner(
 
   // The domains `Vectors[n]` and `Matrices[{m, n}]` default to Complexes,
   // and a matrix domain carries its (empty) symmetry list.
+  // A vector dimension is a positive integer, a symbol or a list of one.
+  if name == "Vectors" && args.len() == 1 {
+    if let Expr::List(dims) = &args[0]
+      && dims.len() != 1
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Vectors::rankl: The list ",
+        &args[0],
+        " of dimensions for a vector must have length 1.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+    if crate::functions::predicate_ast::is_numeric_q(&args[0])
+      && !matches!(&args[0], Expr::Integer(n) if *n > 0)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Vectors::nodim: Invalid dimension specification ",
+        &args[0],
+        ".",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "Vectors" && args.len() == 1 {
     return Ok(call(
       "Vectors",
       vec![args[0].clone(), Expr::Identifier("Complexes".to_string())],
     ));
   }
-  if name == "Matrices"
-    && matches!(args.len(), 1 | 2)
-    && let Expr::List(dims) = &args[0]
-  {
-    if dims.len() != 2 {
-      crate::emit_message(&format!(
-        "Matrices::rankl: The list {} of dimensions for a matrix must have length 2.",
-        expr_to_string(&args[0])
+  // Matrices[dims, dom, sym]: a size n is {n, n}, and the domain may be
+  // left out before a symmetry.
+  if name == "Matrices" && matches!(args.len(), 1..=3) {
+    let dims = match &args[0] {
+      Expr::Integer(n) if *n > 0 => {
+        Expr::List(vec![args[0].clone(), args[0].clone()].into())
+      }
+      Expr::List(dims) if dims.len() != 2 => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Matrices::rankl: The list ",
+          &args[0],
+          " of dimensions for a matrix must have length 2.",
+        ));
+        return Ok(unevaluated(name, args));
+      }
+      Expr::List(_) => args[0].clone(),
+      d if crate::functions::predicate_ast::is_numeric_expr(d)
+        || crate::functions::predicate_ast::is_numeric_q(d) =>
+      {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "Matrices::dimsl: The first argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(d),
+          crate::syntax::MessagePiece::Text(" of ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " should be a list of positive dimensions.".to_string(),
+          ),
+        ]));
+        return Ok(unevaluated(name, args));
+      }
+      _ => return Ok(unevaluated(name, args)),
+    };
+    let is_domain = |e: &Expr| {
+      matches!(e, Expr::Identifier(d) if matches!(d.as_str(),
+        "Complexes" | "Reals" | "Integers" | "Rationals" | "Algebraics"))
+    };
+    let is_symmetry = |e: &Expr| {
+      matches!(e, Expr::List(items) if items.is_empty())
+        || matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Symmetric" | "Antisymmetric" | "ZeroSymmetric"))
+    };
+    let (domain, symmetry) = match &args[1..] {
+      [] => (None, None),
+      [d] if is_domain(d) => (Some(d), None),
+      [sym] => (None, Some(sym)),
+      [d, sym] => (Some(d), Some(sym)),
+      _ => unreachable!(),
+    };
+    if let Some(sym) = symmetry
+      && !is_symmetry(sym)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Matrices::symm: Invalid symmetry specification ",
+        sym,
+        ".",
       ));
       return Ok(unevaluated(name, args));
     }
-    let domain = args
-      .get(1)
-      .cloned()
-      .unwrap_or_else(|| Expr::Identifier("Complexes".to_string()));
     return Ok(call(
       "Matrices",
-      vec![args[0].clone(), domain, Expr::List(vec![].into())],
+      vec![
+        dims,
+        domain
+          .cloned()
+          .unwrap_or_else(|| Expr::Identifier("Complexes".to_string())),
+        symmetry
+          .cloned()
+          .unwrap_or_else(|| Expr::List(vec![].into())),
+      ],
     ));
   }
 
@@ -7118,7 +7848,7 @@ fn evaluate_function_call_ast_inner(
   }
 
   // TransitiveReductionGraph[graph | edgeList] → minimal same-reachability graph
-  if name == "TransitiveReductionGraph" && args.len() == 1 {
+  if name == "TransitiveReductionGraph" && !args.is_empty() {
     return crate::functions::graph::transitive_reduction_graph_ast(args);
   }
 
@@ -7346,11 +8076,17 @@ fn evaluate_function_call_ast_inner(
         .iter()
         .all(|d| vertices.iter().any(|v| expr_equal(v, d)));
       if !all_valid {
-        crate::emit_message(&format!(
-          "VertexDelete::inv: The argument {} in {} is not a valid vertex.",
-          expr_to_string(&args[1]),
-          expr_to_string(&unevaluated(name, args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "VertexDelete::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid vertex.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
       let is_deleted = |v: &Expr| to_delete.iter().any(|d| expr_equal(v, d));
@@ -7575,11 +8311,17 @@ fn evaluate_function_call_ast_inner(
       // Every requested edge must be a valid edge specification, otherwise
       // emit the EdgeAdd::inv message and leave the expression unevaluated.
       if to_add.iter().any(|e| ea_canonical(e).is_none()) {
-        crate::emit_message(&format!(
-          "EdgeAdd::inv: The argument {} in {} is not a valid edge.",
-          expr_to_string(&args[1]),
-          expr_to_string(&unevaluated(name, args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "EdgeAdd::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid edge.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
       let mut new_vertices: Vec<Expr> = vertices.iter().cloned().collect();
@@ -7690,11 +8432,17 @@ fn evaluate_function_call_ast_inner(
         }
       }
       if !all_valid || to_delete.iter().any(|d| edge_key(d).is_none()) {
-        crate::emit_message(&format!(
-          "EdgeDelete::inv: The argument {} in {} is not a valid edge.",
-          expr_to_string(&args[1]),
-          expr_to_string(&unevaluated(name, args))
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "EdgeDelete::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid edge.".to_string(),
+          ),
+        ]));
         return Ok(unevaluated(name, args));
       }
       let new_edges: Vec<Expr> = remaining.into_iter().flatten().collect();
@@ -7724,10 +8472,10 @@ fn evaluate_function_call_ast_inner(
         return Ok(Expr::Integer(pos as i128 + 1));
       }
       // Vertex not present: emit message and return unevaluated.
-      crate::emit_message(&format!(
-        "VertexIndex::inv: The argument {} in {} is not a valid vertex.",
-        target,
-        expr_to_string(&unevaluated(name, args))
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("VertexIndex::inv: The argument {target} in "),
+        &unevaluated(name, args),
+        " is not a valid vertex.",
       ));
     }
     return Ok(unevaluated(name, args));
@@ -7907,6 +8655,13 @@ fn evaluate_function_call_ast_inner(
     let found = edges.iter().any(|e| expr_to_string(e) == edge_str);
     return Ok(bool_expr(found));
   }
+  // What is no graph has no edges.
+  if name == "EdgeQ"
+    && args.len() == 2
+    && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Graph")
+  {
+    return Ok(bool_expr(false));
+  }
 
   // EdgeRules[graph] — the edges as a list of rules (undirected edges
   // become rules too), in edge-list order. Non-graphs emit ::graph.
@@ -7940,9 +8695,14 @@ fn evaluate_function_call_ast_inner(
       }
       return Ok(Expr::List(rules.into()));
     }
-    crate::emit_message(&format!(
-      "EdgeRules::graph: A graph object is expected at position 1 in EdgeRules[{}].",
-      expr_to_string(&args[0])
+    // A symbol waits silently for a graph.
+    if matches!(&args[0], Expr::Identifier(_)) {
+      return Ok(unevaluated("EdgeRules", args));
+    }
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "EdgeRules::graph: A graph object is expected at position 1 in EdgeRules[",
+      &args[0],
+      "].",
     ));
     return Ok(unevaluated("EdgeRules", args));
   }
@@ -8118,6 +8878,15 @@ fn evaluate_function_call_ast_inner(
     && args.len() == 1
   {
     return crate::functions::graph::weighted_kind_q_ast(name, args);
+  }
+  // Symbols, numbers and strings carry no annotations.
+  if name == "AnnotationValue" && args.len() == 2 && is_plain_atom(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "AnnotationValue::pvobj: ",
+      &args[0],
+      " is not an object with annotations.",
+    ));
+    return Ok(unevaluated(name, args));
   }
   if matches!(name, "AnnotationValue" | "PropertyValue") && args.len() == 2 {
     return crate::functions::graph::graph_annotation_ast(name, args);
@@ -9240,11 +10009,14 @@ fn evaluate_function_call_ast_inner(
       if let Some((u, v, directed)) = crate::functions::graph::edge_endpoints(e)
         && let (Some(&i), Some(&j)) =
           (idx.get(&expr_to_string(&u)), idx.get(&expr_to_string(&v)))
+        // A self-loop carries no rank, as in wolframscript: a vertex
+        // whose only edge is one is dangling.
+        && i != j
       {
         adj[i][j] += 1.0;
         // Only undirected edges contribute a reverse transition; directed
         // edges let PageRank flow one way.
-        if !directed && i != j {
+        if !directed {
           adj[j][i] += 1.0;
         }
       }
@@ -9267,55 +10039,10 @@ fn evaluate_function_call_ast_inner(
     && gargs.len() >= 2
     && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
   {
-    let n = vertices.len();
-    let (pg_graph, _pg_idx) = build_undirected_graph(vertices, edges);
-    let mut betweenness = vec![0.0_f64; n];
-
-    for s in 0..n {
-      // BFS from s to compute shortest path counts and distances
-      let mut dist = vec![-1i128; n];
-      let mut sigma = vec![0.0_f64; n]; // number of shortest paths
-      let mut pred: Vec<Vec<usize>> = vec![vec![]; n]; // predecessors
-      let mut queue = std::collections::VecDeque::new();
-      let mut stack = Vec::new();
-
-      dist[s] = 0;
-      sigma[s] = 1.0;
-      queue.push_back(s);
-
-      while let Some(v) = queue.pop_front() {
-        stack.push(v);
-        for w in pg_graph
-          .neighbors(petgraph::graph::NodeIndex::new(v))
-          .map(petgraph::prelude::NodeIndex::index)
-        {
-          if dist[w] < 0 {
-            dist[w] = dist[v] + 1;
-            queue.push_back(w);
-          }
-          if dist[w] == dist[v] + 1 {
-            sigma[w] += sigma[v];
-            pred[w].push(v);
-          }
-        }
-      }
-
-      // Accumulate dependency
-      let mut delta = vec![0.0_f64; n];
-      while let Some(w) = stack.pop() {
-        for &v in &pred[w] {
-          delta[v] += (sigma[v] / sigma[w]) * (1.0 + delta[w]);
-        }
-        if w != s {
-          betweenness[w] += delta[w];
-        }
-      }
-    }
-
-    // Normalize: divide by 2 for undirected graphs
-    let centralities: Vec<Expr> =
-      betweenness.iter().map(|&b| Expr::Real(b / 2.0)).collect();
-    return Ok(Expr::List(centralities.into()));
+    let edge_pairs = indexed_edges(vertices, edges);
+    let (centrality, _) =
+      crate::functions::graph::betweenness(vertices.len(), &edge_pairs);
+    return Ok(Expr::List(centrality.into_iter().map(Expr::Real).collect()));
   }
 
   // EdgeBetweennessCentrality[graph] — betweenness for each edge (in EdgeList
@@ -9330,24 +10057,11 @@ fn evaluate_function_call_ast_inner(
     && gargs.len() >= 2
     && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
   {
-    let n = vertices.len();
-    let mut idx: std::collections::HashMap<String, usize> =
-      std::collections::HashMap::new();
-    for (i, v) in vertices.iter().enumerate() {
-      idx.insert(expr_to_string(v), i);
-    }
-    let mut edge_pairs: Vec<(usize, usize)> = Vec::new();
-    for e in edges {
-      if let Some((u, v, _directed)) =
-        crate::functions::graph::edge_endpoints(e)
-        && let (Some(&i), Some(&j)) =
-          (idx.get(&expr_to_string(&u)), idx.get(&expr_to_string(&v)))
-      {
-        edge_pairs.push((i, j));
-      }
-    }
-    let eb =
-      crate::functions::graph::edge_betweenness_centrality(n, &edge_pairs);
+    let edge_pairs = indexed_edges(vertices, edges);
+    let eb = crate::functions::graph::edge_betweenness_centrality(
+      vertices.len(),
+      &edge_pairs,
+    );
     return Ok(Expr::List(eb.into_iter().map(Expr::Real).collect()));
   }
 
@@ -9585,6 +10299,13 @@ fn evaluate_function_call_ast_inner(
       && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
     {
       let n = vertices.len();
+      if n == 0 {
+        crate::emit_message(
+          "AdjacencyMatrix::nadj: The null graph does not have an adjacency \
+           matrix.",
+        );
+        return Ok(unevaluated(name, args));
+      }
       // Build vertex-to-index mapping
       let vertex_index: std::collections::HashMap<String, usize> = vertices
         .iter()
@@ -10657,6 +11378,26 @@ fn evaluate_function_call_ast_inner(
   if name == "IsomorphicGraphQ" && args.len() == 2 {
     return Ok(bool_expr(false));
   }
+  // Without graphs to compare: none is a count error, and a lone call that
+  // is no graph is reported (a symbol may stand for one).
+  if name == "IsomorphicGraphQ" && args.is_empty() {
+    crate::emit_message(
+      "IsomorphicGraphQ::argm: IsomorphicGraphQ called with 0 arguments; 2 \
+       or more arguments are expected.",
+    );
+    return Ok(unevaluated(name, args));
+  }
+  if name == "IsomorphicGraphQ"
+    && let [Expr::FunctionCall { name: head, .. }] = args
+    && head != "Graph"
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IsomorphicGraphQ::graph: A graph object is expected at position 1 in ",
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Ok(unevaluated(name, args));
+  }
 
   // FindSpanningTree[Graph[verts, edges]] — minimum spanning tree (Kruskal's)
   if name == "FindSpanningTree"
@@ -11145,6 +11886,29 @@ fn evaluate_function_call_ast_inner(
   }
 
   // FunctionContinuous[f, x] or FunctionContinuous[{f, cond}, x] or FunctionContinuous[f, {x, y, ...}]
+  // A variable is a symbol or an indexed name, never a number, a string or
+  // an arithmetic expression.
+  if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
+    let vars: Vec<&Expr> = match &args[1] {
+      Expr::List(items) => items.iter().collect(),
+      v => vec![v],
+    };
+    if let Some(bad) = vars.into_iter().find(|v| {
+      matches!(
+        v,
+        Expr::String(_) | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+      ) || crate::functions::predicate_ast::is_numeric_q(v)
+        || matches!(v, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "FunctionContinuous::isvar: ",
+        bad,
+        " is not a valid scalar variable.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
   if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
@@ -11855,6 +12619,14 @@ fn evaluate_function_call_ast_inner(
     let exists = crate::vfs::exists(path);
     return Ok(bool_expr(exists));
   }
+  // What is no file name names no file.
+  if name == "FileExistsQ"
+    && args.len() == 1
+    && !matches!(&args[0], Expr::FunctionCall { name, .. }
+      if name == "File" || name == "URL")
+  {
+    return Ok(bool_expr(false));
+  }
 
   // FileInformation[path] — wolframscript returns `{}` when the file does
   // not exist; a populated list of properties when it does. Match the
@@ -12088,6 +12860,53 @@ fn evaluate_function_call_ast_inner(
     }
   }
 
+  // DeleteMissing takes only a list or an association, and a depth.
+  if name == "DeleteMissing" && (1..=3).contains(&args.len()) {
+    use crate::syntax::{MessagePiece, format_message_pieces};
+    if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
+      && !matches!(&args[0], Expr::FunctionCall { name, .. }
+        if name == "Dataset" || name == "Tabular")
+    {
+      crate::emit_message(&format_message_pieces(&[
+        MessagePiece::Text("DeleteMissing::invrp: The argument ".to_string()),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(
+          " is not a valid Association or a list.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+    if let Some(level) = args.get(1)
+      && !matches!(level, Expr::Integer(n) if *n >= 0)
+      && !matches!(level, Expr::Identifier(i) if i == "Infinity")
+    {
+      crate::emit_message(&format_message_pieces(&[
+        MessagePiece::Text(
+          "DeleteMissing::arg2: The second argument ".to_string(),
+        ),
+        MessagePiece::Expr(level),
+        MessagePiece::Text(
+          " is expected to be a positive integer or Infinity.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+    if let Some(depth) = args.get(2)
+      && !matches!(depth, Expr::Integer(n) if *n >= 0)
+      && !matches!(depth, Expr::Identifier(i) if i == "Infinity")
+    {
+      crate::emit_message(&format_message_pieces(&[
+        MessagePiece::Text(
+          "DeleteMissing::arg3: The third argument ".to_string(),
+        ),
+        MessagePiece::Expr(depth),
+        MessagePiece::Text(
+          " is expected to be a non-negative integer or Infinity.".to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+  }
   // DeleteMissing[list, levelspec] drops the Missing elements at levels 1
   // through levelspec; DeleteMissing[list, levelspec, n] drops the
   // elements there that contain a Missing at depth up to n within them.
@@ -12214,10 +13033,13 @@ fn evaluate_function_call_ast_inner(
           if !matches!(assumption, Expr::Identifier(d)
             if d == "Reals" || d == "Complexes" || d == "True") =>
         {
-          evaluate_expr_to_expr(&call(
-            "Refine",
-            vec![expanded, assumption.clone()],
-          ))
+          // (An assumption that is no condition is ignored without a word.)
+          crate::quietly(|| {
+            evaluate_expr_to_expr(&call(
+              "Refine",
+              vec![expanded, assumption.clone()],
+            ))
+          })
         }
         _ => Ok(expanded),
       }
@@ -12520,6 +13342,50 @@ fn evaluate_function_call_ast_inner(
     && let Expr::List(items) = &args[0]
   {
     let n = items.len();
+    // The data must be a vector or a matrix: rows of one length, or no
+    // rows at all.
+    let row_lengths: Vec<Option<usize>> = items
+      .iter()
+      .map(|e| match e {
+        Expr::List(row) => Some(row.len()),
+        _ => None,
+      })
+      .collect();
+    let vector = row_lengths.iter().all(Option::is_none);
+    let matrix = row_lengths.first().is_some_and(Option::is_some)
+      && row_lengths.iter().all(|l| *l == row_lengths[0]);
+    if !vector && !matrix {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MovingAverage::vecmat: Argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(
+          " at position 1 is neither a nonempty vector nor a nonempty matrix."
+            .to_string(),
+        ),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
+    // The window is a size 1 ≤ r ≤ n or a nonempty weight vector no
+    // longer than the data.
+    let window_ok = match &args[1] {
+      Expr::Integer(r) => *r >= 1 && *r <= n as i128,
+      Expr::List(weights) => !weights.is_empty() && weights.len() <= n,
+      _ => false,
+    };
+    if !window_ok {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "MovingAverage::arg2: The second argument ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(format!(
+          " must be a positive integer less than or equal to the length {n} of the first argument, or a vector of length less than or equal to the length of the first argument."
+        )),
+      ]));
+      return Ok(unevaluated(name, args));
+    }
     let (window, divisor) = match &args[1] {
       Expr::Integer(r) if *r >= 1 => {
         // Equivalent to weights {1, 1, ..., 1} of length r.
@@ -12535,33 +13401,7 @@ fn evaluate_function_call_ast_inner(
         return Ok(unevaluated(name, args));
       }
     };
-    // The data must be a vector or a matrix: rows of one length, or no
-    // rows at all.
-    let row_lengths: Vec<Option<usize>> = items
-      .iter()
-      .map(|e| match e {
-        Expr::List(row) => Some(row.len()),
-        _ => None,
-      })
-      .collect();
-    let vector = row_lengths.iter().all(Option::is_none);
-    let matrix = row_lengths.first().is_some_and(Option::is_some)
-      && row_lengths.iter().all(|l| *l == row_lengths[0]);
-    if !vector && !matrix {
-      crate::emit_message(&format!(
-        "MovingAverage::vecmat: Argument {} at position 1 is neither a \
-         nonempty vector nor a nonempty matrix.",
-        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-      ));
-      return Ok(unevaluated(name, args));
-    }
     let r = window.len();
-    if r > n {
-      crate::emit_message(&format!(
-        "MovingAverage::arg2: The second argument {r} must be a positive integer less than or equal to the length {n} of the first argument, or a vector of length less than or equal to the length of the first argument."
-      ));
-      return Ok(unevaluated(name, args));
-    }
     // Machine-real data with a plain window size: each window's sum is
     // folded directly in f64 (in Plus's order), skipping the per-window
     // Times/Plus expressions.
@@ -13236,14 +14076,49 @@ fn evaluate_function_call_ast_inner(
 
   if name == "CirclePoints" && (1..=3).contains(&args.len()) {
     let unevaluated = || Ok(unevaluated("CirclePoints", args));
+    // Wolfram spaces the points with `Range[Pi/n - Pi/2, 3 Pi/2 - Pi/n,
+    // 2 Pi/n]`; a count past the machine integers is that Range's verdict:
+    // `Range::range` (and the call stays) for an exact n, no points for a
+    // machine real one.
+    let huge = match args.last() {
+      Some(Expr::Integer(n)) => *n >= 1 && i64::try_from(*n).is_err(),
+      Some(Expr::BigInteger(n)) => n.sign() == num_bigint::Sign::Plus,
+      Some(Expr::Real(r)) => *r >= i64::MAX as f64,
+      _ => false,
+    };
+    if huge {
+      let n = args.last().unwrap().clone();
+      let pi = || id_expr("Pi");
+      let range = evaluate_expr_to_expr(&call(
+        "Range",
+        vec![
+          minus2(div2(pi(), n.clone()), div2(pi(), Expr::Integer(2))),
+          minus2(
+            div2(times2(Expr::Integer(3), pi()), Expr::Integer(2)),
+            div2(pi(), n.clone()),
+          ),
+          div2(times2(Expr::Integer(2), pi()), n),
+        ],
+      ))?;
+      return match range {
+        Expr::List(_) => Ok(Expr::List(Vec::new().into())),
+        _ => unevaluated(),
+      };
+    }
     // n is always the last argument: a positive number. A fractional n
     // still spaces the points 2 Pi/n apart, Floor[n] of them; a real n asks
     // for the machine-precision points.
     let (count, n_expr, numeric) = match args.last() {
       Some(Expr::Integer(n)) if *n >= 1 => {
+        crate::evaluator::reserve_memory(
+          n.unsigned_abs() * 2 * std::mem::size_of::<Expr>() as u128,
+        )?;
         (*n as usize, Expr::Integer(*n), false)
       }
       Some(Expr::Real(r)) if *r > 0.0 && r.is_finite() => {
+        crate::evaluator::reserve_memory(
+          (r.floor() * 2.0 * std::mem::size_of::<Expr>() as f64) as u128,
+        )?;
         (r.floor() as usize, Expr::Real(*r), true)
       }
       Some(
@@ -13445,6 +14320,34 @@ fn evaluate_function_call_ast_inner(
 
   // Neural network layer/model functions return $Failed for invalid arguments
   if matches!(name, "TotalLayer" | "NetEncoder") {
+    // TotalLayer takes no arguments but options.
+    if name == "TotalLayer"
+      && let n @ 1.. = args
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .count()
+    {
+      let (tag, word) = if n == 1 {
+        ("argr", "argument")
+      } else {
+        ("argrx", "arguments")
+      };
+      crate::emit_message(&format!(
+        "TotalLayer::{tag}: TotalLayer called with {n} {word}; 0 arguments \
+         are expected."
+      ));
+    }
+    // An encoder is named by a string (or given as a list); anything else
+    // is reported.
+    if name == "NetEncoder"
+      && !matches!(args.first(), Some(Expr::String(_) | Expr::List(_)))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NetEncoder::invargs: Invalid arguments given in ",
+        &unevaluated(name, args),
+        ".",
+      ));
+    }
     return Ok(fail_expr());
   }
 
@@ -13519,10 +14422,10 @@ fn evaluate_function_call_ast_inner(
     }
     // First arg isn't a list or image — match wolframscript's arg1 warning.
     if !matches!(&args[0], Expr::List(_) | Expr::Image { .. }) {
-      crate::emit_message(&format!(
-        "{}::arg1: The first argument {} should be a rectangular array, image or video.",
-        name,
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::arg1: The first argument "),
+        &args[0],
+        " should be a rectangular array, image or video.",
       ));
       return Ok(unevaluated(name, args));
     }
@@ -13690,14 +14593,27 @@ fn evaluate_function_call_ast_inner(
     };
     if let Some(bad) = args[2..].iter().find(|a| !is_option(a)) {
       let unevaluated_call = unevaluated("Play", args);
-      crate::emit_message(&format!(
-        "Play::nonopt: Options expected (instead of {}) beyond position 2 in {}. An option must be a rule or a list of rules.",
-        expr_to_string(bad),
-        expr_to_string(&unevaluated_call)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Play::nonopt: Options expected (instead of ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(bad),
+        crate::syntax::MessagePiece::Text(
+          ") beyond position 2 in ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&unevaluated_call),
+        crate::syntax::MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".to_string(),
+        ),
+      ]));
       return Ok(unevaluated_call);
     }
-    return Ok(call("Sound", vec![unevaluated("Play", args)]));
+    // Play holds its arguments; the sound samples their values.
+    let evaluated = args
+      .iter()
+      .map(crate::evaluator::evaluate_expr_to_expr)
+      .collect::<Result<Vec<_>, _>>()?;
+    return Ok(call("Sound", vec![unevaluated("Play", &evaluated)]));
   }
 
   // ListPlay[{a1, a2, …}, opts…] plays a list of amplitude levels as a sound.
@@ -13920,7 +14836,6 @@ fn evaluate_function_call_ast_inner(
         | "Animate"
         | "Animator"
         | "ListAnimate"
-        | "ControllerManipulate"
         | "Trigger"
         | "SetterBar"
         | "ButtonBar"
@@ -14009,9 +14924,13 @@ fn evaluate_function_call_ast_inner(
     crate::capture_unimplemented_call(&call_str);
   }
 
-  // Unknown function - return as symbolic function call. When this is the
-  // call `evaluate_function_call_owned` made, it builds the result from the
-  // arguments it owns; the placeholder returned here is discarded.
+  Ok(unknown_call(name, args))
+}
+
+/// An unknown function: the call stays as written. When this is the call
+/// `evaluate_function_call_owned` made, it builds the result from the
+/// arguments it owns; the placeholder returned here is discarded.
+fn unknown_call(name: &str, args: &[Expr]) -> Expr {
   let key = (
     args.as_ptr() as usize,
     args.len(),
@@ -14020,9 +14939,9 @@ fn evaluate_function_call_ast_inner(
   );
   if !args.is_empty() && OWNED_FALLTHROUGH.with(std::cell::Cell::get) == key {
     OWNED_FALLTHROUGH_HIT.with(|c| c.set(true));
-    return Ok(Expr::Integer(0));
+    return Expr::Integer(0);
   }
-  Ok(unevaluated(name, args))
+  unevaluated(name, args)
 }
 
 /// Extract RGB components from a color expression as (numerator, denominator) pairs.
@@ -14317,6 +15236,30 @@ fn expr_to_rational(expr: &Expr) -> Option<(i128, i128)> {
 
 /// Build a petgraph UnGraph from Wolfram Graph vertices and edges.
 /// Delegates to graph module.
+/// The edges as `(i, j, directed)` vertex positions, skipping any whose
+/// ends are not listed.
+fn indexed_edges(
+  vertices: &[Expr],
+  edges: &[Expr],
+) -> Vec<(usize, usize, bool)> {
+  let idx: std::collections::HashMap<String, usize> = vertices
+    .iter()
+    .enumerate()
+    .map(|(i, v)| (expr_to_string(v), i))
+    .collect();
+  edges
+    .iter()
+    .filter_map(|e| {
+      let (u, v, directed) = crate::functions::graph::edge_endpoints(e)?;
+      Some((
+        *idx.get(&expr_to_string(&u))?,
+        *idx.get(&expr_to_string(&v))?,
+        directed,
+      ))
+    })
+    .collect()
+}
+
 fn build_undirected_graph(
   vertices: &[Expr],
   edges: &[Expr],
@@ -17594,8 +18537,10 @@ fn multicolumn_grid(args: &[Expr]) -> Option<Expr> {
     return None;
   }
   let len = items.len();
+  // A count beyond the machine integers is left alone (wolframscript's
+  // internal `PadRight`/`Partition` calls fail on it).
   let positive = |e: &Expr| match e {
-    Expr::Integer(n) if *n >= 1 => Some(*n as usize),
+    Expr::Integer(n) if (1..=i64::MAX as i128).contains(n) => Some(*n as usize),
     _ => None,
   };
   let auto = |e: &Expr| matches!(e, Expr::Identifier(a) if a == "Automatic");
@@ -17617,6 +18562,13 @@ fn multicolumn_grid(args: &[Expr]) -> Option<Expr> {
       (len.div_ceil(cols).max(1), cols)
     }
   };
+  // Each of the rows × cols cells is an expression.
+  crate::evaluator::reserve_memory(
+    (rows as u128)
+      .saturating_mul(cols as u128)
+      .saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )
+  .ok()?;
   let horizontal = opts.iter().any(|o| {
     matches!(o, Expr::Rule { pattern, replacement }
       if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Appearance")
@@ -17720,9 +18672,10 @@ fn hierarchical_clustering_distance_matrix(
     if let Some(f) = chosen {
       Expr::Identifier(f.to_string())
     } else {
-      crate::emit_message(&format!(
-        "DistanceMatrix::amtd: DistanceMatrix is unable to automatically select an appropriate dissimilarity function for the input data {}.",
-        expr_to_string(&args[0])
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DistanceMatrix::amtd: DistanceMatrix is unable to automatically select an appropriate dissimilarity function for the input data ",
+        &args[0],
+        ".",
       ));
       return Ok(unevaluated(name, args));
     }
@@ -18180,6 +19133,13 @@ fn simplify_symbolic_permutation_product(args: &[Expr]) -> Option<Expr> {
       {
         Some(args[0].clone())
       }
+      Expr::FunctionCall { name, args }
+        if name == "PermutationPower"
+          && args.len() == 2
+          && matches!(&args[1], Expr::Integer(-1)) =>
+      {
+        Some(args[0].clone())
+      }
       _ => None,
     }
   };
@@ -18271,4 +19231,893 @@ fn graph_utilities_graph(g: &Expr) -> Result<Option<Expr>, InterpreterError> {
     }
     _ => Ok(None),
   }
+}
+
+/// Graph functions that read a list of edges through the graph it makes.
+const EDGE_LIST_AS_GRAPH: &[&str] = &[
+  "FindShortestPath",
+  "NeighborhoodGraph",
+  "GraphCenter",
+  "GraphDiameter",
+  "GraphPeriphery",
+  "GraphRadius",
+];
+
+/// Graph functions that check their graph before their argument count.
+const GRAPH_BEFORE_COUNT: &[&str] = &[
+  "ConnectedGraphComponents",
+  "DirectedGraph",
+  "EdgeConnectivity",
+  "EdgeContract",
+  "FindGraphIsomorphism",
+  "GraphDensity",
+  "GraphHub",
+  "GraphPower",
+  "MeanClusteringCoefficient",
+  "MeanGraphDistance",
+  "PageRankCentrality",
+  "ReverseGraph",
+  "UndirectedGraph",
+  "VertexConnectivity",
+  "VertexContract",
+];
+
+/// The graph functions that report anything but a graph (or a list of
+/// edges) as their first argument with `::graph`.
+const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "CanonicalGraph",
+  "FindHamiltonianPath",
+  "LineGraph",
+  "FindSpanningTree",
+  "HighlightGraph",
+  "NeighborhoodGraph",
+  "TransitiveReductionGraph",
+  "AdjacencyList",
+  "AdjacencyMatrix",
+  "BetweennessCentrality",
+  "ChromaticPolynomial",
+  "ClosenessCentrality",
+  "ConnectedComponents",
+  "ConnectedGraphComponents",
+  "DegreeCentrality",
+  "EccentricityCentrality",
+  "EdgeAdd",
+  "EdgeBetweennessCentrality",
+  "EdgeConnectivity",
+  "EdgeContract",
+  "EdgeCount",
+  "EdgeDelete",
+  "EdgeIndex",
+  "EdgeList",
+  "EdgeRules",
+  "EdgeTags",
+  "EigenvectorCentrality",
+  "FindClique",
+  "FindCycle",
+  "FindGraphCommunities",
+  "FindHamiltonianCycle",
+  "FindPostmanTour",
+  "FindEulerianCycle",
+  "FindGraphIsomorphism",
+  "Subgraph",
+  "FindIndependentEdgeSet",
+  "FindIndependentVertexSet",
+  "FindMinimumCostFlow",
+  "FindShortestPath",
+  "FindShortestTour",
+  "GlobalClusteringCoefficient",
+  "GraphComplement",
+  "GraphDisjointUnion",
+  "GraphDistance",
+  "GraphCenter",
+  "GraphDiameter",
+  "GraphDistanceMatrix",
+  "GraphEmbedding",
+  "GraphDifference",
+  "GraphDensity",
+  "GraphHub",
+  "GraphIntersection",
+  "GraphAssortativity",
+  "GraphLinkEfficiency",
+  "GraphPeriphery",
+  "GraphPower",
+  "GraphRadius",
+  "GraphReciprocity",
+  "IncidenceList",
+  "IncidenceMatrix",
+  "IndexGraph",
+  "KCoreComponents",
+  "KatzCentrality",
+  "KirchhoffMatrix",
+  "LocalClusteringCoefficient",
+  "MeanClusteringCoefficient",
+  "MeanDegreeConnectivity",
+  "MeanGraphDistance",
+  "MeanNeighborDegree",
+  "PageRankCentrality",
+  "RadialityCentrality",
+  "TopologicalSort",
+  "TransitiveClosureGraph",
+  "TuttePolynomial",
+  "GraphUnion",
+  "ReverseGraph",
+  "UndirectedGraph",
+  "VertexAdd",
+  "VertexConnectivity",
+  "VertexContract",
+  "VertexCount",
+  "DirectedGraph",
+  "SimpleGraph",
+  "VertexDegree",
+  "VertexDelete",
+  "VertexEccentricity",
+  "VertexInDegree",
+  "VertexIndex",
+  "VertexList",
+  "VertexOutDegree",
+  "VertexReplace",
+  "WeaklyConnectedComponents",
+  "WeightedAdjacencyMatrix",
+];
+
+/// The graph functions of `GRAPH_MESSAGE_FUNCTIONS` that also report a
+/// symbol in place of their graph.
+const SYMBOL_GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
+  "ConnectedGraphComponents",
+  "GraphComplement",
+  "GraphDifference",
+  "GraphDisjointUnion",
+  "GraphIntersection",
+  "GraphPower",
+  "GraphUnion",
+  "KirchhoffMatrix",
+  "PageRankCentrality",
+];
+
+/// Anything but a graph where a graph belongs is `::graph` (a symbol only
+/// for a few functions; the others wait for it to be defined), as in
+/// wolframscript. A list is a graph when all of it are edges.
+fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
+  if GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+    && let Some(first) = args.first()
+    && !is_graph_argument(first)
+    // A pattern may still stand for a graph.
+    && !matches!(
+      first,
+      Expr::Pattern { .. } | Expr::PatternTest { .. } | Expr::PatternOptional { .. }
+    )
+    && !matches!(first, Expr::FunctionCall { name, .. } if matches!(
+      name.as_str(),
+      "Blank" | "BlankSequence" | "BlankNullSequence" | "Pattern"
+        | "PatternTest" | "Optional" | "Condition" | "Alternatives"
+    ))
+    // FindMinimumCostFlow also takes a cost matrix.
+    && !(name == "FindMinimumCostFlow"
+      && matches!(first, Expr::List(rows)
+        if !rows.is_empty() && rows.iter().all(|r| matches!(r, Expr::List(_)))))
+    // FindShortestTour also takes a list of points, and checks its count
+    // first.
+    && !(name == "FindShortestTour"
+      && (matches!(first, Expr::List(_))
+        || !matches!(
+          args.iter().take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })).count(),
+          1 | 3
+        )))
+    // The converters also take an adjacency matrix; their lists are
+    // checked where they are read.
+    && !(matches!(name, "DirectedGraph" | "UndirectedGraph")
+      && matches!(first, Expr::List(_)))
+    // Subgraph[g, vs, opts] and VertexReplace[g, rules, opts]: surplus
+    // arguments that are no options leave the call alone.
+    && !(matches!(name, "Subgraph" | "VertexReplace")
+      && args.len() > 2
+      && !args[2..].iter().all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })))
+    // `I` is a complex number and the infinities are DirectedInfinity
+    // expressions, not symbols.
+    && (!matches!(first, Expr::Identifier(n) | Expr::Constant(n)
+          if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
+      || SYMBOL_GRAPH_MESSAGE_FUNCTIONS.contains(&name))
+  {
+    // GraphPower[g] is GraphPower[g, 1]; NeighborhoodGraph names only its
+    // graph.
+    let shown = if name == "GraphPower" && args.len() == 1 {
+      unevaluated(name, &[first.clone(), Expr::Integer(1)])
+    } else if name == "NeighborhoodGraph" {
+      unevaluated(name, std::slice::from_ref(first))
+    } else {
+      unevaluated(name, args)
+    };
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::graph: A graph object is expected at position 1 in "),
+      &shown,
+      ".",
+    ));
+    if name == "NeighborhoodGraph" {
+      return Some(unevaluated(name, args));
+    }
+    return Some(shown);
+  }
+  None
+}
+
+/// A graph, or a list of edges (rules, edge heads or vertex pairs) that
+/// stands for one.
+fn is_graph_argument(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
+    Expr::List(items) => items.iter().all(|i| match i {
+      Expr::Rule { .. } => true,
+      Expr::FunctionCall { name, args } => {
+        matches!(
+          name.as_str(),
+          "DirectedEdge" | "UndirectedEdge" | "TwoWayRule" | "Rule"
+        ) && (2..=3).contains(&args.len())
+      }
+      _ => false,
+    }),
+    _ => false,
+  }
+}
+
+/// The region of a region-measure call when it is plainly no region: a
+/// number, string or constant, arithmetic, a relation, or an array of
+/// numbers.
+pub(crate) fn non_region_argument<'a>(
+  name: &str,
+  args: &'a [Expr],
+) -> Option<&'a Expr> {
+  let ((
+    "Area"
+    | "Volume"
+    | "Perimeter"
+    | "ArcLength"
+    | "RegionCentroid"
+    | "RegionDimension"
+    | "RegionEmbeddingDimension"
+    | "PolygonCoordinates",
+    [region],
+  )
+  | (
+    "RegionMeasure"
+    | "RegionConvert"
+    | "SignedRegionDistance"
+    | "RegionDistance"
+    | "RegionBounds",
+    [region] | [region, _],
+  )
+  | ("RegionMoment", [region, _])
+  | ("Region", [region, ..])) = (name, args)
+  else {
+    return None;
+  };
+  fn numeric_array(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => !items.is_empty() && items.iter().all(numeric_array),
+      other => crate::functions::predicate_ast::is_numeric_q(other),
+    }
+  }
+  let plain = match region {
+    // Infinities and Indeterminate are numbers, no regions.
+    Expr::Identifier(s) => {
+      matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate")
+    }
+    Expr::Constant(_) | Expr::String(_) => true,
+    Expr::Comparison { .. } => true,
+    // (Region takes no empty point lists: `Region[{}]`, `Region[{{}}]`.)
+    Expr::List(items) => {
+      items.is_empty()
+        || matches!(name, "RegionCentroid" | "RegionBounds")
+        || numeric_array(region)
+        || (name == "Region"
+          && items
+            .iter()
+            .all(|i| matches!(i, Expr::List(v) if v.is_empty())))
+    }
+    // (An undefined function's call is no region either.)
+    Expr::FunctionCall { name, .. } => {
+      matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Missing" | "Text" | "Deploy"
+      ) || !crate::evaluator::functions::is_builtin_symbol(name)
+    }
+    Expr::BinaryOp { .. } => true,
+    Expr::UnaryOp { .. } => true,
+    // A pure function is no region either.
+    Expr::Function { .. } | Expr::NamedFunction { .. } => true,
+    other => crate::functions::list_helpers_ast::sorting::is_atomic_arg(other),
+  };
+  plain.then_some(region)
+}
+
+/// The message for an argument that has the wrong shape for `name`
+/// (a number where a list of two bounds belongs, an atom where a list
+/// does), as wolframscript reports it before computing anything.
+fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
+  use crate::functions::list_helpers_ast::sorting::is_atomic_arg;
+  // An expression as a message quotes it: in OutputForm (`a + I b`, `2 x`),
+  // kept on the message's line.
+  let shown = |e: &Expr| {
+    let typeset = crate::syntax::expr_to_output_form_2d(e);
+    if typeset.contains('\n') {
+      crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
+    } else {
+      typeset
+    }
+  };
+  let call_text = || shown(&unevaluated(name, args));
+  let symbol = |e: &Expr| {
+    matches!(e, Expr::Identifier(n) | Expr::Constant(n)
+      if !matches!(n.as_str(), "I" | "Infinity" | "ComplexInfinity"))
+  };
+  let pair = |e: &Expr| matches!(e, Expr::List(items) if items.len() == 2);
+  // A complex number (or infinity) has no place between real bounds.
+  let complex = |e: &Expr| {
+    let nonreal = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && crate::functions::math_ast::try_eval_to_f64(e).is_none()
+    };
+    match e {
+      Expr::FunctionCall { name, args } if name == "DirectedInfinity" => {
+        args.first().is_some_and(nonreal)
+      }
+      _ => nonreal(e),
+    }
+  };
+  match (name, args) {
+    ("Clip", [value, bounds, rest @ ..]) if rest.len() <= 1 => {
+      if complex(value) && !pair(bounds) {
+        return Some(
+          "Clip::ncompl: Symbolic or noncomplex numerical arguments are \
+           expected."
+            .to_string(),
+        );
+      }
+      if !pair(bounds) {
+        return Some(format!(
+          "Clip::rtwo: The argument {} at position 2 is expected to be a list \
+           of a lower clip bound and an upper clip bound.",
+          shown(bounds)
+        ));
+      }
+      if let [values] = rest
+        && !pair(values)
+      {
+        return Some(format!(
+          "Clip::vtwo: The argument {} at position 3 is expected to be a list \
+           of a lower replacing value and an upper replacing value.",
+          shown(values)
+        ));
+      }
+      None
+    }
+    ("Diagonal", [m, ..])
+      if !matches!(m, Expr::List(_))
+        && !matches!(m, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "QuantityArray")) =>
+    {
+      Some(format!(
+        "Diagonal::list: List expected at position 1 in {}.",
+        call_text()
+      ))
+    }
+    // `SparseArray[Automatic, dims, default, data]` is the canonical form.
+    ("SparseArray", [data, ..])
+      if !matches!(
+        data,
+        Expr::List(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+      ) && (args.len() != 4
+        || !matches!(data, Expr::Identifier(a) if a == "Automatic"))
+        && !matches!(data, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "SparseArray" | "StructuredArray"
+            | "SymmetrizedArray" | "QuantityArray" | "Rule")) =>
+    {
+      Some(format!(
+        "SparseArray::list: List expected at position 1 in {}.",
+        call_text()
+      ))
+    }
+    ("FindPermutation", [_] | [_, _]) => {
+      let position = args.iter().position(is_atomic_arg)?;
+      Some(format!(
+        "FindPermutation::normal: Nonatomic expression expected at position \
+         {} in {}.",
+        position + 1,
+        call_text()
+      ))
+    }
+    ("Det", [m, opts @ ..])
+      if opts.iter().all(|o| {
+        matches!(
+          o,
+          Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+        )
+      }) && (crate::functions::predicate_ast::is_numeric_q(m)
+        && is_atomic_arg(m)
+        || matches!(m, Expr::List(rows) if rows.is_empty()
+          || !rows.iter().all(|r| matches!(r, Expr::List(c) if c.len() == rows.len())))) =>
+    {
+      Some(format!(
+        "Det::matsq: Argument {} at position 1 is not a nonempty square \
+         matrix.",
+        shown(m)
+      ))
+    }
+    ("Eliminate" | "ApartSquareFree", [_, var])
+      if matches!(
+        var,
+        Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
+      ) || matches!(var, Expr::FunctionCall { name, .. } if name == "Rational") =>
+    {
+      Some(format!(
+        "General::ivar: {} is not a valid variable.",
+        shown(var)
+      ))
+    }
+    ("FromDigits", [digits] | [digits, _])
+      if !matches!(digits, Expr::List(_) | Expr::String(_)) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "FromDigits::nlst: The expression ",
+        digits,
+        " is not a list of digits or a string of valid digits.",
+      ))
+    }
+    ("Interval", items)
+      if items
+        .iter()
+        .any(|i| matches!(i, Expr::List(ends) if ends.len() != 2)) =>
+    {
+      Some(format!(
+        "Interval::nvld: The form {} does not represent a valid interval.",
+        call_text()
+      ))
+    }
+    ("Join", [only]) if is_atomic_arg(only) => Some(format!(
+      "Join::normal: Nonatomic expression expected at position 1 in {}.",
+      call_text()
+    )),
+    ("ColumnForm", [only, ..]) if is_atomic_arg(only) => Some(format!(
+      "ColumnForm::normal: Nonatomic expression expected at position 1 in {}.",
+      call_text()
+    )),
+    (
+      "Lighter" | "Darker",
+      [color]
+      | [
+        color,
+        Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::Identifier(_)
+        | Expr::FunctionCall { .. },
+      ],
+    ) if matches!(color, Expr::Identifier(_) | Expr::Constant(_))
+        || is_atomic_arg(color)
+        || matches!(color, Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity")
+        // A list of anything but colors and images.
+        || matches!(color, Expr::List(items)
+          if items.iter().any(|i| !is_color_or_image(i))) =>
+    {
+      Some(format!(
+        "{name}::arg: {} should be a valid color directive, an image, a \
+         video or a list of them.",
+        shown(color)
+      ))
+    }
+    ("MaximalBy" | "MinimalBy", [data, _, ..])
+      if !matches!(data, Expr::List(_) | Expr::Association(_)) =>
+    {
+      Some(format!(
+        "{name}::arg1: The first argument is expected to be a list or \
+         association."
+      ))
+    }
+    // (A list is threaded over.)
+    ("MersennePrimeExponent" | "PerfectNumber", [n, ..])
+      if !matches!(n, Expr::Integer(k) if *k > 0)
+        && !matches!(n, Expr::List(_))
+        && !matches!(n, Expr::BigInteger(k) if k.sign() == num_bigint::Sign::Plus) =>
+    {
+      Some(format!(
+        "{name}::pintprm: Parameter {} at position 1 in {} is expected to \
+         be a positive integer.",
+        shown(n),
+        call_text()
+      ))
+    }
+    ("ReflectionTransform", [v, ..])
+      if is_atomic_arg(v) && !symbol(v) && !matches!(v, Expr::String(_)) =>
+    {
+      Some(format!(
+        "ReflectionTransform::inpv: {} is not a vector.",
+        shown(v)
+      ))
+    }
+    ("TrimmedMean", [data, ..])
+      if (is_atomic_arg(data) && !symbol(data))
+        || matches!(data, Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity") =>
+    {
+      Some(format!(
+        "TrimmedMean::arg1: The first argument {} is expected to be a real \
+         numeric vector or matrix.",
+        shown(data)
+      ))
+    }
+    ("Uncompress", [data, ..]) if !matches!(data, Expr::String(_)) => {
+      Some(format!(
+        "Uncompress::string: String expected at position 1 in {}.",
+        call_text()
+      ))
+    }
+    ("Update", [target, ..]) if !matches!(target, Expr::Identifier(_)) => {
+      Some(format!(
+        "Update::sym: Argument {} at position 1 is expected to be a symbol.",
+        shown(target)
+      ))
+    }
+    ("WignerD", [spec, ..]) => match spec {
+      Expr::List(items) if items.len() == 3 => None,
+      Expr::List(_) => Some(format!(
+        "WignerD::list3: A list of length 3 is expected at position 1 in {}.",
+        call_text()
+      )),
+      _ => Some(format!(
+        "WignerD::list: List expected at position 1 in {}.",
+        call_text()
+      )),
+    },
+    ("ScalingMatrix", [scale, v])
+      if !matches!(scale, Expr::List(_)) && is_atomic_arg(v) && !symbol(v) =>
+    {
+      Some(format!(
+        "ScalingMatrix::inpv: {} is not a vector.",
+        shown(v)
+      ))
+    }
+    ("MinLimit" | "MaxLimit", [_, spec, ..])
+      if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::lim: Limit specification "),
+        spec,
+        " is not of the form x -> x0.",
+      ))
+    }
+    ("Pruning" | "Thinning", [first, ..])
+      if !matches!(first, Expr::List(_)) =>
+    {
+      image_argument_message(name, first)
+    }
+    (
+      "MorphologicalComponents"
+      | "ComponentMeasurements"
+      | "MaxDetect"
+      | "MinDetect"
+      | "ImageLines",
+      [first, ..],
+    )
+    | ("ImageTrim", [first, _, ..]) => image_argument_message(name, first),
+    (
+      "GradientFilter"
+      | "LaplacianFilter"
+      | "GaussianFilter"
+      | "GeometricMeanFilter"
+      | "HarmonicMeanFilter",
+      [first, _, ..],
+    ) if !matches!(first, Expr::List(_)) => image_argument_message(name, first),
+    ("FourierDCT" | "FourierDST", [_, kind])
+      if !matches!(kind, Expr::Integer(1..=4))
+        && !matches!(kind, Expr::String(t)
+          if matches!(t.as_str(), "I" | "II" | "III" | "IV")) =>
+    {
+      let transform = if name == "FourierDCT" {
+        "cosine"
+      } else {
+        "sine"
+      };
+      Some(format!(
+        "{name}::fttype: The discrete {transform} transform type {} should \
+         be 1, 2, 3 or 4.",
+        shown(kind)
+      ))
+    }
+    ("GaborMatrix", [radius, rest @ ..]) if rest.len() <= 2 => {
+      let real = |e: &Expr| {
+        crate::functions::predicate_ast::is_numeric_q(e)
+          && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      };
+      let bad_radius = |r: &Expr| {
+        Some(format!(
+          "GaborMatrix::bdrad: The radius specification {} must be a \
+           non-complex number or a nonempty list of non-complex numbers.",
+          shown(r)
+        ))
+      };
+      // `{r}` or `{r, σ}`: each entry is checked, the radius first.
+      match radius {
+        Expr::List(items) if items.is_empty() || items.len() > 2 => {
+          Some(format!(
+            "GaborMatrix::arg1: The first argument {} should be a single \
+             non-complex radius, or a list of one or two items.",
+            shown(radius)
+          ))
+        }
+        Expr::List(items) if !real(&items[0]) => bad_radius(&items[0]),
+        Expr::List(items) if items.len() == 2 && !real(&items[1]) => {
+          Some(format!(
+            "GaborMatrix::bdsigma: The standard deviation specification {} \
+             must be a non-complex number or a nonempty list of non-complex \
+             numbers.",
+            shown(&items[1])
+          ))
+        }
+        Expr::List(_) => None,
+        r if !real(r) => bad_radius(r),
+        _ => None,
+      }
+      .or_else(|| match rest.first() {
+        Some(k) if !matches!(k, Expr::List(_)) && !real(k) => Some(format!(
+          "GaborMatrix::badk: The direction {} should be a vector of real \
+             numbers whose length is the rank of the desired GaborMatrix.",
+          shown(k)
+        )),
+        _ => None,
+      })
+    }
+    ("HighlightImage", [image, ..])
+      if !matches!(image, Expr::Image { .. })
+        && !matches!(image, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Image3D")) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "HighlightImage::imginv: Expecting an image or graphics instead of ",
+        image,
+        ".",
+      ))
+    }
+    ("NRoots", [_, var, ..])
+      if !matches!(var, Expr::Identifier(_) | Expr::FunctionCall { .. }) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "General::ivar: ",
+        var,
+        " is not a valid variable.",
+      ))
+    }
+    ("OutputResponse", [system, ..]) => {
+      let model = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "TransferFunctionModel" | "StateSpaceModel"
+            | "AffineStateSpaceModel" | "NonlinearStateSpaceModel"
+            | "SystemModel"))
+      };
+      let culprit = match system {
+        Expr::List(items) => items.iter().find(|e| !model(e))?,
+        other if !model(other) => other,
+        _ => return None,
+      };
+      Some(crate::syntax::format_message_with_expr(
+        "OutputResponse::invsys: ",
+        culprit,
+        " is not a valid TransferFunctionModel, StateSpaceModel, \
+         AffineStateSpaceModel or NonlinearStateSpaceModel.",
+      ))
+    }
+    ("ShiftRegisterSequence", [spec, ..]) => match spec {
+      Expr::Integer(n) if *n > 1 => None,
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_) => Some(crate::syntax::format_message_with_expr(
+        "ShiftRegisterSequence::rlpec: ",
+        spec,
+        " is expected to be a polynomial; an integer n > 1; a pair \
+         {n, taps}; or a triple {n, taps, f}.",
+      )),
+      Expr::Identifier(_) => Some(crate::syntax::format_message_with_expr(
+        "ShiftRegisterSequence::nupi: ",
+        spec,
+        " is not a univariate polynomial function with integer coefficients \
+         of degree greater than 1.",
+      )),
+      _ => None,
+    },
+    ("SmoothDensityHistogram" | "SmoothHistogram3D", [_, bandwidth, ..])
+      if match bandwidth {
+        Expr::Identifier(n) => n != "Automatic",
+        // (A call names no bandwidth either.)
+        Expr::FunctionCall { name: head, .. } => {
+          name == "SmoothHistogram3D"
+            && !matches!(head.as_str(), "Rule" | "RuleDelayed" | "Quantity")
+        }
+        Expr::Integer(_) | Expr::Real(_) | Expr::BigFloat(..) => {
+          crate::functions::math_ast::try_eval_to_f64(bandwidth)
+            .is_some_and(|b| b <= 0.0)
+        }
+        _ => false,
+      } =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::bwspc: The bandwidth specification "),
+        bandwidth,
+        " cannot be used as a fixed bandwidth or in an automatic bandwidth \
+         selection method.",
+      ))
+    }
+    (
+      "BandstopFilter" | "BandpassFilter" | "LowpassFilter" | "HighpassFilter",
+      [data, _, ..],
+    ) if !matches!(data, Expr::List(_) | Expr::Image { .. })
+      && !matches!(data, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Audio" | "Sound" | "Image3D" | "Video")) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!(
+          "{name}::data: Expecting an image, a sound, audio or a nonempty \
+           array instead of "
+        ),
+        data,
+        ".",
+      ))
+    }
+    // Three arguments are no form of BoundingRegion: a first argument that
+    // is not a list of points is what wolframscript reports.
+    ("BoundingRegion", [region, _, _, ..])
+      if !matches!(region, Expr::List(_)) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "BoundingRegion::regl: The argument ",
+        region,
+        " should be a region or a list of points.",
+      ))
+    }
+    ("FindDistributionParameters", [_, distribution, ..])
+      if !matches!(distribution, Expr::FunctionCall { .. }) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "FindDistributionParameters::ntdist: The value ",
+        distribution,
+        " is not a recognized distribution.",
+      ))
+    }
+    ("ArrayFlatten", [_, rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) =>
+    {
+      // Typeset like any message argument: a large real breaks the line
+      // into its 2D `1. 10^300` form.
+      Some(crate::syntax::format_message_with_expr(
+        "ArrayFlatten::intnm: Non-negative machine-sized integer expected at \
+         position 2 in ",
+        &unevaluated(name, args),
+        ".",
+      ))
+    }
+    _ => None,
+  }
+}
+
+/// The message for a first argument that is no image (nor graphics, nor
+/// the array the function also takes), in the wording each image
+/// function uses.
+fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
+  use crate::functions::image_ast::{is_label_array, is_numeric_array};
+  if matches!(first, Expr::Image { .. })
+    || matches!(first, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D" | "Video" | "Image3D"))
+  {
+    return None;
+  }
+  let image_and_labels = |e: &Expr| {
+    matches!(e, Expr::List(items)
+      if items.len() == 2 && matches!(items[0], Expr::Image { .. }))
+  };
+  let (accepted, prefix, suffix) = match name {
+    "Pruning" | "Thinning" => (
+      false,
+      format!("{name}::labimginv: "),
+      " is not a valid image nor label matrix.",
+    ),
+    // (A vector is no image: the array must be a matrix or deeper.)
+    "MorphologicalComponents" => (
+      is_numeric_array(first)
+        && matches!(first, Expr::List(rows) if matches!(rows.first(), Some(Expr::List(_)))),
+      format!(
+        "{name}::imgvinv: Expecting an image, graphics or video instead of "
+      ),
+      ".",
+    ),
+    "ComponentMeasurements" => (
+      is_label_array(first)
+        || is_numeric_array(first)
+        || image_and_labels(first),
+      format!(
+        "{name}::invarg1: Expecting a valid label matrix, an image or a \
+         list of an image and a label matrix instead of "
+      ),
+      ".",
+    ),
+    // Nothing but an image will do.
+    "ImageLines" | "ImageTrim" => (
+      false,
+      format!(
+        "{name}::imgvinv: Expecting an image, graphics or video instead of "
+      ),
+      ".",
+    ),
+    // MaxDetect and MinDetect take any list.
+    _ => (
+      matches!(first, Expr::List(_)),
+      format!("{name}::arg1: The first argument "),
+      " should be a rectangular array, image or video.",
+    ),
+  };
+  if accepted {
+    return None;
+  }
+  Some(crate::syntax::format_message_with_expr(
+    &prefix, first, suffix,
+  ))
+}
+
+/// The arguments of an `Orderless` head in canonical order.
+pub(crate) fn orderless_sorted(args: &[Expr]) -> Vec<Expr> {
+  let mut sorted_args = args.to_vec();
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut sorted_args,
+    |a, b| {
+      let ord = crate::functions::list_helpers_ast::compare_exprs(a, b);
+      if ord > 0 {
+        std::cmp::Ordering::Less
+      } else if ord < 0 {
+        std::cmp::Ordering::Greater
+      } else {
+        std::cmp::Ordering::Equal
+      }
+    },
+  );
+  sorted_args
+}
+
+/// A color directive or an image (or a list of them), as the color
+/// adjusters take.
+fn is_color_or_image(e: &Expr) -> bool {
+  match e {
+    Expr::Image { .. } => true,
+    Expr::List(items) => items.iter().all(is_color_or_image),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "RGBColor"
+        | "GrayLevel"
+        | "Hue"
+        | "CMYKColor"
+        | "XYZColor"
+        | "LABColor"
+        | "LUVColor"
+        | "LCHColor"
+        | "Image"
+        | "Image3D"
+        | "Graphics"
+        | "Graphics3D"
+        | "Video"
+        | "Opacity"
+        | "Directive"
+    ),
+    _ => false,
+  }
+}
+
+/// A symbol, number or string: an atom that is no packed-array object.
+fn is_plain_atom(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+      | Expr::Identifier(_)
+      | Expr::Constant(_)
+  ) || crate::functions::predicate_ast::is_atomic_number(e)
 }
