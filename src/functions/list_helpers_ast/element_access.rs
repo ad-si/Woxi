@@ -126,13 +126,23 @@ pub fn expr_to_head_args(expr: &Expr) -> Option<(String, Vec<Expr>)> {
       operands,
       operators,
     } => Some(crate::syntax::comparison_head_and_args(operands, operators)),
-    // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`.
-    Expr::Slot(_) | Expr::SlotSequence(_) => {
+    // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`, and
+    // `x_h` is `Pattern[x, Blank[h]]`.
+    Expr::Slot(_) | Expr::SlotSequence(_) | Expr::Pattern { .. } => {
       match &crate::functions::list_helpers_ast::sorting::slot_as_call(expr)? {
         Expr::FunctionCall { name, args } => {
           Some((name.clone(), args.to_vec()))
         }
         _ => None,
+      }
+    }
+    // An unevaluated part `a[[i, j]]` is the call `Part[a, i, j]`.
+    Expr::Part { .. } => {
+      match crate::functions::expr_form::decompose_expr(expr) {
+        crate::functions::expr_form::ExprForm::Composite { head, children } => {
+          Some((head, children))
+        }
+        crate::functions::expr_form::ExprForm::Atom(_) => None,
       }
     }
     _ => None,
@@ -221,9 +231,10 @@ pub fn first_ast(
         if let Some(d) = default {
           return Ok(d.clone());
         }
-        crate::emit_message(&format!(
-          "First::nofirst: {} has zero length and no first element.",
-          crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "First::nofirst: ",
+          list,
+          " has zero length and no first element.",
         ));
         return Ok(call1("First", list.clone()));
       }
@@ -234,9 +245,10 @@ pub fn first_ast(
         if let Some(d) = default {
           Ok(d.clone())
         } else {
-          crate::emit_message(&format!(
-            "First::nofirst: {} has zero length and no first element.",
-            crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "First::nofirst: ",
+            list,
+            " has zero length and no first element.",
           ));
           Ok(call1("First", list.clone()))
         }
@@ -273,9 +285,10 @@ pub fn first_ast(
         if let Some(d) = default {
           Ok(d.clone())
         } else {
-          crate::emit_message(&format!(
-            "First::nofirst: {} has zero length and no first element.",
-            crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "First::nofirst: ",
+            list,
+            " has zero length and no first element.",
           ));
           Ok(call1("First", list.clone()))
         }
@@ -293,9 +306,10 @@ pub fn first_ast(
           if let Some(d) = default {
             return Ok(d.clone());
           }
-          crate::emit_message(&format!(
-            "First::nofirst: {} has zero length and no first element.",
-            crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "First::nofirst: ",
+            list,
+            " has zero length and no first element.",
           ));
           return Ok(call1("First", list.clone()));
         }
@@ -334,9 +348,10 @@ pub fn last_ast(
         if let Some(d) = default {
           return Ok(d.clone());
         }
-        crate::emit_message(&format!(
-          "Last::nolast: {} has zero length and no last element.",
-          crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Last::nolast: ",
+          list,
+          " has zero length and no last element.",
         ));
         return Ok(call1("Last", list.clone()));
       }
@@ -347,9 +362,10 @@ pub fn last_ast(
         if let Some(d) = default {
           Ok(d.clone())
         } else {
-          crate::emit_message(&format!(
-            "Last::nolast: {} has zero length and no last element.",
-            crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Last::nolast: ",
+            list,
+            " has zero length and no last element.",
           ));
           Ok(call1("Last", list.clone()))
         }
@@ -386,9 +402,10 @@ pub fn last_ast(
         if let Some(d) = default {
           Ok(d.clone())
         } else {
-          crate::emit_message(&format!(
-            "Last::nolast: {} has zero length and no last element.",
-            crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Last::nolast: ",
+            list,
+            " has zero length and no last element.",
           ));
           Ok(call1("Last", list.clone()))
         }
@@ -406,9 +423,10 @@ pub fn last_ast(
           if let Some(d) = default {
             return Ok(d.clone());
           }
-          crate::emit_message(&format!(
-            "Last::nolast: {} has zero length and no last element.",
-            crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Last::nolast: ",
+            list,
+            " has zero length and no last element.",
           ));
           return Ok(call1("Last", list.clone()));
         }
@@ -430,9 +448,10 @@ pub fn rest_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     return res;
   }
   let norest = || {
-    crate::emit_message(&format!(
-      "Rest::norest: Cannot take Rest of expression {} with length zero.",
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Rest::norest: Cannot take Rest of expression ",
+      list,
+      " with length zero.",
     ));
     Ok(call1("Rest", list.clone()))
   };
@@ -490,9 +509,10 @@ pub fn most_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     return res;
   }
   let nomost = || {
-    crate::emit_message(&format!(
-      "Most::nomost: Cannot take Most of expression {} with length zero.",
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Most::nomost: Cannot take Most of expression ",
+      list,
+      " with length zero.",
     ));
     Ok(call1("Most", list.clone()))
   };
@@ -1453,9 +1473,10 @@ pub fn insert_ast(
       other => as_pair(other).map(|p| vec![p]),
     };
     let Some(new) = kv else {
-      crate::emit_message(&format!(
-        "Insert::invdt: The argument {} is not a rule or a list of rules.",
-        crate::syntax::format_expr(elem, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Insert::invdt: The argument ",
+        elem,
+        " is not a rule or a list of rules.",
       ));
       return Ok(list.clone());
     };
@@ -1533,14 +1554,13 @@ pub fn insert_ast(
             return Ok(unevaluated());
           }
           _ => {
-            crate::emit_message(&format!(
-              "Insert::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-              crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-              crate::syntax::format_expr(
-                &unevaluated(),
-                crate::syntax::ExprForm::Output
-              )
-            ));
+            crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
+crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Text(" in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
+]));
             return Ok(unevaluated());
           }
         }
@@ -1555,26 +1575,24 @@ pub fn insert_ast(
       {
         vec![p]
       } else {
-        crate::emit_message(&format!(
-          "Insert::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-          crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-          crate::syntax::format_expr(
-            &unevaluated(),
-            crate::syntax::ExprForm::Output
-          )
-        ));
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
+crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Text(" in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
+]));
         return Ok(unevaluated());
       }
     }
     _ => {
-      crate::emit_message(&format!(
-        "Insert::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-        crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(
-          &unevaluated(),
-          crate::syntax::ExprForm::Output
-        )
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+crate::syntax::MessagePiece::Text("Insert::psl: Position specification ".to_string()),
+crate::syntax::MessagePiece::Expr(pos),
+crate::syntax::MessagePiece::Text(" in ".to_string()),
+crate::syntax::MessagePiece::Expr(&unevaluated()),
+crate::syntax::MessagePiece::Text(" is not a machine-sized integer or a list of machine-sized integers.".to_string()),
+]));
       return Ok(unevaluated());
     }
   };
@@ -2032,28 +2050,35 @@ pub fn replace_part_positional_ast(
     _ => None,
   };
   let Some(paths) = paths else {
-    crate::emit_message(&format!(
-      "ReplacePart::psl: Position specification {} in {} is not a machine-sized integer or a list of machine-sized integers.",
-      crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(),
-        crate::syntax::ExprForm::Output
-      )
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "ReplacePart::psl: Position specification ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated()),
+      crate::syntax::MessagePiece::Text(
+        " is not a machine-sized integer or a list of machine-sized integers."
+          .to_string(),
+      ),
+    ]));
     return Ok(unevaluated());
   };
 
   // Every named part must exist; `{}` names none, leaving expr untouched.
   for path in &paths {
     if !path.is_empty() && part_at_path(expr, path).is_none() {
-      crate::emit_message(&format!(
-        "ReplacePart::partw: Part {{{}}} of {} does not exist.",
-        path
-          .iter()
-          .map(std::string::ToString::to_string)
-          .collect::<Vec<_>>()
-          .join(", "),
-        crate::syntax::format_expr(expr, crate::syntax::ExprForm::Output)
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!(
+          "ReplacePart::partw: Part {{{}}} of ",
+          path
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+        ),
+        expr,
+        " does not exist.",
       ));
       return Ok(unevaluated());
     }
@@ -2157,9 +2182,10 @@ pub fn replace_part_heads_ast(
       if let Some(r) = as_rule(single) {
         vec![r]
       } else {
-        crate::emit_message(&format!(
-          "ReplacePart::reps: {} is neither a list of replacement rules nor a valid dispatch table, and so cannot be used for replacing.",
-          crate::syntax::format_expr(rule, crate::syntax::ExprForm::Output)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "ReplacePart::reps: ",
+          rule,
+          " is neither a list of replacement rules nor a valid dispatch table and so cannot be used for replacing.",
         ));
         return Ok(call("ReplacePart", vec![expr.clone(), rule.clone()]));
       }
@@ -2623,13 +2649,10 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             let mut norm = Vec::with_capacity(raw.len());
             for (depth, &ix) in raw.iter().enumerate() {
               let Some((sub_items, _)) = parts_and_head(&cursor) else {
-                crate::emit_message(&format!(
-                  "Delete::partw: Part {} of {} does not exist.",
-                  raw[depth],
-                  crate::syntax::format_expr(
-                    &cursor,
-                    crate::syntax::ExprForm::Output
-                  )
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  &format!("Delete::partw: Part {} of ", raw[depth]),
+                  &cursor,
+                  " does not exist.",
                 ));
                 return Ok(unevaluated("Delete", args));
               };
@@ -2687,26 +2710,23 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               Expr::List(_) | Expr::FunctionCall { .. }
             );
             if atomic {
-              crate::emit_message(&format!(
-                "Delete::partw: Part {} of {} does not exist.",
-                fail.index,
-                crate::syntax::format_expr(
-                  &fail.subject,
-                  crate::syntax::ExprForm::Output
-                )
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                &format!("Delete::partw: Part {} of ", fail.index),
+                &fail.subject,
+                " does not exist.",
               ));
             } else {
-              crate::emit_message(&format!(
-                "Delete::partw: Part {{{}}} of {} does not exist.",
-                pos
-                  .iter()
-                  .map(std::string::ToString::to_string)
-                  .collect::<Vec<_>>()
-                  .join(", "),
-                crate::syntax::format_expr(
-                  &args[0],
-                  crate::syntax::ExprForm::Output
-                )
+              crate::emit_message(&crate::syntax::format_message_with_expr(
+                &format!(
+                  "Delete::partw: Part {{{}}} of ",
+                  pos
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+                ),
+                &args[0],
+                " does not exist.",
               ));
             }
             return Ok(unevaluated("Delete", args));
@@ -2715,11 +2735,17 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     _ => {
-      crate::emit_message(&format!(
-        "Delete::pkspec: The expression {} cannot be used as a part specification. Use Key[{}] instead.",
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
-        crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output)
-      ));
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text(
+          "Delete::pkspec: The expression ".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text(
+          " cannot be used as a part specification. Use Key[".to_string(),
+        ),
+        crate::syntax::MessagePiece::Expr(&args[1]),
+        crate::syntax::MessagePiece::Text("] instead.".to_string()),
+      ]));
     }
   }
 
