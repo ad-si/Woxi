@@ -11,7 +11,7 @@ fn main() {
   let mut fontdb = resvg::usvg::fontdb::Database::new();
   fontdb.load_system_fonts();
   woxi::functions::image_ast::load_embedded_fonts(&mut fontdb);
-  let data = woxi::functions::image_ast::prepare_svg_text_for_usvg(
+  let data = woxi::functions::image_ast::prepare_svg_text(
     std::str::from_utf8(&data).expect("utf-8 svg"),
     &fontdb,
   )

@@ -681,6 +681,21 @@ mod kirchhoff_matrix {
 mod adjacency_graph_from_matrix {
   use super::*;
 
+  /// An integer entry `k` greater than one gives `k` parallel edges, so
+  /// the matrix describes a multigraph.
+  #[test]
+  fn integer_entries_give_parallel_edges() {
+    assert_eq!(
+      interpret("EdgeList[AdjacencyGraph[{{0, 2, 1}, {2, 0, 0}, {1, 0, 0}}]]")
+        .unwrap(),
+      "{1  2, 1  2, 1  3}"
+    );
+    assert_eq!(
+      interpret("EdgeCount[AdjacencyGraph[{{0, 3}, {0, 0}}]]").unwrap(),
+      "3"
+    );
+  }
+
   #[test]
   fn undirected_symmetric() {
     assert_eq!(
@@ -1174,6 +1189,46 @@ mod graph_plot_from_matrix {
       .unwrap(),
       "Graphics"
     );
+  }
+
+  /// A positive integer entry `k` of the matrix joins its two vertices by
+  /// `k` parallel edges, which `MultiedgeStyle` fans out.
+  #[test]
+  fn integer_entries_draw_parallel_edges() {
+    for (matrix, edges) in [
+      ("{{0, 3, 0}, {0, 0, 1}, {0, 0, 0}}", 4),
+      ("{{0, 2, 1}, {2, 0, 0}, {1, 0, 0}}", 3),
+    ] {
+      let svg = interpret(&format!(
+        "ExportString[GraphPlot[{matrix}, MultiedgeStyle -> All, \
+         VertexLabeling -> True], \"SVG\"]"
+      ))
+      .unwrap();
+      assert_eq!(svg.matches("<polyline").count(), edges, "{matrix}: {svg}");
+    }
+  }
+
+  /// A large bundle of parallel edges stays close to the straight edge
+  /// instead of fanning out far beyond the vertices.
+  #[test]
+  fn many_parallel_edges_stay_within_the_plot() {
+    let svg = interpret(
+      "ExportString[GraphPlot[{{0, 40}, {0, 0}}, MultiedgeStyle -> All], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("<polyline").count(), 40, "{svg}");
+    let tag = &svg[..svg.find('>').unwrap()];
+    assert!(tag.contains("width=\"360"), "{tag}");
+    // The two vertices sit side by side, so the drawing stays wide and
+    // flat rather than growing tall around a fan of huge arcs.
+    let height: f64 = tag
+      .split("height=\"")
+      .nth(1)
+      .and_then(|h| h.split('"').next())
+      .and_then(|h| h.parse().ok())
+      .unwrap();
+    assert!(height < 200.0, "{tag}");
   }
 
   /// AdjacencyGraph itself must keep working after the shared matrix
@@ -2660,6 +2715,56 @@ mod graph_rendering {
     assert!(result.starts_with("<svg"));
   }
 
+  /// `GraphStyle -> "SmallNetwork"` draws every vertex as a gold rounded
+  /// square of one size in points with its name in the middle, joined by
+  /// opaque slate-blue edges.
+  #[test]
+  fn graph_style_small_network() {
+    let svg_of = |size: &str| {
+      interpret(&format!(
+        "ExportString[Graph[{{1 <-> 3, 2 <-> 3, 3 <-> 4}}, \
+         GraphStyle -> \"SmallNetwork\", ImageSize -> {size}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for size in ["200", "{500, 400}"] {
+      let svg = svg_of(size);
+      let boxes: Vec<&str> = svg
+        .split("<rect ")
+        .skip(1)
+        .filter(|t| t.contains("fill=\"rgb(230,189,69)\""))
+        .collect();
+      assert_eq!(boxes.len(), 4, "{svg}");
+      for b in &boxes {
+        assert!(
+          b.contains(r#"width="22.00" height="22.00""#)
+            && b.contains(r#"rx="4.40""#),
+          "{b}"
+        );
+      }
+      // The names are centered on their vertices.
+      for name in ["1", "2", "3", "4"] {
+        assert!(svg.contains(&format!(">{name}</text>")), "{svg}");
+      }
+      assert!(svg.contains("stroke=\"rgb(89,112,179)\""), "{svg}");
+      assert!(!svg.contains("opacity=\"0.7\""), "{svg}");
+    }
+  }
+
+  /// Options given directly override a `GraphStyle`'s base settings.
+  #[test]
+  fn graph_style_yields_to_explicit_options() {
+    let svg = interpret(
+      "ExportString[Graph[{1 <-> 2}, GraphStyle -> \"SmallNetwork\", \
+       VertexStyle -> Red, VertexLabels -> None, EdgeStyle -> Green], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+    assert!(!svg.contains("fill=\"rgb(230,189,69)\""), "{svg}");
+    assert!(!svg.contains(">1</text>"), "{svg}");
+    assert!(svg.contains("stroke=\"rgb(0,255,0)\""), "{svg}");
+  }
+
   #[test]
   fn directed_self_loop() {
     let result = interpret(
@@ -3234,7 +3339,7 @@ mod cases {
 
   #[test]
   fn directed_edge() {
-    assert_case(r#"DirectedEdge[x, y, z]"#, r#"DirectedEdge[x, y, z]"#);
+    assert_case(r#"DirectedEdge[x, y, z]"#, "x \u{F3D5} y \u{F3D5} z");
   }
   #[test]
   fn expr() {
@@ -3242,7 +3347,7 @@ mod cases {
   }
   #[test]
   fn undirected_edge() {
-    assert_case(r#"UndirectedEdge[x, y, z]"#, r#"UndirectedEdge[x, y, z]"#);
+    assert_case(r#"UndirectedEdge[x, y, z]"#, "x \u{F3D4} y \u{F3D4} z");
   }
   #[test]
   fn less() {
@@ -3746,6 +3851,52 @@ mod transitive_reduction_graph {
     assert_eq!(
       interpret("TransitiveReductionGraph[x]").unwrap(),
       "TransitiveReductionGraph[x]"
+    );
+  }
+
+  #[test]
+  fn drops_self_loops() {
+    // A reflexive order relation (e.g. SubsetQ over all pairs) reduces to
+    // its Hasse diagram.
+    assert_eq!(
+      interpret(
+        "EdgeList[TransitiveReductionGraph[Graph[{1 -> 1, 1 -> 2, 2 -> 2, \
+         2 -> 3, 1 -> 3, 3 -> 3}]]]"
+      )
+      .unwrap(),
+      "{1 \u{f3d5} 2, 2 \u{f3d5} 3}"
+    );
+  }
+
+  #[test]
+  fn keeps_graph_options() {
+    assert_eq!(
+      interpret(
+        "Options[TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}, \
+         VertexLabels -> {1 -> \"a\"}]], VertexLabels]"
+      )
+      .unwrap(),
+      "{VertexLabels -> {1 -> a}}"
+    );
+  }
+
+  #[test]
+  fn merges_trailing_options() {
+    assert_eq!(
+      interpret(
+        "g = TransitiveReductionGraph[Graph[{1 -> 2, 2 -> 3, 1 -> 3}], \
+         PlotLabel -> \"x\"]; {EdgeList[g], Options[g, PlotLabel]}"
+      )
+      .unwrap(),
+      "{{1 \u{f3d5} 2, 2 \u{f3d5} 3}, {PlotLabel -> x}}"
+    );
+  }
+
+  #[test]
+  fn non_option_second_argument_unevaluated() {
+    assert_eq!(
+      interpret("TransitiveReductionGraph[Graph[{1 -> 2}], x]").unwrap(),
+      "TransitiveReductionGraph[Graph[<2>, <1>], x]"
     );
   }
 }
@@ -9574,6 +9725,64 @@ mod graph_data {
       "GraphData[{Barbell, 2}, EdgeCount]"
     );
   }
+
+  // The automorphism group's order, counted from the edges for every
+  // entity Woxi knows (named, parametrized and tabulated alike).
+  #[test]
+  fn automorphism_count() {
+    assert_eq!(
+      interpret(
+        "GraphData[#, \"AutomorphismCount\"] & /@ {\"PetersenGraph\", \
+         \"CubicalGraph\", \"DodecahedralGraph\", \"IcosahedralGraph\", \
+         \"UtilityGraph\", \"SingletonGraph\"}"
+      )
+      .unwrap(),
+      "{120, 48, 120, 120, 72, 1}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[#, \"AutomorphismCount\"] & /@ {{\"Complete\", 6}, \
+         {\"Cycle\", 7}, {\"Path\", 5}, {\"Star\", 5}, {\"Wheel\", 6}, \
+         {\"CompleteBipartite\", {2, 3}}, {\"CompleteBipartite\", {3, 3}}, \
+         {\"Prism\", 5}, {\"Barbell\", 3}, {\"Barbell\", 4}, \
+         {\"Circulant\", {8, {1, 2, 4}}}, {\"Heptahedral\", 6}}"
+      )
+      .unwrap(),
+      "{720, 14, 2, 24, 10, 12, 72, 20, 8, 72, 16, 2}"
+    );
+  }
+
+  // Counting walks a stabilizer chain instead of listing the group, so a
+  // group of hundreds of millions of elements is answered at once.
+  #[test]
+  fn automorphism_count_large_group() {
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 13}, \"AutomorphismCount\"]")
+        .unwrap(),
+      "6227020800"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 13}, \"AutomorphismCount\"] == 13!")
+        .unwrap(),
+      "True"
+    );
+  }
+
+  // The drawing of the graph with every vertex tagged by its index.
+  #[test]
+  fn labeled_image() {
+    assert_eq!(
+      interpret("Head[GraphData[\"CubicalGraph\", \"LabeledImage\"]]").unwrap(),
+      "Graphics"
+    );
+    let svg = interpret(
+      "ExportString[GraphData[{\"Cycle\", 5}, \"LabeledImage\"], \"SVG\"]",
+    )
+    .unwrap();
+    for k in 1..=5 {
+      assert!(svg.contains(&format!(">{k}<")), "label {k} missing");
+    }
+  }
 }
 
 mod graph_utilities_package {
@@ -11696,6 +11905,93 @@ mod wolfram_graph_layouts {
     );
   }
 
+  /// Regression: a digraph listing every edge in both directions (a
+  /// symmetric digraph, as old `GraphPlot` inputs spell an undirected
+  /// graph) had no source, so the depth-first walk strung its vertices
+  /// out in one column. The pairs are read as edges from the vertex
+  /// listed first, so the diamond layers like its directed version.
+  #[test]
+  fn layered_digraph_embedding_of_edge_pairs() {
+    let diamond = "{1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4}";
+    let pairs = "{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 2 -> 4, 4 -> 2, \
+                 3 -> 4, 4 -> 3}";
+    let embedding = |edges: &str| {
+      interpret(&format!(
+        "GraphEmbedding[Graph[{edges}, \
+         GraphLayout -> \"LayeredDigraphEmbedding\"]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(embedding(pairs), embedding(diamond));
+    // Three layers: 1 on top, 2 and 3 side by side, 4 at the bottom.
+    assert_eq!(
+      interpret(&format!(
+        "e = GraphEmbedding[Graph[{pairs}, \
+         GraphLayout -> \"LayeredDigraphEmbedding\"]]; \
+         {{Length[Union[e[[All, 2]]]], e[[2, 2]] == e[[3, 2]], \
+         e[[1, 2]] > e[[2, 2]] > e[[4, 2]]}}"
+      ))
+      .unwrap(),
+      "{3, True, True}"
+    );
+  }
+
+  /// `GraphPlot`'s legacy `Method -> "LayeredDigraphDrawing"` is the
+  /// layered digraph embedding, drawn on its unit grid (neighbors in a
+  /// layer one unit apart) rather than rescaled to unit mean edge length,
+  /// so a vertex shape of radius 0.3 fits between neighbors.
+  #[test]
+  fn graph_plot_layered_digraph_drawing_keeps_unit_grid() {
+    assert_eq!(
+      interpret(
+        "GraphPlot[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, 4 -> 5}, \
+         Method -> \"LayeredDigraphDrawing\"][[1, 1]] == \
+         GraphEmbedding[Graph[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, \
+         4 -> 5}, GraphLayout -> \"LayeredDigraphEmbedding\"]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "e = GraphPlot[{1 -> 2, 1 -> 3, 1 -> 4, 2 -> 5, 3 -> 5, 4 -> 5}, \
+         Method -> \"LayeredDigraphDrawing\"][[1, 1]]; \
+         Differences[Sort[e[[2 ;; 4, 1]]]]"
+      )
+      .unwrap(),
+      "{1., 1.}"
+    );
+  }
+
+  /// `MultiedgeStyle -> False` (GraphPlot's older spelling of `None`)
+  /// draws an edge and its reverse on top of each other as straight
+  /// lines instead of two curves bulging apart.
+  #[test]
+  fn graph_plot_multiedge_style_false_draws_straight_lines() {
+    assert_eq!(
+      interpret(
+        "Length /@ Cases[GraphPlot[{1 -> 2, 2 -> 1}, \
+         MultiedgeStyle -> False, VertexShapeFunction -> (Disk[#, .1] &)], \
+         Line[p_] :> p, Infinity]"
+      )
+      .unwrap(),
+      "{2, 2}"
+    );
+  }
+
+  /// `ImagePadding` given to a graph plot is the drawing's margin, as for
+  /// any graphic.
+  #[test]
+  fn graph_plot_passes_image_padding() {
+    assert_eq!(
+      interpret(
+        "Options[GraphPlot[{1 -> 2}, ImagePadding -> 5], ImagePadding]"
+      )
+      .unwrap(),
+      "{ImagePadding -> 5}"
+    );
+  }
+
   #[test]
   fn layered_digraph_embedding() {
     assert_eq!(
@@ -12162,6 +12458,28 @@ mod automatic_layout_of_dags {
                 Graph[d, Select[Flatten[Outer[DirectedEdge, d, d]], \
                 Divisible[#[[2]], #[[1]]] && PrimeQ[#[[2]]/#[[1]]] &]]]]]";
     assert_eq!(interpret(code).unwrap(), "{0., 1., 2., 3., 4.}");
+  }
+
+  /// A small directed acyclic graph whose only undirected cycle is no
+  /// cycle of its edges is layered too, not drawn around a circle.
+  #[test]
+  fn small_dag_with_one_undirected_cycle_is_layered() {
+    let g = "Graph[{1 -> 2, 1 -> 3, 1 -> 5, 1 -> 7, 2 -> 4, 2 -> 6, \
+             3 -> 6, 4 -> 8}]";
+    assert_eq!(
+      interpret(&format!("Last /@ GraphEmbedding[{g}]")).unwrap(),
+      "{3., 2., 2., 2., 2., 1., 1., 0.}"
+    );
+    // The same holds for the adjacency matrix GraphPlot is given: its
+    // eight vertices lie on four levels.
+    assert_eq!(
+      interpret(
+        "Length[Union[Last /@ GraphPlot[Table[If[PrimeQ[n/m], 1, 0], \
+         {m, 8}, {n, 8}], DirectedEdges -> True][[1, 1]]]]"
+      )
+      .unwrap(),
+      "4"
+    );
   }
 
   /// A directed graph with a cycle still gets the spring embedding.
@@ -12988,6 +13306,51 @@ mod graph_vertices_from_edges {
     assert_eq!(
       interpret("AcyclicGraphQ[Graph[{1, 2}, {1 -> 2, 3 -> 1}]]").unwrap(),
       "True"
+    );
+  }
+}
+
+/// Vertex names shown only as tooltips of the vertex markers.
+mod vertex_label_tooltips {
+  use super::*;
+
+  /// `GraphPlot`'s legacy `VertexLabeling -> Tooltip` wraps each vertex
+  /// disk in a `Tooltip` with its name and draws no label text.
+  #[test]
+  fn vertex_labeling_tooltip() {
+    let plot = "GraphPlot[{{0, 1, 1}, {0, 0, 1}, {0, 0, 0}}, \
+                DirectedEdges -> True, VertexLabeling -> Tooltip]";
+    assert_eq!(
+      interpret(&format!(
+        "{{Cases[{plot}, Tooltip[_Disk, l_] :> l, Infinity], \
+         Count[{plot}, _Text, Infinity]}}"
+      ))
+      .unwrap(),
+      "{{1, 2, 3}, 0}"
+    );
+  }
+
+  /// `VertexLabels -> Placed["Name", Tooltip]` does the same for a graph,
+  /// and a per-vertex rule may name its own tooltip.
+  #[test]
+  fn placed_tooltip_vertex_labels() {
+    assert_eq!(
+      interpret(
+        "Cases[GraphPlot[Graph[{a -> b, b -> c}, \
+         VertexLabels -> Placed[\"Name\", Tooltip]]], \
+         Tooltip[_Disk, l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{a, b, c}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[GraphPlot[Graph[{a -> b}, \
+         VertexLabels -> {a -> Placed[\"first\", Tooltip]}]], \
+         Tooltip[_Disk, l_] :> l, Infinity]"
+      )
+      .unwrap(),
+      "{first}"
     );
   }
 }

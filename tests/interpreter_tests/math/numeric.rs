@@ -2627,3 +2627,51 @@ mod number_decompose_rounding {
     );
   }
 }
+
+mod rationalize_tolerance {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn rejects_bad_tolerance() {
+    for (code, tol) in [
+      ("Rationalize[1.5, -2.5]", "-2.5"),
+      ("Rationalize[x, -2.5]", "-2.5"),
+      ("Rationalize[1.5, I]", "I"),
+      ("Rationalize[1.5, x]", "x"),
+      ("Rationalize[1.5, Infinity]", "Infinity"),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, code);
+      assert_eq!(
+        result.warnings,
+        vec![format!(
+          "Rationalize::tolnn: Tolerance specification {tol} must be a non-negative number."
+        )]
+      );
+    }
+  }
+
+  #[test]
+  fn symbolic_tolerance() {
+    assert_eq!(interpret("Rationalize[1.5, Pi]").unwrap(), "1");
+    assert_eq!(interpret("Rationalize[2.7, Sqrt[2]]").unwrap(), "2");
+  }
+}
+
+mod n_precision_zero {
+  use super::*;
+
+  /// `N[x, 0]` keeps only the magnitude of `x` as the accuracy
+  /// `-Log10[Abs[x]]`, taken from the digits of `x` rather than from its
+  /// rounded machine value (which is one ulp off for some numbers).
+  #[test]
+  fn accuracy_is_correctly_rounded() {
+    assert_eq!(
+      interpret("N[{1/3, 1/7, 2/3, 1/9, Pi}, 0]").unwrap(),
+      "{0``0.47712125471966244, 0``0.8450980400142568, \
+       0``0.17609125905568124, 0``0.9542425094393249, \
+       0``-0.49714987269413385}"
+    );
+  }
+}
