@@ -15126,6 +15126,43 @@ mod plot3d {
       }
     }
 
+    /// Regression: with an explicit `PlotPoints` and `MaxRecursion` left at
+    /// `Automatic`, `ParametricPlot3D` drew its coarse initial grid as is,
+    /// so a winding tube (`PlotPoints -> {10, 10}`) came out as an angular
+    /// polygon chain. Like Wolfram's adaptive sampler, a grid whose image
+    /// bends is refined, a plane keeps its cells, and `MaxRecursion -> 0`
+    /// still keeps the initial grid.
+    #[test]
+    fn parametric_surface_refines_bent_directions_of_explicit_plot_points() {
+      clear_state();
+      let points = |code: &str| -> usize {
+        interpret(&format!(
+          "Length[ParametricPlot3D[{code}, Mesh -> None][[1, 1]]]"
+        ))
+        .unwrap()
+        .parse()
+        .unwrap()
+      };
+      // A circle sampled in 4 cells is refined.
+      let circle = "{Cos[u], Sin[u], v}, {u, 0, 2 Pi}, {v, 0, 1}";
+      assert!(points(&format!("{circle}, PlotPoints -> 5")) > 4 * 5 * 5);
+      // A quarter circle sampled in 4 cells is refined too.
+      assert!(
+        points(
+          "{v, Cos[u], Sin[u]}, {v, 0, 1}, {u, 0, Pi/2}, PlotPoints -> {3, 5}"
+        ) > 3 * 5
+      );
+      assert_eq!(
+        points(&format!("{circle}, PlotPoints -> 5, MaxRecursion -> 0")),
+        5 * 5
+      );
+      // A plane is never refined.
+      assert_eq!(
+        points("{u, v, u + v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 4"),
+        4 * 4
+      );
+    }
+
     /// An explicit `PlotPoints` without `MaxRecursion` keeps Wolfram's
     /// default recursion: a surface that bends between the samples (a
     /// sphere, a radially modulated bloom) is sampled finer than the
