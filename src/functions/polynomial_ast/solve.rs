@@ -10935,12 +10935,25 @@ fn poly_system_solutions(
       outer_vars,
       outer,
     ));
-    let pivot = substituted
+    let mut pivots: Vec<&Expr> = substituted
       .iter()
       .chain(std::iter::once(&eliminated))
       .filter(|p| max_power_int(p, var).unwrap_or(0) > 0)
-      .min_by_key(|p| max_power_int(p, var).unwrap_or(i128::MAX))?;
-    for value in roots_of_last_variable(&substituted, pivot, var)? {
+      .collect();
+    pivots.sort_by_key(|p| max_power_int(p, var).unwrap_or(i128::MAX));
+    let mut roots = roots_of_last_variable(&substituted, pivots.first()?, var)?;
+    // An equation whose coefficient should have vanished at the machine
+    // values (`1.*^-16 y == 0`) has roots of its own that the others
+    // reject; the next one then still has the common roots.
+    if outer.iter().any(contains_inexact_real) {
+      for pivot in &pivots[1..] {
+        if !roots.is_empty() {
+          break;
+        }
+        roots = roots_of_last_variable(&substituted, pivot, var)?;
+      }
+    }
+    for value in roots {
       for _ in 0..outer_multiplicity
         * solution_multiplicity(&substituted, &value, var, coupled)
       {

@@ -32619,3 +32619,49 @@ mod solutions_of_power_product_systems {
     }
   }
 }
+
+mod numeric_solutions_of_eigenvector_systems {
+  use super::*;
+
+  // https://github.com/ad-si/Woxi/issues/3974
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Length[NSolve[{x + 2 y == k x, 3 x + 4 y == k y, x^2 + y^2 == 1}, {k, x, y}]]",
+        "4",
+      ),
+      (
+        "Length[NSolve[{x + 2. y == k x, 3. x + 4. y == k y, x^2 + y^2 == 1.}, {k, x, y}]]",
+        "4",
+      ),
+      (
+        "Length[NSolve[{x - 2 y == k x, 3 x + y == k y, x^2 + y^2 == 1}, {k, x, y}]]",
+        "4",
+      ),
+      (
+        "Length[Solve[{x + 2. y == k x, 3. x + 4. y == k y, x^2 + y^2 == 1.}, {k, x, y}]]",
+        "4",
+      ),
+      (
+        "Length[Solve[{x - 2. y == k x, 3. x + y == k y, x^2 + y^2 == 1.}, {k, x, y}]]",
+        "4",
+      ),
+      ("Length[NSolve[{x^2 + y^2 == 1, x^3 == y}, {x, y}]]", "6"),
+      ("Length[NSolve[{x^2 y == 1, x y^2 == 1}, {x, y}]]", "3"),
+      (
+        "Length[NSolve[{x^2 + y^2 + z^2 == 1, x == y, y z == 1/4}, {x, y, z}]]",
+        "4",
+      ),
+      ("Length[NSolve[{x^2 - y^2 == 1, x y == 2}, {x, y}]]", "4"),
+      ("Length[NSolve[{x^2 + y == 3, y^2 + x == 5}, {x, y}]]", "4"),
+      (
+        "Length[NSolve[{k x == 2 x + y, k y == x + 2 y, x^2 + y^2 == 1}, {k, x, y}]]",
+        "4",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
