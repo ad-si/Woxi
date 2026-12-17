@@ -3863,25 +3863,6 @@ WL gives `-3*(PolyGamma[0, 1 + a] - PolyGamma[0, 1 + a + m])` for
 `Product[-n, …]` echoes as `0 - n` (a parse artifact) and Woxi keeps the source
 `Plus` order (`n+2`) where WL canonicalizes the held body (`2+n`).
 
-### `Limit` returns wrong values for factorial growth
-
-```sh
-wolframscript -code 'Limit[n!^(1/n), n -> Infinity]'      # Infinity
-woxi eval 'Limit[n!^(1/n), n -> Infinity]'                # 1
-
-wolframscript -code 'Limit[n!^(1/n)/n, n -> Infinity]'    # 1/E
-woxi eval 'Limit[n!^(1/n)/n, n -> Infinity]'              # 0
-
-wolframscript -code 'Limit[Log[n!]/n, n -> Infinity]'     # Infinity
-woxi eval 'Limit[Log[n!]/n, n -> Infinity]'               # 0
-```
-
-Also `Limit[LogGamma[n]/n]` (WL `Infinity`, Woxi 0) and `Limit[(2n)!/n!]`
-(WL `Infinity`, Woxi 1). The engine applies a `base^(1/n) → 1` /
-`Log[g]/n → 0` shortcut that only holds for polynomial growth. This is the one
-place in `Limit` that returns a **wrong value** rather than an unevaluated
-call — everything else below only fails to evaluate.
-
 ### `Attributes` of autoloaded symbols and of a few holding heads
 
 ```sh
@@ -3916,24 +3897,23 @@ That file is generated from a fresh kernel by
   in wolframscript without the attribute (`NextPrime`, `DigitSum`,
   `ProductLog`, `BitAnd`) carry `Listable` or `NumericFunction` in Woxi.
 
-### Parametric limits of powers give no `ConditionalExpression`
+### Parametric limits may take the other branch of the condition
 
 ```sh
 wolframscript -code 'Limit[x^n, n -> Infinity]'
 # ConditionalExpression[0, Log[x] < 0]
 woxi eval 'Limit[x^n, n -> Infinity]'
-# Limit[x^n, n -> Infinity]
-
-wolframscript -code 'Limit[Exp[-a t], t -> Infinity]'
-# ConditionalExpression[0, a > 0]
-woxi eval 'Limit[Exp[-a t], t -> Infinity]'
-# Limit[E^(-(a*t)), t -> Infinity]
+# ConditionalExpression[Infinity, Log[x] > 0]
 ```
 
-When the exponent grows and the base holds a parameter, the limit depends on
-the size of that parameter. wolframscript returns the branch that tends to 0
-(or to `Infinity`) under a condition. Woxi does not split on parameters, so it
-leaves the limit unevaluated, which is better than the earlier `x^Infinity`.
+When the limit depends on the sign of an expression in the parameters, both
+return one branch under a condition. Woxi takes the sign that all parameters
+just above 1 give; which one wolframscript takes is not known in every case
+(it differs for `x^n`, `b^t/c^t` and `E^((a - b c) t)`). Where reality alone
+decides, WL writes the rate into the condition too: `Limit[E^(-s^2 t),
+t -> Infinity]` is `ConditionalExpression[0, Element[s^2 | s, Reals]]`, in Woxi
+`Element[s, Reals]`. `Limit[E^((1 - s^2) t), t -> Infinity]` has
+`s < -1 || s > 1`, in WL `s > 1 || s < -1`.
 
 ### A rule below the minimum argument count is an option
 
@@ -3949,37 +3929,6 @@ argument, even when that leaves it short of the minimum. Woxi counts such a
 rule as an argument, because for other functions (`ReplaceAll`-style ones,
 data rules) a rule is positional. Telling the two apart needs a list of the
 heads that never take a rule argument.
-
-### Three `Limit` shapes at infinity stay unevaluated
-
-```sh
-wolframscript -code 'Limit[x^100/Exp[x], x -> Infinity]'        # 0
-woxi eval 'Limit[x^100/Exp[x], x -> Infinity]'                  # Limit[x^100/E^x, x -> Infinity]
-
-wolframscript -code 'Limit[Log[Log[x]]/Log[x], x -> Infinity]'  # 0
-woxi eval 'Limit[Log[Log[x]]/Log[x], x -> Infinity]'            # Limit[…] unevaluated
-
-wolframscript -code 'Limit[x/(x + Sqrt[x]), x -> -Infinity]'    # 1
-woxi eval 'Limit[x/(x + Sqrt[x]), x -> -Infinity]'              # Limit[…] unevaluated
-```
-
-Each has its own cause. A polynomial over an exponential resolves up to about
-degree 45 and then hits the L'Hôpital depth guard. Nested logarithms need a
-`u = Log[x]` substitution — `Limit[Log[u]/u, u -> Infinity]` is already 0.
-The `-Infinity` case is excluded on purpose: the leading-order analysis is
-gated to `+Infinity` because `x^p` for non-integer `p` is not real to the
-left of zero, and extending it needs branch-cut care.
-
-Consequences: `AsymptoticGreater[Exp[x], x^100, …]` and
-`AsymptoticLess[Log[Log[x]], Log[x], …]` stay unevaluated too.
-
-Other open limits: `Limit[Sin[1/x], x -> 0]` should be `Indeterminate`,
-`Limit[HarmonicNumber[n]/Log[n]]` should be 1, and
-`Limit[HarmonicNumber[2n] - HarmonicNumber[n]]` should be `Log[2]`.
-`Limit[Binomial[2n,n], n -> Infinity]`, `Limit[1/Binomial[2n,n]]` and
-`Limit[Binomial[2n,n]^(1/n)]` **hang** (the numeric probe evaluates `Binomial`
-at n = 10^6), as does the literal-`Sum` spelling of the harmonic-minus-log
-limit.
 
 ### `Residue` and `Simplify` around Gamma poles
 

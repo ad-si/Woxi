@@ -684,6 +684,28 @@ fn check_comparison_under_assumption(
     let right = &operands[1];
     let op = &operators[0];
 
+    if matches!(
+      op,
+      ComparisonOp::Greater
+        | ComparisonOp::GreaterEqual
+        | ComparisonOp::Less
+        | ComparisonOp::LessEqual
+    ) {
+      let mut facts = crate::functions::assumed_sign::AssumedSigns::default();
+      facts.assume(assumption);
+      let difference = minus2(left.clone(), right.clone());
+      let difference = crate::evaluator::evaluate_expr_to_expr(&difference)
+        .unwrap_or(difference);
+      if let Some(sign) = facts.sign(&difference) {
+        return Some(match op {
+          ComparisonOp::Greater => sign > 0,
+          ComparisonOp::GreaterEqual => sign >= 0,
+          ComparisonOp::Less => sign < 0,
+          _ => sign <= 0,
+        });
+      }
+    }
+
     // Patterns: x > 0, x >= 0, x < 0, etc. where x is a known positive/negative var
     if let Expr::Identifier(var_name) = left
       && (is_nonnegative_constant(right) || is_nonpositive_constant(right))
@@ -8734,7 +8756,7 @@ fn negated_operand(expr: &Expr) -> Option<Expr> {
   }
 }
 
-fn current_assumptions() -> Option<Expr> {
+pub(crate) fn current_assumptions() -> Option<Expr> {
   let assumptions_str = crate::ENV.with(|e| {
     e.borrow().get("$Assumptions").map(|sv| match sv {
       crate::StoredValue::Raw(s) => s.clone(),

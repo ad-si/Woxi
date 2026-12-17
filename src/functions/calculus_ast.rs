@@ -18941,6 +18941,15 @@ fn operation_unresolved_at(expr: &Expr, var: &str, point: &Expr) -> bool {
   })
 }
 
+/// Whether `expr` holds a `0^a` with a symbolic exponent, whose value depends
+/// on the sign of `a`.
+fn has_undecided_power_of_zero(expr: &Expr) -> bool {
+  extract_power(expr).is_some_and(|(b, _)| matches!(b, Expr::Integer(0)))
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(has_undecided_power_of_zero)
+}
+
 /// Whether the imaginary unit `I` occurs in `expr`.
 fn expr_contains_imaginary_unit(expr: &Expr) -> bool {
   matches!(expr, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
@@ -19045,7 +19054,56 @@ fn reflect_branch_cut_terms(expr: &Expr, var: &str) -> Option<Expr> {
   Some(go(expr, var, &t))
 }
 
+thread_local! {
+  /// Set for the next limit when its result may carry conditions: only a
+  /// `Limit` the user's expression calls for, not one a strategy or another
+  /// function takes on the way (those need a plain value).
+  static CONDITIONAL_LIMIT: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// The `Limit` of a user expression: `limit_ast` under its options, with
+/// conditions on the parameters where the limit depends on them.
+pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let option = |name: &str| {
+    args[2..].iter().find_map(|a| match a {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == name) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    })
+  };
+  let mut effective = args[..2].to_vec();
+  if let Some(direction) = option("Direction") {
+    effective.push(rule_expr(id_expr("Direction"), direction));
+  }
+  let conditional = !matches!(option("GenerateConditions"),
+    Some(Expr::Identifier(ref v)) if v == "False");
+  let result = if let Some(assumptions) = option("Assumptions") {
+    let mut inner = effective.clone();
+    if !conditional {
+      inner.push(rule_expr(id_expr("GenerateConditions"), bool_expr(false)));
+    }
+    crate::evaluator::assuming_ast(&[assumptions, call("Limit", inner)])?
+  } else {
+    CONDITIONAL_LIMIT.with(|c| c.set(conditional));
+    let result = limit_ast(&effective);
+    CONDITIONAL_LIMIT.with(|c| c.set(false));
+    result?
+  };
+  Ok(match &result {
+    Expr::FunctionCall { name, .. } if name == "Limit" => {
+      unevaluated("Limit", args)
+    }
+    _ => result,
+  })
+}
+
 pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let conditional = CONDITIONAL_LIMIT.with(|c| c.replace(false));
   // Limit[f, {x1 -> a1, …, xn -> an}] is the nested limit
   // lim_{x1 -> a1} ⋯ lim_{xn -> an} f: the last rule is taken first.
   if let Some(Expr::List(rules)) = args.get(1)
@@ -19074,6 +19132,7 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     for item in items {
       let mut item_args = args.to_vec();
       item_args[0] = item.clone();
+      CONDITIONAL_LIMIT.with(|c| c.set(conditional));
       limits.push(limit_ast(&item_args)?);
     }
     return Ok(Expr::List(limits.into()));
@@ -19093,7 +19152,7 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A probe that raises a symbolic base to an infinite power is no answer.
   let result = crate::with_messages_dropped(&["Infinity::indet"], || {
-    limit_strategies(args)
+    limit_strategies(args, conditional)
   });
   if probes_operations {
     crate::pop_quiet();
@@ -19121,7 +19180,11 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(result)
 }
 
-fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
+fn limit_strategies(
+  args: &[Expr],
+  conditional: bool,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::limit_growth::{GrowthLimit, limit_by_growth_at};
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
       "Limit expects 2 or 3 arguments".into(),
@@ -19183,6 +19246,11 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Handle limits at Infinity
   if is_infinity(&point) || is_negative_infinity(&point) {
+    match limit_by_growth_at(&args[0], &var_name, &point, &[], conditional) {
+      GrowthLimit::Value(v) => return Ok(v),
+      GrowthLimit::UnknownSign => return Ok(unevaluated("Limit", args)),
+      GrowthLimit::Unsupported => {}
+    }
     // Replace HarmonicNumber[g] (g -> +Infinity) by its asymptotic expansion so
     // the limit resolves symbolically instead of the numeric fallback summing
     // HarmonicNumber at a huge probe value (astronomically slow — a hang).
@@ -19471,6 +19539,7 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
             || is_negative_infinity(val)
             || matches!(val, Expr::FunctionCall { name, .. } if name == "DirectedInfinity" || name == "Indeterminate");
           if !is_special_marker
+            && !has_undecided_power_of_zero(val)
             && !crate::functions::polynomial_ast::contains_var(val, &var_name)
           {
             return Ok(reconcile_one_sided_direct(
@@ -19487,6 +19556,18 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       // Substitution failed (e.g., division by zero)
     }
+  }
+
+  // Growth analysis in `t`, with `x = point ± 1/t`.
+  let sides: &[i128] = match direction {
+    LimitDirection::FromAbove => &[1],
+    LimitDirection::FromBelow => &[-1],
+    LimitDirection::TwoSided => &[1, -1],
+  };
+  if let GrowthLimit::Value(v) =
+    limit_by_growth_at(&args[0], &var_name, &point, sides, conditional)
+  {
+    return Ok(v);
   }
 
   // A radical whose radicand vanishes at the point to a higher order

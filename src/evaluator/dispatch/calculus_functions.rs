@@ -573,8 +573,8 @@ pub fn dispatch_calculus_functions(
     "NIntegrate" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::nintegrate_ast(args));
     }
-    "Limit" if (2..=3).contains(&args.len()) => {
-      return Some(crate::functions::calculus_ast::limit_ast(args));
+    "Limit" if args.len() >= 2 => {
+      return Some(crate::functions::calculus_ast::limit_call_ast(args));
     }
     "Residue" if args.len() == 2 => {
       return Some(crate::functions::calculus_ast::residue_ast(args));
