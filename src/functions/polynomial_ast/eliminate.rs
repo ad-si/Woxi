@@ -11,16 +11,13 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  // Extract equations
-  let equations: Vec<Expr> = match &args[0] {
-    Expr::List(items) => items.to_vec(),
-    // Single equation
-    eq @ Expr::Comparison { .. } => vec![eq.clone()],
-    eq @ Expr::FunctionCall { name, .. } if name == "Equal" => vec![eq.clone()],
-    _ => {
-      return Ok(unevaluated("Eliminate", args));
-    }
-  };
+  let mut equations = Vec::new();
+  match collect_equations(&args[0], &mut equations) {
+    None => return Ok(unevaluated("Eliminate", args)),
+    Some(false) => return Ok(bool_expr(false)),
+    Some(true) if equations.is_empty() => return Ok(bool_expr(true)),
+    Some(true) => {}
+  }
 
   // Extract variables to eliminate
   let vars_to_eliminate: Vec<String> = match &args[1] {
@@ -41,6 +38,10 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Some(result) = eliminate_by_basis(&equations, &vars_to_eliminate) {
+    return Ok(result);
+  }
+
   let mut eqs = equations;
 
   // Eliminate each variable one at a time
@@ -54,7 +55,10 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Post-process: normalize result equations
   let eqs: Vec<Expr> = eqs
     .into_iter()
-    .map(|eq| normalize_eliminate_result(&eq, &vars_to_eliminate))
+    .map(|eq| {
+      primitive_relation(&eq)
+        .unwrap_or_else(|| normalize_eliminate_result(&eq, &vars_to_eliminate))
+    })
     .collect();
 
   // Return the result
@@ -64,6 +68,687 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Multiple equations: join with And
     Ok(call("And", eqs))
   }
+}
+
+/// The single equations of a system written with lists, `&&` and equations
+/// between lists. `Some(false)` for a system holding `False`, `None` when
+/// something else than an equation is found.
+fn collect_equations(system: &Expr, out: &mut Vec<Expr>) -> Option<bool> {
+  fn all(items: &[Expr], out: &mut Vec<Expr>) -> Option<bool> {
+    let mut consistent = true;
+    for item in items {
+      consistent &= collect_equations(item, out)?;
+    }
+    Some(consistent)
+  }
+  match system {
+    Expr::Identifier(s) if s == "True" => return Some(true),
+    Expr::Identifier(s) if s == "False" => return Some(false),
+    Expr::List(items) => return all(items, out),
+    Expr::FunctionCall { name, args } if name == "And" => {
+      return all(args, out);
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::And,
+      left,
+      right,
+    } => {
+      return all(&[left.as_ref().clone(), right.as_ref().clone()], out);
+    }
+    _ => {}
+  }
+  let (lhs, rhs) = extract_eq_sides(system)?;
+  if let (Expr::List(left), Expr::List(right)) = (&lhs, &rhs) {
+    if left.len() != right.len() {
+      return Some(false);
+    }
+    let pairs: Vec<Expr> = left
+      .iter()
+      .zip(right.iter())
+      .map(|(l, r)| equation(l.clone(), r.clone()))
+      .collect();
+    all(&pairs, out)
+  } else {
+    out.push(equation(lhs, rhs));
+    Some(true)
+  }
+}
+
+fn equation(lhs: Expr, rhs: Expr) -> Expr {
+  Expr::Comparison {
+    operands: vec![lhs, rhs],
+    operators: vec![ComparisonOp::Equal],
+  }
+}
+
+/// Elimination by a Gröbner basis of the numerators of the equations.
+/// Radicals of the eliminated variables become variables of their own, and
+/// so do their sines, cosines and exponentials, which counts as using
+/// inverse functions. `None` for a system that is not algebraic even then.
+fn eliminate_by_basis(equations: &[Expr], vars: &[String]) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  // Indexed variables such as f[1] get a plain name while solving.
+  let all = Expr::List(
+    equations
+      .iter()
+      .filter_map(extract_eq_sides)
+      .map(|(l, r)| minus2(l, r))
+      .collect::<Vec<_>>()
+      .into(),
+  );
+  let mut kernels = EliminationKernels::default();
+  let mut polynomials = Vec::new();
+  let mut denominators = false;
+  for eq in equations {
+    let (lhs, rhs) = extract_eq_sides(eq)?;
+    let fraction =
+      eval(call1("Together", kernels.replace(&minus2(lhs, rhs), vars)?))?;
+    let below = eval(call1("Denominator", fraction.clone()))?;
+    denominators |= vars.iter().any(|v| contains_var(&below, v));
+    polynomials.push(eval(call1("Numerator", fraction))?);
+  }
+  polynomials.append(&mut kernels.relations);
+  let mut eliminated: Vec<Expr> = kernels
+    .names
+    .iter()
+    .map(|n| Expr::Identifier(n.clone()))
+    .collect();
+  if kernels.inverse {
+    // `t` next to `Sin[t]` is not algebraic.
+    if kernels.angles.len() > 1
+      || polynomials
+        .iter()
+        .any(|p| vars.iter().any(|v| contains_var(p, v)))
+    {
+      return None;
+    }
+  } else {
+    eliminated.extend(vars.iter().map(|v| Expr::Identifier(v.clone())));
+  }
+  let variables =
+    eval(call1("Variables", Expr::List(polynomials.clone().into())))?;
+  let Expr::List(variables) = &variables else {
+    return None;
+  };
+  let same = |a: &Expr, b: &Expr| expr_to_string(a) == expr_to_string(b);
+  let kept: Vec<Expr> = variables
+    .iter()
+    .filter(|v| !eliminated.iter().any(|e| same(e, v)))
+    .cloned()
+    .collect();
+  let plain: Vec<Expr> = kept
+    .iter()
+    .enumerate()
+    .map(|(i, v)| match v {
+      Expr::Identifier(_) => v.clone(),
+      _ => Expr::Identifier(format!("$Kept{i}$")),
+    })
+    .collect();
+  for (v, name) in kept.iter().zip(&plain) {
+    if !same(v, name) {
+      for p in &mut polynomials {
+        *p = eval(call(
+          "ReplaceAll",
+          vec![p.clone(), rule_expr(v.clone(), name.clone())],
+        ))?;
+      }
+    }
+  }
+  let symbols: Vec<Expr> = eliminated.iter().chain(&plain).cloned().collect();
+  let is_polynomial = |p: &Expr| {
+    matches!(
+      eval(call(
+        "PolynomialQ",
+        vec![p.clone(), Expr::List(symbols.clone().into())],
+      )),
+      Some(Expr::Identifier(ref b)) if b == "True"
+    )
+  };
+  if !polynomials.iter().all(is_polynomial)
+    || polynomials.iter().any(contains_real)
+  {
+    return None;
+  }
+  let announce = |inverse: bool| {
+    if inverse {
+      crate::emit_message(
+        "Eliminate::ifun: Inverse functions are being used by Eliminate, so \
+         some solutions may not be found; use Reduce for complete solution \
+         information.",
+      );
+    }
+  };
+  let form = |p: &Expr| EliminationForm::of(p, &plain, &kept);
+
+  // A linear system in the echelon form of the kept variables.
+  if let Some(rows) = eliminate_linear(&polynomials, &eliminated, &plain) {
+    announce(kernels.inverse);
+    let rows = match rows {
+      None => return Some(bool_expr(false)),
+      Some(rows) if rows.is_empty() => return Some(bool_expr(true)),
+      Some(rows) => rows,
+    };
+    let single = rows.len() == 1;
+    let results: Vec<Expr> = rows
+      .iter()
+      .map(|row| form(row)?.linear(single))
+      .collect::<Option<_>>()?;
+    return Some(joined(results));
+  }
+
+  let basis = eval(call(
+    "GroebnerBasis",
+    vec![
+      Expr::List(polynomials.into()),
+      Expr::List(plain.clone().into()),
+      Expr::List(eliminated.into()),
+    ],
+  ))?;
+  let Expr::List(basis) = &basis else {
+    return None;
+  };
+  announce(kernels.inverse);
+  let basis: Vec<&Expr> = basis
+    .iter()
+    .filter(|p| !matches!(p, Expr::Integer(0)))
+    .collect();
+  match basis.as_slice() {
+    [] => return Some(bool_expr(true)),
+    [Expr::Integer(_)] => return Some(bool_expr(false)),
+    _ => {}
+  }
+  let mut forms: Vec<EliminationForm> =
+    basis.into_iter().rev().map(form).collect::<Option<_>>()?;
+  if let [only] = forms.as_mut_slice() {
+    if (kernels.inverse || denominators)
+      && let Some(result) = only.isolated(&expr_to_string(&all))
+    {
+      return Some(result);
+    }
+    if only.degree == 1 {
+      return only.linear(true);
+    }
+    let result = only.vanishing();
+    return Some(match substitution_sign(equations, vars, &result) {
+      Some(-1) => only.with_sign(-1),
+      _ => result,
+    });
+  }
+  forms.sort_by_key(|f| (f.degree, f.variable_count()));
+  Some(joined(
+    forms.iter().map(EliminationForm::vanishing).collect(),
+  ))
+}
+
+/// A nonlinear polynomial relation without fractions, as `p == 0`.
+fn primitive_relation(eq: &Expr) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let (lhs, rhs) = extract_eq_sides(eq)?;
+  let polynomial =
+    eval(call1("Numerator", call1("Together", minus2(lhs, rhs))))?;
+  let variables = eval(call1("Variables", polynomial.clone()))?;
+  let Expr::List(vars) = &variables else {
+    return None;
+  };
+  if contains_real(&polynomial)
+    || vars.iter().any(|v| !matches!(v, Expr::Identifier(_)))
+  {
+    return None;
+  }
+  let form = EliminationForm::of(&polynomial, vars, vars)?;
+  (form.degree > 1).then(|| form.vanishing())
+}
+
+fn joined(mut results: Vec<Expr>) -> Expr {
+  if results.len() == 1 {
+    results.remove(0)
+  } else {
+    call("And", results)
+  }
+}
+
+/// Forward elimination on a linear system with rational coefficients: the
+/// variables `eliminated` go first and then the `kept` ones, each by the
+/// shortest equation that holds it. `None` for another kind of
+/// system, `Some(None)` for an inconsistent one.
+#[allow(clippy::type_complexity)]
+fn eliminate_linear(
+  polynomials: &[Expr],
+  eliminated: &[Expr],
+  kept: &[Expr],
+) -> Option<Option<Vec<Expr>>> {
+  let vars: Vec<Expr> = eliminated.iter().chain(kept).cloned().collect();
+  let reduce = |row: &mut Vec<i128>| {
+    let content = row
+      .iter()
+      .fold(0i128, |g, &c| crate::functions::math_ast::gcd_i128(g, c));
+    if content > 1 {
+      for c in row.iter_mut() {
+        *c /= content;
+      }
+    }
+  };
+  let mut rows: Vec<Vec<i128>> = Vec::new();
+  for p in polynomials {
+    let form = EliminationForm::of(p, &vars, &vars)?;
+    if form.degree > 1 {
+      return None;
+    }
+    let mut common = 1i128;
+    let mut entries = Vec::new();
+    for (exponents, c) in &form.terms {
+      let (n, d) = crate::functions::math_ast::expr_to_rational(c)?;
+      common = common
+        .checked_mul(d / crate::functions::math_ast::gcd_i128(common, d))?;
+      let column = exponents.iter().position(|&e| e > 0).unwrap_or(vars.len());
+      entries.push((column, n, d));
+    }
+    let mut row = vec![0i128; vars.len() + 1];
+    for (column, n, d) in entries {
+      row[column] = n.checked_mul(common / d)?;
+    }
+    reduce(&mut row);
+    rows.push(row);
+  }
+  let mut echelon = Vec::new();
+  for column in 0..vars.len() {
+    let size = |row: &Vec<i128>| row.iter().filter(|&&c| c != 0).count();
+    let Some(pivot) = (0..rows.len())
+      .filter(|&i| rows[i][column] != 0)
+      .min_by_key(|&i| size(&rows[i]))
+    else {
+      continue;
+    };
+    let pivot = rows.remove(pivot);
+    for row in &mut rows {
+      let (a, b) = (pivot[column], row[column]);
+      if b == 0 {
+        continue;
+      }
+      for (c, p) in row.iter_mut().zip(&pivot) {
+        *c = c.checked_mul(a)?.checked_sub(p.checked_mul(b)?)?;
+      }
+      reduce(row);
+    }
+    if column >= eliminated.len() {
+      echelon.push(pivot);
+    }
+  }
+  if rows.iter().any(|row| row.iter().any(|&c| c != 0)) {
+    return Some(None);
+  }
+  Some(Some(
+    echelon
+      .into_iter()
+      .map(|row| {
+        let terms = row
+          .iter()
+          .enumerate()
+          .filter(|(_, c)| **c != 0)
+          .map(|(i, c)| match vars.get(i) {
+            Some(v) => times2(Expr::Integer(*c), v.clone()),
+            None => Expr::Integer(*c),
+          })
+          .collect();
+        crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+          .unwrap_or(Expr::Integer(0))
+      })
+      .collect(),
+  ))
+}
+
+/// The sign of the polynomial of `result` (an equation `p == 0`) relative to
+/// what substituting the solution of one equation leaves of the other, right
+/// side minus left side. This is the sign `Eliminate` prints for two
+/// equations defining a variable each.
+fn substitution_sign(
+  equations: &[Expr],
+  vars: &[String],
+  result: &Expr,
+) -> Option<i128> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let ([first, second], [var]) = (equations, vars) else {
+    return None;
+  };
+  let (polynomial, _) = extract_eq_sides(result)?;
+  for (solved, other) in [(first, second), (second, first)] {
+    let (l, r) = extract_eq_sides(solved)?;
+    let (value_l, value_r) = extract_eq_sides(other)?;
+    if crate::functions::math_ast::try_eval_to_f64(&value_r).is_some()
+      || max_power_int(&expand_and_combine(&minus2(l.clone(), r.clone())), var)
+        != Some(1)
+    {
+      continue;
+    }
+    let slope =
+      eval(call("D", vec![minus2(l, r), Expr::Identifier(var.clone())]))?;
+    let difference =
+      expand_and_combine(&minus2(value_l.clone(), value_r.clone()));
+    if max_power_int(&difference, var) == Some(1)
+      && crate::functions::math_ast::try_eval_to_f64(&slope).is_none()
+    {
+      return None;
+    }
+    let value = solve_for_var(solved, var)?;
+    let rest = crate::syntax::substitute_variable(
+      &minus2(value_r, value_l),
+      var,
+      &value,
+    );
+    let rest = eval(call1("Numerator", call1("Together", rest)))?;
+    let ratio = eval(call1("Cancel", div2(rest, polynomial)))?;
+    let ratio = crate::functions::math_ast::try_eval_to_f64(&ratio)?;
+    return Some(if ratio < 0.0 { -1 } else { 1 });
+  }
+  None
+}
+
+fn contains_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) | Expr::BigFloat(..) => true,
+    Expr::FunctionCall { args, .. } => args.iter().any(contains_real),
+    Expr::BinaryOp { left, right, .. } => {
+      contains_real(left) || contains_real(right)
+    }
+    Expr::UnaryOp { operand, .. } => contains_real(operand),
+    _ => false,
+  }
+}
+
+/// New variables standing for non-polynomial functions of the eliminated
+/// variables, with the polynomial relations between them.
+#[derive(Default)]
+struct EliminationKernels {
+  names: Vec<String>,
+  seen: Vec<(String, Expr)>,
+  relations: Vec<Expr>,
+  /// The arguments of the sines, cosines and exponentials met.
+  angles: Vec<String>,
+  inverse: bool,
+}
+
+impl EliminationKernels {
+  fn fresh(&mut self) -> Expr {
+    let name = format!("$Eliminate{}$", self.names.len());
+    self.names.push(name.clone());
+    Expr::Identifier(name)
+  }
+
+  /// The variable standing for `kernel`, made with `relation` when new.
+  fn variable(&mut self, kernel: &Expr) -> (Expr, bool) {
+    let key = expr_to_string(kernel);
+    if let Some((_, v)) = self.seen.iter().find(|(k, _)| *k == key) {
+      return (v.clone(), false);
+    }
+    let v = self.fresh();
+    self.seen.push((key, v.clone()));
+    (v, true)
+  }
+
+  fn use_inverse_at(&mut self, argument: &Expr) {
+    self.inverse = true;
+    let key = expr_to_string(argument);
+    if !self.angles.contains(&key) {
+      self.angles.push(key);
+    }
+  }
+
+  fn replace(&mut self, e: &Expr, vars: &[String]) -> Option<Expr> {
+    if !vars.iter().any(|v| contains_var(e, v)) {
+      return Some(e.clone());
+    }
+    match e {
+      Expr::Identifier(_) => Some(e.clone()),
+      Expr::UnaryOp { op, operand } => Some(Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(self.replace(operand, vars)?),
+      }),
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => self.replace_power(left, right, vars),
+      Expr::BinaryOp { op, left, right } => Some(Expr::BinaryOp {
+        op: *op,
+        left: Box::new(self.replace(left, vars)?),
+        right: Box::new(self.replace(right, vars)?),
+      }),
+      Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+        ("Plus" | "Times", _) => Some(call(
+          name,
+          args
+            .iter()
+            .map(|a| self.replace(a, vars))
+            .collect::<Option<_>>()?,
+        )),
+        ("Power", [base, exponent]) => self.replace_power(base, exponent, vars),
+        ("Sqrt", [base]) => {
+          self.replace_power(base, &make_rational(1, 2), vars)
+        }
+        ("Sin" | "Cos", [argument]) => {
+          self.use_inverse_at(argument);
+          let (cosine, new) = self.variable(&call1("Cos", argument.clone()));
+          let (sine, _) = self.variable(&call1("Sin", argument.clone()));
+          if new {
+            self.relations.push(plus(vec![
+              pow2(cosine.clone(), Expr::Integer(2)),
+              pow2(sine.clone(), Expr::Integer(2)),
+              Expr::Integer(-1),
+            ]));
+          }
+          Some(if name == "Cos" { cosine } else { sine })
+        }
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
+  fn replace_power(
+    &mut self,
+    base: &Expr,
+    exponent: &Expr,
+    vars: &[String],
+  ) -> Option<Expr> {
+    let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+    let depends = |e: &Expr| vars.iter().any(|v| contains_var(e, v));
+    if !depends(exponent) {
+      if let Expr::Integer(_) = exponent {
+        return Some(pow2(self.replace(base, vars)?, exponent.clone()));
+      }
+      // base^(p/q) is w^p with w^q = base.
+      let (p, q) = crate::functions::math_ast::expr_to_rational(exponent)?;
+      let (root, new) = self.variable(&pow2(base.clone(), make_rational(1, q)));
+      if new {
+        let inner = self.replace(base, vars)?;
+        let power = pow2(root.clone(), Expr::Integer(q));
+        self.relations.push(eval(call1(
+          "Numerator",
+          call1("Together", minus2(power, inner)),
+        ))?);
+      }
+      return Some(pow2(root, Expr::Integer(p)));
+    }
+    // b^(k t) is (b^t)^k for whole k.
+    if depends(base) {
+      return None;
+    }
+    let [var] = vars
+      .iter()
+      .filter(|v| contains_var(exponent, v))
+      .collect::<Vec<_>>()[..]
+    else {
+      return None;
+    };
+    let quotient = eval(div2(exponent.clone(), Expr::Identifier(var.clone())))?;
+    let Expr::Integer(k) = quotient else {
+      return None;
+    };
+    let unit = pow2(base.clone(), Expr::Identifier(var.clone()));
+    self.use_inverse_at(&unit);
+    let (unit, _) = self.variable(&unit);
+    Some(pow2(unit, Expr::Integer(k)))
+  }
+}
+
+/// A polynomial relation left over by an elimination, as terms with integer
+/// coefficients and exponents of `vars`.
+struct EliminationForm {
+  vars: Vec<Expr>,
+  terms: Vec<(Vec<i128>, Expr)>,
+  degree: i128,
+}
+
+impl EliminationForm {
+  /// The terms of `polynomial` in the plain names `symbols` of `vars`.
+  fn of(polynomial: &Expr, symbols: &[Expr], vars: &[Expr]) -> Option<Self> {
+    let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+    let rules = eval(call(
+      "CoefficientRules",
+      vec![polynomial.clone(), Expr::List(symbols.to_vec().into())],
+    ))?;
+    let Expr::List(rules) = &rules else {
+      return None;
+    };
+    let mut terms = Vec::new();
+    for rule in rules {
+      let Expr::Rule {
+        pattern,
+        replacement,
+      } = rule
+      else {
+        return None;
+      };
+      let Expr::List(exponents) = pattern.as_ref() else {
+        return None;
+      };
+      let exponents: Vec<i128> = exponents
+        .iter()
+        .map(|e| match e {
+          Expr::Integer(n) => Some(*n),
+          _ => None,
+        })
+        .collect::<Option<_>>()?;
+      terms.push((exponents, replacement.as_ref().clone()));
+    }
+    let degree = terms.iter().map(|(e, _)| e.iter().sum()).max()?;
+    Some(Self {
+      vars: vars.to_vec(),
+      terms,
+      degree,
+    })
+  }
+
+  fn sum(&self, terms: &[(Vec<i128>, Expr)], sign: i128) -> Option<Expr> {
+    let products = terms
+      .iter()
+      .map(|(exponents, coefficient)| {
+        let mut factors = vec![Expr::Integer(sign), coefficient.clone()];
+        for (v, e) in self.vars.iter().zip(exponents) {
+          factors.push(pow2(v.clone(), Expr::Integer(*e)));
+        }
+        times(factors)
+      })
+      .collect();
+    crate::evaluator::evaluate_expr_to_expr(&plus(products)).ok()
+  }
+
+  fn variable_count(&self) -> usize {
+    (0..self.vars.len())
+      .filter(|&i| self.terms.iter().any(|(e, _)| e[i] > 0))
+      .count()
+  }
+
+  /// The term of the highest total degree.
+  fn leading(&self) -> Option<&(Vec<i128>, Expr)> {
+    self
+      .terms
+      .iter()
+      .filter(|(e, _)| e.iter().sum::<i128>() == self.degree)
+      .max_by(|a, b| a.0.cmp(&b.0))
+  }
+
+  /// `p == 0` with a positive leading term.
+  fn vanishing(&self) -> Expr {
+    self.with_sign(1)
+  }
+
+  /// `p == 0` with a leading term of the given sign.
+  fn with_sign(&self, sign: i128) -> Expr {
+    let sign = match self.leading() {
+      Some((_, c)) if is_negative_number(c) => -sign,
+      _ => sign,
+    };
+    let sum = self
+      .sum(&self.terms, sign)
+      .unwrap_or_else(|| Expr::Integer(0));
+    equation(sum, Expr::Integer(0))
+  }
+
+  /// A linear relation with its first variable alone on one side: on the
+  /// right for a relation of its own (`7 + 2 y == x`), on the left within a
+  /// system or when it is the only variable.
+  fn linear(&self, single: bool) -> Option<Expr> {
+    let first = (0..self.vars.len())
+      .find(|&i| self.terms.iter().any(|(e, _)| e[i] > 0))?;
+    let (own, rest): (Vec<_>, Vec<_>) =
+      self.terms.iter().cloned().partition(|(e, _)| e[first] > 0);
+    let sign = if is_negative_number(&own[0].1) { -1 } else { 1 };
+    let own = self.sum(&own, sign)?;
+    let constant = rest.iter().all(|(e, _)| e.iter().all(|&n| n == 0));
+    let other = self.sum(&rest, -sign)?;
+    let other = if rest.len() > 1 {
+      crate::evaluator::evaluate_expr_to_expr(&call1("FactorTerms", other))
+        .ok()?
+    } else {
+      other
+    };
+    Some(if !single || constant {
+      equation(own, other)
+    } else {
+      equation(other, own)
+    })
+  }
+
+  /// `rest == v^n` or `v == rest` for a variable that occurs in one term
+  /// only, a linear one first and else the first one mentioned in `system`;
+  /// the leading term alone when there is none.
+  fn isolated(&self, system: &str) -> Option<Expr> {
+    let lone = |i: usize| {
+      let mut with = self.terms.iter().filter(|(e, _)| e[i] > 0);
+      let term = with.next()?;
+      let pure = term.0.iter().filter(|&&n| n > 0).count() == 1;
+      (with.next().is_none() && pure).then(|| (i, term.0[i]))
+    };
+    let mut candidates: Vec<(usize, i128)> =
+      (0..self.vars.len()).filter_map(lone).collect();
+    let names: Vec<String> = self.vars.iter().map(expr_to_string).collect();
+    candidates.sort_by_key(|&(i, n)| {
+      (n != 1, system.find(&names[i]).unwrap_or(usize::MAX))
+    });
+    let (own, n) = match candidates.first() {
+      Some(&(i, n)) => (self.terms.iter().find(|(e, _)| e[i] > 0)?, n),
+      None => (self.leading()?, 1),
+    };
+    let rest: Vec<_> = self
+      .terms
+      .iter()
+      .filter(|t| t.0 != own.0)
+      .cloned()
+      .collect();
+    let sign = if is_negative_number(&own.1) { -1 } else { 1 };
+    let own = self.sum(std::slice::from_ref(own), sign)?;
+    let other = self.sum(&rest, -sign)?;
+    Some(if n == 1 && self.degree > 1 {
+      equation(own, other)
+    } else {
+      equation(other, own)
+    })
+  }
+}
+
+fn is_negative_number(e: &Expr) -> bool {
+  crate::functions::math_ast::try_eval_to_f64(e).is_some_and(|v| v < 0.0)
 }
 
 /// Solve an equation for a variable, returning the value expression.

@@ -1317,11 +1317,19 @@ re-evaluating the result tree after simplification completes, not inside
 left-associatively and flips the inner pair, while WL sees a flat `Times`.
 Needs parser-level `Times` flattening.
 
-### `Eliminate` clears denominators differently
+### `Eliminate` with inverse functions, inexact or symbolic coefficients
 
-`Eliminate[{x + y == 1, x - y == 2}, y]` is `x == 3/2` in Woxi and `2*x == 3`
-in WL, which keeps integer coefficients.
+```wl
+Eliminate[{x == Log[t], y == t^2}, t]          (* y == E^(2*x); Woxi: -x + Log[-Sqrt[y]] == 0 *)
+Eliminate[{x == Cos[t], y == Cos[2 t]}, t]     (* ArcCos[y] == 2*ArcCos[x]; Woxi keeps t *)
+Eliminate[{x == Cos[t] + 1, y == Sin[t]}, t]   (* -y^2 == -2*x + x^2; Woxi: 2*x - x^2 == y^2 *)
+Eliminate[{x == 1.5 t, y == t}, t]             (* 0. + 1.5*y == x; Woxi: y == 0.6666666666666666*x *)
+Eliminate[{x == a t + c, y == b t + d}, t]     (* same relation, opposite overall sign *)
+```
 
+The first two are wrong in Woxi: logarithms of the eliminated variable and
+sines or cosines of different multiples of it get no variable of their own
+in the Groebner basis. The others differ in form only.
 
 ### Built-ins receive the `Unevaluated` wrapper instead of its content
 

@@ -30941,3 +30941,227 @@ mod inverse_trig_of_its_function_on_an_interval {
     }
   }
 }
+
+mod eliminate_matches_the_groebner_normal_form {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      ("Eliminate[{x, y} == {2 t + 1, t - 3}, t]", "7 + 2*y == x"),
+      ("Eliminate[{x == 2 t + 1, y == t - 3}, t]", "7 + 2*y == x"),
+      (
+        "Eliminate[{{x, y} == {2 t + 1, t - 3}, z == t}, t]",
+        "x == 1 + 2*z && y == -3 + z",
+      ),
+      (
+        "Eliminate[{x, y} == {t + 1, t^2}, t]",
+        "1 - 2*x + x^2 - y == 0",
+      ),
+      (
+        "Eliminate[{x == t + 1, y == t^2}, t]",
+        "1 - 2*x + x^2 - y == 0",
+      ),
+      ("Eliminate[{x == 3 t, y == 2 t}, t]", "3*y == 2*x"),
+      (
+        "Eliminate[{x == t/2, y == t/3 + 1}, t]",
+        "3*(-1 + y) == 2*x",
+      ),
+      ("Eliminate[{x == 2 t, y == t^3}, t]", "x^3 - 8*y == 0"),
+      ("Eliminate[{x == Cos[t], y == Sin[t]}, t]", "1 - y^2 == x^2"),
+      (
+        "Eliminate[{2 x + y == z, 3 x - y == 5}, x]",
+        "-10 + 3*z == 5*y",
+      ),
+      (
+        "Eliminate[{2 x + 3 y == z, x - y == w}, y]",
+        "5*x - z == 3*w",
+      ),
+      (
+        "Eliminate[{a x + y == 1, x - y == 2}, y]",
+        "-3 + x + a*x == 0",
+      ),
+      (
+        "Eliminate[{x == 2 s + t, y == s - t, z == s + 3 t}, {s, t}]",
+        "5*y + 3*z == 4*x",
+      ),
+      (
+        "Eliminate[{{x, y}, z} == {{2 t + 1, t - 3}, t}, t]",
+        "x == 1 + 2*z && y == -3 + z",
+      ),
+      ("Eliminate[x == 2 t && y == 3 t, t]", "2*y == 3*x"),
+      ("Eliminate[{x == t/3 + 1, y == 5 t/6}, t]", "5 + 2*y == 5*x"),
+      (
+        "Eliminate[{f == x^2 + y^2, x == 2 y}, y]",
+        "-4*f + 5*x^2 == 0",
+      ),
+      ("Eliminate[{x - 2 t == 1, y - t == 4}, t]", "-7 + 2*y == x"),
+      ("Eliminate[x^2 + y^2 == 1, t]", "-1 + x^2 + y^2 == 0"),
+      ("Eliminate[x^2 - y == 0, t]", "x^2 - y == 0"),
+      ("Eliminate[x - y^2 == 0, t]", "-x + y^2 == 0"),
+      ("Eliminate[x + y^2 == 3, t]", "-3 + x + y^2 == 0"),
+      ("Eliminate[x^2 + y == 3, t]", "-3 + x^2 + y == 0"),
+      ("Eliminate[x y == 1, t]", "-1 + x*y == 0"),
+      ("Eliminate[x y == x + y, t]", "-x - y + x*y == 0"),
+      ("Eliminate[x^2 == 4, t]", "-4 + x^2 == 0"),
+      ("Eliminate[x == 4, t]", "x == 4"),
+      ("Eliminate[2 x == 4, t]", "x == 2"),
+      ("Eliminate[2 x + 3 == 4 y - 7, t]", "-5 + 2*y == x"),
+      ("Eliminate[x^2 == y^2, t]", "x^2 - y^2 == 0"),
+      ("Eliminate[x^3 + y^3 == z^3, t]", "x^3 + y^3 - z^3 == 0"),
+      ("Eliminate[x^2 + y^2 == z^2, t]", "x^2 + y^2 - z^2 == 0"),
+      (
+        "Eliminate[x^2 + x y + y^2 == 1, t]",
+        "-1 + x^2 + x*y + y^2 == 0",
+      ),
+      (
+        "Eliminate[x^2 + y^2 + x == 1, t]",
+        "-1 + x + x^2 + y^2 == 0",
+      ),
+      (
+        "Eliminate[x^2 + y^2 + y == 1, t]",
+        "-1 + x^2 + y + y^2 == 0",
+      ),
+      ("Eliminate[a x + b y == c, t]", "-c + a*x + b*y == 0"),
+      ("Eliminate[a x + y == 1, t]", "-1 + a*x + y == 0"),
+      ("Eliminate[a x^2 + b x + c == 0, t]", "c + b*x + a*x^2 == 0"),
+      ("Eliminate[x/2 + y/3 == 1, t]", "-2*(-3 + y) == 3*x"),
+      ("Eliminate[x/2 - y/3 == 1, t]", "2*(3 + y) == 3*x"),
+      ("Eliminate[2 x + 4 y == 6, t]", "3 - 2*y == x"),
+      ("Eliminate[2 x + 4 y + 2 z == 6, t]", "3 - 2*y - z == x"),
+      ("Eliminate[x + y + z == 0, t]", "-y - z == x"),
+      ("Eliminate[x - y - z == 0, t]", "y + z == x"),
+      ("Eliminate[-x - y - z == 1, t]", "-1 - y - z == x"),
+      ("Eliminate[y + 2 z == 4 w + 6, t]", "-6 + y + 2*z == 4*w"),
+      ("Eliminate[2 x - 3 y == 0, t]", "3*y == 2*x"),
+      ("Eliminate[2 x + 3 y == 0, t]", "-3*y == 2*x"),
+      ("Eliminate[3 x == 5 y + 10, t]", "5*(2 + y) == 3*x"),
+      ("Eliminate[3 x == 5 y + 10 z, t]", "5*(y + 2*z) == 3*x"),
+      ("Eliminate[x^4 + y^2 == 1, t]", "-1 + x^4 + y^2 == 0"),
+      ("Eliminate[x^2 + y^4 == 1, t]", "-1 + x^2 + y^4 == 0"),
+      (
+        "Eliminate[2 x^2 + 3 y^2 == 5, t]",
+        "-5 + 2*x^2 + 3*y^2 == 0",
+      ),
+      ("Eliminate[x^2 == 2 y + 3, t]", "-3 + x^2 - 2*y == 0"),
+      ("Eliminate[f == m g, t]", "-f + g*m == 0"),
+      ("Eliminate[v^2 == u^2 + 2 a s, t]", "2*a*s + u^2 - v^2 == 0"),
+      (
+        "Eliminate[{x == r Cos[t], y == r Sin[t]}, t]",
+        "r^2 - y^2 == x^2",
+      ),
+      (
+        "Eliminate[{v == a t, s == a t^2/2}, t]",
+        "-2*a*s + v^2 == 0",
+      ),
+      (
+        "Eliminate[{v == u + a t, s == u t + a t^2/2}, t]",
+        "-2*a*s - u^2 + v^2 == 0",
+      ),
+      ("Eliminate[{x == t^2, y == t^3}, t]", "x^3 - y^2 == 0"),
+      (
+        "Eliminate[{x == t^2 + 1, y == t^3 - t}, t]",
+        "-4 + 8*x - 5*x^2 + x^3 - y^2 == 0",
+      ),
+      (
+        "Eliminate[{a == x + y, b == x*y}, x]",
+        "-b + a*y - y^2 == 0",
+      ),
+      (
+        "Eliminate[{a == x + y, b == x*y, c == x^2 + y^2}, {x, y}]",
+        "a^2 - 2*b - c == 0",
+      ),
+      ("Eliminate[{x + y == 3, x - y == 1}, y]", "x == 2"),
+      ("Eliminate[{x + y == 3, x - y == 1}, {x, y}]", "True"),
+      ("Eliminate[{x == 1, x == 2}, x]", "False"),
+      ("Eliminate[{x == 1, y == 2}, x]", "y == 2"),
+      ("Eliminate[{x == E^t, y == E^(2 t)}, t]", "y == x^2"),
+      ("Eliminate[{x == 1/t, y == t + 1}, t]", "x*y == 1 + x"),
+      (
+        "Eliminate[{x == Sqrt[t], y == t + 1}, t]",
+        "1 + x^2 - y == 0",
+      ),
+      ("Eliminate[{x == t, y == t, z == t}, t]", "x == y && y == z"),
+      (
+        "Eliminate[{x == 2 t, y == 3 t, z == t^2}, t]",
+        "3*x - 2*y == 0 && y^2 - 9*z == 0",
+      ),
+      ("Eliminate[{x == y, y == z}, w]", "x == y && y == z"),
+      (
+        "Eliminate[{f[1] == t + 1, y == t^2}, t]",
+        "1 - y - 2*f[1] + f[1]^2 == 0",
+      ),
+      (
+        "Eliminate[{x[1] == t + 1, x[2] == t - 1}, t]",
+        "2 + x[2] == x[1]",
+      ),
+      (
+        "Eliminate[{x == 2 t + 1, y == t - 3, 3 z == t}, t]",
+        "x == 1 + 6*z && y == 3*(-1 + z)",
+      ),
+      (
+        "Eliminate[{2 x == 3 y, 5 y == 7 z}, w]",
+        "2*x == 3*y && 5*y == 7*z",
+      ),
+      (
+        "Eliminate[{x == 2 t, y == 3 t, z == 5 t}, t]",
+        "3*x == 2*y && 5*y == 3*z",
+      ),
+      (
+        "Eliminate[{x + y + z == 1, x - y == 3}, t]",
+        "x == 3 + y && 2*y == -2 - z",
+      ),
+      ("Eliminate[{x == 2, y == 3}, t]", "x == 2 && y == 3"),
+      ("Eliminate[{2 x == 3, y == 3}, t]", "2*x == 3 && y == 3"),
+      (
+        "Eliminate[{x == t, y == 2, z == t^2}, t]",
+        "-2 + y == 0 && x^2 - z == 0",
+      ),
+      (
+        "Eliminate[{x == y z, y == 2}, t]",
+        "-2 + y == 0 && x - 2*z == 0",
+      ),
+      ("Eliminate[{x == E^t, y == E^(3 t)}, t]", "y == x^3"),
+      ("Eliminate[{x == E^t, y == E^(-t)}, t]", "x*y == 1"),
+      (
+        "Eliminate[{x == 2 Cos[t], y == 3 Sin[t]}, t]",
+        "36 - 4*y^2 == 9*x^2",
+      ),
+      ("Eliminate[{x == t^(1/3), y == t}, t]", "x^3 - y == 0"),
+      (
+        "Eliminate[{x == Sqrt[1 - t^2], y == 2 t}, t]",
+        "-4 + 4*x^2 + y^2 == 0",
+      ),
+      (
+        "Eliminate[{x == t/(1 + t), y == 1/(1 + t)}, t]",
+        "1 - y == x",
+      ),
+      (
+        "Eliminate[{x == (1 - t^2)/(1 + t^2), y == 2 t/(1 + t^2)}, t]",
+        "1 - y^2 == x^2",
+      ),
+      ("Eliminate[True, t]", "True"),
+      ("Eliminate[False, t]", "False"),
+      ("Eliminate[{x == t, False}, t]", "False"),
+      ("Eliminate[{x == 2 t, y == t}, {t}]", "2*y == x"),
+      ("Eliminate[{x == a t, y == b t}, t]", "-(b*x) + a*y == 0"),
+      (
+        "Eliminate[{p == 2 (a + b), s == a b}, b]",
+        "-2*a^2 + a*p - 2*s == 0",
+      ),
+      ("Eliminate[{e == m c^2, m == r v}, m]", "-e + c^2*r*v == 0"),
+      (
+        "Eliminate[{x^2 + y^2 == 1, x + y == s}, y]",
+        "-1 + s^2 - 2*s*x + 2*x^2 == 0",
+      ),
+      ("Eliminate[{x == t}, t]", "True"),
+      (
+        "Eliminate[{x == u v, y == u^2, z == v^2}, {u, v}]",
+        "x^2 - y*z == 0",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
