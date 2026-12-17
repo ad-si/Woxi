@@ -29,6 +29,7 @@ pub mod inverse_ranges;
 mod linear_programming;
 mod mfactor;
 mod minimal_polynomial;
+mod nonlinear_program;
 mod poly_expand;
 mod polynomial_division;
 mod polynomial_extended_gcd;

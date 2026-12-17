@@ -23618,7 +23618,10 @@ fn minimize_lp_2d(
 
 /// Solve the dense linear system `a * x = b` with Gaussian elimination
 /// and partial pivoting. Returns None when the matrix is singular.
-fn solve_dense_linear_system(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+pub(super) fn solve_dense_linear_system(
+  a: &[Vec<f64>],
+  b: &[f64],
+) -> Option<Vec<f64>> {
   let n = b.len();
   let mut aug: Vec<Vec<f64>> = a
     .iter()
@@ -26780,7 +26783,7 @@ pub(super) fn solve_linear_symbolic(
 }
 
 /// The first `n` primes, the bases of a Halton sequence.
-fn first_primes(n: usize) -> Vec<usize> {
+pub(super) fn first_primes(n: usize) -> Vec<usize> {
   let mut primes = Vec::with_capacity(n);
   let mut candidate = 2;
   while primes.len() < n {
@@ -26793,7 +26796,7 @@ fn first_primes(n: usize) -> Vec<usize> {
 }
 
 /// The van der Corput radical inverse of `k` in base `b`, in [0, 1).
-fn radical_inverse(mut k: usize, b: usize) -> f64 {
+pub(super) fn radical_inverse(mut k: usize, b: usize) -> f64 {
   let (mut value, mut scale) = (0.0, 1.0 / b as f64);
   while k > 0 {
     value += (k % b) as f64 * scale;
@@ -27481,8 +27484,11 @@ fn nminimize_ast_impl(
                   val = crate::syntax::substitute_variable(&val, fname, fv);
                 }
               }
-              let val =
-                crate::evaluator::evaluate_expr_to_expr(&val).unwrap_or(val);
+              let val = crate::evaluator::evaluate_expr_to_expr(&call1(
+                "N",
+                val.clone(),
+              ))
+              .unwrap_or(val);
               full_rules.push(Expr::Rule {
                 pattern: pattern.clone(),
                 replacement: Box::new(val),
@@ -27543,10 +27549,13 @@ fn nminimize_ast_impl(
   });
   if has_coupling_constraint {
     // The grid sampler below only understands per-variable box bounds, so a
-    // coupling constraint would be silently ignored. Always run the numeric
-    // penalty-method optimizer, which honors arbitrary constraints.
-    let numeric =
-      nminimize_penalty(&objective, &constraints, &vars, maximize).ok();
+    // coupling constraint would be silently ignored.
+    let numeric = nminimize_coupled(&objective, &constraints, &vars, maximize);
+    if let Some(Expr::List(parts)) = &numeric
+      && try_eval_to_f64(&parts[0]).is_none()
+    {
+      return Ok(nminimize_unbounded_result(&vars, maximize));
+    }
 
     // Also try the full symbolic Minimize/Maximize dispatch (it exercises
     // specialized closed-form handlers). The symbolic solver is not always
@@ -29240,8 +29249,8 @@ fn eval_expr_at_point(expr: &Expr, vars: &[String], point: &[f64]) -> f64 {
   }
 }
 
-/// Total constraint violation at a point (0 when feasible, +∞ if any
-/// constraint can't be evaluated numerically).
+/// Total constraint violation at a point, relative to the sides compared (0
+/// when feasible, +∞ if any constraint can't be evaluated numerically).
 fn constraint_violation(
   comparisons: &[AtomicComparison],
   vars: &[String],
@@ -29255,12 +29264,13 @@ fn constraint_violation(
     if !l.is_finite() || !r.is_finite() {
       return f64::INFINITY;
     }
-    total += match c.op {
+    let violation = match c.op {
       C::Less | C::LessEqual => (l - r).max(0.0),
       C::Greater | C::GreaterEqual => (r - l).max(0.0),
       C::Equal => (l - r).abs(),
       _ => 0.0,
     };
+    total += violation / l.abs().max(r.abs()).max(1.0);
   }
   total
 }
@@ -29355,13 +29365,10 @@ fn pick_best_optimum(
   }
 }
 
-/// Numeric penalty-method optimizer for problems whose constraints couple
-/// several variables (e.g. `x*y >= 1`, `x^2 + y^2 <= 4`). Uses multi-start
 /// Nelder–Mead simplex minimization of an arbitrary `n`-dimensional closure.
 /// Builds an initial simplex of size `step` around `start` and returns the best
-/// vertex found. Used both as the penalty-method inner solver and as a local
-/// polish for the grid-sampler path.
-fn nelder_mead_min(
+/// vertex found.
+pub(super) fn nelder_mead_min(
   f: &dyn Fn(&[f64]) -> f64,
   start: &[f64],
   step: f64,
@@ -29466,219 +29473,41 @@ fn nelder_mead_min(
   simplex[best].clone()
 }
 
-/// Nelder–Mead on `objective + mu * violation` with penalty continuation.
-fn nminimize_penalty(
+/// The optimum under constraints that couple several variables (`x*y >= 1`,
+/// `x^2 + y^2 <= 4`), found by [`super::nonlinear_program`]. `None` when the
+/// search finds no feasible point.
+fn nminimize_coupled(
   objective: &Expr,
   constraints: &[Expr],
   vars: &[String],
   maximize: bool,
-) -> Result<Expr, InterpreterError> {
-  let n = vars.len();
-  let sign = if maximize { -1.0 } else { 1.0 };
+) -> Option<Expr> {
   let comparisons = collect_atomic_comparisons(constraints);
-  let bounds = extract_bounds(constraints, vars);
-
-  // Compile the objective and each constraint side into fast numeric closures
-  // once. The optimizer evaluates these tens of thousands of times; the
-  // compiled form is orders of magnitude faster than re-evaluating the AST and
-  // lets the search run enough restarts to converge. Falls back to the AST
-  // evaluator for anything the compiler can't handle.
-  let obj_compiled = compile_numeric(objective, vars);
-  let cmp_compiled: Vec<Option<(NumNode, NumNode)>> = comparisons
+  let comparisons: Vec<(&Expr, ComparisonOp, &Expr)> = comparisons
     .iter()
-    .map(|c| {
-      Some((
-        compile_numeric(&c.left, vars)?,
-        compile_numeric(&c.right, vars)?,
-      ))
-    })
+    .map(|c| (&c.left, c.op, &c.right))
     .collect();
-
-  let eval_num = |expr: &Expr, point: &[f64]| -> f64 {
-    eval_expr_at_point(expr, vars, point)
-  };
-
-  // Total constraint violation at a point (0 when feasible).
-  let violation = |point: &[f64]| -> f64 {
-    use ComparisonOp as C;
-    let mut total = 0.0;
-    for (c, compiled) in comparisons.iter().zip(cmp_compiled.iter()) {
-      let (l, r) = match compiled {
-        Some((lc, rc)) => (lc.eval(point), rc.eval(point)),
-        None => (
-          eval_expr_at_point(&c.left, vars, point),
-          eval_expr_at_point(&c.right, vars, point),
-        ),
-      };
-      if !l.is_finite() || !r.is_finite() {
-        return f64::INFINITY;
-      }
-      total += match c.op {
-        C::Less | C::LessEqual => (l - r).max(0.0),
-        C::Greater | C::GreaterEqual => (r - l).max(0.0),
-        C::Equal => (l - r).abs(),
-        _ => 0.0,
-      };
-    }
-    total
-  };
-
-  let obj_signed = |point: &[f64]| -> f64 {
-    let f = match &obj_compiled {
-      Some(node) => node.eval(point),
-      None => eval_num(objective, point),
-    };
-    if f.is_finite() {
-      sign * f
-    } else {
-      f64::INFINITY
-    }
-  };
-
-  // Build a set of starting points by sampling a grid over a bounded region.
-  let start_region: Vec<(f64, f64)> = bounds
-    .iter()
-    .map(|&(lo, hi)| {
-      let lo = if lo <= -1e5 { -10.0 } else { lo };
-      let hi = if hi >= 1e5 { 10.0 } else { hi };
-      (lo, hi)
-    })
-    .collect();
-
-  let per_dim = match n {
-    1 => 41,
-    2 => 13,
-    3 => 7,
-    _ => 4,
-  };
-  // The full grid has per_dim^n points; past 50 000 (more than seven
-  // variables) the starts are a Halton sequence over the region instead.
-  const MAX_STARTS: f64 = 50_000.0;
-  const HALTON_STARTS: usize = 2000;
-  let mut starts: Vec<Vec<f64>> = vec![vec![]];
-  if (per_dim as f64).powi(n as i32) <= MAX_STARTS {
-    for (lo, hi) in &start_region {
-      let mut next = Vec::new();
-      for pt in &starts {
-        for j in 0..per_dim {
-          let t = if per_dim == 1 {
-            0.5
-          } else {
-            j as f64 / (per_dim - 1) as f64
-          };
-          let mut np = pt.clone();
-          np.push(lo + t * (hi - lo));
-          next.push(np);
-        }
-      }
-      starts = next;
-    }
-  } else {
-    let primes = first_primes(n);
-    starts = std::iter::once(
-      start_region
-        .iter()
-        .map(|&(lo, hi)| f64::midpoint(lo, hi))
-        .collect(),
-    )
-    .chain((1..=HALTON_STARTS).map(|k| {
-      start_region
-        .iter()
-        .zip(&primes)
-        .map(|(&(lo, hi), &p)| lo + radical_inverse(k, p) * (hi - lo))
-        .collect()
-    }))
-    .collect();
+  let program = super::nonlinear_program::NonlinearProgram::new(
+    objective,
+    maximize,
+    &comparisons,
+    vars,
+  )?;
+  let best = program.minimize_global().into_iter().next()?;
+  if best.unbounded {
+    return Some(nminimize_unbounded_result(vars, maximize));
   }
-
-  // Rank starts by penalized value (high penalty) and refine the best few.
-  let rank = |p: &[f64]| -> f64 {
-    let o = obj_signed(p);
-    if o.is_finite() {
-      o + 1e6 * violation(p)
-    } else {
-      f64::INFINITY
-    }
-  };
-  starts.sort_by(|a, b| {
-    rank(a)
-      .partial_cmp(&rank(b))
-      .unwrap_or(std::cmp::Ordering::Equal)
-  });
-  starts.truncate(8);
-
-  let mut best_point: Option<Vec<f64>> = None;
-  let mut best_obj = f64::INFINITY;
-  let mut best_viol = f64::INFINITY;
-
-  let mus = [1e2_f64, 1e4, 1e6, 1e8, 1e10];
-  for start in &starts {
-    let mut cur = start.clone();
-    for (k, &mu) in mus.iter().enumerate() {
-      let penalized = |p: &[f64]| -> f64 {
-        let o = obj_signed(p);
-        if !o.is_finite() {
-          return f64::INFINITY;
-        }
-        o + mu * violation(p)
-      };
-      let step = 0.5 / (k as f64 + 1.0);
-      // A single Nelder–Mead pass often stalls with a collapsed simplex that
-      // can't traverse along an active constraint (e.g. moving toward the
-      // balanced point on an equality sphere). Restart from the converged
-      // vertex with a freshly inflated simplex a few times to escape such
-      // stalls; this is cheap and substantially improves convergence for
-      // equality/coupling-constrained problems.
-      let mut prev = f64::INFINITY;
-      for _ in 0..12 {
-        cur = nelder_mead_min(&penalized, &cur, step, n);
-        let fv = penalized(&cur);
-        if (prev - fv).abs() <= 1e-12 * (1.0 + fv.abs()) {
-          break;
-        }
-        prev = fv;
-      }
-    }
-
-    let o = obj_signed(&cur);
-    let v = violation(&cur);
-    if !o.is_finite() {
-      continue;
-    }
-    // Prefer feasible points; among feasible, lowest objective. Among
-    // infeasible only, lowest violation.
-    let feasible = v < 1e-6;
-    let best_feasible = best_viol < 1e-6;
-    let better = match (feasible, best_feasible) {
-      (true, false) => true,
-      (false, true) => false,
-      (true, true) => o < best_obj,
-      (false, false) => v < best_viol || (v == best_viol && o < best_obj),
-    };
-    if best_point.is_none() || better {
-      best_point = Some(cur);
-      best_obj = o;
-      best_viol = v;
-    }
+  if !best.feasible() || !best.value.is_finite() {
+    return None;
   }
-
-  let point = best_point.ok_or_else(|| {
-    InterpreterError::EvaluationError(
-      "NMinimize: numeric optimization failed".into(),
-    )
-  })?;
-
-  let opt_val = sign * best_obj;
+  let value = if maximize { -best.value } else { best.value };
   let rules: Vec<Expr> = vars
     .iter()
-    .zip(point.iter())
-    .map(|(var, val)| {
-      rule_expr(Expr::Identifier(var.clone()), Expr::Real(*val))
-    })
+    .zip(&best.x)
+    .map(|(var, x)| rule_expr(Expr::Identifier(var.clone()), Expr::Real(*x)))
     .collect();
-
-  Ok(Expr::List(
-    vec![Expr::Real(opt_val), Expr::List(rules.into())].into(),
+  Some(Expr::List(
+    vec![Expr::Real(value), Expr::List(rules.into())].into(),
   ))
 }
 

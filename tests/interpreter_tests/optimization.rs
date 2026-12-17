@@ -282,3 +282,130 @@ mod unbounded_linear_programs {
     );
   }
 }
+
+/// Issue #4065: the units of the objective and the constraints do not
+/// matter to the search, and it stays where the problem is defined.
+mod coupled_constraints {
+  use super::*;
+
+  #[test]
+  fn large_objectives() {
+    for (code, value) in [
+      (
+        "NMaxValue[{x y, x y/1000 <= 1, 1 <= x <= 100, 1 <= y <= 100}, {x, y}]",
+        "1000.",
+      ),
+      (
+        "NMinValue[{x y, 100/(x y) <= 1, 1 <= x <= 1000, 1 <= y <= 1000}, {x, y}]",
+        "100.",
+      ),
+      (
+        "NMinValue[{1000 x y, 4/(x y) <= 1, 1 <= x <= 5, 1 <= y <= 5}, {x, y}]",
+        "4000.",
+      ),
+      (
+        "NMinValue[{50 x y, 4/(x y) <= 1, 1 <= x <= 5, 1 <= y <= 5}, {x, y}]",
+        "200.",
+      ),
+      (
+        "NMinValue[{b d, 10 - 366000000/(b d^2) >= 0, 1.2 - 189000/(b d) >= 0, 3 b - d >= 0, 100 <= b <= 500, 150 <= d <= 1000}, {b, d}]",
+        "157500.",
+      ),
+    ] {
+      assert_near(code, value, 1e-7);
+    }
+  }
+
+  #[test]
+  fn scaling_the_objective_keeps_the_position() {
+    for factor in ["10^12", "10^6", "1", "10^-9"] {
+      assert_near(
+        &format!(
+          "NArgMin[{{{factor} (x + y), x y >= 1, x >= 0, y >= 0}}, {{x, y}}]"
+        ),
+        "{1., 1.}",
+        1e-5,
+      );
+    }
+    assert_near(
+      "NMinimize[{x + y, x y >= 10^8, x >= 0, y >= 0}, {x, y}]",
+      "{20000., {x -> 10000., y -> 10000.}}",
+      1e-5,
+    );
+  }
+
+  #[test]
+  fn known_problems() {
+    for (code, expected) in [
+      (
+        "NMinimize[{x1 x4 (x1 + x2 + x3) + x3, x1 x2 x3 x4 >= 25, x1^2 + x2^2 + x3^2 + x4^2 == 40, 1 <= x1 <= 5, 1 <= x2 <= 5, 1 <= x3 <= 5, 1 <= x4 <= 5}, {x1, x2, x3, x4}]",
+        "{17.01401728915, {x1 -> 1., x2 -> 4.7429996, x3 -> 3.8211499, x4 -> 1.3794083}}",
+      ),
+      (
+        "NMinimize[{100 (y - x^2)^2 + (1 - x)^2, x^2 + y^2 <= 1}, {x, y}]",
+        "{0.04567480871, {x -> 0.78641515, y -> 0.61769831}}",
+      ),
+      (
+        "NMinimize[{(x - 1000)^2 + (y - 2000)^2, x^2 + y^2 <= 1}, {x, y}]",
+        "{4995528.864045, {x -> 0.4472136, y -> 0.8944272}}",
+      ),
+      (
+        "NMaximize[{5000 x + 7000 y, x^2 + y^2 <= 4}, {x, y}]",
+        "{17204.6505, {x -> 1.1624764, y -> 1.6274669}}",
+      ),
+      (
+        "NMinimize[{x^2 + y^2 + z^2, x y z == 1000, x > 0, y > 0, z > 0}, {x, y, z}]",
+        "{300., {x -> 10., y -> 10., z -> 10.}}",
+      ),
+      (
+        "NMinimize[{2 Pi r^2 + 2 Pi r h, Pi r^2 h == 355, r > 0, h > 0}, {r, h}]",
+        "{277.54732, {r -> 3.8372, h -> 7.6744}}",
+      ),
+      // Kinks.
+      (
+        "NMinimize[{Max[x, y], x + y >= 2, x^2 + y^2 <= 10}, {x, y}]",
+        "{1., {x -> 1., y -> 1.}}",
+      ),
+      // Of equally good points the lexicographically least.
+      (
+        "NMinimize[{x y, x^2 + y^2 <= 4}, {x, y}]",
+        "{-2., {x -> -1.4142136, y -> 1.4142136}}",
+      ),
+      (
+        "NMinimize[{Abs[x] + Abs[y], x y >= 1}, {x, y}]",
+        "{2., {x -> -1., y -> -1.}}",
+      ),
+      // Two valleys among many, and a variable nothing depends on.
+      (
+        "NMinValue[{2 x + 7 z^2 + 3 Exp[x/3] - 2 x + 4 z, -z^2 - 5 Sin[x] == 2, -10 <= x <= 10, -10 <= y <= 10, -10 <= z <= 10}, {x, y, z}]",
+        "-0.4218384070868042",
+      ),
+    ] {
+      assert_near(code, expected, 1e-4);
+    }
+  }
+
+  /// The equation fixes a variable: its value is a machine number, too.
+  #[test]
+  fn eliminated_variable() {
+    assert_near(
+      "NMinimize[{(x - 1)^2, 3 y == -2, -3 <= x <= 3}, {x, y}]",
+      "{0., {x -> 1., y -> -0.6666666666666666}}",
+      1e-9,
+    );
+  }
+
+  #[test]
+  fn no_optimum() {
+    assert_message(
+      "NMinimize[{x + y, x^2 + y^2 <= -1}, {x, y}]",
+      "{Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      "NMinimize::nsol: There are no points that satisfy the constraints {x^2 + y^2 <= -1}.",
+    );
+    assert_message(
+      "NMinimize[{-x, x >= y^2}, {x, y}]",
+      "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      "NMinimize::ubnd: The problem is unbounded.",
+    );
+  }
+}
