@@ -15054,3 +15054,21 @@ NullSpace[{{1. + I, 2.}, {2. + 2. I, 4.}}]
   Wolfram: {{-0.6898979485566357 + 0.43670068381445487*I, 0.5632993161855451 + 0.1265986323710904*I}}
   Woxi:    {{0.816496580927726 + 5.733167046599009*^-17*I, -0.40824829046386313 - 0.4082482904638631*I}}
 ```
+
+## Complex numbers inside held expressions
+
+A written `1 + I` is held as `Plus[1, I]`, and an evaluated one put into a held
+expression is a number. Two cases are left where an evaluated unit stands next
+to written numbers, or only the unit tells two held expressions apart.
+
+```text
+ToString[FullForm[With[{z = 2 I}, Hold[z + 1]]]]
+  Wolfram: Hold[Plus[Complex[0, 2], 1]]
+  Woxi:    Hold[Complex[1, 2]]
+Union[{Hold[I], Hold[Evaluate[I]]}]
+  Wolfram: {Hold[I], Hold[I]}
+  Woxi:    {Hold[I]}
+N[Hold[I]]
+  Wolfram: Hold[I]
+  Woxi:    Hold[0. + 1.*I]
+```

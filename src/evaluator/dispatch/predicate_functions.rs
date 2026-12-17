@@ -117,6 +117,22 @@ fn should_split_inequality(names: &[&str]) -> bool {
   has_unequal || (has_less && has_greater)
 }
 
+/// Whether `name` is a system symbol whose value is an own value that
+/// `OwnValues` shows.
+pub(crate) fn has_system_own_value(name: &str) -> bool {
+  matches!(
+    name,
+    "Infinity"
+      | "ComplexInfinity"
+      | "$MachinePrecision"
+      | "$MaxMachineNumber"
+      | "$MinMachineNumber"
+      | "$MachineEpsilon"
+      | "$MinPrecision"
+      | "$MaxPrecision"
+  )
+}
+
 pub fn dispatch_predicate_functions(
   name: &str,
   args: &[Expr],
@@ -1314,6 +1330,14 @@ pub fn dispatch_predicate_functions(
         &args[..1],
       ));
     }
+    "DefaultValues" | "DownValues" | "FormatValues" | "NValues"
+    | "OwnValues" | "SubValues" | "UpValues"
+      if matches!(args, [Expr::Identifier(n) | Expr::Constant(n)]
+        if n == "I") =>
+    {
+      crate::emit_message("General::readp: Symbol I is read-protected.");
+      return Some(Ok(fail_expr()));
+    }
     "OwnValues" if args.len() == 1 => {
       if let Expr::Identifier(name) = &args[0] {
         let value_expr = crate::lookup_env_as_expr(name);
@@ -1335,18 +1359,8 @@ pub fn dispatch_predicate_functions(
           return Some(Ok(Expr::List(values.into_iter().map(rule).collect())));
         }
         // The system symbols whose value is an own value
-        // (wolframscript-verified); `I` keeps its value read-protected.
-        if matches!(
-          name.as_str(),
-          "Infinity"
-            | "ComplexInfinity"
-            | "$MachinePrecision"
-            | "$MaxMachineNumber"
-            | "$MinMachineNumber"
-            | "$MachineEpsilon"
-            | "$MinPrecision"
-            | "$MaxPrecision"
-        ) {
+        // (wolframscript-verified).
+        if has_system_own_value(name) {
           let value = match crate::evaluator::evaluate_expr_to_expr(&args[0]) {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
@@ -1358,10 +1372,6 @@ pub fn dispatch_predicate_functions(
             )]
             .into(),
           )));
-        }
-        if name == "I" {
-          crate::emit_message("General::readp: Symbol I is read-protected.");
-          return Some(Ok(Expr::Identifier("$Failed".to_string())));
         }
       }
       return Some(Ok(Expr::List(vec![].into())));
@@ -1856,7 +1866,7 @@ pub fn dispatch_predicate_functions(
     }
     "Context" if args.len() == 1 => {
       let (sym_name, from_string) = match &args[0] {
-        Expr::Identifier(name) => (name.clone(), false),
+        Expr::Identifier(name) | Expr::Constant(name) => (name.clone(), false),
         Expr::String(name) => (name.clone(), true),
         // `Context` is HoldFirst, so anything else arrives unevaluated and
         // is simply not a symbol.

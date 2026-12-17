@@ -1604,7 +1604,7 @@ fn has_branch_cut(body: &Expr) -> bool {
     "Arg",
   ];
   fn is_complex(e: &Expr) -> bool {
-    matches!(e, Expr::Identifier(n) if n == "I")
+    matches!(e, Expr::Identifier(n) | Expr::Constant(n) if n == "I")
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Complex")
       || crate::syntax::expr_children(e).into_iter().any(is_complex)
   }

@@ -896,6 +896,42 @@ mod attributes_assignment {
     );
   }
 
+  /// The attributes of a locked symbol stay as they are, whichever function
+  /// is asked to change them, and a protected symbol is not protected again.
+  #[test]
+  fn locked_symbols_keep_their_attributes() {
+    for (code, value, message) in [
+      (
+        "SetAttributes[List, Flat]; Attributes[List]",
+        "{Locked, Protected}",
+        "Attributes::locked: Symbol List is locked.",
+      ),
+      (
+        "ClearAttributes[{I, x}, Flat]; Attributes[I]",
+        "{Locked, Protected, ReadProtected}",
+        "Attributes::locked: Symbol I is locked.",
+      ),
+      (
+        "Protect[List]",
+        "{}",
+        "Protect::locked: Symbol List is locked.",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, value, "{code}");
+      assert!(
+        result.warnings.iter().any(|w| w.contains(message)),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+    clear_state();
+    assert_eq!(interpret("Protect[Plus]").unwrap(), "{}");
+    assert_eq!(interpret("Protect[Pi, x]").unwrap(), "{x}");
+    assert_eq!(interpret("Protect[x]").unwrap(), "{}");
+  }
+
   #[test]
   fn set_attributes_with_symbol() {
     clear_state();

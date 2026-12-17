@@ -360,7 +360,8 @@ pub fn same_q_pair(a: &Expr, b: &Expr) -> bool {
   }
   let identity =
     |e: &Expr| expr_to_string(e) + &crate::syntax::graphics_identity_suffix(e);
-  identity(a) == identity(b) || same_with_tolerant_reals(a, b)
+  (identity(a) == identity(b) || same_with_tolerant_reals(a, b))
+    && crate::syntax::same_imaginary_units(a, b)
 }
 
 /// Whether `expr` holds a held operator chain with an operand that is a

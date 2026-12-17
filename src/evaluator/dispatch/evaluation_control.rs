@@ -1155,11 +1155,14 @@ pub fn dispatch_evaluation_control(
       // call-site to match an existing rule — any definition on the head
       // is enough.
       let head_name: Option<&str> = match &args[0] {
-        Expr::Identifier(sym) => Some(sym.as_str()),
+        Expr::Identifier(sym) | Expr::Constant(sym) => Some(sym.as_str()),
         Expr::FunctionCall { name, .. } => Some(name.as_str()),
         _ => None,
       };
       if let Some(sym) = head_name {
+        if sym == "I" || super::predicate_functions::has_system_own_value(sym) {
+          return Some(Ok(bool_expr(true)));
+        }
         let has_value = ENV.with(|e| e.borrow().contains_key(sym));
         let has_func = crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym));
         // Memoized literal definitions (e.g. `Foo[5] = "five"`) live in

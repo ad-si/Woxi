@@ -1609,7 +1609,14 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let form = &args[1];
+  let form = match &args[1] {
+    Expr::FunctionCall { name, args }
+      if name == "HoldPattern" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    form => form,
+  };
   let form_str = expr_to_string(form);
 
   // A packed array object or a tree is an atom: nothing inside it counts as
@@ -1622,7 +1629,10 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // A symbol is searched for by name in a single pass, without rendering
   // or cloning the subexpressions it is compared against.
-  if let Expr::Identifier(name) = form {
+  // (`I` is a number here: the `I` inside `1 + 2 I` is no part of it.)
+  if let Expr::Identifier(name) = form
+    && name != "I"
+  {
     return Ok(bool_expr(!mentions_any_symbol(&args[0], &[name.as_str()])));
   }
 
@@ -1645,6 +1655,16 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   fn is_form_symbol(form: &Expr, name: &str) -> bool {
     matches!(form, Expr::Identifier(s) if s == name)
+  }
+
+  fn is_number_factor(e: &Expr) -> bool {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   }
 
   fn is_atom(e: &Expr) -> bool {
@@ -1673,6 +1693,7 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     crate::evaluator::pattern_matching::expr_equal(expr, form)
       || expr_to_string(expr) == form_str
+        && crate::syntax::same_imaginary_units(expr, form)
   }
 
   fn contains_form(
@@ -1791,8 +1812,13 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           return true;
         }
+        // The unit of `2 I x` belongs to the number `2 I`.
+        let merged = name == "Times"
+          && is_form_symbol(form, "I")
+          && fn_args.iter().any(is_number_factor);
         fn_args
           .iter()
+          .filter(|e| !(merged && is_form_symbol(e, "I")))
           .any(|e| contains_form(e, form, form_str, use_pattern))
       }
       // `Defer[Int][u, x]`: the head `Defer[Int]` is a subexpression too,

@@ -1200,6 +1200,29 @@ fn protect_targets(args: &[Expr]) -> Vec<String> {
   names
 }
 
+/// Whether the attributes of `name` are locked, by the system or the user.
+fn has_locked_attributes(name: &str) -> bool {
+  get_builtin_attributes(name).contains(Attributes::Locked)
+    || crate::func_attrs_contains(name, Attributes::Locked)
+}
+
+/// The symbols of `names` whose attributes can be changed; a message names
+/// each of the others.
+fn with_unlocked_attributes(names: Vec<String>) -> Vec<String> {
+  names
+    .into_iter()
+    .filter(|name| {
+      let locked = has_locked_attributes(name);
+      if locked {
+        crate::emit_message(&format!(
+          "Attributes::locked: Symbol {name} is locked."
+        ));
+      }
+      !locked
+    })
+    .collect()
+}
+
 pub fn dispatch_attributes(
   name: &str,
   args: &[Expr],
@@ -1224,19 +1247,10 @@ pub fn dispatch_attributes(
       };
 
       if !func_names.is_empty() {
-        let mut locked = false;
+        let func_names = with_unlocked_attributes(func_names);
         crate::FUNC_ATTRS.with(|m| {
           let mut attrs = m.borrow_mut();
           for func_name in &func_names {
-            if let Some(existing) = attrs.get(func_name)
-              && existing.contains(Attributes::Locked)
-            {
-              crate::emit_message(&format!(
-                "Attributes::locked: Symbol {func_name} is locked."
-              ));
-              locked = true;
-              continue;
-            }
             let mask = attr;
             attrs
               .entry(func_name.clone())
@@ -1255,9 +1269,6 @@ pub fn dispatch_attributes(
             });
           }
         });
-        if locked {
-          return Some(Ok(null_expr()));
-        }
         return Some(Ok(null_expr()));
       }
     }
@@ -1297,19 +1308,11 @@ pub fn dispatch_attributes(
         _ => vec![],
       };
       if !func_names.is_empty() {
+        let func_names = with_unlocked_attributes(func_names);
         crate::FUNC_ATTRS.with(|m| {
           let mut attrs = m.borrow_mut();
           let mask = Attributes::masks(&to_remove);
           for func_name in &func_names {
-            if let Some(existing) = attrs.get(func_name)
-              && existing.contains(Attributes::Locked)
-            {
-              crate::emit_message(&format!(
-                "Attributes::locked: Symbol {func_name} is locked."
-              ));
-              continue;
-            }
-
             attrs.entry(func_name.clone()).and_modify(|a| {
               (*a).remove(mask);
             });
@@ -1338,6 +1341,15 @@ pub fn dispatch_attributes(
       let mut protected_syms = Vec::new();
       for sym in protect_targets(args) {
         let sym = &sym;
+        if has_locked_attributes(sym) {
+          crate::emit_message(&format!(
+            "Protect::locked: Symbol {sym} is locked."
+          ));
+          continue;
+        }
+        if crate::evaluator::pattern_matching::is_symbol_protected(sym) {
+          continue;
+        }
         // If Protected is a builtin attribute that was previously removed,
         // restore it by pruning FUNC_ATTRS_REMOVED. Otherwise add as a
         // user-set attribute.
@@ -1368,15 +1380,7 @@ pub fn dispatch_attributes(
       let mut unprotected_syms = Vec::new();
       for sym in protect_targets(args) {
         let sym = &sym;
-        let is_locked = {
-          let builtin = get_builtin_attributes(sym);
-          if builtin.contains(Attributes::Locked) {
-            true
-          } else {
-            crate::func_attrs_contains(sym.as_str(), Attributes::Locked)
-          }
-        };
-        if is_locked {
+        if has_locked_attributes(sym) {
           crate::emit_message(&format!(
             "Protect::locked: Symbol {sym} is locked."
           ));

@@ -6,7 +6,7 @@ use super::*;
 use crate::functions::regex_engine::{
   Captures, Error as RegexError, WoxiRegex,
 };
-use crate::syntax::{MessagePiece, pair_to_expr};
+use crate::syntax::MessagePiece;
 use num_bigint::Sign;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -11619,7 +11619,7 @@ fn parse_program_statements(src: &str) -> Option<Vec<Expr>> {
   let mut exprs: Vec<Expr> = program
     .into_inner()
     .filter(|node| crate::is_statement_rule(node.as_rule()))
-    .map(pair_to_expr)
+    .map(crate::syntax::read_expr)
     .collect();
   if exprs.is_empty() {
     return None;
@@ -11724,7 +11724,8 @@ fn parse_and_evaluate_program(src: &str) -> Result<Expr, InterpreterError> {
       if crate::is_statement_rule(node.as_rule()) {
         // Text turned into an expression is read now, so its symbols
         // resolve against the contexts open now.
-        let expr = crate::evaluator::contexts::rewrite(&pair_to_expr(node));
+        let expr =
+          crate::evaluator::contexts::rewrite(&crate::syntax::read_expr(node));
         last = Some(crate::evaluator::evaluate_expr_to_expr(&expr)?);
       }
     }

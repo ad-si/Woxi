@@ -4293,7 +4293,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   } = lhs
     && func_name == "Attributes"
     && lhs_args.len() == 1
-    && let Expr::Identifier(sym_name) = &lhs_args[0]
+    && let Expr::Identifier(sym_name) | Expr::Constant(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     return Ok(set_attributes_from_value(sym_name, &rhs_value));
@@ -5209,7 +5209,7 @@ pub fn set_delayed_ast(
   } = lhs
     && func_name == "Attributes"
     && lhs_args.len() == 1
-    && let Expr::Identifier(sym_name) = &lhs_args[0]
+    && let Expr::Identifier(sym_name) | Expr::Constant(sym_name) = &lhs_args[0]
   {
     // SetDelayed still evaluates the RHS for Attributes
     let rhs_value = evaluate_expr_to_expr(body)?;

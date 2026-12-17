@@ -3638,7 +3638,7 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
     let line = node.as_span().start_pos().line_col().0;
     match node.as_rule() {
       Rule::Expression => {
-        let expr = syntax::pair_to_expr(node);
+        let expr = syntax::read_expr(node);
         expr_asts.push(expr.clone());
         stmts.push(ProgramStmt::Expr(expr));
       }
@@ -9729,7 +9729,7 @@ fn parse_statements_with_lines(
         .map(|node| {
           (
             node.as_span().start_pos().line_col().0,
-            syntax::pair_to_expr(node),
+            syntax::read_expr(node),
           )
         })
         .collect(),
@@ -10216,7 +10216,7 @@ fn store_function_definition(
   }
 
   // Convert body to AST instead of storing as string
-  let raw_body_expr = syntax::pair_to_expr(body_pair.ok_or_else(|| {
+  let raw_body_expr = syntax::read_expr(body_pair.ok_or_else(|| {
     InterpreterError::EvaluationError("Missing function body".into())
   })?);
 
@@ -10354,7 +10354,7 @@ fn store_tag_set_delayed(
   // LHS function call, then the body.
   let tag = syntax::Expr::Identifier(inner.next().unwrap().as_str().to_owned());
   let lhs = syntax::pair_to_expr(inner.next().unwrap());
-  let body = syntax::pair_to_expr(inner.next().unwrap());
+  let body = syntax::read_expr(inner.next().unwrap());
   let rewrite = evaluator::contexts::rewrite;
   let result = evaluator::assignment::tag_set_delayed_ast(
     &rewrite(&tag),

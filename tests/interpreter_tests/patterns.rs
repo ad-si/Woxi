@@ -8254,3 +8254,277 @@ mod repeated_names_across_sequences {
     );
   }
 }
+
+mod held_complex_numbers {
+  use super::*;
+
+  // https://github.com/ad-si/Woxi/issues/3834
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "ToString[FullForm[HoldComplete[1 + I]]]",
+        "HoldComplete[Plus[1, I]]",
+      ),
+      ("Head[Hold[1 + I][[1]]]", "Complex"),
+      ("Extract[Hold[1 + I], 1, Hold]", "Hold[1 + I]"),
+      ("Cases[Hold[1 + I, 2 I, I], _Symbol, Infinity]", "{I, I, I}"),
+      ("Cases[Hold[1 + I, 2 I, I], _Complex, Infinity]", "{}"),
+      ("Cases[Hold[1 + I, 2 I, I], _Integer, Infinity]", "{1, 2}"),
+      (
+        "Cases[{1 + I, 2 I, I}, _Complex, Infinity]",
+        "{1 + I, 2*I, I}",
+      ),
+      ("Cases[{1 + I, 2 I, I}, _Symbol, Infinity]", "{}"),
+      ("Level[{1 + I, I}, {-1}]", "{1 + I, I}"),
+      ("Level[Hold[1 + 2 I], {-1}]", "{1, 2, I}"),
+      ("Level[Hold[1 + 2 I], Infinity]", "{1, 2, I, 2*I, 1 + 2*I}"),
+      ("LeafCount[Hold[1 + 2 I]]", "6"),
+      ("LeafCount[{1 + 2 I}]", "4"),
+      ("Depth[Hold[1 + 2 I]]", "4"),
+      ("Depth[{1 + 2 I}]", "2"),
+      ("Position[Hold[1 + I], I]", "{}"),
+      ("Position[Hold[1 + I], 1]", "{{1, 1}}"),
+      ("Count[Hold[1 + I], _Integer, Infinity]", "1"),
+      ("FreeQ[Hold[1 + I], I]", "True"),
+      ("FreeQ[Hold[1 + I], Plus]", "False"),
+      ("FreeQ[{1 + I}, Plus]", "True"),
+      ("Hold[1 + I][[1, 2]]", "I"),
+      ("Hold[1 + I][[1, 0]]", "Plus"),
+      ("Hold[2 I][[1, 1]]", "2"),
+      ("Length[Unevaluated[1 + I]]", "2"),
+      ("Length[1 + I]", "0"),
+      ("AtomQ[Unevaluated[1 + I]]", "False"),
+      ("NumberQ[Unevaluated[1 + I]]", "False"),
+      ("NumberQ[Unevaluated[I]]", "False"),
+      ("Head[Unevaluated[I]]", "Symbol"),
+      ("Head[Unevaluated[2 I]]", "Times"),
+      ("Head[Unevaluated[-I]]", "Times"),
+      ("Hold[1 + I] === Hold[Evaluate[1 + I]]", "False"),
+      ("Hold[I] === Hold[Evaluate[I]]", "False"),
+      ("Hold[1 + I] === Hold[1 + I]", "True"),
+      ("MatchQ[Hold[1 + I], Hold[Evaluate[1 + I]]]", "False"),
+      ("MatchQ[Hold[1 + I], Hold[Plus[_, _]]]", "True"),
+      ("MatchQ[Hold[1 + I], Hold[a_ + b_]]", "True"),
+      ("MatchQ[Hold[I], Hold[_Complex]]", "False"),
+      ("MatchQ[Hold[I], Hold[_Symbol]]", "True"),
+      (
+        "Hold[1 + I] /. a_Symbol :> Head[a]",
+        "Symbol[Symbol[1, Complex]]",
+      ),
+      ("Hold[1 + I] /. I -> x", "Hold[1 + I]"),
+      ("Hold[1 + I] /. HoldPattern[1 + I] -> x", "Hold[x]"),
+      ("Hold[1 + I] /. 1 + I -> x", "Hold[1 + I]"),
+      ("{1 + I} /. I -> x", "{1 + I}"),
+      ("Map[f, Hold[1 + I], {2}]", "Hold[f[1] + f[I]]"),
+      ("Apply[List, Hold[1 + I], {1}]", "Hold[{1, I}]"),
+      ("TreeForm[Hold[1 + I]] // Head", "TreeForm"),
+      ("OwnValues[I]", "$Failed"),
+      ("SymbolName[I]", "SymbolName[I]"),
+      ("I = 3", "3"),
+      ("I := 3", "$Failed"),
+      ("Unprotect[I]", "{}"),
+      ("ValueQ[I]", "True"),
+      ("DownValues[I]", "$Failed"),
+      ("f[I] := 3; {f[I], f[2 I]}", "{3, f[2*I]}"),
+      ("f[1 + I] := 3; {f[1 + I], f[I]}", "{3, f[I]}"),
+      ("SetDelayed[f[I], 3]; {f[I], f[J]}", "{3, f[J]}"),
+      ("f[x_, I] = x; {f[2, I], f[2, 1]}", "{2, f[2, 1]}"),
+      (
+        "f[Hold[I]] := 1; {f[Hold[I]], f[Hold[Evaluate[I]]]}",
+        "{1, f[Hold[I]]}",
+      ),
+      ("f[HoldPattern[I]] := 1; f[I]", "f[I]"),
+      ("f /: g[f, I] = 2; g[f, I]", "2"),
+      ("a[I] = 5; a[I]", "5"),
+      ("MatchQ[I, I]", "True"),
+      ("MatchQ[1 + I, HoldPattern[1 + I]]", "False"),
+      ("MatchQ[{1 + I}, {1 + I}]", "True"),
+      ("MatchQ[2 I, Complex[0, 2]]", "True"),
+      ("MatchQ[Hold[Complex[0, 1]], Hold[I]]", "False"),
+      ("<|I -> 1|>[I]", "1"),
+      ("Switch[I, I, yes, _, no]", "yes"),
+      ("I /. {I -> 2}", "2"),
+      ("{I, 2 I, x I} /. I -> y", "{y, 2*I, x*y}"),
+      ("{I, 2 I, x I} /. {I -> y}", "{y, 2*I, x*y}"),
+      ("Hold[I, 2 I] /. HoldPattern[I] -> y", "Hold[y, 2*y]"),
+      ("Hold[I, 2 I] /. {HoldPattern[I] -> y}", "Hold[y, 2*y]"),
+      ("I /. I :> 4", "4"),
+      ("DeleteCases[{I, 1, 2 I}, I]", "{1, 2*I}"),
+      ("Cases[{I, 1, 2 I}, I]", "{I}"),
+      ("Count[{I, I, 1}, I]", "2"),
+      ("Position[{I, I, 1}, I]", "{{1}, {2}}"),
+      ("MemberQ[{I, 1}, I]", "True"),
+      ("FreeQ[{I, 1}, I]", "False"),
+      ("FreeQ[{1 + I, 1}, I]", "True"),
+      ("FreeQ[x I, I]", "False"),
+      ("FreeQ[2 I x, I]", "True"),
+      ("Block[{t = Hold[I]}, ReleaseHold[t]]", "I"),
+      ("Table[I^k, {k, 4}]", "{I, -1, -I, 1}"),
+      ("Sum[I^k, {k, 1, 3}]", "-1"),
+      ("Module[{z = I}, z^2]", "-1"),
+      ("Function[z, z + I][1]", "1 + I"),
+      ("(# + I &)[1]", "1 + I"),
+      ("Function[z, z + I]", "Function[z, z + I]"),
+      ("(# + I &) === (# + I &)", "True"),
+      ("Compile[{x}, x + I][1.]", "1. + 1.*I"),
+      ("Plus @@ Hold[1, I]", "1 + I"),
+      ("List @@ Hold[1 + I]", "{1 + I}"),
+      ("Hold[a I]", "Hold[a*I]"),
+      ("Hold[I a, -I, 2 - I, 1/I]", "Hold[I*a, -I, 2 - I, 1/I]"),
+      ("Defer[1 + I]", "Defer[1 + I]"),
+      ("Evaluate[Defer[1 + I]]", "Defer[1 + I]"),
+      ("Simplify[Hold[1 + I]]", "Hold[1 + I]"),
+      ("{Hold[I], Hold[I]} // Union", "{Hold[I]}"),
+      (
+        "Sort[{Hold[x], Hold[I], Hold[2]}]",
+        "{Hold[2], Hold[I], Hold[x]}",
+      ),
+      ("Sort[{Hold[1 + I], Hold[J]}]", "{Hold[1 + I], Hold[J]}"),
+      ("Order[Hold[I], Hold[J]]", "1"),
+      ("Compress[Hold[1 + I]] // Uncompress", "Hold[1 + I]"),
+      ("InputForm[Hold[1 + I]]", "InputForm[Hold[1 + I]]"),
+      ("With[{x = 2}, Hold[x + I]]", "Hold[2 + I]"),
+      (r#"ToExpression["1 + I"]"#, "1 + I"),
+      (r#"ToExpression["Hold[1 + I]"]"#, "Hold[1 + I]"),
+      ("UpValues[I]", "$Failed"),
+      ("FreeQ[x I + I, I]", "False"),
+      ("FreeQ[{Sqrt[x] + I y}, I]", "False"),
+      ("FreeQ[E^(I x), I]", "False"),
+      ("FreeQ[Hold[I x], HoldPattern[I]]", "False"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// The FullForm of held complex numbers shows which were written as sums.
+/// https://github.com/ad-si/Woxi/issues/3834
+#[test]
+fn full_form_of_held_complex_numbers() {
+  for (code, expected) in [
+    (
+      r#"ToString[FullForm[HoldComplete[1 + I]]]"#,
+      r#"HoldComplete[Plus[1, I]]"#,
+    ),
+    (r#"ToString[FullForm[Hold[1 + I]]]"#, r#"Hold[Plus[1, I]]"#),
+    (
+      r#"ToString[FullForm[HoldForm[1 + I]]]"#,
+      r#"HoldForm[Plus[1, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[1 + 2 I]]]"#,
+      r#"Hold[Plus[1, Times[2, I]]]"#,
+    ),
+    (r#"ToString[FullForm[Hold[2 I]]]"#, r#"Hold[Times[2, I]]"#),
+    (r#"ToString[FullForm[Hold[I]]]"#, r#"Hold[I]"#),
+    (
+      r#"ToString[FullForm[Hold[1 - I]]]"#,
+      r#"Hold[Plus[1, Times[-1, I]]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[1 - 2 I]]]"#,
+      r#"Hold[Plus[1, Times[-1, 2, I]]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[1.5 + 2. I]]]"#,
+      r#"Hold[Plus[1.5`, Times[2.`, I]]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Complex[1, 2]]]]"#,
+      r#"Hold[Complex[1, 2]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Plus[1, I]]]]"#,
+      r#"Hold[Plus[1, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Times[2, I]]]]"#,
+      r#"Hold[Times[2, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[With[{z = 1 + I}, Hold[z]]]]"#,
+      r#"Hold[Complex[1, 1]]"#,
+    ),
+    (
+      r#"ToString[FullForm[With[{z = I}, Hold[z]]]]"#,
+      r#"Hold[Complex[0, 1]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Evaluate[1 + I]]]]"#,
+      r#"Hold[Complex[1, 1]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Evaluate[I]]]]"#,
+      r#"Hold[Complex[0, 1]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Evaluate[1 - I], 1 - I]]]"#,
+      r#"Hold[Complex[1, -1], Plus[1, Times[-1, I]]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[Evaluate[1. - 2. I]]]]"#,
+      r#"Hold[Complex[1.`, -2.`]]"#,
+    ),
+    (r#"ToString[FullForm[Hold[I + 1]]]"#, r#"Hold[Plus[I, 1]]"#),
+    (
+      r#"ToString[FullForm[Hold[3 + 4 I + x]]]"#,
+      r#"Hold[Plus[3, Times[4, I], x]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[(1 + I)^2]]]"#,
+      r#"Hold[Power[Plus[1, I], 2]]"#,
+    ),
+    (
+      r#"ToString[FullForm[HoldPattern[1 + I]]]"#,
+      r#"HoldPattern[Plus[1, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[ToExpression["1 + I", InputForm, Hold]]]"#,
+      r#"Hold[Plus[1, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[ToExpression["1 + I", InputForm, HoldComplete]]]"#,
+      r#"HoldComplete[Plus[1, I]]"#,
+    ),
+    (r#"ToString[FullForm[Hold[-I]]]"#, r#"Hold[Times[-1, I]]"#),
+    (r#"ToString[FullForm[Hold[-2 I]]]"#, r#"Hold[Times[-2, I]]"#),
+    (
+      r#"ToString[FullForm[MakeExpression["1 + I", StandardForm]]]"#,
+      r#"HoldComplete[Plus[1, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Hold[x] /. x -> 1 + I]]"#,
+      r#"Hold[Complex[1, 1]]"#,
+    ),
+    (r#"ToString[FullForm[1 + I]]"#, r#"Complex[1, 1]"#),
+    (
+      r#"ToString[FullForm[{I, -I, 2 I, 1 - I, 3 + 4 I + x, x I}]]"#,
+      r#"List[Complex[0, 1], Complex[0, -1], Complex[0, 2], Complex[1, -1], Plus[Complex[3, 4], x], Times[Complex[0, 1], x]]"#,
+    ),
+    (
+      r#"ToString[FullForm[Function[x, Hold[x], HoldAll][1 + I]]]"#,
+      r#"Hold[Plus[1, I]]"#,
+    ),
+    (
+      r#"ToString[FullForm[(Hold[#] &)[1 + I]]]"#,
+      r#"Hold[Complex[1, 1]]"#,
+    ),
+    (
+      r#"ToString[FullForm[ReleaseHold[Hold[1 + I]]]]"#,
+      r#"Complex[1, 1]"#,
+    ),
+    (
+      r#"ToString[FullForm[Extract[Hold[1 + I], {1, 2}, Hold]]]"#,
+      r#"Hold[I]"#,
+    ),
+    (
+      r#"g[x_] := 1 + I; ToString[FullForm[DownValues[g]]]"#,
+      r#"List[RuleDelayed[HoldPattern[g[Pattern[x, Blank[]]]], Plus[1, I]]]"#,
+    ),
+  ] {
+    clear_state();
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}

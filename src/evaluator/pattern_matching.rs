@@ -1368,7 +1368,9 @@ pub fn try_replace_top(
       continue;
     }
     // Simple string-based matching at top level
-    if expr_to_string(expr) == expr_to_string(pattern) {
+    if expr_to_string(expr) == expr_to_string(pattern)
+      && crate::syntax::same_imaginary_units(expr, pattern)
+    {
       return Ok(Some((**replacement).clone()));
     }
   }
@@ -3613,6 +3615,11 @@ fn apply_replace_all_ast_impl(
   } = rules
   {
     let stripped = strip_hold_pattern(pattern);
+    // `I` is a number, not a symbol whose name is looked for: the one inside
+    // `1 + I` is no part of that number.
+    if matches!(&stripped, Expr::Identifier(s) if s == "I") {
+      return apply_replace_all_multi_ast(expr, &[(&stripped, replacement)]);
+    }
     if let Expr::Identifier(pat_sym) = &stripped {
       if let Some(result) = try_symbol_replace_all(expr, pat_sym, replacement) {
         return Ok(result);
@@ -4189,7 +4196,10 @@ pub fn expr_equal(a: &Expr, b: &Expr) -> bool {
     {
       false
     }
-    _ => expr_to_string(a) == expr_to_string(b),
+    _ => {
+      expr_to_string(a) == expr_to_string(b)
+        && crate::syntax::same_imaginary_units(a, b)
+    }
   }
 }
 

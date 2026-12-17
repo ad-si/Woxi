@@ -2859,6 +2859,54 @@ fn parse_box_continued(
 
 /// Convert a pest Pair to an owned Expr AST.
 /// This is used to store function bodies without re-parsing.
+/// The expression that source code stands for, unevaluated. An `I` in it is
+/// the symbol, [`written_imaginary_unit`], not yet the number it evaluates
+/// to.
+pub fn read_expr(pair: Pair<Rule>) -> Expr {
+  let mentions_i = pair.as_str().contains('I');
+  let expr = pair_to_expr(pair);
+  if mentions_i {
+    mark_written_imaginary_units(&expr)
+  } else {
+    expr
+  }
+}
+
+/// The symbol `I` as it stands in source code. `Expr::Identifier("I")` is
+/// its value, the complex number `Complex[0, 1]`, so that `Hold[1 + I]`
+/// holds a sum and `Hold[Evaluate[1 + I]]` a number.
+pub(crate) fn written_imaginary_unit() -> Expr {
+  Expr::Constant("I".to_string())
+}
+
+/// Whether two expressions that are spelled alike have the symbol `I` and the
+/// number it stands for at the same places.
+pub(crate) fn same_imaginary_units(a: &Expr, b: &Expr) -> bool {
+  fn collect(e: &Expr, written: &mut Vec<bool>) {
+    match e {
+      Expr::Identifier(n) if n == "I" => written.push(false),
+      Expr::Constant(n) if n == "I" => written.push(true),
+      _ => expr_children(e)
+        .into_iter()
+        .for_each(|c| collect(c, written)),
+    }
+  }
+  let (mut in_a, mut in_b) = (Vec::new(), Vec::new());
+  collect(a, &mut in_a);
+  collect(b, &mut in_b);
+  // A number may be spelled with or without its unit (`Complex[0, 1]`).
+  in_a == in_b || !in_a.contains(&true) && !in_b.contains(&true)
+}
+
+/// `expr` with every imaginary unit in it as [`written_imaginary_unit`].
+pub(crate) fn mark_written_imaginary_units(expr: &Expr) -> Expr {
+  match expr {
+    Expr::Identifier(name) if name == "I" => written_imaginary_unit(),
+    _ if expr_children(expr).is_empty() => expr.clone(),
+    _ => map_children(expr, &mark_written_imaginary_units),
+  }
+}
+
 pub fn pair_to_expr(pair: Pair<Rule>) -> Expr {
   // Handle some cases that recurse to avoid large stack usage.
   match pair.as_rule() {

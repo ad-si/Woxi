@@ -2406,6 +2406,8 @@ fn evaluate_expr_to_expr_uncached(
       Ok(Expr::Slot(*n))
     }
     Expr::SlotSequence(n) => Ok(Expr::SlotSequence(*n)),
+    // The symbol `I` evaluates to the number.
+    Expr::Constant(name) if name == "I" => Ok(id_expr("I")),
     Expr::Constant(name) => {
       // After `Unprotect[c]; c = value`, the user has reassigned the
       // built-in constant. Honor the new OwnValue if one was stored —
