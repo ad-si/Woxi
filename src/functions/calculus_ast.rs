@@ -4337,6 +4337,11 @@ fn elliptic_parameter_derivative(
   crate::evaluator::evaluate_expr_to_expr(&full)
 }
 
+/// Whether a function of two arguments varies only through the second.
+fn is_constant_wrt_first(args: &[Expr], var: &str) -> bool {
+  args.len() == 2 && is_constant_wrt(&args[0], var)
+}
+
 fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
   crate::evaluator::check_limits()?;
   match expr {
@@ -5580,6 +5585,25 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           } else {
             simplify(times2(dz, g))
           })
+        }
+        // D[ParabolicCylinderD[n, z], z] == z D_n(z)/2 - D_(n+1)(z)
+        "ParabolicCylinderD" if is_constant_wrt_first(args, var) => {
+          let (n, z) = (&args[0], &args[1]);
+          let next = plus2(Expr::Integer(1), n.clone());
+          let slope = minus2(
+            div2(times2(z.clone(), expr.clone()), Expr::Integer(2)),
+            call(
+              "ParabolicCylinderD",
+              vec![
+                crate::evaluator::evaluate_expr_to_expr(&next).unwrap_or(next),
+                z.clone(),
+              ],
+            ),
+          );
+          crate::evaluator::evaluate_expr_to_expr(&times2(
+            differentiate(z, var)?,
+            slope,
+          ))
         }
         // PolyGamma[z] = PolyGamma[0, z] (digamma): D = PolyGamma[1, z] z'
         "PolyGamma" if args.len() == 1 => {

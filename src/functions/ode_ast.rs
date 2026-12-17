@@ -710,6 +710,7 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `C[1] + x*C[2]`.
   let no_unknown_term =
     !terms.iter().any(|t| t.order == 0) && terms.iter().any(|t| t.order == 1);
+  let mut special = None;
   let general_solution = if max_order == 1 {
     // Primitives without a closed form start at the initial point.
     let start = match &initial_conditions[..] {
@@ -763,10 +764,40 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(solution) = solve_cauchy_euler(&terms, &x_name)?
   {
     solution
+  } else if max_order == 2
+    && let Some((first, second)) = special_function_basis(&terms, &x_name)
+  {
+    let solution = plus2(
+      times2(make_c(1), first.clone()),
+      times2(make_c(2), second.clone()),
+    );
+    special = Some((first, second));
+    solution
   } else {
     // Unsupported
     return Ok(unevaluated("DSolve", args));
   };
+
+  if let Some((first, second)) = &special
+    && let Some(conditions) = initial_conditions
+      .iter()
+      .map(|c| condition_parts(c, &y_name))
+      .collect::<Option<Vec<_>>>()
+    && let Some(solution) =
+      crate::functions::dsolve_special_functions::regular_solution(
+        first,
+        second,
+        &conditions,
+        &x_name,
+      )
+  {
+    return Ok(build_dsolve_result(
+      solution,
+      &y_name,
+      &x_name,
+      function_form,
+    ));
+  }
 
   // Apply initial conditions if any
   let solution = if initial_conditions.is_empty() {
@@ -1542,6 +1573,34 @@ fn condition_parts(
   }
   let (order, point) = extract_derivative_order_and_point(lhs, y_name)?;
   Some((order, point, rhs.clone()))
+}
+
+/// Two independent solutions of a homogeneous second-order linear equation
+/// in special functions.
+fn special_function_basis(
+  terms: &[OdeTerm],
+  x_name: &str,
+) -> Option<(Expr, Expr)> {
+  if terms.iter().any(|t| {
+    t.order > 2 || t.order < 0 && !matches!(t.coefficient, Expr::Integer(0))
+  }) {
+    return None;
+  }
+  let coefficient = |order: i32| {
+    plus(
+      terms
+        .iter()
+        .filter(|t| t.order == order)
+        .map(|t| t.coefficient.clone())
+        .chain(std::iter::once(Expr::Integer(0)))
+        .collect(),
+    )
+  };
+  crate::functions::dsolve_special_functions::second_order_basis(
+    &div2(coefficient(1), coefficient(2)),
+    &div2(coefficient(0), coefficient(2)),
+    x_name,
+  )
 }
 
 // ─── NDSolve ───────────────────────────────────────────────────────────

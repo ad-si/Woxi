@@ -2040,6 +2040,64 @@ pub fn parabolic_cylinder_d_ast(
     return Ok(Expr::Real(parabolic_cylinder_d(nu, z)));
   }
 
+  let (nu, z) = (&args[0], &args[1]);
+  let inexact = args
+    .iter()
+    .any(crate::functions::math_ast::contains_inexact_real);
+  if inexact
+    && let (Some(nu), Some((re, im))) = (
+      expr_to_f64(nu),
+      crate::functions::math_ast::try_extract_complex_float(z),
+    )
+    && im != 0.0
+  {
+    // The two confluent series of `parabolic_cylinder_d`, for complex z.
+    let z = crate::functions::math_ast::build_complex_float_expr(re, im);
+    let half_square = div2(pow2(z.clone(), Expr::Integer(2)), Expr::Integer(2));
+    let part = |a: f64, b: f64, factor: Expr, gamma: f64| {
+      times(vec![
+        factor,
+        Expr::Real(1.0 / gamma_fn(gamma)),
+        call(
+          "Hypergeometric1F1",
+          vec![Expr::Real(a), Expr::Real(b), half_square.clone()],
+        ),
+      ])
+    };
+    let scale = 2.0_f64.powf(nu / 2.0) * std::f64::consts::PI.sqrt();
+    let value = times(vec![
+      Expr::Real(scale),
+      pow2(
+        const_expr("E"),
+        div2(neg(half_square.clone()), Expr::Integer(2)),
+      ),
+      plus2(
+        part(-nu / 2.0, 0.5, Expr::Real(1.0), (1.0 - nu) / 2.0),
+        part(
+          (1.0 - nu) / 2.0,
+          1.5,
+          times2(Expr::Real(-std::f64::consts::SQRT_2), z),
+          -nu / 2.0,
+        ),
+      ),
+    ]);
+    return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+  // D_n(0) == 2^(n/2) Sqrt[Pi]/Gamma[(1 - n)/2]
+  if matches!(z, Expr::Integer(0)) {
+    let value = div2(
+      times2(
+        pow2(Expr::Integer(2), div2(nu.clone(), Expr::Integer(2))),
+        call1("Sqrt", const_expr("Pi")),
+      ),
+      call1(
+        "Gamma",
+        div2(minus2(Expr::Integer(1), nu.clone()), Expr::Integer(2)),
+      ),
+    );
+    return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+
   Ok(unevaluated("ParabolicCylinderD", args))
 }
 

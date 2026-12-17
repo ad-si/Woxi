@@ -2639,3 +2639,215 @@ mod nonlinear_first_order_odes {
     }
   }
 }
+
+mod odes_solved_by_special_functions {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "DSolve[(1 - x^2) y''[x] - 2 x y'[x] + 2 y[x] == 0, y[x], x]",
+        "{{y[x] -> x*C[1] + C[2]*(-1 + x*(-1/2*Log[1 - x] + Log[1 + x]/2))}}",
+      ),
+      (
+        "DSolve[(1 - x^2) y''[x] - 2 x y'[x] + 6 y[x] == 0, y[x], x]",
+        "{{y[x] -> ((-1 + 3*x^2)*C[1])/2 + C[2]*((-3*x)/2 + ((-1 + 3*x^2)*(-1/2*Log[1 - x] + Log[1 + x]/2))/2)}}",
+      ),
+      (
+        "DSolve[(1 - x^2) y''[x] - 2 x y'[x] + n (n + 1) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*LegendreP[n, x] + C[2]*LegendreQ[n, x]}}",
+      ),
+      (
+        "DSolve[x y''[x] + 3 y'[x] + x y[x] == 0, y[x], x]",
+        "{{y[x] -> (BesselJ[1, x]*C[1])/x + (BesselY[1, x]*C[2])/x}}",
+      ),
+      (
+        "DSolve[x y''[x] + y'[x] + x y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[0, x]*C[1] + BesselY[0, x]*C[2]}}",
+      ),
+      (
+        "DSolve[x y''[x] - y'[x] + x y[x] == 0, y[x], x]",
+        "{{y[x] -> x*BesselJ[1, x]*C[1] + x*BesselY[1, x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + 2 x y'[x] + (x^2 - 2) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*SphericalBesselJ[1, x] + C[2]*SphericalBesselY[1, x]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + 2 x y'[x] + (x^2 - n (n + 1)) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*SphericalBesselJ[n, x] + C[2]*SphericalBesselY[n, x]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + 3 x y'[x] + (x^2 + 1) y[x] == 0, y[x], x]",
+        "{{y[x] -> (BesselJ[0, x]*C[1])/x + (BesselY[0, x]*C[2])/x}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + (4 x^2 - 1) y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[1, 2*x]*C[1] + BesselY[1, 2*x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + (k^2 x^2 - 1) y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[1, k*x]*C[1] + BesselY[1, k*x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + (x^2 - 1/9) y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[1/3, x]*C[1] + BesselY[1/3, x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + (x^2 - 4) y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[2, x]*C[1] + BesselY[2, x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + (x^2 - 9/4) y[x] == 0, y[x], x]",
+        "{{y[x] -> (Sqrt[2/Pi]*C[2]*(-(Cos[x]/x) - Sin[x]))/Sqrt[x] + (Sqrt[2/Pi]*C[1]*(-Cos[x] + Sin[x]/x))/Sqrt[x]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + (x^2 - n^2) y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[n, x]*C[1] + BesselY[n, x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] + x^2 y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[0, x]*C[1] + BesselY[0, x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] - (4 x^2 + 1) y[x] == 0, y[x], x]",
+        "{{y[x] -> -(BesselJ[1, (2*I)*x]*C[1]) + BesselY[1, (-2*I)*x]*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] - y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]/x + x*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] + (1 - x^2) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]/E^(x^2/2) + (Sqrt[Pi]*C[2]*Erfi[x])/(2*E^(x^2/2))}}",
+      ),
+      (
+        "DSolve[y''[x] + (e - x^2) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[2]*ParabolicCylinderD[(-1 - e)/2, I*Sqrt[2]*x] + C[1]*ParabolicCylinderD[(-1 + e)/2, Sqrt[2]*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + (x^2 + 1) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*ParabolicCylinderD[-1/2 - I/2, (1 + I)*x] + C[2]*ParabolicCylinderD[-1/2 + I/2, (-1 + I)*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + 4 x^2 y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*ParabolicCylinderD[-1/2, 2*(-1)^(1/4)*x] + C[2]*ParabolicCylinderD[-1/2, 2*(-1)^(3/4)*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + x y[x] == 0, y[x], x]",
+        "{{y[x] -> AiryAi[(-1)^(1/3)*x]*C[1] + AiryBi[(-1)^(1/3)*x]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] + x^2 y[x] == 0, y[x], x]",
+        "{{y[x] -> C[2]*ParabolicCylinderD[-1/2, (-1 + I)*x] + C[1]*ParabolicCylinderD[-1/2, (1 + I)*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + x^3 y[x] == 0, y[x], x]",
+        "{{y[x] -> (Sqrt[x]*BesselJ[-1/5, (2*x^(5/2))/5]*C[1]*Gamma[4/5])/5^(1/5) + (Sqrt[x]*BesselJ[1/5, (2*x^(5/2))/5]*C[2]*Gamma[6/5])/5^(1/5)}}",
+      ),
+      (
+        "DSolve[y''[x] + x^4 y[x] == 0, y[x], x]",
+        "{{y[x] -> (Sqrt[x]*BesselJ[-1/6, x^3/3]*C[1]*Gamma[5/6])/6^(1/6) + (Sqrt[x]*BesselJ[1/6, x^3/3]*C[2]*Gamma[7/6])/6^(1/6)}}",
+      ),
+      (
+        "DSolve[y''[x] + y'[x]/x + 9 y[x] == 0, y[x], x]",
+        "{{y[x] -> BesselJ[0, 3*x]*C[1] + BesselY[0, 3*x]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] - (x^2/4 + a) y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*ParabolicCylinderD[(-1 - 2*a)/2, x] + C[2]*ParabolicCylinderD[(-1 + 2*a)/2, I*x]}}",
+      ),
+      (
+        "DSolve[y''[x] - 2 x y'[x] + 2 n y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]*HermiteH[n, x] + C[2]*Hypergeometric1F1[-1/2*n, 1/2, x^2]}}",
+      ),
+      (
+        "DSolve[y''[x] - x y[x] == 0, y[x], x]",
+        "{{y[x] -> AiryAi[x]*C[1] + AiryBi[x]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] - x^2 y[x] == 0, y[x], x]",
+        "{{y[x] -> C[2]*ParabolicCylinderD[-1/2, I*Sqrt[2]*x] + C[1]*ParabolicCylinderD[-1/2, Sqrt[2]*x]}}",
+      ),
+      (
+        "DSolve[y''[x] == (2 x - 3) y[x], y[x], x]",
+        "{{y[x] -> AiryAi[(-3 + 2*x)/2^(2/3)]*C[1] + AiryBi[(-3 + 2*x)/2^(2/3)]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] == (a x + b) y[x], y[x], x]",
+        "{{y[x] -> AiryAi[(b + a*x)/a^(2/3)]*C[1] + AiryBi[(b + a*x)/a^(2/3)]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] == (x + 1) y[x], y[x], x]",
+        "{{y[x] -> AiryAi[1 + x]*C[1] + AiryBi[1 + x]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] == 4 x y[x], y[x], x]",
+        "{{y[x] -> AiryAi[2^(2/3)*x]*C[1] + AiryBi[2^(2/3)*x]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] == k x y[x], y[x], x]",
+        "{{y[x] -> AiryAi[k^(1/3)*x]*C[1] + AiryBi[k^(1/3)*x]*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] == x y[x], y, x]",
+        "{{y -> Function[{x}, AiryAi[x]*C[1] + AiryBi[x]*C[2]]}}",
+      ),
+      (
+        "DSolve[{x y''[x] + y'[x] + x y[x] == 0, y[0] == 2, y'[0] == 0}, y[x], x]",
+        "{{y[x] -> 2*BesselJ[0, x]}}",
+      ),
+      (
+        "DSolve[{x y''[x] + y'[x] + x y[x] == 0, y[0] == 2}, y[x], x]",
+        "{{y[x] -> 2*BesselJ[0, x]}}",
+      ),
+      (
+        "DSolve[{x^2 y''[x] + x y'[x] + (x^2 - 1) y[x] == 0, y[0] == 0, y'[0] == 1}, y[x], x]",
+        "{{y[x] -> 2*BesselJ[1, x]}}",
+      ),
+      (
+        "DSolve[{y''[r] + y'[r]/r + k^2 y[r] == 0, y[0] == 1, y'[0] == 0}, y[r], r]",
+        "{{y[r] -> BesselJ[0, k*r]}}",
+      ),
+      (
+        "DSolve[{y''[x] + y'[x]/x + y[x] == 0, y[0] == 1, y'[0] == 0}, y[x], x]",
+        "{{y[x] -> BesselJ[0, x]}}",
+      ),
+      (
+        "DSolve[{y''[x] == x y[x], y[0] == 0, y'[0] == 1}, y[x], x]",
+        "{{y[x] -> (-3*3^(1/3)*AiryAi[x]*Gamma[1/3] + 3^(5/6)*AiryBi[x]*Gamma[1/3])/6}}",
+      ),
+      (
+        "DSolve[{y''[x] == x y[x], y[0] == 1, y'[0] == 0}, y[x], x]",
+        "{{y[x] -> (3^(2/3)*AiryAi[x]*Gamma[2/3] + 3^(1/6)*AiryBi[x]*Gamma[2/3])/2}}",
+      ),
+      (
+        "D[ParabolicCylinderD[n, x], x]",
+        "(x*ParabolicCylinderD[n, x])/2 - ParabolicCylinderD[1 + n, x]",
+      ),
+      (
+        "D[ParabolicCylinderD[-1/2, 2 x], x]",
+        "2*(x*ParabolicCylinderD[-1/2, 2*x] - ParabolicCylinderD[1/2, 2*x])",
+      ),
+      (
+        "ParabolicCylinderD[-1/2, 0]",
+        "Sqrt[Pi]/(2^(1/4)*Gamma[3/4])",
+      ),
+      (
+        "ParabolicCylinderD[n, 0]",
+        "(2^(n/2)*Sqrt[Pi])/Gamma[(1 - n)/2]",
+      ),
+      ("ParabolicCylinderD[2, x]", "ParabolicCylinderD[2, x]"),
+      ("ParabolicCylinderD[0, x]", "ParabolicCylinderD[0, x]"),
+      ("ParabolicCylinderD[1, 0]", "0"),
+      (
+        "ParabolicCylinderD[-1/2, (1 + I) 0.7]",
+        "0.7899600641019935 - 0.40208856008952176*I",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
