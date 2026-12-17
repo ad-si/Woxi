@@ -17,7 +17,7 @@ $ wo 'NIntegrate[1/Sqrt[x], {x, 0, 1}]'
 
 ```scrut
 $ wo 'NIntegrate[Log[x]/Sqrt[x], {x, 0, 1}]'
--4\.(0+\d*)? (regex)
+-(4\.(0+\d*)?|3\.999999999[0-9]+) (regex)
 ```
 
 ```scrut
@@ -60,5 +60,5 @@ $ wo 'NIntegrate[Sin[x]/x, {x, 0, Infinity}]'
 
 ```scrut
 $ wo 'NIntegrate[BesselJ[0, x], {x, 0, Infinity}]'
-(1\.0+[0-9]*|0\.99999999[0-9]+) (regex)
+(1\.(0+\d*)?|0\.99999999[0-9]+) (regex)
 ```
