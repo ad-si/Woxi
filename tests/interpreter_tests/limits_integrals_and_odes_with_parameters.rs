@@ -2362,3 +2362,280 @@ mod odes_with_inert_integrals {
     }
   }
 }
+
+mod nonlinear_first_order_odes {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "DSolve[x y'[x] == y[x]^2, y[x], x]",
+        "{{y[x] -> (-C[1] - Log[x])^(-1)}}",
+      ),
+      (
+        "DSolve[y'[t] == y[t] (1 - y[t]), y, t]",
+        "{{y -> Function[{t}, E^t/(E^t + E^C[1])]}}",
+      ),
+      (
+        "DSolve[y'[x] + y[x] == x y[x]^3, y[x], x]",
+        "{{y[x] -> -(Sqrt[2]/Sqrt[1 + 2*x + 2*E^(2*x)*C[1]])}, {y[x] -> Sqrt[2]/Sqrt[1 + 2*x + 2*E^(2*x)*C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] + y[x] == y[x]^2, y[x], x]",
+        "{{y[x] -> (1 + E^(x + C[1]))^(-1)}}",
+      ),
+      (
+        "DSolve[y'[x] + y[x]/x == y[x]^3, y[x], x]",
+        "{{y[x] -> -(1/Sqrt[2*x + x^2*C[1]])}, {y[x] -> 1/Sqrt[2*x + x^2*C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == (1 + y[x]^2) Cos[x], y[x], x]",
+        "{{y[x] -> Tan[C[1] + Sin[x]]}}",
+      ),
+      (
+        "DSolve[y'[x] == (y[x] - 1)^2, y[x], x]",
+        "{{y[x] -> (-1 + x + C[1])/(x + C[1])}}",
+      ),
+      (
+        "DSolve[y'[x] == -1 - y[x]^2, y[x], x]",
+        "{{y[x] -> -Tan[x - C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == -x/y[x], y[x], x]",
+        "{{y[x] -> -Sqrt[-x^2 + 2*C[1]]}, {y[x] -> Sqrt[-x^2 + 2*C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == -y[x]^2, y[x], x]",
+        "{{y[x] -> (x - C[1])^(-1)}}",
+      ),
+      (
+        "DSolve[y'[x] == 1 + y[x]^2, y[x], x]",
+        "{{y[x] -> Tan[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == 1/y[x], y[x], x]",
+        "{{y[x] -> -(Sqrt[2]*Sqrt[x + C[1]])}, {y[x] -> Sqrt[2]*Sqrt[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == 2 + 3 y[x]^2, y[x], x]",
+        "{{y[x] -> Sqrt[2/3]*Tan[Sqrt[6]*x + Sqrt[6]*C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == 2 y[x] (3 - y[x]), y[x], x]",
+        "{{y[x] -> (3*E^(6*x))/(E^(6*x) + E^(3*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == 2 y[x]^2 - 8, y[x], x]",
+        "{{y[x] -> (-2*(-1 + E^(8*x + 4*C[1])))/(1 + E^(8*x + 4*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == 4 + y[x]^2, y[x], x]",
+        "{{y[x] -> 2*Tan[2*(x + C[1])]}}",
+      ),
+      (
+        "DSolve[y'[x] == 4 - y[x]^2, y[x], x]",
+        "{{y[x] -> (2*(E^(4*x) - E^(4*C[1])))/(E^(4*x) + E^(4*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == Cos[x] y[x]^2, y[x], x]",
+        "{{y[x] -> (-C[1] - Sin[x])^(-1)}}",
+      ),
+      (
+        "DSolve[y'[x] == Cos[y[x]], y[x], x]",
+        "{{y[x] -> 2*ArcTan[Tanh[(x + C[1])/2]]}}",
+      ),
+      (
+        "DSolve[y'[x] == E^(-y[x]), y[x], x]",
+        "{{y[x] -> Log[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == E^y[x], y[x], x]",
+        "{{y[x] -> -Log[-x - C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == Sec[y[x]], y[x], x]",
+        "{{y[x] -> ArcSin[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == Sqrt[y[x]], y[x], x]",
+        "{{y[x] -> (x^2 + 2*x*C[1] + C[1]^2)/4}}",
+      ),
+      (
+        "DSolve[y'[x] == a y[x] - b y[x]^2, y[x], x]",
+        "{{y[x] -> (a*E^(a*x + a*C[1]))/(1 + b*E^(a*x + a*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == a y[x]^2, y[x], x]",
+        "{{y[x] -> (-(a*x) - C[1])^(-1)}}",
+      ),
+      (
+        "DSolve[y'[x] == r y[x] (1 - y[x]/k), y[x], x]",
+        "{{y[x] -> (E^(r*x + k*C[1])*k)/(-1 + E^(r*x + k*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == x (y[x]^2 - 1), y[x], x]",
+        "{{y[x] -> (1 - E^(x^2 + 2*C[1]))/(1 + E^(x^2 + 2*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == x E^y[x], y[x], x]",
+        "{{y[x] -> -Log[-1/2*x^2 - C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == x y[x] (1 - y[x]), y[x], x]",
+        "{{y[x] -> E^(x^2/2)/(E^(x^2/2) + E^C[1])}}",
+      ),
+      (
+        "DSolve[y'[x] == x y[x]^2, y[x], x]",
+        "{{y[x] -> -2/(x^2 + 2*C[1])}}",
+      ),
+      (
+        "DSolve[y'[x] == x/y[x], y[x], x]",
+        "{{y[x] -> -Sqrt[x^2 + 2*C[1]]}, {y[x] -> Sqrt[x^2 + 2*C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x] (1 - y[x]), y[x], x]",
+        "{{y[x] -> E^x/(E^x + E^C[1])}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x] (Cos[x] - y[x]), y[x], x]",
+        "{{y[x] -> E^Sin[x]/(C[1] - Inactive[Integrate][-E^Sin[K[1]], {K[1], 1, x}])}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x] + x y[x]^2, y[x], x]",
+        "{{y[x] -> -(E^x/(-E^x + E^x*x - C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x] - y[x]^3, y[x], x]",
+        "{{y[x] -> -(E^x/Sqrt[E^(2*x) + E^(2*C[1])])}, {y[x] -> E^x/Sqrt[E^(2*x) + E^(2*C[1])]}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]/x - y[x]^2, y[x], x]",
+        "{{y[x] -> (2*x)/(x^2 + 2*C[1])}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^(1/3), y[x], x]",
+        "{{y[x] -> (2*Sqrt[2/3]*(x + C[1])^(3/2))/3}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^2 + 2 y[x] + 2, y[x], x]",
+        "{{y[x] -> -1 + Tan[x + C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^2 + y[x] + 1, y[x], x]",
+        "{{y[x] -> (-1 + Sqrt[3]*Tan[(Sqrt[3]*x + Sqrt[3]*C[1])/2])/2}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^2 - 1, y[x], x]",
+        "{{y[x] -> (1 - E^(2*x + 2*C[1]))/(1 + E^(2*x + 2*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^2 - 2, y[x], x]",
+        "{{y[x] -> -(Sqrt[2]*Tanh[Sqrt[2]*x + Sqrt[2]*C[1]])}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^2 - 3 y[x] + 2, y[x], x]",
+        "{{y[x] -> (-2 + E^(x + C[1]))/(-1 + E^(x + C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^2, y[x], x]",
+        "{{y[x] -> (-x - C[1])^(-1)}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x]^3, y[x], x]",
+        "{{y[x] -> -(1/(Sqrt[2]*Sqrt[-x - C[1]]))}, {y[x] -> 1/(Sqrt[2]*Sqrt[-x - C[1]])}}",
+      ),
+      (
+        "DSolve[{y'[x] == -y[x]^2, y[1] == 2}, y[x], x]",
+        "{{y[x] -> 2/(-1 + 2*x)}}",
+      ),
+      (
+        "DSolve[{y'[x] == 1 + y[x]^2, y[0] == 0}, y[x], x]",
+        "{{y[x] -> Tan[x]}}",
+      ),
+      (
+        "DSolve[{y'[x] == r y[x] (1 - y[x]/k), y[0] == y0}, y[x], x]",
+        "{{y[x] -> (E^(r*x)*k*y0)/(k - y0 + E^(r*x)*y0)}}",
+      ),
+      (
+        "DSolve[{y'[x] == x/y[x], y[0] == 1}, y[x], x]",
+        "{{y[x] -> Sqrt[1 + x^2]}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] (1 - y[x]), y[0] == 1/2}, y[x], x]",
+        "{{y[x] -> E^x/(1 + E^x)}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] (2 - y[x]), y[0] == 1}, y[x], x]",
+        "{{y[x] -> (2*E^(2*x))/(1 + E^(2*x))}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] - y[x]^3, y[0] == 1/2}, y[x], x]",
+        "{{y[x] -> E^x/Sqrt[3 + E^(2*x)]}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x]^2 - 1, y[0] == 0}, y[x], x]",
+        "{{y[x] -> (1 - E^(2*x))/(1 + E^(2*x))}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x]^2, y[0] == 1}, y[x], x]",
+        "{{y[x] -> (1 - x)^(-1)}}",
+      ),
+      (
+        "DSolve[y'[x] == 2 - y[x]^2, y[x], x]",
+        "{{y[x] -> Sqrt[2]*Tanh[Sqrt[2]*x - Sqrt[2]*C[1]]}}",
+      ),
+      (
+        "DSolve[y'[x] == 3 - 3 y[x]^2, y[x], x]",
+        "{{y[x] -> (E^(6*x) - E^(2*C[1]))/(E^(6*x) + E^(2*C[1]))}}",
+      ),
+      (
+        "DSolve[y'[x] == y[x] + y[x]^2, y[x], x]",
+        "{{y[x] -> -(E^(x + C[1])/(-1 + E^(x + C[1])))}}",
+      ),
+      (
+        "DSolveValue[y'[x] == y[x] (1 - y[x]), y[x], x]",
+        "E^x/(E^x + E^C[1])",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] (1 - y[x]), y[0] == 2}, y[x], x]",
+        "{{y[x] -> (2*E^x)/(-1 + 2*E^x)}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x]^2, y[0] == 0}, y[x], x]",
+        "{{y[x] -> 0}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] (1 - y[x]), y[0] == 0}, y[x], x]",
+        "{{y[x] -> 0}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x] (1 - y[x]), y[0] == 1}, y[x], x]",
+        "{{y[x] -> 1}}",
+      ),
+      (
+        "DSolve[{y'[x] == y[x]^2 - 2, y[0] == 0}, y[x], x]",
+        "{{y[x] -> -(Sqrt[2]*Tanh[Sqrt[2]*x])}}",
+      ),
+      (
+        "DSolve[{y'[x] == E^y[x], y[0] == 0}, y[x], x]",
+        "{{y[x] -> -Log[1 - x]}}",
+      ),
+      (
+        "DSolve[y'[x] == 3 y[x] - 6 y[x]^2, y[x], x]",
+        "{{y[x] -> E^(3*x)/(2*E^(3*x) + E^C[1])}}",
+      ),
+      (
+        "DSolve[y'[x] == -x y[x]^2, y[x], x]",
+        "{{y[x] -> 2/(x^2 - 2*C[1])}}",
+      ),
+      (
+        "DSolve[{y'[x] == -2 x y[x]^2, y[0] == 1}, y[x], x]",
+        "{{y[x] -> (1 + x^2)^(-1)}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

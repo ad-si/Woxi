@@ -10792,12 +10792,8 @@ Round[N[closed] - N[numeric], 10^-6]"
     // (like wolframscript for genuinely unsolvable equations), not leak an
     // internal "DSolve: cannot classify…" error.
     assert_eq!(
-      interpret("DSolve[y'[x] == y[x]^2, y[x], x]").unwrap(),
-      "DSolve[Derivative[1][y][x] == y[x]^2, y[x], x]"
-    );
-    assert_eq!(
-      interpret("DSolve[y'[x] == Sin[y[x]], y[x], x]").unwrap(),
-      "DSolve[Derivative[1][y][x] == Sin[y[x]], y[x], x]"
+      interpret("DSolve[y'[x] == Sin[x y[x]], y[x], x]").unwrap(),
+      "DSolve[Derivative[1][y][x] == Sin[x*y[x]], y[x], x]"
     );
   }
 
@@ -10805,17 +10801,15 @@ Round[N[closed] - N[numeric], 10^-6]"
   // of an x-factor and a nonlinear y-factor (e.g. x*y[x]^2) used to be
   // misclassified — the x*y^2 term was treated as a y-free forcing term and
   // "integrated", yielding the bogus circular C[1] + Integrate[x*y[x]^2, x].
-  // Without an initial condition to pin the constant it must stay
-  // unevaluated, like the bare y[x]^2 case.
   #[test]
-  fn separable_nonlinear_product_stays_unevaluated() {
+  fn separable_nonlinear_product() {
     assert_eq!(
       interpret("DSolve[y'[x] == x y[x]^2, y[x], x]").unwrap(),
-      "DSolve[Derivative[1][y][x] == x*y[x]^2, y[x], x]"
+      "{{y[x] -> -2/(x^2 + 2*C[1])}}"
     );
     assert_eq!(
       interpret("DSolve[y'[x] == x^2 y[x]^2, y[x], x]").unwrap(),
-      "DSolve[Derivative[1][y][x] == x^2*y[x]^2, y[x], x]"
+      "{{y[x] -> -3/(x^3 + 3*C[1])}}"
     );
   }
 

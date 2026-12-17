@@ -667,7 +667,22 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           function_form,
         ));
       }
-      None => return Err(err),
+      None => {
+        return match solve_nonlinear(
+          &ode_normalized,
+          &initial_conditions,
+          &y_name,
+          &x_name,
+        ) {
+          Some(solutions) => Ok(build_dsolve_results(
+            solutions,
+            &y_name,
+            &x_name,
+            function_form,
+          )),
+          None => Err(err),
+        };
+      }
     },
   };
 
@@ -1456,6 +1471,61 @@ fn build_dsolve_results(
       .map(|s| Expr::List(vec![rule(s)].into()))
       .collect(),
   )
+}
+
+/// An equation nonlinear in the unknown: `y' == g(x) h(y)` or a Bernoulli
+/// equation.
+fn solve_nonlinear(
+  ode_normalized: &Expr,
+  conditions: &[Expr],
+  y_name: &str,
+  x_name: &str,
+) -> Option<Vec<Expr>> {
+  use crate::functions::dsolve_nonlinear as closed;
+  let order = max_derivative_order(ode_normalized, y_name);
+  let u = fresh_symbol_name(ode_normalized, "u")?;
+  let p = fresh_symbol_name(ode_normalized, "dy")?;
+  let algebraic = replace_y_call(
+    &replace_derivative(ode_normalized, order, y_name, x_name, &id_expr(&p)),
+    y_name,
+    x_name,
+    &id_expr(&u),
+  );
+  if contains_derivative(&algebraic) || replaced_has_call(&algebraic, y_name) {
+    return None;
+  }
+  let ev = crate::evaluator::evaluate_function_call_ast;
+  let expanded = ev("Expand", &[algebraic]).ok()?;
+  let slope = differentiate_expr(&expanded, &p).ok()?;
+  if !crate::functions::calculus_ast::is_constant_wrt(&slope, &p)
+    || matches!(slope, Expr::Integer(0))
+  {
+    return None;
+  }
+  let rest =
+    crate::syntax::substitute_variable(&expanded, &p, &Expr::Integer(0));
+  let highest = ev("Together", &[neg(div2(rest, slope))]).ok()?;
+  let conditions: Vec<(usize, Expr, Expr)> = conditions
+    .iter()
+    .map(|c| condition_parts(c, y_name))
+    .collect::<Option<_>>()?;
+  let solved = match (order, &conditions[..]) {
+    (1, []) => closed::solve_first_order(&highest, &u, x_name, None),
+    (1, [(0, x0, y0)]) => closed::solve_first_order(
+      &highest,
+      &u,
+      x_name,
+      Some(&(x0.clone(), y0.clone())),
+    ),
+    _ => None,
+  }?;
+  if solved.inverse_functions {
+    crate::emit_message(
+      "DSolve::ifun: Inverse functions are being used by DSolve, so some \
+       solutions may not be found.",
+    );
+  }
+  Some(solved.solutions)
 }
 
 /// The order, point and value of the condition `y'[0] == 1`.
@@ -13930,6 +14000,12 @@ fn collect_ode_terms(
 ) -> Result<Vec<OdeTerm>, InterpreterError> {
   let mut terms = Vec::new();
   collect_additive_terms(expr, y_name, x_name, false, &mut terms)?;
+  // `y[x] (1 - y[x])` has a coefficient that holds the unknown.
+  if terms.iter().any(|t| !is_free_of_y(&t.coefficient, y_name)) {
+    return Err(InterpreterError::EvaluationError(format!(
+      "DSolve: not linear in {y_name}"
+    )));
+  }
   Ok(terms)
 }
 
