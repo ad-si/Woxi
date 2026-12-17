@@ -1,6 +1,7 @@
 //! `Minimize`, `NMinimize`, `FindMinimum` and their kin. Iterative searches
 //! are compared with a tolerance: their last digits are not wolframscript's.
 
+use super::case_helpers::assert_case;
 use super::*;
 
 /// The numbers of an output and the text between them.
@@ -84,6 +85,95 @@ mod rational_starting_values {
       ("FindArgMax[5 - (x - 2)^2, {x, 3/2}]", "{2.}"),
     ] {
       assert_near(code, expected, 1e-6);
+    }
+  }
+}
+
+/// Issue #4077: `NMinValue`, `NMaxValue`, `NArgMin` and `NArgMax` are the
+/// parts of the `NMinimize` and `NMaximize` results, global searches.
+mod numeric_value_and_position {
+  use super::*;
+
+  #[test]
+  fn global_optimum() {
+    for (code, expected) in [
+      ("NMinValue[Cos[x], x]", "-1."),
+      ("NMaxValue[Cos[x], x]", "1."),
+      ("NMinValue[x^4 - 3 x^3 + x, x]", "-6.318427735806797"),
+      ("NArgMin[x^4 - 3 x^3 + x, x]", "2.198265566947025"),
+      (
+        "NMaxValue[-(x - 5)^2 (x + 1)^2 + x, x]",
+        "5.006912588358313",
+      ),
+      ("NArgMax[-(x - 5)^2 (x + 1)^2 + x, x]", "5.014073502465041"),
+      (
+        "NMinValue[{x^4 - 3 x^3 + x, x > 0}, x]",
+        "-6.318427735806793",
+      ),
+      ("NMinValue[{Cos[x], x > -5, x < 5}, x]", "-1."),
+      ("NMinValue[{Cos[x], 0 <= x <= 5}, x]", "-1."),
+      ("NMinValue[Cos[x], {x}]", "-1."),
+      ("NMinValue[(x y - 3)^2 + 1, {x, y}]", "1."),
+      ("NMaxValue[1 - (x y - 3)^2, {x, y}]", "1."),
+      ("NMinValue[x^2, x, Method -> \"NelderMead\"]", "0."),
+      ("NArgMin[(x - 2)^2, x, WorkingPrecision -> 20]", "2."),
+    ] {
+      assert_near(code, expected, 1e-4);
+    }
+    assert_case("Abs[Cos[NArgMin[Cos[x], x]] + 1] < 10^-8", "True");
+  }
+
+  /// A bare variable gives a number, a list of variables a list.
+  #[test]
+  fn shape_of_the_position() {
+    for (code, expected) in [
+      ("NArgMin[(x - 2)^2, x]", "2."),
+      ("NArgMin[(x - 2)^2, {x}]", "{2.}"),
+      ("NArgMin[(x - 2)^2, {x, 0, 10}]", "2."),
+      ("NArgMin[(x - 2)^2, {{x, 0, 10}}]", "{2.}"),
+      (
+        "NArgMin[(x - 2)^2 + (y - 1)^2, {{x, 0, 10}, y}]",
+        "{2., 1.}",
+      ),
+      ("NArgMin[(x[1] - 2)^2, x[1]]", "2."),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+  }
+
+  /// Without an optimum, the message names the calling function.
+  #[test]
+  fn messages() {
+    for (code, value, message) in [
+      (
+        "NMinValue[x^3, x]",
+        "-Infinity",
+        "NMinValue::ubnd: The problem is unbounded.",
+      ),
+      (
+        "NArgMax[x + Abs[x], x]",
+        "Indeterminate",
+        "NArgMax::ubnd: The problem is unbounded.",
+      ),
+      (
+        "NArgMin[{x + y, x + y >= 1, x + y <= 0}, {x, y}]",
+        "{Indeterminate, Indeterminate}",
+        "NArgMin::nsol: There are no points that satisfy the constraints {x + y >= 1, x + y <= 0}.",
+      ),
+      (
+        "NMinValue[(x - 2)^2 + 1, x, Integers]",
+        "NMinValue[1 + (-2 + x)^2, x, Integers]",
+        "NMinValue::ivar: Integers is not a valid variable.",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, value, "{code}");
+      assert!(
+        result.warnings.iter().any(|w| w.contains(message)),
+        "{code}: {:?}",
+        result.warnings
+      );
     }
   }
 }

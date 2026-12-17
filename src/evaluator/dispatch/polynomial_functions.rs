@@ -19,28 +19,6 @@ fn strip_default_domain<'a>(
   {
     return std::borrow::Cow::Owned(args[..2].to_vec());
   }
-  // The numerical optimizers read `{x, a, b}` as the one variable `x`
-  // searched over [a, b], as `{{x, a, b}}`.
-  if args.len() == 2
-    && matches!(
-      name,
-      "NMinimize"
-        | "NMaximize"
-        | "NMinValue"
-        | "NMaxValue"
-        | "NArgMin"
-        | "NArgMax"
-    )
-    && let Expr::List(items) = &args[1]
-    && let [Expr::Identifier(_), a, b] = items.as_slice()
-    && crate::functions::predicate_ast::is_numeric_q(a)
-    && crate::functions::predicate_ast::is_numeric_q(b)
-  {
-    return std::borrow::Cow::Owned(vec![
-      args[0].clone(),
-      Expr::List(vec![args[1].clone()].into()),
-    ]);
-  }
   std::borrow::Cow::Borrowed(args)
 }
 
@@ -255,7 +233,8 @@ fn reject_invalid_constraints(
 }
 
 /// Runs an optimizer quietly and reports the messages it raised that `keep`
-/// selects under `head` in place of `Maximize`/`Minimize`.
+/// selects under `head` in place of `Maximize`/`Minimize` (and their
+/// numeric counterparts).
 struct RenamedOptimizerMessages<'a, F: Fn(&str) -> bool> {
   head: &'a str,
   keep: F,
@@ -279,7 +258,7 @@ impl<F: Fn(&str) -> bool> RenamedOptimizerMessages<'_, F> {
     crate::pop_quiet();
     crate::restore_warnings(before);
     for message in raised.iter().filter(|m| (self.keep)(m)) {
-      let renamed = ["Maximize::", "Minimize::"]
+      let renamed = ["NMaximize::", "NMinimize::", "Maximize::", "Minimize::"]
         .iter()
         .find(|from| message.contains(*from))
         .map_or_else(
@@ -2097,121 +2076,15 @@ pub fn dispatch_polynomial_functions(
       crate::functions::calculus_ast::emit_invalid_variable(name, bad);
       return Some(Ok(unevaluated(name, args)));
     }
-    // NMaxValue/NMinValue/NArgMax/NArgMin/FindArgMax/FindArgMin with a
-    // constrained form: `{f, cons}, {v1, v2}`. Currently only the
-    // closed-form case "linear objective on a unit-disk-like quadratic
-    // constraint" is recognized; other inputs fall through.
-    "NMaxValue" | "NMinValue" | "NArgMax" | "NArgMin" | "FindArgMax"
-    | "FindArgMin"
+    // The optimum value or position of the NMinimize / NMaximize problem. A
+    // linear objective on a disk has a closed form.
+    "NMaxValue" | "NMinValue" | "NArgMax" | "NArgMin" if args.len() >= 2 => {
       if args.len() == 2
-        && matches!(
-          &args[0],
-          Expr::List(items) if items.len() == 2
-        )
-        && matches!(
-          &args[1],
-          Expr::List(items) if items.len() == 2
-            && items.iter().all(|v| matches!(v, Expr::Identifier(_)))
-        ) =>
-    {
-      if let Some(result) = try_constrained_linear_disk(name, args) {
-        return Some(Ok(result));
-      }
-      if matches!(name, "NArgMax" | "NArgMin" | "FindArgMax" | "FindArgMin")
-        && let Some(result) = numeric_arg_extremum(name, args)
+        && let Some(result) = try_constrained_linear_disk(name, args)
       {
         return Some(Ok(result));
       }
-      if matches!(name, "NMaxValue" | "NMinValue")
-        && let Some(value) = numeric_optimum_value(name, args)
-      {
-        return Some(Ok(value));
-      }
-    }
-    // Single-variable constrained arg-optimization: `NArgMax[{f, cons}, x]`.
-    // Return the *location* of the optimum (as a machine real), mirroring the
-    // value-returning NMaxValue/NMinValue path. `ArgMax`/`ArgMin` handle the
-    // exact case; this numeric sweep covers objectives (e.g. transcendental)
-    // that the exact optimizer leaves unevaluated.
-    "NArgMax" | "NArgMin"
-      if args.len() == 2
-        && matches!(&args[0], Expr::List(items) if items.len() == 2)
-        && matches!(&args[1], Expr::Identifier(_)) =>
-    {
-      let maximize = name == "NArgMax";
-      if let (Expr::List(items), Expr::Identifier(var)) = (&args[0], &args[1])
-        && let Some((arg, _)) =
-          try_bounded_1d_extremum(&items[0], &items[1], var, maximize)
-      {
-        return Some(Ok(Expr::Real(arg)));
-      }
-      if let Some(result) = numeric_arg_extremum(name, args) {
-        return Some(Ok(result));
-      }
-    }
-    // NArgMin/NArgMax in general: solve the (possibly constrained) problem
-    // and report where the optimum sits. The closed-form arms above have
-    // already had their chance.
-    "NArgMin" | "NArgMax" if args.len() == 2 => {
-      return numeric_arg_extremum(name, args).map(Ok);
-    }
-    // A list of variables (or of variables with their search regions) is
-    // the NMinimize problem, whose optimum value this is.
-    "NMinValue" | "NMaxValue"
-      if args.len() == 2 && matches!(&args[1], Expr::List(_)) =>
-    {
-      if let Some(value) = numeric_optimum_value(name, args) {
-        return Some(Ok(value));
-      }
-    }
-    "NMinValue" if args.len() == 2 => {
-      // NMinValue[f, x] => calls FindMinimum[f, {x, 0}] and extracts the value
-      if let Expr::Identifier(var) = &args[1] {
-        // Constrained form `NMinValue[{f, cons}, x]`: minimize f over the
-        // interval that `cons` (e.g. `0 <= x <= 20`) bounds x to.
-        if let Expr::List(items) = &args[0]
-          && items.len() == 2
-          && let Some((_, v)) =
-            try_bounded_1d_extremum(&items[0], &items[1], var, false)
-        {
-          return Some(Ok(Expr::Real(v)));
-        }
-        let find_args = vec![
-          args[0].clone(),
-          Expr::List(
-            vec![Expr::Identifier(var.clone()), Expr::Integer(0)].into(),
-          ),
-        ];
-        if let Ok(Expr::List(ref result)) =
-          crate::functions::polynomial_ast::find_minimum_ast(&find_args, false)
-          && !result.is_empty()
-        {
-          return Some(Ok(result[0].clone()));
-        }
-      }
-    }
-    "NMaxValue" if args.len() == 2 => {
-      if let Expr::Identifier(var) = &args[1] {
-        if let Expr::List(items) = &args[0]
-          && items.len() == 2
-          && let Some((_, v)) =
-            try_bounded_1d_extremum(&items[0], &items[1], var, true)
-        {
-          return Some(Ok(Expr::Real(v)));
-        }
-        let find_args = vec![
-          args[0].clone(),
-          Expr::List(
-            vec![Expr::Identifier(var.clone()), Expr::Integer(0)].into(),
-          ),
-        ];
-        if let Ok(Expr::List(ref result)) =
-          crate::functions::polynomial_ast::find_minimum_ast(&find_args, true)
-          && !result.is_empty()
-        {
-          return Some(Ok(result[0].clone()));
-        }
-      }
+      return Some(numeric_optimum_part(name, args));
     }
     "Tuples" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::list_helpers_ast::tuples_ast(args));
@@ -2890,176 +2763,7 @@ fn try_reduce_modulus(expr: &Expr, vars: &Expr, opt: &Expr) -> Option<Expr> {
   Some(result)
 }
 
-/// Extract the numeric interval `[lo, hi]` that a constraint bounds `var` to,
-/// for the single-variable forms used by `NMinValue[{f, cons}, x]`. Handles
-/// chained `lo <= x <= hi` (parsed as `LessEqual[lo, x, hi]`), its strict and
-/// reversed variants, and `And`-joined one-sided bounds. Returns `None` when
-/// the constraint does not resolve to a finite interval in `var`.
-fn constraint_interval(cons: &Expr, var: &str) -> Option<(f64, f64)> {
-  let is_var = |e: &Expr| matches!(e, Expr::Identifier(s) if s == var);
-  let num = |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e);
-  let mut lo: Option<f64> = None;
-  let mut hi: Option<f64> = None;
-  // Fold a single relation into the running (lo, hi) bounds. `flip` swaps the
-  // comparison direction so `>=`/`>` reuse the `<=`/`<` logic.
-  let mut apply = |a: &Expr, b: &Expr| {
-    // a <= b (or a < b): if a is var, b bounds it above; if b is var, a bounds
-    // it below.
-    if is_var(a)
-      && let Some(v) = num(b)
-    {
-      hi = Some(hi.map_or(v, |h: f64| h.min(v)));
-    } else if is_var(b)
-      && let Some(v) = num(a)
-    {
-      lo = Some(lo.map_or(v, |l: f64| l.max(v)));
-    }
-  };
-  fn collect(cons: &Expr, apply: &mut impl FnMut(&Expr, &Expr)) -> bool {
-    match cons {
-      Expr::FunctionCall { name, args }
-        if matches!(name.as_str(), "LessEqual" | "Less") =>
-      {
-        // Chain a1 <= a2 <= … <= an: each adjacent pair is a relation.
-        for w in args.windows(2) {
-          apply(&w[0], &w[1]);
-        }
-        true
-      }
-      Expr::FunctionCall { name, args }
-        if matches!(name.as_str(), "GreaterEqual" | "Greater") =>
-      {
-        // a1 >= a2 >= … : reverse each pair into the `<=` orientation.
-        for w in args.windows(2) {
-          apply(&w[1], &w[0]);
-        }
-        true
-      }
-      Expr::FunctionCall { name, args } if name == "And" => {
-        args.iter().all(|c| collect(c, apply))
-      }
-      // Chained comparisons parse to `Expr::Comparison` rather than a
-      // LessEqual/Greater FunctionCall (e.g. `0 <= x <= 20`).
-      Expr::Comparison {
-        operands,
-        operators,
-      } => {
-        let mut ok = true;
-        for (i, op) in operators.iter().enumerate() {
-          match op {
-            ComparisonOp::LessEqual | ComparisonOp::Less => {
-              apply(&operands[i], &operands[i + 1]);
-            }
-            ComparisonOp::GreaterEqual | ComparisonOp::Greater => {
-              apply(&operands[i + 1], &operands[i]);
-            }
-            _ => ok = false,
-          }
-        }
-        ok
-      }
-      _ => false,
-    }
-  }
-  if !collect(cons, &mut apply) {
-    return None;
-  }
-  match (lo, hi) {
-    (Some(l), Some(h)) if l < h => Some((l, h)),
-    _ => None,
-  }
-}
-
-/// Minimize (or maximize) a one-variable objective `obj` over the interval
-/// that `cons` bounds `var` to. Used for `NMinValue[{f, a <= x <= b}, x]` and
-/// `NMaxValue`. The objective may be non-convex/oscillatory, so a dense sweep
-/// locates the global basin and a golden-section search refines the best
-/// point. Returns `None` if the constraint has no finite interval or the
-/// objective can't be evaluated numerically.
-/// Optimize a 1-D objective `obj` over the interval that `cons` bounds `var`
-/// to, by a dense sweep plus golden-section refinement. Returns
-/// `(argument, value)` — the location of the optimum and the (correctly
-/// oriented) optimal value.
-fn try_bounded_1d_extremum(
-  obj: &Expr,
-  cons: &Expr,
-  var: &str,
-  maximize: bool,
-) -> Option<(f64, f64)> {
-  let (lo, hi) = constraint_interval(cons, var)?;
-  // Evaluate the objective at a point, returning it oriented so we always
-  // minimize (negate when maximizing).
-  let eval = |x: f64| -> Option<f64> {
-    let sub = crate::syntax::substitute_variable(obj, var, &Expr::Real(x));
-    let v = crate::functions::math_ast::try_eval_to_f64(
-      &crate::evaluator::evaluate_expr_to_expr(&sub).ok()?,
-    )?;
-    if v.is_finite() {
-      Some(if maximize { -v } else { v })
-    } else {
-      None
-    }
-  };
-  // Dense sweep to find the global basin.
-  const SWEEP: usize = 4000;
-  let mut best_x = lo;
-  let mut best_v = f64::INFINITY;
-  let mut any = false;
-  for i in 0..=SWEEP {
-    let x = lo + (hi - lo) * (i as f64) / (SWEEP as f64);
-    if let Some(v) = eval(x) {
-      any = true;
-      if v < best_v {
-        best_v = v;
-        best_x = x;
-      }
-    }
-  }
-  if !any {
-    return None;
-  }
-  // Golden-section refine within one sweep step either side of the best point.
-  let step = (hi - lo) / (SWEEP as f64);
-  let mut a = (best_x - step).max(lo);
-  let mut b = (best_x + step).min(hi);
-  const INV_PHI: f64 = 0.618_033_988_749_895;
-  let mut c = b - (b - a) * INV_PHI;
-  let mut d = a + (b - a) * INV_PHI;
-  let mut fc = eval(c).unwrap_or(best_v);
-  let mut fd = eval(d).unwrap_or(best_v);
-  for _ in 0..100 {
-    if (b - a).abs() < 1e-12 {
-      break;
-    }
-    if fc < fd {
-      b = d;
-      d = c;
-      fd = fc;
-      c = b - (b - a) * INV_PHI;
-      fc = eval(c).unwrap_or(best_v);
-    } else {
-      a = c;
-      c = d;
-      fc = fd;
-      d = a + (b - a) * INV_PHI;
-      fd = eval(d).unwrap_or(best_v);
-    }
-  }
-  // Pick the smallest of the three tracked points, keeping its location.
-  let mut refined_v = best_v;
-  let mut refined_x = best_x;
-  if fc < refined_v {
-    refined_v = fc;
-    refined_x = c;
-  }
-  if fd < refined_v {
-    refined_v = fd;
-    refined_x = d;
-  }
-  let value = if maximize { -refined_v } else { refined_v };
-  Some((refined_x, value))
-}
-
+/// The optimum of `{f, cons}` over two variables in closed form, when
 ///   * f is linear in v1, v2 with numeric coefficients,
 ///   * cons is `v1^2 + v2^2 op R^2` (with op being `LessEqual`, `Less`,
 ///     `GreaterEqual`, `Greater`, or `Equal`),
@@ -3177,10 +2881,10 @@ fn try_constrained_linear_disk(name: &str, args: &[Expr]) -> Option<Expr> {
   let result = match name {
     "NMaxValue" => Expr::Real(max_val),
     "NMinValue" => Expr::Real(min_val),
-    "NArgMax" | "FindArgMax" => {
+    "NArgMax" => {
       Expr::List(vec![Expr::Real(max_pt.0), Expr::Real(max_pt.1)].into())
     }
-    "NArgMin" | "FindArgMin" => {
+    "NArgMin" => {
       Expr::List(vec![Expr::Real(min_pt.0), Expr::Real(min_pt.1)].into())
     }
     _ => return None,
@@ -3419,68 +3123,43 @@ fn sinusoid_extremum(expr: &Expr, var: &str, maximize: bool) -> Option<Expr> {
   })
 }
 
-/// `NArgMin[f, vars]` / `NArgMax[…]` in general: solve the (possibly
-/// constrained) problem with the numeric optimizer and report where the
-/// optimum sits — one value for a single variable, a list for several.
-/// The optimum value of `NMinValue`/`NMaxValue`: that of the NMinimize
-/// (NMaximize) problem.
-fn numeric_optimum_value(name: &str, args: &[Expr]) -> Option<Expr> {
-  let solved = crate::quietly(|| {
-    crate::functions::polynomial_ast::nminimize_ast(args, name == "NMaxValue")
-  });
-  match &solved {
-    Ok(Expr::List(parts)) => match parts.as_slice() {
-      [value, Expr::List(_)] => Some(value.clone()),
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-fn numeric_arg_extremum(name: &str, args: &[Expr]) -> Option<Expr> {
-  let maximize = name == "NArgMax" || name == "FindArgMax";
-  let vars =
-    crate::functions::polynomial_ast::optimization_variable_names(&args[1])?;
-  if vars.is_empty() {
-    return None;
-  }
-  let solved = crate::functions::polynomial_ast::nminimize_ast(
-    &[
-      args[0].clone(),
-      Expr::List(
-        vars
-          .iter()
-          .cloned()
-          .map(Expr::Identifier)
-          .collect::<Vec<_>>()
-          .into(),
-      ),
-    ],
-    maximize,
-  );
-  let Ok(Expr::List(ref parts)) = solved else {
-    return None;
+/// `NMinValue`, `NMaxValue`, `NArgMin` and `NArgMax`: the value or the
+/// position (a list of numbers, for a single bare variable one number) of
+/// the optimum `NMinimize`/`NMaximize` finds, its messages raised under the
+/// calling head.
+fn numeric_optimum_part(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let maximize = matches!(name, "NMaxValue" | "NArgMax");
+  let solved = optimizer_messages_as(name, |_| true)
+    .run(|| crate::functions::polynomial_ast::nminimize_ast(args, maximize))?;
+  let Expr::List(parts) = &solved else {
+    return Ok(unevaluated(name, args));
   };
-  let Some(Expr::List(rules)) = parts.get(1) else {
-    return None;
+  let [value, Expr::List(rules)] = parts.as_slice() else {
+    return Ok(unevaluated(name, args));
   };
-  let mut values: Vec<Expr> = Vec::with_capacity(vars.len());
-  for var in &vars {
-    let value = rules.iter().find_map(|r| match r {
-      Expr::Rule {
-        pattern,
-        replacement,
-      } if matches!(pattern.as_ref(), Expr::Identifier(v) if v == var) => {
-        Some((**replacement).clone())
-      }
-      _ => None,
-    })?;
-    values.push(value);
+  if name.ends_with("Value") {
+    return Ok(value.clone());
   }
-  Some(if values.len() == 1 {
-    values.remove(0)
+  let mut position: Vec<Expr> = rules
+    .iter()
+    .filter_map(|r| match r {
+      Expr::Rule { replacement, .. } => Some((**replacement).clone()),
+      _ => None,
+    })
+    .collect();
+  let one_number = match &args[1] {
+    Expr::List(spec) => {
+      crate::functions::polynomial_ast::solve::is_single_region_spec(spec)
+    }
+    _ => true,
+  };
+  Ok(if one_number && position.len() == 1 {
+    position.remove(0)
   } else {
-    Expr::List(values.into())
+    Expr::List(position.into())
   })
 }
 

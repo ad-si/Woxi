@@ -19901,9 +19901,10 @@ pub(crate) fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
 }
 
 /// `minimize_first_invalid_var` for the numerical optimizers, which also
-/// take a variable with its search region, `{x, a, b}`, in a list.
+/// take a variable with its search region, `{x, a, b}`, alone or in a list.
 pub(crate) fn numeric_minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
   match expr {
+    Expr::List(items) if is_single_region_spec(items) => None,
     Expr::List(items) => items.iter().find_map(|it| match it {
       Expr::List(spec) if (2..=4).contains(&spec.len()) => {
         minimize_first_invalid_var(&spec[0])
@@ -26950,6 +26951,9 @@ pub fn nminimize_ast(
   } else {
     nminimize_ast_checked(args, maximize)
   };
+  if let (Some(problem), Ok(result)) = (args.first(), &checked) {
+    report_missing_optimum(problem, result, maximize);
+  }
   match checked {
     // An objective that never evaluates to a number (an undefined `f[r]`)
     // is NMinimize::nnum and the call stays as it is, not a hard error.
@@ -27024,6 +27028,16 @@ pub fn nminimize_ast(
   }
 }
 
+/// Whether the variable argument of `NMinimize` is one variable with its
+/// starting region, `{x, x0, x1}`.
+pub(crate) fn is_single_region_spec(spec: &[Expr]) -> bool {
+  spec.len() == 3
+    && matches!(&spec[0], Expr::Identifier(_))
+    && spec[1..]
+      .iter()
+      .all(|bound| crate::functions::math_ast::try_eval_to_f64(bound).is_some())
+}
+
 fn nminimize_ast_checked(
   args: &[Expr],
   maximize: bool,
@@ -27035,6 +27049,13 @@ fn nminimize_ast_checked(
   let step_monitor = monitor_after_noopmon(func_name, opts);
   // `{x, x0, x1}` names a variable with the region its search starts in;
   // the global search here needs only the variable.
+  if let [_, Expr::List(spec)] = positional
+    && is_single_region_spec(spec)
+  {
+    let mut reduced = args.to_vec();
+    reduced[1] = Expr::List(vec![spec[0].clone()].into());
+    return nminimize_ast_checked(&reduced, maximize);
+  }
   if positional.len() == 2
     && let Expr::List(items) = &positional[1]
     && items
@@ -27058,6 +27079,19 @@ fn nminimize_ast_checked(
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{func_name}::ivar: "),
       bad,
+      " is not a valid variable.",
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
+
+  // There is no domain argument: the domain is a constraint.
+  if let Some(extra) = args.get(2)
+    && !crate::syntax::is_rule_expr(extra)
+    && !matches!(extra, Expr::List(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{func_name}::ivar: "),
+      extra,
       " is not a valid variable.",
     ));
     return Ok(unevaluated(func_name, args));
@@ -27233,7 +27267,7 @@ fn nminimize_ast_impl(
     .iter()
     .any(|c| matches!(c, Expr::Identifier(s) if s == "False"))
   {
-    return Ok(nminimize_infeasible_result(&constraints, &vars, maximize));
+    return Ok(nminimize_infeasible_result(&vars, maximize));
   }
 
   // Linear objective and constraints: solve the linear (integer) program
@@ -27267,7 +27301,7 @@ fn nminimize_ast_impl(
   {
     if solutions.is_empty() {
       // The equalities are mutually inconsistent: no point can satisfy them.
-      return Ok(nminimize_infeasible_result(&constraints, &vars, maximize));
+      return Ok(nminimize_infeasible_result(&vars, maximize));
     }
     if let Some(Expr::List(rules)) = solutions.first() {
       let eliminated: Vec<&String> = rules
@@ -27320,11 +27354,7 @@ fn nminimize_ast_impl(
             )
           });
           if !feasible {
-            return Ok(nminimize_infeasible_result(
-              &constraints,
-              &vars,
-              maximize,
-            ));
+            return Ok(nminimize_infeasible_result(&vars, maximize));
           }
           let val = crate::evaluator::evaluate_expr_to_expr(&call1(
             "N",
@@ -27495,7 +27525,7 @@ fn nminimize_ast_impl(
   // instead of feeding an inverted interval to the sampler (which would
   // panic in `clamp`).
   if bounds.iter().any(|&(lo, hi)| lo > hi) {
-    return Ok(nminimize_infeasible_result(&constraints, &vars, maximize));
+    return Ok(nminimize_infeasible_result(&vars, maximize));
   }
 
   // Evaluate expression at a given point. The objective and its gradients are
@@ -28002,20 +28032,9 @@ fn nminimize_ast_impl(
   // side, push the variable much further out. If the objective keeps
   // improving by a real margin, the problem has no finite optimum.
   //
-  // Restricted to affine objectives (constant gradient): that's the case
-  // wolframscript reliably flags as unbounded. For nonlinear objectives it
-  // instead returns a large finite boundary value, so don't probe those.
-  let objective_is_affine = grad_exprs.as_ref().is_some_and(|g| {
-    g.iter().all(|gi| {
-      vars
-        .iter()
-        .all(|v| crate::functions::calculus_ast::is_constant_wrt(gi, v))
-    })
-  });
+  // An objective that merely levels off out there does not improve by a
+  // real margin.
   for i in 0..n {
-    if !objective_is_affine {
-      break;
-    }
     let at_hi = bounds[i].1 >= 1e6 - 1.0 && (x[i] - bounds[i].1).abs() < 1.0;
     let at_lo = bounds[i].0 <= -1e6 + 1.0 && (x[i] - bounds[i].0).abs() < 1.0;
     if !(at_hi || at_lo) {
@@ -29044,20 +29063,69 @@ fn collect_atomic_comparisons(constraints: &[Expr]) -> Vec<AtomicComparison> {
   out
 }
 
-/// Build the result wolframscript returns for an infeasible problem:
-/// emits an `NMinimize::nsol` / `NMaximize::nsol` message listing the
-/// constraints and returns `{±Infinity, {v -> Indeterminate, ...}}`.
-fn nminimize_infeasible_result(
-  constraints: &[Expr],
-  vars: &[String],
-  maximize: bool,
-) -> Expr {
+/// The result wolframscript returns for an infeasible problem:
+/// `{±Infinity, {v -> Indeterminate, ...}}`.
+/// [`report_missing_optimum`] raises the message.
+fn nminimize_infeasible_result(vars: &[String], maximize: bool) -> Expr {
+  missing_optimum(vars, maximize)
+}
+
+/// The result wolframscript returns for an unbounded problem:
+/// `{∓Infinity, {v -> Indeterminate}}` (−Infinity when minimizing, +Infinity
+/// when maximizing). [`report_missing_optimum`] raises the message.
+fn nminimize_unbounded_result(vars: &[String], maximize: bool) -> Expr {
+  missing_optimum(vars, !maximize)
+}
+
+fn missing_optimum(vars: &[String], negative: bool) -> Expr {
+  let inf = if negative {
+    neg1(id_expr("Infinity"))
+  } else {
+    id_expr("Infinity")
+  };
+  let rules: Vec<Expr> = vars
+    .iter()
+    .map(|var| {
+      rule_expr(Expr::Identifier(var.clone()), id_expr("Indeterminate"))
+    })
+    .collect();
+  Expr::List(vec![inf, Expr::List(rules.into())].into())
+}
+
+/// The message for a result of `NMinimize` without an optimum: `nsol` with
+/// the constraints of an infeasible problem, `ubnd` for an unbounded one.
+fn report_missing_optimum(problem: &Expr, result: &Expr, maximize: bool) {
   let func_name = if maximize { "NMaximize" } else { "NMinimize" };
+  let Expr::List(parts) = result else {
+    return;
+  };
+  let [value, Expr::List(rules)] = parts.as_slice() else {
+    return;
+  };
+  let indeterminate = rules.iter().all(|r| {
+    matches!(r, Expr::Rule { replacement, .. }
+      if matches!(replacement.as_ref(), Expr::Identifier(i) if i == "Indeterminate"))
+  });
+  let positive = crate::functions::calculus_ast::is_infinity(value);
+  if !indeterminate
+    || !(positive
+      || crate::functions::calculus_ast::is_negative_infinity(value))
+  {
+    return;
+  }
+  if positive == maximize {
+    crate::emit_message(&format!(
+      "{func_name}::ubnd: The problem is unbounded."
+    ));
+    return;
+  }
   // List each constraint as wolframscript does: flatten `&&`, split chained
   // comparisons into atomics, and render anything else (e.g. `False`) as-is.
   let mut flat: Vec<&Expr> = Vec::new();
-  for c in constraints {
-    flatten_and_constraints_ref(c, &mut flat);
+  if let Expr::List(items) = problem {
+    for c in items.iter().skip(1) {
+      flatten_and_constraints_ref(c, &mut flat);
+    }
   }
   let mut constraint_strs: Vec<String> = Vec::new();
   for term in flat {
@@ -29080,39 +29148,6 @@ fn nminimize_infeasible_result(
     "{func_name}::nsol: There are no points that satisfy the constraints {{{}}}.",
     constraint_strs.join(", ")
   ));
-
-  let inf = if maximize {
-    neg1(id_expr("Infinity"))
-  } else {
-    id_expr("Infinity")
-  };
-  let rules: Vec<Expr> = vars
-    .iter()
-    .map(|var| {
-      rule_expr(Expr::Identifier(var.clone()), id_expr("Indeterminate"))
-    })
-    .collect();
-  Expr::List(vec![inf, Expr::List(rules.into())].into())
-}
-
-/// Build the result wolframscript returns for an unbounded problem:
-/// emits an `ubnd` message and returns `{∓Infinity, {v -> Indeterminate}}`
-/// (−Infinity when minimizing, +Infinity when maximizing).
-fn nminimize_unbounded_result(vars: &[String], maximize: bool) -> Expr {
-  let func_name = if maximize { "NMaximize" } else { "NMinimize" };
-  crate::emit_message(&format!("{func_name}::ubnd: The problem is unbounded."));
-  let inf = if maximize {
-    id_expr("Infinity")
-  } else {
-    neg1(id_expr("Infinity"))
-  };
-  let rules: Vec<Expr> = vars
-    .iter()
-    .map(|var| {
-      rule_expr(Expr::Identifier(var.clone()), id_expr("Indeterminate"))
-    })
-    .collect();
-  Expr::List(vec![inf, Expr::List(rules.into())].into())
 }
 
 /// Evaluate an expression numerically with `vars` bound to `point`,
@@ -29239,7 +29274,7 @@ fn pick_best_optimum(
   // unsatisfiable; mirror wolframscript's infeasible result.
   match best {
     Some((c, _, true)) => c,
-    _ => nminimize_infeasible_result(constraints, vars, maximize),
+    _ => nminimize_infeasible_result(vars, maximize),
   }
 }
 
