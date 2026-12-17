@@ -11902,7 +11902,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         })
       && let Expr::List(items) = &spec
     {
-      let is_point = |e: &Expr| matches!(e, Expr::List(p) if p.len() == 2 || p.len() == 3);
+      let is_point = |e: &Expr| matches!(e, Expr::List(p) if p.len() >= 2);
       if items.len() == verts.len() && items.iter().all(is_point) {
         return Ok(spec.clone());
       }

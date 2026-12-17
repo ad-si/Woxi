@@ -15222,3 +15222,13 @@ f[3] := 1; f[1] := 2; f[2] := 3; DownValues[f]
 - `Graph[{Property[1 <-> 2, EdgeWeight -> 7], 2 <-> 3}]` stays unevaluated in
   Woxi. A list of the wrong length as `EdgeWeight` is ignored there instead
   of leaving the graph unevaluated.
+
+## `SpatialGraphDistribution` details
+
+`Ball[]` and `Sphere[]` are valid regions in Woxi; wolframscript reports
+`SpatialGraphDistribution::args` for them. When the radius is larger than
+the unit square, wolframscript gives a complete graph without
+`VertexCoordinates`; Woxi always keeps the points. An unknown option is
+reported with `args` instead of `optx`. Distributions and regions from which
+`RandomVariate` and `RandomPoint` cannot draw (`ImplicitRegion`,
+`MultinomialDistribution`) leave `RandomGraph` unevaluated.

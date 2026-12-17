@@ -2128,7 +2128,10 @@ fn reject_symbolic_variate_params(dist: &Expr) -> bool {
     "BernoulliDistribution" if args.len() == 1 && !numeric(&args[0]) => {
       report("probprm", 1, "between 0 and 1 inclusive")
     }
-    "UniformDistribution" if matches!(args.as_slice(), [Expr::List(b)] if b.len() == 2 && !b.iter().all(numeric)) =>
+    "UniformDistribution"
+      if matches!(args.as_slice(), [Expr::List(b)] if b.len() == 2
+      && !b.iter().all(numeric)
+      && !b.iter().all(|e| matches!(e, Expr::List(_)))) =>
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "RandomVariate::unifr: -- Message text not found -- (",
@@ -2138,6 +2141,233 @@ fn reject_symbolic_variate_params(dist: &Expr) -> bool {
       true
     }
     _ => false,
+  }
+}
+
+/// The distributions of the components of a vector when these are
+/// independent: `ProductDistribution[d, {e, k}, …]` and the uniform
+/// distribution on a box.
+fn independent_components(dist: &Expr) -> Option<Vec<Expr>> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return None;
+  };
+  match (name.as_str(), args.as_slice()) {
+    ("UniformDistribution", [Expr::List(sides)])
+      if !sides.is_empty()
+        && sides.iter().all(|s| matches!(s, Expr::List(_))) =>
+    {
+      let side = |s: &Expr| call("UniformDistribution", vec![s.clone()]);
+      Some(sides.iter().map(side).collect())
+    }
+    ("ProductDistribution", factors) if !factors.is_empty() => {
+      let mut components = Vec::new();
+      for factor in factors {
+        match factor {
+          Expr::List(power) => match power.as_slice() {
+            [d, Expr::Integer(k)] if *k > 0 => {
+              components.extend(std::iter::repeat_n(d.clone(), *k as usize));
+            }
+            _ => return None,
+          },
+          d => components.push(d.clone()),
+        }
+      }
+      Some(components)
+    }
+    _ => None,
+  }
+}
+
+/// The random geometric graphs `SpatialGraphDistribution[n, r, where]`:
+/// `n` random points, joined when their distance is at most `r`.
+struct SpatialGraphs {
+  count: usize,
+  radius: f64,
+  /// The dimension of the unit cube, a distribution or a region.
+  place: Expr,
+  /// The setting of `DistanceFunction` unless it is the default.
+  distance: Option<Expr>,
+}
+
+impl SpatialGraphs {
+  /// `None` for invalid arguments.
+  fn new(args: &[Expr]) -> Option<Self> {
+    let (options, positional): (Vec<&Expr>, Vec<&Expr>) =
+      args.iter().partition(|a| matches!(a, Expr::Rule { .. }));
+    let (count, radius, place) = match positional[..] {
+      [n, r] => (n, r, Expr::Integer(2)),
+      [n, r, place] => (n, r, place.clone()),
+      _ => return None,
+    };
+    let mut distance = None;
+    for option in options {
+      let Expr::Rule {
+        pattern,
+        replacement,
+      } = option
+      else {
+        return None;
+      };
+      match (pattern.as_ref(), replacement.as_ref()) {
+        (Expr::Identifier(o), Expr::Identifier(f))
+          if o == "DistanceFunction"
+            && matches!(f.as_str(), "Automatic" | "EuclideanDistance") => {}
+        (Expr::Identifier(o), f) if o == "DistanceFunction" => {
+          distance = Some(f.clone());
+        }
+        _ => return None,
+      }
+    }
+    Some(Self {
+      count: usize::try_from(expr_to_i128(count)?).ok()?,
+      radius: try_eval_to_f64(radius).filter(|r| r.is_finite())?,
+      place,
+      distance,
+    })
+  }
+
+  /// The random points, `None` when they cannot be drawn. `invalid` is
+  /// called when that is wrong in itself, and not for a distribution or
+  /// region that `RandomVariate` or `RandomPoint` cannot draw from.
+  fn points(
+    &self,
+    invalid: &dyn Fn(),
+  ) -> Result<Option<Vec<Vec<f64>>>, InterpreterError> {
+    if let Some(dimension) = expr_to_i128(&self.place) {
+      use rand::RngExt;
+      let Ok(dimension) = usize::try_from(dimension) else {
+        invalid();
+        return Ok(None);
+      };
+      return Ok(Some(crate::with_rng(|rng| {
+        (0..self.count)
+          .map(|_| (0..dimension).map(|_| rng.random::<f64>()).collect())
+          .collect()
+      })));
+    }
+    let Expr::FunctionCall { name, .. } = &self.place else {
+      invalid();
+      return Ok(None);
+    };
+    let drawn = crate::evaluator::evaluate_function_call_ast(
+      if name.ends_with("Distribution") {
+        "RandomVariate"
+      } else {
+        "RandomPoint"
+      },
+      &[self.place.clone(), Expr::Integer(self.count as i128)],
+    )?;
+    let Expr::List(drawn) = &drawn else {
+      return Ok(None);
+    };
+    if drawn.iter().any(|x| matches!(x, Expr::Integer(_))) {
+      invalid();
+      return Ok(None);
+    }
+    Ok(
+      drawn
+        .iter()
+        .map(|p| match p {
+          Expr::List(p) => p.iter().map(try_eval_to_f64).collect(),
+          x => try_eval_to_f64(x).map(|x| vec![x]),
+        })
+        .collect(),
+    )
+  }
+
+  /// The pairs of points to join, `None` when a distance is no number.
+  fn pairs(
+    &self,
+    points: &[Vec<f64>],
+  ) -> Result<Option<Vec<(usize, usize)>>, InterpreterError> {
+    let all = (0..points.len())
+      .flat_map(|i| (i + 1..points.len()).map(move |j| (i, j)));
+    let mut near = Vec::new();
+    let Some(f) = &self.distance else {
+      near.extend(all.filter(|&(i, j)| {
+        let square: f64 = points[i]
+          .iter()
+          .zip(&points[j])
+          .map(|(a, b)| (a - b) * (a - b))
+          .sum();
+        self.radius > 0.0 && square.sqrt() <= self.radius
+      }));
+      return Ok(Some(near));
+    };
+    let vectors: Vec<Expr> = points
+      .iter()
+      .map(|p| Expr::List(p.iter().map(|x| Expr::Real(*x)).collect()))
+      .collect();
+    for (i, j) in all {
+      let distance =
+        crate::functions::list_helpers_ast::apply_func_to_two_args(
+          f,
+          &vectors[i],
+          &vectors[j],
+        )?;
+      let Some(distance) = try_eval_to_f64(&distance) else {
+        return Ok(None);
+      };
+      if self.radius > 0.0 && distance <= self.radius {
+        near.push((i, j));
+      }
+    }
+    Ok(Some(near))
+  }
+
+  /// One random graph with the given options.
+  fn draw(
+    &self,
+    options: &[Expr],
+    invalid: &dyn Fn(),
+  ) -> Result<Option<Expr>, InterpreterError> {
+    let Some(points) = self.points(invalid)? else {
+      return Ok(None);
+    };
+    let Some(pairs) = self.pairs(&points)? else {
+      invalid();
+      return Ok(None);
+    };
+    let vertex = |i: usize| Expr::Integer(i as i128 + 1);
+    let edge = |(i, j)| call("UndirectedEdge", vec![vertex(i), vertex(j)]);
+    let rule = |name: &str, value: Expr| Expr::Rule {
+      pattern: Box::new(id_expr(name)),
+      replacement: Box::new(value),
+    };
+    let dimension = points.first().map_or(0, Vec::len);
+    let mut settings = Vec::new();
+    if dimension == 3 {
+      settings.push(rule(
+        "GraphLayout",
+        Expr::List(
+          vec![Expr::Rule {
+            pattern: Box::new(Expr::String("Dimension".into())),
+            replacement: Box::new(Expr::Integer(3)),
+          }]
+          .into(),
+        ),
+      ));
+    }
+    if dimension > 0 {
+      // Points on a line lie on the axis of the plane.
+      let place = |p: &Vec<f64>| {
+        let axis = (dimension == 1).then_some(0.0);
+        Expr::List(p.iter().copied().chain(axis).map(Expr::Real).collect())
+      };
+      settings.push(rule(
+        "VertexCoordinates",
+        Expr::List(points.iter().map(place).collect()),
+      ));
+    }
+    settings.extend(options.iter().cloned());
+    let mut parts = vec![
+      Expr::List((0..self.count).map(vertex).collect()),
+      Expr::List(pairs.into_iter().map(edge).collect()),
+    ];
+    if !settings.is_empty() {
+      parts.push(Expr::List(settings.into()));
+    }
+    Ok(Some(call("Graph", parts)))
   }
 }
 
@@ -2238,6 +2468,31 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     None
   };
+
+  if let Some(components) = independent_components(dist) {
+    let columns = components
+      .iter()
+      .map(|d| {
+        random_variate_ast(&[d.clone(), Expr::Integer(n.unwrap_or(1) as i128)])
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    let columns: Option<Vec<&[Expr]>> = columns
+      .iter()
+      .map(|c| match c {
+        Expr::List(draws) => Some(&draws[..]),
+        _ => None,
+      })
+      .collect();
+    let Some(columns) = columns else {
+      return Ok(unevaluated("RandomVariate", args));
+    };
+    let row =
+      |i: usize| Expr::List(columns.iter().map(|c| c[i].clone()).collect());
+    return Ok(match n {
+      None => row(0),
+      Some(n) => Expr::List((0..n).map(row).collect()),
+    });
+  }
 
   // Extended parametrizations (generalized gamma, scaled inverse chi-square,
   // …) sampled through their defining transformations.
@@ -3856,19 +4111,22 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Each spec becomes a vertex count plus a sampler for one edge set.
   type Sampler = Box<dyn Fn() -> Vec<(usize, usize)>>;
-  // SpatialGraphDistribution[n, r]: n uniform points in the unit square,
-  // joined when they are within r; the points are the vertex coordinates.
+  let invalid = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SpatialGraphDistribution::args: ",
+      &unevaluated(),
+      " called with invalid parameters.",
+    ));
+  };
   let spatial = match positional[0] {
     Expr::FunctionCall { name, args: d }
       if name == "SpatialGraphDistribution" && d.len() >= 2 =>
     {
-      let (Some(n), Some(r)) = (count(&d[0]), try_eval_to_f64(&d[1])) else {
+      let Some(spatial) = SpatialGraphs::new(d) else {
+        invalid();
         return Ok(unevaluated());
       };
-      if r <= 0.0 {
-        return Ok(unevaluated());
-      }
-      Some((n, r))
+      Some(spatial)
     }
     _ => None,
   };
@@ -3898,49 +4156,19 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ),
     }
   }
-  if let Some((n, r)) = spatial {
-    let one = || {
-      let points: Vec<(f64, f64)> = crate::with_rng(|rng| {
-        (0..n)
-          .map(|_| (rng.random::<f64>(), rng.random::<f64>()))
-          .collect()
-      });
-      let mut edges = Vec::new();
-      for i in 0..n {
-        for j in (i + 1)..n {
-          let (dx, dy) = (points[i].0 - points[j].0, points[i].1 - points[j].1);
-          if dx.hypot(dy) <= r {
-            edges.push(call(
-              "UndirectedEdge",
-              vec![Expr::Integer(i as i128 + 1), Expr::Integer(j as i128 + 1)],
-            ));
-          }
-        }
-      }
-      let coords: Vec<Expr> = points
-        .iter()
-        .map(|&(x, y)| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()))
-        .collect();
-      let mut opts = vec![Expr::Rule {
-        pattern: Box::new(Expr::Identifier("VertexCoordinates".into())),
-        replacement: Box::new(Expr::List(coords.into())),
-      }];
-      opts.extend(options.iter().cloned());
-      call(
-        "Graph",
-        vec![
-          Expr::List(
-            (1..=n)
-              .map(|v| Expr::Integer(v as i128))
-              .collect::<Vec<_>>()
-              .into(),
-          ),
-          Expr::List(edges.into()),
-          Expr::List(opts.into()),
-        ],
-      )
-    };
-    return Ok(graph_array(shape.as_deref().unwrap_or(&[]), &one));
+  if let Some(spatial) = spatial {
+    let total = shape.as_deref().unwrap_or(&[]).iter().product();
+    let mut graphs = Vec::new();
+    for _ in 0..total {
+      let Some(graph) = spatial.draw(&options, &invalid)? else {
+        return Ok(unevaluated());
+      };
+      graphs.push(graph);
+    }
+    let graphs = std::cell::RefCell::new(graphs);
+    return Ok(graph_array(shape.as_deref().unwrap_or(&[]), &|| {
+      graphs.borrow_mut().pop().expect("one for each place")
+    }));
   }
   let mut directed = false;
   let (n, sample): (usize, Sampler) = match positional[0] {

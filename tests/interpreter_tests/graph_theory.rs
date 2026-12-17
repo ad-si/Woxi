@@ -13646,3 +13646,149 @@ mod spanning_tree {
     ));
   }
 }
+
+mod spatial_graph_distribution {
+  use super::super::case_helpers::assert_case;
+
+  /// The mean number of edges is 300 times the probability that two of the
+  /// 25 points are near each other.
+  #[test]
+  fn mean_edge_counts() {
+    for (place, mean) in [
+      ("1", 57.0),
+      ("2", 8.64),
+      ("3", 1.12),
+      ("MultinormalDistribution[{0, 0}, IdentityMatrix[2]]", 0.749),
+      ("NormalDistribution[]", 16.91),
+      ("Disk[]", 2.873),
+    ] {
+      // Four standard deviations of the mean of 400 graphs, counted as
+      // independent pairs, and some more as they are not.
+      let tolerance = 6.0 * (mean / 400.0_f64).sqrt();
+      assert_case(
+        &format!(
+          "SeedRandom[5]; Abs[Mean[EdgeCount /@ \
+           RandomGraph[SpatialGraphDistribution[25, 0.1, {place}], 400]] \
+           - {mean}] < {tolerance}"
+        ),
+        "True",
+      );
+    }
+  }
+
+  #[test]
+  fn points_far_apart_are_not_joined() {
+    for place in [
+      "MultinormalDistribution[{0, 0}, 10^12 IdentityMatrix[2]]",
+      "Disk[{0, 0}, 10^7]",
+      "UniformDistribution[{{0, 10^7}, {0, 10^7}}]",
+      "ProductDistribution[{NormalDistribution[0, 10^7], 2}]",
+    ] {
+      assert_case(
+        &format!(
+          "SeedRandom[3]; EdgeCount[RandomGraph[\
+           SpatialGraphDistribution[25, 1.5, {place}]]]"
+        ),
+        "0",
+      );
+    }
+    // Two groups of points.
+    assert_case(
+      "SeedRandom[1]; Length[ConnectedComponents[RandomGraph[\
+       SpatialGraphDistribution[30, 1, MixtureDistribution[{1, 1}, \
+       {MultinormalDistribution[{0, 0}, 10^-6 IdentityMatrix[2]], \
+       MultinormalDistribution[{90, 0}, 10^-6 IdentityMatrix[2]]}]]]]]",
+      "2",
+    );
+  }
+
+  #[test]
+  fn distance_function() {
+    for (distance, count) in [
+      ("ChessboardDistance", "{300, 300, 300}"),
+      ("(Max[Abs[#1 - #2]] + 2 &)", "{0, 0, 0}"),
+      ("Automatic", "{300, 300, 300}"),
+    ] {
+      let radius = if distance == "Automatic" { "3/2" } else { "1" };
+      assert_case(
+        &format!(
+          "EdgeCount /@ RandomGraph[SpatialGraphDistribution[25, {radius}, \
+           DistanceFunction -> {distance}], 3]"
+        ),
+        count,
+      );
+    }
+    assert_case(
+      "g = RandomGraph[SpatialGraphDistribution[20, 0.4, \
+       DistanceFunction -> ManhattanDistance]]; c = GraphEmbedding[g]; \
+       Sort[List @@@ EdgeList[g]] === Select[Subsets[Range[20], {2}], \
+       ManhattanDistance @@ c[[#]] <= 0.4 &]",
+      "True",
+    );
+  }
+
+  #[test]
+  fn vertex_coordinates() {
+    assert_case(
+      "SeedRandom[2]; {Dimensions[GraphEmbedding[RandomGraph[\
+       SpatialGraphDistribution[4, 1, #]]]] & /@ {1, 2, 3, 4}, \
+       GraphEmbedding[RandomGraph[SpatialGraphDistribution[4, 1, \
+       UniformDistribution[]]]][[All, 2]], \
+       Round[Mean[GraphEmbedding[RandomGraph[SpatialGraphDistribution[50, \
+       1, Disk[{100, 50}, 1/10]]]]]]}",
+      "{{{4, 2}, {4, 2}, {4, 3}, {4, 4}}, {0., 0., 0., 0.}, {100, 50}}",
+    );
+  }
+
+  #[test]
+  fn extreme_parameters() {
+    assert_case(
+      "{EdgeCount[RandomGraph[SpatialGraphDistribution[#1, #2, #3]]], \
+       VertexCount[RandomGraph[SpatialGraphDistribution[#1, #2, #3]]]} & \
+       @@@ {{4, -1, 2}, {4, 0, 0}, {0, 1, 2}, {4, 3, 0}, {4, 3, 2}}",
+      "{{0, 4}, {0, 4}, {0, 0}, {6, 4}, {6, 4}}",
+    );
+  }
+
+  #[test]
+  fn invalid_parameters() {
+    for parameters in [
+      "25, 1.5, foo",
+      "25, 1.5, -1",
+      "-1, 1",
+      "2.5, 1",
+      "4, x",
+      "4, Infinity",
+      "4, 1, DistanceFunction -> foo",
+      "4, 1, PoissonDistribution[3]",
+    ] {
+      let call = format!("RandomGraph[SpatialGraphDistribution[{parameters}]]");
+      let result = woxi::interpret_with_stdout(&call).unwrap();
+      assert_eq!(result.result, call);
+      assert!(
+        result.warnings.join("").contains(&format!(
+          "SpatialGraphDistribution::args: {call} called with invalid \
+           parameters."
+        )),
+        "{call}"
+      );
+    }
+  }
+}
+
+mod independent_components {
+  use super::super::case_helpers::assert_case;
+
+  #[test]
+  fn variates_of_product_and_box() {
+    assert_case(
+      "SeedRandom[1]; {Dimensions[RandomVariate[#]], \
+       Dimensions[RandomVariate[#, 5]], Dimensions[RandomVariate[#, {2, 5}]], \
+       Round[Mean[RandomVariate[#, 4000]], 1/4]} & /@ \
+       {ProductDistribution[{NormalDistribution[], 2}, \
+       UniformDistribution[{7, 8}]], UniformDistribution[{{0, 1}, {5, 6}}]}",
+      "{{{3}, {5, 3}, {2, 5, 3}, {0, 0, 15/2}}, \
+       {{2}, {5, 2}, {2, 5, 2}, {1/2, 11/2}}}",
+    );
+  }
+}
