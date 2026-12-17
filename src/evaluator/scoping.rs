@@ -681,7 +681,7 @@ fn is_member_of_domain(expr: &Expr, domain: &str) -> Option<bool> {
     },
     "Booleans" => match expr {
       Expr::Identifier(name) if name == "True" || name == "False" => Some(true),
-      _ => Some(false),
+      _ => crate::functions::predicate_ast::is_numeric_q(expr).then_some(false),
     },
     "Algebraics" => match expr {
       Expr::Integer(_) | Expr::BigInteger(_) => Some(true),

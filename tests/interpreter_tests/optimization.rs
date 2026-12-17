@@ -400,7 +400,7 @@ mod coupled_constraints {
     assert_message(
       "NMinimize[{x + y, x^2 + y^2 <= -1}, {x, y}]",
       "{Infinity, {x -> Indeterminate, y -> Indeterminate}}",
-      "NMinimize::nsol: There are no points that satisfy the constraints {x^2 + y^2 <= -1}.",
+      "                                                                    2    2\nNMinimize::nsol: There are no points that satisfy the constraints {x  + y  <= -1}.",
     );
     assert_message(
       "NMinimize[{-x, x >= y^2}, {x, y}]",
@@ -927,7 +927,7 @@ mod exact_with_constraints {
       (
         "Maximize[{x + y, x^2 + y^2 <= 4, x y >= 3}, {x, y}]",
         "{-Infinity, {x -> Indeterminate, y -> Indeterminate}}",
-        "Maximize::infeas: There are no values of {x, y} for which the constraints x^2 + y^2 <= 4 && x*y >= 3 are satisfied and the objective function x + y is real valued.",
+        "                                                                           2    2\nMaximize::infeas: There are no values of {x, y} for which the constraints x  + y  <= 4 && x y >= 3 are satisfied and the objective function x + y is real valued.",
       ),
       (
         "Minimize[{x, x > 3, x < 2}, x]",
@@ -1030,5 +1030,332 @@ mod exact_with_constraints {
       "MaxValue[{x + y, x^2 + y^2 <= r^2}, {x, y}]",
       "Sqrt[2]*Sqrt[r^2]",
     );
+  }
+}
+
+/// Integer variables, signs, regions and alternatives among the constraints.
+mod domains {
+  use super::*;
+
+  #[test]
+  fn numeric_integer_variables() {
+    for (code, expected) in [
+      (
+        "NMinimize[{(x - 2.4)^2, Element[x, Integers]}, x]",
+        "{0.16, {x -> 2}}",
+      ),
+      ("NArgMin[{(x - 2.4)^2, Element[x, Integers]}, x]", "2"),
+      ("NMinValue[{(x - 2.4)^2, Element[x, Integers]}, x]", "0.16"),
+      (
+        "NMinimize[{(x - 2.4)^2 + (y + 1.7)^2, Element[x, Integers]}, {x, y}]",
+        "{0.16, {x -> 2, y -> -1.7}}",
+      ),
+      (
+        "NMinimize[{(x - 2.4)^2 + (y + 1.7)^2 + x y, Element[{x, y}, Integers]}, {x, y}]",
+        "{-8.15, {x -> 4, y -> -4}}",
+      ),
+      (
+        "NMinimize[{a + 2 b + 3 c, a^2 + b^2 + c^2 <= 50, Element[a | b | c, Integers]}, {a, b, c}]",
+        "{-26., {a -> -3, b -> -4, c -> -5}}",
+      ),
+      (
+        "NMinimize[{(a - 1.3)^2 + (b - 2.7)^2 + (c - a b)^2, Element[c, Integers]}, {a, b, c}]",
+        "{0.023241461811, {a -> 1.42896373, b -> 2.76661021, c -> 4}}",
+      ),
+      (
+        "NMinimize[{x^2 + y^2, x + y == 7/2, Element[x, Integers]}, {x, y}]",
+        "{6.25, {x -> 2, y -> 1.5}}",
+      ),
+      (
+        "FindMinimum[{(x - 2.4)^2 + (y - 1.7)^2, Element[x, Integers]}, {{x, 0}, {y, 0}}]",
+        "{0.16, {x -> 2, y -> 1.7}}",
+      ),
+      (
+        "NMinimize[{x[1]^2 + (x[2] - 1.6)^2, x[1] >= 1.5, Element[x[1] | x[2], Integers]}, {x[1], x[2]}]",
+        "{4.16, {x[1] -> 2, x[2] -> 2}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+  }
+
+  /// A strict inequality excludes its boundary.
+  #[test]
+  fn strict_bounds_on_integers() {
+    for (code, expected) in [
+      (
+        "NMinimize[{(x - 2.4)^2, x < 2 || x > 6, Element[x, Integers]}, x]",
+        "{1.96, {x -> 1}}",
+      ),
+      ("Maximize[{x, x < 3}, x, Integers]", "{2, {x -> 2}}"),
+      (
+        "Maximize[{x y, 2 x + 2 y < 9, x > 0}, {x, y}, Integers]",
+        "{4, {x -> 2, y -> 2}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-9);
+    }
+  }
+
+  #[test]
+  fn exact_integer_variables() {
+    for (code, expected) in [
+      (
+        "Minimize[{x^2 + y^2, x y == 2, x >= 0, Element[x | y, Integers]}, {x, y}]",
+        "{5, {x -> 1, y -> 2}}",
+      ),
+      (
+        "Minimize[x^2 + y^2 - 5 x + 3 y, {x, y}, Integers]",
+        "{-8, {x -> 2, y -> -2}}",
+      ),
+      (
+        "Minimize[{Abs[x - 5/2] + Abs[y - 1/3], Element[x | y, Integers]}, {x, y}]",
+        "{5/6, {x -> 2, y -> 0}}",
+      ),
+      (
+        "Minimize[{Sin[x], 0 <= x <= 20, Element[x, Integers]}, x]",
+        "{Sin[11], {x -> 11}}",
+      ),
+      (
+        "Maximize[{x y z, x^2 + y^2 + z^2 <= 20}, {x, y, z}, Integers]",
+        "{12, {x -> -3, y -> -2, z -> 2}}",
+      ),
+      (
+        "Minimize[{x^2 - 2 y^2, x^2 - 2 y^2 >= 1, y >= 1}, {x, y}, Integers]",
+        "{1, {x -> -3, y -> 2}}",
+      ),
+      (
+        "Minimize[{(x - 12/5)^2, Element[x, PositiveIntegers]}, x]",
+        "{4/25, {x -> 2}}",
+      ),
+      (
+        "Minimize[{x/3 + y/2, x/2 + y/5 >= 7/3, x >= 0, y >= 0}, {x, y}, Integers]",
+        "{5/3, {x -> 5, y -> 0}}",
+      ),
+      (
+        "Minimize[{8.5 x + y, x + y == 10, x >= 0, y >= 0}, {x, y}, Integers]",
+        "{10., {x -> 0, y -> 10}}",
+      ),
+      (
+        "ArgMin[{x^2 + y^2, x + y >= 3, Element[x | y, Integers]}, {x, y}]",
+        "{1, 2}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  #[test]
+  fn no_integer_solution() {
+    let nowhere = "{Infinity, {x -> Indeterminate, y -> Indeterminate}}";
+    assert_message(
+      "NMinimize[{x + y, 2 x + 4 y == 5, Element[x | y, Integers]}, {x, y}]",
+      nowhere,
+      "NMinimize::nsol: There are no points that satisfy the constraints {2 x + 4 y == 5, (x | y) ∈ Integers}.",
+    );
+    assert_message(
+      "NMinimize[{x y + x, 2 x + 4 y == 5, Element[x | y, Integers]}, {x, y}]",
+      nowhere,
+      "NMinimize::nsol: There are no points that satisfy the constraints {2 x + 4 y == 5, (x | y) ∈ Integers}.",
+    );
+    assert_message(
+      "Minimize[{x + y, 2 x + 4 y == 5}, {x, y}, Integers]",
+      nowhere,
+      "Minimize::infeas: There are no values of {x, y} for which the constraints 2 x + 4 y == 5 are satisfied and the objective function x + y is real valued.",
+    );
+    assert_message(
+      "Minimize[{x y, 2 x + 4 y == 5}, {x, y}, Integers]",
+      nowhere,
+      "Minimize::infeas: There are no values of {x, y} for which the constraints 2 x + 4 y == 5 are satisfied and the objective function x y is real valued.",
+    );
+  }
+
+  #[test]
+  fn unbounded_over_the_integers() {
+    assert_message(
+      "Maximize[E^x, x, Integers]",
+      "{Infinity, {x -> Infinity}}",
+      "Maximize::natt: The maximum is not attained at any point satisfying the given constraints.",
+    );
+    assert_message(
+      "NMaximize[{x y, x + y <= 7, Element[x | y, Integers]}, {x, y}]",
+      "{Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      "NMaximize::ubnd: The problem is unbounded.",
+    );
+  }
+
+  #[test]
+  fn unsupported_domains() {
+    assert_message(
+      "Minimize[{x^2, Element[x, Primes]}, x]",
+      "Minimize[{x^2, Element[x, Primes]}, x]",
+      "Minimize::vdom: Variable domain Primes should be either Reals or Integers.",
+    );
+    assert_message(
+      "NMinimize[{x^2, Element[x, Primes]}, x]",
+      "NMinimize[{x^2, Element[x, Primes]}, x]",
+      "NMinimize::vedom: The constraints include restrictions of some variables to the domain Primes. Currently there is only support for the Reals.",
+    );
+    assert_message(
+      "Minimize[{x^2 + y^2, Element[x, Integers]}, {x, y}]",
+      "Minimize[{x^2 + y^2, Element[x, Integers]}, {x, y}]",
+      "Minimize::mixdom: Exact optimization with mixed real and integer variables is not yet implemented.",
+    );
+    assert_message(
+      "NMinimize[{x + y, Element[{x, y}, foo]}, {x, y}]",
+      "NMinimize[{x + y, Element[{x, y}, foo]}, {x, y}]",
+      "NMinimize::elemc: Unable to resolve the domain or region membership condition {x, y} ∈ foo.",
+    );
+    assert_message(
+      "NMinimize[{x^2 + y^2, Element[x + y, Integers]}, {x, y}]",
+      "{Infinity, {x -> Indeterminate, y -> Indeterminate}}",
+      "NMinimize::belt: Invalid integer elements: {x + y}. Currently only variables may have a specified domain.",
+    );
+  }
+
+  #[test]
+  fn numeric_regions() {
+    for (code, expected) in [
+      (
+        "NMinimize[{(x - 5)^2 + (y - 5)^2, Element[{x, y}, Disk[]]}, {x, y}]",
+        "{36.857864, {x -> 0.70710678, y -> 0.70710678}}",
+      ),
+      (
+        "FindMinimum[{(x - 5)^2 + (y - 5)^2, Element[{x, y}, Disk[]]}, {{x, 0.1}, {y, 0.1}}]",
+        "{36.857864, {x -> 0.70710678, y -> 0.70710678}}",
+      ),
+      (
+        "NMinimize[(x - 5)^2 + (y - 5)^2, Element[{x, y}, Disk[{0, 0}, {2, 1}]]]",
+        "{30.888915, {x -> 1.6643389, y -> 0.5545215}}",
+      ),
+      (
+        "FindMinimum[{(x - 5)^2 + y^2, Element[{x, y}, Rectangle[]]}, {{x, 0.1}, {y, 0.1}}]",
+        "{16., {x -> 1., y -> 0.}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+    // Both sides of the notch of this polygon are as near.
+    assert_near(
+      "NMinValue[{(x - 2)^2 + (y - 3)^2, Element[{x, y}, Polygon[{{0, 0}, {4, 0}, {4, 4}, {2, 1}, {0, 4}}]]}, {x, y}]",
+      "1.2307692",
+      1e-6,
+    );
+  }
+
+  #[test]
+  fn exact_regions() {
+    for (code, expected) in [
+      (
+        "Minimize[{(x - 5)^2 + (y - 5)^2, Element[{x, y}, Disk[]]}, {x, y}]",
+        "{2*(-5 + 1/Sqrt[2])^2, {x -> 1/Sqrt[2], y -> 1/Sqrt[2]}}",
+      ),
+      (
+        "Minimize[{x + y + z, Element[{x, y, z}, Ball[{0, 0, 0}, 2]]}, {x, y, z}]",
+        "{-2*Sqrt[3], {x -> -2/Sqrt[3], y -> -2/Sqrt[3], z -> -2/Sqrt[3]}}",
+      ),
+      (
+        "Minimize[{x + y, Element[{x, y}, Triangle[{{0, 0}, {1, 0}, {0, 1}}]]}, {x, y}]",
+        "{0, {x -> 0, y -> 0}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, Element[{x, y}, Line[{{1, 2}, {3, -1}}]]}, {x, y}]",
+        "{49/13, {x -> 21/13, y -> 14/13}}",
+      ),
+      (
+        "Minimize[{x + y, Element[{x, y}, ImplicitRegion[u^2 + v^2 <= 2, {u, v}]]}, {x, y}]",
+        "{-2, {x -> -1, y -> -1}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, Element[{x, y}, Annulus[{0, 0}, {1, 2}]]}, {x, y}]",
+        "{1, {x -> 0, y -> -1}}",
+      ),
+      (
+        "Minimize[{x + y, Element[{x, y}, Point[{{1, 2}, {0, 1}}]]}, {x, y}]",
+        "{1, {x -> 0, y -> 1}}",
+      ),
+      (
+        "Minimize[x^2 + y^2, Element[{x, y}, HalfPlane[{{0, 1}, {1, 0}}, {1, 1}]]]",
+        "{1/2, {x -> 1/2, y -> 1/2}}",
+      ),
+      (
+        "Maximize[x + 2 y, Element[{x, y}, Parallelogram[{0, 0}, {{1, 0}, {1, 1}}]]]",
+        "{4, {x -> 2, y -> 1}}",
+      ),
+      (
+        "Minimize[x + y + z, Element[{x, y, z}, Tetrahedron[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}]]]",
+        "{0, {x -> 0, y -> 0, z -> 0}}",
+      ),
+      (
+        "Minimize[{x + 2 y, Element[{x, y}, RegionUnion[Disk[], Disk[{3, 0}, 1]]]}, {x, y}]",
+        "{-Sqrt[5], {x -> -(1/Sqrt[5]), y -> -2/Sqrt[5]}}",
+      ),
+      (
+        "Minimize[x, Element[{x, y}, RegionDifference[Disk[], Disk[{-1, 0}]]]]",
+        "{-1/2, {x -> -1/2, y -> -1/2*Sqrt[3]}}",
+      ),
+      ("MinValue[x + y, Element[{x, y}, Disk[]]]", "-Sqrt[2]"),
+      (
+        "Minimize[{x, Element[x, Interval[{1, 2}]]}, x]",
+        "{1, {x -> 1}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  #[test]
+  fn alternatives() {
+    for (code, expected) in [
+      (
+        "NMinimize[{x^2 - 3 x, x <= 0 || x >= 4}, x]",
+        "{0., {x -> 0.}}",
+      ),
+      (
+        "FindMinimum[{x^2 - 3 x, x <= 0 || x >= 4}, {x, 3}]",
+        "{0., {x -> 0.}}",
+      ),
+      (
+        "NMinimize[{x + y, x^2 + y^2 <= 1 || (x + 5)^2 + y^2 <= 1}, {x, y}]",
+        "{-6.4142136, {x -> -5.7071068, y -> -0.7071068}}",
+      ),
+    ] {
+      assert_near(code, expected, 1e-6);
+    }
+  }
+}
+
+/// One variable without constraints: infima at the ends of the line and exact
+/// values.
+mod one_variable {
+  use super::*;
+
+  #[test]
+  fn limits_at_infinity() {
+    for (code, expected) in [
+      ("Maximize[E^x, x]", "{Infinity, {x -> Infinity}}"),
+      ("Minimize[-E^x, x]", "{-Infinity, {x -> Infinity}}"),
+      ("Minimize[x E^(-x), x]", "{-Infinity, {x -> -Infinity}}"),
+      ("Maximize[Log[x], x]", "{Infinity, {x -> Infinity}}"),
+      ("Maximize[Sqrt[x], x]", "{Infinity, {x -> Infinity}}"),
+      ("Maximize[ArcTan[x], x]", "{Pi/2, {x -> Infinity}}"),
+      ("Minimize[E^x, x]", "{0, {x -> -Infinity}}"),
+    ] {
+      assert_case(code, expected);
+    }
+  }
+
+  #[test]
+  fn exact_values() {
+    for (code, expected) in [
+      ("Maximize[x E^(-x), x]", "{E^(-1), {x -> 1}}"),
+      ("Minimize[x Log[x], x]", "{-E^(-1), {x -> E^(-1)}}"),
+      (
+        "Minimize[x^2 + E^x, x]",
+        "{E^(-ProductLog[1/2]) + ProductLog[1/2]^2, {x -> -ProductLog[1/2]}}",
+      ),
+    ] {
+      assert_case(code, expected);
+    }
   }
 }

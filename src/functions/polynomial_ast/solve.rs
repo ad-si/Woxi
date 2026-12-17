@@ -1,7 +1,11 @@
 use super::exact_optimize::{
   Comparison, ExactMinimum, exact_minimum, is_contradiction, split_at_kinks,
 };
+use super::integer_program::{
+  IntegerOptimum, indivisible, integer_optimum, with_whole_coefficients,
+};
 use super::nonlinear_program::NonlinearProgram;
+use super::optimization_domain::{Domains, Unsupported, resolve_domains};
 use super::together::negate_expr;
 use super::*;
 use crate::functions::calculus_ast::{
@@ -6151,7 +6155,8 @@ fn solve_bounded_inexact_transcendental(args: &[Expr]) -> Option<Expr> {
 
 /// Rewrites every `Element[{x, y, …}, region]` of a logical combination
 /// whose region is a basic geometric one (points, segments, rays, lines,
-/// disks, balls, circles, spheres, boxes) into the equations and
+/// disks, balls, circles, spheres, boxes, polygons, simplices, …), an
+/// implicit one or a combination of such into the equations and
 /// inequalities that describe membership, so Solve/NSolve/Reduce can treat
 /// them like any other constraint. `None` when there is nothing to rewrite.
 pub(crate) fn expand_region_membership(e: &Expr) -> Option<Expr> {
@@ -6159,10 +6164,18 @@ pub(crate) fn expand_region_membership(e: &Expr) -> Option<Expr> {
     Expr::FunctionCall { name, args }
       if name == "Element" && args.len() == 2 =>
     {
-      let Expr::List(coords) = &args[0] else {
-        return None;
+      let coords = match &args[0] {
+        Expr::List(coords) => coords.to_vec(),
+        // Only a number lies in an interval.
+        one
+          if matches!(&args[1], Expr::FunctionCall { name, .. }
+          if name == "Interval") =>
+        {
+          vec![one.clone()]
+        }
+        _ => return None,
       };
-      region_membership_condition(&args[1], coords)
+      region_membership_condition(&args[1], &coords)
         .and_then(|c| crate::evaluator::evaluate_expr_to_expr(&c).ok())
     }
     Expr::FunctionCall { name, args }
@@ -6230,7 +6243,11 @@ fn region_membership_condition(region: &Expr, coords: &[Expr]) -> Option<Expr> {
   };
   let n = coords.len();
   let point = |e: &Expr| match e {
-    Expr::List(p) if p.len() == n => Some(p.to_vec()),
+    Expr::List(p)
+      if p.len() == n && !p.iter().any(|x| matches!(x, Expr::List(_))) =>
+    {
+      Some(p.to_vec())
+    }
     _ => None,
   };
   let points = |e: &Expr| match e {
@@ -6330,7 +6347,260 @@ fn region_membership_condition(region: &Expr, coords: &[Expr]) -> Option<Expr> {
       .collect();
     Some(cmp(head, sum(terms), Expr::Integer(1)))
   };
+  // The component of `x` across a hyperplane: the determinant of the rows.
+  let det = |rows: Vec<Vec<Expr>>| {
+    call(
+      "Det",
+      vec![Expr::List(
+        rows.into_iter().map(|r| Expr::List(r.into())).collect(),
+      )],
+    )
+  };
+  // On the same side of the hyperplane through `face` as `inner`.
+  let same_side = |face: &[&Vec<Expr>], inner: &[Expr]| -> Expr {
+    let edges = |x: Vec<Expr>| {
+      let mut rows: Vec<Vec<Expr>> =
+        face[1..].iter().map(|q| direction(face[0], q)).collect();
+      rows.push(x);
+      det(rows)
+    };
+    cmp(
+      "GreaterEqual",
+      crate::helpers::times2(
+        edges(offset(face[0])),
+        edges(direction(face[0], inner)),
+      ),
+      Expr::Integer(0),
+    )
+  };
+  // The convex hull of one point more than there are coordinates.
+  let simplex = |ps: &[Vec<Expr>]| -> Option<Expr> {
+    if ps.len() != n + 1 {
+      return None;
+    }
+    let sides = (0..ps.len())
+      .map(|i| {
+        let face: Vec<&Vec<Expr>> = ps
+          .iter()
+          .enumerate()
+          .filter(|(j, _)| *j != i)
+          .map(|(_, p)| p)
+          .collect();
+        same_side(&face, &ps[i])
+      })
+      .collect();
+    Some(call("And", sides))
+  };
+  let polygon = |ps: &[Vec<Expr>]| -> Option<Expr> {
+    if n != 2 || ps.len() < 3 {
+      return None;
+    }
+    let plane: Vec<(f64, f64)> = ps
+      .iter()
+      .map(|p| Some((try_eval_to_f64(&p[0])?, try_eval_to_f64(&p[1])?)))
+      .collect::<Option<_>>()?;
+    let count = plane.len();
+    let turn = |i: usize| {
+      let (a, b, c) =
+        (plane[i], plane[(i + 1) % count], plane[(i + 2) % count]);
+      (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
+    };
+    let around: f64 = (0..count)
+      .map(|i| {
+        let (a, b) = (plane[i], plane[(i + 1) % count]);
+        a.0 * b.1 - b.0 * a.1
+      })
+      .sum();
+    // The turns of a convex polygon go one way and once around.
+    let turning: f64 = (0..count)
+      .map(|i| {
+        let (a, b, c) =
+          (plane[i], plane[(i + 1) % count], plane[(i + 2) % count]);
+        let along = (b.0 - a.0) * (c.0 - b.0) + (b.1 - a.1) * (c.1 - b.1);
+        turn(i).atan2(along)
+      })
+      .sum();
+    let convex = (0..count).all(|i| turn(i) * around >= 0.0)
+      && turning.abs() < 3.0 * std::f64::consts::PI;
+    if around == 0.0 {
+      return None;
+    }
+    if convex {
+      let sides = (0..count)
+        .map(|i| {
+          let (a, b) = (&ps[i], &ps[(i + 1) % count]);
+          let across = det(vec![direction(a, b), offset(a)]);
+          let side = if around > 0.0 {
+            "GreaterEqual"
+          } else {
+            "LessEqual"
+          };
+          cmp(side, across, Expr::Integer(0))
+        })
+        .collect();
+      return Some(call("And", sides));
+    }
+    let outline: Vec<usize> = (0..count).collect();
+    let triangles = crate::functions::polygon_holes::triangulate_with_holes(
+      &plane,
+      &outline,
+      &[],
+    )
+    .triangles;
+    // The triangles of an outline that crosses itself cover another area.
+    let covered: f64 = triangles
+      .iter()
+      .map(|t| {
+        let [a, b, c] = t.map(|i| plane[i]);
+        ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs()
+      })
+      .sum();
+    if (covered - around.abs()).abs() > 1e-9 * around.abs() {
+      return None;
+    }
+    let parts: Option<Vec<Expr>> = triangles
+      .iter()
+      .map(|t| simplex(&t.map(|i| ps[i].clone())))
+      .collect();
+    parts.filter(|p| !p.is_empty()).map(|p| call("Or", p))
+  };
+  let unit = |i: usize| -> Vec<Expr> {
+    (0..n).map(|j| Expr::Integer(i128::from(i == j))).collect()
+  };
   match (name.as_str(), args.as_slice()) {
+    ("Triangle" | "Tetrahedron" | "Simplex", _) if args.len() <= 1 => {
+      let ps = match args.first() {
+        Some(ps) => points(ps)?,
+        None => std::iter::once(origin()).chain((0..n).map(unit)).collect(),
+      };
+      simplex(&ps)
+    }
+    ("Polygon", [ps]) => polygon(&points(ps)?),
+    ("Parallelogram" | "Parallelepiped", [p, sides]) => {
+      let p = point(p)?;
+      let sides = points(sides)?;
+      if sides.len() != n {
+        return None;
+      }
+      // The coordinates in the basis of the sides lie between 0 and 1.
+      let volume = det(sides.clone());
+      let conditions = (0..n)
+        .flat_map(|i| {
+          let mut rows = sides.clone();
+          rows[i] = offset(&p);
+          let part = crate::helpers::times2(
+            det(rows),
+            call("Power", vec![volume.clone(), Expr::Integer(-1)]),
+          );
+          [
+            cmp("GreaterEqual", part.clone(), Expr::Integer(0)),
+            cmp("LessEqual", part, Expr::Integer(1)),
+          ]
+        })
+        .collect();
+      Some(call("And", conditions))
+    }
+    ("HalfPlane", _) if n == 2 => {
+      let (p, v, w) = match args.as_slice() {
+        [pq, w] => {
+          let ps = points(pq)?;
+          let [p, q] = ps.as_slice() else {
+            return None;
+          };
+          (p.clone(), direction(p, q), point(w)?)
+        }
+        [p, v, w] => (point(p)?, point(v)?, point(w)?),
+        _ => return None,
+      };
+      Some(cmp(
+        "GreaterEqual",
+        crate::helpers::times2(
+          det(vec![v.clone(), offset(&p)]),
+          det(vec![v, w]),
+        ),
+        Expr::Integer(0),
+      ))
+    }
+    ("HalfSpace", [normal, anchor]) => {
+      let normal = point(normal)?;
+      Some(match point(anchor) {
+        Some(p) => {
+          cmp("LessEqual", dot(&normal, &offset(&p)), Expr::Integer(0))
+        }
+        None => cmp("LessEqual", dot(&normal, coords), anchor.clone()),
+      })
+    }
+    ("Ellipsoid", [_, Expr::List(radii)])
+      if radii.iter().all(|r| !matches!(r, Expr::List(_))) =>
+    {
+      ball(args, "LessEqual")
+    }
+    ("Annulus", _) if n == 2 && args.len() <= 2 => {
+      let center = match args.first() {
+        Some(c) => point(c)?,
+        None => origin(),
+      };
+      let (inner, outer) = match args.get(1) {
+        Some(Expr::List(radii)) if radii.len() == 2 => {
+          (radii[0].clone(), radii[1].clone())
+        }
+        None => (make_rational(1, 2), Expr::Integer(1)),
+        _ => return None,
+      };
+      let square = |r: Expr| call("Power", vec![r, Expr::Integer(2)]);
+      let d = offset(&center);
+      Some(call(
+        "And",
+        vec![
+          cmp("LessEqual", square(inner), dot(&d, &d)),
+          cmp("LessEqual", dot(&d, &d), square(outer)),
+        ],
+      ))
+    }
+    ("Interval", _) if n == 1 => {
+      let parts: Option<Vec<Expr>> = args
+        .iter()
+        .map(|a| match a {
+          Expr::List(ends) if ends.len() == 2 => Some(call(
+            "And",
+            vec![
+              cmp("LessEqual", ends[0].clone(), coords[0].clone()),
+              cmp("LessEqual", coords[0].clone(), ends[1].clone()),
+            ],
+          )),
+          _ => None,
+        })
+        .collect();
+      parts.map(|p| call("Or", p))
+    }
+    ("FullRegion", [Expr::Integer(d)]) if *d == n as i128 => {
+      Some(bool_expr(true))
+    }
+    ("ImplicitRegion", [condition, Expr::List(names)]) if names.len() == n => {
+      let names: Option<Vec<&str>> = names
+        .iter()
+        .map(|v| match v {
+          Expr::Identifier(v) => Some(v.as_str()),
+          _ => None,
+        })
+        .collect();
+      let bindings: Vec<(&str, &Expr)> =
+        names?.into_iter().zip(coords).collect();
+      Some(crate::syntax::substitute_variables(condition, &bindings))
+    }
+    ("BooleanRegion", [formula, Expr::List(regions)]) => {
+      let conditions: Option<Vec<Expr>> = regions
+        .iter()
+        .map(|r| {
+          let condition = region_membership_condition(r, coords)?;
+          crate::evaluator::evaluate_expr_to_expr(&condition).ok()
+        })
+        .collect();
+      Some(Expr::CurriedCall {
+        func: Box::new(formula.clone()),
+        args: conditions?,
+      })
+    }
     ("Point", [p]) => {
       let ps = point(p).map(|p| vec![p]).or_else(|| points(p))?;
       Some(call(
@@ -19250,216 +19520,13 @@ fn point_satisfies(point: &[(String, Expr)], constraints: &[Expr]) -> bool {
   })
 }
 
-/// The real relaxation of an `Integers`-domain problem often lands just outside
-/// the feasible integer set: `Maximize[{x, x < 3}, x, Integers]` relaxes to
-/// `x -> 3`, which the strict `<` excludes, while wolframscript answers
-/// `{2, {x -> 2}}`. Search the integer points within one step of the relaxation
-/// optimum and keep the best feasible one.
-///
-/// The window is deliberately tiny (one integer either side of the relaxation
-/// value, at most four variables), so this can only ever refine an answer the
-/// relaxation already located — it never goes hunting for an optimum somewhere
-/// else, and returns `None` when nothing nearby is feasible.
-fn snap_relaxation_to_integers(
-  relaxation: &Expr,
-  objective: &Expr,
-  constraints: &[Expr],
-  maximize: bool,
-) -> Option<Expr> {
-  let Expr::List(pair) = relaxation else {
-    return None;
-  };
-  if pair.len() != 2 {
-    return None;
-  }
-  let Expr::List(rules) = &pair[1] else {
-    return None;
-  };
-  if rules.is_empty() || rules.len() > 4 {
-    return None;
-  }
-
-  // Each optimizer must be a finite real number to bracket it with integers.
-  let mut ranges: Vec<(String, Vec<i64>)> = Vec::with_capacity(rules.len());
-  for rule in rules {
-    let (Expr::Rule {
-      pattern,
-      replacement,
-    }
-    | Expr::RuleDelayed {
-      pattern,
-      replacement,
-    }) = rule
-    else {
-      return None;
-    };
-    let Expr::Identifier(var) = pattern.as_ref() else {
-      return None;
-    };
-    let value = crate::functions::math_ast::try_eval_to_f64(replacement)?;
-    if !value.is_finite() || value.abs() > 1e12 {
-      return None;
-    }
-    let lo = value.floor() as i64 - 1;
-    let hi = value.ceil() as i64 + 1;
-    ranges.push((var.clone(), (lo..=hi).collect()));
-  }
-
-  // Cartesian product of the per-variable windows (at most 4^4 points).
-  let mut points: Vec<Vec<(String, Expr)>> = vec![Vec::new()];
-  for (var, candidates) in &ranges {
-    points = points
-      .iter()
-      .flat_map(|prefix| {
-        candidates.iter().map(move |c| {
-          let mut next = prefix.clone();
-          next.push((var.clone(), Expr::Integer(*c as i128)));
-          next
-        })
-      })
-      .collect();
-  }
-
-  let mut best: Option<(f64, Expr, Vec<(String, Expr)>)> = None;
-  for point in points {
-    if !point_satisfies(&point, constraints) {
-      continue;
-    }
-    let mut value = objective.clone();
-    for (var, v) in &point {
-      value = crate::syntax::substitute_variable(&value, var, v);
-    }
-    let Ok(value) = crate::evaluator::evaluate_expr_to_expr(&value) else {
-      continue;
-    };
-    let Some(numeric) = crate::functions::math_ast::try_eval_to_f64(&value)
-    else {
-      continue;
-    };
-    let better = match &best {
-      None => true,
-      Some((current, _, _)) => {
-        if maximize {
-          numeric > *current
-        } else {
-          numeric < *current
-        }
-      }
-    };
-    if better {
-      best = Some((numeric, value, point));
-    }
-  }
-
-  let (_, value, point) = best?;
-  Some(Expr::List(
-    vec![
-      value,
-      Expr::List(
-        point
-          .into_iter()
-          .map(|(var, v)| rule_expr(Expr::Identifier(var), v))
-          .collect(),
-      ),
-    ]
-    .into(),
-  ))
-}
-
-/// True when every optimizer in a `{value, {var -> a, …}}` result is an integer,
-/// or the extremum is infinite. Together with feasibility this makes the result
-/// optimal over the integers as well: a *feasible* real optimum that happens to
-/// be integral is feasible there and nothing integral can beat it, and an
-/// unbounded real problem is unbounded over the integers too.
-fn optimizer_is_integral(result: &Expr) -> bool {
-  let Expr::List(pair) = result else {
-    return false;
-  };
-  if pair.len() != 2 {
-    return false;
-  }
-  let infinite = |e: &Expr| {
-    matches!(e, Expr::Identifier(s) if s == "Infinity")
-      || crate::functions::math_ast::is_neg_infinity(e)
-  };
-  if infinite(&pair[0]) {
-    return true;
-  }
-  let Expr::List(rules) = &pair[1] else {
-    return false;
-  };
-  rules.iter().all(|rule| {
-    let value = match rule {
-      Expr::Rule { replacement, .. }
-      | Expr::RuleDelayed { replacement, .. } => replacement.as_ref(),
-      _ => return false,
-    };
-    matches!(value, Expr::Integer(_) | Expr::BigInteger(_)) || infinite(value)
-  })
-}
-
 pub fn minimize_ast(
   args: &[Expr],
   maximize: bool,
 ) -> Result<Expr, InterpreterError> {
-  let func_name = if maximize { "Maximize" } else { "Minimize" };
   // The critical points come from Solve, whose inverted functions are its
   // own business: wolframscript's Maximize never reports Solve::ifun.
   let _no_ifun = SuppressIfun::new(true);
-  // An `Integers` domain becomes `Element[var, Integers]` constraints below,
-  // which the solver only handles for a bounded problem. When that comes back
-  // with nothing, solve over the reals instead and keep the answer only if every
-  // optimizer is already an integer — a fractional one says nothing about the
-  // integer optimum, so the call is left alone rather than rounded and guessed.
-  if args.len() == 3
-    && matches!(&args[2], Expr::Identifier(d) if d == "Integers")
-  {
-    // Both attempts below are probes, and a probe's complaint only belongs in
-    // the output when its answer is the one handed back — "the maximum is not
-    // attained" describes a relaxation Woxi may well discard. So each runs
-    // quietly and its messages are replayed only on acceptance.
-    let probe =
-      |probe_args: &[Expr]| -> Result<(Expr, Vec<String>), InterpreterError> {
-        let before = crate::snapshot_warnings();
-        let seen = before.messages().len();
-        crate::push_quiet();
-        let result = minimize_ast_inner(probe_args, maximize);
-        // Read before leaving the quiet block, which drops them.
-        let raised = crate::snapshot_warnings().messages()[seen..].to_vec();
-        crate::pop_quiet();
-        crate::restore_warnings(before);
-        result.map(|value| (value, raised))
-      };
-    let replay = |messages: Vec<String>| {
-      for message in messages {
-        crate::emit_message(&message);
-      }
-    };
-
-    let (constrained, messages) = probe(args)?;
-    if matches!(&constrained, Expr::List(pair) if pair.len() == 2) {
-      replay(messages);
-      return Ok(constrained);
-    }
-    let (over_reals, messages) = probe(&args[..2])?;
-    let (objective, constraints) = minimize_parse_objective(&args[0]);
-    if optimizer_is_integral(&over_reals)
-      && optimizer_is_feasible(&over_reals, &constraints)
-    {
-      replay(messages);
-      return Ok(over_reals);
-    }
-    if let Some(snapped) = snap_relaxation_to_integers(
-      &over_reals,
-      &objective,
-      &constraints,
-      maximize,
-    ) {
-      return Ok(snapped);
-    }
-    replay(messages);
-    return Ok(unevaluated(func_name, args));
-  }
   let result = minimize_ast_inner(args, maximize)?;
   let result = minimize_with_reduced_constraints(args, maximize, &result)?
     .unwrap_or(result);
@@ -19478,6 +19545,10 @@ fn warn_on_strict_boundary(args: &[Expr], maximize: bool, result: &Expr) {
     return;
   }
   let (_, constraints) = minimize_parse_objective(&args[0]);
+  let constraints: Vec<Expr> = constraints
+    .into_iter()
+    .map(|c| expand_region_membership(&c).unwrap_or(c))
+    .collect();
   if constraints.is_empty() {
     return;
   }
@@ -19684,11 +19755,7 @@ fn minimize_ast_inner(
   };
 
   // Parse objective and constraints: f or {f, cons1, cons2, ...}
-  let (raw_objective, mut raw_constraints) = minimize_parse_objective(&args[0]);
-  raw_constraints.retain(|c| {
-    !matches!(c, Expr::FunctionCall { name, args } if name == "Element"
-      && matches!(args.as_slice(), [_, Expr::Identifier(d)] if d == "Reals"))
-  });
+  let (raw_objective, raw_constraints) = minimize_parse_objective(&args[0]);
   // The variables are real, so an even power of the absolute value of a
   // real expression is that power of the expression itself
   // (EuclideanDistance gives Sqrt[Abs[x - 1]^2 + …]).
@@ -19703,23 +19770,25 @@ fn minimize_ast_inner(
   )
   .unwrap_or(raw_objective);
   let objective = rename_forward(raw_objective);
-  let mut constraints: Vec<Expr> =
+  let stated: Vec<Expr> =
     raw_constraints.into_iter().map(rename_forward).collect();
-
-  // Handle 3-argument form: Minimize[{obj, cons}, vars, Domain]
-  // If the third argument is Integers, inject Element[var, Integers] for each var.
-  if args.len() == 3 {
-    let domain_is_integers =
-      matches!(&args[2], Expr::Identifier(d) if d == "Integers");
-    if domain_is_integers {
-      for var in &vars {
-        constraints.push(call(
-          "Element",
-          vec![Expr::Identifier(var.clone()), id_expr("Integers")],
-        ));
-      }
-    }
+  let mut domains = flatten_and_constraints(&stated);
+  // `Minimize[{f, cons}, vars, dom]` gives the domain of all the variables.
+  if let Some(domain) = args.get(2) {
+    let all = vars.iter().map(|v| id_expr(v)).collect();
+    domains.push(call("Element", vec![Expr::List(all), domain.clone()]));
   }
+  let variables: Vec<Expr> = vars.iter().map(|v| id_expr(v)).collect();
+  let Domains {
+    constraints,
+    integer,
+  } = match resolve_domains(&domains, &variables) {
+    Ok(resolved) => resolved,
+    Err(unsupported) => {
+      unsupported.report(func_name);
+      return Ok(unevaluated(func_name, args));
+    }
+  };
 
   if vars.len() == 1
     && let Some(result) = optimize_parametric_quadratic(
@@ -19732,7 +19801,23 @@ fn minimize_ast_inner(
     return Ok(result);
   }
 
-  let result = if constraints.is_empty() {
+  let result = if integer.contains(&true) {
+    if integer.contains(&false) {
+      crate::emit_message(&format!(
+        "{func_name}::mixdom: Exact optimization with mixed real and integer \
+         variables is not yet implemented."
+      ));
+      return Ok(unevaluated(func_name, args));
+    }
+    let found = minimize_over_integers(
+      &objective,
+      &stated,
+      &constraints,
+      &vars,
+      maximize,
+    )?;
+    Ok(found.unwrap_or_else(|| unevaluated(func_name, args)))
+  } else if constraints.is_empty() {
     // Unconstrained
     if vars.len() == 1 {
       minimize_single_var(&objective, &vars[0], maximize, func_name)
@@ -20192,44 +20277,37 @@ fn minimize_eval_exact(
 ) -> Result<Expr, InterpreterError> {
   let substituted = crate::syntax::substitute_variable(f, var, val);
   let evaled = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
-  let simplified = simplify(evaled);
+  Ok(recognized_value(simplify(evaled)))
+}
 
-  // If already an exact integer, return it.
-  if matches!(&simplified, Expr::Integer(_)) {
-    return Ok(simplified);
+/// The value of an objective as an integer or rational where it is one: the
+/// machine value at a point found numerically is usually the machine form of
+/// such a number (`Sin[x]/3` has the minimum -0.3333… = -1/3).
+fn recognized_value(value: Expr) -> Expr {
+  let Some(machine) = minimize_try_f64(&value) else {
+    return value;
+  };
+  let recognized = minimize_recognize_exact(machine);
+  if crate::functions::math_ast::contains_inexact_real(&value) {
+    return recognized;
   }
-  // A Real value at the extremum is usually the machine form of an exact
-  // integer/rational (e.g. Sin[x]/3 at its minimum is -0.3333… = -1/3). Try to
-  // recover that exact value, falling back to the Real when none is close.
-  if let Expr::Real(v) = &simplified {
-    return Ok(minimize_recognize_exact(*v));
+  if matches!(recognized, Expr::Real(_)) {
+    return value;
   }
-  if let Expr::FunctionCall { name, .. } = &simplified
-    && name == "Rational"
-  {
-    return Ok(simplified);
+  // An exact value close to a rational one has to be equal to it.
+  let difference = call(
+    "N",
+    vec![minus2(value.clone(), recognized.clone()), Expr::Integer(30)],
+  );
+  let difference = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&difference)
+      .ok()
+      .and_then(|d| try_eval_to_f64(&d))
+  });
+  match difference {
+    Some(d) if d.abs() < 1e-25 => recognized,
+    _ => value,
   }
-  if let Expr::UnaryOp {
-    op: UnaryOperator::Minus,
-    operand,
-  } = &simplified
-  {
-    if matches!(operand.as_ref(), Expr::Integer(_)) {
-      return Ok(simplified);
-    }
-    if let Expr::FunctionCall { name, .. } = operand.as_ref()
-      && name == "Rational"
-    {
-      return Ok(simplified);
-    }
-  }
-
-  // Try numerical evaluation to recognize exact integer/rational value
-  if let Some(num_val) = minimize_try_f64(&simplified) {
-    return Ok(minimize_recognize_exact(num_val));
-  }
-
-  Ok(simplified)
 }
 
 /// Try to recognize a float as an exact integer or rational.
@@ -20266,30 +20344,7 @@ fn minimize_eval_exact_multi(
     expr = crate::syntax::substitute_variable(&expr, var, val);
   }
   let evaled = crate::evaluator::evaluate_expr_to_expr(&expr)?;
-  let simplified = simplify(evaled);
-
-  // If already an exact integer, return it.
-  if matches!(&simplified, Expr::Integer(_)) {
-    return Ok(simplified);
-  }
-  // A Real value at the extremum is usually the machine form of an exact
-  // integer/rational (e.g. Sin[x]/3 at its minimum is -0.3333… = -1/3). Try to
-  // recover that exact value, falling back to the Real when none is close.
-  if let Expr::Real(v) = &simplified {
-    return Ok(minimize_recognize_exact(*v));
-  }
-  if let Expr::FunctionCall { name, .. } = &simplified
-    && name == "Rational"
-  {
-    return Ok(simplified);
-  }
-
-  // Try numerical evaluation to recognize exact integer/rational value
-  if let Some(num_val) = minimize_try_f64(&simplified) {
-    return Ok(minimize_recognize_exact(num_val));
-  }
-
-  Ok(simplified)
+  Ok(recognized_value(simplify(evaled)))
 }
 
 /// Try to get f64 from an Expr (for comparison).
@@ -20689,7 +20744,7 @@ fn minimize_unbounded_direction(f: &Expr, var: &str) -> bool {
   let probe = |x: f64| -> Option<f64> {
     let substituted =
       crate::syntax::substitute_variable(f, var, &Expr::Real(x));
-    crate::evaluator::evaluate_expr_to_expr(&substituted)
+    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&substituted))
       .ok()
       .and_then(|e| minimize_try_f64(&e))
   };
@@ -20776,13 +20831,18 @@ fn minimize_abs_breakpoints(f: &Expr, var: &str) -> Vec<Expr> {
   points
 }
 
-/// The finite real limits of `f` at -Infinity and Infinity, with their
-/// numeric value and whether the direction is positive.
+/// The limits of `f` at -Infinity and Infinity other than Infinity, with
+/// their numeric value and whether the direction is positive. An end where
+/// `f` is not real has none.
 fn minimize_limits_at_infinity(f: &Expr, var: &str) -> Vec<(f64, Expr, bool)> {
   crate::push_quiet();
   let limits = [false, true]
     .into_iter()
     .filter_map(|positive| {
+      let far = Expr::Real(if positive { 100.0 } else { -100.0 });
+      minimize_eval_exact(f, var, &far)
+        .ok()
+        .and_then(|e| minimize_try_f64(&e))?;
       let limit = crate::evaluator::evaluate_expr_to_expr(&call(
         "Limit",
         vec![
@@ -20793,6 +20853,9 @@ fn minimize_limits_at_infinity(f: &Expr, var: &str) -> Vec<(f64, Expr, bool)> {
       .ok()?;
       if matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit") {
         return None;
+      }
+      if crate::functions::calculus_ast::is_negative_infinity(&limit) {
+        return Some((f64::NEG_INFINITY, limit, positive));
       }
       let value = crate::functions::math_ast::try_eval_to_f64(&limit)?;
       value.is_finite().then_some((value, limit, positive))
@@ -20958,7 +21021,8 @@ fn minimize_single_var(
           "{head}::natt: The {kind} is not attained at any point satisfying the given constraints."
         ));
         let value = if maximize {
-          simplify(negate_expr(limit))
+          let negated = simplify(negate_expr(limit));
+          crate::evaluator::evaluate_expr_to_expr(&negated).unwrap_or(negated)
         } else {
           limit.clone()
         };
@@ -21020,7 +21084,8 @@ fn minimize_single_var(
 
   // For maximize, negate the value back
   let result_val = if maximize {
-    simplify(negate_expr(&min_val))
+    let negated = simplify(negate_expr(&min_val));
+    crate::evaluator::evaluate_expr_to_expr(&negated)?
   } else {
     min_val
   };
@@ -21226,7 +21291,10 @@ fn minimize_find_critical_points_newton(
     }
     if x.is_finite() {
       let gval = find_root_eval_at(&df, var, x).unwrap_or(f64::INFINITY);
-      if gval.abs() < 1e-6 {
+      // The slope of `Log[x]` is small far out, but not compared with what
+      // a step of the size of `x` still changes.
+      let height = find_root_eval_at(f, var, x).unwrap_or(0.0).abs();
+      if gval.abs() * x.abs().max(1.0) < 1e-6 * height.max(1.0) {
         // Check if this root is already found
         if !roots.iter().any(|&r| (r - x).abs() < 1e-6) {
           roots.push(x);
@@ -21564,11 +21632,17 @@ fn emit_not_attained(maximize: bool) {
 
 /// `{value, {var -> Indeterminate, …}}`
 fn optimum_nowhere(value: Expr, vars: &[String]) -> Expr {
-  let rules: Vec<Expr> = vars
-    .iter()
-    .map(|v| rule_expr(id_expr(v), id_expr("Indeterminate")))
+  indeterminate_optimum(value, vars.iter().map(|v| id_expr(v)))
+}
+
+fn indeterminate_optimum(
+  value: Expr,
+  vars: impl Iterator<Item = Expr>,
+) -> Expr {
+  let rules = vars
+    .map(|v| rule_expr(v, id_expr("Indeterminate")))
     .collect();
-  Expr::List(vec![value, Expr::List(rules.into())].into())
+  Expr::List(vec![value, Expr::List(rules)].into())
 }
 
 /// The exact optimum [`exact_minimum`] finds for a rational objective under
@@ -21691,6 +21765,262 @@ fn constraint_branches(constraints: &[Expr]) -> Option<Vec<Vec<Comparison>>> {
   Some(branches)
 }
 
+/// The optimum over integer variables. `stated` are the constraints as they
+/// were given, `constraints` those without the domain.
+fn minimize_over_integers(
+  f: &Expr,
+  stated: &[Expr],
+  constraints: &[Expr],
+  vars: &[String],
+  maximize: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let func_name = if maximize { "Maximize" } else { "Minimize" };
+  let infeasible = || {
+    emit_infeasible(f, stated, vars, func_name);
+    Ok(Some(optimum_nowhere(signed_infinity(!maximize), vars)))
+  };
+  let unbounded = || {
+    emit_not_attained(maximize);
+    Ok(Some(optimum_nowhere(signed_infinity(maximize), vars)))
+  };
+  let names: Vec<Expr> = vars.iter().map(|v| id_expr(v)).collect();
+  let inexact = std::iter::once(f)
+    .chain(constraints)
+    .any(crate::functions::math_ast::contains_inexact_real);
+  let optimum = |point: Vec<Expr>| -> Result<Option<Expr>, InterpreterError> {
+    let found = optimum_at(f, vars, point)?;
+    let Expr::List(parts) = &found else {
+      return Ok(None);
+    };
+    let value = if inexact {
+      n_ast(&[parts[0].clone()])?
+    } else {
+      parts[0].clone()
+    };
+    Ok(Some(Expr::List(vec![value, parts[1].clone()].into())))
+  };
+  let over_reals = || {
+    crate::quietly(|| match (constraints.is_empty(), vars) {
+      (true, [v]) => minimize_single_var(f, v, maximize, func_name),
+      (true, _) => minimize_multi_var(f, vars, maximize, func_name),
+      _ => minimize_constrained(f, constraints, vars, maximize, func_name),
+    })
+  };
+  // The value and the position of the only variable of a result.
+  let position = |result: &Expr| match result {
+    Expr::List(parts) => match parts.as_slice() {
+      [_, Expr::List(rules)] => match rules.as_slice() {
+        [Expr::Rule { replacement, .. }] => Some((**replacement).clone()),
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  };
+  if vars.len() == 1 {
+    // An optimum at infinity is the same for integers.
+    let reals = over_reals()?;
+    if position(&reals).is_some_and(|x| {
+      crate::functions::calculus_ast::is_infinity(&x)
+        || crate::functions::calculus_ast::is_negative_infinity(&x)
+    }) {
+      emit_not_attained(maximize);
+      return Ok(Some(reals));
+    }
+  }
+  let Some(branches) = constraint_branches(constraints) else {
+    return Ok(None);
+  };
+  let integer = vec![true; vars.len()];
+  if branches.iter().all(|b| indivisible(b, vars, &integer)) {
+    return infeasible();
+  }
+  if let [branch] = branches.as_slice()
+    && vars.len() > 1
+    && let Some((objective, mut problem)) = with_whole_coefficients(f, branch)
+  {
+    problem.extend(integer_statement(vars, &integer));
+    match minimize_linear_program(&objective, &problem, vars, maximize, false) {
+      LinearProgram::Optimum(ref result) => {
+        let Expr::List(parts) = result else {
+          return Ok(None);
+        };
+        let Expr::List(rules) = &parts[1] else {
+          return Ok(None);
+        };
+        // In the order of the variables.
+        let point = rules
+          .iter()
+          .filter_map(|r| match r {
+            Expr::Rule { replacement, .. } => Some((**replacement).clone()),
+            _ => None,
+          })
+          .collect();
+        return optimum(point);
+      }
+      LinearProgram::Unbounded { .. } => return unbounded(),
+      LinearProgram::Infeasible => return infeasible(),
+      LinearProgram::Other => {}
+    }
+  }
+  let whole = |x: &[f64]| -> Vec<Expr> {
+    x.iter().map(|x| Expr::Integer(*x as i128)).collect()
+  };
+  match integer_optimum(f, maximize, &branches, vars, &integer) {
+    IntegerOptimum::Attained(x, true) => optimum(whole(&x)),
+    IntegerOptimum::Unbounded => unbounded(),
+    IntegerOptimum::Empty => infeasible(),
+    IntegerOptimum::Attained(x, false) => {
+      // Nothing is better than an optimum over the reals.
+      let found = optimum(whole(&x))?;
+      let value = |e: &Expr| match e {
+        Expr::List(parts) => parts.first().and_then(try_eval_to_f64),
+        _ => None,
+      };
+      let best = value(&over_reals()?);
+      Ok(found.filter(|found| match (value(found), best) {
+        (Some(a), Some(b)) => (a - b).abs() <= 1e-12 * b.abs().max(1e-3),
+        _ => false,
+      }))
+    }
+    IntegerOptimum::Unknown => {
+      let solutions = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "Reduce",
+          &[
+            call("And", constraints.to_vec()),
+            Expr::List(names.into()),
+            id_expr("Integers"),
+          ],
+        )
+      })?;
+      if matches!(solutions, Expr::Identifier(ref s) if s == "False") {
+        return infeasible();
+      }
+      Ok(None)
+    }
+  }
+}
+
+/// `Element[x | y, Integers]` for the variables marked in `integer`, if any.
+fn integer_statement(vars: &[String], integer: &[bool]) -> Option<Expr> {
+  let whole: Vec<Expr> = vars
+    .iter()
+    .zip(integer)
+    .filter(|(_, i)| **i)
+    .map(|(v, _)| id_expr(v))
+    .collect();
+  (!whole.is_empty()).then(|| {
+    call(
+      "Element",
+      vec![Expr::List(whole.into()), id_expr("Integers")],
+    )
+  })
+}
+
+/// The numeric optimum with some of the variables integers, as
+/// `{value, {var -> x, …}}`.
+fn nminimize_over_integers(
+  objective: &Expr,
+  constraints: &[Expr],
+  vars: &[String],
+  integer: &[bool],
+  maximize: bool,
+) -> Expr {
+  let branches = constraint_branches(constraints);
+  if branches
+    .as_ref()
+    .is_some_and(|all| all.iter().all(|b| indivisible(b, vars, integer)))
+  {
+    return nminimize_infeasible_result(vars, maximize);
+  }
+  let with_domain: Vec<Expr> = constraints
+    .iter()
+    .cloned()
+    .chain(integer_statement(vars, integer))
+    .collect();
+  match minimize_linear_program(objective, &with_domain, vars, maximize, true) {
+    LinearProgram::Optimum(result) => return result,
+    LinearProgram::Unbounded { .. } => {
+      return nminimize_unbounded_result(vars, maximize);
+    }
+    LinearProgram::Infeasible => {
+      return nminimize_infeasible_result(vars, maximize);
+    }
+    LinearProgram::Other => {}
+  }
+  let found = branches.map(|branches| {
+    integer_optimum(objective, maximize, &branches, vars, integer)
+  });
+  match found {
+    Some(IntegerOptimum::Attained(x, _)) => {
+      let rules: Vec<Expr> = vars
+        .iter()
+        .zip(&x)
+        .zip(integer)
+        .map(|((v, &x), &whole)| {
+          let at = if whole {
+            Expr::Integer(x as i128)
+          } else {
+            Expr::Real(x)
+          };
+          rule_expr(id_expr(v), at)
+        })
+        .collect();
+      let value = Expr::Real(eval_expr_at_point(objective, vars, &x));
+      Expr::List(vec![value, Expr::List(rules.into())].into())
+    }
+    Some(IntegerOptimum::Unbounded) => {
+      nminimize_unbounded_result(vars, maximize)
+    }
+    _ => nminimize_infeasible_result(vars, maximize),
+  }
+}
+
+/// The best of the results `solve` gives for each of the alternatives the
+/// constraints consist of (`x <= 0 || x >= 4`). `None` when there is only
+/// one.
+fn best_alternative(
+  objective: &Expr,
+  constraints: &[Expr],
+  maximize: bool,
+  mut solve: impl FnMut(Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(branches) = constraint_branches(constraints) else {
+    return Ok(None);
+  };
+  if branches.len() < 2 {
+    return Ok(None);
+  }
+  let mut best: Option<(f64, Expr)> = None;
+  for branch in branches {
+    let mut problem = vec![objective.clone()];
+    problem.extend(branch.into_iter().map(|(a, op, b)| Expr::Comparison {
+      operands: vec![a, b],
+      operators: vec![op],
+    }));
+    let result = solve(Expr::List(problem.into()))?;
+    let Expr::List(parts) = &result else {
+      return Ok(None);
+    };
+    let value = match parts.first() {
+      Some(v) if crate::functions::calculus_ast::is_infinity(v) => {
+        f64::INFINITY
+      }
+      Some(v) if crate::functions::calculus_ast::is_negative_infinity(v) => {
+        f64::NEG_INFINITY
+      }
+      Some(v) => try_eval_to_f64(v).unwrap_or(f64::NAN),
+      None => return Ok(None),
+    };
+    let value = if maximize { -value } else { value };
+    if best.as_ref().is_none_or(|(b, _)| value < *b) {
+      best = Some((value, result));
+    }
+  }
+  Ok(best.map(|(_, result)| result))
+}
+
 /// The optimum of a linear function with numeric coefficients on the ball
 /// `x^2 + y^2 + … <= s` whose squared radius `s` is a parameter.
 fn optimize_on_parametric_ball(
@@ -21776,16 +22106,27 @@ fn emit_infeasible(
   vars: &[String],
   func_name: &str,
 ) {
-  let constraints: Vec<String> =
-    constraints.iter().map(expr_to_output).collect();
-  crate::emit_message(&format!(
-    "{func_name}::infeas: There are no values of {{{}}} for which the \
-     constraints {} are satisfied and the objective function {} is real \
-     valued.",
-    vars.join(", "),
-    constraints.join(" && "),
-    expr_to_output(f)
-  ));
+  use crate::syntax::MessagePiece;
+  let names = Expr::List(vars.iter().map(|v| id_expr(v)).collect());
+  let mut pieces = vec![
+    MessagePiece::Text(format!("{func_name}::infeas: There are no values of ")),
+    MessagePiece::Expr(&names),
+    MessagePiece::Text(" for which the constraints ".to_string()),
+  ];
+  for (i, c) in constraints.iter().enumerate() {
+    if i > 0 {
+      pieces.push(MessagePiece::Text(" && ".to_string()));
+    }
+    pieces.push(MessagePiece::Expr(c));
+  }
+  pieces.extend([
+    MessagePiece::Text(
+      " are satisfied and the objective function ".to_string(),
+    ),
+    MessagePiece::Expr(f),
+    MessagePiece::Text(" is real valued.".to_string()),
+  ]);
+  crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
 }
 
 /// The optimum of a sum of terms with one variable each, put together from
@@ -22297,26 +22638,6 @@ fn minimize_constrained(
     return Ok(optimum_nowhere(signed_infinity(!maximize), vars));
   }
 
-  let f_inner = if maximize {
-    simplify(negate_expr(f))
-  } else {
-    f.clone()
-  };
-
-  // When Maximize can't solve the problem the sub-solvers echo the call
-  // unevaluated, but embed the internally-negated objective `f_inner`. Restore
-  // the user's original objective so the echo matches wolframscript
-  // (Maximize[{x*y, …}] rather than Maximize[{-(x*y), …}]).
-  let restore = |result: Expr| -> Expr {
-    if maximize
-      && let Expr::FunctionCall { name, .. } = &result
-      && name == func_name
-    {
-      return substitute_expr(&result, &f_inner, f);
-    }
-    result
-  };
-
   // A linear objective under linear constraints is a linear program, solved
   // exactly when its coefficients are integers.
   if vars.len() > 1 {
@@ -22332,16 +22653,6 @@ fn minimize_constrained(
       }
       LinearProgram::Other => {}
     }
-  }
-
-  // Try ILP if any Element[x, Integers] constraint is present
-  if constraints
-    .iter()
-    .any(|c| matches!(c, Expr::FunctionCall { name, .. } if name == "Element"))
-    && let Some(result) =
-      minimize_try_ilp(&f_inner, &constraints, vars, maximize, func_name)
-  {
-    return Ok(restore(result));
   }
 
   // Equations alone with one parametrized solution (a linear system) are
@@ -22845,287 +23156,6 @@ fn linear_program_outcome(
   )))
 }
 
-/// Try Integer Linear Programming. Returns Some(result) if ILP was solved, None if unsupported.
-fn minimize_try_ilp(
-  f: &Expr,
-  constraints: &[Expr],
-  vars: &[String],
-  maximize: bool,
-  func_name: &str,
-) -> std::option::Option<Expr> {
-  use std::collections::HashSet;
-
-  // Separate Element[x, Integers] from actual constraints.
-  let mut integer_vars: HashSet<String> = HashSet::new();
-  let mut actual_constraints: Vec<&Expr> = Vec::new();
-  for c in constraints {
-    match c {
-      Expr::FunctionCall { name, args }
-        if name == "Element"
-          && args.len() == 2
-          && matches!(&args[1], Expr::Identifier(d) if d == "Integers") =>
-      {
-        collect_element_symbols(&args[0], &mut integer_vars);
-        // Don't add to actual_constraints
-      }
-      _ => actual_constraints.push(c),
-    }
-  }
-
-  // All problem variables must be integer-constrained
-  if !vars.iter().all(|v| integer_vars.contains(v)) {
-    return None;
-  }
-
-  // Extract linear objective coefficients
-  let (obj_coeffs, _) = minimize_extract_linear_expr(f, vars)?;
-
-  // Extract linear constraints: one equality + bound inequalities
-  let mut equalities: Vec<(Vec<f64>, f64)> = Vec::new(); // (coeffs, rhs)
-  let mut lb: Vec<f64> = vec![f64::NEG_INFINITY; vars.len()]; // lower bounds
-  let mut ub: Vec<f64> = vec![f64::INFINITY; vars.len()]; // upper bounds
-
-  for con in &actual_constraints {
-    if let Some((coeffs, rhs, sense)) =
-      minimize_extract_linear_constraint(con, vars)
-    {
-      // Check if it's a simple bound on a single variable
-      let nonzero: Vec<usize> = coeffs
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.abs() > 1e-12)
-        .map(|(i, _)| i)
-        .collect();
-      match sense {
-        0 => equalities.push((coeffs, rhs)), // ==
-        1
-          // coeffs · x >= rhs
-          if nonzero.len() == 1 => {
-            let i = nonzero[0];
-            let bound = rhs / coeffs[i];
-            if coeffs[i] > 0.0 {
-              // x_i >= bound
-              if bound > lb[i] {
-                lb[i] = bound;
-              }
-            } else {
-              // x_i <= -bound (flipped sign)
-              let upper = rhs / coeffs[i];
-              if upper < ub[i] {
-                ub[i] = upper;
-              }
-            }
-          }
-        -1
-          // coeffs · x <= rhs  (sense -1 means LessEqual)
-          // This means: lhs - rhs <= 0, so lhs <= rhs
-          // From the extraction: diff = lhs - rhs, coeffs · x + constant >= 0 for sense 1
-          // For sense -1: diff = lhs - rhs, coeffs · x + constant <= 0
-          // i.e., sum(coeffs[i] * x[i]) <= -constant = rhs
-          if nonzero.len() == 1 => {
-            let i = nonzero[0];
-            if coeffs[i] > 0.0 {
-              // x_i <= rhs / coeffs[i]
-              let bound = rhs / coeffs[i];
-              if bound < ub[i] {
-                ub[i] = bound;
-              }
-            } else {
-              // x_i >= rhs / coeffs[i] (flipped sign)
-              let bound = rhs / coeffs[i];
-              if bound > lb[i] {
-                lb[i] = bound;
-              }
-            }
-          }
-        _ => {}
-      }
-    } else {
-      return None; // non-linear constraint
-    }
-  }
-
-  // Only support single equality constraint for DP
-  if equalities.len() != 1 {
-    return None;
-  }
-  let (eq_coeffs, eq_rhs) = &equalities[0];
-
-  // Default lower bounds to 0 for non-negative variables
-  for i in 0..vars.len() {
-    if lb[i] == f64::NEG_INFINITY {
-      lb[i] = 0.0;
-    }
-  }
-
-  // All lower bounds must be non-negative integers for DP
-  let lb_int: Vec<i64> = lb.iter().map(|&b| b.ceil() as i64).collect();
-  if lb_int.iter().any(|&b| b < 0) {
-    return None;
-  }
-
-  // Upper bounds (default to a large number if infinite)
-  let ub_int: Vec<i64> = ub
-    .iter()
-    .map(|&b| {
-      if b.is_infinite() {
-        i64::MAX
-      } else {
-        b.floor() as i64
-      }
-    })
-    .collect();
-
-  // Scale decimal coefficients to integers.
-  // Find a common scale factor that makes all coefficients integers.
-  let mut all_values: Vec<f64> = eq_coeffs.clone();
-  all_values.push(*eq_rhs);
-  let scale = find_integer_scale(&all_values);
-  if scale == 0 {
-    return None;
-  }
-
-  let mut weights: Vec<i64> = Vec::with_capacity(vars.len());
-  for &c in eq_coeffs {
-    let scaled = c * scale as f64;
-    let ci = scaled.round() as i64;
-    if (scaled - ci as f64).abs() > 1e-4 || ci <= 0 {
-      return None;
-    }
-    weights.push(ci);
-  }
-  let target_f = *eq_rhs * scale as f64;
-  let target_i = target_f.round() as i64;
-  if (target_f - target_i as f64).abs() > 1e-4 || target_i < 0 {
-    return None;
-  }
-  let target = target_i as usize;
-
-  // Shift variables by lower bounds: x_i' = x_i - lb_i
-  // New target = target - sum(weights[i] * lb_i)
-  let mut shifted_target = target as i64;
-  for i in 0..vars.len() {
-    shifted_target -= weights[i] * lb_int[i];
-  }
-  if shifted_target < 0 {
-    // Infeasible
-    // Infeasible integer program: there is no divergence direction to
-    // report, so keep the -Infinity end for the variable values.
-    return Some(minimize_neg_infinity_result(vars, maximize, false));
-  }
-  let shifted_target = shifted_target as usize;
-
-  // Shifted upper bounds
-  let shifted_ub: Vec<i64> = ub_int
-    .iter()
-    .zip(lb_int.iter())
-    .map(|(&u, &l)| if u == i64::MAX { i64::MAX } else { u - l })
-    .collect();
-
-  // Verify objective coefficients are non-negative integers
-  let mut obj_int: Vec<i64> = Vec::with_capacity(vars.len());
-  for &c in &obj_coeffs {
-    let ci = c.round() as i64;
-    if (c - ci as f64).abs() > 1e-8 || ci < 0 {
-      return None;
-    }
-    obj_int.push(ci);
-  }
-
-  // Guard: if the target is too large for DP (> 10M), bail out
-  if shifted_target > 10_000_000 {
-    return None;
-  }
-
-  // Bounded DP: dp[t] = minimum objective to achieve shifted weight t
-  // Each variable i can be used at most shifted_ub[i] times
-  let n = vars.len();
-  const INF: i64 = i64::MAX / 2;
-  let mut dp = vec![INF; shifted_target + 1];
-  // Store full assignment at each DP state for bounded tracking
-  let mut dp_assign: Vec<Vec<i64>> = vec![vec![0; n]; shifted_target + 1];
-  dp[0] = 0;
-
-  for t in 1..=shifted_target {
-    for i in 0..n {
-      let wi = weights[i] as usize;
-      if wi <= t && dp[t - wi] != INF {
-        // Check upper bound: can we use one more of item i?
-        if dp_assign[t - wi][i] < shifted_ub[i] {
-          let new_val = dp[t - wi] + obj_int[i];
-          if new_val < dp[t] {
-            dp[t] = new_val;
-            // `clone_from` would need `&dp_assign[t - wi]` while `dp_assign[t]`
-            // is already mutably borrowed, so the clone stays explicit.
-            #[allow(clippy::assigning_clones)]
-            {
-              dp_assign[t] = dp_assign[t - wi].clone();
-            }
-            dp_assign[t][i] += 1;
-          }
-        }
-      }
-    }
-  }
-
-  if dp[shifted_target] == INF {
-    // Infeasible
-    return Some(call(
-      func_name,
-      vec![
-        f.clone(),
-        Expr::List(vars.iter().map(|v| Expr::Identifier(v.clone())).collect()),
-      ],
-    ));
-  }
-
-  // Recover variable assignments (add back lower bounds)
-  let mut x = dp_assign[shifted_target].clone();
-  for i in 0..n {
-    x[i] += lb_int[i];
-  }
-
-  // Compute the actual objective value using the original coefficients
-  let obj_val: f64 = obj_coeffs
-    .iter()
-    .zip(x.iter())
-    .map(|(&c, &xi)| c * xi as f64)
-    .sum();
-  let obj_val = if maximize { -obj_val } else { obj_val };
-  // If the constraint coefficients were non-integer (scale > 1),
-  // Wolfram returns a Real result
-  let result_val = if scale > 1 {
-    Expr::Real(obj_val)
-  } else {
-    minimize_recognize_exact(obj_val)
-  };
-  let rules: Vec<Expr> = vars
-    .iter()
-    .zip(x.iter())
-    .map(|(v, &val)| {
-      rule_expr(Expr::Identifier(v.clone()), Expr::Integer(val as i128))
-    })
-    .collect();
-  Some(Expr::List(
-    vec![result_val, Expr::List(rules.into())].into(),
-  ))
-}
-
-/// Find a scale factor that makes all values close to integers.
-/// Tries powers of 10 up to 10^6.
-fn find_integer_scale(values: &[f64]) -> i64 {
-  for &scale in &[1i64, 10, 100, 1_000, 10_000, 100_000, 1_000_000] {
-    let all_int = values.iter().all(|&v| {
-      let scaled = v * scale as f64;
-      (scaled - scaled.round()).abs() < 1e-6
-    });
-    if all_int {
-      return scale;
-    }
-  }
-  0 // could not find a suitable scale
-}
-
 /// Extract linear expression coefficients: f = sum(coeffs[i] * vars[i]) + constant.
 /// Returns None if f is not linear in vars.
 fn minimize_extract_linear_expr(
@@ -23554,62 +23584,6 @@ fn real_solutions(left: &Expr, right: &Expr, var: &str) -> Vec<Expr> {
     Ok(Expr::List(ref values)) => values.to_vec(),
     _ => Vec::new(),
   }
-}
-
-/// Extract linear constraint coefficients for the form: a*x + b*y + ... >= c.
-/// Returns None if constraint is not linear.
-fn minimize_extract_linear_constraint(
-  con: &Expr,
-  vars: &[String],
-) -> Option<(Vec<f64>, f64, i32)> {
-  let (operands, operators) = match con {
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 2 && operators.len() == 1 => (operands, operators),
-    _ => return None,
-  };
-  let sense = match &operators[0] {
-    ComparisonOp::GreaterEqual | ComparisonOp::Greater => 1,
-    ComparisonOp::LessEqual | ComparisonOp::Less => -1,
-    ComparisonOp::Equal => 0,
-    _ => return None,
-  };
-
-  // diff = lhs - rhs, should be linear
-  let diff = minus2(operands[0].clone(), operands[1].clone());
-  let expanded = expand_and_combine(&diff);
-
-  let mut coeffs = vec![0.0f64; vars.len()];
-  let mut constant = 0.0f64;
-
-  // Check this is a polynomial of degree <= 1 in all vars
-  for (i, var) in vars.iter().enumerate() {
-    let deg = max_power_int(&expanded, var);
-    match deg {
-      Some(d) if d > 1 => return None, // non-linear
-      _ => {}
-    }
-    let terms = collect_additive_terms(&expanded);
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, var, 1) {
-        // A non-constant coefficient means this is not a linear system.
-        coeffs[i] += minimize_try_f64(&c)?;
-      }
-    }
-  }
-  // Constant term: evaluate with all vars set to 0
-  let mut const_expr = expanded.clone();
-  for var in vars {
-    const_expr =
-      crate::syntax::substitute_variable(&const_expr, var, &Expr::Integer(0));
-  }
-  if let Ok(evaled) = crate::evaluator::evaluate_expr_to_expr(&const_expr) {
-    constant = minimize_try_f64(&evaled).unwrap_or(0.0);
-  }
-  // diff = sum(coeffs[i] * vars[i]) + constant >= 0 (for sense 1)
-  // So sum(coeffs[i] * vars[i]) >= -constant
-  Some((coeffs, -constant, sense))
 }
 
 // ─── FindMinimum / FindMaximum ───────────────────────────────────────
@@ -24865,7 +24839,10 @@ pub fn find_minimum_ast(
   } else {
     "FindMinimum"
   };
-  let result = find_minimum_inner(args, maximize)?;
+  let result = match find_minimum_in_domains(args, maximize)? {
+    Some(result) => result,
+    None => find_minimum_inner(args, maximize)?,
+  };
   // A call that stays unevaluated is shown as it was written: the variables
   // resolved from a symbol or renamed from indexed forms on the way are
   // internal (`FindMinimum[{…, Thread[vars >= 0]}, vars]`).
@@ -24873,6 +24850,86 @@ pub fn find_minimum_ast(
     return Ok(unevaluated(head, args));
   }
   Ok(nan_free(&result))
+}
+
+/// `FindMinimum` under constraints with domain statements or alternatives.
+/// `None` when there are none.
+fn find_minimum_in_domains(
+  args: &[Expr],
+  maximize: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let [Expr::List(problem), specs @ ..] = args else {
+    return Ok(None);
+  };
+  if problem.len() < 2 {
+    return Ok(None);
+  }
+  let head = FIND_HEAD.with(|h| *h.borrow()).unwrap_or(if maximize {
+    "FindMaximum"
+  } else {
+    "FindMinimum"
+  });
+  // `x`, `{x, x0}`, `{x, y}` or `{{x, x0}, {y, y0}}`, the latter also as
+  // separate arguments.
+  let is_number = |e: &Expr| try_eval_to_f64(e).is_some();
+  let mut variables = Vec::new();
+  for spec in specs.iter().filter(|s| !crate::syntax::is_rule_expr(s)) {
+    match spec {
+      Expr::List(items)
+        if items.len() > 1 && items[1..].iter().all(is_number) =>
+      {
+        variables.push(items[0].clone());
+      }
+      Expr::List(items) => {
+        for item in items {
+          variables.push(match item {
+            Expr::List(spec) if !spec.is_empty() => spec[0].clone(),
+            other => other.clone(),
+          });
+        }
+      }
+      other => variables.push(other.clone()),
+    }
+  }
+  let stated = flatten_and_constraints(&problem[1..]);
+  let Domains {
+    constraints,
+    integer,
+  } = match resolve_domains(&stated, &variables) {
+    Ok(resolved) => resolved,
+    Err(unsupported) => {
+      unsupported.report(head);
+      return Ok(Some(unevaluated(head, args)));
+    }
+  };
+  if integer.contains(&true) {
+    let found = crate::quietly(|| {
+      nminimize_ast(&[args[0].clone(), Expr::List(variables.into())], maximize)
+    })?;
+    report_missing_optimum(head, &args[0], &found, maximize);
+    return Ok(Some(found));
+  }
+  let search = |problem: Expr| {
+    let mut rewritten = args.to_vec();
+    rewritten[0] = problem;
+    find_minimum_inner(&rewritten, maximize)
+  };
+  if let Some(best) =
+    best_alternative(&problem[0], &constraints, maximize, search)?
+  {
+    return Ok(Some(best));
+  }
+  let unchanged = constraints.len() == stated.len()
+    && constraints
+      .iter()
+      .zip(&stated)
+      .all(|(a, b)| crate::evaluator::pattern_matching::expr_equal(a, b));
+  if unchanged {
+    return Ok(None);
+  }
+  let mut parts = vec![problem[0].clone()];
+  parts.extend(constraints);
+  search(Expr::List(parts.into())).map(Some)
 }
 
 /// A local minimum of `f` near the starting values `a` and `b`: the
@@ -25125,6 +25182,7 @@ fn find_minimum_inner(
         args[0].clone(),
         Expr::List(vars.into_iter().map(Expr::Identifier).collect()),
       ],
+      &[],
       maximize,
       step_monitor,
     );
@@ -27056,9 +27114,6 @@ pub fn nminimize_ast(
   } else {
     nminimize_ast_checked(args, maximize)
   };
-  if let (Some(problem), Ok(result)) = (args.first(), &checked) {
-    report_missing_optimum(problem, result, maximize);
-  }
   match checked {
     // An objective that never evaluates to a number (an undefined `f[r]`)
     // is NMinimize::nnum and the call stays as it is, not a hard error.
@@ -27202,10 +27257,39 @@ fn nminimize_ast_checked(
     return Ok(unevaluated(func_name, args));
   }
 
+  // Integer variables and regions are taken out of the constraints.
+  let (objective, stated) = minimize_parse_objective(&args[0]);
+  let variables = match &args[1] {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let Domains {
+    constraints,
+    integer,
+  } = match resolve_domains(&flatten_and_constraints(&stated), &variables) {
+    Ok(resolved) => resolved,
+    Err(unsupported) => {
+      unsupported.report(func_name);
+      return Ok(if matches!(*unsupported, Unsupported::Subject { .. }) {
+        indeterminate_optimum(signed_infinity(!maximize), variables.into_iter())
+      } else {
+        unevaluated(func_name, args)
+      });
+    }
+  };
+  let problem = if stated.is_empty() {
+    args[0].clone()
+  } else {
+    let mut parts = vec![objective];
+    parts.extend(constraints);
+    Expr::List(parts.into())
+  };
+  let positional = [problem, args[1].clone()];
+
   // The optimizer probes the objective at the edges of the search region
   // (e.g. the excluded endpoint of `x < 1`), which would print Power::infy
   // and similar messages; wolframscript's NMinimize stays silent there.
-  let _quiet = QuietGuard::new();
+  let quiet = QuietGuard::new();
 
   // An indexed variable like `n[1]` (a FunctionCall, not a plain Identifier)
   // is a valid variable for Minimize/Maximize's symbolic solver; NMinimize
@@ -27213,9 +27297,8 @@ fn nminimize_ast_checked(
   // plain identifier throughout the objective/constraints so the rest of
   // the (identifier-only) numeric pipeline below can stay unchanged, then
   // substitute the original expressions back into the result's rules.
-  if positional.len() == 2
-    && let Ok((_, var_exprs)) =
-      minimize_parse_vars_full(&positional[1], func_name)
+  if let Ok((_, var_exprs)) =
+    minimize_parse_vars_full(&positional[1], func_name)
     && var_exprs
       .iter()
       .any(|e| matches!(e, Expr::FunctionCall { .. }))
@@ -27235,17 +27318,25 @@ fn nminimize_ast_checked(
       Expr::List(fresh_names.iter().cloned().map(Expr::Identifier).collect());
     let renamed_args = [renamed_objective_arg, renamed_vars_arg];
 
-    let result = nminimize_ast_impl(&renamed_args, maximize, step_monitor)?;
+    let result =
+      nminimize_ast_impl(&renamed_args, &integer, maximize, step_monitor)?;
     let bindings: Vec<(&str, &Expr)> = fresh_names
       .iter()
       .map(String::as_str)
       .zip(var_exprs.iter())
       .filter(|(_, orig)| matches!(orig, Expr::FunctionCall { .. }))
       .collect();
-    return Ok(crate::syntax::substitute_variables(&result, &bindings));
+    let result = crate::syntax::substitute_variables(&result, &bindings);
+    drop(quiet);
+    report_missing_optimum(func_name, &args[0], &result, maximize);
+    return Ok(result);
   }
 
-  nminimize_ast_impl(positional, maximize, step_monitor)
+  let result =
+    nminimize_ast_impl(&positional, &integer, maximize, step_monitor)?;
+  drop(quiet);
+  report_missing_optimum(func_name, &args[0], &result, maximize);
+  Ok(result)
 }
 
 /// The names the optimizers solve for: an indexed variable (`y[1]`) gets
@@ -27324,8 +27415,11 @@ fn normalize_bound_constraint(c: &Expr, free_vars: &[String]) -> Expr {
   }
 }
 
+/// `NMinimize[args]` without domain statements, where the variables marked in
+/// `integer` are integers.
 fn nminimize_ast_impl(
   args: &[Expr],
+  integer: &[bool],
   maximize: bool,
   step_monitor: Option<&Expr>,
 ) -> Result<Expr, InterpreterError> {
@@ -27375,8 +27469,25 @@ fn nminimize_ast_impl(
     return Ok(nminimize_infeasible_result(&vars, maximize));
   }
 
-  // Linear objective and constraints: solve the linear (integer) program
-  // directly instead of searching numerically.
+  if integer.contains(&true) {
+    return Ok(nminimize_over_integers(
+      &objective,
+      &constraints,
+      &vars,
+      integer,
+      maximize,
+    ));
+  }
+  if let Some(best) =
+    best_alternative(&objective, &constraints, maximize, |problem| {
+      nminimize_ast_impl(&[problem, args[1].clone()], &[], maximize, None)
+    })?
+  {
+    return Ok(best);
+  }
+
+  // Linear objective and constraints: solve the linear program directly
+  // instead of searching numerically.
   if !constraints.is_empty() {
     match minimize_linear_program(
       &objective,
@@ -27513,7 +27624,7 @@ fn nminimize_ast_impl(
           Expr::List(free_vars.iter().cloned().map(Expr::Identifier).collect());
         let reduced_args = [reduced_args_obj, reduced_vars_arg];
         let reduced_result =
-          nminimize_ast_impl(&reduced_args, maximize, step_monitor)?;
+          nminimize_ast_impl(&reduced_args, &[], maximize, step_monitor)?;
 
         // Reconstruct the full rule list: the free variables come straight
         // from the reduced result; the eliminated ones are recovered by
@@ -29217,24 +29328,17 @@ fn nminimize_unbounded_result(vars: &[String], maximize: bool) -> Expr {
 }
 
 fn missing_optimum(vars: &[String], negative: bool) -> Expr {
-  let inf = if negative {
-    neg1(id_expr("Infinity"))
-  } else {
-    id_expr("Infinity")
-  };
-  let rules: Vec<Expr> = vars
-    .iter()
-    .map(|var| {
-      rule_expr(Expr::Identifier(var.clone()), id_expr("Indeterminate"))
-    })
-    .collect();
-  Expr::List(vec![inf, Expr::List(rules.into())].into())
+  optimum_nowhere(signed_infinity(!negative), vars)
 }
 
 /// The message for a result of `NMinimize` without an optimum: `nsol` with
 /// the constraints of an infeasible problem, `ubnd` for an unbounded one.
-fn report_missing_optimum(problem: &Expr, result: &Expr, maximize: bool) {
-  let func_name = if maximize { "NMaximize" } else { "NMinimize" };
+fn report_missing_optimum(
+  func_name: &str,
+  problem: &Expr,
+  result: &Expr,
+  maximize: bool,
+) {
   let Expr::List(parts) = result else {
     return;
   };
@@ -29277,34 +29381,16 @@ fn report_missing_optimum(problem: &Expr, result: &Expr, maximize: bool) {
     });
     return;
   }
-  // List each constraint as wolframscript does: flatten `&&`, split chained
-  // comparisons into atomics, and render anything else (e.g. `False`) as-is.
-  let mut flat: Vec<&Expr> = Vec::new();
-  if let Expr::List(items) = problem {
-    for c in items.iter().skip(1) {
-      flatten_and_constraints_ref(c, &mut flat);
-    }
-  }
-  let mut constraint_strs: Vec<String> = Vec::new();
-  for term in flat {
-    if let Expr::Comparison {
-      operands,
-      operators,
-    } = term
-    {
-      for i in 0..operators.len() {
-        constraint_strs.push(expr_to_output(&Expr::Comparison {
-          operands: vec![operands[i].clone(), operands[i + 1].clone()],
-          operators: vec![operators[i]],
-        }));
-      }
-    } else {
-      constraint_strs.push(expr_to_output(term));
-    }
-  }
-  crate::emit_message(&format!(
-    "{func_name}::nsol: There are no points that satisfy the constraints {{{}}}.",
-    constraint_strs.join(", ")
+  let constraints = match problem {
+    Expr::List(items) => flatten_and_constraints(&items[1..]),
+    _ => Vec::new(),
+  };
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!(
+      "{func_name}::nsol: There are no points that satisfy the constraints "
+    ),
+    &Expr::List(constraints.into()),
+    ".",
   ));
 }
 

@@ -1513,7 +1513,7 @@ answers with machine numbers (located to about 8 digits).
 wolframscript -code 'NMinValue[{x^2, x > 1}, x]'
 # 1.000000013282579
 woxi eval 'NMinValue[{x^2, x > 1}, x]'
-# 1.0000000000000004
+# 1.
 ```
 
 wolframscript's interior-point method stops just inside the bound
@@ -4585,7 +4585,11 @@ is `{-Infinity, {x -> -Infinity, y -> 27}}` there.
 Where infinitely many points share the minimum, the two can pick different
 ones: `Minimize[Sin[x] + Sin[y], {x, y}]` is at `{-Pi/2, -Pi/2}` in Woxi and
 at `{-97 Pi/2, -21 Pi/2}` in wolframscript, `Minimize[{Abs[x] + Abs[y],
-x + y >= 1}, {x, y}]` at `{0, 1}` and `{1, 0}`.
+x + y >= 1}, {x, y}]` at `{0, 1}` and `{1, 0}`, `Minimize[Cos[x], x]` at `Pi`
+and `-49 Pi`. Over the integers Woxi takes the first such point in the order
+of the variables, wolframscript has no fixed rule (`Minimize[{x + y, x^2 +
+y^2 <= 10, x y == 3}, {x, y}, Integers]` at `{-3, -1}` and `{-1, -3}`).
+Linear programs with several optimal vertices differ the same way.
 
 A value with a `Root` object of high degree is left as a polynomial in that
 root by Woxi, while wolframscript gives its own minimal polynomial
@@ -4598,6 +4602,33 @@ Woxi can state: `Minimize[Sin[3 Pi x]^2 + (x - 1)^2 + (y - 1)^2, {x, y}]` is
 wolframscript writes `Root[{E^#1 + 2 #1 &, -0.35…}]`, Woxi
 `-ProductLog[1/2]`.) The other way round, `Minimize[Cos[x] Cos[y], {x,
 y}]` is solved by wolframscript only.
+
+An optimizer that is no algebraic number is a machine number in Woxi where
+wolframscript has a `Root` object of a transcendental function. Also
+unevaluated in Woxi: `Minimize[Log[x], x]` (`{-Infinity, {x -> 0}}`),
+`Minimize[1/x, x, Integers]`, and an objective with a pole between its
+critical points (`Tan`). Over the integers, `Minimize[{x^2 + y, 1/4 <= x^2
+<= 1/2}, {x, y}, Integers]` is unevaluated where wolframscript reports
+`infeas`, and `Maximize[{x y, x + y <= 7}, {x, y}, Integers]` is reported as
+unbounded (`natt`) where wolframscript leaves it unevaluated.
+
+### Unbounded and infeasible numeric optimization
+
+A nonlinear problem without a bound gives `{-Infinity, …}` and `ubnd` in
+Woxi. wolframscript often stops at some far point instead
+(`NMaximize[{x y, x + y <= 7, Element[x | y, Integers]}, {x, y}]` is about
+`9.99*^12`). The other way round, `NMinimize[{x + y, 2 x + 4 y == 5,
+Element[x | y, Integers]}, {x, y}]` has no solution, which Woxi reports
+(`nsol`) and wolframscript calls unbounded.
+
+`FindMaximum[{x y, x + 2 y <= 4, x >= 0, y >= 0}, {x, y}]` stops at the
+saddle point `0.` in wolframscript; Woxi goes on to the maximum `2.`.
+wolframscript adds `FindMinimum::reged` where the search ends at the edge of
+the region; Woxi does not.
+
+`FindMinimum[f, Element[{x, y}, reg]]` reports `fdssnv` in Woxi instead of
+`ivar`. Constraints in messages are shown as the evaluator keeps them
+(`0 <= x, x <= 20`, not `0 <= x <= 20`).
 
 ### Symbolic `Fit` and `LinearModelFit`
 
@@ -11042,7 +11073,7 @@ accurate scheme. For `y'[t] == -y[t], y[0] == 1` on `{t, 0, 1}` with
 0.348678`, while Woxi returns `0.367879`. Step-size stability demonstrations
 therefore do not show the instability WL does.
 
-### `FindMinimum`/`FindMaximum` take Newton steps, wolframscript quasi-Newton
+### `FindMinimum`/`FindMaximum` take second-derivative steps, wolframscript quasi-Newton
 
 ```sh
 wolframscript -code 'FindMaximum[Log[x] - x, {x, 3}]'
@@ -11054,7 +11085,7 @@ woxi eval 'FindMaximum[Log[x] - x, {x, 3}]'
 ```
 
 wolframscript's first step is a unit step along the gradient and later
-steps use a secant estimate of the curvature; Woxi's damped Newton uses the
+steps use a secant estimate of the curvature; Woxi's trust-region steps use the
 exact second derivative from the start, so the two visit different points
 and stop at different ones when a trial point leaves the real domain. Both
 end with the same message.
@@ -14985,12 +15016,12 @@ PolarCurve[r, x]
 Found by fuzzing (2026-12-13). Without constraints a variable the objective
 does not depend on stays at 0 in both. With constraints, Wolfram's search
 moves such variables (and finishes the others inexactly); Woxi solves
-exactly and leaves them at the edge of its search box.
+exactly and leaves them at 0 or at the nearest bound.
 
 ```text
 NMinimize[{x^2, y > 3}, {x, y, z}]
   Wolfram: {5.626021699738615*^-17, {x -> 7.500681102232393*^-9, y -> 103.90812366996701, z -> 10.}}
-  Woxi:    {0., {x -> 0., y -> 3., z -> -10.}}
+  Woxi:    {0., {x -> 0., y -> 3., z -> 0.}}
 ```
 
 ## `RegionDistance` of a point list

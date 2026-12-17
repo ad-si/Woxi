@@ -9812,6 +9812,20 @@ mod batch_unevaluated_wrappers_2 {
   fn booleans_element() {
     assert_eq!(interpret("Element[True, Booleans]").unwrap(), "True");
   }
+  #[test]
+  fn booleans_element_undecided() {
+    assert_eq!(
+      interpret(
+        "{Element[False, Booleans], Element[Pi, Booleans], \
+         Element[x | True | 3, Booleans], Element[x | True, Booleans], \
+         Element[x && y, Booleans], Element[x == 1, Booleans], \
+         Element[1 + x, Booleans]}"
+      )
+      .unwrap(),
+      "{True, False, False, Element[x, Booleans], Element[x && y, Booleans], \
+       Element[x == 1, Booleans], Element[1 + x, Booleans]}"
+    );
+  }
 
   // UndirectedGraphQ
   #[test]

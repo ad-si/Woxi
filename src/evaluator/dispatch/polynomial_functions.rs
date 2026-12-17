@@ -994,6 +994,33 @@ pub fn dispatch_polynomial_functions(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let args = &*strip_default_domain(name, args);
+  // `Minimize[f, Element[{x, y}, reg]]` names the variables by their domain.
+  if matches!(
+    name,
+    "Minimize"
+      | "Maximize"
+      | "MinValue"
+      | "MaxValue"
+      | "ArgMin"
+      | "ArgMax"
+      | "NMinimize"
+      | "NMaximize"
+      | "NMinValue"
+      | "NMaxValue"
+      | "NArgMin"
+      | "NArgMax"
+  ) && let Some(rewritten) =
+    crate::functions::polynomial_ast::variables_in_domain(args)
+  {
+    let result = dispatch_polynomial_functions(name, &rewritten);
+    return Some(match result {
+      Some(Ok(Expr::FunctionCall { name: ref head, .. })) if head == name => {
+        Ok(unevaluated(name, args))
+      }
+      Some(result) => result,
+      None => Ok(unevaluated(name, args)),
+    });
+  }
   if let Some(result) = reject_invalid_constraints(name, args) {
     return Some(result);
   }

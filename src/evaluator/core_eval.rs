@@ -4931,18 +4931,7 @@ fn evaluate_expr_to_expr_uncached(
           // Use times_ast for proper distribution: -(a+b) → -a - b
           crate::functions::math_ast::times_ast(&[Expr::Integer(-1), val])
         }
-        UnaryOperator::Not => {
-          if matches!(&val, Expr::Identifier(s) if s == "True") {
-            Ok(bool_expr(false))
-          } else if matches!(&val, Expr::Identifier(s) if s == "False") {
-            Ok(bool_expr(true))
-          } else {
-            Ok(Expr::UnaryOp {
-              op: *op,
-              operand: Box::new(val),
-            })
-          }
-        }
+        UnaryOperator::Not => crate::functions::boolean_ast::not_ast(&[val]),
       }
     }
     Expr::Comparison {
