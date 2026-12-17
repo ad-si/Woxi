@@ -8999,6 +8999,24 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(eq_part) = eq_part_opt
       && !ineqs.is_empty()
     {
+      // Every root of `g^k == 0` counts `k` times among listed solutions.
+      if let Some((base, multiplicity)) =
+        super::solve_periodic::repeated_equation(&eq_part, &var_name)
+        && super::solve_periodic::periodic_solutions(&base, &var_name).is_some()
+      {
+        let mut conjuncts = vec![base];
+        conjuncts.extend(ineqs);
+        let solved = solve_ast(&[call("And", conjuncts), args[1].clone()])?;
+        return Ok(match &solved {
+          Expr::List(solutions) => Expr::List(
+            solutions
+              .iter()
+              .flat_map(|s| std::iter::repeat_n(s.clone(), multiplicity))
+              .collect(),
+          ),
+          _ => unevaluated("Solve", args),
+        });
+      }
       // Solve the equation part, then filter by inequalities. A periodic
       // solution `var -> ConditionalExpression[a + b C, C ∈ Integers]` is
       // specialized to the concrete values satisfying the bounds.
@@ -9239,6 +9257,23 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(result) = try_solve_trig_eq(&args[0], var) {
     return Ok(result);
+  }
+
+  // `Log[x]^2 == 0` has the solutions of `Log[x] == 0`.
+  if let Some((base, _)) =
+    super::solve_periodic::repeated_equation(&args[0], var)
+    && !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "PolynomialQ",
+        &[poly.clone(), id_expr(var)],
+      ),
+      Ok(Expr::Identifier(ref b)) if b == "True"
+    )
+  {
+    let solved = solve_ast(&[base, args[1].clone()])?;
+    if matches!(solved, Expr::List(_)) {
+      return Ok(solved);
+    }
   }
 
   // Equations carrying a root of the unknown: raise them away and keep the

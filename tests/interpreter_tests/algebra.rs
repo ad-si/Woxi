@@ -31824,3 +31824,110 @@ mod periodic_equations {
     }
   }
 }
+
+mod powers_of_periodic_functions {
+  use super::*;
+
+  // Sin[x]^2 == 0 has the solutions of Sin[x] == 0.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Solve[Sin[x]^2 == 0, x]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Reduce[Sin[x]^2 == 0, x]",
+        "Element[C[1], Integers] && (x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])",
+      ),
+      (
+        "Solve[{Sin[x]^2 == 0, 0 <= x <= 7}, x]",
+        "{{x -> 0}, {x -> 0}, {x -> Pi}, {x -> Pi}, {x -> 2*Pi}, {x -> 2*Pi}}",
+      ),
+      (
+        "Solve[Cos[x]^2 == 0, x]",
+        "{{x -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Reduce[Cos[x]^2 == 0, x]",
+        "Element[C[1], Integers] && (x == -1/2*Pi + 2*Pi*C[1] || x == Pi/2 + 2*Pi*C[1])",
+      ),
+      (
+        "Solve[Sin[x]^3 == 0, x]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Reduce[Sin[x]^3 == 0, x]",
+        "Element[C[1], Integers] && (x == 2*Pi*C[1] || x == Pi + 2*Pi*C[1])",
+      ),
+      (
+        "Solve[Tan[x]^2 == 0, x]",
+        "{{x -> ConditionalExpression[Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[2 Sin[x]^2 == 0, x]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[2 x]^2 == 0, x]",
+        "{{x -> ConditionalExpression[Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[(Pi + 2*Pi*C[1])/2, Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[x]^2 == 1, x]",
+        "{{x -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[(3*Pi)/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[x]^2 == 1/4, x]",
+        "{{x -> ConditionalExpression[-1/6*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi/6 + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[(5*Pi)/6 + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[(7*Pi)/6 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Reduce[Sin[x]^2 == 1/4, x]",
+        "Element[C[1], Integers] && (x == -1/6*Pi + 2*Pi*C[1] || x == (7*Pi)/6 + 2*Pi*C[1] || x == Pi/6 + 2*Pi*C[1] || x == (5*Pi)/6 + 2*Pi*C[1])",
+      ),
+      (
+        "Solve[Sin[x]^2 Cos[x] == 0, x]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[-1/2*Pi + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sinh[x]^2 == 0, x]",
+        "{{x -> ConditionalExpression[(2*I)*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[I*Pi + (2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[(Sin[x] - 1)^2 == 0, x]",
+        "{{x -> ConditionalExpression[Pi/2 + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[x]^2 == 0, x, Reals]",
+        "{{x -> ConditionalExpression[2*Pi*C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[Pi + 2*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Sin[x]^2 == 0 && 0 < x < 10, x]",
+        "{{x -> Pi}, {x -> Pi}, {x -> 2*Pi}, {x -> 2*Pi}, {x -> 3*Pi}, {x -> 3*Pi}}",
+      ),
+      (
+        "Reduce[Sin[x]^2 == 0 && 0 < x < 10, x]",
+        "x == Pi || x == 2*Pi || x == 3*Pi",
+      ),
+      ("Solve[Log[x]^2 == 0, x]", "{{x -> 1}}"),
+      (
+        "Solve[(E^x - 1)^2 == 0, x]",
+        "{{x -> ConditionalExpression[(2*I)*Pi*C[1], Element[C[1], Integers]]}}",
+      ),
+      (
+        "Solve[Cos[x]^2 == 0 && 0 <= x <= 4, x]",
+        "{{x -> Pi/2}, {x -> Pi/2}}",
+      ),
+      (
+        "Solve[Sin[x] == 0 && 0 <= x <= 7, x]",
+        "{{x -> 0}, {x -> Pi}, {x -> 2*Pi}}",
+      ),
+      (
+        "Solve[Sin[x]^3 == 0 && 0 <= x <= 4, x]",
+        "{{x -> 0}, {x -> 0}, {x -> 0}, {x -> Pi}, {x -> Pi}, {x -> Pi}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
