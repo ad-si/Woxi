@@ -2,9 +2,9 @@
 //! that adding one to a long list of them copies and compares little.
 
 use super::assignment::{
-  RenamedNames, canonical_rule_vars, condition_is_literal_arg,
-  is_structurally_stored, rule_dominates, rule_guards,
-  rule_positions_and_guards, same_rule_lhs, slots_reconstructible,
+  RenamedNames, canonical_rule_vars, is_structurally_stored, literal_rule_args,
+  rule_dominates, rule_guards, rule_positions_and_guards, same_rule_lhs,
+  slots_reconstructible,
 };
 use crate::syntax::{Expr, expr_to_string};
 use rustc_hash::FxHasher;
@@ -33,8 +33,8 @@ pub(crate) struct StoredRule {
   guards: Rc<[u64]>,
   /// One bit for each of `guards`: most rules differ in them already.
   guard_bits: u64,
-  /// Whether a literal argument (`f[3]`) is among the conditions.
-  has_literal_argument: bool,
+  /// Whether all arguments are literal, as in `f[3, a]`.
+  is_literal: bool,
   /// How `rule_dominates` compares the rule, see there.
   stored_structurally: bool,
   slots_reconstructible: bool,
@@ -71,10 +71,7 @@ impl StoredRule {
       lhs_key: lhs_key(&parts),
       guard_bits: guards.iter().fold(0, |bits, hash| bits | 1 << (hash >> 58)),
       guards,
-      has_literal_argument: conditions
-        .iter()
-        .flatten()
-        .any(|c| condition_is_literal_arg(params, c)),
+      is_literal: literal_rule_args(params, conditions).is_some(),
       stored_structurally: is_structurally_stored(params, conditions),
       slots_reconstructible: slots_reconstructible(params),
       parts: Rc::new(parts),
@@ -114,7 +111,8 @@ impl StoredRule {
 /// rule with the same left-hand side is replaced in place. Otherwise the new
 /// one goes in front of the first that it is strictly more specific than —
 /// rules that are not comparable keep the order they were given in — or to
-/// the end if `in_given_order`.
+/// the end if `in_given_order`. A rule without patterns always precedes those
+/// with patterns.
 pub(crate) fn insert_down_value(
   symbol: &str,
   rule: StoredRule,
@@ -129,25 +127,25 @@ pub(crate) fn insert_down_value(
       let rules = defs.get(symbol)?;
       (from..rules.len())
         .find(|&i| {
-          rule.has_literal_argument && !rules[i].has_literal_argument
-            || rule.may_dominate(&rules[i])
+          if rule.is_literal {
+            !rules[i].is_literal
+          } else {
+            !in_given_order
+              && !rules[i].is_literal
+              && rule.may_dominate(&rules[i])
+          }
         })
         .map(|i| (i, rules[i].clone()))
     })
   };
   let mut position = None;
-  if !in_given_order {
-    let mut from = 0;
-    while let Some((i, stored)) = next_candidate(from) {
-      // Literal arguments go before patterns.
-      if rule.has_literal_argument && !stored.has_literal_argument
-        || rule.dominates(&stored)
-      {
-        position = Some(i);
-        break;
-      }
-      from = i + 1;
+  let mut from = 0;
+  while let Some((i, stored)) = next_candidate(from) {
+    if rule.is_literal || rule.dominates(&stored) {
+      position = Some(i);
+      break;
     }
+    from = i + 1;
   }
   crate::FUNC_DEFS.with(|m| {
     let mut defs = m.borrow_mut();

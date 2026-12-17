@@ -7883,3 +7883,286 @@ mod many_definitions {
     }
   }
 }
+
+mod rules_with_nested_patterns_are_ordered_by_inclusion {
+  use super::*;
+
+  // A rule goes before the first one that matches everything it does.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "f[g[x_]] := 1; f[g[x_Symbol]] := 2; f /@ {g[a], g[1]}",
+        "{2, 1}",
+      ),
+      (
+        "f[g[x_Integer]] := 1; f[g[x_Integer?Positive]] := 2; f /@ {g[-1], g[1]}",
+        "{1, 2}",
+      ),
+      (
+        "f[g[x_Integer, y_]] := 1; f[g[x_Integer, 1]] := 2; f /@ {g[1, 1], g[1, 2]}",
+        "{2, 1}",
+      ),
+      (
+        "f[g[x_, y_], n_Integer] := 1; f[g[x_, 1], n_Integer] := 2; {f[g[1, 1], 3], f[g[1, 2], 3]}",
+        "{2, 1}",
+      ),
+      (
+        "f[g[x_, 1], n_] := 1; f[g[x_, y_], n_Integer] := 2; {f[g[1, 1], 3], f[g[1, 2], 3]}",
+        "{1, 2}",
+      ),
+      (
+        "f[g[x_?Positive]] := 1; f[g[x_Integer?Positive]] := 2; f /@ {g[1.5], g[1]}",
+        "{1, 2}",
+      ),
+      (
+        "f[x_?Positive, y_] := 1; f[3, y_] := 2; {f[3, 1], f[2, 1]}",
+        "{1, 1}",
+      ),
+      (
+        "f[g[x_?Positive]] := 1; f[g[3]] := 2; f[g[-3]] := 3; f /@ {g[3], g[2], g[-3]}",
+        "{2, 1, 3}",
+      ),
+      (
+        "f[p : g[y_]] := 1; f[p : g[y_Integer]] := 2; f /@ {g[1], g[a]}",
+        "{2, 1}",
+      ),
+      ("f[p_] := 1; f[p : g[y_]] := 2; f /@ {g[1], a}", "{2, 1}"),
+      (
+        "f[g[x_]] := 1; f[p : g[y_] /; y > 1] := 2; f /@ {g[1], g[2]}",
+        "{1, 2}",
+      ),
+      (
+        "f[x_] := 1; f[x : (1 | 2)] := 2; f /@ {1, 2, 3}",
+        "{2, 2, 1}",
+      ),
+      (
+        "f[g[x_] + y_] := 1; f[g[x_Integer] + y_] := 2; f /@ {g[1] + 2, g[a] + 2}",
+        "{2, 1}",
+      ),
+      (
+        "f[x__] := 1; f[g[x_], y_] := 2; {f[g[1], 2], f[g[1]]}",
+        "{2, 1}",
+      ),
+      (
+        "f[x___, g[y_]] := 1; f[x_, g[y_]] := 2; {f[1, g[2]], f[g[2]]}",
+        "{2, 1}",
+      ),
+      (
+        "f[x_, y___] := 1; f[g[x_], y___] := 2; {f[g[1]], f[g[1], 2], f[3]}",
+        "{2, 2, 1}",
+      ),
+      (
+        "f[x__Integer] := 1; f[x_Integer, y_Integer?EvenQ] := 2; {f[1, 2], f[1, 3]}",
+        "{2, 1}",
+      ),
+      (
+        "f[x_?IntegerQ] := 1; f[x_?(# > 2 &)] := 2; f[x_Integer?(# > 2 &)] := 3; f /@ {1, 3, 4.5}",
+        "{1, 1, 2}",
+      ),
+      (
+        "f[x_Integer] := 1; f[_Integer?EvenQ] := 2; f /@ {1, 2}",
+        "{1, 2}",
+      ),
+      (
+        "f[g[x_] h[y_]] := 1; f[g[x_] h[x_]] := 2; {f[g[1] h[1]], f[g[1] h[2]]}",
+        "{2, 1}",
+      ),
+      (
+        "f[g[x_], y_: 0] := 1; f[z_, y_] := 2; {f[g[1]], f[g[1], 2], f[3, 4]}",
+        "{1, 1, 2}",
+      ),
+      (
+        "f[z_, y_] := 2; f[g[x_], y_: 0] := 1; {f[g[1]], f[g[1], 2], f[3, 4]}",
+        "{1, 2, 2}",
+      ),
+      (
+        "f[z_, y_: 5] := 2; f[g[x_]] := 1; {f[g[1]], f[g[1], 2], f[3]}",
+        "{1, 2, 2}",
+      ),
+      (
+        "f[g[x__]] := 1; f[g[x_, y__]] := 2; {f[g[1]], f[g[1, 2]]}",
+        "{1, 2}",
+      ),
+      (
+        "f[g[x___], z_] := 1; f[g[x__Integer], z_] := 2; {f[g[], 1], f[g[1, 2], 1], f[g[a], 1]}",
+        "{1, 2, 1}",
+      ),
+      (
+        "f[g[x__]] := 1; f[g[x__?EvenQ]] := 2; {f[g[2, 4]], f[g[1, 2]]}",
+        "{2, 1}",
+      ),
+      (
+        "f[{x__}] := 1; f[{x_, y_}] := 2; f[{x_}] := 3; f /@ {{1}, {1, 2}, {1, 2, 3}}",
+        "{3, 2, 1}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod rules_are_ordered_by_inclusion {
+  use super::*;
+
+  // Sequence blanks, optional arguments, tests and literal arguments.
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "f[x_] := 1; f[2] = 5; f[x_Integer] := 3; f[y_] := 4; DownValues[f]",
+        "{HoldPattern[f[2]] :> 5, HoldPattern[f[x_Integer]] :> 3, HoldPattern[f[y_]] :> 4}",
+      ),
+      (
+        "f[1] = a; f[2] = b; f[3] = c; f[2] = d; DownValues[f]",
+        "{HoldPattern[f[1]] :> a, HoldPattern[f[2]] :> d, HoldPattern[f[3]] :> c}",
+      ),
+      (
+        "f[1] := a; f[2] := b; f[3] := c; f[2] := d; f[x_] := x; f[4] := e; DownValues[f]",
+        "{HoldPattern[f[1]] :> a, HoldPattern[f[2]] :> d, HoldPattern[f[3]] :> c, HoldPattern[f[4]] :> e, HoldPattern[f[x_]] :> x}",
+      ),
+      (
+        "f[x_, 1] := 1; f[1, x_] := 2; f[1, 1] := 3; f[x_, y_] := 4; f[a_, 1] := 5; DownValues[f]",
+        "{HoldPattern[f[1, 1]] :> 3, HoldPattern[f[a_, 1]] :> 5, HoldPattern[f[1, x_]] :> 2, HoldPattern[f[x_, y_]] :> 4}",
+      ),
+      (
+        "f[h1[x_], y_Symbol] := 1 /; FreeQ[x, y]; f[h2[x_], y_Symbol] := 2 /; FreeQ[x, y]; f[h1[z_], w_Symbol] := 3 /; FreeQ[z, w]; DownValues[f]",
+        "{HoldPattern[f[h1[z_], w_Symbol]] :> 3 /; FreeQ[z, w], HoldPattern[f[h2[x_], y_Symbol]] :> 2 /; FreeQ[x, y]}",
+      ),
+      (
+        "f[x_, x_] := 1; f[x_, y_] := 2; f[a_, a_] := 3; DownValues[f]",
+        "{HoldPattern[f[a_, a_]] :> 3, HoldPattern[f[x_, y_]] :> 2}",
+      ),
+      (
+        "f[x_] := g[x] /; x > 3; f[x_] := h[x]; f[x_] := k[x] /; x > 3; {f[5], f[1], Length[DownValues[f]]}",
+        "{k[5], h[1], 2}",
+      ),
+      (
+        "Do[With[{i = i}, f[i] := i^2], {i, 300}]; f[x_] := none; f[7] := seven; {Length[DownValues[f]], f[7], f[300], f[301]}",
+        "{301, seven, 90000, none}",
+      ),
+      (
+        "Do[With[{i = i}, f[i, x_] := {i, x}], {i, 300}]; f[7, y_] := seven[y]; {Length[DownValues[f]], f[7, 1], f[300, 2], f[301, 1]}",
+        "{300, seven[1], {300, 2}, f[301, 1]}",
+      ),
+      (
+        "f[x_] := 1; f[2] = 5; f[2] =.; DownValues[f]",
+        "{HoldPattern[f[x_]] :> 1}",
+      ),
+      (
+        "f[x_] := 1; f[2] = 5; DownValues[f] = Reverse[DownValues[f]]; {f[2], DownValues[f]}",
+        "{5, {HoldPattern[f[2]] :> 5, HoldPattern[f[x_]] :> 1}}",
+      ),
+      (
+        "f[x_] = 1; f[x_Integer] = 2; f[x_Integer?Positive] = 3; f[7] = 4; {f[a], f[-1], f[3], f[7]}",
+        "{1, 2, 3, 4}",
+      ),
+      (
+        "f[x__] := 1; f[x_] := 2; f[x___] := 3; f[x_, y_] := 4; DownValues[f]",
+        "{HoldPattern[f[x_]] :> 2, HoldPattern[f[x_, y_]] :> 4, HoldPattern[f[x__]] :> 1, HoldPattern[f[x___]] :> 3}",
+      ),
+      (
+        "f[{x_, y_}] := 1; f[{x_, y_}] := 2 /; x > y; f[{a_, b_}] := 3; DownValues[f]",
+        "{HoldPattern[f[{x_, y_}]] :> 2 /; x > y, HoldPattern[f[{a_, b_}]] :> 3}",
+      ),
+      (
+        "f[x_, opt_: 3] := 1; f[x_] := 2; f[y_, o_: 3] := 4; Length[DownValues[f]]",
+        "2",
+      ),
+      (
+        "f[x_Integer] = 2; f[x_?Positive] = 3; f[x_Integer?Positive] = 4; f /@ {-1, 1.5, 3}",
+        "{2, 3, 4}",
+      ),
+      (
+        "f[x_Integer] = 2; f[x_Integer /; x > 2] = 3; f[x_?NumberQ] = 5; f /@ {1, 3, 1.5}",
+        "{2, 3, 5}",
+      ),
+      (
+        "f[x_] = 2; f[x_?EvenQ, y_] = 3; f[x_, y_] = 4; {f[2, 1], f[1, 1], f[1]}",
+        "{3, 4, 2}",
+      ),
+      (
+        "f[x_, y_] = 4; f[x_?EvenQ, y_] = 3; {f[2, 1], f[1, 1]}",
+        "{3, 4}",
+      ),
+      (
+        "DownValues[f] = {HoldPattern[f[x_]] :> 1, HoldPattern[f[x_, 1]] :> 2, HoldPattern[f[2]] :> 3, HoldPattern[f[1, 1]] :> 4}; DownValues[f]",
+        "{HoldPattern[f[2]] :> 3, HoldPattern[f[1, 1]] :> 4, HoldPattern[f[x_]] :> 1, HoldPattern[f[x_, 1]] :> 2}",
+      ),
+      (
+        "DownValues[f] = {HoldPattern[f[x_, y_]] :> 1, HoldPattern[f[x_, 1]] :> 2, HoldPattern[f[2, 1]] :> 3}; {f[2, 1], f[3, 1], DownValues[f]}",
+        "{3, 1, {HoldPattern[f[2, 1]] :> 3, HoldPattern[f[x_, y_]] :> 1, HoldPattern[f[x_, 1]] :> 2}}",
+      ),
+      ("f[x__] := 1; f[x_, y_] := 4; {f[1, 2], f[1]}", "{4, 1}"),
+      ("f[x__] := 1; f[x_, y__] := 4; {f[1, 2], f[1]}", "{4, 1}"),
+      ("f[x__] := 1; f[x__, y_] := 4; {f[1, 2], f[1]}", "{4, 1}"),
+      ("f[x___] := 1; f[x__, y_] := 4; {f[1, 2], f[1]}", "{4, 1}"),
+      ("f[x___] := 1; f[] := 4; {f[], f[1]}", "{4, 1}"),
+      (
+        "f[x___] := 1; f[x_, y_Integer] := 4; {f[1, 2], f[1]}",
+        "{4, 1}",
+      ),
+      (
+        "f[x_, y__] := 1; f[x_, y_, z_] := 2; f[x_, y_, z___] := 3; {f[1, 2], f[1, 2, 3], f[1, 2, 3, 4]}",
+        "{3, 2, 3}",
+      ),
+      (
+        "f[x__Integer] := 1; f[x_, y_] := 2; {f[1, 2], f[a, 2]}",
+        "{1, 2}",
+      ),
+      (
+        "f[x__] := 1; f[x_Integer, y_Integer] := 2; f[x__Integer] := 3; {f[1, 2], f[1, 2, 3], f[a]}",
+        "{2, 3, 1}",
+      ),
+      (
+        "f[a, x__] := 1; f[a, x_, y_] := 2; {f[a, 1, 2], f[a, 1]}",
+        "{2, 1}",
+      ),
+      ("f[x___, 1] := 1; f[x_, 1] := 2; {f[3, 1], f[1]}", "{2, 1}"),
+      (
+        "f[x___, y_] := 1; f[x_, y_] := 2; f[x__] := 3; {f[1, 2], f[1], f[1, 2, 3]}",
+        "{2, 1, 1}",
+      ),
+      (
+        "f[x__] := 1; f[x_, y_: 0] := 2; {f[1, 2], f[1], f[1, 2, 3]}",
+        "{2, 2, 1}",
+      ),
+      (
+        "f[x__] := 1 /; Length[{x}] > 1; f[x_, y_] := 2; {f[1, 2], f[1]}",
+        "{1, f[1]}",
+      ),
+      (
+        "f[g[x__]] := 1; f[g[x_, y_]] := 2; {f[g[1, 2]], f[g[1]]}",
+        "{2, 1}",
+      ),
+      (
+        "f[x_Integer, y_] := 1; f[x_, 1] := 2; {f[3, 1], f[a, 1]}",
+        "{1, 2}",
+      ),
+      (
+        "f[x_, 1] := 2; f[x_Integer, y_] := 1; {f[3, 1], f[a, 1]}",
+        "{2, 2}",
+      ),
+      (
+        "f[x_Integer, y_] := 1; f[x_, {1}] := 2; {f[3, {1}], f[a, {1}]}",
+        "{1, 2}",
+      ),
+      (
+        "f[x_ /; x > 2, y_] := 1; f[x_, 1] := 2; {f[3, 1], f[1, 1]}",
+        "{1, 2}",
+      ),
+      (
+        "f[x__] := 1; f[1, 2] := 2; f[x_, 2] := 3; {f[1, 2], f[2, 2], f[2, 3]}",
+        "{2, 3, 1}",
+      ),
+      (
+        "f[x_, y_] := 1; f[1, y_] := 2; f[x_, 1] := 3; f[1, 1] := 4; DownValues[f]",
+        "{HoldPattern[f[1, 1]] :> 4, HoldPattern[f[1, y_]] :> 2, HoldPattern[f[x_, 1]] :> 3, HoldPattern[f[x_, y_]] :> 1}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

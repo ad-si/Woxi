@@ -15126,3 +15126,34 @@ N[Hold[I]]
   Wolfram: Hold[I]
   Woxi:    Hold[0. + 1.*I]
 ```
+
+## Rules whose patterns hold alternatives, repeats or a condition keep their order
+
+A new rule goes before the first one that matches everything it matches. Woxi
+does not see this for alternatives against a head, for `x_..`, for a condition
+written inside a pattern, and for sequence blanks inside a list next to other
+arguments. Such rules stay in the order they were given in.
+
+```text
+f[x_Integer] := 1; f[x : (1 | 2)] := 2; f /@ {1, 2, 3}
+  Wolfram: {2, 2, 1}
+  Woxi:    {1, 1, 1}
+f[x_ /; x > 2, 1] := 1; f[x_Integer /; x > 2, 1] := 2; {f[3, 1], f[3.5, 1]}
+  Wolfram: {2, 1}
+  Woxi:    {1, 1}
+f[g[x_ ..]] := 1; f[g[x_]] := 2; {f[g[2]], f[g[1, 1]]}
+  Wolfram: {2, 1}
+  Woxi:    {1, 1}
+f[{x_, y__}, 1] := 1; f[{x_, y_}, 1] := 2; {f[{1, 2}, 1], f[{1, 2, 3}, 1]}
+  Wolfram: {2, 1}
+  Woxi:    {1, 1}
+```
+
+`DownValues` lists rules without patterns in the order they were given in;
+Wolfram sorts them.
+
+```text
+f[3] := 1; f[1] := 2; f[2] := 3; DownValues[f]
+  Wolfram: {HoldPattern[f[1]] :> 2, HoldPattern[f[2]] :> 3, HoldPattern[f[3]] :> 1}
+  Woxi:    {HoldPattern[f[3]] :> 1, HoldPattern[f[1]] :> 2, HoldPattern[f[2]] :> 3}
+```

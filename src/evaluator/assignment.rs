@@ -569,7 +569,7 @@ impl RenamedNames<'_> {
 /// The literal arguments of a rule whose every condition is a literal-argument
 /// SameQ (`f[3, a] := …` lowers to `_dv0 === 3`, `_dv1 === a`), or `None` when
 /// the rule has a pattern argument or a guard.
-fn literal_rule_args(
+pub(crate) fn literal_rule_args(
   params: &[String],
   conditions: &[Option<Expr>],
 ) -> Option<Vec<Expr>> {
@@ -971,187 +971,294 @@ fn slot_patterns(
 
 /// Whether the rule with argument patterns `a` matches a strict subset of what
 /// the rule with patterns `b` matches: `b` matches `a`'s patterns with their
-/// variables frozen into symbols, and `a` does not match `b`'s the same way.
+/// variables frozen, and `a` does not match `b`'s the same way.
 /// `Some(false)` when they are equivalent, `None` when `b` does not cover
-/// `a` at all or a sequence pattern makes the freezing unsound.
+/// `a` at all.
 fn structural_subsumes(a: &[Expr], b: &[Expr]) -> Option<bool> {
-  if a.len() != b.len() {
-    return None;
-  }
-  let frozen_a = freeze_patterns(a)?;
-  let as_call = |args: &[Expr]| call("Woxi`RuleShape", args.to_vec());
-  let b_covers_a = crate::evaluator::pattern_matching::match_pattern(
-    &as_call(&frozen_a),
-    &as_call(b),
-  )
-  .is_some();
-  if !b_covers_a {
-    return None;
-  }
-  let Some(frozen_b) = freeze_patterns(b) else {
-    // `b` has a sequence blank, which no single frozen symbol stands for.
-    // Its instances with one and with two elements per sequence still show
-    // when `a` cannot cover it: `f[x_, y_, z_]` is strictly more specific
-    // than `f[x_, y__]`, which also takes `f[x, y]`.
-    for k in 1..=2 {
-      let instance = freeze_sequences(b, k)?;
-      if crate::evaluator::pattern_matching::match_pattern(
-        &as_call(&instance),
-        &as_call(a),
-      )
-      .is_none()
-      {
-        return Some(true);
-      }
-    }
-    return None;
+  let covers = |wide: &[Expr], narrow: &[Expr]| {
+    let wide = call(
+      "Woxi`RuleShape",
+      wide.iter().map(accept_frozen).collect::<Vec<_>>(),
+    );
+    frozen_instances(narrow).is_some_and(|instances| {
+      instances.into_iter().all(|instance| {
+        crate::evaluator::pattern_matching::match_pattern(
+          &call("Woxi`RuleShape", instance),
+          &wide,
+        )
+        .is_some()
+      })
+    })
   };
-  let a_covers_b = crate::evaluator::pattern_matching::match_pattern(
-    &as_call(&frozen_b),
-    &as_call(a),
-  )
-  .is_some();
-  Some(!a_covers_b)
+  covers(b, a).then(|| !covers(a, b))
+}
+
+/// Argument lists that stand for all those which `patterns` match: one with
+/// the variables frozen (see [`freeze`]), or several of different length if
+/// sequence blanks and optional arguments are among them. `None` if no such
+/// lists can be told, as for `x_..`.
+fn frozen_instances(patterns: &[Expr]) -> Option<Vec<Vec<Expr>>> {
+  let mut instances = match freeze_patterns(patterns) {
+    Some(frozen) => vec![frozen],
+    None => (0..=2)
+      .map(|extra| freeze_sequences(patterns, extra))
+      .collect::<Option<_>>()?,
+  };
+  let required: Vec<Expr> = patterns
+    .iter()
+    .filter(|p| {
+      !matches!(p, Expr::PatternOptional { .. })
+        && crate::evaluator::pattern_matching::optional_call_parts(p).is_none()
+    })
+    .cloned()
+    .collect();
+  if required.len() < patterns.len() {
+    instances.extend(frozen_instances(&required)?);
+  }
+  Some(instances)
 }
 
 /// The patterns frozen as in [`freeze_patterns`], with every sequence blank
-/// standing for `k` arguments (`y__` becomes `y1, …, yk`).
-fn freeze_sequences(patterns: &[Expr], k: usize) -> Option<Vec<Expr>> {
-  fn splice(e: Expr) -> Expr {
-    match &e {
-      Expr::FunctionCall { name, args } => {
-        let name = name.clone();
-        let mut out = Vec::with_capacity(args.len());
-        for a in args.iter().cloned().map(splice) {
-          match &a {
-            Expr::FunctionCall {
-              name: s,
-              args: inner,
-            } if s == "Sequence" => {
-              out.extend(inner.iter().cloned());
-            }
-            _ => out.push(a),
-          }
-        }
-        Expr::FunctionCall {
-          name,
-          args: out.into(),
-        }
-      }
-      Expr::List(items) => {
-        let mut out = Vec::with_capacity(items.len());
-        for a in items.iter().cloned().map(splice) {
-          match &a {
-            Expr::FunctionCall {
-              name: s,
-              args: inner,
-            } if s == "Sequence" => {
-              out.extend(inner.iter().cloned());
-            }
-            _ => out.push(a),
-          }
-        }
-        Expr::List(out.into())
-      }
-      _ => e,
-    }
+/// standing for `extra` more arguments than it needs (for `extra` = 1, `y__`
+/// becomes `y1, y2` and `y___` becomes `y1`).
+fn freeze_sequences(patterns: &[Expr], extra: usize) -> Option<Vec<Expr>> {
+  fn splice(items: &[Expr]) -> Vec<Expr> {
+    items
+      .iter()
+      .flat_map(|item| match item {
+        Expr::FunctionCall { name, args } if name == "Sequence" => splice(args),
+        Expr::FunctionCall { name, args } => vec![call(name, splice(args))],
+        Expr::List(items) => vec![Expr::List(splice(items).into())],
+        _ => vec![item.clone()],
+      })
+      .collect()
   }
-  let counter = std::cell::Cell::new(0usize);
+  let unnamed = Cell::new(0usize);
+  let single_blanks =
+    |name: &str, head: Option<String>, blank_type: u8, test: Option<&Expr>| {
+      let base = if name.is_empty() {
+        unnamed.set(unnamed.get() + 1);
+        format!("seq{}", unnamed.get())
+      } else {
+        name.to_string()
+      };
+      let needed = usize::from(blank_type == 2);
+      let blank = |i: usize| match test {
+        Some(test) => Expr::PatternTest {
+          name: format!("{base}{i}"),
+          head: head.clone(),
+          blank_type: 1,
+          test: Box::new(test.clone()),
+        },
+        None => Expr::Pattern {
+          name: format!("{base}{i}"),
+          head: head.clone(),
+          blank_type: 1,
+        },
+      };
+      Some(call("Sequence", (1..=needed + extra).map(blank).collect()))
+    };
+  // `BlankSequence[h]` and `BlankNullSequence[h]` written as calls.
+  let called = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } => {
+      let blank_type = match name.as_str() {
+        "BlankSequence" => 2,
+        "BlankNullSequence" => 3,
+        _ => return None,
+      };
+      match &args[..] {
+        [Expr::Identifier(head)] => Some((Some(head.clone()), blank_type)),
+        _ => Some((None, blank_type)),
+      }
+    }
+    _ => None,
+  };
   let expanded: Vec<Expr> = patterns
     .iter()
     .map(|p| {
-      crate::functions::string_ast::map_expr_tree(p, &|node: &Expr| {
-        let name = match node {
+      crate::functions::string_ast::map_expr_tree(
+        p,
+        &|node: &Expr| match node {
           Expr::Pattern {
-            name, blank_type, ..
-          } if *blank_type > 1 => name.clone(),
-          Expr::FunctionCall { name: h, .. }
-            if h == "BlankSequence" || h == "BlankNullSequence" =>
-          {
-            String::new()
+            name,
+            head,
+            blank_type,
+          } if *blank_type > 1 => {
+            single_blanks(name, head.clone(), *blank_type, None)
           }
-          _ => return None,
-        };
-        counter.set(counter.get() + 1);
-        let base = if name.is_empty() {
-          format!("seq{}", counter.get())
-        } else {
-          name
-        };
-        Some(Expr::FunctionCall {
-          name: "Sequence".to_string(),
-          args: (1..=k)
-            .map(|i| Expr::Identifier(format!("Woxi`Frozen`{base}{i}")))
-            .collect::<Vec<_>>()
-            .into(),
-        })
-      })
+          Expr::PatternTest {
+            name,
+            head,
+            blank_type,
+            test,
+          } if *blank_type > 1 => {
+            single_blanks(name, head.clone(), *blank_type, Some(test))
+          }
+          Expr::FunctionCall { name, args }
+            if name == "Pattern" && args.len() == 2 =>
+          {
+            let Expr::Identifier(name) = &args[0] else {
+              return None;
+            };
+            let (head, blank_type) = called(&args[1])?;
+            single_blanks(name, head, blank_type, None)
+          }
+          _ => {
+            let (head, blank_type) = called(node)?;
+            single_blanks("", head, blank_type, None)
+          }
+        },
+      )
     })
-    .map(splice)
     .collect();
-  freeze_patterns(&expanded)
+  freeze_patterns(&splice(&expanded))
 }
 
-/// The patterns with every pattern variable replaced by a symbol of its own,
-/// so that another pattern can be matched against them. A sequence blank
-/// stands for any number of arguments, which one symbol cannot represent, so
-/// such patterns are not frozen.
+/// The patterns with every pattern variable replaced by an expression of its
+/// own that stands for anything the variable matches, so that another pattern
+/// can be matched against them. A sequence blank stands for any number of
+/// arguments, which one expression cannot represent, so such patterns are not
+/// frozen.
 fn freeze_patterns(patterns: &[Expr]) -> Option<Vec<Expr>> {
-  let counter = std::cell::Cell::new(0usize);
-  let unsound = std::cell::Cell::new(false);
-  let frozen: Vec<Expr> = patterns
-    .iter()
-    .map(|p| {
-      crate::functions::string_ast::map_expr_tree(p, &|node: &Expr| {
-        let (name, blank_type) = match node {
-          Expr::Pattern {
-            name, blank_type, ..
-          } => (name.clone(), *blank_type),
-          Expr::PatternOptional { name, .. } => (name.clone(), 1),
-          Expr::PatternTest {
-            name, blank_type, ..
-          } => (name.clone(), *blank_type),
-          Expr::FunctionCall { name: h, args }
-            if h == "Pattern" && args.len() == 2 =>
-          {
-            if let Expr::Identifier(n) = &args[0] {
-              (n.clone(), 1)
-            } else {
-              (String::new(), 1)
+  let unnamed = Cell::new(0usize);
+  patterns.iter().map(|p| freeze(p, &unnamed)).collect()
+}
+
+/// The frozen form of `pattern`. `x_` becomes `Woxi`Frozen[x]`, `x_h` becomes
+/// `h[x]`, and the tests of `x_h?t` follow as `h[x, t]`, where
+/// [`accept_frozen`] looks for them. Only `x_Symbol` is a symbol. The same
+/// variable freezes to the same expression, so a pattern that repeats it
+/// (`x_` twice in `(c_.+d_.*x_)^m_ sin[e_.+f_.*x_]`) can still be matched by
+/// another that repeats it too.
+fn freeze(pattern: &Expr, unnamed: &Cell<usize>) -> Option<Expr> {
+  let unsound = Cell::new(false);
+  let nested = |inner: &Expr| {
+    let frozen = freeze(inner, unnamed);
+    unsound.set(unsound.get() || frozen.is_none());
+    frozen
+  };
+  let variable =
+    |name: &str, head: Option<&str>, blank_type: u8, test: Option<&Expr>| {
+      unsound.set(unsound.get() || blank_type > 1);
+      let symbol = if name.is_empty() {
+        unnamed.set(unnamed.get() + 1);
+        format!("Woxi`Frozen`blank{}", unnamed.get())
+      } else {
+        format!("Woxi`Frozen`{name}")
+      };
+      let symbol = Expr::Identifier(symbol);
+      if head == Some("Symbol") {
+        return Some(symbol);
+      }
+      let mut parts = vec![symbol];
+      parts.extend(test.cloned());
+      Some(call(head.unwrap_or("Woxi`Frozen"), parts))
+    };
+  let blank_head = |args: &[Expr]| match args {
+    [Expr::Identifier(head)] => Some(head.clone()),
+    _ => None,
+  };
+  let frozen =
+    crate::functions::string_ast::map_expr_tree(pattern, &|node: &Expr| {
+      match node {
+        Expr::Pattern {
+          name,
+          head,
+          blank_type,
+        } => variable(name, head.as_deref(), *blank_type, None),
+        Expr::PatternOptional { name, head, .. } => {
+          variable(name, head.as_deref(), 1, None)
+        }
+        Expr::PatternTest {
+          name,
+          head,
+          blank_type,
+          test,
+        } => variable(name, head.as_deref(), *blank_type, Some(test)),
+        Expr::FunctionCall { name, args } => match (name.as_str(), &args[..]) {
+          ("Pattern", [Expr::Identifier(name), inner]) => match inner {
+            Expr::Pattern {
+              name: inner_name,
+              head,
+              blank_type,
+            } if inner_name.is_empty() => {
+              variable(name, head.as_deref(), *blank_type, None)
             }
-          }
-          Expr::FunctionCall { name: h, .. }
-            if h == "Blank" || h == "Optional" || h == "PatternTest" =>
-          {
-            (String::new(), 1)
-          }
-          Expr::FunctionCall { name: h, .. }
-            if h == "BlankSequence" || h == "BlankNullSequence" =>
-          {
+            Expr::FunctionCall { name: blank, args } if blank == "Blank" => {
+              variable(name, blank_head(args).as_deref(), 1, None)
+            }
+            _ => nested(inner),
+          },
+          ("Blank", _) => variable("", blank_head(args).as_deref(), 1, None),
+          ("Optional", [inner, ..]) => nested(inner),
+          // What passes a condition is among what the pattern matches.
+          ("Condition", [inner, _]) => nested(inner),
+          ("PatternTest", [inner, test]) => match nested(inner)? {
+            Expr::FunctionCall { ref name, ref args }
+              if matches!(args.first(), Some(Expr::Identifier(x))
+              if x.starts_with("Woxi`Frozen`")) =>
+            {
+              let mut parts = args.to_vec();
+              parts.push(test.clone());
+              Some(call(name, parts))
+            }
+            untested => Some(untested),
+          },
+          ("BlankSequence" | "BlankNullSequence", _) => {
             unsound.set(true);
-            return None;
+            None
           }
-          _ => return None,
-        };
-        if blank_type > 1 {
-          unsound.set(true);
-        }
-        // The same variable freezes to the same symbol, so a pattern that
-        // repeats it (`x_` twice in `(c_.+d_.*x_)^m_ sin[e_.+f_.*x_]`)
-        // can still be matched by another that repeats it too.
-        if name.is_empty() {
-          counter.set(counter.get() + 1);
-          Some(Expr::Identifier(format!(
-            "Woxi`Frozen`blank{}",
-            counter.get()
-          )))
-        } else {
-          Some(Expr::Identifier(format!("Woxi`Frozen`{name}")))
-        }
-      })
-    })
-    .collect();
-  if unsound.get() { None } else { Some(frozen) }
+          _ => None,
+        },
+        _ => None,
+      }
+    });
+  (!unsound.get()).then_some(frozen)
+}
+
+/// The pattern with its tests changed to pass also on a frozen variable that
+/// is under the same test, see [`freeze`].
+fn accept_frozen(pattern: &Expr) -> Expr {
+  let widened = |test: &Expr| Expr::Function {
+    body: Box::new(call(
+      "Or",
+      vec![
+        call(
+          "MemberQ",
+          vec![Expr::Slot(1), call("Verbatim", vec![test.clone()])],
+        ),
+        Expr::CurriedCall {
+          func: Box::new(test.clone()),
+          args: vec![Expr::Slot(1)],
+        },
+      ],
+    )),
+  };
+  crate::functions::string_ast::map_expr_tree(
+    pattern,
+    &|node: &Expr| match node {
+      Expr::PatternTest {
+        name,
+        head,
+        blank_type,
+        test,
+      } => Some(Expr::PatternTest {
+        name: name.clone(),
+        head: head.clone(),
+        blank_type: *blank_type,
+        test: Box::new(widened(test)),
+      }),
+      Expr::FunctionCall { name, args }
+        if name == "PatternTest" && args.len() == 2 =>
+      {
+        Some(call(
+          "PatternTest",
+          vec![accept_frozen(&args[0]), widened(&args[1])],
+        ))
+      }
+      _ => None,
+    },
+  )
 }
 
 /// Split a rule's stored arrays into its argument positions (head + blank type)
@@ -1167,7 +1274,7 @@ pub(crate) fn rule_positions_and_guards<'a>(
   conditions: &'a [Option<Expr>],
   defaults: &[Option<Expr>],
   body: &'a Expr,
-) -> (Vec<(Option<&'a String>, u8, bool)>, Vec<&'a Expr>) {
+) -> (Vec<RulePosition<'a>>, Vec<&'a Expr>) {
   let mut positions = Vec::new();
   let mut guards = Vec::new();
   for i in 0..heads.len() {
@@ -1203,6 +1310,53 @@ pub(crate) fn rule_positions_and_guards<'a>(
     guards.push(&args[1]);
   }
   (positions, guards)
+}
+
+/// One argument position of a rule: its head, its blank type and whether it
+/// has a default.
+type RulePosition<'a> = (Option<&'a String>, u8, bool);
+
+/// Whether every argument list that the positions `a` accept is also accepted
+/// by the positions `b`, by number and heads of the arguments: each position
+/// of `a` has to be taken by one of `b`, in order. A bare `f[x_]` is covered
+/// by `f[x_, y_:0]` and by `f[x__]`, which accept more arguments too.
+fn positions_cover(b: &[RulePosition], a: &[RulePosition]) -> bool {
+  // The fewest arguments a position stands for, and whether more than one.
+  let fewest = |&(_, blank_type, optional): &RulePosition| {
+    usize::from(!optional && blank_type < 3)
+  };
+  let is_sequence = |&(_, blank_type, _): &RulePosition| blank_type > 1;
+  let Some((wide, b_rest)) = b.split_first() else {
+    return a.is_empty();
+  };
+  let head_covers =
+    |narrow: &RulePosition| wide.0.is_none() || wide.0 == narrow.0;
+  if is_sequence(wide) {
+    let mut taken_at_least = 0;
+    for taken in 0..=a.len() {
+      if taken > 0 {
+        let narrow = &a[taken - 1];
+        if !head_covers(narrow) {
+          return false;
+        }
+        taken_at_least += fewest(narrow);
+      }
+      if taken_at_least >= fewest(wide) && positions_cover(b_rest, &a[taken..])
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+  if let Some((narrow, a_rest)) = a.split_first()
+    && !is_sequence(narrow)
+    && fewest(narrow) >= fewest(wide)
+    && head_covers(narrow)
+    && positions_cover(b_rest, a_rest)
+  {
+    return true;
+  }
+  fewest(wide) == 0 && positions_cover(b_rest, a)
 }
 
 /// Whether some constraints of a rule are opaque conditions: those of a
@@ -1276,9 +1430,6 @@ pub fn rule_dominates(
         return false;
       }
       let a_extra_guard = a_guards.iter().any(|g| !has_guard(&b_guards, g));
-      if a_pos.len() != b_pos.len() {
-        return false;
-      }
       let (Some(a_args), Some(b_args)) = (
         slot_patterns(a_params, a_heads, a_bt, a_conds, a_defaults),
         slot_patterns(b_params, b_heads, b_bt, b_conds, b_defaults),
@@ -1301,40 +1452,10 @@ pub fn rule_dominates(
     return pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body)
       < pattern_specificity_score(b_params, b_bt, b_heads, b_conds, b_body);
   }
-  // Optional (defaulted) trailing positions let a rule match a range of
-  // arities: `[required, total]`. `a`'s match set is a subset of `b`'s only if
-  // every arity `a` accepts, `b` also accepts — i.e. `b` requires no more than
-  // `a` (`b_req <= a_req`) and tolerates at least as many (`a_tot <= b_tot`).
-  // A bare `f[x_]` (1..1) is then strictly more specific than `f[x_, y_:0]`
-  // (1..2), so it is tried first — matching Wolfram.
-  let a_req = a_pos.iter().filter(|(_, _, opt)| !opt).count();
-  let b_req = b_pos.iter().filter(|(_, _, opt)| !opt).count();
-  let (a_tot, b_tot) = (a_pos.len(), b_pos.len());
-  if b_req > a_req || a_tot > b_tot {
+  if !positions_cover(&b_pos, &a_pos) {
     return false;
   }
-  // `b` matches a strictly wider arity range ⇒ `a` is strictly more specific.
-  let mut strictly_tighter = b_req < a_req || a_tot < b_tot;
-  for ((ah, abt, _), (bh, bbt, _)) in a_pos.iter().zip(b_pos.iter()) {
-    // Head: if `b` constrains the head, `a` must constrain it identically;
-    // otherwise `a` could match a head `b` rejects → not a subset.
-    match (ah, bh) {
-      (_, None) => {
-        if ah.is_some() {
-          strictly_tighter = true;
-        }
-      }
-      (Some(a), Some(b)) if a == b => {}
-      _ => return false,
-    }
-    // Blank type: a looser blank (larger type) on `a` breaks the subset.
-    if abt > bbt {
-      return false;
-    }
-    if abt < bbt {
-      strictly_tighter = true;
-    }
-  }
+  let mut strictly_tighter = !positions_cover(&a_pos, &b_pos);
   // Repeated pattern variables are an equality constraint between positions,
   // so a non-linear rule (`f[i_, i_]`) matches a strict subset of the linear
   // rule with the same shape (`f[j_, k_]`) and must be tried first. Every pair
