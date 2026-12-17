@@ -2089,6 +2089,96 @@ mod numeric_integrals_with_a_working_precision {
   }
 }
 
+mod numeric_integrals_of_conditions {
+  use super::*;
+
+  #[test]
+  fn matches_wolframscript() {
+    for (code, expected) in [
+      (
+        "Round[NIntegrate[If[z < x + y, 1, 0], {x, 0, 1}, {y, 0, 1}, {z, 0, 1}], 10^-6]",
+        "833333/1000000",
+      ),
+      (
+        "Round[NIntegrate[Boole[z < x + y], {x, 0, 1}, {y, 0, 1}, {z, 0, 1}], 10^-6]",
+        "833333/1000000",
+      ),
+      (
+        "Round[NIntegrate[If[x^2 + y^2 <= 1, 1, 0], {x, -2, 2}, {y, -2, 2}], 10^-5]",
+        "314159/100000",
+      ),
+      (
+        "Round[NIntegrate[Boole[x^2 + y^2 <= 1], {x, -2, 2}, {y, -2, 2}], 10^-5]",
+        "314159/100000",
+      ),
+      (
+        "Round[NIntegrate[If[x^2 + y^2 <= 1, 1, 0], {x, -2, 2}, {y, -2, 2}, AccuracyGoal -> 3], 10^-2]",
+        "157/50",
+      ),
+      ("NIntegrate[If[x <= 1, 1, 0], {x, -2, 2}] == 3", "True"),
+      (
+        "Round[NIntegrate[If[x^2 + y^2 <= 1, x^2, 0], {x, -2, 2}, {y, -2, 2}], 10^-5]",
+        "3927/5000",
+      ),
+      (
+        "Round[NIntegrate[If[x < y, x, y], {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "33333/100000",
+      ),
+      (
+        "Round[NIntegrate[If[x < y, x, y] + x, {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "83333/100000",
+      ),
+      (
+        "Round[NIntegrate[3 If[x + y < 1, E^x, 1], {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "73097/20000",
+      ),
+      (
+        "Round[NIntegrate[Piecewise[{{x, x < y}, {1, x > 2 y}}], {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "41667/100000",
+      ),
+      (
+        "Round[NIntegrate[Piecewise[{{x, x < y}, {1, x > 2 y}}, 2], {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "91667/100000",
+      ),
+      (
+        "Round[NIntegrate[UnitStep[x - y], {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "1/2",
+      ),
+      (
+        "Round[NIntegrate[If[x^2 + y^2 + z^2 <= 1, 1, 0], {x, -1, 1}, {y, -1, 1}, {z, -1, 1}], 10^-4]",
+        "2618/625",
+      ),
+      (
+        "Round[NIntegrate[If[x < 1/2 && y < 1/2, 1, If[x > 3/4, 2, 0]], {x, 0, 1}, {y, 0, 1}], 10^-5]",
+        "3/4",
+      ),
+      (
+        r#"Abs[NIntegrate[If[z < x + y, 1, 0], {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, Method -> "MonteCarlo"] - 5/6] < 0.05"#,
+        "True",
+      ),
+      (
+        r#"Abs[NIntegrate[x^2, {x, 0, 1}, Method -> "MonteCarlo"] - 1/3] < 0.05"#,
+        "True",
+      ),
+      (
+        r#"Abs[NIntegrate[x y, {x, 0, 1}, {y, 0, x}, Method -> "AdaptiveMonteCarlo"] - 1/8] < 0.02"#,
+        "True",
+      ),
+      (
+        r#"Abs[NIntegrate[If[x^2 + y^2 < 1, 1, 0], {x, -2, 2}, {y, -2, 2}, Method -> "MonteCarlo"] - Pi] < 0.2"#,
+        "True",
+      ),
+      (
+        r#"NIntegrate[If[z < x + y, 1, 0], {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, Method -> "MonteCarlo"] == 5/6"#,
+        "False",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod comparisons_beyond_machine_precision {
   use super::*;
 
